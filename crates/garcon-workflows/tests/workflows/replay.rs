@@ -710,6 +710,158 @@ end}}"#
 }
 
 #[test]
+fn v2_simulated_admission_and_completion_addresses_chain_through_workspace_fixtures() {
+    let source = r#"
+local worker = agent { name="worker", prompt="Inspect the sample." }
+return workflow {name="Simulated chats", run=function(wf)
+  local started = start_agent(worker, {})
+  local stopped = stop_agent(started.chat_id, started.turn_id)
+  local finished = worker:run({})
+  local window = read_chat(finished.chat_id, {limit=1})
+  local point = wf:checkpoint(window.chat_id)
+  local forked = worker:fork(point, {})
+  local sent = send_message({started.chat_id, forked.chat_id}, "Synthetic message.")
+  local resumed = resume_agent(forked.chat_id, "Continue.")
+  local saved = schedule(resumed.chat_id, {after="4h", busy="skip", body="Synthetic reminder."})
+  return {stopped=stopped.outcome, view=window.transcript_view_id,
+    forked=forked.chat_id, destination=sent.recipients[2].chat_id, schedule=saved.schedule_id}
+end}"#;
+    let observed = |action, occurrence, result| {
+        fixture(
+            &[],
+            action,
+            occurrence,
+            json!({"workspace":{"result":result}}),
+        )
+    };
+    let schedule_id = "00000000-0000-4000-8000-000000000001";
+    let mut scenario = request(
+        source,
+        json!({}),
+        json!([
+            fixture(&[], "worker", 1, json!({"agentStarted":{}})),
+            observed(
+                "workspace:stop_agent",
+                1,
+                json!({"kind":"stopAgent", "chatId":"sim:sim/1:1",
+            "turnId":"sim-turn:sim/1:1", "outcome":"interrupt-requested"})
+            ),
+            fixture(&[], "worker", 2, agent("synthetic completion")),
+            observed(
+                "workspace:read_chat",
+                1,
+                json!({"kind":"readChat", "window":{
+                    "chatId":"sim:sim/3:1", "transcriptViewId":"synthetic-view", "messages":[], "truncated":false
+                }})
+            ),
+            observed(
+                "wf:checkpoint",
+                1,
+                json!({"kind":"captureCheckpoint", "chatId":"sim:sim/3:1", "checkpointId":"sample-point"})
+            ),
+            fixture(&[], "worker", 3, agent("synthetic fork")),
+            observed(
+                "workspace:send_message",
+                1,
+                json!({"kind":"sendMessage", "recipients":[
+                    {"chatId":"sim:sim/1:1", "status":"queued"},
+                    {"chatId":"sim:sim/6:1", "status":"delivered"},
+                ]})
+            ),
+            observed(
+                "workspace:resume_agent",
+                1,
+                json!({"kind":"resumeAgent", "chatId":"sim:sim/6:1",
+            "turnId":"synthetic-resumed-turn", "uncertain":false})
+            ),
+            observed(
+                "workspace:schedule",
+                1,
+                json!({"kind":"schedulePrompt", "chatId":"sim:sim/6:1",
+                "outcome":{"status":"scheduled", "receipt":{
+                    "schedule_id":schedule_id, "next_run_at":"2027-01-01T00:00:00.000Z", "busy":"skip"
+                }}})
+            ),
+        ]),
+    );
+    scenario.bundle.semantics_version = WorkflowSemanticsVersion::V2;
+    let done = simulate(&scenario);
+    assert_status(&done.response, WorkflowSimulationStatus::Completed);
+    assert_eq!(
+        done.response.result,
+        Some(
+            json!({"stopped":"interrupt-requested", "view":"synthetic-view",
+        "forked":"sim:sim/6:1", "destination":"sim:sim/6:1", "schedule":schedule_id})
+        )
+    );
+    assert!(
+        done.response
+            .trace
+            .iter()
+            .flat_map(|operation| &operation.attempts)
+            .all(|attempt| attempt.chat_id.is_none())
+    );
+    assert_same_history(
+        &done.evaluation,
+        &replay(&scenario, Domain::Simulation, &done.prefix),
+    );
+
+    let mut wrong = scenario.clone();
+    wrong.scenario[3].observation = observation(
+        json!({"workspace":{"result":{"kind":"readChat", "window":{
+            "chatId":"sim:sim/1:1", "transcriptViewId":"synthetic-view", "messages":[], "truncated":false
+        }}}}),
+    );
+    assert_status(
+        &simulate(&wrong).response,
+        WorkflowSimulationStatus::Invalid,
+    );
+}
+
+#[test]
+fn v2_workspace_calls_refuse_unissued_simulated_ids_and_cross_chat_turns() {
+    for expression in [
+        "read_chat('sim:sim/1:1', {limit=1})",
+        "send_message({'1700000000000001', 'sim:sim/1:1'}, 'synthetic')",
+        "stop_agent('sim:sim/1:1', 'sim-turn:sim/1:1')",
+        "resume_agent('sim:sim/1:1', 'synthetic')",
+        "wf:checkpoint('sim:sim/1:1')",
+        "schedule('sim:sim/1:1', {after='1h',busy='skip',body='synthetic'})",
+    ] {
+        let source =
+            format!("return workflow {{name='Forged', run=function(wf) return {expression} end}}");
+        let mut scenario = request(&source, json!({}), json!([]));
+        scenario.bundle.semantics_version = WorkflowSemanticsVersion::V2;
+        let simulated = simulate(&scenario);
+        assert_status(&simulated.response, WorkflowSimulationStatus::Error);
+        assert!(simulated.response.trace.is_empty(), "{expression}");
+        let live = replay(&scenario, live(), &ReplayPrefix::default());
+        assert_eq!(live.status, EvaluationStatus::Error, "{expression}");
+        assert!(live.operations.is_empty(), "{expression}");
+    }
+
+    let source = r#"
+local worker = agent {name='worker', prompt='Synthetic.'}
+return workflow {name='Wrong turn', run=function()
+  local first = start_agent(worker, {})
+  local second = start_agent(worker, {})
+  return stop_agent(first.chat_id, second.turn_id)
+end}"#;
+    let mut scenario = request(
+        source,
+        json!({}),
+        json!([
+            fixture(&[], "worker", 1, json!({"agentStarted":{}})),
+            fixture(&[], "worker", 2, json!({"agentStarted":{}})),
+        ]),
+    );
+    scenario.bundle.semantics_version = WorkflowSemanticsVersion::V2;
+    let simulated = simulate(&scenario);
+    assert_status(&simulated.response, WorkflowSimulationStatus::Error);
+    assert_eq!(simulated.response.trace.len(), 2);
+}
+
+#[test]
 fn v2_ticket_create_needs_an_explicit_project_and_replays_the_receipt() {
     let source = |project: &str| {
         format!(

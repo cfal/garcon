@@ -120,7 +120,7 @@ fn projected_data(value: &impl Serialize) -> serde_json::Result<Json> {
     serde_json::to_value(value).map(project)
 }
 
-pub fn read_window_data(window: &ReadChatWindow) -> mlua::Result<Json> {
+pub fn read_window_data<Id: Serialize>(window: &ReadChatWindow<Id>) -> mlua::Result<Json> {
     let rows = window
         .messages
         .iter()
@@ -167,8 +167,8 @@ pub fn read_window_data(window: &ReadChatWindow) -> mlua::Result<Json> {
     }))
 }
 
-pub fn message_receipt_data(
-    receipts: &[garcon_contract::script_result::ScriptMessageEffect],
+pub fn message_receipt_data<Id: Serialize>(
+    receipts: &[garcon_contract::script_result::ScriptMessageEffect<Id>],
 ) -> serde_json::Result<Json> {
     serde_json::to_value(receipts).map(project)
 }

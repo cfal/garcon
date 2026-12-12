@@ -308,9 +308,20 @@ fn success(
             })
         }
         WorkflowOperationKind::Workspace => {
-            let result: garcon_contract::workflow_workspace::WorkflowWorkspaceResult =
+            use garcon_contract::workflow_workspace::{
+                WorkflowChatAddress, WorkflowWorkspaceResult,
+            };
+            let result: WorkflowWorkspaceResult<WorkflowChatAddress> =
                 serde_json::from_value(value.clone())
                     .map_err(|_| mismatch("The recorded workspace result has the wrong shape."))?;
+            if result
+                .targets()
+                .any(|address| matches!(address, WorkflowChatAddress::Simulated(_)))
+            {
+                return Err(mismatch(
+                    "The recorded workspace result names a simulated chat.",
+                ));
+            }
             Ok(WorkflowObservation::Workspace { result })
         }
         _ => Err(mismatch(

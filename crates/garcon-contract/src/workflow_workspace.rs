@@ -1,4 +1,4 @@
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 
 use crate::{
     chat_id::ChatId,
@@ -35,6 +35,56 @@ pub const WORKFLOW_RESUME_ACTION_ID: &str = "workspace:resume_agent";
 pub const WORKFLOW_STOP_ACTION_ID: &str = "workspace:stop_agent";
 pub const WORKFLOW_SCHEDULE_ACTION_ID: &str = "workspace:schedule";
 
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+#[serde(untagged)]
+pub enum WorkflowChatAddress {
+    Chat(ChatId),
+    Simulated(SimulatedChatId),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+#[serde(transparent)]
+pub struct SimulatedChatId(String);
+
+impl SimulatedChatId {
+    pub const MAX_BYTES: usize = 112;
+
+    pub fn parse(value: &str) -> Option<Self> {
+        if value.len() > Self::MAX_BYTES {
+            return None;
+        }
+        let (operation, attempt) = value.strip_prefix("sim:sim/")?.rsplit_once(':')?;
+        (!operation.is_empty()
+            && operation
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || b"-_~.%/:".contains(&byte))
+            && attempt
+                .parse::<u32>()
+                .is_ok_and(|number| number > 0 && number.to_string() == attempt))
+        .then(|| Self(value.to_owned()))
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl WorkflowChatAddress {
+    pub fn parse(value: &str) -> Option<Self> {
+        if value.starts_with("sim:") {
+            return SimulatedChatId::parse(value).map(Self::Simulated);
+        }
+        ChatId::parse_str(value).ok().map(Self::Chat)
+    }
+}
+
+impl<'de> Deserialize<'de> for WorkflowChatAddress {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        Self::parse(&String::deserialize(deserializer)?)
+            .ok_or_else(|| serde::de::Error::custom("invalid workflow chat address"))
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(
     tag = "kind",
@@ -42,7 +92,7 @@ pub const WORKFLOW_SCHEDULE_ACTION_ID: &str = "workspace:schedule";
     rename_all_fields = "camelCase",
     deny_unknown_fields
 )]
-pub enum WorkflowWorkspaceCall {
+pub enum WorkflowWorkspaceCall<Id = ChatId> {
     ListChats {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         filter: Option<String>,
@@ -50,24 +100,24 @@ pub enum WorkflowWorkspaceCall {
         offset: u32,
     },
     CaptureCheckpoint {
-        chat_id: ChatId,
+        chat_id: Id,
     },
     SearchTranscripts {
         request: SearchTranscriptsRequest,
     },
     ReadChat {
-        request: ReadChatRequest,
+        request: ReadChatRequest<Id>,
     },
     SendMessage {
-        recipients: Vec<ChatId>,
+        recipients: Vec<Id>,
         body: String,
     },
     ResumeAgent {
-        chat_id: ChatId,
+        chat_id: Id,
         prompt: String,
     },
     StopAgent {
-        chat_id: ChatId,
+        chat_id: Id,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         turn_id: Option<String>,
     },
@@ -79,7 +129,7 @@ pub enum WorkflowWorkspaceCall {
         payload: TicketMutationPayload,
     },
     SchedulePrompt {
-        chat_id: ChatId,
+        chat_id: Id,
         schedule: ScriptSchedule,
     },
 }
@@ -91,32 +141,32 @@ pub enum WorkflowWorkspaceCall {
     rename_all_fields = "camelCase",
     deny_unknown_fields
 )]
-pub enum WorkflowWorkspaceResult {
+pub enum WorkflowWorkspaceResult<Id = ChatId> {
     ListChats {
         items: Vec<WorkflowChatSummary>,
         page: WorkflowPage,
     },
     CaptureCheckpoint {
-        chat_id: ChatId,
+        chat_id: Id,
         checkpoint_id: String,
     },
     SearchTranscripts {
         page: Box<ChatSearchResponse>,
     },
     ReadChat {
-        window: ReadChatWindow,
+        window: ReadChatWindow<Id>,
     },
     SendMessage {
-        recipients: Vec<ScriptMessageEffect>,
+        recipients: Vec<ScriptMessageEffect<Id>>,
     },
     ResumeAgent {
-        chat_id: ChatId,
+        chat_id: Id,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         turn_id: Option<String>,
         uncertain: bool,
     },
     StopAgent {
-        chat_id: ChatId,
+        chat_id: Id,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         turn_id: Option<String>,
         outcome: WorkflowStopOutcome,
@@ -128,7 +178,7 @@ pub enum WorkflowWorkspaceResult {
         receipt: TicketMutationReceipt,
     },
     SchedulePrompt {
-        chat_id: ChatId,
+        chat_id: Id,
         outcome: WorkflowScheduleOutcome,
     },
 }
@@ -154,7 +204,7 @@ pub enum WorkflowStopOutcome {
     Failed,
 }
 
-impl WorkflowWorkspaceResult {
+impl<Id> WorkflowWorkspaceResult<Id> {
     pub fn ticket_store_id(&self) -> Option<&str> {
         match self {
             Self::TicketRead { reply } => Some(&reply.version().store_id),
@@ -175,6 +225,25 @@ impl WorkflowWorkspaceResult {
             }
             _ => false,
         }
+    }
+}
+
+impl WorkflowWorkspaceResult<WorkflowChatAddress> {
+    pub fn targets(&self) -> impl Iterator<Item = &WorkflowChatAddress> {
+        let (chat, recipients) = match self {
+            Self::CaptureCheckpoint { chat_id, .. }
+            | Self::ResumeAgent { chat_id, .. }
+            | Self::StopAgent { chat_id, .. }
+            | Self::SchedulePrompt { chat_id, .. } => (Some(chat_id), &[][..]),
+            Self::ReadChat { window } => (Some(&window.chat_id), &[][..]),
+            Self::SendMessage { recipients } => (None, recipients.as_slice()),
+            Self::ListChats { .. }
+            | Self::SearchTranscripts { .. }
+            | Self::TicketRead { .. }
+            | Self::TicketWrite { .. } => (None, &[][..]),
+        };
+        chat.into_iter()
+            .chain(recipients.iter().map(|receipt| &receipt.chat_id))
     }
 }
 
@@ -200,7 +269,7 @@ pub struct WorkflowPage {
     pub next_offset: Option<u32>,
 }
 
-impl WorkflowWorkspaceCall {
+impl<Id: PartialEq> WorkflowWorkspaceCall<Id> {
     pub fn action_id(&self) -> &'static str {
         match self {
             Self::ListChats { .. } => WORKFLOW_LIST_CHATS_ACTION_ID,
@@ -261,7 +330,7 @@ impl WorkflowWorkspaceCall {
         }
     }
 
-    pub fn accepts(&self, result: &WorkflowWorkspaceResult) -> bool {
+    pub fn accepts(&self, result: &WorkflowWorkspaceResult<Id>) -> bool {
         if !self.is_valid() {
             return false;
         }
@@ -427,6 +496,21 @@ mod tests {
     use serde_json::json;
 
     use super::*;
+
+    #[test]
+    fn simulated_chat_addresses_round_trip_only_in_evaluator_types() {
+        let intent = json!({"kind":"stopAgent","chatId":"sim:sim/1:1","turnId":"sim-turn:sim/1:1"});
+        let result = json!({"kind":"stopAgent","chatId":"sim:sim/1:1","turnId":"sim-turn:sim/1:1","outcome":"interrupt-requested"});
+        let simulated_call: WorkflowWorkspaceCall<WorkflowChatAddress> =
+            serde_json::from_value(intent.clone()).unwrap();
+        let simulated_result: WorkflowWorkspaceResult<WorkflowChatAddress> =
+            serde_json::from_value(result.clone()).unwrap();
+        assert!(simulated_call.accepts(&simulated_result));
+        assert_eq!(serde_json::to_value(simulated_call).unwrap(), intent);
+        assert_eq!(serde_json::to_value(simulated_result).unwrap(), result);
+        assert!(serde_json::from_value::<WorkflowWorkspaceCall>(intent).is_err());
+        assert!(serde_json::from_value::<WorkflowWorkspaceResult>(result).is_err());
+    }
 
     #[test]
     fn list_chat_receipt_round_trips_and_matches_only_its_page() {

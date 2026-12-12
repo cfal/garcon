@@ -8,7 +8,7 @@ use crate::chat_id::ChatId;
 use crate::chat_modes::{PermissionMode, ThinkingMode};
 use crate::request_json::RequestJson;
 use crate::script_permissions::ScriptPermissions;
-use crate::workflow_workspace::WorkflowWorkspaceResult;
+use crate::workflow_workspace::{WorkflowChatAddress, WorkflowWorkspaceResult};
 
 mod record_validation;
 
@@ -374,7 +374,7 @@ pub enum WorkflowObservation {
         due_at_ms: i64,
     },
     Workspace {
-        result: WorkflowWorkspaceResult,
+        result: WorkflowWorkspaceResult<WorkflowChatAddress>,
     },
     Failure {
         message: String,

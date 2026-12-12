@@ -99,6 +99,12 @@ admission. In simulation an `agentStarted` fixture produces synthetic IDs.
 
 When a simulation pauses on a workspace read, enter a synthetic result for that operation. Search evidence includes the index coverage and page bounds; a chat window includes the transcript view, ordered messages and truncation flag. The fixture form validates the result shape without reading any real chat. Use synthetic content in saved scenarios.
 
+Workspace fixtures can refer to a simulated chat returned earlier by the
+workflow. Copy its exact `sim:sim/...` address into the result's `chatId`
+field (or the corresponding window or recipient field). For an exact Stop,
+use the simulated turn ID returned for that same chat. Simulation rejects
+unissued addresses, and these addresses cannot name live chats.
+
 ## A V1 example
 
 The following complete entry uses ordinary Lua control flow and Garcon's action constructors. Loading a declaration performs no work. Defaults, including executor and permission mode, are resolved and shown before launch.

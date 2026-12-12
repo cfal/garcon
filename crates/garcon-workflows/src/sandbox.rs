@@ -1,9 +1,8 @@
 use std::cell::{Cell, RefCell};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
 use garcon_contract::{
-    chat_id::ChatId,
     chat_search::{
         CHAT_SEARCH_DEFAULT_PAGE_SIZE, CHAT_SEARCH_MAX_SNIPPETS_PER_CHAT, ChatSearchSort,
     },
@@ -11,7 +10,9 @@ use garcon_contract::{
     script::ScriptSchedule,
     ticket_commands::{TicketAction, TicketReadPayload, parse_ticket_mutation_payload},
     ticket_query::{parse_ticket_history_query, parse_ticket_list_query, parse_ticket_read_query},
-    workflow_workspace::{MAX_WORKFLOW_CHAT_PAGE, WorkflowWorkspaceCall},
+    workflow_workspace::{
+        MAX_WORKFLOW_CHAT_PAGE, SimulatedChatId, WorkflowChatAddress, WorkflowWorkspaceCall,
+    },
     workflows::{
         WORKFLOW_INPUT_JSON_MAX_BYTES, WorkflowActionKind, WorkflowData, WorkflowSourceRef,
         workflow_data_json, workflow_due_at_ms,
@@ -35,6 +36,7 @@ pub(crate) use garcon_script::budget::Termination;
 pub(crate) use garcon_script::sandbox::{error_message, root_error};
 const ACTION_METHODS: &str = "garcon.workflows.action_methods";
 const RUN_METHODS: &str = "garcon.workflows.run_methods";
+pub(crate) type WorkspaceCall = WorkflowWorkspaceCall<WorkflowChatAddress>;
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum Phase {
     Load,
@@ -97,7 +99,7 @@ pub(crate) enum Request {
         source: Option<WorkflowSourceRef>,
     },
     Workspace {
-        call: WorkflowWorkspaceCall,
+        call: WorkspaceCall,
         source: Option<WorkflowSourceRef>,
     },
 }
@@ -110,12 +112,43 @@ pub(crate) struct Host {
     program_bytes: Cell<usize>,
     phase: Cell<Phase>,
     request: RefCell<Option<Request>>,
+    simulated_chats: RefCell<BTreeMap<SimulatedChatId, BTreeSet<String>>>,
     pub(crate) declarations: RefCell<Declarations>,
     pub(crate) modules: RefCell<BTreeMap<String, Option<LuaValue>>>,
     pub(crate) env: RefCell<Option<Table>>,
 }
 
 impl Host {
+    pub(crate) fn issue_simulated_chat(&self, id: SimulatedChatId, turn: Option<String>) {
+        if self.domain == Domain::Simulation {
+            self.simulated_chats
+                .borrow_mut()
+                .entry(id)
+                .or_default()
+                .extend(turn);
+        }
+    }
+
+    fn accepts_workspace_address(&self, address: &WorkflowChatAddress) -> bool {
+        match address {
+            WorkflowChatAddress::Chat(_) => true,
+            WorkflowChatAddress::Simulated(id) => {
+                self.domain == Domain::Simulation && self.simulated_chats.borrow().contains_key(id)
+            }
+        }
+    }
+
+    fn chat_address(&self, value: &LuaValue) -> Option<WorkflowChatAddress> {
+        let LuaValue::String(chat) = value else {
+            return None;
+        };
+        if chat.as_bytes().len() > SimulatedChatId::MAX_BYTES {
+            return None;
+        }
+        let address = WorkflowChatAddress::parse(&chat.to_str().ok()?)?;
+        self.accepts_workspace_address(&address).then_some(address)
+    }
+
     pub(crate) fn termination(&self) -> Option<Termination> {
         self.budget.termination()
     }
@@ -262,6 +295,7 @@ impl Sandbox {
             program_bytes: Cell::new(0),
             phase: Cell::new(Phase::Load),
             request: RefCell::new(None),
+            simulated_chats: RefCell::default(),
             declarations: RefCell::new(Declarations::default()),
             modules: RefCell::new(BTreeMap::new()),
             env: RefCell::new(None),
@@ -405,13 +439,8 @@ fn capture_function(lua: &Lua, host: &Rc<Host>) -> mlua::Result<Function> {
                 "checkpoint" if !host.bundle.semantics_version().is_v1() => {
                     host.require_phase(lua, Phase::Run, "wf:checkpoint")?;
                     run_receiver(lua, &host, &receiver, "checkpoint")?;
-                    let chat_id = if let LuaValue::String(id) = &first {
-                        (id.as_bytes().len() <= 32)
-                            .then(|| id.to_str().ok().and_then(|text| ChatId::parse_str(&text).ok()))
-                            .flatten()
-                    } else {
-                        None
-                    }.ok_or_else(|| host.located(lua, "wf:checkpoint needs the chat_id of an existing conversation"))?;
+                    let chat_id = host.chat_address(&first).ok_or_else(|| host.located(lua,
+                        "wf:checkpoint needs the chat_id of an existing conversation or an issued simulated chat"))?;
                     Request::Workspace {
                         call: WorkflowWorkspaceCall::CaptureCheckpoint { chat_id },
                         source: host.source_ref(lua),
@@ -425,11 +454,7 @@ fn capture_function(lua: &Lua, host: &Rc<Host>) -> mlua::Result<Function> {
     )
 }
 
-fn capture_list_chats(
-    lua: &Lua,
-    host: &Host,
-    value: &LuaValue,
-) -> mlua::Result<WorkflowWorkspaceCall> {
+fn capture_list_chats(lua: &Lua, host: &Host, value: &LuaValue) -> mlua::Result<WorkspaceCall> {
     let mut options = host.convert_record(lua, value, "list_chats options")?;
     let argument = |field: &str| host.located(lua, format!("invalid list_chats {field}"));
     let filter = options
@@ -492,7 +517,7 @@ fn capture_workspace_read(
     method: &str,
     first: &LuaValue,
     second: &LuaValue,
-) -> mlua::Result<WorkflowWorkspaceCall> {
+) -> mlua::Result<WorkspaceCall> {
     let invalid = || host.located(lua, format!("invalid {method} arguments"));
     let LuaValue::String(text) = first else {
         return Err(invalid());
@@ -513,7 +538,7 @@ fn capture_workspace_read(
         }
         WorkflowWorkspaceCall::ReadChat {
             request: ReadChatRequest {
-                chat_id: ChatId::parse_str(&text).map_err(|_| invalid())?,
+                chat_id: host.chat_address(first).ok_or_else(invalid)?,
                 ordinal: opts.ordinal,
                 before: opts.before.unwrap_or(0),
                 after: opts.after.unwrap_or(0),
@@ -545,25 +570,38 @@ fn capture_send_message(
     host: &Host,
     recipients: &LuaValue,
     body: &LuaValue,
-) -> mlua::Result<WorkflowWorkspaceCall> {
+) -> mlua::Result<WorkspaceCall> {
     let invalid = || {
         host.located(
             lua,
             "send_message requires distinct chat IDs and a bounded nonempty message",
         )
     };
-    let recipients = match recipients {
-        LuaValue::String(chat) if chat.as_bytes().len() <= 32 => {
-            vec![ChatId::parse_str(&chat.to_str().map_err(|_| invalid())?).map_err(|_| invalid())?]
+    let recipients: Vec<WorkflowChatAddress> = match recipients {
+        LuaValue::String(_) => {
+            vec![host.chat_address(recipients).ok_or_else(invalid)?]
         }
         LuaValue::Table(_) => {
-            let ids = Converter::new(lua, Purpose::Data, &host.domain, 1024)
+            let max_bytes = match host.domain {
+                Domain::Simulation => {
+                    garcon_contract::garcon_commands::MAX_GARCON_MESSAGE_RECIPIENTS
+                        * (SimulatedChatId::MAX_BYTES + 4)
+                }
+                Domain::Live { .. } => 1024,
+            };
+            let ids = Converter::new(lua, Purpose::Data, &host.domain, max_bytes)
                 .value(recipients, 0)
                 .map_err(|_| invalid())?;
             serde_json::from_value(ids).map_err(|_| invalid())?
         }
         _ => return Err(invalid()),
     };
+    if !recipients
+        .iter()
+        .all(|id| host.accepts_workspace_address(id))
+    {
+        return Err(invalid());
+    }
     let LuaValue::String(body) = body else {
         return Err(invalid());
     };
@@ -583,16 +621,9 @@ fn capture_chat_control(
     method: &str,
     first: &LuaValue,
     second: &LuaValue,
-) -> mlua::Result<WorkflowWorkspaceCall> {
+) -> mlua::Result<WorkspaceCall> {
     let invalid = || host.located(lua, format!("invalid {method} arguments"));
-    let LuaValue::String(chat) = first else {
-        return Err(invalid());
-    };
-    if chat.as_bytes().len() > 32 {
-        return Err(invalid());
-    }
-    let chat_id =
-        ChatId::parse_str(&chat.to_str().map_err(|_| invalid())?).map_err(|_| invalid())?;
+    let chat_id = host.chat_address(first).ok_or_else(invalid)?;
     let call = if method == "resume_agent" {
         let LuaValue::String(prompt) = second else {
             return Err(invalid());
@@ -614,6 +645,15 @@ fn capture_chat_control(
             }
             _ => return Err(invalid()),
         };
+        if let (WorkflowChatAddress::Simulated(id), Some(turn)) = (&chat_id, &turn_id)
+            && !host
+                .simulated_chats
+                .borrow()
+                .get(id)
+                .is_some_and(|turns| turns.contains(turn))
+        {
+            return Err(invalid());
+        }
         WorkflowWorkspaceCall::StopAgent { chat_id, turn_id }
     };
     call.is_valid().then_some(call).ok_or_else(invalid)
@@ -624,7 +664,7 @@ fn capture_ticket(
     host: &Host,
     method: &str,
     options: &LuaValue,
-) -> mlua::Result<WorkflowWorkspaceCall> {
+) -> mlua::Result<WorkspaceCall> {
     let verb = method.trim_start_matches("tickets.");
     let action = TicketAction::from_wire(&verb.replace('_', "-"))
         .ok_or_else(|| host.located(lua, "Unknown workflow ticket operation"))?;
@@ -683,21 +723,14 @@ fn capture_schedule(
     host: &Host,
     first: &LuaValue,
     second: &LuaValue,
-) -> mlua::Result<WorkflowWorkspaceCall> {
+) -> mlua::Result<WorkspaceCall> {
     let invalid = || {
         host.located(
             lua,
             "schedule requires a chat ID, one due time or delay, and busy = 'skip'",
         )
     };
-    let LuaValue::String(chat) = first else {
-        return Err(invalid());
-    };
-    if chat.as_bytes().len() > 32 {
-        return Err(invalid());
-    }
-    let chat_id =
-        ChatId::parse_str(&chat.to_str().map_err(|_| invalid())?).map_err(|_| invalid())?;
+    let chat_id = host.chat_address(first).ok_or_else(invalid)?;
     let opts: ScheduleOptions = serde_json::from_value(serde_json::Value::Object(
         host.convert_record(lua, second, "schedule options")?
             .into_iter()

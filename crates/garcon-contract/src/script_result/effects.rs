@@ -86,8 +86,8 @@ pub enum ScriptMessageEffectStatus {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct ScriptMessageEffect {
-    pub chat_id: ChatId,
+pub struct ScriptMessageEffect<Id = ChatId> {
+    pub chat_id: Id,
     pub status: ScriptMessageEffectStatus,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reason: Option<String>,

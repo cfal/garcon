@@ -221,7 +221,7 @@ fn search_transcripts<'de, D: Deserializer<'de>>(
         .ok_or_else(|| serde::de::Error::custom("invalid script transcript search"))
 }
 
-pub fn accepts_script_read(input: &crate::workspace_reads::ReadChatRequest) -> bool {
+pub fn accepts_script_read<Id>(input: &crate::workspace_reads::ReadChatRequest<Id>) -> bool {
     use crate::workspace_reads::READ_CHAT_MAX_CONTEXT;
     input.included_categories.is_empty()
         && input.transcript_view_id.as_ref().is_none_or(|view| {

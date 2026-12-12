@@ -145,8 +145,8 @@ pub const READ_CHAT_PATH: &str = "/api/v1/chats/read-window";
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct ReadChatRequest {
-    pub chat_id: ChatId,
+pub struct ReadChatRequest<Id = ChatId> {
+    pub chat_id: Id,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub ordinal: Option<u64>,
     #[serde(default)]
@@ -162,16 +162,20 @@ pub struct ReadChatRequest {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", try_from = "ReadChatWindowInput")]
-pub struct ReadChatWindow {
-    pub chat_id: ChatId,
+#[serde(
+    rename_all = "camelCase",
+    try_from = "ReadChatWindowInput<Id>",
+    bound(deserialize = "Id: Deserialize<'de>")
+)]
+pub struct ReadChatWindow<Id = ChatId> {
+    pub chat_id: Id,
     pub transcript_view_id: String,
     pub messages: Vec<TranscriptMessage>,
     pub truncated: bool,
 }
 
-impl ReadChatWindow {
-    pub fn matches_request(&self, request: &ReadChatRequest) -> bool {
+impl<Id: PartialEq> ReadChatWindow<Id> {
+    pub fn matches_request(&self, request: &ReadChatRequest<Id>) -> bool {
         let mut before = 0;
         let mut after = 0;
         let mut anchor = false;
@@ -207,17 +211,17 @@ impl ReadChatWindow {
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-struct ReadChatWindowInput {
-    chat_id: ChatId,
+struct ReadChatWindowInput<Id> {
+    chat_id: Id,
     transcript_view_id: String,
     messages: garcon_js::json::Opaque,
     truncated: bool,
 }
 
-impl TryFrom<ReadChatWindowInput> for ReadChatWindow {
+impl<Id> TryFrom<ReadChatWindowInput<Id>> for ReadChatWindow<Id> {
     type Error = InvalidHistoryPage;
 
-    fn try_from(input: ReadChatWindowInput) -> Result<Self, Self::Error> {
+    fn try_from(input: ReadChatWindowInput<Id>) -> Result<Self, Self::Error> {
         let invalid = || InvalidHistoryPage::Field("window".into());
         if input.transcript_view_id.is_empty()
             || input.transcript_view_id.len() > 512

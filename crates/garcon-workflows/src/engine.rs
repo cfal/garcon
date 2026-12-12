@@ -4,8 +4,8 @@ use std::rc::Rc;
 use garcon_contract::garcon_workflow_signal::{WORKFLOW_SIGNAL_KEY_MAX_BYTES, is_item_key};
 use garcon_contract::script::script_fits_encoded;
 use garcon_contract::workflow_workspace::{
-    MAX_WORKFLOW_WORKSPACE_RESULT_BYTES, WORKFLOW_CAPTURE_CHECKPOINT_ACTION_ID,
-    WorkflowScheduleOutcome, WorkflowTicketReadResult, WorkflowWorkspaceCall,
+    MAX_WORKFLOW_WORKSPACE_RESULT_BYTES, SimulatedChatId, WORKFLOW_CAPTURE_CHECKPOINT_ACTION_ID,
+    WorkflowChatAddress, WorkflowScheduleOutcome, WorkflowTicketReadResult, WorkflowWorkspaceCall,
     WorkflowWorkspaceResult,
 };
 use garcon_contract::workflows::{
@@ -271,6 +271,25 @@ fn observation_kind(observation: &WorkflowObservation) -> WorkflowObservationKin
         WorkflowObservation::Unknown { .. } => WorkflowObservationKind::Unknown,
         WorkflowObservation::Stopped { .. } => WorkflowObservationKind::Stopped,
     }
+}
+
+fn simulated_chat(operation_id: &str, attempt: u32) -> Result<SimulatedChatId, Rejection> {
+    let address = format!("sim:{operation_id}:{attempt}");
+    let address = if address.len() <= SimulatedChatId::MAX_BYTES {
+        address
+    } else {
+        let digest = crate::canonical::sha256(operation_id.as_bytes());
+        format!(
+            "sim:sim/hash:{}:{attempt}",
+            digest.trim_start_matches("sha256:")
+        )
+    };
+    SimulatedChatId::parse(&address).ok_or_else(|| {
+        Rejection::new(
+            DiagnosticCode::ObservationRejected,
+            "Invalid simulated chat identity.",
+        )
+    })
 }
 
 fn workspace_list_value(
@@ -1284,9 +1303,9 @@ impl Engine {
                 self.complete_host_operation(index, attempt, Value::Null)
             }
             WorkflowObservation::Workspace { result } => {
-                let call: WorkflowWorkspaceCall = serde_json::from_value(record_value(
-                    &self.ops[index].request.data,
-                ))
+                let call: WorkflowWorkspaceCall<WorkflowChatAddress> = serde_json::from_value(
+                    record_value(&self.ops[index].request.data),
+                )
                 .map_err(|_| {
                     Rejection::new(
                         DiagnosticCode::ObservationRejected,
@@ -1391,6 +1410,11 @@ impl Engine {
                                 DiagnosticCode::ObservationRejected,
                                 "A resumed turn cannot carry a checkpoint.",
                             ));
+                        }
+                        if let WorkflowChatAddress::Simulated(id) = chat_id {
+                            self.sandbox
+                                .host
+                                .issue_simulated_chat(id.clone(), turn_id.clone());
                         }
                         self.complete_host_operation(
                             index,
@@ -1518,16 +1542,20 @@ impl Engine {
                 }
             }
             WorkflowObservation::AgentStarted {} => {
+                let mut simulated = None;
                 let names = match (&self.domain, &entry.agent_chat_id, &entry.admitted_turn_id) {
                     (Domain::Live { .. }, Some(chat), Some(turn))
                         if !turn.is_empty() && turn.len() <= 512 =>
                     {
                         (chat.to_string(), turn.clone())
                     }
-                    (Domain::Simulation, None, None) => (
-                        format!("sim:{id}:{attempt}"),
-                        format!("sim-turn:{id}:{attempt}"),
-                    ),
+                    (Domain::Simulation, None, None) => {
+                        let chat = simulated_chat(&id, attempt)?;
+                        let turn = format!("sim-turn:{}", chat.as_str().trim_start_matches("sim:"));
+                        let names = (chat.as_str().to_owned(), turn.clone());
+                        simulated = Some((chat, turn));
+                        names
+                    }
                     _ => {
                         return Err(Rejection::new(
                             DiagnosticCode::ObservationRejected,
@@ -1541,6 +1569,9 @@ impl Engine {
                         "An admitted turn cannot supply a settled checkpoint.",
                     ));
                 }
+                if let Some((chat, turn)) = simulated {
+                    self.sandbox.host.issue_simulated_chat(chat, Some(turn));
+                }
                 self.complete_host_operation(
                     index,
                     attempt,
@@ -1548,7 +1579,7 @@ impl Engine {
                 )
             }
             WorkflowObservation::Agent { text } => {
-                let simulated;
+                let mut simulated = None;
                 let output = match (
                     self.sandbox.host.bundle.semantics_version().is_v1(),
                     &self.domain,
@@ -1561,13 +1592,10 @@ impl Engine {
                             chat_id: chat_id.as_str(),
                         }
                     }
-                    (false, Domain::Simulation, None) => {
-                        simulated = format!("sim:{id}:{attempt}");
-                        SuccessfulOutput::AgentWithChat {
-                            text,
-                            chat_id: &simulated,
-                        }
-                    }
+                    (false, Domain::Simulation, None) => SuccessfulOutput::AgentWithChat {
+                        text,
+                        chat_id: simulated.insert(simulated_chat(&id, attempt)?).as_str(),
+                    },
                     _ => {
                         return Err(Rejection::new(
                             DiagnosticCode::ObservationRejected,
@@ -1578,7 +1606,13 @@ impl Engine {
                     }
                 };
                 match output.bounded_result(self.limits.max_value_bytes) {
-                    Ok(result) => self.apply_agent(index, attempt, result, entry),
+                    Ok(result) => {
+                        self.apply_agent(index, attempt, result, entry)?;
+                        if let Some(chat) = simulated {
+                            self.sandbox.host.issue_simulated_chat(chat, None);
+                        }
+                        Ok(())
+                    }
                     Err(reason) => {
                         self.settle_problem(
                             index,
