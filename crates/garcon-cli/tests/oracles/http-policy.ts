@@ -4,6 +4,10 @@ import { tmpdir } from 'node:os';
 import { createServer as createLocalServer, type Socket } from 'node:net';
 import { join } from 'node:path';
 import { cliRuntimeFile } from '../../../../contract/cli-runtime-paths.ts';
+import { matchesChatFilter, parseChatFilterQuery } from '../../../../contract/chat-filter-query.ts';
+import type { ChatListEntry, ChatListResponse } from '../../../../contract/chat-list.ts';
+import type { ChatMessage } from '../../../../contract/chat-types.ts';
+import { transcriptEntryCategoryForMessage, type TranscriptEntryOptionalCategory } from '../../../../contract/transcript-entry-categories.ts';
 import { runtimeProofPayload } from '../../../../contract/server-runtime.ts';
 import { newChatDefinition, scheduleDefinition, scheduleId, schedulePrompt, scheduleSnapshot } from './schedule-fixtures.ts';
 import extra from '../fixtures/http-policy-extra.json';
@@ -17,6 +21,9 @@ import { startPolicyIpc, type PolicyWireRequest } from './ipc-policy-transport.t
 const rustBinary = process.argv[2];
 const rustHarness = process.argv[3];
 if (!rustBinary || !rustHarness) throw new Error('Expected the native CLI and IPC test binaries');
+const childEnvironment = { ...process.env };
+delete childEnvironment.GARCON_RUNTIME;
+delete childEnvironment.GARCON_CONFIG_DIR;
 
 type Observation = Awaited<ReturnType<typeof run>>;
 const reference = new Map<string, Observation[]>();
@@ -99,6 +106,61 @@ let mode = 'proxy';
 type TargetRequest = {
   path: string; query: string; bearer: string | null; instance: string | null; method: string; body: string;
 };
+type CatalogRequest = { filter: string; offset: number; limit: number };
+type SearchPageRequest = CatalogRequest & { query: string; sort: string; snippetLimit: number };
+type ReadWindowRequest = {
+  chatId: string; ordinal: number; before: number; after: number;
+  includedCategories: TranscriptEntryOptionalCategory[]; transcriptViewId?: string;
+};
+
+function matchingChats(filter: string): ChatListEntry[] {
+  const { spec } = parseChatFilterQuery(filter);
+  return searchCatalog(mode, chatCatalog as ChatListResponse).sessions.filter(chat => matchesChatFilter({
+    ...chat, ...chat.activity, firstMessage: chat.preview.firstMessage, lastMessage: chat.preview.lastMessage,
+  }, spec));
+}
+
+function catalogItem(chat: ChatListEntry) {
+  const { id, executorId, parentChatId, lineage, title, projectPath, agentId, model, apiProviderId, modelEndpointId,
+    tags, activity, isPinned, isArchived, isProcessing, isUnread } = chat;
+  return { chatId: id, executorId: executorId ?? 'local', parentChatId, lineage, title, projectPath, agentId, model,
+    providerId: apiProviderId ?? null, endpointId: modelEndpointId ?? null, tags,
+    createdAt: activity.createdAt, lastActivityAt: activity.lastActivityAt, isPinned, isArchived, isProcessing, isUnread };
+}
+
+function checkWorkspaceRead(actual: Observation, original: Observation, path: string, body: object, stderr = original.stderr) {
+  const [context, request] = actual.targetRequests;
+  deepStrictEqual(actual.targetRequests.length, 2, `Expected one discovery and one application request in ${mode}`);
+  deepStrictEqual(context, { path: '/api/v1/cli/context', query: '', bearer: null, instance: null, method: 'GET', body: '' });
+  deepStrictEqual(request && { ...request, body: JSON.parse(request.body) },
+    { path, query: '', bearer: null, instance: instanceId, method: 'POST', body }, `Unexpected application request in ${mode}`);
+  deepStrictEqual({ ...actual, targetRequests: [] }, { ...original, stderr, targetRequests: [] }, `Workspace read output mismatch in ${mode}`);
+}
+
+function expectedReadWindow(ordinal: number, before = 5, after = 5, includedCategories: TranscriptEntryOptionalCategory[] = [],
+  transcriptViewId?: string): ReadWindowRequest {
+  return { chatId, ordinal, before, after, includedCategories, ...(transcriptViewId !== undefined && { transcriptViewId }) };
+}
+
+const expectedWindows: Record<string, ReadWindowRequest> = {
+  'read-json': expectedReadWindow(1), 'read-human': expectedReadWindow(1),
+  'read-paginated': expectedReadWindow(201), 'read-sparse': expectedReadWindow(1, 0, 1),
+  'read-tool-calls': expectedReadWindow(4, 5, 5, ['tool-calls']),
+  'read-tool-results': expectedReadWindow(5, 5, 5, ['tool-results']),
+  'read-filtered-anchor': expectedReadWindow(2), 'read-retained-anchor': expectedReadWindow(2, 5, 5, ['reasoning']),
+  'read-stale': expectedReadWindow(1, 5, 5, [], 'old'), 'read-degraded': expectedReadWindow(1),
+  'read-not-imported': expectedReadWindow(1), 'read-wrong-view': expectedReadWindow(1, 5, 5, [], 'synthetic-view'),
+};
+
+function expectedSearch(original: Observation): SearchPageRequest {
+  const legacy = original.targetRequests.find(({ path }) => path === '/api/v1/chats/search');
+  const { query, offset, limit, snippetLimit, sort } = legacy ? JSON.parse(legacy.body)
+    : { query: 'synthetic', offset: 0, limit: 20, snippetLimit: 3, sort: 'relevance' };
+  const filter = mode === 'search-filter' ? `id:${chatId}` : mode === 'search-parent-dates'
+    ? 'parent:1785337200123457 created-before:2026-09-02 updated-after:2026-09-02'
+    : mode === 'search-candidate-limit' ? 'project:/garcon' : '';
+  return { query, offset, limit, snippetLimit, sort, filter };
+}
 let targetRequests: TargetRequest[] = [];
 let redirected = 0;
 let proxyRequests = 0;
@@ -229,22 +291,38 @@ async function handlePolicyRequest(request: Request, ipc?: { role: 'controller' 
         return Response.json({ success: true, settings: { ...settings, features: mode === 'search-bad-enable' ? undefined : features } });
       }
       return Response.json(settings);
-    case '/api/v1/chats':
-      return Response.json(mode === 'chats-malformed' ? { ...chatCatalog, total: chatCatalog.total + 1 } : searchCatalog(mode, chatCatalog));
-    case '/api/v1/chats/search': {
+    case '/api/v1/chats/catalog': {
+      if (request.method !== 'POST') return new Response(null, { status: 405 });
+      const { filter, offset, limit }: CatalogRequest = JSON.parse(body);
+      const candidates = matchingChats(filter).sort((a, b) =>
+        String(b.activity.lastActivityAt).localeCompare(String(a.activity.lastActivityAt)) || a.id.localeCompare(b.id));
+      const nextOffset = offset + limit < candidates.length ? offset + limit : undefined;
+      return Response.json({ chats: candidates.slice(offset, offset + limit).map(catalogItem),
+        page: { offset: mode === 'chats-malformed' ? offset + 1 : offset, limit,
+          total: candidates.length, hasMore: nextOffset !== undefined, nextOffset } });
+    }
+    case '/api/v1/chats/search-page': {
+      if (request.method !== 'POST') return new Response(null, { status: 405 });
       if (mode === 'search-disabled') return Response.json({ error: 'Synthetic disabled', errorCode: 'TRANSCRIPT_SEARCH_DISABLED' }, { status: 409 });
       if (mode === 'search-timeout') return Response.json({ error: 'Synthetic timeout', errorCode: 'SEARCH_TIMEOUT' }, { status: 503 });
       if (mode === 'search-unavailable') return Response.json({ error: 'Synthetic unavailable', errorCode: 'SEARCH_INDEX_UNAVAILABLE', retryable: true }, { status: 503 });
       if (mode === 'search-validation') return Response.json({ error: 'Synthetic validation', errorCode: 'VALIDATION_FAILED' }, { status: 400 });
-      const { query, offset, limit, snippetLimit } = JSON.parse(body);
+      const { query, filter, offset, limit, snippetLimit }: SearchPageRequest = JSON.parse(body);
+      const candidates = matchingChats(filter);
+      if (candidates.length > 10_000) return Response.json({
+        error: `chat filter selected ${candidates.length} chats; narrow it to 10000 or fewer`, errorCode: 'VALIDATION_FAILED',
+      }, { status: 400 });
       const outOfRange = mode === 'search-offset';
-      return Response.json(searchFixture(mode, { query: mode === 'search-wrong-query' ? 'different' : query, mode: 'page', snippetLimit, results: outOfRange ? [] : [{
+      const search = searchFixture(mode, { query: mode === 'search-wrong-query' ? 'different' : query, mode: 'page', snippetLimit, results: outOfRange ? [] : [{
         chatId, transcriptViewId: 'synthetic-view', score: 1, matchedMessageCount: 1,
         snippets: [{ ordinal: 2, role: 'assistant', timestamp: startedAt, text: 'Synthetic\n search result' }],
       }], page: { offset: mode === 'search-wrong-offset' ? offset + 1 : offset, limit, total: 1, hasMore: false, nextOffset: null },
         index: { indexedChatCount: 1, pendingChatCount: outOfRange ? 0 : 1, failedChatCount: 0, unindexedChatCount: 0,
           unsupportedChatCount: 0, resultsTruncated: false, failedChats: [], failedChatsOmittedCount: 0 },
-        removedStaleResultCount: 0 }));
+        removedStaleResultCount: 0 });
+      const hitIds = new Set(search.results.map(hit => hit.chatId));
+      return Response.json({ search, candidateChatCount: candidates.length,
+        metadata: candidates.filter(chat => hitIds.has(chat.id)).map(catalogItem) });
     }
     case '/api/v1/chats/search/status':
       return Response.json(mode === 'search-bad-status' ? { ...searchStatus, queryStats: {} } : searchStatus);
@@ -552,22 +630,27 @@ async function handlePolicyRequest(request: Request, ipc?: { role: 'controller' 
       if (mode === 'ticket-conflict') return Response.json({ error: unsafeTitle, errorCode: 'TICKET_REVISION_CONFLICT' }, { status: 409 });
       return Response.json({ success: true, ...ticketVersion, storeId: mode === 'ticket-wrong-store' ? ticketRequest : ticketStore,
         ticket: mode === 'ticket-wrong-target' ? { ...ticket, id: 'G-2', number: 2 } : ticket });
-    case '/api/v1/chats/messages': {
+    case '/api/v1/chats/read-window': {
+      if (request.method !== 'POST') return new Response(null, { status: 405 });
       if (mode === 'read-stale') return Response.json({ error: 'Synthetic stale view', errorCode: 'STALE_TRANSCRIPT_VIEW' }, { status: 409 });
-      if (mode === 'read-degraded') return Response.json({ historyState: { kind: 'degraded', errorCode: 'TRANSCRIPT_UNAVAILABLE', retryable: true }, chatId, messages: [] });
-      if (mode === 'read-not-imported') return Response.json({ historyState: { kind: 'degraded', errorCode: 'CARRYOVER_NOT_IMPORTED', retryable: false, message: 'This chat has earlier history that this release cannot import. Open it once with Garcon 0.4.2 to import it.' }, chatId, messages: [] });
+      if (mode === 'read-degraded') return Response.json({ error: 'transcript history is unavailable (TRANSCRIPT_UNAVAILABLE, retryable: yes)', errorCode: 'TRANSCRIPT_UNAVAILABLE', retryable: true }, { status: 422 });
+      if (mode === 'read-not-imported') return Response.json({ error: 'transcript history is unavailable (CARRYOVER_NOT_IMPORTED, retryable: no): This chat has earlier history that this release cannot import. Open it once with Garcon 0.4.2 to import it.', errorCode: 'TRANSCRIPT_UNAVAILABLE', retryable: false }, { status: 422 });
       const rows = mode === 'read-paginated' ? paginatedMessages : mode === 'read-sparse' ? sparseMessages
         : mode === 'read-tool-results' || mode === 'read-tool-calls' || mode.startsWith('search-role-') ? toolMessages : messages;
-      const limit = Number(url.searchParams.get('limit'));
-      const lastOrdinal = rows.at(-1)?.ordinal ?? 0;
-      const before = Math.min(Number(url.searchParams.get('beforeOrdinal') ?? lastOrdinal + 1), lastOrdinal + 1);
-      const lower = Math.max(1, before - limit);
-      const page = rows.filter((entry) => entry.ordinal >= lower && entry.ordinal < before);
-      const oldest = page[0]?.ordinal ?? 0;
-      return Response.json({ historyState: { kind: 'complete' }, chatId, messages: page, resendCandidates: [],
-        transcriptViewId: mode === 'read-wrong-view' ? 'other-view' : 'synthetic-view',
-        lastOrdinal, pageOldestOrdinal: oldest, pageNewestOrdinal: before - 1,
-        nextBeforeOrdinal: lower > 1 ? lower : null, hasMore: lower > 1, limit });
+      const { ordinal, before, after, includedCategories }: ReadWindowRequest = JSON.parse(body);
+      const visible = rows.filter(({ message }) => {
+        const category = transcriptEntryCategoryForMessage(message as ChatMessage);
+        return category === 'conversation' || includedCategories.includes(category);
+      });
+      const anchor = visible.findIndex(row => row.ordinal === ordinal);
+      if (anchor < 0) {
+        const row = rows.find(row => row.ordinal === ordinal);
+        const category = row && transcriptEntryCategoryForMessage(row.message as ChatMessage);
+        return Response.json({ error: category ? `anchor ordinal ${ordinal} is ${category}; rerun with --include ${category}`
+          : `no presented transcript message exists at ordinal ${ordinal}`, errorCode: 'VALIDATION_FAILED' }, { status: 400 });
+      }
+      return Response.json({ chatId, transcriptViewId: mode === 'read-wrong-view' ? 'other-view' : 'synthetic-view',
+        messages: visible.slice(Math.max(0, anchor - before), anchor + after + 1), truncated: false });
     }
     case '/api/v1/chats/turn-receipt': {
       if (mode === 'receipt-errors') {
@@ -1139,7 +1222,11 @@ try {
     }
     if (rust) {
       const actual = await observe([...rust, ...args]);
-      if (!sameApplication(actual, original)) {
+      const window = expectedWindows[mode];
+      if (window) {
+        checkWorkspaceRead(actual, original, '/api/v1/chats/read-window', window,
+          mode === 'read-wrong-view' ? 'chat read: server returned an invalid chat read window\n' : original.stderr);
+      } else if (!sameApplication(actual, original)) {
         throw new Error(`Read or document mismatch: ${JSON.stringify({ expected: original, actual })}`);
       }
     }
@@ -1560,7 +1647,14 @@ try {
     }
     if (rust) {
       const actual = await run([...rust, ...args]);
-      if (!sameApplication(actual, original)) {
+      if (args[0] === 'search') {
+        checkWorkspaceRead(actual, original, '/api/v1/chats/search-page', expectedSearch(original),
+          ['search-wrong-offset', 'search-wrong-query'].includes(mode)
+            ? 'chat search: server returned an invalid filtered search page\n' : original.stderr);
+      } else if (args[0] === 'chats') {
+        checkWorkspaceRead(actual, original, '/api/v1/chats/catalog', { filter: mode === 'chats-json' ? `id:${chatId}` : '', offset: 0, limit: 50 },
+          mode === 'chats-malformed' ? 'chat discovery: server returned an invalid chat catalog page\n' : original.stderr);
+      } else if (!sameApplication(actual, original)) {
         throw new Error(`Chat operation mismatch: ${JSON.stringify({ expected: original, actual })}`);
       }
     }
@@ -1593,9 +1687,7 @@ try {
     if (original.status !== 0 || hint !== expectedHint) throw new Error(`Unexpected search read hint: ${JSON.stringify(original)}`);
     if (rustBinary) {
       const actual = await run([rustBinary, ...args]);
-      if (!sameApplication(actual, original)) {
-        throw new Error(`Search read hint mismatch: ${JSON.stringify({ expected: original, actual })}`);
-      }
+      checkWorkspaceRead(actual, original, '/api/v1/chats/search-page', expectedSearch(original));
     }
     if (role === 'assistant' || role === 'tool') {
       const readArgs = [...connection, 'read', chatId, executor ? '4' : '2', '--transcript-view-id', 'synthetic-view',
@@ -1606,9 +1698,8 @@ try {
       }
       if (rustBinary) {
         const actual = await run([rustBinary, ...readArgs]);
-        if (!sameApplication(actual, original)) {
-          throw new Error(`Search anchor mismatch: ${JSON.stringify({ expected: original, actual })}`);
-        }
+        checkWorkspaceRead(actual, original, '/api/v1/chats/read-window', expectedReadWindow(executor ? 4 : 2, 5, 5,
+          executor ? ['tool-calls', 'tool-results', 'permissions'] : ['reasoning'], 'synthetic-view'));
       }
     }
   }
@@ -1767,7 +1858,7 @@ async function observeMaintenanceDeadline(command: string[], harness: string) {
   try {
     const child = Bun.spawn([
       ...command, '--config-dir', workspace, '--runtime', 'controller', 'transcript-search', 'enable', '--json',
-    ], { stdout: 'pipe', stderr: 'pipe', stdin: 'ignore' });
+    ], { env: childEnvironment, stdout: 'pipe', stderr: 'pipe', stdin: 'ignore' });
     const [stdout, stderr, status] = await Promise.all([
       new Response(child.stdout).text(), new Response(child.stderr).text(), child.exited,
     ]);
@@ -1802,7 +1893,7 @@ async function run(args: string[]) {
   const poisonProxy = mode === 'proxy' || mode === 'no-proxy' || mode === 'gateway-proxy' || native && mode === 'gateway-denied';
   const proxyUrl = poisonProxy ? proxy.url.origin : '';
   const noProxy = mode === 'no-proxy' ? '127.0.0.1' : '';
-  const env = { ...process.env, HTTP_PROXY: proxyUrl, http_proxy: proxyUrl,
+  const env = { ...childEnvironment, HTTP_PROXY: proxyUrl, http_proxy: proxyUrl,
     HTTPS_PROXY: proxyUrl, https_proxy: proxyUrl, ALL_PROXY: proxyUrl, all_proxy: proxyUrl, NO_PROXY: noProxy, no_proxy: noProxy };
   const child = Bun.spawn(args, {
     env, stdout: 'pipe', stderr: 'pipe', stdin: mode === 'ticket-stdin' ? new Blob(['Synthetic stdin'])
@@ -1947,7 +2038,7 @@ async function interruptAtRequest(argv: string[], path: string, method: string) 
   const entered = Promise.withResolvers<void>();
   const release = Promise.withResolvers<void>();
   hold = { path, method, entered: entered.resolve, wait: release.promise };
-  const child = Bun.spawn(argv, { stdout: 'pipe', stderr: 'pipe', stdin: 'ignore' });
+  const child = Bun.spawn(argv, { env: childEnvironment, stdout: 'pipe', stderr: 'pipe', stdin: 'ignore' });
   const completed = Promise.all([new Response(child.stdout).text(), new Response(child.stderr).text(), child.exited]);
   const deadline = Promise.withResolvers<never>();
   const timer = setTimeout(() => deadline.reject(new Error(`Timed out interrupting ${method} ${path}`)), 5_000);
@@ -1969,7 +2060,7 @@ async function interruptAtRequest(argv: string[], path: string, method: string) 
 }
 
 async function interruptStdin(args: string[]) {
-  const child = Bun.spawn(args, { stdout: 'pipe', stderr: 'pipe', stdin: 'pipe' });
+  const child = Bun.spawn(args, { env: childEnvironment, stdout: 'pipe', stderr: 'pipe', stdin: 'pipe' });
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
     child.stdin.write('Unfinished synthetic prompt');
