@@ -1,4 +1,4 @@
-pub const WORKFLOW_SCHEMA_VERSION: i64 = 1;
+pub const WORKFLOW_SCHEMA_VERSION: i64 = 2;
 pub const MAX_ID_BYTES: usize = 256;
 pub const MAX_NAME_BYTES: usize = 512;
 pub const MAX_REASON_BYTES: usize = 4 * 1024;

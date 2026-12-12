@@ -19,7 +19,7 @@ use super::{
     errors::{Fault, FaultResult, WorkflowResult, WorkflowStoreError},
     limits::WORKFLOW_SCHEMA_VERSION,
     records::{AttemptRef, AttemptReservation, JournalEventKind, OpenedJournal, RunReferences},
-    schema::WORKFLOW_SCHEMA_V1,
+    schema::{WORKFLOW_SCHEMA_V1, expected_schema, upgrade_to_v2},
 };
 
 pub const WORKFLOW_DATABASE_FILE: &str = "workflow-journal.sqlite";
@@ -396,20 +396,30 @@ fn open(
         if count != 0 {
             return Err("Unrecognized workflow database.".into());
         }
-    } else if version == WORKFLOW_SCHEMA_VERSION {
-        require_schema(&database)?;
+    } else if matches!(version, 1 | WORKFLOW_SCHEMA_VERSION) {
+        require_schema(&database, version)?;
+        require_integrity(&database)?;
     } else {
         return Err("Unsupported workflow database version.".into());
     }
     configure_durable_sqlite(&database)?;
-    if version == 0 {
+    if version < WORKFLOW_SCHEMA_VERSION {
+        database.execute_batch("PRAGMA foreign_keys=OFF; PRAGMA legacy_alter_table=ON;")?;
         let tx = Transaction::new_unchecked(&database, TransactionBehavior::Immediate)?;
-        tx.execute_batch(&WORKFLOW_SCHEMA_V1.join(";\n"))?;
-        tx.execute(
-            "INSERT INTO workflow_meta VALUES (1, ?, 0)",
-            [uuid::Uuid::new_v4().to_string()],
-        )?;
+        if version == 0 {
+            tx.execute_batch(&WORKFLOW_SCHEMA_V1.join(";\n"))?;
+            tx.execute(
+                "INSERT INTO workflow_meta VALUES (1, ?, 0)",
+                [uuid::Uuid::new_v4().to_string()],
+            )?;
+        } else {
+            require_schema(&tx, version)?;
+        }
+        upgrade_to_v2(&tx)?;
+        require_schema(&tx, WORKFLOW_SCHEMA_VERSION)?;
+        require_integrity(&tx)?;
         tx.commit()?;
+        database.execute_batch("PRAGMA legacy_alter_table=OFF; PRAGMA foreign_keys=ON;")?;
     }
     let store_id = database.query_row(
         "SELECT store_id FROM workflow_meta WHERE singleton = 1",
@@ -420,13 +430,7 @@ fn open(
     Ok((database, store_id))
 }
 
-fn require_schema(database: &Connection) -> StoreResult<()> {
-    let mut expected: Vec<_> = WORKFLOW_SCHEMA_V1
-        .iter()
-        .copied()
-        .filter(|sql| sql.starts_with("CREATE "))
-        .collect();
-    expected.sort();
+fn require_schema(database: &Connection, version: i64) -> StoreResult<()> {
     let mut statement = database.prepare(
         "SELECT sql FROM sqlite_schema WHERE name NOT LIKE 'sqlite_%' AND sql IS NOT NULL",
     )?;
@@ -434,11 +438,15 @@ fn require_schema(database: &Connection) -> StoreResult<()> {
         .query_map([], |row| row.get(0))?
         .collect::<rusqlite::Result<_>>()?;
     actual.sort();
-    if !actual.iter().map(|sql| sql.trim()).eq(expected) {
+    if actual != expected_schema(version) {
         return Err("Unrecognized workflow schema.".into());
     }
+    Ok(())
+}
+
+fn require_integrity(database: &Connection) -> StoreResult<()> {
     let integrity: String = database.query_row("PRAGMA quick_check(1)", [], |row| row.get(0))?;
-    if integrity != "ok" {
+    if integrity != "ok" || database.prepare("PRAGMA foreign_key_check")?.exists([])? {
         return Err("Invalid workflow database integrity.".into());
     }
     Ok(())

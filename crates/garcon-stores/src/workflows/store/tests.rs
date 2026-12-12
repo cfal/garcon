@@ -69,8 +69,15 @@ fn retained_rows(database: &Connection) -> Vec<Vec<Vec<Value>>> {
     ]
     .into_iter()
     .map(|table| {
+        let columns = if table == "workflow_runs" {
+            "sequence, id, name, status, definition_id, revision, bundle_digest, snapshot_version,
+             evaluator_version, snapshot_json, journal_version, journal_bytes, last_event,
+             terminal_json, stopped_json, abandoned_json, archived_json, archived, created_at, updated_at"
+        } else {
+            "*"
+        };
         let mut statement = database
-            .prepare(&format!("SELECT * FROM {table} ORDER BY 1, 2"))
+            .prepare(&format!("SELECT {columns} FROM {table} ORDER BY 1, 2"))
             .unwrap();
         let columns = statement.column_count();
         statement
@@ -96,6 +103,20 @@ fn opening_v1_retains_all_evidence_and_sequence_counters() {
         assert_eq!(retained_rows(&database), before);
         assert_eq!(
             database
+                .query_row("PRAGMA user_version", [], |row| row.get::<_, u32>(0))
+                .unwrap(),
+            2
+        );
+        assert_eq!(
+            database
+                .query_row("SELECT origin_kind FROM workflow_runs", [], |row| {
+                    row.get::<_, String>(0)
+                })
+                .unwrap(),
+            "manual"
+        );
+        assert_eq!(
+            database
                 .query_row("SELECT count(*) FROM pragma_foreign_key_check", [], |row| {
                     row.get::<_, u32>(0)
                 })
@@ -103,6 +124,20 @@ fn opening_v1_retains_all_evidence_and_sequence_counters() {
             0
         );
     }
+}
+
+#[test]
+fn a_v1_foreign_key_violation_is_refused_without_changes() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("fixture.sqlite");
+    let database = seed_v1(&path);
+    database
+        .execute_batch("PRAGMA foreign_keys=OFF; DELETE FROM workflow_checkpoints;")
+        .unwrap();
+    drop(database);
+    let before = std::fs::read(&path).unwrap();
+    assert!(open(&path, None).is_err());
+    assert_eq!(std::fs::read(&path).unwrap(), before);
 }
 
 #[test]
