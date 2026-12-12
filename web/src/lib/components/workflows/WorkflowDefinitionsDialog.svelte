@@ -1,12 +1,7 @@
 <script lang="ts">
 	import { onMount, untrack } from 'svelte';
 	import * as Dialog from '$lib/components/ui/dialog';
-	import {
-		getWorkflowBundle,
-		getWorkflowDefinition,
-		listWorkflowDefinitions,
-		validateWorkflow,
-	} from '$lib/api/workflows.js';
+	import { workflowDefinitionApi } from '$lib/workflows/definitions/workflow-definition-api.js';
 	import {
 		WorkflowDefinitionBrowser,
 		type WorkflowDefinitionApi,
@@ -14,20 +9,15 @@
 	} from '$lib/workflows/definitions/workflow-definition-browser.svelte.js';
 	import * as m from '$lib/paraglide/messages.js';
 
-	const defaultApi: WorkflowDefinitionApi = {
-		list: (cursor, signal) => listWorkflowDefinitions(cursor, signal),
-		detail: (id, cursor, signal) => getWorkflowDefinition(id, cursor, signal),
-		bundle: (digest, signal) => getWorkflowBundle(digest, signal),
-		validate: (request, signal) => validateWorkflow(request, signal),
-	};
-
 	let {
-		api = defaultApi,
+		api = workflowDefinitionApi,
+		initialDefinitionId,
 		onopendraft,
 		onstart,
 		onclose,
 	}: {
 		api?: WorkflowDefinitionApi;
+		initialDefinitionId?: string;
 		onopendraft: (prepared: WorkflowPreparedRevision) => void;
 		onstart: (prepared: WorkflowPreparedRevision) => void;
 		onclose: () => void;
@@ -40,6 +30,7 @@
 
 	onMount(() => {
 		void browser.loadDefinitions();
+		if (initialDefinitionId) void browser.selectDefinition(initialDefinitionId);
 		return () => browser.dispose();
 	});
 </script>

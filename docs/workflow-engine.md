@@ -4,6 +4,8 @@ Write workflows in **Lua**, simulate a scenario without side effects, and inspec
 
 A workflow connects ordinary Garcon chats, literal Shell commands and user decisions. It does not require Git, a PR, a particular AI provider or a shared checkout. A script says what may happen. A scenario says which inputs and outcomes to assume. A run records what did happen.
 
+Open **Workflows** from the workbench's add-tab menu or the mobile navigation. The library lists templates, drafts, published definitions and existing runs. Use the search field to narrow the visible lists, or open a published definition to pick an exact revision. **Use template** copies the source and sample scenario into an editable local draft. The Auto-review template can be simulated without GitHub access or an agent. Copying a template does not launch a run, connect a repository or enable a trigger.
+
 ## An example
 
 The following complete entry uses ordinary Lua control flow and Garcon's action constructors. Loading a declaration performs no work. Defaults, including executor and permission mode, are resolved and shown before launch.

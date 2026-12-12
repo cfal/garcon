@@ -2,7 +2,7 @@ import { expect as bunExpect, test } from 'bun:test';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { expect, type Locator, type Page } from 'playwright/test';
-import type { WorkflowRunDetail, WorkflowRunsResponse } from '../../../contract/workflow-types.js';
+import type { WorkflowDefinitionsResponse, WorkflowRunDetail, WorkflowRunsResponse } from '../../../contract/workflow-types.js';
 import { withChromiumFixture } from '../../support/chromium-fixture.js';
 
 const CHOICE_SOURCE = `local check = user_decision { id = "choose", prompt = "Continue?", choices = { { id = "yes" }, { id = "no" } } }
@@ -52,6 +52,36 @@ async function nodeIds(scope: Locator): Promise<string[]> {
   return scope.locator('[data-workflow-node]').evaluateAll((nodes) =>
     nodes.map((node) => node.getAttribute('data-workflow-node') ?? ''));
 }
+
+test('the Workflows library creates an editable sample and publishes without launching', async () => {
+  await withChromiumFixture('workflow-library-authoring', async ({ page, integration, assertNoBrowserErrors }) => {
+    await openWorkspace(page, integration.garcon.baseUrl);
+    await page.locator('[data-workflow-library-open]').press('Enter');
+    const library = page.locator('[data-workflow-library]');
+    await expect(library).toBeVisible();
+    await library.getByRole('searchbox', { name: 'Search workflows' }).fill('Auto-review');
+    await expect(library.locator('[data-workflow-template="release-note"]')).toHaveCount(0);
+    await library.locator('[data-workflow-template="auto-review"]').press('Enter');
+    const draft = page.locator('[data-workflow-editor-surface]');
+    const source = draft.locator('[data-workflow-source-editor] .cm-content');
+    await expect(source).toContainText('Review the supplied pull request');
+    const original = await source.innerText();
+    await replaceSource(page, draft, original.replace('Review the supplied pull request', 'Check the sample pull request'));
+    await expect(draft.locator('[data-workflow-validation-status]')).toHaveText('No problems');
+    const simulation = draft.locator('[data-workflow-simulation]');
+    await simulation.locator('[data-workflow-simulate]').click();
+    await expect(simulation.locator('[data-workflow-simulation-status]')).toContainText('Complete');
+    await draft.getByRole('button', { name: 'Publish', exact: true }).click();
+    const publish = page.getByRole('dialog', { name: 'Publish workflow' });
+    await publish.getByLabel('Name', { exact: true }).fill('Sample library review');
+    await publish.getByRole('button', { name: 'Publish', exact: true }).click();
+    await expect(publish).toHaveCount(0);
+    const definitions = await integration.client.get<WorkflowDefinitionsResponse>('/api/v1/workflows/definitions');
+    bunExpect(definitions.definitions).toMatchObject([{ name: 'Sample library review', revision: 1 }]);
+    bunExpect((await integration.client.get<WorkflowRunsResponse>('/api/v1/workflows/runs')).runs).toEqual([]);
+    assertNoBrowserErrors();
+  });
+}, 180_000);
 
 test('a decision-only draft validates, simulates, previews and starts one distinct live run', async () => {
   await withChromiumFixture('workflow-editor-live-gate', async ({ page, integration, assertNoBrowserErrors }) => {

@@ -78,6 +78,7 @@
 		},
 		'files',
 		'tickets',
+		'workflows',
 		'usage',
 		{
 			id: 'chat-views',
@@ -122,6 +123,7 @@
 		'chat-board': m.workspace_surface_chat_board,
 		tickets: m.tickets_title,
 		usage: m.workspace_surface_usage,
+		workflows: m.workflow_sidebar_title,
 	};
 	const eligibleActions = $derived.by((): readonly WorkspaceWindowAddAction[] => {
 		const actions: WorkspaceWindowAddAction[] = [];

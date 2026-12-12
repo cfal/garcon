@@ -33,6 +33,9 @@
 	);
 	const ticketsRenderer = lazyRenderer(() => import('$lib/components/tickets/TicketsPanel.svelte'));
 	const usageRenderer = lazyRenderer(() => import('$lib/components/usage/UsagePanel.svelte'));
+	const workflowLibraryRenderer = lazyRenderer(
+		() => import('$lib/components/workflows/WorkflowLibrary.svelte'),
+	);
 	const workflowEditorRenderer = lazyRenderer(
 		() => import('$lib/components/workflows/WorkflowEditorSurface.svelte'),
 	);
@@ -252,6 +255,10 @@
 		{@const controller = singletonSurfaces.usage()}
 		{#await usageRenderer() then UsagePanel}
 			<UsagePanel {controller} {presentation} />
+		{/await}
+	{:else if surface.type === 'singleton' && surface.kind === 'workflows'}
+		{#await workflowLibraryRenderer() then WorkflowLibrary}
+			<WorkflowLibrary {visible} {presentation} />
 		{/await}
 	{:else if surface.type === 'singleton' && surface.kind === 'chat-board'}
 		{@const controller = singletonSurfaces.chatBoard()}

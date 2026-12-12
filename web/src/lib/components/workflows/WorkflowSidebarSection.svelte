@@ -4,6 +4,7 @@
 	import FileUp from '@lucide/svelte/icons/file-up';
 	import FolderOpen from '@lucide/svelte/icons/folder-open';
 	import Plus from '@lucide/svelte/icons/plus';
+	import Library from '@lucide/svelte/icons/library';
 	import type { WorkflowRun } from '$shared/workflow-types';
 	import { getNotifications, getWorkflowWorkspace, getWorkspaceCoordinator } from '$lib/context';
 	import { startVisibilityPolling } from '$lib/components/shared/visibility-polling';
@@ -23,12 +24,13 @@
 	import * as m from '$lib/paraglide/messages.js';
 	import WorkflowFromFilesDialog from './WorkflowFromFilesDialog.svelte';
 	import WorkflowDefinitionsDialog from './WorkflowDefinitionsDialog.svelte';
-	import WorkflowLaunchDialog from './WorkflowLaunchDialog.svelte';
+	import WorkflowPublishedLaunch from './WorkflowPublishedLaunch.svelte';
 	import type { WorkflowPreparedRevision } from '$lib/workflows/definitions/workflow-definition-browser.svelte.js';
 	import { runStatusLabel, statusTone } from './workflow-labels.js';
 	import './workflows.css';
 
 	const RUN_LIST_POLL_INTERVAL_MS = 15_000;
+	let { onopenlibrary }: { onopenlibrary?: () => void } = $props();
 
 	const workflows = getWorkflowWorkspace();
 	const workspace = getWorkspaceCoordinator();
@@ -142,6 +144,18 @@
 			<ChevronRight class={['h-3.5 w-3.5 transition-transform', expanded && 'rotate-90']} aria-hidden="true" />
 			{m.workflow_sidebar_title()}
 		</button>
+		{#if onopenlibrary}
+			<button
+				type="button"
+				class="flex h-7 w-7 items-center justify-center rounded text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+				aria-label={m.workflow_open_library()}
+				title={m.workflow_open_library()}
+				onclick={onopenlibrary}
+				data-workflow-library-open
+			>
+				<Library class="size-3.5" aria-hidden="true" />
+			</button>
+		{/if}
 		<button
 			type="button"
 			class="flex h-7 w-7 items-center justify-center rounded text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
@@ -255,13 +269,8 @@
 {:else if fromFiles}
 	<WorkflowFromFilesDialog oncreate={createFromFiles} onclose={() => (fromFiles = false)} />
 {:else if launching}
-	{@const launch = launching}
-	{@const published = { definitionId: launch.revision.definitionId, revision: launch.revision.revision }}
-	<WorkflowLaunchDialog
-		title={m.workflow_start_published_title({ name: launch.revision.name, revision: launch.revision.revision })}
-		source={() => ({ published })}
-		inputSchema={launch.program?.inputs ?? {}}
-		receipt={workflows.publishedStartReceipt(published.definitionId, published.revision)}
+	<WorkflowPublishedLaunch
+		prepared={launching}
 		onstarted={startedPublished}
 		onclose={() => (launching = null)}
 	/>

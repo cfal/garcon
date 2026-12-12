@@ -21,6 +21,7 @@ describe('BottomTabBar', () => {
 			m.sidebar_navigation_git(),
 			m.sidebar_navigation_files(),
 			m.sidebar_navigation_terminal(),
+			m.workflow_sidebar_title(),
 		]);
 		expect(
 			screen.getByRole('button', { name: m.sidebar_navigation_git() }).getAttribute('aria-current'),
@@ -33,6 +34,7 @@ describe('BottomTabBar', () => {
 			['git', m.sidebar_navigation_git()],
 			['files', m.sidebar_navigation_files()],
 			['terminal', m.sidebar_navigation_terminal()],
+			['workflows', m.workflow_sidebar_title()],
 		]) {
 			await fireEvent.click(screen.getByRole('button', { name: label }));
 			expect(onTabChange).toHaveBeenLastCalledWith(id);

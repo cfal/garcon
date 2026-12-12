@@ -1,0 +1,211 @@
+<script lang="ts">
+	import { onMount, untrack } from 'svelte';
+	import FileCode from '@lucide/svelte/icons/file-code';
+	import GitPullRequest from '@lucide/svelte/icons/git-pull-request';
+	import RefreshCw from '@lucide/svelte/icons/refresh-cw';
+	import Search from '@lucide/svelte/icons/search';
+	import type { WorkflowRun } from '$shared/workflow-types';
+	import { getNotifications, getWorkflowWorkspace, getWorkspaceCoordinator } from '$lib/context';
+	import * as m from '$lib/paraglide/messages.js';
+	import { workflowDefinitionApi } from '$lib/workflows/definitions/workflow-definition-api.js';
+	import { WorkflowDefinitionBrowser, type WorkflowPreparedRevision } from '$lib/workflows/definitions/workflow-definition-browser.svelte.js';
+	import { WORKFLOW_TEMPLATES, type WorkflowTemplate } from '$lib/workflows/simulation/workflow-templates.js';
+	import { workflowEditorSurface, workflowRunSurface, type PresentationHostId } from '$lib/workspace/surface-types.js';
+	import WorkflowDefinitionsDialog from './WorkflowDefinitionsDialog.svelte';
+	import WorkflowPublishedLaunch from './WorkflowPublishedLaunch.svelte';
+	import { runStatusLabel, statusTone } from './workflow-labels.js';
+	import './workflows.css';
+
+	let { visible, presentation }: { visible: boolean; presentation: Exclude<PresentationHostId, 'dialog'> } = $props();
+	const workflows = getWorkflowWorkspace();
+	const workspace = getWorkspaceCoordinator();
+	const notifications = getNotifications();
+	const catalog = new WorkflowDefinitionBrowser(workflowDefinitionApi);
+	let search = $state('');
+	let selectedDefinitionId = $state<string | null>(null);
+	let launching = $state.raw<WorkflowPreparedRevision | null>(null);
+	const templates = $derived(WORKFLOW_TEMPLATES.map((template) => ({
+		template,
+		name: template.id === 'auto-review' ? m.workflow_template_auto_review() : m.workflow_template_release_note(),
+	})));
+	const searchText = $derived(search.trim().toLocaleLowerCase());
+	const shownTemplates = $derived(templates.filter(({ name }) => matches(name, searchText)));
+	const shownDrafts = $derived(Object.values(workflows.drafts).filter((draft) => matches(draft.displayName || m.workflow_untitled(), searchText)));
+	const shownDefinitions = $derived(catalog.definitions.filter((definition) => matches(definition.name, searchText)));
+	const shownRuns = $derived(workflows.runList.filter((run) => matches(run.name, searchText)));
+	const windowId = $derived(presentation === 'mobile' ? undefined : presentation);
+
+	onMount(() => () => catalog.dispose());
+	$effect(() => {
+		if (!visible) {
+			selectedDefinitionId = null;
+			launching = null;
+			return;
+		}
+		if (workflows.ownerReady) untrack(refresh);
+	});
+
+	function matches(name: string, query: string): boolean {
+		return name.toLocaleLowerCase().includes(query);
+	}
+
+	function refresh(): void {
+		void catalog.loadDefinitions();
+		void workflows.refreshRunList();
+	}
+
+	function openDraft(draftId: string): void {
+		void workspace.openWorkflowSurface(workflowEditorSurface(draftId), windowId).catch(reportFailure);
+	}
+
+	function openRun(runId: string): void {
+		workflows.openRun(runId);
+		void workspace.openWorkflowSurface(workflowRunSurface(runId), windowId).catch(reportFailure);
+	}
+
+	function reportFailure(error: unknown): void {
+		notifications.error(error instanceof Error ? error.message : m.workspace_open_failed());
+	}
+
+	function openTemplate(template: WorkflowTemplate): void {
+		if (workflows.ownerReady) openDraft(workflows.createDraft(template).id);
+	}
+
+	function openAsDraft(prepared: WorkflowPreparedRevision): void {
+		selectedDefinitionId = null;
+		openDraft(workflows.createDraftFromDefinition(prepared.revision, prepared.bundle).id);
+	}
+
+	function prepareStart(prepared: WorkflowPreparedRevision): void {
+		selectedDefinitionId = null;
+		launching = prepared;
+	}
+
+	function started(run: WorkflowRun): void {
+		launching = null;
+		void workflows.showLatestRuns();
+		openRun(run.runId);
+	}
+</script>
+
+<section class="flex h-full min-w-0 flex-col bg-background" aria-label={m.workflow_sidebar_title()} data-workflow-library>
+	<header class="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-border px-4 py-3">
+		<h1 class="text-base font-semibold">{m.workflow_sidebar_title()}</h1>
+		<div class="flex min-w-0 items-center gap-2">
+			<label class="relative min-w-0">
+				<Search class="pointer-events-none absolute start-2 top-2 size-3.5 text-muted-foreground" aria-hidden="true" />
+				<input type="search" bind:value={search} aria-label={m.workflow_library_search()} placeholder={m.workflow_library_search()} class="workflow-input w-44 max-w-full ps-7" />
+			</label>
+			<button type="button" class="workflow-button" title={m.workflow_library_refresh()} aria-label={m.workflow_library_refresh()}
+				disabled={!workflows.ownerReady || catalog.loadingDefinitions || workflows.runListLoading} onclick={refresh}>
+				<RefreshCw class="size-3.5" aria-hidden="true" />
+			</button>
+		</div>
+	</header>
+	<div class="min-h-0 flex-1 overflow-auto px-4 py-3">
+		<div class="mx-auto grid max-w-4xl gap-5 pb-5">
+			{#if shownTemplates.length > 0}
+				<section aria-label={m.workflow_templates_title()}>
+					<h2 class="mb-1 text-xs font-semibold text-muted-foreground">{m.workflow_templates_title()}</h2>
+					<ul class="divide-y divide-border border-y border-border">
+						{#each shownTemplates as { template, name } (template.id)}
+							<li class="flex flex-wrap items-center justify-between gap-2 px-2 py-2 text-sm">
+								<span class="flex min-w-0 items-center gap-2 break-words">
+									{#if template.id === 'auto-review'}<GitPullRequest class="size-4 shrink-0" aria-hidden="true" />
+									{:else}<FileCode class="size-4 shrink-0" aria-hidden="true" />{/if}
+									{name}
+								</span>
+								<button type="button" class="workflow-button" disabled={!workflows.ownerReady}
+									aria-label={m.workflow_template_use_named({ name })} data-workflow-template={template.id}
+									onclick={() => openTemplate(template)}>{m.workflow_template_use()}</button>
+							</li>
+						{/each}
+					</ul>
+				</section>
+			{/if}
+			{#if shownDrafts.length > 0}
+				<section aria-label={m.workflow_library_drafts()}>
+					<h2 class="mb-1 text-xs font-semibold text-muted-foreground">{m.workflow_library_drafts()}</h2>
+					<ul class="divide-y divide-border border-y border-border">
+						{#each shownDrafts as draft (draft.id)}
+							<li><button type="button" class="library-row" onclick={() => openDraft(draft.id)}>
+								<span class="min-w-0 break-words">{draft.displayName || m.workflow_untitled()}</span>
+								{#if draft.dirty}<span class="text-xs text-muted-foreground">{m.workflow_library_draft_edited()}</span>{/if}
+							</button></li>
+						{/each}
+					</ul>
+				</section>
+			{/if}
+			<section aria-label={m.workflow_open()}>
+				<h2 class="mb-1 text-xs font-semibold text-muted-foreground">{m.workflow_open()}</h2>
+				{#if catalog.error}<p class="text-xs text-destructive" role="alert">{catalog.error}</p>
+				{:else if catalog.loadingDefinitions && catalog.definitions.length === 0}<p class="text-xs text-muted-foreground" role="status">{m.workflow_loading()}</p>
+				{:else if catalog.definitions.length === 0}<p class="text-xs text-muted-foreground">{m.workflow_open_empty()}</p>
+				{:else if shownDefinitions.length === 0}<p class="text-xs text-muted-foreground">{m.workflow_library_no_matches()}</p>{/if}
+				<ul class="divide-y divide-border border-y border-border" class:hidden={shownDefinitions.length === 0}>
+					{#each shownDefinitions as definition (definition.definitionId)}
+						<li><button type="button" class="library-row" data-workflow-library-definition={definition.definitionId}
+							onclick={() => (selectedDefinitionId = definition.definitionId)}>
+							<span class="min-w-0 break-words">{definition.name}</span>
+							<span class="shrink-0 text-xs text-muted-foreground">{m.workflow_definition_head({ revision: definition.revision })}</span>
+						</button></li>
+					{/each}
+				</ul>
+				{#if catalog.definitionsCursor}
+					<button type="button" class="workflow-button mt-2" disabled={catalog.loadingDefinitions}
+						onclick={() => void catalog.loadDefinitions(true)}>{m.workflow_load_more()}</button>
+				{/if}
+			</section>
+			<section aria-label={m.workflow_runs_title()}>
+				<h2 class="mb-1 text-xs font-semibold text-muted-foreground">{m.workflow_runs_title()}</h2>
+				{#if workflows.runListError}<p class="text-xs text-destructive" role="alert">{workflows.runListError}</p>
+				{:else if workflows.runListLoading && workflows.runList.length === 0}<p class="text-xs text-muted-foreground" role="status">{m.workflow_loading()}</p>
+				{:else if workflows.runList.length === 0}<p class="text-xs text-muted-foreground">{m.workflow_runs_page_empty()}</p>
+				{:else if shownRuns.length === 0}<p class="text-xs text-muted-foreground">{m.workflow_library_no_matches()}</p>{/if}
+				<ul class="divide-y divide-border border-y border-border" class:hidden={shownRuns.length === 0}>
+					{#each shownRuns as run (run.runId)}
+						<li><button type="button" class="library-row" data-workflow-library-run={run.runId} onclick={() => openRun(run.runId)}>
+							<span class="min-w-0 break-words">{run.name}</span>
+							<span class="flex flex-wrap items-center gap-x-2 text-xs text-muted-foreground">
+								{#if run.isDraftTest}<span>{m.workflow_run_draft_test()}</span>{/if}
+								<span class="flex items-center gap-1.5"><span class="workflow-status-shape" data-tone={statusTone(run.status)} aria-hidden="true"></span>{runStatusLabel(run.status)}</span>
+							</span>
+						</button></li>
+					{/each}
+				</ul>
+				<div class="mt-2 flex flex-wrap gap-2">
+					{#if workflows.hasNewerRuns}<button type="button" class="workflow-button" onclick={() => void workflows.showNewerRuns()}>{m.workflow_runs_newer()}</button>{/if}
+					{#if workflows.hasOlderRuns}<button type="button" class="workflow-button" onclick={() => void workflows.showOlderRuns()}>{m.workflow_runs_older()}</button>{/if}
+				</div>
+			</section>
+		</div>
+	</div>
+</section>
+
+{#if visible && selectedDefinitionId}
+	<WorkflowDefinitionsDialog initialDefinitionId={selectedDefinitionId} onopendraft={openAsDraft} onstart={prepareStart}
+		onclose={() => (selectedDefinitionId = null)} />
+{:else if visible && launching}
+	<WorkflowPublishedLaunch prepared={launching} onstarted={started} onclose={() => (launching = null)} />
+{/if}
+
+<style>
+	.library-row {
+		display: flex;
+		width: 100%;
+		flex-wrap: wrap;
+		align-items: center;
+		justify-content: space-between;
+		gap: 0.25rem 0.75rem;
+		padding: 0.5rem;
+		text-align: start;
+		font-size: 0.875rem;
+	}
+	.library-row:hover {
+		background: hsl(var(--accent));
+	}
+	.library-row:focus-visible {
+		outline: 2px solid hsl(var(--ring));
+		outline-offset: -2px;
+	}
+</style>

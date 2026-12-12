@@ -3781,5 +3781,16 @@
 	"script_permissions_rule_search_transcripts": "Search transcripts",
 	"script_permissions_rule_read_chat": "Read chat",
 	"script_permissions_policy_unavailable": "Script permissions could not be confirmed for this chat.",
-	"script_permissions_target_changed": "The chat changed. Reopen Script permissions to load its current policy."
+	"script_permissions_target_changed": "The chat changed. Reopen Script permissions to load its current policy.",
+	"workflow_open_library": "Open Workflows library",
+	"workflow_library_search": "Search workflows",
+	"workflow_library_refresh": "Refresh workflows",
+	"workflow_library_drafts": "Drafts",
+	"workflow_library_draft_edited": "Edited",
+	"workflow_library_no_matches": "No matches on this page.",
+	"workflow_templates_title": "Templates",
+	"workflow_template_release_note": "Release note review",
+	"workflow_template_auto_review": "Auto-review",
+	"workflow_template_use": "Use template",
+	"workflow_template_use_named": "Use {name} template"
 }

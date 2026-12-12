@@ -778,10 +778,12 @@ it('bounds persisted tab references across the workspace rather than per window'
 });
 
 describe('workflow surface persistence', () => {
-	it('round-trips workflow editor and live run descriptors with tab order and focus', () => {
+	it('round-trips the workflow library, editor and live run descriptors with tab order and focus', () => {
 		const editor = workflowEditorSurface('draft-synthetic');
 		const run = workflowRunSurface('run-synthetic');
+		const library = { type: 'singleton', kind: 'workflows', id: 'singleton:workflows' } as const;
 		const snapshot = reduceWorkspaceLayout(canonicalWorkspaceSnapshot(), [
+			{ type: 'register-surface', surface: library, windowId: CANONICAL_WINDOW_ID },
 			{ type: 'register-surface', surface: editor, windowId: CANONICAL_WINDOW_ID },
 			{ type: 'register-surface', surface: run, windowId: CANONICAL_WINDOW_ID },
 			{ type: 'activate-window-tab', windowId: CANONICAL_WINDOW_ID, surfaceId: editor.id },
@@ -794,6 +796,7 @@ describe('workflow surface persistence', () => {
 		};
 		visit(serialized.root);
 		const window = windows.find((node) => node.id === CANONICAL_WINDOW_ID)!;
+		expect(window.order).toContainEqual({ type: 'singleton', kind: 'workflows' });
 		expect(window.order).toContainEqual({ type: 'workflow-editor', draftId: 'draft-synthetic' });
 		expect(window.order).toContainEqual({ type: 'workflow-run', runId: 'run-synthetic' });
 		expect(window.active).toEqual({ type: 'workflow-editor', draftId: 'draft-synthetic' });
@@ -801,6 +804,7 @@ describe('workflow surface persistence', () => {
 		expect(restored.source).toBe('valid');
 		expect(restored.snapshot.surfaces[editor.id]).toEqual(editor);
 		expect(restored.snapshot.surfaces[run.id]).toEqual(run);
+		expect(restored.snapshot.surfaces[library.id]).toEqual(library);
 		expect(windowNodeById(restored.snapshot.desktopRoot, CANONICAL_WINDOW_ID)?.tabs.activeId).toBe(
 			editor.id,
 		);

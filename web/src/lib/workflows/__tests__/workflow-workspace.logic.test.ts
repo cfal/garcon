@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
+import { WORKFLOW_TEMPLATES } from '../simulation/workflow-templates.js';
 import type {
 	WorkflowRun,
 	WorkflowRunDetail,
@@ -275,6 +276,24 @@ describe('workflow workspace run list pages', () => {
 });
 
 describe('workflow source import', () => {
+	it('creates independent template drafts with a scenario but does not open a run', () => {
+		const { workspace } = harness();
+		workspace.setOwner('owner-a');
+		const template = WORKFLOW_TEMPLATES.find(({ id }) => id === 'auto-review');
+		expect(template).toBeDefined();
+		const draft = workspace.createDraft(template);
+		expect(draft.scenario.fixtures[0].actionId).toBe('review');
+		expect(draft.scenario.inputs.title).toBe('Preserve report order');
+		draft.scenario.setInput('title', 'Edited review title');
+		draft.source.replaceContent('return {}');
+		const copy = workspace.createDraft(template);
+		expect(copy.id).not.toBe(draft.id);
+		expect(copy.bundle).toEqual(template?.bundle);
+		expect(copy.scenario.inputs.title).toBe('Preserve report order');
+		expect(workspace.runs).toEqual({});
+		workspace.destroy();
+	});
+
 	it('creates a new local draft with only the imported source', () => {
 		const { workspace, drafts } = harness();
 		workspace.setOwner('owner-a');

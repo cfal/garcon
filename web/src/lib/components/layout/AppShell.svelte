@@ -177,7 +177,7 @@
 		if (surface?.type === 'terminal' || surface?.type === 'terminal-launcher') return 'terminal';
 		if (surface?.type === 'chat') return 'chat';
 		if (surface?.type === 'singleton') {
-			if (surface.kind === 'git' || surface.kind === 'files') {
+			if (surface.kind === 'git' || surface.kind === 'files' || surface.kind === 'workflows') {
 				return surface.kind;
 			}
 		}
@@ -431,6 +431,16 @@
 		}
 	}
 
+	async function openWorkflows(): Promise<void> {
+		if (isMobile) mobileDrawer.close();
+		await tick();
+		try {
+			await workspace.openSingletonAsTab('workflows', workspace.currentWindowId);
+		} catch (error) {
+			notifications.error(error instanceof Error ? error.message : m.workspace_open_failed());
+		}
+	}
+
 	function handleChatProjectPathUpdated(chatId: string, patch: { projectPath: string }): void {
 		sessions.patchChat(chatId, { projectPath: patch.projectPath });
 	}
@@ -600,7 +610,7 @@
 	/>
 {/snippet}
 {#snippet workflowSidebarFooter()}
-	<WorkflowSidebarSection />
+	<WorkflowSidebarSection onopenlibrary={() => void openWorkflows()} />
 {/snippet}
 {#if sidebarDisplayOpen}
 	<SidebarDisplayDialog

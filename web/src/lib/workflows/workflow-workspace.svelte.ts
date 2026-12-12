@@ -20,12 +20,7 @@ import {
 	type WorkflowDraftSessionDeps,
 } from './drafts/workflow-draft-session.svelte.js';
 import type { PersistedWorkflowDraft, WorkflowDraftStorage } from './drafts/workflow-draft-storage.js';
-import {
-	WORKFLOW_REVIEW_STARTER,
-	WORKFLOW_UNTITLED_ENTRY,
-	workflowPreset,
-	type WorkflowPresetId,
-} from './simulation/workflow-presets.js';
+import { WORKFLOW_TEMPLATES, type WorkflowTemplate } from './simulation/workflow-templates.js';
 import { WorkflowIntentReceipt } from './launch/workflow-intent-receipt.svelte.js';
 import { parseStartIntent, type WorkflowStartReceipt } from './launch/workflow-launch.svelte.js';
 import {
@@ -34,8 +29,6 @@ import {
 	type WorkflowRunViewStorage,
 } from './runs/workflow-run-session.svelte.js';
 import { WorkflowRunReceipts, type WorkflowRunReceiptStorage } from './runs/workflow-run-receipts.js';
-
-const STARTER_PRESET: WorkflowPresetId = 'approve-immediately';
 
 export interface WorkflowWorkspaceDeps
 	extends Omit<WorkflowDraftSessionDeps, 'editorSettings' | 'storage'> {
@@ -90,31 +83,8 @@ export class WorkflowWorkspace {
 		return Object.keys(this.drafts).length;
 	}
 
-	createDraft(): WorkflowDraftSession {
-		const preset = workflowPreset(STARTER_PRESET);
-		const record: PersistedWorkflowDraft = {
-			version: 1,
-			draftId: createRandomId(),
-			ownerKey: this.#owner,
-			title: '',
-			entry: WORKFLOW_UNTITLED_ENTRY,
-			helpers: {},
-			content: WORKFLOW_REVIEW_STARTER,
-			baseline: WORKFLOW_REVIEW_STARTER,
-			scenario: {
-				presetId: preset?.id ?? null,
-				inputs: preset?.inputs ?? {},
-				fixtures: preset?.fixtures ?? [],
-			},
-			trace: { view: 'graph', selectedId: null, camera: null },
-			pane: 'source',
-			sourceRatio: 0.5,
-			published: null,
-			manifest: null,
-		};
-		const session = this.#createDraftSession(record);
-		session.persistNow();
-		return session;
+	createDraft(template: WorkflowTemplate = WORKFLOW_TEMPLATES[0]): WorkflowDraftSession {
+		return this.#createBundleDraft(template.bundle, '', null, template.scenario);
 	}
 
 	createManifestDraft(manifest: {
@@ -159,6 +129,7 @@ export class WorkflowWorkspace {
 		bundle: WorkflowBundle,
 		title: string,
 		published: PersistedWorkflowDraft['published'],
+		scenario: PersistedWorkflowDraft['scenario'] = { presetId: null, inputs: {}, fixtures: [] },
 	): WorkflowDraftSession {
 		const content = bundle.files[bundle.entry] ?? '';
 		const helpers = { ...bundle.files };
@@ -173,7 +144,7 @@ export class WorkflowWorkspace {
 			helpers,
 			content,
 			baseline: content,
-			scenario: { presetId: null, inputs: {}, fixtures: [] },
+			scenario,
 			trace: { view: 'graph', selectedId: null, camera: null },
 			pane: 'source',
 			sourceRatio: 0.5,
