@@ -1,20 +1,13 @@
 <script lang="ts">
 	import * as m from '$lib/paraglide/messages.js';
+	import type { ScriptOutcomeNoticeDetail } from '$shared/transcript-notice-details';
 	import ChatEventCard from './ChatEventCard.svelte';
 
-	let {
-		status,
-		content,
-		code,
-		line,
-		effectCount,
-	}: {
-		status: 'ok' | 'error' | 'unknown';
+	let { detail, content }: {
+		detail: ScriptOutcomeNoticeDetail;
 		content: string;
-		code?: string;
-		line?: number;
-		effectCount: number;
 	} = $props();
+	const { status, code, line, effectCount } = $derived(detail);
 
 	const title = $derived(
 		status === 'ok'
