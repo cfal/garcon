@@ -44,4 +44,14 @@ describe('workflow trigger consent', () => {
 		expect(approval.approval(config)).toBeNull();
 		expect(approval.approval({ ...config, revision: 2 })).toBe(response);
 	});
+
+	it.each([
+		{ ...response, configDigest: '' },
+		{ ...response, preview: { ...safe, previewDigest: '' } },
+	])('refuses consent if the server did not offer an exact grant', async (missing) => {
+		const approval = new WorkflowTriggerPreviewState(async (_request: typeof config) => missing);
+		await approval.preview(config);
+		approval.confirm(true);
+		expect(approval.approval(config)).toBeNull();
+	});
 });

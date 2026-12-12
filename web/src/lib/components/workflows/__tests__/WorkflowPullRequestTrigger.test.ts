@@ -1,0 +1,144 @@
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/svelte';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { PullRequestConnection } from '$shared/pull-request-browser';
+import type { EnablePullRequestTriggerRequest, PullRequestTriggerPreviewResponse, PullRequestWorkflowPostResponse } from '$shared/pull-request-trigger';
+import type { WorkflowPreparedRevision } from '$lib/workflows/definitions/workflow-definition-browser.svelte.js';
+import WorkflowPullRequestTriggerDialog from '../WorkflowPullRequestTriggerDialog.svelte';
+import WorkflowPullRequestPostStatus from '../WorkflowPullRequestPostStatus.svelte';
+
+vi.mock('$lib/context', async (original) => ({
+	...await original<typeof import('$lib/context')>(),
+	getExecutors: () => ({ executors: [{ id: 'remote-test', label: 'Test executor' }] }),
+	getModelCatalog: () => ({ forExecutor: () => ({ getSelectableAgents: () => ['shell'], getAgentLabel: () => 'Shell' }) }),
+}));
+
+const endpoint = '/api/v1/pull-requests/triggers';
+const prepared: WorkflowPreparedRevision = {
+	revision: { definitionId: 'definition-test', revision: 2, name: 'Test workflow', bundleDigest: 'sha256:bundle' },
+	bundle: { entry: 'main.lua', files: { 'main.lua': 'return {}' } },
+	program: { name: 'Test workflow', inputs: {}, actions: [] },
+	diagnostics: [],
+};
+const connection: PullRequestConnection = {
+	id: 'connection-test', executorId: 'remote-test', projectPath: '/synthetic/checkout',
+	repository: { host: 'github.example.test', nameWithOwner: 'example/project' },
+	url: 'https://github.example.test/example/project', viewerLogin: 'test-reviewer', updatedAt: '2026-12-11T00:00:00Z',
+	scan: { status: 'ok', scannedAt: '2026-12-11T00:00:00Z', message: null },
+};
+const response: PullRequestTriggerPreviewResponse = {
+	configDigest: 'sha256:grant-a', postingActor: { login: 'test-reviewer', id: 'actor-a' }, pulls: [],
+	preview: {
+		previewDigest: 'sha256:plan', bundleDigest: 'sha256:bundle', inputsDigest: 'sha256:inputs',
+		semanticsVersion: 'garcon-workflows/1 lua-5.4', budget: { maxLaunches: 1 },
+		requiresBypassConfirmation: false, actions: [], forkPairs: [], diagnostics: [],
+	},
+};
+const fetcher = vi.fn<(url: string, init: RequestInit) => Promise<Response>>();
+
+beforeEach(() => { fetcher.mockReset(); vi.stubGlobal('fetch', fetcher); });
+afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
+
+function enable() { return screen.getByRole('button', { name: 'Enable trigger' }); }
+function runConsent() { return screen.getByRole('checkbox', { name: /^Approve future eligible heads/ }); }
+function postConsent() { return screen.getByRole('checkbox', { name: /^Allow this account to post completed results/ }); }
+
+async function previewButton(): Promise<HTMLElement> {
+	const preview = screen.getByRole('button', { name: 'Preview' });
+	await waitFor(() => expect(preview).toHaveProperty('disabled', false));
+	return preview;
+}
+
+async function preparePosting(): Promise<HTMLElement> {
+	render(WorkflowPullRequestTriggerDialog, { prepared, connections: [connection], onclose: vi.fn() });
+	await fireEvent.change(screen.getByRole('combobox', { name: 'Agent' }), { target: { value: 'shell' } });
+	await fireEvent.click(screen.getByRole('checkbox', { name: 'Include GitHub comments in the preview' }));
+	const preview = await previewButton();
+	await fireEvent.click(preview);
+	await screen.findByRole('checkbox', { name: /^Approve future eligible heads/ });
+	return preview;
+}
+
+describe('workflow pull request consent', () => {
+	it('sends the exact remote revision and config only after both consents, tied to the newest preview actor', async () => {
+		const second = { ...response, configDigest: 'sha256:grant-b', postingActor: { login: 'test-reviewer', id: 'actor-b' } };
+		fetcher.mockResolvedValueOnce(Response.json({ trigger: null }))
+			.mockResolvedValueOnce(Response.json(response))
+			.mockResolvedValueOnce(Response.json(second));
+		const preview = await preparePosting();
+		await screen.findByText('GitHub account: test-reviewer (ID actor-a)');
+		await fireEvent.click(runConsent());
+		expect(enable()).toHaveProperty('disabled', true);
+		await fireEvent.click(postConsent());
+		expect(enable()).toHaveProperty('disabled', false);
+
+		await fireEvent.click(preview);
+		await screen.findByText('GitHub account: test-reviewer (ID actor-b)');
+		expect(runConsent()).toHaveProperty('checked', false);
+		expect(postConsent()).toHaveProperty('checked', false);
+		await fireEvent.click(postConsent());
+		expect(enable()).toHaveProperty('disabled', true);
+		expect(fetcher).toHaveBeenCalledTimes(3);
+		await fireEvent.click(runConsent());
+
+		const [previewUrl, previewInit] = fetcher.mock.calls[2];
+		expect(previewUrl).toBe(`${endpoint}/preview`);
+		const config: EnablePullRequestTriggerRequest['config'] = JSON.parse(String(previewInit.body));
+		expect(config).toMatchObject({
+			connectionId: connection.id, definitionId: prepared.revision.definitionId, revision: 2, postToGithub: true,
+			target: { executorId: connection.executorId, projectPath: connection.projectPath, agentId: 'shell' },
+		});
+		fetcher.mockResolvedValueOnce(Response.json({ trigger: {
+			id: 'trigger-test', config, generation: 1, enabled: true, baselineEstablished: false, pendingClaim: false, remainingFirings: 10,
+		} }));
+		await fireEvent.click(enable());
+		await screen.findByText(/Setting up the baseline/);
+		const [enableUrl, enableInit] = fetcher.mock.calls[3];
+		expect(enableUrl).toBe(`${endpoint}/enable`);
+		expect(enableInit.method).toBe('POST');
+		expect(JSON.parse(String(enableInit.body))).toEqual({ config, configDigest: second.configDigest, confirmGithubPosting: true });
+	});
+
+	it('refuses posting without a verified actor and clears both consents after editing the config', async () => {
+		fetcher.mockResolvedValueOnce(Response.json({ trigger: null }))
+			.mockResolvedValueOnce(Response.json({ ...response, postingActor: null }))
+			.mockResolvedValueOnce(Response.json(response));
+		const preview = await preparePosting();
+		await screen.findByText(/No authenticated posting account was confirmed/);
+		await fireEvent.click(runConsent());
+		expect(enable()).toHaveProperty('disabled', true);
+		await fireEvent.click(preview);
+		await screen.findByRole('checkbox', { name: /^Allow this account to post completed results/ });
+		await fireEvent.click(runConsent());
+		await fireEvent.click(postConsent());
+		expect(enable()).toHaveProperty('disabled', false);
+		await fireEvent.input(screen.getByRole('spinbutton', { name: 'Daily limit' }), { target: { value: '3' } });
+		expect(screen.queryByRole('checkbox', { name: /^Approve future eligible heads/ })).toBeNull();
+		expect(screen.queryByRole('checkbox', { name: /^Allow this account to post completed results/ })).toBeNull();
+		expect(enable()).toHaveProperty('disabled', true);
+		expect(fetcher).toHaveBeenCalledTimes(3);
+	});
+});
+
+describe('workflow pull request posting status', () => {
+	it('can read again for an unknown post but cannot resend it', async () => {
+		const unknown: PullRequestWorkflowPostResponse = { post: {
+			status: 'unknown', actor: response.postingActor, message: null, postedAt: null, commentUrl: null,
+		} };
+		const posted: PullRequestWorkflowPostResponse = { post: {
+			status: 'posted', actor: response.postingActor, message: null,
+			postedAt: '2026-12-11T00:00:00Z', commentUrl: 'https://github.example.test/example/project/pull/42#comment-1',
+		} };
+		fetcher.mockResolvedValueOnce(Response.json(unknown)).mockResolvedValueOnce(Response.json(posted));
+		render(WorkflowPullRequestPostStatus, { runId: 'run-test', journalVersion: 2 });
+		await screen.findByText('Posting outcome unknown; will not resend');
+		const refresh = screen.getByRole('button', { name: 'Refresh posting status' });
+		expect(screen.getAllByRole('button')).toEqual([refresh]);
+		await fireEvent.click(refresh);
+		const link = await screen.findByRole('link', { name: 'Open GitHub comment' });
+		expect(link.getAttribute('href')).toBe(posted.post?.commentUrl);
+		expect(fetcher.mock.calls.map(([url, init]) => [url, init.method ?? 'GET'])).toEqual([
+			[`${endpoint}/post-status?runId=run-test`, 'GET'],
+			[`${endpoint}/post-status?runId=run-test`, 'GET'],
+		]);
+	});
+});
