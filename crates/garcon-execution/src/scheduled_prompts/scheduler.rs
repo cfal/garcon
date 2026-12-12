@@ -211,8 +211,8 @@ impl ScheduledPromptScheduler {
                 SCHEDULER_LOCK,
                 || async {
                     self.stopped.set(false);
+                    self.recover_workflow_starts().await?;
                     self.reconcile_missed(now_ms, true).await?;
-                    self.report_unsettled_workflow_starts()?;
                     self.rebuild_jobs()?;
                     let scheduler = Rc::downgrade(self);
                     let tasks = self.tasks.clone();

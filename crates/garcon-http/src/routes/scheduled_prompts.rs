@@ -784,6 +784,15 @@ mod tests {
         ) -> ExecutorResult<String> {
             panic!("workflow enrollment must not start a run");
         }
+
+        async fn close_interrupted(
+            &self,
+            _: &garcon_stores::scheduled_prompts::store::WorkflowScheduleGrant,
+            _: &str,
+            _: &str,
+        ) -> ExecutorResult<Option<String>> {
+            panic!("workflow enrollment must not recover a run");
+        }
     }
 
     #[tokio::test]

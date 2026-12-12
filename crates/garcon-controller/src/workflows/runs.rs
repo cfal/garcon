@@ -429,6 +429,21 @@ impl WorkflowRunService {
         Ok(run_view(&started.run))
     }
 
+    pub(crate) async fn close_triggered_start(
+        &self,
+        receipt: Receipt,
+        definition_id: String,
+        revision: u32,
+        origin: WorkflowRunOrigin,
+    ) -> ExecutorResult<Option<String>> {
+        Ok(self
+            .journal
+            .close_triggered_start(receipt, definition_id, revision, origin)
+            .await
+            .map_err(store_error)?
+            .map(|started| started.run_id))
+    }
+
     pub(crate) async fn preview_triggered(
         &self,
         request: TriggeredWorkflowPreview,

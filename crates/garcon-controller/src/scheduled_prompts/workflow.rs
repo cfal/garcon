@@ -41,6 +41,36 @@ impl WorkflowDispatch {
     }
 }
 
+fn start_identity(
+    grant: &WorkflowScheduleGrant,
+    schedule_id: String,
+    slot_utc: String,
+) -> (Receipt, WorkflowRunOrigin) {
+    let operation_id = workflow_json_digest(json!([
+        "schedule",
+        schedule_id,
+        grant.config.definition_id,
+        grant.config.revision,
+        slot_utc
+    ]));
+    let intent_digest = workflow_json_digest(json!([
+        "workflow-schedule-v1",
+        operation_id,
+        grant.config_digest
+    ]));
+    (
+        Receipt {
+            actor: grant.actor.clone(),
+            operation_id,
+            intent_digest,
+        },
+        WorkflowRunOrigin::Schedule {
+            schedule_id,
+            slot_utc,
+        },
+    )
+}
+
 #[async_trait(?Send)]
 impl ScheduledWorkflowDispatch for WorkflowDispatch {
     async fn preview(
@@ -69,24 +99,8 @@ impl ScheduledWorkflowDispatch for WorkflowDispatch {
         slot_utc: String,
         signal: &CancellationToken,
     ) -> ExecutorResult<String> {
+        let (receipt, origin) = start_identity(&grant, schedule_id, slot_utc);
         let config = grant.config;
-        let operation_id = workflow_json_digest(json!([
-            "schedule",
-            schedule_id,
-            config.definition_id,
-            config.revision,
-            slot_utc
-        ]));
-        let intent_digest = workflow_json_digest(json!([
-            "workflow-schedule-v1",
-            operation_id,
-            grant.config_digest
-        ]));
-        let receipt = Receipt {
-            actor: grant.actor.clone(),
-            operation_id,
-            intent_digest,
-        };
         let run = self
             .service()?
             .start_triggered(
@@ -99,15 +113,29 @@ impl ScheduledWorkflowDispatch for WorkflowDispatch {
                     inputs: config.inputs,
                     budget: config.budget,
                     preview_digest: grant.plan_digest,
-                    origin: WorkflowRunOrigin::Schedule {
-                        schedule_id,
-                        slot_utc,
-                    },
+                    origin,
                     receipt,
                 },
                 signal,
             )
             .await?;
         Ok(run.run_id)
+    }
+
+    async fn close_interrupted(
+        &self,
+        grant: &WorkflowScheduleGrant,
+        id: &str,
+        slot: &str,
+    ) -> ExecutorResult<Option<String>> {
+        let (receipt, origin) = start_identity(grant, id.to_owned(), slot.to_owned());
+        self.service()?
+            .close_triggered_start(
+                receipt,
+                grant.config.definition_id.clone(),
+                grant.config.revision,
+                origin,
+            )
+            .await
     }
 }

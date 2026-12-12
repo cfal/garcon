@@ -333,25 +333,67 @@ impl ScheduledPromptScheduler {
         settled.and(logging)
     }
 
-    pub(super) fn report_unsettled_workflow_starts(&self) -> ExecutorResult<()> {
+    pub(super) async fn recover_workflow_starts(&self) -> ExecutorResult<()> {
         for prompt in self.deps.store.list() {
-            if let Some(slot) = self
-                .deps
-                .store
-                .workflow_grant(&prompt.id)
-                .and_then(|grant| grant.pending_slot)
+            let Some(grant) = self.deps.store.workflow_grant(&prompt.id) else {
+                continue;
+            };
+            let Some(slot) = grant.pending_slot.as_deref() else {
+                continue;
+            };
+            let (outcome, workflow_run_id, message) = match self
+                .workflows
+                .close_interrupted(&grant, &prompt.id, slot)
+                .await
             {
-                self.append_log(
-                    ScheduledPromptRunRecord {
-                        source: Some(run_source(&prompt)),
-                        outcome: ScheduledPromptRunOutcome::Failed,
-                        chat_id: None,
-                        workflow_run_id: None,
-                        message: unknown_workflow_start(&slot),
-                    },
-                    false,
-                )?;
-            }
+                Ok(run_id) => {
+                    let committed = run_id.is_some();
+                    let settlement = if committed {
+                        WorkflowOccurrenceSettlement::Committed
+                    } else {
+                        WorkflowOccurrenceSettlement::Refused
+                    };
+                    self.deps
+                        .store
+                        .settle_workflow_occurrence(&prompt.id, slot, settlement)
+                        .await?;
+                    if committed {
+                        (
+                            ScheduledPromptRunOutcome::StartedWorkflow,
+                            run_id,
+                            format!(
+                                "Confirmed the scheduled workflow start for {slot} after restart."
+                            ),
+                        )
+                    } else {
+                        (
+                            ScheduledPromptRunOutcome::Failed,
+                            None,
+                            format!(
+                                "Interrupted workflow start for {slot} did not commit. The schedule is paused."
+                            ),
+                        )
+                    }
+                }
+                Err(error) => {
+                    create_logger("scheduled-prompts").warn(&format!("Unable to resolve interrupted workflow start for schedule {} at {slot}: {error}", prompt.id));
+                    (
+                        ScheduledPromptRunOutcome::Failed,
+                        None,
+                        unknown_workflow_start(slot),
+                    )
+                }
+            };
+            self.append_log(
+                ScheduledPromptRunRecord {
+                    source: Some(run_source(&prompt)),
+                    outcome,
+                    chat_id: None,
+                    workflow_run_id,
+                    message,
+                },
+                false,
+            )?;
         }
         Ok(())
     }

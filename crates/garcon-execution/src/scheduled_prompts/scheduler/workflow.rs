@@ -51,6 +51,13 @@ pub trait ScheduledWorkflowDispatch {
         slot_utc: String,
         signal: &CancellationToken,
     ) -> ExecutorResult<String>;
+
+    async fn close_interrupted(
+        &self,
+        grant: &WorkflowScheduleGrant,
+        id: &str,
+        slot: &str,
+    ) -> ExecutorResult<Option<String>>;
 }
 
 #[derive(Default)]
@@ -74,6 +81,15 @@ impl Drop for Admission<'_> {
 }
 
 impl Workflows {
+    pub(super) async fn close_interrupted(
+        &self,
+        grant: &WorkflowScheduleGrant,
+        id: &str,
+        slot: &str,
+    ) -> ExecutorResult<Option<String>> {
+        self.dispatch()?.close_interrupted(grant, id, slot).await
+    }
+
     fn dispatch(&self) -> ExecutorResult<&dyn ScheduledWorkflowDispatch> {
         self.dispatch
             .get()

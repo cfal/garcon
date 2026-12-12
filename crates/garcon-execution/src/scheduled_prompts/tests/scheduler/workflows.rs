@@ -15,6 +15,8 @@ struct WorkflowDispatch {
     hold: Cell<bool>,
     entered: Notify,
     proceed: Notify,
+    recovered: RefCell<Vec<(String, String)>>,
+    recovery: Cell<Option<Option<&'static str>>>,
 }
 
 #[async_trait::async_trait(?Send)]
@@ -68,6 +70,19 @@ impl ScheduledWorkflowDispatch for WorkflowDispatch {
             return Err("Synthetic lost workflow start acknowledgement".into());
         }
         Ok("synthetic-run".into())
+    }
+
+    async fn close_interrupted(
+        &self,
+        _: &WorkflowScheduleGrant,
+        id: &str,
+        slot: &str,
+    ) -> ExecutorResult<Option<String>> {
+        self.recovered.borrow_mut().push((id.into(), slot.into()));
+        self.recovery
+            .get()
+            .map(|run| run.map(str::to_owned))
+            .ok_or_else(|| "Synthetic recovery unavailable".into())
     }
 }
 
@@ -290,6 +305,62 @@ async fn an_uncertain_claim_cannot_dispatch_or_release_references_and_is_fenced_
     );
     assert!(dispatch.calls.borrow().is_empty());
     assert_eq!(restarted.cron.jobs.borrow().len(), 1);
+}
+
+#[tokio::test]
+async fn recovery_settles_only_authoritative_receipts_without_resending_the_claim() {
+    for recorded in [Some("synthetic-recovered-run"), None] {
+        let f = Fixture::new().await;
+        bind(&f);
+        let id = enroll(&f, 2).await;
+        f.time(FIRST);
+        f.store.claim_occurrence(&id, FIRST).await.unwrap().unwrap();
+        f.scheduler.stop();
+        let Fixture {
+            workspace, clock, ..
+        } = f;
+        let store = Rc::new(ScheduledPromptStore::new(
+            workspace.path().to_str().unwrap(),
+            ScheduledPromptStoreOptions::default(),
+            clock.clone(),
+        ));
+        let restarted = Fixture::with_store(workspace, store, clock);
+        let dispatch = bind(&restarted);
+        dispatch.recovery.set(Some(recorded));
+        restarted.time(SECOND);
+        restarted
+            .scheduler
+            .start(restarted.clock.now_ms())
+            .await
+            .unwrap();
+        assert_eq!(*dispatch.recovered.borrow(), [(id.clone(), FIRST.into())]);
+        assert!(dispatch.calls.borrow().is_empty());
+        assert_eq!(remaining(&restarted, &id), 1);
+        assert!(
+            restarted
+                .store
+                .workflow_grant(&id)
+                .unwrap()
+                .pending_slot
+                .is_none()
+        );
+        assert_eq!(
+            restarted.store.get(&id).unwrap().enabled,
+            recorded.is_some()
+        );
+        assert_eq!(
+            restarted.scheduler.snapshot().run_log[0]
+                .workflow_run_id
+                .as_deref(),
+            recorded
+        );
+        if recorded.is_some() {
+            assert_eq!(
+                next_run_at(&restarted.store.get(&id).unwrap().schedule),
+                THIRD
+            );
+        }
+    }
 }
 
 #[tokio::test]
