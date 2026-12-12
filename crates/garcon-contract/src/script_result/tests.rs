@@ -7,6 +7,59 @@ fn success(value: ScriptReturn) -> ScriptResultEnvelope {
 }
 
 #[test]
+fn unknown_effect_preserves_order_and_never_projects_receipt_data() {
+    let mut result = ScriptResultEnvelope::failure(
+        VIEW.into(),
+        72,
+        ScriptResultError {
+            phase: ScriptErrorPhase::Host,
+            code: "DELIVERY_UNKNOWN".into(),
+            message: "A message may have been delivered.".into(),
+            line: None,
+            call_index: Some(1),
+            function: Some("send_message".into()),
+        },
+        ScriptPersistStatus::Discarded,
+    )
+    .with_effects(vec![
+        ScriptEffect::StartAgent {
+            call_index: 0,
+            status: ScriptEffectStatus::Accepted,
+            chat_id: Some(crate::chat_id::ChatId::parse_str("1796000000000001").unwrap()),
+            turn_id: Some("41a9eae5-d032-4acd-97d9-411408afc8af".into()),
+            reference: Some("private ref".into()),
+        },
+        ScriptEffect::SendMessage {
+            call_index: 1,
+            status: ScriptEffectStatus::Unknown,
+            recipients: vec![ScriptMessageEffect {
+                chat_id: crate::chat_id::ChatId::parse_str("1796000000000002").unwrap(),
+                status: ScriptMessageEffectStatus::Unknown,
+                reason: Some("delivery-unknown".into()),
+            }],
+        },
+    ]);
+    let text = result.to_control_input().unwrap();
+    let (summary, detail) = parse_script_result_notice(&text).unwrap();
+    assert_eq!(summary, "Script outcome is unknown.");
+    assert!(matches!(
+        detail,
+        TranscriptNoticeDetail::ScriptOutcome {
+            status: ScriptNoticeStatus::Unknown,
+            effect_count: 2,
+            ..
+        }
+    ));
+    assert!(
+        !serde_json::to_string(&detail)
+            .unwrap()
+            .contains("private ref")
+    );
+    result.effects.swap(0, 1);
+    assert!(result.to_control_input().is_none());
+}
+
+#[test]
 fn return_omission_null_and_false_remain_distinct() {
     assert!(success(ScriptReturn::Silent).to_control_input().is_none());
     for (value, wire) in [

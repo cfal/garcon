@@ -8,9 +8,15 @@ use crate::{
     transcript_notice_details::{ScriptNoticeStatus, TranscriptNoticeDetail},
 };
 
+mod effects;
+pub use effects::{
+    ScriptEffect, ScriptEffectStatus, ScriptMessageEffect, ScriptMessageEffectStatus,
+};
+
 const OPEN: &str = "<garcon-script-result>";
 const CLOSE: &str = "</garcon-script-result>";
-const MAX_ENVELOPE_BYTES: usize = 6 * SCRIPT_MAX_VALUE_BYTES + (8 << 10);
+pub const SCRIPT_EFFECT_BYTES: usize = 80 << 10;
+const MAX_ENVELOPE_BYTES: usize = 6 * (SCRIPT_MAX_VALUE_BYTES + SCRIPT_EFFECT_BYTES) + (8 << 10);
 const MAX_SAFE_ORDINAL: u64 = 9_007_199_254_740_991;
 pub const MAX_SCRIPT_DIAGNOSTIC_BYTES: usize = 1024;
 
@@ -98,7 +104,7 @@ pub struct ScriptResultEnvelope {
     pub request_view_id: String,
     pub request_ordinal: u64,
     pub status: ScriptResultStatus,
-    effects: [(); 0],
+    effects: Vec<ScriptEffect>,
     pub persist_status: ScriptPersistStatus,
     #[serde(
         default = "silent",
@@ -148,7 +154,7 @@ impl ScriptResultEnvelope {
             request_view_id: view,
             request_ordinal: ordinal,
             status: ScriptResultStatus::Ok,
-            effects: [],
+            effects: Vec::new(),
             persist_status: persist,
             value,
             error: None,
@@ -169,16 +175,43 @@ impl ScriptResultEnvelope {
             } else {
                 ScriptResultStatus::Error
             },
-            effects: [],
+            effects: Vec::new(),
             persist_status: persist,
             value: ScriptReturn::Silent,
             error: Some(error),
         }
     }
 
+    pub fn with_effects(mut self, effects: Vec<ScriptEffect>) -> Self {
+        if effects
+            .iter()
+            .any(|effect| effect.status() == ScriptEffectStatus::Unknown)
+        {
+            self.status = ScriptResultStatus::Unknown;
+        }
+        self.effects = effects;
+        self
+    }
+
     fn is_valid(&self) -> bool {
         if !is_command_uuid(&self.request_view_id)
             || !(1..=MAX_SAFE_ORDINAL).contains(&self.request_ordinal)
+        {
+            return false;
+        }
+        if self.effects.len() > SCRIPT_MAX_CALLS
+            || !self.effects.iter().all(ScriptEffect::is_valid)
+            || !self
+                .effects
+                .windows(2)
+                .all(|pair| pair[0].index() < pair[1].index())
+            || !script_fits_encoded(&self.effects, SCRIPT_EFFECT_BYTES)
+            || self.effects.iter().any(|effect| {
+                (!matches!(effect.status(), ScriptEffectStatus::Accepted)
+                    && self.status == ScriptResultStatus::Ok)
+                    || (effect.status() == ScriptEffectStatus::Unknown
+                        && self.status != ScriptResultStatus::Unknown)
+            })
         {
             return false;
         }
@@ -238,7 +271,7 @@ impl ScriptResultEnvelope {
                 status,
                 code: self.error.as_ref().map(|error| error.code.clone()),
                 line: self.error.as_ref().and_then(|error| error.line),
-                effect_count: 0,
+                effect_count: self.effects.len() as u32,
             },
         )
     }
