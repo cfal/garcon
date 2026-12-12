@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test';
 import { access, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import type { ChatMessagesMessage } from '../../../contract/ws-events.js';
+import type { AgentRunFinishedMessage, ChatMessagesMessage } from '../../../contract/ws-events.js';
 import type { ChatScriptPolicySnapshot } from '../../../contract/script-permissions.js';
 import { seedCurrentWorkspace } from '../../support/current-workspace.js';
 import { claudeModelInputText, claudeText } from '../../support/fake-claude-model.js';
@@ -203,13 +203,14 @@ test('deleting a direct child requires separate approval and cannot use a sessio
         expect((await fixture.client.listChats()).sessions.some(({ id }) => id === child)).toBe(true);
         await decide(pending.approvalId, decision);
         await fixture.client.waitForEvent(
-          (event) => event.type === 'chat-messages' && event.chatId === parent
+          (event): event is ChatMessagesMessage => event.type === 'chat-messages' && event.chatId === parent
             && event.messages.some(({ message }) => message.type === 'assistant-message'
               && message.content === 'Synthetic deletion receipt received.'),
           'scripted model receives deletion result', { afterIndex: cursor },
         );
         await fixture.client.waitForEvent(
-          (event) => event.type === 'agent-run-finished' && event.chatId === parent && event.turnId !== turn.turnId,
+          (event): event is AgentRunFinishedMessage => event.type === 'agent-run-finished'
+            && event.chatId === parent && event.turnId !== turn.turnId,
           'scripted deletion result turn settled', { afterIndex: cursor },
         );
         return reply;
@@ -256,7 +257,7 @@ test('legacy scheduling uses the script approval and still returns a legacy rece
       expect((await fixture.client.getScheduledPrompts()).prompts).toHaveLength(0);
       await fixture.client.post(`${route}/decision`, { chatId, approvalId: pending.approvalId, decision: 'allow-once' });
       await fixture.client.waitForEvent(
-        (event) => event.type === 'chat-messages' && event.chatId === chatId
+        (event): event is ChatMessagesMessage => event.type === 'chat-messages' && event.chatId === chatId
           && event.messages.some(({ message }) => message.type === 'assistant-message'
             && message.content === 'Synthetic schedule receipt received.'),
         'scripted model receives legacy schedule result', { afterIndex: cursor },
@@ -307,7 +308,7 @@ for (const fork of [false, true]) {
         });
         await fixture.client.waitForTurnTerminal(chatId, launch.turnId);
         await fixture.client.waitForEvent(
-          (event) => event.type === 'chat-messages' && event.chatId === chatId
+          (event): event is ChatMessagesMessage => event.type === 'chat-messages' && event.chatId === chatId
             && event.messages.some(({ message }) => message.type === 'assistant-message'
               && message.content === 'Synthetic refusal received.'),
           'scripted model receives permission refusal', { afterIndex: cursor },
@@ -368,7 +369,7 @@ test('a fast delegated child reports completion after the parent launch receipt'
       });
       await fixture.client.waitForTurnTerminal(parent, accepted.turnId);
       await fixture.client.waitForEvent(
-        (event) => event.type === 'chat-messages' && event.chatId === parent
+        (event): event is ChatMessagesMessage => event.type === 'chat-messages' && event.chatId === parent
           && event.messages.some(({ message }) => message.type === 'assistant-message'
             && message.content === 'Synthetic child callback received.'),
         'scripted parent receives child callback', { afterIndex: cursor },
