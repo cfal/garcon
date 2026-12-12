@@ -65,7 +65,7 @@ impl Operations {
         let authority = self
             .read_authority(request, key, "List selected chats", &input)
             .await?;
-        let revision = self.scope.chats.read_revision();
+        let revision = self.scope.chats.ownership_revision();
         let result = tokio::time::timeout_at(
             authority.deadline,
             workspace_reads::list_chats(
@@ -84,7 +84,23 @@ impl Operations {
         .ok()
         .and_then(Result::ok);
         let answer = result
-            .filter(|_| self.scope.chats.read_revision() == revision)
+            .filter(|_| self.scope.chats.ownership_revision() == revision)
+            .filter(|page| {
+                parent.is_none_or(|parent| {
+                    page.items.iter().all(|item| {
+                        self.scope
+                            .chats
+                            .get_chat(&item.chat_id)
+                            .is_some_and(|entry| {
+                                garcon_chats::agent_delegation::is_direct_delegated_child(
+                                    parent,
+                                    &item.chat_id,
+                                    entry.parent_chat_id.as_deref(),
+                                )
+                            })
+                    })
+                })
+            })
             .ok_or_else(|| read_error(request.index))
             .map(|page| {
                 if parent.is_some() {
@@ -114,7 +130,7 @@ impl Operations {
                 input,
             )
             .await?;
-        let revision = self.scope.chats.read_revision();
+        let revision = self.scope.chats.ownership_revision();
         let result = tokio::time::timeout_at(
             authority.deadline,
             workspace_reads::search_transcripts(
@@ -132,7 +148,7 @@ impl Operations {
         .ok()
         .and_then(Result::ok);
         let answer = result
-            .filter(|_| self.scope.chats.read_revision() == revision)
+            .filter(|_| self.scope.chats.ownership_revision() == revision)
             .ok_or_else(|| read_error(request.index))
             .map(|page| ScriptCallResult::SearchTranscripts(Box::new(page.search)));
         Ok(ScriptHostOutcome {
