@@ -7,6 +7,7 @@ mod fault_points;
 mod provider_configuration;
 mod remote_settings;
 mod scheduled_prompts;
+mod script_permissions;
 mod search;
 pub mod server;
 mod server_runtime;

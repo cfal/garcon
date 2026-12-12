@@ -142,6 +142,7 @@ pub(crate) struct StartedChatSurface {
     pub(crate) execution: ExecutionHandles,
     pub(crate) parents: Rc<ChatParentMutationService>,
     pub(crate) preamble_selection: Rc<ChatPreambleSelectionService>,
+    pub(crate) script_permissions: Rc<crate::script_permissions::ScriptPermissionService>,
     chats: Rc<ChatRegistry>,
     pub(crate) ownership: Rc<AgentOwnershipJournal>,
     ledger: Rc<TranscriptLedgerService>,
@@ -398,6 +399,18 @@ pub(crate) async fn start_chat_surface(
         on_selection_committed: super::preamble_changes::publish_partial(&wiring),
         clock: clock.clone(),
     });
+    let script_permissions = crate::script_permissions::ScriptPermissionService::new(
+        crate::script_permissions::ScriptPermissionServiceDeps {
+            chats: chats.clone(),
+            settings: settings.clone(),
+            executors: execution.manager.clone(),
+            transcripts: store.clone(),
+            ledger: &ledger,
+            wiring: &wiring,
+            chat_lock: opened.chat_mutation_lock.clone(),
+            clock: clock.clone(),
+        },
+    );
     let commands = CommandSurface {
         support: CommandSupport {
             chats: chats.clone(),
@@ -507,6 +520,7 @@ pub(crate) async fn start_chat_surface(
         execution,
         parents,
         preamble_selection,
+        script_permissions,
         chats,
         ownership: opened.ownership,
         ledger,
@@ -581,6 +595,7 @@ impl StartedChatSurface {
     }
 
     pub(crate) fn quiesce_execution(&self) -> QuiescedChatSurface {
+        self.script_permissions.close();
         self.execution.start_commands.cancel_title_generation();
         self.agent_commands.shutdown();
         self.http_workspace_writes.close();

@@ -813,6 +813,7 @@ impl ChatRegistry {
             Update {
                 patch,
                 executor_id: Some(executor_id),
+                script_policy: None,
                 project_path: Some(project_path),
                 parent: None,
             },

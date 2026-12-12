@@ -60,6 +60,7 @@ impl StartedChatSurface {
     }
 
     pub(crate) fn quiesce_on_drop(&self) {
+        self.script_permissions.close();
         self.http_workspace_writes.close();
         self.execution.runtime.manager.quiesce();
         self.execution.handoffs.shutdown();

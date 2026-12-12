@@ -178,8 +178,14 @@ impl SettingsStore {
         self.persistence
             .run_exclusive(&self.write_lock, WRITE_LOCK, || async {
                 self.confirm_pending().await?;
-                self.write_candidate(Rc::new(sanitize_project_settings(raw).0), Vec::new())
-                    .await
+                let mut candidate = sanitize_project_settings(raw).0;
+                let current = self.snapshot();
+                candidate
+                    .script_permissions
+                    .clone_from(&current.script_permissions);
+                candidate.features.agent_commands.scripts_enabled =
+                    current.features.agent_commands.scripts_enabled;
+                self.write_candidate(Rc::new(candidate), Vec::new()).await
             })
             .await?
     }
@@ -401,6 +407,10 @@ fn sanitize_project_settings(raw: &Value) -> (ProjectSettings, bool) {
     features.agent_commands.scripts_enabled = script_permissions
         .as_ref()
         .is_some_and(|policy| policy.scripts_enabled);
+    migrated |= commands.get("scriptsEnabled").is_some_and(|field| {
+        field.as_bool() != Some(features.agent_commands.scripts_enabled)
+            || field.as_bool() == Some(false)
+    });
 
     let chat_folders: Vec<_> = raw["chatFolders"]
         .as_array()

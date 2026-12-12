@@ -40,6 +40,7 @@ pub mod prompt_refinement;
 pub mod pull_request_reviews_worker;
 pub mod saved_searches;
 pub mod scheduled_prompts;
+pub mod script_permissions;
 pub mod session_name;
 pub mod shares;
 pub mod snippets;

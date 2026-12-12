@@ -481,6 +481,9 @@ pub(super) fn compose_workspace_routes(
         &chats.command_routes()?,
         &create_chat_tag_routes(chats.chat_tags()),
         &create_chat_parent_routes(chats.parents.clone()),
+        &garcon_http::routes::script_permissions::create_script_permission_routes(
+            chats.script_permissions.clone(),
+        ),
         &create_fork_handoff_routes(chats.fork_handoff.clone()),
         &chats.search_routes,
         &create_files_routes(chats.registry(), chats.executors().clone()),

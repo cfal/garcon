@@ -661,6 +661,73 @@ mod tests {
 
     use super::*;
 
+    #[tokio::test]
+    async fn legacy_cli_permissions_migrate_without_overriding_dedicated_policy() {
+        LocalSet::new()
+            .run_until(async {
+                use garcon_contract::script_permissions::{CliDefaults, CliPermissionKey};
+                let temp = tempfile::tempdir().unwrap();
+                let path = temp.path().to_str().unwrap();
+                let store = ExecutorConfigStore::open(path).await.unwrap();
+                let remote = store
+                    .create(
+                        json!({
+                            "label":"Synthetic remote", "direction":"executor-connects",
+                            "allowControllerCli":true, "allowExecutorManagement":false
+                        }),
+                        Some("https://synthetic.test".into()),
+                    )
+                    .await
+                    .unwrap();
+                let id = remote.id;
+                let store = ExecutorConfigStore::open(path).await.unwrap();
+                let current = store.require(&id).unwrap();
+                let full = current
+                    .cli_permissions
+                    .resolve(&CliDefaults::default(), current.allow_executor_management);
+                assert!(full.allows(CliPermissionKey::Execution));
+                assert!(!full.allows_management);
+                let request = SetExecutorScriptPermissionsRequest {
+                    policy_revision: current.script_policy_revision,
+                    script_limits: ExecutorScriptLimits::default(),
+                    cli_permissions: serde_json::from_value(json!({
+                        "mode":"custom", "rules":{"chat_metadata":"allow"}
+                    }))
+                    .unwrap(),
+                    allow_executor_management: false,
+                };
+                store
+                    .set_script_policy(id.clone(), request.clone())
+                    .await
+                    .unwrap();
+                assert!(store.set_script_policy(id.clone(), request).await.is_err());
+                assert!(
+                    store
+                        .update(id.clone(), json!({"allowControllerCli":true}), None)
+                        .await
+                        .is_err()
+                );
+                store
+                    .update(
+                        id.clone(),
+                        json!({"label":"Renamed synthetic remote"}),
+                        None,
+                    )
+                    .await
+                    .unwrap();
+                let reopened = ExecutorConfigStore::open(path).await.unwrap();
+                let current = reopened.require(&id).unwrap();
+                let scoped = current
+                    .cli_permissions
+                    .resolve(&CliDefaults::default(), current.allow_executor_management);
+                assert!(scoped.allows(CliPermissionKey::ChatMetadata));
+                assert!(!scoped.allows(CliPermissionKey::Execution));
+                assert!(!scoped.scope.allows(&id, "local"));
+                assert!(!current.allow_controller_cli);
+            })
+            .await;
+    }
+
     #[derive(Default)]
     struct FaultWriter {
         disk: JsonFileStore,

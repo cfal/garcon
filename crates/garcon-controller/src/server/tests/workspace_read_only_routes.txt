@@ -18,6 +18,7 @@ GET /api/v1/chat-canvases | Reads and parses stored canvases; corruption is retu
 GET /api/v1/chats | Projects the chat list without repairing order.
 GET /api/v1/chats/preambles | Reads chat preamble selections.
 GET /api/v1/chats/queue | Reads the in-memory queue.
+GET /api/v1/chats/script-permissions | Reads the saved chat policy and temporary approvals.
 GET /api/v1/chats/search/status | Reads index status.
 GET /api/v1/chats/share/status | Reads share index state.
 GET /api/v1/chats/turn-receipt | Reads a turn receipt.
@@ -55,6 +56,8 @@ GET /api/v1/pull-request-reviews | Reads review repository and run state.
 GET /api/v1/pull-request-reviews/runs | Lists persisted review runs.
 GET /api/v1/pull-request-reviews/runs/detail | Reads a persisted review.
 GET /api/v1/pull-request-reviews/runs/recovery | Lists recovery candidates without acting on them.
+GET /api/v1/script-permissions/executors/:executorId | Reads the selected executor policy.
+GET /api/v1/script-permissions/workspace | Reads workspace script and CLI policy defaults.
 GET /api/v1/snippets | Lists stored snippets.
 GET /api/v1/terminals | Lists available terminal sessions.
 GET /api/v1/tickets | Queries ticket records.

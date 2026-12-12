@@ -42,6 +42,7 @@ GET /api/v1/chats/queue
 GET /api/v1/chats/rows
 GET /api/v1/chats/search/status
 GET /api/v1/chats/share/status
+GET /api/v1/chats/script-permissions
 GET /api/v1/chats/snapshot
 GET /api/v1/chats/tags
 GET /api/v1/chats/ticket-source
@@ -81,6 +82,8 @@ GET /api/v1/pull-request-reviews/runs
 GET /api/v1/pull-request-reviews/runs/detail
 GET /api/v1/pull-request-reviews/runs/recovery
 GET /api/v1/scheduled-prompts
+GET /api/v1/script-permissions/executors/:executorId
+GET /api/v1/script-permissions/workspace
 GET /api/v1/shared
 GET /api/v1/snippets
 GET /api/v1/terminals
@@ -158,6 +161,8 @@ POST /api/v1/chats/read-window
 POST /api/v1/chats/reorder
 POST /api/v1/chats/rows
 POST /api/v1/chats/run
+POST /api/v1/chats/script-permissions/decision
+POST /api/v1/chats/script-permissions/revoke
 POST /api/v1/chats/search
 POST /api/v1/chats/search-page
 POST /api/v1/chats/search/navigate
@@ -253,6 +258,7 @@ PUT /api/v1/chats/pin
 PUT /api/v1/chats/preambles
 PUT /api/v1/chats/queue/entries
 PUT /api/v1/chats/queue/entries/move
+PUT /api/v1/chats/script-permissions
 PUT /api/v1/chats/tags
 PUT /api/v1/files/text
 PUT /api/v1/preambles
@@ -261,4 +267,6 @@ PUT /api/v1/pull-request-reviews/repositories
 PUT /api/v1/scheduled-prompts
 PUT /api/v1/scheduled-prompts/enabled
 PUT /api/v1/scheduled-prompts/reorder
+PUT /api/v1/script-permissions/executors/:executorId
+PUT /api/v1/script-permissions/workspace
 PUT /api/v1/snippets
