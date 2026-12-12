@@ -225,7 +225,7 @@ test('archive separation preserves archived subtrees through dialog apply and re
         await browserExpect(separation).toBeChecked({ checked: separate });
         await dialog.getByRole('checkbox', { name: 'Nest delegated chats', exact: true }).check();
         await browserExpect(separation).toBeEnabled();
-        await browserExpect(dialog.locator('[data-sidebar-tree-guides]')).toHaveCount(separate ? 1 : 2);
+        await browserExpect(dialog.locator('[data-sidebar-tree-guides]')).toHaveCount(separate ? 2 : 3);
         await dialog.getByRole('button', { name: 'Apply', exact: true }).click();
         await browserExpect(rowButton(a1)).toHaveCSS('padding-left', separate ? '12px' : '24px');
         await browserExpect(rowButton(a2)).toHaveCSS('padding-left', '24px');
@@ -304,6 +304,37 @@ test('multi-line delegation arrows align with titles while single-line keeps tre
         }
       }
     }
+    assertNoBrowserErrors();
+  });
+}, 120_000);
+
+test('the nested sidebar keeps a failed delegate until it is read and deselected', async () => {
+  await withChromiumFixture('sidebar-failed-delegate', async ({ page, integration, assertNoBrowserErrors }) => {
+    const { a, a1 } = await createSidebarDelegationFixture(integration);
+    await page.goto(`${integration.garcon.baseUrl}/chat/${a}`);
+    const root = page.locator(`[data-sidebar-virtual-row="${a}"]`);
+    const child = page.locator(`[data-sidebar-virtual-row="${a1}"]`);
+    await browserExpect(root).toBeVisible();
+    await browserExpect(child).toHaveCount(0);
+
+    const content = 'Synthetic failing delegate turn';
+    const held = integration.fakeProviders.openAi.holdNext({ lastUserText: content });
+    const cursor = integration.client.markEvents();
+    const turn = await integration.client.runDirectChat({
+      chatId: a1, content, agent: integration.directAgents.openAi,
+    });
+    await held.received;
+    await browserExpect(child.locator('[data-status="working"]')).toBeVisible();
+    held.releaseStreamError('Synthetic failure');
+    await integration.client.waitForTurnTerminal(a1, turn.turnId, { afterIndex: cursor });
+    await browserExpect(child.locator('[data-status="error"]')).toBeVisible();
+    await child.locator('[data-slot="chat-summary-header"]').click();
+    await browserExpect.poll(async () =>
+      (await integration.client.listChats()).sessions.find(chat => chat.id === a1)?.isUnread,
+    ).toBe(false);
+    await browserExpect(child).toBeVisible();
+    await root.locator('[data-slot="chat-summary-header"]').click();
+    await browserExpect(child).toHaveCount(0);
     assertNoBrowserErrors();
   });
 }, 120_000);

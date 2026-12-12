@@ -27,11 +27,13 @@ it('hides idle delegates but keeps idle top-level chats, toggled from the menu',
 		chats: [
 			chat('parent'),
 			delegated('idle', 'parent'),
+			delegated('finished', 'parent', { isUnread: true, activityStatus: 'complete' }),
 			delegated('working', 'parent', working),
 			chat('solo'),
 		],
 		sidebarNestDelegatedChats: true,
 		sidebarHideIdleDelegatedChats: true,
+		sidebarIdleDelegateVisibility: 'unread',
 		autoLoadSavedSearches: false,
 	});
 	expect(row(container, 'parent')).toBeTruthy();
@@ -44,9 +46,13 @@ it('hides idle delegates but keeps idle top-level chats, toggled from the menu',
 	await fireEvent.click(toggle);
 	await waitFor(() => expect(row(container, 'idle')).toBeTruthy());
 	await openMoreActions();
-	const errors = screen.getByRole('menuitemradio', { name: 'Unread with errors' });
-	expect(errors.getAttribute('aria-disabled')).toBe('true');
-	expect(errors.getAttribute('aria-checked')).toBe('true');
+	const unread = screen.getByRole('menuitemradio', { name: 'Unread' });
+	expect(unread.getAttribute('aria-disabled')).toBe('true');
+	expect(unread.getAttribute('aria-checked')).toBe('true');
+	await fireEvent.click(screen.getByRole('menuitemradio', { name: 'Never' }));
+	await fireEvent.click(screen.getByRole('menuitemcheckbox', { name: menuLabel }));
+	await waitFor(() => expect(row(container, 'idle')).toBeNull());
+	expect(row(container, 'finished')).toBeTruthy();
 });
 
 it('changes which unread delegates are listed from More actions', async () => {
