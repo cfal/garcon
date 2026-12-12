@@ -176,6 +176,54 @@ end }`;
   }, { serverEnvironment: { GARCON_WORKFLOW_V2_LIVE: '1' } });
 }, 75_000);
 
+test('a declared admission-only child is recorded before model completion and starts with scripts off', async () => {
+  const env = await startScriptedClaudeTestEnvironment();
+  const held = env.model.scriptHeldTurn([claudeText('Synthetic child completed.')]);
+  try {
+    await withIntegrationFixture('workflow-v2-native-admission', async fixture => {
+      const data = `
+local child = agent {name="child", model="haiku", prompt="Complete the synthetic child."}
+return workflow {name="Admission only", run=function()
+  local admitted = start_agent(child, {})
+  return {chat_id=admitted.chat_id, turn_id=admitted.turn_id}
+end}`;
+      const post = <T>(path: string, body: unknown) => fixture.client.post<T>('/api/v1/workflows' + path, body);
+      const intent: WorkflowPreviewRequest = {
+        source: { draft: { bundle: {
+          entry: 'main.lua', files: { 'main.lua': data }, semanticsVersion: 'garcon-workflows/2 lua-5.4',
+        } } }, inputs: {}, budget: { maxLaunches: 1 },
+        target: { executorId: fixture.client.executorId, projectPath: fixture.executionDirs.project, agentId: 'claude' },
+      };
+      const preview = await post<WorkflowPreviewResponse>('/preview', intent);
+      expect(preview.actions[0]?.scriptPermissions).toEqual({mode: 'off'});
+      const { run } = await post<WorkflowRunResponse>('/runs', {
+        ...intent, previewDigest: preview.previewDigest, confirmBypass: preview.requiresBypassConfirmation,
+        requestId: crypto.randomUUID(),
+      });
+      const done = await waitForRunDetail(fixture, run.runId, d => d.run.status === 'completed');
+      const operation = done.trace[0];
+      expect(operation?.kind).toBe('start-agent');
+      expect(operation?.status).toBe('completed');
+      const receipt = done.result as { chat_id: string; turn_id: string };
+      const linkedChatId = operation?.attempts[0]?.chatId;
+      if (!linkedChatId) throw new Error('Missing confirmed child chat');
+      expect(receipt.chat_id).toBe(linkedChatId);
+      expect(receipt.turn_id).toEqual(expect.any(String));
+      expect(done.budget.launchesUsed).toBe(1);
+      await withTimeout(held.requested, 20_000, () => 'The admitted child never reached the synthetic model.');
+      const child = (await fixture.client.listChats()).sessions.find(chat => chat.id === receipt.chat_id);
+      expect(child?.scriptPermissions).toEqual({mode: 'off'});
+      held.release();
+      expect((await fixture.client.waitForTurnTerminal(receipt.chat_id, receipt.turn_id)).type).toBe('agent-run-finished');
+      expect(env.model.requests()).toHaveLength(1);
+      env.model.assertSettled();
+    }, { serverEnvironment: { ...env.serverEnvironment, GARCON_WORKFLOW_V2_LIVE: '1' } });
+  } finally {
+    held.release();
+    env.dispose();
+  }
+}, 75_000);
+
 const v2Source = `
 local research = agent { name = "research", prompt = "Return findings.", signals = { finding = { claim = "text" } } }
 local review = user_decision { name = "check", prompt = "Check finding.", choices = {{id="ok"}} }
