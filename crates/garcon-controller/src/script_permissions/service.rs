@@ -213,7 +213,7 @@ impl ScriptPermissionService {
             executor_id: chat.executor_id.clone(),
             turn_id: String::new(),
             profile: ScriptTurnProfile::Interactive,
-            legacy: false,
+            legacy: !workspace.uses_legacy_categories_for(chat.script_permissions.mode()),
         };
         let policy = self
             .authority

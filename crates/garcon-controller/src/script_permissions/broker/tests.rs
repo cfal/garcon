@@ -30,6 +30,7 @@ impl Fixture {
                         },
                         effective: [
                             (Key::SendMessage, Value::Ask),
+                            (Key::Schedule, Value::Ask),
                             (Key::RemoveAgent, Value::Ask),
                             (Key::ReadChat, Value::Deny),
                         ]
@@ -132,6 +133,63 @@ async fn allow_once_requires_the_identical_resolved_call() {
     ));
     assert_eq!(f.invalidations.get(), 2);
     assert!(f.broker.views(&f.origin, &policy.stamp).0.is_none());
+}
+
+#[tokio::test]
+async fn legacy_approvals_and_grants_are_visible_and_revocable_from_the_chat_editor() {
+    let f = Fixture::new();
+    let mut legacy = f.origin.clone();
+    legacy.legacy = true;
+    let mut editor = f.origin.clone();
+    editor.turn_id.clear();
+    let policy = f.broker.snapshot(&legacy).unwrap();
+    let operation = Fixture::operation(Key::Schedule);
+    let signal = CancellationToken::new();
+    let mut pending = Box::pin(f.broker.authorize(
+        &policy,
+        operation.clone(),
+        Instant::now() + APPROVAL_WAIT,
+        &signal,
+    ));
+    assert!(futures::poll!(&mut pending).is_pending());
+    let approval = f.broker.views(&editor, &policy.stamp).0.unwrap();
+    assert!(approval.allows_session);
+    let mut stale = editor.clone();
+    stale.transcript_view_id = "view-replaced".into();
+    assert!(f.broker.views(&stale, &policy.stamp).0.is_none());
+    f.decide(&approval, ScriptApprovalDecision::AllowSession)
+        .unwrap();
+    let approved = pending.await.unwrap();
+    let disclosure = f.broker.recheck(approved, &operation).unwrap();
+    let (pending, grants) = f.broker.views(&editor, &policy.stamp);
+    assert!(pending.is_none());
+    let [grant] = grants.as_slice() else {
+        panic!("Expected one visible legacy session grant");
+    };
+    assert!(f.broker.views(&stale, &policy.stamp).1.is_empty());
+    f.broker
+        .revoke(RevokeScriptGrantRequest {
+            chat_id: editor.chat_id.clone(),
+            grant_id: grant.grant_id.clone(),
+        })
+        .unwrap();
+    assert!(f.broker.views(&editor, &policy.stamp).1.is_empty());
+    assert_eq!(
+        f.broker.recheck_disclosure(&disclosure),
+        Err(ScriptPolicyError::Stale)
+    );
+
+    let mut remove = Box::pin(f.broker.authorize(
+        &policy,
+        Fixture::operation(Key::RemoveAgent),
+        Instant::now() + APPROVAL_WAIT,
+        &signal,
+    ));
+    assert!(futures::poll!(&mut remove).is_pending());
+    let approval = f.broker.views(&editor, &policy.stamp).0.unwrap();
+    assert!(!approval.allows_session);
+    f.decide(&approval, ScriptApprovalDecision::Deny).unwrap();
+    assert!(matches!(remove.await, Err(ScriptPolicyError::UserDenied)));
 }
 
 #[tokio::test]

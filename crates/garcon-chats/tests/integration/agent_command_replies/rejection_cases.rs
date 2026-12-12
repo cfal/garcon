@@ -133,6 +133,7 @@ async fn gates_each_command_by_its_own_feature_and_the_master_switch() {
                 let off = AgentCommandsFeatureSettings {
                     enabled: true,
                     scripts_enabled: false,
+                    script_policy_configured: false,
                     chat_id_discovery: false,
                     start_agent: false,
                     resume_agent: false,

@@ -380,6 +380,8 @@ pub struct AgentCommandsFeatureSettings {
     pub enabled: bool,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub scripts_enabled: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub script_policy_configured: bool,
     pub chat_id_discovery: bool,
     pub send_message: bool,
     pub start_agent: bool,
@@ -400,6 +402,7 @@ pub const DEFAULT_REMOTE_FEATURE_SETTINGS: RemoteFeatureSettings = RemoteFeature
     agent_commands: AgentCommandsFeatureSettings {
         enabled: true,
         scripts_enabled: false,
+        script_policy_configured: false,
         chat_id_discovery: true,
         send_message: true,
         start_agent: true,
@@ -863,6 +866,10 @@ pub fn normalize_remote_feature_settings(value: &Value) -> RemoteFeatureSettings
                 .and_then(|commands| commands.get("scriptsEnabled"))
                 .and_then(Value::as_bool)
                 .unwrap_or_default(),
+            script_policy_configured: agent_commands
+                .and_then(|commands| commands.get("scriptPolicyConfigured"))
+                .and_then(Value::as_bool)
+                .unwrap_or_default(),
             chat_id_discovery: chat_id_discovery.and_then(Value::as_bool).unwrap_or(true),
             send_message: enabled("sendMessage"),
             start_agent: enabled("startAgent"),
@@ -1174,6 +1181,24 @@ mod tests {
             assert_eq!(commands.resume_agent, value.as_bool().unwrap_or(true));
             assert!(!commands.start_agent);
             assert!(!commands.send_message);
+        }
+    }
+
+    #[test]
+    fn projects_script_policy_configuration_even_when_lua_is_disabled() {
+        for flag in [json!(true), json!(false), json!("true"), Value::Null] {
+            let projection = normalize_remote_feature_settings(&json!({
+                "agentCommands": { "scriptPolicyConfigured": flag },
+            }));
+            assert!(!projection.agent_commands.scripts_enabled);
+            assert_eq!(
+                projection.agent_commands.script_policy_configured,
+                flag.as_bool() == Some(true)
+            );
+            assert_eq!(
+                json!(projection)["agentCommands"].get("scriptPolicyConfigured"),
+                (flag.as_bool() == Some(true)).then_some(&Value::Bool(true))
+            );
         }
     }
 

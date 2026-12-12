@@ -14,10 +14,12 @@ pub struct SettingsFeaturePatch {
 
 impl SettingsStore {
     pub fn feature_settings(&self) -> RemoteFeatureSettings {
-        let mut features = self.snapshot().features;
-        if self.confirmed_snapshot().is_none() {
-            features.agent_commands.scripts_enabled = false;
+        if let Some(confirmed) = self.confirmed_snapshot() {
+            return confirmed.project_features();
         }
+        let mut features = self.snapshot().features;
+        features.agent_commands.scripts_enabled = false;
+        features.agent_commands.script_policy_configured = false;
         features
     }
 
@@ -31,15 +33,24 @@ impl SettingsStore {
             }
             if let Some(mut agent_commands) = patch.agent_commands {
                 agent_commands.scripts_enabled = settings.features.agent_commands.scripts_enabled;
+                agent_commands.script_policy_configured = false;
                 settings.features.agent_commands = agent_commands;
             }
             settings.remote_settings_version += 1;
             Ok(Mutation::Save(
-                settings.features,
+                settings.project_features(),
                 vec![SettingsChange::RemoteSettings],
             ))
         })
         .await
+    }
+}
+
+impl super::types::ProjectSettings {
+    fn project_features(&self) -> RemoteFeatureSettings {
+        let mut features = self.features;
+        features.agent_commands.script_policy_configured = self.script_policy_configured;
+        features
     }
 }
 
@@ -155,6 +166,28 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn generic_feature_updates_cannot_configure_script_policy() {
+        let root = tempfile::tempdir().unwrap();
+        let store = open(root.path()).await;
+        let settings = store
+            .set_feature_settings(SettingsFeaturePatch {
+                agent_commands: Some(AgentCommandsFeatureSettings {
+                    script_policy_configured: true,
+                    scripts_enabled: true,
+                    tickets: false,
+                    ..store.feature_settings().agent_commands
+                }),
+                ..Default::default()
+            })
+            .await
+            .unwrap();
+        assert!(!settings.agent_commands.script_policy_configured);
+        assert!(!settings.agent_commands.scripts_enabled);
+        assert!(!settings.agent_commands.tickets);
+        assert!(store.script_policy().unwrap().uses_legacy_categories());
+    }
+
+    #[tokio::test]
     async fn persists_the_complete_agent_command_settings_and_emits_one_remote_change() {
         let mut commands = default_commands();
         commands["chatIdDiscovery"] = json!(false);
@@ -165,6 +198,7 @@ mod tests {
                 agent_commands: Some(AgentCommandsFeatureSettings {
                     enabled: true,
                     scripts_enabled: false,
+                    script_policy_configured: false,
                     chat_id_discovery: false,
                     send_message: false,
                     start_agent: true,

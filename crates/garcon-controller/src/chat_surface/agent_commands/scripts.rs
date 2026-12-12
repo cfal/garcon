@@ -232,9 +232,10 @@ impl Ports {
         self.scope
             .settings
             .script_policy()
-            .is_some_and(|policy| policy.uses_legacy_categories())
-            && self.scope.chats.script_policy(chat).is_some_and(|policy| {
-                policy.script_permissions.mode() == ScriptPermissionMode::Global
+            .is_some_and(|workspace| {
+                self.scope.chats.script_policy(chat).is_some_and(|chat| {
+                    workspace.uses_legacy_categories_for(chat.script_permissions.mode())
+                })
             })
     }
 }

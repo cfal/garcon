@@ -208,6 +208,7 @@ export const AGENT_COMMAND_SETTING_KEYS = [
 export type AgentCommandSettingKey = typeof AGENT_COMMAND_SETTING_KEYS[number];
 export type AgentCommandsFeatureSettings = Record<AgentCommandSettingKey, boolean> & {
   readonly scriptsEnabled?: boolean;
+  readonly scriptPolicyConfigured?: boolean;
 };
 
 export interface RemoteFeatureSettings {
@@ -628,6 +629,7 @@ export function normalizeRemoteFeatureSettings(value: unknown): RemoteFeatureSet
         ? agentCommands.enabled
         : true,
       ...(agentCommands?.scriptsEnabled === true ? { scriptsEnabled: true } : {}),
+      ...(agentCommands?.scriptPolicyConfigured === true ? { scriptPolicyConfigured: true } : {}),
       chatIdDiscovery: typeof chatIdDiscoveryEnabled === 'boolean'
         ? chatIdDiscoveryEnabled
         : true,

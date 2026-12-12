@@ -407,6 +407,7 @@ fn sanitize_project_settings(raw: &Value) -> (ProjectSettings, bool) {
     migrated |= invalid_script_policy;
     let script_permissions = script_permissions.unwrap_or_else(|_| Some(Default::default()));
     let mut features = normalize_remote_feature_settings(features);
+    features.agent_commands.script_policy_configured = false;
     features.agent_commands.scripts_enabled = script_permissions
         .as_ref()
         .is_some_and(|policy| policy.scripts_enabled);

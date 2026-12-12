@@ -191,6 +191,12 @@ mod tests {
                     .await
                     .unwrap();
                 assert!(cli_saved.uses_legacy_categories());
+                assert!(
+                    !settings
+                        .feature_settings()
+                        .agent_commands
+                        .script_policy_configured
+                );
                 let settings = SettingsStore::open(path, Default::default()).await.unwrap();
                 settings
                     .set_feature_settings(SettingsFeaturePatch {
@@ -233,6 +239,15 @@ mod tests {
                     .unwrap();
                 assert!(!configured.uses_legacy_categories());
                 assert!(!configured.scripts_enabled);
+                assert_eq!(
+                    json!(settings.feature_settings())["agentCommands"]["scriptPolicyConfigured"],
+                    true
+                );
+                assert!(
+                    json!(settings.feature_settings())["agentCommands"]
+                        .get("scriptsEnabled")
+                        .is_none()
+                );
                 assert_eq!(configured.script_defaults, legacy.script_defaults);
                 assert_ne!(configured.policy_revision, legacy.policy_revision);
 
@@ -247,10 +262,17 @@ mod tests {
                 assert!(!configured.uses_legacy_categories());
                 let mut raw = serde_json::to_value(settings.snapshot().as_ref()).unwrap();
                 raw["scriptPolicyConfigured"] = json!(false);
+                raw["features"]["agentCommands"]["scriptPolicyConfigured"] = json!(false);
                 raw.as_object_mut().unwrap().remove("scriptPermissions");
                 settings.save_settings(&raw).await.unwrap();
                 let reopened = SettingsStore::open(path, Default::default()).await.unwrap();
                 assert_eq!(reopened.script_policy().unwrap(), configured);
+                assert!(
+                    reopened
+                        .feature_settings()
+                        .agent_commands
+                        .script_policy_configured
+                );
             })
             .await;
     }

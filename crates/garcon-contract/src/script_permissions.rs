@@ -450,6 +450,10 @@ impl WorkspaceScriptPolicySnapshot {
     pub fn uses_legacy_categories(&self) -> bool {
         !self.script_policy_configured && !self.scripts_enabled
     }
+
+    pub fn uses_legacy_categories_for(&self, mode: ScriptPermissionMode) -> bool {
+        self.uses_legacy_categories() && mode == ScriptPermissionMode::Global
+    }
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
