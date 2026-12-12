@@ -104,6 +104,7 @@ pub mod project_resolution;
 pub mod prompt_refinement;
 #[cfg(test)]
 mod properties;
+pub mod pull_request_browser;
 pub mod pull_request_reviews;
 pub mod queue_state;
 pub mod request_json;
