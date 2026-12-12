@@ -270,10 +270,13 @@ pub enum GarconCommandDispatch<'a> {
         view_id: &'a TranscriptViewId,
         run_id: Option<&'a str>,
         at: &'a str,
+        request_ordinal: u64,
     },
     InterAgentMessage {
         source_chat_id: &'a str,
         source_view_id: &'a TranscriptViewId,
+        run_id: Option<&'a str>,
+        request_ordinal: u64,
         request_at: &'a str,
         recipients: &'a [ChatId],
         hide_sender: bool,
@@ -302,12 +305,17 @@ pub fn dispatch_garcon_commands<'a>(
         request_draft_index,
     } in &publication.commands
     {
+        let row = committed_rows
+            .get(*request_draft_index)
+            .filter(|row| matches!(row.data, LedgerRowData::Notice { .. }))
+            .ok_or_else(|| missing_evidence("Committed Garcon request row is missing"))?;
         let request = match command {
             GetChatId => GarconCommandDispatch::ChatIdRequest {
                 chat_id,
                 view_id,
                 run_id,
                 at,
+                request_ordinal: row.ordinal,
             },
             SendMessage {
                 recipients,
@@ -316,15 +324,14 @@ pub fn dispatch_garcon_commands<'a>(
             } => GarconCommandDispatch::InterAgentMessage {
                 source_chat_id: chat_id,
                 source_view_id: view_id,
+                run_id,
+                request_ordinal: row.ordinal,
                 request_at: at,
                 recipients,
                 hide_sender: *hide_sender,
                 body,
             },
             StartAgent(_) | ResumeAgent(_) | StopAgent(_) | Schedule(_) | Ticket(_) => {
-                let row = committed_rows
-                    .get(*request_draft_index)
-                    .ok_or_else(|| missing_evidence("Committed Garcon request row is missing"))?;
                 GarconCommandDispatch::Request {
                     source: AgentCommandSource {
                         chat_id,

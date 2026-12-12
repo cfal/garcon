@@ -378,10 +378,13 @@ async fn ready_message_commit_ordinals(
                     recipients,
                     hide_sender,
                     body,
+                    request_ordinal,
+                    ..
                 } = event
                 else {
                     panic!("expected an inter-agent message request");
                 };
+                assert!(request_ordinal > 0);
                 let messages = receiver.get().unwrap().upgrade().unwrap();
                 messages.request(InterAgentMessageRequest {
                     source_chat_id: source_chat_id.into(),

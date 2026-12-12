@@ -270,6 +270,7 @@ impl AgentCommandComposition {
                 view_id,
                 run_id,
                 at,
+                ..
             } => {
                 let controllers = ready("Chat ID discovery controller is not initialized")?;
                 controllers
@@ -288,6 +289,7 @@ impl AgentCommandComposition {
                 recipients,
                 hide_sender,
                 body,
+                ..
             } => {
                 self.inter_agent_messages
                     .request(InterAgentMessageRequest {

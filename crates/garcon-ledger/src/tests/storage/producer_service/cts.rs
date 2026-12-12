@@ -785,6 +785,7 @@ async fn commits_a_hidden_row_before_dispatching_a_marker_only_request() {
                         view_id,
                         run_id,
                         at,
+                        request_ordinal,
                     } = command
                     else {
                         panic!("expected a chat ID request");
@@ -794,7 +795,8 @@ async fn commits_a_hidden_row_before_dispatching_a_marker_only_request() {
                         (CHAT, VIEW, None, AT)
                     );
                     let head = store.high_watermark(chat_id)?;
-                    assert_eq!((&head.view_id, head.ordinal), (view_id, 1));
+                    assert_eq!((&head.view_id, head.ordinal), (view_id, request_ordinal));
+                    assert_eq!(request_ordinal, 1);
                     record.borrow_mut().push(head.ordinal);
                     Ok(())
                 }));
