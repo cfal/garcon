@@ -18,7 +18,7 @@ use url::Url;
 use crate::{
     compose_routes::RouteMap,
     http_route::route_error,
-    http_route_types::{Route, RouteMetadata, RouteResult},
+    http_route_types::{Route, RouteMetadata},
     json_route::{json_response, read_json_request, unknown_error_response},
     listener::HttpRequest,
 };
@@ -88,7 +88,7 @@ pub fn create_pull_request_browser_routes(
                     ));
                 };
                 match handle(browser.as_ref(), &access, action, request, &url).await {
-                    Ok(result) => Ok(Some(result)),
+                    Ok(result) => Ok(result),
                     Err(error) => unknown_error_response(error.as_ref()),
                 }
             }

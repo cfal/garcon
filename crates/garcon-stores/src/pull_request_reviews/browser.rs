@@ -121,11 +121,11 @@ impl PullRequestReviewStore {
             )? {
                 return Err(review_conflict("This repository is already connected on the selected executor.").into());
             }
-            let count: usize = db.query_row(
+            let count: i64 = db.query_row(
                 "SELECT (SELECT count(*) FROM pr_connections) + (SELECT count(*) FROM review_repositories)",
                 [], |row| row.get(0),
             )?;
-            if count >= PULL_REQUEST_REVIEW_MAX_REPOSITORIES {
+            if usize::try_from(count).unwrap_or(usize::MAX) >= PULL_REQUEST_REVIEW_MAX_REPOSITORIES {
                 return Err(review_conflict(format!("At most {PULL_REQUEST_REVIEW_MAX_REPOSITORIES} repositories can be connected.")).into());
             }
             db.execute(
