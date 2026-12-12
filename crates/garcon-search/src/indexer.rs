@@ -77,7 +77,6 @@ struct Indexer {
     syncs: HashMap<u64, ActiveSync>,
     duty_debt: Duration,
     checkpoint_due: Option<Instant>,
-    closing: bool,
     encoder: ChunkBodyEncoder,
 }
 
@@ -176,16 +175,27 @@ async fn handle(
 }
 
 impl Indexer {
+    fn defer_checkpoint(&mut self) {
+        self.checkpoint_due
+            .get_or_insert_with(|| Instant::now() + CHECKPOINT_DELAY);
+    }
+
+    fn defer_delete_checkpoint(&mut self, generation: u64) -> IndexerResult<()> {
+        self.db_in(generation)?;
+        self.defer_checkpoint();
+        Ok(())
+    }
+
     fn checkpoint(&mut self) -> IndexerResult<i64> {
+        self.checkpoint_due = None;
         let result = try_wal_truncate(self.db()?).map(|observation| observation.busy);
-        self.checkpoint_due = (!matches!(result, Ok(0))).then(|| Instant::now() + CHECKPOINT_DELAY);
+        if !matches!(result, Ok(0)) {
+            self.defer_checkpoint();
+        }
         result.map_err(schema_failure)
     }
 
     fn db(&self) -> IndexerResult<&Connection> {
-        if self.closing {
-            return Err(unavailable());
-        }
         self.db.as_ref().ok_or_else(unavailable)
     }
 
@@ -303,7 +313,6 @@ async fn process(
     match request {
         Open(path) => {
             let mut state = state.borrow_mut();
-            state.closing = false;
             state.checkpoint_due = None;
             state.open_generation = state.open_generation.wrapping_add(1);
             state.syncs.clear();
@@ -312,6 +321,9 @@ async fn process(
             }
             let opened = open_or_create_search_database(&path).map_err(schema_failure)?;
             state.db = Some(opened.db);
+            if !opened.recreated {
+                state.defer_checkpoint();
+            }
             Ok(IndexerEvent::Opened {
                 recreated: opened.recreated,
             })
@@ -380,6 +392,7 @@ async fn process(
                 if !sync.stale_rows_remaining {
                     break;
                 }
+                state.borrow_mut().defer_delete_checkpoint(generation)?;
                 let deleted = pay_duty(state, generation, |db| {
                     delete_stale_rows_batch(
                         db,
@@ -456,6 +469,7 @@ async fn process(
         }
         DeleteChat { chat_id } => {
             loop {
+                state.borrow_mut().defer_delete_checkpoint(generation)?;
                 let batch = pay_duty(state, generation, |db| {
                     delete_chat_batch(db, &chat_id, None)
                 })
@@ -488,7 +502,6 @@ async fn process(
         }),
         Close => {
             let mut state = state.borrow_mut();
-            state.closing = true;
             state.checkpoint_due = None;
             state.syncs.clear();
             if let Some(db) = state.db.take() {

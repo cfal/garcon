@@ -273,15 +273,18 @@ impl TranscriptSearchService {
                 if matches!(candidate, ReaderEvent::SearchResult(_)) { Response::Complete } else { Response::Continue }
             }) => reply,
         };
+        if matches!(
+            response,
+            Err(WorkerError::Aborted | WorkerError::Timeout(_))
+        ) {
+            drop(lease);
+            self.latency.borrow_mut().record_timed_out();
+            self.warn_timeout(&request, admission, framing, executing.elapsed());
+            return Err(SearchServiceError::Timeout);
+        }
         lease.executing = false;
         let event = match response {
             Ok(event) => event,
-            Err(WorkerError::Aborted | WorkerError::Timeout(_)) => {
-                self.quarantine_reader(lease.index);
-                self.latency.borrow_mut().record_timed_out();
-                self.warn_timeout(&request, admission, framing, executing.elapsed());
-                return Err(SearchServiceError::Timeout);
-            }
             Err(error) => {
                 let error = SearchServiceError::from(error);
                 if error.failure_code() == Some(SEARCH_INDEX_CORRUPT)

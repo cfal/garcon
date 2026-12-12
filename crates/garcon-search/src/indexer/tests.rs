@@ -75,6 +75,7 @@ async fn reopening_during_a_yield_fences_both_ingest_and_stale_cleanup() {
             _ = &mut suspended => panic!("{test_name} did not reach its duty wait"),
             () = ready(()) => {},
         }
+        assert_eq!(state.borrow().checkpoint_due.is_some(), cleanup);
         process(&state, 5, IndexerRequest::Open(new), &reply)
             .await
             .unwrap();
@@ -84,6 +85,7 @@ async fn reopening_during_a_yield_fences_both_ingest_and_stale_cleanup() {
             "{test_name}"
         );
         assert!(state.borrow().syncs.is_empty());
+        assert!(state.borrow().checkpoint_due.is_none());
         assert!(
             list_chat_states(state.borrow().db().unwrap())
                 .unwrap()
@@ -243,6 +245,7 @@ async fn a_corrupt_delete_reports_its_own_failure_while_a_bystander_request_succ
         () = &mut delete => panic!("the first delete batch did not reach its duty wait"),
         () = ready(()) => {},
     }
+    assert!(index.state.borrow().checkpoint_due.is_some());
     index.handle(4, IndexerRequest::StatusSnapshot).await;
     let (identity, status) = index.replies.recv().await.unwrap();
     assert_eq!(identity.request_id, 4);
@@ -263,7 +266,6 @@ async fn a_corrupt_delete_reports_its_own_failure_while_a_bystander_request_succ
     assert_eq!(identity.request_id, 3);
     assert!(is_corrupt(&deleted));
     assert!(!index.closed.is_cancelled());
-    assert!(!index.state.borrow().closing);
     assert_eq!(index.chunk_count(), 1);
     assert_eq!(
         list_chat_states(index.state.borrow().db().unwrap())

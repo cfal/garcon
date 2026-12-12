@@ -109,7 +109,6 @@ pub struct TranscriptSearchService {
     lifetime: RefCell<CancellationToken>,
     sealed: CancellationToken,
     enabled: Cell<bool>,
-    closed: Cell<bool>,
     phase_override: Cell<Option<TranscriptSearchPhase>>,
     indexer: IndexerSlot,
     readers: readers::Readers,
@@ -145,7 +144,6 @@ impl TranscriptSearchService {
             lifetime: RefCell::new(CancellationToken::new()),
             sealed: CancellationToken::new(),
             enabled: Cell::new(false),
-            closed: Cell::new(false),
             phase_override: Cell::new(None),
             indexer: indexer_slot(),
             readers: readers::Readers::new(),
@@ -174,7 +172,7 @@ impl TranscriptSearchService {
     }
 
     fn running(&self) -> bool {
-        self.enabled.get() && !self.closed.get()
+        self.enabled.get() && !self.sealed.is_cancelled()
     }
 
     fn lifecycle_token(&self) -> CancellationToken {

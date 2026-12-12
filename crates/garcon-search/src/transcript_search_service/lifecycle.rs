@@ -181,7 +181,7 @@ impl TranscriptSearchService {
     pub async fn enable(self: &Rc<Self>, signal: &CancellationToken) -> SearchResult<()> {
         let _lifecycle = self.lifecycle.lock().await;
         self.settle_filesystem().await;
-        if self.closed.get() {
+        if self.sealed.is_cancelled() {
             return Err(SearchServiceError::Closed);
         }
         if self.enabled.get() {
@@ -226,10 +226,7 @@ impl TranscriptSearchService {
                 self.enabled.set(true);
                 self.phase_override.set(None);
                 self.set_last_error(None);
-                self.watch(Role::Indexer);
-                for index in 0..self.readers.slots.len() {
-                    self.watch(Role::Reader(index));
-                }
+                self.watch_workers();
                 abandoned.disarm();
                 self.note_durable();
                 self.logger.info(
@@ -259,7 +256,7 @@ impl TranscriptSearchService {
     }
 
     async fn delete_index(self: &Rc<Self>, signal: &CancellationToken) -> SearchResult<()> {
-        if self.closed.get() {
+        if self.sealed.is_cancelled() {
             return Err(SearchServiceError::Closed);
         }
         self.enabled.set(false);
@@ -293,7 +290,6 @@ impl TranscriptSearchService {
     }
 
     async fn close_index(self: &Rc<Self>) {
-        self.closed.set(true);
         self.enabled.set(false);
         self.sealed.cancel();
         self.lifecycle_token().cancel();
@@ -351,6 +347,13 @@ impl TranscriptSearchService {
                     let _ = worker.wait_closed().await;
                 }))
             }
+        }
+    }
+
+    fn watch_workers(self: &Rc<Self>) {
+        self.watch(Role::Indexer);
+        for index in 0..self.readers.slots.len() {
+            self.watch(Role::Reader(index));
         }
     }
 
@@ -573,10 +576,7 @@ impl TranscriptSearchService {
             self.note_status();
             return Err(error);
         }
-        self.watch(Role::Indexer);
-        for index in 0..self.readers.slots.len() {
-            self.watch(Role::Reader(index));
-        }
+        self.watch_workers();
         Ok(Some(life))
     }
 

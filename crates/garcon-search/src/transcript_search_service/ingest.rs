@@ -257,11 +257,7 @@ impl TranscriptSearchService {
     }
 
     async fn run_job(self: &Rc<Self>, work: &Work, life: &CancellationToken) -> SearchResult<()> {
-        let worker = self
-            .indexer
-            .worker()
-            .filter(|_| !self.recreation_pending.get())
-            .ok_or(SearchServiceError::Unavailable)?;
+        let worker = self.admitted_indexer()?;
         let result = self.run_work(&worker, work, life).await;
         if let Err(error) = &result
             && error.failure_code() == Some(SEARCH_INDEX_CORRUPT)
@@ -303,15 +299,18 @@ impl TranscriptSearchService {
         }
     }
 
+    fn admitted_indexer(&self) -> SearchResult<IndexerWorker> {
+        self.indexer
+            .worker()
+            .filter(|_| !self.recreation_pending.get())
+            .ok_or(SearchServiceError::Unavailable)
+    }
+
     pub(super) async fn request_indexer(
         &self,
         input: IndexerRequest,
     ) -> SearchResult<IndexerEvent> {
-        let worker = self
-            .indexer
-            .worker()
-            .filter(|_| !self.recreation_pending.get())
-            .ok_or(SearchServiceError::Unavailable)?;
+        let worker = self.admitted_indexer()?;
         request_worker(&worker, input).await
     }
 

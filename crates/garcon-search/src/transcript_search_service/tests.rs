@@ -463,7 +463,7 @@ async fn finalizes_only_after_the_target_frontier_is_acknowledged() {
 #[tokio::test]
 async fn deletion_and_replacement_erase_live_index_bytes_after_readers_release() {
     LocalSet::new().run_until(async {
-        for replace in [true, false] {
+        for (replace, reopen_writer) in [(true, false), (false, false), (false, true)] {
             let dir = directory();
             let logs = Rc::new(RecordingLogger::default());
             let service = service(dir.path(), logs.clone());
@@ -495,7 +495,19 @@ async fn deletion_and_replacement_erase_live_index_bytes_after_readers_release()
                 service.delete_chat(CHAT.into()).await.unwrap();
                 assert!(logs.codes().iter().any(|code| code == "SEARCH_WAL_TRUNCATE_DEFERRED"));
             }
-            assert!(contains(&std::fs::read(path).unwrap(), &blob));
+            if reopen_writer {
+                let epoch = service.indexer.worker().unwrap().epoch();
+                service.indexer.retire();
+                eventually(|| {
+                    service
+                        .indexer
+                        .worker()
+                        .is_some_and(|worker| worker.epoch() > epoch)
+                })
+                .await;
+            }
+            let held = std::fs::read(path).unwrap();
+            assert!(contains(&held, &blob) && contains(&held, marker.as_bytes()));
             pinned.commit().unwrap();
             assert_eq!(db.query_row("SELECT COUNT(*) FROM search_chunks WHERE chat_id = ? AND transcript_view_id = ?", [CHAT, VIEW], |row| row.get::<_, i64>(0)).unwrap(), 0);
             let clean = |bytes: &[u8]| !contains(bytes, &blob) && !contains(bytes, marker.as_bytes());
@@ -1184,6 +1196,36 @@ async fn tlv5_search_08_svc_07_grace_exhaustion_quarantines_only_its_reader() {
             })
             .await;
             assert_eq!(first.worker.worker().unwrap().epoch(), 2);
+            service.close().await.unwrap();
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn a_stale_cancellation_does_not_retire_the_replacement_reader() {
+    LocalSet::new()
+        .run_until(async {
+            let dir = directory();
+            let mut service = service(dir.path(), Rc::new(RecordingLogger::default()));
+            Rc::get_mut(&mut service).unwrap().readers.slots[0].worker =
+                reader_slot_with(interrupted_reader::<false>);
+            let signal = CancellationToken::new();
+            service.enable(&signal).await.unwrap();
+
+            let execution = CancellationToken::new();
+            let mut stalled = std::pin::pin!(service.search(search_request(CHAT, 1, &execution)));
+            tokio::select! { biased;
+                _ = &mut stalled => panic!("stalled reader settled before replacement"),
+                () = ready(()) => {},
+            }
+            service.quarantine_reader(0);
+            let first = &service.readers.slots[0].worker;
+            eventually(|| first.worker().is_some_and(|worker| worker.epoch() == 2)).await;
+
+            execution.cancel();
+            assert!(matches!(stalled.await, Err(SearchServiceError::Timeout)));
+            assert_eq!(service.query_stats().timed_out, 1);
+            assert_eq!(first.worker().unwrap().epoch(), 2);
             service.close().await.unwrap();
         })
         .await;

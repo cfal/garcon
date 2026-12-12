@@ -174,10 +174,10 @@ pub fn plan_chat_sync(
     if input.target_through > MAX_SAFE_ORDINAL || input.expected_after_ordinal > MAX_SAFE_ORDINAL {
         return Err(SearchSchemaError::InvalidFrontier);
     }
-    let prior = get_chat_state(db, input.chat_id)?;
+    let prior = get_chat_state(db, input.chat_id)?
+        .filter(|prior| prior.transcript_view_id == input.transcript_view_id);
     if let Some(prior) = &prior
         && prior.status == SearchChatStatus::Indexed
-        && prior.transcript_view_id == input.transcript_view_id
         && prior.indexed_through >= input.target_through
     {
         return Ok(SearchSyncPlan::Current {
@@ -185,10 +185,7 @@ pub fn plan_chat_sync(
         });
     }
     if input.mode == SearchSyncMode::Append {
-        let prior = prior
-            .as_ref()
-            .filter(|prior| prior.transcript_view_id == input.transcript_view_id)
-            .ok_or(SearchSchemaError::ViewMismatch)?;
+        let prior = prior.as_ref().ok_or(SearchSchemaError::ViewMismatch)?;
         if prior.status != SearchChatStatus::Indexed
             || prior.indexed_through != input.expected_after_ordinal
         {
@@ -196,18 +193,10 @@ pub fn plan_chat_sync(
         }
     }
     transaction(db, || {
-        let resume = input.mode == SearchSyncMode::Append
-            || prior
-                .as_ref()
-                .is_some_and(|prior| prior.transcript_view_id == input.transcript_view_id);
-        let indexed_through = if resume {
-            prior
-                .as_ref()
-                .map_or(0, |prior| prior.indexed_through)
-                .min(input.target_through)
-        } else {
-            0
-        };
+        let indexed_through = prior
+            .as_ref()
+            .map_or(0, |prior| prior.indexed_through)
+            .min(input.target_through);
         db.prepare_cached(
             "
           INSERT INTO search_chat_state(

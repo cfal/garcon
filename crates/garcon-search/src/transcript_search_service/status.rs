@@ -295,7 +295,7 @@ impl TranscriptSearchService {
         loop {
             if life.is_cancelled() {
                 self.status.borrow_mut().active = false;
-                if !self.closed.get() {
+                if !self.sealed.is_cancelled() {
                     self.note_status();
                 }
                 return;
@@ -320,7 +320,7 @@ impl TranscriptSearchService {
                 let event = tokio::select! { biased;
                     () = life.cancelled() => {
                         self.status.borrow_mut().active = false;
-                        if !self.closed.get() { self.note_status(); }
+                        if !self.sealed.is_cancelled() { self.note_status(); }
                         return;
                     }
                     reply = self.read_status_snapshot() => reply,
@@ -442,7 +442,9 @@ impl TranscriptSearchService {
 
     fn phase(&self, status: &Status, jobs: usize) -> TranscriptSearchPhase {
         use TranscriptSearchPhase::*;
-        if self.closed.get() || (!self.enabled.get() && self.phase_override.get().is_none()) {
+        if self.sealed.is_cancelled()
+            || (!self.enabled.get() && self.phase_override.get().is_none())
+        {
             return Disabled;
         }
         if let Some(phase) = self.phase_override.get() {
@@ -475,7 +477,7 @@ impl TranscriptSearchService {
     fn schedule_emit(self: &Rc<Self>) {
         let timer = {
             let mut status = self.status.borrow_mut();
-            if status.emit.is_some() || self.closed.get() {
+            if status.emit.is_some() || self.sealed.is_cancelled() {
                 return;
             }
             let timer = CancellationToken::new();
