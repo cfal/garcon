@@ -12,6 +12,8 @@
 		enabled: boolean;
 	} | null>(null);
 	let saveError = $state<string | null>(null);
+	let defaultsOpen = $state(false);
+	let applied = $state(false);
 	let commands = $derived.by(() => {
 		const persisted = remoteSettings.snapshot?.features.agentCommands;
 		if (!persisted || !pendingSetting) return persisted;
@@ -63,7 +65,7 @@
 		/>
 	</div>
 
-	{#snippet legacyCategories()}
+	{#if commands?.enabled && !commands.scriptPolicyConfigured && !applied && !defaultsOpen}
 		<div class="space-y-2 border-t border-border pt-3">
 			<div class="flex items-center justify-between gap-4">
 				<label for="chat-id-discovery-enabled" class="text-sm text-foreground">
@@ -136,10 +138,15 @@
 				/>
 			</div>
 		</div>
-	{/snippet}
+	{/if}
 
 	{#if commands?.enabled}
-		<WorkspaceScriptPermissionSettings kind="scripts" {legacyCategories} />
+		<details bind:open={defaultsOpen}>
+			<summary class="cursor-pointer text-sm font-medium">{m.script_permissions_global_defaults()}</summary>
+			{#if defaultsOpen}
+				<WorkspaceScriptPermissionSettings kind="scripts" onConfigured={() => { applied = true; }} />
+			{/if}
+		</details>
 	{/if}
 
 	{#if saveError}

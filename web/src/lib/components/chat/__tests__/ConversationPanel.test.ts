@@ -47,6 +47,7 @@ const runtime = vi.hoisted(() => ({
 }));
 
 vi.mock('$lib/context', () => ({
+	getRemoteSettings: () => ({ snapshot: null }),
 	getExecutors: () => executors,
 	getAppShell: () => ({ isMobile: false }),
 	getChatSessions: () => ({ isChatProcessing: () => runtime.processing }),

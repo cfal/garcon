@@ -35,9 +35,10 @@ it('enables scripts through dedicated CAS without changing unrelated CLI default
 	const refreshLatest = vi.fn().mockResolvedValue(undefined);
 	render(WorkspaceScriptPermissionSettingsTestHost, {
 		kind: 'scripts',
-		settings: { refreshLatest } as unknown as RemoteSettingsStore,
+		settings: { refreshLatest, snapshot: { features: { agentCommands: { enabled: true } } } } as unknown as RemoteSettingsStore,
 	});
-	await screen.findByText('Legacy categories');
+	expect(getWorkspaceScriptPolicy).not.toHaveBeenCalled();
+	await screen.findByRole('switch', { name: 'Enable scheduling' });
 	await fireEvent.click(screen.getByText('Script defaults'));
 	const enabled = await screen.findByRole('switch', { name: 'Enable scripts' });
 	await fireEvent.click(enabled);
@@ -51,7 +52,7 @@ it('enables scripts through dedicated CAS without changing unrelated CLI default
 	);
 	await fireEvent.click(screen.getByText('Script defaults'));
 	await waitFor(() => expect(screen.queryByRole('switch', { name: 'Enable scripts' })).toBeNull());
-	expect(screen.queryByText('Legacy categories')).toBeNull();
+	expect(screen.queryByRole('switch', { name: 'Enable scheduling' })).toBeNull();
 });
 
 it('can adopt unchanged defaults while scripts stay off and retains legacy settings after a failed save', async () => {
@@ -59,7 +60,7 @@ it('can adopt unchanged defaults while scripts stay off and retains legacy setti
 	const refreshLatest = vi.fn().mockResolvedValue(undefined);
 	render(WorkspaceScriptPermissionSettingsTestHost, {
 		kind: 'scripts',
-		settings: { refreshLatest } as unknown as RemoteSettingsStore,
+		settings: { refreshLatest, snapshot: { features: { agentCommands: { enabled: true } } } } as unknown as RemoteSettingsStore,
 	});
 	await fireEvent.click(await screen.findByText('Script defaults'));
 	await fireEvent.click(await screen.findByRole('button', { name: 'Apply command rules' }));
@@ -70,7 +71,7 @@ it('can adopt unchanged defaults while scripts stay off and retains legacy setti
 	);
 	expect(refreshLatest).not.toHaveBeenCalled();
 	await fireEvent.click(screen.getByText('Script defaults'));
-	await screen.findByText('Legacy categories');
+	await screen.findByRole('switch', { name: 'Enable scheduling' });
 });
 
 it('keeps script enablement and limits while changing CLI defaults', async () => {
