@@ -3,7 +3,9 @@ use std::collections::BTreeMap;
 use garcon_contract::{
     pull_request_browser::PullRequestConnection,
     pull_request_reviews::PullRequestReviewScanStatus,
-    pull_request_trigger::{PullRequestTriggerConfig, PullRequestTriggerMatch},
+    pull_request_trigger::{
+        PullRequestTriggerConfig, PullRequestTriggerMatch, PullRequestTriggerView,
+    },
 };
 use garcon_js::clock::parse_iso_timestamp;
 use rusqlite::{OptionalExtension, params};
@@ -48,6 +50,21 @@ pub struct PullRequestTriggerClaim {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PullRequestTriggerGeneration {
+    pub id: String,
+    pub generation: u32,
+}
+
+impl From<&PullRequestTrigger> for PullRequestTriggerGeneration {
+    fn from(trigger: &PullRequestTrigger) -> Self {
+        Self {
+            id: trigger.id.clone(),
+            generation: trigger.generation,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PullRequestClaimOutcome {
     Started(String),
     Refused,
@@ -73,6 +90,7 @@ impl PullRequestReviewStore {
         };
         let snapshot = self.browser_pulls(&config.connection_id)?;
         pull_request_trigger_plan(&snapshot.connection, config)?;
+        self.read(|db| assert_no_legacy_repository(db, &snapshot.connection))?;
         if snapshot.connection.scan.status != PullRequestReviewScanStatus::Ok {
             return Err(review_conflict("A successful pull request scan is required.").into());
         }
@@ -102,6 +120,16 @@ impl PullRequestReviewStore {
             );
         }
         let id = self.write(|db| {
+            assert_no_legacy_repository(db, &connection)?;
+            if db.query_row(
+                "SELECT EXISTS(SELECT 1 FROM pr_workflow_triggers AS trigger
+                  JOIN pr_connections AS connected ON connected.id = trigger.connection_id
+                  WHERE connected.id != ?1 AND connected.repository_host = ?2 AND connected.repository_name = ?3)",
+                params![connection.id, connection.repository.host, connection.repository.name_with_owner],
+                |row| row.get::<_, bool>(0),
+            )? {
+                return Err(review_conflict("Another checkout already owns automation for this repository.").into());
+            }
             let existing = db.query_row(
                 "SELECT id, generation FROM pr_workflow_triggers WHERE connection_id = ?",
                 [&connection.id], |row| Ok((row.get::<_, String>(0)?, row.get::<_, u32>(1)?)),
@@ -159,22 +187,126 @@ impl PullRequestReviewStore {
         })
     }
 
+    pub fn pull_request_trigger_for_connection(
+        &self,
+        connection_id: &str,
+    ) -> StoreResult<Option<PullRequestTrigger>> {
+        let id = self.read(|db| {
+            Ok(db
+                .query_row(
+                    "SELECT id FROM pr_workflow_triggers WHERE connection_id = ?",
+                    [connection_id],
+                    |row| row.get::<_, String>(0),
+                )
+                .optional()?)
+        })?;
+        id.map(|id| self.require_pull_request_trigger(&id))
+            .transpose()
+    }
+
+    pub fn pending_pull_request_claim(
+        &self,
+        trigger: &PullRequestTriggerGeneration,
+    ) -> StoreResult<Option<PullRequestTriggerClaim>> {
+        self.read(|db| {
+            Ok(db.query_row(
+                "SELECT id, number, head_sha FROM pr_workflow_claims
+                 WHERE trigger_id = ? AND generation = ? AND state IN ('claimed', 'unknown') ORDER BY claimed_at_ms, id LIMIT 1",
+                params![trigger.id, trigger.generation], |row| Ok(PullRequestTriggerClaim {
+                    id: row.get(0)?,
+                    trigger_id: trigger.id.clone(),
+                    generation: trigger.generation,
+                    event: EligiblePull { number: row.get(1)?, head: row.get(2)? },
+                }),
+            ).optional()?)
+        })
+    }
+
+    pub fn pull_request_trigger_view(
+        &self,
+        connection_id: &str,
+    ) -> StoreResult<Option<PullRequestTriggerView>> {
+        let Some(trigger) = self.pull_request_trigger_for_connection(connection_id)? else {
+            return Ok(None);
+        };
+        self.trigger_view(trigger).map(Some)
+    }
+
+    pub fn require_pull_request_trigger_view(
+        &self,
+        id: &str,
+    ) -> StoreResult<PullRequestTriggerView> {
+        self.trigger_view(self.require_pull_request_trigger(id)?)
+    }
+
+    fn trigger_view(&self, trigger: PullRequestTrigger) -> StoreResult<PullRequestTriggerView> {
+        let (claims, pending): (u32, u32) = self.read(|db| {
+            Ok(db.query_row(
+                "SELECT count(*), coalesce(sum(state IN ('claimed', 'unknown')), 0)
+                 FROM pr_workflow_claims WHERE trigger_id = ? AND generation = ?",
+                params![trigger.id, trigger.generation],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )?)
+        })?;
+        let remaining_firings = trigger.grant.config.max_firings.saturating_sub(claims);
+        Ok(PullRequestTriggerView {
+            id: trigger.id,
+            generation: trigger.generation,
+            enabled: trigger.enabled,
+            baseline_established: trigger.baseline_established,
+            pending_claim: pending != 0,
+            config: trigger.grant.config,
+            remaining_firings,
+        })
+    }
+
+    pub fn pull_request_claim_context(
+        &self,
+        claim: &PullRequestTriggerClaim,
+        scanned_at: &str,
+    ) -> StoreResult<Option<(PullRequestTriggerGrant, PullRequestConnection)>> {
+        let trigger = self.require_pull_request_trigger(&claim.trigger_id)?;
+        if !trigger.enabled
+            || trigger.generation != claim.generation
+            || self
+                .pending_pull_request_claim(&(&trigger).into())?
+                .as_ref()
+                != Some(claim)
+        {
+            return Ok(None);
+        }
+        let snapshot = self.browser_pulls(&trigger.grant.config.connection_id)?;
+        if snapshot.connection.scan.status != PullRequestReviewScanStatus::Ok
+            || snapshot.connection.scan.scanned_at.as_deref() != Some(scanned_at)
+            || approved_pull_request_trigger_digest(
+                &snapshot.connection,
+                &trigger.grant.config,
+                &trigger.grant.plan_digest,
+                &trigger.grant.actor,
+            ) != trigger.grant.consent_digest
+        {
+            return Ok(None);
+        }
+        let (_, eligible) = trigger_matches(&trigger.grant.config.filters, &snapshot.pulls)?;
+        if eligible.get(&claim.event.number) != Some(&claim.event) {
+            return Ok(None);
+        }
+        Ok(Some((trigger.grant, snapshot.connection)))
+    }
+
     pub fn observe_pull_request_trigger(
         &self,
         connection_id: &str,
         scanned_at: &str,
+        captured: &PullRequestTriggerGeneration,
     ) -> StoreResult<Option<PullRequestTriggerClaim>> {
-        let Some(id) =
-            self.read(|db| {
-                Ok(db.query_row(
-            "SELECT id FROM pr_workflow_triggers WHERE connection_id = ? AND enabled = 1",
-            [connection_id], |row| row.get::<_, String>(0),
-        ).optional()?)
-            })?
-        else {
+        let Some(trigger) = self.pull_request_trigger_for_connection(connection_id)? else {
             return Ok(None);
         };
-        let trigger = self.require_pull_request_trigger(&id)?;
+        if !trigger.enabled || PullRequestTriggerGeneration::from(&trigger) != *captured {
+            return Ok(None);
+        }
+        let id = &trigger.id;
         let snapshot = self.browser_pulls(connection_id)?;
         if snapshot.connection.scan.status != PullRequestReviewScanStatus::Ok
             || snapshot.connection.scan.scanned_at.as_deref() != Some(scanned_at)
@@ -189,7 +321,7 @@ impl PullRequestReviewStore {
             &grant.actor,
         ) != grant.consent_digest
         {
-            self.pause_pull_request_trigger(&id, trigger.generation)?;
+            self.pause_pull_request_trigger(id, trigger.generation)?;
             return Ok(None);
         }
         let now = parse_iso_timestamp(scanned_at)
@@ -273,6 +405,21 @@ impl PullRequestReviewStore {
     }
 }
 
+fn assert_no_legacy_repository(
+    db: &rusqlite::Connection,
+    connection: &PullRequestConnection,
+) -> StoreResult<()> {
+    let legacy = db.query_row(
+        "SELECT EXISTS(SELECT 1 FROM review_repositories WHERE repository_host = ? AND repository_name = ?)",
+        params![connection.repository.host, connection.repository.name_with_owner],
+        |row| row.get::<_, bool>(0),
+    )?;
+    if legacy {
+        return Err(review_conflict("An existing review connection owns this repository. Legacy reviews must not be enrolled automatically.").into());
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -345,9 +492,17 @@ mod tests {
         scan: PullRequestListResult,
     ) -> Option<PullRequestTriggerClaim> {
         let connection = store.require_pull_request_connection("repo").unwrap();
+        let captured = store
+            .pull_request_trigger_for_connection("repo")
+            .unwrap()
+            .unwrap();
         store.apply_browser_scan(connection, scan, now).unwrap();
         store
-            .observe_pull_request_trigger("repo", &garcon_js::clock::to_iso_string(now).unwrap())
+            .observe_pull_request_trigger(
+                "repo",
+                &garcon_js::clock::to_iso_string(now).unwrap(),
+                &(&captured).into(),
+            )
             .unwrap()
     }
 
@@ -414,6 +569,12 @@ mod tests {
         store
             .settle_pull_request_claim(&claim, PullRequestClaimOutcome::Unknown)
             .unwrap();
+        assert_eq!(
+            store
+                .pending_pull_request_claim(&(&trigger).into())
+                .unwrap(),
+            Some(claim)
+        );
         assert!(observe(&store, NOW + 3, list(vec![b.clone()])).is_none());
         let mut different_viewer = list(vec![b]);
         different_viewer.viewer_login = Some("changed".into());
@@ -423,6 +584,73 @@ mod tests {
                 .require_pull_request_trigger(&trigger.id)
                 .unwrap()
                 .enabled
+        );
+    }
+
+    #[test]
+    fn a_scan_started_under_an_old_grant_cannot_establish_the_replacement_baseline() {
+        let root = tempfile::tempdir().unwrap();
+        let store = PullRequestReviewStore::open(root.path()).unwrap();
+        let connection = connect(&store, vec![]);
+        let grant = approve(&connection, config());
+        let first = store
+            .enable_pull_request_trigger(grant.clone(), None)
+            .unwrap();
+        let second = store
+            .enable_pull_request_trigger(grant, Some(first.generation))
+            .unwrap();
+        let scanned_at = garcon_js::clock::to_iso_string(NOW + 1).unwrap();
+        store
+            .apply_browser_scan(connection, list(vec![]), NOW + 1)
+            .unwrap();
+        assert!(
+            store
+                .observe_pull_request_trigger("repo", &scanned_at, &(&first).into())
+                .unwrap()
+                .is_none()
+        );
+        assert!(
+            !store
+                .require_pull_request_trigger(&second.id)
+                .unwrap()
+                .baseline_established
+        );
+        assert!(observe(&store, NOW + 2, list(vec![])).is_none());
+        assert!(
+            store
+                .require_pull_request_trigger(&second.id)
+                .unwrap()
+                .baseline_established
+        );
+    }
+
+    #[test]
+    fn another_executor_cannot_enroll_the_same_repository_in_legacy_reviews() {
+        use crate::pull_request_reviews::test_fixtures::{pending_scan, repository};
+        use garcon_contract::pull_request_reviews::PullRequestReviewNewChatTarget;
+
+        let root = tempfile::tempdir().unwrap();
+        let store = PullRequestReviewStore::open(root.path()).unwrap();
+        let connection = connect(&store, vec![]);
+        let mut legacy = repository("repo");
+        let PullRequestReviewNewChatTarget::NewChat(target) = &mut legacy.input.target;
+        target.executor_id = Some("synthetic-remote".into());
+        store
+            .insert_repository(&legacy, &pending_scan(), &[])
+            .unwrap();
+        assert!(
+            store
+                .enable_pull_request_trigger(approve(&connection, config()), None)
+                .is_err()
+        );
+        assert!(store.delete_repository(&legacy.id).unwrap());
+        store
+            .enable_pull_request_trigger(approve(&connection, config()), None)
+            .unwrap();
+        assert!(
+            store
+                .insert_repository(&legacy, &pending_scan(), &[])
+                .is_err()
         );
     }
 }

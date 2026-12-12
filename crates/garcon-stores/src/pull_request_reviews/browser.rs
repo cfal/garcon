@@ -146,7 +146,7 @@ impl PullRequestReviewStore {
         mut connection: PullRequestConnection,
         list: PullRequestListResult,
         now: i64,
-    ) -> StoreResult<()> {
+    ) -> StoreResult<Option<String>> {
         let found = list.repo.filter(|repo| {
             identity_matches(&connection.repository, &repo.name_with_owner, &repo.url)
         });
@@ -155,20 +155,20 @@ impl PullRequestReviewStore {
                 "The folder is no longer a checkout of {}.",
                 connection.repository.name_with_owner
             );
-            return self.fail_browser_scan(
-                connection,
-                PullRequestReviewScanStatus::Failed,
-                message,
-            );
+            self.fail_browser_scan(connection, PullRequestReviewScanStatus::Failed, message)?;
+            return Ok(None);
         };
+        let scanned_at = to_iso_string(now)?;
         connection.scan = PullRequestReviewScan {
             status: PullRequestReviewScanStatus::Ok,
-            scanned_at: Some(to_iso_string(now)?),
+            scanned_at: Some(scanned_at.clone()),
             message: None,
         };
         connection.url = found.url;
         connection.viewer_login = list.viewer_login;
-        self.write_browser_scan(&connection, Some(&list.pulls))
+        Ok(self
+            .write_browser_scan(&connection, Some(&list.pulls))?
+            .then_some(scanned_at))
     }
 
     pub fn fail_browser_scan(
@@ -179,20 +179,20 @@ impl PullRequestReviewStore {
     ) -> StoreResult<()> {
         connection.scan.status = status;
         connection.scan.message = Some(message);
-        self.write_browser_scan(&connection, None)
+        self.write_browser_scan(&connection, None)?;
+        Ok(())
     }
 
     fn write_browser_scan(
         &self,
         connection: &PullRequestConnection,
         pulls: Option<&[PullRequestSummary]>,
-    ) -> StoreResult<()> {
+    ) -> StoreResult<bool> {
         self.write(|db| {
-            db.execute(
+            Ok(db.execute(
                 "UPDATE pr_connections SET payload_json = ?, pulls_json = coalesce(?, pulls_json) WHERE id = ? AND json_extract(payload_json, '$.updatedAt') = ?",
                 params![serde_json::to_string(connection)?, pulls.map(serde_json::to_string).transpose()?, connection.id, connection.updated_at],
-            )?;
-            Ok(())
+            )? == 1)
         })
     }
 }

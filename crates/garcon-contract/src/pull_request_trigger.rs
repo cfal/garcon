@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
-use crate::workflows::{WorkflowBudget, WorkflowData, WorkflowTarget};
+use crate::workflows::{WorkflowBudget, WorkflowData, WorkflowPreviewResponse, WorkflowTarget};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -53,4 +53,45 @@ pub struct PullRequestTriggerMatch {
     pub number: u32,
     pub observed_head: String,
     pub exclusion: Option<PullRequestTriggerExclusion>,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PullRequestTriggerPreviewResponse {
+    pub config_digest: String,
+    pub preview: WorkflowPreviewResponse,
+    pub pulls: Vec<PullRequestTriggerMatch>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct EnablePullRequestTriggerRequest {
+    pub config: PullRequestTriggerConfig,
+    pub config_digest: String,
+    pub expected_generation: Option<u32>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PausePullRequestTriggerRequest {
+    pub trigger_id: String,
+    pub expected_generation: u32,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PullRequestTriggerView {
+    pub id: String,
+    pub config: PullRequestTriggerConfig,
+    pub generation: u32,
+    pub enabled: bool,
+    pub baseline_established: bool,
+    pub pending_claim: bool,
+    pub remaining_firings: u32,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PullRequestTriggerResponse {
+    pub trigger: Option<PullRequestTriggerView>,
 }

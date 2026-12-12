@@ -830,6 +830,18 @@ fn assert_identity(
         ))
         .into());
     }
+    if exists(
+        db,
+        "SELECT 1 FROM pr_workflow_triggers AS trigger
+         JOIN pr_connections AS connected ON connected.id = trigger.connection_id
+         WHERE connected.repository_host = ?1 AND connected.repository_name = ?2",
+        params![identity.host, identity.name_with_owner],
+    )? {
+        return Err(review_conflict(
+            "A workflow trigger already owns pull request automation for this repository.",
+        )
+        .into());
+    }
     Ok(identity)
 }
 

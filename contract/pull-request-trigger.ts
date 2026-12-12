@@ -1,5 +1,5 @@
 import type { JsonObject } from './json.js';
-import type { WorkflowBudget, WorkflowTarget } from './workflow-types.js';
+import type { WorkflowBudget, WorkflowPreviewResponse, WorkflowTarget } from './workflow-types.js';
 
 export type PullRequestEventField = 'repository' | 'number' | 'observedHead';
 
@@ -28,4 +28,35 @@ export interface PullRequestTriggerMatch {
   number: number;
   observedHead: string;
   exclusion: PullRequestTriggerExclusion | null;
+}
+
+export interface PullRequestTriggerPreviewResponse {
+  configDigest: string;
+  preview: WorkflowPreviewResponse;
+  pulls: PullRequestTriggerMatch[];
+}
+
+export interface EnablePullRequestTriggerRequest {
+  config: PullRequestTriggerConfig;
+  configDigest: string;
+  expectedGeneration?: number;
+}
+
+export interface PausePullRequestTriggerRequest {
+  triggerId: string;
+  expectedGeneration: number;
+}
+
+export interface PullRequestTriggerView {
+  id: string;
+  config: PullRequestTriggerConfig;
+  generation: number;
+  enabled: boolean;
+  baselineEstablished: boolean;
+  pendingClaim: boolean;
+  remainingFirings: number;
+}
+
+export interface PullRequestTriggerResponse {
+  trigger: PullRequestTriggerView | null;
 }
