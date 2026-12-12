@@ -136,7 +136,7 @@ fn recorded_operation(
                 && occurrence == operation.occurrence
                 && kind == operation_kind(operation.kind)
                 && digest == operation.intent_digest
-                && data.is_none_or(|data| data == encoded.data) =>
+                && data.as_deref().is_none_or(|data| data == encoded.data) =>
         {
             Recorded::Same
         }
