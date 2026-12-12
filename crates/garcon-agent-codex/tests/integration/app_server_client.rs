@@ -21,8 +21,8 @@ use garcon_agent_codex::app_server::{
     cli::{CodexCommandSource, IncompatibleCodex, ResolvedCodexCli},
     client::{
         CodexAppServerClient, CodexAppServerClientOptions, CodexAppServerDeliveryError,
-        CodexAppServerEvent, CodexAppServerMetric, CodexAppServerRpcError, CodexDeliveryOutcome,
-        CodexSteerRequestOptions,
+        CodexAppServerEvent, CodexAppServerExit, CodexAppServerMetric, CodexAppServerRpcError,
+        CodexDeliveryOutcome, CodexSteerRequestOptions,
     },
     native_path_discovery_refresh::NativePathDiscoveryRefreshLimiter,
     operation_routes::codex_operation,
@@ -1581,7 +1581,7 @@ async fn closes_an_incompatible_peer_and_escalates_only_if_eof_does_not_end_it()
             let (first, second) = tokio::join!(client.shutdown(), client.shutdown());
             first.unwrap();
             second.unwrap();
-            assert_eq!(exit.get(), Some(137));
+            assert_eq!(exit.get(), Some(CodexAppServerExit::Exited(137)));
         })
         .await;
 }

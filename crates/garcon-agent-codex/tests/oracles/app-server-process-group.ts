@@ -26,12 +26,18 @@ if (role === 'member' || role === 'detached') {
   }
   for await (const line of createInterface({ input: process.stdin })) {
     if (mode === 'failed') process.exit(9);
-    if (mode === 'rejected') {
+    if (mode === 'rejected' || mode === 'active') {
       const { id, method } = JSON.parse(line) as { id?: number; method: string };
       if (method === 'initialize') {
         console.log(JSON.stringify({ id, result: { userAgent: 'codex/0.177.1' } }));
       } else if (method === 'thread/start') {
-        console.log(JSON.stringify({ id, error: { code: -32602, message: 'invalid synthetic configuration' } }));
+        if (mode === 'rejected') {
+          console.log(JSON.stringify({ id, error: { code: -32602, message: 'invalid synthetic configuration' } }));
+        } else {
+          console.log(JSON.stringify({ id, result: { thread: { id: 'synthetic-thread' } } }));
+        }
+      } else if (method === 'thread/list') {
+        console.log(JSON.stringify({ id, result: { data: [], nextCursor: null } }));
       }
     }
   }
