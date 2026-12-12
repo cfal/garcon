@@ -42,6 +42,8 @@ use tokio::sync::{Mutex, OwnedMutexGuard};
 
 use super::{GhServiceSource, storage::ReviewStorage};
 
+pub(crate) mod workflow;
+
 const POST_REJECTION_CODES: &[GitServiceErrorCode] = &[
     GitServiceErrorCode::GH_MUTATION_REJECTED,
     GitServiceErrorCode::GIT_INVALID_INPUT,

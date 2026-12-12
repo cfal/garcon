@@ -1,6 +1,7 @@
 use std::collections::BTreeMap;
 
 use garcon_contract::{
+    gh::GhActorIdentity,
     pull_request_browser::PullRequestConnection,
     pull_request_reviews::PullRequestReviewScanStatus,
     pull_request_trigger::{
@@ -32,6 +33,8 @@ pub struct PullRequestTriggerGrant {
     pub actor: String,
     #[serde(default)]
     pub username: Option<String>,
+    #[serde(default)]
+    pub posting_actor: Option<GhActorIdentity>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -110,11 +113,16 @@ impl PullRequestReviewStore {
             || grant.plan_digest.len() > 128
             || grant.actor.is_empty()
             || grant.actor.len() > 256
+            || grant.config.post_to_github != grant.posting_actor.is_some()
+            || grant.posting_actor.as_ref().is_some_and(|actor| {
+                connection.viewer_login.as_deref() != Some(actor.login.as_str())
+            })
             || approved_pull_request_trigger_digest(
                 &connection,
                 &grant.config,
                 &grant.plan_digest,
                 &grant.actor,
+                grant.posting_actor.as_ref(),
             ) != grant.consent_digest
         {
             return Err(
@@ -149,6 +157,14 @@ impl PullRequestReviewStore {
                         [&id], |row| row.get::<_, bool>(0),
                     )? {
                         return Err(review_conflict("Reconcile outstanding pull request claims before re-enabling.").into());
+                    }
+                    if db.query_row(
+                        "SELECT EXISTS(SELECT 1 FROM pr_workflow_posts AS post
+                         JOIN pr_workflow_claims AS claim ON claim.id = post.claim_id
+                         WHERE trigger_id = ? AND json_extract(post.payload_json, '$.status') = 'unknown')",
+                        [&id], |row| row.get::<_, bool>(0),
+                    )? {
+                        return Err(review_conflict("Reconcile unconfirmed GitHub comments before re-enabling.").into());
                     }
                     if actual == u32::MAX {
                         return Err(review_conflict("Pull request trigger generation exhausted.").into());
@@ -294,6 +310,7 @@ impl PullRequestReviewStore {
                 &trigger.grant.config,
                 &trigger.grant.plan_digest,
                 &trigger.grant.actor,
+                trigger.grant.posting_actor.as_ref(),
             ) != trigger.grant.consent_digest
         {
             return Ok(None);
@@ -330,6 +347,7 @@ impl PullRequestReviewStore {
             &grant.config,
             &grant.plan_digest,
             &grant.actor,
+            grant.posting_actor.as_ref(),
         ) != grant.consent_digest
         {
             self.pause_pull_request_trigger(id, trigger.generation)?;
@@ -488,13 +506,14 @@ mod tests {
         let plan_digest = "synthetic-approved-plan".into();
         let actor = "local-browser".into();
         let consent_digest =
-            approved_pull_request_trigger_digest(connection, &config, &plan_digest, &actor);
+            approved_pull_request_trigger_digest(connection, &config, &plan_digest, &actor, None);
         PullRequestTriggerGrant {
             config,
             plan_digest,
             consent_digest,
             actor,
             username: None,
+            posting_actor: None,
         }
     }
 
@@ -663,6 +682,83 @@ mod tests {
             store
                 .insert_repository(&legacy, &pending_scan(), &[])
                 .is_err()
+        );
+    }
+
+    #[test]
+    fn an_unconfirmed_comment_is_never_admitted_twice_across_restart() {
+        use garcon_contract::pull_request_reviews::{
+            PullRequestReviewPost, PullRequestReviewPostStatus,
+        };
+
+        let root = tempfile::tempdir().unwrap();
+        let store = PullRequestReviewStore::open(root.path()).unwrap();
+        let connection = connect(&store, vec![]);
+        let mut config = config();
+        config.post_to_github = true;
+        let mut grant = approve(&connection, config);
+        let actor = GhActorIdentity {
+            id: "synthetic-account".into(),
+            login: "viewer".into(),
+        };
+        grant.posting_actor = Some(actor.clone());
+        grant.consent_digest = approved_pull_request_trigger_digest(
+            &connection,
+            &grant.config,
+            &grant.plan_digest,
+            &grant.actor,
+            grant.posting_actor.as_ref(),
+        );
+        let trigger = store
+            .enable_pull_request_trigger(grant.clone(), None)
+            .unwrap();
+        assert!(observe(&store, NOW + 1, list(vec![])).is_none());
+        let claim = observe(&store, NOW + 2, list(vec![pull(7, &"a".repeat(40))])).unwrap();
+        store
+            .settle_pull_request_claim(&claim, PullRequestClaimOutcome::Started("run".into()))
+            .unwrap();
+        let mut post = PullRequestReviewPost {
+            actor: Some(actor),
+            status: PullRequestReviewPostStatus::Unknown,
+            comment_url: None,
+            posted_at: None,
+            abandoned_at: None,
+            message: None,
+        };
+        assert!(
+            store
+                .begin_pull_request_workflow_post(&claim, "run", &post)
+                .unwrap()
+        );
+        store.close();
+
+        let reopened = PullRequestReviewStore::open(root.path()).unwrap();
+        assert_eq!(
+            reopened.workflow_post_for_run("run").unwrap(),
+            Some(post.clone())
+        );
+        assert!(
+            !reopened
+                .begin_pull_request_workflow_post(&claim, "run", &post)
+                .unwrap()
+        );
+        reopened
+            .pause_pull_request_trigger(&trigger.id, trigger.generation)
+            .unwrap();
+        assert!(
+            reopened
+                .enable_pull_request_trigger(grant.clone(), Some(trigger.generation))
+                .is_err()
+        );
+        post.status = PullRequestReviewPostStatus::Posted;
+        reopened
+            .finish_pull_request_workflow_post(&claim.id, &post)
+            .unwrap();
+        assert_eq!(reopened.workflow_post_for_run("run").unwrap(), Some(post));
+        assert!(
+            reopened
+                .enable_pull_request_trigger(grant, Some(trigger.generation))
+                .is_ok()
         );
     }
 }

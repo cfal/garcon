@@ -1,4 +1,6 @@
 import type { JsonObject } from './json.js';
+import type { GhActorIdentity } from './gh.js';
+import type { PullRequestReviewPost } from './pull-request-reviews.js';
 import type { WorkflowBudget, WorkflowPreviewResponse, WorkflowTarget } from './workflow-types.js';
 
 export type PullRequestEventField = 'repository' | 'number' | 'observedHead';
@@ -19,6 +21,7 @@ export interface PullRequestTriggerConfig {
   debounceMinutes: number;
   dailyLimit: number;
   maxFirings: number;
+  postToGithub?: boolean;
 }
 
 export type PullRequestTriggerExclusion =
@@ -34,12 +37,14 @@ export interface PullRequestTriggerPreviewResponse {
   configDigest: string;
   preview: WorkflowPreviewResponse;
   pulls: PullRequestTriggerMatch[];
+  postingActor: GhActorIdentity | null;
 }
 
 export interface EnablePullRequestTriggerRequest {
   config: PullRequestTriggerConfig;
   configDigest: string;
   expectedGeneration?: number;
+  confirmGithubPosting?: boolean;
 }
 
 export interface PausePullRequestTriggerRequest {
@@ -59,4 +64,8 @@ export interface PullRequestTriggerView {
 
 export interface PullRequestTriggerResponse {
   trigger: PullRequestTriggerView | null;
+}
+
+export interface PullRequestWorkflowPostResponse {
+  post: PullRequestReviewPost | null;
 }

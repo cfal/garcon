@@ -43,6 +43,8 @@ use tokio_util::sync::CancellationToken;
 
 use crate::workflows::{TriggeredWorkflowPreview, TriggeredWorkflowStart, WorkflowRunService};
 
+mod posting;
+
 const MAX_PREVIEW_SCAN_AGE_MS: i64 = 6 * 60_000;
 
 pub(crate) struct PullRequestTriggers {
@@ -233,16 +235,37 @@ impl PullRequestTriggers {
             )
             .await?;
         access.assert_current()?;
+        let posting_actor = if config.post_to_github {
+            let number = pulls.first().map(|pull| pull.number).ok_or_else(|| {
+                review_conflict("An open pull request is required to verify the posting account.")
+            })?;
+            let target = self
+                .reviews()?
+                .workflow_review_target(&connection, number, access.signal())
+                .await?;
+            if connection.viewer_login.as_deref() != Some(target.viewer.login.as_str()) {
+                return Err(review_conflict(
+                    "The GitHub account changed. Scan before approving posting.",
+                )
+                .into());
+            }
+            access.assert_current()?;
+            Some(target.viewer)
+        } else {
+            None
+        };
         let config_digest = approved_pull_request_trigger_digest(
             &connection,
             config,
             &preview.preview_digest,
             &actor,
+            posting_actor.as_ref(),
         );
         Ok(PullRequestTriggerPreviewResponse {
             config_digest,
             preview,
             pulls,
+            posting_actor,
         })
     }
 
@@ -291,6 +314,12 @@ impl PullRequestTriggerRoutes for PullRequestTriggers {
         input: EnablePullRequestTriggerRequest,
     ) -> ExecutorResult<PullRequestTriggerView> {
         let actor = access.browser_actor()?;
+        if input.config.post_to_github != input.confirm_github_posting {
+            return Err(review_conflict(
+                "Automatic GitHub posting requires separate confirmation.",
+            )
+            .into());
+        }
         let preview = self.prepare(access, &input.config).await?;
         if preview.config_digest != input.config_digest {
             return Err(review_conflict("The approved trigger preview changed.").into());
@@ -323,6 +352,7 @@ impl PullRequestTriggerRoutes for PullRequestTriggers {
             consent_digest: input.config_digest,
             actor,
             username: access.browser_username().map(str::to_owned),
+            posting_actor: preview.posting_actor,
         };
         let view = permit
             .write(move |store| {
@@ -364,6 +394,20 @@ impl PullRequestTriggerRoutes for PullRequestTriggers {
         self.generation_signal(&expected).cancel();
         Ok(view)
     }
+
+    async fn workflow_post(
+        &self,
+        access: &ReviewRequest,
+        run_id: String,
+    ) -> ExecutorResult<Option<garcon_contract::pull_request_reviews::PullRequestReviewPost>> {
+        let post = self
+            .read(access.signal(), NormalPayload::Small, move |store| {
+                store.workflow_post_for_run(&run_id)
+            })
+            .await?;
+        access.assert_current()?;
+        Ok(post)
+    }
 }
 
 #[async_trait(?Send)]
@@ -397,6 +441,12 @@ impl ObservePullRequestScan for PullRequestTriggers {
                 self.settle(pending, PullRequestClaimOutcome::Started(run_id))
                     .await?;
             }
+            return Ok(());
+        }
+        if self
+            .waiting_for_post(&trigger, connection_id, scanned_at, stop)
+            .await?
+        {
             return Ok(());
         }
         if !trigger.enabled {

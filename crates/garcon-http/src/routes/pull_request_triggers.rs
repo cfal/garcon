@@ -3,9 +3,11 @@ use std::rc::Rc;
 use async_trait::async_trait;
 use garcon_contract::{
     error_codes::ErrorCode,
+    pull_request_reviews::PullRequestReviewPost,
     pull_request_trigger::{
         EnablePullRequestTriggerRequest, PausePullRequestTriggerRequest, PullRequestTriggerConfig,
         PullRequestTriggerPreviewResponse, PullRequestTriggerResponse, PullRequestTriggerView,
+        PullRequestWorkflowPostResponse,
     },
 };
 use garcon_interface::resources::ExecutorResult;
@@ -47,6 +49,11 @@ pub trait PullRequestTriggerRoutes {
         access: &ReviewRequest,
         input: PausePullRequestTriggerRequest,
     ) -> ExecutorResult<PullRequestTriggerView>;
+    async fn workflow_post(
+        &self,
+        access: &ReviewRequest,
+        run_id: String,
+    ) -> ExecutorResult<Option<PullRequestReviewPost>>;
 }
 
 #[derive(Clone, Copy)]
@@ -55,6 +62,7 @@ enum Action {
     Preview,
     Enable,
     Pause,
+    PostStatus,
 }
 
 pub fn create_pull_request_trigger_routes(
@@ -66,6 +74,7 @@ pub fn create_pull_request_trigger_routes(
         ("/preview", Method::POST, Action::Preview),
         ("/enable", Method::POST, Action::Enable),
         ("/pause", Method::POST, Action::Pause),
+        ("/post-status", Method::GET, Action::PostStatus),
     ] {
         let mutation = matches!(action, Action::Enable | Action::Pause);
         let service = service.clone();
@@ -130,6 +139,14 @@ async fn handle(
             let mut body: PausePullRequestTriggerRequest = read_json_request(request, code).await?;
             body.trigger_id = bounded_id(body.trigger_id, "triggerId")?;
             Some(service.pause(access, body).await?)
+        }
+        Action::PostStatus => {
+            let run_id = bounded_id(required_query(url, "runId")?, "runId")?;
+            let post = service.workflow_post(access, run_id).await?;
+            return Ok(json_response(
+                StatusCode::OK,
+                &PullRequestWorkflowPostResponse { post },
+            )?);
         }
     };
     Ok(json_response(

@@ -2,7 +2,11 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
-use crate::workflows::{WorkflowBudget, WorkflowData, WorkflowPreviewResponse, WorkflowTarget};
+use crate::{
+    gh::GhActorIdentity,
+    pull_request_reviews::PullRequestReviewPost,
+    workflows::{WorkflowBudget, WorkflowData, WorkflowPreviewResponse, WorkflowTarget},
+};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -27,6 +31,9 @@ pub struct PullRequestTriggerConfig {
     pub debounce_minutes: u32,
     pub daily_limit: u32,
     pub max_firings: u32,
+    #[serde(default)]
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub post_to_github: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -61,6 +68,7 @@ pub struct PullRequestTriggerPreviewResponse {
     pub config_digest: String,
     pub preview: WorkflowPreviewResponse,
     pub pulls: Vec<PullRequestTriggerMatch>,
+    pub posting_actor: Option<GhActorIdentity>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -69,6 +77,8 @@ pub struct EnablePullRequestTriggerRequest {
     pub config: PullRequestTriggerConfig,
     pub config_digest: String,
     pub expected_generation: Option<u32>,
+    #[serde(default)]
+    pub confirm_github_posting: bool,
 }
 
 #[derive(Debug, Deserialize)]
@@ -94,4 +104,10 @@ pub struct PullRequestTriggerView {
 #[serde(rename_all = "camelCase")]
 pub struct PullRequestTriggerResponse {
     pub trigger: Option<PullRequestTriggerView>,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PullRequestWorkflowPostResponse {
+    pub post: Option<PullRequestReviewPost>,
 }

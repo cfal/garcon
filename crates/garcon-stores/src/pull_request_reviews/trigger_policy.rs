@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
 
 use garcon_contract::{
-    gh::{PullRequestAuthorAssociation, PullRequestState, PullRequestSummary},
+    gh::{GhActorIdentity, PullRequestAuthorAssociation, PullRequestState, PullRequestSummary},
     pull_request_browser::PullRequestConnection,
     pull_request_trigger::{
         PullRequestEventField, PullRequestTriggerConfig, PullRequestTriggerExclusion as Exclusion,
@@ -79,8 +79,9 @@ pub fn approved_pull_request_trigger_digest(
     config: &PullRequestTriggerConfig,
     plan_digest: &str,
     actor: &str,
+    posting_actor: Option<&GhActorIdentity>,
 ) -> String {
-    workflow_json_digest(json!([
+    let identity = json!([
         "garcon.pull-request-trigger.v1",
         connection.repository,
         connection.viewer_login,
@@ -88,7 +89,11 @@ pub fn approved_pull_request_trigger_digest(
         config,
         plan_digest,
         actor,
-    ]))
+    ]);
+    match posting_actor {
+        Some(actor) => workflow_json_digest(json!([identity, "github-posting.v1", actor])),
+        None => workflow_json_digest(identity),
+    }
 }
 
 pub fn pull_request_trigger_inputs(

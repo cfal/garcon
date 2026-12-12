@@ -201,6 +201,32 @@ impl PullRequestReviewsRuntime {
         }
     }
 
+    pub async fn workflow_review_target(
+        &self,
+        connection: &garcon_contract::pull_request_browser::PullRequestConnection,
+        number: u32,
+        signal: &tokio_util::sync::CancellationToken,
+    ) -> ExecutorResult<garcon_contract::gh::PullRequestReviewTarget> {
+        self.service()?
+            .poster
+            .workflow_target(connection, number, signal)
+            .await
+    }
+
+    pub async fn post_workflow_review(
+        &self,
+        connection: &garcon_contract::pull_request_browser::PullRequestConnection,
+        event: &garcon_stores::pull_request_reviews::trigger_policy::EligiblePull,
+        actor: garcon_contract::gh::GhActorIdentity,
+        review: &str,
+        signal: &tokio_util::sync::CancellationToken,
+    ) -> ExecutorResult<garcon_contract::gh::PullRequestCommentRef> {
+        self.service()?
+            .poster
+            .post_workflow_review(connection, event, actor, review, signal)
+            .await
+    }
+
     pub fn handle_transcript_commit(&self, event: &TranscriptCommitEvent) -> ExecutorResult<()> {
         if let Some(service) = &self.service {
             service.runner.handle_transcript_commit(event);

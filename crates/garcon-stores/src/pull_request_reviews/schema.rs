@@ -47,6 +47,11 @@ CREATE TABLE IF NOT EXISTS pr_workflow_claims (
   CHECK ((state = 'started') = (run_id IS NOT NULL))
 ) STRICT;
 CREATE INDEX IF NOT EXISTS pr_workflow_claims_quota ON pr_workflow_claims(trigger_id, claimed_at_ms);
+CREATE UNIQUE INDEX IF NOT EXISTS pr_workflow_claims_run ON pr_workflow_claims(run_id) WHERE run_id IS NOT NULL;
+CREATE TABLE IF NOT EXISTS pr_workflow_posts (
+  claim_id TEXT PRIMARY KEY REFERENCES pr_workflow_claims(id),
+  payload_json TEXT NOT NULL
+) STRICT;
 CREATE TABLE IF NOT EXISTS review_pulls (
   repository_id TEXT NOT NULL REFERENCES review_repositories(id) ON DELETE CASCADE,
   number INTEGER NOT NULL,
