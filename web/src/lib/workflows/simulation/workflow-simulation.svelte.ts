@@ -9,6 +9,7 @@ import { isAbortError } from '$lib/utils/is-abort-error.js';
 import { buildWorkflowTraceModel, type WorkflowTraceModel } from '../trace/workflow-trace-model.js';
 import { sameBundle } from '../validation/workflow-validation.svelte.js';
 import type { WorkflowScenarioState } from './workflow-scenario.svelte.js';
+import { compareWorkflowTraces } from '../trace/workflow-trace-comparison.js';
 
 export type WorkflowSimulationActivity = 'idle' | 'running' | 'failed' | 'cancelled';
 
@@ -16,6 +17,7 @@ export interface WorkflowSimulationResult {
 	readonly request: WorkflowSimulateRequest;
 	readonly response: WorkflowSimulateResponse;
 	readonly scenarioRevision: number;
+	readonly inputRevision: number;
 }
 
 export type WorkflowSimulationProblem =
@@ -32,6 +34,7 @@ export interface WorkflowSimulationDeps {
 
 export class WorkflowSimulationState {
 	result = $state.raw<WorkflowSimulationResult | null>(null);
+	#previous = $state.raw<WorkflowSimulationResult | null>(null);
 	activity = $state<WorkflowSimulationActivity>('idle');
 	problem = $state.raw<WorkflowSimulationProblem | null>(null);
 	#controller: AbortController | null = null;
@@ -41,6 +44,9 @@ export class WorkflowSimulationState {
 		const response = this.result?.response;
 		return buildWorkflowTraceModel('simulation', response?.trace ?? [], response?.pending ?? []);
 	});
+	readonly comparison = $derived(this.#previous && this.result
+		? compareWorkflowTraces(this.#previous.response, this.result.response)
+		: null);
 
 	constructor(
 		readonly scenario: WorkflowScenarioState,
@@ -58,7 +64,8 @@ export class WorkflowSimulationState {
 
 	get scenarioStale(): boolean {
 		const result = this.result;
-		return result !== null && result.scenarioRevision !== this.scenario.revision;
+		return result !== null &&
+			(result.scenarioRevision !== this.scenario.revision || result.inputRevision !== this.scenario.inputRevision);
 	}
 
 	get stale(): boolean {
@@ -72,7 +79,8 @@ export class WorkflowSimulationState {
 	async run(options: { pinned?: boolean } = {}): Promise<void> {
 		if (this.#disposed) return;
 		const pinned = options.pinned ? this.result : null;
-		const inputs = this.scenario.inputsFor(this.deps.inputSchema());
+		const inputs = pinned ? { ok: true as const, value: pinned.request.inputs }
+			: this.scenario.inputsFor(this.deps.inputSchema());
 		if (!inputs.ok) {
 			this.problem = { kind: 'input', field: inputs.field };
 			return;
@@ -85,6 +93,7 @@ export class WorkflowSimulationState {
 			limits: { maxOperations: WORKFLOW_DEFAULT_MAX_OPERATIONS },
 		};
 		const scenarioRevision = this.scenario.revision;
+		const inputRevision = pinned?.inputRevision ?? this.scenario.inputRevision;
 		this.#controller?.abort();
 		const controller = new AbortController();
 		this.#controller = controller;
@@ -95,7 +104,8 @@ export class WorkflowSimulationState {
 			const response = await this.deps.simulate(request, controller.signal);
 			if (generation !== this.#generation || this.#disposed) return;
 			this.#controller = null;
-			this.result = { request, response, scenarioRevision };
+			if (!pinned && this.result) this.#previous = this.result;
+			this.result = { request, response, scenarioRevision, inputRevision };
 			this.activity = 'idle';
 			this.deps.onResult?.();
 		} catch (error) {

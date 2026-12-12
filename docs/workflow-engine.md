@@ -6,6 +6,8 @@ A workflow connects ordinary Garcon chats, literal Shell commands and user decis
 
 Open **Workflows** from the workbench's add-tab menu or the mobile navigation. The library lists templates, drafts, published definitions and existing runs. Use the search field to narrow the visible lists, or open a published definition to pick an exact revision. **Use template** copies the source and sample scenario into an editable local draft. The Auto-review template can be simulated without GitHub access or an agent. Copying a template does not launch a run, connect a repository or enable a trigger.
 
+Run a second simulation to compare it with the previous trace in the same editor. **Inspect first change** selects the operation in the current trace; expand **Compare inputs and result** to see both records. Editing source or scenario inputs marks existing evidence stale. If the scenario changed while an answer was pending, simulate again before answering it.
+
 ## An example
 
 The following complete entry uses ordinary Lua control flow and Garcon's action constructors. Loading a declaration performs no work. Defaults, including executor and permission mode, are resolved and shown before launch.

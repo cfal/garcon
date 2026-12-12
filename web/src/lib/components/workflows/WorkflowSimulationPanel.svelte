@@ -41,6 +41,7 @@
 	const running = $derived(simulation.activity === 'running');
 	const inputNames = $derived(program ? Object.keys(program.inputs) : Object.keys(scenario.inputs));
 	const activityLabel = $derived(simulationActivityLabel(simulation.activity));
+	const comparison = $derived(simulation.comparison);
 	let editingKey = $state<string | null>(null);
 	let scenarioOpen = $state(true);
 
@@ -98,7 +99,7 @@
 	}
 </script>
 
-<section class="flex h-full min-h-0 flex-col" aria-label={m.workflow_simulation_title()} data-workflow-simulation>
+<section class="@container flex h-full min-h-0 flex-col" aria-label={m.workflow_simulation_title()} data-workflow-simulation>
 	<div class="flex shrink-0 flex-wrap items-center gap-2 border-b border-border px-3 py-2">
 		<span class="workflow-badge workflow-badge-simulation">{m.workflow_origin_simulation()}</span>
 		<button
@@ -128,6 +129,46 @@
 			{/if}
 		</span>
 	</div>
+	{#if comparison}
+		<div class="flex shrink-0 flex-wrap items-center gap-2 border-b border-border px-3 py-2 text-xs"
+			data-workflow-trace-comparison>
+			<strong>{m.workflow_compare_previous()}</strong>
+			{#if comparison.kind === 'operation'}
+				{#if comparison.before && comparison.after}
+					<span>{m.workflow_compare_changed({ operation: operationLabel(comparison.after) })}</span>
+				{:else if comparison.after}
+					<span>{m.workflow_compare_added({ operation: operationLabel(comparison.after) })}</span>
+				{:else if comparison.before}
+					<span>{m.workflow_compare_removed({ operation: operationLabel(comparison.before) })}</span>
+				{/if}
+				{#if comparison.after}
+					{@const id = comparison.after.id}
+					<button type="button" class="workflow-button" onclick={() => session.traceView.select(id)}>{m.workflow_compare_inspect()}</button>
+				{/if}
+				<details class="w-full min-w-0">
+					<summary class="cursor-pointer">{m.workflow_compare_arguments()}</summary>
+					<div class="mt-2 grid grid-cols-1 gap-2 @3xl:grid-cols-2" data-workflow-trace-diff>
+					{#each [{ label: m.workflow_compare_before(), operation: comparison.before }, { label: m.workflow_compare_after(), operation: comparison.after }] as { label, operation } (label)}
+							<div class="min-w-0 border border-border p-2">
+								<h4 class="font-semibold">{label}</h4>
+								{#if operation}
+									<pre class="max-h-28 overflow-auto whitespace-pre-wrap break-words font-mono">{JSON.stringify({ data: operation.data, result: operation.result }, null, 2)}</pre>
+								{:else}
+									<span class="text-muted-foreground">{m.workflow_compare_not_present()}</span>
+								{/if}
+							</div>
+						{/each}
+					</div>
+				</details>
+			{:else if comparison.kind === 'outcome'}
+				<span>{m.workflow_compare_outcome()}</span>
+			{:else if comparison.kind === 'partial'}
+				<span>{m.workflow_compare_partial()}</span>
+			{:else}
+				<span>{m.workflow_compare_same()}</span>
+			{/if}
+		</div>
+	{/if}
 	{#if session.manifest && (!session.manifest.bundle || session.manifest.stale || session.manifest.capturing)}
 		{@const manifest = session.manifest}
 		<div
@@ -244,6 +285,9 @@
 		{#if response && response.pending.length > 0}
 			<div class="space-y-2 border-t border-border px-3 py-2 text-xs" data-workflow-pending>
 				<h4 class="font-semibold">{m.workflow_pending_title()}</h4>
+				{#if simulation.scenarioStale}
+					<p role="status" class="text-muted-foreground">{m.workflow_pending_scenario_changed()}</p>
+				{/if}
 				{#each response.pending as pending (pending.operationId)}
 					{@const deadline = simulation.model.byId.get(pending.operationId)?.operation.data.dueAtMs}
 					<div class="rounded border border-border p-2">
@@ -260,7 +304,9 @@
 							signals={signalsFor(pending.actionId)}
 							timerDeadline={pending.kind === 'timer' && typeof deadline === 'number' ? deadline : undefined}
 							submitLabel={m.workflow_pending_continue()}
+							disabled={running || simulation.scenarioStale}
 							onsubmit={(observation) => {
+								if (running || simulation.scenarioStale) return;
 								scenario.appendFixture({
 									branchPath: pending.branchPath,
 									actionId: pending.actionId,

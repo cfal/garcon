@@ -157,6 +157,7 @@ describe('workflow draft session', () => {
 		simulations[0].reply.resolve(simulateResponse({ status: 'awaiting-fixture' }));
 		await vi.waitFor(() => expect(session.simulation.result).not.toBeNull());
 		session.source.replaceContent('return workflow { name = "edited" }');
+		session.scenario.setInput('topic', 'Edited after simulation');
 		session.scenario.appendFixture({
 			branchPath: [],
 			actionId: 'review',
@@ -165,6 +166,7 @@ describe('workflow draft session', () => {
 		});
 		void session.simulation.run({ pinned: true });
 		expect(simulations[1].request.bundle).toEqual(pinnedBundle);
+		expect(simulations[1].request.inputs).toEqual(simulations[0].request.inputs);
 		expect(simulations[1].request.scenario.at(-1)?.actionId).toBe('review');
 	});
 

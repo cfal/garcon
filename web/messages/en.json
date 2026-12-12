@@ -3799,5 +3799,18 @@
 	"workflow_fixture_invalid_timer": "Enter a whole UTC millisecond timestamp.",
 	"workflow_fixture_timer_summary": "Timer reached {deadline}",
 	"workflow_fixture_workspace_result": "Workspace result (JSON)",
-	"workflow_fixture_invalid_workspace": "Enter a workspace result with the expected kind, items and page."
+	"workflow_fixture_invalid_workspace": "Enter a workspace result with the expected kind, items and page.",
+	"workflow_compare_previous": "Compared with previous simulation",
+	"workflow_compare_changed": "First change: {operation}",
+	"workflow_compare_added": "First addition: {operation}",
+	"workflow_compare_removed": "First removal: {operation}",
+	"workflow_compare_inspect": "Inspect first change",
+	"workflow_compare_outcome": "The workflow outcome changed.",
+	"workflow_compare_partial": "No difference in the displayed trace. At least one trace was truncated.",
+	"workflow_compare_same": "No difference in the trace or outcome.",
+	"workflow_pending_scenario_changed": "The scenario changed. Simulate again to answer current requests.",
+	"workflow_compare_arguments": "Compare inputs and result",
+	"workflow_compare_before": "Previous",
+	"workflow_compare_after": "Current",
+	"workflow_compare_not_present": "Operation not present"
 }

@@ -71,6 +71,13 @@ test('the Workflows library creates an editable sample and publishes without lau
     const simulation = draft.locator('[data-workflow-simulation]');
     await simulation.locator('[data-workflow-simulate]').click();
     await expect(simulation.locator('[data-workflow-simulation-status]')).toContainText('Complete');
+    await simulation.getByRole('textbox', { name: 'title', exact: true }).fill('Updated sample title');
+    await expect(simulation.locator('[data-workflow-simulation-status]')).toContainText('Stale');
+    await simulation.locator('[data-workflow-simulate]').click();
+    const comparison = simulation.locator('[data-workflow-trace-comparison]');
+    await expect(comparison).toContainText('First change:');
+    await comparison.getByRole('button', { name: 'Inspect first change' }).press('Enter');
+    await expect(simulation.locator('[data-workflow-inspector]')).toContainText('Updated sample title');
     await draft.getByRole('button', { name: 'Publish', exact: true }).click();
     const publish = page.getByRole('dialog', { name: 'Publish workflow' });
     await publish.getByLabel('Name', { exact: true }).fill('Sample library review');

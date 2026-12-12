@@ -87,6 +87,7 @@ export class WorkflowScenarioState {
 	inputs = $state.raw<Readonly<Record<string, string>>>({});
 	fixtures = $state.raw<readonly WorkflowFixture[]>([]);
 	revision = $state(0);
+	inputRevision = $state(0);
 
 	constructor(
 		snapshot: WorkflowScenarioSnapshot | null,
@@ -104,6 +105,7 @@ export class WorkflowScenarioState {
 		if (!preset) return;
 		this.presetId = preset.id;
 		this.inputs = { ...preset.inputs };
+		this.inputRevision += 1;
 		this.fixtures = [...preset.fixtures];
 		this.#changed();
 	}
@@ -111,6 +113,7 @@ export class WorkflowScenarioState {
 	setInput(name: string, value: string): void {
 		if (this.inputs[name] === value) return;
 		this.inputs = { ...this.inputs, [name]: value };
+		this.inputRevision += 1;
 		this.#changed();
 	}
 
@@ -141,6 +144,7 @@ export class WorkflowScenarioState {
 	}
 
 	clear(): void {
+		this.inputRevision += 1;
 		this.presetId = null;
 		this.fixtures = [];
 		this.#changed();
