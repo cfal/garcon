@@ -118,6 +118,12 @@ impl PullRequestReviewStore {
         };
         self.write(|db| {
             if db.query_row(
+                "SELECT EXISTS(SELECT 1 FROM review_repositories WHERE id = ?)",
+                [&connection.id], |row| row.get::<_, bool>(0),
+            )? {
+                return Err(review_conflict("The connection ID is already in use.").into());
+            }
+            if db.query_row(
                 "SELECT EXISTS(SELECT 1 FROM review_repositories WHERE executor_id = ?1 AND repository_host = ?2 AND repository_name = ?3
                  UNION ALL SELECT 1 FROM pr_connections WHERE executor_id = ?1 AND repository_host = ?2 AND repository_name = ?3)",
                 params![connection.executor_id, connection.repository.host, connection.repository.name_with_owner],

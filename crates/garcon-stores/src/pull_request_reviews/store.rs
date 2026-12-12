@@ -818,6 +818,13 @@ fn assert_identity(
         .ok_or_else(|| review_conflict("The repository has an invalid GitHub identity."))?;
     if exists(
         db,
+        "SELECT 1 FROM pr_connections WHERE id = ?",
+        [&repository.id],
+    )? {
+        return Err(review_conflict("The connection ID is already in use.").into());
+    }
+    if exists(
+        db,
         "SELECT id FROM review_repositories WHERE executor_id = ?1 AND repository_host = ?2 AND repository_name = ?3 AND id != ?4
          UNION ALL SELECT id FROM pr_connections WHERE executor_id = ?1 AND repository_host = ?2 AND repository_name = ?3",
         params![

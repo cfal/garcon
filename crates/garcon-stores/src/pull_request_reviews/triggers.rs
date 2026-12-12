@@ -461,11 +461,12 @@ fn assert_no_legacy_repository(
 ) -> StoreResult<()> {
     let legacy = db.query_row(
         "SELECT EXISTS(SELECT 1 FROM review_repositories
-         WHERE repository_host = ? AND repository_name = ? AND id != ?)",
+         WHERE repository_host = ? AND repository_name = ? AND (id != ? OR executor_id != ?))",
         params![
             connection.repository.host,
             connection.repository.name_with_owner,
-            connection.id
+            connection.id,
+            connection.executor_id
         ],
         |row| row.get::<_, bool>(0),
     )?;
@@ -828,12 +829,34 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let store = PullRequestReviewStore::open(root.path()).unwrap();
         let connection = connect(&store, vec![]);
-        let mut legacy = repository("repo");
+        let mut legacy = repository("legacy-repo");
+        legacy.name_with_owner = connection.repository.name_with_owner.clone();
+        legacy.url = connection.url.clone();
         let PullRequestReviewNewChatTarget::NewChat(target) = &mut legacy.input.target;
         target.executor_id = Some("synthetic-remote".to_owned()).into();
+        let mut duplicate_id = legacy.clone();
+        duplicate_id.id = connection.id.clone();
+        assert!(
+            store
+                .insert_repository(&duplicate_id, &pending_scan(), &[])
+                .is_err()
+        );
         store
             .insert_repository(&legacy, &pending_scan(), &[])
             .unwrap();
+        assert!(
+            store
+                .connect_browser_repository(
+                    legacy.id.clone(),
+                    "another-executor".into(),
+                    "/work/other".into(),
+                    list(vec![]),
+                    NOW,
+                    &mut None,
+                )
+                .is_err()
+        );
+        assert!(store.pull_request_trigger_preview(&config()).is_err());
         assert!(
             store
                 .enable_pull_request_trigger(approve(&connection, config()), None)
