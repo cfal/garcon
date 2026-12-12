@@ -133,7 +133,7 @@ mod tests {
             assert!(initial.uses_legacy_categories());
             assert_eq!(initial.script_defaults.get(ScriptPermissionKey::WriteTickets), ScriptPermissionValue::Deny);
             assert_eq!(initial.script_defaults.get(ScriptPermissionKey::Schedule), ScriptPermissionValue::Ask);
-            let request = SetWorkspaceScriptPermissionsRequest {
+            let enable = SetWorkspaceScriptPermissionsRequest {
                 policy_revision: initial.policy_revision,
                 configure_script_policy: false,
                 scripts_enabled: true,
@@ -144,11 +144,11 @@ mod tests {
                     ..Default::default()
                 },
             };
-            let saved = settings.set_script_policy(request.clone()).await.unwrap();
+            let saved = settings.set_script_policy(enable.clone()).await.unwrap();
             assert!(saved.scripts_enabled);
             assert!(!saved.uses_legacy_categories());
             assert!(settings.feature_settings().agent_commands.scripts_enabled);
-            assert!(settings.set_script_policy(request).await.is_err());
+            assert!(settings.set_script_policy(enable).await.is_err());
             settings.set_feature_settings(SettingsFeaturePatch {
                 agent_commands: Some(AgentCommandsFeatureSettings {
                     scripts_enabled: false,
