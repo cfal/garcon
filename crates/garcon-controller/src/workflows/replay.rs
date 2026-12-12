@@ -156,6 +156,18 @@ pub(super) fn history<'a>(
                 None,
                 None,
             ),
+            JournalEventKind::TimerFired {
+                operation_id,
+                due_at_ms,
+            } => (
+                lookup(operation_id)?,
+                1,
+                WorkflowObservation::TimerFired {
+                    due_at_ms: *due_at_ms,
+                },
+                None,
+                None,
+            ),
             JournalEventKind::Signal {
                 producer_operation_id,
                 signal_id,
