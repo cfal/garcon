@@ -1,10 +1,18 @@
 import * as m from '$lib/paraglide/messages.js';
-import type { CliDefaults, CliPermissionKey, CliPermissions } from '$shared/script-permissions';
-import type { PermissionEditorGroup, PermissionOption } from './permission-editor-types';
-
-type CliRule = NonNullable<CliPermissions['rules']>[CliPermissionKey];
-export type CliRuleChoice = NonNullable<CliRule>;
-export type CliScope = NonNullable<CliPermissions['scope']>;
+import type {
+	CliDefaults,
+	CliPermissionKey,
+	CliPermissions,
+	CliPermissionValue,
+	CliRuleOverride,
+	CliTargetScope,
+} from '$shared/script-permissions';
+import {
+	permissionEditorGroups,
+	type PermissionEditorGroup,
+	type PermissionGroupLabels,
+	type PermissionOption,
+} from './permission-editor-types';
 
 const cliGroups = [
 	{
@@ -41,7 +49,7 @@ const cliGroups = [
 		id: 'maintenance', label: m.cli_permissions_group_maintenance,
 		rows: { maintenance: m.cli_permissions_rule_maintenance },
 	},
-] as const;
+] as const satisfies readonly PermissionGroupLabels<CliPermissionKey>[];
 
 function label(value: 'allow' | 'deny'): string {
 	return value === 'allow' ? m.permission_rule_allow() : m.permission_rule_deny();
@@ -56,7 +64,7 @@ export function cliPermissionModes(): PermissionOption<CliPermissions['mode']>[]
 	];
 }
 
-export function cliScopeOptions(): PermissionOption<CliScope>[] {
+export function cliScopeOptions(): PermissionOption<CliTargetScope>[] {
 	return [
 		{ value: 'this-executor', label: m.cli_permissions_scope_this() },
 		{ value: 'all-executors', label: m.cli_permissions_scope_all() },
@@ -67,32 +75,44 @@ export function cliPermissionGroups(
 	mode: CliPermissions['mode'],
 	rules: CliPermissions['rules'],
 	defaults: CliDefaults,
-): PermissionEditorGroup<CliPermissionKey, CliRuleChoice>[] {
-	return cliGroups.map((group) => ({
-		id: group.id,
-		label: group.label(),
-		rows: (Object.entries(group.rows) as [CliPermissionKey, () => string][]).map(([id, rowLabel]) => {
-			const inherited = defaults.rules[id] ?? 'deny';
-			const choice = rules?.[id] ?? 'global';
-			const effective =
-				mode === 'off' ? 'deny'
-					: mode === 'full' ? 'allow'
-						: mode === 'global' || choice === 'global' ? inherited : choice;
-			return {
-				id,
-				label: rowLabel(),
-				effective: label(effective),
-				selection: mode === 'custom' ? {
-					value: choice,
-					options: [
-						{ value: 'global', label: m.permission_rule_global({ value: label(inherited) }) },
-						{ value: 'allow', label: label('allow') },
-						{ value: 'deny', label: label('deny') },
-					],
-				} : undefined,
-			};
-		}),
-	}));
+): PermissionEditorGroup<CliPermissionKey, CliRuleOverride>[] {
+	return permissionEditorGroups<CliPermissionKey, CliRuleOverride>(cliGroups, (id) => {
+		const inherited = defaults.rules[id] ?? 'deny';
+		const choice = rules?.[id] ?? 'global';
+		const effective =
+			mode === 'off' ? 'deny'
+				: mode === 'full' ? 'allow'
+					: mode === 'global' || choice === 'global' ? inherited : choice;
+		return {
+			effective: label(effective),
+			selection: mode === 'custom' ? {
+				value: choice,
+				options: [
+					{ value: 'global', label: m.permission_rule_global({ value: label(inherited) }) },
+					{ value: 'allow', label: label('allow') },
+					{ value: 'deny', label: label('deny') },
+				],
+			} : undefined,
+		};
+	});
+}
+
+export function cliDefaultGroups(
+	rules: CliDefaults['rules'],
+): PermissionEditorGroup<CliPermissionKey, CliPermissionValue>[] {
+	return permissionEditorGroups<CliPermissionKey, CliPermissionValue>(cliGroups, (id) => {
+		const value = rules[id] ?? 'deny';
+		return {
+			effective: label(value),
+			selection: {
+				value,
+				options: [
+					{ value: 'allow', label: label('allow') },
+					{ value: 'deny', label: label('deny') },
+				],
+			},
+		};
+	});
 }
 
 export function cliReadOnlyRules(): NonNullable<CliPermissions['rules']> {

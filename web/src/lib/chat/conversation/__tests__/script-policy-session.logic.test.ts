@@ -21,7 +21,7 @@ function snapshot(policyRevision: string, approvalId?: string): ChatScriptPolicy
 		approval: approvalId ? {
 			approvalId,
 			allowsSession: false,
-			expiresAt: '2026-12-12T17:00:00.000Z',
+			expiresAt: new Date(Date.now() + 60_000).toISOString(),
 			operation: { summary: 'Start a child', details: [] },
 		} : null,
 		sessionGrants: [],
@@ -85,4 +85,27 @@ it('does not reuse an old approval after disconnect, write, and reconnect', asyn
 	await updated.promise;
 	expect(session.snapshot?.approval?.approvalId).toBe('replacement');
 	expect(accept).toHaveBeenCalledOnce();
+});
+
+it('sends the exact current decision once and keeps an uncertain approval blocked after refresh', async () => {
+	const session = new ScriptPolicySession(target, async () => snapshot('1', 'old'), () => true);
+	session.setConnected(true);
+	await Promise.resolve();
+	const dispatch = Promise.withResolvers<ChatScriptPolicySnapshot>();
+	const send = vi.fn(() => dispatch.promise);
+	await session.decide('other', 'allow-once', send);
+	await session.decide('old', 'allow-session', send);
+	expect(send).not.toHaveBeenCalled();
+	const pending = session.decide('old', 'deny', send);
+	expect(send).toHaveBeenCalledExactlyOnceWith(
+		{ chatId: target.chatId, approvalId: 'old', decision: 'deny' },
+		expect.any(AbortSignal),
+	);
+	await session.decide('old', 'allow-once', send);
+	dispatch.reject(new Error('Lost reply'));
+	await expect(pending).rejects.toThrow('Lost reply');
+	expect(session.snapshot?.approval?.approvalId).toBe('old');
+	expect(session.canDecide('old')).toBe(false);
+	await session.decide('old', 'allow-once', send);
+	expect(send).toHaveBeenCalledOnce();
 });

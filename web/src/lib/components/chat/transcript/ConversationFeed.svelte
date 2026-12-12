@@ -1,5 +1,8 @@
 <script lang="ts">
 	import { onDestroy, untrack } from 'svelte';
+	import ScriptPolicyScope from '$lib/components/permissions/ScriptPolicyScope.svelte';
+	import type { ScriptPolicySession, ScriptPolicyTarget } from '$lib/chat/conversation/script-policy-session.svelte.js';
+	import ScriptApprovalRequest from './ScriptApprovalRequest.svelte';
 	import ConversationFeedVirtualRow from './ConversationFeedVirtualRow.svelte';
 	import type { PendingPermissionRequest } from '$lib/types/chat';
 	import type { PermissionDecisionPayload } from '$shared/chat-command-contracts';
@@ -64,6 +67,7 @@
 		) => void;
 		onExitPlanMode?: (permissionOccurrenceId: string, choice: string, plan: string) => void;
 		pendingPermissionRequests?: readonly PendingPermissionRequest[];
+		scriptPolicyTarget?: ScriptPolicyTarget;
 		onRetry?: () => void;
 		onLoadEarlier?: () => void;
 		onLoadLater?: () => void;
@@ -95,6 +99,7 @@
 		onPermissionDecision,
 		onExitPlanMode,
 		pendingPermissionRequests = [],
+		scriptPolicyTarget,
 		onRetry,
 		onLoadEarlier = () => {},
 		onLoadLater = () => {},
@@ -115,6 +120,14 @@
 	}: Props = $props();
 
 	const chatState = $derived(transcript);
+	let scriptPolicy = $state.raw<ScriptPolicySession | null>(null);
+	const currentScriptApproval = $derived(
+		scriptPolicyTarget &&
+		scriptPolicy?.target.chatId === scriptPolicyTarget.chatId &&
+		scriptPolicy.target.transcriptViewId === scriptPolicyTarget.transcriptViewId &&
+		scriptPolicy.target.agentOwnershipEpoch === scriptPolicyTarget.agentOwnershipEpoch
+			? scriptPolicy.snapshot?.approval ?? null : null,
+	);
 	const localSettings = getLocalSettings();
 	const remoteSettings = getRemoteSettings();
 	const hiddenBashCommandMatcherFor = createHiddenBashCommandMatcherCache();
@@ -289,6 +302,7 @@
 			projectedPendingPermissionRequests.length > 0 && onPermissionDecision
 				? projectedPendingPermissionRequests
 				: EMPTY_PENDING_PERMISSIONS,
+		scriptApprovalId: currentScriptApproval?.approvalId,
 	});
 	let projection = $state.raw(projectionState.reconcile(untrack(() => projectionInput)));
 	let virtualRoot: HTMLDivElement | null = $state(null);
@@ -466,7 +480,7 @@
 				</Button>
 			{/if}
 		</div>
-	{:else if chatState.displayMessageCount === 0}
+	{:else if chatState.displayMessageCount === 0 && !currentScriptApproval}
 		<div class="text-center text-muted-foreground mt-8">
 			<p class="text-sm">{m.chat_messages_no_messages()}</p>
 			<p class="text-xs mt-1">{m.chat_messages_send_first_message()}</p>
@@ -515,12 +529,26 @@
 						{onGenerateTitleFromMessage}
 						canForkAtMessageNow={canUseForkAtMessage}
 						onToggleToolGroup={toggleToolGroup}
-					/>
+					>
+						{#snippet scriptApproval()}
+							{#if scriptPolicy && currentScriptApproval}
+								<ScriptApprovalRequest session={scriptPolicy} approval={currentScriptApproval} />
+							{/if}
+						{/snippet}
+					</ConversationFeedVirtualRow>
 				{/if}
 			{/each}
 		</div>
 	{/if}
 {/snippet}
+
+{#if scriptPolicyTarget}
+	<ScriptPolicyScope
+		target={scriptPolicyTarget}
+		active={isVisible}
+		onSession={(session) => { scriptPolicy = session; }}
+	/>
+{/if}
 
 <ScrollAreaPrimitive.Root
 	type={localSettings.autoHideChatScrollbar ? 'scroll' : 'auto'}

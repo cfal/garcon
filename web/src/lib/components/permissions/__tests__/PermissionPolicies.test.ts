@@ -1,16 +1,22 @@
 import { fireEvent, render, screen, within } from '@testing-library/svelte';
 import { describe, expect, it, vi } from 'vitest';
 import { SCRIPT_PERMISSION_BUILT_INS } from '$shared/script-permission-parsing';
-import { SCRIPT_PERMISSION_KEYS, type CliDefaults, type EffectiveScriptPolicy } from '$shared/script-permissions';
+import { SCRIPT_PERMISSION_KEYS, type CliDefaults, type EffectiveScriptPolicy, type ScriptPermissions } from '$shared/script-permissions';
 import CliPermissionsDialog from '../CliPermissionsDialog.svelte';
+import CliDefaultsEditor from '../CliDefaultsEditor.svelte';
 import ScriptPermissionsDialog from '../ScriptPermissionsDialog.svelte';
+import ScriptDefaultsEditor from '../ScriptDefaultsEditor.svelte';
 
-function effectivePolicy(locked: boolean): EffectiveScriptPolicy {
+function effectivePolicy(locked: boolean, saved: ScriptPermissions = { mode: 'global' }): EffectiveScriptPolicy {
 	return Object.fromEntries(SCRIPT_PERMISSION_KEYS.map((key) => {
-		const value = SCRIPT_PERMISSION_BUILT_INS[key];
+		const globalValue = SCRIPT_PERMISSION_BUILT_INS[key];
 		const constraint = locked && ['list_chats', 'search_transcripts', 'read_chat'].includes(key)
 			? 'executor-limit' : undefined;
-		return [key, { value, globalValue: value, constraint }];
+		const override = saved.rules?.[key];
+		const value = constraint || saved.mode === 'off' ? 'deny'
+			: saved.mode === 'bypass' && globalValue === 'ask' ? 'allow'
+				: override && override !== 'global' ? override : globalValue;
+		return [key, { value, globalValue, constraint }];
 	})) as EffectiveScriptPolicy;
 }
 
@@ -38,17 +44,36 @@ const dialogCallbacks = () => ({
 });
 
 function select(name: string): HTMLSelectElement {
-	return screen.getByRole('combobox', { name, exact: true }) as HTMLSelectElement;
+	return screen.getByRole('combobox', { name }) as HTMLSelectElement;
 }
 
 describe('ScriptPermissionsDialog', () => {
+	it('does not resubmit an edited policy against a refreshed revision', async () => {
+		const callbacks = dialogCallbacks();
+		const { rerender } = render(ScriptPermissionsDialog, {
+			...callbacks,
+			saved: { mode: 'global' },
+			effective: effectivePolicy(false),
+			policyRevision: 'one',
+			chatTitle: 'Synthetic chat',
+		});
+		await fireEvent.change(select('Mode'), { target: { value: 'custom' } });
+		const save = screen.getByRole('button', { name: 'Save' }) as HTMLButtonElement;
+		await rerender({ policyRevision: 'two', saved: { mode: 'off' } });
+		expect(screen.getByRole('status').textContent).toContain('The chat changed');
+		expect(select('Mode').value).toBe('custom');
+		expect(save.disabled).toBe(true);
+		await fireEvent.submit(save.form!);
+		expect(callbacks.onSave).not.toHaveBeenCalled();
+	});
+
 	it('keeps Custom edits across mode previews, without removing a locked saved override', async () => {
 		const callbacks = dialogCallbacks();
 		render(ScriptPermissionsDialog, {
 			...callbacks,
 			chatTitle: 'Synthetic parent chat',
 			saved: { mode: 'custom', rules: { read_chat: 'ask' } },
-			effective: effectivePolicy(true),
+			effective: effectivePolicy(true, { mode: 'custom', rules: { read_chat: 'ask' } }),
 		});
 		expect(select('Read chat').disabled).toBe(true);
 		expect(select('Read chat').value).toBe('ask');
@@ -66,7 +91,7 @@ describe('ScriptPermissionsDialog', () => {
 		await fireEvent.change(select('Mode'), { target: { value: 'custom' } });
 		expect(select('Start agent').value).toBe('deny');
 		expect(select('Read chat').value).toBe('ask');
-		await fireEvent.click(screen.getByRole('button', { name: 'Save', exact: true }));
+		await fireEvent.click(screen.getByRole('button', { name: 'Save' }));
 		expect(callbacks.onSave).toHaveBeenCalledExactlyOnceWith(
 			{ mode: 'custom', rules: { read_chat: 'ask', start_agent: 'deny' } },
 			expect.any(AbortSignal),
@@ -79,7 +104,7 @@ describe('ScriptPermissionsDialog', () => {
 		render(ScriptPermissionsDialog, {
 			...callbacks,
 			saved: { mode: 'bypass' },
-			effective: effectivePolicy(false),
+			effective: effectivePolicy(false, { mode: 'bypass' }),
 			chatTitle: 'Synthetic chat',
 		});
 		await fireEvent.change(select('Mode'), { target: { value: 'custom' } });
@@ -91,7 +116,7 @@ describe('ScriptPermissionsDialog', () => {
 		await fireEvent.change(select('Mode'), { target: { value: 'off' } });
 		const wrapper = within(screen.getByRole('region', { name: 'This chat' }));
 		expect(wrapper.getAllByText('Deny')).toHaveLength(2);
-		await fireEvent.click(screen.getByRole('button', { name: 'Save', exact: true }));
+		await fireEvent.click(screen.getByRole('button', { name: 'Save' }));
 		expect(callbacks.onSave).toHaveBeenCalledExactlyOnceWith({ mode: 'off' }, expect.any(AbortSignal), undefined);
 	});
 });
@@ -121,7 +146,7 @@ describe('CliPermissionsDialog', () => {
 		expect(select('Write tickets').value).toBe('deny');
 		expect(select('Workspace-wide reads').value).toBe('deny');
 		expect(select('Execution scope').value).toBe('this-executor');
-		await fireEvent.click(screen.getByRole('button', { name: 'Save', exact: true }));
+		await fireEvent.click(screen.getByRole('button', { name: 'Save' }));
 		expect(callbacks.onSave).toHaveBeenCalledExactlyOnceWith(
 			expect.objectContaining({
 				mode: 'custom',
@@ -136,5 +161,40 @@ describe('CliPermissionsDialog', () => {
 			}),
 			expect.any(AbortSignal),
 		);
+	});
+});
+
+describe('workspace permission defaults', () => {
+	it('keeps an unsaved script default after failure and writes the independent Local limit', async () => {
+		const onSave = vi.fn().mockRejectedValueOnce(new Error('Synthetic settings error')).mockResolvedValue(undefined);
+		render(ScriptDefaultsEditor, { rules: { stop_agent: 'ask' }, limits: { allowWorkspaceReads: false }, onSave });
+		expect(select('Delete direct child').value).toBe('ask');
+		expect(select('Read chat').value).toBe('deny');
+		await fireEvent.change(select('Read chat'), { target: { value: 'ask' } });
+		await fireEvent.click(screen.getByRole('switch', { name: 'Allow workspace reads on Local' }));
+		expect(onSave).not.toHaveBeenCalled();
+		const save = screen.getByRole('button', { name: 'Save' });
+		await fireEvent.click(save);
+		expect((await screen.findByRole('alert')).textContent).toContain('Synthetic settings error');
+		expect(select('Read chat').value).toBe('ask');
+		await fireEvent.click(save);
+		expect(onSave.mock.calls).toEqual(Array(2).fill([
+			{ stop_agent: 'ask', read_chat: 'ask' },
+			{ allowWorkspaceReads: true },
+		]));
+	});
+
+	it('saves CLI rules separately from their execution scope and never offers Ask', async () => {
+		const onSave = vi.fn().mockResolvedValue(undefined);
+		render(CliDefaultsEditor, { defaults: cliDefaults, onSave });
+		expect(within(select('Workspace-wide reads')).queryByRole('option', { name: 'Ask' })).toBeNull();
+		await fireEvent.change(select('Workspace-wide reads'), { target: { value: 'allow' } });
+		await fireEvent.change(select('Execution scope'), { target: { value: 'this-executor' } });
+		expect(onSave).not.toHaveBeenCalled();
+		await fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+		expect(onSave).toHaveBeenCalledExactlyOnceWith({
+			rules: { ...cliDefaults.rules, workspace_read: 'allow' },
+			scope: 'this-executor',
+		});
 	});
 });

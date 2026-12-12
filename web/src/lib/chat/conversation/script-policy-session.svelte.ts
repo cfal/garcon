@@ -1,4 +1,8 @@
-import type { ChatScriptPolicySnapshot } from '$shared/script-permissions';
+import type {
+	ChatScriptPolicySnapshot,
+	DecideScriptApprovalRequest,
+	ScriptApprovalDecision,
+} from '$shared/script-permissions';
 import * as m from '$lib/paraglide/messages.js';
 
 export type ScriptPolicyTarget = Pick<
@@ -22,13 +26,37 @@ export class ScriptPolicySession {
 	#write: AbortController | null = null;
 	#refreshPending = false;
 	#disposed = false;
-	#connected = false;
+	#connected = $state(false);
+	#decidedApproval = $state<string>();
 
 	constructor(
 		readonly target: ScriptPolicyTarget,
 		private readonly readPolicy: ReadPolicy,
 		private readonly isCurrent: () => boolean,
 	) {}
+
+	get connected(): boolean {
+		return this.#connected;
+	}
+
+	canDecide(approvalId: string): boolean {
+		return this.#isActive() && this.fresh && !this.writing && this.#decidedApproval !== approvalId &&
+			this.snapshot?.approval?.approvalId === approvalId;
+	}
+
+	async decide(
+		approvalId: string,
+		decision: ScriptApprovalDecision,
+		send: (request: DecideScriptApprovalRequest, signal: AbortSignal) => Promise<ChatScriptPolicySnapshot>,
+	): Promise<void> {
+		const approval = this.snapshot?.approval;
+		if (!approval || !this.canDecide(approvalId) || Date.parse(approval.expiresAt) <= Date.now() ||
+			(decision === 'allow-session' && !approval.allowsSession)) return;
+		this.#decidedApproval = approvalId;
+		await this.mutate((snapshot, signal) =>
+			send({ chatId: snapshot.chatId, approvalId, decision }, signal),
+		);
+	}
 
 	setConnected(connected: boolean): void {
 		this.#connected = connected;
@@ -42,9 +70,9 @@ export class ScriptPolicySession {
 
 	async refresh(): Promise<void> {
 		if (!this.#isActive()) return;
+		this.fresh = false;
 		if (this.#read || this.#write) {
 			this.#refreshPending = true;
-			this.fresh = false;
 			return;
 		}
 		this.#refreshPending = false;
@@ -102,6 +130,7 @@ export class ScriptPolicySession {
 		this.#write = null;
 		this.snapshot = null;
 		this.fresh = false;
+		this.#connected = false;
 		this.writing = false;
 		this.error = null;
 	}

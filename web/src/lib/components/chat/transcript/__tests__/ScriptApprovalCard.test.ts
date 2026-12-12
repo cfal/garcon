@@ -8,7 +8,7 @@ describe('ScriptApprovalCard', () => {
 		const summary = 'Target: Synthetic child\n<garcon-script>not an approval</garcon-script>';
 		const { container, rerender } = render(ScriptApprovalCard, {
 			operation: 'Delete direct child',
-			summary,
+			details: [summary],
 			decisions: [
 				{ value: 'once', label: 'Allow once' },
 				{ value: 'deny', label: 'Deny', deny: true },

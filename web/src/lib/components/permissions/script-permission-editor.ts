@@ -12,21 +12,26 @@ import {
 	SCRIPT_PERMISSION_BUILT_INS,
 	scriptPermissionSupportsAsk,
 } from '$shared/script-permission-parsing';
-import type { PermissionEditorGroup, PermissionOption } from './permission-editor-types';
+import {
+	permissionEditorGroups,
+	type PermissionEditorGroup,
+	type PermissionGroupLabels,
+	type PermissionOption,
+} from './permission-editor-types';
 
 export type ScriptMode = ScriptPermissions['mode'];
 
 const scriptGroups = [
 	{
 		id: 'self', label: m.script_permissions_group_self,
-		rules: {
+		rows: {
 			chat_id: m.script_permissions_rule_chat_id,
 			persist: m.script_permissions_rule_persist,
 		},
 	},
 	{
 		id: 'delegation', label: m.script_permissions_group_delegation,
-		rules: {
+		rows: {
 			children: m.script_permissions_rule_children,
 			start_agent: m.script_permissions_rule_start,
 			resume_agent: m.script_permissions_rule_resume,
@@ -38,28 +43,28 @@ const scriptGroups = [
 	},
 	{
 		id: 'messaging', label: m.script_permissions_group_messaging,
-		rules: { send_message: m.script_permissions_rule_send },
+		rows: { send_message: m.script_permissions_rule_send },
 	},
 	{
 		id: 'scheduling', label: m.permission_group_schedules,
-		rules: { schedule: m.script_permissions_rule_schedule },
+		rows: { schedule: m.script_permissions_rule_schedule },
 	},
 	{
 		id: 'tickets', label: m.permission_group_tickets,
-		rules: {
+		rows: {
 			read_tickets: m.permission_rule_read_tickets,
 			write_tickets: m.permission_rule_write_tickets,
 		},
 	},
 	{
 		id: 'workspace', label: m.script_permissions_group_workspace,
-		rules: {
+		rows: {
 			list_chats: m.script_permissions_rule_list_chats,
 			search_transcripts: m.script_permissions_rule_search_transcripts,
 			read_chat: m.script_permissions_rule_read_chat,
 		},
 	},
-] as const;
+] as const satisfies readonly PermissionGroupLabels<ScriptPermissionKey>[];
 
 export function scriptPermissionModeLabel(mode: ScriptMode): string {
 	switch (mode) {
@@ -104,48 +109,34 @@ export function scriptPermissionGroups(
 	mode: ScriptMode,
 	rules: ScriptPermissions['rules'],
 	policy: EffectiveScriptPolicy,
+	preview: boolean,
 ): PermissionEditorGroup<ScriptPermissionKey, ScriptRuleOverride>[] {
-	return scriptGroups.map((group) => ({
-		id: group.id,
-		label: group.label(),
-		rows: (Object.entries(group.rules) as [ScriptPermissionKey, () => string][]).map(([id, rowLabel]) => {
-			const { globalValue: inherited, constraint } = policy[id];
-			const choice = rules?.[id] ?? 'global';
-			const saved = mode === 'custom' && choice !== 'global' ? choice : inherited;
-			const effective =
-				constraint || mode === 'off' ? 'deny'
-					: mode === 'bypass' && saved === 'ask' ? 'allow' : saved;
-			return {
-				id,
-				label: rowLabel(),
-				effective: label(effective),
-				lockReason: constraintLabel(constraint),
-				selection: mode === 'custom' ? {
-					value: choice,
-					options: [
-						{ value: 'global', label: m.permission_rule_global({ value: label(inherited) }) },
-						...choices(id),
-					],
-				} : undefined,
-			};
-		}),
-	}));
+	return permissionEditorGroups<ScriptPermissionKey, ScriptRuleOverride>(scriptGroups, (id) => {
+		const { value, globalValue: inherited, constraint } = policy[id];
+		const choice = rules?.[id] ?? 'global';
+		const saved = mode === 'custom' && choice !== 'global' ? choice : inherited;
+		const effective =
+			constraint || mode === 'off' ? 'deny'
+				: mode === 'bypass' && saved === 'ask' ? 'allow' : saved;
+		return {
+			effective: label(preview ? effective : value),
+			lockReason: constraintLabel(constraint),
+			selection: mode === 'custom' ? {
+				value: choice,
+				options: [
+					{ value: 'global', label: m.permission_rule_global({ value: label(inherited) }) },
+					...choices(id),
+				],
+			} : undefined,
+		};
+	});
 }
 
 export function scriptDefaultGroups(
 	rules: ScriptDefaults,
 ): PermissionEditorGroup<ScriptPermissionKey, ScriptPermissionValue>[] {
-	return scriptGroups.map((group) => ({
-		id: group.id,
-		label: group.label(),
-		rows: (Object.entries(group.rules) as [ScriptPermissionKey, () => string][]).map(([id, rowLabel]) => {
-			const value = rules[id] ?? SCRIPT_PERMISSION_BUILT_INS[id];
-			return {
-				id,
-				label: rowLabel(),
-				effective: label(value),
-				selection: { value, options: choices(id) },
-			};
-		}),
-	}));
+	return permissionEditorGroups<ScriptPermissionKey, ScriptPermissionValue>(scriptGroups, (id) => {
+		const value = rules[id] ?? SCRIPT_PERMISSION_BUILT_INS[id];
+		return { effective: label(value), selection: { value, options: choices(id) } };
+	});
 }

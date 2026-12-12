@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { untrack } from 'svelte';
-	import type { CliDefaults, CliPermissionKey, CliPermissions } from '$shared/script-permissions';
+	import type { CliDefaults, CliPermissionKey, CliPermissions, CliRuleOverride, CliTargetScope } from '$shared/script-permissions';
 	import { Button } from '$lib/components/ui/button';
 	import * as m from '$lib/paraglide/messages.js';
 	import PermissionEditor from './PermissionEditor.svelte';
@@ -10,8 +10,6 @@
 		cliPermissionModes,
 		cliReadOnlyRules,
 		cliScopeOptions,
-		type CliRuleChoice,
-		type CliScope,
 	} from './cli-permission-editor';
 
 	let { saved, defaults, executorLabel, onSave, onClose, getFocusReturnTarget }: {
@@ -25,7 +23,7 @@
 
 	let mode = $state(untrack(() => saved.mode));
 	let rules = $state.raw(untrack(() => ({ ...saved.rules })));
-	let scope = $state<CliScope>(untrack(() => saved.scope ?? 'this-executor'));
+	let scope = $state<CliTargetScope>(untrack(() => saved.scope ?? 'this-executor'));
 	const groups = $derived(cliPermissionGroups(mode, rules, defaults));
 	const scopes = $derived(cliScopeOptions());
 	const effectiveScope = $derived(
@@ -34,7 +32,7 @@
 			: scopes.find(({ value }) => value === (mode === 'full' ? 'all-executors' : defaults.scope))?.label,
 	);
 
-	function changeRule(key: CliPermissionKey, choice: CliRuleChoice): void {
+	function changeRule(key: CliPermissionKey, choice: CliRuleOverride): void {
 		if (mode !== 'custom') return;
 		const next = { ...rules };
 		if (choice === 'global') delete next[key];

@@ -38,6 +38,7 @@ export type ConversationVirtualFeedItem =
 	| TranscriptVirtualFeedItem
 	| ToolGroupVirtualFeedItem
 	| { kind: 'later-boundary'; key: string; spacingAfter: 'none' }
+	| { kind: 'script-approval'; key: string; spacingAfter: 'none' }
 	| {
 			kind: 'permission';
 			key: string;
@@ -76,6 +77,7 @@ export interface ConversationVirtualFeedInput {
 	transcriptItems: ConversationFeedRenderItem[];
 	transcriptViewId: string;
 	pendingPermissions: PendingPermissionRequest[];
+	scriptApprovalId?: string;
 	combineToolUseMessages: boolean;
 	expandedToolMemberIds: ReadonlySet<string>;
 	protectedVirtualKeys: readonly string[];
@@ -270,6 +272,13 @@ export function buildConversationVirtualFeedModel(
 			),
 		);
 	}
+	if (input.scriptApprovalId) {
+		items.push({
+			kind: 'script-approval',
+			key: key(`script-approval:${input.scriptApprovalId}`),
+			spacingAfter: 'none',
+		});
+	}
 	items.push({
 		kind: 'viewport-end-spacer',
 		key: key('suffix:viewport-end-spacer'),
@@ -426,6 +435,7 @@ export function estimateConversationFeedItemSize(
 		const trailingSpacing = item.spacingAfter === 'responsive-feed' ? 12 : 0;
 		return 240 + leadingSpacing + trailingSpacing;
 	}
+	if (item.kind === 'script-approval') return 168;
 	if (item.kind === 'tool-group') {
 		return 24 + (item.spacingAfter === 'transcript' ? 12 : 0);
 	}

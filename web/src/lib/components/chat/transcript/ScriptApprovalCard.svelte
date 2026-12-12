@@ -6,14 +6,14 @@
 
 	let {
 		operation,
-		summary,
+		details,
 		decisions,
 		disabled = false,
 		error,
 		onDecision,
 	}: {
 		operation: string;
-		summary: string;
+		details: readonly string[];
 		decisions: readonly { value: Decision; label: string; deny?: boolean }[];
 		disabled?: boolean;
 		error?: string;
@@ -30,7 +30,13 @@
 	{/snippet}
 	{#snippet body()}
 		<p class="wrap-anywhere text-sm font-medium">{operation}</p>
-		<p class="mt-1 wrap-anywhere whitespace-pre-wrap text-sm">{summary}</p>
+		{#if details.length}
+			<ul class="mt-1 space-y-1 text-sm">
+				{#each details as detail, index (index)}
+					<li class="wrap-anywhere whitespace-pre-wrap">{detail}</li>
+				{/each}
+			</ul>
+		{/if}
 		{#if error}<p role="alert" class="mt-2 wrap-anywhere text-sm text-destructive">{error}</p>{/if}
 	{/snippet}
 	{#snippet footer()}

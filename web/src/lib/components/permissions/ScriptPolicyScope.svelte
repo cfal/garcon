@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { untrack, type Snippet } from 'svelte';
+	import { untrack } from 'svelte';
 	import { getWs } from '$lib/context';
 	import { getChatScriptPolicy } from '$lib/api/script-permissions';
 	import { subscribeScriptPolicyEvents } from '$lib/chat/conversation/script-policy-events';
@@ -8,15 +8,13 @@
 		type ScriptPolicyTarget,
 	} from '$lib/chat/conversation/script-policy-session.svelte.js';
 
-	let { target, active, children, onSession }: {
+	let { target, active, onSession }: {
 		target: ScriptPolicyTarget;
 		active: boolean;
-		children?: Snippet<[session: ScriptPolicySession]>;
-		onSession?: (session: ScriptPolicySession | null) => void;
+		onSession: (session: ScriptPolicySession | null) => void;
 	} = $props();
 
 	const ws = getWs();
-	let current = $state.raw<ScriptPolicySession | null>(null);
 	const chatId = $derived(target.chatId);
 	const view = $derived(target.transcriptViewId);
 	const owner = $derived(target.agentOwnershipEpoch);
@@ -35,19 +33,12 @@
 			(connected) => session.setConnected(connected),
 		);
 		untrack(() => session.setConnected(ws.isConnected));
-		current = session;
 		const publish = onSession;
-		publish?.(session);
+		publish(session);
 		return () => {
 			unsubscribe();
 			session.dispose();
-			current = null;
-			publish?.(null);
+			publish(null);
 		};
 	});
 </script>
-
-{#if children && active && current?.target.chatId === chatId && current.target.transcriptViewId === view &&
-	current.target.agentOwnershipEpoch === owner}
-	{@render children(current)}
-{/if}

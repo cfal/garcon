@@ -133,7 +133,9 @@
 				onSelect={() => {
 					const origin = menuTrigger;
 					closeOverflow(() => {
-						if (origin?.isConnected) settings.onOpen(origin);
+						if (origin?.isConnected && scriptPermission === settings && !disabled) {
+							settings.onOpen(origin);
+						}
 					});
 				}}
 			>

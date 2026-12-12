@@ -49,7 +49,7 @@
 	}>();
 	const mode = $derived(draft?.mode ?? saved?.mode);
 	const rules = $derived(draft ? draft.rules : saved?.rules);
-	const groups = $derived(mode && effective ? scriptPermissionGroups(mode, rules, effective) : []);
+	const groups = $derived(mode && effective ? scriptPermissionGroups(mode, rules, effective, !!draft) : []);
 	const stale = $derived(draft !== undefined && draft.revision !== policyRevision);
 
 	function changeMode(value: ScriptMode): void {
