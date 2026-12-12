@@ -68,6 +68,21 @@ impl PrimaryPeer {
         self.reservation.borrow_mut().take().is_some()
     }
 
+    pub(crate) fn has_room_for(&self, bytes: usize) -> bool {
+        let buffered = self.transport.buffered_amount();
+        self.is_open()
+            && (buffered + bytes <= self.budget / 4 || buffered == 0 && bytes <= self.budget / 2)
+    }
+
+    pub(crate) fn principal_expired(&self) -> bool {
+        match &self.principal {
+            BrowserPrincipal::Local => false,
+            BrowserPrincipal::Authenticated(claims) => std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .is_ok_and(|now| now.as_millis() >= u128::from(claims.expires_at_ms)),
+        }
+    }
+
     pub(crate) fn close(&self, close: BrowserClose) {
         if self.retire() {
             self.transport.close(close);
@@ -172,6 +187,42 @@ impl PrimarySocketDelivery {
         } else {
             0
         }
+    }
+}
+
+#[cfg(test)]
+pub(crate) mod testing {
+    use super::*;
+    use crate::websocket_capacity::WebSocketAdmissionController;
+
+    #[derive(Default)]
+    pub(crate) struct RecordingWire {
+        pub(crate) buffered: Cell<usize>,
+        pub(crate) deliveries: RefCell<Vec<Bytes>>,
+    }
+
+    impl PrimaryTransport for RecordingWire {
+        fn send(&self, payload: Bytes) -> SendResult {
+            self.buffered.set(self.buffered.get() + payload.len());
+            self.deliveries.borrow_mut().push(payload);
+            SendResult::Queued
+        }
+        fn buffered_amount(&self) -> usize {
+            self.buffered.get()
+        }
+        fn close(&self, _: BrowserClose) {}
+        fn terminate(&self) {}
+    }
+
+    pub(crate) fn peer(budget: usize) -> (Rc<PrimaryPeer>, Rc<RecordingWire>) {
+        let admission = WebSocketAdmissionController::new(1).expect("capacity");
+        let delivery = PrimarySocketDelivery::new(budget);
+        let wire = Rc::new(RecordingWire::default());
+        let slot = admission
+            .try_reserve(Uuid::from_u128(1))
+            .expect("reservation");
+        let peer = delivery.add(slot, BrowserPrincipal::Local, wire.clone());
+        (peer, wire)
     }
 }
 

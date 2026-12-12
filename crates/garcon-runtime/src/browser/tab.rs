@@ -1,0 +1,367 @@
+use std::cell::{Cell, RefCell};
+use std::collections::{HashMap, HashSet};
+use std::rc::Rc;
+
+use garcon_base::domain_error::DomainError;
+use garcon_contract::browser::{
+    BROWSER_MAX_TAB_DOWNLOADS, BrowserActor, BrowserAgentPolicy, BrowserControlAction,
+    BrowserDialog, BrowserDownload, BrowserFrame, BrowserHolder, BrowserInputEvent, BrowserOpener,
+    BrowserTab, BrowserViewport,
+};
+use garcon_interface::browser::BrowserFrameSink;
+use indexmap::{IndexMap, IndexSet};
+use tokio::sync::mpsc;
+
+use super::errors;
+
+pub(super) const INPUT_QUEUE_EVENTS: usize = 512;
+pub(super) const SCREENCAST_QUALITIES: [u32; 3] = [70, 50, 35];
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct RefTarget {
+    pub backend_node_id: i64,
+    pub frame_id: Option<String>,
+    pub frame_url: String,
+}
+
+pub(super) struct Tab {
+    pub id: String,
+    pub target_id: String,
+    pub session_id: String,
+    pub browser_generation: u64,
+    pub state: RefCell<BrowserTab>,
+    pub agent_policy: RefCell<Option<BrowserAgentPolicy>>,
+    pub last_agent_activity_ms: Cell<i64>,
+    pub watchers: RefCell<IndexMap<String, Rc<dyn BrowserFrameSink>>>,
+    pub screencasting: Cell<bool>,
+    pub frame_seq: Cell<u64>,
+    pub last_frame: RefCell<Option<BrowserFrame>>,
+    pub frame_retry: RefCell<IndexSet<String>>,
+    pub frame_retry_armed: Cell<bool>,
+    pub last_ack: Cell<Option<tokio::time::Instant>>,
+    pub refs: RefCell<HashMap<String, RefTarget>>,
+    pub control_epoch: Cell<u64>,
+    pub screencast_lock: tokio::sync::Mutex<()>,
+    pub screencast_quality: Cell<usize>,
+    pub downloads_lock: tokio::sync::Mutex<()>,
+    pub frames: RefCell<HashSet<String>>,
+    pub input: mpsc::Sender<BrowserInputEvent>,
+    pub automation: tokio::sync::Mutex<()>,
+    pub closed: Cell<bool>,
+}
+
+impl Tab {
+    pub(super) fn new(
+        id: String,
+        target_id: String,
+        session_id: String,
+        browser_generation: u64,
+        opener: BrowserOpener,
+        viewport: BrowserViewport,
+        created_at_ms: u64,
+    ) -> (Tab, mpsc::Receiver<BrowserInputEvent>) {
+        let (input, receiver) = mpsc::channel(INPUT_QUEUE_EVENTS);
+        let holder = match opener {
+            BrowserOpener::User => BrowserHolder::User,
+            BrowserOpener::Agent => BrowserHolder::Agent,
+        };
+        let tab = Tab {
+            state: RefCell::new(BrowserTab {
+                tab_id: id.clone(),
+                url: "about:blank".to_owned(),
+                title: String::new(),
+                loading: false,
+                can_go_back: false,
+                can_go_forward: false,
+                holder,
+                opened_by: opener,
+                viewport,
+                dialog: None,
+                downloads: Vec::new(),
+                created_at_ms,
+            }),
+            id,
+            frames: RefCell::new(HashSet::from([target_id.clone()])),
+            target_id,
+            session_id,
+            browser_generation,
+            agent_policy: RefCell::default(),
+            last_agent_activity_ms: Cell::new(0),
+            watchers: RefCell::default(),
+            screencasting: Cell::new(false),
+            frame_seq: Cell::new(0),
+            last_frame: RefCell::default(),
+            frame_retry: RefCell::default(),
+            frame_retry_armed: Cell::new(false),
+            last_ack: Cell::new(None),
+            refs: RefCell::default(),
+            control_epoch: Cell::new(0),
+            screencast_lock: tokio::sync::Mutex::new(()),
+            screencast_quality: Cell::new(0),
+            downloads_lock: tokio::sync::Mutex::new(()),
+            input,
+            automation: tokio::sync::Mutex::new(()),
+            closed: Cell::new(false),
+        };
+        (tab, receiver)
+    }
+
+    pub(super) fn snapshot(&self) -> BrowserTab {
+        self.state.borrow().clone()
+    }
+
+    pub(super) fn holder(&self) -> BrowserHolder {
+        self.state.borrow().holder
+    }
+
+    pub(super) fn url(&self) -> String {
+        self.state.borrow().url.clone()
+    }
+
+    pub(super) fn can_claim(&self, actor: &BrowserActor) -> Result<(), DomainError> {
+        match (self.holder(), actor) {
+            (BrowserHolder::Agent, BrowserActor::User) => Err(errors::agent_in_control()),
+            (BrowserHolder::User, BrowserActor::Agent { .. }) => Err(errors::user_in_control()),
+            _ => Ok(()),
+        }
+    }
+
+    pub(super) fn claim(&self, actor: &BrowserActor, now_ms: i64) -> Result<bool, DomainError> {
+        self.can_claim(actor)?;
+        let next = match (self.holder(), actor) {
+            (BrowserHolder::None, BrowserActor::User) => BrowserHolder::User,
+            (BrowserHolder::None, BrowserActor::Agent { .. }) => BrowserHolder::Agent,
+            (current, _) => current,
+        };
+        self.note_agent(actor, now_ms);
+        Ok(self.set_holder(next))
+    }
+
+    pub(super) fn control(
+        &self,
+        actor: &BrowserActor,
+        action: BrowserControlAction,
+        now_ms: i64,
+    ) -> Result<bool, DomainError> {
+        match (actor, action) {
+            (BrowserActor::User, BrowserControlAction::Take) => {
+                Ok(self.set_holder(BrowserHolder::User))
+            }
+            (BrowserActor::User, BrowserControlAction::Release) => {
+                Ok(self.set_holder(BrowserHolder::None))
+            }
+            (BrowserActor::Agent { .. }, BrowserControlAction::Take) => self.claim(actor, now_ms),
+            (BrowserActor::Agent { .. }, BrowserControlAction::Release) => match self.holder() {
+                BrowserHolder::User => Err(errors::user_in_control()),
+                _ => Ok(self.set_holder(BrowserHolder::None)),
+            },
+        }
+    }
+
+    fn note_agent(&self, actor: &BrowserActor, now_ms: i64) {
+        if let BrowserActor::Agent { policy } = actor {
+            self.agent_policy.replace(Some(policy.clone()));
+            self.last_agent_activity_ms.set(now_ms);
+        }
+    }
+
+    fn set_holder(&self, holder: BrowserHolder) -> bool {
+        let mut state = self.state.borrow_mut();
+        let changed = state.holder != holder;
+        state.holder = holder;
+        if changed {
+            self.control_epoch.set(self.control_epoch.get() + 1);
+        }
+        changed
+    }
+
+    pub(super) fn agent_may_continue(&self, epoch: u64) -> Result<(), DomainError> {
+        if self.closed.get() {
+            return Err(errors::tab_not_found(&self.id));
+        }
+        if self.control_epoch.get() != epoch || self.holder() != BrowserHolder::Agent {
+            return Err(errors::user_in_control());
+        }
+        Ok(())
+    }
+
+    pub(super) fn forget_frame_refs(&self, frame_id: &str) {
+        self.refs
+            .borrow_mut()
+            .retain(|_, target| target.frame_id.as_deref() != Some(frame_id));
+    }
+
+    pub(super) fn update(&self, update: impl FnOnce(&mut BrowserTab)) -> bool {
+        let mut state = self.state.borrow_mut();
+        let before = state.clone();
+        update(&mut state);
+        *state != before
+    }
+
+    pub(super) fn set_dialog(&self, dialog: Option<BrowserDialog>) -> bool {
+        self.update(|state| state.dialog = dialog)
+    }
+
+    pub(super) fn record_download(&self, download: BrowserDownload) -> bool {
+        self.update(|state| {
+            match state
+                .downloads
+                .iter_mut()
+                .find(|known| known.id == download.id)
+            {
+                Some(known) => *known = download,
+                None => {
+                    state.downloads.push(download);
+                    let excess = state
+                        .downloads
+                        .len()
+                        .saturating_sub(BROWSER_MAX_TAB_DOWNLOADS);
+                    state.downloads.drain(..excess);
+                }
+            }
+        })
+    }
+
+    pub(super) fn next_frame_seq(&self) -> u64 {
+        let seq = self.frame_seq.get() + 1;
+        self.frame_seq.set(seq);
+        seq
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use garcon_contract::browser::BrowserDownloadState;
+
+    use super::*;
+
+    fn tab(opener: BrowserOpener) -> Tab {
+        Tab::new(
+            "t1".into(),
+            "target".into(),
+            "session".into(),
+            1,
+            opener,
+            BrowserViewport::DEFAULT,
+            0,
+        )
+        .0
+    }
+
+    fn agent() -> BrowserActor {
+        BrowserActor::Agent {
+            policy: BrowserAgentPolicy::default(),
+        }
+    }
+
+    #[test]
+    fn holders_arbitrate_between_people_and_agents() {
+        let user_tab = tab(BrowserOpener::User);
+        assert_eq!(user_tab.holder(), BrowserHolder::User);
+        let refused = user_tab.claim(&agent(), 5).expect_err("agent refused");
+        assert_eq!(refused.code.as_str(), "BROWSER_USER_IN_CONTROL");
+        assert_eq!(refused.status, 409);
+        assert!(user_tab.agent_policy.borrow().is_none());
+
+        assert!(
+            user_tab
+                .control(&BrowserActor::User, BrowserControlAction::Release, 6)
+                .expect("release")
+        );
+        assert!(user_tab.claim(&agent(), 7).expect("agent claims"));
+        assert_eq!(user_tab.holder(), BrowserHolder::Agent);
+        assert_eq!(user_tab.last_agent_activity_ms.get(), 7);
+        let blocked = user_tab
+            .claim(&BrowserActor::User, 8)
+            .expect_err("input waits for take control");
+        assert_eq!(blocked.code.as_str(), "BROWSER_AGENT_IN_CONTROL");
+
+        assert!(
+            user_tab
+                .control(&BrowserActor::User, BrowserControlAction::Take, 9)
+                .expect("take")
+        );
+        assert_eq!(user_tab.holder(), BrowserHolder::User);
+        assert!(
+            user_tab
+                .control(&agent(), BrowserControlAction::Release, 10)
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn taking_control_fences_an_agent_action_in_progress() {
+        let tab = tab(BrowserOpener::Agent);
+        let epoch = tab.control_epoch.get();
+        assert!(tab.agent_may_continue(epoch).is_ok());
+        tab.control(&BrowserActor::User, BrowserControlAction::Take, 1)
+            .expect("take");
+        let stopped = tab.agent_may_continue(epoch).expect_err("fenced");
+        assert_eq!(stopped.code.as_str(), "BROWSER_USER_IN_CONTROL");
+        tab.control(&BrowserActor::User, BrowserControlAction::Release, 2)
+            .expect("release");
+        tab.claim(&agent(), 3).expect("agent again");
+        assert!(tab.agent_may_continue(epoch).is_err());
+        assert!(tab.agent_may_continue(tab.control_epoch.get()).is_ok());
+    }
+
+    #[test]
+    fn eligibility_checks_do_not_change_the_holder() {
+        let tab = tab(BrowserOpener::User);
+        tab.control(&BrowserActor::User, BrowserControlAction::Release, 1)
+            .expect("release");
+        assert!(tab.can_claim(&agent()).is_ok());
+        assert_eq!(tab.holder(), BrowserHolder::None);
+        assert!(tab.agent_policy.borrow().is_none());
+    }
+
+    #[test]
+    fn agents_release_only_their_own_hold() {
+        let agent_tab = tab(BrowserOpener::Agent);
+        assert_eq!(agent_tab.holder(), BrowserHolder::Agent);
+        assert!(
+            agent_tab
+                .control(&agent(), BrowserControlAction::Release, 1)
+                .expect("release")
+        );
+        assert!(
+            !agent_tab
+                .control(&agent(), BrowserControlAction::Release, 2)
+                .expect("idempotent")
+        );
+        assert!(
+            agent_tab
+                .claim(&BrowserActor::User, 3)
+                .expect("user claims")
+        );
+    }
+
+    #[test]
+    fn downloads_keep_the_latest_ten() {
+        let tab = tab(BrowserOpener::User);
+        for index in 0..12 {
+            tab.record_download(BrowserDownload {
+                id: index.to_string(),
+                file_name: "f".into(),
+                url: "https://example.com/f".into(),
+                state: BrowserDownloadState::InProgress,
+                path: None,
+            });
+        }
+        let ids: Vec<String> = tab
+            .snapshot()
+            .downloads
+            .into_iter()
+            .map(|download| download.id)
+            .collect();
+        assert_eq!(ids.first().map(String::as_str), Some("2"));
+        assert_eq!(ids.len(), BROWSER_MAX_TAB_DOWNLOADS);
+        assert!(!tab.record_download(BrowserDownload {
+            id: "11".into(),
+            file_name: "f".into(),
+            url: "https://example.com/f".into(),
+            state: BrowserDownloadState::InProgress,
+            path: None,
+        }));
+    }
+}

@@ -184,6 +184,7 @@
 	});
 	const mobileTransientSurface = $derived(
 		mobileActiveDescriptor?.type === 'file' ||
+			mobileActiveDescriptor?.type === 'browser' ||
 			(mobileActiveDescriptor?.type === 'singleton' &&
 				(mobileActiveDescriptor.kind === 'commit' ||
 					mobileActiveDescriptor.kind === 'chat-map' ||

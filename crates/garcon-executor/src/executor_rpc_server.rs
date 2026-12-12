@@ -31,11 +31,24 @@ use serde_json::Value;
 use tokio_util::sync::CancellationToken;
 use tokio_util::task::TaskTracker;
 
+use crate::browser_rpc_server::{BrowserFrameRoute, BrowserRpcServer};
 use crate::git_rpc_server::GitRpcServer;
 use crate::history_rpc_server::HistoryRpcServer;
 use crate::producer_relay::{LaunchRequest, ProducerRelay, ProducerRelaySession, RelayIntegration};
 use crate::terminal_rpc_server::TerminalRpcServer;
 use crate::worker::ExecutorApi;
+
+struct BulkSession {
+    history: Rc<HistoryRpcServer>,
+    frames: Rc<BrowserFrameRoute>,
+}
+
+impl BulkSession {
+    fn dispose(&self, browser: &BrowserRpcServer) {
+        self.history.dispose();
+        browser.end_frames(&self.frames);
+    }
+}
 
 pub(crate) struct ExecutorRpcServer {
     api: Rc<ExecutorApi>,
@@ -43,8 +56,9 @@ pub(crate) struct ExecutorRpcServer {
     relay: Rc<ProducerRelay>,
     producer_session: ProducerRelaySession,
     terminals: Rc<TerminalRpcServer>,
+    browser: BrowserRpcServer,
     git: GitRpcServer,
-    histories: RefCell<HashMap<String, Rc<HistoryRpcServer>>>,
+    bulk_sessions: RefCell<HashMap<String, Rc<BulkSession>>>,
     handlers: TaskTracker,
     disposed: Cell<bool>,
     unsubscribe: RefCell<Vec<Subscription>>,
@@ -71,8 +85,9 @@ impl ExecutorRpcServer {
         }
         let server = Rc::new(Self {
             terminals: TerminalRpcServer::new(api.terminals(), primary),
+            browser: BrowserRpcServer::new(api.browser(), primary),
             git: GitRpcServer::new(api.clone()),
-            histories: RefCell::default(),
+            bulk_sessions: RefCell::default(),
             api,
             primary: Rc::downgrade(primary),
             relay,
@@ -130,8 +145,8 @@ impl ExecutorRpcServer {
         server
     }
 
-    pub(crate) fn install(self: &Rc<Self>, endpoint: &ExecutorRpc) -> Result<(), SessionError> {
-        let history = if endpoint.transport.lane == RpcLane::Bulk {
+    pub(crate) fn install(self: &Rc<Self>, endpoint: &Rc<ExecutorRpc>) -> Result<(), SessionError> {
+        let bulk = if endpoint.transport.lane == RpcLane::Bulk {
             if self.disposed.get()
                 || !self.primary.upgrade().is_some_and(|primary| {
                     endpoint.transport.primary_session_id == primary.transport.id
@@ -141,36 +156,35 @@ impl ExecutorRpcServer {
                     "Bulk endpoint does not belong to this runtime generation",
                 ));
             }
-            let history = Rc::new(HistoryRpcServer::default());
-            self.histories
+            let session = Rc::new(BulkSession {
+                history: Rc::new(HistoryRpcServer::default()),
+                frames: BrowserFrameRoute::new(endpoint),
+            });
+            self.bulk_sessions
                 .borrow_mut()
-                .insert(endpoint.transport.id.clone(), Rc::clone(&history));
+                .insert(endpoint.transport.id.clone(), Rc::clone(&session));
             let failure = endpoint.transport.on_failure(Rc::new({
                 let server = Rc::downgrade(self);
                 let id = endpoint.transport.id.clone();
                 move |_| {
                     if let Some(server) = server.upgrade() {
-                        let history = server.histories.borrow_mut().remove(&id);
-                        if let Some(history) = history {
-                            history.dispose();
+                        let session = server.bulk_sessions.borrow_mut().remove(&id);
+                        if let Some(session) = session {
+                            session.dispose(&server.browser);
                         }
                     }
                 }
             }));
             endpoint.retain_subscription(failure);
-            Some(history)
+            Some(session)
         } else {
             None
         };
         let server = Rc::clone(self);
         endpoint.handle(Rc::new(move |call, signal, _, observe| {
             let server = Rc::clone(&server);
-            let history = history.clone();
-            Box::pin(async move {
-                server
-                    .handle(&call, signal, history.as_ref(), observe)
-                    .await
-            })
+            let bulk = bulk.clone();
+            Box::pin(async move { server.handle(&call, signal, bulk.as_ref(), observe).await })
         }));
         Ok(())
     }
@@ -178,6 +192,7 @@ impl ExecutorRpcServer {
     fn disconnect_terminals(&self) {
         self.terminals.disconnect();
         self.api.terminals().disconnect();
+        self.browser.disconnect();
     }
 
     pub(crate) fn dispose(&self) {
@@ -187,8 +202,8 @@ impl ExecutorRpcServer {
         self.relay.suspend(&self.producer_session);
         drop(self.unsubscribe.take());
         self.disconnect_terminals();
-        for (_, history) in self.histories.take() {
-            history.dispose();
+        for (_, session) in self.bulk_sessions.take() {
+            session.dispose(&self.browser);
         }
         if let Some(primary) = self.primary.upgrade() {
             primary.retire_unknown();
@@ -199,7 +214,7 @@ impl ExecutorRpcServer {
         &self,
         call: &ExecutorRpcRequest,
         signal: CancellationToken,
-        history: Option<&Rc<HistoryRpcServer>>,
+        bulk: Option<&Rc<BulkSession>>,
         observe: ObserveUndeliveredReply,
     ) -> RpcResult {
         if self.handlers.is_closed() {
@@ -274,6 +289,23 @@ impl ExecutorRpcServer {
                 }
                 self.terminals.handle(method, request).await
             }
+            RpcMethod::BrowserSubscribe
+            | RpcMethod::BrowserList
+            | RpcMethod::BrowserOpen
+            | RpcMethod::BrowserClose
+            | RpcMethod::BrowserNavigate
+            | RpcMethod::BrowserControl
+            | RpcMethod::BrowserDialog
+            | RpcMethod::BrowserWatch
+            | RpcMethod::BrowserInput
+            | RpcMethod::BrowserResize
+            | RpcMethod::BrowserAutomate => {
+                if !call.integration_id.is_empty() {
+                    return Err(rejected("Browser tabs are executor services"));
+                }
+                let frames = bulk.map(|session| Rc::clone(&session.frames));
+                self.browser.handle(method, request, signal, frames).await
+            }
             RpcMethod::HistoryOpen | RpcMethod::HistoryNext | RpcMethod::HistoryClose => {
                 let integration = resolve_worker_integration(
                     self.api.as_ref(),
@@ -281,7 +313,7 @@ impl ExecutorRpcServer {
                     signal.clone(),
                 )
                 .await?;
-                let history = history.ok_or_else(|| {
+                let history = bulk.map(|session| &session.history).ok_or_else(|| {
                     shared_error(AgentCallError::with_code(
                         AgentDeliveryOutcome::Rejected,
                         "Integration capability unavailable",
@@ -808,7 +840,7 @@ fn integration_request<T: DeserializeOwned>(value: &Opaque) -> Result<T, Session
     decode_opaque(value).map_err(|_| rejected("Invalid integration request"))
 }
 
-fn reply_void(result: ExecutorResult<()>) -> RpcResult {
+pub(crate) fn reply_void(result: ExecutorResult<()>) -> RpcResult {
     result.map(|()| None).map_err(Rc::from)
 }
 

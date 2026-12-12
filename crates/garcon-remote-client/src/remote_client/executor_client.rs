@@ -15,6 +15,7 @@ use garcon_contract::{
 };
 use garcon_interface::{
     abort_signal::AbortSignal,
+    browser::ExecutionBrowserService,
     errors::{AgentCallError, AgentDeliveryOutcome, AgentIntegrationErrorCode},
     execution_runtime::{
         ApiProviderDiscoveryRequest, ExecutionProjectInspectRequest,
@@ -58,6 +59,7 @@ use crate::fault_points::CANDIDATE_INITIALIZED;
 
 use super::{
     remote_agent_integration::RemoteAgentIntegration,
+    remote_browser::RemoteBrowserService,
     remote_files::RemoteFilesService,
     remote_git::RemoteGitServices,
     remote_terminals::RemoteTerminalService,
@@ -133,6 +135,7 @@ struct RemoteExecutorClient {
     files: Rc<RemoteFilesService>,
     git: Rc<RemoteGitServices>,
     terminals: Rc<RemoteTerminalService>,
+    browser: Rc<RemoteBrowserService>,
 }
 
 impl RemoteExecutorClient {
@@ -150,6 +153,7 @@ impl RemoteExecutorClient {
             files: Rc::new(RemoteFilesService(sessions.clone())),
             git: Rc::new(RemoteGitServices(sessions.clone())),
             terminals: Rc::new(RemoteTerminalService::new(sessions.clone())),
+            browser: Rc::new(RemoteBrowserService::new(sessions.clone())),
             sessions,
             integrations: RefCell::default(),
             connection: RefCell::default(),
@@ -216,6 +220,7 @@ impl RemoteExecutorClient {
                 && client.owns_connection(&candidate)
             {
                 client.terminals.disconnect();
+                client.browser.disconnect();
                 client.sessions.set_backing(RpcLane::Primary, None);
                 client.sessions.set_backing(RpcLane::Bulk, None);
                 if client.availability() == ExecutorAvailability::Ready {
@@ -233,8 +238,28 @@ impl RemoteExecutorClient {
                 }
                 Ok(())
             }));
+        let browser_rpc = Rc::downgrade(&connection.primary);
+        let browser = Rc::downgrade(&self.browser);
+        connection
+            .primary
+            .set_browser_handler(Rc::new(move |notification| {
+                if let Some((browser, rpc)) = browser.upgrade().zip(browser_rpc.upgrade()) {
+                    browser.receive(notification, &rpc);
+                }
+                Ok(())
+            }));
         let setup = self.options.setup_rpc.clone();
+        let browser = Rc::downgrade(&self.browser);
         let endpoint = connection.on_endpoint(Rc::new(move |endpoint| {
+            if endpoint.transport.lane == RpcLane::Bulk {
+                let browser = browser.clone();
+                endpoint.set_browser_frame_handler(Rc::new(move |notification| {
+                    if let Some(browser) = browser.upgrade() {
+                        browser.receive_frame(notification);
+                    }
+                    Ok(())
+                }));
+            }
             setup(endpoint);
             Ok(())
         }))?;
@@ -383,9 +408,16 @@ impl RemoteExecutorClient {
                 ExecutorConfigurationError("Executor project base is missing".into()).into(),
             );
         }
-        if ["files", "git", "gh", "terminals", "directoryCreation"]
-            .into_iter()
-            .any(|key| !info["services"][key].is_boolean())
+        if [
+            "files",
+            "git",
+            "gh",
+            "terminals",
+            "directoryCreation",
+            "browser",
+        ]
+        .into_iter()
+        .any(|key| !info["services"][key].is_boolean())
         {
             return Err(ExecutorConfigurationError(
                 "Executor service capabilities are invalid".into(),
@@ -527,11 +559,12 @@ impl RemoteExecutorClient {
             self.sessions.set_backing(
                 RpcLane::Bulk,
                 Some(Rc::new(RemoteSessionBacking {
-                    rpc,
+                    rpc: Rc::clone(&rpc),
                     info: primary.info.clone(),
                 })),
             );
             cancel_timer(&self.bulk_reconnect);
+            self.browser.bulk_ready(rpc);
         } else if previous.is_some() && self.bulk_reconnect.borrow().is_none() {
             self.arm_timer(&self.bulk_reconnect, |client| {
                 client.bulk_reconnect.take();
@@ -752,6 +785,14 @@ impl ExecutionRuntimeApi for RemoteExecutorClient {
     ) -> ExecutorResult<Rc<dyn ExecutionTerminalService>> {
         self.check_service(options, "terminals", |info| info.services.terminals)?;
         Ok(self.terminals.clone())
+    }
+
+    async fn get_browser_service(
+        &self,
+        options: Option<ExecutorCallOptions>,
+    ) -> ExecutorResult<Rc<dyn ExecutionBrowserService>> {
+        self.check_service(options, "browser", |info| info.services.browser)?;
+        Ok(self.browser.clone())
     }
 
     fn on_availability_changed(&self, listener: Rc<dyn Fn(ExecutorAvailability)>) -> Box<dyn Fn()> {

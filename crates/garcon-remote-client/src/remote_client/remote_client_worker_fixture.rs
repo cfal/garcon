@@ -44,6 +44,7 @@ impl Worker {
                 gh: true,
                 terminals: true,
                 directory_creation: true,
+                browser: false,
             },
             answer,
         )

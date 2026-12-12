@@ -2,6 +2,7 @@ pub mod cli_dispatcher;
 mod executor_client;
 mod producer_frontier;
 mod remote_agent_integration;
+mod remote_browser;
 mod remote_files;
 mod remote_git;
 mod remote_history;

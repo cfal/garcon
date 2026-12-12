@@ -43,6 +43,7 @@ pub struct HttpRouteContext {
     peer: Option<SocketAddr>,
     assert_executor_authority: Option<Box<dyn Fn() -> Result<(), DomainError>>>,
     workspace_writes: Option<WorkspaceWriteFence>,
+    cli: bool,
 }
 
 impl HttpRouteContext {
@@ -52,6 +53,7 @@ impl HttpRouteContext {
             peer: Some(peer),
             assert_executor_authority: None,
             workspace_writes: None,
+            cli: false,
         }
     }
 
@@ -68,6 +70,7 @@ impl HttpRouteContext {
             peer: Some(peer),
             assert_executor_authority: Some(Box::new(assert_current)),
             workspace_writes: None,
+            cli: true,
         }
     }
 
@@ -77,7 +80,12 @@ impl HttpRouteContext {
             peer: None,
             assert_executor_authority: None,
             workspace_writes: writes,
+            cli: true,
         }
+    }
+
+    pub fn is_cli(&self) -> bool {
+        self.cli
     }
 
     pub(crate) fn peer_ip(&self) -> Option<IpAddr> {

@@ -1,3 +1,4 @@
+import type { BrowserTabRegistry } from '$lib/browser/tabs/browser-tab-registry.svelte.js';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { tick } from 'svelte';
@@ -49,6 +50,8 @@ const {
 	noteWindowChromeFocus,
 	openSingletonAsTab,
 	openTerminalSession,
+	openBrowserTab,
+	createBrowserTab,
 	moveTabToNewWindow,
 	copyToClipboard,
 	notificationError,
@@ -65,6 +68,8 @@ const {
 	noteWindowChromeFocus: vi.fn(),
 	openSingletonAsTab: vi.fn(async () => undefined),
 	openTerminalSession: vi.fn(async () => undefined),
+	openBrowserTab: vi.fn(async () => undefined),
+	createBrowserTab: vi.fn(async () => ({ executorId: 'local', runtimeId: 'runtime-1', tabId: 'tab-new' })),
 	moveTabToNewWindow: vi.fn(async () => undefined),
 	copyToClipboard: vi.fn(async () => true),
 	notificationError: vi.fn(),
@@ -83,6 +88,8 @@ const {
 			metadata: { terminalId: string; displaySequence: number; title: string | null };
 		}>,
 		surfaces: {} as Record<string, SurfaceDescriptor>,
+		browserHosts: [] as BrowserTabRegistry['hosts'],
+		browserTabs: [] as BrowserTabRegistry['orderedTabs'],
 	},
 }));
 
@@ -91,6 +98,7 @@ vi.mock('$lib/utils/clipboard', () => ({ copyToClipboard }));
 vi.mock('$lib/context', () => ({
 	getWorkspaceCoordinator: () => ({
 		terminalCreationExecutorIdFor: () => 'local',
+		browserCreationExecutorId: 'local',
 		layout: {
 			get snapshot() {
 				return {
@@ -130,6 +138,8 @@ vi.mock('$lib/context', () => ({
 		openSingletonAsTab,
 		createTerminal,
 		openTerminalSession,
+		openBrowserTab,
+		createBrowserTab,
 		closeSurface,
 		toggleWindowFullscreen,
 		closeWindow,
@@ -143,6 +153,24 @@ vi.mock('$lib/context', () => ({
 	}),
 	getFileSessions: () => ({ get: (id: string) => runtime.fileSessions[id] ?? null }),
 	getNotifications: () => ({ error: notificationError }),
+	getBrowserTabs: () => ({
+		get hosts() {
+			return runtime.browserHosts;
+		},
+		get hasRemoteHosts() {
+			return runtime.browserHosts.some((host) => host.id !== 'local' && host.available);
+		},
+		canCreate: (executorId: string) =>
+			runtime.browserHosts.some((host) => host.id === executorId && host.available),
+		get orderedTabs() {
+			return runtime.browserTabs;
+		},
+		executorLabel: (executorId: string) => (executorId === 'local' ? 'Local' : 'Build Server'),
+		tab: () => null,
+	}) satisfies Pick<
+		BrowserTabRegistry,
+		'hosts' | 'hasRemoteHosts' | 'canCreate' | 'orderedTabs' | 'executorLabel' | 'tab'
+	>,
 	getTerminalRegistry: () => ({
 		hasRemoteHosts: false,
 		hosts: [{ id: 'local', label: 'Local', available: true, full: false }],
@@ -369,6 +397,8 @@ describe('WorkspaceWindowTitleBar', () => {
 		runtime.chatSessions = { 'chat-a': { projectPath: '/workspace/project-a' } };
 		runtime.fileSessions = {};
 		runtime.terminalSessions = [];
+		runtime.browserHosts = [];
+		runtime.browserTabs = [];
 		runtime.surfaces = { [chatSurface.id]: chatSurface, [gitSurface.id]: gitSurface };
 		vi.stubGlobal('ResizeObserver', undefined);
 	});
@@ -1819,6 +1849,55 @@ describe('WorkspaceWindowTitleBar', () => {
 		await fireEvent.click(trigger);
 		await fireEvent.click(screen.getByRole('menuitem', { name: 'Build logs' }));
 		expect(openTerminalSession).toHaveBeenCalledWith('terminal-seven', 'window-main');
+	});
+
+	it('creates browser tabs on a chosen host and opens tabs an agent left unplaced', async () => {
+		runtime.browserHosts = [
+			{ id: 'local', label: 'Local', available: true, full: false },
+			{ id: 'remote', label: 'Build Server', available: true, full: false },
+		];
+		runtime.browserTabs = [
+			{
+				ref: { executorId: 'remote', runtimeId: 'runtime-2', tabId: 'agent-tab' },
+				tab: {
+					tabId: 'agent-tab',
+					url: 'http://localhost:5173/',
+					title: 'Preview',
+					loading: false,
+					canGoBack: false,
+					canGoForward: false,
+					holder: 'agent',
+					openedBy: 'agent',
+					viewport: { width: 1280, height: 800, deviceScaleFactor: 1 },
+					dialog: null,
+					downloads: [],
+					createdAtMs: 1,
+				},
+			},
+		];
+		const executor = workspaceWindow([chatSurface.id]);
+		render(WorkspaceWindowAddMenu, {
+			windowId: executor.id,
+			tabs: executor.tabs,
+			measure: { naturalWidth: 100, viewportWidth: 1_000 },
+		});
+
+		const trigger = await screen.findByRole('button', { name: m.browser_tab_actions() });
+		await fireEvent.click(trigger);
+		const menu = document.querySelector<HTMLElement>(
+			'[data-workspace-window-add-browser-menu="window-main"]',
+		)!;
+		expect(within(menu).getByText(m.browser_open_tabs())).toBeTruthy();
+		await fireEvent.click(within(menu).getByRole('menuitem', { name: /Preview/ }));
+		expect(openBrowserTab).toHaveBeenCalledWith(runtime.browserTabs[0]!.ref, 'window-main');
+
+		await fireEvent.click(trigger);
+		const reopened = document.querySelector<HTMLElement>(
+			'[data-workspace-window-add-browser-menu="window-main"]',
+		)!;
+		await fireEvent.click(within(reopened).getByText(m.browser_new_tab()));
+		await fireEvent.click(await screen.findByRole('menuitem', { name: 'Build Server' }));
+		expect(createBrowserTab).toHaveBeenCalledWith('remote', 'window-main');
 	});
 
 	it('restores focus from the inline terminal menu to plus when actions overflow', async () => {

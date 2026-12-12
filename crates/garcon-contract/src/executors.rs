@@ -109,6 +109,7 @@ pub struct ExecutorServices {
     pub gh: bool,
     pub terminals: bool,
     pub directory_creation: bool,
+    pub browser: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -455,7 +456,14 @@ pub fn parse_executor_snapshot(value: &Value) -> Option<ExecutorSnapshot> {
     let services = object.get("executorServices")?.as_object()?;
     if !has_only_keys(
         services,
-        &["files", "git", "gh", "terminals", "directoryCreation"],
+        &[
+            "files",
+            "git",
+            "gh",
+            "terminals",
+            "directoryCreation",
+            "browser",
+        ],
     ) {
         return None;
     }
@@ -465,6 +473,7 @@ pub fn parse_executor_snapshot(value: &Value) -> Option<ExecutorSnapshot> {
         gh: services.get("gh")?.as_bool()?,
         terminals: services.get("terminals")?.as_bool()?,
         directory_creation: services.get("directoryCreation")?.as_bool()?,
+        browser: services.get("browser")?.as_bool()?,
     };
     let last_error = parse_executor_error(object.get("lastError")?)?;
     let bulk = match (kind, object.get("bulk")?) {

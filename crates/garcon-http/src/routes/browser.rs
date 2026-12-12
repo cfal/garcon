@@ -1,0 +1,310 @@
+use std::error::Error;
+use std::rc::Rc;
+
+use garcon_base::domain_error::DomainError;
+use garcon_contract::browser::{
+    BrowserActor, BrowserAutomateHttpRequest, BrowserAutomationRequest, BrowserCloseHttpRequest,
+    BrowserCloseRequest, BrowserControlHttpRequest, BrowserControlRequest,
+    BrowserDialogHttpRequest, BrowserDialogRequest, BrowserNavigateHttpRequest,
+    BrowserNavigateRequest, BrowserOpenHttpRequest, BrowserOpenRequest, BrowserPolicyDocument,
+};
+use garcon_contract::error_codes::ErrorCode;
+use garcon_contract::executors::parse_executor_id;
+use garcon_stores::browser_policy_store::BrowserPolicyStore;
+use http::{Method, StatusCode};
+use serde::de::DeserializeOwned;
+use serde_json::Value;
+
+use crate::browser_hub::BrowserHub;
+use crate::compose_routes::RouteMap;
+use crate::http_route_types::{HttpRouteContext, Route, RouteResponse};
+use crate::json_route::{json_response, read_json_body, unknown_error_response};
+
+use super::executor_target::query_value;
+
+#[derive(Clone)]
+struct BrowserRoutes {
+    hub: Rc<BrowserHub>,
+    policy: Rc<BrowserPolicyStore>,
+}
+
+#[derive(Clone, Copy)]
+enum Operation {
+    List,
+    Open,
+    Close,
+    Navigate,
+    Control,
+    Dialog,
+    Automate,
+    ReadPolicy,
+    WritePolicy,
+}
+
+pub fn create_browser_routes(
+    hub: Rc<BrowserHub>,
+    policy: Rc<BrowserPolicyStore>,
+) -> RouteMap<Route> {
+    let routes = BrowserRoutes { hub, policy };
+    let route = |operation: Operation, method: Method| {
+        let routes = routes.clone();
+        let route = Route::new(Default::default(), move |request, url, context| {
+            let routes = routes.clone();
+            async move {
+                let body = if matches!(operation, Operation::List | Operation::ReadPolicy) {
+                    Value::Null
+                } else {
+                    read_json_body(request).await?
+                };
+                match routes.handle(operation, &url, &context, body).await {
+                    Ok(response) => Ok(response),
+                    Err(error) => unknown_error_response(error.as_ref()),
+                }
+            }
+        });
+        let route = if method == Method::GET {
+            route
+        } else {
+            route.workspace_mutation()
+        };
+        (method, route)
+    };
+    RouteMap::from([
+        (
+            "/api/v1/browser/tabs".into(),
+            [
+                route(Operation::List, Method::GET),
+                route(Operation::Open, Method::POST),
+                route(Operation::Close, Method::DELETE),
+            ]
+            .into(),
+        ),
+        (
+            "/api/v1/browser/tabs/navigate".into(),
+            [route(Operation::Navigate, Method::POST)].into(),
+        ),
+        (
+            "/api/v1/browser/tabs/control".into(),
+            [route(Operation::Control, Method::POST)].into(),
+        ),
+        (
+            "/api/v1/browser/tabs/dialog".into(),
+            [route(Operation::Dialog, Method::POST)].into(),
+        ),
+        (
+            "/api/v1/browser/tabs/automate".into(),
+            [route(Operation::Automate, Method::POST)].into(),
+        ),
+        (
+            "/api/v1/browser/policy".into(),
+            [
+                route(Operation::ReadPolicy, Method::GET),
+                route(Operation::WritePolicy, Method::PUT),
+            ]
+            .into(),
+        ),
+    ])
+}
+
+impl BrowserRoutes {
+    async fn handle(
+        &self,
+        operation: Operation,
+        url: &url::Url,
+        context: &HttpRouteContext,
+        body: Value,
+    ) -> Result<RouteResponse, Box<dyn Error>> {
+        if context.principal.is_none() {
+            return Err(DomainError::new(
+                ErrorCode::AUTH_SESSION_INVALID,
+                "Authentication required.",
+                401,
+                false,
+            )
+            .into());
+        }
+        let actor = self.actor(context);
+        match operation {
+            Operation::List => {
+                let executor_id = executor_id(
+                    query_value(url, "executorId")
+                        .as_deref()
+                        .unwrap_or_default(),
+                )?;
+                let list = self.hub.service(&executor_id).await?.list(None).await?;
+                respond(StatusCode::OK, &list)
+            }
+            Operation::Open => {
+                let request: BrowserOpenHttpRequest = decode(body)?;
+                let service = self.service(&request.executor_id).await?;
+                context.assert_current()?;
+                let response = service
+                    .open(
+                        BrowserOpenRequest {
+                            actor,
+                            url: request.url,
+                            viewport: request.viewport,
+                        },
+                        None,
+                    )
+                    .await?;
+                respond(StatusCode::CREATED, &response)
+            }
+            Operation::Close => {
+                let request: BrowserCloseHttpRequest = decode(body)?;
+                let service = self.service(&request.executor_id).await?;
+                context.assert_current()?;
+                let response = service
+                    .close(
+                        BrowserCloseRequest {
+                            target: request.tab(),
+                            actor,
+                        },
+                        None,
+                    )
+                    .await?;
+                respond(StatusCode::OK, &response)
+            }
+            Operation::Navigate => {
+                let request: BrowserNavigateHttpRequest = decode(body)?;
+                let service = self.service(&request.executor_id).await?;
+                context.assert_current()?;
+                let response = service
+                    .navigate(
+                        BrowserNavigateRequest {
+                            target: garcon_contract::browser::BrowserTabTarget {
+                                runtime_id: request.runtime_id,
+                                tab_id: request.tab_id,
+                            },
+                            actor,
+                            navigation: request.navigation,
+                        },
+                        None,
+                    )
+                    .await?;
+                respond(StatusCode::OK, &response)
+            }
+            Operation::Control => {
+                let request: BrowserControlHttpRequest = decode(body)?;
+                let service = self.service(&request.executor_id).await?;
+                context.assert_current()?;
+                let response = service
+                    .control(
+                        BrowserControlRequest {
+                            target: garcon_contract::browser::BrowserTabTarget {
+                                runtime_id: request.runtime_id,
+                                tab_id: request.tab_id,
+                            },
+                            actor,
+                            action: request.action,
+                        },
+                        None,
+                    )
+                    .await?;
+                respond(StatusCode::OK, &response)
+            }
+            Operation::Dialog => {
+                let request: BrowserDialogHttpRequest = decode(body)?;
+                let service = self.service(&request.executor_id).await?;
+                context.assert_current()?;
+                let response = service
+                    .dialog(
+                        BrowserDialogRequest {
+                            target: garcon_contract::browser::BrowserTabTarget {
+                                runtime_id: request.runtime_id,
+                                tab_id: request.tab_id,
+                            },
+                            actor,
+                            accept: request.accept,
+                            prompt_text: request.prompt_text,
+                        },
+                        None,
+                    )
+                    .await?;
+                respond(StatusCode::OK, &response)
+            }
+            Operation::Automate => {
+                let request: BrowserAutomateHttpRequest = decode(body)?;
+                let service = self.service(&request.executor_id).await?;
+                context.assert_current()?;
+                let response = service
+                    .automate(
+                        BrowserAutomationRequest {
+                            target: garcon_contract::browser::BrowserTabTarget {
+                                runtime_id: request.runtime_id,
+                                tab_id: request.tab_id,
+                            },
+                            policy: self.policy.policy(),
+                            action: request.action,
+                        },
+                        None,
+                    )
+                    .await?;
+                respond(StatusCode::OK, &response)
+            }
+            Operation::ReadPolicy => {
+                self.reject_cli(context)?;
+                respond(
+                    StatusCode::OK,
+                    &BrowserPolicyDocument {
+                        policy: self.policy.policy(),
+                    },
+                )
+            }
+            Operation::WritePolicy => {
+                self.reject_cli(context)?;
+                let document: BrowserPolicyDocument = decode(body)?;
+                let policy = self.policy.replace(document.policy).await?;
+                respond(StatusCode::OK, &BrowserPolicyDocument { policy })
+            }
+        }
+    }
+
+    fn actor(&self, context: &HttpRouteContext) -> BrowserActor {
+        if context.is_cli() {
+            BrowserActor::Agent {
+                policy: self.policy.policy(),
+            }
+        } else {
+            BrowserActor::User
+        }
+    }
+
+    fn reject_cli(&self, context: &HttpRouteContext) -> Result<(), DomainError> {
+        if context.is_cli() {
+            return Err(DomainError::new(
+                ErrorCode::AUTH_CHANGE_FORBIDDEN,
+                "The browser site policy can only be changed in Garcon settings.",
+                403,
+                false,
+            ));
+        }
+        Ok(())
+    }
+
+    async fn service(
+        &self,
+        raw_executor_id: &str,
+    ) -> Result<Rc<dyn garcon_interface::browser::ExecutionBrowserService>, Box<dyn Error>> {
+        let executor_id = executor_id(raw_executor_id)?;
+        self.hub.service(&executor_id).await
+    }
+}
+
+fn executor_id(raw: &str) -> Result<String, DomainError> {
+    parse_executor_id(&Value::String(raw.to_owned()))
+        .map(|id| id.to_string())
+        .ok_or_else(|| DomainError::new_validation("A valid executorId is required."))
+}
+
+fn decode<T: DeserializeOwned>(body: Value) -> Result<T, DomainError> {
+    T::deserialize(body)
+        .map_err(|error| DomainError::new_validation(format!("Invalid browser request: {error}")))
+}
+
+fn respond(
+    status: StatusCode,
+    value: &impl serde::Serialize,
+) -> Result<RouteResponse, Box<dyn Error>> {
+    Ok(json_response(status, value)?)
+}

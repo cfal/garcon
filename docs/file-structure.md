@@ -53,7 +53,7 @@ crates/
   garcon-ledger/                 Authoritative per-chat SQLite transcript
   garcon-stores/                 Other workspace stores; tickets and reviews on SQLite workers
   garcon-search/                 Derived, rebuildable transcript index
-  garcon-runtime/                Executor host services: files, Git, terminals, projects
+  garcon-runtime/                Executor host services: files, Git, terminals, browser tabs, projects
   garcon-agent-<id>/             One provider per crate
   garcon-agent-direct/           The three direct API integrations and their runtime
   garcon-agents-common/          Shared provider-side facilities

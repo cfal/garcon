@@ -483,6 +483,95 @@ Every mutation prints its generated request ID, expected store ID, and resolved 
 
 `--stdin` supplies create descriptions, comment bodies, or closing comments as strict UTF-8 up to 48 KiB; it is mutually exclusive with the corresponding inline flag. Encoded requests must fit 64 KiB, so escape-heavy text may require a smaller body. `--json` emits only the typed response on stdout; progress/retry hints stay on stderr. Human output renders terminal control sequences visibly; JSON remains lossless while escaping terminal controls. Exit 0 means confirmed success, 2 means invalid CLI input, and 3 means a domain/transport failure. An interrupted command exits 130 and may already have committed.
 
+## Browser
+
+`garcon-cli browser` drives the executor-owned browser tabs described in
+[Browser Tabs On Executors](./executor/browser.md). It is how agents use a
+browser: any provider with a shell tool can call it and read the result inside
+its turn. Every command works through direct controller HTTP and an authorized
+executor gateway with ordinary workspace CLI access.
+
+```bash
+garcon-cli browser open http://localhost:5173 --json
+garcon-cli browser tabs
+garcon-cli browser snapshot <tab-id>
+garcon-cli browser click <tab-id> e12
+garcon-cli browser type <tab-id> e7 'synthetic@example.com' --submit
+garcon-cli browser wait <tab-id> --text 'Signed in' --timeout-ms 15000
+garcon-cli browser screenshot <tab-id> --output page.png
+garcon-cli browser release <tab-id>
+```
+
+| Command | Effect |
+| --- | --- |
+| `tabs` | Lists the executor's tabs with their holder, URL and title. |
+| `open [<url>]` | Opens a tab held by the agent and prints its tab ID. Hosts without a scheme use `http` for loopback, IP addresses and explicit ports, `https` otherwise. |
+| `close <tab-id>` | Closes a tab; closing a tab that is already gone succeeds. |
+| `navigate <tab-id> <url>`, `back`, `forward`, `reload` | Navigates the tab. |
+| `snapshot <tab-id>` | Prints the accessibility tree as indented lines such as `- button "Sign in" [ref=e12]`. |
+| `click <tab-id> <ref> [--button left\|middle\|right] [--double]` | Clicks the centre of the element. |
+| `hover <tab-id> <ref>` | Moves the pointer over the element. |
+| `type <tab-id> <ref> <text\|-> [--submit]` | Replaces the field's value; `--submit` presses Enter afterwards. |
+| `press <tab-id> <key>` | Presses a key such as `Enter`, `Tab` or `Control+A`. |
+| `select <tab-id> <ref> <value>...` | Selects options by value or visible label. |
+| `scroll <tab-id> [--ref <ref>] [--dx <px>] [--dy <px>]` | Scrolls at the element or the viewport centre. |
+| `upload <tab-id> <ref> <path>...` | Sets up to 32 files on a file input. |
+| `evaluate <tab-id> <expression\|->` | Evaluates JavaScript in the page and prints the JSON result. |
+| `wait <tab-id> [--text <text>] [--url <fragment>] [--timeout-ms <ms>]` | Waits for page text or a URL fragment, polling every 250 ms for 1 to 30,000 ms (default 10,000). |
+| `screenshot <tab-id> --output <file> [--force]` | Writes a PNG of the viewport. |
+| `dialog <tab-id> accept\|dismiss [--text <prompt-text>]` | Answers the tab's open JavaScript dialog. |
+| `release <tab-id>` | Clears the agent's hold so a person or another agent can use the tab. |
+
+Every command accepts `--executor local|<uuid>`. Without it, commands use the
+CLI context's default executor: Local through the controller, or the
+originating executor through its gateway, never Local by fallback. Tabs and
+their IDs belong to that executor; a tab on another executor needs the same
+explicit `--executor` on every command.
+
+The CLI always acts as an agent, including when a person runs it in a
+terminal. The controller attaches the agent site policy configured in Garcon
+settings, and the executor enforces it against the page's current origin
+before navigation and every action. Agents can open only `http`, `https` and
+`about:blank` URLs, and the policy decides access, downloads and uploads per
+site; by default it allows access and downloads and denies uploads. The policy
+is not reachable through the CLI.
+
+A tab is held by a person, an agent or nobody. Tabs an agent opens start held
+by the agent. While a person holds a tab, agent actions fail with
+`BROWSER_USER_IN_CONTROL`; open another tab or ask the person to let the agent
+continue. `release` hands a tab back. Agent-held tabs nobody watches close
+after 30 minutes without an agent request.
+
+Refs come from the tab's latest snapshot. A newer snapshot or a main-frame
+navigation clears them, and a cleared ref fails with `BROWSER_STALE_REF`: take
+a new snapshot and use its refs. Snapshots are capped at 20,000 characters and
+evaluation results at 64 KiB; truncation is reported on stderr. While a
+JavaScript dialog is open, page actions fail until `dialog` answers it.
+
+Plain output after an action prints the tab's ID, URL, title and holder, plus
+any open dialog, loading state and downloads with their executor paths;
+`snapshot` and `evaluate` append their result. `--json` prints the controller's
+typed response instead. Screenshot JSON reports the written path, size and
+byte count rather than the image. Write negative scroll deltas as
+`--dy=-600`.
+
+`type -` and `evaluate -` read at most 64 KiB of UTF-8 from stdin where the CLI
+runs; one trailing line ending is removed from typed text. Upload paths name
+files on the tab's executor. When the tab is on the CLI's own executor,
+relative paths resolve against the current directory; for another executor
+they must be absolute and are sent unchanged. `screenshot --output` writes a
+private file where the CLI runs, atomically, and refuses an existing path
+unless `--force` is supplied.
+
+Actions are submitted once and never retried automatically. A timeout, lost
+reply, interruption or server error after submission can mean the action ran;
+the CLI says so and leaves the tab as it is. Inspect it with `tabs` or
+`snapshot` before retrying. Confirmed rejections, such as a stale ref or a
+person in control, keep their original error. Exit codes follow the table in
+[Asynchronous Delivery And Steering](#asynchronous-delivery-and-steering):
+`2` for invalid input, `3` for browser, transport and unknown outcomes, and
+`130` for interruption.
+
 ## Start And Resume
 
 Human metadata, transcript displays, and diagnostics render terminal control

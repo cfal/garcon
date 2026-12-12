@@ -28,7 +28,7 @@ fn remote() -> serde_json::Value {
         "id": REMOTE_ID, "label": "Worker", "enabled": true, "kind": "remote", "direction": "executor-connects",
         "availability": "offline", "instanceId": null, "projectBasePath": null, "lastError": null,
         "bulk": { "availability": "offline", "lastError": null },
-        "executorServices": { "files": false, "git": false, "gh": false, "terminals": false, "directoryCreation": false },
+        "executorServices": { "files": false, "git": false, "gh": false, "terminals": false, "directoryCreation": false, "browser": false },
         "allowControllerCli": false, "allowExecutorManagement": false,
     })
 }
@@ -296,7 +296,7 @@ fn public_snapshots_exclude_credentials_and_preserve_unavailable_remote_targets(
         "id": REMOTE_ID, "label": "Worker", "enabled": true, "kind": "remote", "direction": "executor-connects",
         "availability": "ready", "instanceId": "synthetic-instance", "projectBasePath": "/", "lastError": null,
         "bulk": { "availability": "offline", "lastError": null },
-        "executorServices": { "files": false, "git": false, "gh": false, "terminals": false, "directoryCreation": false },
+        "executorServices": { "files": false, "git": false, "gh": false, "terminals": false, "directoryCreation": false, "browser": false },
         "allowControllerCli": false, "allowExecutorManagement": false,
     });
     let mut reconnecting = ready.clone();
