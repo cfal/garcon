@@ -226,7 +226,7 @@ impl SteerInputDelivery {
         content: &str,
         transcript_view_id: &str,
         target: &CapturedSteerTarget,
-        guard: &crate::control_state::ScriptControlGuard,
+        guard: &crate::control_state::ScriptControlCheck,
     ) -> ExecutionOperationResult<()> {
         guard.check()?;
         let client_message_id = (self.new_id)();
@@ -251,7 +251,7 @@ impl SteerInputDelivery {
         content: &str,
         options: &AgentSteerOptions,
         target: &CapturedSteerTarget,
-        guard: Option<&crate::control_state::ScriptControlGuard>,
+        guard: Option<&crate::control_state::ScriptControlCheck>,
     ) -> ExecutionOperationResult<()> {
         self.assert_target(chat_id, target)?;
         let prepared = Cell::new(false);

@@ -10,7 +10,7 @@ use garcon_chats::{
     inter_agent_message_controller::{
         CheckedMessage, CheckedMessageGuards, CheckedMessageOrigin, InterAgentControlOffer,
         InterAgentMessageAdoption, InterAgentMessageController, InterAgentMessageControllerOptions,
-        InterAgentMessageExecution, WorkflowMessageGuard,
+        InterAgentMessageExecution, WorkflowMessageCheck,
     },
 };
 use garcon_contract::{
@@ -95,7 +95,7 @@ async fn guarded_queue_survives_admission_end_but_not_workflow_stop_or_target_ch
                 let stopped = CancellationToken::new();
                 let target_current = Rc::new(Cell::new(true));
                 let message = input();
-                let guard = WorkflowMessageGuard::new(
+                let guard = WorkflowMessageCheck::new(
                     chat.clone(),
                     message.transcript_view_id.clone(),
                     {
@@ -282,7 +282,7 @@ async fn checked_fanout_preserves_unknown_steer_and_does_not_attempt_remaining_t
                 .map(|chat| {
                     (
                         chat.clone(),
-                        WorkflowMessageGuard::new(
+                        WorkflowMessageCheck::new(
                             chat.clone(),
                             transcript_view_id(VIEW).unwrap(),
                             || true,

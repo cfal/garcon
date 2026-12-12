@@ -303,7 +303,7 @@ impl ChatExecutionCoordinator {
         chat_id: &str,
         run_id: &str,
         input: ServerControlInput,
-        guard: crate::control_state::ScriptControlGuard,
+        guard: crate::control_state::ScriptControlCheck,
         signal: ControlInputSignal<'_>,
     ) -> ExecutionOperationResult<ServerControlDisposition> {
         use crate::control_input_delivery::is_definitive_control_non_delivery;
@@ -352,7 +352,7 @@ impl ChatExecutionCoordinator {
         &self,
         chat_id: &str,
         input: ServerControlInput,
-        guard: crate::control_state::ScriptControlGuard,
+        guard: crate::control_state::ScriptControlCheck,
         signal: ControlInputSignal<'_>,
     ) -> ExecutionOperationResult<ServerControlDisposition> {
         guard.check()?;
@@ -393,8 +393,8 @@ impl ChatExecutionCoordinator {
         &self,
         chat: &str,
         input: &ServerControlInput,
-        guard: &crate::control_state::ScriptControlGuard,
-        workflow: Option<crate::workflow_control::WorkflowControlGuard>,
+        guard: &crate::control_state::ScriptControlCheck,
+        workflow: Option<crate::workflow_control::WorkflowControlCheck>,
         signal: ControlInputSignal<'_>,
         deadline: f64,
     ) -> ExecutionOperationResult<ServerControlDisposition> {
@@ -439,8 +439,8 @@ impl ChatExecutionCoordinator {
         &self,
         chat: &str,
         input: &ServerControlInput,
-        guard: crate::control_state::ScriptControlGuard,
-        workflow: Option<crate::workflow_control::WorkflowControlGuard>,
+        guard: crate::control_state::ScriptControlCheck,
+        workflow: Option<crate::workflow_control::WorkflowControlCheck>,
         signal: ControlInputSignal<'_>,
     ) -> ExecutionOperationResult<()> {
         self.check_server_control(chat, signal)?;

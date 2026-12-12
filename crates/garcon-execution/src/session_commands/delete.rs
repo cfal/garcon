@@ -13,7 +13,7 @@ use serde::Serialize;
 
 use crate::{
     command_validation_error::CommandValidationError,
-    control_state::ScriptControlGuard,
+    control_state::ScriptControlCheck,
     types::{ExecutionOperationResult, contained_result},
 };
 
@@ -63,7 +63,7 @@ impl SessionCommands {
         chat_id: ChatId,
         ownership: &Rc<AgentOwnershipJournal>,
         settings: &SettingsStore,
-        guard: ScriptControlGuard,
+        guard: ScriptControlCheck,
     ) -> ExecutionOperationResult<DeleteChatCommandResponse> {
         self.delete_chat_locked_checked(chat_id, ownership, settings, Some(guard))
             .await
@@ -74,7 +74,7 @@ impl SessionCommands {
         chat_id: ChatId,
         ownership: &Rc<AgentOwnershipJournal>,
         settings: &SettingsStore,
-        guard: Option<ScriptControlGuard>,
+        guard: Option<ScriptControlCheck>,
     ) -> ExecutionOperationResult<DeleteChatCommandResponse> {
         self.support.require_chat(&chat_id)?;
         (self.deletion_guard)(&chat_id)?;

@@ -61,7 +61,7 @@ use crate::{
         AcceptedDirectInput, AcceptedExecutionCommand, ChatExecutionCommands,
         DirectInputPreparation, DirectInputScheduleOutcome, ExecutionOperationResult,
     },
-    workflow_control::{WorkflowControlGuard, WorkflowControlIdentity, WorkflowControlTarget},
+    workflow_control::{WorkflowControlCheck, WorkflowControlIdentity, WorkflowControlTarget},
 };
 use garcon_remote_client::directory::AgentDirectory;
 
@@ -102,13 +102,13 @@ enum DirectRunOrigin<'a> {
     Interactive,
     Cli(&'a AssertAuthority),
     Unattended,
-    ScheduledWorkflow(WorkflowControlGuard),
+    ScheduledWorkflow(WorkflowControlCheck),
     Workflow(
         (&'a WorkflowControlIdentity, &'a WorkflowControlTarget),
-        WorkflowControlGuard,
+        WorkflowControlCheck,
     ),
     Script(
-        crate::control_state::ScriptControlGuard,
+        crate::control_state::ScriptControlCheck,
         Box<dyn FnOnce(&str) + 'a>,
     ),
 }
@@ -175,7 +175,7 @@ impl SessionCommands {
         input: AgentRunCommandRequest,
         deadline: f64,
         workflow: (&WorkflowControlIdentity, &WorkflowControlTarget),
-        guard: WorkflowControlGuard,
+        guard: WorkflowControlCheck,
     ) -> ExecutionOperationResult<AgentTurnCommandResponse> {
         self.submit_direct_run_locked_with(
             input,
@@ -189,7 +189,7 @@ impl SessionCommands {
         &self,
         input: AgentRunCommandRequest,
         deadline: f64,
-        guard: WorkflowControlGuard,
+        guard: WorkflowControlCheck,
     ) -> ExecutionOperationResult<AgentTurnCommandResponse> {
         self.submit_direct_run_locked_with(
             input,
@@ -203,7 +203,7 @@ impl SessionCommands {
         &self,
         input: AgentRunCommandRequest,
         deadline: f64,
-        guard: crate::control_state::ScriptControlGuard,
+        guard: crate::control_state::ScriptControlCheck,
         before_dispatch: Box<dyn FnOnce(&str) + '_>,
     ) -> ExecutionOperationResult<AgentTurnCommandResponse> {
         self.submit_direct_run_locked_with(

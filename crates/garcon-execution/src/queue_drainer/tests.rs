@@ -123,7 +123,7 @@ fn script_control_admission_preserves_unattended_managed_provenance() {
                 created_at: AT.into(),
                 receipt: None,
             },
-            script_guard: Some(crate::control_state::ScriptControlGuard::for_reply(
+            script_guard: Some(crate::control_state::ScriptControlCheck::for_reply(
                 ScriptTurnProfile::Unattended,
                 true,
                 chain.clone(),
@@ -151,10 +151,10 @@ fn script_control_admission_preserves_unattended_managed_provenance() {
 
 #[test]
 fn workflow_message_guard_reaches_provider_admission_without_script_reply_handling() {
-    use crate::workflow_control::WorkflowControlGuard;
+    use crate::workflow_control::WorkflowControlCheck;
 
     let current = Rc::new(Cell::new(true));
-    let guard = WorkflowControlGuard::new({
+    let guard = WorkflowControlCheck::new({
         let current = current.clone();
         move || {
             if current.get() {

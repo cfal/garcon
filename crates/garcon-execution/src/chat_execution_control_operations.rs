@@ -111,10 +111,10 @@ type Control = StoredChatExecutionControlState;
 pub(crate) enum ControlAdmission {
     Ordinary,
     Checked {
-        admission: crate::control_state::ScriptControlGuard,
-        workflow: Option<crate::workflow_control::WorkflowControlGuard>,
+        admission: crate::control_state::ScriptControlCheck,
+        workflow: Option<crate::workflow_control::WorkflowControlCheck>,
     },
-    ScriptReply(crate::control_state::ScriptControlGuard),
+    ScriptReply(crate::control_state::ScriptControlCheck),
 }
 type EntryTransition = fn(&Control, &str, &TransitionContext<'_>) -> ControlTransition<()>;
 type ReserveTransition = fn(

@@ -17,7 +17,7 @@ use crate::{
     session_commands::SessionCommands,
     start_commands::StartCommands,
     workflow_control::{
-        WorkflowControlFence, WorkflowControlGuard, WorkflowControlIdentity, WorkflowControlTarget,
+        WorkflowControlCheck, WorkflowControlFence, WorkflowControlIdentity, WorkflowControlTarget,
         require_workflow_conversation,
     },
 };
@@ -154,11 +154,11 @@ impl LockedScheduledSend for ScheduledSendCommands {
     fn workflow_guard(
         &self,
         grant: WorkflowPromptGrant,
-    ) -> ExecutionOperationResult<WorkflowControlGuard> {
+    ) -> ExecutionOperationResult<WorkflowControlCheck> {
         let worker = self.start.manager.ready_instance_id(&grant.executor_id)?;
         assert_workflow_prompt(&self.start, &grant, &worker)?;
         let start = self.start.clone();
-        Ok(WorkflowControlGuard::new(move || {
+        Ok(WorkflowControlCheck::new(move || {
             assert_workflow_prompt(&start, &grant, &worker)
         }))
     }

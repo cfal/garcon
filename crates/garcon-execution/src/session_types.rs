@@ -217,7 +217,7 @@ pub struct StartSessionOptions {
     pub dispatch_deadline: Option<f64>,
     pub workflow_input: Option<WorkflowInputJson>,
     pub managed_script_origin: bool,
-    pub script_control_guard: Option<crate::control_state::ScriptControlGuard>,
+    pub script_control_guard: Option<crate::control_state::ScriptControlCheck>,
     pub script_profile: garcon_contract::script_permissions::ScriptTurnProfile,
 }
 
@@ -250,8 +250,8 @@ pub struct RunAgentTurnOptions {
     pub integration_endpoint: OptionalNullable<AgentEndpointSelection>,
     pub created_at: Option<String>,
     pub managed_script_origin: bool,
-    pub script_control_guard: Option<crate::control_state::ScriptControlGuard>,
-    pub workflow_control_guard: Option<crate::workflow_control::WorkflowControlGuard>,
+    pub script_control_guard: Option<crate::control_state::ScriptControlCheck>,
+    pub workflow_control_guard: Option<crate::workflow_control::WorkflowControlCheck>,
     pub cli_authority: Option<garcon_base::domain_error::AssertAuthority>,
     pub literal_script_reply: bool,
     pub script_profile: garcon_contract::script_permissions::ScriptTurnProfile,

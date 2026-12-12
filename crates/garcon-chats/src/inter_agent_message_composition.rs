@@ -11,7 +11,7 @@ use tokio_util::sync::CancellationToken;
 use crate::diagnostics::chat_error_input;
 use crate::inter_agent_message_controller::{
     CheckedMessage, CheckedMessageOrigin, InterAgentMessageController,
-    InterAgentMessageControllerOptions, InterAgentMessageRequest, WorkflowMessageGuard,
+    InterAgentMessageControllerOptions, InterAgentMessageRequest, WorkflowMessageCheck,
 };
 
 #[derive(Clone, Default)]
@@ -32,7 +32,7 @@ impl InterAgentMessageComposition {
         at: String,
         signal: &CancellationToken,
         check: Rc<dyn Fn() -> bool>,
-        guards: &BTreeMap<ChatId, WorkflowMessageGuard>,
+        guards: &BTreeMap<ChatId, WorkflowMessageCheck>,
     ) -> LedgerResult<Vec<InterAgentMessageResult>> {
         self.send_checked(
             CheckedMessage {

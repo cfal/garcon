@@ -58,7 +58,7 @@ impl SessionCommands {
         input: AgentResumeRequest<'_>,
         signal: &CancellationToken,
         deadline: f64,
-        guard: crate::control_state::ScriptControlGuard,
+        guard: crate::control_state::ScriptControlCheck,
         before_dispatch: Box<dyn FnOnce(&str) + '_>,
     ) -> Result<String, AgentResumeFailure> {
         let input = prepare_resume(&self.support, &self.transcripts, input, signal)

@@ -3,7 +3,7 @@ use std::{error::Error, fmt, rc::Rc, time::Duration};
 use garcon_base::domain_error::DomainError;
 use garcon_chats::{
     agent_ownership_journal::AgentOwnershipJournal,
-    inter_agent_message_controller::WorkflowMessageGuard,
+    inter_agent_message_controller::WorkflowMessageCheck,
 };
 use garcon_contract::{
     chat_command_contracts::{
@@ -140,15 +140,15 @@ impl WorkflowControlFence {
 }
 
 #[derive(Clone)]
-pub struct WorkflowControlGuard(Rc<dyn Fn() -> ExecutionOperationResult<()>>);
+pub struct WorkflowControlCheck(Rc<dyn Fn() -> ExecutionOperationResult<()>>);
 
-impl fmt::Debug for WorkflowControlGuard {
+impl fmt::Debug for WorkflowControlCheck {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str("WorkflowControlGuard")
+        f.write_str("WorkflowControlCheck")
     }
 }
 
-impl PartialEq for WorkflowControlGuard {
+impl PartialEq for WorkflowControlCheck {
     fn eq(&self, other: &Self) -> bool {
         Rc::ptr_eq(&self.0, &other.0)
     }
@@ -158,7 +158,7 @@ impl PartialEq for WorkflowControlGuard {
 #[error("{0}")]
 pub(crate) struct WorkflowControlRefused(#[source] Box<dyn Error>);
 
-impl WorkflowControlGuard {
+impl WorkflowControlCheck {
     pub(crate) fn new(check: impl Fn() -> ExecutionOperationResult<()> + 'static) -> Self {
         Self(Rc::new(check))
     }
@@ -267,7 +267,7 @@ impl WorkflowChatControls {
         self: &Rc<Self>,
         chat_id: ChatId,
         fence: &WorkflowControlFence,
-    ) -> ExecutionOperationResult<WorkflowMessageGuard> {
+    ) -> ExecutionOperationResult<WorkflowMessageCheck> {
         let target = self
             .capture_conversational_target(chat_id.clone(), fence)
             .await?;
@@ -275,7 +275,7 @@ impl WorkflowChatControls {
         let controls = Rc::downgrade(self);
         let signal = fence.signal.clone();
         let is_current = fence.is_current.clone();
-        Ok(WorkflowMessageGuard::new(chat_id, view, move || {
+        Ok(WorkflowMessageCheck::new(chat_id, view, move || {
             !signal.is_cancelled()
                 && is_current()
                 && controls.upgrade().is_some_and(|controls| {
@@ -399,9 +399,9 @@ impl WorkflowChatControls {
         target: WorkflowControlTarget,
         fence: WorkflowControlFence,
         usage: TargetUse,
-    ) -> WorkflowControlGuard {
+    ) -> WorkflowControlCheck {
         let controls = self.clone();
-        WorkflowControlGuard::new(move || {
+        WorkflowControlCheck::new(move || {
             fence.check((controls.commands.support.now)())?;
             controls.check_target(&target, usage)
         })

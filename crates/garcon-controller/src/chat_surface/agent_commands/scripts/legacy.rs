@@ -415,7 +415,7 @@ impl Ports {
                 suppress(ScriptFollowUpSuppression::Limit);
                 return Ok(());
             }
-            let guard = ScriptControlGuard::for_reply(
+            let guard = ScriptControlCheck::for_reply(
                 origin.profile,
                 origin.managed,
                 origin.reply_chain.clone(),

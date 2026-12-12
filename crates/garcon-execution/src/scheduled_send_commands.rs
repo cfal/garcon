@@ -25,7 +25,7 @@ use crate::{
     control_state::{StoredChatExecutionControlState, has_pending_turn_input},
     scheduled_prompts::dispatcher::{ScheduledExistingChatInput, ScheduledExistingChatOutcome},
     types::ExecutionOperationResult,
-    workflow_control::WorkflowControlGuard,
+    workflow_control::WorkflowControlCheck,
 };
 
 struct ScheduledRun {
@@ -34,7 +34,7 @@ struct ScheduledRun {
     client_request_id: String,
     client_message_id: String,
     command: String,
-    workflow_guard: Option<WorkflowControlGuard>,
+    workflow_guard: Option<WorkflowControlCheck>,
 }
 
 #[async_trait(?Send)]
@@ -42,7 +42,7 @@ trait LockedScheduledSend {
     fn workflow_guard(
         &self,
         _: WorkflowPromptGrant,
-    ) -> ExecutionOperationResult<WorkflowControlGuard> {
+    ) -> ExecutionOperationResult<WorkflowControlCheck> {
         Err("Scheduled workflow prompt authority is unavailable".into())
     }
     fn selection(&self, chat: &str) -> Option<ScheduledPromptExecutionSelection>;

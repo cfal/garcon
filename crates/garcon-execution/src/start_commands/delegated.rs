@@ -9,7 +9,7 @@ use crate::{
     accepted_input_handler::ExecutionAggregateError,
     agent_start_selection_service::{DelegatedScriptCeiling, delegated_provider_mode_allowed},
     command_project_path::StartProjectUnavailableError,
-    control_state::ScriptControlGuard,
+    control_state::ScriptControlCheck,
     execution_errors::{execution_domain_error, is_recoverable_preamble_admission_error},
     session_types::{ContextPreparationPhase, assert_execution_admission_open},
     types::PreparedTurnLedger,
@@ -62,7 +62,7 @@ pub(super) struct DelegatedLaunch {
     pub ready: oneshot::Receiver<()>,
     pub progress_tasks: TaskTracker,
     pub script_permissions: ScriptPermissions,
-    pub guard: Option<ScriptControlGuard>,
+    pub guard: Option<ScriptControlCheck>,
 }
 
 impl DelegatedStartCommands {
@@ -77,7 +77,7 @@ impl DelegatedStartCommands {
         &self,
         input: AgentStartRequest<'_>,
         script_permissions: ScriptPermissions,
-        guard: ScriptControlGuard,
+        guard: ScriptControlCheck,
         signal: &CancellationToken,
         deadline: f64,
     ) -> Result<AcceptedAgentStart, AgentStartFailure> {
@@ -122,7 +122,7 @@ impl StartCommands {
         signal: &CancellationToken,
         deadline: f64,
         progress_tasks: TaskTracker,
-        approved: Option<(ScriptPermissions, ScriptControlGuard)>,
+        approved: Option<(ScriptPermissions, ScriptControlCheck)>,
     ) -> ExecutionOperationResult<AcceptedAgentStart> {
         check_signal(Some(signal))?;
         self.support.require_chat(input.parent_chat_id)?;
@@ -277,7 +277,7 @@ impl StartCommands {
         &self,
         input: &AgentStartRequest<'_>,
         policy: &ScriptPermissions,
-    ) -> ExecutionOperationResult<Option<ScriptControlGuard>> {
+    ) -> ExecutionOperationResult<Option<ScriptControlCheck>> {
         let workspace = self
             .settings
             .script_policy()
@@ -317,7 +317,7 @@ impl StartCommands {
             self.settings.clone(),
             self.manager.clone(),
         );
-        Ok(Some(ScriptControlGuard::new(move || {
+        Ok(Some(ScriptControlCheck::new(move || {
             chats.get_chat(&chat).as_ref() == Some(&parent)
                 && settings.script_policy().is_some_and(|current| {
                     current.policy_revision == workspace.policy_revision

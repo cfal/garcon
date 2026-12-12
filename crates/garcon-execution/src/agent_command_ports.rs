@@ -19,10 +19,10 @@ use crate::{
     chat_execution_coordinator::ChatExecutionCoordinator,
     command_ledger::CommandLedger,
     control_input_delivery::ControlInputSignal,
-    control_state::{ScriptControlGuard, StoredControlInput, StoredControlReceipt},
+    control_state::{ScriptControlCheck, StoredControlInput, StoredControlReceipt},
     execution_errors::execution_domain_error,
     types::{ServerControlDisposition as Disposition, ServerControlOffer},
-    workflow_control::WorkflowControlGuard,
+    workflow_control::WorkflowControlCheck,
 };
 
 pub struct AgentCommandQueue(pub Rc<ChatExecutionCoordinator>);
@@ -94,7 +94,7 @@ impl InterAgentMessageExecution for AgentCommandQueue {
         let workflow = guards.workflow.map(|guard| {
             let chat = chat.to_owned();
             let view = input.transcript_view_id.clone();
-            WorkflowControlGuard::new(move || {
+            WorkflowControlCheck::new(move || {
                 if guard.allows(&chat, &view) {
                     Ok(())
                 } else {
@@ -102,7 +102,7 @@ impl InterAgentMessageExecution for AgentCommandQueue {
                 }
             })
         });
-        let admission = ScriptControlGuard::new({
+        let admission = ScriptControlCheck::new({
             let workflow = workflow.clone();
             move || (guards.admission)() && workflow.as_ref().is_none_or(|guard| guard.is_current())
         });

@@ -47,13 +47,13 @@ pub enum InterAgentControlOffer {
 }
 
 #[derive(Clone)]
-pub struct WorkflowMessageGuard {
+pub struct WorkflowMessageCheck {
     chat_id: ChatId,
     view_id: TranscriptViewId,
     check: Rc<dyn Fn() -> bool>,
 }
 
-impl WorkflowMessageGuard {
+impl WorkflowMessageCheck {
     pub fn new(
         chat_id: ChatId,
         view_id: TranscriptViewId,
@@ -73,7 +73,7 @@ impl WorkflowMessageGuard {
 
 pub struct CheckedMessageGuards {
     pub admission: Rc<dyn Fn() -> bool>,
-    pub workflow: Option<WorkflowMessageGuard>,
+    pub workflow: Option<WorkflowMessageCheck>,
 }
 
 #[async_trait(?Send)]
@@ -172,7 +172,7 @@ pub enum CheckedMessageOrigin<'a> {
     },
     Workflow {
         run_id: &'a str,
-        guards: &'a BTreeMap<ChatId, WorkflowMessageGuard>,
+        guards: &'a BTreeMap<ChatId, WorkflowMessageCheck>,
     },
 }
 

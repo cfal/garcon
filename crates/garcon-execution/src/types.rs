@@ -250,7 +250,7 @@ pub struct UserInputAdmissionOptions {
     pub user_message_presentation: Option<UserMessagePresentation>,
     pub managed_script_origin: bool,
     pub script_profile: ScriptTurnProfile,
-    pub workflow_control_guard: Option<crate::workflow_control::WorkflowControlGuard>,
+    pub workflow_control_guard: Option<crate::workflow_control::WorkflowControlCheck>,
     pub cli_authority: Option<CliInputAuthority>,
 }
 
@@ -328,7 +328,7 @@ mod script_preamble_tests {
         options.literal_script_reply = true;
         assert_eq!(profile(&options), ScriptTurnProfile::Unattended);
         options.literal_script_reply = false;
-        options.script_control_guard = Some(crate::control_state::ScriptControlGuard::from_turn(
+        options.script_control_guard = Some(crate::control_state::ScriptControlCheck::from_turn(
             ScriptTurnProfile::Interactive,
             false,
             || true,

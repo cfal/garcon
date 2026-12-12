@@ -836,7 +836,7 @@ struct StartPreparation {
     snapshot: Option<delegated::StartSnapshot>,
     target: ProspectiveLedger,
     signal: Option<CancellationToken>,
-    script_guard: Option<crate::control_state::ScriptControlGuard>,
+    script_guard: Option<crate::control_state::ScriptControlCheck>,
     fence: Option<ManagedAttemptFence>,
     project_check: Option<ManagedStartProjectCheck>,
     authority: Option<AssertAuthority>,

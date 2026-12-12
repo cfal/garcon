@@ -11,7 +11,7 @@ use garcon_contract::{
 };
 use garcon_execution::{
     chat_execution_coordinator::ChatExecutionCoordinator,
-    control_input_delivery::ControlInputSignal, control_state::ScriptControlGuard,
+    control_input_delivery::ControlInputSignal, control_state::ScriptControlCheck,
     types::ServerControlInput,
 };
 use garcon_ledger::service::{TranscriptLedgerService, TranscriptNoticeInput};
@@ -182,7 +182,7 @@ impl ChildReplies {
             suppress(ScriptFollowUpSuppression::Limit);
             return;
         }
-        let guard = ScriptControlGuard::for_reply(
+        let guard = ScriptControlCheck::for_reply(
             origin.profile,
             origin.managed,
             origin.reply_chain.clone(),

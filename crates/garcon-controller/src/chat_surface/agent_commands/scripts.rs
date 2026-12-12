@@ -29,7 +29,7 @@ use garcon_contract::{
 };
 use garcon_execution::{
     agent_registry::AgentRegistry, chat_execution_coordinator::ChatExecutionCoordinator,
-    control_input_delivery::ControlInputSignal, control_state::ScriptControlGuard,
+    control_input_delivery::ControlInputSignal, control_state::ScriptControlCheck,
     types::ServerControlInput,
 };
 use garcon_interface::resources::{ExecutorCallOptions, ExecutorResult};
@@ -369,7 +369,7 @@ impl ScriptInvocationPorts for Ports {
             suppress(ScriptFollowUpSuppression::Limit);
             return Ok(());
         }
-        let guard = ScriptControlGuard::for_reply(
+        let guard = ScriptControlCheck::for_reply(
             origin.profile,
             origin.managed,
             origin.reply_chain.clone(),
@@ -665,7 +665,7 @@ mod reply_chain_tests {
         for _ in 0..5 {
             assert!(parent.reserve_follow_up());
         }
-        let queued = ScriptControlGuard::for_reply(
+        let queued = ScriptControlCheck::for_reply(
             ScriptTurnProfile::Unattended,
             true,
             parent.clone(),

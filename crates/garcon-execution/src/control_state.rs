@@ -17,14 +17,14 @@ use serde::Serialize;
 use crate::control_projection::{ClientChatExecutionControlState, ClientQueueEntry};
 
 #[derive(Clone)]
-pub struct ScriptControlGuard {
+pub struct ScriptControlCheck {
     check: Rc<dyn Fn() -> bool>,
     profile: ScriptTurnProfile,
     managed: bool,
     reply_chain: Option<Rc<ScriptReplyChain>>,
 }
 
-impl ScriptControlGuard {
+impl ScriptControlCheck {
     pub fn new(check: impl Fn() -> bool + 'static) -> Self {
         Self::from_turn(ScriptTurnProfile::Unattended, false, check)
     }
@@ -78,13 +78,13 @@ impl ScriptControlGuard {
     }
 }
 
-impl fmt::Debug for ScriptControlGuard {
+impl fmt::Debug for ScriptControlCheck {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter.write_str("ScriptControlGuard")
+        formatter.write_str("ScriptControlCheck")
     }
 }
 
-impl PartialEq for ScriptControlGuard {
+impl PartialEq for ScriptControlCheck {
     fn eq(&self, other: &Self) -> bool {
         Rc::ptr_eq(&self.check, &other.check)
     }
@@ -202,9 +202,9 @@ pub struct StoredControlInput {
 pub struct StoredControlInputEntry {
     pub id: String,
     #[serde(skip)]
-    pub script_guard: Option<ScriptControlGuard>,
+    pub script_guard: Option<ScriptControlCheck>,
     #[serde(skip)]
-    pub workflow_guard: Option<crate::workflow_control::WorkflowControlGuard>,
+    pub workflow_guard: Option<crate::workflow_control::WorkflowControlCheck>,
     #[serde(flatten)]
     pub input: StoredControlInput,
 }

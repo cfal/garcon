@@ -38,7 +38,7 @@ impl ChatExecutionCoordinator {
         &self,
         chat: &str,
         captured: Option<TurnIdentity>,
-        guard: crate::control_state::ScriptControlGuard,
+        guard: crate::control_state::ScriptControlCheck,
     ) -> ExecutionOperationResult<ManagedStopOutcome> {
         let owner = self.owned();
         let chat = chat.to_owned();
@@ -199,7 +199,7 @@ impl ChatExecutionCoordinator {
         &self,
         chat_id: &str,
         turn: &TurnIdentity,
-        guard: &crate::workflow_control::WorkflowControlGuard,
+        guard: &crate::workflow_control::WorkflowControlCheck,
     ) -> ExecutionOperationResult<ManagedStopOutcome> {
         self.stop_exact_turn_checked(chat_id, turn, || guard.check())
             .await

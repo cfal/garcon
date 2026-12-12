@@ -164,7 +164,7 @@ fn dispatch_fixture_with_id(
 
 #[tokio::test]
 async fn workflow_stop_refuses_a_revoked_claim_and_never_retargets_another_turn() {
-    use crate::workflow_control::{WorkflowControlGuard, WorkflowControlRefused};
+    use crate::workflow_control::{WorkflowControlCheck, WorkflowControlRefused};
 
     let coordinator = dispatch_fixture_with_id(Rc::new(DispatchLog::default()), || {
         "synthetic-reservation".into()
@@ -182,8 +182,8 @@ async fn workflow_stop_refuses_a_revoked_claim_and_never_retargets_another_turn(
         .ownership
         .reserve_direct(chat, &current)
         .unwrap();
-    let allow = WorkflowControlGuard::new(|| Ok(()));
-    let denied = WorkflowControlGuard::new(|| Err("synthetic revoked claim".into()));
+    let allow = WorkflowControlCheck::new(|| Ok(()));
+    let denied = WorkflowControlCheck::new(|| Err("synthetic revoked claim".into()));
     assert_eq!(
         coordinator
             .stop_workflow_turn(chat, &old, &allow)

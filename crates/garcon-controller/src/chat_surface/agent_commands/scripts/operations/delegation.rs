@@ -14,7 +14,7 @@ use garcon_execution::{
         DelegatedScriptCeiling, delegated_provider_mode_allowed, provider_mode_is_narrower,
         resolve_script_start_selection,
     },
-    control_state::ScriptControlGuard,
+    control_state::ScriptControlCheck,
     managed_operation::ManagedStopOutcome,
 };
 
@@ -234,7 +234,7 @@ impl Operations {
                     let approvals = self.approvals.clone();
                     move || approvals.recheck_disclosure(&disclosure).is_ok()
                 });
-                let guard = ScriptControlGuard::new({
+                let guard = ScriptControlCheck::new({
                     let scope = self.scope.clone();
                     let origin = origin.clone();
                     let parent = parent.clone();
@@ -516,7 +516,7 @@ impl Operations {
                 let approvals = self.approvals.clone();
                 move || approvals.recheck_disclosure(&permit).is_ok()
             });
-            let guard = ScriptControlGuard::new({
+            let guard = ScriptControlCheck::new({
                 let scope = self.scope.clone();
                 let directory = self.directory.clone();
                 let origin = origin.clone();
