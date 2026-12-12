@@ -27,9 +27,9 @@ use super::{
         JournalCommit, JournalPage, LinkedOperation, OpenedJournal, OperationAdded,
         OperationRecord, Page, PendingTimer, PublishRequest, PublishedRevision, Receipt, Receipted,
         ReconcileRequest, RetryAdmitted, RetryRequest, RunDetail, RunFilter, RunPageRecord,
-        RunReferences, RunSummary, SettleOutcome, SettleRequest, Settlement, SignalOutcome,
-        SignalRequest, StartRunRequest, StartedRun, StopRequest, StoppedRun, StoredBundle,
-        TimerFireOutcome, TimerPage,
+        RunReferences, RunSummary, SettleOutcome, SettleRequest, Settlement, SignalBatchRequest,
+        SignalOutcome, SignalRequest, StartRunRequest, StartedRun, StopRequest, StoppedRun,
+        StoredBundle, TimerFireOutcome, TimerPage,
     },
     runs,
     store::{Changes, WorkflowCommit, WorkflowStore, WorkflowStoreOptions},
@@ -526,6 +526,16 @@ impl WorkflowJournal {
     pub async fn record_signal(&self, request: SignalRequest) -> WorkflowResult<SignalOutcome> {
         self.write(Class::Lifecycle, move |db, _, now| {
             journal::record_signal(db, &request, now)
+        })
+        .await
+    }
+
+    pub async fn record_signal_batch(
+        &self,
+        request: SignalBatchRequest,
+    ) -> WorkflowResult<Vec<SignalOutcome>> {
+        self.write(Class::Lifecycle, move |db, _, now| {
+            journal::record_signal_batch(db, &request, now)
         })
         .await
     }

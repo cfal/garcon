@@ -640,6 +640,21 @@ pub struct SignalRequest {
     pub digest: String,
 }
 
+#[derive(Debug, Clone, PartialEq)]
+pub struct SignalBatchRequest {
+    pub run_id: String,
+    pub producer_operation_id: String,
+    pub attempt: u32,
+    pub items: Vec<SignalBatchItem>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct SignalBatchItem {
+    pub signal_id: String,
+    pub item_key: String,
+    pub data: WorkflowData,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AddItemRequest {

@@ -33,8 +33,9 @@ use garcon_stores::workflows::{
         NewOperation, NewSubscription, OpenedJournal, OperationOrigin, PinnedBundle,
         PublishRequest, Receipt, ReconcileRequest, RetryRequest, RunAttention, RunBudget,
         RunConsent, RunFilter, RunSnapshot, RunSource, RunStatus, RunTargets, RunTerminal,
-        SettleOutcome, SettleRequest, Settlement, SignalOutcome, SignalRequest, SignalSource,
-        StartRunRequest, StartedRun, StopRequest, TimerFireOutcome,
+        SettleOutcome, SettleRequest, Settlement, SignalBatchItem, SignalBatchRequest,
+        SignalOutcome, SignalRequest, SignalSource, StartRunRequest, StartedRun, StopRequest,
+        TimerFireOutcome,
     },
     store::{WORKFLOW_DATABASE_FILE, WorkflowStoreOptions},
 };
@@ -107,10 +108,13 @@ impl Harness {
     }
 
     fn start_v2(&self, launches: u32) {
+        self.start_v2_with(snapshot(launches));
+    }
+
+    fn start_v2_with(&self, mut snapshot: RunSnapshot) {
         let mut source = bundle("return 1");
         source.bundle.semantics_version = WorkflowSemanticsVersion::V2;
         source.digest = source.bundle.digest();
-        let mut snapshot = snapshot(launches);
         snapshot.evaluator_version = WorkflowSemanticsVersion::V2.as_str().into();
         snapshot.bundle_digest = source.digest.clone();
         self.block(self.journal.start_run(StartRunRequest {
@@ -1379,6 +1383,153 @@ fn timer(sequence: u32, due_at_ms: i64) -> NewOperation {
     let mut next = operation(&[], sequence, "sleep_until", WorkflowOperationKind::Timer);
     next.data = BTreeMap::from([("dueAtMs".into(), json!(due_at_ms))]);
     next
+}
+
+fn v2_signal_producer(harness: &Harness) -> String {
+    let mut snapshot = snapshot(1);
+    snapshot.program.actions.push(WorkflowAction {
+        id: "write".into(),
+        kind: WorkflowActionKind::Agent,
+        prompt: Some("Emit synthetic findings.".into()),
+        script: None,
+        settings: Default::default(),
+        choices: vec![],
+        fork_sources: vec![],
+        signals: BTreeMap::from([(
+            "finding".into(),
+            BTreeMap::from([("text".into(), WorkflowFieldType::Text)]),
+        )]),
+    });
+    harness.start_v2_with(snapshot);
+    let producer = agent(0, "write");
+    harness.commit_with(JournalCommit {
+        expected_version: harness.version(),
+        operations: vec![producer.clone()],
+        subscriptions: vec![NewSubscription {
+            producer_operation_id: producer.id.clone(),
+            signal_id: "finding".into(),
+            subscription_id: "synthetic".into(),
+        }],
+        deliveries: vec![],
+        terminal: None,
+    });
+    harness.claim(&producer.id, "signal");
+    producer.id
+}
+
+fn signal_item(item_key: impl Into<String>, text: impl Into<String>) -> SignalBatchItem {
+    SignalBatchItem {
+        signal_id: "finding".into(),
+        item_key: item_key.into(),
+        data: BTreeMap::from([("text".into(), json!(text.into()))]),
+    }
+}
+
+#[test]
+fn signal_batches_are_atomic_with_pinned_schema_and_stable_order() {
+    let workspace = tempfile::tempdir().unwrap();
+    let harness = Harness::open(workspace.path());
+    let producer = v2_signal_producer(&harness);
+    let batch = |items| {
+        harness.block(harness.journal.record_signal_batch(SignalBatchRequest {
+            run_id: RUN.into(),
+            producer_operation_id: producer.clone(),
+            attempt: 1,
+            items,
+        }))
+    };
+    let first = signal_item("first", "One");
+    let second = signal_item("second", "Two");
+    let mut invalid = second.clone();
+    invalid.data.insert("text".into(), json!(123));
+    let version = harness.version();
+    let revision = harness.journal.revision();
+    assert_eq!(
+        kind(batch(vec![first.clone(), invalid])),
+        WorkflowStoreErrorKind::Invalid
+    );
+    assert_eq!(
+        kind(batch(vec![first.clone(), signal_item("first", "Conflict")])),
+        WorkflowStoreErrorKind::Conflict
+    );
+    assert_eq!(harness.version(), version);
+    assert_eq!(harness.journal.revision(), revision);
+    assert!(
+        harness
+            .block(harness.journal.events(RUN.into(), None))
+            .unwrap()
+            .events
+            .is_empty()
+    );
+    let outcomes = batch(vec![first.clone(), first.clone(), second.clone()]).unwrap();
+    assert!(matches!(
+        outcomes.as_slice(),
+        [
+            SignalOutcome::Recorded { sequence: 1, .. },
+            SignalOutcome::Duplicate { sequence: 1, .. },
+            SignalOutcome::Recorded { sequence: 2, .. }
+        ]
+    ));
+    let version = harness.version();
+    assert!(
+        batch(vec![first.clone(), second])
+            .unwrap()
+            .iter()
+            .all(|outcome| matches!(outcome, SignalOutcome::Duplicate { .. }))
+    );
+    assert_eq!(harness.version(), version);
+    harness
+        .block(harness.journal.stop(StopRequest {
+            receipt: receipt("stop"),
+            run_id: RUN.into(),
+        }))
+        .unwrap();
+    assert_eq!(kind(batch(vec![first])), WorkflowStoreErrorKind::Conflict);
+    harness.close();
+}
+
+#[test]
+fn the_v2_producer_signal_limit_is_cumulative_across_batches_and_single_signals() {
+    let workspace = tempfile::tempdir().unwrap();
+    let harness = Harness::open(workspace.path());
+    let producer = v2_signal_producer(&harness);
+    let batch = |items| {
+        harness.block(harness.journal.record_signal_batch(SignalBatchRequest {
+            run_id: RUN.into(),
+            producer_operation_id: producer.clone(),
+            attempt: 1,
+            items,
+        }))
+    };
+    let body = "x".repeat(16 * 1024 - 11);
+    let first: Vec<_> = (0..62)
+        .map(|i| signal_item(format!("item-{i}"), body.clone()))
+        .collect();
+    assert_eq!(batch(first).unwrap().len(), 62);
+    let single = signal_item("legacy", body.clone());
+    harness
+        .block(harness.journal.record_signal(SignalRequest {
+            run_id: RUN.into(),
+            producer_operation_id: producer.clone(),
+            attempt: 1,
+            signal_id: single.signal_id,
+            item_key: single.item_key,
+            digest: workflow_data_digest(&single.data),
+            data: single.data,
+        }))
+        .unwrap();
+    let small = signal_item("small", "Fits alone");
+    let version = harness.version();
+    assert_eq!(
+        kind(batch(vec![small.clone(), signal_item("too-much", body)])),
+        WorkflowStoreErrorKind::LimitReached
+    );
+    assert_eq!(harness.version(), version);
+    assert!(matches!(
+        batch(vec![small]).unwrap().as_slice(),
+        [SignalOutcome::Recorded { sequence: 64, .. }]
+    ));
+    harness.close();
 }
 
 fn published_start(harness: &Harness) -> StartRunRequest {

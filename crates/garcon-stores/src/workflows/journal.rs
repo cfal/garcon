@@ -1,8 +1,15 @@
 use std::collections::{HashMap, HashSet};
 
-use garcon_contract::workflows::{
-    WorkflowAction, WorkflowActionKind, WorkflowCause, WorkflowDiagnostic, WorkflowOperationKind,
-    WorkflowOperationStatus, WorkflowSeverity, validate_workflow_decision, workflow_data_digest,
+use garcon_contract::{
+    garcon_workflow_signal::{
+        WORKFLOW_SIGNAL_PAYLOAD_MAX_BYTES, WORKFLOW_SIGNALS_PER_MESSAGE_MAX, is_item_key,
+        is_signal_name,
+    },
+    workflows::{
+        WorkflowAction, WorkflowActionKind, WorkflowCause, WorkflowData, WorkflowDiagnostic,
+        WorkflowOperationKind, WorkflowOperationStatus, WorkflowSeverity, check_workflow_record,
+        validate_workflow_decision, workflow_data_digest,
+    },
 };
 use rusqlite::{Connection, OptionalExtension, params};
 
@@ -15,9 +22,9 @@ use super::{
     errors::{FaultResult, conflict, invalid, limit_reached, not_found, stale_version},
     identity::{branch_key, checkpoint_id, occurrence_id, operation_id},
     limits::{
-        JOURNAL_PAGE_BYTES, JOURNAL_PAGE_ROWS, MAX_ATTEMPTS_PER_OPERATION, MAX_BRANCH_DEPTH,
-        MAX_COMMIT_ENTRIES, MAX_PENDING_BYTES, MAX_RUN_OPERATIONS, MAX_RUN_SIGNALS, PAGE_SIZE,
-        PENDING_ENTRY_BYTES,
+        JOURNAL_PAGE_BYTES, JOURNAL_PAGE_ROWS, MAX_ATTEMPT_SIGNAL_BYTES,
+        MAX_ATTEMPTS_PER_OPERATION, MAX_BRANCH_DEPTH, MAX_COMMIT_ENTRIES, MAX_PENDING_BYTES,
+        MAX_RUN_OPERATIONS, MAX_RUN_SIGNALS, PAGE_SIZE, PENDING_ENTRY_BYTES,
     },
     receipts::with_receipt,
     records::{
@@ -27,8 +34,8 @@ use super::{
         IntakeClosed, JournalCommit, JournalEvent, JournalEventKind, JournalPage, LinkedOperation,
         NewDelivery, NewOperation, OperationAdded, OperationOrigin, OperationRecord, Page,
         PendingDecision, ReconcileRequest, RetryAdmitted, RetryRequest, RunPageRecord, RunStatus,
-        RunTerminal, SettleOutcome, SettleRequest, Settlement, SignalOutcome, SignalRequest,
-        SignalSource,
+        RunTerminal, SettleOutcome, SettleRequest, Settlement, SignalBatchRequest, SignalOutcome,
+        SignalRequest, SignalSource,
     },
     runs::{OUTSTANDING_UNKNOWN, TOTAL_SCOPE, fence_pending, run_state},
     store::{
@@ -1281,35 +1288,182 @@ pub(crate) fn record_signal(
     request: &SignalRequest,
     now: &str,
 ) -> FaultResult<SignalOutcome> {
-    run_state(db, &request.run_id)?.require_admitting()?;
-    if attempt_state(
+    let (producer, v2) = live_signal_producer(
         db,
         &request.run_id,
         &request.producer_operation_id,
         request.attempt,
-    )? != AttemptStatus::Claimed
-        || operation_state(db, &request.run_id, &request.producer_operation_id)?.attempts
-            != request.attempt
+    )?;
+    let occurrence = Occurrence {
+        run_id: &request.run_id,
+        producer_operation_id: &request.producer_operation_id,
+        signal_id: &request.signal_id,
+        item_key: &request.item_key,
+        data: &request.data,
+        digest: &request.digest,
+        source: SignalSource::Attempt {
+            number: request.attempt,
+        },
+    };
+    if v2 {
+        let action = producer_signal_action(db, &request.run_id, &producer)?;
+        let bytes = signal_item_bytes(
+            &action,
+            occurrence.signal_id,
+            occurrence.item_key,
+            occurrence.data,
+        )?;
+        accept_counted_signal(db, occurrence, request.attempt, bytes, now)
+    } else {
+        accept_occurrence(db, occurrence, now)
+    }
+}
+
+fn live_signal_producer(
+    db: &Connection,
+    run_id: &str,
+    operation_id: &str,
+    attempt: u32,
+) -> FaultResult<(OperationState, bool)> {
+    let run = run_state(db, run_id)?;
+    run.require_admitting()?;
+    let producer = operation_state(db, run_id, operation_id)?;
+    if !is_launch(producer.kind)
+        || producer.status != WorkflowOperationStatus::Running
+        || producer.attempts != attempt
+        || attempt_state(db, run_id, operation_id, attempt)? != AttemptStatus::Claimed
     {
         return Err(conflict(
             "Only the producer's live attempt can emit signals.",
         ));
     }
-    accept_occurrence(
+    Ok((producer, run.v2))
+}
+
+fn producer_signal_action(
+    db: &Connection,
+    run_id: &str,
+    producer: &OperationState,
+) -> FaultResult<WorkflowAction> {
+    pinned_action(db, run_id, &producer.action_id)?
+        .filter(|action| {
+            matches!(
+                action.kind,
+                WorkflowActionKind::Agent | WorkflowActionKind::Shell
+            )
+        })
+        .ok_or_else(|| invalid("The producer is not declared in the pinned program."))
+}
+
+fn signal_item_bytes(
+    action: &WorkflowAction,
+    signal: &str,
+    key: &str,
+    data: &WorkflowData,
+) -> FaultResult<usize> {
+    if !is_signal_name(signal) || !is_item_key(key) {
+        return Err(invalid("Signal name or item key is invalid."));
+    }
+    let schema = action
+        .signals
+        .get(signal)
+        .ok_or_else(|| invalid("The pinned producer does not declare this signal."))?;
+    check_workflow_record(schema, data, "The signal payload").map_err(invalid)?;
+    let bytes = validation::data("signal payload", data)?.len();
+    if bytes > WORKFLOW_SIGNAL_PAYLOAD_MAX_BYTES {
+        return Err(limit_reached(format!(
+            "A producer signal is limited to {WORKFLOW_SIGNAL_PAYLOAD_MAX_BYTES} payload bytes."
+        )));
+    }
+    Ok(signal.len() + key.len() + bytes)
+}
+
+fn accept_counted_signal(
+    db: &Connection,
+    occurrence: Occurrence<'_>,
+    attempt: u32,
+    bytes: usize,
+    now: &str,
+) -> FaultResult<SignalOutcome> {
+    let run = occurrence.run_id;
+    let producer = occurrence.producer_operation_id;
+    let outcome = accept_occurrence(db, occurrence, now)?;
+    if matches!(outcome, SignalOutcome::Recorded { .. }) {
+        let changed = db
+            .prepare_cached(
+                "INSERT INTO workflow_attempt_signal_usage VALUES (?, ?, ?, 1, ?)
+             ON CONFLICT (run_id, operation_id, attempt) DO UPDATE SET
+               items = items + 1, bytes = bytes + excluded.bytes
+             WHERE items < ? AND bytes + excluded.bytes <= ?",
+            )?
+            .execute(params![
+                run,
+                producer,
+                attempt,
+                bytes as i64,
+                Int(MAX_RUN_SIGNALS),
+                MAX_ATTEMPT_SIGNAL_BYTES as i64
+            ])?;
+        if changed == 0 {
+            return Err(limit_reached(
+                "This producer attempt exhausted its signal budget.",
+            ));
+        }
+    }
+    Ok(outcome)
+}
+
+pub(crate) fn record_signal_batch(
+    db: &Connection,
+    request: &SignalBatchRequest,
+    now: &str,
+) -> FaultResult<Vec<SignalOutcome>> {
+    if request.items.len() > WORKFLOW_SIGNALS_PER_MESSAGE_MAX {
+        return Err(limit_reached(format!(
+            "A signal batch is limited to {WORKFLOW_SIGNALS_PER_MESSAGE_MAX} items."
+        )));
+    }
+    let (producer, v2) = live_signal_producer(
         db,
-        Occurrence {
-            run_id: &request.run_id,
-            producer_operation_id: &request.producer_operation_id,
-            signal_id: &request.signal_id,
-            item_key: &request.item_key,
-            data: &request.data,
-            digest: &request.digest,
-            source: SignalSource::Attempt {
-                number: request.attempt,
-            },
-        },
-        now,
-    )
+        &request.run_id,
+        &request.producer_operation_id,
+        request.attempt,
+    )?;
+    if !v2 {
+        return Err(invalid("Signal batches require workflow semantics v2."));
+    }
+    let action = producer_signal_action(db, &request.run_id, &producer)?;
+    let mut total_bytes = 0;
+    request
+        .items
+        .iter()
+        .map(|item| {
+            let bytes = signal_item_bytes(&action, &item.signal_id, &item.item_key, &item.data)?;
+            total_bytes += bytes;
+            if total_bytes > MAX_ATTEMPT_SIGNAL_BYTES {
+                return Err(limit_reached(
+                    "The signal batch exceeds the producer byte limit.",
+                ));
+            }
+            accept_counted_signal(
+                db,
+                Occurrence {
+                    run_id: &request.run_id,
+                    producer_operation_id: &request.producer_operation_id,
+                    signal_id: &item.signal_id,
+                    item_key: &item.item_key,
+                    data: &item.data,
+                    digest: &workflow_data_digest(&item.data),
+                    source: SignalSource::Attempt {
+                        number: request.attempt,
+                    },
+                },
+                request.attempt,
+                bytes,
+                now,
+            )
+        })
+        .collect()
 }
 
 pub(crate) fn add_item(

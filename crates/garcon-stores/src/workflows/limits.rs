@@ -7,6 +7,7 @@ pub const MAX_PAYLOAD_BYTES: usize = 256 * 1024;
 pub const MAX_RUN_JOURNAL_BYTES: u64 = 16 * 1024 * 1024;
 pub const MAX_RUN_OPERATIONS: u64 = 4_096;
 pub const MAX_RUN_SIGNALS: u64 = 1_024;
+pub const MAX_ATTEMPT_SIGNAL_BYTES: usize = 1024 * 1024;
 pub const MAX_BRANCH_DEPTH: usize = 32;
 pub const MAX_COMMIT_ENTRIES: usize = 256;
 pub const MAX_ATTEMPTS_PER_OPERATION: u32 = 32;
