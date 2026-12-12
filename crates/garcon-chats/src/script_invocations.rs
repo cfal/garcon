@@ -1,0 +1,425 @@
+use std::{
+    cell::{Cell, RefCell},
+    collections::{HashMap, VecDeque},
+    rc::Rc,
+    time::Duration,
+};
+
+use async_trait::async_trait;
+use garcon_base::{
+    log::{Logger, create_logger},
+    panic_containment::contain_future,
+};
+use garcon_contract::{
+    script::{
+        SCRIPT_MAX_CALLS, SCRIPT_MAX_PREFIX_BYTES, SCRIPT_MAX_SOURCE_BYTES, SCRIPT_MAX_STEP_BYTES,
+        SCRIPT_MAX_VALUE_BYTES, SCRIPT_VERSION, ScriptAnswer, ScriptCall, ScriptCallResult,
+        ScriptErrorCode, ScriptOutcome, ScriptProfile, ScriptReturn, ScriptStepReply,
+        ScriptStepRequest, script_fits_encoded,
+    },
+    script_frame::ScriptFrameError,
+    script_result::{
+        MAX_SCRIPT_DIAGNOSTIC_BYTES, ScriptErrorPhase, ScriptPersistStatus, ScriptResultEnvelope,
+        ScriptResultError,
+    },
+};
+use garcon_interface::resources::{AgentResourceScope, ExecutorCallOptions, ExecutorResult};
+use garcon_ledger::{contracts::TranscriptViewId, store::LedgerKey};
+use tokio::time::{Instant, timeout_at};
+use tokio_util::{sync::CancellationToken, task::TaskTracker};
+
+const MAX_CHAT_REQUESTS: usize = 8;
+const MAX_REQUESTS: usize = 128;
+const INVOCATION_TIMEOUT: Duration = Duration::from_secs(20);
+const STEP_TIMEOUT: Duration = Duration::from_secs(10);
+
+#[derive(Debug, Clone)]
+pub struct ScriptInvocationOrigin {
+    pub ledger_key: LedgerKey,
+    pub view_id: TranscriptViewId,
+    pub run_id: String,
+    pub ownership_epoch: String,
+    pub scope: AgentResourceScope,
+}
+
+#[derive(Debug, Clone)]
+pub struct ScriptInvocation {
+    pub origin: ScriptInvocationOrigin,
+    pub ordinal: u64,
+    pub at: String,
+    pub source: Result<String, ScriptFrameError>,
+}
+
+#[async_trait(?Send)]
+pub trait ScriptInvocationPorts {
+    fn is_current(&self, origin: &ScriptInvocationOrigin) -> bool;
+
+    async fn step(
+        &self,
+        origin: &ScriptInvocationOrigin,
+        request: ScriptStepRequest,
+        options: ExecutorCallOptions,
+    ) -> ExecutorResult<ScriptStepReply>;
+
+    async fn finish(
+        &self,
+        invocation: &ScriptInvocation,
+        result: ScriptResultEnvelope,
+        signal: &CancellationToken,
+    ) -> ExecutorResult<()>;
+}
+
+struct Pending {
+    invocation: ScriptInvocation,
+    deadline: Instant,
+}
+
+#[derive(Default)]
+struct ChatFifo {
+    pending: VecDeque<Pending>,
+    active: Option<(String, CancellationToken)>,
+}
+
+pub struct ScriptInvocations {
+    chats: RefCell<HashMap<String, ChatFifo>>,
+    count: Cell<usize>,
+    closed: Cell<bool>,
+    tasks: TaskTracker,
+    ports: Rc<dyn ScriptInvocationPorts>,
+}
+
+impl ScriptInvocations {
+    pub fn new(ports: Rc<dyn ScriptInvocationPorts>) -> Rc<Self> {
+        Rc::new(Self {
+            chats: RefCell::default(),
+            count: Cell::default(),
+            closed: Cell::default(),
+            tasks: TaskTracker::new(),
+            ports,
+        })
+    }
+
+    pub fn enqueue(
+        self: &Rc<Self>,
+        origin: &ScriptInvocationOrigin,
+        ordinal: u64,
+        at: &str,
+        source: Result<&str, ScriptFrameError>,
+    ) -> bool {
+        if self.closed.get() || self.count.get() >= MAX_REQUESTS || !self.ports.is_current(origin) {
+            return false;
+        }
+        let chat = origin.ledger_key.chat_id();
+        let mut chats = self.chats.borrow_mut();
+        let spawn = !chats.contains_key(chat);
+        let fifo = chats.entry(chat.to_owned()).or_default();
+        if fifo.pending.len() + usize::from(fifo.active.is_some()) >= MAX_CHAT_REQUESTS {
+            return false;
+        }
+        let source = source.and_then(|value| {
+            if value.len() > SCRIPT_MAX_SOURCE_BYTES {
+                return Err(ScriptFrameError::TooLarge);
+            }
+            Ok(value.to_owned())
+        });
+        fifo.pending.push_back(Pending {
+            invocation: ScriptInvocation {
+                origin: origin.clone(),
+                ordinal,
+                at: at.to_owned(),
+                source,
+            },
+            deadline: Instant::now() + INVOCATION_TIMEOUT,
+        });
+        self.count.set(self.count.get() + 1);
+        drop(chats);
+        if spawn {
+            let owner = self.clone();
+            let chat = chat.to_owned();
+            self.tasks
+                .spawn_local(async move { owner.run_chat(&chat).await });
+        }
+        true
+    }
+
+    pub fn discard_source(&self, chat: &str) {
+        self.discard(chat, None);
+    }
+
+    pub fn discard_run(&self, chat: &str, run: &str) {
+        self.discard(chat, Some(run));
+    }
+
+    fn discard(&self, chat: &str, run: Option<&str>) {
+        let mut chats = self.chats.borrow_mut();
+        let Some(fifo) = chats.get_mut(chat) else {
+            return;
+        };
+        let before = fifo.pending.len();
+        fifo.pending
+            .retain(|item| run.is_some_and(|run| item.invocation.origin.run_id != run));
+        self.count
+            .set(self.count.get() - (before - fifo.pending.len()));
+        if let Some((active, token)) = &fifo.active
+            && run.is_none_or(|run| run == active)
+        {
+            token.cancel();
+        }
+    }
+
+    pub fn shutdown(&self) {
+        self.closed.set(true);
+        let mut count = 0;
+        for fifo in self.chats.borrow_mut().values_mut() {
+            fifo.pending.clear();
+            if let Some((_, signal)) = &fifo.active {
+                signal.cancel();
+                count += 1;
+            }
+        }
+        self.count.set(count);
+        self.tasks.close();
+    }
+
+    pub async fn drain(&self) {
+        self.tasks.wait().await;
+    }
+
+    async fn run_chat(&self, chat: &str) {
+        loop {
+            let (pending, signal) = {
+                let mut chats = self.chats.borrow_mut();
+                let fifo = chats.get_mut(chat).expect("registered script worker");
+                let Some(pending) = fifo.pending.pop_front() else {
+                    chats.remove(chat);
+                    return;
+                };
+                let signal = CancellationToken::new();
+                fifo.active = Some((pending.invocation.origin.run_id.clone(), signal.clone()));
+                (pending, signal)
+            };
+            let result = contain_future("chat.script", self.run_one(pending, &signal)).await;
+            signal.cancel();
+            let logger = create_logger("chat:script");
+            match result {
+                Ok(Ok(())) => {}
+                Ok(Err(_)) => logger.warn("Script result could not be recorded or delivered."),
+                Err(report) => report.log(&logger, "Script invocation stopped."),
+            }
+            self.chats
+                .borrow_mut()
+                .get_mut(chat)
+                .expect("registered script worker")
+                .active = None;
+            self.count.set(self.count.get() - 1);
+        }
+    }
+
+    async fn run_one(&self, pending: Pending, signal: &CancellationToken) -> ExecutorResult<()> {
+        let Pending {
+            invocation,
+            deadline,
+        } = pending;
+        let origin = &invocation.origin;
+        let current = || !signal.is_cancelled() && self.ports.is_current(origin);
+        if !current() {
+            return Ok(());
+        }
+        let result = match invocation.source.as_deref() {
+            Ok(source) => self.evaluate(origin, source, signal, deadline).await,
+            Err(error) => Err(diagnostic(
+                ScriptErrorPhase::Frame,
+                error.code(),
+                error.message(),
+            )),
+        };
+        if !current() {
+            return Ok(());
+        }
+        let view = origin.view_id.to_string();
+        let ordinal = invocation.ordinal;
+        let result = match result {
+            Ok(value) => {
+                ScriptResultEnvelope::success(view, ordinal, value, ScriptPersistStatus::Unchanged)
+            }
+            Err(error) => {
+                ScriptResultEnvelope::failure(view, ordinal, error, ScriptPersistStatus::Unchanged)
+            }
+        };
+        self.ports.finish(&invocation, result, signal).await
+    }
+
+    async fn evaluate(
+        &self,
+        origin: &ScriptInvocationOrigin,
+        source: &str,
+        signal: &CancellationToken,
+        deadline: Instant,
+    ) -> Result<ScriptReturn, ScriptResultError> {
+        let mut request = ScriptStepRequest {
+            version: SCRIPT_VERSION,
+            source: source.to_owned(),
+            profile: ScriptProfile::Interactive {
+                persist: None,
+                args: None,
+            },
+            answers: Vec::new(),
+        };
+        loop {
+            if signal.is_cancelled() || !self.ports.is_current(origin) {
+                return Err(diagnostic(
+                    ScriptErrorPhase::Transport,
+                    "CANCELLED",
+                    "The script origin changed.",
+                ));
+            }
+            if Instant::now() >= deadline {
+                return Err(deadline_error());
+            }
+            if !script_fits_encoded(&request.answers, SCRIPT_MAX_PREFIX_BYTES)
+                || !script_fits_encoded(&request, SCRIPT_MAX_STEP_BYTES)
+            {
+                return Err(diagnostic(
+                    ScriptErrorPhase::Limit,
+                    "SCRIPT_TOO_LARGE",
+                    "The script request exceeds its size limit.",
+                ));
+            }
+            let step_deadline = deadline.min(Instant::now() + STEP_TIMEOUT);
+            let step_signal = signal.child_token();
+            let guard = step_signal.clone().drop_guard();
+            let step = self.ports.step(
+                origin,
+                request.clone(),
+                ExecutorCallOptions {
+                    signal: Some(step_signal),
+                    timeout_ms: Some(
+                        step_deadline
+                            .saturating_duration_since(Instant::now())
+                            .as_secs_f64()
+                            * 1000.0,
+                    ),
+                    dispatch_deadline: None,
+                },
+            );
+            let reply = tokio::select! {
+                biased;
+                () = signal.cancelled() => return Err(diagnostic(ScriptErrorPhase::Transport, "CANCELLED", "The script was cancelled.")),
+                result = timeout_at(step_deadline, step) => result.map_err(|_| deadline_error())?
+                    .map_err(|_| diagnostic(ScriptErrorPhase::Transport, "STEP_UNAVAILABLE", "The originating executor could not evaluate the script."))?,
+            };
+            drop(guard);
+            if signal.is_cancelled() || !self.ports.is_current(origin) {
+                return Err(diagnostic(
+                    ScriptErrorPhase::Transport,
+                    "CANCELLED",
+                    "The script origin changed.",
+                ));
+            }
+            if !script_fits_encoded(&reply, SCRIPT_MAX_STEP_BYTES) {
+                return Err(invalid_reply());
+            }
+            match reply {
+                ScriptStepReply::Need { index, call } => {
+                    if index as usize != request.answers.len()
+                        || (index as usize) >= SCRIPT_MAX_CALLS
+                    {
+                        return Err(invalid_reply());
+                    }
+                    let digest = call.digest().map_err(|_| invalid_reply())?;
+                    let answer = match call {
+                        ScriptCall::ChatId => ScriptCallResult::ChatId {
+                            chat_id: origin.ledger_key.chat_id().to_owned(),
+                        },
+                    };
+                    request.answers.push(ScriptAnswer {
+                        index,
+                        call_digest: digest,
+                        outcome: ScriptOutcome::Success(answer),
+                    });
+                }
+                ScriptStepReply::Done {
+                    result,
+                    persist: None,
+                } => {
+                    if let ScriptReturn::Value(value) = &result
+                        && (!value.depth_is_valid(0)
+                            || !script_fits_encoded(value, SCRIPT_MAX_VALUE_BYTES))
+                    {
+                        return Err(invalid_reply());
+                    }
+                    return Ok(result);
+                }
+                ScriptStepReply::Failed {
+                    code,
+                    line,
+                    message,
+                } => {
+                    if line == Some(0)
+                        || message.is_empty()
+                        || message.len() > MAX_SCRIPT_DIAGNOSTIC_BYTES
+                    {
+                        return Err(invalid_reply());
+                    }
+                    return Err(step_failure(code, line));
+                }
+                ScriptStepReply::Emitted { .. } | ScriptStepReply::Done { .. } => {
+                    return Err(invalid_reply());
+                }
+            }
+        }
+    }
+}
+
+fn diagnostic(phase: ScriptErrorPhase, code: &str, message: &str) -> ScriptResultError {
+    ScriptResultError {
+        phase,
+        code: code.to_owned(),
+        message: message.to_owned(),
+        line: None,
+        call_index: None,
+        function: None,
+    }
+}
+
+fn invalid_reply() -> ScriptResultError {
+    diagnostic(
+        ScriptErrorPhase::Transport,
+        "INVALID_STEP_REPLY",
+        "The executor returned an invalid script step.",
+    )
+}
+
+fn deadline_error() -> ScriptResultError {
+    diagnostic(
+        ScriptErrorPhase::Limit,
+        "DEADLINE_EXCEEDED",
+        "The script exceeded its deadline.",
+    )
+}
+
+fn step_failure(code: ScriptErrorCode, line: Option<u32>) -> ScriptResultError {
+    use ScriptErrorPhase::*;
+    let (phase, message) = match code {
+        ScriptErrorCode::LuaSyntax => (Compile, "Lua could not compile the script."),
+        ScriptErrorCode::LuaRuntime => (Runtime, "Lua failed while running the script."),
+        ScriptErrorCode::ResultArity => (Result, "Return at most one value."),
+        ScriptErrorCode::InvalidResult | ScriptErrorCode::ResultTooLarge => {
+            (Result, "The return value is invalid or too large.")
+        }
+        ScriptErrorCode::InstructionLimit
+        | ScriptErrorCode::MemoryLimit
+        | ScriptErrorCode::DepthLimit
+        | ScriptErrorCode::DeadlineExceeded => (Limit, "The script exceeded an evaluation limit."),
+        _ => (Transport, "The executor did not complete the script."),
+    };
+    let code = serde_json::to_value(code)
+        .ok()
+        .and_then(|value| value.as_str().map(str::to_owned));
+    let mut error = diagnostic(phase, code.as_deref().unwrap_or("STEP_FAILED"), message);
+    error.line = line;
+    error
+}
+
+#[cfg(test)]
+mod tests;
