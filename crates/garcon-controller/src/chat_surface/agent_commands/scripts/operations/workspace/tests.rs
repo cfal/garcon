@@ -1,15 +1,19 @@
 use std::{cell::Cell, error::Error, time::Duration};
 
-use garcon_base::log::create_agent_logger;
+use garcon_base::{domain_error::DomainError, log::create_agent_logger};
 use garcon_chats::{
     chat_list_projector::{ChatListProjectorDeps, ChatListSettings},
-    metadata_store::{
-        ExistingTranscriptPreview, MetadataIndex, MetadataIndexOptions, MetadataTranscriptSource,
-    },
+    metadata_store::{ExistingTranscriptPreview, MetadataIndex, MetadataTranscriptSource},
     registry_contracts::ChatRegistryEntry,
+    store::NewChatRegistryEntry,
+    workspace_reads::NormalizedChatSearchRequest,
 };
 use garcon_contract::{
-    chat_search::ChatSearchSort,
+    chat_search::{
+        ChatSearchFailedChat, ChatSearchFailureRecovery, ChatSearchFailureStage,
+        ChatSearchIndexStatus, ChatSearchPage, ChatSearchResult, ChatSearchResultMode,
+        ChatSearchSort, TranscriptSearchQueryStatsV1, TranscriptSearchStatusV1,
+    },
     script_permissions::{EffectiveScriptRule, ScriptPermissionValue, ScriptTurnProfile},
 };
 use garcon_js::clock::ManualClock;
@@ -28,6 +32,12 @@ use crate::{
 };
 
 use super::*;
+
+const SOURCE: &str = "1796000000000500";
+const CHILD: &str = "1796000000000501";
+const OTHER: &str = "1796000000000502";
+const FAILED: &str = "1796000000000503";
+const REMOTE: &str = "00000000-0000-4000-8000-000000000007";
 
 struct EmptyWorkspace;
 
@@ -66,13 +76,14 @@ impl TranscriptSearchAdoption for EmptyWorkspace {
     }
 }
 
-async fn search_authority(
+async fn workspace_authority(
     rule: Rc<Cell<ScriptPermissionValue>>,
-    request: &SearchTranscriptsRequest,
+    key: ScriptPermissionKey,
+    request: &impl serde::Serialize,
     signal: &CancellationToken,
 ) -> Result<Authorized, ScriptPolicyError> {
     let origin = ScriptOrigin {
-        chat_id: ChatId::parse_str("1796000000000500").unwrap(),
+        chat_id: ChatId::parse_str(SOURCE).unwrap(),
         transcript_view_id: "source-view".into(),
         agent_ownership_epoch: "source-owner".into(),
         executor_id: "local".into(),
@@ -80,7 +91,6 @@ async fn search_authority(
         profile: ScriptTurnProfile::Interactive,
         legacy: false,
     };
-    let key = ScriptPermissionKey::SearchTranscripts;
     let approvals = Rc::new(ScriptApprovalBroker::new(
         Rc::new(move |_| {
             Some(CurrentScriptPolicy {
@@ -111,7 +121,7 @@ async fn search_authority(
         exact_digest: digest(request).unwrap(),
         session_scope_digest: None,
         presentation: ScriptApprovalPresentation {
-            summary: "Search synthetic transcripts".into(),
+            summary: "Read synthetic workspace data".into(),
             details: vec![],
         },
     };
@@ -135,6 +145,30 @@ async fn search_authority(
     })
 }
 
+async fn empty_projector(registry: &Rc<ChatRegistry>) -> ChatListProjector {
+    let empty = Rc::new(EmptyWorkspace);
+    ChatListProjector::new(ChatListProjectorDeps {
+        registry: registry.clone(),
+        settings: empty.clone(),
+        metadata: MetadataIndex::open(registry.clone(), empty, Default::default()).await,
+        processing_phase: Rc::new(|_| None),
+        has_pending_user_action: Rc::new(|_| false),
+        can_reload_from_native_history: Rc::new(|_, _| false),
+    })
+}
+
+fn add_chat(registry: &Rc<ChatRegistry>, id: &str, parent: Option<&str>) {
+    let mut entry = NewChatRegistryEntry::new(
+        ChatId::parse_str(id).unwrap(),
+        "claude".into(),
+        "synthetic-model".into(),
+        "/synthetic".into(),
+        Default::default(),
+    );
+    entry.entry.parent_chat_id = parent.map(|parent| ChatId::parse_str(parent).unwrap());
+    assert!(registry.add_chat(entry).unwrap());
+}
+
 #[tokio::test]
 async fn authorized_search_reports_disabled_or_safe_validation_but_denial_hides_both() {
     tokio::task::LocalSet::new()
@@ -148,17 +182,7 @@ async fn authorized_search_reports_disabled_or_safe_validation_but_denial_hides_
                 )
                 .unwrap(),
             );
-            let empty = Rc::new(EmptyWorkspace);
-            let metadata =
-                MetadataIndex::open(registry.clone(), empty.clone(), Default::default()).await;
-            let projector = ChatListProjector::new(ChatListProjectorDeps {
-                registry: registry.clone(),
-                settings: empty.clone(),
-                metadata,
-                processing_phase: Rc::new(|_| None),
-                has_pending_user_action: Rc::new(|_| false),
-                can_reload_from_native_history: Rc::new(|_, _| false),
-            });
+            let projector = empty_projector(&registry).await;
             let logger = create_agent_logger("script-search-test");
             let search = TranscriptSearchController::new(TranscriptSearchControllerDeps {
                 list_chat_ids: Rc::new(Vec::new),
@@ -168,7 +192,7 @@ async fn authorized_search_reports_disabled_or_safe_validation_but_denial_hides_
                     Default::default(),
                 )),
                 store: store.clone(),
-                adoption: empty,
+                adoption: Rc::new(EmptyWorkspace),
                 service: TranscriptSearchService::new(TranscriptSearchServiceOptions {
                     workspace_directory: root.path().into(),
                     logger: logger.clone(),
@@ -193,19 +217,20 @@ async fn authorized_search_reports_disabled_or_safe_validation_but_denial_hides_
                     snippet_limit: 1,
                 };
                 let rule = Rc::new(Cell::new(ScriptPermissionValue::Deny));
+                let key = ScriptPermissionKey::SearchTranscripts;
                 assert!(matches!(
-                    search_authority(rule.clone(), &request, &signal).await,
+                    workspace_authority(rule.clone(), key, &request, &signal).await,
                     Err(ScriptPolicyError::PermissionDenied)
                 ));
                 rule.set(ScriptPermissionValue::Allow);
-                let authorized = search_authority(rule.clone(), &request, &signal)
+                let authorized = workspace_authority(rule.clone(), key, &request, &signal)
                     .await
                     .unwrap();
                 authorized.admit().unwrap();
                 let outcome = run_search(
                     &authorized,
                     0,
-                    (&registry, &projector, search.as_ref()),
+                    (&registry, &projector, search.clone()),
                     &request,
                     &signal,
                 )
@@ -216,10 +241,14 @@ async fn authorized_search_reports_disabled_or_safe_validation_but_denial_hides_
                 assert!(!error.message.contains(invalid));
                 let disclose = outcome.disclosure.unwrap();
                 assert!(disclose());
+                if !registry.has_chat(OTHER) {
+                    add_chat(&registry, OTHER, None);
+                    assert!(disclose());
+                }
                 rule.set(ScriptPermissionValue::Deny);
                 assert!(!disclose());
                 rule.set(ScriptPermissionValue::Allow);
-                let revoked = search_authority(rule.clone(), &request, &signal)
+                let revoked = workspace_authority(rule.clone(), key, &request, &signal)
                     .await
                     .unwrap();
                 revoked.admit().unwrap();
@@ -227,7 +256,7 @@ async fn authorized_search_reports_disabled_or_safe_validation_but_denial_hides_
                 let outcome = run_search(
                     &revoked,
                     0,
-                    (&registry, &projector, search.as_ref()),
+                    (&registry, &projector, search.clone()),
                     &request,
                     &signal,
                 )
@@ -235,7 +264,201 @@ async fn authorized_search_reports_disabled_or_safe_validation_but_denial_hides_
                 assert!(matches!(outcome, Err(error) if error.code == "WORKSPACE_READ_REFUSED"));
             }
             drop(search);
+            registry.drain().await;
             store.close_for_test().await.unwrap();
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn children_snapshot_survives_new_registrations_but_revokes_on_parent_or_policy_loss() {
+    tokio::task::LocalSet::new().run_until(async {
+        let root = tempfile::tempdir().unwrap();
+        let registry = ChatRegistry::open(root.path()).await.unwrap();
+        add_chat(&registry, SOURCE, None);
+        let projector = empty_projector(&registry).await;
+        let signal = CancellationToken::new();
+        let rule = Rc::new(Cell::new(ScriptPermissionValue::Allow));
+        let request = ListChatsRequest { filter: Some(format!("parent:{SOURCE}")), offset: 0, limit: 10 };
+        let query = async || {
+            let authority = workspace_authority(rule.clone(), ScriptPermissionKey::Children, &request, &signal).await.unwrap();
+            authority.admit().unwrap();
+            run_list(&authority, 0, (&registry, &projector), &request, Some(SOURCE), &signal).await.unwrap()
+        };
+
+        let prior = query().await;
+        assert!(matches!(prior.answer, Ok(ScriptCallResult::Children(page)) if page.items.is_empty()));
+        let prior = prior.disclosure.unwrap();
+        let revision = registry.ownership_revision();
+        add_chat(&registry, CHILD, Some(SOURCE));
+        assert_ne!(registry.ownership_revision(), revision);
+        assert!(prior());
+
+        let current = query().await;
+        assert!(matches!(current.answer, Ok(ScriptCallResult::Children(page)) if page.items.len() == 1 && page.items[0].chat_id.as_str() == CHILD));
+        let current = current.disclosure.unwrap();
+        add_chat(&registry, OTHER, Some(SOURCE));
+        assert!(current());
+        registry.set_delegation_parent_phased(CHILD, None).await.unwrap().unwrap();
+        assert!(!current());
+        assert!(prior());
+        rule.set(ScriptPermissionValue::Deny);
+        assert!(!prior());
+        registry.drain().await;
+    }).await;
+}
+
+#[tokio::test]
+async fn list_snapshot_ignores_unrelated_registration_but_not_returned_owner_aba() {
+    tokio::task::LocalSet::new().run_until(async {
+        let root = tempfile::tempdir().unwrap();
+        let registry = ChatRegistry::open(root.path()).await.unwrap();
+        add_chat(&registry, CHILD, None);
+        let projector = empty_projector(&registry).await;
+        let signal = CancellationToken::new();
+        let rule = Rc::new(Cell::new(ScriptPermissionValue::Allow));
+        let request = ListChatsRequest { filter: Some(format!("id:{CHILD}")), offset: 0, limit: 1 };
+        let authority = workspace_authority(rule, ScriptPermissionKey::ListChats, &request, &signal).await.unwrap();
+        authority.admit().unwrap();
+        let outcome = run_list(&authority, 0, (&registry, &projector), &request, None, &signal).await.unwrap();
+        assert!(matches!(outcome.answer, Ok(ScriptCallResult::ListChats(page)) if page.items.len() == 1 && page.items[0].chat_id.as_str() == CHILD));
+        let disclose = outcome.disclosure.unwrap();
+        add_chat(&registry, OTHER, None);
+        assert!(disclose());
+        for executor in [REMOTE, "local"] {
+            registry.install_agent_ownership(CHILD, Some(executor.into()), "/synthetic".into(), Default::default()).await.unwrap().unwrap();
+            assert!(!disclose());
+        }
+        registry.drain().await;
+    }).await;
+}
+
+struct IndexedPage {
+    view_current: Cell<bool>,
+}
+
+#[async_trait::async_trait(?Send)]
+impl ChatSearchDep for IndexedPage {
+    fn validate_result_view(&self, chat_id: &str, view: &str) -> ExecutorResult<bool> {
+        Ok(chat_id == CHILD && view == "indexed-view" && self.view_current.get())
+    }
+
+    fn status(&self) -> TranscriptSearchStatusV1 {
+        panic!("Search status is not part of a workspace read")
+    }
+
+    fn query_stats(&self) -> TranscriptSearchQueryStatsV1 {
+        panic!("Query stats are not part of a workspace read")
+    }
+
+    async fn search(
+        &self,
+        request: &NormalizedChatSearchRequest,
+        ids: &[String],
+        _: &CancellationToken,
+    ) -> ExecutorResult<ChatSearchResponse> {
+        assert!(ids.iter().any(|id| id == CHILD));
+        assert!(ids.iter().any(|id| id == FAILED));
+        Ok(ChatSearchResponse {
+            query: request.query.clone(),
+            mode: ChatSearchResultMode::Page,
+            snippet_limit: garcon_js::Number(1.0),
+            results: vec![ChatSearchResult {
+                chat_id: CHILD.into(),
+                transcript_view_id: "indexed-view".into(),
+                score: garcon_js::Number(1.0),
+                matched_message_count: 1,
+                snippets: vec![],
+            }],
+            page: ChatSearchPage {
+                offset: 0,
+                limit: 1,
+                total: 1,
+                has_more: false,
+                next_offset: None,
+            },
+            index: ChatSearchIndexStatus {
+                indexed_chat_count: 1,
+                pending_chat_count: 0,
+                failed_chat_count: 1,
+                unindexed_chat_count: 0,
+                unsupported_chat_count: 0,
+                results_truncated: false,
+                failed_chats: vec![ChatSearchFailedChat {
+                    chat_id: FAILED.into(),
+                    transcript_view_id: None,
+                    stage: ChatSearchFailureStage::Ledger,
+                    error_code: "LEDGER_FENCED".into(),
+                    indexed_through_ordinal: None,
+                    target_through_ordinal: None,
+                    recovery: ChatSearchFailureRecovery::SourceRequired,
+                }],
+                failed_chats_omitted_count: 0,
+            },
+            removed_stale_result_count: 0,
+        })
+    }
+}
+
+#[tokio::test]
+async fn search_snapshot_tracks_returned_view_and_failure_owner_not_global_registry() {
+    tokio::task::LocalSet::new().run_until(async {
+        let root = tempfile::tempdir().unwrap();
+        let registry = ChatRegistry::open(root.path()).await.unwrap();
+        add_chat(&registry, FAILED, None);
+        add_chat(&registry, CHILD, None);
+        let projector = empty_projector(&registry).await;
+        let signal = CancellationToken::new();
+        let rule = Rc::new(Cell::new(ScriptPermissionValue::Allow));
+        let request = SearchTranscriptsRequest {
+            query: "synthetic".into(), filter: None, sort: ChatSearchSort::Relevance,
+            offset: 0, limit: 1, snippet_limit: 1,
+        };
+        let authority = workspace_authority(rule, ScriptPermissionKey::SearchTranscripts, &request, &signal).await.unwrap();
+        authority.admit().unwrap();
+        let index = Rc::new(IndexedPage { view_current: Cell::new(true) });
+        let outcome = run_search(&authority, 0, (&registry, &projector, index.clone()), &request, &signal).await.unwrap();
+        assert!(matches!(outcome.answer, Ok(ScriptCallResult::SearchTranscripts(page)) if page.results.len() == 1 && page.index.failed_chats.len() == 1));
+        let disclose = outcome.disclosure.unwrap();
+        add_chat(&registry, OTHER, None);
+        assert!(disclose());
+        index.view_current.set(false);
+        assert!(!disclose());
+        index.view_current.set(true);
+        assert!(disclose());
+        registry.install_agent_ownership(FAILED, Some(REMOTE.into()), "/synthetic".into(), Default::default()).await.unwrap().unwrap();
+        assert!(!disclose());
+        registry.drain().await;
+    }).await;
+}
+
+#[tokio::test]
+async fn registry_drift_during_read_still_masks_typed_domain_errors() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let registry = ChatRegistry::open(root.path()).await.unwrap();
+            let signal = CancellationToken::new();
+            let rule = Rc::new(Cell::new(ScriptPermissionValue::Allow));
+            let authorized =
+                workspace_authority(rule, ScriptPermissionKey::ListChats, &(), &signal)
+                    .await
+                    .unwrap();
+            authorized.admit().unwrap();
+            let outcome = authorized
+                .run_registry_read(
+                    0,
+                    &registry,
+                    async {
+                        tokio::task::yield_now().await;
+                        add_chat(&registry, OTHER, None);
+                        Err(DomainError::new_validation("synthetic invalid input").into())
+                    },
+                    |page: ListChatsPage| bind_list(registry.clone(), page, None),
+                )
+                .await;
+            assert!(matches!(outcome, Err(error) if error.code == "WORKSPACE_READ_REFUSED"));
+            registry.drain().await;
         })
         .await;
 }

@@ -8,14 +8,15 @@ use garcon_chats::{
         schedule,
         tickets::{self, TicketOperationError, TicketOperationSource},
     },
-    store::ChatRegistry,
+    store::{ChatOwnership, ChatRegistry},
     workspace_reads::{self, ChatListAccess, ChatSearchDep},
 };
 use garcon_contract::{
+    chat_search::ChatSearchResponse,
     error_codes::ErrorCode,
     script::ScriptSchedule,
     ticket_commands::{MarkupTicketMutationPayload, TicketMutationPayload, TicketReadPayload},
-    workspace_reads::{ListChatsRequest, SearchTranscriptsRequest},
+    workspace_reads::{ListChatsPage, ListChatsRequest, SearchTranscriptsRequest},
 };
 use tokio_util::sync::CancellationToken;
 
@@ -63,6 +64,19 @@ impl Authorized {
     where
         F: Future<Output = ExecutorResult<ScriptCallResult>>,
     {
+        let (result, disclosure) = self.read_checked(index, target_current, read).await?;
+        Ok(read_outcome(index, result, disclosure))
+    }
+
+    async fn read_checked<T, F>(
+        &self,
+        index: u32,
+        target_current: ScriptDisclosureGuard,
+        read: impl FnOnce(ScriptDisclosureGuard) -> F,
+    ) -> Result<(ExecutorResult<T>, ScriptDisclosureGuard), ScriptResultError>
+    where
+        F: Future<Output = ExecutorResult<T>>,
+    {
         let refused = || read_error(index);
         let proof = self.proof.take().ok_or_else(refused)?;
         let source_current = self.check.clone();
@@ -78,31 +92,188 @@ impl Authorized {
         if !current() {
             return Err(refused());
         }
-        Ok(ScriptHostOutcome {
-            answer: result.map_err(|error| read_domain_error(index, error.as_ref())),
-            disclosure: Some(disclosure),
-            after_result: None,
-            effect: None,
+        Ok((result, disclosure))
+    }
+
+    async fn run_registry_read<T>(
+        &self,
+        index: u32,
+        registry: &ChatRegistry,
+        read: impl Future<Output = ExecutorResult<T>>,
+        bind: impl FnOnce(T) -> ExecutorResult<(ScriptCallResult, ScriptDisclosureGuard)>,
+    ) -> Result<ScriptHostOutcome, ScriptResultError> {
+        let revision = registry.ownership_revision();
+        let (result, source) = self.read_checked(index, Rc::new(|| true), |_| read).await?;
+        if registry.ownership_revision() != revision {
+            return Err(read_error(index));
+        }
+        let (result, disclosure) = match result {
+            Ok(page) => {
+                let (answer, targets) = bind(page).map_err(|_| read_error(index))?;
+                let disclosure: ScriptDisclosureGuard = Rc::new(move || source() && targets());
+                (Ok(answer), disclosure)
+            }
+            Err(error) => (Err(error), source),
+        };
+        if !disclosure() {
+            return Err(read_error(index));
+        }
+        Ok(read_outcome(index, result, disclosure))
+    }
+}
+
+struct ReturnedChat {
+    id: String,
+    executor_id: String,
+    ownership: ChatOwnership,
+    epoch: String,
+}
+
+impl ReturnedChat {
+    fn capture(
+        registry: &ChatRegistry,
+        id: &str,
+        executor_id: Option<&str>,
+    ) -> ExecutorResult<Self> {
+        let current = registry.script_policy(id).ok_or(LockAborted)?;
+        if executor_id.is_some_and(|expected| expected != current.executor_id) {
+            return Err(LockAborted.into());
+        }
+        Ok(Self {
+            id: id.into(),
+            ownership: registry
+                .chat_ownership(id, &current.executor_id)
+                .ok_or(LockAborted)?,
+            executor_id: current.executor_id,
+            epoch: current.agent_ownership_epoch,
+        })
+    }
+
+    fn is_current(&self, registry: &ChatRegistry) -> bool {
+        registry
+            .chat_ownership(&self.id, &self.executor_id)
+            .as_ref()
+            == Some(&self.ownership)
+            && registry
+                .script_policy(&self.id)
+                .is_some_and(|policy| policy.agent_ownership_epoch == self.epoch)
+    }
+
+    fn is_child_of(&self, registry: &ChatRegistry, parent: &str) -> bool {
+        registry.get_chat(&self.id).is_some_and(|entry| {
+            garcon_chats::agent_delegation::is_direct_delegated_child(
+                parent,
+                &self.id,
+                entry.parent_chat_id.as_deref(),
+            )
         })
     }
 }
 
-fn registry_read_scope(registry: Rc<ChatRegistry>) -> ScriptDisclosureGuard {
-    let revision = registry.ownership_revision();
-    Rc::new(move || registry.ownership_revision() == revision)
+fn bind_list(
+    registry: Rc<ChatRegistry>,
+    page: ListChatsPage,
+    parent: Option<&str>,
+) -> ExecutorResult<(ScriptCallResult, ScriptDisclosureGuard)> {
+    let targets = page
+        .items
+        .iter()
+        .map(|item| ReturnedChat::capture(&registry, &item.chat_id, Some(&item.executor_id)))
+        .collect::<ExecutorResult<Vec<_>>>()?;
+    let answer = if parent.is_some() {
+        ScriptCallResult::Children(page)
+    } else {
+        ScriptCallResult::ListChats(page)
+    };
+    let parent = parent.map(str::to_owned);
+    Ok((
+        answer,
+        Rc::new(move || {
+            targets.iter().all(|target| {
+                target.is_current(&registry)
+                    && parent
+                        .as_deref()
+                        .is_none_or(|parent| target.is_child_of(&registry, parent))
+            })
+        }),
+    ))
+}
+
+fn bind_search(
+    registry: Rc<ChatRegistry>,
+    index: Rc<dyn ChatSearchDep>,
+    page: ChatSearchResponse,
+) -> ExecutorResult<(ScriptCallResult, ScriptDisclosureGuard)> {
+    let hits = page
+        .results
+        .iter()
+        .map(|hit| {
+            Ok((
+                ReturnedChat::capture(&registry, &hit.chat_id, None)?,
+                hit.transcript_view_id.clone(),
+            ))
+        })
+        .collect::<ExecutorResult<Vec<_>>>()?;
+    let failures = page
+        .index
+        .failed_chats
+        .iter()
+        .map(|failure| ReturnedChat::capture(&registry, &failure.chat_id, None))
+        .collect::<ExecutorResult<Vec<_>>>()?;
+    Ok((
+        ScriptCallResult::SearchTranscripts(Box::new(page)),
+        Rc::new(move || {
+            hits.iter().all(|(chat, view)| {
+                chat.is_current(&registry)
+                    && index
+                        .validate_result_view(&chat.id, view)
+                        .is_ok_and(|valid| valid)
+            }) && failures.iter().all(|chat| chat.is_current(&registry))
+        }),
+    ))
+}
+
+async fn run_list(
+    authority: &Authorized,
+    index: u32,
+    (registry, projector): (&Rc<ChatRegistry>, &ChatListProjector),
+    input: &ListChatsRequest,
+    parent: Option<&str>,
+    signal: &CancellationToken,
+) -> Result<ScriptHostOutcome, ScriptResultError> {
+    authority
+        .run_registry_read(
+            index,
+            registry,
+            workspace_reads::list_chats(
+                registry,
+                projector,
+                input,
+                ChatListAccess {
+                    executor_id: None,
+                    transcript_previews: false,
+                },
+                garcon_contract::script::SCRIPT_MAX_VALUE_BYTES - 1024,
+                signal,
+            ),
+            |page| bind_list(registry.clone(), page, parent),
+        )
+        .await
 }
 
 async fn run_search(
     authority: &Authorized,
     index: u32,
-    (registry, projector, search): (&Rc<ChatRegistry>, &ChatListProjector, &dyn ChatSearchDep),
+    (registry, projector, search): (&Rc<ChatRegistry>, &ChatListProjector, Rc<dyn ChatSearchDep>),
     input: &SearchTranscriptsRequest,
     signal: &CancellationToken,
 ) -> Result<ScriptHostOutcome, ScriptResultError> {
     authority
-        .run_read(index, registry_read_scope(registry.clone()), |_| async {
-            let page = workspace_reads::search_transcripts(
-                (registry, projector, search),
+        .run_registry_read(
+            index,
+            registry,
+            workspace_reads::search_transcripts(
+                (registry, projector, search.as_ref()),
                 input,
                 ChatListAccess {
                     executor_id: None,
@@ -110,10 +281,9 @@ async fn run_search(
                 },
                 garcon_contract::script::SCRIPT_MAX_VALUE_BYTES - 1024,
                 signal,
-            )
-            .await?;
-            Ok(ScriptCallResult::SearchTranscripts(Box::new(page.search)))
-        })
+            ),
+            |page| bind_search(registry.clone(), search.clone(), page.search),
+        )
         .await
 }
 
@@ -134,44 +304,15 @@ impl Operations {
         let authority = self
             .read_authority(request, key, "List selected chats", &input)
             .await?;
-        authority
-            .run_read(
-                request.index,
-                registry_read_scope(self.scope.chats.clone()),
-                |_| async {
-                    let page = workspace_reads::list_chats(
-                        &self.scope.chats,
-                        &self.projector,
-                        &input,
-                        ChatListAccess {
-                            executor_id: None,
-                            transcript_previews: false,
-                        },
-                        garcon_contract::script::SCRIPT_MAX_VALUE_BYTES - 1024,
-                        request.signal,
-                    )
-                    .await?;
-                    let Some(parent) = parent else {
-                        return Ok(ScriptCallResult::ListChats(page));
-                    };
-                    if !page.items.iter().all(|item| {
-                        self.scope
-                            .chats
-                            .get_chat(&item.chat_id)
-                            .is_some_and(|entry| {
-                                garcon_chats::agent_delegation::is_direct_delegated_child(
-                                    parent,
-                                    &item.chat_id,
-                                    entry.parent_chat_id.as_deref(),
-                                )
-                            })
-                    }) {
-                        return Err(LockAborted.into());
-                    }
-                    Ok(ScriptCallResult::Children(page))
-                },
-            )
-            .await
+        run_list(
+            &authority,
+            request.index,
+            (&self.scope.chats, &self.projector),
+            &input,
+            parent,
+            request.signal,
+        )
+        .await
     }
 
     pub(super) async fn search_transcripts(
@@ -190,7 +331,7 @@ impl Operations {
         run_search(
             &authority,
             request.index,
-            (&self.scope.chats, &self.projector, self.search.as_ref()),
+            (&self.scope.chats, &self.projector, self.search.clone()),
             input,
             request.signal,
         )
@@ -562,4 +703,17 @@ fn read_domain_error(index: u32, error: &(dyn std::error::Error + 'static)) -> S
         _ => return read_error(index),
     };
     workspace_error(index, code, message)
+}
+
+fn read_outcome(
+    index: u32,
+    result: ExecutorResult<ScriptCallResult>,
+    disclosure: ScriptDisclosureGuard,
+) -> ScriptHostOutcome {
+    ScriptHostOutcome {
+        answer: result.map_err(|error| read_domain_error(index, error.as_ref())),
+        disclosure: Some(disclosure),
+        after_result: None,
+        effect: None,
+    }
 }
