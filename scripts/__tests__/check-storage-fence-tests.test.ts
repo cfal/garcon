@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { expect, test } from 'bun:test';
-import { STORAGE_FENCE_TESTS, fenceProblems, libraryTestResults } from '../check-storage-fence-tests.js';
+import { STORAGE_FENCE_TESTS, fenceProblems, libraryTestResults, storageFenceManifestProblems } from '../check-storage-fence-tests.js';
 
 const root = resolve(import.meta.dir, '../..');
 const suites = [{ package: 'garcon-ledger', tests: ['store::bulk::tests::fenced', 'store::bulk::tests::renamed'] }];
@@ -72,8 +72,8 @@ test('colored Cargo section headers scope results to the library executable', ()
 });
 
 test('every fence test is declared in its crate and not ignored', () => {
+  expect(storageFenceManifestProblems(STORAGE_FENCE_TESTS)).toEqual([]);
   for (const suite of STORAGE_FENCE_TESTS) {
-    expect(suite.tests.length).toBeGreaterThan(0);
     expect(new Set(suite.tests).size).toBe(suite.tests.length);
     const functions = suite.tests.map(name => name.slice(name.lastIndexOf('::') + 2));
     const patterns = functions.flatMap(fn => ['-e', `fn ${fn}()`]);
@@ -87,6 +87,46 @@ test('every fence test is declared in its crate and not ignored', () => {
       expect(preceding.join('\n'), suite.tests[index]).not.toContain('#[ignore');
     }
   }
+});
+
+test.each(['garcon-controller', 'garcon-ledger'])('a missing %s fence suite is refused', packageName => {
+  const remaining = STORAGE_FENCE_TESTS.filter(suite => suite.package !== packageName);
+  expect(storageFenceManifestProblems(remaining)).toEqual([
+    `Missing storage fence suite: ${packageName}`,
+  ]);
+});
+
+test('an empty fence manifest is refused', () => {
+  expect(storageFenceManifestProblems([])).toEqual([
+    'Missing storage fence suite: garcon-controller',
+    'Missing storage fence suite: garcon-ledger',
+  ]);
+});
+
+test('moving a fence test between packages is refused even if the total is unchanged', () => {
+  const controller = STORAGE_FENCE_TESTS.find(suite => suite.package === 'garcon-controller')!;
+  const ledger = STORAGE_FENCE_TESTS.find(suite => suite.package === 'garcon-ledger')!;
+  const displaced = [
+    { ...controller, tests: controller.tests.slice(1) },
+    { ...ledger, tests: [...ledger.tests, controller.tests[0]!] },
+  ];
+  expect(storageFenceManifestProblems(displaced)).toEqual([
+    'Expected 32 storage fence tests for garcon-controller, found 31',
+    'Expected 10 storage fence tests for garcon-ledger, found 11',
+  ]);
+});
+
+test('a repeated or substituted fence package is refused', () => {
+  const controller = STORAGE_FENCE_TESTS.find(suite => suite.package === 'garcon-controller')!;
+  const ledger = STORAGE_FENCE_TESTS.find(suite => suite.package === 'garcon-ledger')!;
+  expect(storageFenceManifestProblems([controller, controller])).toEqual([
+    'Unexpected or repeated storage fence suite: garcon-controller',
+    'Missing storage fence suite: garcon-ledger',
+  ]);
+  expect(storageFenceManifestProblems([controller, { ...ledger, package: 'garcon-http' }])).toEqual([
+    'Unexpected or repeated storage fence suite: garcon-http',
+    'Missing storage fence suite: garcon-ledger',
+  ]);
 });
 
 test('the native parity workflow checks the fence tests against the unit test log it writes', () => {
