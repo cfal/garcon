@@ -6,6 +6,7 @@ import type {
 } from '../../../contract/workflow-types.js';
 import { claudeModelInputText, claudeText } from '../../support/fake-claude-model.js';
 import { withIntegrationFixture } from '../../support/integration-fixture.js';
+import { liveClaudeStartRequest } from '../../support/live-claude.js';
 import { startScriptedClaudeTestEnvironment } from '../../support/scripted-claude.js';
 import { waitForRunDetail } from '../../support/workflow-runs.js';
 
@@ -109,6 +110,79 @@ test.each(['canonical', 'alias', 'trailing-slash'] as const)('each review forks 
     env.dispose();
   }
 }, 150_000);
+
+test('v2 forks a journaled external checkpoint after later source input and controller restart', async () => {
+  const env = await startScriptedClaudeTestEnvironment();
+  try {
+    await withIntegrationFixture('workflow-v2-external-checkpoint', async fixture => {
+      const sourceChatId = fixture.newChatId();
+      const first = 'SYNTHETIC_CAPTURED_TEXT';
+      env.model.scriptTurn([claudeText(first)]);
+      const initial = await fixture.client.startChat({
+        ...liveClaudeStartRequest({
+          chatId: sourceChatId, projectPath: fixture.executionDirs.project, command: 'Capture this synthetic source.',
+        }),
+        model: 'haiku',
+      });
+      expect((await fixture.client.waitForTurnTerminal(sourceChatId, initial.turnId)).type).toBe('agent-run-finished');
+      const data = `
+local reviewer = agent {name="reviewer", model="haiku", prompt="Review the captured text."}
+local confirm = user_decision {name="confirm", prompt="Fork the recorded point?", choices={{id="yes"}}}
+return workflow {name="External checkpoint", inputs={source_chat="text"}, run=function(wf, inputs)
+  local point = wf:checkpoint(inputs.source_chat)
+  confirm:ask({})
+  local copied = reviewer:fork(point, {})
+  return {chat_id=copied.chat_id, text=copied.text}
+end}`;
+      const post = <T>(path: string, body: unknown) => fixture.client.post<T>('/api/v1/workflows' + path, body);
+      const intent: WorkflowPreviewRequest = {
+        source: { draft: { bundle: {
+          entry, files: { [entry]: data }, semanticsVersion: 'garcon-workflows/2 lua-5.4',
+        } } }, inputs: { source_chat: sourceChatId }, budget: { maxLaunches: 1 },
+        target: { executorId: fixture.client.executorId, projectPath: fixture.executionDirs.project, agentId: 'claude' },
+      };
+      const preview = await post<WorkflowPreviewResponse>('/preview', intent);
+      expect(preview.actions.find(a => a.actionId === 'reviewer')?.nativePointFork).toBe(true);
+      expect(preview.forkPairs).toEqual([]);
+      const { run } = await post<WorkflowRunResponse>('/runs', {
+        ...intent, previewDigest: preview.previewDigest, confirmBypass: preview.requiresBypassConfirmation,
+        requestId: crypto.randomUUID(),
+      });
+      const paused = await waitForRunDetail(fixture, run.runId, d => d.pending.length === 1 || d.run.status === 'needs-attention');
+      const captured = paused.trace.find(op => op.actionId === 'wf:checkpoint');
+      expect(captured?.status).toBe('completed');
+      expect(paused.budget.launchesUsed).toBe(0);
+      env.model.scriptTurn([claudeText('SYNTHETIC_LATER_RESPONSE')]);
+      const later = await fixture.client.runChat({
+        chatId: sourceChatId, command: 'SYNTHETIC_LATER_INPUT', clientMessageId: crypto.randomUUID(), clientRequestId: crypto.randomUUID(),
+      });
+      expect((await fixture.client.waitForTurnTerminal(sourceChatId, later.turnId)).type).toBe('agent-run-finished');
+      await fixture.restartGarcon();
+      env.model.scriptTurn([claudeText('SYNTHETIC_FORK_REPLY')]);
+      const mark = env.model.requests().length;
+      await post('/runs/decide', { runId: run.runId, operationId: paused.pending[0].operationId,
+        choice: 'yes', fields: {}, requestId: crypto.randomUUID() });
+      const done = await waitForRunDetail(fixture, run.runId, d => d.run.status === 'completed' || d.run.status === 'needs-attention');
+      const child = done.trace.find(op => op.kind === 'fork');
+      expect(child?.attempts[0]?.reason).toBeUndefined();
+      const childChatId = child?.attempts[0]?.chatId;
+      if (!childChatId) throw new Error('Missing confirmed fork chat ID');
+      expect(childChatId).not.toBe(sourceChatId);
+      expect(child?.forkFrom).toBe(captured?.id);
+      expect(done.result).toEqual({ chat_id: childChatId, text: 'SYNTHETIC_FORK_REPLY' });
+      expect(done.budget.launchesUsed).toBe(1);
+      const requests = env.model.requestsSince(mark);
+      expect(requests).toHaveLength(1);
+      const content = claudeModelInputText(requests[0]);
+      expect(content).toContain(first);
+      expect(content).not.toContain('SYNTHETIC_LATER_INPUT');
+      expect(content).not.toContain('SYNTHETIC_LATER_RESPONSE');
+      env.model.assertSettled();
+    }, { projectRoots: 'separate', serverEnvironment: { ...env.serverEnvironment, GARCON_WORKFLOW_V2_LIVE: '1' } });
+  } finally {
+    env.dispose();
+  }
+}, 120_000);
 
 test.each(['reloaded', 'relocated'] as const)('a %s source refuses the point fork without a child, a first prompt or a fallback', async (change) => {
   const env = await startScriptedClaudeTestEnvironment();
