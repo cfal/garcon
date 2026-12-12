@@ -1,6 +1,6 @@
-use std::{cell::RefCell, path::Path};
+use std::{cell::RefCell, io, path::Path};
 
-use garcon_base::json_file_store::testing::fail_directory_sync;
+use garcon_base::json_file_store::testing::{fail_directory_sync, hold_rename};
 use garcon_contract::snippets::SnippetsInvalidationReason;
 use garcon_js::ManualClock;
 use garcon_stores::snippets::{
@@ -8,13 +8,13 @@ use garcon_stores::snippets::{
     short_name_coordinator::SnippetShortNameCoordinator,
 };
 use http::Request;
-use serde_json::json;
+use serde_json::{Value, json};
 use tokio::task::LocalSet;
 use url::Url;
 
 use crate::{
     http_route::invoke_raw_route,
-    http_route_types::{HttpRouteContext, RouteBody},
+    http_route_types::{HttpRouteContext, RouteBody, RouteResponse},
     listener::RequestBody,
 };
 
@@ -23,6 +23,62 @@ use super::*;
 const PATH: &str = "/api/v1/snippets";
 const EXPAND: &str = "/api/v1/snippets/expand";
 const ID: &str = "11111111-1111-4111-8111-111111111111";
+
+fn body(response: &RouteResponse) -> Value {
+    garcon_js::json::from_slice(response.body().as_ref().unwrap()).unwrap()
+}
+
+#[test]
+fn snippet_errors_answer_with_their_status_code_and_own_retryability() {
+    for (code, status, retryable) in [
+        (
+            SnippetErrorCode::VALIDATION_FAILED,
+            StatusCode::BAD_REQUEST,
+            false,
+        ),
+        (
+            SnippetErrorCode::REVISION_CONFLICT,
+            StatusCode::CONFLICT,
+            true,
+        ),
+        (
+            SnippetErrorCode::CATALOG_SAVE_UNKNOWN,
+            StatusCode::SERVICE_UNAVAILABLE,
+            false,
+        ),
+    ] {
+        let mut domain = SnippetDomainError::new(code, "Synthetic refusal", status.as_u16());
+        domain.retryable = retryable;
+        let response = route_failure(Box::new(domain)).into_response().unwrap();
+        assert_eq!(response.status(), status, "{code:?}");
+        assert_eq!(
+            body(&response),
+            json!({
+                "success": false,
+                "error": "Synthetic refusal",
+                "errorCode": code.as_str(),
+                "retryable": retryable,
+            }),
+            "{code:?}"
+        );
+    }
+}
+
+#[test]
+fn other_snippet_failures_stay_reported_and_answer_the_unhandled_error() {
+    let error = std::fs::read("/nonexistent-garcon-snippet-route-fixture").unwrap_err();
+    let response = route_failure(Box::new(error)).into_response().unwrap();
+    assert_eq!(response.status(), StatusCode::INTERNAL_SERVER_ERROR);
+    assert_eq!(
+        body(&response),
+        json!({
+            "success": false,
+            "error": "Internal server error",
+            "errorCode": "INTERNAL_ERROR",
+            "retryable": true,
+        })
+    );
+}
 
 struct Fixture {
     service: Rc<SnippetService>,
@@ -279,4 +335,53 @@ async fn refuses_requests_that_are_not_snippet_writes_with_the_snippet_code() {
             fixture.drain().await;
         })
         .await;
+}
+
+#[test]
+fn an_unexpected_failure_logs_its_route_line_once_then_answers_the_unhandled_error() {
+    use crate::listener::panic_child;
+
+    const TEST: &str = "routes::snippets::tests::an_unexpected_failure_logs_its_route_line_once_then_answers_the_unhandled_error";
+
+    if let Some(stderr) = panic_child::stderr_of(TEST) {
+        let route_line = "[routes:snippets] Unexpected snippets request failure: ";
+        let unhandled_line = "[http:error] Unhandled route error: ";
+        let route_at = stderr
+            .find(route_line)
+            .unwrap_or_else(|| panic!("{stderr}"));
+        let unhandled_at = stderr
+            .find(unhandled_line)
+            .unwrap_or_else(|| panic!("{stderr}"));
+        assert!(route_at < unhandled_at, "{stderr}");
+        assert_eq!(stderr.matches(route_line).count(), 1, "{stderr}");
+        assert_eq!(
+            stderr.matches("Unhandled route error").count(),
+            1,
+            "{stderr}"
+        );
+        return;
+    }
+    panic_child::run_local(async {
+        let root = tempfile::tempdir().unwrap();
+        let fixture = Fixture::open(root.path()).await;
+        fixture.create().await;
+        let gate = hold_rename(&root.path().join("snippets.json"), 0);
+        gate.release
+            .send(Err(io::Error::from(io::ErrorKind::PermissionDenied)))
+            .unwrap();
+        let (status, body) = fixture
+            .request(Method::PUT, PATH, update(1, "Changed"))
+            .await;
+        assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
+        assert_eq!(
+            body,
+            json!({
+                "success": false,
+                "error": "Internal server error",
+                "errorCode": "INTERNAL_ERROR",
+                "retryable": true,
+            })
+        );
+        fixture.drain().await;
+    });
 }
