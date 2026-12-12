@@ -321,7 +321,7 @@ mod script_preamble_tests {
             script_profile: ScriptTurnProfile::Interactive,
             ..Default::default()
         };
-        let profile = |options| {
+        let profile = |options: &RunAgentTurnOptions| {
             UserInputAdmissionOptions::from_run_options(options, None).script_preamble_profile()
         };
         assert_eq!(profile(&options), ScriptTurnProfile::Interactive);
