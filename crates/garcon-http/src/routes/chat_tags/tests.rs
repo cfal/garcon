@@ -54,7 +54,7 @@ async fn call(route: &Route, method: Method, path: &str, body: Value) -> (Status
 
 #[tokio::test]
 async fn accepts_a_desired_set_without_weakening_patch_baseline_validation() {
-    let set = mutation_route(Mutation::Set, async |input| {
+    let set = mutation_route(Mutation::Set, async |input, _| {
         let TagWrite::Set(input) = input else {
             panic!("wrong command");
         };
@@ -66,7 +66,7 @@ async fn accepts_a_desired_set_without_weakening_patch_baseline_validation() {
             changed: true,
         }))
     });
-    let replace = mutation_route(Mutation::Replace, async |_| {
+    let replace = mutation_route(Mutation::Replace, async |_, _| {
         panic!("PATCH without a baseline")
     });
     let input = json!({"chatId":CHAT,"tags":["Review"]});
@@ -78,7 +78,7 @@ async fn accepts_a_desired_set_without_weakening_patch_baseline_validation() {
         ),
     );
     assert_eq!(call(&replace, Method::PATCH, TAGS, input).await.0, 400);
-    let invalid_set = mutation_route(Mutation::Set, async |_| panic!("PUT accepted a baseline"));
+    let invalid_set = mutation_route(Mutation::Set, async |_, _| panic!("PUT accepted a baseline"));
     assert_eq!(
         call(
             &invalid_set,
@@ -94,7 +94,7 @@ async fn accepts_a_desired_set_without_weakening_patch_baseline_validation() {
 
 #[tokio::test]
 async fn normalizes_replacement_and_delta_input_at_the_boundary() {
-    let replace = mutation_route(Mutation::Replace, async |input| {
+    let replace = mutation_route(Mutation::Replace, async |input, _| {
         let TagWrite::Replace(input) = input else {
             panic!("wrong command");
         };
@@ -104,7 +104,7 @@ async fn normalizes_replacement_and_delta_input_at_the_boundary() {
         );
         reply(Ok(json!({"success":true})))
     });
-    let delta = mutation_route(Mutation::Delta, async |input| {
+    let delta = mutation_route(Mutation::Delta, async |input, _| {
         let TagWrite::Delta(input) = input else {
             panic!("wrong command");
         };
@@ -152,7 +152,7 @@ async fn patch_chat_tags_normalization() {
         let captured = Rc::new(RefCell::new(Vec::new()));
         let route = mutation_route(Mutation::Replace, {
             let captured = captured.clone();
-            async move |input| {
+            async move |input, _| {
                 let TagWrite::Replace(input) = input else {
                     panic!("wrong command");
                 };
@@ -187,7 +187,7 @@ fn transition_input(target: Value) -> Value {
 }
 
 fn transition_route(calls: Rc<RefCell<Vec<Value>>>) -> Route {
-    mutation_route(Mutation::Transition, async move |input| {
+    mutation_route(Mutation::Transition, async move |input, _| {
         let TagWrite::Transition(input) = input else {
             panic!("wrong command");
         };
@@ -275,7 +275,7 @@ impl TagArchiveState for UnusedTransitionPorts {
 
 #[tokio::test]
 async fn rejects_empty_deltas_and_preserves_unknown_durability_recovery_metadata() {
-    let invalid = mutation_route(Mutation::Delta, async |_| {
+    let invalid = mutation_route(Mutation::Delta, async |_, _| {
         panic!("empty delta reached the writer")
     });
     assert_eq!(
@@ -321,7 +321,7 @@ async fn reads_a_desired_set_as_the_normalized_tag_list() {
     let calls = Rc::new(RefCell::new(vec![]));
     let set = mutation_route(Mutation::Set, {
         let calls = calls.clone();
-        async move |input| {
+        async move |input, _| {
             let TagWrite::Set(input) = input else {
                 panic!("wrong command");
             };
@@ -352,7 +352,7 @@ async fn reads_a_desired_set_as_the_normalized_tag_list() {
 #[tokio::test]
 async fn refuses_requests_that_are_not_tag_writes_with_the_tag_code() {
     let refused = |kind| {
-        mutation_route(kind, async |_| {
+        mutation_route(kind, async |_, _| {
             panic!("an invalid request reached the writer")
         })
     };
