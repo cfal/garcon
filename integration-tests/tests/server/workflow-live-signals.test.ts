@@ -3,7 +3,7 @@ import type {
   WorkflowItemRequest, WorkflowPreviewRequest, WorkflowPreviewResponse, WorkflowRunDetail, WorkflowRunResponse,
   WorkflowTraceOperation,
 } from '../../../contract/workflow-types.js';
-import type { WorkspaceScriptPolicySnapshot } from '../../../contract/script-permissions.js';
+import type { ChatScriptPolicySnapshot, SetChatScriptPermissionsRequest, WorkspaceScriptPolicySnapshot } from '../../../contract/script-permissions.js';
 import type { TicketActivity, TicketPage, TicketSequencePage } from '../../../contract/tickets.js';
 import { withTimeout } from '../../support/deferred.js';
 import { messagesOfType } from '../../support/chat-assertions.js';
@@ -173,6 +173,68 @@ end }`;
     expect(done.budget.launchesUsed).toBe(0);
     expect((await fixture.client.get<TicketPage>('/api/v1/tickets?project=sample')).items.map(item => item.title))
       .toEqual(['Changed later']);
+  }, { serverEnvironment: { GARCON_WORKFLOW_V2_LIVE: '1' } });
+}, 75_000);
+
+test('a trusted workflow charges for one saved prompt and replays its original receipt after restart', async () => {
+  await withIntegrationFixture('workflow-trusted-prompt', async fixture => {
+    const { client } = fixture;
+    const chatId = fixture.newChatId();
+    const content = 'Prepare the synthetic schedule target.';
+    const seeded = fixture.fakeProviders.openAi.holdNext({ lastUserText: content });
+    const started = await client.startDirectChat({ chatId, content, projectPath: fixture.executionDirs.project, agent: fixture.directAgents.openAi });
+    await withTimeout(seeded.received, 20_000, () => 'The schedule destination never reached the synthetic model.');
+    seeded.releaseText('Synthetic schedule target ready.');
+    expect((await client.waitForTurnTerminal(chatId, started.turnId)).type).toBe('agent-run-finished');
+    const chatPolicy = '/api/v1/chats/script-permissions';
+    const { transcriptViewId, agentOwnershipEpoch, policyRevision } = await client.get<ChatScriptPolicySnapshot>(`${chatPolicy}?chatId=${chatId}`);
+    await client.put(chatPolicy, {
+      chatId, transcriptViewId, agentOwnershipEpoch, policyRevision, scriptPermissions: { mode: 'off' },
+    } satisfies SetChatScriptPermissionsRequest);
+
+    const data = `
+local proceed = user_decision { name="proceed", prompt="Continue?", choices={{id="yes"}} }
+return workflow { name="Schedule sample", inputs={recipient="text"}, run=function(_, inputs)
+  local saved = schedule(inputs.recipient, {after="4h", busy="skip", body="Read the synthetic update."})
+  proceed:ask({})
+  return saved
+end }`;
+    const post = <T>(path: string, body: unknown) => client.post<T>('/api/v1/workflows' + path, body);
+    const intent: WorkflowPreviewRequest = {
+      source: { draft: { bundle: {
+        entry: 'main.lua', files: { 'main.lua': data }, semanticsVersion: 'garcon-workflows/2 lua-5.4',
+      } } }, inputs: { recipient: chatId }, budget: { maxLaunches: 1 },
+      target: { executorId: client.executorId, projectPath: fixture.executionDirs.project, agentId: 'claude' },
+    };
+    const preview = await post<WorkflowPreviewResponse>('/preview', intent);
+    const { run } = await post<WorkflowRunResponse>('/runs', {
+      ...intent, previewDigest: preview.previewDigest, confirmBypass: false, requestId: crypto.randomUUID(),
+    });
+    const paused = await waitForRunDetail(fixture, run.runId, detail => detail.pending.length === 1 || detail.run.status === 'needs-attention');
+    expect(paused.budget.launchesUsed).toBe(1);
+    const operation = paused.trace.find(item => item.actionId === 'workspace:schedule');
+    expect(operation?.status).toBe('completed');
+    expect(operation?.attempts).toHaveLength(1);
+    expect(operation?.attempts[0]?.chatId).toBeUndefined();
+    const schedules = await client.getScheduledPrompts();
+    expect(schedules.prompts).toHaveLength(1);
+    const saved = schedules.prompts[0];
+    expect(saved).toMatchObject({
+      enabled: true,
+      schedule: { type: 'once', nextRunAt: expect.any(String) },
+      target: { type: 'existing-chat', chatId, busyBehavior: 'skip' },
+    });
+
+    await fixture.restartGarcon();
+    await post('/runs/decide', {
+      runId: run.runId, operationId: paused.pending[0].operationId, requestId: crypto.randomUUID(), choice: 'yes', fields: {},
+    });
+    const done = await waitForRunDetail(fixture, run.runId, detail => detail.run.status === 'completed');
+    expect(done.result).toEqual({ schedule_id: saved.id, next_run_at: saved.schedule.nextRunAt, busy: 'skip' });
+    expect(done.budget.launchesUsed).toBe(1);
+    expect((await client.getScheduledPrompts()).prompts).toEqual([saved]);
+    expect(fixture.fakeProviders.openAi.requests().filter(r => r.lastUserText.includes('Read the synthetic update.')))
+      .toHaveLength(0);
   }, { serverEnvironment: { GARCON_WORKFLOW_V2_LIVE: '1' } });
 }, 75_000);
 
