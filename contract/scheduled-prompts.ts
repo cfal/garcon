@@ -1,5 +1,6 @@
 import type { ApiProtocol } from './api-providers.js';
-import { stableJsonStringify } from './json.js';
+import type { WorkflowBudget, WorkflowPreviewResponse, WorkflowTarget } from './workflow-types.js';
+import { stableJsonStringify, type JsonObject } from './json.js';
 import { parseExecutorId, LOCAL_EXECUTOR_ID } from './executors.js';
 import {
   isPermissionMode,
@@ -27,6 +28,8 @@ export const SCHEDULED_PROMPT_RUN_LOG_LIMIT = 200;
 export const SCHEDULED_PROMPT_LABEL_MAX_LENGTH = 200;
 export const SCHEDULED_PROMPT_MAX_COUNT = 500;
 export const SCHEDULED_PROMPT_NAME_MAX_CODE_POINTS = 120;
+export const MAX_WORKFLOW_SCHEDULE_FIRINGS = 1000;
+export const MAX_WORKFLOW_SCHEDULE_INPUT_BYTES = 8 * 1024;
 
 export type ScheduleForChatFirstRun =
   | { readonly type: 'after'; readonly minutes: number }
@@ -141,6 +144,38 @@ export interface RecurringScheduleInput {
 }
 
 export type ScheduledPromptScheduleInput = OneOffScheduleInput | RecurringScheduleInput;
+
+export interface WorkflowScheduleConfig {
+  definitionId: string;
+  revision: number;
+  target: WorkflowTarget;
+  inputs: JsonObject;
+  budget: WorkflowBudget;
+  schedule: ScheduledPromptScheduleInput;
+  name?: string;
+  maxFirings: number;
+}
+
+export interface WorkflowSchedulePreviewResponse {
+  configDigest: string;
+  preview: WorkflowPreviewResponse;
+}
+
+export interface CreateWorkflowScheduleRequest {
+  config: WorkflowScheduleConfig;
+  configDigest: string;
+  expectedRevision: number;
+}
+
+export interface PublishedWorkflowScheduledPromptTarget {
+  type: 'published-workflow';
+  definitionId: string;
+  revision: number;
+  target: WorkflowTarget;
+  inputs: JsonObject;
+  budget: WorkflowBudget;
+  remainingFirings: number;
+}
 
 export interface ScheduledPromptDefinitionInput {
   name?: string;

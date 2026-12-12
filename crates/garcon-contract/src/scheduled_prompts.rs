@@ -18,6 +18,7 @@ use crate::{
     chat_modes::{PermissionMode, ThinkingMode, is_permission_mode, is_thinking_mode},
     chat_title_contracts::{CHAT_TITLE_MAX_BYTES, is_chat_title_within_limit},
     executors::{ExecutorId, LOCAL_EXECUTOR_ID, parse_executor_id},
+    js_safe_u64::JsSafeU64,
     json::stable_json_stringify,
     preambles::{PreambleSelectionChoice, normalize_preamble_selection_choice},
     tags::normalize_tags,
@@ -25,6 +26,7 @@ use crate::{
         CHAT_ID_TEMPLATE_TOKEN, RUNTIME_TEMPLATE_VARIABLES, RuntimeTemplateValues,
         TEMPLATE_VALIDATION_VALUES, TemplateExpansionError, expand_template,
     },
+    workflows::{WorkflowBudget, WorkflowData, WorkflowPreviewResponse, WorkflowTarget, read_data},
 };
 
 pub(crate) const SCHEDULED_PROMPT_INTERVAL_MINUTES_MIN: u64 = 1;
@@ -36,6 +38,8 @@ pub const SCHEDULED_PROMPT_LABEL_MAX_LENGTH: usize = 200;
 pub const SCHEDULED_PROMPT_MAX_COUNT: usize = 500;
 pub(crate) const SCHEDULED_PROMPT_NAME_MAX_CODE_POINTS: usize = 120;
 pub const SCHEDULED_PROMPT_CHAT_ID_TOKEN: &str = CHAT_ID_TEMPLATE_TOKEN;
+pub const MAX_WORKFLOW_SCHEDULE_FIRINGS: u32 = 1000;
+pub const MAX_WORKFLOW_SCHEDULE_INPUT_BYTES: usize = 8 * 1024;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(
@@ -233,6 +237,48 @@ pub struct RecurringScheduleInput {
 pub enum ScheduledPromptScheduleInput {
     Once(OneOffScheduleInput),
     Recurring(RecurringScheduleInput),
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct WorkflowScheduleConfig {
+    pub definition_id: String,
+    pub revision: u32,
+    pub target: WorkflowTarget,
+    #[serde(deserialize_with = "read_data")]
+    pub inputs: WorkflowData,
+    pub budget: WorkflowBudget,
+    pub schedule: ScheduledPromptScheduleInput,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    pub max_firings: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct WorkflowSchedulePreviewResponse {
+    pub config_digest: String,
+    pub preview: WorkflowPreviewResponse,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct CreateWorkflowScheduleRequest {
+    pub config: WorkflowScheduleConfig,
+    pub config_digest: String,
+    pub expected_revision: JsSafeU64,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PublishedWorkflowScheduledPromptTarget {
+    pub definition_id: String,
+    pub revision: u32,
+    pub target: WorkflowTarget,
+    #[serde(deserialize_with = "read_data")]
+    pub inputs: WorkflowData,
+    pub budget: WorkflowBudget,
+    pub remaining_firings: u32,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -772,6 +818,21 @@ pub fn normalize_scheduled_prompt_run_log_entry(
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn workflow_schedule_requests_do_not_accept_hidden_grant_fields() {
+        let config = json!({
+            "definitionId": "synthetic", "revision": 1,
+            "target": {"executorId": "local", "agentId": "codex", "projectPath": "/synthetic"},
+            "inputs": {"topic": "synthetic"}, "budget": {"maxLaunches": 1},
+            "schedule": {"type": "once", "runAtUtc": "2030-01-01T09:00:00.000Z"}, "maxFirings": 1
+        });
+        let valid: WorkflowScheduleConfig = serde_json::from_value(config.clone()).unwrap();
+        assert_eq!(serde_json::to_value(valid).unwrap(), config);
+        let mut extra = config;
+        extra["approvedBy"] = json!("invented");
+        assert!(serde_json::from_value::<WorkflowScheduleConfig>(extra).is_err());
+    }
 
     #[test]
     fn bounds_source_and_rendered_titles_in_utf8_bytes() {
