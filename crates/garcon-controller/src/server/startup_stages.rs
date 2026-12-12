@@ -223,21 +223,43 @@ fn start_ledger_migration(
     chats: &StartedChatSurface,
     config: &ServerConfig,
 ) -> Rc<LedgerMigration> {
-    let registry = chats.registry();
-    let coordinator = chats.execution.runtime.coordinator.clone();
-    let agents = chats.agent_registry().clone();
     LedgerMigration::start(
         &chats.execution.start_commands.transcript_store,
-        LedgerMigrationPorts {
-            chat_exists: Rc::new(move |chat_id| registry.has_chat(chat_id)),
-            chat_busy: Rc::new(move |chat_id| coordinator.owns_execution(chat_id)),
-            has_live_turns: Rc::new(move || agents.get_running_session_count() != 0),
-        },
+        ledger_migration_ports(chats),
         LedgerMigrationOptions {
             startup_delay: config.ledger_migration_delay,
             ..Default::default()
         },
     )
+}
+
+pub(super) fn ledger_migration_ports(chats: &StartedChatSurface) -> LedgerMigrationPorts {
+    let registry = Rc::downgrade(&chats.registry());
+    let coordinator = Rc::downgrade(&chats.execution.runtime.coordinator);
+    let agents = Rc::downgrade(chats.agent_registry());
+    LedgerMigrationPorts {
+        chat_exists: Rc::new({
+            let coordinator = coordinator.clone();
+            let agents = agents.clone();
+            move |chat_id| {
+                coordinator.upgrade().is_some()
+                    && agents.upgrade().is_some()
+                    && registry
+                        .upgrade()
+                        .is_some_and(|registry| registry.has_chat(chat_id))
+            }
+        }),
+        chat_busy: Rc::new(move |chat_id| {
+            coordinator
+                .upgrade()
+                .is_none_or(|coordinator| coordinator.owns_execution(chat_id))
+        }),
+        has_live_turns: Rc::new(move || {
+            agents
+                .upgrade()
+                .is_none_or(|agents| agents.get_running_session_count() != 0)
+        }),
+    }
 }
 
 pub(super) struct FeatureInputs {

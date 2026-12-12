@@ -1,10 +1,4 @@
-use std::{
-    cell::{Cell, RefCell},
-    error::Error,
-    future::Future,
-    rc::Rc,
-    time::Duration,
-};
+use std::{cell::Cell, error::Error, future::Future, rc::Rc, time::Duration};
 
 use garcon_base::persistence::Persistence;
 use garcon_base::{
@@ -93,12 +87,12 @@ pub(super) enum SearchIndexNotReleased {
 pub(super) struct LedgerRetirement {
     request: oneshot::Sender<()>,
     task: JoinHandle<Result<(), Box<dyn Error>>>,
-    migration: Rc<RefCell<Option<Rc<LedgerMigration>>>>,
+    migration: Rc<Cell<Option<Rc<LedgerMigration>>>>,
 }
 
 struct LedgerCustody {
     ledger: Rc<TranscriptLedgerService>,
-    migration: Rc<RefCell<Option<Rc<LedgerMigration>>>>,
+    migration: Rc<Cell<Option<Rc<LedgerMigration>>>>,
     lease: Rc<ControllerLease>,
     drained: bool,
     _timer_resolution: Option<Rc<HighResolutionTimerGuard>>,
@@ -119,7 +113,7 @@ impl LedgerRetirement {
         timer_resolution: Option<Rc<HighResolutionTimerGuard>>,
         retired: oneshot::Sender<()>,
     ) -> Self {
-        let migration = Rc::new(RefCell::new(None));
+        let migration = Rc::new(Cell::new(None));
         let mut custody = LedgerCustody {
             ledger,
             migration: migration.clone(),
@@ -146,7 +140,7 @@ impl LedgerRetirement {
     }
 
     pub(super) fn attach_migration(&self, migration: Rc<LedgerMigration>) {
-        *self.migration.borrow_mut() = Some(migration);
+        self.migration.set(Some(migration));
     }
 
     async fn finish(self) -> Result<(), Box<dyn Error>> {
@@ -159,8 +153,7 @@ impl LedgerRetirement {
 
 impl LedgerCustody {
     async fn drain(&mut self) -> Result<(), Box<dyn Error>> {
-        let migration = self.migration.borrow_mut().take();
-        if let Some(migration) = migration {
+        if let Some(migration) = self.migration.take() {
             migration.close().await;
         }
         self.ledger
@@ -689,6 +682,37 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn migration_ports_do_not_retain_controller_owners() {
+        LocalSet::new()
+            .run_until(async {
+                let root = tempfile::tempdir().unwrap();
+                let controller = crate::server::Controller::start_for_test(
+                    crate::server::tests::config(root.path()),
+                )
+                .await
+                .unwrap();
+                let chats = controller.chats();
+                let owner_counts = || {
+                    (
+                        Rc::strong_count(&chats.registry()),
+                        Rc::strong_count(&chats.execution.runtime.coordinator),
+                        Rc::strong_count(chats.agent_registry()),
+                    )
+                };
+                let before = owner_counts();
+                let ports = super::super::startup_stages::ledger_migration_ports(chats);
+                let with_ports = owner_counts();
+                drop(ports);
+                controller.shutdown().await.unwrap();
+                assert_eq!(
+                    with_ports, before,
+                    "migration ports retained controller owners"
+                );
+            })
+            .await;
+    }
+
+    #[tokio::test]
     async fn ledger_retirement_closes_an_attached_migration_on_finish_and_on_drop() {
         LocalSet::new()
             .run_until(async {
@@ -872,7 +896,7 @@ mod tests {
                     .unwrap();
                     assert_eq!(
                         db.query_row("SELECT COUNT(*) FROM transcript_rows", [], |row| row
-                            .get::<_, u64>(0))
+                            .get::<_, i64>(0))
                             .unwrap(),
                         1
                     );
