@@ -13,6 +13,7 @@ use garcon_contract::{
     error_codes::ErrorCode,
     input_format::{InputFormat, literal_input_format},
     preambles::{PendingPreambleBoundary, Preamble, same_preamble_boundary},
+    script_permissions::ScriptTurnProfile,
     ws_requests::AgentCommandImage,
 };
 use garcon_js::{is_safe_integer, trim_start};
@@ -37,6 +38,14 @@ use garcon_remote_client::directory::AgentDirectory;
 
 pub trait InputPreambleSelection {
     fn resolve(&self, session: &ChatRegistryEntry) -> Vec<Preamble>;
+    fn resolve_for_input(
+        &self,
+        _chat_id: &str,
+        session: &ChatRegistryEntry,
+        _profile: ScriptTurnProfile,
+    ) -> Vec<Preamble> {
+        self.resolve(session)
+    }
     fn assert_composition(
         &self,
         chat_id: &str,
@@ -251,7 +260,12 @@ impl RegisteredInputTranscript {
             return Ok(AcceptedInputTranscriptResult { inserted: false }.into());
         }
         let preambles = if boundary.is_some() {
-            let eligible = self.preambles.resolve(&session);
+            let profile = if options.managed_script_origin {
+                ScriptTurnProfile::Unattended
+            } else {
+                ScriptTurnProfile::Interactive
+            };
+            let eligible = self.preambles.resolve_for_input(chat_id, &session, profile);
             if !eligible.is_empty() && trim_start(&detail.message.content).starts_with('/') {
                 return Err(DomainError::new(ErrorCode::PREAMBLE_SLASH_COMMAND_BLOCKED, "Matching preambles haven\u{2019}t been sent yet. Start with a regular message before using provider slash commands.", 422, false).into());
             }

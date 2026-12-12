@@ -88,6 +88,43 @@ fn applies_explicitly_selected_disabled_entries_while_retaining_missing_ids() {
 }
 
 #[test]
+fn script_marker_requires_explicit_selection_and_renders_only_current_guidance() {
+    let marker = bundled::script_definition();
+    let mut original = preamble(
+        &marker.id,
+        &marker.definition.title,
+        &marker.definition.content,
+        Value::Null,
+    );
+    let legacy = preamble(A, "Legacy", "Legacy instructions", Value::Null);
+    let catalog = snapshot([original.clone(), legacy.clone()]);
+    assert_eq!(
+        default_ordered_preamble_ids(&catalog, &for_chat("synthetic", &[])),
+        [A]
+    );
+    let saved = selection(&[&marker.id, A]);
+    let resolved = resolve_preamble_selection(&saved, &catalog, "/repo", None).eligible;
+    assert_eq!(
+        render_selected_script_preamble(resolved.clone(), || None),
+        [legacy.clone()]
+    );
+    let rendered =
+        render_selected_script_preamble(resolved, || Some("Current script guidance".into()));
+    assert_eq!(rendered[0].definition.content, "Current script guidance");
+    assert_eq!(rendered[0].id, marker.id);
+    assert_eq!(rendered[1], legacy);
+    let unchanged = catalog.preambles[0].clone();
+    assert_eq!(unchanged, original);
+    original.definition.content = "Custom edited instructions".into();
+    assert_eq!(
+        render_selected_script_preamble(vec![original.clone()], || {
+            panic!("do not overwrite edited instructions")
+        }),
+        [original]
+    );
+}
+
+#[test]
 fn keeps_project_scope_authoritative_for_manual_only_entries() {
     let catalog = snapshot([preamble(
         A,

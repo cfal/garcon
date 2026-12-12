@@ -224,6 +224,75 @@ async fn applies_the_saved_selection_order_skipping_missing_and_including_manual
 }
 
 #[tokio::test]
+async fn explicit_script_selection_renders_only_for_enabled_interactive_input() {
+    use garcon_execution::preamble_selection::StoredPreambleSelection;
+    use garcon_js::ManualClock;
+    use garcon_stores::preambles::setup::{
+        initialize_preamble_store, install_opt_in_script_preamble,
+    };
+
+    LocalSet::new()
+        .run_until(async {
+            let mut f = Fixture::new().await;
+            let clock = ManualClock::new(0);
+            let store = initialize_preamble_store(f._root.path().to_str().unwrap(), &clock, None)
+                .await
+                .unwrap();
+            install_opt_in_script_preamble(&store, &clock, true, None)
+                .await
+                .unwrap();
+            let catalog = store.snapshot();
+            let marker = catalog.preambles.last().unwrap();
+            let allow = Rc::new(Cell::new(true));
+            f.adapter.preambles =
+                Rc::new(StoredPreambleSelection::new(store).with_script_guidance({
+                    let allow = allow.clone();
+                    move |chat_id| {
+                        assert_eq!(chat_id, CHAT);
+                        allow.get().then(|| "return chat_id()".to_owned())
+                    }
+                }));
+            f.arm(boundary(), 1, &[&marker.id]);
+            assert!(f.admit("enabled", "Synthetic input", false).await.unwrap());
+            assert!(f.prefix("enabled").contains("return chat_id()"));
+            allow.set(false);
+            f.arm(selection(2), 2, &[&marker.id]);
+            assert!(f.admit("disabled", "Synthetic input", false).await.unwrap());
+            assert!(f.prefix("disabled").is_empty());
+
+            allow.set(true);
+            f.arm(selection(3), 3, &[&marker.id]);
+            let (message, mut options) = input("managed", "Synthetic input");
+            options.managed_script_origin = true;
+            assert!(
+                f.adapter
+                    .admit_input(
+                        CHAT,
+                        message,
+                        IdentifiedUserInput {
+                            client_request_id: "managed",
+                            options: &options,
+                        }
+                    )
+                    .await
+                    .unwrap()
+                    .inserted
+            );
+            assert!(f.prefix("managed").is_empty());
+            assert_eq!(
+                f.adapter
+                    .chats
+                    .get_chat(CHAT)
+                    .unwrap()
+                    .preamble_selection
+                    .ordered_preamble_ids,
+                [marker.id.clone()],
+            );
+        })
+        .await;
+}
+
+#[tokio::test]
 async fn consumes_a_zero_match_boundary_and_does_not_apply_later_catalog_changes() {
     LocalSet::new()
         .run_until(async {

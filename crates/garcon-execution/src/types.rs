@@ -247,6 +247,7 @@ pub struct UserInputAdmissionOptions {
     pub command_type: Option<UserInputCommandType>,
     pub created_at: Option<String>,
     pub user_message_presentation: Option<UserMessagePresentation>,
+    pub managed_script_origin: bool,
 }
 
 impl UserInputAdmissionOptions {
@@ -266,6 +267,7 @@ impl UserInputAdmissionOptions {
             command_type: options.command_type.map(Into::into),
             created_at: options.created_at.clone(),
             user_message_presentation,
+            managed_script_origin: options.managed_script_origin,
         }
     }
 }

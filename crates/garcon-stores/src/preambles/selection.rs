@@ -16,7 +16,7 @@ use garcon_js::utf16;
 use serde::Serialize;
 
 use super::{
-    Result,
+    Result, bundled,
     matching::{
         NewChatPreambleContext, preamble_matches_new_chat_defaults, preamble_scope_matches,
     },
@@ -97,9 +97,25 @@ pub fn default_ordered_preamble_ids(
     catalog
         .preambles
         .iter()
+        .filter(|entry| entry.id != bundled::SCRIPT_PREAMBLE_ID)
         .filter(|entry| preamble_matches_new_chat_defaults(entry, context))
         .map(|entry| entry.id.clone())
         .collect()
+}
+
+pub fn render_selected_script_preamble(
+    mut eligible: Vec<Preamble>,
+    render: impl FnOnce() -> Option<String>,
+) -> Vec<Preamble> {
+    if let Some(index) = eligible.iter().position(bundled::is_script_marker) {
+        match render() {
+            Some(content) => eligible[index].definition.content = content,
+            None => {
+                eligible.remove(index);
+            }
+        }
+    }
+    eligible
 }
 
 pub fn assert_preamble_selection_composition(chat_id: &str, eligible: &[Preamble]) -> Result<()> {

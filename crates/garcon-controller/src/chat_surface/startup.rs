@@ -32,7 +32,14 @@ use garcon_chats::{
     native_activity::OperationalNotice,
     store::{ChatRegistry, ChatRegistryOptions},
 };
-use garcon_contract::{chat_id::ChatId, executors::LOCAL_EXECUTOR_ID};
+use garcon_contract::{
+    chat_id::ChatId,
+    executors::LOCAL_EXECUTOR_ID,
+    script::preamble::render_script_preamble,
+    script_permissions::{
+        ExecutorScriptLimits, ScriptPermissionKey, ScriptTurnProfile, resolve_script_policy,
+    },
+};
 use garcon_execution::{
     chat_selection_service::{ChatPreambleSelectionService, ChatPreambleSelectionServiceDeps},
     command_chat_projection::CommandChatProjection,
@@ -65,7 +72,7 @@ use garcon_stores::{
     api_providers::service::ApiProviderService,
     chat_boards::{service::ChatBoardService, setup::initialize_chat_board_service},
     executors::config_store::ExecutorConfigStore,
-    preambles::store::PreambleStore,
+    preambles::{setup::install_opt_in_script_preamble, store::PreambleStore},
     settings::SettingsStore,
     tickets::setup::TicketRuntime,
 };
@@ -207,7 +214,6 @@ pub(crate) async fn start_chat_surface(
         .await?,
     );
     let provider_access = providers.access();
-    let preambles = Rc::new(StoredPreambleSelection(preambles));
     let events = Rc::new(ChatSurfaceEvents::default());
     let notify_operational_notice: Rc<OperationalNotice> = Rc::new({
         let events = events.clone();
@@ -257,6 +263,47 @@ pub(crate) async fn start_chat_surface(
             return Err(error);
         }
     };
+    let settings = opened.storage.settings.clone();
+    let configured = settings
+        .script_policy()
+        .is_some_and(|policy| policy.master_enabled && policy.scripts_enabled);
+    if let Err(error) = install_opt_in_script_preamble(
+        &preambles,
+        clock.as_ref(),
+        configured,
+        Some(foundation.retain_executor_references.clone()),
+    )
+    .await
+    {
+        unwind_failed_execution(&foundation, &artifacts, &opened, workspace, logger.as_ref()).await;
+        return Err(error.into());
+    }
+    let preambles = Rc::new(
+        StoredPreambleSelection::new(preambles).with_script_guidance({
+            let chats = opened.storage.registry.clone();
+            let executors = foundation.manager.clone();
+            move |chat_id| {
+                let chat = chats.script_policy(chat_id)?;
+                if !executors.is_ready(&chat.executor_id) {
+                    return None;
+                }
+                let workspace = settings.script_policy()?;
+                let profile = ScriptTurnProfile::Interactive;
+                let policy = resolve_script_policy(
+                    workspace.master_enabled && workspace.scripts_enabled,
+                    &workspace.script_defaults,
+                    &chat.script_permissions,
+                    ExecutorScriptLimits::default(),
+                    profile,
+                );
+                render_script_preamble(
+                    &policy,
+                    profile,
+                    &[ScriptPermissionKey::ChatId, ScriptPermissionKey::Persist],
+                )
+            }
+        }),
+    );
     let (runtime, compaction) = runtime_bindings(
         &foundation,
         RuntimeBindingOptions {
@@ -392,7 +439,7 @@ pub(crate) async fn start_chat_surface(
         adoption: execution.adoption.clone(),
         ledger: ledger.clone(),
         transcripts: store.clone(),
-        preambles: preambles.0.clone(),
+        preambles: preambles.store.clone(),
         ownership: opened.ownership.clone(),
         chat_mutation_lock: opened.chat_mutation_lock.clone(),
         selection_admission_lock,
