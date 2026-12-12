@@ -16,7 +16,7 @@ use garcon_contract::{
         parse_garcon_ticket_result, parse_ticket_command_outcome, ticket_command_outcome,
     },
     script_frame::extract_script,
-    script_result::parse_script_result_notice,
+    script_result::{parse_script_child_result_notice, parse_script_result_notice},
     ticket_command_notice::ticket_command_notice_text,
 };
 use garcon_js::json::Opaque;
@@ -165,7 +165,9 @@ fn imported_control_input(
                 .collect(),
         ));
     }
-    if let Some((summary, outcome)) = parse_script_result_notice(content) {
+    if let Some((summary, outcome)) =
+        parse_script_result_notice(content).or_else(|| parse_script_child_result_notice(content))
+    {
         let mut detail = serde_json::to_value(outcome)?;
         detail["nativeResultInput"] = Value::Bool(true);
         detail["title"] = json!("Script");

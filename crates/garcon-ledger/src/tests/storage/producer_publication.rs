@@ -419,6 +419,29 @@ fn mixed_or_incomplete_scripts_never_dispatch_nested_commands() {
 }
 
 #[tokio::test]
+async fn imported_script_child_completion_preserves_correlation_without_the_output() {
+    let payload = json!({
+        "requestViewId": VIEW,
+        "requestOrdinal": 72,
+        "callIndex": 0,
+        "kind": "start_agent",
+        "chatId": "1796000000000001",
+        "turnId": "11111111-1111-4111-8111-111111111112",
+        "status": "completed",
+        "output": {"availability": "available", "completeness": "complete", "text": "synthetic-private-output"}
+    });
+    let result = format!("<garcon-child-result>\n{payload}\n</garcon-child-result>");
+    let drafts = import_commands([command_user(result)]).await;
+    assert_eq!(drafts.len(), 1);
+    let detail = notice_detail(&drafts[0].data);
+    assert_eq!(detail["nativeResultInput"], true);
+    assert_eq!(detail["type"], "script-outcome");
+    assert_eq!(detail["requestViewId"], VIEW);
+    assert_eq!(detail["requestOrdinal"], 72);
+    assert!(!detail.to_string().contains("synthetic-private-output"));
+}
+
+#[tokio::test]
 async fn imported_script_results_preserve_original_correlation_without_private_data() {
     LocalSet::new()
         .run_until(async {
