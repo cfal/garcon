@@ -5,9 +5,15 @@ use garcon_chats::{
     chat_list_projector::{ChatListProjector, ChatListSettings, ProjectedChatListEntry},
     last_selected_chat_state::InMemoryLastSelectedChatState,
     store::ChatRegistry,
+    workspace_reads::chat_catalog,
 };
-use garcon_contract::{chat_list::ChatOrderGroup, error_codes::ErrorCode};
+use garcon_contract::{
+    chat_list::ChatOrderGroup,
+    error_codes::ErrorCode,
+    workspace_reads::{CHAT_CATALOG_PATH, ListChatsRequest},
+};
 use garcon_js::{collation::Collation, trim};
+use garcon_link::cli_protocol::{CLI_ENVELOPE_BYTES, CLI_REPLY_BYTES};
 use http::{Method, StatusCode};
 use serde::Serialize;
 use serde_json::Value;
@@ -26,6 +32,27 @@ pub struct ChatListRoutes {
 }
 
 pub fn create_chat_list_routes(deps: &Rc<ChatListRoutes>) -> RouteMap<Route> {
+    let catalog_deps = deps.clone();
+    let catalog = Route::new(Default::default(), move |request, _, context| {
+        let deps = catalog_deps.clone();
+        async move {
+            let signal = request.body().cancellation().clone();
+            let request: ListChatsRequest = super::workspace_reads::read_request(request).await?;
+            context.assert_current()?;
+            let page = chat_catalog(
+                &deps.registry,
+                &deps.projector,
+                &request,
+                context.chat_list_access(),
+                CLI_REPLY_BYTES - CLI_ENVELOPE_BYTES * 2,
+                &signal,
+            )
+            .await?;
+            let reply = super::chat_messages::transcript_json_response(page).await?;
+            context.assert_current()?;
+            Ok(reply)
+        }
+    });
     let list_deps = deps.clone();
     let list = Route::new(Default::default(), move |_, _, _| {
         let deps = list_deps.clone();
@@ -43,6 +70,7 @@ pub fn create_chat_list_routes(deps: &Rc<ChatListRoutes>) -> RouteMap<Route> {
     .workspace_mutation();
     RouteMap::from([
         ("/api/v1/chats".into(), [(Method::GET, list)].into()),
+        (CHAT_CATALOG_PATH.into(), [(Method::POST, catalog)].into()),
         (
             "/api/v1/chats/last-selected".into(),
             [(Method::PUT, select)].into(),

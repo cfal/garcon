@@ -7,7 +7,10 @@ use std::{
 use garcon_base::domain_error::DomainError;
 use garcon_base::subscription::Subscription;
 use garcon_contract::{
-    agent_execution::AgentCredentialReference, error_codes::ErrorCode, executors::ExecutorError,
+    agent_execution::AgentCredentialReference,
+    error_codes::ErrorCode,
+    executors::ExecutorError,
+    script_permissions::{CliDefaults, CliPermissionKey, CliPermissions, EffectiveCliPermissions},
 };
 use garcon_interface::{
     errors::{AgentCallError, AgentDeliveryOutcome},
@@ -81,6 +84,7 @@ impl ExecutorManager {
                     config.enabled = false;
                     config.allow_controller_cli = false;
                     config.allow_executor_management = false;
+                    config.cli_permissions = CliPermissions::default();
                 }
                 (config.id.clone(), config)
             })
@@ -92,7 +96,8 @@ impl ExecutorManager {
                 .filter(|next| same_connector(&entry.config.borrow(), next))
             {
                 let old = entry.config.replace(next.clone());
-                if next.allow_controller_cli != old.allow_controller_cli
+                if next.cli_permissions != old.cli_permissions
+                    || next.script_policy_revision != old.script_policy_revision
                     || next.allow_executor_management != old.allow_executor_management
                 {
                     entry.cli_lease.replace(Rc::default()).cancel();
@@ -451,10 +456,8 @@ async fn dispatch_cli(
         let assert_current = assert_current.clone();
         Rc::new(move || {
             assert_current()?;
-            if captured
-                .current()
-                .is_some_and(|(_, entry)| entry.config.borrow().allow_executor_management)
-            {
+            let (manager, entry) = captured.current().ok_or_else(cli_unavailable)?;
+            if effective_cli_permissions(&manager, &entry)?.allows_management {
                 return Ok(());
             }
             Err(DomainError::new(
@@ -465,12 +468,22 @@ async fn dispatch_cli(
             ))
         })
     };
+    let effective_permissions = {
+        let captured = captured.clone();
+        let assert_current = assert_current.clone();
+        Rc::new(move || {
+            assert_current()?;
+            let (manager, entry) = captured.current().ok_or_else(cli_unavailable)?;
+            effective_cli_permissions(&manager, &entry)
+        })
+    };
     let combined = lease.child_token();
     if signal.is_cancelled() {
         combined.cancel();
     }
     let access =
-        CliDispatchAccess::from_rpc(rpc, combined.clone(), assert_current, assert_management);
+        CliDispatchAccess::from_rpc(rpc, combined.clone(), assert_current, assert_management)
+            .with_effective_permissions(effective_permissions);
     if call.method == RpcMethod::ControllerCliDescribe {
         if !call.request.as_value().is_null() {
             return Err(shared_domain(DomainError::new(
@@ -517,14 +530,46 @@ fn assert_cli_current(
     {
         return Err(cli_unavailable());
     }
-    if has_integration
-        || !entry.config.borrow().allow_controller_cli
-        || lease.is_cancelled()
-        || !Rc::ptr_eq(&entry.cli_lease.borrow(), lease)
+    if has_integration || lease.is_cancelled() || !Rc::ptr_eq(&entry.cli_lease.borrow(), lease) {
+        return Err(cli_access_denied());
+    }
+    effective_cli_permissions(&manager, &entry)?;
+    Ok(())
+}
+
+fn effective_cli_permissions(
+    manager: &ExecutorManager,
+    entry: &ManagedRemote,
+) -> Result<EffectiveCliPermissions, DomainError> {
+    let defaults = match manager.cli_settings.borrow().as_ref() {
+        Some(settings) => settings.cli_defaults().ok_or_else(cli_access_denied)?,
+        None => CliDefaults::default(),
+    };
+    if !manager.config.is_durable(&entry.id) {
+        return Err(cli_access_denied());
+    }
+    let config = manager
+        .config
+        .get(&entry.id)
+        .ok_or_else(cli_access_denied)?;
+    let admitted_config = entry.config.borrow();
+    if config.cli_permissions != admitted_config.cli_permissions
+        || config.script_policy_revision != admitted_config.script_policy_revision
+        || config.allow_executor_management != admitted_config.allow_executor_management
     {
         return Err(cli_access_denied());
     }
-    Ok(())
+    let permissions = config
+        .cli_permissions
+        .resolve(&defaults, config.allow_executor_management);
+    if !permissions.allows_management
+        && !CliPermissionKey::ALL
+            .iter()
+            .any(|key| permissions.allows(*key))
+    {
+        return Err(cli_access_denied());
+    }
+    Ok(permissions)
 }
 
 pub(super) fn cli_access_denied() -> DomainError {

@@ -1,0 +1,370 @@
+use garcon_base::domain_error::{DomainError, TranscriptHistoryUnavailableError};
+use garcon_contract::{
+    chat_view::{ChatHistoryState, TranscriptMessage, TranscriptPage},
+    error_codes::ErrorCode,
+    transcript_entry_categories::{TranscriptEntryCategory, transcript_entry_category_for_message},
+    workspace_reads::{READ_CHAT_MAX_CONTEXT, ReadChatRequest, ReadChatWindow},
+};
+use garcon_interface::resources::ExecutorResult;
+use garcon_ledger::errors::LedgerError;
+use tokio_util::sync::CancellationToken;
+
+use crate::{chat_message_reader::TranscriptPageReader, store::ChatRegistry};
+
+use super::{ChatListAccess, MAX_SAFE_OFFSET, check_signal};
+
+const PAGE_ROWS: u64 = 32;
+const MAX_SCAN_PAGES: u64 = 256;
+const DEFAULT_TAIL_LIMIT: u32 = 20;
+
+pub async fn read_chat(
+    registry: &ChatRegistry,
+    pages: &dyn TranscriptPageReader,
+    request: &ReadChatRequest,
+    access: ChatListAccess<'_>,
+    max_result_bytes: usize,
+    signal: &CancellationToken,
+) -> ExecutorResult<ReadChatWindow> {
+    if request.before > READ_CHAT_MAX_CONTEXT
+        || request.after > READ_CHAT_MAX_CONTEXT
+        || request.included_categories.len() > 6
+        || request
+            .transcript_view_id
+            .as_ref()
+            .is_some_and(|id| id.is_empty() || id.len() > 512)
+        || match request.ordinal {
+            Some(ordinal) => !(1..MAX_SAFE_OFFSET).contains(&ordinal) || request.limit.is_some(),
+            None => {
+                request.before != 0
+                    || request.after != 0
+                    || request
+                        .limit
+                        .is_some_and(|limit| !(1..=READ_CHAT_MAX_CONTEXT).contains(&limit))
+            }
+        }
+    {
+        return Err(DomainError::new_validation("invalid chat read window").into());
+    }
+    let check_scope = || -> ExecutorResult<()> {
+        if registry
+            .get_chat(&request.chat_id)
+            .is_none_or(|entry| !access.includes(entry.executor_id.as_deref()))
+        {
+            return Err(DomainError::new(
+                ErrorCode::SESSION_NOT_FOUND,
+                "Session not found",
+                404,
+                false,
+            )
+            .into());
+        }
+        check_signal(signal)
+    };
+    check_scope()?;
+    let newest = page(
+        pages,
+        request,
+        None,
+        request.transcript_view_id.as_deref(),
+        1,
+        signal,
+    )
+    .await?;
+    let view = newest.transcript_view_id;
+    let mut window = ReadChatWindow {
+        chat_id: request.chat_id.clone(),
+        transcript_view_id: view.clone(),
+        messages: Vec::new(),
+        truncated: false,
+    };
+    let header_size = serde_json::to_vec(&window)?.len();
+    let mut remaining = max_result_bytes
+        .checked_sub(header_size)
+        .ok_or_else(oversized)?;
+    let mut scan = Scan {
+        pages,
+        request,
+        signal,
+        view: &view,
+        remaining: MAX_SCAN_PAGES,
+    };
+    let high = newest.last_ordinal;
+    let Some(anchor_ordinal) = request.ordinal else {
+        let mut before = scan
+            .backward(
+                high + 1,
+                request.limit.unwrap_or(DEFAULT_TAIL_LIMIT) as usize,
+                &mut remaining,
+            )
+            .await?;
+        before.messages.reverse();
+        window.messages = before.messages;
+        window.truncated = before.truncated;
+        scan.page(None, 1).await?;
+        check_scope()?;
+        return Ok(window);
+    };
+
+    if anchor_ordinal > high {
+        return Err(DomainError::new_validation(format!(
+            "anchor ordinal {anchor_ordinal} exceeds the transcript watermark {high}"
+        ))
+        .into());
+    }
+    let anchor = scan
+        .page(Some(anchor_ordinal + 1), 1)
+        .await?
+        .messages
+        .into_iter()
+        .find(|entry| entry.ordinal.0 == anchor_ordinal as f64)
+        .ok_or_else(|| {
+            DomainError::new_validation(format!(
+                "no presented transcript message exists at ordinal {anchor_ordinal}"
+            ))
+        })?;
+    if let TranscriptEntryCategory::Optional(category) =
+        transcript_entry_category_for_message(&anchor.message)
+        && !request.included_categories.contains(&category)
+    {
+        let label = serde_json::to_value(category)?;
+        let category = label.as_str().unwrap_or("that category");
+        return Err(DomainError::new_validation(format!(
+            "anchor ordinal {anchor_ordinal} is {category}; rerun with --include {category}"
+        ))
+        .into());
+    }
+    let mut anchored = retain_messages(vec![anchor], request, 1, remaining).await?;
+    let anchor = anchored.messages.pop().ok_or_else(oversized)?;
+    remaining = anchored.remaining;
+    let mut before = scan
+        .backward(anchor_ordinal, request.before as usize, &mut remaining)
+        .await?;
+    before.messages.reverse();
+    window.messages = before.messages;
+    window.messages.push(anchor);
+    let after = scan
+        .forward(
+            anchor_ordinal + 1,
+            high,
+            request.after as usize,
+            &mut remaining,
+        )
+        .await?;
+    window.messages.extend(after.messages);
+    window.truncated = before.truncated || after.truncated;
+    scan.page(None, 1).await?;
+    check_scope()?;
+    Ok(window)
+}
+
+struct Scan<'a> {
+    pages: &'a dyn TranscriptPageReader,
+    request: &'a ReadChatRequest,
+    signal: &'a CancellationToken,
+    view: &'a str,
+    remaining: u64,
+}
+
+#[derive(Default)]
+struct Context {
+    messages: Vec<TranscriptMessage>,
+    truncated: bool,
+}
+
+impl Scan<'_> {
+    async fn page(&self, before: Option<u64>, limit: u64) -> ExecutorResult<TranscriptPage> {
+        page(
+            self.pages,
+            self.request,
+            before,
+            Some(self.view),
+            limit,
+            self.signal,
+        )
+        .await
+    }
+
+    async fn backward(
+        &mut self,
+        mut cursor: u64,
+        limit: usize,
+        bytes: &mut usize,
+    ) -> ExecutorResult<Context> {
+        let mut result = Context::default();
+        while cursor > 1 && result.messages.len() < limit {
+            if self.remaining == 0 {
+                result.truncated = true;
+                break;
+            }
+            self.remaining -= 1;
+            let page = self.page(Some(cursor), PAGE_ROWS).await?;
+            let mut messages = page.messages;
+            messages.reverse();
+            let retained = retain_messages(
+                messages,
+                self.request,
+                limit - result.messages.len(),
+                *bytes,
+            )
+            .await?;
+            result.messages.extend(retained.messages);
+            *bytes = retained.remaining;
+            if retained.truncated {
+                result.truncated = true;
+                break;
+            }
+            let Some(next) = page.next_before_ordinal.filter(|next| *next < cursor) else {
+                break;
+            };
+            cursor = next;
+        }
+        Ok(result)
+    }
+
+    async fn forward(
+        &mut self,
+        mut lower: u64,
+        high: u64,
+        limit: usize,
+        bytes: &mut usize,
+    ) -> ExecutorResult<Context> {
+        let mut result = Context::default();
+        while lower <= high && result.messages.len() < limit {
+            if self.remaining == 0 {
+                result.truncated = true;
+                break;
+            }
+            self.remaining -= 1;
+            let upper = (lower + PAGE_ROWS).min(high + 1);
+            let mut page = self.page(Some(upper), upper - lower).await?;
+            page.messages
+                .retain(|entry| entry.ordinal.0 >= lower as f64);
+            let retained = retain_messages(
+                page.messages,
+                self.request,
+                limit - result.messages.len(),
+                *bytes,
+            )
+            .await?;
+            result.messages.extend(retained.messages);
+            *bytes = retained.remaining;
+            if retained.truncated {
+                result.truncated = true;
+                break;
+            }
+            lower = upper;
+        }
+        Ok(result)
+    }
+}
+
+async fn page(
+    pages: &dyn TranscriptPageReader,
+    request: &ReadChatRequest,
+    before: Option<u64>,
+    view: Option<&str>,
+    limit: u64,
+    signal: &CancellationToken,
+) -> ExecutorResult<TranscriptPage> {
+    check_signal(signal)?;
+    let result = pages
+        .page(&request.chat_id, limit, before, view, signal, None)
+        .await;
+    let page = match result {
+        Ok(page) => page,
+        Err(error) => {
+            if matches!(error.downcast_ref(), Some(LedgerError::StaleView { .. })) {
+                return Err(stale_view().into());
+            }
+            if let Some(unavailable) = error.downcast_ref::<TranscriptHistoryUnavailableError>()
+                && let ChatHistoryState::Degraded {
+                    error_code,
+                    retryable,
+                    message,
+                } = &unavailable.history_state
+            {
+                let mut details = format!(
+                    "transcript history is unavailable ({error_code}, retryable: {})",
+                    if *retryable { "yes" } else { "no" }
+                );
+                if let Some(message) = message {
+                    details.push_str(": ");
+                    details.push_str(message);
+                }
+                return Err(DomainError::new(
+                    ErrorCode::TRANSCRIPT_UNAVAILABLE,
+                    details,
+                    422,
+                    *retryable,
+                )
+                .into());
+            }
+            return Err(error);
+        }
+    };
+    check_signal(signal)?;
+    if view.is_some_and(|expected| expected != page.transcript_view_id) {
+        return Err(stale_view().into());
+    }
+    Ok(page)
+}
+
+fn stale_view() -> DomainError {
+    DomainError::new(
+        ErrorCode::STALE_TRANSCRIPT_VIEW,
+        "Transcript view changed while paging",
+        409,
+        false,
+    )
+}
+
+fn oversized() -> DomainError {
+    DomainError::new(
+        ErrorCode::CLI_RESULT_TOO_LARGE,
+        "Transcript read window exceeds its byte limit",
+        413,
+        false,
+    )
+}
+
+struct Retained {
+    messages: Vec<TranscriptMessage>,
+    remaining: usize,
+    truncated: bool,
+}
+
+async fn retain_messages(
+    entries: Vec<TranscriptMessage>,
+    request: &ReadChatRequest,
+    limit: usize,
+    remaining: usize,
+) -> ExecutorResult<Retained> {
+    let categories = request.included_categories.clone();
+    Ok(tokio::task::spawn_blocking(move || {
+        let mut selected = Retained {
+            messages: Vec::new(),
+            remaining,
+            truncated: false,
+        };
+        for entry in entries
+            .into_iter()
+            .filter(
+                |entry| match transcript_entry_category_for_message(&entry.message) {
+                    TranscriptEntryCategory::Conversation => true,
+                    TranscriptEntryCategory::Optional(category) => categories.contains(&category),
+                },
+            )
+            .take(limit)
+        {
+            let bytes = garcon_js::json::to_vec(&entry)?.len() + 1;
+            let Some(remaining) = selected.remaining.checked_sub(bytes) else {
+                selected.truncated = true;
+                break;
+            };
+            selected.remaining = remaining;
+            selected.messages.push(entry);
+        }
+        Ok::<_, serde_json::Error>(selected)
+    })
+    .await??)
+}

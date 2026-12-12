@@ -9,13 +9,17 @@ use garcon_base::{
     event_loop::{microtask_hop, spawn_started},
     event_loop_stalls::ActivityTracker,
 };
-use garcon_contract::{error_codes::ErrorCode, server_runtime::CliContext};
+use garcon_contract::{
+    error_codes::ErrorCode,
+    script_permissions::{CliDefaults, CliPermissions, EffectiveCliPermissions},
+    server_runtime::CliContext,
+};
 use garcon_js::json::{Opaque, from_str_in_transcript_envelope, to_vec};
 use garcon_link::{
     cli_admission::CliAdmission,
     cli_protocol::{
         CLI_ENVELOPE_BYTES, CLI_REPLY_BYTES, CLI_SMALL_REPLY_BYTES, CliHttpRequest, CliPolicy,
-        CliPool, cli_policy, cli_reply_bytes, parse_controller_cli_request,
+        CliPool, assert_cli_grants, cli_policy, cli_reply_bytes, parse_controller_cli_request,
     },
     message_session::SessionError,
     rpc::{ExecutorRpc, GuardRpcReply},
@@ -32,6 +36,7 @@ use tokio_util::sync::CancellationToken;
 
 type BoxError = Box<dyn Error>;
 type Assertion = dyn Fn() -> Result<(), DomainError>;
+type Permissions = dyn Fn() -> Result<EffectiveCliPermissions, DomainError>;
 
 #[derive(Clone)]
 pub struct CliDispatchAccess {
@@ -39,6 +44,7 @@ pub struct CliDispatchAccess {
     signal: CancellationToken,
     assert_current: Rc<Assertion>,
     assert_management: Rc<Assertion>,
+    effective_permissions: Option<Rc<Permissions>>,
 }
 
 impl CliDispatchAccess {
@@ -53,7 +59,21 @@ impl CliDispatchAccess {
             signal,
             assert_current,
             assert_management,
+            effective_permissions: None,
         }
+    }
+
+    pub fn with_effective_permissions(mut self, permissions: Rc<Permissions>) -> Self {
+        self.effective_permissions = Some(permissions);
+        self
+    }
+
+    fn permissions(&self) -> Result<EffectiveCliPermissions, DomainError> {
+        let Some(permissions) = &self.effective_permissions else {
+            return Ok(CliPermissions::from_legacy(true)
+                .resolve(&CliDefaults::default(), (self.assert_management)().is_ok()));
+        };
+        permissions()
     }
 }
 
@@ -62,6 +82,7 @@ pub struct DelegatedCliContext {
     executor_id: String,
     signal: CancellationToken,
     assert_current: Rc<Assertion>,
+    permissions: EffectiveCliPermissions,
 }
 
 impl DelegatedCliContext {
@@ -75,6 +96,10 @@ impl DelegatedCliContext {
 
     pub fn assert_current(&self) -> Result<(), DomainError> {
         (self.assert_current)()
+    }
+
+    pub fn permissions(&self) -> &EffectiveCliPermissions {
+        &self.permissions
     }
 }
 
@@ -180,13 +205,26 @@ impl ControllerCliDispatcher {
             )
             .into());
         }
+        let permissions = access.permissions()?;
+        assert_cli_grants(&request.http, &permissions)?;
         let assert = {
             let access = access.clone();
             let shutting_down = self.is_shutting_down.clone();
+            let admitted_permissions = permissions.clone();
             Rc::new(move || {
                 assert_admission(&access, &*shutting_down)?;
                 if policy.management {
                     (access.assert_management)()?;
+                }
+                if access.effective_permissions.is_some()
+                    && access.permissions()? != admitted_permissions
+                {
+                    return Err(DomainError::new(
+                        ErrorCode::CLI_ACCESS_DENIED,
+                        "CLI permissions changed during the request",
+                        403,
+                        false,
+                    ));
                 }
                 Ok(())
             }) as Rc<Assertion>
@@ -213,6 +251,7 @@ impl ControllerCliDispatcher {
         let context = DelegatedCliContext {
             executor_id: access.transport.executor_id.clone(),
             signal: signal.clone(),
+            permissions,
             assert_current: Rc::new({
                 let signal = signal.clone();
                 let assert = assert.clone();

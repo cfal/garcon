@@ -7,6 +7,7 @@ use garcon_contract::{
     },
     native_session_lookup::{NativeSessionLookupRequest, parse_native_session_lookup_response},
     settings::{RemoteSettingsSnapshot, normalize_remote_settings_snapshot},
+    workspace_reads::{CHAT_SEARCH_PAGE_PATH, SearchTranscriptsPage, SearchTranscriptsRequest},
 };
 use garcon_js::json;
 use http::Method;
@@ -21,6 +22,51 @@ use super::{
 };
 
 impl GarconClient {
+    pub async fn search_transcripts(
+        &self,
+        request: &SearchTranscriptsRequest,
+        signal: Option<&CancellationToken>,
+    ) -> Result<SearchTranscriptsPage, GarconClientError> {
+        let phase = CliErrorPhase::ChatSearch;
+        let invalid = || response_error(phase, "server returned an invalid filtered search page");
+        let body = serde_json::to_value(request)
+            .map(json::Opaque::from)
+            .map_err(|error| invalid().with_cause(error))?;
+        let value = self
+            .request(
+                phase,
+                Method::POST,
+                CHAT_SEARCH_PAGE_PATH,
+                Some(&body),
+                signal,
+                Some(REQUEST_TIMEOUT),
+            )
+            .await?;
+        let search = parse_chat_search_response(&request.index_request(), &value["search"])
+            .map_err(|error| invalid().with_cause(error))?;
+        let candidate_chat_count = value["candidateChatCount"]
+            .as_u64()
+            .and_then(|count| usize::try_from(count).ok())
+            .ok_or_else(invalid)?;
+        let metadata: Vec<garcon_contract::workspace_reads::ChatCatalogItem> =
+            serde_json::from_value(value["metadata"].clone())
+                .map_err(|error| invalid().with_cause(error))?;
+        if metadata.len() > search.results.len()
+            || metadata.iter().any(|entry| {
+                !search
+                    .results
+                    .iter()
+                    .any(|hit| hit.chat_id == entry.chat_id.as_str())
+            })
+        {
+            return Err(invalid().into());
+        }
+        Ok(SearchTranscriptsPage {
+            search,
+            candidate_chat_count,
+            metadata,
+        })
+    }
     pub async fn search_chats(
         &self,
         request: &ChatSearchRequest,

@@ -520,6 +520,7 @@ pub(super) fn build_router(
     } = *startup;
     let cli_routes = Rc::new(
         HttpControllerCliRoutes::new(&routes)
+            .with_chat_registry(chats.registry())
             .with_workspace_writes(chats.http_workspace_writes.clone()),
     );
     let router = HttpRouter::new(
@@ -537,6 +538,9 @@ pub(super) fn build_router(
     .with_workspace_writes(chats.http_workspace_writes.clone())
     .with_browser_sockets(chats.sockets.clone())
     .with_executor_sockets(executor_sockets.clone());
+    chats
+        .executors()
+        .set_cli_permission_settings(chats.settings.clone());
     chats
         .executors()
         .set_cli_dispatcher(Rc::new(ControllerCliDispatcher::new(

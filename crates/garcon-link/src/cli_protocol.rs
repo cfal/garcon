@@ -2,6 +2,9 @@ use garcon_base::domain_error::DomainError;
 use garcon_contract::api_providers::is_api_provider_id;
 use garcon_contract::error_codes::ErrorCode;
 use garcon_contract::executors::{is_executor_id, is_remote_executor_id};
+use garcon_contract::script_permissions::{
+    CliPermissionKey, CliTargetScope, EffectiveCliPermissions,
+};
 use garcon_js::json::{Opaque, as_number, is_truthy, stringify};
 use garcon_js::{sort_object_keys, utf16};
 use indexmap::IndexMap;
@@ -99,6 +102,272 @@ const WRITE_PRIMARY: CliPolicy = CliPolicy {
     ..WRITE
 };
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CliTargetCheck {
+    ScopedPage,
+    Targeted,
+    Workspace,
+    Unscoped,
+}
+
+pub fn cli_target_check(operation: CliOperation) -> CliTargetCheck {
+    use CliTargetCheck::*;
+    match operation.as_str() {
+        "POST /api/v1/chats/catalog" | "POST /api/v1/chats/search-page" => ScopedPage,
+        "GET /api/v1/models"
+        | "GET /api/v1/chats/messages"
+        | "POST /api/v1/chats/read"
+        | "GET /api/v1/chats/snapshot"
+        | "GET /api/v1/chats/turn-receipt"
+        | "GET /api/v1/chats/export"
+        | "GET /api/v1/chats/handoff-artifact"
+        | "POST /api/v1/chats/lookup-native-session"
+        | "POST /api/v1/chats/start"
+        | "POST /api/v1/chats/run"
+        | "POST /api/v1/chats/fork"
+        | "POST /api/v1/chats/fork-run"
+        | "POST /api/v1/chats/steer"
+        | "POST /api/v1/chats/stop"
+        | "POST /api/v1/chats/permissions/decision"
+        | "GET /api/v1/chats/rows"
+        | "POST /api/v1/chats/rows"
+        | "PUT /api/v1/app/session-name"
+        | "PUT /api/v1/chats/pin"
+        | "PUT /api/v1/chats/archive"
+        | "GET /api/v1/chats/tags"
+        | "PUT /api/v1/chats/tags"
+        | "PUT /api/v1/chats/parent"
+        | "POST /api/v1/tickets/project-default" => Targeted,
+        "GET /api/v1/chats"
+        | "POST /api/v1/chats/search"
+        | "GET /api/v1/chats/search/status"
+        | "GET /api/v1/scheduled-prompts"
+        | "POST /api/v1/scheduled-prompts"
+        | "PUT /api/v1/scheduled-prompts"
+        | "DELETE /api/v1/scheduled-prompts"
+        | "PUT /api/v1/scheduled-prompts/enabled" => Workspace,
+        _ => Unscoped,
+    }
+}
+
+pub fn assert_cli_grants(
+    request: &CliHttpRequest,
+    permissions: &EffectiveCliPermissions,
+) -> Result<(), DomainError> {
+    use CliPermissionKey::*;
+    let operation = request.operation.as_str();
+    let body = request.body.as_value();
+    let required: &[CliPermissionKey] = match operation {
+        "GET /api/v1/chats" => &[ChatMetadata, Transcripts, WorkspaceRead],
+        "POST /api/v1/chats/catalog" => &[ChatMetadata],
+        "POST /api/v1/chats/search-page" => &[ChatMetadata, Transcripts],
+        "GET /api/v1/chats/snapshot" => &[ChatMetadata, Transcripts],
+        "GET /api/v1/chats/rows"
+        | "GET /api/v1/chats/messages"
+        | "POST /api/v1/chats/read"
+        | "GET /api/v1/chats/export"
+        | "GET /api/v1/chats/handoff-artifact" => &[Transcripts],
+        "POST /api/v1/chats/search" | "GET /api/v1/chats/search/status" => {
+            &[Transcripts, WorkspaceRead]
+        }
+        "GET /api/v1/executors"
+        | "GET /api/v1/models"
+        | "GET /api/v1/app/settings"
+        | "GET /api/v1/preambles"
+        | "POST /api/v1/chats/lookup-native-session"
+        | "PUT /api/v1/app/session-name"
+        | "PUT /api/v1/chats/pin"
+        | "PUT /api/v1/chats/archive"
+        | "GET /api/v1/chats/tags"
+        | "PUT /api/v1/chats/tags"
+        | "PUT /api/v1/chats/parent" => &[ChatMetadata],
+        "GET /api/v1/chats/turn-receipt"
+        | "POST /api/v1/chats/steer"
+        | "POST /api/v1/chats/stop" => &[Control],
+        "POST /api/v1/chats/permissions/decision" => &[ProviderPermissions],
+        "POST /api/v1/chats/start" | "POST /api/v1/chats/run" => {
+            if body.get("handoff").is_some_and(is_truthy) {
+                &[Execution, Transcripts]
+            } else {
+                &[Execution]
+            }
+        }
+        "POST /api/v1/chats/fork" | "POST /api/v1/chats/fork-run" => &[Execution, Transcripts],
+        "POST /api/v1/chats/rows" => &[Control, Transcripts],
+        "GET /api/v1/tickets/bootstrap"
+        | "GET /api/v1/tickets"
+        | "GET /api/v1/tickets/detail"
+        | "GET /api/v1/tickets/history"
+        | "POST /api/v1/tickets/project-default" => &[ReadTickets],
+        "POST /api/v1/tickets/mutate" => &[ReadTickets, WriteTickets],
+        "GET /api/v1/scheduled-prompts" => &[ReadSchedules, WorkspaceRead, Transcripts],
+        "POST /api/v1/scheduled-prompts"
+        | "PUT /api/v1/scheduled-prompts"
+        | "DELETE /api/v1/scheduled-prompts"
+        | "PUT /api/v1/scheduled-prompts/enabled" => &[
+            ReadSchedules,
+            WriteSchedules,
+            WorkspaceRead,
+            Transcripts,
+            Execution,
+        ],
+        "POST /api/v1/chats/search/rebuild" | "PUT /api/v1/app/settings" => &[Maintenance],
+        "POST /api/v1/executors"
+        | "PATCH /api/v1/executors/:executorId"
+        | "DELETE /api/v1/executors/:executorId"
+        | "GET /api/v1/executors/:executorId/connection"
+        | "GET /api/v1/api-provider-assignments"
+        | "PUT /api/v1/api-provider-assignments"
+        | "DELETE /api/v1/api-provider-assignments" => {
+            if permissions.allows_management {
+                return Ok(());
+            }
+            return Err(denied(
+                "Executor management is not enabled for this executor",
+            ));
+        }
+        _ => return Err(denied("CLI operation is not classified")),
+    };
+    if !required.iter().all(|key| permissions.allows(*key)) {
+        return Err(denied(
+            "The executor's CLI grants do not allow this operation",
+        ));
+    }
+    match cli_target_check(request.operation) {
+        CliTargetCheck::Workspace
+            if permissions.scope != CliTargetScope::AllExecutors
+                || !permissions.allows(WorkspaceRead) =>
+        {
+            Err(denied("This CLI operation requires workspace-wide access"))
+        }
+        _ => Ok(()),
+    }
+}
+
+#[cfg(test)]
+mod grants_tests {
+    use garcon_contract::script_permissions::{CliDefaults, CliPermissions};
+    use serde_json::json;
+
+    use super::*;
+
+    fn request(operation: &str, body: Value) -> CliHttpRequest {
+        let mut http = json!({ "operation": operation, "body": body, "query": [] });
+        if operation.contains(":executorId") {
+            http["executorId"] = json!("11111111-1111-4111-8111-111111111111");
+        }
+        if operation == "GET /api/v1/models" {
+            http["query"] = json!([["executorId", "local"]]);
+        }
+        if operation == "PUT /api/v1/api-provider-assignments"
+            || operation == "DELETE /api/v1/api-provider-assignments"
+        {
+            http["query"] = json!([
+                ["executorId", "local"],
+                ["apiProviderId", "aaaa1111-1111-4111-8111-111111111111"]
+            ]);
+        }
+        parse_controller_cli_request(
+            &json!({ "expectedServerInstanceId": "synthetic", "http": http }),
+        )
+        .unwrap()
+        .http
+    }
+
+    #[test]
+    fn full_classifies_every_registered_route_and_does_not_grant_management() {
+        let full = CliPermissions::from_legacy(true).resolve(&CliDefaults::default(), false);
+        let management = CliPermissions::from_legacy(true).resolve(&CliDefaults::default(), true);
+        for (operation, policy) in CLI_OPERATIONS {
+            let body = match *operation {
+                "PUT /api/v1/app/settings" => {
+                    json!({"features":{"transcriptSearch":{"enabled":true}}})
+                }
+                "POST /api/v1/chats/start"
+                | "POST /api/v1/chats/lookup-native-session"
+                | "POST /api/v1/tickets/project-default" => json!({"executorId":"local"}),
+                operation if operation.starts_with("POST /api/v1/chats/") => json!({}),
+                _ => Value::Null,
+            };
+            let request = request(operation, body);
+            assert!(
+                assert_cli_grants(&request, &management).is_ok(),
+                "{operation}"
+            );
+            assert_eq!(
+                assert_cli_grants(&request, &full).is_err(),
+                policy.management,
+                "{operation}"
+            );
+        }
+    }
+
+    #[test]
+    fn scoped_metadata_cannot_read_transcripts_or_use_legacy_unbounded_reads() {
+        let permissions: CliPermissions = serde_json::from_value(json!({
+            "mode":"custom", "rules":{"chat_metadata":"allow"}, "scope":"this-executor"
+        }))
+        .unwrap();
+        let effective = permissions.resolve(&CliDefaults::default(), false);
+        assert!(
+            assert_cli_grants(
+                &request("POST /api/v1/chats/catalog", json!({})),
+                &effective
+            )
+            .is_ok()
+        );
+        for operation in [
+            "GET /api/v1/chats",
+            "GET /api/v1/chats/snapshot",
+            "POST /api/v1/chats/search-page",
+            "POST /api/v1/chats/read",
+        ] {
+            let body = if operation.starts_with("POST ") {
+                json!({})
+            } else {
+                Value::Null
+            };
+            assert_eq!(
+                assert_cli_grants(&request(operation, body), &effective)
+                    .unwrap_err()
+                    .code,
+                ErrorCode::CLI_ACCESS_DENIED
+            );
+        }
+    }
+
+    #[test]
+    fn execution_does_not_imply_handoff_or_schedule_authority() {
+        let permissions: CliPermissions = serde_json::from_value(json!({
+            "mode":"custom", "rules":{"execution":"allow","write_schedules":"allow","read_schedules":"allow"}, "scope":"all-executors"
+        })).unwrap();
+        let effective = permissions.resolve(&CliDefaults::default(), false);
+        assert!(
+            assert_cli_grants(&request("POST /api/v1/chats/run", json!({})), &effective).is_ok()
+        );
+        assert!(
+            assert_cli_grants(
+                &request(
+                    "POST /api/v1/chats/run",
+                    json!({"handoff":{"target":{"executorId":"local"}}})
+                ),
+                &effective
+            )
+            .is_err()
+        );
+        assert!(
+            assert_cli_grants(
+                &request(
+                    "POST /api/v1/scheduled-prompts",
+                    json!({"scheduledPrompt":{"target":{"type":"new-chat","executorId":"local"}}})
+                ),
+                &effective
+            )
+            .is_err()
+        );
+    }
+}
+
 pub const CLI_OPERATIONS: &[(&str, CliPolicy)] = &[
     ("GET /api/v1/scheduled-prompts", READ),
     ("POST /api/v1/scheduled-prompts", WRITE),
@@ -120,13 +389,16 @@ pub const CLI_OPERATIONS: &[(&str, CliPolicy)] = &[
     ("GET /api/v1/app/settings", READ),
     ("GET /api/v1/preambles", READ),
     ("GET /api/v1/chats", READ),
+    ("POST /api/v1/chats/catalog", READ),
     ("GET /api/v1/chats/messages", READ),
+    ("POST /api/v1/chats/read", READ),
     ("GET /api/v1/chats/snapshot", READ),
     ("GET /api/v1/chats/turn-receipt", READ_PRIMARY),
     ("GET /api/v1/chats/export", DOCUMENT),
     ("GET /api/v1/chats/handoff-artifact", DOCUMENT),
     ("POST /api/v1/chats/lookup-native-session", READ),
     ("POST /api/v1/chats/search", READ),
+    ("POST /api/v1/chats/search-page", READ),
     ("GET /api/v1/chats/search/status", READ),
     ("POST /api/v1/chats/search/rebuild", MAINTENANCE),
     ("PUT /api/v1/app/settings", MAINTENANCE),
@@ -433,6 +705,13 @@ fn validate_operation(
     query: &[[&str; 2]],
     body: &Value,
 ) -> Result<(), DomainError> {
+    if matches!(
+        method,
+        "POST /api/v1/chats/catalog" | "POST /api/v1/chats/read" | "POST /api/v1/chats/search-page"
+    ) && (!query.is_empty() || !body.is_object())
+    {
+        return Err(invalid());
+    }
     let query_param = |name| {
         let mut selected = query.iter().filter(|pair| pair[0] == name);
         let value = selected.next()?[1];
@@ -478,6 +757,22 @@ fn validate_operation(
         || method == "DELETE /api/v1/executors/:executorId" && !body.is_null()
     {
         return Err(invalid());
+    }
+    if matches!(
+        method,
+        "POST /api/v1/executors" | "PATCH /api/v1/executors/:executorId"
+    ) && [
+        "allowControllerCli",
+        "cliPermissions",
+        "scriptLimits",
+        "allowExecutorManagement",
+    ]
+    .into_iter()
+    .any(|key| body.get(key).is_some())
+    {
+        return Err(denied(
+            "Only the controller operator can change executor grants",
+        ));
     }
     if method.contains("/api/v1/api-provider-assignments")
         && (!body.is_null()

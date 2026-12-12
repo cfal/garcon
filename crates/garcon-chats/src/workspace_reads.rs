@@ -13,13 +13,24 @@ use garcon_contract::{
     chat_order_sort::{ChatOrderTimestamps, chat_activity_time_ms},
     executors::effective_executor_id,
     workspace_reads::{
-        ChatPage, LIST_CHATS_MAX_LIMIT, ListChatsPage, ListChatsRequest, WorkspaceChatSummary,
+        ChatCatalogItem, ChatCatalogPage, ChatPage, LIST_CHATS_MAX_LIMIT, ListChatsPage,
+        ListChatsRequest, WorkspaceChatSummary,
     },
 };
 use garcon_interface::resources::ExecutorResult;
 use tokio_util::sync::CancellationToken;
 
 use crate::{chat_list_projector::ChatListProjector, store::ChatRegistry};
+
+mod search;
+#[cfg(test)]
+mod tests;
+mod window;
+
+pub use search::{
+    ChatSearchDep, NormalizedChatSearchRequest, parse_search_request, search_transcripts,
+};
+pub use window::read_chat;
 
 const MAX_SAFE_OFFSET: u64 = 9_007_199_254_740_991;
 const MAX_FILTER_BYTES: usize = 16 * 1024;
@@ -35,6 +46,13 @@ impl ChatListAccess<'_> {
         self.executor_id
             .is_none_or(|allowed| allowed == effective_executor_id(executor_id))
     }
+}
+
+#[derive(Debug, Clone, Copy)]
+pub enum ChatMatchOrder {
+    Registry,
+    Activity,
+    Created,
 }
 
 pub fn checked_chat_filter(filter: Option<&str>) -> Result<ChatFilterSpec, DomainError> {
@@ -73,11 +91,11 @@ fn matches(chat: &ChatListEntry, filter: &ChatFilterSpec, access: ChatListAccess
             is_archived: chat.is_archived,
             created_at: chat.activity.created_at.clone(),
             last_activity_at: chat.activity.last_activity_at.clone(),
-            first_message: chat
-                .preview
-                .first_message
-                .clone()
-                .filter(|_| access.transcript_previews),
+            first_message: access
+                .transcript_previews
+                .then_some(chat.preview.first_message.as_ref())
+                .flatten()
+                .cloned(),
             last_message: access
                 .transcript_previews
                 .then(|| chat.preview.last_message.clone()),
@@ -98,9 +116,11 @@ pub async fn matching_chat_ids(
     projector: &ChatListProjector,
     filter: &ChatFilterSpec,
     access: ChatListAccess<'_>,
+    order: ChatMatchOrder,
     signal: &CancellationToken,
 ) -> ExecutorResult<Vec<ChatId>> {
     check_signal(signal)?;
+    let revision = registry.read_revision();
     let membership = projector.membership_snapshot();
     let mut steps = EventLoopSteps::new("workspace.chat_filter");
     let mut matched = Vec::new();
@@ -109,24 +129,49 @@ pub async fn matching_chat_ids(
             steps.next().await;
             check_signal(signal)?;
         }
-        let Some(entry) = projector.build_one_with_membership(&id, &membership)? else {
+        let Some(mut entry) = projector.build_one_with_membership(&id, &membership)? else {
             continue;
         };
+        if !access.transcript_previews {
+            entry.0.title = projector.metadata_only_title(&id);
+        }
         if access.includes(entry.executor_id.as_deref()) && matches(&entry, filter, access) {
-            let time = chat_activity_time_ms(&ChatOrderTimestamps {
-                id: id.to_string(),
-                created_at: entry.0.activity.created_at,
-                last_activity_at: entry.0.activity.last_activity_at,
-            });
+            let time = match order {
+                ChatMatchOrder::Registry => 0,
+                ChatMatchOrder::Activity | ChatMatchOrder::Created => {
+                    let timestamps = ChatOrderTimestamps {
+                        id: id.to_string(),
+                        created_at: entry.0.activity.created_at,
+                        last_activity_at: entry.0.activity.last_activity_at,
+                    };
+                    match order {
+                        ChatMatchOrder::Created => {
+                            garcon_contract::chat_order_sort::chat_creation_time_ms(&timestamps)
+                        }
+                        _ => chat_activity_time_ms(&timestamps),
+                    }
+                }
+            };
             matched.push((Reverse(time), id));
         }
     }
     let ids = tokio::task::spawn_blocking(move || {
-        matched.sort_unstable();
+        if !matches!(order, ChatMatchOrder::Registry) {
+            matched.sort_unstable();
+        }
         matched.into_iter().map(|(_, id)| id).collect()
     })
     .await?;
     check_signal(signal)?;
+    if access.executor_id.is_some() && registry.read_revision() != revision {
+        return Err(DomainError::new(
+            garcon_contract::error_codes::ErrorCode::CLI_SERVICE_BUSY,
+            "Chat ownership changed during filtering; retry the page",
+            503,
+            true,
+        )
+        .into());
+    }
     Ok(ids)
 }
 
@@ -138,17 +183,82 @@ pub async fn list_chats(
     max_result_bytes: usize,
     signal: &CancellationToken,
 ) -> ExecutorResult<ListChatsPage> {
+    let (items, page) = build_page(
+        registry,
+        projector,
+        request,
+        access,
+        PageLimit {
+            signal,
+            bytes: max_result_bytes,
+            items_field: "items",
+        },
+        |entry| WorkspaceChatSummary {
+            executor_id: effective_executor_id(entry.executor_id.as_deref()),
+            chat_id: entry.id,
+            title: entry.title,
+            agent_id: entry.agent_id,
+            processing_phase: entry.processing_phase,
+        },
+    )
+    .await?;
+    Ok(ListChatsPage { items, page })
+}
+
+pub async fn chat_catalog(
+    registry: &ChatRegistry,
+    projector: &ChatListProjector,
+    request: &ListChatsRequest,
+    access: ChatListAccess<'_>,
+    max_result_bytes: usize,
+    signal: &CancellationToken,
+) -> ExecutorResult<ChatCatalogPage> {
+    let (chats, page) = build_page(
+        registry,
+        projector,
+        request,
+        access,
+        PageLimit {
+            signal,
+            bytes: max_result_bytes,
+            items_field: "chats",
+        },
+        ChatCatalogItem::from,
+    )
+    .await?;
+    Ok(ChatCatalogPage { chats, page })
+}
+
+struct PageLimit<'a> {
+    signal: &'a CancellationToken,
+    bytes: usize,
+    items_field: &'static str,
+}
+
+async fn build_page<T: serde::Serialize>(
+    registry: &ChatRegistry,
+    projector: &ChatListProjector,
+    request: &ListChatsRequest,
+    access: ChatListAccess<'_>,
+    limit: PageLimit<'_>,
+    project: impl Fn(ChatListEntry) -> T,
+) -> ExecutorResult<(Vec<T>, ChatPage)> {
     if !(1..=LIST_CHATS_MAX_LIMIT).contains(&request.limit) || request.offset > MAX_SAFE_OFFSET {
         return Err(DomainError::new_validation("invalid chat list pagination").into());
     }
     let filter = checked_chat_filter(request.filter.as_deref())?;
-    let ids = matching_chat_ids(registry, projector, &filter, access, signal).await?;
+    let ids = matching_chat_ids(
+        registry,
+        projector,
+        &filter,
+        access,
+        ChatMatchOrder::Activity,
+        limit.signal,
+    )
+    .await?;
     let membership = projector.membership_snapshot();
     let total = ids.len() as u64;
-    let mut page = ListChatsPage {
-        items: Vec::new(),
-        page: page_range(request, total, 0),
-    };
+    let mut result = Vec::new();
     let mut consumed = 0;
     let mut item_bytes = 0;
     for id in ids
@@ -156,8 +266,8 @@ pub async fn list_chats(
         .skip(usize::try_from(request.offset).unwrap_or(usize::MAX))
         .take(request.limit as usize)
     {
-        check_signal(signal)?;
-        let Some(entry) = projector.build_one_with_membership(id, &membership)? else {
+        check_signal(limit.signal)?;
+        let Some(mut entry) = projector.build_one_with_membership(id, &membership)? else {
             consumed += 1;
             continue;
         };
@@ -165,36 +275,34 @@ pub async fn list_chats(
             consumed += 1;
             continue;
         }
-        let item = WorkspaceChatSummary {
-            chat_id: id.clone(),
-            executor_id: effective_executor_id(entry.executor_id.as_deref()),
-            title: entry.0.title,
-            agent_id: entry.0.agent_id,
-            processing_phase: entry.0.processing_phase,
-        };
-        let bytes = serde_json::to_vec(&item)?.len() + usize::from(!page.items.is_empty());
-        let envelope = serde_json::to_vec(&ListChatsPage {
-            items: Vec::new(),
-            page: page_range(request, total, consumed + 1),
-        })?
-        .len();
-        if envelope.saturating_add(item_bytes).saturating_add(bytes) > max_result_bytes {
-            if page.items.is_empty() {
+        if !access.transcript_previews {
+            entry.0.title = projector.metadata_only_title(id);
+        }
+        let item = project(entry.0);
+        let bytes = serde_json::to_vec(&item)?.len() + usize::from(!result.is_empty());
+        let envelope = page_envelope(limit.items_field, &page_range(request, total, consumed + 1))?;
+        if envelope.saturating_add(item_bytes).saturating_add(bytes) > limit.bytes {
+            if result.is_empty() {
                 return Err(
                     DomainError::new_validation("chat list result exceeds its byte limit").into(),
                 );
             }
             break;
         }
-        page.items.push(item);
+        result.push(item);
         item_bytes += bytes;
         consumed += 1;
     }
-    page.page = page_range(request, total, consumed);
-    if serde_json::to_vec(&page)?.len() > max_result_bytes {
+    let page = page_range(request, total, consumed);
+    if page_envelope(limit.items_field, &page)?.saturating_add(item_bytes) > limit.bytes {
         return Err(DomainError::new_validation("chat list result exceeds its byte limit").into());
     }
-    Ok(page)
+    Ok((result, page))
+}
+
+fn page_envelope(field: &str, page: &ChatPage) -> Result<usize, serde_json::Error> {
+    let empty = serde_json::json!({(field): [], "page": page});
+    Ok(serde_json::to_vec(&empty)?.len())
 }
 
 fn page_range(request: &ListChatsRequest, total: u64, consumed: u64) -> ChatPage {

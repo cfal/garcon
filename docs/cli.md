@@ -142,7 +142,11 @@ for a `ws:` controller URL, and rejects that flag with a `wss:` controller URL.
 
 One controller and one executor may run simultaneously under the same config root. Each role holds its own lease; two controllers or two workers cannot share the same role's storage. Controller workspace data and worker data stay separate, so switching roles does not overwrite either. Worker credentials and provider data live under `<config-dir>/executor`; this directory is reserved for executor storage, not a controller workspace. Use separate roots for independent workers. Existing default worker storage is unchanged. Replace an old `--workspace-dir /root/executor` with `--config-dir /root`, not `--config-dir /root/executor`. For a custom data directory, move its contents under the new root's `executor` directory while the worker is stopped.
 
-Enable **Allow workspace CLI access** for the executor in the controller's editor. Then an ordinary shell on that worker can use the same root, without a runtime UUID:
+Configure **CLI permissions** for the executor on the controller. New workers
+are Off. Global uses workspace CLI defaults, Full grants ordinary workspace
+operations on all executors, and Custom selects groups and target scope.
+Then an ordinary shell on that worker can use the same root, without a runtime
+UUID:
 
 ```bash
 GARCON_CONFIG_DIR="$HOME/.garcon" garcon-cli list agents
@@ -150,15 +154,21 @@ GARCON_CONFIG_DIR="$HOME/.garcon" garcon-cli list agents
 garcon-cli --config-dir "$HOME/.garcon" --runtime executor list agents
 ```
 
-**Allow executor management via CLI** is a separate, default-off grant. It is
-effective only while workspace CLI access is also enabled. It trusts the worker
-OS account with executor configuration, connection credentials, access grants,
-and assignment of existing provider profiles to Local or other executors.
+**Allow executor management via CLI** is separate and defaults off. Off mode
+also disables management. Management trusts the worker OS account with executor
+configuration, connection credentials, and assignment of existing provider
+profiles to Local or other executors. It does not allow changing CLI or script
+grants.
 Disabling either grant cancels the old CLI authorization lease without stopping
 the worker or its running agents. Provider credentials already disclosed to a
 worker cannot be recalled by revoking an assignment.
 
-Worker-launched terminals and provider subprocesses inherit the config root and `GARCON_RUNTIME=executor`. Ordinary shells default to automatic selection, described below. Access grants are workspace-wide, including permission decisions and agent execution on other hosts. A provider sandbox can independently deny access to the local CLI endpoint.
+Worker-launched terminals and provider subprocesses inherit the config root and
+`GARCON_RUNTIME=executor`. Ordinary shells default to automatic selection,
+described below. A grant applies to the worker OS account, not an individual
+chat or script. An account with the appropriate grants and all-executor scope
+can execute agents and answer provider permissions on other hosts. A provider
+sandbox can independently deny access to the local CLI endpoint.
 
 Every executor connection requires [Noise NNpsk0 encryption](https://github.com/cfal/noise-ws/tree/6cf4a4b2ab25d300316a21c23cbcef1bb3558556), on both `ws:` and `wss:`. Each physical reconnect negotiates fresh keys before the existing authenticated Garcon session resumes. There is no plaintext fallback. Upgrade the controller and all workers together. The pinned library is new and unaudited; vector, interoperability, and integration tests are not a security audit. Bun 1.4.2 or later is required.
 
@@ -679,7 +689,11 @@ Restart, replay, shares, and frozen forks preserve CLI presentation. Explicit na
 
 ## Search And Chat History
 
-List the complete chat metadata snapshot, optionally using the same filter language as the sidebar.
+List a bounded page of chat metadata, optionally using the same filter language
+as the sidebar. The controller filters and pages the catalog. After endpoint
+discovery, each `chats`, `search`, or `read` command issues one typed request
+on either CLI listener. The client does not prefetch the chat catalog or page
+through the transcript.
 
 Chat and search summaries include an explicit `executorId` (`local` for legacy
 Local bindings). Human lists, search hits, and status show the executor separately
@@ -700,7 +714,9 @@ order group with `is:!pinned`, `is:!normal`, or `is:!archived`. Pipe-separated
 identity values are OR alternatives within one clause and repeated identity
 clauses are ANDed. Repeated title and tag groups are also ANDed; agent,
 model, and project values accumulate as alternatives. Bare terms are ANDed and
-match chat title, project path, first and last previews, and tags. `chats` sorts
+match chat title, project path, and tags; first and last previews count only
+when the caller also has transcript access. Without that access, the metadata
+projection also omits titles derived from the first message. `chats` sorts
 by effective activity descending and uses the chat ID as a stable tie-breaker.
 
 `parent:<chat-id>` lists direct delegated children; `source:<chat-id>` lists
@@ -768,7 +784,7 @@ retain the matched anchor. Snippet timestamps answer when the matching message w
 written; activity sorting does not order mentions by time.
 
 Metadata filtering happens before ranking and restricts the server candidate
-set. An empty filter omits the candidate list. A filter selecting more than
+set. An empty filter searches all permitted candidates. A filter selecting more than
 10,000 chats is rejected rather than split into independently ranked searches.
 
 Search results are paged. Follow only `page.hasMore` and `page.nextOffset`; a
@@ -828,7 +844,9 @@ from returning mismatched context; rerun search when the view is stale.
 Plain read output redacts data URLs and truncates each rendered entry at 4,000
 characters. `read --json` preserves the complete normalized values in the
 bounded window and may expose sensitive tool inputs or results when those
-categories are included. Use `export` for the complete archival transcript.
+categories are included. The exact anchor is required; when surrounding
+context reaches the server's byte or scan limit, stderr reports truncation.
+Use `export` for the complete archival transcript.
 
 ## Wait And Status
 

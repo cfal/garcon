@@ -120,6 +120,11 @@ impl ChatListProjector {
         )))
     }
 
+    pub(crate) fn metadata_only_title(&self, chat_id: &ChatId) -> String {
+        let name = self.0.settings.chat_name(chat_id);
+        resolve_chat_title(name.as_deref(), None).to_owned()
+    }
+
     pub fn build_many<'a>(
         &self,
         sessions: impl IntoIterator<Item = (&'a ChatId, &'a ChatRegistryEntry)>,

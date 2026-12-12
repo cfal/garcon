@@ -152,11 +152,14 @@ POST /api/v1/chats/queue/entries
 POST /api/v1/chats/queue/entries/steer
 POST /api/v1/chats/queue/pause
 POST /api/v1/chats/queue/resume
+POST /api/v1/chats/catalog
 POST /api/v1/chats/read
 POST /api/v1/chats/reorder
+POST /api/v1/chats/read
 POST /api/v1/chats/rows
 POST /api/v1/chats/run
 POST /api/v1/chats/search
+POST /api/v1/chats/search-page
 POST /api/v1/chats/search/navigate
 POST /api/v1/chats/search/rebuild
 POST /api/v1/chats/share

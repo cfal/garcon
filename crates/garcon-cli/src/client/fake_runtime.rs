@@ -34,19 +34,6 @@ impl Recorded {
             .split_once('?')
             .map_or(self.target.as_str(), |(path, _)| path)
     }
-
-    pub(crate) fn query(&self) -> Vec<(String, String)> {
-        let query = self.target.split_once('?').map_or("", |(_, query)| query);
-        url::form_urlencoded::parse(query.as_bytes())
-            .into_owned()
-            .collect()
-    }
-
-    pub(crate) fn param(&self, name: &str) -> Option<String> {
-        self.query()
-            .into_iter()
-            .find_map(|(key, value)| (key == name).then_some(value))
-    }
 }
 
 pub(crate) struct Reply {

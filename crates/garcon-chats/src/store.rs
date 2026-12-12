@@ -296,6 +296,10 @@ impl ChatRegistry {
             .collect()
     }
 
+    pub fn read_revision(&self) -> u64 {
+        self.state.borrow().revision
+    }
+
     pub fn has_chat(&self, chat_id: &str) -> bool {
         self.state
             .borrow()

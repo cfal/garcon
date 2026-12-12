@@ -1,14 +1,7 @@
 use std::io::Write;
 
-use garcon_contract::{
-    chat_filter_query::{
-        ChatFilterLineage, ChatFilterSpec, ChatFilterTarget, matches_chat_filter,
-        parse_chat_filter_query,
-    },
-    chat_list::{ChatListEntry, ChatListResponse},
-    chat_order_sort::{ChatOrderTimestamps, chat_activity_time_ms},
-    chat_parentage::ChatLineage,
-    executors::effective_executor_id,
+use garcon_contract::workspace_reads::{
+    ChatCatalogItem, ChatCatalogPage, ChatPage, ListChatsRequest,
 };
 use serde::Serialize;
 use tokio_util::sync::CancellationToken;
@@ -32,147 +25,30 @@ pub struct ChatsCliCommand {
 }
 
 #[derive(Debug, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct CliChatSummary<'a> {
-    pub chat_id: &'a str,
-    pub executor_id: String,
-    pub parent_chat_id: Option<&'a str>,
-    pub lineage: &'a Option<ChatLineage>,
-    pub title: &'a str,
-    pub project_path: &'a str,
-    pub agent_id: &'a str,
-    pub model: Option<&'a str>,
-    pub provider_id: Option<&'a str>,
-    pub endpoint_id: Option<&'a str>,
-    pub tags: &'a [String],
-    pub created_at: Option<&'a str>,
-    pub last_activity_at: Option<&'a str>,
-    pub is_pinned: bool,
-    pub is_archived: bool,
-    pub is_processing: bool,
-    pub is_unread: bool,
-}
-
-#[derive(Debug, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct CliChatPage {
-    pub offset: u64,
-    pub limit: u64,
-    pub total: u64,
-    pub has_more: bool,
-    pub next_offset: Option<u64>,
-}
-
-#[derive(Debug, Serialize)]
 pub struct CliChatCatalogResult<'a> {
     pub filter: &'a str,
-    pub page: CliChatPage,
-    pub chats: Vec<CliChatSummary<'a>>,
+    #[serde(serialize_with = "serialize_page")]
+    pub page: ChatPage,
+    pub chats: Vec<ChatCatalogItem>,
 }
 
-pub fn parse_cli_chat_filter(filter: &str) -> Result<ChatFilterSpec, CliError> {
-    let parsed = parse_chat_filter_query(filter);
-    if let Some(token) = parsed.invalid_tokens.first() {
-        return Err(argument_error(format!(
-            "invalid chat filter token: {token}"
-        )));
+fn serialize_page<S: serde::Serializer>(page: &ChatPage, serializer: S) -> Result<S::Ok, S::Error> {
+    use serde::ser::SerializeStruct;
+    let mut fields = serializer.serialize_struct("ChatPage", 5)?;
+    fields.serialize_field("offset", &page.offset)?;
+    fields.serialize_field("limit", &page.limit)?;
+    fields.serialize_field("total", &page.total)?;
+    fields.serialize_field("hasMore", &page.has_more)?;
+    fields.serialize_field("nextOffset", &page.next_offset)?;
+    fields.end()
+}
+
+pub fn catalog_result(filter: &str, catalog: ChatCatalogPage) -> CliChatCatalogResult<'_> {
+    CliChatCatalogResult {
+        filter,
+        page: catalog.page,
+        chats: catalog.chats,
     }
-    Ok(parsed.spec)
-}
-
-fn target(chat: &ChatListEntry) -> ChatFilterTarget {
-    ChatFilterTarget {
-        id: chat.id.as_str().into(),
-        parent_chat_id: chat.parent_chat_id.as_ref().map(|id| id.as_str().into()),
-        lineage: chat.lineage.as_ref().map(|lineage| ChatFilterLineage {
-            source_chat_id: lineage.source_chat_id.as_str().into(),
-        }),
-        title: chat.title.clone(),
-        project_path: chat.project_path.clone(),
-        agent_id: chat.agent_id.clone(),
-        model: chat.model.clone(),
-        tags: chat.tags.clone(),
-        is_processing: chat.is_processing,
-        is_unread: chat.is_unread,
-        is_pinned: chat.is_pinned,
-        is_archived: chat.is_archived,
-        created_at: chat.activity.created_at.clone(),
-        last_activity_at: chat.activity.last_activity_at.clone(),
-        first_message: chat.preview.first_message.clone(),
-        last_message: Some(chat.preview.last_message.clone()),
-    }
-}
-
-pub fn filter_and_sort_chats<'a>(
-    chats: &'a [ChatListEntry],
-    filter: &ChatFilterSpec,
-) -> Vec<&'a ChatListEntry> {
-    let mut matches = chats
-        .iter()
-        .filter(|chat| matches_chat_filter(&target(chat), filter))
-        .map(|chat| {
-            let time = chat_activity_time_ms(&ChatOrderTimestamps {
-                id: chat.id.as_str().into(),
-                created_at: chat.activity.created_at.clone(),
-                last_activity_at: chat.activity.last_activity_at.clone(),
-            });
-            (time, chat)
-        })
-        .collect::<Vec<_>>();
-    matches.sort_by(|(left, chat), (right, other)| {
-        right.cmp(left).then_with(|| chat.id.cmp(&other.id))
-    });
-    matches.into_iter().map(|(_, chat)| chat).collect()
-}
-
-pub fn project_cli_chat(chat: &ChatListEntry) -> CliChatSummary<'_> {
-    CliChatSummary {
-        chat_id: chat.id.as_str(),
-        executor_id: effective_executor_id(chat.executor_id.as_deref()),
-        parent_chat_id: chat.parent_chat_id.as_ref().map(|id| id.as_str()),
-        lineage: &chat.lineage,
-        title: &chat.title,
-        project_path: &chat.project_path,
-        agent_id: &chat.agent_id,
-        model: chat.model.as_deref(),
-        provider_id: chat.api_provider_id.as_deref(),
-        endpoint_id: chat.model_endpoint_id.as_deref(),
-        tags: &chat.tags,
-        created_at: chat.activity.created_at.as_deref(),
-        last_activity_at: chat.activity.last_activity_at.as_deref(),
-        is_pinned: chat.is_pinned,
-        is_archived: chat.is_archived,
-        is_processing: chat.is_processing,
-        is_unread: chat.is_unread,
-    }
-}
-
-pub fn build_chat_catalog_result<'a>(
-    command: &'a ChatsCliCommand,
-    response: &'a ChatListResponse,
-) -> Result<CliChatCatalogResult<'a>, CliError> {
-    let matches =
-        filter_and_sort_chats(&response.sessions, &parse_cli_chat_filter(&command.filter)?);
-    let total = matches.len() as u64;
-    let chats = matches
-        .into_iter()
-        .skip(usize::try_from(command.offset).unwrap_or(usize::MAX))
-        .take(usize::try_from(command.limit).unwrap_or(usize::MAX))
-        .map(project_cli_chat)
-        .collect::<Vec<_>>();
-    let next_offset = command.offset + chats.len() as u64;
-    let has_more = next_offset < total;
-    Ok(CliChatCatalogResult {
-        filter: &command.filter,
-        page: CliChatPage {
-            offset: command.offset,
-            limit: command.limit,
-            total,
-            has_more,
-            next_offset: has_more.then_some(next_offset),
-        },
-        chats,
-    })
 }
 
 pub fn format_chat_catalog_result(
@@ -189,14 +65,15 @@ pub fn format_chat_catalog_result(
         .map(|chat| {
             vec![
                 chat.last_activity_at
-                    .or(chat.created_at)
+                    .as_deref()
+                    .or(chat.created_at.as_deref())
                     .unwrap_or_default()
                     .into(),
-                chat.chat_id.into(),
+                chat.chat_id.to_string(),
                 chat.executor_id.clone(),
-                chat.agent_id.into(),
-                chat.project_path.into(),
-                chat.title.into(),
+                chat.agent_id.clone(),
+                chat.project_path.clone(),
+                chat.title.clone(),
             ]
         })
         .collect::<Vec<_>>();
@@ -218,8 +95,32 @@ pub async fn run_chat_catalog(
     output: &mut CliOutput<impl Write, impl Write>,
     signal: Option<&CancellationToken>,
 ) -> Result<(), GarconClientError> {
-    let response = client.list_chats(signal).await?;
-    let result = build_chat_catalog_result(command, &response)?;
+    let request = ListChatsRequest {
+        filter: Some(command.filter.clone()),
+        limit: u32::try_from(command.limit)
+            .map_err(|_| argument_error("invalid chat catalog limit"))?,
+        offset: command.offset,
+    };
+    let response = client
+        .chat_catalog(&request, signal)
+        .await
+        .map_err(|error| {
+            let GarconClientError::Http(http) = &error else {
+                return error;
+            };
+            if http.error_code.as_deref() == Some("VALIDATION_FAILED") {
+                argument_error(
+                    http.response_error
+                        .clone()
+                        .unwrap_or_else(|| http.diagnostic.message.clone()),
+                )
+                .with_cause(error)
+                .into()
+            } else {
+                error
+            }
+        })?;
+    let result = catalog_result(&command.filter, response);
     let diagnostic = |message| {
         CliError::new(
             CliErrorPhase::ChatDiscovery,

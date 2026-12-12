@@ -43,44 +43,74 @@ impl Transcript {
     }
 
     fn page(&self, request: &Recorded) -> Reply {
-        assert_eq!(request.path(), "/api/v1/chats/messages");
-        assert_eq!(request.param("chatId").as_deref(), Some(CHAT_ID));
+        assert_eq!(request.path(), "/api/v1/chats/read");
+        let request: ReadChatRequest = serde_json::from_value(request.body.clone()).unwrap();
+        assert_eq!(request.chat_id.as_str(), CHAT_ID);
         if request
-            .param("transcriptViewId")
+            .transcript_view_id
+            .as_deref()
             .is_some_and(|view| view != self.view)
         {
             return Reply::error(409, "STALE_TRANSCRIPT_VIEW", "The transcript view changed");
         }
-        let number = |name: &str| {
-            request
-                .param(name)
-                .map(|value| value.parse::<u64>().unwrap())
+        let ordinal = request.ordinal.unwrap();
+        if ordinal > self.last_ordinal {
+            return Reply::error(
+                400,
+                "VALIDATION_FAILED",
+                &format!(
+                    "anchor ordinal {ordinal} exceeds the transcript watermark {}",
+                    self.last_ordinal
+                ),
+            );
+        }
+        let retained = |message: &Value| match message["type"].as_str() {
+            Some("thinking") => request
+                .included_categories
+                .contains(&TranscriptEntryOptionalCategory::Reasoning),
+            Some("error") => request
+                .included_categories
+                .contains(&TranscriptEntryOptionalCategory::Diagnostics),
+            _ => true,
         };
-        let limit = number("limit").unwrap();
-        let before = number("beforeOrdinal")
-            .unwrap_or(u64::MAX)
-            .min(self.last_ordinal + 1);
-        let newest = before - 1;
-        let continuation = (newest + 1).saturating_sub(limit);
-        let messages = self
+        let Some((_, anchor)) = self.entries.iter().find(|(id, _)| *id == ordinal) else {
+            return Reply::error(
+                400,
+                "VALIDATION_FAILED",
+                &format!("no presented transcript message exists at ordinal {ordinal}"),
+            );
+        };
+        if !retained(anchor) {
+            return Reply::error(
+                400,
+                "VALIDATION_FAILED",
+                &format!("anchor ordinal {ordinal} is reasoning; rerun with --include reasoning"),
+            );
+        }
+        let message =
+            |(ordinal, message): &(u64, Value)| json!({ "ordinal": ordinal, "message": message });
+        let mut messages = self
             .entries
             .iter()
-            .filter(|(ordinal, _)| *ordinal >= continuation.max(1) && *ordinal <= newest)
-            .map(|(ordinal, message)| json!({ "ordinal": ordinal, "message": message }))
+            .rev()
+            .filter(|(id, message)| *id < ordinal && retained(message))
+            .take(request.before as usize)
+            .map(message)
             .collect::<Vec<_>>();
-        let next = (continuation > 1).then_some(continuation);
+        messages.reverse();
+        messages.push(json!({ "ordinal": ordinal, "message": anchor }));
+        messages.extend(
+            self.entries
+                .iter()
+                .filter(|(id, message)| *id > ordinal && retained(message))
+                .take(request.after as usize)
+                .map(message),
+        );
         Reply::ok(json!({
-            "historyState": { "kind": "complete" },
             "chatId": CHAT_ID,
             "messages": messages,
-            "resendCandidates": [],
             "transcriptViewId": self.view,
-            "lastOrdinal": self.last_ordinal,
-            "pageOldestOrdinal": messages.first().map_or(json!(0), |first| first["ordinal"].clone()),
-            "pageNewestOrdinal": newest,
-            "nextBeforeOrdinal": next,
-            "hasMore": next.is_some(),
-            "limit": limit,
+            "truncated": false,
         }))
     }
 }
@@ -140,21 +170,11 @@ async fn read(
 async fn reads_the_anchor_with_its_conversation_context_in_one_view() {
     let (ordinals, requests) = read(&mixed(), &command(4, 2, 2)).await;
     assert_eq!(ordinals.unwrap(), [1, 2, 4, 6, 8]);
-    let targets = requests
-        .iter()
-        .map(|request| request.target.as_str())
-        .collect::<Vec<_>>();
+    assert_eq!(requests.len(), 1);
+    assert_eq!(requests[0].target, "/api/v1/chats/read");
     assert_eq!(
-        targets,
-        [
-            format!("/api/v1/chats/messages?chatId={CHAT_ID}&limit=1"),
-            format!(
-                "/api/v1/chats/messages?chatId={CHAT_ID}&limit=200&beforeOrdinal=5&transcriptViewId=view-1"
-            ),
-            format!(
-                "/api/v1/chats/messages?chatId={CHAT_ID}&limit=4&beforeOrdinal=9&transcriptViewId=view-1"
-            ),
-        ]
+        requests[0].body,
+        json!({"chatId": CHAT_ID, "ordinal": 4, "before": 2, "after": 2, "includedCategories": []})
     );
 }
 
@@ -176,22 +196,22 @@ async fn includes_only_the_selected_optional_categories() {
 }
 
 #[tokio::test]
-async fn pages_backward_and_forward_past_the_page_limit() {
+async fn reads_context_at_the_cli_limit_in_one_request() {
     let transcript = Transcript::assistant(450);
-    let (ordinals, requests) = read(&transcript, &command(420, 250, 0)).await;
+    let (ordinals, requests) = read(&transcript, &command(420, 100, 0)).await;
     let ordinals = ordinals.unwrap();
-    assert_eq!(ordinals.len(), 251);
-    assert_eq!(ordinals.first(), Some(&170));
+    assert_eq!(ordinals.len(), 101);
+    assert_eq!(ordinals.first(), Some(&320));
     assert_eq!(ordinals.last(), Some(&420));
     assert!(ordinals.windows(2).all(|pair| pair[1] == pair[0] + 1));
-    assert_eq!(requests.len(), 3);
+    assert_eq!(requests.len(), 1);
 
-    let (ordinals, requests) = read(&transcript, &command(10, 0, 250)).await;
+    let (ordinals, requests) = read(&transcript, &command(10, 0, 100)).await;
     let ordinals = ordinals.unwrap();
-    assert_eq!(ordinals.len(), 251);
+    assert_eq!(ordinals.len(), 101);
     assert_eq!(ordinals.first(), Some(&10));
-    assert_eq!(ordinals.last(), Some(&260));
-    assert_eq!(requests.len(), 4);
+    assert_eq!(ordinals.last(), Some(&110));
+    assert_eq!(requests.len(), 1);
 }
 
 #[tokio::test]
@@ -247,23 +267,16 @@ async fn refuses_an_anchor_in_an_excluded_category() {
 
 #[tokio::test]
 async fn reports_unavailable_history() {
-    let degraded = json!({
-        "historyState": {
-            "kind": "degraded",
-            "errorCode": "TRANSCRIPT_UNAVAILABLE",
-            "retryable": true,
-        },
-        "chatId": CHAT_ID,
-        "messages": [],
-    });
+    let degraded = Reply::error(
+        422,
+        "TRANSCRIPT_UNAVAILABLE",
+        "transcript history is unavailable (TRANSCRIPT_UNAVAILABLE, retryable: yes)",
+    );
     let mut runtime = FakeRuntime::start().await;
     let client = runtime.client().await;
     let command = command(1, 0, 0);
     let (result, _) = runtime
-        .serve(
-            [Reply::ok(degraded)],
-            read_chat_window(&command, &client, None),
-        )
+        .serve([degraded], read_chat_window(&command, &client, None))
         .await;
     assert_eq!(
         failure(result),

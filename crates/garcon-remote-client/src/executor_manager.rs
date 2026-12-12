@@ -157,6 +157,8 @@ pub struct ExecutorManager {
     disposed: Cell<bool>,
     quiescing: Cell<bool>,
     cli_dispatcher: RefCell<Option<Rc<ControllerCliDispatcher>>>,
+    cli_settings: RefCell<Option<Rc<garcon_stores::settings::SettingsStore>>>,
+    cli_settings_subscription: RefCell<Option<Subscription>>,
     guards: RefCell<ExecutorConfigGuards>,
     remote_factory: Rc<dyn RemoteExecutorFactory>,
     resolve_credential: ResolveExecutorCredential,
@@ -228,6 +230,8 @@ impl ExecutorManager {
                 disposed: Cell::default(),
                 quiescing: Cell::default(),
                 cli_dispatcher: RefCell::default(),
+                cli_settings: RefCell::default(),
+                cli_settings_subscription: RefCell::default(),
                 guards: RefCell::default(),
                 remote_factory: options.remote_factory,
                 resolve_credential: options.resolve_credential,
@@ -244,6 +248,37 @@ impl ExecutorManager {
 
     pub fn set_cli_dispatcher(&self, dispatcher: Rc<ControllerCliDispatcher>) {
         self.cli_dispatcher.replace(Some(dispatcher));
+    }
+
+    pub fn set_cli_permission_settings(
+        self: &Rc<Self>,
+        settings: Rc<garcon_stores::settings::SettingsStore>,
+    ) {
+        self.revoke_cli_authorizations();
+        let manager = Rc::downgrade(self);
+        let observed = RefCell::new(settings.cli_defaults());
+        let subscription = settings.on_change(Rc::new(move |_| {
+            if let Some(manager) = manager.upgrade() {
+                let defaults = manager
+                    .cli_settings
+                    .borrow()
+                    .as_ref()
+                    .and_then(|settings| settings.cli_defaults());
+                if *observed.borrow() != defaults {
+                    observed.replace(defaults);
+                    manager.revoke_cli_authorizations();
+                }
+            }
+            Ok(())
+        }));
+        self.cli_settings.replace(Some(settings));
+        self.cli_settings_subscription.replace(Some(subscription));
+    }
+
+    fn revoke_cli_authorizations(&self) {
+        for entry in self.remotes.borrow().values() {
+            entry.cli_lease.replace(Rc::default()).cancel();
+        }
     }
 
     pub fn retain_references(&self) -> RetainReferences {

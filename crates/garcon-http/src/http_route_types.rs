@@ -50,6 +50,7 @@ pub struct HttpRouteContext {
     ingress: RouteIngress,
     peer: Option<SocketAddr>,
     assert_executor_authority: Option<Box<dyn Fn() -> Result<(), DomainError>>>,
+    cli_permissions: Option<garcon_contract::script_permissions::EffectiveCliPermissions>,
     workspace_writes: Option<WorkspaceWriteFence>,
 }
 
@@ -60,6 +61,7 @@ impl HttpRouteContext {
             ingress: RouteIngress::Browser,
             peer: Some(peer),
             assert_executor_authority: None,
+            cli_permissions: None,
             workspace_writes: None,
         }
     }
@@ -77,6 +79,7 @@ impl HttpRouteContext {
             ingress: RouteIngress::Delegated,
             peer: Some(peer),
             assert_executor_authority: Some(Box::new(assert_current)),
+            cli_permissions: None,
             workspace_writes: None,
         }
     }
@@ -87,6 +90,7 @@ impl HttpRouteContext {
             ingress: RouteIngress::PrivateCli,
             peer: None,
             assert_executor_authority: None,
+            cli_permissions: None,
             workspace_writes: writes,
         }
     }
@@ -109,6 +113,32 @@ impl HttpRouteContext {
         self.assert_executor_authority
             .as_ref()
             .map_or(Ok(()), |assert| assert())
+    }
+
+    pub(crate) fn with_cli_permissions(
+        mut self,
+        permissions: garcon_contract::script_permissions::EffectiveCliPermissions,
+    ) -> Self {
+        self.cli_permissions = Some(permissions);
+        self
+    }
+
+    pub(crate) fn chat_list_access(&self) -> garcon_chats::workspace_reads::ChatListAccess<'_> {
+        use garcon_contract::script_permissions::{CliPermissionKey, CliTargetScope};
+        match (&self.principal, &self.cli_permissions) {
+            (Some(ServerPrincipal::Executor { executor_id, .. }), Some(permissions)) => {
+                let workspace = permissions.scope == CliTargetScope::AllExecutors
+                    && permissions.allows(CliPermissionKey::WorkspaceRead);
+                garcon_chats::workspace_reads::ChatListAccess {
+                    executor_id: (!workspace).then_some(executor_id.as_str()),
+                    transcript_previews: permissions.allows(CliPermissionKey::Transcripts),
+                }
+            }
+            _ => garcon_chats::workspace_reads::ChatListAccess {
+                executor_id: None,
+                transcript_previews: true,
+            },
+        }
     }
 
     pub(crate) fn with_workspace_writes(mut self, writes: Option<WorkspaceWriteFence>) -> Self {

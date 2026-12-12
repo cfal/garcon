@@ -52,6 +52,7 @@ pub mod title_generation;
 mod transcript_history_error;
 pub mod usage;
 pub mod workflows;
+mod workspace_reads;
 
 use std::rc::Rc;
 

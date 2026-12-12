@@ -240,7 +240,23 @@ An entirely unmodified CLI is not a safe target: it would interpret the gateway 
 
 ## Delegated Authority
 
-Add `allowControllerCli: boolean` on controller-owned remote-executor configuration, default false, exposed explicitly in the executor editor. Enabling it grants the trusted worker OS account allowlisted workspace-wide authority, including agent execution and permission responses on Local and other hosts. State that command-execution authority plainly in the permission UI. Missing saved values default false; grant-only updates neither require idleness nor replace the connector.
+Controller-owned CLI permissions are Off, Global, Full, or Custom. Off is the
+default for a new executor. Global follows separate CLI defaults. Full allows
+ordinary workspace operations on all executors; management still needs its own
+explicit grant. Custom resolves each rule against the CLI defaults and defaults
+to this executor only. Old settings migrate missing or false `allowControllerCli`
+to Off and true to Full. Grant changes neither require idleness nor replace the
+connector. Only the controller operator may change grants; no CLI route can
+change another executor's grants or its own.
+
+Chat catalog and filtered search restrict candidates before computing totals or
+coverage. Cross-executor pages require both all-executor scope and the workspace
+read rule; legacy unscoped transcript and schedule collections require both, or
+the call is denied. Existing-chat operations check the current executor binding
+against the authenticated origin, including fork sources, parents, and handoff
+destinations. A nested operation needs its own grant even when its enclosing
+HTTP operation is allowlisted. An unavailable or unconfirmed policy denies
+instead of falling back to Local or the previous grant.
 
 Every reverse call checks the current executor entry, link/session ownership, readiness, CLI grant, and controller lifecycle before dispatch. Use `integrationId: ''` for this executor-level reverse service; do not treat it as an individual provider facet. Install the dispatcher only after its application dependencies exist, without making remote connection readiness block startup.
 
@@ -293,6 +309,14 @@ checks it against the HTTP operations emitted by the client. Every entry declare
 its lane, mutation semantics, deadline, and management permission. Additions
 require explicit contract and authorization tests; a route prefix never grants
 access to all routes beneath it.
+
+`POST /api/v1/chats/catalog`, `POST /api/v1/chats/search-page`, and
+`POST /api/v1/chats/read` carry one typed request for a bounded catalog page,
+filtered search page, or view-fenced transcript window. Each uses the Bulk lane
+and short pool, with a 30-second deadline and a 64 KiB application body limit
+inside the normal transport bounds. These calls do not evaluate scripts. The
+private controller listener and gateway use the same route. Legacy browser
+chat list, search, and history contracts remain unchanged.
 
 Ordinary workspace CLI access covers chat commands, catalogs, search, metadata,
 tickets, scheduled prompts, and redacted executor listing. Executor administration, connection
