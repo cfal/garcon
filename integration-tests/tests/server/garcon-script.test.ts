@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { access, writeFile } from 'node:fs/promises';
+import { access, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { AgentRunFinishedMessage, ChatMessagesMessage } from '../../../contract/ws-events.js';
 import type { ChatScriptPolicySnapshot } from '../../../contract/script-permissions.js';
@@ -584,6 +584,72 @@ for (const fork of [false, true]) {
     }
   }, 90_000);
 }
+
+test('reading children before delegation still commits state and delivers the child ID', async () => {
+  const environment = await startScriptedClaudeTestEnvironment();
+  try {
+    await withIntegrationFixture('garcon-script-read-then-start', async (fixture) => {
+      const { client } = fixture;
+      const parent = fixture.newChatId();
+      const cursor = client.markEvents();
+      const childPrompt = 'Review the synthetic task.';
+      const reply = 'Synthetic child ID received.';
+      environment.model.scriptTurn([claudeText([
+        '<garcon-script>',
+        'local prior = children()',
+        'assert(#prior.items == 0)',
+        `local child = start_agent {prompt="${childPrompt}", ref="review-child"}`,
+        'persist.id = child.chat_id',
+        'return child.chat_id',
+        '</garcon-script>',
+      ].join('\n'))]);
+      let result: Record<string, unknown> | undefined;
+      for (let index = 0; index < 2; index++) {
+        environment.model.scriptTurn((request) => {
+          if (request.lastUserText.includes('<garcon-script-result>')) {
+            expect(result).toBeUndefined();
+            result = resultFromModelInput(request.lastUserText);
+            return [claudeText(reply)];
+          }
+          expect(request.lastUserText).toContain(childPrompt);
+          return [claudeText('Synthetic review completed.')];
+        });
+      }
+      const started = await client.startChat({
+        ...liveClaudeStartRequest({
+          chatId: parent, projectPath: fixture.executionDirs.project, command: 'Read the roster and delegate a synthetic review.',
+        }),
+        model: 'haiku',
+      });
+      expect((await client.waitForTurnTerminal(parent, started.turnId, { afterIndex: cursor })).type).toBe('agent-run-finished');
+      const delivered = await client.waitForEvent(
+        (event): event is ChatMessagesMessage => event.type === 'chat-messages' && event.chatId === parent
+          && event.messages.some(({ message }) => message.type === 'assistant-message' && message.content === reply),
+        'parent model acknowledges the child-ID result', { afterIndex: cursor },
+      );
+      const afterReply = client.events().lastIndexOf(delivered) + 1;
+      expect((await client.waitForTurnTerminal(parent, undefined, { afterIndex: afterReply })).type).toBe('agent-run-finished');
+
+      const sessions = (await client.listChats()).sessions;
+      expect(sessions).toHaveLength(2);
+      const child = sessions.find(({ parentChatId }) => parentChatId === parent);
+      if (!child) throw new Error('Missing synthetic delegated child');
+      const terminal = await client.waitForTurnTerminal(child.id, undefined, { afterIndex: cursor });
+      expect(terminal.type).toBe('agent-run-finished');
+      expect(result).toMatchObject({
+        status: 'ok', value: child.id, persistStatus: 'committed',
+        effects: [{ callIndex: 1, kind: 'start_agent', status: 'accepted', ref: 'review-child', chatId: child.id, turnId: terminal.turnId }],
+      });
+      const path = join(fixture.dirs.workspace, 'transcript-ledgers', parent, 'script_state.json');
+      expect(JSON.parse(await readFile(path, 'utf8'))).toEqual({ version: 1, revision: 1, data: { id: child.id } });
+      expect(environment.model.requests().filter(({ lastUserText }) => lastUserText.includes(childPrompt))).toHaveLength(1);
+      expect(environment.model.requests()).toHaveLength(3);
+      environment.model.assertSettled();
+    }, { serverEnvironment: environment.serverEnvironment, prepareControllerWorkspace: enableScripts });
+  } finally {
+    environment.dispose();
+  }
+}, 90_000);
 
 test('a fast delegated child reports completion after the parent launch receipt', async () => {
   const environment = await startScriptedClaudeTestEnvironment();
