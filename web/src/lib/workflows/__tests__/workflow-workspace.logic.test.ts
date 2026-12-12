@@ -342,13 +342,13 @@ describe('workflow source import', () => {
 		expect(template).toBeDefined();
 		const draft = workspace.createDraft(template);
 		expect(draft.scenario.fixtures[0].actionId).toBe('review');
-		expect(draft.scenario.inputs.title).toBe('Preserve report order');
-		draft.scenario.setInput('title', 'Edited review title');
+		expect(draft.scenario.inputs.repository).toBe('example/report-order');
+		draft.scenario.setInput('repository', 'example/edited-report-order');
 		draft.source.replaceContent('return {}');
 		const copy = workspace.createDraft(template);
 		expect(copy.id).not.toBe(draft.id);
 		expect(copy.bundle).toEqual(template?.bundle);
-		expect(copy.scenario.inputs.title).toBe('Preserve report order');
+		expect(copy.scenario.inputs.repository).toBe('example/report-order');
 		expect(workspace.runs).toEqual({});
 		workspace.destroy();
 	});

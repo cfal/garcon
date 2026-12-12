@@ -10,6 +10,11 @@ export function compatiblePullRequestInputs(type: WorkflowFieldType): readonly P
 	return WORKFLOW_PR_EVENT_FIELDS.filter((field) => type === 'json' || type === (field === 'number' ? 'number' : 'text'));
 }
 
+export function suggestedPullRequestInputs(schema: WorkflowSchema): Partial<Record<string, PullRequestEventField>> {
+	if (schema.repository !== 'text' || schema.number !== 'number' || schema.observed_head !== 'text') return {};
+	return { repository: 'repository', number: 'number', observed_head: 'observedHead' };
+}
+
 export function workflowPullRequestInputs(
 	schema: WorkflowSchema,
 	values: Readonly<Record<string, string>>,

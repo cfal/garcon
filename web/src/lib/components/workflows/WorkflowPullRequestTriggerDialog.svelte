@@ -7,7 +7,7 @@
 	import { enablePullRequestTrigger, getPullRequestTrigger, pausePullRequestTrigger, previewPullRequestTrigger } from '$lib/api/workflow-pull-request-triggers.js';
 	import { isDefiniteWorkflowRejection } from '$lib/workflows/launch/workflow-intent-receipt.svelte.js';
 	import type { WorkflowPreparedRevision } from '$lib/workflows/definitions/workflow-definition-browser.svelte.js';
-	import { compatiblePullRequestInputs, workflowPullRequestInputs } from '$lib/workflows/triggers/workflow-pr-inputs.js';
+	import { compatiblePullRequestInputs, suggestedPullRequestInputs, workflowPullRequestInputs } from '$lib/workflows/triggers/workflow-pr-inputs.js';
 	import { WorkflowTriggerPreviewState } from '$lib/workflows/triggers/workflow-trigger-preview.svelte.js';
 	import * as m from '$lib/paraglide/messages.js';
 	import WorkflowPreviewSummary from './WorkflowPreviewSummary.svelte';
@@ -30,7 +30,7 @@
 	let postToGithub = $state(false);
 	let confirmPosting = $state(false);
 	let fixed = $state<Record<string, string>>({});
-	let mapping = $state<Partial<Record<string, PullRequestEventField>>>({});
+	let mapping = $state<Partial<Record<string, PullRequestEventField>>>(untrack(() => suggestedPullRequestInputs(prepared.program?.inputs ?? {})));
 	let trigger = $state.raw<PullRequestTriggerView | null>(null);
 	let loadedFor = $state<string | null>(null);
 	let loadingError = $state<string | null>(null);
