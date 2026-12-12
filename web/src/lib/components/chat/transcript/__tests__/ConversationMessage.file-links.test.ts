@@ -142,6 +142,28 @@ describe('ConversationMessage file links', () => {
 		expect(openAuto.mock.calls[0]?.[0]).not.toHaveProperty('chatId');
 	});
 
+	it.each([
+		['file:///workspace/shared/preview%20one.png', '/workspace', 'shared/preview one.png', undefined],
+		['FILE:///workspace/src/main.ts#L42', '/workspace', 'src/main.ts', 42],
+		['file:///C:/workspace/src/main.ts:12', 'C:/workspace', 'src/main.ts', 12],
+	] as const)('opens %s from the executor root', async (href, root, path, line) => {
+		const openAuto = vi.fn();
+		render(ConversationMessageHost, {
+			message: new AssistantMessage(TS, `Open [file](${href})`),
+			openAuto,
+			projectBasePath: root,
+			chatProjectPath: `${root}/current`,
+		});
+
+		const link = screen.getByRole('link', { name: 'file' });
+		expect(link.getAttribute('href')).toBe(href.slice('file://'.length));
+		expect(link.getAttribute('target')).toBeNull();
+		await fireEvent.click(link);
+		expect(openAuto).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+			executorId: 'local', fileRootPath: root, relativePath: path, line, mode: 'auto',
+		}));
+	});
+
 	it('carries the mobile presentation origin', async () => {
 		const openAuto = vi.fn();
 		render(ConversationMessageHost, {
@@ -398,6 +420,7 @@ describe('ConversationMessage local images', () => {
 	it.each([
 		['capture.png', 'project/capture.png'],
 		['/worker/shared/capture.png', 'shared/capture.png'],
+		['file:///worker/shared/capture%20one.png', 'shared/capture one.png'],
 	])(
 		'loads %s from the owning executor, not the selected Local executor',
 		async (href, filePath) => {
@@ -439,7 +462,7 @@ describe('ConversationMessage local images', () => {
 		},
 	);
 
-	it.each(['/outside/capture.png', '../../capture.png'])(
+	it.each(['/outside/capture.png', '../../capture.png', 'file:///workspace/../outside.png'])(
 		'does not request an image outside the configured root: %s',
 		async (href) => {
 			render(ConversationMessageHost, {

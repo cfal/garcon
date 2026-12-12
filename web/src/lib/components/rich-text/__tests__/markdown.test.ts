@@ -262,6 +262,43 @@ describe('Markdown', () => {
 	});
 
 	describe('file link interception', () => {
+		it.each([
+			'file://host/share/preview.png',
+			'file://localhost/share/preview.png',
+			'file:////host/share/preview.png',
+			'file:///\\host/share/preview.png',
+			'file:///%2Fhost/share/preview.png',
+			'file:///%5Chost/share/preview.png',
+			'file:relative.png',
+		])('never turns %s into a navigable link or image source', async (href) => {
+			const onLinkNavigate = vi.fn();
+			const resolveImageFile = vi.fn(() => null);
+			const { container } = render(Markdown, {
+				source: `[file](${href})\n\n![preview](${href})`,
+				fileLinkBasePath: '/',
+				onLinkNavigate,
+				resolveImageFile,
+			});
+			await fireEvent.click(screen.getByText('file'));
+			expect(container.querySelector('a[href], img[src]')).toBeNull();
+			expect(onLinkNavigate).not.toHaveBeenCalled();
+			expect(resolveImageFile).not.toHaveBeenCalled();
+		});
+
+		it('explains an out-of-root file URL without opening it', async () => {
+			const onLinkNavigate = vi.fn();
+			render(Markdown, {
+				source: '[file](file:///outside/report.md)',
+				fileLinkBasePath: '/workspace',
+				onLinkNavigate,
+			});
+			await fireEvent.click(screen.getByRole('link', { name: 'file' }));
+			expect(onLinkNavigate).not.toHaveBeenCalled();
+			expect(screen.getByRole('alert').textContent).toContain(
+				'outside the accessible folder /workspace',
+			);
+		});
+
 		it.each(['/workspace/.', '/workspace/./', '/workspace/./?view=1'])(
 			'blocks absolute paths that normalize to the root: %s',
 			async (href) => {

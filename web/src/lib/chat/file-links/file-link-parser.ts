@@ -61,6 +61,7 @@ function normalizePath(raw: string): string {
 function stripBasePath(absolutePath: string, basePath: string): string | null {
 	const normalizedAbsolutePath = absolutePath.replace(/\\/g, '/');
 	let prefix = basePath.replace(/\\/g, '/');
+	if (DRIVE_LETTER_RE.test(prefix) && normalizedAbsolutePath.startsWith('/')) prefix = `/${prefix}`;
 	if (!prefix.endsWith('/')) prefix += '/';
 	if (normalizedAbsolutePath.startsWith(prefix)) {
 		return normalizedAbsolutePath.slice(prefix.length);
