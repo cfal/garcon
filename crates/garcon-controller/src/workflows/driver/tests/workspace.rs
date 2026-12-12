@@ -1,5 +1,29 @@
 use super::*;
 
+#[test]
+fn only_v2_manual_runs_may_use_the_approved_fork_destination_permissions() {
+    use super::super::pass::fork_permissions;
+    use garcon_contract::workflows::WorkflowRunOrigin;
+    use garcon_execution::managed_operation::ManagedForkPermissionPolicy;
+
+    assert_eq!(
+        fork_permissions(WorkflowSemanticsVersion::V2, &WorkflowRunOrigin::Manual),
+        ManagedForkPermissionPolicy::ApprovedDestination
+    );
+    assert_eq!(
+        fork_permissions(WorkflowSemanticsVersion::V1, &WorkflowRunOrigin::Manual),
+        ManagedForkPermissionPolicy::SourceCeiling
+    );
+    let schedule = WorkflowRunOrigin::Schedule {
+        schedule_id: "synthetic".into(),
+        slot_utc: "2026-12-12T00:00:00.000Z".into(),
+    };
+    assert_eq!(
+        fork_permissions(WorkflowSemanticsVersion::V2, &schedule),
+        ManagedForkPermissionPolicy::SourceCeiling
+    );
+}
+
 const SEND: &str = r#"
 local next_step = user_decision { name = "continue", prompt = "Continue?", choices = {{id="yes"}} }
 return workflow { name = "Send", run = function()

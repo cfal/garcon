@@ -317,6 +317,7 @@ impl WorkflowDriver {
                 reservation,
                 source: prepared.source.as_ref(),
                 fence: &live.fence,
+                fork_permissions: run.fork_permissions,
             }) {
                 Ok(request) => request,
                 Err(message) => return self.refuse_dispatch(watched, &message).await,

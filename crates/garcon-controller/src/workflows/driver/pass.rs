@@ -6,8 +6,9 @@ use std::{
 use garcon_base::log::Logger;
 use garcon_contract::workflows::{
     WorkflowAction, WorkflowData, WorkflowDiagnostic, WorkflowOperationKind,
-    WorkflowOperationStatus, WorkflowSemanticsVersion,
+    WorkflowOperationStatus, WorkflowRunOrigin, WorkflowSemanticsVersion,
 };
+use garcon_execution::managed_operation::ManagedForkPermissionPolicy;
 use garcon_stores::workflows::records::{
     AttemptRecord, AttemptStatus, Checkpoint, CloseIntakeRequest, CommitOutcome, NewOperation,
     OperationRecord, RunSnapshot,
@@ -32,6 +33,7 @@ pub(super) struct RunContext {
     pub(super) snapshot: RunSnapshot,
     pub(super) version: u64,
     pub(super) semantics: WorkflowSemanticsVersion,
+    pub(super) fork_permissions: ManagedForkPermissionPolicy,
     attempts: Vec<AttemptRecord>,
 }
 
@@ -251,6 +253,7 @@ impl WorkflowDriver {
             snapshot: detail.snapshot,
             version,
             semantics,
+            fork_permissions: fork_permissions(semantics, &detail.summary.origin),
             attempts,
         });
         let candidates: Vec<Candidate> = pending
@@ -398,6 +401,17 @@ impl WorkflowDriver {
             source: source.map(|checkpoint| checkpoint.capture),
             launch,
         }))
+    }
+}
+
+pub(super) fn fork_permissions(
+    semantics: WorkflowSemanticsVersion,
+    origin: &WorkflowRunOrigin,
+) -> ManagedForkPermissionPolicy {
+    if !semantics.is_v1() && *origin == WorkflowRunOrigin::Manual {
+        ManagedForkPermissionPolicy::ApprovedDestination
+    } else {
+        ManagedForkPermissionPolicy::SourceCeiling
     }
 }
 

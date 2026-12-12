@@ -46,6 +46,7 @@ pub(super) struct Dispatch<'a> {
     pub(super) reservation: &'a Reservation,
     pub(super) source: Option<&'a CheckpointCapture>,
     pub(super) fence: &'a ManagedAttemptFence,
+    pub(super) fork_permissions: garcon_execution::managed_operation::ManagedForkPermissionPolicy,
 }
 
 pub(super) fn managed_request(dispatch: &Dispatch<'_>) -> Result<ManagedRequest, String> {
@@ -142,8 +143,7 @@ fn point_fork(
     let launch = dispatch.launch;
     let reservation = dispatch.reservation;
     Ok(ManagedRequest::Fork(Box::new(ManagedPointFork {
-        permission_policy:
-            garcon_execution::managed_operation::ManagedForkPermissionPolicy::SourceCeiling,
+        permission_policy: dispatch.fork_permissions,
         expected_source_agent_id: launch.agent_id.clone(),
         expected_source_model: launch.selection.model_selection.clone(),
         script_permissions: launch.script_permissions.clone(),
