@@ -99,4 +99,13 @@ describe('WorkflowPreviewSummary', () => {
 		});
 		expect(rendered.container.textContent).toContain('Source differs from the last simulation');
 	});
+
+	it('shows checkpoint availability and the declared child script profile', () => {
+		const response = preview();
+		response.actions[0] = { ...response.actions[0], nativePointFork: false, scriptPermissions: { mode: 'custom', rules: { read_chat: 'deny' } } };
+		render(WorkflowPreviewSummary, { preview: response });
+		expect(screen.getByText('Native checkpoint forks unavailable')).toBeTruthy();
+		expect(screen.getByText('Child script permissions: custom')).toBeTruthy();
+		expect(screen.getByText('read_chat: deny')).toBeTruthy();
+	});
 });

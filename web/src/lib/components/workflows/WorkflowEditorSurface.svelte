@@ -14,6 +14,7 @@
 	import WorkflowProblems from './WorkflowProblems.svelte';
 	import WorkflowSimulationPanel from './WorkflowSimulationPanel.svelte';
 	import WorkflowSourceEditor from './WorkflowSourceEditor.svelte';
+	import WorkflowSourceTools from './WorkflowSourceTools.svelte';
 	import { retainedLayoutWidth } from './workflow-layout-width.js';
 	import './workflows.css';
 
@@ -110,6 +111,7 @@
 					style:flex-basis={wide ? `${session.sourceRatio * 100}%` : '100%'}
 					style:flex-grow={wide ? 0 : 1}
 				>
+					{#if visible}<WorkflowSourceTools {session} onShowSource={showSourceRef} />{/if}
 					<div class="min-h-0 flex-1">
 						{#if session.manifest}
 							<WorkflowManifestPanel

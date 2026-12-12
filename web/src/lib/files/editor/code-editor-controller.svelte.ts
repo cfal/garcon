@@ -29,6 +29,7 @@ import {
 	moveLineDown,
 	moveLineUp,
 	defaultKeymap,
+	isolateHistory,
 	toggleComment,
 } from '@codemirror/commands';
 import {
@@ -422,6 +423,21 @@ export class CodeEditorController {
 
 	focus(): void {
 		this.#view?.focus();
+	}
+
+	insertAtSelection(text: string): boolean {
+		const view = this.#view;
+		if (!view || this.#readOnly || !text) return false;
+		const { from, to } = view.state.selection.main;
+		view.dispatch({
+			changes: { from, to, insert: text },
+			selection: { anchor: from + text.length },
+			annotations: isolateHistory.of('full'),
+			userEvent: 'input',
+			scrollIntoView: true,
+		});
+		view.focus();
+		return true;
 	}
 
 	dispatchOwnerEffects(effects: readonly StateEffect<unknown>[]): void {

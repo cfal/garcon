@@ -56,6 +56,20 @@ function workspace(
 }
 
 describe('WorkflowEditorSurface', () => {
+	it('inserts editable Lua at the caret and undoes it in one step', async () => {
+		const workflows = workspace();
+		const draft = workflows.createDraft();
+		const original = draft.source.content;
+		const bridge = new SurfaceFrameBridge();
+		render(WorkflowEditorSurfaceTestHost, { workflows, settings: createLocalSettingsStore(), bridge, draftId: draft.id });
+		await waitFor(() => expect(draft.editor?.isAttached).toBe(true));
+		expect(draft.editor?.insertAtSelection('local note = "sample"\n')).toBe(true);
+		expect(draft.source.content).toBe(`local note = "sample"\n${original}`);
+		expect(draft.editor?.run('undo')).toBe(true);
+		expect(draft.source.content).toBe(original);
+		workflows.destroy();
+	});
+
 	it.each([true, false])('attaches the source editor through the frame bridge (activate first: %s)', async (activateFirst) => {
 		const workflows = workspace();
 		const draft = workflows.createDraft();

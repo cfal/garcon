@@ -41,6 +41,7 @@
 	<p class="text-muted-foreground">
 		{m.workflow_preview_budget({ count: preview.budget.maxLaunches })}
 		· <span data-workflow-preview-digest>{m.workflow_preview_digest({ digest: preview.bundleDigest })}</span>
+		· <span>{preview.semanticsVersion}</span>
 		{#if lastSimulationDigest}
 			·
 			<span data-workflow-preview-simulation-match={preview.bundleDigest === lastSimulationDigest}
@@ -68,6 +69,11 @@
 						<td class="py-1 pr-2">
 							<span class="font-medium">{action.actionId}</span>
 							<span class="block text-muted-foreground">{operationKindLabel(action.kind)}</span>
+							{#if action.nativePointFork !== undefined}
+								<span class="block text-muted-foreground" data-workflow-preview-native-point>
+									{action.nativePointFork ? m.workflow_preview_point_available() : m.workflow_preview_point_unavailable()}
+								</span>
+							{/if}
 							{#if action.script !== undefined}
 								<pre class="mt-1 max-h-24 overflow-auto whitespace-pre-wrap rounded bg-muted p-1 font-mono">{action.script}</pre>
 							{/if}
@@ -115,6 +121,12 @@
 									{permissionLabel(action.permissionMode)}
 								{/if}
 								{inherited('permissionMode', action.inherited)}
+							{/if}
+							{#if action.scriptPermissions}
+								<span class="block" data-workflow-preview-script-permissions>{m.workflow_preview_script_permissions({ mode: action.scriptPermissions.mode })}</span>
+								{#each Object.entries(action.scriptPermissions.rules ?? {}) as [rule, value] (rule)}
+									<span class="block text-muted-foreground">{rule}: {value}</span>
+								{/each}
 							{/if}
 						</td>
 						<td class="py-1 tabular-nums">{action.maxActivations}</td>

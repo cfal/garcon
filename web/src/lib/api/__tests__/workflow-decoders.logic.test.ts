@@ -258,4 +258,23 @@ describe('workflow boundary decoders', () => {
 			decodePreviewResponse({ ...preview, actions: [{ ...preview.actions[0], permissionMode: 'everything' }] }),
 		).toThrow('Invalid workflow response at preview.actions[0].permissionMode');
 	});
+
+	it('preserves real declaration references and typed v2 preview settings', () => {
+		const response = validateResponse();
+		const program = response.program!;
+		const ref = { bundleDigest: response.bundleDigest, relativeFile: 'workflow.lua', line: 11 };
+		const scriptPermissions = { mode: 'custom', rules: { read_chat: 'deny' } };
+		const action = { ...program.actions[0], settings: { scriptPermissions }, source: ref };
+		expect(decodeValidateResponse({ ...response, program: { ...program, actions: [action] } }).program?.actions)
+			.toEqual([action]);
+		const preview = {
+			previewDigest: 'sha256:preview', bundleDigest: response.bundleDigest, inputsDigest: 'sha256:inputs',
+			semanticsVersion: 'garcon-workflows/2 lua-5.4', forkPairs: [], requiresBypassConfirmation: false,
+			budget: { maxLaunches: 1 }, diagnostics: [],
+			actions: [{ actionId: 'write', kind: 'agent', inherited: [], maxActivations: 1, scriptPermissions, nativePointFork: false }],
+		};
+		expect(decodePreviewResponse(preview)).toEqual(preview);
+		expect(() => decodePreviewResponse({ ...preview, actions: [{ ...preview.actions[0], nativePointFork: 'false' }] }))
+			.toThrow('preview.actions[0].nativePointFork');
+	});
 });

@@ -5,6 +5,7 @@ import {
 	type ThinkingMode,
 } from '$shared/chat-modes';
 import type { JsonObject, JsonValue } from '$shared/json';
+import { SCRIPT_PERMISSION_KEYS, type ScriptPermissions } from '$shared/script-permissions';
 import { isWorkflowSemanticsVersion } from '$lib/workflows/source/workflow-semantics.js';
 import type {
 	WorkflowCaptureResponse,
@@ -232,7 +233,24 @@ function settings(value: unknown, path: string): WorkflowSettings {
 	if (permission !== undefined) result.permissionMode = permission;
 	const thinking = optional(source.thinkingMode, `${path}.thinkingMode`, thinkingMode);
 	if (thinking !== undefined) result.thinkingMode = thinking;
+	const permissions = optional(source.scriptPermissions, `${path}.scriptPermissions`, scriptPermissions);
+	if (permissions !== undefined) result.scriptPermissions = permissions;
 	return result;
+}
+
+function scriptPermissions(value: unknown, path: string): ScriptPermissions {
+	const source = record(value, path);
+	const mode = oneOf(['global', 'off', 'bypass', 'custom'] as const)(source.mode, `${path}.mode`);
+	if (mode !== 'custom') {
+		if (source.rules !== undefined) throw new WorkflowDecodeError(`${path}.rules`);
+		return { mode };
+	}
+	if (source.rules === undefined) return { mode };
+	const rules = Object.fromEntries(Object.entries(record(source.rules, `${path}.rules`)).map(([key, value]) => {
+		const rulePath = `${path}.rules.${key}`;
+		return [oneOf(SCRIPT_PERMISSION_KEYS)(key, rulePath), oneOf(['global', 'allow', 'ask', 'deny'] as const)(value, rulePath)];
+	}));
+	return { mode, rules };
 }
 
 function action(value: unknown, path: string): WorkflowAction {
@@ -243,6 +261,7 @@ function action(value: unknown, path: string): WorkflowAction {
 	}
 	const prompt = optional(source.prompt, `${path}.prompt`, text);
 	const script = optional(source.script, `${path}.script`, text);
+	const ref = optional(source.source, `${path}.source`, sourceRef);
 	return {
 		id: text(source.id, `${path}.id`),
 		kind: actionKind(source.kind, `${path}.kind`),
@@ -252,6 +271,7 @@ function action(value: unknown, path: string): WorkflowAction {
 		choices: list(source.choices ?? [], `${path}.choices`, choice),
 		forkSources: list(source.forkSources ?? [], `${path}.forkSources`, text),
 		signals,
+		...(ref ? { source: ref } : {}),
 	};
 }
 
@@ -437,6 +457,7 @@ function run(value: unknown, path: string): WorkflowRun {
 function previewAction(value: unknown, path: string): WorkflowPreviewAction {
 	const source = record(value, path);
 	const script = optional(source.script, `${path}.script`, text);
+	const nativePointFork = optional(source.nativePointFork, `${path}.nativePointFork`, flag);
 	return {
 		...settings(source, path),
 		actionId: text(source.actionId, `${path}.actionId`),
@@ -444,6 +465,7 @@ function previewAction(value: unknown, path: string): WorkflowPreviewAction {
 		inherited: list(source.inherited ?? [], `${path}.inherited`, text),
 		...(script !== undefined ? { script } : {}),
 		maxActivations: integer(source.maxActivations, `${path}.maxActivations`),
+		...(nativePointFork === undefined ? {} : { nativePointFork }),
 	};
 }
 
