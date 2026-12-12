@@ -188,6 +188,21 @@ impl ControllerCliRoutes for HttpControllerCliRoutes {
                 return Some(cli_response(response));
             }
         };
+        let publication = Rc::new({
+            let registry = self.registry.clone();
+            let target_assertion = target_assertion.clone();
+            move || {
+                target_assertion()?;
+                if scoped_page_revision.is_some_and(|revision| {
+                    registry
+                        .as_ref()
+                        .is_none_or(|registry| registry.read_revision() != revision)
+                }) {
+                    return Err(scope_denied());
+                }
+                Ok(())
+            }
+        });
         let route_context =
             HttpRouteContext::delegated(origin, SocketAddr::from(([127, 0, 0, 1], 0)), {
                 let context = context.clone();
@@ -216,13 +231,7 @@ impl ControllerCliRoutes for HttpControllerCliRoutes {
                 )
             }
         };
-        if target_assertion().is_err()
-            || scoped_page_revision.is_some_and(|revision| {
-                self.registry
-                    .as_ref()
-                    .is_none_or(|registry| registry.read_revision() != revision)
-            })
-        {
+        if publication().is_err() {
             return Some(cli_response(if mutation {
                 route_error(
                     "CLI target changed after dispatch; inspect the result before retrying",
@@ -234,6 +243,7 @@ impl ControllerCliRoutes for HttpControllerCliRoutes {
                 self.route_failure(&scope_denied())
             }));
         }
+        context.fence_reply(publication);
         Some(cli_response(response))
     }
 }

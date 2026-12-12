@@ -118,6 +118,61 @@ fn record_guard() -> (Rc<RefCell<Option<RpcReplyGuard>>>, GuardRpcReply) {
     )
 }
 
+#[tokio::test]
+async fn target_scope_is_rechecked_at_reply_publication_after_the_handler_finishes() {
+    LocalSet::new()
+        .run_until(async {
+            let bulk = endpoint(RpcLane::Bulk, "bulk");
+            let fresh = Rc::new(Cell::new(true));
+            let service = dispatcher(Fixture({
+                let fresh = fresh.clone();
+                move |_: CliHttpRequest, context: DelegatedCliContext| {
+                    let fresh = fresh.clone();
+                    async move {
+                        context.fence_reply(Rc::new(move || {
+                            if fresh.get() {
+                                Ok(())
+                            } else {
+                                Err(DomainError::new(
+                                    ErrorCode::CLI_ACCESS_DENIED,
+                                    "Target moved",
+                                    403,
+                                    false,
+                                ))
+                            }
+                        }));
+                        Some(response(200, r#"{"synthetic":"value"}"#, None))
+                    }
+                }
+            }));
+            for (operation, body, expected) in [
+                (
+                    "POST /api/v1/chats/read-window",
+                    json!({}),
+                    ErrorCode::CLI_ACCESS_DENIED,
+                ),
+                (
+                    "PUT /api/v1/chats/parent",
+                    json!({}),
+                    ErrorCode::CLI_OUTCOME_UNKNOWN,
+                ),
+            ] {
+                fresh.set(true);
+                let (guard, capture) = record_guard();
+                let reply = service
+                    .request(&request(operation, body), &access(&bulk), &capture)
+                    .await
+                    .unwrap();
+                assert_eq!(reply.status, 200);
+                let guard = guard.borrow_mut().take().unwrap();
+                assert!(guard(100).is_ok());
+                fresh.set(false);
+                assert_eq!(code(guard(100).unwrap_err().as_ref()), expected);
+            }
+        })
+        .await;
+}
+
 fn code(error: &(dyn std::error::Error + 'static)) -> ErrorCode {
     as_domain_error(error)
         .unwrap_or_else(|| panic!("unexpected CLI error: {error}"))
