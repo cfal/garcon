@@ -49,7 +49,7 @@ export function rowId(seq: number, ordinal: number): number {
 
 function decodeBlock(viewId: string, start: number, raw: Uint8Array): StoredRow[] {
   const view = new DataView(raw.buffer, raw.byteOffset, raw.byteLength);
-  const decoder = new TextDecoder('utf-8', { fatal: true });
+  const decoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
   let offset = 0;
   const byte = () => view.getUint8(offset++);
   const length = () => {

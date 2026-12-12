@@ -1,14 +1,16 @@
+import { Database } from 'bun:sqlite';
 import { expect, test } from 'bun:test';
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { AssistantMessage } from '../../../contract/chat-types.js';
 import { withIntegrationFixture, type IntegrationFixture } from '../../support/integration-fixture.js';
 import { encodeLedgerDraft } from '../../support/ledger-fixture.js';
-import { LEGACY_LEDGER_FILE, V4_LEDGER_FILE, readCurrentLedgerFile, type StoredRow } from '../../support/ledger-v4.js';
+import { LEGACY_LEDGER_FILE, V4_LEDGER_FILE, readCurrentLedgerFile, tailRowId, type StoredRow } from '../../support/ledger-v4.js';
 import { convertToLegacyLedger } from '../../support/legacy-ledger.js';
 import { captureFixtureSettingsBeforeRestart } from '../../support/startup-preferences-barrier.js';
 
 const AT = '2026-01-01T00:00:00.000Z';
+const SEALED_AT = `\uFEFF${AT}`;
 const SYNTHETIC_ROWS = 4_000;
 const BODY = 'Synthetic migration body with generic content and no real data. '.repeat(16);
 
@@ -24,7 +26,7 @@ function syntheticRows(viewId: string, first: number): StoredRow[] {
       view_id: viewId,
       ordinal: first + index,
       kind: draft.kind,
-      at: draft.at,
+      at: index === 0 ? SEALED_AT : draft.at,
       client_message_id: clientMessageId,
       payload_json: payloadJson,
     };
@@ -39,68 +41,100 @@ async function until(what: string, condition: () => boolean, timeoutMs = 90_000)
   }
 }
 
-test('legacy ledgers serve reads at startup, take writes in ledger-v4, and migrate in the background', async () => {
-  await withIntegrationFixture('ledger-legacy-migration', async (fixture) => {
-    const chats = [fixture.newChatId(), fixture.newChatId(), fixture.newChatId()];
-    for (const [index, chatId] of chats.entries()) {
-      const started = await fixture.client.startDirectChat({
-        chatId,
-        content: `legacy-seed-${index}`,
-        projectPath: fixture.dirs.project,
-        agent: fixture.directAgents.openAi,
-      });
-      await fixture.client.waitForTurnTerminal(chatId, started.turnId);
+async function seedChat(fixture: IntegrationFixture, content: string): Promise<string> {
+  const chatId = fixture.newChatId();
+  const started = await fixture.client.startDirectChat({
+    chatId, content, projectPath: fixture.executionDirs.project, agent: fixture.directAgents.openAi,
+  });
+  expect(await fixture.client.waitForTurnTerminal(chatId, started.turnId))
+    .toMatchObject({ type: 'agent-run-finished', outcome: 'finished' });
+  return chatId;
+}
+
+function expectLegacyOnly(directory: string): void {
+  expect(existsSync(join(directory, LEGACY_LEDGER_FILE))).toBe(true);
+  expect(existsSync(join(directory, V4_LEDGER_FILE))).toBe(false);
+}
+
+async function restartWithLegacyLedgers(fixture: IntegrationFixture, chatIds: readonly string[], largeChatId?: string) {
+  await captureFixtureSettingsBeforeRestart(fixture.client);
+  const legacy = new Map<string, StoredRow[]>();
+  await fixture.restartGarcon({ beforeStart: async () => {
+    for (const chatId of chatIds) {
+      const directory = chatDirectory(fixture, chatId);
+      legacy.set(chatId, convertToLegacyLedger(directory, chatId === largeChatId ? syntheticRows : undefined));
+      expectLegacyOnly(directory);
     }
-    const [large, read, written] = chats as [string, string, string];
-    const before = new Map<string, Awaited<ReturnType<typeof fixture.client.getMessages>>>();
-    for (const chatId of [read, written]) before.set(chatId, await fixture.client.getMessages(chatId));
+  } });
+  return legacy;
+}
 
-    await captureFixtureSettingsBeforeRestart(fixture.client);
-    const legacy = new Map<string, StoredRow[]>();
-    await fixture.restartGarcon({ beforeStart: async () => {
-      for (const chatId of chats) {
-        legacy.set(chatId, convertToLegacyLedger(
-          chatDirectory(fixture, chatId),
-          chatId === large ? syntheticRows : undefined,
-        ));
-        expect(existsSync(join(chatDirectory(fixture, chatId), V4_LEDGER_FILE))).toBe(false);
-      }
-    } });
+function migratedRows(directory: string): StoredRow[] {
+  expect(existsSync(join(directory, LEGACY_LEDGER_FILE))).toBe(false);
+  expect(existsSync(join(directory, `${LEGACY_LEDGER_FILE}-wal`))).toBe(false);
+  return readCurrentLedgerFile(join(directory, V4_LEDGER_FILE));
+}
 
-    const served = await fixture.client.getMessages(read);
-    expect(served.messages).toEqual(before.get(read)!.messages);
-    expect(served.transcriptViewId).toBe(before.get(read)!.transcriptViewId);
+function expectHealthyMigrationLogs(fixture: IntegrationFixture): void {
+  const logs = fixture.garcon.logs;
+  expect(logs.filter(line => line.includes('Event loop stalled'))).toEqual([]);
+  expect(logs.filter(line => /\[ledger-migration\] (Failed|HALTED)/.test(line))).toEqual([]);
+}
+
+test('serves a legacy ledger at startup and migrates it before an HTTP write', async () => {
+  await withIntegrationFixture('ledger-legacy-on-demand', async (fixture) => {
+    const chatId = await seedChat(fixture, 'legacy-seed-on-demand');
+    const before = await fixture.client.getMessages(chatId);
+    const legacy = await restartWithLegacyLedgers(fixture, [chatId]);
+    const directory = chatDirectory(fixture, chatId);
+
+    expectLegacyOnly(directory);
+    const served = await fixture.client.getMessages(chatId);
+    expect(served.messages).toEqual(before.messages);
+    expect(served.transcriptViewId).toBe(before.transcriptViewId);
+    expectLegacyOnly(directory);
 
     const turn = await fixture.client.runDirectChat({
-      chatId: written,
+      chatId,
       content: 'written-after-legacy',
       agent: fixture.directAgents.openAi,
     });
-    await fixture.client.waitForTurnTerminal(written, turn.turnId);
-    expect(existsSync(join(chatDirectory(fixture, written), LEGACY_LEDGER_FILE))).toBe(false);
-    const afterWrite = await fixture.client.getMessages(written);
-    expect(afterWrite.messages.slice(0, before.get(written)!.messages.length)).toEqual(before.get(written)!.messages);
+    expect(await fixture.client.waitForTurnTerminal(chatId, turn.turnId))
+      .toMatchObject({ type: 'agent-run-finished', outcome: 'finished' });
+    const original = legacy.get(chatId)!;
+    expect(migratedRows(directory).slice(0, original.length)).toEqual(original);
+    const afterWrite = await fixture.client.getMessages(chatId);
+    expect(afterWrite.messages.slice(0, before.messages.length)).toEqual(before.messages);
     expect(JSON.stringify(afterWrite.messages)).toContain('written-after-legacy');
+    expectHealthyMigrationLogs(fixture);
+  }, { controllerEnvironment: { GARCON_LEDGER_MIGRATION_DELAY_SECONDS: '3600' } });
+}, 240_000);
 
-    await until('every legacy ledger to migrate', () => chats.every(chatId => (
-      !existsSync(join(chatDirectory(fixture, chatId), LEGACY_LEDGER_FILE))
-    )));
+test('migrates untouched legacy ledgers in the background without changing their rows', async () => {
+  await withIntegrationFixture('ledger-legacy-background', async (fixture) => {
+    const large = await seedChat(fixture, 'legacy-seed-large');
+    const small = await seedChat(fixture, 'legacy-seed-small');
+    const before = await fixture.client.getMessages(small);
+    const legacy = await restartWithLegacyLedgers(fixture, [large, small], large);
     await until('the migration summary', () => fixture.garcon.logs.some(line => line.includes('[ledger-migration] Complete:')));
 
-    for (const chatId of chats) {
-      const directory = chatDirectory(fixture, chatId);
-      expect(existsSync(join(directory, `${LEGACY_LEDGER_FILE}-wal`))).toBe(false);
-      const migrated = readCurrentLedgerFile(join(directory, V4_LEDGER_FILE));
-      const original = legacy.get(chatId)!;
-      expect(migrated.slice(0, original.length)).toEqual(original);
-      if (chatId !== written) expect(migrated.length).toBe(original.length);
+    const largeRows = legacy.get(large)!;
+    const sealed = largeRows.find(row => row.at === SEALED_AT)!;
+    const db = new Database(join(chatDirectory(fixture, large), V4_LEDGER_FILE), { readonly: true });
+    try {
+      db.run('PRAGMA busy_timeout = 5000');
+      const id = tailRowId(db, sealed.view_id, sealed.ordinal);
+      expect(db.query('SELECT 1 FROM transcript_blocks WHERE id BETWEEN ? AND ? AND end_ordinal >= ?')
+        .get(id - sealed.ordinal + 1, id, sealed.ordinal)).not.toBeNull();
+    } finally {
+      db.close();
+    }
+    for (const chatId of [large, small]) {
+      expect(migratedRows(chatDirectory(fixture, chatId))).toEqual(legacy.get(chatId)!);
     }
     const page = await fixture.client.getMessages(large, { limit: 5 });
-    expect(page.lastOrdinal).toBe(legacy.get(large)!.length);
-    expect((await fixture.client.getMessages(read)).messages).toEqual(before.get(read)!.messages);
-
-    const logs = fixture.garcon.logs;
-    expect(logs.filter(line => line.includes('Event loop stalled'))).toEqual([]);
-    expect(logs.filter(line => /\[ledger-migration\] (Failed|HALTED)/.test(line))).toEqual([]);
-  }, { serverEnvironment: { GARCON_LEDGER_MIGRATION_DELAY_SECONDS: '3' } });
+    expect(page.lastOrdinal).toBe(largeRows.length);
+    expect((await fixture.client.getMessages(small)).messages).toEqual(before.messages);
+    expectHealthyMigrationLogs(fixture);
+  }, { controllerEnvironment: { GARCON_LEDGER_MIGRATION_DELAY_SECONDS: '3' } });
 }, 240_000);
