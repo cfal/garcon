@@ -4,7 +4,7 @@ use garcon_remote_client::reference_writes::ExecutorReferenceWrites;
 fn selection(prompt: &ScheduledPrompt) -> Option<&ScheduledPromptExecutionSelection> {
     match &prompt.target {
         ScheduledPromptTarget::ExistingChat(target) => target.expected_selection.as_ref(),
-        ScheduledPromptTarget::NewChat(_) => panic!("expected an existing-chat schedule"),
+        _ => panic!("expected an existing-chat schedule"),
     }
 }
 

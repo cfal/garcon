@@ -134,6 +134,7 @@ pub struct ScheduledPromptExecutionSelection {
 pub enum ScheduledPromptTarget {
     NewChat(Box<NewChatScheduledPromptTarget>),
     ExistingChat(ExistingChatScheduledPromptTarget),
+    PublishedWorkflow(Box<PublishedWorkflowScheduledPromptTarget>),
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -192,6 +193,7 @@ impl Serialize for ScheduledPrompt {
 #[serde(rename_all = "kebab-case")]
 pub enum ScheduledPromptRunOutcome {
     CreatedChat,
+    StartedWorkflow,
     Sent,
     Queued,
     SkippedBusy,
@@ -207,6 +209,8 @@ pub struct ScheduledPromptRunLogEntry {
     pub prompt_label: Option<String>,
     pub outcome: ScheduledPromptRunOutcome,
     pub chat_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub workflow_run_id: Option<String>,
     pub message: String,
 }
 
@@ -585,6 +589,18 @@ pub fn normalize_scheduled_prompt_target(value: &Value) -> Option<ScheduledPromp
         "new-chat" => Some(ScheduledPromptTarget::NewChat(Box::new(
             normalize_new_chat_target(raw)?,
         ))),
+        "published-workflow" => {
+            let mut fields = raw.clone();
+            fields.remove("type");
+            let target: PublishedWorkflowScheduledPromptTarget = serde_json::from_value(Value::Object(fields)).ok()?;
+            if target.definition_id.is_empty() || target.revision == 0
+                || !(1..=MAX_WORKFLOW_SCHEDULE_FIRINGS).contains(&target.remaining_firings)
+                || serde_json::to_string(&target.inputs).ok()?.len() > MAX_WORKFLOW_SCHEDULE_INPUT_BYTES
+            {
+                return None;
+            }
+            Some(ScheduledPromptTarget::PublishedWorkflow(Box::new(target)))
+        }
         "existing-chat" => {
             if raw.contains_key("preambleChoice") || raw.contains_key("chatTitleTemplate") {
                 return None;
@@ -691,6 +707,9 @@ pub fn normalize_scheduled_prompt_definition_input(
         return None;
     }
     let target = normalize_scheduled_prompt_target(raw.get("target")?)?;
+    if matches!(target, ScheduledPromptTarget::PublishedWorkflow(_)) {
+        return None;
+    }
     let prompt = prompt_source(raw.get("prompt")?)?;
     if utf16::len(prompt) > SCHEDULED_PROMPT_MAX_LENGTH {
         return None;
@@ -780,6 +799,7 @@ pub fn normalize_scheduled_prompt_run_log_entry(
     parse_iso_timestamp(at)?;
     let outcome = match raw.get("outcome")?.as_str()? {
         "created-chat" => ScheduledPromptRunOutcome::CreatedChat,
+        "started-workflow" => ScheduledPromptRunOutcome::StartedWorkflow,
         "sent" => ScheduledPromptRunOutcome::Sent,
         "queued" => ScheduledPromptRunOutcome::Queued,
         "skipped-busy" => ScheduledPromptRunOutcome::SkippedBusy,
@@ -790,6 +810,13 @@ pub fn normalize_scheduled_prompt_run_log_entry(
     let message = raw.get("message")?.as_str()?.to_owned();
     let scheduled_prompt_id = nullable_string(raw.get("scheduledPromptId")?)?;
     let chat_id = nullable_string(raw.get("chatId")?)?;
+    let workflow_run_id = match (outcome, raw.get("workflowRunId")) {
+        (ScheduledPromptRunOutcome::StartedWorkflow, Some(value)) if chat_id.is_none() => {
+            Some(required_string(value)?.to_owned())
+        }
+        (ScheduledPromptRunOutcome::StartedWorkflow, _) | (_, Some(_)) => return None,
+        (_, None) => None,
+    };
     let label = raw.get("promptLabel")?;
     let prompt_label = if scheduled_prompt_id.is_none() {
         if !label.is_null() {
@@ -810,6 +837,7 @@ pub fn normalize_scheduled_prompt_run_log_entry(
         prompt_label,
         outcome,
         chat_id,
+        workflow_run_id,
         message,
     })
 }

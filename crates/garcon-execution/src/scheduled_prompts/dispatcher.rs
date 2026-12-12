@@ -146,6 +146,7 @@ impl ScheduledPromptDispatcher {
         let chat_id = match &prompt.target {
             ScheduledPromptTarget::ExistingChat(target) => Some(target.chat_id.as_str()),
             ScheduledPromptTarget::NewChat(_) => None,
+            ScheduledPromptTarget::PublishedWorkflow(_) => return Err("A workflow schedule cannot dispatch a chat prompt.".into()),
         };
         if !scheduled_prompt_fits_rendered_limit(&prompt.prompt, chat_id)? {
             return Err(
@@ -153,6 +154,7 @@ impl ScheduledPromptDispatcher {
             );
         }
         match &prompt.target {
+            ScheduledPromptTarget::PublishedWorkflow(_) => Err("A workflow schedule cannot dispatch a chat prompt.".into()),
             ScheduledPromptTarget::ExistingChat(target) => {
                 let command =
                     render_command(prompt, &(self.template_values)(&target.chat_id, at)?)?;

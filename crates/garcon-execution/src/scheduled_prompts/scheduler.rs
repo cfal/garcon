@@ -63,6 +63,8 @@ const HOUR_MS: i64 = 60 * MINUTE_MS;
 
 mod cron;
 mod validation;
+mod workflow;
+pub use workflow::{ScheduledWorkflowDispatch, WorkflowScheduleApprover};
 
 use cron::next_minute;
 pub use cron::{
@@ -181,6 +183,7 @@ pub struct ScheduledPromptScheduler {
     stopped: Cell<bool>,
     listeners: ListenerSet<InvalidationListener>,
     tasks: TaskTracker,
+    workflows: workflow::Workflows,
 }
 
 impl ScheduledPromptScheduler {
@@ -193,6 +196,7 @@ impl ScheduledPromptScheduler {
             stopped: Cell::new(false),
             listeners: ListenerSet::default(),
             tasks: TaskTracker::new(),
+            workflows: workflow::Workflows::default(),
         })
     }
 
@@ -237,6 +241,7 @@ impl ScheduledPromptScheduler {
 
     pub fn stop(&self) {
         self.stopped.set(true);
+        self.workflows.cancel_all();
         if let Some(job) = self.reconciliation_job.take() {
             job.stop();
         }
@@ -384,6 +389,9 @@ impl ScheduledPromptScheduler {
             self.reconcile_missed(self.deps.clock.now_ms(), false)
                 .await?;
             let previous = self.deps.store.get(id).ok_or_else(prompt_not_found)?;
+            if matches!(previous.target, ScheduledPromptTarget::PublishedWorkflow(_)) {
+                return Err(validation_error("A workflow schedule replacement requires new browser consent.").into());
+            }
             let mut validated =
                 self.validate_normalized_definition(definition, self.deps.clock.now_ms())?;
             match (&mut validated.target, &previous.target) {
@@ -428,12 +436,47 @@ impl ScheduledPromptScheduler {
         self: &Rc<Self>,
         request: SetScheduledPromptEnabledRequest,
     ) -> ExecutorResult<ScheduledPromptsSnapshot> {
+        self.set_enabled_with_preview(request, None).await
+    }
+
+    pub async fn set_enabled_from_browser(
+        self: &Rc<Self>,
+        request: SetScheduledPromptEnabledRequest,
+        signal: &tokio_util::sync::CancellationToken,
+    ) -> ExecutorResult<ScheduledPromptsSnapshot> {
+        let preview = if request.enabled {
+            match self.deps.store.workflow_grant(&request.id) {
+                Some(grant) => {
+                    self.workflows.revalidate(&grant, signal).await?;
+                    Some((grant.config_digest, signal.clone()))
+                }
+                None => None,
+            }
+        } else {
+            None
+        };
+        self.set_enabled_with_preview(request, preview).await
+    }
+
+    async fn set_enabled_with_preview(
+        self: &Rc<Self>,
+        request: SetScheduledPromptEnabledRequest,
+        preview: Option<(String, tokio_util::sync::CancellationToken)>,
+    ) -> ExecutorResult<ScheduledPromptsSnapshot> {
         self.with_schedule_lock(|| async {
             let previous = self
                 .deps
                 .store
                 .get(&request.id)
                 .ok_or_else(prompt_not_found)?;
+            if let Some(grant) = self.deps.store.workflow_grant(&request.id) {
+                if request.enabled && preview.as_ref().is_none_or(|(digest, signal)| *digest != grant.config_digest || signal.is_cancelled()) {
+                    return Err(validation_error("Enabling a workflow schedule requires browser revalidation of its original consent.").into());
+                }
+                if !request.enabled && request.expected_revision == self.deps.store.revision() {
+                    self.workflows.cancel(&request.id);
+                }
+            }
             let now = self.deps.clock.now_ms();
             let mut replacement = previous.clone();
             replacement.enabled = request.enabled;
@@ -552,6 +595,9 @@ impl ScheduledPromptScheduler {
             self.reconcile_missed(self.deps.clock.now_ms(), false)
                 .await?;
             let id = trim(&request.id);
+            if request.expected_revision == self.deps.store.revision() {
+                self.workflows.cancel(id);
+            }
             self.deps
                 .store
                 .remove(id, request.expected_revision)
@@ -643,6 +689,6 @@ fn target_references(target: &ScheduledPromptTarget) -> (Vec<String>, Vec<String
             vec![effective_executor_id(target.executor_id.as_deref())],
             target.api_provider_id.iter().cloned().collect(),
         ),
-        ScheduledPromptTarget::ExistingChat(_) => (vec![], vec![]),
+        ScheduledPromptTarget::ExistingChat(_) | ScheduledPromptTarget::PublishedWorkflow(_) => (vec![], vec![]),
     }
 }
