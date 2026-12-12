@@ -1,5 +1,5 @@
 use std::{
-    cell::{Cell, RefCell},
+    cell::{Cell, OnceCell, RefCell},
     collections::{HashMap, HashSet},
     rc::Rc,
     time::Duration,
@@ -38,6 +38,7 @@ use garcon_stores::pull_request_reviews::{
     database::NormalPayload,
     scan_commands::{EvaluatePull, PullEvaluation, ScanCheckpoint, ScanOutcome},
     store::{PullRequestReviewStore, REVIEW_HISTORY_BATCH_SIZE, StoredRepository},
+    triggers::PullRequestTriggerGeneration,
 };
 use indexmap::IndexMap;
 use tokio::time::{self, Instant, MissedTickBehavior};
@@ -57,6 +58,17 @@ const CLOSED_RUN_RETENTION_MS: i64 = 30 * DAY_MS;
 #[async_trait(?Send)]
 pub trait ArchiveReviewChat {
     async fn archive_chat(&self, chat_id: &str) -> ExecutorResult<()>;
+}
+
+#[async_trait(?Send)]
+pub trait ObservePullRequestScan {
+    async fn observe_scan(
+        &self,
+        connection_id: &str,
+        trigger: PullRequestTriggerGeneration,
+        scanned_at: &str,
+        signal: &CancellationToken,
+    ) -> ExecutorResult<()>;
 }
 
 pub(crate) struct PullRequestReviewScannerDeps {
@@ -93,6 +105,7 @@ pub(crate) struct PullRequestReviewScanner {
     state: RefCell<State>,
     dispatching: Cell<bool>,
     dispatch_pending: Cell<bool>,
+    observe_browser: OnceCell<Rc<dyn ObservePullRequestScan>>,
     #[cfg(test)]
     before_evaluation: Cell<Option<EvaluationHold>>,
 }
@@ -153,9 +166,14 @@ impl PullRequestReviewScanner {
             state: RefCell::default(),
             dispatching: Cell::new(false),
             dispatch_pending: Cell::new(false),
+            observe_browser: OnceCell::new(),
             #[cfg(test)]
             before_evaluation: Cell::new(None),
         }
+    }
+
+    pub(crate) fn bind_browser_observer(&self, observer: Rc<dyn ObservePullRequestScan>) {
+        assert!(self.observe_browser.set(observer).is_ok());
     }
 
     #[cfg(test)]
@@ -405,6 +423,24 @@ impl PullRequestReviewScanner {
         let Some(stop) = self.state.borrow().timer.clone() else {
             return Ok(());
         };
+        let captured = if self.observe_browser.get().is_some() {
+            let id = connection.id.clone();
+            let permit = self
+                .deps
+                .store
+                .db()
+                .reserve_public(NormalPayload::Small, &stop)
+                .await?;
+            permit
+                .read(move |store| store.pull_request_trigger_for_connection(&id))?
+                .await?
+                .map(|trigger| PullRequestTriggerGeneration::from(&trigger))
+        } else {
+            None
+        };
+        if stop.is_cancelled() || !self.generation_is_current(&connection.id, generation) {
+            return Ok(());
+        }
         let result = scan_repository_pulls(
             self.deps.executors.as_ref(),
             &connection.executor_id,
@@ -413,7 +449,7 @@ impl PullRequestReviewScanner {
             Some(stop.clone()),
         )
         .await;
-        if !self.generation_is_current(&connection.id, generation) {
+        if stop.is_cancelled() || !self.generation_is_current(&connection.id, generation) {
             return Ok(());
         }
         match result {
@@ -422,9 +458,19 @@ impl PullRequestReviewScanner {
                 let payload = NormalPayload::Large(pull_bytes(&list.pulls));
                 let permit = self.deps.store.db().reserve_public(payload, &stop).await?;
                 if self.generation_is_current(&connection.id, generation) {
-                    permit
+                    let id = connection.id.clone();
+                    let scanned_at = permit
                         .write(move |store| store.apply_browser_scan(connection, list, now))?
                         .await?;
+                    if !stop.is_cancelled()
+                        && self.generation_is_current(&id, generation)
+                        && let Some(((observer, trigger), scanned_at)) =
+                            self.observe_browser.get().zip(captured).zip(scanned_at)
+                    {
+                        observer
+                            .observe_scan(&id, trigger, &scanned_at, &stop)
+                            .await?;
+                    }
                 }
             }
             Err(error) => {

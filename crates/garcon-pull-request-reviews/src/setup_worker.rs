@@ -31,7 +31,10 @@ use super::{
     poster_worker::{PostAuthority, PullRequestReviewPoster},
     review_removal::prepare_review_removal,
     runner_worker::{ReviewRunner, RunnerDeps},
-    scanner_worker::{ArchiveReviewChat, PullRequestReviewScanner, PullRequestReviewScannerDeps},
+    scanner_worker::{
+        ArchiveReviewChat, ObservePullRequestScan, PullRequestReviewScanner,
+        PullRequestReviewScannerDeps,
+    },
     service_worker::{PullRequestReviewRepositories, PullRequestReviewRepositoriesDeps},
     storage::ReviewStorage,
 };
@@ -178,6 +181,12 @@ impl PullRequestReviewsRuntime {
         self.service
             .as_ref()
             .is_none_or(|service| service.store.references_browser_executor(id))
+    }
+
+    pub fn bind_workflow_scan_observer(&self, observer: Rc<dyn ObservePullRequestScan>) {
+        if let Some(service) = &self.service {
+            service.scanner.bind_browser_observer(observer);
+        }
     }
 
     pub fn handle_transcript_commit(&self, event: &TranscriptCommitEvent) -> ExecutorResult<()> {
