@@ -94,6 +94,13 @@ ownership epoch and transcript view. A null view means no transcript exists;
 editing its policy does not initialize one. A conflict requires a fresh read.
 An uncertain write does not publish a new grant.
 
+The workspace snapshot's read-only `scriptPolicyConfigured` field indicates
+that overlapping legacy command categories no longer authorize those
+commands. Changing a script setting, or explicitly saving with
+`configureScriptPolicy: true`, makes that transition permanent, even when
+scripts are disabled. A CLI-defaults-only update that echoes the current
+script fields and omits that flag does not transition a legacy workspace.
+
 The chat resource provides pending approval and session-grant summaries. Use
 `POST /api/v1/chats/script-permissions/decision` and
 `POST /api/v1/chats/script-permissions/revoke` for the respective actions. The

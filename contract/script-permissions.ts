@@ -92,7 +92,7 @@ export interface ChatScriptPolicySnapshot extends SetChatScriptPermissionsReques
 	sessionGrants: ScriptSessionGrant[];
 }
 
-export interface SetWorkspaceScriptPermissionsRequest {
+interface WorkspaceScriptPolicyFields {
 	policyRevision: string;
 	scriptsEnabled: boolean;
 	scriptDefaults: ScriptDefaults;
@@ -100,8 +100,13 @@ export interface SetWorkspaceScriptPermissionsRequest {
 	cliDefaults: CliDefaults;
 }
 
-export interface WorkspaceScriptPolicySnapshot extends SetWorkspaceScriptPermissionsRequest {
+export interface SetWorkspaceScriptPermissionsRequest extends WorkspaceScriptPolicyFields {
+	configureScriptPolicy?: boolean;
+}
+
+export interface WorkspaceScriptPolicySnapshot extends WorkspaceScriptPolicyFields {
 	masterEnabled: boolean;
+	scriptPolicyConfigured: boolean;
 }
 
 export interface SetExecutorScriptPermissionsRequest {

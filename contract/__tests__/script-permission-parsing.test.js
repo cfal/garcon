@@ -44,6 +44,7 @@ test('preserves exact controller identity, rule constraints, and resolved operat
 test('decodes CAS settings snapshots without accepting legacy or extra grant fields', () => {
 	const workspace = {
 		masterEnabled: true,
+		scriptPolicyConfigured: true,
 		scriptsEnabled: false,
 		scriptDefaults: { remove_agent: 'ask' },
 		localScriptLimits: { allowWorkspaceReads: false },
@@ -63,6 +64,14 @@ test('decodes CAS settings snapshots without accepting legacy or extra grant fie
 		policyRevision: 'revision-3',
 	};
 	expect(parseWorkspaceScriptPolicySnapshot(workspace)).toEqual(workspace);
+	const { scriptPolicyConfigured: _, ...missingMarker } = workspace;
+	expect(parseWorkspaceScriptPolicySnapshot(missingMarker)).toBeNull();
+	expect(parseWorkspaceScriptPolicySnapshot({
+		...workspace, scriptPolicyConfigured: false,
+	})).toMatchObject({ scriptsEnabled: false, scriptPolicyConfigured: false });
+	expect(parseWorkspaceScriptPolicySnapshot({
+		...workspace, scriptsEnabled: true, scriptPolicyConfigured: false,
+	})).toBeNull();
 	expect(parseExecutorScriptPolicySnapshot(executor)).toEqual(executor);
 	expect(parseWorkspaceScriptPolicySnapshot({
 		...workspace, scriptDefaults: { chat_id: 'ask' },

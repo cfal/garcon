@@ -6,6 +6,7 @@ import { isRecord } from '../../../contract/json.js';
 import type { AgentRunFailedMessage, AgentRunFinishedMessage, ChatMessagesMessage, ScheduledPromptsInvalidatedMessage } from '../../../contract/ws-events.js';
 import type { PreamblesMutationResponse, PreamblesSnapshot } from '../../../contract/preambles.js';
 import type { ApiProviderCatalogEntry } from '../../../contract/api-providers.js';
+import type { WorkspaceScriptPolicySnapshot } from '../../../contract/script-permissions.js';
 import { garconCommandResultContent, parseGarconCommandResult, type AgentCommandOutcomeNoticeDetail } from '../../../contract/garcon-command-results.js';
 import { assistantContents, messagesOfType, userContents } from '../../support/chat-assertions.js';
 import { withTimeout } from '../../support/deferred.js';
@@ -65,6 +66,49 @@ async function waitForNamedProviderTerminal(
 }
 
 describe('assistant start and schedule commands', () => {
+  test('keeps unrelated legacy commands before script cutover and never falls back after an exact save', async () => {
+    await withIntegrationFixture('legacy-policy-cutover', async (fixture) => {
+      const { client, directAgents, executionDirs, fakeProviders } = fixture;
+      const path = '/api/v1/script-permissions/workspace';
+      await client.updateSettings({ features: { agentCommands: { tickets: false } } });
+      const dispatch = async (content: string) => {
+        const chatId = fixture.newChatId();
+        const reply = fakeProviders.openAi.holdNext({ lastUserText: content });
+        const cursor = client.markEvents();
+        const turn = await client.startDirectChat({
+          chatId, content, projectPath: executionDirs.project, agent: directAgents.openAi,
+        });
+        await reply.received;
+        expect(reply.releaseText('<garcon-get-chat-id />\n<garcon-schedule in="10m" />')).toBe(true);
+        expect(await client.waitForTurnTerminal(chatId, turn.turnId, { afterIndex: cursor }))
+          .toMatchObject({ type: 'agent-run-finished' });
+        return { chatId, cursor };
+      };
+      const legacy = await dispatch('Synthetic legacy dispatch before opt-in');
+      expect(await waitForOutcome(fixture, legacy.chatId, 'agent-schedule-outcome', legacy.cursor))
+        .toMatchObject({ status: 'created' });
+      await fakeProviders.openAi.waitForRequest({ lastUserText: `<garcon-chat-id>${legacy.chatId}</garcon-chat-id>` });
+
+      const { masterEnabled, scriptPolicyConfigured, ...policy } =
+        await client.get<WorkspaceScriptPolicySnapshot>(path);
+      expect(masterEnabled).toBe(true);
+      expect(scriptPolicyConfigured).toBe(false);
+      expect(policy.scriptsEnabled).toBe(false);
+      expect(policy.scriptDefaults.write_tickets).toBe('deny');
+      const saved = await client.put<WorkspaceScriptPolicySnapshot>(path, {
+        ...policy, configureScriptPolicy: true,
+      });
+      expect(saved).toMatchObject({ scriptPolicyConfigured: true, scriptsEnabled: false, scriptDefaults: policy.scriptDefaults });
+      const migrated = await dispatch('Synthetic dispatch after exact save');
+      expect((await client.getScheduledPrompts()).prompts).toHaveLength(1);
+      const transcript = await client.getMessages(migrated.chatId);
+      expect(messagesOfType(transcript.messages, 'transcript-notice').map(({ detail }) => detail?.type))
+        .not.toContain('chat-id-disclosure');
+      expect(fakeProviders.openAi.requests().map(({ lastUserText }) => lastUserText))
+        .not.toContain(`<garcon-chat-id>${migrated.chatId}</garcon-chat-id>`);
+    });
+  }, 45_000);
+
   test.each(['inherited', 'model-only', 'provider-model', 'native-only'])('resolves delegated %s selection through the server and persistence', async (selection) => {
     await withIntegrationFixture(`agent-command-selection-${selection}`, async (fixture) => {
       const original = fixture.directAgents.openAi;

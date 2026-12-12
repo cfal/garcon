@@ -6,8 +6,9 @@ import type { ChatScriptPolicySnapshot, WorkspaceScriptPolicySnapshot } from '..
 test('script permissions preview without saving and persist only on their owning chat', async () => {
   await withChromiumFixture('script-permissions', async ({ page, integration, assertNoBrowserErrors }, phase) => {
     const policyPath = '/api/v1/script-permissions/workspace';
-    const { masterEnabled, ...policy } = await integration.client.get<WorkspaceScriptPolicySnapshot>(policyPath);
+    const { masterEnabled, scriptPolicyConfigured, ...policy } = await integration.client.get<WorkspaceScriptPolicySnapshot>(policyPath);
     expect(masterEnabled).toBe(true);
+    expect(scriptPolicyConfigured).toBe(false);
     expect(policy.scriptsEnabled).toBe(false);
     const ids = [integration.newChatId(), integration.newChatId()];
     for (const chatId of ids) {
@@ -105,8 +106,9 @@ test('a live script approval remains in its chat feed and denial renders a typed
   await withChromiumFixture('script-approval-feed', async ({ page, integration, assertNoBrowserErrors }, phase) => {
     const { client, directAgents, executionDirs, fakeProviders } = integration;
     const policyPath = '/api/v1/script-permissions/workspace';
-    const { masterEnabled, ...policy } = await client.get<WorkspaceScriptPolicySnapshot>(policyPath);
+    const { masterEnabled, scriptPolicyConfigured, ...policy } = await client.get<WorkspaceScriptPolicySnapshot>(policyPath);
     expect(masterEnabled).toBe(true);
+    expect(scriptPolicyConfigured).toBe(false);
     await client.put(policyPath, {
       ...policy,
       scriptsEnabled: true,

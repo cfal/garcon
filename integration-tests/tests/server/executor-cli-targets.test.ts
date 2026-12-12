@@ -90,10 +90,12 @@ for (const executionBackend of remoteBackendsForTrace()) {
         const workspaceRoute = '/api/v1/script-permissions/workspace';
         const beforePolicy = await fixture.client.get<WorkspaceScriptPolicySnapshot>(workspaceRoute);
         expect(beforePolicy.scriptsEnabled).toBe(false);
-        const { masterEnabled: _masterEnabled, ...workspacePolicy } = beforePolicy;
-        await fixture.client.put(workspaceRoute, {
+        const { masterEnabled: _masterEnabled, scriptPolicyConfigured, ...workspacePolicy } = beforePolicy;
+        expect(scriptPolicyConfigured).toBe(false);
+        const savedPolicy = await fixture.client.put<WorkspaceScriptPolicySnapshot>(workspaceRoute, {
           ...workspacePolicy, cliDefaults: { rules: { chat_metadata: 'allow' }, scope: 'this-executor' },
         });
+        expect(savedPolicy.scriptPolicyConfigured).toBe(false);
         await setExecutorCliPolicy(fixture.client, remoteId, { mode: 'global' });
         expect(await catalog('executor')).toMatchObject({ page: { total: 1 }, chats: [{ chatId: workerChat }] });
         expect(await catalog('executor', 1)).toMatchObject({ page: { total: 1, hasMore: false }, chats: [] });

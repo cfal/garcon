@@ -17,6 +17,7 @@ vi.mock('$lib/api/script-permissions', () => ({
 const executorId = '3502b645-222b-49d2-ac39-1c91f9fb1174';
 const workspace = {
 	masterEnabled: true,
+	scriptPolicyConfigured: false,
 	scriptsEnabled: false,
 	scriptDefaults: {},
 	localScriptLimits: { allowWorkspaceReads: false },

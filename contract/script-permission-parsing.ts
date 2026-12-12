@@ -143,16 +143,17 @@ export function parseEffectiveCliPermissions(value: unknown): EffectiveCliPermis
 
 export function parseWorkspaceScriptPolicySnapshot(value: unknown): WorkspaceScriptPolicySnapshot | null {
 	if (!isRecord(value) || !hasOnly(value, [
-		'masterEnabled', 'scriptsEnabled', 'scriptDefaults', 'localScriptLimits', 'cliDefaults', 'policyRevision',
+		'masterEnabled', 'scriptPolicyConfigured', 'scriptsEnabled', 'scriptDefaults', 'localScriptLimits', 'cliDefaults', 'policyRevision',
 	])) return null;
-	const { masterEnabled, scriptsEnabled, policyRevision } = value;
-	if (typeof masterEnabled !== 'boolean' || typeof scriptsEnabled !== 'boolean' ||
+	const { masterEnabled, scriptPolicyConfigured, scriptsEnabled, policyRevision } = value;
+	if (typeof masterEnabled !== 'boolean' || typeof scriptPolicyConfigured !== 'boolean' ||
+		typeof scriptsEnabled !== 'boolean' || (scriptsEnabled && !scriptPolicyConfigured) ||
 		!nonemptyString(policyRevision)) return null;
 	const scriptDefaults = parseScriptDefaults(value.scriptDefaults);
 	const localScriptLimits = parseExecutorScriptLimits(value.localScriptLimits);
 	const cliDefaults = parseCliDefaults(value.cliDefaults);
 	return scriptDefaults && localScriptLimits && cliDefaults
-		? { masterEnabled, scriptsEnabled, policyRevision, scriptDefaults, localScriptLimits, cliDefaults }
+		? { masterEnabled, scriptPolicyConfigured, scriptsEnabled, policyRevision, scriptDefaults, localScriptLimits, cliDefaults }
 		: null;
 }
 

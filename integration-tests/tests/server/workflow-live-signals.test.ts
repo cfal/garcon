@@ -320,8 +320,9 @@ test.each([
         target: { executorId: fixture.client.executorId, projectPath: fixture.executionDirs.project, agentId: 'claude' },
       };
       const policyPath = '/api/v1/script-permissions/workspace';
-      const { masterEnabled, ...policy } = await fixture.client.get<WorkspaceScriptPolicySnapshot>(policyPath);
+      const { masterEnabled, scriptPolicyConfigured, ...policy } = await fixture.client.get<WorkspaceScriptPolicySnapshot>(policyPath);
       expect(masterEnabled).toBe(true);
+      expect(scriptPolicyConfigured).toBe(false);
       expect(policy.scriptsEnabled).toBe(false);
       if (valid) {
         const disabled = await post<WorkflowPreviewResponse>('/preview', intent);
@@ -382,8 +383,9 @@ test.each([17, 64, 65])('a v2 producer applies the live block bound to %i emissi
     await withIntegrationFixture(`workflow-v2-signal-bound-${count}`, async fixture => {
       const { client } = fixture;
       const policyPath = '/api/v1/script-permissions/workspace';
-      const { masterEnabled, ...policy } = await client.get<WorkspaceScriptPolicySnapshot>(policyPath);
+      const { masterEnabled, scriptPolicyConfigured, ...policy } = await client.get<WorkspaceScriptPolicySnapshot>(policyPath);
       expect(masterEnabled).toBe(true);
+      expect(scriptPolicyConfigured).toBe(false);
       await client.put(policyPath, { ...policy, scriptsEnabled: true });
       const data = `
 local research = agent { name="research", prompt="Return findings.", signals={finding={claim="text"}} }

@@ -415,6 +415,8 @@ pub struct WorkspaceScriptPermissions {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct SetWorkspaceScriptPermissionsRequest {
     pub policy_revision: String,
+    #[serde(default)]
+    pub configure_script_policy: bool,
     pub scripts_enabled: bool,
     pub script_defaults: ScriptDefaults,
     pub local_script_limits: ExecutorScriptLimits,
@@ -436,11 +438,18 @@ impl SetWorkspaceScriptPermissionsRequest {
 #[serde(rename_all = "camelCase")]
 pub struct WorkspaceScriptPolicySnapshot {
     pub master_enabled: bool,
+    pub script_policy_configured: bool,
     pub scripts_enabled: bool,
     pub script_defaults: ScriptDefaults,
     pub local_script_limits: ExecutorScriptLimits,
     pub cli_defaults: CliDefaults,
     pub policy_revision: String,
+}
+
+impl WorkspaceScriptPolicySnapshot {
+    pub fn uses_legacy_categories(&self) -> bool {
+        !self.script_policy_configured && !self.scripts_enabled
+    }
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]

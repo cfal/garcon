@@ -183,6 +183,7 @@ impl SettingsStore {
                 candidate
                     .script_permissions
                     .clone_from(&current.script_permissions);
+                candidate.script_policy_configured = current.script_policy_configured;
                 candidate.features.agent_commands.scripts_enabled =
                     current.features.agent_commands.scripts_enabled;
                 self.write_candidate(Rc::new(candidate), Vec::new()).await
@@ -337,6 +338,7 @@ fn empty_settings() -> ProjectSettings {
     ProjectSettings {
         features: DEFAULT_REMOTE_FEATURE_SETTINGS,
         script_permissions: None,
+        script_policy_configured: false,
         ui: empty_object(),
         paths: empty_object(),
         chat_names: empty_object(),
@@ -397,16 +399,27 @@ fn sanitize_project_settings(raw: &Value) -> (ProjectSettings, bool) {
             })
         })
         || features.get("chatIdDiscovery").is_some();
-    let script_permissions = raw.get("scriptPermissions").map(|value| {
-        serde_json::from_value::<WorkspaceScriptPermissions>(value.clone()).unwrap_or_else(|_| {
-            migrated = true;
-            WorkspaceScriptPermissions::default()
-        })
-    });
+    let script_permissions = raw
+        .get("scriptPermissions")
+        .map(|value| serde_json::from_value::<WorkspaceScriptPermissions>(value.clone()))
+        .transpose();
+    let invalid_script_policy = script_permissions.is_err();
+    migrated |= invalid_script_policy;
+    let script_permissions = script_permissions.unwrap_or_else(|_| Some(Default::default()));
     let mut features = normalize_remote_feature_settings(features);
     features.agent_commands.scripts_enabled = script_permissions
         .as_ref()
         .is_some_and(|policy| policy.scripts_enabled);
+    let script_policy_configured = invalid_script_policy
+        || features.agent_commands.scripts_enabled
+        || match raw.get("scriptPolicyConfigured") {
+            Some(Value::Bool(configured)) => *configured,
+            _ => script_permissions.is_some() || raw.get("scriptPolicyConfigured").is_some(),
+        };
+    migrated |= raw
+        .get("scriptPolicyConfigured")
+        .is_some_and(|value| value.as_bool() != Some(script_policy_configured))
+        || (script_policy_configured && raw.get("scriptPolicyConfigured").is_none());
     migrated |= commands.get("scriptsEnabled").is_some_and(|field| {
         field.as_bool() != Some(features.agent_commands.scripts_enabled)
             || field.as_bool() == Some(false)
@@ -449,6 +462,7 @@ fn sanitize_project_settings(raw: &Value) -> (ProjectSettings, bool) {
         ProjectSettings {
             features,
             script_permissions,
+            script_policy_configured,
             ui: normalize_ui_settings(&raw["ui"]).into(),
             paths: paths.into(),
             chat_names: chat_names.into(),

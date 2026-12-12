@@ -365,6 +365,7 @@ mod tests {
     fn child_cannot_gain_workspace_reads_by_changing_executors() {
         let workspace = WorkspaceScriptPolicySnapshot {
             master_enabled: true,
+            script_policy_configured: true,
             scripts_enabled: true,
             script_defaults: ScriptDefaults::try_from(
                 [(ScriptPermissionKey::ReadChat, ScriptPermissionValue::Allow)]

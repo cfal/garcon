@@ -174,9 +174,9 @@ impl AgentCommandRuntime {
                 let settings = options.settings.clone();
                 move || {
                     let mut features = settings.feature_settings().agent_commands;
-                    features.enabled &= settings.script_policy().is_some_and(|policy| {
-                        !policy.scripts_enabled && policy.script_defaults == Default::default()
-                    });
+                    features.enabled &= settings
+                        .script_policy()
+                        .is_some_and(|policy| policy.uses_legacy_categories());
                     features
                 }
             }),

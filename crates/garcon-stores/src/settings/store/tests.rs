@@ -166,6 +166,48 @@ impl AtomicJsonWriter<ProjectSettings> for FaultWriter {
 }
 
 #[tokio::test]
+async fn uncertain_script_cutover_does_not_reenable_legacy_or_publish_script_authority() {
+    use garcon_contract::script_permissions::SetWorkspaceScriptPermissionsRequest;
+
+    LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let writer = Rc::new(FaultWriter::default());
+            let store = SettingsStore::open_with_writer(
+                root.path().to_str().unwrap(),
+                Default::default(),
+                writer.clone(),
+            )
+            .await
+            .unwrap();
+            let before = store.script_policy().unwrap();
+            assert!(before.uses_legacy_categories());
+            writer.failure.set(Some(true));
+            assert!(
+                store
+                    .set_script_policy(SetWorkspaceScriptPermissionsRequest {
+                        policy_revision: before.policy_revision,
+                        configure_script_policy: true,
+                        scripts_enabled: true,
+                        script_defaults: before.script_defaults,
+                        local_script_limits: before.local_script_limits,
+                        cli_defaults: before.cli_defaults,
+                    })
+                    .await
+                    .is_err()
+            );
+            assert!(store.script_policy().is_none());
+            assert!(!store.feature_settings().agent_commands.scripts_enabled);
+            writer.failure.set(None);
+            store.confirm_durability().await.unwrap();
+            let confirmed = store.script_policy().unwrap();
+            assert!(confirmed.scripts_enabled);
+            assert!(!confirmed.uses_legacy_categories());
+        })
+        .await;
+}
+
+#[tokio::test]
 async fn fences_provider_references_and_holds_events_until_an_uncertain_write_is_confirmed() {
     let root = tempfile::tempdir().unwrap();
     let workspace = root.path().to_str().unwrap();

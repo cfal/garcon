@@ -29,6 +29,7 @@ impl ScriptPermissionRoutes for Service {
         self.calls.set(self.calls.get() + 1);
         Ok(WorkspaceScriptPolicySnapshot {
             master_enabled: true,
+            script_policy_configured: input.configure_script_policy || input.scripts_enabled,
             scripts_enabled: input.scripts_enabled,
             script_defaults: input.script_defaults,
             local_script_limits: input.local_script_limits,
@@ -153,6 +154,20 @@ async fn policy_body_is_strict_bounded_and_typed() {
         dispatch(&routes, path, Method::PUT, request.to_string(), auth()).await;
     assert_eq!(status, StatusCode::OK, "{response}");
     assert_eq!(response["scriptDefaults"]["start_agent"], "ask");
+    assert_eq!(response["scriptPolicyConfigured"], false);
+    request["configureScriptPolicy"] = json!(true);
+    let (status, response) =
+        dispatch(&routes, path, Method::PUT, request.to_string(), auth()).await;
+    assert_eq!(status, StatusCode::OK, "{response}");
+    assert_eq!(response["scriptPolicyConfigured"], true);
+    request["scriptPolicyConfigured"] = json!(false);
+    let (status, response) =
+        dispatch(&routes, path, Method::PUT, request.to_string(), auth()).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{response}");
+    request
+        .as_object_mut()
+        .unwrap()
+        .remove("scriptPolicyConfigured");
     request["scriptDefaults"]["persist"] = json!("ask");
     let (status, response) =
         dispatch(&routes, path, Method::PUT, request.to_string(), auth()).await;
@@ -167,7 +182,7 @@ async fn policy_body_is_strict_bounded_and_typed() {
     )
     .await;
     assert_eq!(status, StatusCode::PAYLOAD_TOO_LARGE);
-    assert_eq!(service.calls.get(), 1);
+    assert_eq!(service.calls.get(), 2);
 }
 
 #[tokio::test]

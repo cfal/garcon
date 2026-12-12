@@ -38,10 +38,18 @@ impl SettingsStore {
                 )
                 .into());
             }
+            let previous = policy(settings);
+            let explicit = request.configure_script_policy;
             let next = request.into_policy();
-            if settings.script_permissions.as_ref() == Some(&next) {
+            let configured = settings.script_policy_configured
+                || explicit
+                || next.scripts_enabled != previous.scripts_enabled
+                || next.script_defaults != previous.script_defaults
+                || next.local_script_limits != previous.local_script_limits;
+            if configured == settings.script_policy_configured && next == previous {
                 return Ok(Mutation::Unchanged(project(settings)));
             }
+            settings.script_policy_configured = configured;
             settings.script_permissions = Some(next);
             settings.remote_settings_version += 1;
             Ok(Mutation::Save(
@@ -57,6 +65,7 @@ fn project(settings: &ProjectSettings) -> WorkspaceScriptPolicySnapshot {
     let policy = policy(settings);
     WorkspaceScriptPolicySnapshot {
         master_enabled: settings.features.agent_commands.enabled,
+        script_policy_configured: settings.script_policy_configured,
         scripts_enabled: policy.scripts_enabled,
         script_defaults: policy.script_defaults,
         local_script_limits: policy.local_script_limits,
@@ -66,13 +75,11 @@ fn project(settings: &ProjectSettings) -> WorkspaceScriptPolicySnapshot {
 }
 
 fn policy(settings: &ProjectSettings) -> WorkspaceScriptPermissions {
-    settings
-        .script_permissions
-        .clone()
-        .unwrap_or_else(|| WorkspaceScriptPermissions {
-            script_defaults: legacy_script_defaults(settings.features.agent_commands),
-            ..Default::default()
-        })
+    let mut policy = settings.script_permissions.clone().unwrap_or_default();
+    if !settings.script_policy_configured {
+        policy.script_defaults = legacy_script_defaults(settings.features.agent_commands);
+    }
+    policy
 }
 
 pub(super) fn legacy_script_defaults(commands: AgentCommandsFeatureSettings) -> ScriptDefaults {
@@ -102,6 +109,17 @@ mod tests {
     use super::*;
     use crate::settings::SettingsFeaturePatch;
 
+    fn request(snapshot: &WorkspaceScriptPolicySnapshot) -> SetWorkspaceScriptPermissionsRequest {
+        SetWorkspaceScriptPermissionsRequest {
+            policy_revision: snapshot.policy_revision.clone(),
+            configure_script_policy: false,
+            scripts_enabled: snapshot.scripts_enabled,
+            script_defaults: snapshot.script_defaults.clone(),
+            local_script_limits: snapshot.local_script_limits,
+            cli_defaults: snapshot.cli_defaults.clone(),
+        }
+    }
+
     #[tokio::test]
     async fn legacy_denials_migrate_and_only_cas_can_change_the_new_policy() {
         LocalSet::new().run_until(async {
@@ -112,10 +130,12 @@ mod tests {
             let settings = SettingsStore::open(path, Default::default()).await.unwrap();
             let initial = settings.script_policy().unwrap();
             assert!(!initial.scripts_enabled);
+            assert!(initial.uses_legacy_categories());
             assert_eq!(initial.script_defaults.get(ScriptPermissionKey::WriteTickets), ScriptPermissionValue::Deny);
             assert_eq!(initial.script_defaults.get(ScriptPermissionKey::Schedule), ScriptPermissionValue::Ask);
             let request = SetWorkspaceScriptPermissionsRequest {
                 policy_revision: initial.policy_revision,
+                configure_script_policy: false,
                 scripts_enabled: true,
                 script_defaults: initial.script_defaults,
                 local_script_limits: Default::default(),
@@ -126,6 +146,7 @@ mod tests {
             };
             let saved = settings.set_script_policy(request.clone()).await.unwrap();
             assert!(saved.scripts_enabled);
+            assert!(!saved.uses_legacy_categories());
             assert!(settings.feature_settings().agent_commands.scripts_enabled);
             assert!(settings.set_script_policy(request).await.is_err());
             settings.set_feature_settings(SettingsFeaturePatch {
@@ -140,6 +161,120 @@ mod tests {
             assert!(confirmed.scripts_enabled);
             assert_eq!(confirmed.script_defaults, saved.script_defaults);
             assert_eq!(confirmed.cli_defaults, saved.cli_defaults);
+            let disabled = reopened.set_script_policy(SetWorkspaceScriptPermissionsRequest {
+                scripts_enabled: false,
+                script_defaults: Default::default(),
+                ..request(&confirmed)
+            }).await.unwrap();
+            assert!(!disabled.scripts_enabled);
+            assert!(!disabled.uses_legacy_categories());
         }).await;
+    }
+
+    #[tokio::test]
+    async fn cli_only_save_preserves_live_legacy_denials_until_exact_script_save() {
+        LocalSet::new()
+            .run_until(async {
+                let root = tempfile::tempdir().unwrap();
+                let path = root.path().to_str().unwrap();
+                let settings = SettingsStore::open(path, Default::default()).await.unwrap();
+                let initial = settings.script_policy().unwrap();
+                let cli_saved = settings
+                    .set_script_policy(SetWorkspaceScriptPermissionsRequest {
+                        cli_defaults: CliDefaults {
+                            rules: [(CliPermissionKey::ChatMetadata, CliPermissionValue::Allow)]
+                                .into(),
+                            ..Default::default()
+                        },
+                        ..request(&initial)
+                    })
+                    .await
+                    .unwrap();
+                assert!(cli_saved.uses_legacy_categories());
+                let settings = SettingsStore::open(path, Default::default()).await.unwrap();
+                settings
+                    .set_feature_settings(SettingsFeaturePatch {
+                        agent_commands: Some(AgentCommandsFeatureSettings {
+                            tickets: false,
+                            ..settings.feature_settings().agent_commands
+                        }),
+                        ..Default::default()
+                    })
+                    .await
+                    .unwrap();
+                let legacy = settings.script_policy().unwrap();
+                assert!(legacy.uses_legacy_categories());
+                assert!(!settings.feature_settings().agent_commands.tickets);
+                assert!(settings.feature_settings().agent_commands.schedule);
+                assert_eq!(
+                    legacy
+                        .script_defaults
+                        .get(ScriptPermissionKey::WriteTickets),
+                    ScriptPermissionValue::Deny
+                );
+                assert_eq!(legacy.cli_defaults, cli_saved.cli_defaults);
+                assert!(
+                    settings
+                        .set_script_policy(SetWorkspaceScriptPermissionsRequest {
+                            configure_script_policy: true,
+                            ..request(&cli_saved)
+                        })
+                        .await
+                        .is_err()
+                );
+                assert!(settings.script_policy().unwrap().uses_legacy_categories());
+
+                let configured = settings
+                    .set_script_policy(SetWorkspaceScriptPermissionsRequest {
+                        configure_script_policy: true,
+                        ..request(&legacy)
+                    })
+                    .await
+                    .unwrap();
+                assert!(!configured.uses_legacy_categories());
+                assert!(!configured.scripts_enabled);
+                assert_eq!(configured.script_defaults, legacy.script_defaults);
+                assert_ne!(configured.policy_revision, legacy.policy_revision);
+
+                let configured = settings
+                    .set_script_policy(SetWorkspaceScriptPermissionsRequest {
+                        script_defaults: Default::default(),
+                        ..request(&configured)
+                    })
+                    .await
+                    .unwrap();
+                assert_eq!(configured.script_defaults, ScriptDefaults::default());
+                assert!(!configured.uses_legacy_categories());
+                let mut raw = serde_json::to_value(settings.snapshot().as_ref()).unwrap();
+                raw["scriptPolicyConfigured"] = json!(false);
+                raw.as_object_mut().unwrap().remove("scriptPermissions");
+                settings.save_settings(&raw).await.unwrap();
+                let reopened = SettingsStore::open(path, Default::default()).await.unwrap();
+                assert_eq!(reopened.script_policy().unwrap(), configured);
+            })
+            .await;
+    }
+
+    #[tokio::test]
+    async fn old_saved_policy_and_damaged_policy_do_not_restore_legacy_authority() {
+        for (policy, marker) in [
+            (json!(WorkspaceScriptPermissions::default()), None),
+            (json!({"scriptDefaults": {"unknown": "allow"}}), Some(false)),
+        ] {
+            let root = tempfile::tempdir().unwrap();
+            let path = root.path().to_str().unwrap();
+            let mut disk = json!({"scriptPermissions": policy});
+            if let Some(marker) = marker {
+                disk["scriptPolicyConfigured"] = json!(marker);
+            }
+            std::fs::write(root.path().join("project-settings.json"), disk.to_string()).unwrap();
+            let settings = SettingsStore::open(path, Default::default()).await.unwrap();
+            let reopened = SettingsStore::open(path, Default::default()).await.unwrap();
+            for store in [settings, reopened] {
+                let snapshot = store.script_policy().unwrap();
+                assert!(!snapshot.scripts_enabled);
+                assert!(!snapshot.uses_legacy_categories());
+            }
+        }
     }
 }

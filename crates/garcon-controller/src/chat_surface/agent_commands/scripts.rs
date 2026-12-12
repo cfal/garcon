@@ -229,13 +229,13 @@ impl Ports {
     }
 
     fn legacy_compatibility(&self, chat: &str) -> bool {
-        self.scope.settings.script_policy().is_some_and(|policy| {
-            !policy.scripts_enabled && policy.script_defaults == Default::default()
-        }) && self
-            .scope
-            .chats
-            .script_policy(chat)
-            .is_some_and(|policy| policy.script_permissions.mode() == ScriptPermissionMode::Global)
+        self.scope
+            .settings
+            .script_policy()
+            .is_some_and(|policy| policy.uses_legacy_categories())
+            && self.scope.chats.script_policy(chat).is_some_and(|policy| {
+                policy.script_permissions.mode() == ScriptPermissionMode::Global
+            })
     }
 }
 

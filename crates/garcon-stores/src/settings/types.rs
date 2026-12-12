@@ -11,6 +11,7 @@ pub struct ProjectSettings {
     pub features: RemoteFeatureSettings,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub script_permissions: Option<WorkspaceScriptPermissions>,
+    pub script_policy_configured: bool,
     pub ui: Opaque,
     pub paths: Opaque,
     pub chat_names: Opaque,
