@@ -78,7 +78,7 @@ pub struct LookupFacts {
 }
 
 impl LookupFacts {
-    fn observe(&mut self, row: &StoredLedgerRow, data: &LedgerRowData) {
+    pub(super) fn observe(&mut self, row: &StoredLedgerRow, data: &LedgerRowData) {
         let ordinal = row.ordinal.0 as u64;
         if let Some(id) = &row.client_message_id {
             self.submissions.insert((ordinal, id.clone()));

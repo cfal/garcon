@@ -67,6 +67,7 @@ pub fn recover_under_custody(
     let Some(published) = fingerprint(&files.v4())? else {
         return Ok(RecoveryOutcome::Resolved);
     };
+    directory_barrier(sync_directory, &files.directory)?;
     let target = match inspect(&files.v4(), control, inspect_target)? {
         Inspected::Valid(target) => target,
         Inspected::Invalid(reason) => {
@@ -116,7 +117,6 @@ pub fn recover_under_custody(
         }
         None => {}
     }
-    directory_barrier(sync_directory, &files.directory)?;
     if !is_published(&files.v4(), published.identity)? {
         return Ok(RecoveryOutcome::Kept(
             "ledger-v4.sqlite changed during recovery".into(),
@@ -262,7 +262,8 @@ pub(crate) fn validate_pending_migration(
         }
         return Ok(());
     };
-    if let Some(receipt) = receipt_for_view(view, head, receipt.as_ref())?
+    let prefix = receipt_for_view(view, head, receipt.as_ref())?;
+    if receipt.is_some()
         && matches!(
             probe_regular_file(&directory.join(LEGACY_LEDGER_FILENAME))?,
             RegularFileProbe::Regular(1..)
@@ -270,7 +271,7 @@ pub(crate) fn validate_pending_migration(
     {
         let reader = ViewRows::open(db, view.view_id.as_str())?
             .ok_or_else(|| structural("ledger-v4.sqlite lost its current view"))?;
-        verify_migrated_view(db, &reader, head, receipt, &BuildControl::new(100))?;
+        verify_migrated_view(db, &reader, head, prefix, &BuildControl::new(100))?;
     }
     Ok(())
 }
@@ -284,10 +285,8 @@ fn verify_target_view(
     let reader = ViewRows::open(db, view.view_id.as_str())?
         .ok_or_else(|| structural("ledger-v4.sqlite lost its current view"))?;
     let head = reader.validated_last_ordinal()?;
-    if let Some(receipt) = receipt_for_view(view, head, Some(receipt))? {
-        verify_migrated_view(db, &reader, head, receipt, control)?;
-    }
-    Ok(())
+    let prefix = receipt_for_view(view, head, Some(receipt))?;
+    verify_migrated_view(db, &reader, head, prefix, control)
 }
 
 fn receipt_for_view<'a>(
@@ -317,20 +316,21 @@ fn verify_migrated_view(
     db: &Connection,
     reader: &ViewRows<'_>,
     head: u64,
-    receipt: &ReceiptRecord,
+    prefix: Option<&ReceiptRecord>,
     control: &BuildControl,
 ) -> LedgerResult<()> {
-    let rows = receipt.row_count;
+    let rows = prefix.map_or(0, |receipt| receipt.row_count);
     let mut digest = RowDigest::new();
     let mut expected = LookupFacts::default();
     let mut watermark = None;
     reader.ascending(0, head, &mut |row| {
         control.check()?;
         let decoded = if row.ordinal.0 <= rows as f64 {
-            digest.add(&row, Some(&mut expected))?
+            digest.add(&row, None)?
         } else {
             decode_stored_ledger_row(&row)?
         };
+        expected.observe(&row, &decoded.data);
         if is_provider_activity(&decoded.data, row.client_message_id.as_deref()) {
             watermark = Some(NativeActivityProviderWatermark {
                 ordinal: decoded.ordinal,
@@ -345,16 +345,16 @@ fn verify_migrated_view(
             "ledger-v4.sqlite is missing rows covered by its receipt",
         ));
     }
-    if digest.finish() != receipt.rows_sha256 {
+    if prefix.is_some_and(|receipt| digest.finish() != receipt.rows_sha256) {
         return Err(structural(
             "ledger-v4.sqlite rows differ from its migration receipt",
         ));
     }
-    let (actual, _) = read_target_facts(db, Some((reader.seq(), rows))).map_err(as_error)?;
+    let (actual, _) = read_target_facts(db, Some(reader.seq())).map_err(as_error)?;
     control.check()?;
     if actual != expected {
         return Err(structural(
-            "Transcript lookup facts differ from the migrated rows",
+            "Transcript lookup facts differ from the current rows",
         ));
     }
     if provider_activity_watermark(db, reader.seq(), 1)? != watermark {

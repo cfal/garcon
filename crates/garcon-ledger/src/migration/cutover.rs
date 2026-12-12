@@ -88,15 +88,27 @@ fn publish_verified(
         withdraw(input, &target, published, Withdrawal::BeforeReadBack);
         return Err(error.into());
     }
-    if let Err(failure) = confirm_published(&target, input.receipt) {
+    if let Err(failure) = confirm_published(&target, input) {
         withdraw(input, &target, published, Withdrawal::AfterReadBack);
         return Err(failure);
     }
     retire_legacy(input, &target, published, unlink_temporary)
 }
 
-fn confirm_published(target: &Path, receipt: &ReceiptRecord) -> Result<(), MigrationFailure> {
-    confirm_published_with(target, receipt, read_published)
+fn confirm_published(target: &Path, input: &CutoverInput<'_>) -> Result<(), MigrationFailure> {
+    let [wal, _, journal] = sqlite_sidecars(target);
+    if non_empty_size(&wal)? != 0 || non_empty_size(&journal)? != 0 {
+        return Err(MigrationFailure::destination_conflict(
+            "The published ledger has unexpected WAL or rollback data",
+        ));
+    }
+    confirm_published_with(target, input.receipt, read_published)?;
+    if sha256_file_unpaced(target, input.control)? != input.temporary_sha256 {
+        return Err(MigrationFailure::destination_conflict(
+            "The published ledger differs from the verified file",
+        ));
+    }
+    Ok(())
 }
 
 struct PublishedLedger {

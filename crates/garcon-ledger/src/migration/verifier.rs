@@ -11,7 +11,7 @@ use crate::{
     ledger_v4::{ViewRows, ViewSeq, schema::check_schema, view_seq},
     native_activity_query::read_provider_activity_watermark,
     session_query::find_current_session,
-    sqlite_operations::{LedgerResult, as_error, bind_ordinal, non_negative_integer},
+    sqlite_operations::{LedgerResult, as_error, non_negative_integer},
     store::run_outcome_before,
 };
 
@@ -214,11 +214,11 @@ fn differing<T: Ord>(
     expected: &BTreeSet<T>,
     ordinal: impl Fn(&T) -> u64,
 ) -> Result<(), MigrationFailure> {
-    let missing = expected.difference(actual).map(&ordinal).min();
-    let extra = actual.difference(expected).map(&ordinal).min();
-    if missing.is_none() && extra.is_none() {
+    if actual == expected {
         return Ok(());
     }
+    let missing = expected.difference(actual).map(&ordinal).min();
+    let extra = actual.difference(expected).map(&ordinal).min();
     Err(MigrationFailure::parity(format!(
         "Migrated {name} differ from the legacy ledger (first missing ordinal {}, first unexpected ordinal {})",
         describe(missing),
@@ -249,14 +249,14 @@ fn count_rows(db: &Connection, table: &str) -> LedgerResult<i64> {
 
 pub(super) fn read_target_facts(
     db: &Connection,
-    prefix: Option<(ViewSeq, u64)>,
+    view: Option<ViewSeq>,
 ) -> rusqlite::Result<(LookupFacts, BTreeSet<i64>)> {
     let mut facts = LookupFacts::default();
     let mut seqs = BTreeSet::new();
     visit_facts(
         db,
         "SELECT view_seq, ordinal, client_message_id FROM transcript_submissions",
-        prefix,
+        view,
         &mut seqs,
         |row| {
             Ok(facts
@@ -267,7 +267,7 @@ pub(super) fn read_target_facts(
     visit_facts(
         db,
         "SELECT view_seq, ordinal FROM transcript_sessions",
-        prefix,
+        view,
         &mut seqs,
         |row| Ok(facts.sessions.insert(non_negative_integer(row.get(1)?, 1)?)),
     )?;
@@ -275,7 +275,7 @@ pub(super) fn read_target_facts(
         db,
         "SELECT view_seq, request_view_id, request_ordinal, ordinal
          FROM transcript_ticket_outcomes",
-        prefix,
+        view,
         &mut seqs,
         |row| {
             Ok(facts.ticket_outcomes.insert((
@@ -289,7 +289,7 @@ pub(super) fn read_target_facts(
         db,
         "SELECT view_seq, boundary_kind, ownership_epoch, ordinal, selection_revision
          FROM transcript_preamble_boundaries",
-        prefix,
+        view,
         &mut seqs,
         |row| {
             Ok(facts.preamble_boundaries.insert((
@@ -303,7 +303,7 @@ pub(super) fn read_target_facts(
     visit_facts(
         db,
         "SELECT view_seq, ordinal, outcome FROM transcript_activity_markers",
-        prefix,
+        view,
         &mut seqs,
         |row| {
             Ok(facts
@@ -317,17 +317,17 @@ pub(super) fn read_target_facts(
 fn visit_facts(
     db: &Connection,
     sql: &str,
-    prefix: Option<(ViewSeq, u64)>,
+    view: Option<ViewSeq>,
     seqs: &mut BTreeSet<i64>,
     mut insert: impl FnMut(&rusqlite::Row<'_>) -> rusqlite::Result<bool>,
 ) -> rusqlite::Result<()> {
-    let mut statement = if prefix.is_some() {
-        db.prepare(&format!("{sql} WHERE view_seq = ? AND ordinal <= ?"))?
+    let mut statement = if view.is_some() {
+        db.prepare(&format!("{sql} WHERE view_seq = ?"))?
     } else {
         db.prepare(sql)?
     };
-    let mut rows = match prefix {
-        Some((seq, through)) => statement.query((seq.value(), bind_ordinal(through)))?,
+    let mut rows = match view {
+        Some(seq) => statement.query([seq.value()])?,
         None => statement.query([])?,
     };
     while let Some(row) = rows.next()? {

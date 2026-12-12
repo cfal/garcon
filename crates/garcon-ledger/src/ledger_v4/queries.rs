@@ -5,7 +5,7 @@ use crate::{
     sqlite_operations::{LedgerResult, non_negative_integer, run_query},
 };
 
-use super::{PreambleBoundaryKey, ViewSeq};
+use super::{MAX_V4_ORDINAL, PreambleBoundaryKey, ViewSeq, corrupt_storage};
 
 pub(crate) fn current_session_ordinal(
     db: &Connection,
@@ -105,24 +105,22 @@ pub(crate) fn provider_activity_watermark(
              FROM transcript_views WHERE view_seq = ?",
         )?
         .query_row([seq.value()], |row| {
-            Ok(
-                match (
-                    row.get::<_, Option<i64>>(0)?,
-                    row.get::<_, Option<String>>(1)?,
-                ) {
-                    (Some(ordinal), Some(at)) => Some(NativeActivityProviderWatermark {
-                        ordinal: non_negative_integer(ordinal, 0)?,
-                        at,
-                    }),
-                    _ => None,
-                },
-            )
+            Ok((
+                row.get::<_, Option<i64>>(0)?,
+                row.get::<_, Option<String>>(1)?,
+            ))
         })
         .optional()
     })?;
-    Ok(watermark
-        .flatten()
-        .filter(|watermark| watermark.ordinal >= content_start_ordinal))
+    match watermark {
+        None | Some((None, None)) => Ok(None),
+        Some((Some(ordinal), Some(at))) if (1..=MAX_V4_ORDINAL as i64).contains(&ordinal) => {
+            let ordinal = ordinal as u64;
+            Ok((ordinal >= content_start_ordinal)
+                .then_some(NativeActivityProviderWatermark { ordinal, at }))
+        }
+        _ => Err(corrupt_storage("Invalid provider activity watermark")),
+    }
 }
 
 fn optional_ordinal(

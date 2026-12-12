@@ -33,7 +33,7 @@ use crate::{
         files::{fsync_directory, sha256_file_paced, sha256_file_unpaced, sqlite_sidecars},
         prepare::{FinalName, claim_final_name},
         recovery::{RecoveryOutcome, recover_under_custody},
-        verifier::IndependentVerifier,
+        verifier::{IndependentVerifier, read_receipt},
         worker::{BuildJob, MigrationWorker, WorkerSteps},
     },
     store::ProbeFailure,
@@ -221,57 +221,125 @@ async fn a_bad_block_extent_or_interior_tail_hole_at_publication_preserves_legac
                 BLOCK_MAX_ROWS + 3,
             ),
         ] {
-            let root = tempfile::tempdir().unwrap();
-            let legacy = write_legacy(root.path(), CHAT, VIEW, &vec![assistant("row"); row_count]);
-            let before = fs::read(&legacy).unwrap();
-            let store = new_store(root.path());
-            registered(&store, &[CHAT]);
-            let planted = Arc::new(AtomicBool::new(false));
-            let recorder = Arc::new(Recorder::default());
-            let sync = {
-                let planted = planted.clone();
-                move |directory: &Path| {
-                    if !planted.swap(true, Ordering::AcqRel) {
-                        let db = Connection::open(directory.join(V4_LEDGER_FILENAME)).unwrap();
-                        let head = || {
-                            crate::ledger_v4::ViewRows::open(&db, VIEW)
-                                .unwrap()
-                                .unwrap()
-                                .last_ordinal()
-                                .unwrap()
-                        };
-                        assert_eq!(head(), row_count as u64);
-                        assert_eq!(db.execute(sql, [row_count as i64 - 1]).unwrap(), 1);
-                        assert_eq!(head(), head_after_edit as u64);
-                        db.close().unwrap();
-                    }
-                    fsync_directory(directory)
-                }
-            };
-            let migration = LedgerMigration::start(
-                &store,
-                Default::default(),
-                LedgerMigrationOptions {
-                    startup_delay: Duration::from_secs(3600),
-                    sync_directory: Arc::new(sync),
-                    builder: recorder.clone(),
-                    ..quick_options()
+            assert_changed_publication_rejected(
+                &vec![assistant("row"); row_count],
+                sql,
+                move |db| {
+                    let head = || {
+                        ViewRows::open(db, VIEW)
+                            .unwrap()
+                            .unwrap()
+                            .last_ordinal()
+                            .unwrap()
+                    };
+                    assert_eq!(head(), row_count as u64);
+                    assert_eq!(db.execute(sql, [row_count as i64 - 1]).unwrap(), 1);
+                    assert_eq!(head(), head_after_edit as u64);
                 },
-            );
-            for _ in 0..2 {
-                let error = migration.ensure_migrated(CHAT).await.unwrap_err();
-                let domain = garcon_base::domain_error::as_domain_error(error.as_ref()).unwrap();
-                assert_eq!((domain.status, domain.retryable), (422, false), "{sql}");
-            }
-            assert!(planted.load(Ordering::Acquire), "{sql}");
-            assert_eq!(recorder.built().len(), 1, "{sql}");
-            assert_eq!(fs::read(legacy).unwrap(), before, "{sql}");
-            assert_only_ledger_and_sidecars(&root.path().join(CHAT), LEGACY_LEDGER_FILENAME);
-            migration.close().await;
-            store.close_for_test().await.unwrap();
+            )
+            .await;
         }
     })
     .await;
+}
+
+#[tokio::test]
+async fn changed_published_payload_or_submission_fact_is_rejected_with_intact_layout() {
+    run_local(async {
+        let mut drafts = vec![assistant("row"); BLOCK_MAX_ROWS + 1];
+        drafts[0] = input(Some("published-input"), None);
+        for (sql, payload_changed) in [
+            (
+                "UPDATE transcript_rows SET payload_json = replace(payload_json, 'row', 'bad')
+                 WHERE instr(payload_json, 'row') > 0",
+                true,
+            ),
+            (
+                "DELETE FROM transcript_submissions WHERE client_message_id = 'published-input'",
+                false,
+            ),
+        ] {
+            assert_changed_publication_rejected(&drafts, sql, move |db| {
+                let extent = || {
+                    ViewRows::open(db, VIEW)
+                        .unwrap()
+                        .unwrap()
+                        .validated_last_ordinal()
+                        .unwrap()
+                };
+                let tail = || {
+                    db.query_row("SELECT payload_json FROM transcript_rows", [], |row| {
+                        row.get::<_, String>(0)
+                    })
+                    .unwrap()
+                };
+                let receipt = read_receipt(db).unwrap().unwrap();
+                let before = tail();
+                assert_eq!(extent(), (BLOCK_MAX_ROWS + 1) as u64);
+                assert_eq!(db.execute(sql, []).unwrap(), 1);
+                assert_eq!(extent(), (BLOCK_MAX_ROWS + 1) as u64);
+                let after = tail();
+                assert_eq!(after.len(), before.len());
+                assert_eq!(after != before, payload_changed);
+                assert_eq!(read_receipt(db).unwrap(), Some(receipt));
+            })
+            .await;
+        }
+    })
+    .await;
+}
+
+async fn assert_changed_publication_rejected(
+    drafts: &[LedgerRowDraft],
+    case: &str,
+    change: impl Fn(&Connection) + Send + Sync + 'static,
+) {
+    let root = tempfile::tempdir().unwrap();
+    let legacy = write_legacy(root.path(), CHAT, VIEW, drafts);
+    let before = fs::read(&legacy).unwrap();
+    let store = new_store(root.path());
+    registered(&store, &[CHAT]);
+    let planted = Arc::new(AtomicBool::new(false));
+    let recorder = Arc::new(Recorder::default());
+    let sync = {
+        let planted = planted.clone();
+        move |directory: &Path| {
+            if !planted.swap(true, Ordering::AcqRel) {
+                let db = Connection::open(directory.join(V4_LEDGER_FILENAME)).unwrap();
+                change(&db);
+                let frames = crate::connection_setup::truncate_checkpoint_frames(&db).unwrap();
+                assert_eq!(frames, (0, 0, 0));
+                db.close().unwrap();
+            }
+            fsync_directory(directory)
+        }
+    };
+    let migration = LedgerMigration::start(
+        &store,
+        Default::default(),
+        LedgerMigrationOptions {
+            startup_delay: Duration::from_secs(3600),
+            sync_directory: Arc::new(sync),
+            builder: recorder.clone(),
+            ..quick_options()
+        },
+    );
+    for _ in 0..2 {
+        let error = migration.ensure_migrated(CHAT).await.unwrap_err();
+        let domain = garcon_base::domain_error::as_domain_error(error.as_ref()).unwrap();
+        assert_eq!((domain.status, domain.retryable), (422, false), "{case}");
+        assert_eq!(
+            domain.code,
+            garcon_contract::error_codes::ErrorCode::TRANSCRIPT_UNAVAILABLE
+        );
+    }
+    assert!(planted.load(Ordering::Acquire), "{case}");
+    assert_eq!(recorder.built().len(), 1, "{case}");
+    assert_eq!(fs::read(legacy).unwrap(), before, "{case}");
+    assert_only_ledger_and_sidecars(&root.path().join(CHAT), LEGACY_LEDGER_FILENAME);
+    assert!(!migration.is_halted());
+    migration.close().await;
+    store.close_for_test().await.unwrap();
 }
 
 fn legacy_chat(root: &Path) -> (PathBuf, PathBuf, Vec<u8>) {
@@ -556,34 +624,39 @@ async fn unexplained_sidecars_at_the_final_name_keep_the_legacy_ledger_and_repor
 #[tokio::test]
 async fn a_publication_that_does_not_open_as_the_verified_ledger_keeps_the_legacy_ledger() {
     run_local(async {
-        let root = tempfile::tempdir().unwrap();
-        let (directory, path, legacy) = legacy_chat(root.path());
-        let foreign = foreign_wal();
-        let planted = Arc::new(AtomicBool::new(false));
-        let stray = directory.join(format!("{V4_LEDGER_FILENAME}-wal"));
-        let sync = {
-            let (planted, stray, foreign) = (planted.clone(), stray.clone(), foreign.clone());
-            move |directory: &Path| {
-                if !planted.swap(true, Ordering::AcqRel) {
-                    fs::write(&stray, &foreign).unwrap();
+        for (suffix, foreign) in [
+            ("-wal", foreign_wal()),
+            ("-wal", vec![1]),
+            ("-journal", vec![1]),
+        ] {
+            let root = tempfile::tempdir().unwrap();
+            let (directory, path, legacy) = legacy_chat(root.path());
+            let planted = Arc::new(AtomicBool::new(false));
+            let stray = directory.join(format!("{V4_LEDGER_FILENAME}{suffix}"));
+            let sync = {
+                let (planted, stray, foreign) = (planted.clone(), stray.clone(), foreign.clone());
+                move |directory: &Path| {
+                    if !planted.swap(true, Ordering::AcqRel) {
+                        fs::write(&stray, &foreign).unwrap();
+                    }
+                    fsync_directory(directory)
                 }
-                fsync_directory(directory)
-            }
-        };
-        let migration = migrate_with(
-            root.path(),
-            LedgerMigrationOptions {
-                sync_directory: Arc::new(sync),
-                ..quick_options()
-            },
-        )
-        .await;
-        assert!(planted.load(Ordering::Acquire));
-        assert_eq!(migration.progress().migrated, 0);
-        assert_eq!(migration.progress().failed, 1);
-        assert_eq!(fs::read(&path).unwrap(), legacy);
-        assert!(directory.join(V4_LEDGER_FILENAME).is_file());
-        assert_eq!(fs::read(&stray).unwrap(), foreign);
+            };
+            let migration = migrate_with(
+                root.path(),
+                LedgerMigrationOptions {
+                    sync_directory: Arc::new(sync),
+                    ..quick_options()
+                },
+            )
+            .await;
+            assert!(planted.load(Ordering::Acquire));
+            assert_eq!(migration.progress().migrated, 0);
+            assert_eq!(migration.progress().failed, 1);
+            assert_eq!(fs::read(&path).unwrap(), legacy);
+            assert!(directory.join(V4_LEDGER_FILENAME).is_file());
+            assert_eq!(fs::read(&stray).unwrap(), foreign);
+        }
     })
     .await;
 }
@@ -1110,7 +1183,7 @@ async fn cutover_rechecks_both_files_after_the_barrier_before_retiring_the_legac
 #[tokio::test]
 async fn recovery_rechecks_both_files_after_the_barrier_before_retiring_the_legacy_ledger() {
     run_local(async {
-        for case in ["legacy changed", "published replaced"] {
+        for case in ["legacy changed", "published replaced", "published fact lost"] {
             let root = tempfile::tempdir().unwrap();
             let (directory, path, _) = legacy_chat(root.path());
             let next = legacy_rows(&path).len() as u64 + 1;
@@ -1122,6 +1195,17 @@ async fn recovery_rechecks_both_files_after_the_barrier_before_retiring_the_lega
                     if !acted.swap(true, Ordering::AcqRel) {
                         if case == "legacy changed" {
                             append_legacy_row(&path, next);
+                        } else if case == "published fact lost" {
+                            let db = Connection::open(&target).unwrap();
+                            assert_eq!(
+                                db.execute(
+                                    "DELETE FROM transcript_submissions WHERE client_message_id = 'c1'",
+                                    [],
+                                )
+                                .unwrap(),
+                                1
+                            );
+                            db.close().unwrap();
                         } else {
                             replace_with_copy(&target);
                         }

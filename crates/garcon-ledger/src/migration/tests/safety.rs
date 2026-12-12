@@ -123,6 +123,26 @@ async fn a_transient_failure_on_a_published_ledger_never_removes_it_or_its_newer
     .await;
 }
 
+async fn append_after_cutover(root: &Path) -> Rc<TranscriptLedgerStore> {
+    let store = new_store(root);
+    registered(&store, &["dual"]);
+    let key = store.capture_chat_key("dual").unwrap();
+    let pin = store.ensure_open_pinned(&key).await.unwrap();
+    let view = store.current_view("dual").unwrap().unwrap();
+    store
+        .append(
+            "dual",
+            &view.view_id,
+            &[
+                assistant("new provider activity"),
+                input(Some("after-cutover"), None),
+            ],
+        )
+        .unwrap();
+    drop(pin);
+    store
+}
+
 #[tokio::test]
 async fn recovery_after_post_cutover_writes_retires_only_the_legacy_ledger() {
     run_local(async {
@@ -130,22 +150,7 @@ async fn recovery_after_post_cutover_writes_retires_only_the_legacy_ledger() {
         let path = write_dual_source(root.path());
         let rows = legacy_rows(&path);
         let files = publish_dual_file(&root.path().join("dual"));
-        let store = new_store(root.path());
-        registered(&store, &["dual"]);
-        let key = store.capture_chat_key("dual").unwrap();
-        let pin = store.ensure_open_pinned(&key).await.unwrap();
-        let view = store.current_view("dual").unwrap().unwrap();
-        store
-            .append(
-                "dual",
-                &view.view_id,
-                &[
-                    assistant("new provider activity"),
-                    input(Some("after-cutover"), None),
-                ],
-            )
-            .unwrap();
-        drop(pin);
+        let store = append_after_cutover(root.path()).await;
         let migration = LedgerMigration::start(&store, Default::default(), quick_options());
         until("recovery", || migration.is_idle()).await;
         assert!(!files.legacy().exists());
@@ -162,6 +167,40 @@ async fn recovery_after_post_cutover_writes_retires_only_the_legacy_ledger() {
     .await;
 }
 
+async fn assert_damaged_facts_fenced(root: &Path, files: &ChatFiles, damage: &str) {
+    let legacy = legacy_rows(&files.legacy());
+    let rows = v4_rows(&files.v4());
+    let target = Connection::open(files.v4()).unwrap();
+    assert_eq!(target.execute(damage, []).unwrap(), 1);
+    target.close().unwrap();
+    let early = new_store(root);
+    registered(&early, &["dual"]);
+    let key = early.capture_chat_key("dual").unwrap();
+    let error = early
+        .probe_existing_writable_pinned(&key)
+        .await
+        .err()
+        .expect(damage);
+    assert!(
+        matches!(error.downcast_ref(), Some(LedgerError::Fenced { .. })),
+        "{error}"
+    );
+    early.close_for_test().await.unwrap();
+    let (store, migration) = restart_and_migrate(root, "dual").await;
+    assert!(files.legacy().is_file(), "{damage}");
+    assert_eq!(legacy_rows(&files.legacy()), legacy);
+    assert_eq!(v4_rows(&files.v4()), rows);
+    let key = store.capture_chat_key("dual").unwrap();
+    let error = store.ensure_open_pinned(&key).await.err().expect(damage);
+    assert!(
+        matches!(error.downcast_ref(), Some(LedgerError::Fenced { .. })),
+        "{error}"
+    );
+    assert!(!migration.is_halted());
+    migration.close().await;
+    store.close_for_test().await.unwrap();
+}
+
 #[tokio::test]
 async fn recovery_retains_the_source_and_fences_inconsistent_migrated_facts() {
     run_local(async {
@@ -173,39 +212,51 @@ async fn recovery_retains_the_source_and_fences_inconsistent_migrated_facts() {
                  WHERE status = 'current'",
         ] {
             let root = tempfile::tempdir().unwrap();
-            let path = write_dual_source(root.path());
-            let rows = legacy_rows(&path);
+            write_dual_source(root.path());
             let files = publish_dual_file(&root.path().join("dual"));
-            let target = Connection::open(files.v4()).unwrap();
-            assert_eq!(target.execute(damage, []).unwrap(), 1);
-            target.close().unwrap();
-            assert_eq!(v4_rows(&files.v4()), rows);
-            let early = new_store(root.path());
-            registered(&early, &["dual"]);
-            let key = early.capture_chat_key("dual").unwrap();
-            let error = early
-                .probe_existing_writable_pinned(&key)
-                .await
-                .err()
-                .unwrap();
-            assert!(
-                matches!(error.downcast_ref(), Some(LedgerError::Fenced { .. })),
-                "{error}"
-            );
-            early.close_for_test().await.unwrap();
-            let (store, migration) = restart_and_migrate(root.path(), "dual").await;
-            assert!(files.legacy().is_file());
-            assert_eq!(legacy_rows(&path), rows);
-            assert_eq!(v4_rows(&files.v4()), rows);
-            let key = store.capture_chat_key("dual").unwrap();
-            let error = store.ensure_open_pinned(&key).await.err().unwrap();
-            assert!(
-                matches!(error.downcast_ref(), Some(LedgerError::Fenced { .. })),
-                "{error}"
-            );
-            assert!(!migration.is_halted());
-            migration.close().await;
+            assert_eq!(v4_rows(&files.v4()), legacy_rows(&files.legacy()));
+            assert_damaged_facts_fenced(root.path(), &files, damage).await;
+        }
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn recovery_fences_missing_submission_facts_for_post_cutover_inputs() {
+    run_local(async {
+        for replaced in [false, true] {
+            let root = tempfile::tempdir().unwrap();
+            write_dual_source(root.path());
+            let files = publish_dual_file(&root.path().join("dual"));
+            if replaced {
+                replace_current_view(&files.v4());
+            }
+            let store = append_after_cutover(root.path()).await;
             store.close_for_test().await.unwrap();
+            assert_damaged_facts_fenced(
+                root.path(),
+                &files,
+                "DELETE FROM transcript_submissions WHERE client_message_id = 'after-cutover'",
+            )
+            .await;
+        }
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn recovery_fences_incomplete_provider_watermarks_without_provider_rows() {
+    run_local(async {
+        for damage in [
+            "UPDATE transcript_views SET last_provider_activity_ordinal = 1000",
+            "UPDATE transcript_views SET last_provider_activity_at = '2024-02-01T00:00:00.000Z'",
+            "UPDATE transcript_views SET last_provider_activity_ordinal = 0,
+                 last_provider_activity_at = '2024-02-01T00:00:00.000Z'",
+        ] {
+            let root = tempfile::tempdir().unwrap();
+            write_legacy(root.path(), "dual", "dual-view", &[input(Some("c1"), None)]);
+            let files = publish_dual_file(&root.path().join("dual"));
+            assert_damaged_facts_fenced(root.path(), &files, damage).await;
         }
     })
     .await;
