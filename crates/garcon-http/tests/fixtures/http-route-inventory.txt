@@ -81,6 +81,11 @@ GET /api/v1/pull-request-reviews
 GET /api/v1/pull-request-reviews/runs
 GET /api/v1/pull-request-reviews/runs/detail
 GET /api/v1/pull-request-reviews/runs/recovery
+GET /api/v1/pull-requests
+GET /api/v1/pull-requests/detail
+GET /api/v1/pull-requests/list
+GET /api/v1/pull-requests/triggers
+GET /api/v1/pull-requests/triggers/post-status
 GET /api/v1/scheduled-prompts
 GET /api/v1/script-permissions/executors/:executorId
 GET /api/v1/script-permissions/workspace
@@ -217,6 +222,13 @@ POST /api/v1/pull-request-reviews/runs/abandon
 POST /api/v1/pull-request-reviews/runs/post
 POST /api/v1/pull-request-reviews/runs/stop
 POST /api/v1/pull-request-reviews/scan
+POST /api/v1/pull-requests/connections
+POST /api/v1/pull-requests/connections/handover
+POST /api/v1/pull-requests/scan
+POST /api/v1/pull-requests/triggers/enable
+POST /api/v1/pull-requests/triggers/pause
+POST /api/v1/pull-requests/triggers/post-abandon
+POST /api/v1/pull-requests/triggers/preview
 POST /api/v1/scheduled-prompts
 POST /api/v1/scheduled-prompts/in
 POST /api/v1/scheduled-prompts/render
