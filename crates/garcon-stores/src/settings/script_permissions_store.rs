@@ -41,15 +41,16 @@ impl SettingsStore {
             let previous = policy(settings);
             let explicit = request.configure_script_policy;
             let next = request.into_policy();
-            let configured = settings.script_policy_configured
+            let was_configured = settings.script_policy_configured();
+            let configured = was_configured
                 || explicit
                 || next.scripts_enabled != previous.scripts_enabled
                 || next.script_defaults != previous.script_defaults
                 || next.local_script_limits != previous.local_script_limits;
-            if configured == settings.script_policy_configured && next == previous {
+            if configured == was_configured && next == previous {
                 return Ok(Mutation::Unchanged(project(settings)));
             }
-            settings.script_policy_configured = configured;
+            settings.script_policy_configured = Some(configured);
             settings.script_permissions = Some(next);
             settings.remote_settings_version += 1;
             Ok(Mutation::Save(
@@ -65,7 +66,7 @@ fn project(settings: &ProjectSettings) -> WorkspaceScriptPolicySnapshot {
     let policy = policy(settings);
     WorkspaceScriptPolicySnapshot {
         master_enabled: settings.features.agent_commands.enabled,
-        script_policy_configured: settings.script_policy_configured,
+        script_policy_configured: settings.script_policy_configured(),
         scripts_enabled: policy.scripts_enabled,
         script_defaults: policy.script_defaults,
         local_script_limits: policy.local_script_limits,
@@ -76,7 +77,7 @@ fn project(settings: &ProjectSettings) -> WorkspaceScriptPolicySnapshot {
 
 fn policy(settings: &ProjectSettings) -> WorkspaceScriptPermissions {
     let mut policy = settings.script_permissions.clone().unwrap_or_default();
-    if !settings.script_policy_configured {
+    if !settings.script_policy_configured() {
         policy.script_defaults = legacy_script_defaults(settings.features.agent_commands);
     }
     policy
@@ -191,6 +192,12 @@ mod tests {
                     .await
                     .unwrap();
                 assert!(cli_saved.uses_legacy_categories());
+                let persisted: serde_json::Value = garcon_js::json::from_slice(
+                    &std::fs::read(root.path().join("project-settings.json")).unwrap(),
+                )
+                .unwrap();
+                assert_eq!(persisted["scriptPolicyConfigured"], false);
+                assert!(persisted["scriptPermissions"].is_object());
                 assert!(
                     !settings
                         .feature_settings()

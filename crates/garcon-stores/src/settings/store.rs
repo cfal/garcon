@@ -338,7 +338,7 @@ fn empty_settings() -> ProjectSettings {
     ProjectSettings {
         features: DEFAULT_REMOTE_FEATURE_SETTINGS,
         script_permissions: None,
-        script_policy_configured: false,
+        script_policy_configured: None,
         ui: empty_object(),
         paths: empty_object(),
         chat_names: empty_object(),
@@ -417,10 +417,10 @@ fn sanitize_project_settings(raw: &Value) -> (ProjectSettings, bool) {
             Some(Value::Bool(configured)) => *configured,
             _ => script_permissions.is_some() || raw.get("scriptPolicyConfigured").is_some(),
         };
-    migrated |= raw
-        .get("scriptPolicyConfigured")
-        .is_some_and(|value| value.as_bool() != Some(script_policy_configured))
-        || (script_policy_configured && raw.get("scriptPolicyConfigured").is_none());
+    let script_policy_configured = (script_policy_configured || script_permissions.is_some())
+        .then_some(script_policy_configured);
+    migrated |=
+        raw.get("scriptPolicyConfigured") != script_policy_configured.map(Value::Bool).as_ref();
     migrated |= commands.get("scriptsEnabled").is_some_and(|field| {
         field.as_bool() != Some(features.agent_commands.scripts_enabled)
             || field.as_bool() == Some(false)

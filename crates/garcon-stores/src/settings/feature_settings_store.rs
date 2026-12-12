@@ -49,7 +49,7 @@ impl SettingsStore {
 impl super::types::ProjectSettings {
     fn project_features(&self) -> RemoteFeatureSettings {
         let mut features = self.features;
-        features.agent_commands.script_policy_configured = self.script_policy_configured;
+        features.agent_commands.script_policy_configured = self.script_policy_configured();
         features
     }
 }
