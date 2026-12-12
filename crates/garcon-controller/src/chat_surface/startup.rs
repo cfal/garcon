@@ -411,6 +411,7 @@ pub(crate) async fn start_chat_surface(
             clock: clock.clone(),
         },
     );
+    let checkpoint_chats = Rc::new(garcon_base::reference_retention::ReferenceWrites::default());
     let commands = CommandSurface {
         support: CommandSupport {
             chats: chats.clone(),
@@ -453,7 +454,20 @@ pub(crate) async fn start_chat_surface(
                 }
             }),
         },
-        deletion_guard,
+        deletion_guard: Rc::new({
+            let checkpoint_chats = checkpoint_chats.clone();
+            move |chat| {
+                if checkpoint_chats.contains(chat) {
+                    return Err(garcon_base::domain_error::DomainError::new(
+                        garcon_contract::error_codes::ErrorCode::SESSION_BUSY,
+                        "A workflow checkpoint is being recorded for this chat.",
+                        409,
+                        true,
+                    ));
+                }
+                deletion_guard(chat)
+            }
+        }),
     };
     let execution = execution.bind_commands(commands);
     let clear = chat_clear_service(
@@ -506,6 +520,7 @@ pub(crate) async fn start_chat_surface(
         metadata: surface.metadata.clone(),
         ownership: opened.ownership.clone(),
         clock,
+        checkpoint_chats,
     });
     let settings_changes = super::settings_changes::wire_settings_changes(&settings, &sockets);
     let metadata_changes = super::metadata_changes::wire_metadata_changes(&chats, &wiring);

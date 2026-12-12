@@ -1,5 +1,6 @@
 use std::rc::Rc;
 
+use garcon_base::reference_retention::ReferenceWrites;
 use garcon_chats::{agent_ownership_journal::AgentOwnershipJournal, metadata_store::MetadataIndex};
 use garcon_execution::{
     fork_chat::ForkChatService, fork_commands::ForkCommands, handoff_commands::HandoffCommands,
@@ -17,6 +18,7 @@ pub(super) struct ForkHandoffOptions<'a> {
     pub metadata: Rc<MetadataIndex>,
     pub ownership: Rc<AgentOwnershipJournal>,
     pub clock: Rc<dyn Clock>,
+    pub checkpoint_chats: Rc<ReferenceWrites>,
 }
 
 pub(super) fn bind_fork_handoff(opts: ForkHandoffOptions<'_>) -> ForkHandoffRoutes {
@@ -27,6 +29,8 @@ pub(super) fn bind_fork_handoff(opts: ForkHandoffOptions<'_>) -> ForkHandoffRout
         session: session.clone(),
         projector: projector.clone(),
         project_inspector: opts.execution.runtime.manager.clone(),
+        checkpoint_chats: opts.checkpoint_chats,
+        retain_executor_references: opts.execution.runtime.retain_executor_references.clone(),
         current_native_point: Rc::new({
             let registry = opts.execution.runtime.registry.clone();
             move |chat| registry.runtime_sessions().native_checkpoint(chat)

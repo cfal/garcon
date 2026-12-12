@@ -444,6 +444,10 @@ async fn harness(root: &Path, scenario: &str) -> Harness {
     });
     let commands = Rc::new(ForkCommands {
         current_native_point: Rc::new(|_| None),
+        checkpoint_chats: Rc::default(),
+        retain_executor_references: Rc::new(|_, _| {
+            Ok(garcon_base::reference_retention::ReferenceLease::new(|| {}))
+        }),
         session,
         projector,
         project_inspector: projects.clone(),

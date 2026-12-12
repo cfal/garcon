@@ -4,7 +4,10 @@ use std::{
 };
 
 use async_trait::async_trait;
-use garcon_base::domain_error::DomainError;
+use garcon_base::{
+    domain_error::DomainError,
+    reference_retention::{ReferenceLease, ReferenceWrites, RetainReferences},
+};
 use garcon_chats::registry_contracts::ChatRegistryEntry;
 use garcon_contract::{
     chat_command_contracts::{
@@ -17,7 +20,7 @@ use garcon_contract::{
     executors::{ExecutorId, effective_executor_id},
 };
 use garcon_js::{OptionalNullable, json::Opaque};
-use garcon_ledger::store::TranscriptReadSignal;
+use garcon_ledger::store::{LedgerPin, TranscriptReadSignal};
 use serde_json::{Value, json};
 use tokio_util::sync::CancellationToken;
 
@@ -62,6 +65,24 @@ pub struct ForkCommands {
     pub projector: Rc<CommandChatProjection>,
     pub project_inspector: Rc<dyn ManagedProjectInspector>,
     pub current_native_point: Rc<dyn Fn(&str) -> Option<NativeCheckpointProof>>,
+    pub checkpoint_chats: Rc<ReferenceWrites>,
+    pub retain_executor_references: RetainReferences,
+}
+
+pub struct CapturedNativeCheckpoint {
+    pub point: ManagedCheckpoint,
+    _chat: ReferenceLease,
+    _executor: ReferenceLease,
+    _pin: LedgerPin,
+}
+
+impl std::fmt::Debug for CapturedNativeCheckpoint {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("CapturedNativeCheckpoint")
+            .field("point", &self.point)
+            .finish_non_exhaustive()
+    }
 }
 
 struct ManagedForkRun {
@@ -88,7 +109,7 @@ impl ForkCommands {
     pub async fn capture_current_native_checkpoint(
         self: &Rc<Self>,
         chat: &ChatId,
-    ) -> ExecutionOperationResult<ManagedCheckpoint> {
+    ) -> ExecutionOperationResult<CapturedNativeCheckpoint> {
         let chat = chat.clone();
         let this = self.clone();
         self.session
@@ -102,7 +123,7 @@ impl ForkCommands {
                     )
                 };
                 let key = this.session.transcripts.capture_chat_key(&chat)?;
-                let _pin = this
+                let pin = this
                     .session
                     .transcripts
                     .probe_existing_pinned(&key)
@@ -130,7 +151,14 @@ impl ForkCommands {
                 {
                     return Err(unavailable().into());
                 }
-                Ok(proof.checkpoint)
+                let executor = (this.retain_executor_references)(&[proof.scope.executor_id], &[])?;
+                let chat_lease = this.checkpoint_chats.retain([chat.to_string()]);
+                Ok(CapturedNativeCheckpoint {
+                    point: proof.checkpoint,
+                    _chat: chat_lease,
+                    _executor: executor,
+                    _pin: pin,
+                })
             })
             .await
     }
