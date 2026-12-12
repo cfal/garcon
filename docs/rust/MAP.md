@@ -19,7 +19,7 @@ they own, not by the binary that happens to link them.
 | `garcon-ledger` | View identity, authoritative per-chat SQLite transcript, writer fencing, staging and read folds. Never chooses a provider. |
 | `garcon-search` | Derived transcript index and query implementation; the ledger remains authoritative. |
 | `garcon-workflows` | The sandboxed Lua workflow evaluator: immutable bundle validation, deterministic journal replay into operations and traces, and fixture-only simulation. No storage, providers, files or network; callers run it off the event loop. |
-| `garcon-script` | Shared Lua 5.4 sandbox, bounded data conversion and interruption. No host operations, storage, files or network; callers run it off the event loop. |
+| `garcon-script` | Shared Lua 5.4 sandbox and stateless script stepper. A step describes a typed host call, returns a value and proposed dictionary, or stages a batch of signals. No host effects, storage, files or network; callers run it off the event loop. |
 | `garcon-pull-request-reviews` | Automatic pull request reviews: repository scanning, review selection and queueing, review runs, permission delivery and comment posting, over the reviews store in `garcon-stores`. Does not import the controller. |
 | `garcon-runtime` | Executor-side Git/GH, files, projects, terminals, host services and integration hosting. Does not import the controller. |
 | `garcon-agent-*` | One provider per crate: its launch protocol, native history, model conversion and lifecycle. `garcon-agent-direct` holds the three direct API integrations and their shared runtime. The worker registers these in its [integration roster](../../crates/garcon-executor/src/default_agent_integrations.rs). |

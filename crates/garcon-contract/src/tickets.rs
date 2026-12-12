@@ -341,7 +341,7 @@ pub enum TicketAssignee {
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct TicketListQuery {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub project: Option<String>,
@@ -368,7 +368,7 @@ pub struct TicketListQuery {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct TicketReadQuery {
     pub ticket_id: String,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -394,7 +394,7 @@ pub struct TicketCommentsQuery {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct TicketHistoryQuery {
     pub ticket_id: String,
     #[serde(skip_serializing_if = "Option::is_none")]

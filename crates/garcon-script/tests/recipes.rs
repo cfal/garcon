@@ -292,7 +292,7 @@ fn run_recipe(recipe: Recipe) {
     );
     let wire = serde_json::to_vec(&reply).unwrap();
     assert_eq!(
-        serde_json::from_slice::<ScriptStepReply>(&wire).unwrap(),
+        garcon_js::json::from_slice::<ScriptStepReply>(&wire).unwrap(),
         reply
     );
     let (answer, result) = fake_host(&expected);
@@ -303,7 +303,7 @@ fn run_recipe(recipe: Recipe) {
     });
     let wire = serde_json::to_vec(&request).unwrap();
     assert_eq!(
-        serde_json::from_slice::<ScriptStepRequest>(&wire).unwrap(),
+        garcon_js::json::from_slice::<ScriptStepRequest>(&wire).unwrap(),
         request
     );
     let done = ScriptStepReply::Done {

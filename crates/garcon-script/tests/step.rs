@@ -115,7 +115,8 @@ fn emit_batches_are_ordered_snapshots_and_discarded_on_failure() {
 
 #[test]
 fn rejects_forged_profile_and_call_fields_without_changing_the_public_shapes() {
-    use serde_json::{from_str, json, to_value};
+    use garcon_js::json::from_str;
+    use serde_json::{json, to_value};
 
     assert_eq!(
         to_value(ScriptCall::ChatId).unwrap(),
@@ -131,6 +132,10 @@ fn rejects_forged_profile_and_call_fields_without_changing_the_public_shapes() {
         r#"{"kind":"children","limit":2,"offset":0,"origin":"forged"}"#,
         r#"{"kind":"list_chats","limit":2,"offset":0,"executorId":"forged"}"#,
         r#"{"kind":"ticket_read","payload":{"action":"list","query":{}},"origin":"forged"}"#,
+        r#"{"kind":"ticket_read","payload":{"action":"list","query":{"origin":"forged"}}}"#,
+        r#"{"kind":"ticket_write","payload":{"action":"claim","ticketId":"G-1","expectedRevision":1,"origin":"forged"}}"#,
+        r#"{"kind":"ticket_write","payload":{"action":"update","ticketId":"G-1","expectedRevision":1,"origin":"forged","patch":{}}}"#,
+        r#"{"kind":"ticket_write","payload":{"action":"create","input":{"title":"hi","description":"","priority":2,"labels":[],"origin":"forged"}}}"#,
         r#"{"kind":"chat_id","kind":"chat_id"}"#,
     ] {
         assert!(from_str::<ScriptCall>(source).is_err(), "{source}");
@@ -359,4 +364,103 @@ fn cancellation_and_instruction_budget_survive_protected_calls() {
             ..
         }
     ));
+}
+
+#[test]
+fn call_depth_and_memory_limits_survive_protected_calls() {
+    assert_failed(
+        &request("local function chain() return 1 + chain() end; pcall(chain); return true"),
+        ScriptErrorCode::DepthLimit,
+    );
+    assert_failed(
+        &request("pcall(function() local s='x'; for i=1,30 do s=s..s end end); return true"),
+        ScriptErrorCode::MemoryLimit,
+    );
+}
+
+#[test]
+fn script_permissions_use_the_saved_policy_contract() {
+    use garcon_contract::script_permissions::{ScriptPermissionMode, ScriptPermissions};
+    let result = step(
+        &request("return start_agent({prompt='hello', script_permissions={mode='off'}})"),
+        &Interrupt::new(),
+    );
+    let ScriptStepReply::Need {
+        call: ScriptCall::StartAgent(input),
+        ..
+    } = result
+    else {
+        panic!("{result:?}");
+    };
+    assert_eq!(input.script_permissions, Some(ScriptPermissions::OFF));
+    assert_eq!(
+        input.script_permissions.unwrap().mode(),
+        ScriptPermissionMode::Off
+    );
+    for source in [
+        "return start_agent({prompt='hello', script_permissions={mode='off', rules={}}})",
+        "return start_agent({prompt='hello', script_permissions={mode='custom', rules={chat_id='ask'}}})",
+        "return start_agent({prompt='hello', script_permissions={mode='custom', rules={made_up='allow'}}})",
+    ] {
+        assert_failed(&request(source), ScriptErrorCode::InvalidArgument);
+    }
+}
+
+#[test]
+fn a_second_call_is_derived_from_the_first_receipt_without_reissuing_it() {
+    use garcon_contract::chat_id::ChatId;
+    use garcon_contract::script::{ScriptAgentTurn, ScriptMessageReceipt, ScriptMessageStatus};
+    let mut script = request(
+        "local child = start_agent {prompt='Synthetic task'}; return send_message(child.chat_id, 'hello')",
+    );
+    let interrupt = Interrupt::new();
+    let ScriptStepReply::Need {
+        index: 0,
+        call: start @ ScriptCall::StartAgent(_),
+    } = step(&script, &interrupt)
+    else {
+        panic!("expected the initial start call");
+    };
+    let chat_id = ChatId::parse_str("1700000000000001").unwrap();
+    script.answers.push(ScriptAnswer {
+        index: 0,
+        call_digest: start.digest().unwrap(),
+        outcome: ScriptOutcome::Success(ScriptCallResult::StartAgent(ScriptAgentTurn {
+            chat_id: chat_id.clone(),
+            turn_id: "synthetic-turn".into(),
+        })),
+    });
+    let ScriptStepReply::Need {
+        index: 1,
+        call: send @ ScriptCall::SendMessage(_),
+    } = step(&script, &interrupt)
+    else {
+        panic!("expected the next call to send to the recorded child");
+    };
+    assert!(
+        matches!(&send, ScriptCall::SendMessage(request) if request.recipients == [chat_id.clone()])
+    );
+    script.answers.push(ScriptAnswer {
+        index: 1,
+        call_digest: send.digest().unwrap(),
+        outcome: ScriptOutcome::Success(ScriptCallResult::SendMessage {
+            recipients: vec![ScriptMessageReceipt {
+                chat_id,
+                status: ScriptMessageStatus::Delivered,
+            }],
+        }),
+    });
+    let result = ScriptStepReply::Done {
+        result: ScriptReturn::Value(
+            serde_json::from_value(serde_json::json!([
+                {"chat_id":"1700000000000001","status":"delivered"}
+            ]))
+            .unwrap(),
+        ),
+        persist: None,
+    };
+    assert_eq!(step(&script, &interrupt), result);
+    assert_eq!(step(&script, &interrupt), result);
+    script.source = script.source.replace("'hello'", "'changed'");
+    assert_failed(&script, ScriptErrorCode::HistoryMismatch);
 }

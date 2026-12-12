@@ -4,6 +4,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
+use mlua::debug::DebugEvent;
 use mlua::{HookTriggers, Lua, Value as LuaValue, VmState};
 
 use crate::sandbox::root_error;
@@ -67,14 +68,32 @@ impl Budget {
     }
 
     pub fn attach(self: &Rc<Self>, lua: &Lua) -> mlua::Result<()> {
-        let budget = Rc::clone(self);
-        lua.set_global_hook(
+        self.install(
+            lua,
             HookTriggers::new().every_nth_instruction(HOOK_INTERVAL),
-            move |lua, _| {
-                budget.tick(lua, u64::from(HOOK_INTERVAL))?;
-                Ok(VmState::Continue)
-            },
-        )?;
+        )
+    }
+
+    pub(crate) fn attach_script(self: &Rc<Self>, lua: &Lua) -> mlua::Result<()> {
+        self.install(
+            lua,
+            HookTriggers::new()
+                .every_nth_instruction(HOOK_INTERVAL)
+                .on_calls(),
+        )
+    }
+
+    fn install(self: &Rc<Self>, lua: &Lua, triggers: HookTriggers) -> mlua::Result<()> {
+        let budget = Rc::clone(self);
+        lua.set_global_hook(triggers, move |lua, event| {
+            let cost = if event.event() == DebugEvent::Count {
+                HOOK_INTERVAL
+            } else {
+                0
+            };
+            budget.tick(lua, u64::from(cost))?;
+            Ok(VmState::Continue)
+        })?;
         lua.set_memory_limit(
             lua.used_memory()
                 .saturating_add(self.limits.max_memory_bytes),

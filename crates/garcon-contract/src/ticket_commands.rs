@@ -4,7 +4,7 @@ use serde_json::Value;
 
 use crate::{ticket_validation::*, tickets::*};
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TicketCreateFields<Project> {
     pub title: String,
@@ -17,18 +17,18 @@ pub struct TicketCreateFields<Project> {
     pub project: Project,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct CreateProject {
     pub project: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct MarkupCreateProject {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub project: Option<String>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum TicketPatchStatus {
     Open,
@@ -36,8 +36,8 @@ pub enum TicketPatchStatus {
     InReview,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct TicketPatch {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub title: Option<String>,
@@ -49,18 +49,15 @@ pub struct TicketPatch {
     pub priority: Option<TicketPriority>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub labels: Option<Vec<String>>,
-    #[serde(
-        default = "absent",
-        skip_serializing_if = "OptionalNullable::is_absent"
-    )]
+    #[serde(skip_serializing_if = "OptionalNullable::is_absent")]
     pub assignee: OptionalNullable<TicketOwner>,
-    #[serde(default, skip_serializing_if = "OptionalNullable::is_absent")]
+    #[serde(skip_serializing_if = "OptionalNullable::is_absent")]
     pub parent_id: OptionalNullable<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub status: Option<TicketPatchStatus>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct UpdateTicketPayload {
     #[serde(flatten)]
@@ -68,18 +65,14 @@ pub struct UpdateTicketPayload {
     pub patch: TicketPatch,
 }
 
-fn absent<T>() -> OptionalNullable<T> {
-    OptionalNullable::ABSENT
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TicketMutationTarget {
     pub ticket_id: String,
     pub expected_revision: u64,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TicketLinkTarget {
     #[serde(flatten)]
@@ -89,7 +82,7 @@ pub struct TicketLinkTarget {
     pub kind: TicketLinkKind,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(
     tag = "action",
     rename_all = "kebab-case",
@@ -131,7 +124,7 @@ pub enum TicketMutationPayload<Project = CreateProject> {
 
 pub type MarkupTicketMutationPayload = TicketMutationPayload<MarkupCreateProject>;
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct HttpTicketMutationRequest {
     pub request_id: String,
@@ -142,7 +135,7 @@ pub struct HttpTicketMutationRequest {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "action", rename_all = "lowercase")]
+#[serde(tag = "action", rename_all = "lowercase", deny_unknown_fields)]
 pub enum TicketReadPayload {
     List { query: TicketListQuery },
     Read { query: TicketReadQuery },

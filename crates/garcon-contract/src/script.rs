@@ -145,6 +145,7 @@ pub enum ScriptCall {
     TicketWrite {
         #[serde(rename = "ref", skip_serializing_if = "Option::is_none")]
         reference: Option<String>,
+        #[serde(deserialize_with = "ticket_mutation")]
         payload: crate::ticket_commands::MarkupTicketMutationPayload,
     },
     TicketRead {
@@ -152,6 +153,14 @@ pub enum ScriptCall {
         reference: Option<String>,
         payload: crate::ticket_commands::TicketReadPayload,
     },
+}
+
+fn ticket_mutation<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> Result<crate::ticket_commands::MarkupTicketMutationPayload, D::Error> {
+    let value = serde_json::Value::deserialize(deserializer)?;
+    crate::ticket_commands::parse_markup_ticket_mutation_payload(&value)
+        .map_err(serde::de::Error::custom)
 }
 
 impl ScriptCall {

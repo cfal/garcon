@@ -141,7 +141,7 @@ fn every_workspace_crate_has_a_role_and_respects_it() {
                     "the pure workflow evaluator depends on {dependency}"
                 ));
             }
-            if name == "garcon-script" && dependency != "garcon-contract" {
+            if name == "garcon-script" && !matches!(dependency, "garcon-contract" | "garcon-js") {
                 violations.push(format!("the pure Lua sandbox depends on {dependency}"));
             }
             if name == "garcon-remote-client"

@@ -350,6 +350,9 @@ fn rename_ticket_fields(
             if value.is_null() && !(in_patch && matches!(key.as_str(), "assignee" | "parent_id")) {
                 return None;
             }
+            if allow_patch && key == "patch" && value.as_array().is_some_and(Vec::is_empty) {
+                value = Json::Object(Map::new());
+            }
             if let Json::Object(fields) = value {
                 value = Json::Object(rename_ticket_fields(
                     fields,
@@ -361,7 +364,11 @@ fn rename_ticket_fields(
                 return None;
             }
             let mut parts = key.split('_');
-            let mut new_key = parts.next()?.to_owned();
+            let first = parts.next()?;
+            if first.is_empty() {
+                return None;
+            }
+            let mut new_key = first.to_owned();
             for part in parts {
                 let mut bytes = part.chars();
                 new_key.push(bytes.next()?.to_ascii_uppercase());

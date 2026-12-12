@@ -1813,6 +1813,7 @@ name = "garcon-script"
 version = "0.4.2"
 dependencies = [
  "garcon-contract",
+ "garcon-js",
  "memchr",
  "mlua",
  "serde",

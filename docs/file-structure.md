@@ -126,6 +126,13 @@ The controller owns chats, ledgers, queues, schedules, provider configuration/cr
   and the private journal in `crates/garcon-stores/src/workflows/`. The controller
   owns admission and scheduling; `garcon-execution` supplies managed turns and
   point forks. Simulation does not use these execution ports.
+- `garcon-contract::script` defines the versioned step request, indexed typed
+  calls and answers, and terminal replies. `garcon-script` recreates the Lua
+  sandbox on every pass and verifies that earlier calls match the answer prefix.
+  Interactive scripts can return zero or one value; a nil return is distinct
+  from silence. Emit-only scripts have no interactive calls or dictionary and
+  return a staged batch only on success. The evaluator does not authorize
+  calls, write dictionaries, or deliver results.
 - Executor Git operations, including review patch bodies and pull-request diff
   projection, are `crates/garcon-runtime/src/git/`.
 - Share HTTP adaptation lives in `crates/garcon-http/src/routes/shares.rs`.

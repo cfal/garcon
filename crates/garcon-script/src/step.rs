@@ -200,7 +200,7 @@ fn evaluate(request: &ScriptStepRequest, budget: &Rc<Budget>) -> Result<ScriptSt
     let prelude = load_prelude(&lua, functions, PROFILE).map_err(from_lua)?;
     let bindings: Table = prelude.get("env").map_err(from_lua)?;
     let run_branch: Function = prelude.get("run_branch").map_err(from_lua)?;
-    budget.attach(&lua).map_err(from_lua)?;
+    budget.attach_script(&lua).map_err(from_lua)?;
     bindings
         .raw_set(
             "object",
@@ -465,7 +465,18 @@ fn replay(lua: &Lua, call: &ScriptCall, answer: &ScriptAnswer) -> Result<Value, 
 }
 
 fn host_failure(code: Code, message: &str) -> Failure {
-    Failure::new(code, message.chars().take(256).collect::<String>())
+    let message: String = message
+        .chars()
+        .filter(|ch| !ch.is_control())
+        .take(256)
+        .collect();
+    if message.trim().is_empty() {
+        return Failure::new(
+            code,
+            "The host operation did not return a successful result.",
+        );
+    }
+    Failure::new(code, message)
 }
 
 fn invalid_persist() -> Failure {
