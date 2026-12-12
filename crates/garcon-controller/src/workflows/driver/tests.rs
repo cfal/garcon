@@ -38,8 +38,8 @@ use garcon_stores::workflows::{
     errors::WorkflowStoreErrorKind,
     identity::operation_id,
     records::{
-        AbandonRequest, AddOperationRequest, AttemptRecord, AttemptStatus, CheckpointCapture,
-        CommitOutcome, DecideRequest, JournalCommit, JournalEventKind, NewOperation, OpenedJournal,
+        AbandonRequest, AddOperationRequest, AttemptRecord, AttemptStatus, CommitOutcome,
+        DecideRequest, JournalCommit, JournalEventKind, NewOperation, OpenedJournal,
         OperationRecord, PinnedBundle, Receipt, RetryRequest, RunBudget, RunConsent, RunDetail,
         RunSnapshot, RunSource, RunStatus, RunTargets, RunTerminal, StartRunRequest, StopRequest,
     },
@@ -55,7 +55,7 @@ use tokio_util::sync::CancellationToken;
 
 use super::{
     super::evaluation_worker::EvaluationBudget,
-    DriverDeps, WorkflowDriver, WorkspaceWorkflowOperations,
+    DriverDeps, WorkflowDriver, WorkspaceEvidence, WorkspaceWorkflowOperations,
     ports::{
         AdmissionGeneration, ApprovedLaunch, LaunchAdmission, LaunchCheck, ManagedExecution,
         SignalScriptExecutor, TurnEvents,
@@ -639,7 +639,7 @@ impl WorkspaceWorkflowOperations for FakeWorkspace {
         call: &WorkflowWorkspaceCall,
         _: &str,
         _: &CancellationToken,
-    ) -> ExecutionOperationResult<(WorkflowWorkspaceResult, Option<CheckpointCapture>)> {
+    ) -> ExecutionOperationResult<WorkspaceEvidence> {
         self.calls.borrow_mut().push(call.clone());
         let hold = self.hold.borrow_mut().take();
         if let Some(hold) = hold {
@@ -648,19 +648,17 @@ impl WorkspaceWorkflowOperations for FakeWorkspace {
         let WorkflowWorkspaceCall::ListChats { limit, offset, .. } = call else {
             return Err(revoked().into());
         };
-        Ok((
-            WorkflowWorkspaceResult::ListChats {
-                items: vec![],
-                page: garcon_contract::workflow_workspace::WorkflowPage {
-                    offset: *offset,
-                    limit: *limit,
-                    total: 0,
-                    has_more: false,
-                    next_offset: None,
-                },
+        Ok(WorkflowWorkspaceResult::ListChats {
+            items: vec![],
+            page: garcon_contract::workflow_workspace::WorkflowPage {
+                offset: *offset,
+                limit: *limit,
+                total: 0,
+                has_more: false,
+                next_offset: None,
             },
-            None,
-        ))
+        }
+        .into())
     }
 }
 

@@ -10,6 +10,8 @@ mod signal_scripts;
 mod snapshot;
 mod timers;
 mod workspace;
+#[cfg(test)]
+pub(crate) use workspace::WorkspaceEvidence;
 pub(crate) use workspace::{WorkspaceWorkflowAdapter, WorkspaceWorkflowOperations};
 
 use std::{

@@ -18,7 +18,7 @@ use garcon_contract::{
     workflows::WorkflowData,
     workspace_reads::{ListChatsPage, ListChatsRequest},
 };
-use garcon_execution::fork_commands::ForkCommands;
+use garcon_execution::fork_commands::{CapturedNativeCheckpoint, ForkCommands};
 use garcon_interface::resources::ExecutorResult;
 use garcon_stores::workflows::{
     errors::WorkflowStoreErrorKind,
@@ -39,7 +39,21 @@ pub(crate) trait WorkspaceWorkflowOperations {
         call: &WorkflowWorkspaceCall,
         checkpoint_id: &str,
         signal: &CancellationToken,
-    ) -> ExecutorResult<(WorkflowWorkspaceResult, Option<CheckpointCapture>)>;
+    ) -> ExecutorResult<WorkspaceEvidence>;
+}
+
+pub(crate) struct WorkspaceEvidence {
+    pub(crate) result: WorkflowWorkspaceResult,
+    pub(crate) capture: Option<(CheckpointCapture, CapturedNativeCheckpoint)>,
+}
+
+impl From<WorkflowWorkspaceResult> for WorkspaceEvidence {
+    fn from(result: WorkflowWorkspaceResult) -> Self {
+        Self {
+            result,
+            capture: None,
+        }
+    }
 }
 
 pub(crate) struct WorkspaceWorkflowAdapter {
@@ -134,8 +148,11 @@ impl WorkflowDriver {
         let reference = checkpoint_id(operation_id, attempt.number);
         let evidence = self.deps.workspace.execute(call, &reference, cancel).await;
         match evidence {
-            Ok((result, checkpoint)) if self.workspace_current(run_id, cancel).await => {
-                match self
+            Ok(WorkspaceEvidence { result, capture })
+                if self.workspace_current(run_id, cancel).await =>
+            {
+                let (checkpoint, lease) = capture.unzip();
+                let outcome = self
                     .deps
                     .journal
                     .settle_workspace(WorkspaceSettlementRequest {
@@ -145,24 +162,10 @@ impl WorkflowDriver {
                         result,
                         checkpoint,
                     })
+                    .await;
+                drop(lease);
+                self.workspace_settlement_outcome(run_id, operation_id, attempt.number, outcome)
                     .await
-                {
-                    Ok(SettleOutcome::Recorded { .. }) => PassEnd::Again,
-                    Ok(_) => PassEnd::Done,
-                    Err(error) => {
-                        self.record_settlement(
-                            run_id,
-                            operation_id,
-                            attempt.number,
-                            unknown(&format!(
-                                "The workspace result could not be recorded: {}",
-                                error.message
-                            )),
-                        )
-                        .await;
-                        PassEnd::Done
-                    }
-                }
             }
             Ok(_) => {
                 self.record_settlement(
@@ -193,6 +196,32 @@ impl WorkflowDriver {
         }
     }
 
+    async fn workspace_settlement_outcome(
+        &self,
+        run_id: &str,
+        operation_id: &str,
+        attempt: u32,
+        outcome: garcon_stores::workflows::errors::WorkflowResult<SettleOutcome>,
+    ) -> PassEnd {
+        match outcome {
+            Ok(SettleOutcome::Recorded { .. }) => PassEnd::Again,
+            Ok(_) => PassEnd::Done,
+            Err(error) => {
+                self.record_settlement(
+                    run_id,
+                    operation_id,
+                    attempt,
+                    unknown(&format!(
+                        "The workspace result could not be recorded: {}",
+                        error.message
+                    )),
+                )
+                .await;
+                PassEnd::Done
+            }
+        }
+    }
+
     async fn workspace_current(&self, run_id: &str, cancel: &CancellationToken) -> bool {
         tokio::select! {
             biased;
@@ -209,7 +238,7 @@ impl WorkspaceWorkflowOperations for WorkspaceWorkflowAdapter {
         call: &WorkflowWorkspaceCall,
         checkpoint_id: &str,
         signal: &CancellationToken,
-    ) -> ExecutorResult<(WorkflowWorkspaceResult, Option<CheckpointCapture>)> {
+    ) -> ExecutorResult<WorkspaceEvidence> {
         match call {
             WorkflowWorkspaceCall::ListChats {
                 filter,
@@ -237,14 +266,15 @@ impl WorkspaceWorkflowOperations for WorkspaceWorkflowAdapter {
                         DomainError::new_validation("Invalid workflow chat listing page").into(),
                     );
                 }
-                Ok((result, None))
+                Ok(result.into())
             }
             WorkflowWorkspaceCall::CaptureCheckpoint { chat_id } => {
-                let point = tokio::select! {
+                let lease = tokio::select! {
                     biased;
                     () = signal.cancelled() => return Err(DomainError::new_validation("Workspace checkpoint capture was cancelled.").into()),
                     point = self.forks.capture_current_native_checkpoint(chat_id) => point?,
                 };
+                let point = &lease.point;
                 let current = self
                     .registry
                     .get_chat(chat_id.as_str())
@@ -261,19 +291,19 @@ impl WorkspaceWorkflowOperations for WorkspaceWorkflowAdapter {
                 let capture = CheckpointCapture {
                     executor_id: effective_executor_id(current.executor_id.as_deref()),
                     chat_id: chat_id.to_string(),
-                    view_id: point.transcript_view_id,
+                    view_id: point.transcript_view_id.clone(),
                     ordinal: point.ordinal,
-                    source_turn_id: point.source.turn_id,
+                    source_turn_id: point.source.turn_id.clone(),
                     anchor_ordinal: point.anchor_ordinal,
-                    agent_ownership_epoch: point.agent_ownership_epoch,
+                    agent_ownership_epoch: point.agent_ownership_epoch.clone(),
                 };
-                Ok((
-                    WorkflowWorkspaceResult::CaptureCheckpoint {
+                Ok(WorkspaceEvidence {
+                    result: WorkflowWorkspaceResult::CaptureCheckpoint {
                         chat_id: chat_id.clone(),
                         checkpoint_id: checkpoint_id.into(),
                     },
-                    Some(capture),
-                ))
+                    capture: Some((capture, lease)),
+                })
             }
             WorkflowWorkspaceCall::ReadChat { request } => {
                 let window = read_chat(
@@ -285,7 +315,7 @@ impl WorkspaceWorkflowOperations for WorkspaceWorkflowAdapter {
                     signal,
                 )
                 .await?;
-                Ok((WorkflowWorkspaceResult::ReadChat { window }, None))
+                Ok(WorkflowWorkspaceResult::ReadChat { window }.into())
             }
             WorkflowWorkspaceCall::SearchTranscripts { request } => {
                 let result = search_transcripts(
@@ -296,12 +326,10 @@ impl WorkspaceWorkflowOperations for WorkspaceWorkflowAdapter {
                     signal,
                 )
                 .await?;
-                Ok((
-                    WorkflowWorkspaceResult::SearchTranscripts {
-                        page: Box::new(result.search),
-                    },
-                    None,
-                ))
+                Ok(WorkflowWorkspaceResult::SearchTranscripts {
+                    page: Box::new(result.search),
+                }
+                .into())
             }
         }
     }
