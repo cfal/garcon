@@ -69,7 +69,9 @@ function decodeBlock(viewId: string, start: number, raw: Uint8Array): StoredRow[
   for (let index = 0; index < count; index++) {
     const kind = text();
     const at = text();
-    const clientMessageId = byte() === 1 ? text() : null;
+    const present = byte();
+    assert(present === 0 || present === 1, 'Invalid transcript client ID marker');
+    const clientMessageId = present === 1 ? text() : null;
     rows.push({ view_id: viewId, ordinal: start + index, kind, at, client_message_id: clientMessageId,
       payload_json: text() });
   }
@@ -98,6 +100,7 @@ function readViewRows(db: Database, viewId: string): StoredRow[] {
   ).all(first, last);
   for (const block of blocks) {
     const start: number = block.id - seq * ORDINAL_SPAN;
+    assert.equal(start, rows.length + 1, 'Noncontiguous transcript block');
     const raw = Bun.zstdDecompressSync(block.payload_zstd);
     assert.equal(raw.byteLength, block.raw_bytes, 'Transcript block size mismatch');
     const decoded = decodeBlock(viewId, start, raw);
@@ -107,7 +110,11 @@ function readViewRows(db: Database, viewId: string): StoredRow[] {
   const tail = db.query<{ id: number } & Omit<StoredRow, 'view_id' | 'ordinal'>, [number, number]>(
     'SELECT id, kind, at, client_message_id, payload_json FROM transcript_rows WHERE id BETWEEN ? AND ? ORDER BY id',
   ).all(first, last);
-  for (const { id, ...row } of tail) rows.push({ view_id: viewId, ordinal: id - seq * ORDINAL_SPAN, ...row });
+  for (const { id, ...row } of tail) {
+    const ordinal = id - seq * ORDINAL_SPAN;
+    assert.equal(ordinal, rows.length + 1, 'Noncontiguous transcript tail');
+    rows.push({ view_id: viewId, ordinal, ...row });
+  }
   return rows;
 }
 

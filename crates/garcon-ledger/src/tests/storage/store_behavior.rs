@@ -93,7 +93,7 @@ fn run_ended(outcome: RunOutcome) -> LedgerRowDraft {
     }
 }
 
-fn input(id: &str, content: &str) -> LedgerUserInputDetail {
+pub(super) fn input(id: &str, content: &str) -> LedgerUserInputDetail {
     input_detail(
         UserMessage {
             timestamp: AT.into(),
@@ -108,7 +108,7 @@ fn input(id: &str, content: &str) -> LedgerUserInputDetail {
     )
 }
 
-fn request<'a>(
+pub(super) fn request<'a>(
     view: &'a TranscriptView,
     detail: &'a LedgerUserInputDetail,
 ) -> AppendInputRequest<'a> {

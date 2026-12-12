@@ -100,6 +100,37 @@ describe('diskSnapshot', () => {
     db.close();
   });
 
+  test('sealing preserves the logical snapshot and requires the tail to follow the block', async () => {
+    const dirs = await directories();
+    const path = join(dirs.workspaceDir, V4_LEDGER_FILE);
+    const db = new Database(path);
+    createV4Ledger(db);
+    db.run("INSERT INTO transcript_views (view_id, status, created_at, content_start_ordinal) VALUES ('view', 'current', 'at', 1)");
+    const payload = '{"providerMeta":null,"value":{"detail":{},"message":"synthetic"}}';
+    for (const ordinal of [1, 2]) {
+      insertV4Row(db, 'view', ordinal, { kind: 'notice', at: 'at', clientMessageId: null, value: {} }, payload);
+    }
+    db.close();
+    const before = await diskSnapshot(dirs, identity);
+    const packed = new Database(path);
+    const raw = Buffer.concat([
+      Buffer.from([1, 1, 0, 0, 0, 6, 0, 0, 0]), Buffer.from('notice'),
+      Buffer.from([2, 0, 0, 0]), Buffer.from('at'),
+      Buffer.from([0, payload.length, 0, 0, 0]), Buffer.from(payload),
+    ]);
+    packed.run('DELETE FROM transcript_rows WHERE id = ?', [rowId(1, 1)]);
+    packed.run('INSERT INTO transcript_blocks (id, end_ordinal, raw_bytes, max_row_bytes, payload_zstd) VALUES (?, 1, ?, ?, ?)',
+      [rowId(1, 1), raw.length, payload.length, Bun.zstdCompressSync(raw)]);
+    packed.close();
+    expect(await diskSnapshot(dirs, identity)).toEqual(before);
+    for (const ordinal of [1, 3]) {
+      const damaged = new Database(path);
+      damaged.run('UPDATE transcript_rows SET id = ?', [rowId(1, ordinal)]);
+      damaged.close();
+      await expect(diskSnapshot(dirs, identity)).rejects.toThrow('Noncontiguous transcript tail');
+    }
+  });
+
   test('reads a v4 ledger logically and refuses rows or blocks left behind by a deleted view', async () => {
     const dirs = await directories();
     const path = join(dirs.workspaceDir, V4_LEDGER_FILE);

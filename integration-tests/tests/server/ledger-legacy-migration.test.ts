@@ -1,6 +1,6 @@
 import { Database } from 'bun:sqlite';
 import { expect, test } from 'bun:test';
-import { existsSync } from 'node:fs';
+import { existsSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { AssistantMessage } from '../../../contract/chat-types.js';
 import { withIntegrationFixture, type IntegrationFixture } from '../../support/integration-fixture.js';
@@ -72,8 +72,8 @@ async function restartWithLegacyLedgers(fixture: IntegrationFixture, chatIds: re
 }
 
 function migratedRows(directory: string): StoredRow[] {
-  expect(existsSync(join(directory, LEGACY_LEDGER_FILE))).toBe(false);
-  expect(existsSync(join(directory, `${LEGACY_LEDGER_FILE}-wal`))).toBe(false);
+  expect(readdirSync(directory).filter(name =>
+    name.startsWith(LEGACY_LEDGER_FILE) || name.startsWith(`${V4_LEDGER_FILE}.tmp.`))).toEqual([]);
   return readCurrentLedgerFile(join(directory, V4_LEDGER_FILE));
 }
 
@@ -127,21 +127,53 @@ test('migrates untouched legacy ledgers in the background without changing their
 
     const largeRows = legacy.get(large)!;
     const sealed = largeRows.find(row => row.at === SEALED_AT)!;
+    let boundary: number;
     const db = new Database(join(chatDirectory(fixture, large), V4_LEDGER_FILE), { readonly: true });
     try {
       db.run('PRAGMA busy_timeout = 5000');
       const id = tailRowId(db, sealed.view_id, sealed.ordinal);
       expect(db.query('SELECT 1 FROM transcript_blocks WHERE id BETWEEN ? AND ? AND end_ordinal >= ?')
         .get(id - sealed.ordinal + 1, id, sealed.ordinal)).not.toBeNull();
+      boundary = db.query<{ end: number }, []>('SELECT MAX(end_ordinal) AS end FROM transcript_blocks').get()!.end;
+      expect(boundary).toBeGreaterThan(sealed.ordinal);
+      expect(boundary).toBeLessThan(largeRows.length);
     } finally {
       db.close();
     }
     for (const chatId of [large, small]) {
       expect(migratedRows(chatDirectory(fixture, chatId))).toEqual(legacy.get(chatId)!);
     }
-    const page = await fixture.client.getMessages(large, { limit: 5 });
-    expect(page.lastOrdinal).toBe(largeRows.length);
+    expectHealthyMigrationLogs(fixture);
+    await captureFixtureSettingsBeforeRestart(fixture.client);
+    await fixture.restartGarcon();
+    const page = await fixture.client.getMessages(large, {
+      transcriptViewId: sealed.view_id, beforeOrdinal: boundary + 2, limit: 3,
+    });
+    expect(page).toMatchObject({
+      transcriptViewId: sealed.view_id,
+      lastOrdinal: largeRows.length,
+      pageOldestOrdinal: boundary - 1,
+      pageNewestOrdinal: boundary + 1,
+      nextBeforeOrdinal: boundary - 1,
+      hasMore: true,
+    });
+    expect(page.messages).toEqual([boundary - 1, boundary, boundary + 1].map(ordinal => ({
+      ordinal, message: new AssistantMessage(AT, `Reply ${ordinal - sealed.ordinal}. ${BODY}`),
+    })));
     expect((await fixture.client.getMessages(small)).messages).toEqual(before.messages);
+    const next = await fixture.client.runChat({
+      ...fixture.client.directRunRequest({
+        chatId: small, content: 'after-migration-restart', agent: fixture.directAgents.openAi,
+      }),
+      transcriptViewId: before.transcriptViewId,
+    });
+    expect(await fixture.client.waitForTurnTerminal(small, next.turnId))
+      .toMatchObject({ type: 'agent-run-finished', outcome: 'finished' });
+    const appended = migratedRows(chatDirectory(fixture, small))[before.lastOrdinal]!;
+    expect(appended).toMatchObject({
+      ordinal: before.lastOrdinal + 1, view_id: before.transcriptViewId, kind: 'user-input',
+    });
+    expect(appended.payload_json).toContain('after-migration-restart');
     expectHealthyMigrationLogs(fixture);
   }, { controllerEnvironment: { GARCON_LEDGER_MIGRATION_DELAY_SECONDS: '3' } });
 }, 240_000);

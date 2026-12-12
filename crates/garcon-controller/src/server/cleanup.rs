@@ -643,15 +643,24 @@ async fn drain_phase(
 
 #[cfg(test)]
 mod tests {
-    use std::time::Duration;
+    use std::{
+        sync::{Arc, Mutex, mpsc},
+        time::Duration,
+    };
 
+    use garcon_base::workspace_lease::{
+        AcquireWorkspaceLeaseError, WorkspaceLeaseOptions, acquire_workspace_lease,
+    };
     use garcon_ledger::{
         connection_setup::create_legacy_schema,
-        migration::{LedgerMigration, LedgerMigrationOptions},
+        migration::{
+            BuildControl, BuildRequest, BuiltLedger, LedgerMigration, LedgerMigrationOptions,
+            MigrationBuilder, MigrationFailure,
+        },
         store::TranscriptLedgerStore,
     };
     use rusqlite::{Connection, params};
-    use tokio::task::LocalSet;
+    use tokio::{sync::Notify, task::LocalSet, time::timeout};
 
     use super::*;
     use crate::workspace_lease::acquire_controller_lease;
@@ -741,6 +750,134 @@ mod tests {
                     if let Ok(lease) = Rc::try_unwrap(lease) {
                         lease.release().await.unwrap();
                     }
+                }
+            })
+            .await;
+    }
+
+    #[tokio::test]
+    async fn a_cancelled_migration_holds_the_index_and_workspace_until_the_worker_exits() {
+        struct HeldBuilder {
+            started: Notify,
+            cancelled: Notify,
+            release: Mutex<mpsc::Receiver<()>>,
+        }
+
+        impl MigrationBuilder for HeldBuilder {
+            fn build(
+                &self,
+                _: &BuildRequest,
+                control: &BuildControl,
+            ) -> Result<BuiltLedger, MigrationFailure> {
+                self.started.notify_one();
+                let release = self.release.lock().unwrap();
+                while !control.is_cancelled() {
+                    if !matches!(
+                        release.recv_timeout(Duration::from_millis(5)),
+                        Err(mpsc::RecvTimeoutError::Timeout)
+                    ) {
+                        return Err(MigrationFailure::cancelled());
+                    }
+                }
+                self.cancelled.notify_one();
+                release.recv_timeout(Duration::from_secs(10)).unwrap();
+                Err(MigrationFailure::cancelled())
+            }
+        }
+
+        LocalSet::new()
+            .run_until(async {
+                for dropped in [false, true] {
+                    let root = tempfile::tempdir().unwrap();
+                    let fixture =
+                        crate::search::controller::tests::Fixture::within(root.path(), &[]);
+                    let workspace = fixture.workspace();
+                    let lease = Rc::new(
+                        acquire_controller_lease(root.path(), workspace, Rc::new(|_| {}))
+                            .await
+                            .unwrap(),
+                    );
+                    let index = &fixture.controller;
+                    index.initialize(true).await.unwrap();
+                    let legacy = write_legacy(&workspace.join("ledgers"));
+                    fixture.store.register_chat_key("legacy-chat").unwrap();
+                    let (release, wait) = mpsc::channel();
+                    let builder = Arc::new(HeldBuilder {
+                        started: Notify::new(),
+                        cancelled: Notify::new(),
+                        release: Mutex::new(wait),
+                    });
+                    let (retired, after_retirement) = oneshot::channel();
+                    let ledger =
+                        LedgerRetirement::new(fixture.ledger.clone(), lease.clone(), None, retired);
+                    let search = SearchRetirement::new(index.clone(), lease, after_retirement);
+                    ledger.attach_migration(LedgerMigration::start(
+                        &fixture.store,
+                        Default::default(),
+                        LedgerMigrationOptions {
+                            startup_delay: Duration::ZERO,
+                            builder: builder.clone(),
+                            ..Default::default()
+                        },
+                    ));
+                    let deadline = Duration::from_secs(10);
+                    timeout(deadline, builder.started.notified()).await.unwrap();
+                    let retirement = tokio::task::spawn_local(async move {
+                        if dropped {
+                            drop((ledger, search));
+                        } else {
+                            let (ledger, search) = tokio::join!(ledger.finish(), search.finish());
+                            ledger.unwrap();
+                            search.unwrap();
+                        }
+                    });
+                    timeout(deadline, builder.cancelled.notified())
+                        .await
+                        .unwrap();
+                    let successor = || {
+                        acquire_workspace_lease(
+                            workspace,
+                            WorkspaceLeaseOptions {
+                                retries: Some(0),
+                                ..Default::default()
+                            },
+                        )
+                    };
+                    assert!(matches!(
+                        successor().await,
+                        Err(AcquireWorkspaceLeaseError::InUse(_))
+                    ));
+                    assert!(!index.index_released());
+                    release.send(()).unwrap();
+                    timeout(deadline, retirement).await.unwrap().unwrap();
+                    let lease = timeout(deadline, async {
+                        loop {
+                            match successor().await {
+                                Ok(lease) => break lease,
+                                Err(AcquireWorkspaceLeaseError::InUse(_)) => {
+                                    tokio::task::yield_now().await
+                                }
+                                Err(error) => panic!("{error}"),
+                            }
+                        }
+                    })
+                    .await
+                    .unwrap();
+                    assert!(index.index_released());
+                    assert!(!legacy.with_file_name("ledger-v4.sqlite").exists());
+                    let db = Connection::open_with_flags(
+                        &legacy,
+                        rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
+                    )
+                    .unwrap();
+                    assert_eq!(
+                        db.query_row("SELECT COUNT(*) FROM transcript_rows", [], |row| row
+                            .get::<_, u64>(0))
+                            .unwrap(),
+                        1
+                    );
+                    drop(db);
+                    lease.release().await.unwrap();
                 }
             })
             .await;

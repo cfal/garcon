@@ -1,5 +1,6 @@
 use std::{path::Path, rc::Rc, time::Duration};
 
+use garcon_interface::producer::AgentProducerSink;
 use garcon_js::Number;
 use rusqlite::{Connection, params};
 use serde_json::json;
@@ -257,43 +258,63 @@ async fn admitted_input_and_producer_writers_wait_for_cutover_and_land_in_the_pr
             let (migration, gate) = gated_migration(&store);
             let key = store.capture_chat_key(CHAT).unwrap();
             let admit = {
-                let (store, key, view_id) = (store.clone(), key.clone(), view.view_id.clone());
+                let (store, key) = (store.clone(), key.clone());
                 tokio::task::spawn_local(async move {
                     let _pin = store.ensure_open_pinned(&key).await.unwrap();
+                    let input =
+                        super::store_behavior::input("during-cutover", "admitted during migration");
                     store
-                        .append(
+                        .append_input_and_compose(
                             CHAT,
-                            &view_id,
-                            &[crate::contracts::LedgerRowDraft {
-                                at: "2026-12-01T00:00:01.000Z".into(),
-                                provider_meta: None,
-                                data: crate::contracts::LedgerRowData::Notice {
-                                    message: "admitted during migration".into(),
-                                    detail: crate::contracts::LedgerNoticeDetail::Other(
-                                        json!({}).into(),
-                                    ),
-                                },
-                            }],
+                            super::store_behavior::request(&view, &input),
                         )
                         .unwrap()
                 })
             };
             gate.wait_reached().await;
-            let producer = tokio::task::spawn_local(lease.warm_writer());
-            settle_pending(&[&|| admit.is_finished(), &|| producer.is_finished()]).await;
+            let mut producer = lease.warm_writer();
+            assert!(futures::poll!(producer.as_mut()).is_pending());
+            assert!(!admit.is_finished());
             assert_eq!(
                 std::fs::read(legacy_path(&store, CHAT)).unwrap(),
                 legacy_bytes
             );
             gate.release.notify_one();
             let admitted = timeout(WAIT, admit).await.unwrap().unwrap();
-            assert_eq!(admitted[0].ordinal, rows.len() as u64 + 1);
+            assert!(admitted.inserted);
+            assert_eq!(admitted.input.ordinal, rows.len() as u64 + 1);
             let warmed = timeout(WAIT, producer).await.unwrap().unwrap().unwrap();
-            assert!(warmed.is_some());
+            lease
+                .publish(super::idle_residency::assistant("produced after migration"))
+                .unwrap();
             drop(warmed);
             assert!(!legacy_path(&store, CHAT).exists());
+            store.close_chat_for_test(CHAT).await.unwrap();
             let pin = store.probe_existing_pinned(&key).await.unwrap().unwrap();
-            assert_eq!(store.current_rows(CHAT).unwrap().len(), rows.len() + 1);
+            assert_eq!(store.current_rows(CHAT).unwrap().len(), rows.len() + 2);
+            let stored = crate::migration::tests::v4_rows(
+                &store
+                    .ledger_directory_for_test(CHAT)
+                    .join(V4_LEDGER_FILENAME),
+            );
+            assert_eq!(stored[..rows.len()], rows);
+            let appended = &stored[rows.len()..];
+            assert_eq!(appended.len(), 2);
+            assert_eq!(
+                appended[0].client_message_id.as_deref(),
+                Some("during-cutover")
+            );
+            assert!(
+                appended[0]
+                    .payload_json
+                    .contains("admitted during migration")
+            );
+            assert!(
+                appended[1]
+                    .payload_json
+                    .contains("produced after migration")
+            );
+            assert_eq!(appended[1].ordinal.0, (rows.len() + 2) as f64);
             drop(pin);
             drop(lease);
             migration.close().await;
