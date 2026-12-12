@@ -414,6 +414,9 @@
 			}}
 			onSetSortMode={handleSetSortMode}
 			hideIdleDelegatedChats={displayOptions.hideIdleDelegatedChats}
+			idleDelegateVisibility={displayOptions.idleDelegateVisibility}
+			onSetIdleDelegateVisibility={(mode) =>
+				localSettings.set('sidebarIdleDelegateVisibility', mode)}
 			onSetHideIdleDelegatedChats={displayOptions.nestDelegatedChats
 				? handleSetHideIdleDelegatedChats
 				: undefined}

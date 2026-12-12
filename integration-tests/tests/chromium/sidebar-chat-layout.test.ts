@@ -313,11 +313,18 @@ test('an idle delegated chat read in another tab leaves the sidebar', async () =
     const { a, a1, a2 } = await createSidebarDelegationFixture(integration);
     await page.addInitScript(seedLocalSettings, {
       sidebarNestDelegatedChats: true, sidebarHideIdleDelegatedChats: true,
-      sidebarIdleDelegateVisibility: 'unread',
     });
     await page.goto(`${integration.garcon.baseUrl}/chat/${a}`);
     const child = page.locator(`[data-sidebar-virtual-row="${a1}"]`);
     const sibling = page.locator(`[data-sidebar-virtual-row="${a2}"]`);
+    await browserExpect(page.locator(`[data-sidebar-virtual-row="${a}"]`)).toBeVisible();
+    await browserExpect(child).toHaveCount(0);
+    await browserExpect(sibling).toHaveCount(0);
+    await page.getByRole('button', { name: 'More actions', exact: true }).click();
+    await browserExpect(page.getByRole('menuitemradio', { name: 'Unread with errors' })).toBeChecked();
+    await page.getByRole('menuitemradio', { name: 'Unread', exact: true }).click();
+    await browserExpect(child).toBeVisible();
+    await page.reload();
     await browserExpect(child.locator('[data-slot="sidebar-chat-unread-status"]')).toHaveCount(1);
     await browserExpect(sibling.locator('[data-slot="sidebar-chat-unread-status"]')).toHaveCount(1);
     const reader = await context.newPage();

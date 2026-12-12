@@ -43,6 +43,41 @@ it('hides idle delegates but keeps idle top-level chats, toggled from the menu',
 	expect(toggle.getAttribute('aria-checked')).toBe('true');
 	await fireEvent.click(toggle);
 	await waitFor(() => expect(row(container, 'idle')).toBeTruthy());
+	await openMoreActions();
+	const errors = screen.getByRole('menuitemradio', { name: 'Unread with errors' });
+	expect(errors.getAttribute('aria-disabled')).toBe('true');
+	expect(errors.getAttribute('aria-checked')).toBe('true');
+});
+
+it('changes which unread delegates are listed from More actions', async () => {
+	const { container } = render(SidebarHost, {
+		chats: [
+			chat('parent'),
+			delegated('failed', 'parent', { isUnread: true, activityStatus: 'error' }),
+			delegated('finished', 'parent', { isUnread: true, activityStatus: 'complete' }),
+			delegated('working', 'parent', working),
+		],
+		sidebarNestDelegatedChats: true,
+		sidebarHideIdleDelegatedChats: true,
+		autoLoadSavedSearches: false,
+	});
+	expect(row(container, 'failed')?.querySelector('[data-status="error"]')).toBeTruthy();
+	expect(row(container, 'finished')).toBeNull();
+	await openMoreActions();
+	await fireEvent.click(screen.getByRole('menuitemradio', { name: 'Unread' }));
+	await waitFor(() => expect(row(container, 'finished')).toBeTruthy());
+	expect(row(container, 'failed')).toBeTruthy();
+	await openMoreActions();
+	expect(screen.getByRole('menuitemradio', { name: 'Unread' }).getAttribute('aria-checked')).toBe(
+		'true',
+	);
+	await fireEvent.click(screen.getByRole('menuitemradio', { name: 'Never' }));
+	await waitFor(() => expect(row(container, 'failed')).toBeNull());
+	expect(row(container, 'finished')).toBeNull();
+	expect(row(container, 'working')).toBeTruthy();
+	expect(
+		row(container, 'parent')?.querySelector('[data-sidebar-branch-summary]')?.textContent,
+	).toContain('2 unread');
 });
 
 it('omits the menu toggle without the nested layout', async () => {
@@ -54,6 +89,7 @@ it('omits the menu toggle without the nested layout', async () => {
 	expect(row(container, 'idle')).toBeTruthy();
 	await openMoreActions();
 	expect(screen.queryByRole('menuitemcheckbox', { name: menuLabel })).toBeNull();
+	expect(screen.queryByRole('menuitemradio', { name: 'Unread with errors' })).toBeNull();
 });
 
 it('disables the branch toggle when every delegated chat is hidden', async () => {

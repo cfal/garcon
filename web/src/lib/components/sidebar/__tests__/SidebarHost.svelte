@@ -14,6 +14,7 @@
 	import Sidebar from '../Sidebar.svelte';
 	import {
 		DEFAULT_IDLE_DELEGATE_VISIBILITY,
+		parseIdleDelegateVisibility,
 		type IdleDelegateVisibility,
 	} from '$lib/sidebar/display/sidebar-idle-delegated-chats';
 	import SidebarDisplayDialog from '../SidebarDisplayDialog.svelte';
@@ -214,11 +215,19 @@
 			return reduceMotion;
 		},
 		set(
-			key: 'sidebarSortMode' | 'sidebarSearchResultSort' | 'sidebarHideIdleDelegatedChats',
+			key:
+				| 'sidebarSortMode'
+				| 'sidebarSearchResultSort'
+				| 'sidebarHideIdleDelegatedChats'
+				| 'sidebarIdleDelegateVisibility',
 			value: string | boolean,
 		) {
 			if (key === 'sidebarHideIdleDelegatedChats') {
 				sidebarHideIdleDelegatedChats = value === true;
+				return;
+			}
+			if (key === 'sidebarIdleDelegateVisibility') {
+				sidebarIdleDelegateVisibility = parseIdleDelegateVisibility(value);
 				return;
 			}
 			if (key === 'sidebarSortMode') {

@@ -24,6 +24,12 @@
 	import SquareCheck from '@lucide/svelte/icons/square-check';
 	import PanelsTopLeft from '@lucide/svelte/icons/panels-top-left';
 	import type { SidebarSortMode } from '$lib/stores/local-settings.svelte';
+	import {
+		IDLE_DELEGATE_VISIBILITY_OPTIONS,
+		parseIdleDelegateVisibility,
+		type IdleDelegateVisibility,
+	} from '$lib/sidebar/display/sidebar-idle-delegated-chats';
+	import { idleDelegateLabels } from './sidebar-idle-delegate-labels';
 	import type { SavedChatSearch } from '$lib/api/settings';
 	import NativeServerChooserItem from './NativeServerChooserItem.svelte';
 	import NativeTitlebarItem from './NativeTitlebarItem.svelte';
@@ -43,6 +49,8 @@
 		onSetSortMode?: (mode: SidebarSortMode) => void;
 		hideIdleDelegatedChats?: boolean;
 		onSetHideIdleDelegatedChats?: (hidden: boolean) => void;
+		idleDelegateVisibility?: IdleDelegateVisibility;
+		onSetIdleDelegateVisibility?: (visibility: IdleDelegateVisibility) => void;
 		onApplySidebarMenuSearch?: (query: string) => void;
 		onShowScheduledPrompts: () => void;
 		onShowPreambles: () => void;
@@ -66,6 +74,8 @@
 		onSetSortMode,
 		hideIdleDelegatedChats = false,
 		onSetHideIdleDelegatedChats,
+		idleDelegateVisibility,
+		onSetIdleDelegateVisibility,
 		onApplySidebarMenuSearch,
 		onShowScheduledPrompts,
 		onShowPreambles,
@@ -198,6 +208,24 @@
 					>
 						{m.sidebar_hide_idle_delegated_chats()}
 					</DropdownMenuCheckboxItem>
+					{#if onSetIdleDelegateVisibility}
+						<DropdownMenuGroup>
+							<DropdownMenuGroupHeading>
+								{m.sidebar_idle_delegate_visibility()}
+							</DropdownMenuGroupHeading>
+							<DropdownMenuRadioGroup
+								value={idleDelegateVisibility}
+								onValueChange={(value) =>
+									onSetIdleDelegateVisibility?.(parseIdleDelegateVisibility(value))}
+							>
+								{#each IDLE_DELEGATE_VISIBILITY_OPTIONS as mode (mode)}
+									<DropdownMenuRadioItem value={mode} disabled={!hideIdleDelegatedChats}>
+										{idleDelegateLabels[mode]()}
+									</DropdownMenuRadioItem>
+								{/each}
+							</DropdownMenuRadioGroup>
+						</DropdownMenuGroup>
+					{/if}
 				{/if}
 				<DropdownMenuSeparator />
 				<DropdownMenuItem onclick={onShowScheduledPrompts}>
