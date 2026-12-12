@@ -95,10 +95,15 @@ impl PullRequestTriggers {
                 &trigger.grant.config,
                 &trigger.grant.plan_digest,
                 &trigger.grant.actor,
+                trigger.grant.credential_revision,
                 Some(actor),
             ) != trigger.grant.consent_digest
         {
             return Ok(false);
+        }
+        if !self.grant_actor_current(&trigger.grant) {
+            self.revoke_drifted_grant(&trigger.into()).await?;
+            return Ok(true);
         }
         let generation = self.generation_signal(&PullRequestTriggerGeneration::from(trigger));
         if generation.is_cancelled() || stop.is_cancelled() {

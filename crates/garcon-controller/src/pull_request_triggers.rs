@@ -5,7 +5,10 @@ use std::{
 };
 
 use async_trait::async_trait;
-use garcon_base::domain_error::{DomainError, as_domain_error};
+use garcon_base::{
+    domain_error::{DomainError, as_domain_error},
+    subscription::Subscription,
+};
 use garcon_contract::{
     error_codes::ErrorCode,
     pull_request_trigger::{
@@ -14,8 +17,11 @@ use garcon_contract::{
     },
     workflows::{WorkflowRunOrigin, workflow_json_digest},
 };
-use garcon_http::routes::{
-    pull_request_reviews_worker::ReviewRequest, pull_request_triggers::PullRequestTriggerRoutes,
+use garcon_http::{
+    http_route_types::ServerPrincipal,
+    routes::{
+        pull_request_reviews_worker::ReviewRequest, pull_request_triggers::PullRequestTriggerRoutes,
+    },
 };
 use garcon_interface::resources::ExecutorResult;
 use garcon_js::Clock;
@@ -23,6 +29,10 @@ use garcon_pull_request_reviews::{
     scanner_worker::ObservePullRequestScan, setup_worker::PullRequestReviewsRuntime,
 };
 use garcon_stores::{
+    auth::{
+        service::invalid_principal,
+        store::{AuthAccountStore, AuthChange},
+    },
     error::StoreResult,
     pull_request_reviews::{
         database::{NormalPayload, ReviewDb},
@@ -32,11 +42,14 @@ use garcon_stores::{
             EligiblePull, approved_pull_request_trigger_digest, pull_request_trigger_inputs,
         },
         triggers::{
-            PullRequestClaimOutcome, PullRequestTriggerClaim, PullRequestTriggerGeneration,
-            PullRequestTriggerGrant,
+            PullRequestClaimCapacity, PullRequestClaimOutcome, PullRequestTriggerClaim,
+            PullRequestTriggerGeneration, PullRequestTriggerGrant,
         },
     },
-    workflows::records::{Receipt, RunStatus},
+    workflows::{
+        WorkflowJournal,
+        records::{Receipt, RunStatus},
+    },
 };
 use serde_json::json;
 use tokio_util::sync::CancellationToken;
@@ -44,19 +57,44 @@ use tokio_util::sync::CancellationToken;
 use crate::workflows::{TriggeredWorkflowPreview, TriggeredWorkflowStart, WorkflowRunService};
 
 mod posting;
+#[cfg(test)]
+mod tests;
 
 const MAX_PREVIEW_SCAN_AGE_MS: i64 = 6 * 60_000;
+
+fn definite_start_refusal(code: Option<ErrorCode>) -> bool {
+    matches!(
+        code,
+        Some(
+            ErrorCode::WORKFLOW_PREVIEW_CHANGED
+                | ErrorCode::WORKFLOW_VALIDATION_FAILED
+                | ErrorCode::WORKFLOW_NOT_FOUND
+                | ErrorCode::WORKFLOW_LIMIT_REACHED
+                | ErrorCode::WORKFLOW_CONFLICT
+                | ErrorCode::WORKFLOW_EVALUATION_BUSY
+                | ErrorCode::WORKFLOW_EVALUATION_UNAVAILABLE
+        )
+    )
+}
 
 pub(crate) struct PullRequestTriggers {
     reviews: Weak<PullRequestReviewsRuntime>,
     workflows: Option<Rc<WorkflowRunService>>,
     clock: Rc<dyn Clock>,
     admissions: RefCell<HashMap<String, Admission>>,
+    authority: Option<Rc<AuthAccountStore>>,
+    auth_subscription: RefCell<Option<Subscription>>,
 }
 
 struct Admission {
     generation: u32,
     signal: CancellationToken,
+}
+
+struct Approver {
+    actor: String,
+    username: Option<String>,
+    credential_revision: Option<u64>,
 }
 
 struct FiringIdentity {
@@ -86,21 +124,36 @@ impl FiringIdentity {
         Self { receipt, origin }
     }
 
-    async fn recorded(
+    async fn close(
         &self,
-        workflows: &WorkflowRunService,
+        journal: &WorkflowJournal,
         grant: &PullRequestTriggerGrant,
-    ) -> ExecutorResult<Option<String>> {
-        Ok(workflows
-            .journal
-            .recorded_triggered_start(
+    ) -> ExecutorResult<PullRequestClaimOutcome> {
+        let started = journal
+            .close_triggered_start(
                 self.receipt.clone(),
                 grant.config.definition_id.clone(),
                 grant.config.revision,
                 self.origin.clone(),
             )
-            .await?
-            .map(|recorded| recorded.run_id))
+            .await?;
+        Ok(match started {
+            Some(recorded) => PullRequestClaimOutcome::Started(recorded.run_id),
+            None => PullRequestClaimOutcome::Refused,
+        })
+    }
+
+    async fn failed(
+        &self,
+        journal: &WorkflowJournal,
+        grant: &PullRequestTriggerGrant,
+        code: Option<ErrorCode>,
+    ) -> ExecutorResult<PullRequestClaimOutcome> {
+        if definite_start_refusal(code) {
+            self.close(journal, grant).await
+        } else {
+            Ok(PullRequestClaimOutcome::Unknown)
+        }
     }
 }
 
@@ -109,17 +162,40 @@ impl PullRequestTriggers {
         reviews: &Rc<PullRequestReviewsRuntime>,
         workflows: Option<Rc<WorkflowRunService>>,
         clock: Rc<dyn Clock>,
+        authority: Option<Rc<AuthAccountStore>>,
     ) -> Rc<Self> {
         let service = Rc::new(Self {
             reviews: Rc::downgrade(reviews),
             workflows,
             clock,
             admissions: RefCell::default(),
+            authority,
+            auth_subscription: RefCell::default(),
         });
+        service.watch_authority();
         if service.workflows.is_some() {
             reviews.bind_workflow_scan_observer(service.clone());
         }
         service
+    }
+
+    fn watch_authority(self: &Rc<Self>) {
+        if let Some(auth) = &self.authority {
+            let weak = Rc::downgrade(self);
+            let subscription = auth.on_change(Rc::new(move |change| {
+                if matches!(
+                    change,
+                    AuthChange::Credentials | AuthChange::StorageUnavailable
+                ) && let Some(service) = weak.upgrade()
+                {
+                    for grant in service.admissions.borrow().values() {
+                        grant.signal.cancel();
+                    }
+                }
+                Ok(())
+            }));
+            self.auth_subscription.replace(Some(subscription));
+        }
     }
 
     fn workflows(&self) -> ExecutorResult<&WorkflowRunService> {
@@ -142,6 +218,63 @@ impl PullRequestTriggers {
 
     fn db(&self) -> ExecutorResult<Rc<ReviewDb>> {
         self.reviews()?.workflow_trigger_database()
+    }
+
+    fn current_approver(&self, access: &ReviewRequest) -> ExecutorResult<Approver> {
+        access.assert_current()?;
+        match (&self.authority, access.browser_principal()) {
+            (None, Some(ServerPrincipal::Local)) => Ok(Approver {
+                actor: "browser:local".into(),
+                username: None,
+                credential_revision: None,
+            }),
+            (
+                Some(store),
+                Some(ServerPrincipal::Authenticated {
+                    owner_key,
+                    username,
+                    credential_revision,
+                    expires_at_ms,
+                    session_id,
+                }),
+            ) if store.is_current(owner_key, *credential_revision)
+                && store.is_session_current(owner_key, session_id, *expires_at_ms) =>
+            {
+                Ok(Approver {
+                    actor: format!("account:{owner_key}"),
+                    username: Some(username.clone()),
+                    credential_revision: Some(*credential_revision),
+                })
+            }
+            _ => Err(invalid_principal().into()),
+        }
+    }
+
+    fn grant_actor_current(&self, grant: &PullRequestTriggerGrant) -> bool {
+        match (&self.authority, grant.credential_revision) {
+            (None, None) => grant.actor == "browser:local",
+            (Some(store), Some(revision)) => grant
+                .actor
+                .strip_prefix("account:")
+                .is_some_and(|owner| store.is_current(owner, revision)),
+            _ => false,
+        }
+    }
+
+    async fn revoke_drifted_grant(
+        &self,
+        captured: &PullRequestTriggerGeneration,
+    ) -> ExecutorResult<()> {
+        self.generation_signal(captured).cancel();
+        let captured = captured.clone();
+        self.db()?
+            .reserve_settlement(NormalPayload::Small)
+            .await?
+            .write(move |store| {
+                store.pause_pull_request_trigger(&captured.id, captured.generation)
+            })?
+            .await?;
+        Ok(())
     }
 
     async fn read<T: Send + 'static>(
@@ -188,7 +321,7 @@ impl PullRequestTriggers {
         config: &PullRequestTriggerConfig,
     ) -> ExecutorResult<PullRequestTriggerPreviewResponse> {
         let workflows = self.workflows()?;
-        let actor = access.browser_actor()?;
+        let approver = self.current_approver(access)?;
         let (connection, pulls) = self
             .read(access.signal(), NormalPayload::Snapshot, {
                 let config = config.clone();
@@ -234,7 +367,7 @@ impl PullRequestTriggers {
                 access.signal(),
             )
             .await?;
-        access.assert_current()?;
+        self.current_approver(access)?;
         let posting_actor = if config.post_to_github {
             let number = pulls.first().map(|pull| pull.number).ok_or_else(|| {
                 review_conflict("An open pull request is required to verify the posting account.")
@@ -249,7 +382,7 @@ impl PullRequestTriggers {
                 )
                 .into());
             }
-            access.assert_current()?;
+            self.current_approver(access)?;
             Some(target.viewer)
         } else {
             None
@@ -258,7 +391,8 @@ impl PullRequestTriggers {
             &connection,
             config,
             &preview.preview_digest,
-            &actor,
+            &approver.actor,
+            approver.credential_revision,
             posting_actor.as_ref(),
         );
         Ok(PullRequestTriggerPreviewResponse {
@@ -313,7 +447,6 @@ impl PullRequestTriggerRoutes for PullRequestTriggers {
         access: &ReviewRequest,
         input: EnablePullRequestTriggerRequest,
     ) -> ExecutorResult<PullRequestTriggerView> {
-        let actor = access.browser_actor()?;
         if input.config.post_to_github != input.confirm_github_posting {
             return Err(review_conflict(
                 "Automatic GitHub posting requires separate confirmation.",
@@ -345,13 +478,14 @@ impl PullRequestTriggerRoutes for PullRequestTriggers {
         let permit = db
             .reserve_public(NormalPayload::Snapshot, access.signal())
             .await?;
-        access.assert_current()?;
+        let approver = self.current_approver(access)?;
         let grant = PullRequestTriggerGrant {
             config: input.config,
             plan_digest: preview.preview.preview_digest,
             consent_digest: input.config_digest,
-            actor,
-            username: access.browser_username().map(str::to_owned),
+            actor: approver.actor,
+            username: approver.username,
+            credential_revision: approver.credential_revision,
             posting_actor: preview.posting_actor,
         };
         let view = permit
@@ -374,7 +508,7 @@ impl PullRequestTriggerRoutes for PullRequestTriggers {
         let permit = db
             .reserve_public(NormalPayload::Small, access.signal())
             .await?;
-        access.assert_current()?;
+        self.current_approver(access)?;
         let expected = PullRequestTriggerGeneration {
             id: input.trigger_id,
             generation: input.expected_generation,
@@ -435,32 +569,50 @@ impl ObservePullRequestScan for PullRequestTriggers {
         if trigger.generation != captured.generation {
             return Ok(());
         }
-        if let Some(pending) = pending {
+        let recovering = pending.is_some();
+        let recovery = if let Some(pending) = pending {
             let identity = FiringIdentity::new(&pending, &trigger.grant);
-            if let Some(run_id) = identity.recorded(workflows, &trigger.grant).await? {
-                self.settle(pending, PullRequestClaimOutcome::Started(run_id))
-                    .await?;
+            match identity.close(&workflows.journal, &trigger.grant).await {
+                Ok(outcome) => self.settle(pending, outcome).await,
+                Err(error) => Err(error),
             }
-            return Ok(());
+        } else {
+            Ok(())
+        };
+        if trigger.enabled && !self.grant_actor_current(&trigger.grant) {
+            return self.revoke_drifted_grant(&captured).await;
         }
-        if self
+        let posting = self
             .waiting_for_post(&trigger, connection_id, scanned_at, stop)
-            .await?
-        {
-            return Ok(());
-        }
+            .await;
         if !trigger.enabled {
-            return Ok(());
+            recovery?;
+            return posting.map(|_| ());
+        }
+        if !self.grant_actor_current(&trigger.grant) {
+            return self.revoke_drifted_grant(&captured).await;
         }
         let generation = self.generation_signal(&captured);
         if generation.is_cancelled() || stop.is_cancelled() {
             return Ok(());
         }
-        if let Some(run) = latest
-            && workflows.journal.run_summary(run).await?.status == RunStatus::Active
+        let previous_active = if let Some(run) = latest {
+            workflows
+                .journal
+                .run_summary(run)
+                .await
+                .map(|run| matches!(run.status, RunStatus::Active | RunStatus::Blocked))
+        } else {
+            Ok(false)
+        };
+        let capacity = if !recovering
+            && matches!(posting, Ok(false))
+            && matches!(previous_active, Ok(false))
         {
-            return Ok(());
-        }
+            PullRequestClaimCapacity::Available
+        } else {
+            PullRequestClaimCapacity::ObserveOnly
+        };
         let db = self.db()?;
         let permit = db.reserve_public(NormalPayload::Snapshot, stop).await?;
         if generation.is_cancelled() || stop.is_cancelled() {
@@ -475,8 +627,12 @@ impl ObservePullRequestScan for PullRequestTriggers {
                 if durable_signal.is_cancelled() {
                     return Ok(None);
                 }
-                let Some(claim) =
-                    store.observe_pull_request_trigger(&connection_id, &scanned_at, &captured)?
+                let Some(claim) = store.observe_pull_request_trigger(
+                    &connection_id,
+                    &scanned_at,
+                    &captured,
+                    capacity,
+                )?
                 else {
                     return Ok(None);
                 };
@@ -484,6 +640,9 @@ impl ObservePullRequestScan for PullRequestTriggers {
                 Ok(Some((claim, context)))
             })?
             .await?;
+        recovery?;
+        posting?;
+        previous_active?;
         let Some((claim, context)) = next else {
             return Ok(());
         };
@@ -520,36 +679,22 @@ impl ObservePullRequestScan for PullRequestTriggers {
             Ok(run) => PullRequestClaimOutcome::Started(run.run_id),
             Err(error) => {
                 let code = as_domain_error(error.as_ref()).map(|error| error.code);
-                if let Ok(Some(run_id)) = start.recorded(workflows, &grant).await {
-                    PullRequestClaimOutcome::Started(run_id)
-                } else if matches!(
-                    code,
-                    Some(
-                        ErrorCode::WORKFLOW_PREVIEW_CHANGED
-                            | ErrorCode::WORKFLOW_VALIDATION_FAILED
-                            | ErrorCode::WORKFLOW_NOT_FOUND
-                            | ErrorCode::WORKFLOW_LIMIT_REACHED
-                            | ErrorCode::WORKFLOW_CONFLICT
-                    )
-                ) {
-                    if matches!(
+                let outcome = start.failed(&workflows.journal, &grant, code).await?;
+                if outcome == PullRequestClaimOutcome::Refused
+                    && matches!(
                         code,
                         Some(ErrorCode::WORKFLOW_PREVIEW_CHANGED | ErrorCode::WORKFLOW_NOT_FOUND)
-                    ) {
-                        generation.cancel();
-                        let trigger_id = claim.trigger_id.clone();
-                        let current = claim.generation;
-                        let permit = db.reserve_settlement(NormalPayload::Small).await?;
-                        let _ = permit
-                            .write(move |store| {
-                                store.pause_pull_request_trigger(&trigger_id, current)
-                            })?
-                            .await;
-                    }
-                    PullRequestClaimOutcome::Refused
-                } else {
-                    PullRequestClaimOutcome::Unknown
+                    )
+                {
+                    generation.cancel();
+                    let trigger_id = claim.trigger_id.clone();
+                    let current = claim.generation;
+                    let permit = db.reserve_settlement(NormalPayload::Small).await?;
+                    let _ = permit
+                        .write(move |store| store.pause_pull_request_trigger(&trigger_id, current))?
+                        .await;
                 }
+                outcome
             }
         };
         self.settle(claim, settled).await

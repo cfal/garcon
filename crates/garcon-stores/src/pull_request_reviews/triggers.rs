@@ -34,6 +34,8 @@ pub struct PullRequestTriggerGrant {
     #[serde(default)]
     pub username: Option<String>,
     #[serde(default)]
+    pub credential_revision: Option<u64>,
+    #[serde(default)]
     pub posting_actor: Option<GhActorIdentity>,
 }
 
@@ -74,6 +76,12 @@ pub enum PullRequestClaimOutcome {
     Started(String),
     Refused,
     Unknown,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PullRequestClaimCapacity {
+    ObserveOnly,
+    Available,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -122,6 +130,7 @@ impl PullRequestReviewStore {
                 &grant.config,
                 &grant.plan_digest,
                 &grant.actor,
+                grant.credential_revision,
                 grant.posting_actor.as_ref(),
             ) != grant.consent_digest
         {
@@ -310,6 +319,7 @@ impl PullRequestReviewStore {
                 &trigger.grant.config,
                 &trigger.grant.plan_digest,
                 &trigger.grant.actor,
+                trigger.grant.credential_revision,
                 trigger.grant.posting_actor.as_ref(),
             ) != trigger.grant.consent_digest
         {
@@ -327,6 +337,7 @@ impl PullRequestReviewStore {
         connection_id: &str,
         scanned_at: &str,
         captured: &PullRequestTriggerGeneration,
+        capacity: PullRequestClaimCapacity,
     ) -> StoreResult<Option<PullRequestTriggerClaim>> {
         let Some(trigger) = self.pull_request_trigger_for_connection(connection_id)? else {
             return Ok(None);
@@ -347,6 +358,7 @@ impl PullRequestReviewStore {
             &grant.config,
             &grant.plan_digest,
             &grant.actor,
+            grant.credential_revision,
             grant.posting_actor.as_ref(),
         ) != grant.consent_digest
         {
@@ -373,6 +385,9 @@ impl PullRequestReviewStore {
             if let Some(baseline) = baseline {
                 if current != previous {
                     db.execute("UPDATE pr_workflow_triggers SET observations_json = ? WHERE id = ?", params![serde_json::to_string(&current)?, id])?;
+                }
+                if capacity == PullRequestClaimCapacity::ObserveOnly {
+                    return Ok(None);
                 }
                 let (claims, today, pending): (u32, u32, u32) = db.query_row(
                     "SELECT coalesce(sum(generation = ?3), 0), coalesce(sum(claimed_at_ms >= ?2), 0), coalesce(sum(state IN ('claimed', 'unknown')), 0)
@@ -516,14 +531,21 @@ mod tests {
     ) -> PullRequestTriggerGrant {
         let plan_digest = "synthetic-approved-plan".into();
         let actor = "local-browser".into();
-        let consent_digest =
-            approved_pull_request_trigger_digest(connection, &config, &plan_digest, &actor, None);
+        let consent_digest = approved_pull_request_trigger_digest(
+            connection,
+            &config,
+            &plan_digest,
+            &actor,
+            None,
+            None,
+        );
         PullRequestTriggerGrant {
             config,
             plan_digest,
             consent_digest,
             actor,
             username: None,
+            credential_revision: None,
             posting_actor: None,
         }
     }
@@ -532,6 +554,15 @@ mod tests {
         store: &PullRequestReviewStore,
         now: i64,
         scan: PullRequestListResult,
+    ) -> Option<PullRequestTriggerClaim> {
+        observe_with_capacity(store, now, scan, PullRequestClaimCapacity::Available)
+    }
+
+    fn observe_with_capacity(
+        store: &PullRequestReviewStore,
+        now: i64,
+        scan: PullRequestListResult,
+        capacity: PullRequestClaimCapacity,
     ) -> Option<PullRequestTriggerClaim> {
         let connection = store.require_pull_request_connection("repo").unwrap();
         let captured = store
@@ -544,6 +575,7 @@ mod tests {
                 "repo",
                 &garcon_js::clock::to_iso_string(now).unwrap(),
                 &(&captured).into(),
+                capacity,
             )
             .unwrap()
     }
@@ -647,7 +679,12 @@ mod tests {
             .unwrap();
         assert!(
             store
-                .observe_pull_request_trigger("repo", &scanned_at, &(&first).into())
+                .observe_pull_request_trigger(
+                    "repo",
+                    &scanned_at,
+                    &(&first).into(),
+                    PullRequestClaimCapacity::Available
+                )
                 .unwrap()
                 .is_none()
         );
@@ -664,6 +701,61 @@ mod tests {
                 .unwrap()
                 .baseline_established
         );
+    }
+
+    #[test]
+    fn debounce_restarts_when_a_waiting_head_becomes_ineligible_during_an_active_run() {
+        const MINUTE: i64 = 60_000;
+        let root = tempfile::tempdir().unwrap();
+        let store = PullRequestReviewStore::open(root.path()).unwrap();
+        let connection = connect(&store, vec![]);
+        let mut config = config();
+        config.debounce_minutes = 1;
+        store
+            .enable_pull_request_trigger(approve(&connection, config), None)
+            .unwrap();
+        assert!(observe(&store, NOW, list(vec![])).is_none());
+        let a = pull(1, &"a".repeat(40));
+        let b = pull(2, &"b".repeat(40));
+        assert!(observe(&store, NOW + 1, list(vec![a.clone(), b.clone()])).is_none());
+        let first = observe(&store, NOW + MINUTE + 1, list(vec![a.clone(), b.clone()])).unwrap();
+        assert_eq!(first.event.number, 1);
+        store
+            .settle_pull_request_claim(&first, PullRequestClaimOutcome::Started("run-a".into()))
+            .unwrap();
+
+        let mut draft = b.clone();
+        draft.is_draft = true;
+        let blocked = PullRequestClaimCapacity::ObserveOnly;
+        assert!(
+            observe_with_capacity(
+                &store,
+                NOW + 2 * MINUTE,
+                list(vec![a.clone(), draft]),
+                blocked
+            )
+            .is_none()
+        );
+        let ready_again = NOW + 3 * MINUTE;
+        assert!(
+            observe_with_capacity(
+                &store,
+                ready_again,
+                list(vec![a.clone(), b.clone()]),
+                blocked
+            )
+            .is_none()
+        );
+        assert!(
+            observe(
+                &store,
+                ready_again + MINUTE - 1,
+                list(vec![a.clone(), b.clone()])
+            )
+            .is_none()
+        );
+        let second = observe(&store, ready_again + MINUTE, list(vec![a, b])).unwrap();
+        assert_eq!(second.event.number, 2);
     }
 
     #[test]
@@ -687,7 +779,8 @@ mod tests {
                 .observe_pull_request_trigger(
                     "repo",
                     connection.scan.scanned_at.as_deref().unwrap(),
-                    &captured
+                    &captured,
+                    PullRequestClaimCapacity::Available,
                 )
                 .unwrap()
                 .is_none()
@@ -824,6 +917,7 @@ mod tests {
             &grant.config,
             &grant.plan_digest,
             &grant.actor,
+            grant.credential_revision,
             grant.posting_actor.as_ref(),
         );
         let trigger = store

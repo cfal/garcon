@@ -79,6 +79,7 @@ pub fn approved_pull_request_trigger_digest(
     config: &PullRequestTriggerConfig,
     plan_digest: &str,
     actor: &str,
+    credential_revision: Option<u64>,
     posting_actor: Option<&GhActorIdentity>,
 ) -> String {
     let identity = json!([
@@ -90,6 +91,10 @@ pub fn approved_pull_request_trigger_digest(
         plan_digest,
         actor,
     ]);
+    let identity = match credential_revision {
+        Some(revision) => json!([identity, "approving-credentials.v1", revision]),
+        None => identity,
+    };
     match posting_actor {
         Some(actor) => workflow_json_digest(json!([identity, "github-posting.v1", actor])),
         None => workflow_json_digest(identity),

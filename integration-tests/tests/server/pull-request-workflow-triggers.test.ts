@@ -1,3 +1,4 @@
+import { Database } from 'bun:sqlite';
 import { expect, test } from 'bun:test';
 import { chmod, copyFile, mkdir, symlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -42,7 +43,7 @@ async function waitFor<T>(read: () => Promise<T>, accept: (value: T) => boolean)
   }
 }
 
-test('only a newly eligible head starts its approved workflow and pause prevents further launches', async () => {
+test('newly eligible heads, interrupted claims and pause preserve exactly the admitted workflow runs', async () => {
   await withIntegrationFixture('pull-request-workflow-trigger', async fixture => {
     const { client, executionDirs, dirs } = fixture;
     const projectPath = executionDirs.project;
@@ -78,16 +79,16 @@ end }` } },
       eventInputs: { repository: 'repository', number: 'number', sha: 'observedHead' },
       filters: { skipDrafts: true, trustedAuthorsOnly: true, onlyWhenReviewRequested: false },
       debounceMinutes: 0,
-      dailyLimit: 3,
-      maxFirings: 3,
+      dailyLimit: 4,
+      maxFirings: 4,
     };
     const query = '?connectionId=' + encodeURIComponent(connection.id);
-    const status = () => client.get<PullRequestTriggerResponse>(triggers + query);
-    const list = () => client.get<PullRequestBrowserList>(browser + '/list' + query);
-    const runs = () => client.get<WorkflowRunsResponse>(workflows + '/runs?origin=pullRequest');
+    const status = () => fixture.client.get<PullRequestTriggerResponse>(triggers + query);
+    const list = () => fixture.client.get<PullRequestBrowserList>(browser + '/list' + query);
+    const runs = () => fixture.client.get<WorkflowRunsResponse>(workflows + '/runs?origin=pullRequest');
     const scan = async () => {
       const before = (await list()).connection.scan.scannedAt;
-      await client.post(browser + '/scan', { connectionId: connection.id });
+      await fixture.client.post(browser + '/scan', { connectionId: connection.id });
       return waitFor(list, snapshot => snapshot.connection.scan.scannedAt !== before);
     };
     expect(await status()).toEqual({ trigger: null });
@@ -102,7 +103,7 @@ end }` } },
       config, configDigest: preview.configDigest,
     });
     if (!trigger) throw new Error('Missing approved trigger');
-    expect(trigger).toMatchObject({ enabled: true, baselineEstablished: false, remainingFirings: 3 });
+    expect(trigger).toMatchObject({ enabled: true, baselineEstablished: false, remainingFirings: 4 });
     await waitFor(status, response => response.trigger?.baselineEstablished === true);
     expect((await runs()).runs).toEqual([]);
     expect((await client.listChats()).sessions).toEqual([]);
@@ -124,20 +125,56 @@ end }` } },
       .trim().split('\n').map(line => JSON.parse(line));
     expect(await effects()).toEqual([data]);
     await waitFor(status, response => response.trigger?.pendingClaim === false);
-    expect((await status()).trigger?.remainingFirings).toBe(2);
+    expect((await status()).trigger?.remainingFirings).toBe(3);
     await scan();
 
-    expect(await client.post(triggers + '/pause', {
-      triggerId: trigger.id, expectedGeneration: trigger.generation,
-    })).toMatchObject({ trigger: { enabled: false, remainingFirings: 2 } });
-    await seed(false, 'b'.repeat(40));
+    await fixture.crashAndRestartGarcon({
+      beforeStart: async () => {
+        using db = new Database(join(dirs.workspace, 'pull-request-reviews.sqlite'), { readwrite: true });
+        const change = db.run("UPDATE pr_workflow_claims SET state = 'claimed', run_id = NULL WHERE trigger_id = ? AND run_id = ?", [trigger.id, run.runId]);
+        expect(change.changes).toBe(1);
+      },
+    });
     await scan();
+    await waitFor(status, response => response.trigger?.pendingClaim === false);
     expect((await runs()).runs.map(item => item.runId)).toEqual([run.runId]);
     expect(await effects()).toEqual([data]);
+
+    const interruptedHead = 'b'.repeat(40);
+    await fixture.crashAndRestartGarcon({
+      beforeStart: async () => {
+        using db = new Database(join(dirs.workspace, 'pull-request-reviews.sqlite'), { readwrite: true });
+        db.run(`INSERT INTO pr_workflow_claims (id, trigger_id, generation, number, head_sha, claimed_at_ms, state)
+          VALUES (?, ?, ?, 7, ?, ?, 'claimed')`, [crypto.randomUUID(), trigger.id, trigger.generation, interruptedHead, Date.now()]);
+        await seed(false, interruptedHead);
+      },
+    });
+    await scan();
+    await waitFor(status, response => response.trigger?.pendingClaim === false);
+    expect((await runs()).runs.map(item => item.runId)).toEqual([run.runId]);
+    expect(await effects()).toEqual([data]);
+    expect((await status()).trigger?.remainingFirings).toBe(2);
+
+    const nextHead = 'c'.repeat(40);
+    await seed(false, nextHead);
+    await scan();
+    const fired = await waitFor(runs, response => response.runs.length === 2);
+    const next = fired.runs.find(item => item.runId !== run.runId);
+    if (!next) throw new Error('Missing next eligible head');
+    expect((await waitForRunDetail(fixture, next.runId, view => view.run.status === 'completed')).inputs)
+      .toEqual({ ...data, sha: nextHead });
+    await waitFor(status, response => response.trigger?.pendingClaim === false);
+    expect(await fixture.client.post(triggers + '/pause', {
+      triggerId: trigger.id, expectedGeneration: trigger.generation,
+    })).toMatchObject({ trigger: { enabled: false, remainingFirings: 1 } });
+    await seed(false, 'd'.repeat(40));
+    await scan();
+    expect((await runs()).runs.map(item => item.runId).sort()).toEqual([run.runId, next.runId].sort());
+    expect(await effects()).toEqual([data, { ...data, sha: nextHead }]);
     expect(await Bun.file(join(dirs.project, 'gh-comments.json')).exists()).toBe(false);
     expect(await Bun.file(join(projectPath, 'gh-comments.json')).exists()).toBe(false);
   }, fixtureOptions);
-}, 60_000);
+}, 100_000);
 
 for (const scenario of ['unconfirmed comment', 'moved head'] as const) {
   test(`posting keeps workflow success separate from a ${scenario}`, async () => {

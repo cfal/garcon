@@ -295,8 +295,12 @@ pub(super) fn compose_features<'r>(
         })?);
     scheduled.bind_workflows(workflows);
     guard_executor_removal(chats, features, workflows, scheduled);
-    let pull_request_triggers =
-        PullRequestTriggers::new(&features.reviews(), workflows.run_service(), clock.clone());
+    let pull_request_triggers = PullRequestTriggers::new(
+        &features.reviews(),
+        workflows.run_service(),
+        clock.clone(),
+        (!config.auth_disabled).then(|| stores.auth.store.clone()),
+    );
     let executor_sockets = slots.executor_sockets.insert(Rc::new(ExecutorSockets::new({
         let manager = Rc::downgrade(chats.executors());
         move |executor_id| manager.upgrade()?.inbound_link(executor_id)

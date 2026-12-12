@@ -104,21 +104,8 @@ impl ReviewRequest {
         &self.signal
     }
 
-    pub fn browser_actor(&self) -> ExecutorResult<String> {
-        match self.context.browser_principal() {
-            Some(ServerPrincipal::Local) => Ok("browser:local".into()),
-            Some(ServerPrincipal::Authenticated { owner_key, .. }) => {
-                Ok(format!("account:{owner_key}"))
-            }
-            _ => Err(review_invalid("A browser session is required.").into()),
-        }
-    }
-
-    pub fn browser_username(&self) -> Option<&str> {
-        match self.context.browser_principal() {
-            Some(ServerPrincipal::Authenticated { username, .. }) => Some(username),
-            _ => None,
-        }
+    pub fn browser_principal(&self) -> Option<&ServerPrincipal> {
+        self.context.browser_principal()
     }
 
     pub fn assert_current(&self) -> ExecutorResult<()> {
