@@ -529,8 +529,8 @@ mod tests {
         connection: &PullRequestConnection,
         config: PullRequestTriggerConfig,
     ) -> PullRequestTriggerGrant {
-        let plan_digest = "synthetic-approved-plan".into();
-        let actor = "local-browser".into();
+        let plan_digest = "synthetic-approved-plan".to_owned();
+        let actor = "browser:local".to_owned();
         let consent_digest = approved_pull_request_trigger_digest(
             connection,
             &config,
@@ -830,7 +830,7 @@ mod tests {
         let connection = connect(&store, vec![]);
         let mut legacy = repository("repo");
         let PullRequestReviewNewChatTarget::NewChat(target) = &mut legacy.input.target;
-        target.executor_id = Some("synthetic-remote".into());
+        target.executor_id = Some("synthetic-remote".to_owned()).into();
         store
             .insert_repository(&legacy, &pending_scan(), &[])
             .unwrap();

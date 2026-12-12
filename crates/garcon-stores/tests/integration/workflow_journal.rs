@@ -1396,6 +1396,7 @@ fn v2_signal_producer(harness: &Harness) -> String {
         id: "write".into(),
         kind: WorkflowActionKind::Agent,
         prompt: Some("Emit synthetic findings.".into()),
+        source: None,
         script: None,
         settings: Default::default(),
         choices: vec![],

@@ -94,10 +94,13 @@ mod tests {
                 view_id: &view,
                 run_id: None,
                 at: "",
+                request_ordinal: 1,
             },
             GarconCommandDispatch::InterAgentMessage {
                 source_chat_id: chat,
                 source_view_id: &view,
+                run_id: None,
+                request_ordinal: 2,
                 request_at: "",
                 recipients: &[recipient],
                 hide_sender: false,

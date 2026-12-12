@@ -268,7 +268,7 @@ mod tests {
             json!({"availability":"available","completeness":"complete","text":"done"})
         );
         let redacted = receipt(&ledger, "chat", "turn", true, false).await.unwrap();
-        let crate::http_route_types::RouteBody::Buffered(Some(body)) = redacted.body() else {
+        let Some(body) = redacted.body() else {
             panic!("expected a JSON receipt");
         };
         let redacted: Value = garcon_js::json::from_slice(body).unwrap();
