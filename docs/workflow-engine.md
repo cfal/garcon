@@ -222,6 +222,18 @@ One live preview accepts up to 1,024 declared fork-source entries across the wor
 
 The controller stores bundles, workflow operations and accepted evidence in the private workspace file `workflow-journal.sqlite`, separate from [per-chat ledgers](transcript-ledger-v5-design.md) and search. If the journal cannot open, live routes return `503 WORKFLOW_STORAGE_UNAVAILABLE`. Deletion of resources the journal may reference is refused; ordinary chat and source simulation remain usable. Preserve the journal for recovery rather than deleting it to clear an unknown outcome.
 
+### Versioned run evidence
+
+The controller migrates the private workflow journal from SQLite schema v1 to v2 in one transaction. It checks the original schema before writing, preserves existing runs, operation identities, receipts, checkpoints, and evidence, then checks the new schema and foreign keys before committing. Existing runs have manual origin and keep their original evaluator version. An unknown schema is not rewritten. An older controller cannot reopen the migrated journal.
+
+In v2, a workflow timer records its absolute UTC deadline before waiting. It consumes an operation but no launch credit. An overdue timer can settle after a restart; duplicate wakes do not advance the journal. Stop fences pending timers. A workflow timer is part of an existing run, not a scheduled start.
+
+A successful managed agent result records `chat_id` from the confirmed attempt, alongside its exact checkpoint. Workspace calls such as listing chats record their bounded results, not a native turn reservation or a launch charge. A workspace checkpoint capture commits the original chat, view, turn, ordinal, native anchor, and ownership epoch with its result. Replay never resolves a new point from the current chat. While the run is unarchived, its checkpoint protects the captured chat and executor from deletion.
+
+The controller validates an entire producer signal batch against the pinned signal schema and live attempt before exposing it to workflow replay. A repeated key and matching data are a no-op; a conflicting key, invalid payload, or exhausted limit rejects that batch without affecting previously accepted items.
+
+Run reads report a manual, schedule, or pull-request origin. `GET /api/v1/workflows/runs` accepts `origin=manual`, `origin=schedule`, or `origin=pullRequest`; the filter applies before pagination. A trusted scheduled start identifies a published revision and UTC slot of a specific schedule. A trusted pull-request start identifies the trigger, connection, pull request, and observed head. A lost reply to either start can be reconciled with its original receipt; retrying the receipt does not grant new authority or start another run.
+
 Executors own provider sessions, files and Shell. Local is a managed worker and both remote dial directions use the [same link](executor/transport.md). A database transaction cannot atomically perform a remote effect. Simulation has no access to that dispatch path.
 
 ## Design evidence
