@@ -1,18 +1,30 @@
-use garcon_base::executor_disconnect::as_agent_call_error;
+use std::{rc::Rc, time::Duration};
+
+use garcon_agents_common::execution::runtime_events::AgentRuntimeEvent;
+use garcon_base::{executor_disconnect::as_agent_call_error, subscription::Subscription};
+use garcon_contract::chat_types::ChatMessage;
 use garcon_contract::script::{
     SCRIPT_MAX_STEP_BYTES, SCRIPT_VERSION, ScriptAnswer, ScriptCall, ScriptCallResult,
     ScriptObject, ScriptOutcome, ScriptProfile, ScriptReturn, ScriptStepReply, ScriptStepRequest,
     ScriptValue,
 };
 use garcon_interface::{
-    errors::AgentDeliveryOutcome, execution_runtime::ExecutorAvailability,
+    errors::AgentDeliveryOutcome,
+    execution_runtime::ExecutorAvailability,
+    producer::{AgentProducerEvent, AgentProducerNotificationEvent},
     resources::ExecutorCallOptions,
 };
 use garcon_link::rpc_lane::RpcLane;
 use serde_json::json;
 use tokio_util::sync::CancellationToken;
 
-use crate::{remote_fault_test, support::remote_faults::in_both_directions};
+use crate::{
+    remote_fault_test,
+    support::remote_faults::{
+        NativeProvider, assistant_row, context, in_both_directions,
+        in_both_directions_with_provider, start,
+    },
+};
 
 fn request(source: &str) -> ScriptStepRequest {
     ScriptStepRequest {
@@ -28,7 +40,20 @@ fn request(source: &str) -> ScriptStepRequest {
 
 remote_fault_test! {
 async fn step_round_trips_use_bulk_while_primary_keeps_serving() {
-    in_both_directions(async |fixture| {
+    in_both_directions_with_provider(NativeProvider::install, async |fixture, native| {
+        let integration = fixture.integration().await;
+        let context = context(&integration, &fixture.project, "script-stream").await;
+        integration.execution.start(start(context), None).await.unwrap();
+        let stream_received = Rc::new(tokio::sync::Notify::new());
+        let published = stream_received.clone();
+        let _subscription = Subscription::new(integration.producers.subscribe(Rc::new(move |event| {
+            if let AgentProducerNotificationEvent::Provider(AgentProducerEvent::Rows { rows }) = event.event
+                && rows.iter().any(|row| matches!(&row.message, ChatMessage::Assistant(message) if message.content == "streamed while waiting for Bulk"))
+            {
+                published.notify_one();
+            }
+            Ok(())
+        })));
         let mut requests = fixture.from_controller.observe("request", "script.step");
         let mut replies = fixture.from_worker.hold_bulk("result", "script.step");
         let mut first = request("return {id=chat_id(), number=args.integer}");
@@ -47,7 +72,11 @@ async fn step_round_trips_use_bulk_while_primary_keeps_serving() {
             assert_eq!(request.session.lane, RpcLane::Bulk);
             assert_eq!(request.body["integrationId"].as_str(), Some(""));
             let reply = replies.recv().await.unwrap();
-            fixture.round_trip().await;
+            native.publish(0, AgentRuntimeEvent::Rows {
+                rows: vec![assistant_row("streamed while waiting for Bulk")],
+            });
+            tokio::time::timeout(Duration::from_secs(2), stream_received.notified()).await.unwrap();
+            tokio::time::timeout(Duration::from_secs(2), fixture.round_trip()).await.unwrap();
             reply.release();
         };
         tokio::join!(call, interleave);
