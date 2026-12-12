@@ -5,14 +5,11 @@ import {
 	parseWorkspaceScriptPolicySnapshot,
 	parseScriptPermissions,
 	SCRIPT_PERMISSION_BUILT_INS,
-} from '../script-permission-parsing.js';
+} from '../script-permission-parsing.ts';
 import {
 	CLI_PERMISSION_KEYS,
 	SCRIPT_PERMISSION_KEYS,
-	type ChatScriptPolicySnapshot,
-	type ExecutorScriptPolicySnapshot,
-	type WorkspaceScriptPolicySnapshot,
-} from '../script-permissions.js';
+} from '../script-permissions.ts';
 
 const operation = { summary: 'Start a child', details: ['Executor: Synthetic host', 'Project: /fixture'] };
 const snapshot = {
@@ -28,7 +25,7 @@ const snapshot = {
 			globalValue: SCRIPT_PERMISSION_BUILT_INS[key],
 			...(key === 'read_chat' ? { constraint: 'executor-limit' } : {}),
 		},
-	])) as ChatScriptPolicySnapshot['effective'],
+	])),
 	approval: {
 		approvalId: 'approval-one',
 		allowsSession: false,
@@ -36,7 +33,7 @@ const snapshot = {
 		operation,
 	},
 	sessionGrants: [{ grantId: 'grant-one', operation }],
-} satisfies ChatScriptPolicySnapshot;
+};
 
 test('preserves exact controller identity, rule constraints, and resolved operation presentation', () => {
 	expect(parseChatScriptPolicySnapshot(snapshot)).toEqual(snapshot);
@@ -52,7 +49,7 @@ test('decodes CAS settings snapshots without accepting legacy or extra grant fie
 		localScriptLimits: { allowWorkspaceReads: false },
 		cliDefaults: { rules: { chat_metadata: 'allow' }, scope: 'this-executor' },
 		policyRevision: 'revision-2',
-	} satisfies WorkspaceScriptPolicySnapshot;
+	};
 	const executor = {
 		executorId: '3502b645-222b-49d2-ac39-1c91f9fb1174',
 		scriptLimits: { allowWorkspaceReads: false },
@@ -60,12 +57,11 @@ test('decodes CAS settings snapshots without accepting legacy or extra grant fie
 		effectiveCliPermissions: {
 			allowsManagement: false,
 			scope: 'this-executor',
-			rules: Object.fromEntries(CLI_PERMISSION_KEYS.map((key) => [key, 'deny'])) as
-				ExecutorScriptPolicySnapshot['effectiveCliPermissions']['rules'],
+			rules: Object.fromEntries(CLI_PERMISSION_KEYS.map((key) => [key, 'deny'])),
 		},
 		allowExecutorManagement: true,
 		policyRevision: 'revision-3',
-	} satisfies ExecutorScriptPolicySnapshot;
+	};
 	expect(parseWorkspaceScriptPolicySnapshot(workspace)).toEqual(workspace);
 	expect(parseExecutorScriptPolicySnapshot(executor)).toEqual(executor);
 	expect(parseWorkspaceScriptPolicySnapshot({
