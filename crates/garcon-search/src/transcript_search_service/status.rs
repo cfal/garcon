@@ -198,6 +198,13 @@ impl TranscriptSearchService {
         status.counts_dirty = false;
     }
 
+    pub(super) fn forget_index_counts(&self) {
+        let mut status = self.status.borrow_mut();
+        status.counts = empty_counts();
+        status.counts_dirty = false;
+        status.counts_revision = status.counts_revision.wrapping_add(1);
+    }
+
     pub(super) fn clear_counts_retry(&self) {
         let mut status = self.status.borrow_mut();
         status.retry_step = 0;
@@ -223,6 +230,11 @@ impl TranscriptSearchService {
     }
 
     pub(super) fn note_status(self: &Rc<Self>) {
+        if self.recreation_pending.get() {
+            self.status.borrow_mut().dirty = false;
+            self.publish_status();
+            return;
+        }
         let refresh = {
             let mut status = self.status.borrow_mut();
             status.dirty = true;
@@ -283,9 +295,18 @@ impl TranscriptSearchService {
         loop {
             if life.is_cancelled() {
                 self.status.borrow_mut().active = false;
-                if !self.closed.get() {
+                if !self.sealed.is_cancelled() {
                     self.note_status();
                 }
+                return;
+            }
+            if self.recreation_pending.get() {
+                {
+                    let mut status = self.status.borrow_mut();
+                    status.active = false;
+                    status.dirty = false;
+                }
+                self.publish_status();
                 return;
             }
             let snapshot = {
@@ -299,12 +320,15 @@ impl TranscriptSearchService {
                 let event = tokio::select! { biased;
                     () = life.cancelled() => {
                         self.status.borrow_mut().active = false;
-                        if !self.closed.get() { self.note_status(); }
+                        if !self.sealed.is_cancelled() { self.note_status(); }
                         return;
                     }
                     reply = self.read_status_snapshot() => reply,
                 };
                 test_fault::maybe_panic("search.status_refresh");
+                if self.recreation_pending.get() {
+                    continue;
+                }
                 let Ok(IndexerEvent::Status { counts }) = event else {
                     self.status.borrow_mut().active = false;
                     self.schedule_retry();
@@ -364,7 +388,7 @@ impl TranscriptSearchService {
         });
     }
 
-    fn publish_status(self: &Rc<Self>) {
+    pub(super) fn publish_status(self: &Rc<Self>) {
         let immediate = {
             let mut status = self.status.borrow_mut();
             let ingest = self.ingest.borrow();
@@ -418,13 +442,16 @@ impl TranscriptSearchService {
 
     fn phase(&self, status: &Status, jobs: usize) -> TranscriptSearchPhase {
         use TranscriptSearchPhase::*;
-        if self.closed.get() || (!self.enabled.get() && self.phase_override.get().is_none()) {
+        if self.sealed.is_cancelled()
+            || (!self.enabled.get() && self.phase_override.get().is_none())
+        {
             return Disabled;
         }
         if let Some(phase) = self.phase_override.get() {
             return phase;
         }
-        if self.indexer.worker().is_none()
+        if self.recreation_pending.get()
+            || self.indexer.worker().is_none()
             || self
                 .readers
                 .slots
@@ -450,7 +477,7 @@ impl TranscriptSearchService {
     fn schedule_emit(self: &Rc<Self>) {
         let timer = {
             let mut status = self.status.borrow_mut();
-            if status.emit.is_some() || self.closed.get() {
+            if status.emit.is_some() || self.sealed.is_cancelled() {
                 return;
             }
             let timer = CancellationToken::new();

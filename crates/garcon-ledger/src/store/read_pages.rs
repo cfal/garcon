@@ -1,4 +1,7 @@
-use std::future::{Future, ready};
+use std::{
+    future::{Future, ready},
+    ops::ControlFlow,
+};
 
 use futures::{Stream, TryStreamExt, stream::try_unfold};
 use garcon_base::{errors::error_metadata, event_loop::yield_to_event_loop};
@@ -7,8 +10,11 @@ use rusqlite::{Connection, params};
 
 use crate::{
     codec::{StoredLedgerRow, decode_stored_ledger_row},
+    connection_entry::LedgerDatabase,
     contracts::{LedgerRow, TranscriptViewId},
+    directories::LedgerFormat,
     errors::{LedgerError, UNDECODABLE_LEDGER_ROW, UndecodableLedgerRowError},
+    ledger_v4::ViewRows,
     sqlite_operations::{LedgerResult, as_error, bind_ordinal, read_stored_row},
     staging_views::{BoundedPage, read_bounded_page, read_bounded_stored_page},
 };
@@ -46,6 +52,16 @@ impl TranscriptLedgerStore {
         validate_replay_cursor(after)?;
         self.read(chat_id, |entry| {
             assert_current(entry, view_id)?;
+            if entry.format == LedgerFormat::V4 {
+                return read_v4_rows(
+                    &entry.db,
+                    view_id,
+                    after,
+                    u64::MAX,
+                    kind,
+                    RowBudget::default(),
+                );
+            }
             let sql = format!(
                 "SELECT {STORED_COLUMNS} FROM transcript_rows
                  WHERE view_id = ? AND ordinal > ? AND (? IS NULL OR kind = ?) ORDER BY ordinal"
@@ -95,10 +111,8 @@ impl TranscriptLedgerStore {
             Ok(entry.next_ordinal - 1)
         })?;
         #[cfg(feature = "test-support")]
-        let mut observer = crate::storage_gate::tail_scan(
-            chat_id,
-            std::path::Path::new(&self.state.borrow().connections.root_directory),
-        );
+        let mut observer =
+            crate::storage_gate::tail_scan(chat_id, &self.ledger_chat_directory(chat_id));
         while after < through {
             #[cfg(feature = "test-support")]
             let mut first_page = None;
@@ -106,7 +120,7 @@ impl TranscriptLedgerStore {
                 assert_current(entry, view_id)?;
                 #[cfg(feature = "test-support")]
                 let started = observer.as_mut().and_then(|probe| probe.start_page(after));
-                let page = read_bounded_page(&entry.db, view_id, after, through)?;
+                let page = read_bounded_page(entry.database(), view_id, after, through)?;
                 #[cfg(feature = "test-support")]
                 if let Some((started, entered_on_loop)) = started
                     && let Some(last) = page.rows.last()
@@ -198,6 +212,20 @@ impl TranscriptLedgerStore {
                     "Transcript replay watermark is ahead of the current view",
                 ));
             }
+            if entry.format == LedgerFormat::V4 {
+                return read_v4_rows(
+                    &entry.db,
+                    view_id,
+                    after,
+                    through,
+                    None,
+                    RowBudget {
+                        limit: Some(limit),
+                        payload_bytes,
+                        ..RowBudget::default()
+                    },
+                );
+            }
             let sql = format!(
                 "SELECT {STORED_COLUMNS} FROM transcript_rows
                 WHERE view_id = ? AND ordinal > ? AND ordinal <= ? ORDER BY ordinal LIMIT ?"
@@ -215,10 +243,7 @@ impl TranscriptLedgerStore {
             )
         })?;
         #[cfg(feature = "test-support")]
-        crate::storage_gate::replayed(
-            rows.len(),
-            std::path::Path::new(&self.state.borrow().connections.root_directory),
-        );
+        crate::storage_gate::replayed(rows.len(), &self.ledger_chat_directory(chat_id));
         Ok(rows)
     }
 
@@ -231,6 +256,16 @@ impl TranscriptLedgerStore {
     ) -> LedgerResult<Vec<LedgerRow>> {
         self.read(chat_id, |entry| {
             assert_current(entry, view_id)?;
+            if entry.format == LedgerFormat::V4 {
+                let mut notices = Vec::new();
+                if let Some(view) = ViewRows::open(&entry.db, view_id.as_str())? {
+                    view.ascending_kind(after, through, "notice", &mut |row| {
+                        notices.push(decode_stored_ledger_row(&row)?);
+                        Ok(())
+                    })?;
+                }
+                return Ok(notices);
+            }
             let sql = format!(
                 "SELECT {STORED_COLUMNS} FROM transcript_rows
                 WHERE view_id = ? AND ordinal > ? AND ordinal <= ? AND kind = 'notice' ORDER BY ordinal"
@@ -311,7 +346,12 @@ impl TranscriptLedgerStore {
         watermark: &'a TranscriptWatermark,
         from: u64,
         signal: Option<TranscriptReadSignal<'a>>,
-        read_page: fn(&Connection, &TranscriptViewId, u64, u64) -> LedgerResult<BoundedPage<Row>>,
+        read_page: fn(
+            LedgerDatabase<'_>,
+            &TranscriptViewId,
+            u64,
+            u64,
+        ) -> LedgerResult<BoundedPage<Row>>,
         ordinal: fn(&Row) -> u64,
     ) -> impl Stream<Item = LedgerResult<Vec<Row>>> + 'a {
         try_unfold(None::<(u64, bool)>, move |prior| async move {
@@ -338,7 +378,12 @@ impl TranscriptLedgerStore {
             check_signal()?;
             let page = self.read(chat_id, |entry| {
                 assert_current(entry, &watermark.view_id)?;
-                read_page(&entry.db, &watermark.view_id, after, watermark.ordinal)
+                read_page(
+                    entry.database(),
+                    &watermark.view_id,
+                    after,
+                    watermark.ordinal,
+                )
             })?;
             let next = page.rows.last().map_or(after, ordinal);
             Ok(Some((page.rows, Some((next, page.exhausted)))))
@@ -370,23 +415,65 @@ fn read_rows_with_budget(
     payload_bytes: Option<usize>,
 ) -> LedgerResult<Vec<LedgerRow>> {
     let mut statement = db.prepare_cached(sql).map_err(as_error)?;
-    let mut result = Vec::new();
-    let mut bytes = 0_usize;
+    let mut budget = RowBudget {
+        payload_bytes,
+        ..RowBudget::default()
+    };
     for row in statement
         .query_map(args, read_stored_row)
         .map_err(as_error)?
     {
-        let row = row.map_err(as_error)?;
-        bytes = bytes.saturating_add(row.payload_json.len());
-        if !result.is_empty() && payload_bytes.is_some_and(|limit| bytes > limit) {
-            break;
-        }
-        result.push(decode_stored_ledger_row(&row)?);
-        if payload_bytes.is_some_and(|limit| bytes >= limit) {
+        if budget.accept(row.map_err(as_error)?)?.is_break() {
             break;
         }
     }
-    Ok(result)
+    Ok(budget.rows)
+}
+
+pub(super) fn read_v4_rows(
+    db: &Connection,
+    view_id: &TranscriptViewId,
+    after: u64,
+    through: u64,
+    kind: Option<&str>,
+    mut budget: RowBudget,
+) -> LedgerResult<Vec<LedgerRow>> {
+    if let Some(view) = ViewRows::open(db, view_id.as_str())? {
+        view.ascending_page_rows(after, through, &mut |row| {
+            if kind.is_some_and(|kind| row.kind != kind) {
+                return Ok(ControlFlow::Continue(None));
+            }
+            let flow = budget.accept(row)?;
+            Ok(flow.map_continue(|()| budget.payload_bytes.map(|limit| limit - budget.bytes)))
+        })?;
+    }
+    Ok(budget.rows)
+}
+
+#[derive(Default)]
+pub(super) struct RowBudget {
+    rows: Vec<LedgerRow>,
+    bytes: usize,
+    limit: Option<u64>,
+    payload_bytes: Option<usize>,
+}
+
+impl RowBudget {
+    fn accept(&mut self, row: StoredLedgerRow) -> LedgerResult<ControlFlow<()>> {
+        self.bytes = self.bytes.saturating_add(row.payload_json.len());
+        if !self.rows.is_empty() && self.payload_bytes.is_some_and(|limit| self.bytes > limit) {
+            return Ok(ControlFlow::Break(()));
+        }
+        self.rows.push(decode_stored_ledger_row(&row)?);
+        if self.payload_bytes.is_some_and(|limit| self.bytes >= limit)
+            || self
+                .limit
+                .is_some_and(|limit| self.rows.len() as u64 >= limit)
+        {
+            return Ok(ControlFlow::Break(()));
+        }
+        Ok(ControlFlow::Continue(()))
+    }
 }
 
 #[cfg(test)]

@@ -20,7 +20,7 @@ const CACHE: usize = 10;
 const CHATS: usize = 25;
 const WAIT: Duration = Duration::from_secs(10);
 
-fn assistant(content: &str) -> AgentProducerEvent {
+pub(super) fn assistant(content: &str) -> AgentProducerEvent {
     AgentProducerEvent::Rows {
         rows: vec![AgentProducedRow {
             message: ChatMessage::Assistant(AssistantMessage {

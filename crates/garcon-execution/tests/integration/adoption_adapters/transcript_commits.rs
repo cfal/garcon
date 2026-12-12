@@ -57,7 +57,7 @@ async fn an_abandoned_run_delivers_transcript_unavailable_to_failure_listeners()
         }));
         let lease = ledger.open_producer(CHAT, "test").unwrap();
         ledger.begin_run(CHAT, Some(RUN)).unwrap();
-        let db = rusqlite::Connection::open(root.path().join(CHAT).join("ledger.sqlite")).unwrap();
+        let db = rusqlite::Connection::open(root.path().join(CHAT).join("ledger-v4.sqlite")).unwrap();
         db.execute_batch("CREATE TRIGGER abort_terminal BEFORE INSERT ON transcript_rows
             WHEN NEW.kind = 'run-ended' BEGIN SELECT RAISE(ABORT, 'synthetic terminal failure'); END").unwrap();
         assert!(matches!(ledger.interrupt_run(CHAT).unwrap_err().downcast_ref(), Some(garcon_ledger::errors::LedgerError::Fenced { .. })));

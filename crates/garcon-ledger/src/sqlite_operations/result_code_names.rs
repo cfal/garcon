@@ -1,6 +1,6 @@
 use rusqlite::ffi;
 
-pub(super) fn sqlite_code_name(code: i32) -> Option<&'static str> {
+pub(crate) fn sqlite_code_name(code: i32) -> Option<&'static str> {
     macro_rules! names {
         ($($name:ident),* $(,)?) => {
             match code {

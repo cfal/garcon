@@ -7,6 +7,7 @@ import { assistantContents } from '../../support/chat-assertions.js';
 import { chatCompletionsText, chatCompletionsToolUse } from '../../support/fake-chat-completions-model.js';
 import { withIntegrationFixture, type IntegrationFixture } from '../../support/integration-fixture.js';
 import { expectFinished, LIVE_TURN_TIMEOUT_MS } from '../../support/live-agent.js';
+import { workspaceLedgerFile } from '../../support/ledger-v4.js';
 import { rejectionOf } from '../../support/promise-assertions.js';
 import { scriptedPiRunRequest, scriptedPiStartRequest, startScriptedPiTestEnvironment } from '../../support/scripted-pi.js';
 
@@ -14,9 +15,9 @@ const FIRST_INPUT = 'Synthetic initial Pi ledger input';
 const RESUME_INPUT = 'Synthetic resumed Pi ledger input';
 const STEER_INPUT = 'Synthetic Pi ledger steer';
 const SQL = `
-  SELECT r.ordinal, r.kind, r.client_message_id AS clientMessageId, r.payload_json AS payloadJson
-  FROM transcript_rows AS r JOIN transcript_views AS v ON r.view_id = v.view_id
-  WHERE v.status = 'current' ORDER BY r.ordinal
+  SELECT r.id & 4294967295 AS ordinal, r.kind, r.client_message_id AS clientMessageId, r.payload_json AS payloadJson
+  FROM transcript_rows AS r JOIN transcript_views AS v ON (r.id >> 32) = v.view_seq
+  WHERE v.status = 'current' ORDER BY r.id
 `;
 
 interface StoredRow {
@@ -34,7 +35,7 @@ interface Observation {
 }
 
 function ledgerPath(fixture: IntegrationFixture, chatId: string): string {
-  return join(fixture.dirs.workspace, 'transcript-ledgers', chatId, 'ledger.sqlite');
+  return workspaceLedgerFile(fixture.dirs.workspace, chatId);
 }
 
 function readRows(fixture: IntegrationFixture, chatId: string): StoredRow[] {

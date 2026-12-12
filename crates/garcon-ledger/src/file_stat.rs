@@ -1,10 +1,43 @@
 use std::{fs, io, path::Path};
 
-use garcon_base::errors::{ErrorInput, has_node_error_code};
+use garcon_base::{
+    errors::{ErrorInput, has_node_error_code},
+    private_file,
+};
 
 pub(crate) fn stat_size_if_exists(path: impl AsRef<Path>) -> io::Result<Option<u64>> {
     let path = path.as_ref();
     optional_stat(path, fs::metadata(path)).map(|metadata| metadata.map(|metadata| metadata.len()))
+}
+
+pub(crate) enum RegularFileProbe {
+    Missing,
+    Regular(u64),
+    NotRegular,
+}
+
+pub(crate) fn probe_regular_file(path: &Path) -> io::Result<RegularFileProbe> {
+    Ok(match optional_stat(path, fs::symlink_metadata(path))? {
+        None => RegularFileProbe::Missing,
+        Some(metadata) if private_file::is_regular_file(&metadata) => {
+            RegularFileProbe::Regular(metadata.len())
+        }
+        Some(_) => RegularFileProbe::NotRegular,
+    })
+}
+
+pub(crate) fn not_a_regular_file() -> io::Error {
+    io::Error::new(
+        io::ErrorKind::InvalidData,
+        "Transcript ledger path is not a regular file",
+    )
+}
+
+pub(crate) fn require_regular_file(metadata: &fs::Metadata) -> io::Result<()> {
+    if !private_file::is_regular_file(metadata) {
+        return Err(not_a_regular_file());
+    }
+    Ok(())
 }
 
 fn optional_stat(

@@ -12,13 +12,13 @@ use tokio::sync::Notify;
 use crate::{
     contracts::{LedgerRowDraft, TranscriptViewId},
     errors::{LedgerError, transcript_failure_metadata},
-    sqlite_operations::{LedgerResult, as_error, bind_ordinal},
+    ledger_v4,
+    sqlite_operations::{LedgerResult, as_error, bind_ordinal, run_transaction},
     store::TranscriptLedgerStore,
 };
 
 pub(super) const BULK_WRITE_ROWS: usize = 500;
 pub(super) const BULK_WRITE_BYTES: usize = 2 * 1024 * 1024;
-pub(super) const BULK_DELETE_ROWS: usize = 2000;
 
 #[derive(Default)]
 pub(crate) struct StagingViews {
@@ -108,21 +108,25 @@ impl StagingViews {
         created_at: &str,
     ) -> LedgerResult<()> {
         store.write(chat_id, |entry| {
-            entry
-                .db
-                .prepare_cached(
-                    "
+            run_transaction(&entry.db, || {
+                entry
+                    .db
+                    .prepare_cached(
+                        "
         INSERT INTO transcript_views(view_id, status, created_at, content_start_ordinal)
         VALUES (?, 'staging', ?, ?)
       ",
-                )
-                .map_err(as_error)?
-                .execute(params![
-                    view_id.as_str(),
-                    created_at,
-                    bind_ordinal(content_start_ordinal)
-                ])
-                .map_err(as_error)?;
+                    )
+                    .map_err(as_error)?
+                    .execute(params![
+                        view_id.as_str(),
+                        created_at,
+                        bind_ordinal(content_start_ordinal)
+                    ])
+                    .map_err(as_error)?;
+                ledger_v4::require_unoccupied_view(&entry.db, view_id.as_str())?;
+                Ok(())
+            })?;
             TranscriptLedgerStore::record_checkpoint_commit(entry, || 0);
             Ok(())
         })?;
@@ -246,12 +250,11 @@ mod tests {
                     .unwrap();
                 drop(pin);
                 let empty = notice(String::new());
-                let overhead = garcon_js::utf16::len(
-                    &encode_draft(&empty, &mut HashSet::new())
-                        .unwrap()
-                        .encoded
-                        .payload_json,
-                );
+                let overhead = encode_draft(&empty, &mut HashSet::new())
+                    .unwrap()
+                    .encoded
+                    .payload_json
+                    .len();
                 let half_budget = notice("x".repeat(BULK_WRITE_BYTES / 2 - overhead));
                 let rows = [half_budget.clone(), half_budget, notice("next".into())];
                 let mut staging = std::pin::pin!(store.stage_view_for_test(
@@ -264,14 +267,10 @@ mod tests {
                 ));
                 assert!(futures::poll!(staging.as_mut()).is_pending());
                 let committed = || -> i64 {
-                    Connection::open(workspace.path().join("chat/ledger.sqlite"))
-                        .unwrap()
-                        .query_row(
-                            "SELECT count(*) FROM transcript_rows WHERE view_id = 'staging'",
-                            [],
-                            |row| row.get(0),
-                        )
-                        .unwrap()
+                    crate::ledger_v4::test_support::view_row_count(
+                        &Connection::open(workspace.path().join("chat/ledger-v4.sqlite")).unwrap(),
+                        "staging",
+                    )
                 };
                 let pin = store.pin_chat_for_test("chat").await.unwrap();
                 assert_eq!(committed(), 2);

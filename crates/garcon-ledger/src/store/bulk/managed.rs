@@ -1,5 +1,3 @@
-use std::collections::HashSet;
-
 use garcon_base::{
     event_loop::yield_to_event_loop,
     panic_containment::{contain_sync, test_fault},
@@ -9,10 +7,11 @@ use crate::{
     blocking_store::OpenFailure,
     connection_entry::ConnectionEntry,
     connection_setup::{rehydrate_checked_out_connection, restore_checked_out_writer},
-    failure_fences::{ReadFence, StagedWriteError, staged_write_error},
+    failure_fences::{StagedWriteError, staged_write_error},
     fault_points,
+    ledger_v4::{corrupt_storage, validated_next_ordinal},
     sqlite_operations::{run_transaction, with_warm_writer_io},
-    staging_views::{Batch, delete_staging_batch, warn_staging_cleanup_deferred},
+    staging_views::{Batches, delete_staging_batch, warn_staging_cleanup_deferred},
 };
 
 use super::{
@@ -150,7 +149,7 @@ impl Stage {
                         fault_points::DELETE_STAGING_BATCH,
                         &entry.directory,
                     );
-                    delete_staging_batch(&entry.db, view)
+                    delete_staging_batch(entry.database(), view)
                 })
                 .await?;
             if result.unwrap_or(true) {
@@ -166,15 +165,24 @@ impl Stage {
         signal: Option<TranscriptReadSignal<'_>>,
         check: &impl Fn() -> LedgerResult<()>,
     ) -> LedgerResult<ResendCache> {
-        let mut client_ids = HashSet::new();
-        let mut cursor = 0;
+        let mut batches = Batches::new(rows);
         let mut resend = ResendCache::new_view(&self.view.view_id);
-        while cursor < rows.len() {
+        let staged_next_ordinal = rows.len() as u64 + 1;
+        while batches.has_more() {
             check_work(signal, check)?;
-            let batch = Batch::encode(&self.view.view_id, rows, &mut cursor, &mut client_ids)?;
+            let batch = batches.encode(&self.view.view_id)?;
+            let last = !batches.has_more();
             resend = self
                 .run_batch(signal, check, move |entry, view| {
-                    batch.insert(&entry.db, view, resend)
+                    let inserted = batch.insert(entry.database(), view, resend)?;
+                    if last
+                        && validated_next_ordinal(&entry.db, view.as_str())? != staged_next_ordinal
+                    {
+                        return Err(corrupt_storage(
+                            "A staged transcript view does not end where its batches did",
+                        ));
+                    }
+                    Ok(inserted)
                 })
                 .await?
                 .ok_or_else(|| self.abandoned())?;
@@ -241,17 +249,14 @@ impl Stage {
                 }),
                 Err(report) => {
                     report.log(&*LOGGER, "Ledger staging batch panicked");
-                    Err(StagedWriteError::Storage {
-                        cause: OpenFailure::capture("Transcript staging batch panicked".into()),
-                        read: ReadFence::SameCause,
-                    })
+                    Err(StagedWriteError::same_cause(OpenFailure::capture(
+                        "Transcript staging batch panicked".into(),
+                    )))
                 }
             };
+            entry.refresh_freelist();
             let restored =
-                restore_checked_out_writer(&entry.db).map_err(|cause| StagedWriteError::Storage {
-                    cause,
-                    read: ReadFence::SameCause,
-                });
+                restore_checked_out_writer(&entry.db).map_err(StagedWriteError::same_cause);
             (entry, restored.and(result))
         });
         store
@@ -265,13 +270,7 @@ impl Stage {
                             let mut due = None;
                             let result = result.map(|(value, committed_bytes)| {
                                 if let Some(bytes) = committed_bytes {
-                                    TranscriptLedgerStore::record_checkpoint_commit(
-                                        &mut entry,
-                                        || bytes,
-                                    );
-                                    if store.require_staging_authority(&key).is_ok() {
-                                        due = store.take_due_checkpoint(&mut entry);
-                                    }
+                                    due = store.checked_out_commit(&key, &mut entry, bytes);
                                 }
                                 value
                             });
@@ -279,7 +278,7 @@ impl Stage {
                             store.schedule_passive_checkpoint(due);
                             Ok(Some(value))
                         }
-                        Err(error) => store.finish_return_lost(ticket, error).map(|()| None),
+                        Err(error) => store.finish_return_lost(ticket, error),
                     }
                 }
             })
@@ -348,11 +347,10 @@ impl TranscriptLedgerStore {
         if self.current_view_for_pin(key, &pin)?.is_some() {
             drop(pin);
             if small {
-                let mut cursor = 0;
-                let mut ids = HashSet::new();
-                while cursor < input.rows.len() {
-                    Batch::encode(&requested_view, input.rows, &mut cursor, &mut ids)?;
-                    if cursor < input.rows.len() {
+                let mut batches = Batches::new(input.rows);
+                while batches.has_more() {
+                    batches.encode(&requested_view)?;
+                    if batches.has_more() {
                         yield_to_event_loop().await;
                         check_work(signal, &check)?;
                         self.require_staging_authority(key)?;
@@ -398,6 +396,7 @@ impl TranscriptLedgerStore {
             })?;
             entry.current = Some(promoted.clone());
             entry.next_ordinal = input.rows.len() as u64 + 1;
+            entry.refresh_maintenance();
             *entry.memory.resend.get_mut() = resend;
             Self::record_checkpoint_commit(entry, || 0);
             Ok(())
@@ -416,7 +415,7 @@ impl TranscriptLedgerStore {
     ) -> LedgerResult<ManagedStagedView> {
         validate_content_start_ordinal(input.content_start_ordinal, input.rows.len())?;
         self.require_staging_authority(key)?;
-        let pin = until_cancelled(signal, self.probe_existing_pinned(key))
+        let pin = until_cancelled(signal, self.probe_existing_writable_pinned(key))
             .await?
             .ok_or_else(|| LedgerError::ViewNotInitialized {
                 chat_id: key.chat_id().into(),

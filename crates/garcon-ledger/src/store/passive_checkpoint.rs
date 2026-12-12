@@ -279,6 +279,17 @@ impl TranscriptLedgerStore {
         }
     }
 
+    pub(super) fn checked_out_commit(
+        &self,
+        key: &LedgerKey,
+        entry: &mut ConnectionEntry,
+        bytes: usize,
+    ) -> Option<DueCheckpoint> {
+        Self::record_checkpoint_commit(entry, || bytes);
+        self.require_staging_authority(key).ok()?;
+        self.take_due_checkpoint(entry)
+    }
+
     pub(super) fn take_due_checkpoint(&self, entry: &mut ConnectionEntry) -> Option<DueCheckpoint> {
         let memory = &mut entry.memory;
         let key = memory.checkpoint_key.as_ref()?;
@@ -290,7 +301,7 @@ impl TranscriptLedgerStore {
             memory.bytes_since_checkpoint = 0;
             return Some(DueCheckpoint {
                 key: key.clone(),
-                path: Path::new(&entry.directory).join("ledger.sqlite"),
+                path: entry.database_path(),
             });
         }
         None

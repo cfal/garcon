@@ -1,8 +1,8 @@
 use std::{collections::HashSet, marker::PhantomData};
 
 use crate::{
-    blocking_store::CloseOutcome, connection_entry::ConnectionCloseAttempt, errors::LedgerError,
-    failure_fences::StagedWriteError,
+    blocking_store::CloseOutcome, connection_entry::ConnectionCloseAttempt,
+    directories::LedgerFormat, errors::LedgerError, failure_fences::StagedWriteError,
 };
 use garcon_base::log::Logger;
 use tokio_util::task::TaskTracker;
@@ -25,11 +25,13 @@ pub(in crate::store) enum CheckoutReason {
     Delete,
     HandoffFull,
     StageBatch,
+    Maintain,
+    Migrate,
 }
 
 impl CheckoutReason {
     fn returns_writer(self) -> bool {
-        matches!(self, Self::HandoffFull | Self::StageBatch)
+        matches!(self, Self::HandoffFull | Self::StageBatch | Self::Maintain)
     }
 }
 
@@ -192,14 +194,20 @@ impl TranscriptLedgerStore {
         let cache = &state.connections;
         let residency = &cache.residency;
         residency.require_admitting().ok()?;
-        let mut idle = cache
-            .entries
-            .keys()
-            .filter_map(|id| residency.slots.get(id.as_str()))
-            .filter(|slot| cache.is_idle(slot));
-        let first = idle.next()?;
-        idle.nth(cache.cache_size - 1)?;
-        Some(first.key.clone())
+        let idle = || {
+            cache.entries.iter().filter_map(|(id, entry)| {
+                residency
+                    .slots
+                    .get(id.as_str())
+                    .filter(|slot| cache.is_idle(slot))
+                    .map(|slot| (slot, id, entry))
+            })
+        };
+        idle().nth(cache.cache_size)?;
+        let (slot, _, _) = idle()
+            .find(|(_, id, entry)| !maintainable(&state, id, entry))
+            .or_else(|| idle().next())?;
+        Some(slot.key.clone())
     }
 
     pub(in crate::store) async fn wait_for_idle_trim(&self) {
@@ -223,6 +231,74 @@ impl TranscriptLedgerStore {
             .residency
             .start_checkout(key, CheckoutReason::EvictIdle)
             .map(Some)
+    }
+
+    pub(in crate::store) fn maintenance_candidate(
+        &self,
+        now: tokio::time::Instant,
+        idle_delay: std::time::Duration,
+    ) -> Result<LedgerKey, Option<tokio::time::Instant>> {
+        let state = self.state.borrow();
+        let cache = &state.connections;
+        if cache.residency.require_admitting().is_err() {
+            return Err(None);
+        }
+        let mut wake: Option<tokio::time::Instant> = None;
+        for (chat_id, entry) in &cache.entries {
+            if !maintainable(&state, chat_id, entry) {
+                continue;
+            }
+            let Some(slot) = cache.residency.slots.get(chat_id.as_str()) else {
+                continue;
+            };
+            if !cache.is_idle(slot) {
+                continue;
+            }
+            let quiet_since = entry.memory.maintenance.last_used.max(slot.idle_since());
+            let ready = quiet_since.map_or(now, |since| since + idle_delay);
+            if ready <= now {
+                return Ok(slot.key.clone());
+            }
+            wake = Some(wake.map_or(ready, |earliest| earliest.min(ready)));
+        }
+        Err(wake)
+    }
+
+    pub(in crate::store) fn try_begin_maintenance_checkout(
+        &self,
+        key: &LedgerKey,
+    ) -> LedgerResult<Option<CheckoutTicket>> {
+        let mut state = self.state.borrow_mut();
+        let ready = state
+            .connections
+            .entries
+            .get(key.chat_id())
+            .is_some_and(|entry| maintainable(&state, key.chat_id(), entry));
+        let cache = &mut state.connections;
+        if !ready
+            || cache.residency.require_admitting().is_err()
+            || !cache
+                .residency
+                .slot(key)
+                .is_ok_and(|slot| cache.is_idle(slot))
+        {
+            return Ok(None);
+        }
+        cache
+            .residency
+            .start_checkout(key, CheckoutReason::Maintain)
+            .map(Some)
+    }
+
+    pub(in crate::store) fn suspend_maintenance(&self, key: &LedgerKey) {
+        let mut state = self.state.borrow_mut();
+        let cache = &mut state.connections;
+        if cache.residency.slot(key).is_err() {
+            return;
+        }
+        if let Some(entry) = cache.entries.get_mut(key.chat_id()) {
+            entry.memory.maintenance.suspended = true;
+        }
     }
 
     pub(in crate::store) fn begin_checkout(
@@ -333,8 +409,10 @@ impl TranscriptLedgerStore {
         let slot = residency.slot_mut(&ticket.key)?;
         let checkout = slot.checkout(&ticket)?;
         if checkout.phase != CheckoutPhase::Reserved
-            && !(checkout.reason == CheckoutReason::StageBatch
-                && checkout.phase == (CheckoutPhase::Taken { has_entry: false }))
+            && !(matches!(
+                checkout.reason,
+                CheckoutReason::StageBatch | CheckoutReason::Maintain
+            ) && checkout.phase == (CheckoutPhase::Taken { has_entry: false }))
         {
             return Err(Admission::Retired.into());
         }
@@ -389,8 +467,10 @@ impl TranscriptLedgerStore {
                 ),
             ));
         }
-        if checkout.reason == CheckoutReason::Delete
-            && held
+        if matches!(
+            checkout.reason,
+            CheckoutReason::Delete | CheckoutReason::Migrate
+        ) && held
             && (cache.entries.contains_key(chat_id) || cache.failed_close.contains_key(chat_id))
             && let Some(failure) = &slot.close_failure
         {
@@ -418,6 +498,7 @@ impl TranscriptLedgerStore {
             .entries
             .shift_remove(chat_id)
             .or_else(|| cache.failed_close.shift_remove(chat_id));
+        slot.quiet_since = slot.idle_since();
         slot.pins = None;
         let entry = if entry.is_none() && held {
             residency.opener.take_failed_close(&ticket.key)
@@ -450,7 +531,8 @@ impl TranscriptLedgerStore {
             residency.opener.close_off_loop(ticket.key, entry);
             return outcome.and(Err(Admission::Retired.into()));
         }
-        let pins = residency.new_pins();
+        let quiet_since = residency.slot_mut(&ticket.key)?.quiet_since.take();
+        let pins = residency.new_pins(quiet_since);
         let slot = residency.slot_mut(&ticket.key)?;
         slot.update_view(&entry);
         slot.pins = Some(pins);
@@ -460,11 +542,11 @@ impl TranscriptLedgerStore {
         outcome
     }
 
-    pub(in crate::store) fn finish_return_lost(
+    pub(in crate::store) fn finish_return_lost<T>(
         &self,
         ticket: CheckoutTicket,
         failure: tokio::task::JoinError,
-    ) -> LedgerResult<()> {
+    ) -> LedgerResult<T> {
         let mut state = self.state.borrow_mut();
         let cache = &mut state.connections;
         let residency = &mut cache.residency;
@@ -541,8 +623,13 @@ impl TranscriptLedgerStore {
             Ok(Some(ConnectionCloseAttempt::Closed {
                 checkpoint_failure: Some(error),
             })) => {
+                let mode = if reason == CheckoutReason::EvictIdle {
+                    "Truncate"
+                } else {
+                    "Passive"
+                };
                 LOGGER.warn(&format!(
-                    "Passive checkpoint failed on ledger close {chat_id} {error}"
+                    "{mode} checkpoint failed on ledger close {chat_id} {error}"
                 ));
                 Ok(())
             }
@@ -594,6 +681,44 @@ impl TranscriptLedgerStore {
         }
         residency.signal();
         result
+    }
+
+    pub(in crate::store) fn finish_migration_custody(
+        &self,
+        ticket: &CheckoutTicket,
+        outcome: Option<CloseOutcome>,
+        effect: crate::store::MigrationCustodyEffect,
+    ) -> LedgerResult<()> {
+        use crate::store::MigrationCustodyEffect as Effect;
+        let result = self.finish_close(ticket, outcome);
+        if effect == Effect::Replaced {
+            let mut state = self.state.borrow_mut();
+            let cache = &mut state.connections;
+            cache.open_failures.shift_remove(ticket.key.chat_id());
+            cache.residency.signal();
+        }
+        result
+    }
+
+    pub(crate) fn has_migration_checkout_slot(&self, key: &LedgerKey) -> bool {
+        let state = self.state.borrow();
+        let residency = &state.connections.residency;
+        residency
+            .slot(key)
+            .map_or(true, |slot| slot.checkout.is_none())
+    }
+
+    pub(crate) fn is_chat_idle_for_migration(&self, key: &LedgerKey) -> bool {
+        let state = self.state.borrow();
+        let residency = &state.connections.residency;
+        residency.require_admitting().is_ok()
+            && residency.slot(key).is_ok_and(|slot| {
+                slot.require_live().is_ok()
+                    && slot.checkout.is_none()
+                    && slot.opening.is_none()
+                    && slot.pending_rejected_open().is_none()
+                    && slot.pins.as_ref().is_none_or(|pins| pins.idle())
+            })
     }
 
     pub(in crate::store) fn finish_delete(
@@ -840,4 +965,11 @@ impl TranscriptLedgerStore {
         residency.signal();
         result
     }
+}
+
+fn maintainable(state: &StoreState, chat_id: &str, entry: &ConnectionEntry) -> bool {
+    entry.format == LedgerFormat::V4
+        && entry.memory.maintenance.due()
+        && state.fences.write_failure(chat_id).is_none()
+        && state.connections.open_failure(chat_id).is_none()
 }

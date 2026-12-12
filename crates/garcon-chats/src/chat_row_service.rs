@@ -61,7 +61,7 @@ impl ChatRowService {
                 &format!("chat:{chat_id}"),
                 || async {
                     self.check_mutation(chat_id, signal)?;
-                    let pin = self.ledger.probe_existing_pinned(&key).await;
+                    let pin = self.ledger.probe_existing_writable_pinned(&key).await;
                     self.check_mutation(chat_id, signal)?;
                     let _pin = pin
                         .map_err(|error| self.map_transcript_error(error))?

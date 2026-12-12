@@ -13,7 +13,10 @@ use tokio_util::sync::CancellationToken;
 use crate::{
     indexer::IndexerWorker,
     rows::HistoricalSearchMessageRow,
-    schema::{SEARCH_INGEST_ROW_MAX_BYTES, SearchChatState, SearchSyncMode, is_search_error_code},
+    schema::{
+        SEARCH_INDEX_CORRUPT, SEARCH_INGEST_ROW_MAX_BYTES, SearchChatState, SearchSyncMode,
+        is_search_error_code,
+    },
     worker_protocol::{
         IndexerEvent, IndexerRequest, MAX_FRAME_BYTES, MAX_ROWS_PER_FRAME, WorkerFailure,
         json_byte_len,
@@ -21,7 +24,10 @@ use crate::{
     worker_supervisor::{Response, WorkerSession},
 };
 
-use super::{REQUEST_TIMEOUT, SearchResult, SearchServiceError, TranscriptSearchService};
+use super::{
+    REQUEST_TIMEOUT, SearchResult, SearchServiceError, TranscriptSearchService,
+    lifecycle::IndexRecreation,
+};
 
 #[cfg(test)]
 mod tests;
@@ -251,20 +257,36 @@ impl TranscriptSearchService {
     }
 
     async fn run_job(self: &Rc<Self>, work: &Work, life: &CancellationToken) -> SearchResult<()> {
-        let worker = self
-            .indexer
-            .worker()
-            .ok_or(SearchServiceError::Unavailable)?;
+        let worker = self.admitted_indexer()?;
+        let result = self.run_work(&worker, work, life).await;
+        if let Err(error) = &result
+            && error.failure_code() == Some(SEARCH_INDEX_CORRUPT)
+            && self
+                .indexer
+                .current_worker()
+                .is_some_and(|current| current.epoch() == worker.epoch())
+        {
+            self.request_recreation(IndexRecreation::ChunkBodyCorrupt);
+        }
+        result
+    }
+
+    async fn run_work(
+        self: &Rc<Self>,
+        worker: &IndexerWorker,
+        work: &Work,
+        life: &CancellationToken,
+    ) -> SearchResult<()> {
         match work {
-            Work::Build(request) => self.run_sync(&worker, request, life).await,
-            Work::Delete(chat_id) => self.run_delete(&worker, chat_id).await,
+            Work::Build(request) => self.run_sync(worker, request, life).await,
+            Work::Delete(chat_id) => self.run_delete(worker, chat_id).await,
             Work::MarkFailed {
                 chat_id,
                 transcript_view_id,
                 error_code,
             } => {
                 let reply = request_worker(
-                    &worker,
+                    worker,
                     IndexerRequest::MarkFailed {
                         chat_id: chat_id.clone(),
                         transcript_view_id: transcript_view_id.clone(),
@@ -277,14 +299,18 @@ impl TranscriptSearchService {
         }
     }
 
+    fn admitted_indexer(&self) -> SearchResult<IndexerWorker> {
+        self.indexer
+            .worker()
+            .filter(|_| !self.recreation_pending.get())
+            .ok_or(SearchServiceError::Unavailable)
+    }
+
     pub(super) async fn request_indexer(
         &self,
         input: IndexerRequest,
     ) -> SearchResult<IndexerEvent> {
-        let worker = self
-            .indexer
-            .worker()
-            .ok_or(SearchServiceError::Unavailable)?;
+        let worker = self.admitted_indexer()?;
         request_worker(&worker, input).await
     }
 

@@ -11,6 +11,7 @@ use crate::{
     connection_entry::ConnectionEntry,
     connection_setup::LedgerSynchronous,
     contracts::TranscriptView,
+    directories::LedgerFormat,
     failure_fences::SharedLedgerFailure,
     sqlite_operations::LedgerResult,
     staging_views::StagingViews,
@@ -56,8 +57,26 @@ pub struct LedgerPin(Rc<Pins>);
 struct Pins {
     count: Cell<usize>,
     pending: Cell<usize>,
+    idle_since: Cell<Option<tokio::time::Instant>>,
     changed: Rc<Notify>,
     trim: Rc<Notify>,
+}
+
+impl Pins {
+    fn idle(&self) -> bool {
+        self.count.get() == 0 && self.pending.get() == 0
+    }
+
+    fn release(&self, counter: &Cell<usize>) {
+        counter.set(counter.get() - 1);
+        if counter.get() == 0 {
+            self.changed.notify_waiters();
+            self.trim.notify_one();
+        }
+        if self.idle() {
+            self.idle_since.set(Some(tokio::time::Instant::now()));
+        }
+    }
 }
 
 struct Opening {
@@ -69,22 +88,13 @@ struct AwaitingOpen(Rc<Pins>);
 
 impl Drop for AwaitingOpen {
     fn drop(&mut self) {
-        self.0.pending.set(self.0.pending.get() - 1);
-        if self.0.pending.get() == 0 {
-            self.0.changed.notify_waiters();
-            self.0.trim.notify_one();
-        }
+        self.0.release(&self.0.pending);
     }
 }
 
 impl Drop for LedgerPin {
     fn drop(&mut self) {
-        let remaining = self.0.count.get() - 1;
-        self.0.count.set(remaining);
-        if remaining == 0 {
-            self.0.changed.notify_waiters();
-            self.0.trim.notify_one();
-        }
+        self.0.release(&self.0.count);
     }
 }
 
@@ -109,6 +119,7 @@ pub(super) struct Slot {
     close_failure: Option<SharedLedgerFailure>,
     rekey_after_close: bool,
     pins: Option<Rc<Pins>>,
+    quiet_since: Option<tokio::time::Instant>,
     mirror: ViewMirror,
     registration: Registration,
 }
@@ -219,6 +230,7 @@ impl Residency {
                 close_failure: None,
                 rekey_after_close: false,
                 pins: None,
+                quiet_since: None,
                 mirror: ViewMirror::Unprobed,
                 registration,
             },
@@ -240,10 +252,11 @@ impl Residency {
             .ok_or(Admission::Retired)
     }
 
-    fn new_pins(&self) -> Rc<Pins> {
+    fn new_pins(&self, idle_since: Option<tokio::time::Instant>) -> Rc<Pins> {
         Rc::new(Pins {
             count: Cell::new(0),
             pending: Cell::new(0),
+            idle_since: Cell::new(idle_since),
             changed: self.changed.clone(),
             trim: self.trim.clone(),
         })
@@ -297,6 +310,10 @@ impl Slot {
     fn pinned(&self) -> bool {
         self.pins.as_ref().is_some_and(|pins| pins.count.get() != 0)
     }
+
+    fn idle_since(&self) -> Option<tokio::time::Instant> {
+        self.pins.as_ref().and_then(|pins| pins.idle_since.get())
+    }
 }
 
 impl Opening {
@@ -319,6 +336,9 @@ impl ConnectionCache {
         if let Some(index) = self.entries.get_index_of(chat_id) {
             self.entries.move_index(index, self.entries.len() - 1);
         }
+        if let Some(entry) = self.entries.get_mut(chat_id) {
+            entry.memory.maintenance.last_used = Some(tokio::time::Instant::now());
+        }
     }
 
     pub(super) fn available_pinned(&mut self, chat_id: &str) -> LedgerResult<&mut ConnectionEntry> {
@@ -337,9 +357,7 @@ impl ConnectionCache {
     }
 
     fn is_idle(&self, slot: &Slot) -> bool {
-        slot.pins
-            .as_ref()
-            .is_some_and(|pins| pins.count.get() == 0 && pins.pending.get() == 0)
+        slot.pins.as_ref().is_some_and(|pins| pins.idle())
             && slot.opening.is_none()
             && slot.pending_rejected_open().is_none()
             && slot.checkout.is_none()
@@ -425,9 +443,44 @@ impl TranscriptLedgerStore {
     }
 
     pub async fn ensure_open_pinned(self: &Rc<Self>, key: &LedgerKey) -> LedgerResult<LedgerPin> {
-        self.acquire_pinned(key, OpenMode::AcquireOrCreate)
+        self.acquire_writable_pinned(key, OpenMode::AcquireOrCreate)
             .await?
             .ok_or_else(|| Admission::NotInstalled.into())
+    }
+
+    pub(super) async fn acquire_writable_pinned(
+        self: &Rc<Self>,
+        key: &LedgerKey,
+        mode: OpenMode,
+    ) -> LedgerResult<Option<LedgerPin>> {
+        let format = |pin: &LedgerPin| match mode {
+            OpenMode::AcquireOrCreate => self.ledger_format_for_pin(key, pin),
+            OpenMode::ProbeExisting => self.installed_format(key),
+        };
+        let Some(pin) = self.acquire_pinned(key, mode).await? else {
+            return Ok(None);
+        };
+        if format(&pin)? == LedgerFormat::V4 {
+            return Ok(Some(pin));
+        }
+        drop(pin);
+        self.upgrade_legacy_ledger(key).await?;
+        let Some(pin) = self.acquire_pinned(key, mode).await? else {
+            return Ok(None);
+        };
+        if format(&pin)? == LedgerFormat::V4 {
+            return Ok(Some(pin));
+        }
+        Err(super::legacy_upgrade::legacy_ledger_unavailable(key))
+    }
+
+    pub fn ledger_format_for_pin(
+        &self,
+        key: &LedgerKey,
+        pin: &LedgerPin,
+    ) -> LedgerResult<LedgerFormat> {
+        self.current_view_for_pin(key, pin)?;
+        self.installed_format(key)
     }
 
     pub async fn probe_existing_pinned(
@@ -435,6 +488,17 @@ impl TranscriptLedgerStore {
         key: &LedgerKey,
     ) -> LedgerResult<Option<LedgerPin>> {
         self.acquire_pinned(key, OpenMode::ProbeExisting).await
+    }
+
+    pub(super) fn installed_format(&self, key: &LedgerKey) -> LedgerResult<LedgerFormat> {
+        let state = self.state.borrow();
+        let cache = &state.connections;
+        cache.residency.slot(key)?;
+        cache
+            .entries
+            .get(key.chat_id())
+            .map(|entry| entry.format)
+            .ok_or_else(|| Admission::NotInstalled.into())
     }
 
     async fn acquire_pinned(
@@ -520,7 +584,7 @@ impl TranscriptLedgerStore {
         if mode == OpenMode::ProbeExisting && matches!(slot.mirror, ViewMirror::Missing) {
             return Ok(Acquire::Ready(None));
         }
-        let pins = residency.new_pins();
+        let pins = residency.new_pins(None);
         let started = residency.opener.start(
             key.clone(),
             mode,

@@ -1,6 +1,5 @@
 import { expect, test } from 'bun:test';
 import { Database } from 'bun:sqlite';
-import { join } from 'node:path';
 import type { TranscriptMessage } from '../../../contract/chat-view.js';
 import {
   isCompleteTranscriptAnchorResponse, parseTranscriptAnchorResponse,
@@ -9,6 +8,7 @@ import {
 } from '../../../contract/transcript-anchor-page.js';
 import { seedCombinedAnchorHistory } from '../../support/combined-anchor-history.js';
 import { withIntegrationFixture, type IntegrationFixture } from '../../support/integration-fixture.js';
+import { workspaceLedgerFile, deleteRowsAfter } from '../../support/ledger-v4.js';
 
 async function read(fixture: IntegrationFixture, request: TranscriptAnchorRequest): Promise<TranscriptAnchorPage> {
   const wire = await fixture.client.post<unknown>('/api/v1/chats/combined-messages', request);
@@ -24,7 +24,7 @@ async function read(fixture: IntegrationFixture, request: TranscriptAnchorReques
 test('combined HTTP history partitions both directions, preserves raw reads, and fixes W under live append', async () => {
   await withIntegrationFixture('combined-anchor-paging', async fixture => {
     const { chatId, transcriptViewId, head, schemaVersion } = await seedCombinedAnchorHistory(fixture, { observeStartupPreferences: true });
-    expect(schemaVersion).toBe(3);
+    expect(schemaVersion).toBe(4);
     const initial = await read(fixture, { chatId, direction: 'backward', anchorsRemaining: 2, purpose: 'activation' });
     expect(initial.pageStatus).toBe('complete');
     expect(initial.endOrdinal - initial.startOrdinal).toBeGreaterThan(200);
@@ -110,9 +110,9 @@ test('same-view tail loss rejects an old watermark without fencing fresh reads o
       cursorOrdinal: initial.startOrdinal, watermarkOrdinal: initial.watermarkOrdinal, anchorsRemaining: 100 };
     const lowerHead = head - 20;
     await fixture.crashAndRestartGarcon({ beforeStart: async () => {
-      const db = new Database(join(fixture.dirs.workspace, 'transcript-ledgers', chatId, 'ledger.sqlite'));
+      const db = new Database(workspaceLedgerFile(fixture.dirs.workspace, chatId));
       try {
-        expect(db.query('DELETE FROM transcript_rows WHERE view_id = ? AND ordinal > ?').run(transcriptViewId, lowerHead).changes).toBe(20);
+        expect(deleteRowsAfter(db, transcriptViewId, lowerHead)).toBe(20);
       } finally { db.close(); }
     } });
     const rejected = await fixture.client.fetch('/api/v1/chats/combined-messages', {

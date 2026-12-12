@@ -1,30 +1,35 @@
-import { Database } from 'bun:sqlite';
-import { join } from 'node:path';
+import { readCurrentLedgerFile, type StoredRow } from './ledger-v4.js';
 
-export interface ProbedTranscriptRow {
+export { workspaceLedgerFile as transcriptLedgerPath } from './ledger-v4.js';
+
+export interface StoredProbeRow {
   ordinal: number;
   kind: string;
   clientMessageId: string | null;
+  payloadJson: string;
+}
+
+export interface ProbedTranscriptRow extends Omit<StoredProbeRow, 'payloadJson'> {
   value: Record<string, unknown>;
 }
 
-export function transcriptLedgerPath(workspace: string, chatId: string): string {
-  return join(workspace, 'transcript-ledgers', chatId, 'ledger.sqlite');
+function toStoredProbeRow(row: StoredRow): StoredProbeRow {
+  return {
+    ordinal: row.ordinal, kind: row.kind, clientMessageId: row.client_message_id, payloadJson: row.payload_json,
+  };
+}
+
+export function readStoredProbeRows(path: string): StoredProbeRow[] {
+  return readCurrentLedgerFile(path).map(toStoredProbeRow);
+}
+
+export function storedProbeValue(row: Pick<StoredProbeRow, 'payloadJson'>): Record<string, unknown> {
+  return (JSON.parse(row.payloadJson) as { value: Record<string, unknown> }).value;
 }
 
 export function probeTranscriptLedger(path: string): ProbedTranscriptRow[] {
-  const database = new Database(path, { readonly: true });
-  try {
-    const rows = database.query<Omit<ProbedTranscriptRow, 'value'> & { payload: string }, []>(`
-      SELECT r.ordinal, r.kind, r.client_message_id AS clientMessageId, r.payload_json AS payload
-      FROM transcript_rows AS r JOIN transcript_views AS v ON r.view_id = v.view_id
-      WHERE v.status = 'current' ORDER BY r.ordinal
-    `).all();
-    return rows.map(({ payload, ...row }) => ({
-      ...row,
-      value: (JSON.parse(payload) as { value: ProbedTranscriptRow['value'] }).value,
-    }));
-  } finally {
-    database.close();
-  }
+  return readCurrentLedgerFile(path).map(stored => {
+    const { payloadJson, ...row } = toStoredProbeRow(stored);
+    return { ...row, value: storedProbeValue({ payloadJson }) };
+  });
 }

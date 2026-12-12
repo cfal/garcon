@@ -81,7 +81,7 @@ use garcon_stores::tickets::service::TicketServiceOptions;
 use tokio_util::sync::CancellationToken;
 
 use self::catalog_configuration::CatalogConfiguration;
-use self::cleanup::{ControllerResources, LedgerRetirement, RunningListener};
+use self::cleanup::{ControllerResources, LedgerRetirement, RunningListener, SearchRetirement};
 use self::local_executor::LocalExecutorSupervisor;
 use self::options::LocalExecutorStart;
 use self::startup_stages::{
@@ -520,6 +520,7 @@ async fn bind_controller(
         ChatSlots {
             chats: &mut resources.chats,
             ledger_retirement: &mut resources.ledger_retirement,
+            search_retirement: &mut resources.search_retirement,
             local_executor: &mut resources.local_executor,
             timer_resolution: resources.timer_resolution.clone(),
         },
@@ -639,6 +640,7 @@ mod tests {
     mod event_loop_monitor;
     #[cfg(target_os = "linux")]
     mod ledger_custody;
+    mod search_custody;
     mod search_status;
     mod share_shutdown;
     mod shutdown_bounds;

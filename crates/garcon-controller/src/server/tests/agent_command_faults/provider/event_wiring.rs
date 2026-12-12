@@ -211,7 +211,7 @@ async fn project_fault_fixture_in(
     let db = PathBuf::from(&config.workspace_dir)
         .join("transcript-ledgers")
         .join(CHAT)
-        .join("ledger.sqlite");
+        .join("ledger-v4.sqlite");
     let provider = Rc::new(Provider::default());
     let project = Rc::new(ProjectFaults::default());
     let controller = start_with_hooks(

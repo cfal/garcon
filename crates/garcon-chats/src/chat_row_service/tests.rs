@@ -409,7 +409,7 @@ async fn managed_row_waiting_on_mutation_refuses_deleted_or_retired_chat() {
                     )
                     .await
                     .unwrap();
-                assert!(root.join(CHAT).join("ledger.sqlite").is_file());
+                assert!(root.join(CHAT).join("ledger-v4.sqlite").is_file());
                 let service = row_service(
                     directory.path(),
                     registry.clone(),

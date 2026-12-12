@@ -12,11 +12,12 @@ use tokio_util::sync::CancellationToken;
 use crate::{
     rows::HistoricalSearchMessageRow,
     schema::{
-        DeleteStaleRows, InsertRowsBatch, PlanChatSync, SEARCH_INGEST_TXN_MAX_BYTES,
-        SEARCH_INGEST_TXN_MAX_ROWS, SearchSchemaResult, SearchSyncPlan, close_search_database,
-        delete_chat_batch, delete_stale_rows_batch, finish_chat_sync, insert_rows_batch,
-        is_search_error_code, list_chat_states, mark_chat_failed, observe_wal_truncate,
-        open_search_database, plan_chat_sync, run_idle_maintenance, status_counts,
+        ChunkBodyEncoder, DeleteStaleRows, InsertRowsBatch, PlanChatSync,
+        SEARCH_INGEST_TXN_MAX_BYTES, SEARCH_INGEST_TXN_MAX_ROWS, SearchSchemaError,
+        SearchSchemaResult, SearchSyncPlan, close_search_database, delete_chat_batch,
+        delete_stale_rows_batch, finish_chat_sync, insert_rows_batch_with, is_search_error_code,
+        list_chat_states, mark_chat_failed, open_or_create_search_database, plan_chat_sync,
+        run_idle_maintenance, status_counts, try_wal_truncate,
     },
     worker_protocol::{
         IndexerEvent, IndexerRequest, WorkerFailure, valid_indexer_event, valid_indexer_request,
@@ -25,7 +26,6 @@ use crate::{
 };
 
 const CLEANUP_BATCHES: usize = 8;
-const CHECKPOINT_ATTEMPTS: usize = 5;
 const CHECKPOINT_DELAY: Duration = Duration::from_secs(1);
 
 #[cfg(test)]
@@ -76,7 +76,8 @@ struct Indexer {
     open_generation: u64,
     syncs: HashMap<u64, ActiveSync>,
     duty_debt: Duration,
-    closing: bool,
+    checkpoint_due: Option<Instant>,
+    encoder: ChunkBodyEncoder,
 }
 
 async fn run(
@@ -88,10 +89,15 @@ async fn run(
     let closed = CancellationToken::new();
     let mut calls: JoinSet<()> = JoinSet::new();
     loop {
+        let due = state.borrow().checkpoint_due;
         let command = tokio::select! {
             biased;
             () = retired.cancelled() => break,
             () = closed.cancelled() => break,
+            () = tokio::time::sleep_until(due.unwrap_or_else(Instant::now)), if due.is_some() => {
+                let _ = state.borrow_mut().checkpoint();
+                continue;
+            }
             done = calls.join_next(), if !calls.is_empty() => {
                 if let Some(Err(error)) = done {
                     if error.is_panic() { std::panic::resume_unwind(error.into_panic()); }
@@ -169,10 +175,27 @@ async fn handle(
 }
 
 impl Indexer {
-    fn db(&self) -> IndexerResult<&Connection> {
-        if self.closing {
-            return Err(unavailable());
+    fn defer_checkpoint(&mut self) {
+        self.checkpoint_due
+            .get_or_insert_with(|| Instant::now() + CHECKPOINT_DELAY);
+    }
+
+    fn defer_delete_checkpoint(&mut self, generation: u64) -> IndexerResult<()> {
+        self.db_in(generation)?;
+        self.defer_checkpoint();
+        Ok(())
+    }
+
+    fn checkpoint(&mut self) -> IndexerResult<i64> {
+        self.checkpoint_due = None;
+        let result = try_wal_truncate(self.db()?).map(|observation| observation.busy);
+        if !matches!(result, Ok(0)) {
+            self.defer_checkpoint();
         }
+        result.map_err(schema_failure)
+    }
+
+    fn db(&self) -> IndexerResult<&Connection> {
         self.db.as_ref().ok_or_else(unavailable)
     }
 
@@ -196,7 +219,12 @@ async fn pay_duty<T>(
     work: impl FnOnce(&Connection) -> SearchSchemaResult<T>,
 ) -> IndexerResult<T> {
     let started = Instant::now();
-    let result = work(state.borrow().db_in(generation)?).map_err(schema_failure);
+    let result = work(state.borrow().db_in(generation)?);
+    if matches!(result, Err(SearchSchemaError::IndexCorrupt)) {
+        state.borrow_mut().duty_debt += started.elapsed();
+        return result.map_err(schema_failure);
+    }
+    let result = result.map_err(schema_failure);
     let delay = {
         let mut state = state.borrow_mut();
         state.duty_debt += started.elapsed();
@@ -251,8 +279,9 @@ async fn apply_rows(
         } else {
             rows[batch.end - 1].ordinal
         };
+        let mut encoder = std::mem::take(&mut state.borrow_mut().encoder);
         let result = pay_duty(state, generation, |db| {
-            insert_rows_batch(
+            insert_rows_batch_with(
                 db,
                 InsertRowsBatch {
                     chat_id: &sync.chat_id,
@@ -261,9 +290,12 @@ async fn apply_rows(
                     advance_to: batch_end,
                 },
                 &SystemClock,
+                &mut encoder,
             )
         })
-        .await?;
+        .await;
+        state.borrow_mut().encoder = encoder;
+        let result = result?;
         sync.indexed_through = result.indexed_through;
         state.borrow().db_in(generation)?;
     }
@@ -281,14 +313,17 @@ async fn process(
     match request {
         Open(path) => {
             let mut state = state.borrow_mut();
-            state.closing = false;
+            state.checkpoint_due = None;
             state.open_generation = state.open_generation.wrapping_add(1);
             state.syncs.clear();
             if let Some(db) = state.db.take() {
                 close_search_database(db).map_err(schema_failure)?;
             }
-            let opened = open_search_database(&path).map_err(schema_failure)?;
+            let opened = open_or_create_search_database(&path).map_err(schema_failure)?;
             state.db = Some(opened.db);
+            if !opened.recreated {
+                state.defer_checkpoint();
+            }
             Ok(IndexerEvent::Opened {
                 recreated: opened.recreated,
             })
@@ -357,6 +392,7 @@ async fn process(
                 if !sync.stale_rows_remaining {
                     break;
                 }
+                state.borrow_mut().defer_delete_checkpoint(generation)?;
                 let deleted = pay_duty(state, generation, |db| {
                     delete_stale_rows_batch(
                         db,
@@ -374,6 +410,9 @@ async fn process(
                 state.borrow().db_in(generation)?;
             }
             let remaining = sync.stale_rows_remaining;
+            if !remaining {
+                let _ = state.borrow_mut().checkpoint();
+            }
             state.borrow_mut().syncs.insert(request_id, sync);
             Ok(IndexerEvent::CleanupProgress {
                 deleted_rows,
@@ -430,6 +469,7 @@ async fn process(
         }
         DeleteChat { chat_id } => {
             loop {
+                state.borrow_mut().defer_delete_checkpoint(generation)?;
                 let batch = pay_duty(state, generation, |db| {
                     delete_chat_batch(db, &chat_id, None)
                 })
@@ -457,22 +497,12 @@ async fn process(
             let counts = status_counts(state.borrow().db()?).map_err(schema_failure)?;
             Ok(IndexerEvent::Status { counts })
         }
-        Checkpoint => {
-            for _ in 0..CHECKPOINT_ATTEMPTS {
-                if observe_wal_truncate(state.borrow().db_in(generation)?)
-                    .map_err(schema_failure)?
-                    .busy
-                    == 0
-                {
-                    return Ok(IndexerEvent::CheckpointComplete { busy: 0 });
-                }
-                sleep(CHECKPOINT_DELAY).await;
-            }
-            Ok(IndexerEvent::CheckpointComplete { busy: 1 })
-        }
+        Checkpoint => Ok(IndexerEvent::CheckpointComplete {
+            busy: state.borrow_mut().checkpoint()?,
+        }),
         Close => {
             let mut state = state.borrow_mut();
-            state.closing = true;
+            state.checkpoint_due = None;
             state.syncs.clear();
             if let Some(db) = state.db.take() {
                 close_search_database(db).map_err(schema_failure)?;

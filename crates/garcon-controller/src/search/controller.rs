@@ -43,8 +43,9 @@ use garcon_search::{
     rows::HistoricalSearchMessageRow,
     schema::{SearchChatStatus, SearchSyncMode},
     transcript_search_service::{
-        SearchFrameSource, SearchServiceError, SearchStatusListener, TranscriptSearchRequest,
-        TranscriptSearchService, TranscriptSearchSyncFrame, TranscriptSearchSyncRequest,
+        SearchFrameSource, SearchServiceError, SearchStatusListener, SearchTeardownIncomplete,
+        TranscriptSearchRequest, TranscriptSearchService, TranscriptSearchSyncFrame,
+        TranscriptSearchSyncRequest,
     },
     worker_protocol::ReaderSearch,
 };
@@ -148,6 +149,8 @@ pub(crate) struct TranscriptSearchController {
     enabled: Cell<bool>,
     admission_failed: Cell<bool>,
     closed: Cell<bool>,
+    jobs_drained: Cell<bool>,
+    index_released: Cell<bool>,
     enable_abort: RefCell<Option<CancellationToken>>,
     admissions: RefCell<Admissions>,
     unsubscribe: RefCell<Option<Subscription>>,
@@ -168,6 +171,8 @@ impl TranscriptSearchController {
             enabled: Cell::default(),
             admission_failed: Cell::default(),
             closed: Cell::default(),
+            jobs_drained: Cell::default(),
+            index_released: Cell::default(),
             enable_abort: RefCell::default(),
             admissions: RefCell::default(),
             unsubscribe: RefCell::default(),
@@ -281,21 +286,36 @@ impl TranscriptSearchController {
         Ok(())
     }
 
-    pub(super) async fn close(&self, timeout: std::time::Duration) -> ExecutorResult<()> {
-        if self.closed.replace(true) {
+    pub(crate) async fn release_index(&self) -> Result<(), SearchTeardownIncomplete> {
+        if self.index_released.get() {
             return Ok(());
         }
+        self.seal();
+        self.deps.service.close().await?;
+        self.index_released.set(true);
+        Ok(())
+    }
+
+    pub(crate) async fn drain(&self, timeout: std::time::Duration) -> ExecutorResult<()> {
+        if self.jobs_drained.get() {
+            return Ok(());
+        }
+        self.seal();
+        let drained = tokio::time::timeout(timeout, self.tasks.wait()).await;
+        if drained.is_ok() {
+            self.drain_jobs().await;
+            self.jobs_drained.set(true);
+        }
+        drained.map_err(|_| "server: transcript search drain timed out".into())
+    }
+
+    fn seal(&self) {
+        self.closed.set(true);
         self.enabled.set(false);
         self.cancel_enable();
         self.lifecycle_abort.cancel();
         drop(self.unsubscribe.take());
         self.tasks.close();
-        let drained = tokio::time::timeout(timeout, self.tasks.wait()).await;
-        if drained.is_ok() {
-            self.drain_jobs().await;
-        }
-        self.deps.service.close().await;
-        drained.map_err(|_| "server: transcript search drain timed out".into())
     }
 
     fn cancel_enable(&self) {
@@ -357,4 +377,4 @@ fn fields(
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

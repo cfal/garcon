@@ -29,6 +29,7 @@ use crate::{
         LedgerUserInputDetail, PREAMBLES_UPDATED_MESSAGE, TranscriptNativeActivityState,
         TranscriptPage, TranscriptView, TranscriptViewId, transcript_view_id,
     },
+    directories::{LedgerFormat, is_chat_directory_name},
     errors::{LedgerCodecError, LedgerError},
     failure_fences::{LedgerFailureFences, SharedLedgerFailure},
     input_composition::{compose_input_prompt, read_resend_candidates},
@@ -52,6 +53,9 @@ mod cleanup;
 #[cfg(any(test, feature = "test-support"))]
 mod close_fault;
 mod handoff_checkpoint;
+mod legacy_upgrade;
+mod maintenance;
+mod migration_custody;
 mod passive_checkpoint;
 mod read_pages;
 mod residency;
@@ -60,10 +64,14 @@ mod retirement;
 mod storage_gate_support;
 #[cfg(any(test, feature = "test-support"))]
 mod test_fixtures;
+pub(crate) use activity::run_outcome_before;
 pub use anchors::{TranscriptReadSignal, TranscriptWatermark};
 pub use bulk::{ManagedStagedView, StageViewInput};
 #[cfg(any(test, feature = "test-support"))]
 pub use close_fault::HeldWriterStatement;
+pub use legacy_upgrade::LegacyLedgerUpgrade;
+pub(crate) use legacy_upgrade::legacy_ledger_unavailable_for_chat;
+pub(crate) use migration_custody::MigrationCustodyEffect;
 pub use residency::{LedgerAdmissionError, LedgerKey, LedgerPin, ProbeFailure, ProspectiveLedger};
 
 #[inline]
@@ -107,6 +115,7 @@ pub struct TranscriptLedgerStore {
     shutdown: Cell<bool>,
     create_view_id: Rc<dyn Fn() -> LedgerResult<TranscriptViewId>>,
     now: Rc<dyn Fn() -> LedgerResult<String>>,
+    legacy_upgrade: RefCell<Option<Rc<dyn LegacyLedgerUpgrade>>>,
 }
 
 struct StoreState {
@@ -164,6 +173,7 @@ impl TranscriptLedgerStore {
             now: options
                 .now
                 .unwrap_or_else(|| Rc::new(|| Ok(to_iso_string(SystemClock.now_ms())?))),
+            legacy_upgrade: RefCell::default(),
         })
     }
 
@@ -204,7 +214,7 @@ impl TranscriptLedgerStore {
             let rows = materialize_rows(expected_view_id, &encoded, first_ordinal)?;
             with_warm_writer_io(entry, || {
                 run_transaction(&entry.db, || {
-                    insert_encoded_rows(&entry.db, expected_view_id, &encoded, first_ordinal)
+                    insert_encoded_rows(entry.database(), expected_view_id, &encoded, first_ordinal)
                 })
             })?;
             entry.next_ordinal += drafts.len() as u64;
@@ -213,6 +223,10 @@ impl TranscriptLedgerStore {
                 .resend
                 .get_mut()
                 .record(expected_view_id, &rows);
+            entry
+                .memory
+                .maintenance
+                .record_append(drafts.len(), encoded_payload_bytes(&encoded));
             Self::record_checkpoint_commit(entry, || encoded_payload_bytes(&encoded));
             Ok(rows)
         })
@@ -226,7 +240,7 @@ impl TranscriptLedgerStore {
     ) -> LedgerResult<bool> {
         self.read(chat_id, |entry| {
             assert_current(entry, view_id)?;
-            Ok(matching_input_submission(&entry.db, view_id, detail)?.is_some())
+            Ok(matching_input_submission(entry.database(), view_id, detail)?.is_some())
         })
     }
 
@@ -238,7 +252,7 @@ impl TranscriptLedgerStore {
         self.write(chat_id, |entry| {
             assert_current(entry, request.view_id)?;
             if let Some(existing) =
-                matching_input_submission(&entry.db, request.view_id, request.detail)?
+                matching_input_submission(entry.database(), request.view_id, request.detail)?
             {
                 return Ok(InputComposition {
                     input: existing,
@@ -261,7 +275,12 @@ impl TranscriptLedgerStore {
             let input = committed_rows.last().expect("prepared input row").clone();
             let (prompt, scanned) = with_warm_writer_io(entry, || {
                 run_transaction(&entry.db, || {
-                    insert_encoded_rows(&entry.db, request.view_id, &encoded, first_ordinal)?;
+                    insert_encoded_rows(
+                        entry.database(),
+                        request.view_id,
+                        &encoded,
+                        first_ordinal,
+                    )?;
                     if prepared.detail.steer
                         || prepared
                             .detail
@@ -283,6 +302,10 @@ impl TranscriptLedgerStore {
                 })
             })?;
             entry.next_ordinal += committed_rows.len() as u64;
+            entry
+                .memory
+                .maintenance
+                .record_append(committed_rows.len(), encoded_payload_bytes(&encoded));
             if let Some(cache) = scanned {
                 *entry.memory.resend.get_mut() = cache;
             }
@@ -309,7 +332,7 @@ impl TranscriptLedgerStore {
     ) -> LedgerResult<bool> {
         self.read(chat_id, |entry| {
             let current = require_current(entry)?;
-            has_preamble_boundary_proof(&entry.db, &current.view_id, boundary)
+            has_preamble_boundary_proof(entry.database(), &current.view_id, boundary)
         })
     }
 
@@ -338,7 +361,7 @@ impl TranscriptLedgerStore {
         self.write(chat_id, |entry| {
             assert_current(entry, request.view_id)?;
             if let Some(existing) =
-                read_submission(&entry.db, request.view_id, &detail.client_message_id)?
+                read_submission(entry.database(), request.view_id, &detail.client_message_id)?
             {
                 if let LedgerRowData::Notice {
                     message: existing_message,
@@ -385,7 +408,8 @@ impl TranscriptLedgerStore {
         let encoded = encode_drafts(&drafts)?;
         self.write(chat_id, |entry| {
             assert_current(entry, view_id)?;
-            if let Some(existing) = read_submission(&entry.db, view_id, &detail.client_message_id)?
+            if let Some(existing) =
+                read_submission(entry.database(), view_id, &detail.client_message_id)?
             {
                 if let LedgerRowData::Notice {
                     detail: LedgerNoticeDetail::PreambleSelectionChanged(existing_detail),
@@ -436,7 +460,7 @@ impl TranscriptLedgerStore {
     pub fn current_session(&self, chat_id: &str) -> LedgerResult<Option<LedgerRow>> {
         self.read(chat_id, |entry| {
             let view = require_current(entry)?;
-            find_current_session(&entry.db, view)
+            find_current_session(entry.database(), view)
         })
     }
 
@@ -446,9 +470,9 @@ impl TranscriptLedgerStore {
     ) -> LedgerResult<TranscriptNativeActivityState> {
         self.read(chat_id, |entry| {
             let view = require_current(entry)?;
-            let session = find_current_session(&entry.db, view)?;
+            let session = find_current_session(entry.database(), view)?;
             let provider_watermark = read_provider_activity_watermark(
-                &entry.db,
+                entry.database(),
                 &view.view_id,
                 view.content_start_ordinal,
             )?;
@@ -468,7 +492,7 @@ impl TranscriptLedgerStore {
     ) -> LedgerResult<Option<LedgerRow>> {
         self.read(chat_id, |entry| {
             assert_current(entry, view_id)?;
-            read_submission(&entry.db, view_id, client_message_id)
+            read_submission(entry.database(), view_id, client_message_id)
         })
     }
 
@@ -487,7 +511,7 @@ impl TranscriptLedgerStore {
         }
         self.read(chat_id, |entry| {
             assert_current(entry, view_id)?;
-            read_raw_page(&entry.db, view_id, limit, before)
+            read_raw_page(entry.database(), view_id, limit, before)
         })
     }
 
@@ -571,6 +595,7 @@ impl TranscriptLedgerStore {
                 |entry| {
                     #[cfg(feature = "test-support")]
                     crate::storage_gate::sqlite_entered();
+                    require_writable_ledger(entry)?;
                     let value = work(entry)?;
                     if checkpoint_allowed {
                         due = self.take_due_checkpoint(entry);
@@ -626,6 +651,16 @@ impl ConnectionCache {
     }
 }
 
+fn require_writable_ledger(entry: &ConnectionEntry) -> LedgerResult<()> {
+    if entry.format == LedgerFormat::Legacy {
+        return Err(LedgerError::LegacyLedgerReadOnly {
+            chat_id: entry.chat_id.clone(),
+        }
+        .into());
+    }
+    Ok(())
+}
+
 pub(crate) fn require_current(entry: &ConnectionEntry) -> LedgerResult<&TranscriptView> {
     entry.current.as_ref().ok_or_else(|| {
         LedgerError::ViewNotInitialized {
@@ -658,13 +693,6 @@ fn validate_chat_directory_name(chat_id: &str) -> LedgerResult<()> {
     Ok(())
 }
 
-fn is_chat_directory_name(name: &str) -> bool {
-    !name.is_empty()
-        && name
-            .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-'))
-}
-
 pub(crate) fn validate_content_start_ordinal(value: u64, row_count: usize) -> LedgerResult<()> {
     if value < 1 || value > row_count as u64 + 1 {
         return Err(type_error(
@@ -688,7 +716,7 @@ fn append_notice(
     let append = || {
         with_warm_writer_io(entry, || {
             run_transaction(&entry.db, || {
-                insert_encoded_rows(&entry.db, view_id, encoded, ordinal)
+                insert_encoded_rows(entry.database(), view_id, encoded, ordinal)
             })
         })
     };
@@ -698,6 +726,10 @@ fn append_notice(
     append()?;
     entry.next_ordinal += 1;
     entry.memory.resend.get_mut().record(view_id, &rows);
+    entry
+        .memory
+        .maintenance
+        .record_append(1, encoded_payload_bytes(encoded));
     Ok(rows.pop().expect("materialized notice"))
 }
 
@@ -759,7 +791,7 @@ mod close_tests {
                         Authorization::Allow
                     }
                 }))?;
-                Ok(Path::new(&entry.directory).join("ledger.sqlite"))
+                Ok(Path::new(&entry.directory).join("ledger-v4.sqlite"))
             })
             .unwrap();
         (attempts, path)
@@ -823,9 +855,10 @@ mod close_tests {
                         let rows = store
                             .append(chat, &view.view_id, &[notice_draft(chat)])
                             .unwrap();
+                        let mode = if index == 1 { "TRUNCATE" } else { "PASSIVE" };
                         let (checkpoints, database) =
-                            observe_checkpoints(&store, chat, "PASSIVE", Authorization::Allow);
-                        let wal = database.with_file_name("ledger.sqlite-wal");
+                            observe_checkpoints(&store, chat, mode, Authorization::Allow);
+                        let wal = database.with_file_name("ledger-v4.sqlite-wal");
                         assert!(wal.exists(), "{chat}");
                         drop(pin);
                         expected.push((rows, checkpoints, wal));

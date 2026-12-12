@@ -9,7 +9,7 @@ use crate::directories::ensure_ledger_root_directory;
 struct Reports(Vec<String>);
 
 impl OpenObserver for Reports {
-    fn around_journal_mode(
+    fn around_open_io(
         &mut self,
         _: &Connection,
         run: impl FnOnce() -> rusqlite::Result<()>,
@@ -27,15 +27,20 @@ fn cold_open_reports_the_phases_of_a_held_wal_pragma() {
     let root = tempfile::tempdir().unwrap();
     let root_path = ensure_ledger_root_directory(root.path().to_str().unwrap()).unwrap();
     let chat = "synthetic-chat";
-    let initial =
-        open_connection(&root_path, chat, LedgerSynchronous::Normal, &HashSet::new()).unwrap();
-    initial.db.execute_batch(
-        "INSERT INTO transcript_views VALUES ('view', 'current', '2030-01-01T00:00:00.000Z', 1);
-        DROP INDEX transcript_session_rows;
-        PRAGMA user_version = 2;",
-    ).unwrap();
-    initial.db.close().unwrap();
-    let holder = Connection::open(Path::new(&root_path).join(chat).join("ledger.sqlite")).unwrap();
+    let directory = crate::directories::ensure_ledger_chat_directory(&root_path, chat).unwrap();
+    let ledger_path = Path::new(&directory).join(crate::directories::V4_LEDGER_FILENAME);
+    let initial = Connection::open(&ledger_path).unwrap();
+    ledger_v4::schema::prepare_new_file(&initial).unwrap();
+    initial.execute_batch("PRAGMA journal_mode = WAL").unwrap();
+    ledger_v4::schema::create_schema(&initial).unwrap();
+    initial
+        .execute_batch(
+            "INSERT INTO transcript_views(view_id, status, created_at, content_start_ordinal)
+             VALUES ('view', 'current', '2030-01-01T00:00:00.000Z', 1);",
+        )
+        .unwrap();
+    initial.close().unwrap();
+    let holder = Connection::open(&ledger_path).unwrap();
     holder
         .execute_batch("PRAGMA locking_mode = EXCLUSIVE")
         .unwrap();
@@ -92,11 +97,11 @@ fn cold_open_reports_the_phases_of_a_held_wal_pragma() {
         "synchronous",
         "foreignKeys",
         "schema",
-        "indexMigration",
         "currentView",
         "stagingCleanup",
         "permissions",
         "nextOrdinal",
+        "maintenance",
     ] {
         assert!(
             (0.0..=elapsed).contains(&phases[phase].as_f64().unwrap()),
@@ -127,4 +132,242 @@ fn cold_open_does_not_log_below_the_stall_threshold() {
     })
     .unwrap();
     assert!(reports.0.is_empty());
+}
+
+#[cfg(feature = "test-support")]
+#[test]
+fn legacy_index_upgrade_records_each_open_and_close_in_its_chat_scope() {
+    let root = tempfile::tempdir().unwrap();
+    let root_path = ensure_ledger_root_directory(root.path().to_str().unwrap()).unwrap();
+    let chat = "legacy-chat";
+    let directory = crate::directories::ensure_ledger_chat_directory(&root_path, chat).unwrap();
+    let path = Path::new(&directory).join(crate::directories::LEGACY_LEDGER_FILENAME);
+    let db = Connection::open(&path).unwrap();
+    create_legacy_schema(&db).unwrap();
+    db.execute_batch(
+        "DROP INDEX transcript_ticket_outcome_correlation;
+         DROP INDEX transcript_session_rows;
+         PRAGMA user_version = 1;",
+    )
+    .unwrap();
+    db.close().unwrap();
+
+    let recorder = crate::storage_gate::Recorder::install(&directory);
+    let _controller_loop = recorder.mark_controller_loop();
+    thread::spawn(move || {
+        let entry =
+            open_connection(&root_path, chat, LedgerSynchronous::Normal, &HashSet::new()).unwrap();
+        assert_eq!(entry.format, LedgerFormat::Legacy);
+        assert_eq!(check_legacy_schema(&entry.db).unwrap(), 3);
+        assert!(matches!(
+            close_connection(entry),
+            ConnectionCloseAttempt::Closed {
+                checkpoint_failure: None,
+            }
+        ));
+    })
+    .join()
+    .unwrap();
+    let counts = serde_json::to_value(recorder.sqlite_threads()).unwrap();
+    for point in ["open", "closeHandle"] {
+        assert_eq!(
+            counts[point],
+            serde_json::json!({"onLoop": 0, "offLoop": 3})
+        );
+    }
+    assert!(counts.get("passiveCheckpoint").is_none());
+}
+
+fn warm_writer(root_path: &str, chat: &str) -> (ConnectionEntry, std::path::PathBuf) {
+    let entry =
+        open_connection(root_path, chat, LedgerSynchronous::Normal, &HashSet::new()).unwrap();
+    configure_warm_writer(&entry.db).unwrap();
+    entry
+        .db
+        .execute_batch(
+            "INSERT INTO transcript_views(view_id, status, created_at, content_start_ordinal)
+             VALUES ('view', 'current', 'at', 1)",
+        )
+        .unwrap();
+    let database = Path::new(root_path)
+        .join(chat)
+        .join(crate::directories::V4_LEDGER_FILENAME);
+    (entry, database)
+}
+
+fn append_rows(db: &Connection, ordinals: std::ops::RangeInclusive<i64>, bytes: usize) {
+    let payload = format!("\"{}\"", "x".repeat(bytes));
+    db.execute_batch("BEGIN IMMEDIATE").unwrap();
+    for ordinal in ordinals {
+        db.execute(
+            "INSERT INTO transcript_rows(id, kind, at, client_message_id, payload_bytes, payload_json)
+             VALUES (?, 'provider-row', 'at', NULL, ?, ?)",
+            params![(1_i64 << 32) | ordinal, payload.len() as i64, payload],
+        )
+        .unwrap();
+    }
+    db.execute_batch("COMMIT").unwrap();
+}
+
+fn wal_bytes(database: &Path) -> u64 {
+    std::fs::metadata(database.with_file_name("ledger-v4.sqlite-wal"))
+        .map_or(0, |metadata| metadata.len())
+}
+
+fn row_count(db: &Connection) -> i64 {
+    db.query_row("SELECT count(*) FROM transcript_rows", [], |row| row.get(0))
+        .unwrap()
+}
+
+#[test]
+fn idle_wal_truncation_is_busy_while_a_reader_pins_wal_frames() {
+    let root = tempfile::tempdir().unwrap();
+    let root_path = ensure_ledger_root_directory(root.path().to_str().unwrap()).unwrap();
+    let (entry, database) = warm_writer(&root_path, "synthetic-chat");
+    entry.db.busy_timeout(OFF_LOOP_BUSY_TIMEOUT).unwrap();
+    append_rows(&entry.db, 1..=4, 1024);
+    let reader = Connection::open(&database).unwrap();
+    reader
+        .execute_batch("BEGIN; SELECT id FROM transcript_rows")
+        .unwrap();
+    let held = wal_bytes(&database);
+    assert!(held > 0);
+
+    let started = Instant::now();
+    assert!(!try_truncate_wal(&entry.db).unwrap());
+    assert!(started.elapsed() < Duration::from_secs(1));
+    assert_eq!(wal_bytes(&database), held);
+    reader.execute_batch("COMMIT").unwrap();
+
+    append_rows(&entry.db, 5..=8, 1024);
+    let (busy, log, copied): (i64, i64, i64) = reader
+        .query_row("PRAGMA wal_checkpoint(PASSIVE)", [], |row| {
+            Ok((row.get(0)?, row.get(1)?, row.get(2)?))
+        })
+        .unwrap();
+    assert_eq!((busy, log), (0, copied));
+    reader
+        .execute_batch("BEGIN; SELECT id FROM transcript_rows")
+        .unwrap();
+    assert!(wal_bytes(&database) > 0);
+    assert!(try_truncate_wal(&entry.db).unwrap());
+    assert_eq!(wal_bytes(&database), 0);
+    assert_eq!(row_count(&reader), 8);
+    reader.execute_batch("COMMIT").unwrap();
+    drop(reader);
+    assert!(matches!(
+        close_connection(entry),
+        ConnectionCloseAttempt::Closed {
+            checkpoint_failure: None,
+        }
+    ));
+}
+
+#[test]
+fn idle_eviction_close_empties_the_wal_that_a_passive_close_leaves_behind() {
+    let root = tempfile::tempdir().unwrap();
+    let root_path = ensure_ledger_root_directory(root.path().to_str().unwrap()).unwrap();
+    for (chat, staging, emptied) in [
+        ("passive", CloseStaging::Preserve, false),
+        ("evicted", CloseStaging::EvictIdle, true),
+    ] {
+        let (entry, database) = warm_writer(&root_path, chat);
+        append_rows(&entry.db, 1..=4, 1024);
+        let observer = Connection::open(&database).unwrap();
+        assert_eq!(row_count(&observer), 4, "{chat}");
+        let written = wal_bytes(&database);
+        assert!(written > 0, "{chat}");
+
+        assert!(matches!(
+            close_connection_with_staging(entry, staging),
+            ConnectionCloseAttempt::Closed {
+                checkpoint_failure: None,
+            }
+        ));
+        assert!(
+            database.with_file_name("ledger-v4.sqlite-wal").is_file(),
+            "{chat}"
+        );
+        assert_eq!(
+            wal_bytes(&database),
+            if emptied { 0 } else { written },
+            "{chat}"
+        );
+        assert_eq!(row_count(&observer), 4, "{chat}");
+    }
+}
+
+#[test]
+fn abandoned_staging_views_are_drained_in_bounded_transactions() {
+    use crate::{
+        contracts::{LedgerRowData, LedgerRowDraft, transcript_view_id},
+        input_submission::input_detail,
+        staging_views::{encode_drafts, insert_encoded_rows},
+    };
+    let mut db = Connection::open_in_memory().unwrap();
+    ledger_v4::schema::prepare_new_file(&db).unwrap();
+    ledger_v4::schema::create_schema(&db).unwrap();
+    db.execute_batch(
+        "INSERT INTO transcript_views(view_id, status, created_at, content_start_ordinal)
+         VALUES ('current', 'current', 'at', 1), ('abandoned', 'staging', 'at', 1)",
+    )
+    .unwrap();
+    let drafts: Vec<LedgerRowDraft> = (0..4096)
+        .map(|index| LedgerRowDraft {
+            at: "2026-12-01T00:00:00.000Z".into(),
+            provider_meta: None,
+            data: LedgerRowData::UserInput {
+                detail: input_detail(
+                    garcon_contract::chat_types::UserMessage {
+                        timestamp: "2026-12-01T00:00:00.000Z".into(),
+                        content: "synthetic input".into(),
+                        images: None,
+                        metadata: None,
+                        presentation: None,
+                    },
+                    Vec::new(),
+                    Some(format!("synthetic-input-{index}")),
+                    false,
+                ),
+            },
+        })
+        .collect();
+    let encoded = encode_drafts(&drafts).unwrap();
+    let database = LedgerDatabase {
+        db: &db,
+        format: LedgerFormat::V4,
+    };
+    run_transaction(&db, || {
+        insert_encoded_rows(
+            database,
+            &transcript_view_id("abandoned").unwrap(),
+            &encoded,
+            1,
+        )
+    })
+    .unwrap();
+    let commits = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    db.commit_hook(Some({
+        let commits = commits.clone();
+        move || {
+            commits.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            false
+        }
+    }))
+    .unwrap();
+    clean_staging_views(&db, load_views(&db).unwrap(), &HashSet::new()).unwrap();
+    let facts: i64 = db
+        .query_row(
+            "SELECT (SELECT count(*) FROM transcript_submissions)
+               + (SELECT count(*) FROM transcript_activity_markers)",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(facts, 0);
+    assert_eq!(load_views(&db).unwrap().len(), 1);
+    assert!(
+        commits.load(std::sync::atomic::Ordering::Relaxed) >= 6,
+        "{commits:?}"
+    );
 }

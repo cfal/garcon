@@ -281,43 +281,66 @@ async fn reconciles_an_ambiguously_committed_cutover_without_reopening_writes() 
 
 #[tokio::test]
 async fn a_staging_ordinal_query_failure_keeps_the_durable_view_and_publishes_no_cutover() {
-    LocalSet::new().run_until(async {
-        let root = tempfile::tempdir().unwrap();
-        let (ledger, old, mut staged, pin) = staged_replacement(root.path()).await;
-        let effects = Rc::new(Cell::new(0));
-        let _subscription = ledger.subscribe(Rc::new({
-            let effects = effects.clone();
-            move |event| {
-                if matches!(&*event, TranscriptCommitEvent::ViewReplaced { .. }) {
-                    effects.set(effects.get() + 1);
+    LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let (ledger, old, mut staged, pin) = staged_replacement(root.path()).await;
+            let effects = Rc::new(Cell::new(0));
+            let _subscription = ledger.subscribe(Rc::new({
+                let effects = effects.clone();
+                move |event| {
+                    if matches!(&*event, TranscriptCommitEvent::ViewReplaced { .. }) {
+                        effects.set(effects.get() + 1);
+                    }
+                    TranscriptCommitWork::Complete(Ok(()))
                 }
-                TranscriptCommitWork::Complete(Ok(()))
-            }
-        }));
-        ledger.store().read("chat", |entry| {
-            entry.db.authorizer(Some(|context: AuthContext<'_>| {
-                if matches!(context.action, AuthAction::Function { function_name } if function_name == "max") {
-                    Authorization::Deny
-                } else {
-                    Authorization::Allow
-                }
-            }))?;
-            Ok(())
-        }).unwrap();
-        let failure = ledger.replace_managed_current_view(&mut staged, &pin).unwrap_err();
-        assert!(matches!(failure.downcast_ref::<LedgerError>(), Some(LedgerError::Fenced { .. })));
-        let read = ledger.store().current_view("chat").unwrap_err();
-        assert!(matches!(read.downcast_ref::<LedgerError>(), Some(LedgerError::Fenced { .. })));
-        ledger.drain_commit_notifications().await;
-        assert_eq!(effects.get(), 0);
-        let disk = Connection::open(root.path().join("chat/ledger.sqlite")).unwrap();
-        let current: String = disk.query_row(
-            "SELECT view_id FROM transcript_views WHERE status = 'current'", [], |row| row.get(0)
-        ).unwrap();
-        assert_eq!(current, old.as_str());
-        drop(pin);
-        ledger.drain_managed_for_shutdown().await.unwrap();
-    }).await;
+            }));
+            ledger
+                .store()
+                .read("chat", |entry| {
+                    entry.db.authorizer(Some(|context: AuthContext<'_>| {
+                        if matches!(
+                            context.action,
+                            AuthAction::Read {
+                                table_name: "transcript_rows",
+                                ..
+                            }
+                        ) {
+                            Authorization::Deny
+                        } else {
+                            Authorization::Allow
+                        }
+                    }))?;
+                    Ok(())
+                })
+                .unwrap();
+            let failure = ledger
+                .replace_managed_current_view(&mut staged, &pin)
+                .unwrap_err();
+            assert!(matches!(
+                failure.downcast_ref::<LedgerError>(),
+                Some(LedgerError::Fenced { .. })
+            ));
+            let read = ledger.store().current_view("chat").unwrap_err();
+            assert!(matches!(
+                read.downcast_ref::<LedgerError>(),
+                Some(LedgerError::Fenced { .. })
+            ));
+            ledger.drain_commit_notifications().await;
+            assert_eq!(effects.get(), 0);
+            let disk = Connection::open(root.path().join("chat/ledger-v4.sqlite")).unwrap();
+            let current: String = disk
+                .query_row(
+                    "SELECT view_id FROM transcript_views WHERE status = 'current'",
+                    [],
+                    |row| row.get(0),
+                )
+                .unwrap();
+            assert_eq!(current, old.as_str());
+            drop(pin);
+            ledger.drain_managed_for_shutdown().await.unwrap();
+        })
+        .await;
 }
 
 unsafe extern "C" fn fail_after_wal_commit(

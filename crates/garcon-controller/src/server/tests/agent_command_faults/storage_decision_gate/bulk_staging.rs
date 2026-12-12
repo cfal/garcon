@@ -58,9 +58,8 @@ pub(super) async fn capture_bulk_staging(
                     let current = gate.store.existing_current_view(&chat).unwrap().unwrap();
                     assert_eq!(response["transcriptViewId"], current.view_id.as_str());
                     let reader = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
-                    let count: i64 = reader.query_row(
-                        "SELECT count(*) FROM transcript_rows WHERE view_id = ?",
-                        [current.view_id.as_str()], |row| row.get(0),
+                    let count = garcon_ledger::ledger_inspection::row_count(
+                        &reader, current.view_id.as_str(),
                     ).unwrap();
                     assert_eq!(count, 2);
                     let pin = gate.store.probe_existing_pinned(&key).await.unwrap().unwrap();

@@ -383,7 +383,7 @@ async fn surfaces_typed_partial_failures_with_committed_state() {
                 let database = workspace
                     .join("transcript-ledgers")
                     .join(CHAT)
-                    .join("ledger.sqlite");
+                    .join("ledger-v4.sqlite");
                 let db = rusqlite::Connection::open(database).unwrap();
                 db.execute_batch(
                     "CREATE TRIGGER fixture_refuse_notice BEFORE INSERT ON transcript_rows

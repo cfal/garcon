@@ -1,6 +1,6 @@
 import { Database } from 'bun:sqlite';
 import assert from 'node:assert/strict';
-import { chmodSync, existsSync, mkdirSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, statSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import type { AgentAttachment } from '../../contract/agent-execution.js';
 import { parseChatId } from '../../contract/chat-id.js';
@@ -14,40 +14,12 @@ import { isRecord, stableJsonStringify, type JsonObject } from '../../contract/j
 import type { PendingPreambleBoundary } from '../../contract/preambles.js';
 import type { PreamblePrefixReceipt } from '../../contract/preamble-prefix.js';
 import type { NativeSeedReceipt } from '../../contract/transcript-seed.js';
+import { V4_SCHEMA_VERSION, createV4Ledger, insertV4Row, lastOrdinal, ledgerFile, readStoredRows,
+  type StoredRow } from './ledger-v4.js';
 
 export const CURRENT_WORKSPACE_VERSION = 10;
 export const NATIVE_TRANSCRIPT_DRIFT_NOTICE =
   'The transcript may have changed outside Garcon. Consider reloading from native history.';
-
-const SCHEMA_VERSION = 3;
-const SCHEMA = `
-  CREATE TABLE transcript_views (
-    view_id TEXT PRIMARY KEY,
-    status TEXT NOT NULL CHECK (status IN ('current', 'staging')),
-    created_at TEXT NOT NULL,
-    content_start_ordinal INTEGER NOT NULL
-  ) STRICT;
-  CREATE UNIQUE INDEX transcript_one_current ON transcript_views(status) WHERE status = 'current';
-
-  CREATE TABLE transcript_rows (
-    view_id TEXT NOT NULL REFERENCES transcript_views(view_id) ON DELETE CASCADE,
-    ordinal INTEGER NOT NULL,
-    kind TEXT NOT NULL,
-    at TEXT NOT NULL,
-    client_message_id TEXT,
-    payload_json TEXT NOT NULL,
-    PRIMARY KEY (view_id, ordinal)
-  ) WITHOUT ROWID, STRICT;
-  CREATE UNIQUE INDEX transcript_submission ON transcript_rows(view_id, client_message_id)
-    WHERE client_message_id IS NOT NULL;
-  CREATE INDEX transcript_session_rows ON transcript_rows(view_id, ordinal) WHERE kind = 'session';
-  CREATE INDEX transcript_ticket_outcome_correlation ON transcript_rows (
-    view_id, json_extract(payload_json, '$.value.detail.requestViewId'),
-    json_extract(payload_json, '$.value.detail.requestOrdinal'), ordinal
-  ) WHERE kind = 'notice' AND json_extract(payload_json, '$.value.detail.type') = 'ticket-command-outcome';
-  PRAGMA user_version = ${SCHEMA_VERSION};
-`;
-const ROW_COLUMNS = 'view_id, ordinal, kind, at, client_message_id, payload_json';
 
 interface UserInput {
   clientMessageId: string | null;
@@ -94,14 +66,7 @@ export type LedgerRow = (RowData | { kind: PermissionKind | 'agent-switch'; valu
 };
 export type LedgerSessionRow = Extract<LedgerRow, { kind: 'session' }>;
 
-export interface StoredLedgerRow {
-  view_id: string;
-  ordinal: number;
-  kind: LedgerRow['kind'];
-  at: string;
-  client_message_id: string | null;
-  payload_json: string;
-}
+export type StoredLedgerRow = StoredRow & { kind: LedgerRow['kind'] };
 
 interface CliRowDetail extends JsonObject {
   type: 'cli-row';
@@ -153,6 +118,22 @@ export function encodeLedgerDraft(draft: LedgerRowDraft) {
   return { clientMessageId, payloadJson: stableJsonStringify({ providerMeta: draft.providerMeta ?? null, value }) };
 }
 
+const UNTYPED_ATTACHMENT_MIME_TYPE = 'application/octet-stream';
+
+function restatedImageAttachments(message: unknown): AgentAttachment[] {
+  const images = isRecord(message) ? message.images : undefined;
+  assert(Array.isArray(images) && images.length > 0, 'Stored input attachments are invalid');
+  return images.map((image: unknown): AgentAttachment => {
+    assert(isRecord(image) && typeof image.data === 'string' && image.data.length > 0
+      && typeof image.name === 'string' && (image.mimeType === undefined || typeof image.mimeType === 'string'),
+    'Stored input attachments are invalid');
+    return {
+      kind: 'image', data: image.data, name: image.name || null,
+      mimeType: (image.mimeType as string | undefined) || UNTYPED_ATTACHMENT_MIME_TYPE,
+    };
+  });
+}
+
 export function decodeStoredLedgerRow(row: StoredLedgerRow): LedgerRow {
   assert(Number.isSafeInteger(row.ordinal) && row.ordinal > 0 && row.at.length > 0, 'Invalid SQLite row address');
   const payload: unknown = JSON.parse(row.payload_json);
@@ -167,7 +148,8 @@ export function decodeStoredLedgerRow(row: StoredLedgerRow): LedgerRow {
       assert(message?.type === 'user-message', 'Invalid SQLite input message');
       assert(value.clientMessageId === row.client_message_id, 'SQLite input identity mismatch');
       const detail = value as unknown as Omit<UserInput, 'message'>;
-      return { ...base, kind, detail: { ...detail, message } };
+      const attachments = 'attachments' in value ? detail.attachments : restatedImageAttachments(value.message);
+      return { ...base, kind, detail: { ...detail, message, attachments } };
     }
     case 'provider-row': {
       const message = parseChatMessage(value);
@@ -265,9 +247,9 @@ function requireView(db: Database, viewId: string) {
   return view;
 }
 
-function checkVersion(db: Database) {
+function checkVersion(db: Database, versions: readonly number[] = [3, V4_SCHEMA_VERSION]) {
   const version = db.query<{ user_version: number }, []>('PRAGMA user_version').get()!.user_version;
-  assert.equal(version, SCHEMA_VERSION, 'Unexpected SQLite ledger schema version');
+  assert(versions.includes(version), `Unexpected SQLite ledger schema version ${version}`);
 }
 
 function readLedger<T>(path: string, read: (db: Database) => T): T {
@@ -281,13 +263,15 @@ function readLedger<T>(path: string, read: (db: Database) => T): T {
   }
 }
 
+function viewRows(db: Database, viewId: string): StoredLedgerRow[] {
+  return readStoredRows(db, viewId) as StoredLedgerRow[];
+}
+
 export function readLedgerSnapshot(workspace: string, chatId: string) {
-  return readLedger(join(workspace, 'transcript-ledgers', parseChatId(chatId), 'ledger.sqlite'), db => {
+  return readLedger(ledgerFile(join(workspace, 'transcript-ledgers', parseChatId(chatId))), db => {
     const view = selectCurrentView(db);
     assert(view, `Missing current SQLite view for ${chatId}`);
-    const rows = db.query<StoredLedgerRow, [string]>(`
-      SELECT ${ROW_COLUMNS} FROM transcript_rows WHERE view_id = ? ORDER BY ordinal
-    `).all(view.viewId);
+    const rows = viewRows(db, view.viewId);
     return { viewId: view.viewId, lastOrdinal: rows.at(-1)?.ordinal ?? 0, rows };
   });
 }
@@ -298,21 +282,22 @@ export class LedgerFixture {
   constructor(private readonly root: string) {}
 
   #path(chatId: string) {
-    return join(this.root, parseChatId(chatId), 'ledger.sqlite');
+    return ledgerFile(join(this.root, parseChatId(chatId)));
   }
 
   #openWriter(path: string, create: boolean) {
     if (this.#writer?.path === path) return this.#writer.db;
     this.close();
     if (create) mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
-    const exists = existsSync(path);
+    const exists = existsSync(path) && statSync(path).size > 0;
     const db = new Database(path, { create, readwrite: true });
     try {
       db.run('PRAGMA busy_timeout = 5000');
-      if (exists) checkVersion(db);
-      db.exec('PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA foreign_keys = ON;');
-      if (!exists) {
-        db.transaction(() => db.exec(SCHEMA))();
+      if (exists) {
+        checkVersion(db, [V4_SCHEMA_VERSION]);
+        db.exec('PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA foreign_keys = ON;');
+      } else {
+        createV4Ledger(db);
         chmodSync(path, 0o600);
       }
       this.#writer = { path, db };
@@ -340,13 +325,11 @@ export class LedgerFixture {
     const db = this.#openWriter(this.#path(chatId), false);
     return db.transaction(() => {
       requireView(db, viewId);
-      let ordinal = db.query<{ ordinal: number }, [string]>(
-        'SELECT ordinal FROM transcript_rows WHERE view_id = ? ORDER BY ordinal DESC LIMIT 1',
-      ).get(viewId)?.ordinal ?? 0;
-      const insert = db.query(`INSERT INTO transcript_rows (${ROW_COLUMNS}) VALUES (?, ?, ?, ?, ?, ?)`);
+      let ordinal = lastOrdinal(db, viewId);
       for (const draft of drafts) {
         const { clientMessageId, payloadJson } = encodeLedgerDraft(draft);
-        insert.run(viewId, ++ordinal, draft.kind, draft.at, clientMessageId, payloadJson);
+        const { value } = JSON.parse(payloadJson) as { value: JsonObject };
+        insertV4Row(db, viewId, ++ordinal, { kind: draft.kind, at: draft.at, clientMessageId, value }, payloadJson);
       }
       return ordinal;
     }).immediate();
@@ -355,9 +338,7 @@ export class LedgerFixture {
   tailRows(chatId: string, viewId: string, limit: number): LedgerRow[] {
     return readLedger(this.#path(chatId), db => {
       requireView(db, viewId);
-      return db.query<StoredLedgerRow, [string, number]>(`
-        SELECT ${ROW_COLUMNS} FROM transcript_rows WHERE view_id = ? ORDER BY ordinal DESC LIMIT ?
-      `).all(viewId, limit).reverse().map(decodeStoredLedgerRow);
+      return viewRows(db, viewId).slice(-limit).map(decodeStoredLedgerRow);
     });
   }
 
@@ -365,10 +346,9 @@ export class LedgerFixture {
     return readLedger(this.#path(chatId), db => {
       const view = selectCurrentView(db);
       if (!view) return null;
-      const row = db.query<StoredLedgerRow, [string, number]>(`
-        SELECT ${ROW_COLUMNS} FROM transcript_rows WHERE view_id = ? AND kind = 'session' AND ordinal >= ?
-        ORDER BY ordinal DESC LIMIT 1
-      `).get(view.viewId, view.contentStartOrdinal);
+      const row = viewRows(db, view.viewId)
+        .filter(candidate => candidate.kind === 'session' && candidate.ordinal >= view.contentStartOrdinal)
+        .at(-1);
       if (!row) return null;
       const session = decodeStoredLedgerRow(row);
       assert(session.kind === 'session');

@@ -67,7 +67,7 @@ async fn render(root: &Path) -> Vec<Vec<u8>> {
 
 async fn render_in_local_set(root: &Path) -> Vec<Vec<u8>> {
     let store = ledger(root);
-    let store_pin = store.pin_chat_for_test(CHAT).await.unwrap();
+    let store_pin = store.pin_existing_for_test(CHAT).await.unwrap();
     let head = store.high_watermark(CHAT).unwrap();
     let worker = TokenFittingWorker::new();
     let mut outputs = Vec::new();

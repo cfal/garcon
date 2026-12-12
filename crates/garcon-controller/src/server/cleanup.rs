@@ -7,7 +7,7 @@ use garcon_base::{
 };
 use garcon_http::{cli_listener::CloseError, routes::auth::AuthRoutes, ws::ExecutorSockets};
 use garcon_interface::resources::ExecutorResult;
-use garcon_ledger::service::TranscriptLedgerService;
+use garcon_ledger::{migration::LedgerMigration, service::TranscriptLedgerService};
 use garcon_stores::{
     chat_canvas::store::CanvasStore, executors::config_store::ExecutorConfigStore,
     tickets::setup::TicketRuntimeOwner,
@@ -25,6 +25,7 @@ use super::{
 use crate::{
     chat_surface::{QuiescedChatSurface, StartedChatSurface},
     scheduled_prompts::ScheduledPrompts,
+    search::controller::TranscriptSearchController,
     workspace_features::WorkspaceFeatures,
     workspace_lease::ControllerLease,
 };
@@ -62,6 +63,7 @@ pub(super) struct ControllerResources {
     pub shutdown_timeout: Option<Duration>,
     pub shutdown_phases: Option<super::ShutdownPhases>,
     pub(super) ledger_retirement: Option<LedgerRetirement>,
+    pub(super) search_retirement: Option<SearchRetirement>,
     #[cfg(test)]
     pub test: super::ControllerTestHooks,
     pub(super) timer_resolution: Option<Rc<HighResolutionTimerGuard>>,
@@ -74,13 +76,23 @@ struct LedgerNotDrained {
     source: Box<dyn Error>,
 }
 
+#[derive(Debug, thiserror::Error)]
+pub(super) enum SearchIndexNotReleased {
+    #[error("Transcript search jobs did not finish; the workspace lease is kept")]
+    JobsRunning,
+    #[error("The transcript search index was not closed; the workspace lease is kept")]
+    IndexOpen,
+}
+
 pub(super) struct LedgerRetirement {
     request: oneshot::Sender<()>,
     task: JoinHandle<Result<(), Box<dyn Error>>>,
+    migration: Rc<Cell<Option<Rc<LedgerMigration>>>>,
 }
 
 struct LedgerCustody {
     ledger: Rc<TranscriptLedgerService>,
+    migration: Rc<Cell<Option<Rc<LedgerMigration>>>>,
     lease: Rc<ControllerLease>,
     drained: bool,
     _timer_resolution: Option<Rc<HighResolutionTimerGuard>>,
@@ -99,9 +111,12 @@ impl LedgerRetirement {
         ledger: Rc<TranscriptLedgerService>,
         lease: Rc<ControllerLease>,
         timer_resolution: Option<Rc<HighResolutionTimerGuard>>,
+        retired: oneshot::Sender<()>,
     ) -> Self {
+        let migration = Rc::new(Cell::new(None));
         let mut custody = LedgerCustody {
             ledger,
+            migration: migration.clone(),
             lease,
             drained: false,
             _timer_resolution: timer_resolution,
@@ -113,9 +128,19 @@ impl LedgerRetirement {
                 _ = start => {}
                 () = custody.ledger.trim_idle_writers() => {}
             }
-            custody.drain().await
+            let drained = custody.drain().await;
+            drop(retired);
+            drained
         });
-        Self { request, task }
+        Self {
+            request,
+            task,
+            migration,
+        }
+    }
+
+    pub(super) fn attach_migration(&self, migration: Rc<LedgerMigration>) {
+        self.migration.set(Some(migration));
     }
 
     async fn finish(self) -> Result<(), Box<dyn Error>> {
@@ -128,11 +153,89 @@ impl LedgerRetirement {
 
 impl LedgerCustody {
     async fn drain(&mut self) -> Result<(), Box<dyn Error>> {
+        if let Some(migration) = self.migration.take() {
+            migration.close().await;
+        }
         self.ledger
             .drain_managed_for_shutdown()
             .await
             .map_err(|source| LedgerNotDrained { source })?;
         self.drained = true;
+        Ok(())
+    }
+}
+
+pub(super) struct SearchRetirement {
+    request: oneshot::Sender<()>,
+    task: JoinHandle<Result<(), SearchIndexNotReleased>>,
+}
+
+struct SearchCustody {
+    index: Rc<TranscriptSearchController>,
+    lease: Rc<ControllerLease>,
+    drain_deadline: Duration,
+    released: bool,
+}
+
+impl Drop for SearchCustody {
+    fn drop(&mut self) {
+        if !self.released {
+            std::mem::forget((self.index.clone(), self.lease.clone()));
+        }
+    }
+}
+
+impl SearchRetirement {
+    pub(super) fn new(
+        index: Rc<TranscriptSearchController>,
+        lease: Rc<ControllerLease>,
+        ledger_retired: oneshot::Receiver<()>,
+    ) -> Self {
+        Self::with_drain_deadline(index, lease, ledger_retired, SHUTDOWN_TIMEOUT)
+    }
+
+    pub(super) fn with_drain_deadline(
+        index: Rc<TranscriptSearchController>,
+        lease: Rc<ControllerLease>,
+        ledger_retired: oneshot::Receiver<()>,
+        drain_deadline: Duration,
+    ) -> Self {
+        let mut custody = SearchCustody {
+            index,
+            lease,
+            drain_deadline,
+            released: false,
+        };
+        let (request, start) = oneshot::channel::<()>();
+        let task = tokio::task::spawn_local(async move {
+            let _ = start.await;
+            custody.release(ledger_retired).await
+        });
+        Self { request, task }
+    }
+
+    pub(super) async fn finish(self) -> Result<(), SearchIndexNotReleased> {
+        let _ = self.request.send(());
+        self.task
+            .await
+            .unwrap_or(Err(SearchIndexNotReleased::IndexOpen))
+    }
+}
+
+impl SearchCustody {
+    async fn release(
+        &mut self,
+        ledger_retired: oneshot::Receiver<()>,
+    ) -> Result<(), SearchIndexNotReleased> {
+        let drained = self.index.drain(self.drain_deadline).await;
+        let _ = ledger_retired.await;
+        let released = match self.index.release_index().await {
+            Ok(()) => Ok(()),
+            Err(_) => self.index.release_index().await,
+        };
+        drained.map_err(|_| SearchIndexNotReleased::JobsRunning)?;
+        released.map_err(|_| SearchIndexNotReleased::IndexOpen)?;
+        self.released = true;
         Ok(())
     }
 }
@@ -412,9 +515,22 @@ impl ControllerResources {
     }
 
     async fn retire(&mut self) -> Result<(), Box<dyn Error>> {
-        if let Some(retirement) = self.ledger_retirement.take() {
-            retirement.finish().await?;
-        }
+        let (ledger, search) = tokio::join!(
+            async {
+                match self.ledger_retirement.take() {
+                    Some(retirement) => retirement.finish().await,
+                    None => Ok(()),
+                }
+            },
+            async {
+                match self.search_retirement.take() {
+                    Some(retirement) => retirement.finish().await,
+                    None => Ok(()),
+                }
+            },
+        );
+        ledger?;
+        search?;
         Ok(())
     }
 }
@@ -423,10 +539,11 @@ async fn release(
     result: Result<(), Box<dyn Error>>,
     lease: Rc<ControllerLease>,
 ) -> Result<(), Box<dyn Error>> {
-    if result
-        .as_ref()
-        .is_err_and(|error| error.is::<LedgerNotDrained>() || error.is::<LocalExecutorNotReaped>())
-    {
+    if result.as_ref().is_err_and(|error| {
+        error.is::<LedgerNotDrained>()
+            || error.is::<LocalExecutorNotReaped>()
+            || error.is::<SearchIndexNotReleased>()
+    }) {
         return result;
     }
     let released = lease.release().await;
@@ -515,4 +632,332 @@ async fn drain_phase(
         logger.warn(&message);
         message.into()
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use std::{
+        sync::{Arc, Mutex, mpsc},
+        time::Duration,
+    };
+
+    use garcon_base::workspace_lease::{
+        AcquireWorkspaceLeaseError, WorkspaceLeaseOptions, acquire_workspace_lease,
+    };
+    use garcon_ledger::{
+        connection_setup::create_legacy_schema,
+        migration::{
+            BuildControl, BuildRequest, BuiltLedger, LedgerMigration, LedgerMigrationOptions,
+            MigrationBuilder, MigrationFailure,
+        },
+        store::TranscriptLedgerStore,
+    };
+    use rusqlite::{Connection, params};
+    use tokio::{sync::Notify, task::LocalSet, time::timeout};
+
+    use super::*;
+    use crate::workspace_lease::acquire_controller_lease;
+
+    fn write_legacy(root: &std::path::Path) -> std::path::PathBuf {
+        let directory = root.join("legacy-chat");
+        std::fs::create_dir_all(&directory).unwrap();
+        let path = directory.join("ledger.sqlite");
+        let db = Connection::open(&path).unwrap();
+        db.execute_batch("PRAGMA journal_mode = WAL").unwrap();
+        create_legacy_schema(&db).unwrap();
+        db.execute(
+            "INSERT INTO transcript_views(view_id, status, created_at, content_start_ordinal)
+             VALUES ('legacy-view', 'current', '2026-12-01T00:00:00.000Z', 1)",
+            [],
+        )
+        .unwrap();
+        db.execute(
+            "INSERT INTO transcript_rows(view_id, ordinal, kind, at, client_message_id, payload_json)
+             VALUES ('legacy-view', 1, 'notice', '2026-12-01T00:00:00.000Z', NULL, ?)",
+            params![r#"{"providerMeta":null,"value":{"detail":{},"message":"synthetic"}}"#],
+        )
+        .unwrap();
+        db.close().unwrap();
+        path
+    }
+
+    #[tokio::test]
+    async fn migration_ports_do_not_retain_controller_owners() {
+        LocalSet::new()
+            .run_until(async {
+                let root = tempfile::tempdir().unwrap();
+                let controller = crate::server::Controller::start_for_test(
+                    crate::server::tests::config(root.path()),
+                )
+                .await
+                .unwrap();
+                let chats = controller.chats();
+                let owner_counts = || {
+                    (
+                        Rc::strong_count(&chats.registry()),
+                        Rc::strong_count(&chats.execution.runtime.coordinator),
+                        Rc::strong_count(chats.agent_registry()),
+                    )
+                };
+                let before = owner_counts();
+                let ports = super::super::startup_stages::ledger_migration_ports(chats);
+                let with_ports = owner_counts();
+                drop(ports);
+                controller.shutdown().await.unwrap();
+                assert_eq!(
+                    with_ports, before,
+                    "migration ports retained controller owners"
+                );
+            })
+            .await;
+    }
+
+    #[tokio::test]
+    async fn ledger_retirement_closes_an_attached_migration_on_finish_and_on_drop() {
+        LocalSet::new()
+            .run_until(async {
+                for dropped in [false, true] {
+                    let root = tempfile::tempdir().unwrap();
+                    let lease = Rc::new(
+                        acquire_controller_lease(
+                            root.path(),
+                            &root.path().join("workspace"),
+                            Rc::new(|_| {}),
+                        )
+                        .await
+                        .unwrap(),
+                    );
+                    let ledgers = root.path().join("ledgers");
+                    std::fs::create_dir_all(&ledgers).unwrap();
+                    let legacy = write_legacy(&ledgers);
+                    let bytes = std::fs::read(&legacy).unwrap();
+                    let store = Rc::new(
+                        TranscriptLedgerStore::new_managed(
+                            ledgers.to_str().unwrap(),
+                            Default::default(),
+                        )
+                        .unwrap(),
+                    );
+                    store.register_chat_key("legacy-chat").unwrap();
+                    let service = Rc::new(TranscriptLedgerService::new(
+                        store.clone(),
+                        Default::default(),
+                    ));
+                    let retirement =
+                        LedgerRetirement::new(service, lease.clone(), None, oneshot::channel().0);
+                    let migration = LedgerMigration::start(
+                        &store,
+                        Default::default(),
+                        LedgerMigrationOptions {
+                            startup_delay: Duration::from_millis(300),
+                            ..Default::default()
+                        },
+                    );
+                    retirement.attach_migration(migration.clone());
+                    if dropped {
+                        drop(retirement);
+                    } else {
+                        retirement.finish().await.unwrap();
+                    }
+                    tokio::time::timeout(Duration::from_secs(10), async {
+                        while !migration.is_closed() || migration.is_worker_running() {
+                            tokio::time::sleep(Duration::from_millis(5)).await;
+                        }
+                    })
+                    .await
+                    .unwrap();
+                    tokio::time::sleep(Duration::from_millis(600)).await;
+                    assert_eq!(std::fs::read(&legacy).unwrap(), bytes, "dropped: {dropped}");
+                    assert!(!legacy.with_file_name("ledger-v4.sqlite").exists());
+                    assert_eq!(migration.worker_starts(), 0);
+                    drop(store);
+                    if let Ok(lease) = Rc::try_unwrap(lease) {
+                        lease.release().await.unwrap();
+                    }
+                }
+            })
+            .await;
+    }
+
+    #[tokio::test]
+    async fn a_cancelled_migration_holds_the_index_and_workspace_until_the_worker_exits() {
+        struct HeldBuilder {
+            started: Notify,
+            cancelled: Notify,
+            release: Mutex<mpsc::Receiver<()>>,
+        }
+
+        impl MigrationBuilder for HeldBuilder {
+            fn build(
+                &self,
+                _: &BuildRequest,
+                control: &BuildControl,
+            ) -> Result<BuiltLedger, MigrationFailure> {
+                self.started.notify_one();
+                let release = self.release.lock().unwrap();
+                while !control.is_cancelled() {
+                    if !matches!(
+                        release.recv_timeout(Duration::from_millis(5)),
+                        Err(mpsc::RecvTimeoutError::Timeout)
+                    ) {
+                        return Err(MigrationFailure::cancelled());
+                    }
+                }
+                self.cancelled.notify_one();
+                release.recv_timeout(Duration::from_secs(10)).unwrap();
+                Err(MigrationFailure::cancelled())
+            }
+        }
+
+        LocalSet::new()
+            .run_until(async {
+                for dropped in [false, true] {
+                    let root = tempfile::tempdir().unwrap();
+                    let fixture =
+                        crate::search::controller::tests::Fixture::within(root.path(), &[]);
+                    let workspace = fixture.workspace();
+                    let lease = Rc::new(
+                        acquire_controller_lease(root.path(), workspace, Rc::new(|_| {}))
+                            .await
+                            .unwrap(),
+                    );
+                    let index = &fixture.controller;
+                    index.initialize(true).await.unwrap();
+                    let legacy = write_legacy(&workspace.join("ledgers"));
+                    fixture.store.register_chat_key("legacy-chat").unwrap();
+                    let (release, wait) = mpsc::channel();
+                    let builder = Arc::new(HeldBuilder {
+                        started: Notify::new(),
+                        cancelled: Notify::new(),
+                        release: Mutex::new(wait),
+                    });
+                    let (retired, after_retirement) = oneshot::channel();
+                    let ledger =
+                        LedgerRetirement::new(fixture.ledger.clone(), lease.clone(), None, retired);
+                    let search = SearchRetirement::new(index.clone(), lease, after_retirement);
+                    ledger.attach_migration(LedgerMigration::start(
+                        &fixture.store,
+                        Default::default(),
+                        LedgerMigrationOptions {
+                            startup_delay: Duration::ZERO,
+                            builder: builder.clone(),
+                            ..Default::default()
+                        },
+                    ));
+                    let deadline = Duration::from_secs(10);
+                    timeout(deadline, builder.started.notified()).await.unwrap();
+                    let retirement = tokio::task::spawn_local(async move {
+                        if dropped {
+                            drop((ledger, search));
+                        } else {
+                            let (ledger, search) = tokio::join!(ledger.finish(), search.finish());
+                            ledger.unwrap();
+                            search.unwrap();
+                        }
+                    });
+                    timeout(deadline, builder.cancelled.notified())
+                        .await
+                        .unwrap();
+                    let successor = || {
+                        acquire_workspace_lease(
+                            workspace,
+                            WorkspaceLeaseOptions {
+                                retries: Some(0),
+                                ..Default::default()
+                            },
+                        )
+                    };
+                    assert!(matches!(
+                        successor().await,
+                        Err(AcquireWorkspaceLeaseError::InUse(_))
+                    ));
+                    assert!(!index.index_released());
+                    release.send(()).unwrap();
+                    timeout(deadline, retirement).await.unwrap().unwrap();
+                    let lease = timeout(deadline, async {
+                        loop {
+                            match successor().await {
+                                Ok(lease) => break lease,
+                                Err(AcquireWorkspaceLeaseError::InUse(_)) => {
+                                    tokio::task::yield_now().await
+                                }
+                                Err(error) => panic!("{error}"),
+                            }
+                        }
+                    })
+                    .await
+                    .unwrap();
+                    assert!(index.index_released());
+                    assert!(!legacy.with_file_name("ledger-v4.sqlite").exists());
+                    let db = Connection::open_with_flags(
+                        &legacy,
+                        rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
+                    )
+                    .unwrap();
+                    assert_eq!(
+                        db.query_row("SELECT COUNT(*) FROM transcript_rows", [], |row| row
+                            .get::<_, i64>(0))
+                            .unwrap(),
+                        1
+                    );
+                    drop(db);
+                    lease.release().await.unwrap();
+                }
+            })
+            .await;
+    }
+
+    #[tokio::test]
+    async fn dropped_retirements_release_the_search_index_only_after_the_ledger_drains() {
+        LocalSet::new()
+            .run_until(async {
+                let root = tempfile::tempdir().unwrap();
+                let fixture = crate::search::controller::tests::Fixture::within(root.path(), &[]);
+                let lease = Rc::new(
+                    acquire_controller_lease(root.path(), fixture.workspace(), Rc::new(|_| {}))
+                        .await
+                        .unwrap(),
+                );
+                let key = fixture.store.register_chat_key("held").unwrap();
+                let pin = fixture.store.ensure_open_pinned(&key).await.unwrap();
+                let index = &fixture.controller;
+                index.initialize(true).await.unwrap();
+                let (ledger_retired, after_ledger_retired) = oneshot::channel();
+                let ledger = LedgerRetirement::new(
+                    fixture.ledger.clone(),
+                    lease.clone(),
+                    None,
+                    ledger_retired,
+                );
+                let search =
+                    SearchRetirement::new(index.clone(), lease.clone(), after_ledger_retired);
+
+                drop(ledger);
+                drop(search);
+                tokio::time::sleep(Duration::from_millis(500)).await;
+                assert!(
+                    !index.index_released(),
+                    "search released its index while the ledger was still draining"
+                );
+                drop(pin);
+                tokio::time::timeout(Duration::from_secs(10), async {
+                    while !index.index_released() {
+                        tokio::time::sleep(Duration::from_millis(5)).await;
+                    }
+                })
+                .await
+                .unwrap();
+                tokio::time::timeout(Duration::from_secs(10), async {
+                    while Rc::strong_count(&lease) > 1 {
+                        tokio::time::sleep(Duration::from_millis(5)).await;
+                    }
+                })
+                .await
+                .unwrap();
+                if let Ok(lease) = Rc::try_unwrap(lease) {
+                    lease.release().await.unwrap();
+                }
+            })
+            .await;
+    }
 }

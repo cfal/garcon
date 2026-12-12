@@ -26,6 +26,7 @@ import {
 } from '../../support/integration-fixture.js';
 import { cpuSecondsOf, rssBytesOf, sampleDuty, trackPeakRss } from '../../support/process-probes.js';
 import { TRANSCRIPT_SEARCH_SCHEMA_VERSION } from '../../support/search-corpus-fixture.js';
+import { workspaceLedgerFile } from '../../support/ledger-v4.js';
 
 const LISTEN_BUDGET_MS = 60_000;
 const BUILD_BUDGET_MS = 180_000;
@@ -498,7 +499,7 @@ test('[TLV5-SEARCH.10-GATE-02] one corrupt ledger degrades only its chat', async
     await fixture.client.updateSettings({ features: { transcriptSearch: { enabled: true } } });
     await fixture.client.waitForSearchPhase(['ready'], { timeoutMs: 30_000 });
     const poisoned = corpus.denseChatIds[0]!;
-    const path = join(fixture.dirs.workspace, 'transcript-ledgers', poisoned, 'ledger.sqlite');
+    const path = workspaceLedgerFile(fixture.dirs.workspace, poisoned);
     await fixture.restartGarcon({
       beforeStart: async () => {
         const metadata = await stat(path);

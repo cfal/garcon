@@ -1,8 +1,11 @@
-use rusqlite::{Connection, OptionalExtension, params};
+use rusqlite::{OptionalExtension, params};
 
 use crate::{
     codec::decode_stored_ledger_row,
+    connection_entry::LedgerDatabase,
     contracts::{LedgerRow, TranscriptView},
+    directories::LedgerFormat,
+    ledger_v4::{corrupt_storage, current_session_ordinal, lookup_row},
     sqlite_operations::{LedgerResult, as_error, bind_ordinal, read_stored_row},
 };
 
@@ -19,10 +22,34 @@ pub(crate) const CURRENT_SESSION_QUERY_SQL: &str = "
 ";
 
 pub(crate) fn find_current_session(
-    db: &Connection,
+    database: LedgerDatabase<'_>,
     view: &TranscriptView,
 ) -> LedgerResult<Option<LedgerRow>> {
-    let row = db
+    let db = database.db;
+    let row = if database.format == LedgerFormat::V4 {
+        lookup_row(db, view.view_id.as_str(), |seq| {
+            current_session_ordinal(db, seq, view.content_start_ordinal)
+        })?
+    } else {
+        find_legacy_session(database, view)?
+    };
+    if row.as_ref().is_some_and(|row| row.kind != "session") {
+        return Err(corrupt_storage(
+            "Transcript session lookup names a non-session row",
+        ));
+    }
+    row.as_ref()
+        .map(decode_stored_ledger_row)
+        .transpose()
+        .map_err(as_error)
+}
+
+fn find_legacy_session(
+    database: LedgerDatabase<'_>,
+    view: &TranscriptView,
+) -> LedgerResult<Option<crate::codec::StoredLedgerRow>> {
+    database
+        .db
         .prepare_cached(CURRENT_SESSION_QUERY_SQL)
         .map_err(as_error)?
         .query_row(
@@ -33,9 +60,5 @@ pub(crate) fn find_current_session(
             read_stored_row,
         )
         .optional()
-        .map_err(as_error)?;
-    row.as_ref()
-        .map(decode_stored_ledger_row)
-        .transpose()
         .map_err(as_error)
 }

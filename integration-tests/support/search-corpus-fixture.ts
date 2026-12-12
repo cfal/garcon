@@ -6,7 +6,7 @@ import type { IntegrationFixture } from './integration-fixture.js';
 import { startOpenAiAndObserveStartupPreferences } from './startup-preferences-barrier.js';
 import { mulberry32, syntheticBody } from './synthetic-text.js';
 
-export const TRANSCRIPT_SEARCH_SCHEMA_VERSION = 11;
+export const TRANSCRIPT_SEARCH_SCHEMA_VERSION = 12;
 
 export interface SearchCorpusTier {
   readonly name: 'S' | 'M' | 'L' | 'ISOLATION';

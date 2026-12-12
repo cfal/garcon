@@ -1,10 +1,13 @@
 use garcon_js::json::as_number;
-use rusqlite::{Connection, OptionalExtension, params};
+use rusqlite::{OptionalExtension, params};
 
 use crate::{
     codec::decode_stored_ledger_row,
+    connection_entry::LedgerDatabase,
     contracts::{LedgerNoticeDetail, LedgerRowData},
+    directories::LedgerFormat,
     errors::LedgerError,
+    ledger_v4::{lookup_row, ticket_outcome_ordinal},
     sqlite_operations::{LedgerResult, as_error, bind_ordinal, read_stored_row},
 };
 
@@ -29,19 +32,25 @@ pub(crate) const TICKET_OUTCOME_QUERY_SQL: &str = "
 ";
 
 pub(crate) fn find_ticket_outcome_ordinal(
-    db: &Connection,
+    database: LedgerDatabase<'_>,
     view_id: &str,
     request_ordinal: u64,
 ) -> LedgerResult<Option<u64>> {
-    let row = db
-        .prepare_cached(TICKET_OUTCOME_QUERY_SQL)
-        .map_err(as_error)?
-        .query_row(
-            params![view_id, view_id, bind_ordinal(request_ordinal)],
-            read_stored_row,
-        )
-        .optional()
-        .map_err(as_error)?;
+    let db = database.db;
+    let row = match database.format {
+        LedgerFormat::V4 => lookup_row(db, view_id, |seq| {
+            ticket_outcome_ordinal(db, seq, view_id, request_ordinal)
+        })?,
+        LedgerFormat::Legacy => db
+            .prepare_cached(TICKET_OUTCOME_QUERY_SQL)
+            .map_err(as_error)?
+            .query_row(
+                params![view_id, view_id, bind_ordinal(request_ordinal)],
+                read_stored_row,
+            )
+            .optional()
+            .map_err(as_error)?,
+    };
     let Some(row) = row else { return Ok(None) };
     let row = decode_stored_ledger_row(&row)?;
     if let LedgerRowData::Notice {

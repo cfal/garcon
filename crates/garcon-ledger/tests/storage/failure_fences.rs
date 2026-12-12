@@ -39,10 +39,12 @@ fn failed_transaction_rolls_back_and_remains_a_write_fence() {
         |entry| {
             run_transaction(&entry.db, || {
                 entry.db.execute_batch(
-                    "INSERT INTO transcript_views VALUES ('one', 'current', 'synthetic-time', 1)",
+                    "INSERT INTO transcript_views(view_id, status, created_at, content_start_ordinal)
+                     VALUES ('one', 'current', 'synthetic-time', 1)",
                 )?;
                 entry.db.execute_batch(
-                    "INSERT INTO transcript_views VALUES ('two', 'current', 'synthetic-time', 1)",
+                    "INSERT INTO transcript_views(view_id, status, created_at, content_start_ordinal)
+                     VALUES ('two', 'current', 'synthetic-time', 1)",
                 )?;
                 Ok(())
             })

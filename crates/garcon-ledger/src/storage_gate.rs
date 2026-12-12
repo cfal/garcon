@@ -755,7 +755,11 @@ pub(crate) fn hold_io_on_loop_for_test(
 ) -> LedgerResult<StorageIoHold> {
     let path = normalized(&path);
     let mut hold = receipt_before_hold(kind.io_kind(), &path);
-    hold.inline = Some(test_fault::fail(kind.inline_point(), &path));
+    let inline_path = match kind {
+        InlineIoKind::ColdOpen => path.parent().unwrap_or(&path),
+        _ => &path,
+    };
+    hold.inline = Some(test_fault::fail(kind.inline_point(), inline_path));
     hold.gate = Some(test_fault::hold(kind.io_kind().hold_point(), &path));
     Ok(hold)
 }

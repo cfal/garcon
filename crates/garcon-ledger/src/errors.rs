@@ -1,4 +1,4 @@
-use std::error::Error;
+use std::{error::Error, fmt, io, sync::Arc};
 
 use garcon_base::{
     domain_error::as_domain_error,
@@ -14,9 +14,33 @@ use garcon_interface::errors::AgentIntegrationError;
 use serde::Serialize;
 
 use crate::{
+    blocking_store::ProbeFailure,
+    blocks::BlockError,
     failure_fences::SharedLedgerFailure,
-    sqlite_operations::{QueryFailure, SqliteError, TransactionFailure},
+    sqlite_operations::{QueryFailure, SqliteError, TransactionFailure, sqlite_error_metadata},
 };
+
+#[derive(Debug)]
+pub(crate) struct BlockReadFailure(pub Arc<io::Error>);
+
+impl fmt::Display for BlockReadFailure {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(formatter, "Transcript block BLOB read failed: {}", self.0)
+    }
+}
+
+impl Error for BlockReadFailure {
+    fn source(&self) -> Option<&(dyn Error + 'static)> {
+        Some(io_or_sqlite_cause(&self.0))
+    }
+}
+
+pub(crate) fn io_or_sqlite_cause(error: &io::Error) -> &(dyn Error + 'static) {
+    error
+        .get_ref()
+        .and_then(|cause| cause.downcast_ref::<rusqlite::Error>())
+        .map_or(error as &dyn Error, |cause| cause)
+}
 
 #[derive(Debug, thiserror::Error)]
 pub enum LedgerError {
@@ -52,6 +76,8 @@ pub enum LedgerError {
     },
     #[error("This permission request is no longer actionable")]
     PermissionNotActionable,
+    #[error("Transcript ledger for chat {chat_id} is a read-only legacy ledger")]
+    LegacyLedgerReadOnly { chat_id: String },
 }
 
 impl DiagnosticError for LedgerError {
@@ -67,6 +93,7 @@ impl DiagnosticError for LedgerError {
             Self::BulkOperationAbandoned { .. } => "LedgerBulkOperationAbandonedError",
             Self::IncompleteCheckpoint { .. } => "IncompleteLedgerCheckpointError",
             Self::PermissionNotActionable => "PermissionNotActionableError",
+            Self::LegacyLedgerReadOnly { .. } => "LegacyLedgerReadOnlyError",
         };
         ErrorMetadata { name, code: None }
     }
@@ -115,13 +142,17 @@ pub enum LedgerCodecError {
     InvalidAsyncQuestionReply(#[from] InvalidAsyncQuestionReply),
     #[error(transparent)]
     Serialize(#[from] serde_json::Error),
+    #[error(transparent)]
+    Block(#[from] BlockError),
 }
 
 impl LedgerCodecError {
     pub fn is_domain_error(&self) -> bool {
         match self {
             Self::Type(_) | Self::InvalidAsyncQuestionReply(_) | Self::Serialize(_) => true,
-            Self::InvalidAgentSwitchExecutor | Self::MalformedStoredJson(_) => false,
+            Self::InvalidAgentSwitchExecutor | Self::MalformedStoredJson(_) | Self::Block(_) => {
+                false
+            }
         }
     }
 }
@@ -132,6 +163,7 @@ impl DiagnosticError for LedgerCodecError {
             Self::Type(_) | Self::InvalidAsyncQuestionReply(_) | Self::Serialize(_) => "TypeError",
             Self::InvalidAgentSwitchExecutor => "Error",
             Self::MalformedStoredJson(_) => "MalformedStoredJsonError",
+            Self::Block(_) => "CorruptTranscriptBlockError",
         };
         ErrorMetadata { name, code: None }
     }
@@ -180,6 +212,14 @@ pub fn transcript_failure_metadata<'a>(error: &'a (dyn Error + 'static)) -> Erro
 fn cause_metadata<'a>(cause: &'a (dyn Error + 'static)) -> ErrorMetadata<'a> {
     if let Some(error) = cause.downcast_ref::<SqliteError>() {
         return error.diagnostic_metadata();
+    }
+    if let Some(error) = cause.downcast_ref::<rusqlite::Error>() {
+        return sqlite_error_metadata(error);
+    }
+    if (cause.is::<BlockReadFailure>() || cause.is::<ProbeFailure>())
+        && let Some(source) = cause.source()
+    {
+        return cause_metadata(source);
     }
     if let Some(error) = cause.downcast_ref::<QueryFailure>() {
         return cause_metadata(error.0.as_ref());
@@ -259,6 +299,7 @@ mod tests {
             LedgerCodecError::MalformedStoredJson(_) => 2,
             LedgerCodecError::InvalidAsyncQuestionReply(_) => 3,
             LedgerCodecError::Serialize(_) => 4,
+            LedgerCodecError::Block(_) => 5,
         }
     }
 
@@ -286,10 +327,14 @@ mod tests {
                 ),
                 "TypeError",
             ),
+            (
+                LedgerCodecError::Block(crate::blocks::BlockError::Truncated),
+                "CorruptTranscriptBlockError",
+            ),
         ];
         let mut covered: Vec<_> = cases.iter().map(|(error, _)| variant(error)).collect();
         covered.sort_unstable();
-        assert_eq!(covered, [0, 1, 2, 3, 4], "every variant has a case");
+        assert_eq!(covered, [0, 1, 2, 3, 4, 5], "every variant has a case");
         for (error, name) in &cases {
             assert_eq!(error.diagnostic_metadata().name, *name, "{error:?}");
             assert_eq!(error.is_domain_error(), *name == "TypeError", "{error:?}");

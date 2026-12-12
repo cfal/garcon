@@ -2,40 +2,17 @@ import { Database } from 'bun:sqlite';
 import { appendFileSync, existsSync, readFileSync, unlinkSync } from 'node:fs';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
+import { readStoredProbeRows as readCodexLedger, type StoredProbeRow as CodexStoredRow } from './transcript-ledger-probe.js';
 
-export interface CodexStoredRow {
-  ordinal: number;
-  kind: string;
-  clientMessageId: string | null;
-  payloadJson: string;
-}
+export { readCodexLedger };
+export type { CodexStoredRow };
+export { storedProbeValue as codexRowValue, transcriptLedgerPath as codexLedgerPath } from './transcript-ledger-probe.js';
 
 export interface CodexLedgerObservation {
   method: string;
   pid: number;
   threadId: string | null;
   rows: CodexStoredRow[];
-}
-
-export function codexLedgerPath(workspace: string, chatId: string): string {
-  return join(workspace, 'transcript-ledgers', chatId, 'ledger.sqlite');
-}
-
-export function codexRowValue(row: CodexStoredRow): Record<string, unknown> {
-  return (JSON.parse(row.payloadJson) as { value: Record<string, unknown> }).value;
-}
-
-export function readCodexLedger(path: string): CodexStoredRow[] {
-  const db = new Database(path, { readonly: true });
-  try {
-    return db.query<CodexStoredRow, []>(`
-      SELECT r.ordinal, r.kind, r.client_message_id AS clientMessageId, r.payload_json AS payloadJson
-      FROM transcript_rows r JOIN transcript_views v ON r.view_id = v.view_id
-      WHERE v.status = 'current' ORDER BY r.ordinal
-    `).all();
-  } finally {
-    db.close();
-  }
 }
 
 export function readCodexLedgerViewId(path: string): string {

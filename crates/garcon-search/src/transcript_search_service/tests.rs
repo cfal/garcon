@@ -199,7 +199,7 @@ async fn streams_bounded_frames_and_publishes_durable_resync_and_disabled_status
             assert!(phases.borrow().contains(&TranscriptSearchPhase::Opening));
             assert!(phases.borrow().contains(&TranscriptSearchPhase::Rebuilding));
             assert!(phases.borrow().contains(&TranscriptSearchPhase::Ready));
-            service.close().await;
+            service.close().await.unwrap();
         })
         .await;
 }
@@ -284,7 +284,7 @@ async fn resync_scope_prevents_false_ready_status() {
                     && service.status().last_error_code.is_none()
             })
             .await;
-            service.close().await;
+            service.close().await.unwrap();
         })
         .await;
 }
@@ -389,7 +389,7 @@ async fn status_readback_matches_a_held_mid_build_frontier() {
             );
             assert_eq!(status.backlog_rows, 0);
             assert!(status.active_chat.is_none());
-            service.close().await;
+            service.close().await.unwrap();
         })
         .await;
 }
@@ -455,9 +455,71 @@ async fn finalizes_only_after_the_target_frontier_is_acknowledged() {
                 ),
                 (SearchChatStatus::Indexed, 600, 600)
             );
-            service.close().await;
+            service.close().await.unwrap();
         })
         .await;
+}
+
+#[tokio::test]
+async fn deletion_and_replacement_erase_live_index_bytes_after_readers_release() {
+    LocalSet::new().run_until(async {
+        for (replace, reopen_writer) in [(true, false), (false, false), (false, true)] {
+            let dir = directory();
+            let logs = Rc::new(RecordingLogger::default());
+            let service = service(dir.path(), logs.clone());
+            service.enable(&CancellationToken::new()).await.unwrap();
+            let marker = "oldpostingmarker";
+            let kept = "retainedcontrolmarker";
+            for (chat, body) in [(OTHER, kept), (CHAT, marker)] {
+                service.sync_chat(sync_request(chat, 1, vec![TranscriptSearchSyncFrame {
+                    rows: vec![row(1, body)], advance_to: 1,
+                }])).await.unwrap();
+            }
+            let path = &service.db_path;
+            let db = open_search_database(path).unwrap().db;
+            assert_eq!(crate::schema::observe_wal_truncate(&db).unwrap().busy, 0);
+            let pinned = db.unchecked_transaction().unwrap();
+            let blob: Vec<u8> = pinned.query_row(
+                "SELECT body_zstd FROM search_chunks WHERE chat_id = ?", [CHAT], |row| row.get(0),
+            ).unwrap();
+            let contains = |bytes: &[u8], needle: &[u8]| bytes.windows(needle.len()).any(|window| window == needle);
+            let old = std::fs::read(path).unwrap();
+            assert!(contains(&old, &blob) && contains(&old, marker.as_bytes()));
+            if replace {
+                let mut sync = sync_request(CHAT, 1, vec![TranscriptSearchSyncFrame {
+                    rows: vec![row(1, "newbody")], advance_to: 1,
+                }]);
+                sync.transcript_view_id = "replacement".into();
+                service.sync_chat(sync).await.unwrap();
+            } else {
+                service.delete_chat(CHAT.into()).await.unwrap();
+                assert!(logs.codes().iter().any(|code| code == "SEARCH_WAL_TRUNCATE_DEFERRED"));
+            }
+            if reopen_writer {
+                let epoch = service.indexer.worker().unwrap().epoch();
+                service.indexer.retire();
+                eventually(|| {
+                    service
+                        .indexer
+                        .worker()
+                        .is_some_and(|worker| worker.epoch() > epoch)
+                })
+                .await;
+            }
+            let held = std::fs::read(path).unwrap();
+            assert!(contains(&held, &blob) && contains(&held, marker.as_bytes()));
+            pinned.commit().unwrap();
+            assert_eq!(db.query_row("SELECT COUNT(*) FROM search_chunks WHERE chat_id = ? AND transcript_view_id = ?", [CHAT, VIEW], |row| row.get::<_, i64>(0)).unwrap(), 0);
+            let clean = |bytes: &[u8]| !contains(bytes, &blob) && !contains(bytes, marker.as_bytes());
+            eventually(|| {
+                let main = std::fs::read(path).unwrap();
+                let wal = std::fs::read(path.with_extension("sqlite-wal")).unwrap();
+                contains(&main, kept.as_bytes()) && clean(&main) && clean(&wal)
+            }).await;
+            drop(db);
+            service.close().await.unwrap();
+        }
+    }).await;
 }
 
 #[tokio::test]
@@ -505,7 +567,7 @@ async fn stale_replacement_rows_are_cleaned_before_new_frames() {
             assert_eq!(states[0].status, SearchChatStatus::Indexed);
             assert_eq!(states[0].transcript_view_id, replacement_view);
             assert!(!logs.codes().iter().any(|code| code.contains("TIMEOUT")));
-            service.close().await;
+            service.close().await.unwrap();
         })
         .await;
 }
@@ -563,7 +625,7 @@ async fn short_sources_resume_at_the_durable_frontier_and_append_gaps_do_not_mar
                 (SearchChatStatus::Indexed, 2)
             );
             assert_eq!(state.last_error_code, None);
-            service.close().await;
+            service.close().await.unwrap();
         })
         .await;
 }
@@ -637,7 +699,7 @@ async fn duplicate_jobs_fail_and_a_source_failure_does_not_stop_later_jobs() {
             assert_eq!(states[1].status, SearchChatStatus::Indexed);
             eventually(|| service.status().chats.failed == 1).await;
             assert_eq!(service.status().last_error_code, None);
-            service.close().await;
+            service.close().await.unwrap();
         })
         .await;
 }
@@ -662,7 +724,7 @@ async fn restart_plans_a_covered_chat_without_requesting_its_source() {
                 .await
                 .unwrap();
             let before = first.chat_states().await.unwrap();
-            first.close().await;
+            first.close().await.unwrap();
 
             let restarted = service(dir.path(), Rc::new(RecordingLogger::default()));
             restarted.enable(&signal).await.unwrap();
@@ -670,7 +732,7 @@ async fn restart_plans_a_covered_chat_without_requesting_its_source() {
             covered.source = Rc::new(|_| panic!("restart requested the covered source"));
             restarted.sync_chat(covered).await.unwrap();
             assert_eq!(restarted.chat_states().await.unwrap(), before);
-            restarted.close().await;
+            restarted.close().await.unwrap();
         })
         .await;
 }
@@ -763,7 +825,7 @@ async fn deletion_overtakes_queued_builds_without_stealing_the_active_chat() {
                 Some("SYNTHETIC_SOURCE_FAILED")
             );
             assert_eq!(states[1].status, SearchChatStatus::Indexed);
-            service.close().await;
+            service.close().await.unwrap();
         })
         .await;
 }
@@ -945,7 +1007,7 @@ async fn tlv5_search_08_svc_01_admitted_caller_cancellation_preserves_its_reader
                     .iter()
                     .any(|code| code == "SEARCH_READER_RESTARTED")
             );
-            service.close().await;
+            service.close().await.unwrap();
         })
         .await;
 }
@@ -1052,7 +1114,7 @@ async fn tlv5_search_08_svc_05_one_reader_continues_while_its_peer_is_replaced()
                     .chat_id,
                 CHAT
             );
-            service.close().await;
+            service.close().await.unwrap();
         })
         .await;
 }
@@ -1134,7 +1196,37 @@ async fn tlv5_search_08_svc_07_grace_exhaustion_quarantines_only_its_reader() {
             })
             .await;
             assert_eq!(first.worker.worker().unwrap().epoch(), 2);
-            service.close().await;
+            service.close().await.unwrap();
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn a_stale_cancellation_does_not_retire_the_replacement_reader() {
+    LocalSet::new()
+        .run_until(async {
+            let dir = directory();
+            let mut service = service(dir.path(), Rc::new(RecordingLogger::default()));
+            Rc::get_mut(&mut service).unwrap().readers.slots[0].worker =
+                reader_slot_with(interrupted_reader::<false>);
+            let signal = CancellationToken::new();
+            service.enable(&signal).await.unwrap();
+
+            let execution = CancellationToken::new();
+            let mut stalled = std::pin::pin!(service.search(search_request(CHAT, 1, &execution)));
+            tokio::select! { biased;
+                _ = &mut stalled => panic!("stalled reader settled before replacement"),
+                () = ready(()) => {},
+            }
+            service.quarantine_reader(0);
+            let first = &service.readers.slots[0].worker;
+            eventually(|| first.worker().is_some_and(|worker| worker.epoch() == 2)).await;
+
+            execution.cancel();
+            assert!(matches!(stalled.await, Err(SearchServiceError::Timeout)));
+            assert_eq!(service.query_stats().timed_out, 1);
+            assert_eq!(first.worker().unwrap().epoch(), 2);
+            service.close().await.unwrap();
         })
         .await;
 }
@@ -1227,7 +1319,7 @@ async fn tlv5_search_07_svc_05_deletion_sequences_bounded_maintenance_after_chec
                     .iter()
                     .any(|code| code.contains("TIMEOUT") || code.contains("RESTARTED"))
             );
-            service.close().await;
+            service.close().await.unwrap();
         })
         .await;
 }
@@ -1281,7 +1373,7 @@ async fn tlv5_search_07_svc_06_fragmented_churn_keeps_ingest_slices_bounded() {
                     .iter()
                     .any(|code| code.contains("TIMEOUT") || code.contains("RESTARTED"))
             );
-            service.close().await;
+            service.close().await.unwrap();
         })
         .await;
 }
@@ -1358,7 +1450,7 @@ async fn execution_timeout_and_failed_readmission_leave_the_peer_available() {
                     .iter()
                     .any(|code| code == "SEARCH_READER_RESTARTED")
             );
-            service.close().await;
+            service.close().await.unwrap();
         })
         .await;
 }
@@ -1412,7 +1504,7 @@ async fn disable_waits_for_a_readmission_in_flight_before_deleting_the_index() {
             assert!(service.readers.slots[0].worker.current_worker().is_none());
             assert!(!pending.available());
             assert!(!service.db_path.exists());
-            service.close().await;
+            service.close().await.unwrap();
         })
         .await;
 }
@@ -1511,7 +1603,7 @@ async fn a_recreated_index_replaces_both_old_reader_connections() {
             rebuild.complete().unwrap();
             eventually(|| service.status().phase == TranscriptSearchPhase::Ready).await;
             assert_eq!(service.status().chats.indexed, 1);
-            service.close().await;
+            service.close().await.unwrap();
         })
         .await;
 }
@@ -1599,7 +1691,7 @@ async fn a_resync_panic_keeps_supervising_the_restarted_indexer() {
                 .await
                 .unwrap();
             assert_eq!(found.page.total, 1);
-            service.close().await;
+            service.close().await.unwrap();
         })
         .await;
 }
@@ -1673,7 +1765,7 @@ async fn a_panicked_ingest_job_fails_alone_and_the_queue_drains() {
                 .await
                 .unwrap();
             assert_eq!(found.page.total, 1);
-            service.close().await;
+            service.close().await.unwrap();
         })
         .await;
 }
@@ -1742,7 +1834,7 @@ async fn a_dropped_ingest_drain_releases_its_claims() {
                 ))
                 .await
                 .unwrap();
-            service.close().await;
+            service.close().await.unwrap();
         })
         .await;
 }
@@ -1768,3 +1860,5 @@ impl SearchLogs for RecordingLogger {
             .collect()
     }
 }
+
+mod recreation;

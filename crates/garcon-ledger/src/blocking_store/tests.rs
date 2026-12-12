@@ -64,7 +64,7 @@ impl Probes {
 }
 
 impl OpenObserver for OpenProbes {
-    fn around_journal_mode(
+    fn around_open_io(
         &mut self,
         db: &rusqlite::Connection,
         run: impl FnOnce() -> rusqlite::Result<()>,
@@ -72,7 +72,7 @@ impl OpenObserver for OpenProbes {
         if let Some(gate) = self.gate.take() {
             gate.hold();
         }
-        self.shipping.around_journal_mode(db, run)
+        self.shipping.around_open_io(db, run)
     }
 
     fn slow_open(&mut self, line: &str) {
@@ -377,7 +377,7 @@ async fn assert_drains_retained_again(opener: &LedgerOpener, first: &[RetainedCo
 }
 
 fn ledger_path(root: &Path, chat_id: &str) -> PathBuf {
-    root.join(chat_id).join("ledger.sqlite")
+    root.join(chat_id).join("ledger-v4.sqlite")
 }
 
 #[cfg(target_os = "linux")]

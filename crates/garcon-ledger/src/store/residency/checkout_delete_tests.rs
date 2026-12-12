@@ -119,7 +119,7 @@ async fn reset_readmits_b_after_a_failed_delete_writer_is_physically_closed() {
                 .expect("a proven-closed delete tombstone must not fail Reset");
             assert_healthy_reset(&store, &a, &b).await;
             assert!(
-                root.path().join("a/ledger.sqlite").is_file(),
+                root.path().join("a/ledger-v4.sqlite").is_file(),
                 "Reset must not rename the pending deletion"
             );
             assert!(
@@ -174,7 +174,7 @@ async fn reset_localizes_a_known_lost_close_and_keeps_its_delete_tombstone() {
                 "known lost A must not seal B after Reset"
             );
             assert_healthy_reset(&store, &a, &b).await;
-            assert!(root.path().join("a/ledger.sqlite").is_file());
+            assert!(root.path().join("a/ledger-v4.sqlite").is_file());
             assert!(
                 delete_error
                     .to_string()
@@ -259,7 +259,7 @@ async fn pinned_close_or_full_arbitrates_delete_and_drains_without_duplicate_phy
                             };
                             assert_eq!(failure.downcast_ref(), Some(&expected));
                         }
-                        assert!(root.path().join("target/ledger.sqlite").is_file());
+                        assert!(root.path().join("target/ledger-v4.sqlite").is_file());
                         drop(pin);
 
                         timeout(WAIT, async {
@@ -431,7 +431,7 @@ async fn full_sql_failure_returns_the_writer_into_the_terminal_delete_fence() {
             drop(pin);
             let mut held = hold_io_for_test(
                 IoKind::FullCheckpoint,
-                std::path::Path::new(&directory).join("target/ledger.sqlite"),
+                std::path::Path::new(&directory).join("target/ledger-v4.sqlite"),
             )
             .unwrap();
             let mut full = Box::pin(store.checkpoint_managed_for_handoff(&key, head));
@@ -505,6 +505,155 @@ async fn prospect_close_does_not_prune_the_pending_delete_before_rename() {
             assert_eq!(closed.kind, IoKind::PhysicalClose);
             assert_eq!(renamed.kind, IoKind::TrashRename);
             assert!(!root.path().join("target").exists());
+            store.close_managed_for_shutdown().await.unwrap();
+        })
+        .await;
+}
+
+struct ForeignHeldClose {
+    _root: tempfile::TempDir,
+    _store: Rc<TranscriptLedgerStore>,
+    statement: crate::store::close_fault::HeldWriterStatement,
+}
+
+async fn hand_opener_a_connection_that_fails_to_close(
+    store: &TranscriptLedgerStore,
+    key: &LedgerKey,
+) -> ForeignHeldClose {
+    let root = tempfile::tempdir().unwrap();
+    let other = Rc::new(
+        TranscriptLedgerStore::new_managed(root.path().to_str().unwrap(), Default::default())
+            .unwrap(),
+    );
+    let other_key = other.register_chat_key(key.chat_id()).unwrap();
+    seed(&other, &other_key).await;
+    let statement = {
+        let _pin = other.pin_installed(&other_key).unwrap();
+        other.hold_writer_statement_for_test(key.chat_id()).unwrap()
+    };
+    let close = other
+        .begin_checkout(&other_key, CheckoutReason::Close)
+        .unwrap();
+    other.wait_checkout(&close).await.unwrap();
+    let entry = other.take_entry(&close).unwrap().unwrap();
+    other
+        .finish_close(&close, Some(CloseOutcome::Closed))
+        .unwrap();
+    let opener = store.opener();
+    drop(opener.close_off_loop(key.clone(), entry));
+    timeout(WAIT, async {
+        while !opener.holds_failed_close(key) {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await
+    .unwrap();
+    ForeignHeldClose {
+        _root: root,
+        _store: other,
+        statement,
+    }
+}
+
+async fn run_migration_custody(
+    store: &Rc<TranscriptLedgerStore>,
+    key: &LedgerKey,
+) -> (bool, LedgerResult<()>) {
+    let ran = Rc::new(std::cell::Cell::new(false));
+    let work_ran = ran.clone();
+    let result = timeout(
+        WAIT,
+        store.with_migration_custody(key, tokio_util::sync::CancellationToken::new(), move || {
+            work_ran.set(true);
+            async { ((), crate::store::MigrationCustodyEffect::Unchanged) }
+        }),
+    )
+    .await
+    .unwrap();
+    (ran.get(), result)
+}
+
+#[tokio::test]
+async fn migration_custody_refuses_after_closing_its_writer_while_the_opener_holds_another() {
+    LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let store = Rc::new(
+                TranscriptLedgerStore::new_managed(
+                    root.path().to_str().unwrap(),
+                    Default::default(),
+                )
+                .unwrap(),
+            );
+            let a = store.register_chat_key("a").unwrap();
+            seed(&store, &a).await;
+            let held = hand_opener_a_connection_that_fails_to_close(&store, &a).await;
+
+            let (ran, refused) = run_migration_custody(&store, &a).await;
+            assert!(!ran, "migration work must not run beside a held connection");
+            let refused = refused.unwrap_err();
+            assert!(
+                matches!(
+                    refused.downcast_ref::<LedgerError>(),
+                    Some(LedgerError::Fenced { .. })
+                ),
+                "got {refused}"
+            );
+            assert!(!store.state.borrow().connections.entries.contains_key("a"));
+
+            drop(held.statement);
+            let (ran, admitted) = run_migration_custody(&store, &a).await;
+            admitted.unwrap();
+            assert!(ran, "migration runs once the held connection really closes");
+            store.close_managed_for_shutdown().await.unwrap();
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn migration_custody_keeps_a_refused_writer_while_the_opener_holds_another() {
+    LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let store = Rc::new(
+                TranscriptLedgerStore::new_managed(
+                    root.path().to_str().unwrap(),
+                    Default::default(),
+                )
+                .unwrap(),
+            );
+            let a = store.register_chat_key("a").unwrap();
+            seed(&store, &a).await;
+            let statement = {
+                let _pin = store.pin_installed(&a).unwrap();
+                store.hold_writer_statement_for_test("a").unwrap()
+            };
+            let held = hand_opener_a_connection_that_fails_to_close(&store, &a).await;
+            let close = store.begin_checkout(&a, CheckoutReason::Close).unwrap();
+            store.wait_checkout(&close).await.unwrap();
+            let writer = store.take_entry(&close).unwrap().unwrap();
+            let refused = store
+                .opener()
+                .close_off_loop(a.clone(), writer)
+                .outcome()
+                .await;
+            assert!(matches!(refused, CloseOutcome::CloseFailed { .. }));
+            store.finish_close(&close, Some(refused)).unwrap_err();
+            drop(statement);
+
+            let (ran, refused) = run_migration_custody(&store, &a).await;
+            assert!(!ran, "migration work must not run beside a held connection");
+            refused.unwrap_err();
+            assert!(
+                store
+                    .state
+                    .borrow()
+                    .connections
+                    .failed_close
+                    .contains_key("a"),
+                "Migrate must not take the refused writer while the opener holds another"
+            );
+            drop(held.statement);
             store.close_managed_for_shutdown().await.unwrap();
         })
         .await;

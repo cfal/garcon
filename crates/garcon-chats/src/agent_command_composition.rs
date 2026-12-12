@@ -91,7 +91,7 @@ impl AgentCommandNotices for AgentCommandLedgerNotices {
         &'a self,
         key: &'a LedgerKey,
     ) -> futures::future::LocalBoxFuture<'a, LedgerResult<Option<LedgerPin>>> {
-        Box::pin(self.store.probe_existing_pinned(key))
+        Box::pin(self.store.probe_existing_writable_pinned(key))
     }
 
     fn existing_current_view(&self, chat_id: &str) -> LedgerResult<Option<TranscriptViewId>> {

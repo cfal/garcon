@@ -1,5 +1,6 @@
 use garcon_base::{
     log::{Logger, create_agent_logger, create_logger},
+    panic_containment::test_fault,
     subscription::Subscription,
 };
 use garcon_cases::{CaseError, replay, unknown};
@@ -9,10 +10,12 @@ use garcon_contract::{
 };
 use garcon_ledger::{
     contracts::{LedgerCliRowNoticeDetail, LedgerNoticeDetail, LedgerRowDraft, transcript_view_id},
+    directories::V4_LEDGER_FILENAME,
+    fault_points::BLOCK_BLOB_READ,
     store::{InitializeViewInput, TranscriptLedgerStoreOptions},
 };
 use serde::Deserialize;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use tokio::{sync::Notify, task::LocalSet};
 
 use super::frames::searchable_rows;
@@ -22,12 +25,27 @@ use crate::test_support::{WatchdogPhases, with_watchdog};
 const AT: &str = "2030-01-01T12:00:00.000Z";
 const CLOSE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
 
-struct Adoption {
+impl TranscriptSearchController {
+    pub(crate) async fn close(&self, timeout: std::time::Duration) -> ExecutorResult<()> {
+        let drained = self.drain(timeout).await;
+        let _ = self.release_index().await;
+        drained
+    }
+
+    pub(crate) fn index_released(&self) -> bool {
+        self.index_released.get()
+    }
+}
+
+pub(crate) struct Adoption {
     store: Rc<TranscriptLedgerStore>,
-    gate: Notify,
-    started: Notify,
+    pub(crate) gate: Notify,
+    pub(crate) started: Notify,
     calls: RefCell<Vec<String>>,
     unavailable: Cell<bool>,
+    pub(crate) ignores_abort: Cell<bool>,
+    held_file: PathBuf,
+    pub(crate) file_open: Cell<bool>,
 }
 
 #[async_trait(?Send)]
@@ -40,6 +58,14 @@ impl TranscriptSearchAdoption for Adoption {
         let chat_id = key.chat_id();
         self.calls.borrow_mut().push(chat_id.into());
         self.started.notify_one();
+        if self.ignores_abort.get() {
+            let file = std::fs::File::create(&self.held_file).unwrap();
+            self.file_open.set(true);
+            self.gate.notified().await;
+            drop(file);
+            self.file_open.set(false);
+            return Ok(seed(&self.store, chat_id, &[message("syntheticmarker legacy")]).await);
+        }
         tokio::select! {
             () = self.gate.notified() => {
                 if self.unavailable.replace(false) {
@@ -56,17 +82,33 @@ impl TranscriptSearchAdoption for Adoption {
     }
 }
 
-struct Fixture {
-    controller: Rc<TranscriptSearchController>,
-    store: Rc<TranscriptLedgerStore>,
+pub(crate) struct Fixture {
+    pub(crate) controller: Rc<TranscriptSearchController>,
+    pub(crate) store: Rc<TranscriptLedgerStore>,
+    pub(crate) ledger: Rc<TranscriptLedgerService>,
     registry: Rc<RefCell<Vec<String>>>,
-    adoption: Rc<Adoption>,
+    pub(crate) adoption: Rc<Adoption>,
     _workspace: tempfile::TempDir,
 }
 
 impl Fixture {
-    fn new(ids: &[&str]) -> Self {
-        let workspace = tempfile::tempdir().unwrap();
+    pub(crate) fn new(ids: &[&str]) -> Self {
+        Self::with_workspace(tempfile::tempdir().unwrap(), ids)
+    }
+
+    pub(crate) fn within(directory: &Path, ids: &[&str]) -> Self {
+        Self::with_workspace(tempfile::tempdir_in(directory).unwrap(), ids)
+    }
+
+    fn with_workspace(workspace: tempfile::TempDir, ids: &[&str]) -> Self {
+        Self::with_logger(workspace, ids, create_agent_logger("search"))
+    }
+
+    fn with_logger(
+        workspace: tempfile::TempDir,
+        ids: &[&str],
+        logger: Rc<dyn AgentLogger>,
+    ) -> Self {
         let activities = Rc::<ActivityTracker>::default();
         let store = Rc::new(
             TranscriptLedgerStore::new_managed(
@@ -85,7 +127,6 @@ impl Fixture {
             store.clone(),
             Default::default(),
         ));
-        let logger = create_agent_logger("search");
         let registry = Rc::new(RefCell::new(
             ids.iter().map(|id| id.to_string()).collect::<Vec<_>>(),
         ));
@@ -95,6 +136,9 @@ impl Fixture {
             started: Notify::new(),
             calls: RefCell::default(),
             unavailable: Cell::default(),
+            ignores_abort: Cell::default(),
+            held_file: workspace.path().join("held-segment"),
+            file_open: Cell::default(),
         });
         let controller = TranscriptSearchController::new(TranscriptSearchControllerDeps {
             list_chat_ids: Rc::new({
@@ -106,7 +150,7 @@ impl Fixture {
                 move |id| registry.borrow().iter().any(|item| item == id)
             }),
             store: store.clone(),
-            ledger,
+            ledger: ledger.clone(),
             adoption: adoption.clone(),
             service: TranscriptSearchService::new(
                 garcon_search::transcript_search_service::TranscriptSearchServiceOptions {
@@ -122,10 +166,15 @@ impl Fixture {
         Self {
             controller,
             store,
+            ledger,
             registry,
             adoption,
             _workspace: workspace,
         }
+    }
+
+    pub(crate) fn workspace(&self) -> &Path {
+        self._workspace.path()
     }
 
     async fn search(
@@ -148,6 +197,58 @@ impl Fixture {
             })
             .await
     }
+}
+
+#[derive(Default)]
+struct IndexWarnings(RefCell<Vec<String>>);
+
+impl AgentLogger for IndexWarnings {
+    fn debug(&self, _: &str, _: Option<&indexmap::IndexMap<String, Opaque>>) {}
+    fn info(&self, _: &str, _: Option<&indexmap::IndexMap<String, Opaque>>) {}
+    fn warn(&self, message: &str, fields: Option<&indexmap::IndexMap<String, Opaque>>) {
+        if message == "Transcript search indexing job failed"
+            && let Some(code) = fields.and_then(|fields| fields.get("code"))
+            && let Some(code) = code.as_value().as_str()
+        {
+            self.0.borrow_mut().push(code.into());
+        }
+    }
+    fn error(&self, _: &str, _: Option<&indexmap::IndexMap<String, Opaque>>) {}
+}
+
+#[tokio::test]
+async fn a_transient_ledger_probe_logs_the_sqlite_code_without_fencing_search() {
+    LocalSet::new()
+        .run_until(async {
+            let logger = Rc::new(IndexWarnings::default());
+            let chat = "1111111111111123";
+            let f = Fixture::with_logger(tempfile::tempdir().unwrap(), &[chat], logger.clone());
+            seed(
+                &f.store,
+                chat,
+                &vec![message("syntheticmarker"); garcon_ledger::blocks::BLOCK_MAX_ROWS],
+            )
+            .await;
+            f.store.close_chat_for_test(chat).await.unwrap();
+            let database = f
+                .store
+                .ledger_directory_for_test(chat)
+                .join(V4_LEDGER_FILENAME);
+            let mut fault = test_fault::fail(BLOCK_BLOB_READ, &database);
+            f.controller.initialize(true).await.unwrap();
+            tokio::time::timeout(CLOSE_TIMEOUT, fault.entered())
+                .await
+                .unwrap();
+            let resync = f.controller.resync_tail.borrow().clone().unwrap();
+            tokio::time::timeout(CLOSE_TIMEOUT, resync.wait())
+                .await
+                .unwrap();
+            assert_eq!(logger.0.borrow().as_slice(), ["SQLITE_IOERR_READ"]);
+            assert!(!f.controller.admissions.borrow().fenced.contains_key(chat));
+            f.controller.close(CLOSE_TIMEOUT).await.unwrap();
+            f.store.close_for_test().await.unwrap();
+        })
+        .await;
 }
 
 fn message(content: &str) -> LedgerRowDraft {
@@ -1121,6 +1222,90 @@ async fn status_listeners_may_query_and_resubscribe_while_a_status_is_announced(
                 assert_eq!(*sibling_seen.borrow(), expected);
                 added.borrow_mut().take();
                 f.controller.close(CLOSE_TIMEOUT).await.unwrap();
+            })
+            .await
+            .unwrap();
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn close_reports_success_only_after_a_failed_teardown_released_the_index_writer() {
+    LocalSet::new()
+        .run_until(async {
+            tokio::time::timeout(Duration::from_secs(15), async {
+                let f = Fixture::new(&[]);
+                f.controller.initialize(true).await.unwrap();
+                assert!(f.controller.deps.service.chat_states().await.is_ok());
+                let _fault = garcon_base::panic_containment::test_fault::arm_once("search.close");
+                f.controller.close(CLOSE_TIMEOUT).await.unwrap();
+                assert!(f.controller.index_released.get());
+                assert!(f.controller.deps.service.chat_states().await.is_err());
+                f.controller.close(CLOSE_TIMEOUT).await.unwrap();
+            })
+            .await
+            .unwrap();
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn a_release_that_cannot_finish_fails_and_a_later_release_completes_it() {
+    LocalSet::new()
+        .run_until(async {
+            tokio::time::timeout(Duration::from_secs(15), async {
+                let f = Fixture::new(&[]);
+                f.controller.initialize(true).await.unwrap();
+                {
+                    let _fault = garcon_base::panic_containment::test_fault::arm_times(
+                        "search.close",
+                        usize::MAX,
+                    );
+                    f.controller.close(CLOSE_TIMEOUT).await.unwrap();
+                    assert!(!f.controller.index_released.get());
+                    assert!(f.controller.deps.service.chat_states().await.is_ok());
+                    assert!(f.controller.release_index().await.is_err());
+                    assert!(!f.controller.index_released.get());
+                }
+                assert!(f.controller.initialize(true).await.is_err());
+                f.controller.release_index().await.unwrap();
+                assert!(f.controller.index_released.get());
+                assert!(f.controller.deps.service.chat_states().await.is_err());
+            })
+            .await
+            .unwrap();
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn a_drain_timeout_is_reported_when_retirement_must_finish_the_teardown() {
+    LocalSet::new()
+        .run_until(async {
+            tokio::time::timeout(Duration::from_secs(15), async {
+                let f = Fixture::new(&["legacy"]);
+                f.adoption.ignores_abort.set(true);
+                f.controller.initialize(true).await.unwrap();
+                f.adoption.started.notified().await;
+                {
+                    let _fault =
+                        garcon_base::panic_containment::test_fault::arm_times("search.close", 2);
+                    let error = f
+                        .controller
+                        .close(Duration::from_millis(200))
+                        .await
+                        .unwrap_err();
+                    assert_eq!(
+                        error.to_string(),
+                        "server: transcript search drain timed out"
+                    );
+                    assert!(!f.controller.index_released.get());
+                    f.controller.release_index().await.unwrap();
+                }
+                assert!(f.controller.index_released.get());
+                assert!(f.controller.deps.service.chat_states().await.is_err());
+                f.adoption.gate.notify_one();
+                f.controller.tasks.wait().await;
             })
             .await
             .unwrap();

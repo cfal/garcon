@@ -145,8 +145,9 @@ pub(super) fn check_frame<'a>(event: &'a Value, chat: &str, view: &str, ordinal:
 }
 
 pub(super) fn verify_rows(db: &rusqlite::Connection, view: &str, rows: &[(u64, String)]) {
+    garcon_ledger::ledger_inspection::attach_tail_rows(db).unwrap();
     let mut statement = db
-        .prepare("SELECT client_message_id FROM transcript_rows WHERE view_id = ? AND ordinal = ?")
+        .prepare("SELECT client_message_id FROM ledger_rows WHERE view_id = ? AND ordinal = ?")
         .unwrap();
     for (ordinal, id) in rows {
         let found: String = statement

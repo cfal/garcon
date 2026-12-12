@@ -23,7 +23,7 @@ use crate::{
     transcript_search_service::{
         SearchFrameSource, TranscriptSearchServiceOptions, TranscriptSearchSyncFrame,
         TranscriptSearchSyncRequest,
-        tests::{directory, eventually, row, service, sync_request},
+        tests::{SearchLogs, directory, eventually, row, search_request, service, sync_request},
     },
     worker_protocol::WorkerFailure,
     worker_supervisor::{Command, SearchWorker, WorkerSlot},
@@ -423,7 +423,7 @@ async fn run_publication_schedule(sample: bool, stage: &Cell<&'static str>) {
     drop(listener);
     stage.set("worker shutdown");
     tokio::time::resume();
-    service.close().await;
+    service.close().await.unwrap();
     tokio::time::pause();
 }
 
@@ -490,7 +490,7 @@ async fn inline_count_snapshot_includes_progress_before_first_row() {
             first.send(()).unwrap();
             last.send(()).unwrap();
             sync.await.unwrap().unwrap();
-            service.close().await;
+            service.close().await.unwrap();
         })
         .await;
 }
@@ -530,7 +530,7 @@ async fn held_initial_counts_reply_expires_at_the_progress_watchdog() {
             );
             tokio::time::resume();
             drop(counts);
-            service.close().await;
+            service.close().await.unwrap();
             assert!(sync.await.unwrap().is_err());
         })
         .await;
@@ -656,7 +656,7 @@ async fn repeated_count_readback_failure_recovers_without_an_external_trigger() 
                 Err(mpsc::error::TryRecvError::Empty)
             ));
             stage.set("worker shutdown with a pending count retry");
-            finish_retry_shutdown(&service, service.close()).await;
+            finish_retry_shutdown(&service, async { service.close().await.unwrap() }).await;
         }))
         .await;
 }
@@ -694,7 +694,7 @@ async fn cancelled_lifecycle_drops_held_count_retry(disable: bool) {
                 if disable {
                     service.disable_and_delete(&signal).await.unwrap();
                 } else {
-                    service.close().await;
+                    service.close().await.unwrap();
                 }
             })
             .await;
@@ -703,7 +703,7 @@ async fn cancelled_lifecycle_drops_held_count_retry(disable: bool) {
             assert!(held.recv().await.is_none());
             if disable {
                 stage.set("close after disabling");
-                service.close().await;
+                service.close().await.unwrap();
             }
         }))
         .await;
@@ -793,7 +793,7 @@ async fn empty_resync_publishes_startup_phases_when_worker_replies_arrive_togeth
                     total_chats: 0,
                 })
             );
-            service.close().await;
+            service.close().await.unwrap();
         })
         .await;
 }
@@ -844,7 +844,7 @@ async fn a_failed_count_readback_never_publishes_ready_before_retry() {
                 .unwrap();
             eventually(|| service.status().phase == TranscriptSearchPhase::Ready).await;
             assert!(!service.status.borrow().counts_dirty);
-            service.close().await;
+            service.close().await.unwrap();
         })
         .await;
 }
@@ -906,7 +906,7 @@ async fn a_panicked_status_refresh_releases_active_and_retries_with_the_latest_n
             }
             eventually(|| totals.borrow().last() == Some(&3)).await;
             assert!(!service.status.borrow().counts_dirty);
-            service.close().await;
+            service.close().await.unwrap();
         })
         .await;
 }
@@ -929,7 +929,7 @@ async fn a_panicking_status_listener_does_not_starve_later_listeners() {
             eventually(|| phases.borrow().last() == Some(&TranscriptSearchPhase::Ready)).await;
             assert_eq!(phases.borrow()[0], TranscriptSearchPhase::Opening);
             assert!(!service.status.borrow().active);
-            service.close().await;
+            service.close().await.unwrap();
         })
         .await;
 }
@@ -991,5 +991,103 @@ async fn a_dropped_status_refresh_releases_active() {
         .await;
     drop(first);
     assert!(!service.status.borrow().active);
-    LocalSet::new().run_until(service.close()).await;
+    LocalSet::new().run_until(service.close()).await.unwrap();
+}
+
+const CORRUPT_CHAT: &str = "0000000000000001";
+
+fn refuse_removal(_: &std::path::Path) -> io::Result<()> {
+    Err(io::ErrorKind::PermissionDenied.into())
+}
+
+fn marker_frames(body: &str) -> Vec<TranscriptSearchSyncFrame> {
+    vec![TranscriptSearchSyncFrame {
+        rows: vec![row(1, body)],
+        advance_to: 1,
+    }]
+}
+
+async fn ready_corrupt_service(
+    dir: &tempfile::TempDir,
+    logs: Rc<RecordingLogger>,
+) -> Rc<TranscriptSearchService> {
+    let mut service = service(dir.path(), logs);
+    Rc::get_mut(&mut service).unwrap().index_removal = refuse_removal;
+    service.enable(&CancellationToken::new()).await.unwrap();
+    service
+        .sync_chat(sync_request(
+            CORRUPT_CHAT,
+            1,
+            marker_frames("Synthetic #731."),
+        ))
+        .await
+        .unwrap();
+    let scope = service.begin_resync(1).unwrap();
+    scope.chat_settled().unwrap();
+    scope.complete().unwrap();
+    eventually(|| service.status().phase == TranscriptSearchPhase::Ready).await;
+    rusqlite::Connection::open(&service.db_path)
+        .unwrap()
+        .execute("UPDATE search_chunks SET body_zstd = X'00'", [])
+        .unwrap();
+    service
+}
+
+async fn assert_degraded_across_failed_recreations(
+    service: &Rc<TranscriptSearchService>,
+    logs: &RecordingLogger,
+) {
+    eventually(|| {
+        logs.codes()
+            .iter()
+            .any(|code| code == "SEARCH_INDEX_RECREATE_FAILED")
+    })
+    .await;
+    for _ in 0..6 {
+        let status = service.status();
+        assert_eq!(status.phase, TranscriptSearchPhase::Degraded);
+        assert_eq!(status.queued_jobs, 0);
+        assert_eq!(status.active_chat, None);
+        assert!(service.indexer.current_worker().is_none());
+        sleep(Duration::from_millis(250)).await;
+    }
+}
+
+#[tokio::test]
+async fn a_corrupt_query_during_a_count_retry_publishes_degraded_across_failed_recreations() {
+    LocalSet::new()
+        .run_until(async {
+            let dir = directory();
+            let logs = Rc::new(RecordingLogger::default());
+            let service = ready_corrupt_service(&dir, logs.clone()).await;
+            service.status.borrow_mut().counts_dirty = true;
+            service.schedule_retry();
+            assert!(service.status.borrow().retry.is_some());
+            let error = service
+                .search(search_request(CORRUPT_CHAT, 1, &CancellationToken::new()))
+                .await
+                .unwrap_err();
+            assert_eq!(error.to_string(), crate::schema::SEARCH_INDEX_CORRUPT);
+            assert_degraded_across_failed_recreations(&service, &logs).await;
+            service.close().await.unwrap();
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn a_corrupt_view_replacement_publishes_degraded_without_its_job_across_failed_recreations() {
+    LocalSet::new()
+        .run_until(async {
+            let dir = directory();
+            let logs = Rc::new(RecordingLogger::default());
+            let service = ready_corrupt_service(&dir, logs.clone()).await;
+            let mut replacement =
+                sync_request(CORRUPT_CHAT, 1, marker_frames("Synthetic replacement."));
+            replacement.transcript_view_id = "synthetic-replacement-view".into();
+            let error = service.sync_chat(replacement).await.unwrap_err();
+            assert_eq!(error.to_string(), crate::schema::SEARCH_INDEX_CORRUPT);
+            assert_degraded_across_failed_recreations(&service, &logs).await;
+            service.close().await.unwrap();
+        })
+        .await;
 }

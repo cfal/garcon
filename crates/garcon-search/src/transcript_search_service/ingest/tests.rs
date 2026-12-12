@@ -46,7 +46,7 @@ async fn unavailable_indexer_does_not_drain_the_entire_backlog_in_one_poll() {
                 ));
             }
             assert_eq!(service.ingest.borrow().queued(), 0);
-            service.close().await;
+            service.close().await.unwrap();
         })
         .await;
 }
