@@ -228,7 +228,7 @@ impl ScriptEffect {
                 matches!(status, Accepted | Rejected | Unknown)
                     && schedule_id.as_deref().is_none_or(is_command_uuid)
                     && next_run_at.as_ref().is_none_or(|value| {
-                        value.len() <= 32 && garcon_js::date_parse(value).is_some()
+                        value.len() <= 32 && garcon_js::date_parse::date_parse(value).is_some()
                     })
                     && (status != Accepted || schedule_id.is_some() && next_run_at.is_some())
             }
