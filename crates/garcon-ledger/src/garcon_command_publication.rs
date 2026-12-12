@@ -10,6 +10,7 @@ use garcon_contract::{
     garcon_workflow_signal::{
         GarconWorkflowSignal, WorkflowSignalExtraction, extract_trailing_workflow_signals,
     },
+    script_frame::{ScriptFrameError, extract_script},
 };
 use garcon_interface::producer::AgentProducedRow;
 use garcon_js::json::Opaque;
@@ -18,7 +19,9 @@ use serde_json::json;
 
 use crate::{
     contracts::{LedgerRow, LedgerRowData, LedgerRowDraft, TranscriptViewId},
-    garcon_command_request::{notice, request_notice, workflow_signal_notice},
+    garcon_command_request::{
+        notice, request_notice, script_request_notice, workflow_signal_notice,
+    },
     sqlite_operations::LedgerResult,
 };
 
@@ -28,6 +31,41 @@ pub struct ProducerPublication {
     pub rejections: Vec<PendingGarconCommandRejection>,
     pub workflow_signals: Vec<PendingWorkflowSignal>,
     pub workflow_signal_rejected: bool,
+    pub(crate) emit_only: bool,
+    scripts: Vec<PendingScript>,
+}
+
+struct PendingScript {
+    index: usize,
+    source: Result<String, ScriptFrameError>,
+}
+
+pub struct CommittedScript<'a> {
+    pub request_ordinal: u64,
+    pub at: &'a str,
+    pub source: Result<&'a str, ScriptFrameError>,
+}
+
+impl ProducerPublication {
+    pub(crate) fn committed_scripts<'a>(
+        &'a self,
+        rows: &'a [LedgerRow],
+    ) -> LedgerResult<Vec<CommittedScript<'a>>> {
+        self.scripts
+            .iter()
+            .map(|item| {
+                let row = rows
+                    .get(item.index)
+                    .filter(|row| matches!(row.data, LedgerRowData::Notice { .. }))
+                    .ok_or_else(|| missing_evidence("Committed script notice is missing"))?;
+                Ok(CommittedScript {
+                    request_ordinal: row.ordinal,
+                    at: &row.at,
+                    source: item.source.as_deref().map_err(|error| *error),
+                })
+            })
+            .collect()
+    }
 }
 
 #[derive(Debug)]
@@ -78,6 +116,8 @@ fn canonicalize(
         rejections: Vec::new(),
         workflow_signals: Vec::new(),
         workflow_signal_rejected: false,
+        emit_only: accepts_workflow_signals,
+        scripts: Vec::new(),
     };
     for AgentProducedRow {
         message,
@@ -85,6 +125,25 @@ fn canonicalize(
     } in rows
     {
         let at = message_timestamp(&message).to_owned();
+        if let ChatMessage::Assistant(assistant) = &message
+            && let Some(frame) = extract_script(assistant)
+        {
+            if let Some(remaining) = frame.remaining_message(assistant) {
+                publication.drafts.push(LedgerRowDraft {
+                    at: at.clone(),
+                    data: LedgerRowData::ProviderRow {
+                        message: ChatMessage::Assistant(remaining),
+                    },
+                    provider_meta,
+                });
+            }
+            publication.scripts.push(PendingScript {
+                index: publication.drafts.len(),
+                source: frame.source.map(str::to_owned),
+            });
+            publication.drafts.push(script_request_notice(&at));
+            continue;
+        }
         let extraction = match &message {
             ChatMessage::Assistant(assistant) if accepts_workflow_signals => {
                 extract_trailing_workflow_signals(assistant)

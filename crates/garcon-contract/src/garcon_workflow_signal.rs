@@ -105,19 +105,29 @@ pub fn extract_trailing_workflow_signals(
 }
 
 fn inside_fenced_code(content: &str) -> bool {
-    let mut open: Option<(u8, usize)> = None;
+    let mut fence = CodeFence::default();
     for line in content.split('\n') {
+        fence.accept(line);
+    }
+    fence.0.is_some()
+}
+
+#[derive(Default)]
+pub(crate) struct CodeFence(Option<(u8, usize)>);
+
+impl CodeFence {
+    pub(crate) fn accept(&mut self, line: &str) -> bool {
         let indent = line.bytes().take_while(|&byte| byte == b' ').count();
         let rest = &line[indent..];
         let Some(marker @ (b'`' | b'~')) = rest.bytes().next() else {
-            continue;
+            return self.0.is_some();
         };
         let run = rest.bytes().take_while(|&byte| byte == marker).count();
         if indent > 3 || run < 3 {
-            continue;
+            return self.0.is_some();
         }
         let info = &rest[run..];
-        open = match open {
+        self.0 = match self.0 {
             Some((opened, length))
                 if marker == opened && run >= length && info.trim().is_empty() =>
             {
@@ -127,8 +137,8 @@ fn inside_fenced_code(content: &str) -> bool {
             None if marker == b'`' && info.contains('`') => None,
             None => Some((marker, run)),
         };
+        true
     }
-    open.is_some()
 }
 
 pub fn is_signal_name(value: &str) -> bool {

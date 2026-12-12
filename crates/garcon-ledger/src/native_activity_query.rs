@@ -36,6 +36,7 @@ pub fn read_provider_activity_watermark(
         AND (
           json_extract(payload_json, '$.value.detail.type') IN (
             'chat-id-request',
+            'script-request',
             'chat-id-disclosure',
             'inter-agent-send-request',
             'agent-start-request',

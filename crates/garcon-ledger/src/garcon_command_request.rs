@@ -16,6 +16,7 @@ const AGENT_STOP_REQUEST: &str = "agent-stop-request";
 const AGENT_SCHEDULE_REQUEST: &str = "agent-schedule-request";
 const TICKET_COMMAND_REQUEST: &str = "ticket-command-request";
 const WORKFLOW_SIGNAL: &str = "workflow-signal";
+const SCRIPT_REQUEST: &str = "script-request";
 
 pub(crate) fn is_private_notice_detail(detail: &Value) -> bool {
     matches!(
@@ -29,6 +30,7 @@ pub(crate) fn is_private_notice_detail(detail: &Value) -> bool {
                 | AGENT_SCHEDULE_REQUEST
                 | TICKET_COMMAND_REQUEST
                 | WORKFLOW_SIGNAL
+                | SCRIPT_REQUEST
         )
     )
 }
@@ -76,6 +78,14 @@ pub(crate) fn request_notice(
         message,
         json!({ "type": kind, "command": evidence }),
     ))
+}
+
+pub(crate) fn script_request_notice(at: &str) -> LedgerRowDraft {
+    notice(
+        at,
+        "Agent requested a script",
+        json!({ "type": SCRIPT_REQUEST }),
+    )
 }
 
 pub(crate) fn workflow_signal_notice(at: &str, signal: &GarconWorkflowSignal) -> LedgerRowDraft {

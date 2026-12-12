@@ -10,6 +10,7 @@ use garcon_contract::{
     chat_types::{AssistantMessage, ChatMessage},
     command_output::CommandWorkingDirectory,
     garcon_commands::extract_garcon_commands,
+    script_frame::extract_script,
 };
 use garcon_interface::producer::{
     AgentFinalResponse, AgentProducerEvent, AgentRunFailureDetail, AgentRunOutcome,
@@ -24,7 +25,7 @@ use crate::{
     },
     errors::{LedgerError, TranscriptSinkClosedError},
     garcon_command_publication::{
-        CommittedWorkflowSignal, GarconCommandDispatch, ProducerPublication,
+        CommittedScript, CommittedWorkflowSignal, GarconCommandDispatch, ProducerPublication,
         canonicalize_garcon_producer_rows, canonicalize_managed_producer_rows,
         committed_workflow_signals, dispatch_garcon_commands,
     },
@@ -58,6 +59,8 @@ pub struct ProviderRowsCommitEvent<'a> {
     pub rows: &'a [LedgerRow],
     pub workflow_signals: Vec<CommittedWorkflowSignal<'a>>,
     pub workflow_signal_rejected: bool,
+    pub scripts: Vec<CommittedScript<'a>>,
+    pub emit_only: bool,
 }
 
 pub struct TranscriptSessionCommitEvent<'a> {
@@ -639,6 +642,8 @@ impl TranscriptLedgerService {
             rows,
             workflow_signals: committed_workflow_signals(publication, rows)?,
             workflow_signal_rejected: publication.workflow_signal_rejected,
+            scripts: publication.committed_scripts(rows)?,
+            emit_only: publication.emit_only,
         };
         for listener in self.producers.provider_rows.iter_live() {
             if let Err(error) = listener(&event) {
@@ -777,6 +782,13 @@ fn project_final_response(response: AgentFinalResponse) -> AgentFinalResponse {
                 content: text,
                 questions: None,
             });
+            if let ChatMessage::Assistant(assistant) = &message
+                && let Some(frame) = extract_script(assistant)
+            {
+                return AgentFinalResponse::Text {
+                    text: frame.remainder.into(),
+                };
+            }
             if let Some(projected) = extract_garcon_commands(&message) {
                 return AgentFinalResponse::Text {
                     text: projected
@@ -800,10 +812,23 @@ mod tests {
 
     #[test]
     fn keeps_complete_literal_final_stdout_including_empty_output_and_garcon_envelopes() {
-        for text in ["", "<garcon-get-chat-id />", "  output\n"] {
+        for text in [
+            "",
+            "<garcon-get-chat-id />",
+            "  output\n",
+            "<garcon-script>return 1</garcon-script>",
+        ] {
             let literal = AgentFinalResponse::LiteralText { text: text.into() };
             assert_eq!(project_final_response(literal.clone()), literal);
         }
+        assert_eq!(
+            project_final_response(AgentFinalResponse::Text {
+                text: "Answer.\n<garcon-script>return 1</garcon-script>".into()
+            }),
+            AgentFinalResponse::Text {
+                text: "Answer.".into()
+            }
+        );
         assert_eq!(
             project_final_response(AgentFinalResponse::Text {
                 text: "<garcon-get-chat-id />".into(),

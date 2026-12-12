@@ -282,6 +282,75 @@ fn result_input(detail: &Value) -> ChatMessage {
     command_user(garcon_command_result_content(detail).unwrap())
 }
 
+#[tokio::test]
+async fn script_source_is_available_only_at_live_commit() {
+    LocalSet::new()
+        .run_until(async {
+            let ledger = CommandLedger::new(&[]).await;
+            let calls = Rc::new(Cell::new(0));
+            let seen = calls.clone();
+            let _subscription =
+                ledger
+                    .service
+                    .subscribe_provider_rows_committed(Rc::new(move |event| {
+                        assert!(!event.emit_only);
+                        assert_eq!(event.rows.len(), 2);
+                        assert_eq!(event.scripts.len(), 1);
+                        let request = &event.scripts[0];
+                        assert_eq!(request.source, Ok("return chat_id()"));
+                        assert_eq!(request.at, AT);
+                        assert_eq!(request.request_ordinal, event.rows[1].ordinal);
+                        assert_eq!(
+                            notice_detail(&event.rows[1].data),
+                            &json!({"type":"script-request"})
+                        );
+                        seen.set(seen.get() + 1);
+                        Ok(())
+                    }));
+            let text = "Report.\n<garcon-script>return chat_id()</garcon-script>";
+            ledger.publish(command_assistant(text));
+            assert_eq!(calls.get(), 1);
+            let drafts = import_commands([command_assistant(text)]).await;
+            assert_eq!(drafts.len(), 2);
+            assert_eq!(
+                notice_detail(&drafts[1].data),
+                &json!({"type":"script-request"})
+            );
+            ledger.replace_with_imported(&drafts).await;
+            let visible = ledger.project_after_reopen().await;
+            assert_eq!(visible.len(), 1);
+            assert!(
+                !serde_json::to_string(&visible)
+                    .unwrap()
+                    .contains("chat_id()")
+            );
+            assert_eq!(calls.get(), 1);
+            assert_eq!(ledger.dispatched.get(), 0);
+        })
+        .await;
+}
+
+#[test]
+fn mixed_or_incomplete_scripts_never_dispatch_nested_commands() {
+    for text in [
+        format!("<garcon-script>\n{STOP}"),
+        format!("{STOP}\n<garcon-script>return 1</garcon-script>"),
+    ] {
+        let publication = canonicalize_garcon_producer_rows(vec![AgentProducedRow {
+            message: command_assistant(&text),
+            provider_meta: None,
+        }])
+        .unwrap();
+        assert!(publication.commands.is_empty());
+        assert!(publication.workflow_signals.is_empty());
+        assert_eq!(publication.drafts.len(), 1);
+        assert_eq!(
+            notice_detail(&publication.drafts[0].data),
+            &json!({"type":"script-request"})
+        );
+    }
+}
+
 fn outcome_cases() -> [(&'static str, Value); 3] {
     [
         (
