@@ -54,6 +54,7 @@ pub mod tickets;
 pub mod title_generation;
 mod transcript_history_error;
 pub mod usage;
+pub mod workflow_approval;
 pub mod workflows;
 mod workspace_reads;
 
