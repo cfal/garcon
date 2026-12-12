@@ -179,7 +179,11 @@ impl ControllerCliRoutes for HttpControllerCliRoutes {
         let mutation = cli_policy(request.operation, request.body.as_value()).mutation;
         let origin = context.executor_id().to_owned();
         let permissions = context.permissions().clone();
-        let target_assertion = match self.target_assertion(&request, &context) {
+        let target_assertion = match self.target_assertion(
+            &request,
+            context.executor_id(),
+            context.permissions().scope,
+        ) {
             Ok(check) => check,
             Err(error) => {
                 let response = self.route_failure(&error);
@@ -278,10 +282,11 @@ impl HttpControllerCliRoutes {
     fn target_assertion(
         &self,
         request: &CliHttpRequest,
-        context: &DelegatedCliContext,
+        origin: &str,
+        scope: CliTargetScope,
     ) -> Result<Rc<CheckTarget>, DomainError> {
         if cli_target_check(request.operation) != CliTargetCheck::Targeted
-            || context.permissions().scope == CliTargetScope::AllExecutors
+            || scope == CliTargetScope::AllExecutors
         {
             return Ok(Rc::new(|| Ok(())));
         }
@@ -290,7 +295,6 @@ impl HttpControllerCliRoutes {
             mut chats,
             destination,
         } = explicit_targets(request)?;
-        let origin = context.executor_id();
         if executors.iter().any(|executor| executor != origin) {
             return Err(scope_denied());
         }
@@ -468,6 +472,52 @@ mod tests {
         parse_controller_cli_request(&json!({"expectedServerInstanceId":"fixture", "http":http}))
             .unwrap()
             .http
+    }
+
+    #[tokio::test]
+    async fn scoped_start_and_fork_check_the_live_destination_not_just_the_submitted_targets() {
+        use garcon_chats::store::NewChatRegistryEntry;
+        use garcon_contract::preambles::ChatPreambleSelection;
+        use garcon_js::OptionalNullable;
+
+        tokio::task::LocalSet::new().run_until(async {
+            const SOURCE: &str = "1787000000000001";
+            const DESTINATION: &str = "1787000000000002";
+            let root = tempfile::tempdir().unwrap();
+            let registry = ChatRegistry::open(root.path()).await.unwrap();
+            let add = |id: &str| {
+                let mut chat = NewChatRegistryEntry::new(
+                    ChatId::parse_str(id).unwrap(), "shell".into(), "synthetic".into(), "/synthetic".into(),
+                    ChatPreambleSelection { revision: 0, ordered_preamble_ids: vec![] },
+                );
+                chat.entry.executor_id = OptionalNullable::some(ORIGIN.into());
+                assert!(registry.add_chat(chat).unwrap());
+            };
+            add(SOURCE);
+            let router = HttpControllerCliRoutes::new(&RouteMap::new()).with_chat_registry(registry.clone());
+            let requests = [
+                request("POST /api/v1/chats/start", json!([]), json!({
+                    "executorId":ORIGIN, "origin":"cli", "parentChatId":SOURCE, "chatId":DESTINATION,
+                }), None),
+                request("POST /api/v1/chats/fork-run", json!([]), json!({
+                    "sourceChatId":SOURCE, "chatId":DESTINATION,
+                }), None),
+            ];
+            let fences: Vec<_> = requests.iter().map(|request| {
+                router.target_assertion(request, ORIGIN, CliTargetScope::ThisExecutor).unwrap()
+            }).collect();
+            add(DESTINATION);
+            for check in &fences { check().unwrap(); }
+            registry.install_agent_ownership(DESTINATION, Some(TARGET.into()), "/synthetic".into(), Default::default()).await.unwrap().unwrap();
+            for request in &requests {
+                let refused = router.target_assertion(request, ORIGIN, CliTargetScope::ThisExecutor).err().unwrap();
+                assert_eq!(refused.code, ErrorCode::CLI_ACCESS_DENIED);
+            }
+            registry.install_agent_ownership(DESTINATION, Some(ORIGIN.into()), "/synthetic".into(), Default::default()).await.unwrap().unwrap();
+            for check in fences {
+                assert_eq!(check().unwrap_err().code, ErrorCode::CLI_ACCESS_DENIED);
+            }
+        }).await;
     }
 
     #[tokio::test]
