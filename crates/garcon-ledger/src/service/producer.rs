@@ -60,6 +60,7 @@ pub struct ProviderRowsCommitEvent<'a> {
     pub workflow_signals: Vec<CommittedWorkflowSignal<'a>>,
     pub workflow_signal_rejected: bool,
     pub scripts: Vec<CommittedScript<'a>>,
+    pub managed: bool,
     pub emit_only: bool,
 }
 
@@ -78,6 +79,7 @@ pub struct TranscriptRunRef {
 pub(super) struct ActiveRun {
     id: String,
     pin: Rc<LedgerPin>,
+    managed: bool,
 }
 
 pub(crate) struct LeaseWriter {
@@ -383,9 +385,20 @@ impl TranscriptLedgerService {
             ActiveRun {
                 id: run_id.clone(),
                 pin,
+                managed: false,
             },
         );
         Ok(run_id)
+    }
+
+    pub fn mark_managed_run(&self, chat_id: &str, run_id: &str) -> LedgerResult<()> {
+        let mut active = self.producers.active_runs.borrow_mut();
+        let run = active
+            .get_mut(chat_id)
+            .filter(|run| run.id == run_id)
+            .ok_or_else(|| type_error("Expected the active managed transcript run"))?;
+        run.managed = true;
+        Ok(())
     }
 
     pub fn active_run_id(&self, chat_id: &str) -> Option<String> {
@@ -481,7 +494,13 @@ impl TranscriptLedgerService {
     ) -> LedgerResult<()> {
         let commit = match event {
             AgentProducerEvent::Rows { rows } => {
-                let run = self.active_run_id(chat_id);
+                let (run, managed) = self
+                    .producers
+                    .active_runs
+                    .borrow()
+                    .get(chat_id)
+                    .map(|run| (Some(run.id.clone()), run.managed))
+                    .unwrap_or_default();
                 let publication = if self.accepts_workflow_signals(chat_id, run.as_deref()) {
                     canonicalize_managed_producer_rows(rows)?
                 } else {
@@ -493,7 +512,15 @@ impl TranscriptLedgerService {
                 } else {
                     ProducerWrite::Registered
                 };
-                self.notify_provider_rows(chat_id, view_id, run.as_deref(), &rows, &publication)?;
+                let managed = managed || publication.emit_only;
+                self.notify_provider_rows(
+                    chat_id,
+                    view_id,
+                    run.as_deref(),
+                    managed,
+                    &rows,
+                    &publication,
+                )?;
                 let notify_rows = |rows: Vec<LedgerRow>| {
                     if !rows.is_empty() {
                         self.notifications.notify(TranscriptCommitEvent::Rows {
@@ -504,7 +531,8 @@ impl TranscriptLedgerService {
                         });
                     }
                 };
-                if publication.commands.is_empty() && publication.rejections.is_empty() {
+                if managed || (publication.commands.is_empty() && publication.rejections.is_empty())
+                {
                     notify_rows(rows);
                     settled(disposition);
                     return Ok(());
@@ -629,6 +657,7 @@ impl TranscriptLedgerService {
         chat_id: &str,
         view_id: &TranscriptViewId,
         run_id: Option<&str>,
+        managed: bool,
         rows: &[LedgerRow],
         publication: &ProducerPublication,
     ) -> LedgerResult<()> {
@@ -643,6 +672,7 @@ impl TranscriptLedgerService {
             workflow_signals: committed_workflow_signals(publication, rows)?,
             workflow_signal_rejected: publication.workflow_signal_rejected,
             scripts: publication.committed_scripts(rows)?,
+            managed,
             emit_only: publication.emit_only,
         };
         for listener in self.producers.provider_rows.iter_live() {

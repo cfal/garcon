@@ -283,6 +283,56 @@ fn result_input(detail: &Value) -> ChatMessage {
 }
 
 #[tokio::test]
+async fn managed_scripts_and_legacy_dispatch_follow_only_the_marked_turn() {
+    LocalSet::new()
+        .run_until(async {
+            let ledger = CommandLedger::new(&[]).await;
+            let producer = ledger.service.open_producer(CHAT, "codex").unwrap();
+            let turns = Rc::new(RefCell::new(Vec::new()));
+            let seen = turns.clone();
+            let _listen = ledger
+                .service
+                .subscribe_provider_rows_committed(Rc::new(move |event| {
+                    seen.borrow_mut()
+                        .push((event.managed, event.emit_only, event.scripts.len()));
+                    Ok(())
+                }));
+            let publish = || {
+                producer
+                    .sink()
+                    .publish(AgentProducerEvent::Rows {
+                        rows: [STOP, "<garcon-script>return 1</garcon-script>"]
+                            .map(|content| AgentProducedRow {
+                                message: command_assistant(content),
+                                provider_meta: None,
+                            })
+                            .into(),
+                    })
+                    .unwrap();
+            };
+            let managed = ledger.service.begin_run(CHAT, Some("managed")).unwrap();
+            assert!(ledger.service.mark_managed_run(CHAT, "wrong").is_err());
+            ledger.service.mark_managed_run(CHAT, &managed).unwrap();
+            let signals = ledger.service.accept_workflow_signals(CHAT, &managed);
+            publish();
+            drop(signals);
+            publish();
+            assert_eq!(ledger.dispatched.get(), 0);
+            ledger.service.interrupt_run(CHAT).unwrap();
+            ledger.service.begin_run(CHAT, Some("ordinary")).unwrap();
+            assert!(ledger.service.mark_managed_run(CHAT, &managed).is_err());
+            publish();
+            assert_eq!(ledger.dispatched.get(), 1);
+            assert_eq!(
+                *turns.borrow(),
+                [(true, true, 1), (true, false, 1), (false, false, 1)]
+            );
+            ledger.service.interrupt_run(CHAT).unwrap();
+        })
+        .await;
+}
+
+#[tokio::test]
 async fn script_source_is_available_only_at_live_commit() {
     LocalSet::new()
         .run_until(async {
