@@ -50,7 +50,7 @@ pub(super) struct Dispatch<'a> {
 
 pub(super) fn managed_request(dispatch: &Dispatch<'_>) -> Result<ManagedRequest, String> {
     match (dispatch.kind, dispatch.source) {
-        (WorkflowOperationKind::Agent, None) => {
+        (WorkflowOperationKind::Agent | WorkflowOperationKind::StartAgent, None) => {
             let prompt = required(dispatch.action.prompt.as_deref(), "prompt")?;
             Ok(fresh_start(
                 dispatch,

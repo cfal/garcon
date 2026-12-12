@@ -6,9 +6,9 @@ use garcon_contract::{
         is_signal_name,
     },
     workflows::{
-        WorkflowAction, WorkflowActionKind, WorkflowCause, WorkflowData, WorkflowDiagnostic,
-        WorkflowOperationKind, WorkflowOperationStatus, WorkflowSeverity, check_workflow_record,
-        validate_workflow_decision, workflow_data_digest,
+        WorkflowAction, WorkflowActionKind, WorkflowAgentAdmission, WorkflowCause, WorkflowData,
+        WorkflowDiagnostic, WorkflowOperationKind, WorkflowOperationStatus, WorkflowSeverity,
+        check_workflow_record, validate_workflow_decision, workflow_data_digest,
     },
 };
 use rusqlite::{Connection, OptionalExtension, params};
@@ -219,12 +219,12 @@ pub(crate) fn commit(
     for operation in &commit.operations {
         if matches!(
             operation.kind,
-            WorkflowOperationKind::Timer | WorkflowOperationKind::Workspace
+            WorkflowOperationKind::Timer
+                | WorkflowOperationKind::Workspace
+                | WorkflowOperationKind::StartAgent
         ) && !state.v2
         {
-            return Err(invalid(
-                "Timers and workspace operations require workflow semantics v2.",
-            ));
+            return Err(invalid("This operation requires workflow semantics v2."));
         }
         let encoded = validate_operation(run_id, operation)?;
         if !positions.insert((branch_key(&operation.branch_path), operation.sequence)) {
@@ -312,7 +312,9 @@ pub(crate) fn commit(
         let producer = operation_state(db, run_id, &subscription.producer_operation_id)?;
         if matches!(
             producer.kind,
-            WorkflowOperationKind::Timer | WorkflowOperationKind::Workspace
+            WorkflowOperationKind::Timer
+                | WorkflowOperationKind::Workspace
+                | WorkflowOperationKind::StartAgent
         ) {
             return Err(invalid(
                 "Only managed producers can have signal subscriptions.",
@@ -514,11 +516,11 @@ pub(crate) fn add_operation(
         let operation = &request.operation;
         if matches!(
             operation.kind,
-            WorkflowOperationKind::Timer | WorkflowOperationKind::Workspace
+            WorkflowOperationKind::Timer
+                | WorkflowOperationKind::Workspace
+                | WorkflowOperationKind::StartAgent
         ) {
-            return Err(invalid(
-                "Timers and workspace operations must come from the pinned program.",
-            ));
+            return Err(invalid("This operation must come from the pinned program."));
         }
         let cited = WorkflowCause::Completion {
             operation_id: request.cause_operation_id.clone(),
@@ -629,10 +631,7 @@ fn exhausted(scopes: &[(String, u32, u32)]) -> bool {
 }
 
 fn is_launch(kind: WorkflowOperationKind) -> bool {
-    matches!(
-        kind,
-        WorkflowOperationKind::Agent | WorkflowOperationKind::Fork | WorkflowOperationKind::Shell
-    )
+    kind.launches()
 }
 
 fn charge(db: &Connection, run_id: &str, action_id: &str) -> FaultResult<bool> {
@@ -903,6 +902,36 @@ fn v2_agent_result(
     Ok(serde_json::Value::Object(fields))
 }
 
+fn validate_start_agent_receipt(
+    db: &Connection,
+    key: (&str, &str, u32),
+    settlement: &Settlement,
+) -> FaultResult<()> {
+    let Settlement::Succeeded { result, checkpoint } = settlement else {
+        return Ok(());
+    };
+    let receipt: WorkflowAgentAdmission = serde_json::from_value(result.clone())
+        .map_err(|_| invalid("Agent admission requires a typed chat and turn receipt."))?;
+    let (confirmed, reserved) = db
+        .prepare_cached(&format!(
+            "SELECT chat_confirmed, {RESERVATION_COLUMNS} FROM workflow_attempts
+                   WHERE run_id = ? AND operation_id = ? AND number = ?"
+        ))?
+        .query_row(params![key.0, key.1, key.2], |row| {
+            Ok((row.get::<_, bool>(0)?, reservation(row, 1)?))
+        })?;
+    if checkpoint.is_some()
+        || !confirmed
+        || reserved.chat_id.as_deref() != Some(receipt.chat_id.as_str())
+        || receipt.turn_id != reserved.turn_id
+    {
+        return Err(invalid(
+            "Agent admission does not match its confirmed reservation.",
+        ));
+    }
+    Ok(())
+}
+
 fn record_settlement(
     db: &Connection,
     changes: &mut Changes,
@@ -1060,7 +1089,8 @@ pub(crate) fn settle(
     if status != AttemptStatus::Claimed {
         return Ok(SettleOutcome::AlreadySettled { status });
     }
-    let workspace = operation_state(db, key.0, key.1)?.kind == WorkflowOperationKind::Workspace;
+    let kind = operation_state(db, key.0, key.1)?.kind;
+    let workspace = kind == WorkflowOperationKind::Workspace;
     if workspace
         && matches!(
             request.outcome,
@@ -1071,9 +1101,15 @@ pub(crate) fn settle(
     {
         return Err(invalid("Workspace success requires a typed settlement."));
     }
+    if kind == WorkflowOperationKind::StartAgent
+        && let AttemptOutcome::Settled { settlement } = &request.outcome
+    {
+        validate_start_agent_receipt(db, key, settlement)?;
+    }
     if state.archived
         || state.status == RunStatus::Abandoned
-        || (workspace && state.status != RunStatus::Active)
+        || ((workspace || kind == WorkflowOperationKind::StartAgent)
+            && state.status != RunStatus::Active)
     {
         return record_fenced_settlement(db, key, &request.outcome, now);
     }
@@ -1185,16 +1221,21 @@ pub(crate) fn reconcile(
         }
         status => return Ok(SettleOutcome::AlreadySettled { status }),
     }
-    let workspace = operation_state(db, key.0, key.1)?.kind == WorkflowOperationKind::Workspace;
+    let kind = operation_state(db, key.0, key.1)?.kind;
+    let workspace = kind == WorkflowOperationKind::Workspace;
     if workspace && matches!(request.settlement, Settlement::Succeeded { .. }) {
         return Err(invalid("Workspace success requires a typed settlement."));
+    }
+    if kind == WorkflowOperationKind::StartAgent {
+        validate_start_agent_receipt(db, key, &request.settlement)?;
     }
     reconcile_settlement(
         db,
         changes,
         state.archived
             || state.status == RunStatus::Abandoned
-            || (workspace && state.status != RunStatus::Active),
+            || ((workspace || kind == WorkflowOperationKind::StartAgent)
+                && state.status != RunStatus::Active),
         key,
         &request.settlement,
         now,

@@ -276,6 +276,7 @@ fn live_step(
         attempt: target.next_attempt,
         observation: observation(observed),
         agent_chat_id: None,
+        admitted_turn_id: None,
         checkpoint: checkpoint.map(str::to_owned),
         occurrence_id: None,
     });
@@ -328,6 +329,7 @@ fn a_live_run_uses_its_own_identities_and_checkpoint_references() {
         attempt: 1,
         observation: observation(agent("A")),
         agent_chat_id: None,
+        admitted_turn_id: None,
         checkpoint: None,
         occurrence_id: None,
     });
@@ -460,6 +462,7 @@ fn v2_live_replay_requires_and_returns_the_recorded_chat_ids() {
             attempt: 1,
             observation: observation(agent("Synthetic")),
             agent_chat_id: Some(ChatId::parse_str(chat_id).unwrap()),
+            admitted_turn_id: None,
             checkpoint: Some(format!("point-{position}")),
             occurrence_id: None,
         });
@@ -640,6 +643,7 @@ end }"#;
             "checkpointId":"run/run-1/1/checkpoint/1",
         }}})),
         agent_chat_id: None,
+        admitted_turn_id: None,
         checkpoint: Some("run/run-1/1/checkpoint/1".into()),
         occurrence_id: None,
     });
@@ -657,6 +661,29 @@ end }"#;
     assert_eq!(
         replay(&scenario, live(), &prefix).status,
         EvaluationStatus::Invalid
+    );
+}
+
+#[test]
+fn v2_admission_only_uses_synthetic_receipts_and_no_checkpoint() {
+    let mut scenario = request(
+        r#"
+local worker = agent { name = "worker", prompt = "Inspect the sample." }
+return workflow { name = "Admit", run = function()
+  local admitted = start_agent(worker, {})
+  return {chat = admitted.chat_id, turn = admitted.turn_id, settled = admitted.checkpoint ~= nil}
+end }"#,
+        json!({}),
+        json!([fixture(&[], "worker", 1, json!({"agentStarted": {}}))]),
+    );
+    scenario.bundle.semantics_version = WorkflowSemanticsVersion::V2;
+    let result = simulate(&scenario);
+    assert_status(&result.response, WorkflowSimulationStatus::Completed);
+    assert_eq!(
+        result.response.result,
+        Some(json!({
+            "chat":"sim:sim/1:1", "turn":"sim-turn:sim/1:1", "settled":false,
+        }))
     );
 }
 

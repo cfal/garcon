@@ -271,7 +271,7 @@ fn operations_v2(name: &str) -> String {
         )
         .replace(
             "'user_decision','fork'",
-            "'user_decision','fork','timer','workspace'",
+            "'user_decision','fork','timer','workspace','start-agent'",
         )
 }
 

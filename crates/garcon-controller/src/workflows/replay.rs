@@ -229,6 +229,14 @@ pub(super) fn history<'a>(
             JournalEventKind::BudgetExtended { .. } => continue,
         };
         if op.origin == OperationOrigin::Program {
+            let admission = match &row.event {
+                JournalEventKind::Succeeded { result, .. }
+                    if op.kind == WorkflowOperationKind::StartAgent =>
+                {
+                    Some(read_agent_admission(result)?)
+                }
+                _ => None,
+            };
             let agent_chat_id = match &row.event {
                 JournalEventKind::Succeeded { result, .. }
                     if matches!(
@@ -244,7 +252,7 @@ pub(super) fn history<'a>(
                             mismatch("The successful attempt has an invalid chat identity.")
                         })?
                 }
-                _ => None,
+                _ => admission.as_ref().map(|receipt| receipt.chat_id.clone()),
             };
             prefix.journal.push(JournalEntry {
                 operation: key(op),
@@ -252,6 +260,7 @@ pub(super) fn history<'a>(
                 attempt,
                 observation,
                 agent_chat_id,
+                admitted_turn_id: admission.map(|receipt| receipt.turn_id),
                 checkpoint,
                 occurrence_id,
             });
@@ -279,6 +288,9 @@ fn success(
                 .ok_or_else(|| mismatch("The managed attempt has no successful text capture."))?;
             Ok(WorkflowObservation::Agent { text: text.into() })
         }
+        WorkflowOperationKind::StartAgent if !checkpoint => {
+            Ok(WorkflowObservation::AgentStarted {})
+        }
         WorkflowOperationKind::Shell
             if !checkpoint
                 && value["exit_code"].as_i64() == Some(0)
@@ -304,6 +316,13 @@ fn success(
             "The recorded success has the wrong kind, checkpoint or completion evidence.",
         )),
     }
+}
+
+fn read_agent_admission(
+    value: &Value,
+) -> Result<garcon_contract::workflows::WorkflowAgentAdmission, WorkflowDiagnostic> {
+    serde_json::from_value(value.clone())
+        .map_err(|_| mismatch("The recorded agent admission has the wrong shape."))
 }
 
 fn fork_reference<'a>(

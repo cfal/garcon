@@ -4,14 +4,15 @@ use std::{
 };
 
 use garcon_base::log::Logger;
-use garcon_contract::workflows::{WorkflowData, WorkflowOperationKind};
+use garcon_contract::workflows::{WorkflowAgentAdmission, WorkflowData, WorkflowOperationKind};
 use garcon_execution::managed_operation::{
     ManagedAttemptFence, ManagedDispatch, ManagedDispatchError, ManagedSignalIntake, ManagedTurnKey,
 };
 use garcon_stores::workflows::{
     errors::WorkflowStoreErrorKind,
     records::{
-        AttemptRef, AttemptReservation, BudgetProbe, CheckpointCapture, ClaimOutcome, ClaimRequest,
+        AttemptOutcome, AttemptRef, AttemptReservation, BudgetProbe, CheckpointCapture,
+        ClaimOutcome, ClaimRequest, SettleRequest, Settlement,
     },
 };
 use tokio_util::sync::CancellationToken;
@@ -242,7 +243,9 @@ impl WorkflowDriver {
                         unknown(&format!("The dispatch outcome is uncertain: {error}")),
                     )
                     .await;
-                self.observe(&watched, events, recorded).await;
+                if let Some(events) = events {
+                    self.observe(&watched, events, recorded).await;
+                }
             }
             Err(ManagedDispatchError::ForkCopyUncertain(error)) => {
                 drop(events);
@@ -264,7 +267,7 @@ impl WorkflowDriver {
         watched: &mut Watched,
         reservation: &Reservation,
         live: &LiveAttempt,
-    ) -> Option<(Box<dyn TurnEvents>, ManagedRequest)> {
+    ) -> Option<(Option<Box<dyn TurnEvents>>, ManagedRequest)> {
         let Some(action) = run.action(prepared.action_index) else {
             return self
                 .refuse_dispatch(watched, "The declaration is missing from the run.")
@@ -318,6 +321,9 @@ impl WorkflowDriver {
                 Ok(request) => request,
                 Err(message) => return self.refuse_dispatch(watched, &message).await,
             };
+            if watched.kind == WorkflowOperationKind::StartAgent {
+                return Some((None, request));
+            }
             let intake = if watched.intake.is_none() {
                 ManagedSignalIntake::None
             } else if watched.semantics.is_v1() {
@@ -338,7 +344,7 @@ impl WorkflowDriver {
                 ManagedSignalIntake::EmitOnly
             };
             return match self.deps.managed.watch(watched.turn.clone(), intake) {
-                Ok(events) => Some((events, request)),
+                Ok(events) => Some((Some(events), request)),
                 Err(error) => self.refuse_dispatch(watched, &error.to_string()).await,
             };
         }
@@ -389,7 +395,7 @@ impl WorkflowDriver {
         &self,
         watched: &Watched,
         dispatch: ManagedDispatch,
-        events: Box<dyn TurnEvents>,
+        events: Option<Box<dyn TurnEvents>>,
     ) {
         if dispatch.turn != watched.turn {
             let recorded = self
@@ -398,14 +404,63 @@ impl WorkflowDriver {
                     unknown("The executor accepted a different turn than the one reserved."),
                 )
                 .await;
-            self.observe(watched, events, recorded).await;
+            if let Some(events) = events {
+                self.observe(watched, events, recorded).await;
+            }
             return;
         }
-        self.confirm_link(watched).await;
+        let confirmed = self.confirm_link(watched).await;
+        if let Some(events) = events {
+            if watched.cancelled() {
+                self.stop_turn(&watched.turn).await;
+            }
+            self.observe(watched, events, Recorded::Claimed).await;
+        } else {
+            self.record_agent_admission(watched, confirmed).await;
+        }
+    }
+
+    async fn record_agent_admission(&self, watched: &Watched, confirmed: bool) {
+        let receipt = WorkflowAgentAdmission {
+            chat_id: watched.turn.chat_id.clone(),
+            turn_id: watched.turn.turn_id.clone(),
+        };
+        let receipt = serde_json::to_value(receipt).ok().filter(|_| confirmed);
+        if let Some(result) = receipt {
+            let request = SettleRequest {
+                run_id: watched.run_id.clone(),
+                operation_id: watched.operation_id.clone(),
+                attempt: watched.number,
+                outcome: AttemptOutcome::Settled {
+                    settlement: Settlement::Succeeded {
+                        result,
+                        checkpoint: None,
+                    },
+                },
+            };
+            match self.deps.journal.settle(request).await {
+                Ok(_) => self.wake(&watched.run_id),
+                Err(error) => {
+                    self.settle(
+                        watched,
+                        unknown(&format!(
+                            "The agent was admitted but its receipt could not be recorded: {}",
+                            error.message
+                        )),
+                    )
+                    .await;
+                }
+            }
+        } else {
+            self.settle(
+                watched,
+                unknown("The admitted agent's chat could not be confirmed."),
+            )
+            .await;
+        }
         if watched.cancelled() {
             self.stop_turn(&watched.turn).await;
         }
-        self.observe(watched, events, Recorded::Claimed).await;
     }
 }
 

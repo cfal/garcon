@@ -60,6 +60,7 @@ impl UserData for CheckpointHandle {}
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum Method {
     Run,
+    StartAgent,
     Fork,
     Ask,
 }
@@ -320,6 +321,10 @@ fn capture_function(lua: &Lua, host: &Rc<Host>) -> mlua::Result<Function> {
                     host.require_phase(lua, Phase::Run, &method)?;
                     capture_action(lua, &host, &method, &receiver, &first, &second)?
                 }
+                "start_agent" if !host.bundle.semantics_version().is_v1() => {
+                    host.require_phase(lua, Phase::Run, "start_agent")?;
+                    capture_action(lua, &host, &method, &receiver, &first, &second)?
+                }
                 "parallel" => {
                     host.require_phase(lua, Phase::Run, "wf:parallel")?;
                     run_receiver(lua, &host, &receiver, "parallel")?;
@@ -463,6 +468,10 @@ fn capture_action(
     };
     let method = match (method, kind) {
         ("run", WorkflowActionKind::Agent | WorkflowActionKind::Shell) => Method::Run,
+        ("start_agent", WorkflowActionKind::Agent) => Method::StartAgent,
+        ("start_agent", _) => {
+            return Err(host.located(lua, "start_agent requires an agent declaration"));
+        }
         ("ask", WorkflowActionKind::UserDecision) => Method::Ask,
         ("fork", WorkflowActionKind::Agent)
             if !host.bundle.semantics_version().is_v1() || !fork_sources.is_empty() =>
@@ -521,7 +530,7 @@ fn capture_action(
                 host.convert_record(lua, second, &format!("{id}:fork data"))?,
             )
         }
-        Method::Run | Method::Ask => (
+        Method::Run | Method::StartAgent | Method::Ask => (
             None,
             host.convert_record(lua, first, &format!("{id} data"))?,
         ),
@@ -674,6 +683,10 @@ local action_methods = {
 }
 
 if host.workflow_v2 then
+  env.start_agent = function(declared_agent, data)
+    capture("start_agent", declared_agent, data, nil)
+    return yield()
+  end
   local each_signal = function(self, signal, data, callback)
     capture("each_signal", self, {
       producer = self, signal = signal, data = data, consumers = { item = callback },

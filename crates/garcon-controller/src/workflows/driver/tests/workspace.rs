@@ -1,6 +1,44 @@
 use super::*;
 
 #[test]
+fn admission_only_records_one_charged_launch_without_waiting_for_the_terminal() {
+    on_local(async {
+        let harness = Harness::open().await;
+        harness
+            .start_version(
+                r#"
+local worker = agent { name = "worker", prompt = "Inspect the sample." }
+return workflow { name = "Admit", run = function()
+  local child = start_agent(worker, {})
+  return {chat_id = child.chat_id, turn_id = child.turn_id}
+end }"#,
+                1,
+                WorkflowSemanticsVersion::V2,
+            )
+            .await;
+        harness.driver.wake(RUN);
+        harness.until_dispatched(1).await;
+        let dispatch = harness.managed.dispatched(0);
+        let run = harness
+            .until_run("admitted without a terminal", |run| {
+                run.summary.status == RunStatus::Completed
+            })
+            .await;
+        assert_eq!(
+            run.terminal,
+            Some(RunTerminal::Completed {
+                result: json!({"chat_id": dispatch.turn.chat_id, "turn_id": dispatch.turn.turn_id}),
+            })
+        );
+        assert_eq!(run.summary.budget.launches_used, 1);
+        assert!(harness.managed.watches.borrow().is_empty());
+        assert!(harness.managed.stops().is_empty());
+        assert_eq!(harness.managed.count(), 1);
+        harness.close().await;
+    });
+}
+
+#[test]
 fn workspace_read_is_recorded_without_a_launch_and_is_not_repeated_at_restart() {
     on_local(async {
         let harness = Harness::open().await;

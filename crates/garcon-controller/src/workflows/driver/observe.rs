@@ -289,7 +289,7 @@ impl WorkflowDriver {
         }
     }
 
-    pub(super) async fn confirm_link(&self, watched: &Watched) {
+    pub(super) async fn confirm_link(&self, watched: &Watched) -> bool {
         if let Err(error) = self
             .deps
             .journal
@@ -305,7 +305,9 @@ impl WorkflowDriver {
                 "Workflow run {} could not confirm the chat of {}: {}",
                 watched.run_id, watched.operation_id, error.message
             ));
+            return false;
         }
+        true
     }
 }
 

@@ -167,6 +167,7 @@ fn simulate_fixtures(
             attempt,
             observation: fixture.observation.clone(),
             agent_chat_id: None,
+            admitted_turn_id: None,
             checkpoint: None,
             occurrence_id: None,
         };

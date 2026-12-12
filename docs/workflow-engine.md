@@ -45,6 +45,13 @@ Capture is refused if there is no exact forkable point. Both operations record
 their result once; replay does not re-list chats or capture a newer tip.
 Simulation needs explicit workspace fixtures for both.
 
+`start_agent(declared_agent, data)` starts the declared agent with its
+approved settings and charges one launch. Unlike `:run`, it returns
+`{chat_id, turn_id}` as soon as the exact admission is recorded, not when
+the turn finishes. It returns no checkpoint. The admitted chat continues
+independently; use the chat's Stop control after the workflow has recorded
+admission. In simulation an `agentStarted` fixture produces synthetic IDs.
+
 ## A V1 example
 
 The following complete entry uses ordinary Lua control flow and Garcon's action constructors. Loading a declaration performs no work. Defaults, including executor and permission mode, are resolved and shown before launch.

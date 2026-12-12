@@ -28,7 +28,12 @@ export type WorkflowFieldType = 'text' | 'number' | 'boolean' | 'json';
 export type WorkflowSchema = Record<string, WorkflowFieldType>;
 export interface WorkflowChoice { id: string; fields: WorkflowSchema }
 export type WorkflowActionKind = 'agent' | 'shell' | 'user_decision';
-export type WorkflowOperationKind = WorkflowActionKind | 'fork' | 'timer' | 'workspace';
+export type WorkflowOperationKind = WorkflowActionKind | 'fork' | 'start-agent' | 'timer' | 'workspace';
+
+export interface WorkflowAgentAdmission {
+  chatId: string;
+  turnId: string;
+}
 
 export interface WorkflowSettings {
   executorId?: string;
@@ -92,6 +97,7 @@ export type WorkflowWorkspaceResult = {
 
 export type WorkflowObservation =
   | { agent: { text: string } }
+  | { agentStarted: Record<string, never> }
   | { shell: { exitCode: number; output: string; complete: boolean } }
   | { decision: { choice: string; fields: JsonObject } }
   | { signal: { signalId: string; key: string; data: JsonObject } }
@@ -102,7 +108,7 @@ export type WorkflowObservation =
   | { unknown: { message: string } }
   | { stopped: { message: string } };
 
-export type WorkflowObservationKind = 'agent' | 'shell' | 'decision' | 'signal' | 'close' | 'timer-fired' | 'workspace' | 'failure' | 'unknown' | 'stopped';
+export type WorkflowObservationKind = 'agent' | 'agent-started' | 'shell' | 'decision' | 'signal' | 'close' | 'timer-fired' | 'workspace' | 'failure' | 'unknown' | 'stopped';
 
 export interface WorkflowFixture {
   branchPath: string[];

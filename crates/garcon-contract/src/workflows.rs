@@ -4,6 +4,7 @@ use serde::{Deserialize, Deserializer, Serialize, de::Error};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 
+use crate::chat_id::ChatId;
 use crate::chat_modes::{PermissionMode, ThinkingMode};
 use crate::request_json::RequestJson;
 use crate::script_permissions::ScriptPermissions;
@@ -234,6 +235,8 @@ pub enum WorkflowActionKind {
 #[serde(rename_all = "snake_case")]
 pub enum WorkflowOperationKind {
     Agent,
+    #[serde(rename = "start-agent")]
+    StartAgent,
     Shell,
     UserDecision,
     Fork,
@@ -243,8 +246,18 @@ pub enum WorkflowOperationKind {
 
 impl WorkflowOperationKind {
     pub fn launches(self) -> bool {
-        matches!(self, Self::Agent | Self::Shell | Self::Fork)
+        matches!(
+            self,
+            Self::Agent | Self::StartAgent | Self::Shell | Self::Fork
+        )
     }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct WorkflowAgentAdmission {
+    pub chat_id: ChatId,
+    pub turn_id: String,
 }
 
 #[derive(Debug, Default, Clone, PartialEq, Serialize, Deserialize)]
@@ -322,6 +335,7 @@ pub enum WorkflowObservation {
     Agent {
         text: String,
     },
+    AgentStarted {},
     Shell {
         exit_code: i32,
         output: String,
@@ -471,6 +485,7 @@ pub struct WorkflowPendingFixture {
 #[serde(rename_all = "kebab-case")]
 pub enum WorkflowObservationKind {
     Agent,
+    AgentStarted,
     Shell,
     Decision,
     Signal,

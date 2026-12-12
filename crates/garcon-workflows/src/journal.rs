@@ -19,6 +19,7 @@ pub struct JournalEntry {
     pub attempt: u32,
     pub observation: WorkflowObservation,
     pub agent_chat_id: Option<ChatId>,
+    pub admitted_turn_id: Option<String>,
     pub checkpoint: Option<String>,
     pub occurrence_id: Option<String>,
 }

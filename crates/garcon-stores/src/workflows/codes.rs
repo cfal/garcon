@@ -29,6 +29,7 @@ pub(crate) fn operation_status(status: WorkflowOperationStatus) -> &'static str 
 pub(crate) fn operation_kind(kind: WorkflowOperationKind) -> &'static str {
     match kind {
         WorkflowOperationKind::Agent => "agent",
+        WorkflowOperationKind::StartAgent => "start-agent",
         WorkflowOperationKind::Shell => "shell",
         WorkflowOperationKind::UserDecision => "user_decision",
         WorkflowOperationKind::Fork => "fork",
@@ -118,6 +119,7 @@ pub(crate) fn read_operation_kind(
         index,
         &[
             WorkflowOperationKind::Agent,
+            WorkflowOperationKind::StartAgent,
             WorkflowOperationKind::Shell,
             WorkflowOperationKind::UserDecision,
             WorkflowOperationKind::Fork,

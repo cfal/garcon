@@ -247,6 +247,7 @@ pub(crate) fn locate(bundle: &Bundle, message: &str) -> (Option<WorkflowSourceRe
 fn kind_name(kind: WorkflowOperationKind) -> &'static str {
     match kind {
         WorkflowOperationKind::Agent => "agent",
+        WorkflowOperationKind::StartAgent => "start-agent",
         WorkflowOperationKind::Shell => "shell",
         WorkflowOperationKind::UserDecision => "user_decision",
         WorkflowOperationKind::Fork => "fork",
@@ -258,6 +259,7 @@ fn kind_name(kind: WorkflowOperationKind) -> &'static str {
 fn observation_kind(observation: &WorkflowObservation) -> WorkflowObservationKind {
     match observation {
         WorkflowObservation::Agent { .. } => WorkflowObservationKind::Agent,
+        WorkflowObservation::AgentStarted {} => WorkflowObservationKind::AgentStarted,
         WorkflowObservation::Shell { .. } => WorkflowObservationKind::Shell,
         WorkflowObservation::Decision { .. } => WorkflowObservationKind::Decision,
         WorkflowObservation::Signal { .. } => WorkflowObservationKind::Signal,
@@ -304,6 +306,7 @@ fn workspace_list_value(
 pub(crate) fn observation_kind_name(kind: WorkflowObservationKind) -> &'static str {
     match kind {
         WorkflowObservationKind::Agent => "agent",
+        WorkflowObservationKind::AgentStarted => "agent-started",
         WorkflowObservationKind::Shell => "shell",
         WorkflowObservationKind::Decision => "decision",
         WorkflowObservationKind::Signal => "signal",
@@ -701,6 +704,7 @@ impl Engine {
                 };
                 let kind = match (method, action_kind) {
                     (Method::Fork, _) => WorkflowOperationKind::Fork,
+                    (Method::StartAgent, _) => WorkflowOperationKind::StartAgent,
                     (_, WorkflowActionKind::Shell) => WorkflowOperationKind::Shell,
                     (_, WorkflowActionKind::UserDecision) => WorkflowOperationKind::UserDecision,
                     (_, WorkflowActionKind::Agent) => WorkflowOperationKind::Agent,
@@ -1119,6 +1123,7 @@ impl Engine {
             WorkflowOperationKind::Agent | WorkflowOperationKind::Fork => {
                 WorkflowObservationKind::Agent
             }
+            WorkflowOperationKind::StartAgent => WorkflowObservationKind::AgentStarted,
             WorkflowOperationKind::Shell => WorkflowObservationKind::Shell,
             WorkflowOperationKind::UserDecision => WorkflowObservationKind::Decision,
             WorkflowOperationKind::Timer => WorkflowObservationKind::TimerFired,
@@ -1358,6 +1363,36 @@ impl Engine {
                         )
                     }
                 }
+            }
+            WorkflowObservation::AgentStarted {} => {
+                let names = match (&self.domain, &entry.agent_chat_id, &entry.admitted_turn_id) {
+                    (Domain::Live { .. }, Some(chat), Some(turn))
+                        if !turn.is_empty() && turn.len() <= 512 =>
+                    {
+                        (chat.to_string(), turn.clone())
+                    }
+                    (Domain::Simulation, None, None) => (
+                        format!("sim:{id}:{attempt}"),
+                        format!("sim-turn:{id}:{attempt}"),
+                    ),
+                    _ => {
+                        return Err(Rejection::new(
+                            DiagnosticCode::ObservationRejected,
+                            "The agent admission has no exact chat and turn receipt.",
+                        ));
+                    }
+                };
+                if entry.checkpoint.is_some() {
+                    return Err(Rejection::new(
+                        DiagnosticCode::ObservationRejected,
+                        "An admitted turn cannot supply a settled checkpoint.",
+                    ));
+                }
+                self.complete_host_operation(
+                    index,
+                    attempt,
+                    json!({"chat_id": names.0, "turn_id": names.1}),
+                )
             }
             WorkflowObservation::Agent { text } => {
                 let simulated;
