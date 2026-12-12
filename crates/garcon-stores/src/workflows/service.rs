@@ -294,6 +294,19 @@ impl WorkflowJournal {
         .await
     }
 
+    pub async fn close_triggered_start(
+        &self,
+        receipt: Receipt,
+        definition_id: String,
+        revision: u32,
+        origin: WorkflowRunOrigin,
+    ) -> WorkflowResult<Option<StartedRun>> {
+        self.write(Class::Normal, move |db, _, _| {
+            triggered_starts::close_start(db, &receipt, &definition_id, revision, origin)
+        })
+        .await
+    }
+
     pub async fn start_triggered_run(
         &self,
         request: StartRunRequest,

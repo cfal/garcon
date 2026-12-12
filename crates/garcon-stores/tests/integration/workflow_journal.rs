@@ -1651,6 +1651,87 @@ fn triggered_start_pins_origin_and_recovers_ack_before_mutable_state_checks() {
 }
 
 #[test]
+fn closing_an_interrupted_trigger_preserves_a_commit_or_fences_late_submission() {
+    for committed in [false, true] {
+        let workspace = tempfile::tempdir().unwrap();
+        let harness = Harness::open(workspace.path());
+        let request = published_start(&harness);
+        let origin = |claim: &str, head: &str| WorkflowRunOrigin::PullRequest {
+            trigger_id: "trigger-a".into(),
+            claim_id: claim.into(),
+            repo_id: "repo-a".into(),
+            pr_number: 7,
+            observed_head: head.repeat(40),
+        };
+        let first = origin("claim-a", "a");
+        let signal = CancellationToken::new();
+        let started = committed.then(|| {
+            harness
+                .block(
+                    harness
+                        .journal
+                        .start_triggered_run(request.clone(), first.clone(), &signal),
+                )
+                .unwrap()
+                .result
+        });
+        harness.close();
+
+        let harness = Harness::open(workspace.path());
+        let close = || {
+            harness
+                .block(harness.journal.close_triggered_start(
+                    request.receipt.clone(),
+                    "definition-a".into(),
+                    1,
+                    first.clone(),
+                ))
+                .unwrap()
+        };
+        assert_eq!(close(), started);
+        assert_eq!(close(), started);
+        harness.close();
+
+        let harness = Harness::open(workspace.path());
+        let late = harness.block(harness.journal.start_triggered_run(
+            request.clone(),
+            first,
+            &signal,
+        ));
+        if let Some(started) = started {
+            assert_eq!(late.unwrap().result, started);
+        } else {
+            assert_eq!(kind(late), WorkflowStoreErrorKind::Conflict);
+        }
+        let mut next = request;
+        next.receipt = receipt("next-head");
+        next.run_id = "next-run".into();
+        let second = origin("claim-b", "b");
+        assert_eq!(
+            harness
+                .block(
+                    harness
+                        .journal
+                        .start_triggered_run(next, second.clone(), &signal)
+                )
+                .unwrap()
+                .run
+                .origin,
+            second
+        );
+        let page = harness
+            .block(harness.journal.runs_by_origin(
+                RunFilter::Unarchived,
+                Some(WorkflowRunOriginKind::PullRequest),
+                None,
+            ))
+            .unwrap();
+        assert_eq!(page.items.len(), if committed { 2 } else { 1 });
+        harness.close();
+    }
+}
+
+#[test]
 fn trigger_revocation_at_commit_leaves_no_run_or_receipt() {
     let workspace = tempfile::tempdir().unwrap();
     let signal = CancellationToken::new();

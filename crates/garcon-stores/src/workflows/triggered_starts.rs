@@ -19,7 +19,7 @@ use super::{
 
 #[derive(Serialize, Deserialize)]
 #[serde(transparent)]
-struct TriggeredStart(StartedRun);
+struct TriggeredStart(Option<StartedRun>);
 
 impl Receipted for TriggeredStart {
     const KIND: ReceiptKind = ReceiptKind::StartTriggeredRun;
@@ -98,15 +98,17 @@ impl Identity {
         })
     }
 
-    fn recorded(&self, db: &Connection) -> FaultResult<Option<StartedRun>> {
-        if let Some(TriggeredStart(started)) = recorded::<TriggeredStart>(db, &self.receipt)? {
-            return Ok(Some(started));
+    fn recorded(&self, db: &Connection) -> FaultResult<Option<TriggeredStart>> {
+        if let Some(result) = recorded::<TriggeredStart>(db, &self.receipt)? {
+            return Ok(Some(result));
         }
         let stored: Option<(String, StartedRun)> = db.prepare_cached(
             "SELECT intent_digest, result_json FROM workflow_triggered_starts WHERE start_key = ?",
         )?.query_row([&self.key], |row| Ok((row.get(0)?, super::store::json_column(row, 1)?))).optional()?;
         match stored {
-            Some((intent, started)) if intent == self.receipt.intent_digest => Ok(Some(started)),
+            Some((intent, started)) if intent == self.receipt.intent_digest => {
+                Ok(Some(TriggeredStart(Some(started))))
+            }
             Some(_) => Err(idempotency_conflict()),
             None => Ok(None),
         }
@@ -120,7 +122,30 @@ pub(super) fn recorded_start(
     revision: u32,
     origin: WorkflowRunOrigin,
 ) -> FaultResult<Option<StartedRun>> {
-    Identity::new(receipt, definition_id, revision, origin)?.recorded(db)
+    match Identity::new(receipt, definition_id, revision, origin)?.recorded(db)? {
+        Some(TriggeredStart(Some(started))) => Ok(Some(started)),
+        Some(TriggeredStart(None)) => Err(admission_closed()),
+        None => Ok(None),
+    }
+}
+
+pub(super) fn close_start(
+    db: &Connection,
+    receipt: &Receipt,
+    definition_id: &str,
+    revision: u32,
+    origin: WorkflowRunOrigin,
+) -> FaultResult<Option<StartedRun>> {
+    let identity = Identity::new(receipt, definition_id, revision, origin)?;
+    if let Some(TriggeredStart(outcome)) = identity.recorded(db)? {
+        return Ok(outcome);
+    }
+    let TriggeredStart(outcome) = with_receipt(db, &identity.receipt, || Ok(TriggeredStart(None)))?;
+    Ok(outcome)
+}
+
+fn admission_closed() -> super::errors::Fault {
+    conflict("Workflow trigger admission was permanently closed for this receipt.")
 }
 
 pub(super) fn check_admission(signal: &CancellationToken) -> FaultResult<()> {
@@ -146,8 +171,8 @@ pub(super) fn start(
         return Err(invalid("A trigger cannot start a draft workflow."));
     };
     let identity = Identity::new(&request.receipt, definition_id, *revision, origin)?;
-    if let Some(started) = identity.recorded(db)? {
-        return Ok(started);
+    if let Some(TriggeredStart(outcome)) = identity.recorded(db)? {
+        return outcome.ok_or_else(admission_closed);
     }
     check_admission(&signal)?;
     let snapshot = &request.snapshot;
@@ -173,8 +198,8 @@ pub(super) fn start(
                 identity.receipt.intent_digest,
                 serde_json::to_string(&started)?
             ])?;
-        Ok(TriggeredStart(started))
+        Ok(TriggeredStart(Some(started)))
     })?;
     changes.require_trigger_admission(signal);
-    Ok(started)
+    started.ok_or_else(admission_closed)
 }
