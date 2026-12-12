@@ -172,6 +172,9 @@ impl PrimarySocketDelivery {
             .cloned()
             .collect();
         for peer in peers {
+            if topic == super::BROWSER_TOPIC && peer.principal_expired() {
+                continue;
+            }
             match peer.send_broadcast(&message) {
                 SendResult::Sent(bytes) => {
                     sent = sent.saturating_add(isize::try_from(bytes).unwrap_or(isize::MAX))
@@ -215,13 +218,20 @@ pub(crate) mod testing {
     }
 
     pub(crate) fn peer(budget: usize) -> (Rc<PrimaryPeer>, Rc<RecordingWire>) {
+        peer_with_principal(budget, BrowserPrincipal::Local)
+    }
+
+    pub(crate) fn peer_with_principal(
+        budget: usize,
+        principal: BrowserPrincipal,
+    ) -> (Rc<PrimaryPeer>, Rc<RecordingWire>) {
         let admission = WebSocketAdmissionController::new(1).expect("capacity");
         let delivery = PrimarySocketDelivery::new(budget);
         let wire = Rc::new(RecordingWire::default());
         let slot = admission
             .try_reserve(Uuid::from_u128(1))
             .expect("reservation");
-        let peer = delivery.add(slot, BrowserPrincipal::Local, wire.clone());
+        let peer = delivery.add(slot, principal, wire.clone());
         (peer, wire)
     }
 }
@@ -303,6 +313,16 @@ mod tests {
             username: "synthetic-owner".into(),
             expires_at_ms: 60_000,
         })
+    }
+
+    #[test]
+    fn expired_peers_receive_no_browser_topic() {
+        let delivery = PrimarySocketDelivery::new(1024);
+        let admission = WebSocketAdmissionController::new(1).expect("capacity");
+        let (peer, wire) = attach_principal(&delivery, &admission, 1, credentials(1));
+        peer.subscribe(crate::ws::BROWSER_TOPIC);
+        delivery.publish(crate::ws::BROWSER_TOPIC, &Bytes::from_static(b"browser"));
+        assert!(wire.deliveries.borrow().is_empty());
     }
 
     #[test]

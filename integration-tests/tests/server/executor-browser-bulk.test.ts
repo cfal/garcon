@@ -4,6 +4,7 @@ import { browserEnvironment, browserEvent, browserExecutablePath } from '../../s
 import { controllerToWorkerDirection, withBulkFixture } from '../../support/executor-bulk-fixture.js';
 import { remoteLaneBackends } from '../../support/execution-backend.js';
 import type { GarconTestClient } from '../../support/garcon-client.js';
+import { rejectionOf } from '../../support/promise-assertions.js';
 
 const ANIMATED = `<!doctype html><html><head><title>Animated</title></head><body style="margin:0">
 <canvas id="noise" width="480" height="360"></canvas>
@@ -57,6 +58,61 @@ async function receiveFrames(
 }
 
 for (const backend of remoteLaneBackends()) {
+  test.skipIf(!browserExecutablePath)(`browser automation refreshes policy after bulk acquisition (${backend})`, async () => {
+    const server = serveFixture();
+    try {
+      await withBulkFixture('browser-policy', backend, async ({ client }, proxy, primary, bulk) => {
+        const executorId = client.executorId;
+        const opened = await client.post<BrowserTabResponse>('/api/v1/browser/tabs', {
+          executorId, url: `http://127.0.0.1:${server.port}/`,
+        });
+        const target = { executorId, tabId: opened.tab.tabId };
+        await client.post('/api/v1/browser/tabs/control', { ...target, action: 'release' });
+        const reconnect = proxy.holdConnections();
+        bulk.disconnect();
+        await reconnect;
+        const pending = rejectionOf(client.post('/api/v1/browser/tabs/automate', { ...target, action: 'snapshot' }));
+        await Bun.sleep(150);
+        await client.put('/api/v1/browser/policy', {
+          policy: { defaults: { access: 'deny', downloads: 'deny', uploads: 'deny' }, sites: [] },
+        });
+        proxy.releaseConnections();
+        expect(await pending).toMatchObject({ status: 403, body: { errorCode: 'BROWSER_SITE_DENIED' } });
+        expect(primary.connected).toBe(true);
+        await client.delete('/api/v1/browser/tabs', target);
+      }, { serverEnvironment: browserEnvironment() });
+    } finally {
+      server.stop(true);
+    }
+  }, 60_000);
+
+  test.skipIf(!browserExecutablePath)(`first browser watch survives a bulk timeout (${backend})`, async () => {
+    const server = serveFixture();
+    try {
+      await withBulkFixture('browser-watch-timeout', backend, async ({ client }, proxy, primary, bulk) => {
+        const executorId = client.executorId;
+        const opened = await client.post<BrowserTabResponse>('/api/v1/browser/tabs', {
+          executorId, url: `http://127.0.0.1:${server.port}/`,
+        });
+        const target = { executorId, tabId: opened.tab.tabId };
+        const reconnect = proxy.holdConnections();
+        bulk.disconnect();
+        await reconnect;
+        const afterIndex = client.markEvents();
+        client.sendBrowser({ type: 'browser-watch', ...target, runtimeId: opened.runtimeId });
+        const error = await client.waitForEvent(browserEvent('browser-error', message => message.tabId === target.tabId),
+          'watch timeout', { afterIndex, timeoutMs: 50_000 });
+        expect(error.message).toContain('did not reconnect in time');
+        proxy.releaseConnections();
+        await receiveFrames(client, target, 1, 0, 30_000);
+        expect(primary.connected).toBe(true);
+        await client.delete<BrowserCloseResponse>('/api/v1/browser/tabs', target);
+      }, { serverEnvironment: browserEnvironment() });
+    } finally {
+      server.stop(true);
+    }
+  }, 120_000);
+
   test.skipIf(!browserExecutablePath)(`browser frames stream on bulk, leave primary to turns and resume on a replaced bulk session (${backend})`, async () => {
     const server = serveFixture();
     const origin = `http://127.0.0.1:${server.port}`;
@@ -99,10 +155,27 @@ for (const backend of remoteLaneBackends()) {
         bulk.restore();
         lastSeq = (await receiveFrames(client, target, 3, lastSeq)).lastSeq;
 
+        const stale = await fixture.connectObserver('stale-viewer');
+        const afterIndex = stale.markEvents();
+        stale.sendBrowser({ type: 'browser-watch', ...target, runtimeId: 'stale-runtime' });
+        const error = await stale.waitForEvent(browserEvent('browser-error', message => message.tabId === target.tabId),
+          'reject stale viewer', { afterIndex });
+        expect(error.code).toBe('BROWSER_RUNTIME_CHANGED');
         bulk.disconnect();
         await receiveFrames(client, target, 3, lastSeq, 30_000);
         expect(primary.connected).toBe(true);
 
+        await client.post('/api/v1/browser/tabs/control', { ...target, action: 'release' });
+        const beforeDownload = client.markEvents();
+        await client.post('/api/v1/browser/tabs/automate', {
+          ...target, action: 'evaluate',
+          expression: "const link=document.createElement('a');link.download='data.txt';link.href='data:text/plain,'+'x'.repeat(17*1024*1024);link.click();true",
+        });
+        const denied = await client.waitForEvent(browserEvent('browser-tab-updated', message =>
+          message.tab.tabId === target.tabId && message.tab.downloads.some(record => record.state === 'denied')),
+        'bounded download notification', { afterIndex: beforeDownload });
+        expect(denied.tab.downloads[0]?.url).toMatch(/^data:text\/plain,\[\d+ bytes\]$/);
+        expect(primary.connected).toBe(true);
         const closed = await client.delete<BrowserCloseResponse>('/api/v1/browser/tabs', target);
         expect(closed).toMatchObject({ tabId: target.tabId, closed: true });
       }, { serverEnvironment: browserEnvironment() });

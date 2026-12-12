@@ -2,9 +2,7 @@ use std::fs::OpenOptions;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
-use garcon_contract::browser::{
-    BrowserDownload, BrowserDownloadState, BrowserHolder, BrowserSitePermissionKind,
-};
+use garcon_contract::browser::{BrowserDownload, BrowserDownloadState, BrowserSitePermissionKind};
 use serde_json::{Value, json};
 use tokio::task::spawn_local;
 
@@ -19,8 +17,8 @@ pub(super) struct PendingDownload {
     pub record: BrowserDownload,
 }
 
-pub(super) fn staging_dir(base: &Path) -> PathBuf {
-    base.join("downloads")
+pub(super) fn staging_dir(base: &Path, generation: u64) -> PathBuf {
+    base.join(format!("downloads-{generation}"))
 }
 
 fn tab_dir(base: &Path, tab_id: &str) -> PathBuf {
@@ -34,20 +32,20 @@ pub(super) fn will_begin(runtime: &BrowserRuntime, params: &Value) {
     let tab = runtime
         .tabs()
         .into_iter()
-        .find(|tab| tab.frames.borrow().contains(frame_id));
+        .find(|tab| tab.frame_origin(frame_id).is_some());
     let Some(tab) = tab else {
         cancel(runtime, guid);
         return;
     };
-    let url = params["url"].as_str().unwrap_or_default().to_owned();
+    let url = params["url"].as_str().unwrap_or_default();
     let mut record = BrowserDownload {
         id: guid.to_owned(),
         file_name: sanitize_file_name(params["suggestedFilename"].as_str().unwrap_or_default()),
-        url: url.clone(),
+        url: super::runtime::published_url(url),
         state: BrowserDownloadState::InProgress,
         path: None,
     };
-    if agent_may_not_download(&tab, &url) {
+    if agent_may_not_download(&tab, frame_id, url) {
         cancel(runtime, guid);
         record.state = BrowserDownloadState::Denied;
     } else {
@@ -64,18 +62,21 @@ pub(super) fn will_begin(runtime: &BrowserRuntime, params: &Value) {
     }
 }
 
-fn agent_may_not_download(tab: &Tab, download_url: &str) -> bool {
-    if tab.holder() != BrowserHolder::Agent {
-        return false;
-    }
+fn agent_may_not_download(tab: &Tab, frame_id: &str, download_url: &str) -> bool {
     let policy = tab.agent_policy.borrow();
     let Some(policy) = policy.as_ref() else {
         return false;
     };
-    [tab.url().as_str(), download_url].into_iter().any(|url| {
-        denies(policy, url, BrowserSitePermissionKind::Downloads)
-            || denies(policy, url, BrowserSitePermissionKind::Access)
-    })
+    let Some(initiator) = tab.frame_origin(frame_id) else {
+        return true;
+    };
+    let top = tab.frame_origin(&tab.target_id).unwrap_or_default();
+    [top.as_str(), initiator.as_str(), download_url]
+        .into_iter()
+        .any(|url| {
+            denies(policy, url, BrowserSitePermissionKind::Downloads)
+                || denies(policy, url, BrowserSitePermissionKind::Access)
+        })
 }
 
 pub(super) fn progress(runtime: &BrowserRuntime, params: &Value) {
@@ -86,7 +87,10 @@ pub(super) fn progress(runtime: &BrowserRuntime, params: &Value) {
     if !matches!(state, Some("completed" | "canceled")) {
         return;
     }
-    let source = staging_dir(&runtime.0.base_dir).join(guid);
+    let Some(browser) = runtime.browser() else {
+        return;
+    };
+    let source = staging_dir(&runtime.0.base_dir, browser.generation).join(guid);
     let pending = runtime.0.downloads.borrow_mut().remove(guid);
     let tab = pending.as_ref().and_then(|pending| {
         runtime
@@ -182,9 +186,15 @@ fn remove_dir_later(path: PathBuf) {
 }
 
 fn move_into(source: &Path, directory: &Path, file_name: &str) -> std::io::Result<PathBuf> {
-    std::fs::create_dir_all(directory)?;
-    let target = reserve_path(directory, file_name)?;
-    std::fs::rename(source, &target)?;
+    let target = std::fs::create_dir_all(directory)
+        .and_then(|()| reserve_path(directory, file_name))
+        .inspect_err(|_| {
+            let _ = std::fs::remove_file(source);
+        })?;
+    std::fs::rename(source, &target).inspect_err(|_| {
+        let _ = std::fs::remove_file(source);
+        let _ = std::fs::remove_file(&target);
+    })?;
     Ok(target)
 }
 
@@ -233,6 +243,19 @@ pub(super) fn sanitize_file_name(suggested: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn failed_moves_clean_staging_and_reservations() {
+        let root = tempfile::tempdir().expect("root");
+        let source = root.path().join("staged");
+        std::fs::write(&source, b"data").expect("stage");
+        let blocked = root.path().join("blocked");
+        std::fs::write(&blocked, b"file").expect("block");
+        assert!(move_into(&source, &blocked, "test").is_err());
+        assert!(!source.exists());
+        assert!(move_into(&source, root.path(), "test").is_err());
+        assert!(!root.path().join("test").exists());
+    }
 
     #[test]
     fn file_names_cannot_escape_or_hide() {

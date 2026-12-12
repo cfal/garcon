@@ -1,5 +1,6 @@
 use std::cell::RefCell;
 use std::error::Error;
+use std::path::{Path, PathBuf};
 
 use garcon_base::domain_error::DomainError;
 use garcon_base::json_file_store::{FileAccess, JsonFileStore, JsonWriteOptions};
@@ -7,7 +8,6 @@ use garcon_base::keyed_lock::KeyedLock;
 use garcon_base::persistence::Persistence;
 use garcon_contract::browser::BrowserAgentPolicy;
 use garcon_js::json::Opaque;
-use garcon_js::path::native;
 use serde::{Deserialize, Serialize};
 
 type BoxError = Box<dyn Error>;
@@ -23,7 +23,7 @@ struct StoredPolicy {
 }
 
 pub struct BrowserPolicyStore {
-    file_path: String,
+    file_path: PathBuf,
     snapshot: RefCell<BrowserAgentPolicy>,
     write_lock: KeyedLock,
     persistence: Persistence,
@@ -31,9 +31,10 @@ pub struct BrowserPolicyStore {
 }
 
 impl BrowserPolicyStore {
-    pub async fn open(config_dir: &str) -> Result<Self, BoxError> {
+    pub async fn open(config_dir: impl AsRef<Path>) -> Result<Self, BoxError> {
+        let config_dir = config_dir.as_ref();
         tokio::fs::create_dir_all(config_dir).await?;
-        let file_path = native::join(&[config_dir, FILE_NAME]);
+        let file_path = config_dir.join(FILE_NAME);
         let files = JsonFileStore::default();
         let policy = files
             .read_json_state_file(&file_path, BrowserAgentPolicy::default, |value| {

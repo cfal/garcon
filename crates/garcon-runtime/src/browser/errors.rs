@@ -56,6 +56,7 @@ pub(super) fn agent_in_control() -> DomainError {
 }
 
 pub(super) fn site_denied(what: &str, url: &str) -> DomainError {
+    let url = super::runtime::published_url(url);
     DomainError::new(
         ErrorCode::BROWSER_SITE_DENIED,
         format!(

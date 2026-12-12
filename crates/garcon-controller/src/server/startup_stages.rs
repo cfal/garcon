@@ -90,10 +90,10 @@ pub(super) async fn open_catalogs<'r>(
     slots: CatalogSlots<'r>,
 ) -> Result<OpenedCatalogs<'r>, Box<dyn Error>> {
     let workspace = startup.lease.workspace_dir();
-    let config_dir = startup.config.config_dir.to_string_lossy();
+    let config_dir = &startup.config.config_dir;
     let browser_policy = slots
         .browser_policy
-        .insert(Rc::new(BrowserPolicyStore::open(&config_dir).await?));
+        .insert(Rc::new(BrowserPolicyStore::open(config_dir).await?));
     let canvases = slots
         .canvases
         .insert(CanvasStore::new(workspace, startup.clock.clone()));

@@ -152,6 +152,14 @@ test.skipIf(!browserExecutablePath)(`agents drive browser tabs with garcon-cli (
       expect(refused.stderr).toContain('BROWSER_USER_IN_CONTROL');
       await fixture.client.post('/api/v1/browser/tabs/control', { executorId, tabId, action: 'release' });
 
+      for (const parent of [join(fixture.executionDirs.project, 'missing'), screenshot]) {
+        for (const flags of [[], ['--force']]) {
+          const invalid = await runCli(fixture, ['browser', 'screenshot', tabId, '--output', join(parent, 'page.png'), ...flags]);
+          expect(invalid.exitCode).not.toBe(0);
+          expect((await list(fixture.client, executorId)).tabs[0]).toMatchObject({ tabId, holder: 'none' });
+        }
+      }
+
       await cli(['close', tabId]);
       expect((await list(fixture.client, executorId)).tabs).toEqual([]);
     }, { executionBackend: backend, serverEnvironment: browserEnvironment() });

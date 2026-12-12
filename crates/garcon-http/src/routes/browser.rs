@@ -123,7 +123,13 @@ impl BrowserRoutes {
             )
             .into());
         }
-        let actor = self.actor(context);
+        let authority = || {
+            context.assert_current()?;
+            Ok(self.policy.policy())
+        };
+        let dispatch = Some(garcon_interface::browser::BrowserCall::Controller(
+            &authority,
+        ));
         match operation {
             Operation::List => {
                 let executor_id = executor_id(
@@ -131,7 +137,9 @@ impl BrowserRoutes {
                         .as_deref()
                         .unwrap_or_default(),
                 )?;
-                let list = self.hub.service(&executor_id).await?.list(None).await?;
+                let service = self.hub.service(&executor_id).await?;
+                context.assert_current()?;
+                let list = service.list(dispatch).await?;
                 respond(StatusCode::OK, &list)
             }
             Operation::Open => {
@@ -141,11 +149,11 @@ impl BrowserRoutes {
                 let response = service
                     .open(
                         BrowserOpenRequest {
-                            actor,
+                            actor: self.actor(context),
                             url: request.url,
                             viewport: request.viewport,
                         },
-                        None,
+                        dispatch,
                     )
                     .await?;
                 respond(StatusCode::CREATED, &response)
@@ -158,9 +166,9 @@ impl BrowserRoutes {
                     .close(
                         BrowserCloseRequest {
                             target: request.tab(),
-                            actor,
+                            actor: self.actor(context),
                         },
-                        None,
+                        dispatch,
                     )
                     .await?;
                 respond(StatusCode::OK, &response)
@@ -176,10 +184,10 @@ impl BrowserRoutes {
                                 runtime_id: request.runtime_id,
                                 tab_id: request.tab_id,
                             },
-                            actor,
+                            actor: self.actor(context),
                             navigation: request.navigation,
                         },
-                        None,
+                        dispatch,
                     )
                     .await?;
                 respond(StatusCode::OK, &response)
@@ -195,10 +203,10 @@ impl BrowserRoutes {
                                 runtime_id: request.runtime_id,
                                 tab_id: request.tab_id,
                             },
-                            actor,
+                            actor: self.actor(context),
                             action: request.action,
                         },
-                        None,
+                        dispatch,
                     )
                     .await?;
                 respond(StatusCode::OK, &response)
@@ -214,11 +222,11 @@ impl BrowserRoutes {
                                 runtime_id: request.runtime_id,
                                 tab_id: request.tab_id,
                             },
-                            actor,
+                            actor: self.actor(context),
                             accept: request.accept,
                             prompt_text: request.prompt_text,
                         },
-                        None,
+                        dispatch,
                     )
                     .await?;
                 respond(StatusCode::OK, &response)
@@ -237,7 +245,7 @@ impl BrowserRoutes {
                             policy: self.policy.policy(),
                             action: request.action,
                         },
-                        None,
+                        dispatch,
                     )
                     .await?;
                 respond(StatusCode::OK, &response)

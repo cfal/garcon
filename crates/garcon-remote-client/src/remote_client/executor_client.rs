@@ -791,7 +791,10 @@ impl ExecutionRuntimeApi for RemoteExecutorClient {
         &self,
         options: Option<ExecutorCallOptions>,
     ) -> ExecutorResult<Rc<dyn ExecutionBrowserService>> {
-        self.check_service(options, "browser", |info| info.services.browser)?;
+        check_cancelled(options)?;
+        if !self.sessions.latest()?.info.services.browser {
+            return Err(browser_unsupported().into());
+        }
         Ok(self.browser.clone())
     }
 
@@ -854,6 +857,17 @@ fn check_cancelled(options: Option<ExecutorCallOptions>) -> ExecutorResult<()> {
     } else {
         Ok(())
     }
+}
+
+pub fn browser_unsupported() -> garcon_base::domain_error::DomainError {
+    let message = "Executor browser service is unavailable";
+    garcon_base::domain_error::DomainError::new(
+        garcon_contract::error_codes::ErrorCode::BROWSER_UNSUPPORTED,
+        message,
+        501,
+        false,
+    )
+    .with_cause(Box::new(unsupported(message)))
 }
 
 fn unsupported(message: impl Into<String>) -> AgentCallError {

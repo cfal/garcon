@@ -4,8 +4,8 @@ use garcon_contract::browser::BROWSER_MAX_SNAPSHOT_CHARS;
 use serde_json::Value;
 
 const MAX_LABEL_CHARS: usize = 200;
-const TRUNCATION_NOTICE: &str =
-    "- (snapshot truncated; scroll or use evaluate to inspect the rest of the page)";
+pub(super) const MAX_NODES: usize = 8192;
+const TRUNCATION_NOTICE: &str = "- (snapshot truncated; use evaluate to inspect omitted content)";
 
 const FLATTENED_ROLES: &[&str] = &[
     "RootWebArea",
@@ -39,8 +39,12 @@ pub(super) struct RenderedSnapshot {
     pub refs: Vec<(String, i64, usize)>,
 }
 
-pub(super) fn render(frames: &[FrameTree]) -> RenderedSnapshot {
-    let mut output = Renderer::default();
+pub(super) fn render(frames: &[FrameTree], issued_refs: usize) -> RenderedSnapshot {
+    let mut output = Renderer {
+        issued_refs,
+        ..Renderer::default()
+    };
+    let mut remaining = MAX_NODES;
     for (index, frame) in frames.iter().enumerate() {
         output.frame_index = index;
         let base_depth = match &frame.label {
@@ -52,7 +56,13 @@ pub(super) fn render(frames: &[FrameTree]) -> RenderedSnapshot {
             }
             None => 0,
         };
-        if !output.frame(&frame.nodes, base_depth) {
+        let count = remaining.min(frame.nodes.len());
+        remaining -= count;
+        if !output.frame(&frame.nodes[..count], base_depth) {
+            break;
+        }
+        if count < frame.nodes.len() {
+            output.truncated = true;
             break;
         }
     }
@@ -69,6 +79,7 @@ pub(super) fn render(frames: &[FrameTree]) -> RenderedSnapshot {
 
 #[derive(Default)]
 struct Renderer {
+    issued_refs: usize,
     text: String,
     chars: usize,
     truncated: bool,
@@ -120,8 +131,10 @@ impl Renderer {
                     return false;
                 }
             } else if !ignored && !FLATTENED_ROLES.contains(&role) && !role.is_empty() {
+                let committed = self.refs.len();
                 let description = self.describe(node, role, &name);
                 if !self.line(depth, &description) {
+                    self.refs.truncate(committed);
                     return false;
                 }
                 child_depth = depth + 1;
@@ -170,8 +183,10 @@ impl Renderer {
                 _ => {}
             }
         }
-        if let Some(backend) = node.get("backendDOMNodeId").and_then(Value::as_i64) {
-            let reference = format!("e{}", self.refs.len() + 1);
+        if !matches!(role, "Iframe" | "IframePresentational" | "Frame")
+            && let Some(backend) = node.get("backendDOMNodeId").and_then(Value::as_i64)
+        {
+            let reference = format!("e{}", self.issued_refs + self.refs.len() + 1);
             line.push_str(&format!(" [ref={reference}]"));
             self.refs.push((reference, backend, self.frame_index));
         }
@@ -249,7 +264,7 @@ mod tests {
             heading,
             node("7", Some("2"), "StaticText", "Plain words", &[]),
         ];
-        let rendered = render(&[FrameTree { label: None, nodes }]);
+        let rendered = render(&[FrameTree { label: None, nodes }], 0);
         assert_eq!(
             rendered.text,
             "- heading \"Welcome\" [level=1] [ref=e1]\n\
@@ -274,16 +289,19 @@ mod tests {
         ignored["ignored"] = json!(true);
         let mut link = node("3", Some("2"), "link", "Docs \"v2\"", &[]);
         link["backendDOMNodeId"] = json!(7);
-        let rendered = render(&[
-            FrameTree {
-                label: None,
-                nodes: vec![node("1", None, "RootWebArea", "", &["2"]), ignored, link],
-            },
-            FrameTree {
-                label: Some("https://example.com/embed".into()),
-                nodes: vec![node("9", None, "RootWebArea", "", &[])],
-            },
-        ]);
+        let rendered = render(
+            &[
+                FrameTree {
+                    label: None,
+                    nodes: vec![node("1", None, "RootWebArea", "", &["2"]), ignored, link],
+                },
+                FrameTree {
+                    label: Some("https://example.com/embed".into()),
+                    nodes: vec![node("9", None, "RootWebArea", "", &[])],
+                },
+            ],
+            0,
+        );
         assert_eq!(
             rendered.text,
             "- link \"Docs \\\"v2\\\"\" [ref=e1]\n- iframe \"https://example.com/embed\"\n"
@@ -297,10 +315,12 @@ mod tests {
         let mut nodes = vec![node("root", None, "RootWebArea", "", &child_refs)];
         for id in &children {
             nodes.push(node(id, Some("root"), "button", &"x".repeat(40), &[]));
+            nodes.last_mut().expect("button")["backendDOMNodeId"] = json!(42);
         }
-        let rendered = render(&[FrameTree { label: None, nodes }]);
+        let rendered = render(&[FrameTree { label: None, nodes }], 0);
         assert!(rendered.truncated);
         assert!(rendered.text.ends_with(&format!("{TRUNCATION_NOTICE}\n")));
+        assert_eq!(rendered.refs.len(), rendered.text.matches("[ref=").count());
         assert!(
             rendered.text.chars().count()
                 <= BROWSER_MAX_SNAPSHOT_CHARS + TRUNCATION_NOTICE.len() + 1
@@ -308,7 +328,7 @@ mod tests {
     }
 
     #[test]
-    fn deep_trees_do_not_recurse() {
+    fn deep_trees_stop_at_the_node_budget() {
         let depth = 20_000;
         let mut nodes = Vec::with_capacity(depth);
         for index in 0..depth {
@@ -322,7 +342,8 @@ mod tests {
             };
             nodes.push(node(&id, parent.as_deref(), "generic", "", &children));
         }
-        let rendered = render(&[FrameTree { label: None, nodes }]);
-        assert_eq!(rendered.text, "");
+        let rendered = render(&[FrameTree { label: None, nodes }], 0);
+        assert!(rendered.truncated);
+        assert!(rendered.text.contains(TRUNCATION_NOTICE));
     }
 }

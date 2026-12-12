@@ -12,7 +12,9 @@ use garcon_contract::browser::{
     BrowserTabResponse, BrowserWatchRequest,
 };
 use garcon_contract::executors::LOCAL_EXECUTOR_ID;
-use garcon_interface::browser::{BrowserEventSink, BrowserFrameSink, ExecutionBrowserService};
+use garcon_interface::browser::{
+    BrowserCall, BrowserEventSink, BrowserFrameSink, ExecutionBrowserService,
+};
 use garcon_interface::execution_runtime::{
     ApiProviderDiscoveryRequest, ExecutionProjectService, ExecutionRuntimeApi,
     ExecutorAvailability, ExecutorInfo, ExecutorServices,
@@ -34,6 +36,13 @@ use crate::ws::primary_delivery::testing;
 
 #[derive(Default)]
 struct FakeBrowser {
+    inventory: RefCell<Vec<garcon_contract::browser::BrowserTab>>,
+    hold_input: RefCell<Option<oneshot::Receiver<()>>>,
+    busy: Cell<bool>,
+    inputs: RefCell<Vec<String>>,
+    hold_subscription: RefCell<Option<oneshot::Receiver<()>>>,
+    opened_by: RefCell<Option<garcon_contract::browser::BrowserActor>>,
+    unsupported: Cell<bool>,
     sink: RefCell<Option<Rc<dyn BrowserEventSink>>>,
     frames: RefCell<Option<Rc<dyn BrowserFrameSink>>>,
     watches: RefCell<Vec<(String, bool)>>,
@@ -49,51 +58,65 @@ impl ExecutionBrowserService for FakeBrowser {
         _: Option<ExecutorCallOptions>,
     ) -> ExecutorResult<BrowserList> {
         self.subscriptions.set(self.subscriptions.get() + 1);
+        if self.busy.replace(false) {
+            return Err(garcon_base::domain_error::DomainError::new(
+                garcon_contract::error_codes::ErrorCode::EXECUTOR_BUSY,
+                "busy",
+                503,
+                true,
+            )
+            .into());
+        }
+        let held = self.hold_subscription.take();
+        if let Some(held) = held {
+            let _ = held.await;
+        }
         self.sink.replace(Some(sink));
         self.list(None).await
     }
     fn unsubscribe(&self, _: &str) {}
-    async fn list(&self, _: Option<ExecutorCallOptions>) -> ExecutorResult<BrowserList> {
+    async fn list(&self, _: Option<BrowserCall<'_>>) -> ExecutorResult<BrowserList> {
         Ok(BrowserList {
             runtime_id: "runtime".into(),
             available: true,
             unavailable_reason: None,
             max_tabs: 8,
-            tabs: Vec::new(),
+            tabs: self.inventory.borrow().clone(),
         })
     }
     async fn open(
         &self,
-        _: BrowserOpenRequest,
-        _: Option<ExecutorCallOptions>,
+        request: BrowserOpenRequest,
+        _: Option<BrowserCall<'_>>,
     ) -> ExecutorResult<BrowserTabResponse> {
+        self.opened_by.replace(Some(request.actor));
         Err("not used".into())
     }
     async fn close(
         &self,
         _: BrowserCloseRequest,
-        _: Option<ExecutorCallOptions>,
+        _: Option<BrowserCall<'_>>,
     ) -> ExecutorResult<BrowserCloseResponse> {
         Err("not used".into())
     }
     async fn navigate(
         &self,
         _: BrowserNavigateRequest,
-        _: Option<ExecutorCallOptions>,
+        _: Option<BrowserCall<'_>>,
     ) -> ExecutorResult<BrowserTabResponse> {
         Err("not used".into())
     }
     async fn control(
         &self,
         _: BrowserControlRequest,
-        _: Option<ExecutorCallOptions>,
+        _: Option<BrowserCall<'_>>,
     ) -> ExecutorResult<BrowserTabResponse> {
         Err("not used".into())
     }
     async fn dialog(
         &self,
         _: BrowserDialogRequest,
-        _: Option<ExecutorCallOptions>,
+        _: Option<BrowserCall<'_>>,
     ) -> ExecutorResult<BrowserTabResponse> {
         Err("not used".into())
     }
@@ -113,7 +136,17 @@ impl ExecutionBrowserService for FakeBrowser {
         Ok(())
     }
     fn end_frames(&self, _: &str) {}
-    async fn input(&self, _: BrowserInputRequest) -> ExecutorResult<()> {
+    async fn input(&self, request: BrowserInputRequest) -> ExecutorResult<()> {
+        use garcon_contract::browser::BrowserInputEvent;
+        self.inputs.borrow_mut().push(match request.event {
+            BrowserInputEvent::Text { text } => text,
+            BrowserInputEvent::Mouse { action, x, .. } => format!("{action:?}:{x}"),
+            _ => "other".into(),
+        });
+        let held = self.hold_input.take();
+        if let Some(held) = held {
+            let _ = held.await;
+        }
         Ok(())
     }
     async fn resize(&self, _: BrowserResizeRequest) -> ExecutorResult<()> {
@@ -122,7 +155,7 @@ impl ExecutionBrowserService for FakeBrowser {
     async fn automate(
         &self,
         _: BrowserAutomationRequest,
-        _: Option<ExecutorCallOptions>,
+        _: Option<BrowserCall<'_>>,
     ) -> ExecutorResult<BrowserAutomationResponse> {
         Err("not used".into())
     }
@@ -204,6 +237,19 @@ impl ExecutionRuntimeApi for Runtime {
         &self,
         _: Option<ExecutorCallOptions>,
     ) -> ExecutorResult<Rc<dyn ExecutionBrowserService>> {
+        if self.browser.unsupported.get() {
+            let error = garcon_remote_client::remote_client::browser_unsupported();
+            let call = error
+                .cause
+                .as_deref()
+                .and_then(garcon_base::executor_disconnect::as_agent_call_error)
+                .expect("delivery");
+            assert_eq!(
+                call.outcome,
+                garcon_interface::errors::AgentDeliveryOutcome::NotDispatched
+            );
+            return Err(error.into());
+        }
         Ok(self.browser.clone())
     }
     fn on_availability_changed(&self, _: Rc<dyn Fn(ExecutorAvailability)>) -> Box<dyn Fn()> {
@@ -244,6 +290,51 @@ fn watch(tab_id: &str) -> BrowserStreamClientMessage {
     }
 }
 
+#[tokio::test(flavor = "current_thread")]
+async fn pending_watch_cannot_release_another_viewer_or_count_a_replacement() {
+    LocalSet::new()
+        .run_until(async {
+            let (_root, hub, browser) = hub().await;
+            let (first, _first_wire) = testing::peer(1024 * 1024);
+            let (second, _second_wire) = testing::peer(1024 * 1024);
+            hub.message(&first, Some(watch("t1"))).await;
+            tokio::task::yield_now().await;
+            let entry = hub.entry(LOCAL_EXECUTOR_ID);
+            entry.service.take();
+            let (release, held) = oneshot::channel();
+            browser.hold_subscription.replace(Some(held));
+            let start = || {
+                let hub = hub.clone();
+                let peer = second.clone();
+                tokio::task::spawn_local(async move { hub.message(&peer, Some(watch("t1"))).await })
+            };
+            let stop = || {
+                hub.message(
+                    &second,
+                    Some(BrowserStreamClientMessage::BrowserUnwatch {
+                        executor_id: LOCAL_EXECUTOR_ID.into(),
+                        tab_id: "t1".into(),
+                    }),
+                )
+            };
+            let pending = start();
+            while browser.hold_subscription.borrow().is_some() {
+                tokio::task::yield_now().await;
+            }
+            stop().await;
+            assert_eq!(entry.watched.borrow().get("t1").map(|d| d.viewers), Some(1));
+            let replacement = start();
+            tokio::task::yield_now().await;
+            release.send(()).expect("resume");
+            pending.await.expect("first attempt");
+            replacement.await.expect("replacement");
+            assert_eq!(entry.watched.borrow()["t1"].viewers, 2);
+            stop().await;
+            assert_eq!(entry.watched.borrow()["t1"].viewers, 1);
+        })
+        .await;
+}
+
 fn frame(seq: u64) -> BrowserFrame {
     BrowserFrame {
         runtime_id: "runtime".into(),
@@ -267,6 +358,113 @@ fn frame_seqs(deliveries: &[bytes::Bytes]) -> Vec<u64> {
 }
 
 #[tokio::test(flavor = "current_thread")]
+async fn open_reads_policy_after_service_resolution() {
+    use crate::http_route_types::HttpRouteContext;
+    use garcon_contract::browser::{BrowserActor, BrowserPermission};
+    LocalSet::new()
+        .run_until(async {
+            let (root, hub, browser) = hub().await;
+            let (release, held) = oneshot::channel();
+            browser.hold_subscription.replace(Some(held));
+            let policy = Rc::new(
+                garcon_stores::browser_policy_store::BrowserPolicyStore::open(
+                    root.path().to_str().expect("root"),
+                )
+                .await
+                .expect("policy"),
+            );
+            let routes = crate::routes::browser::create_browser_routes(hub, policy.clone());
+            let url =
+                url::Url::parse("http://controller.invalid/api/v1/browser/tabs").expect("url");
+            let request = http::Request::builder()
+                .method(http::Method::POST)
+                .uri(url.as_str())
+                .header("content-type", "application/json")
+                .body(crate::listener::RequestBody::buffered(
+                    bytes::Bytes::from_static(br#"{"executorId":"local"}"#),
+                    Default::default(),
+                ))
+                .expect("request");
+            let pending = tokio::task::spawn_local(async move {
+                let _ = crate::http_route::invoke_raw_route(
+                    &routes["/api/v1/browser/tabs"][&http::Method::POST],
+                    request,
+                    url,
+                    HttpRouteContext::private_cli(None),
+                )
+                .await;
+            });
+            tokio::task::yield_now().await;
+            assert_eq!(browser.subscriptions.get(), 1);
+            assert!(browser.hold_subscription.borrow().is_none());
+            assert!(!pending.is_finished());
+            let mut tightened = policy.policy();
+            tightened.defaults.access = BrowserPermission::Deny;
+            policy.replace(tightened.clone()).await.expect("save");
+            release.send(()).expect("release");
+            pending.await.expect("route");
+            assert_eq!(
+                browser.opened_by.take(),
+                Some(BrowserActor::Agent { policy: tightened })
+            );
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn missing_browser_service_is_definitive_for_private_and_forwarded_cli() {
+    use crate::http_route_types::{HttpRouteContext, RouteBody};
+    LocalSet::new()
+        .run_until(async {
+            let (root, hub, browser) = hub().await;
+            browser.unsupported.set(true);
+            let policy = garcon_stores::browser_policy_store::BrowserPolicyStore::open(
+                root.path().to_str().expect("root"),
+            )
+            .await
+            .expect("policy");
+            let routes = crate::routes::browser::create_browser_routes(hub, Rc::new(policy));
+            for context in [
+                HttpRouteContext::private_cli(None),
+                HttpRouteContext::delegated(
+                    "11111111-1111-4111-8111-111111111111".into(),
+                    ([127, 0, 0, 1], 0).into(),
+                    || Ok(()),
+                ),
+            ] {
+                let url = url::Url::parse(
+                    "http://controller.invalid/api/v1/browser/tabs?executorId=local",
+                )
+                .expect("url");
+                let request = http::Request::builder()
+                    .uri(url.as_str())
+                    .body(crate::listener::RequestBody::buffered(
+                        Default::default(),
+                        Default::default(),
+                    ))
+                    .expect("request");
+                let response = crate::http_route::invoke_raw_route(
+                    &routes["/api/v1/browser/tabs"][&http::Method::GET],
+                    request,
+                    url,
+                    context,
+                )
+                .await
+                .expect("response");
+                assert_eq!(response.status(), 501);
+                let RouteBody::Buffered(Some(bytes)) = response.body() else {
+                    panic!("JSON")
+                };
+                assert_eq!(
+                    garcon_js::json::from_slice::<Value>(bytes).expect("body")["errorCode"],
+                    "BROWSER_UNSUPPORTED"
+                );
+            }
+        })
+        .await;
+}
+
+#[tokio::test(flavor = "current_thread")]
 async fn malformed_and_unknown_executors_never_enter_the_hub() {
     LocalSet::new()
         .run_until(async {
@@ -285,6 +483,18 @@ async fn malformed_and_unknown_executors_never_enter_the_hub() {
                     .await;
                     assert!(hub.service(executor_id).await.is_err());
                 }
+            }
+            for index in 1..=8 {
+                hub.message(
+                    &peer,
+                    Some(BrowserStreamClientMessage::BrowserInput {
+                        executor_id: format!("22222222-2222-4222-8222-{index:012}"),
+                        runtime_id: None,
+                        tab_id: "t1".into(),
+                        event: super::BrowserInputEvent::Text { text: "a".into() },
+                    }),
+                )
+                .await;
             }
             let known: Vec<String> = hub.entries.borrow().keys().cloned().collect();
             assert!(known.iter().all(|id| id == LOCAL_EXECUTOR_ID), "{known:?}");
@@ -306,6 +516,341 @@ async fn malformed_and_unknown_executors_never_enter_the_hub() {
 }
 
 #[tokio::test(flavor = "current_thread", start_paused = true)]
+async fn first_watch_survives_busy_subscription() {
+    LocalSet::new()
+        .run_until(async {
+            let (_root, hub, browser) = hub().await;
+            let (peer, wire) = testing::peer(1024 * 1024);
+            browser.busy.set(true);
+            hub.message(&peer, Some(watch("t1"))).await;
+            tokio::time::sleep(Duration::from_secs(1)).await;
+            assert_eq!(browser.subscriptions.get(), 2);
+            let sink = browser.frames.borrow().clone().expect("watch restored");
+            sink.offer_frame(&frame(1));
+            assert_eq!(frame_seqs(&wire.deliveries.borrow()), vec![1]);
+        })
+        .await;
+}
+
+#[tokio::test(flavor = "current_thread", start_paused = true)]
+async fn passive_subscription_recovers_after_busy() {
+    LocalSet::new()
+        .run_until(async {
+            let (_root, hub, browser) = hub().await;
+            hub.service(LOCAL_EXECUTOR_ID).await.expect("initial");
+            tokio::task::yield_now().await;
+            hub.availability_changed(LOCAL_EXECUTOR_ID, ExecutorAvailability::Reconnecting);
+            browser.busy.set(true);
+            hub.availability_changed(LOCAL_EXECUTOR_ID, ExecutorAvailability::Ready);
+            tokio::time::sleep(Duration::from_secs(3)).await;
+            assert!(hub.entry(LOCAL_EXECUTOR_ID).service.borrow().is_some());
+        })
+        .await;
+}
+
+#[test]
+fn wheel_backlog_combines_deltas_and_bounds_discrete_input() {
+    use super::{InputQueue, MAX_PENDING_INPUTS, PendingInput};
+    use garcon_contract::browser::{BrowserInputEvent, BrowserTabTarget};
+    let queue = InputQueue::default();
+    let enqueue = |event| {
+        queue.enqueue(PendingInput {
+            epoch: queue.epoch.get(),
+            socket: Default::default(),
+            request: BrowserInputRequest {
+                target: BrowserTabTarget {
+                    runtime_id: None,
+                    tab_id: "t1".into(),
+                },
+                event,
+            },
+        })
+    };
+    let wheel = |delta_y| BrowserInputEvent::Wheel {
+        x: 0.,
+        y: 0.,
+        delta_x: 0.,
+        delta_y,
+        modifiers: 0,
+    };
+    assert!(enqueue(wheel(5.)));
+    assert!(enqueue(wheel(7.)));
+    assert_eq!(queue.pending.borrow()[0].request.event, wheel(12.));
+    let text = BrowserInputEvent::Text { text: "a".into() };
+    for _ in 1..MAX_PENDING_INPUTS {
+        assert!(enqueue(text.clone()));
+    }
+    assert!(!enqueue(text));
+    assert_eq!(queue.pending.borrow().len(), MAX_PENDING_INPUTS);
+}
+
+async fn held_input_burst(initial: Option<super::BrowserHolder>) {
+    use garcon_contract::browser::{
+        BrowserEvent, BrowserHolder, BrowserInputEvent, BrowserMouseAction, BrowserMouseButton,
+        BrowserOpener, BrowserTab, BrowserViewport,
+    };
+    let (_root, hub, browser) = hub().await;
+    let mut tab = BrowserTab {
+        tab_id: "t1".into(),
+        holder: initial.unwrap_or(BrowserHolder::None),
+        url: String::new(),
+        title: String::new(),
+        loading: false,
+        can_go_back: false,
+        can_go_forward: false,
+        opened_by: BrowserOpener::User,
+        viewport: BrowserViewport::DEFAULT,
+        dialog: None,
+        downloads: vec![],
+        created_at_ms: 0,
+    };
+    browser.inventory.replace(vec![tab.clone()]);
+    let (peer, _wire) = testing::peer(1024 * 1024);
+    let (release, held) = oneshot::channel();
+    browser.hold_input.replace(Some(held));
+    let send = |action, x| {
+        let peer = peer.clone();
+        let hub = hub.clone();
+        tokio::task::spawn_local(async move {
+            hub.message(
+                &peer,
+                Some(BrowserStreamClientMessage::BrowserInput {
+                    executor_id: LOCAL_EXECUTOR_ID.into(),
+                    runtime_id: Some("runtime".into()),
+                    tab_id: "t1".into(),
+                    event: BrowserInputEvent::Mouse {
+                        action,
+                        x,
+                        y: 0.,
+                        button: BrowserMouseButton::Left,
+                        buttons: 1,
+                        click_count: 1,
+                        modifiers: 0,
+                    },
+                }),
+            )
+            .await
+        })
+    };
+    let first = send(BrowserMouseAction::Move, 0.);
+    while browser.hold_input.borrow().is_some() {
+        tokio::task::yield_now().await;
+    }
+    let mut pending = Vec::new();
+    if initial.is_none() {
+        for index in 1..=100 {
+            pending.push(send(BrowserMouseAction::Move, f64::from(index)));
+            tokio::task::yield_now().await;
+        }
+    }
+    pending.push(send(BrowserMouseAction::Down, 101.));
+    tokio::task::yield_now().await;
+    if initial.is_some() {
+        tab.holder = BrowserHolder::None;
+        tab.title = "loaded".into();
+        hub.route_event(
+            LOCAL_EXECUTOR_ID,
+            &BrowserEvent::TabUpdated {
+                runtime_id: "runtime".into(),
+                tab,
+            },
+        );
+    }
+    release.send(()).expect("resume");
+    first.await.expect("first");
+    for task in pending {
+        task.await.expect("input");
+    }
+    if initial == Some(BrowserHolder::None) {
+        assert_eq!(*browser.inputs.borrow(), ["Move:0", "Down:101"]);
+    } else if initial.is_some() {
+        assert_eq!(*browser.inputs.borrow(), ["Move:0"]);
+    } else {
+        assert_eq!(*browser.inputs.borrow(), ["Move:0", "Move:100", "Down:101"]);
+    }
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn moves_coalesce_before_click() {
+    LocalSet::new().run_until(held_input_burst(None)).await;
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn release_discards_waiting_input() {
+    LocalSet::new()
+        .run_until(held_input_burst(Some(super::BrowserHolder::User)))
+        .await;
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn metadata_on_released_tab_preserves_waiting_input() {
+    LocalSet::new()
+        .run_until(held_input_burst(Some(super::BrowserHolder::None)))
+        .await;
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn closing_socket_unwatches_hosts_independently() {
+    LocalSet::new()
+        .run_until(async {
+            let (_root, hub, first) = hub().await;
+            let (peer, _wire) = testing::peer(1024 * 1024);
+            hub.message(&peer, Some(watch("t1"))).await;
+            let second = Rc::new(FakeBrowser::default());
+            let remote = "22222222-2222-4222-8222-222222222222";
+            let entry = hub.entry(remote);
+            entry.service.replace(Some(second.clone()));
+            entry.sink.replace(Some(Rc::new(super::HubSink {
+                hub: Rc::downgrade(&hub),
+                executor_id: remote.into(),
+                generation: entry.generation.get(),
+            })));
+            hub.message(
+                &peer,
+                Some(BrowserStreamClientMessage::BrowserWatch {
+                    executor_id: remote.into(),
+                    runtime_id: None,
+                    tab_id: "t2".into(),
+                }),
+            )
+            .await;
+            assert_eq!(second.watches.borrow().len(), 1);
+            let (release, held) = oneshot::channel();
+            first.hold_watch.replace(Some(held));
+            hub.closed(&peer);
+            tokio::task::yield_now().await;
+            assert!(first.hold_watch.borrow().is_none());
+            assert!(entry.watched.borrow().is_empty());
+            assert_eq!(second.watches.borrow().last(), Some(&("t2".into(), false)));
+            release.send(()).expect("release");
+        })
+        .await;
+}
+
+#[tokio::test(flavor = "current_thread", start_paused = true)]
+async fn input_keeps_order_during_held_rewatch() {
+    LocalSet::new()
+        .run_until(async {
+            let (_root, hub, browser) = hub().await;
+            let (peer, _wire) = testing::peer(1024 * 1024);
+            hub.message(&peer, Some(watch("t1"))).await;
+            tokio::task::yield_now().await;
+            hub.entry(LOCAL_EXECUTOR_ID).service.take();
+            let (release, held) = oneshot::channel();
+            browser.hold_watch.replace(Some(held));
+            let send = |text: &'static str| {
+                let hub = hub.clone();
+                let peer = peer.clone();
+                tokio::task::spawn_local(async move {
+                    hub.message(
+                        &peer,
+                        Some(BrowserStreamClientMessage::BrowserInput {
+                            executor_id: LOCAL_EXECUTOR_ID.into(),
+                            runtime_id: None,
+                            tab_id: "t1".into(),
+                            event: garcon_contract::browser::BrowserInputEvent::Text {
+                                text: text.into(),
+                            },
+                        }),
+                    )
+                    .await
+                })
+            };
+            let first = send("down");
+            while browser.hold_watch.borrow().is_some() {
+                tokio::task::yield_now().await;
+            }
+            let second = send("up");
+            tokio::task::yield_now().await;
+            assert_eq!(*browser.inputs.borrow(), ["down", "up"]);
+            release.send(()).expect("release");
+            first.await.expect("down");
+            second.await.expect("up");
+        })
+        .await;
+}
+
+#[tokio::test(flavor = "current_thread", start_paused = true)]
+async fn reconnect_skips_demand_removed_while_another_watch_waits() {
+    LocalSet::new()
+        .run_until(async {
+            let (_root, hub, browser) = hub().await;
+            let (peer, _wire) = testing::peer(1024 * 1024);
+            for id in ["t1", "t2"] {
+                hub.message(&peer, Some(watch(id))).await;
+            }
+            tokio::task::yield_now().await;
+            hub.entry(LOCAL_EXECUTOR_ID).service.take();
+            let (release, held) = oneshot::channel();
+            browser.hold_watch.replace(Some(held));
+            let recovering = hub.clone();
+            let task = tokio::task::spawn_local(async move {
+                recovering
+                    .service(LOCAL_EXECUTOR_ID)
+                    .await
+                    .expect("recover");
+            });
+            while browser.hold_watch.borrow().is_some() {
+                tokio::task::yield_now().await;
+            }
+            hub.message(
+                &peer,
+                Some(BrowserStreamClientMessage::BrowserUnwatch {
+                    executor_id: LOCAL_EXECUTOR_ID.into(),
+                    tab_id: "t2".into(),
+                }),
+            )
+            .await;
+            release.send(()).expect("resume");
+            task.await.expect("join");
+            assert_eq!(
+                browser
+                    .watches
+                    .borrow()
+                    .iter()
+                    .rev()
+                    .find(|(id, _)| id == "t2")
+                    .map(|(_, active)| *active),
+                Some(false)
+            );
+        })
+        .await;
+}
+
+#[tokio::test(flavor = "current_thread", start_paused = true)]
+async fn passive_viewer_loses_demand_at_claim_expiry() {
+    LocalSet::new()
+        .run_until(async {
+            let (_root, hub, browser) = hub().await;
+            let claims = garcon_stores::auth::token::VerifiedAuthClaims {
+                identity: garcon_contract::auth::AuthTokenIdentity {
+                    owner_key: "owner".into(),
+                    credential_revision: 1,
+                    session_id: "session".into(),
+                },
+                username: "owner".into(),
+                expires_at_ms: std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .expect("clock")
+                    .as_millis() as u64
+                    + 5000,
+            };
+            let (peer, wire) = testing::peer_with_principal(
+                1024 * 1024,
+                crate::websocket_auth::BrowserPrincipal::Authenticated(claims),
+            );
+            hub.message(&peer, Some(watch("t1"))).await;
+            let sink = browser.frames.borrow().clone().expect("watch");
+            sink.offer_frame(&frame(1));
+            tokio::time::sleep(Duration::from_secs(6)).await;
+            sink.offer_frame(&frame(2));
+            assert_eq!(frame_seqs(&wire.deliveries.borrow()), vec![1]);
+            assert_eq!(browser.watches.borrow().last(), Some(&("t1".into(), false)));
+        })
+        .await;
+}
+
+#[tokio::test(flavor = "current_thread", start_paused = true)]
 async fn frames_wait_for_acks_and_a_lost_ack_stops_blocking_after_the_timeout() {
     LocalSet::new()
         .run_until(async {
@@ -315,6 +860,12 @@ async fn frames_wait_for_acks_and_a_lost_ack_stops_blocking_after_the_timeout() 
             let sink = browser.frames.borrow().clone().expect("watched");
             sink.offer_frame(&frame(1));
             sink.offer_frame(&frame(2));
+            let viewer = hub.viewer(&peer);
+            let refs = Rc::weak_count(&viewer);
+            for _ in 0..100 {
+                hub.drained(&peer);
+            }
+            assert_eq!(Rc::weak_count(&viewer), refs);
             assert_eq!(frame_seqs(&wire.deliveries.borrow()), vec![1]);
             hub.message(
                 &peer,

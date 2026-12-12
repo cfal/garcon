@@ -108,6 +108,9 @@ impl CdpConnection {
             self.pending.borrow_mut().remove(&id);
             return Err(CdpError::Closed);
         }
+        if method == "Target.createTarget" {
+            return receiver.await.unwrap_or(Err(CdpError::Closed));
+        }
         match tokio::time::timeout(timeout, receiver).await {
             Ok(Ok(reply)) => reply,
             Ok(Err(_)) => Err(CdpError::Closed),
@@ -134,7 +137,7 @@ impl CdpConnection {
         }
     }
 
-    fn receive(&self, message: Value) {
+    fn receive(&self, mut message: Value) {
         if let Some(id) = message.get("id").and_then(Value::as_u64) {
             let Some(sender) = self.pending.borrow_mut().remove(&id) else {
                 return;
@@ -151,7 +154,7 @@ impl CdpConnection {
                         .unwrap_or("Browser protocol error")
                         .to_owned(),
                 }),
-                None => Ok(message.get("result").cloned().unwrap_or(Value::Null)),
+                None => Ok(message["result"].take()),
             };
             let _ = sender.send(reply);
             return;
@@ -167,7 +170,7 @@ impl CdpConnection {
                     .and_then(Value::as_str)
                     .map(str::to_owned),
                 method: method.to_owned(),
-                params: message.get("params").cloned().unwrap_or(Value::Null),
+                params: message["params"].take(),
             });
         }
     }
@@ -205,8 +208,9 @@ async fn write_loop(
 
 async fn read_loop(mut reader: impl AsyncRead + Unpin, connection: Weak<CdpConnection>) {
     let mut buffer: Vec<u8> = Vec::new();
+    let mut skipping = false;
     let mut chunk = vec![0; READ_CHUNK_BYTES];
-    loop {
+    'messages: loop {
         let read = match reader.read(&mut chunk).await {
             Ok(0) | Err(_) => break,
             Ok(read) => read,
@@ -214,26 +218,67 @@ async fn read_loop(mut reader: impl AsyncRead + Unpin, connection: Weak<CdpConne
         let Some(connection) = connection.upgrade() else {
             return;
         };
-        let mut start = 0;
-        for (index, byte) in chunk[..read].iter().enumerate() {
-            if *byte != 0 {
+        for part in chunk[..read].split_inclusive(|byte| *byte == 0) {
+            let complete = part.ends_with(&[0]);
+            if skipping {
+                skipping = !complete;
                 continue;
             }
-            buffer.extend_from_slice(&chunk[start..index]);
-            start = index + 1;
+            buffer.extend_from_slice(part.strip_suffix(&[0]).unwrap_or(part));
+            if buffer.len() > MAX_MESSAGE_BYTES {
+                if let Some(id) = reply_id(&buffer)
+                    && let Some(sender) = connection.pending.borrow_mut().remove(&id)
+                {
+                    let _ = sender.send(Err(CdpError::Protocol {
+                        code: -32000,
+                        message: "Browser reply exceeded the 64 MiB message limit.".into(),
+                    }));
+                }
+                buffer = Vec::new();
+                skipping = !complete;
+                continue;
+            }
+            if !complete {
+                continue;
+            }
             let message = std::mem::take(&mut buffer);
-            if let Ok(value) = garcon_js::json::from_slice::<Value>(&message) {
+            let decoded = if message.len() > 64 * 1024 {
+                let Ok(decoded) = tokio::task::spawn_blocking(move || {
+                    garcon_js::json::from_slice::<Value>(&message)
+                })
+                .await
+                else {
+                    break 'messages;
+                };
+                decoded
+            } else {
+                garcon_js::json::from_slice::<Value>(&message)
+            };
+            if let Ok(value) = decoded {
                 connection.receive(value);
             }
         }
-        buffer.extend_from_slice(&chunk[start..read]);
-        if buffer.len() > MAX_MESSAGE_BYTES || connection.is_closed() {
+        if connection.is_closed() {
             break;
         }
     }
     if let Some(connection) = connection.upgrade() {
         connection.close();
     }
+}
+
+fn reply_id(message: &[u8]) -> Option<u64> {
+    let header = message.get(..256)?;
+    let end = header.iter().position(|byte| *byte == b',')?;
+    let first = std::str::from_utf8(&header[..end])
+        .ok()?
+        .trim_start()
+        .strip_prefix('{')?;
+    let (key, value) = first.split_once(':')?;
+    if key.trim() != "\"id\"" {
+        return None;
+    }
+    value.trim().parse().ok()
 }
 
 #[cfg(test)]

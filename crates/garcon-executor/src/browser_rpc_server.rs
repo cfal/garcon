@@ -89,10 +89,15 @@ impl BrowserRpcServer {
         signal: CancellationToken,
         frames: Option<Rc<BrowserFrameRoute>>,
     ) -> RpcResult {
-        let options = Some(ExecutorCallOptions {
+        let options = ExecutorCallOptions {
             signal: Some(signal),
             ..Default::default()
-        });
+        };
+        let dispatch = || {
+            Some(garcon_interface::browser::BrowserCall::Executor(
+                options.clone(),
+            ))
+        };
         let service = self
             .service
             .as_ref()
@@ -104,14 +109,16 @@ impl BrowserRpcServer {
                     rpc: Weak::clone(&self.rpc),
                 });
                 self.subscribed.set(true);
-                reply(service.subscribe(sink, options).await)
+                reply(service.subscribe(sink, Some(options)).await)
             }
-            RpcMethod::BrowserList => reply(service.list(options).await),
-            RpcMethod::BrowserOpen => reply(service.open(decode(request)?, options).await),
-            RpcMethod::BrowserClose => reply(service.close(decode(request)?, options).await),
-            RpcMethod::BrowserNavigate => reply(service.navigate(decode(request)?, options).await),
-            RpcMethod::BrowserControl => reply(service.control(decode(request)?, options).await),
-            RpcMethod::BrowserDialog => reply(service.dialog(decode(request)?, options).await),
+            RpcMethod::BrowserList => reply(service.list(dispatch()).await),
+            RpcMethod::BrowserOpen => reply(service.open(decode(request)?, dispatch()).await),
+            RpcMethod::BrowserClose => reply(service.close(decode(request)?, dispatch()).await),
+            RpcMethod::BrowserNavigate => {
+                reply(service.navigate(decode(request)?, dispatch()).await)
+            }
+            RpcMethod::BrowserControl => reply(service.control(decode(request)?, dispatch()).await),
+            RpcMethod::BrowserDialog => reply(service.dialog(decode(request)?, dispatch()).await),
             RpcMethod::BrowserWatch => {
                 let frames = frames.ok_or_else(|| {
                     shared_error(DomainError::new_validation(
@@ -122,7 +129,9 @@ impl BrowserRpcServer {
             }
             RpcMethod::BrowserInput => reply_void(service.input(decode(request)?).await),
             RpcMethod::BrowserResize => reply_void(service.resize(decode(request)?).await),
-            RpcMethod::BrowserAutomate => reply(service.automate(decode(request)?, options).await),
+            RpcMethod::BrowserAutomate => {
+                reply(service.automate(decode(request)?, dispatch()).await)
+            }
             _ => Err(shared_error(DomainError::new_validation(format!(
                 "Unknown browser method: {method}"
             )))),

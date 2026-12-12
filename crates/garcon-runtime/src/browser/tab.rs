@@ -1,5 +1,5 @@
 use std::cell::{Cell, RefCell};
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::rc::Rc;
 
 use garcon_base::domain_error::DomainError;
@@ -24,6 +24,13 @@ pub(super) struct RefTarget {
     pub frame_url: String,
 }
 
+pub(super) struct IsolatedFrame {
+    pub origins: HashMap<String, String>,
+    pub parent_session: String,
+    pub frame_id: String,
+    pub ready: bool,
+}
+
 pub(super) struct Tab {
     pub id: String,
     pub target_id: String,
@@ -40,17 +47,33 @@ pub(super) struct Tab {
     pub frame_retry_armed: Cell<bool>,
     pub last_ack: Cell<Option<tokio::time::Instant>>,
     pub refs: RefCell<HashMap<String, RefTarget>>,
+    pub issued_refs: Cell<usize>,
+    pub document_generation: Cell<u64>,
+    pub isolated_sessions: RefCell<IndexMap<String, IsolatedFrame>>,
+    pub dialog_origin: RefCell<Option<(String, String)>>,
+    pub dialog_generation: Cell<u64>,
+    pub prompt_default: RefCell<Option<String>>,
+    pub inherited_origin: RefCell<Option<String>>,
     pub control_epoch: Cell<u64>,
     pub screencast_lock: tokio::sync::Mutex<()>,
     pub screencast_quality: Cell<usize>,
     pub downloads_lock: tokio::sync::Mutex<()>,
-    pub frames: RefCell<HashSet<String>>,
-    pub input: mpsc::Sender<BrowserInputEvent>,
+    pub frames: RefCell<HashMap<String, String>>,
+    pub input: mpsc::Sender<(u64, BrowserInputEvent)>,
     pub automation: tokio::sync::Mutex<()>,
     pub closed: Cell<bool>,
 }
 
 impl Tab {
+    pub(super) fn frame_origin(&self, id: &str) -> Option<String> {
+        self.isolated_sessions
+            .borrow()
+            .values()
+            .rev()
+            .find_map(|session| session.origins.get(id).cloned())
+            .or_else(|| self.frames.borrow().get(id).cloned())
+    }
+
     pub(super) fn new(
         id: String,
         target_id: String,
@@ -59,7 +82,7 @@ impl Tab {
         opener: BrowserOpener,
         viewport: BrowserViewport,
         created_at_ms: u64,
-    ) -> (Tab, mpsc::Receiver<BrowserInputEvent>) {
+    ) -> (Tab, mpsc::Receiver<(u64, BrowserInputEvent)>) {
         let (input, receiver) = mpsc::channel(INPUT_QUEUE_EVENTS);
         let holder = match opener {
             BrowserOpener::User => BrowserHolder::User,
@@ -81,7 +104,7 @@ impl Tab {
                 created_at_ms,
             }),
             id,
-            frames: RefCell::new(HashSet::from([target_id.clone()])),
+            frames: RefCell::new(HashMap::from([(target_id.clone(), "about:blank".into())])),
             target_id,
             session_id,
             browser_generation,
@@ -95,6 +118,13 @@ impl Tab {
             frame_retry_armed: Cell::new(false),
             last_ack: Cell::new(None),
             refs: RefCell::default(),
+            issued_refs: Cell::default(),
+            document_generation: Cell::default(),
+            isolated_sessions: RefCell::default(),
+            dialog_origin: RefCell::default(),
+            dialog_generation: Cell::default(),
+            prompt_default: RefCell::default(),
+            inherited_origin: RefCell::default(),
             control_epoch: Cell::new(0),
             screencast_lock: tokio::sync::Mutex::new(()),
             screencast_quality: Cell::new(0),
@@ -112,10 +142,6 @@ impl Tab {
 
     pub(super) fn holder(&self) -> BrowserHolder {
         self.state.borrow().holder
-    }
-
-    pub(super) fn url(&self) -> String {
-        self.state.borrow().url.clone()
     }
 
     pub(super) fn can_claim(&self, actor: &BrowserActor) -> Result<(), DomainError> {
@@ -153,7 +179,10 @@ impl Tab {
             (BrowserActor::Agent { .. }, BrowserControlAction::Take) => self.claim(actor, now_ms),
             (BrowserActor::Agent { .. }, BrowserControlAction::Release) => match self.holder() {
                 BrowserHolder::User => Err(errors::user_in_control()),
-                _ => Ok(self.set_holder(BrowserHolder::None)),
+                _ => {
+                    self.note_agent(actor, now_ms);
+                    Ok(self.set_holder(BrowserHolder::None))
+                }
             },
         }
     }
@@ -166,6 +195,9 @@ impl Tab {
     }
 
     fn set_holder(&self, holder: BrowserHolder) -> bool {
+        if holder == BrowserHolder::User {
+            self.agent_policy.take();
+        }
         let mut state = self.state.borrow_mut();
         let changed = state.holder != holder;
         state.holder = holder;
@@ -199,6 +231,11 @@ impl Tab {
     }
 
     pub(super) fn set_dialog(&self, dialog: Option<BrowserDialog>) -> bool {
+        self.dialog_generation.set(self.dialog_generation.get() + 1);
+        if dialog.is_none() {
+            self.prompt_default.take();
+            self.dialog_origin.take();
+        }
         self.update(|state| state.dialog = dialog)
     }
 

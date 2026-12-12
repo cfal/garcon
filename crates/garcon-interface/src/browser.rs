@@ -10,6 +10,11 @@ use garcon_contract::browser::{
 
 use crate::resources::{ExecutorCallOptions, ExecutorResult};
 
+pub enum BrowserCall<'a> {
+    Executor(ExecutorCallOptions),
+    Controller(&'a dyn Fn() -> ExecutorResult<garcon_contract::browser::BrowserAgentPolicy>),
+}
+
 pub trait BrowserEventSink {
     fn connection_id(&self) -> &str;
     fn send_event(&self, event: &BrowserEvent);
@@ -28,31 +33,31 @@ pub trait ExecutionBrowserService {
         options: Option<ExecutorCallOptions>,
     ) -> ExecutorResult<BrowserList>;
     fn unsubscribe(&self, connection_id: &str);
-    async fn list(&self, options: Option<ExecutorCallOptions>) -> ExecutorResult<BrowserList>;
+    async fn list(&self, options: Option<BrowserCall<'_>>) -> ExecutorResult<BrowserList>;
     async fn open(
         &self,
         request: BrowserOpenRequest,
-        options: Option<ExecutorCallOptions>,
+        options: Option<BrowserCall<'_>>,
     ) -> ExecutorResult<BrowserTabResponse>;
     async fn close(
         &self,
         request: BrowserCloseRequest,
-        options: Option<ExecutorCallOptions>,
+        options: Option<BrowserCall<'_>>,
     ) -> ExecutorResult<BrowserCloseResponse>;
     async fn navigate(
         &self,
         request: BrowserNavigateRequest,
-        options: Option<ExecutorCallOptions>,
+        options: Option<BrowserCall<'_>>,
     ) -> ExecutorResult<BrowserTabResponse>;
     async fn control(
         &self,
         request: BrowserControlRequest,
-        options: Option<ExecutorCallOptions>,
+        options: Option<BrowserCall<'_>>,
     ) -> ExecutorResult<BrowserTabResponse>;
     async fn dialog(
         &self,
         request: BrowserDialogRequest,
-        options: Option<ExecutorCallOptions>,
+        options: Option<BrowserCall<'_>>,
     ) -> ExecutorResult<BrowserTabResponse>;
     async fn watch(
         &self,
@@ -65,6 +70,6 @@ pub trait ExecutionBrowserService {
     async fn automate(
         &self,
         request: BrowserAutomationRequest,
-        options: Option<ExecutorCallOptions>,
+        options: Option<BrowserCall<'_>>,
     ) -> ExecutorResult<BrowserAutomationResponse>;
 }

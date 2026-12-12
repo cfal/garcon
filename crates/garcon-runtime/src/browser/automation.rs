@@ -26,20 +26,34 @@ const SCROLL_SETTLE_LIMIT: Duration = Duration::from_secs(2);
 const SCREENSHOT_MAX_BASE64_BYTES: usize = 6 * 1024 * 1024;
 const SCREENSHOT_SCALES: [f64; 5] = [1.0, 0.75, 0.5, 0.35, 0.25];
 
-const PREPARE_TEXT_FUNCTION: &str = "function (text) {
+const PREPARE_TEXT_FUNCTION: &str = "function (text, validateOnly) {
   let element = this;
   const root = element.getRootNode && element.getRootNode();
   if (!(element instanceof HTMLInputElement) && root instanceof ShadowRoot && root.host instanceof HTMLInputElement) {
     element = root.host;
   }
+  if (!element.isConnected || !element.checkVisibility({ visibilityProperty: true }) || element.matches(':disabled') || element.readOnly) return 'not-text';
+  for (let ancestor = element; ancestor; ancestor = ancestor.assignedSlot || ancestor.parentElement || ancestor.getRootNode().host) {
+    if (ancestor.inert) return 'not-text';
+  }
   const valueTypes = ['date', 'time', 'datetime-local', 'month', 'week', 'color', 'range'];
   if (element instanceof HTMLInputElement && valueTypes.includes(element.type)) {
+    const candidate = element.cloneNode(false);
+    candidate.value = text;
+    if (candidate.value !== text) return 'rejected';
+    if (validateOnly) return 'valid';
     element.value = text;
     element.dispatchEvent(new Event('input', { bubbles: true }));
     element.dispatchEvent(new Event('change', { bubbles: true }));
-    return element.value === text || text === '' ? 'set' : 'rejected';
+    return 'set';
   }
   if (element instanceof HTMLInputElement || element instanceof HTMLTextAreaElement) {
+    if (element instanceof HTMLInputElement && !['text','search','email','password','tel','url','number'].includes(element.type)) return 'not-text';
+    if (element.type !== 'number' && element.maxLength >= 0 && text.length > element.maxLength) return 'rejected';
+    const candidate = element.cloneNode(false);
+    candidate.value = text;
+    if (candidate.value !== text) return 'rejected';
+    if (validateOnly) return 'valid';
     element.focus();
     try { element.select(); return 'insert'; } catch (_) {}
     element.value = '';
@@ -47,12 +61,13 @@ const PREPARE_TEXT_FUNCTION: &str = "function (text) {
     return 'insert';
   }
   if (element.isContentEditable) {
+    if (validateOnly) return 'valid';
     const range = document.createRange();
     range.selectNodeContents(element);
     const selection = window.getSelection();
     selection.removeAllRanges();
     selection.addRange(range);
-    return 'insert';
+    return 'editable';
   }
   return 'not-text';
 }";
@@ -61,26 +76,36 @@ const SELECT_OPTIONS_FUNCTION: &str = "function (values) {
   if (!(this instanceof HTMLSelectElement)) return -1;
   const wanted = new Set(values);
   if (!this.multiple && wanted.size > 1) return -2;
-  let matched = 0;
+  const matches = new Set();
+  const missing = new Set(wanted);
   for (const option of this.options) {
-    const hit = wanted.has(option.value) || wanted.has(option.label)
-      || wanted.has(option.textContent.trim());
-    if (hit) matched += 1;
-    option.selected = hit && (this.multiple || matched === 1);
+    for (const name of [option.value, option.label, option.textContent.trim()]) {
+      if (wanted.has(name)) {
+        matches.add(option);
+        missing.delete(name);
+      }
+    }
+    if (!this.multiple && matches.size) break;
   }
-  if (matched > 0) {
-    this.dispatchEvent(new Event('input', { bubbles: true }));
-    this.dispatchEvent(new Event('change', { bubbles: true }));
-  }
-  return matched;
+  if (missing.size || !matches.size) return 0;
+  for (const option of this.options) option.selected = matches.has(option);
+  this.dispatchEvent(new Event('input', { bubbles: true }));
+  this.dispatchEvent(new Event('change', { bubbles: true }));
+  return matches.size;
 }";
 
 struct Page<'a> {
+    phase: AutomationPhase,
     runtime: &'a BrowserRuntime,
     connection: Rc<CdpConnection>,
     tab: &'a Rc<Tab>,
     actor: &'a BrowserActor,
     epoch: u64,
+}
+
+enum AutomationPhase {
+    Preflight,
+    Dispatch,
 }
 
 impl Page<'_> {
@@ -89,9 +114,25 @@ impl Page<'_> {
     }
 
     async fn call(&self, method: &str, params: Value) -> Result<Value, DomainError> {
-        self.fence()?;
+        if matches!(self.phase, AutomationPhase::Dispatch) {
+            self.fence()?;
+        }
+        self.call_session(&self.tab.session_id, method, params)
+            .await
+    }
+
+    async fn call_session(
+        &self,
+        session: &str,
+        method: &str,
+        params: Value,
+    ) -> Result<Value, DomainError> {
+        if self.tab.closed.get() || self.tab.control_epoch.get() != self.epoch {
+            return Err(errors::user_in_control());
+        }
+        self.tab.can_claim(self.actor)?;
         self.connection
-            .call(Some(&self.tab.session_id), method, params)
+            .call(Some(session), method, params)
             .await
             .map_err(errors::from_cdp)
     }
@@ -157,6 +198,17 @@ impl Page<'_> {
     }
 
     async fn point(&self, reference: &str) -> Result<(f64, f64), DomainError> {
+        let backend = self.target(reference)?.backend_node_id;
+        let _ = self
+            .call(
+                "DOM.scrollIntoViewIfNeeded",
+                json!({"backendNodeId": backend}),
+            )
+            .await;
+        self.current_point(reference).await
+    }
+
+    async fn current_point(&self, reference: &str) -> Result<(f64, f64), DomainError> {
         let target = self.target(reference)?;
         let backend = target.backend_node_id;
         let not_visible = || {
@@ -164,14 +216,12 @@ impl Page<'_> {
                 "Element {reference} is not visible. Scroll it into view or take a new snapshot."
             ))
         };
-        let _ = self
-            .call(
-                "DOM.scrollIntoViewIfNeeded",
+        let quads = self
+            .call_session(
+                &self.tab.session_id,
+                "DOM.getContentQuads",
                 json!({"backendNodeId": backend}),
             )
-            .await;
-        let quads = self
-            .call("DOM.getContentQuads", json!({"backendNodeId": backend}))
             .await
             .map_err(|error| match error.code.as_str() {
                 "BROWSER_USER_IN_CONTROL" | "BROWSER_TAB_NOT_FOUND" => error,
@@ -196,6 +246,7 @@ impl Page<'_> {
     }
 
     async fn mouse(&self, kind: &str, point: (f64, f64), extra: Value) -> Result<(), DomainError> {
+        self.authorize_point(point).await?;
         let mut params = json!({"type": kind, "x": point.0, "y": point.1});
         if let (Some(params), Some(extra)) = (params.as_object_mut(), extra.as_object()) {
             params.extend(extra.clone());
@@ -205,7 +256,302 @@ impl Page<'_> {
             .map(drop)
     }
 
-    async fn press(&self, chord: &keys::KeyChord) -> Result<(), DomainError> {
+    async fn authorize_point(&self, point: (f64, f64)) -> Result<(), DomainError> {
+        let generation = self.tab.document_generation.get();
+        let chain = self.hit_chain(point).await?;
+        if generation != self.tab.document_generation.get() && self.hit_chain(point).await? != chain
+        {
+            return Err(errors::site_denied("pointer input", "an unknown frame"));
+        }
+        Ok(())
+    }
+
+    async fn hit_chain(
+        &self,
+        point: (f64, f64),
+    ) -> Result<Vec<(String, String, String)>, DomainError> {
+        let mut chain = Vec::new();
+        let unknown = || errors::site_denied("pointer input", "an unknown frame");
+        let mut session = self.tab.session_id.clone();
+        let mut location = point;
+        for _ in 0..MAX_SNAPSHOT_FRAMES {
+            let tree = self
+                .call_session(&session, "Page.getFrameTree", json!({}))
+                .await?;
+            let root = &tree["frameTree"];
+            check_agent_access(
+                self.actor,
+                &super::runtime::document_origin(self.tab, &root["frame"]),
+            )?;
+            let frame = &root["frame"];
+            chain.push((
+                session.clone(),
+                frame["id"].as_str().ok_or_else(unknown)?.into(),
+                frame["loaderId"].as_str().unwrap_or_default().into(),
+            ));
+            if root["childFrames"].as_array().is_none_or(Vec::is_empty)
+                && self.tab.isolated_sessions.borrow().is_empty()
+            {
+                return Ok(chain);
+            }
+            let hit = self.call_session(&session,"DOM.getNodeForLocation",json!({"x":location.0.round() as i64,"y":location.1.round() as i64,"includeUserAgentShadowDOM":true})).await?;
+            let id = hit["frameId"].as_str().ok_or_else(unknown)?;
+            let mut current = id;
+            for _ in 0..MAX_SNAPSHOT_FRAMES {
+                if current == root["frame"]["id"] {
+                    break;
+                }
+                check_agent_access(
+                    self.actor,
+                    &self.tab.frame_origin(current).ok_or_else(unknown)?,
+                )?;
+                let document =
+                    find_frame(root, current, MAX_SNAPSHOT_FRAMES).ok_or_else(unknown)?;
+                chain.push((
+                    session.clone(),
+                    current.into(),
+                    document["loaderId"].as_str().unwrap_or_default().into(),
+                ));
+                current = document["parentId"].as_str().ok_or_else(unknown)?;
+            }
+            if current != root["frame"]["id"] {
+                return Err(unknown());
+            }
+            let description = self
+                .call_session(
+                    &session,
+                    "DOM.describeNode",
+                    json!({"backendNodeId":hit["backendNodeId"],"depth":0}),
+                )
+                .await?;
+            let node = &description["node"];
+            let Some(child) = node["frameId"].as_str() else {
+                return match node["nodeName"].as_str() {
+                    None | Some("FRAME" | "IFRAME" | "FENCEDFRAME") => Err(unknown()),
+                    _ => Ok(chain),
+                };
+            };
+            check_agent_access(
+                self.actor,
+                &self.tab.frame_origin(child).ok_or_else(unknown)?,
+            )?;
+            let next = self
+                .tab
+                .isolated_sessions
+                .borrow()
+                .iter()
+                .find(|(_, frame)| {
+                    frame.ready && frame.parent_session == session && frame.frame_id == child
+                })
+                .map(|(id, _)| id.clone())
+                .ok_or_else(unknown)?;
+            let model = self
+                .call_session(
+                    &session,
+                    "DOM.getBoxModel",
+                    json!({"backendNodeId":hit["backendNodeId"]}),
+                )
+                .await?;
+            let quad = &model["model"]["content"];
+            if quad[0] != quad[6] || quad[1] != quad[3] || quad[2] != quad[4] || quad[5] != quad[7]
+            {
+                return Err(unknown());
+            }
+            location.0 -= quad[0].as_f64().ok_or_else(unknown)?;
+            location.1 -= quad[1].as_f64().ok_or_else(unknown)?;
+            session = next;
+        }
+        Err(unknown())
+    }
+
+    async fn authorize_focus(&self) -> Result<(), DomainError> {
+        authorize_focus(&self.connection, self.tab, self.actor).await?;
+        self.fence()
+    }
+}
+
+pub(super) async fn authorize_focus(
+    connection: &CdpConnection,
+    tab: &Tab,
+    actor: &BrowserActor,
+) -> Result<(), DomainError> {
+    let epoch = tab.control_epoch.get();
+    let mut chain = Vec::new();
+    let mut session = tab.session_id.clone();
+    let mut tree = connection
+        .call(Some(&session), "Page.getFrameTree", json!({}))
+        .await
+        .map_err(errors::from_cdp)?;
+    let mut node = &tree["frameTree"];
+    let unknown = || errors::site_denied("keyboard input", "an unknown frame");
+    for _ in 0..MAX_SNAPSHOT_FRAMES {
+        let frame = &node["frame"];
+        let id = frame["id"].as_str().ok_or_else(unknown)?;
+        chain.push((id.to_owned(), tab.frame_origin(id)));
+        check_agent_access(actor, &super::runtime::document_origin(tab, frame))?;
+        let world = connection
+            .call(
+                Some(&session),
+                "Page.createIsolatedWorld",
+                json!({"frameId":frame["id"],"worldName":"garcon-focus"}),
+            )
+            .await
+            .map_err(errors::from_cdp)?;
+        let focused = connection.call(Some(&session),"Runtime.evaluate",json!({
+                "contextId":world["executionContextId"],
+                "expression":"(() => { let el = document.activeElement; while (el?.shadowRoot?.activeElement) el = el.shadowRoot.activeElement; return el; })()"
+            })).await.map_err(errors::from_cdp)?;
+        let object = focused["result"]["objectId"].as_str().ok_or_else(unknown)?;
+        let description = connection
+            .call(
+                Some(&session),
+                "DOM.describeNode",
+                json!({"objectId":object,"depth":0,"pierce":true}),
+            )
+            .await;
+        connection.notify(
+            Some(&session),
+            "Runtime.releaseObject",
+            json!({"objectId":object}),
+        );
+        let description = description.map_err(errors::from_cdp)?;
+        let active = &description["node"];
+        if active["shadowRoots"]
+            .as_array()
+            .is_some_and(|roots| roots.iter().any(|root| root["shadowRootType"] == "closed"))
+        {
+            return Err(unknown());
+        }
+        if chain
+            .iter()
+            .any(|(id, origin)| tab.frame_origin(id) != *origin)
+            || epoch != tab.control_epoch.get()
+            || tab.closed.get()
+        {
+            return Err(unknown());
+        }
+        let Some(child) = active["frameId"].as_str() else {
+            return match active["nodeName"].as_str() {
+                None | Some("FRAME" | "IFRAME" | "FENCEDFRAME") => Err(unknown()),
+                _ => Ok(()),
+            };
+        };
+        if let Some(local) = node["childFrames"]
+            .as_array()
+            .and_then(|children| children.iter().find(|entry| entry["frame"]["id"] == child))
+        {
+            node = local;
+            continue;
+        }
+        session = tab
+            .isolated_sessions
+            .borrow()
+            .iter()
+            .find(|(_, frame)| {
+                frame.ready && frame.parent_session == session && frame.frame_id == child
+            })
+            .map(|(id, _)| id.clone())
+            .ok_or_else(unknown)?;
+        tree = connection
+            .call(Some(&session), "Page.getFrameTree", json!({}))
+            .await
+            .map_err(errors::from_cdp)?;
+        node = &tree["frameTree"];
+        if node["frame"]["id"] != child {
+            return Err(unknown());
+        }
+    }
+    Err(unknown())
+}
+
+impl Page<'_> {
+    async fn verify_editor(&self, reference: &str) -> Result<(), DomainError> {
+        let focused = self.call_on(reference, "function () {
+            let element = this;
+            const root = element.getRootNode();
+            if (root instanceof ShadowRoot && root.host instanceof HTMLInputElement) element = root.host;
+            while (element.isContentEditable && element.parentElement?.isContentEditable) element = element.parentElement;
+            return element.getRootNode().activeElement === element && element.ownerDocument.hasFocus()
+                && !element.matches(':disabled') && !element.readOnly;
+        }", json!([])).await?;
+        if focused != true {
+            return Err(errors::action_failed(
+                "The requested field does not have focus.",
+            ));
+        }
+        Ok(())
+    }
+
+    async fn observe_edit(&self, target: &RefTarget, text: &str) -> Result<Value, DomainError> {
+        let frame = match &target.frame_id {
+            Some(id) => json!(id),
+            None => {
+                self.call("Page.getFrameTree", json!({})).await?["frameTree"]["frame"]["id"].clone()
+            }
+        };
+        let world = self
+            .call(
+                "Page.createIsolatedWorld",
+                json!({"frameId":frame,"worldName":"garcon-edit"}),
+            )
+            .await?;
+        let context = &world["executionContextId"];
+        let observed = self.call("Runtime.callFunctionOn", json!({
+            "executionContextId":context,
+            "functionDeclaration":"function (text) {
+                globalThis.finishEdit?.();
+                let host = document.activeElement;
+                while (host?.shadowRoot?.activeElement) host = host.shadowRoot.activeElement;
+                if (!host?.isContentEditable) return false;
+                const unchanged = text === '' ? !host.textContent && !host.innerText.trim() : host.innerText === text;
+                const controller = new AbortController();
+                const options = { capture: true, signal: controller.signal };
+                let before;
+                let applied = false;
+                function observe(event) {
+                    if (!event.isTrusted || event.target !== host) return;
+                    if (text === '' ? !event.inputType.startsWith('deleteContent') : !['insertText','insertFromPaste'].includes(event.inputType)) return;
+                    if (event.type === 'beforeinput') before ??= event;
+                    else { applied = true; controller.abort(); }
+                }
+                host.addEventListener('beforeinput', observe, options);
+                host.addEventListener('input', observe, options);
+                globalThis.finishEdit = () => {
+                    controller.abort();
+                    delete globalThis.finishEdit;
+                    return !before?.defaultPrevented && (applied || unchanged);
+                };
+                return true;
+            }",
+            "arguments":[{"value":text}],"returnByValue":true
+        })).await?;
+        if observed["result"]["value"] != true {
+            return Err(errors::action_failed(
+                "Could not observe the requested edit.",
+            ));
+        }
+        Ok(context.clone())
+    }
+
+    async fn replace_selection(&self, reference: &str, text: &str) -> Result<(), DomainError> {
+        if text.is_empty() {
+            let delete =
+                keys::parse_chord("Backspace").ok_or_else(|| errors::action_failed("Backspace"))?;
+            self.press(&delete, Some(reference)).await
+        } else {
+            self.authorize_focus().await?;
+            self.verify_editor(reference).await?;
+            self.call("Input.insertText", json!({"text": text}))
+                .await
+                .map(drop)
+        }
+    }
+
+    async fn press(&self, chord: &keys::KeyChord, editor: Option<&str>) -> Result<(), DomainError> {
+        self.authorize_focus().await?;
+        if let Some(reference) = editor {
+            self.verify_editor(reference).await?;
+        }
         self.call(
             "Input.dispatchKeyEvent",
             keys::key_down_params(&chord.key, &chord.code, chord.modifiers, false),
@@ -254,14 +600,17 @@ impl Page<'_> {
 
     async fn settle(&self) -> Result<(), DomainError> {
         tokio::time::sleep(SETTLE_DELAY).await;
-        wait_for_load(self.tab).await;
+        wait_for_load(self.tab, self.epoch).await;
         self.fence()?;
-        check_agent_access(self.actor, &self.runtime.current_url(self.tab).await?)
+        self.runtime
+            .authorized_document(self.tab, self.actor)
+            .await
+            .map(|_| ())
     }
 
     async fn evaluate(&self, expression: &str) -> Result<Value, DomainError> {
         self.fence()?;
-        let result = self
+        let mut result = self
             .connection
             .call_with_timeout(
                 Some(&self.tab.session_id),
@@ -282,47 +631,86 @@ impl Page<'_> {
                 exception_text(exception)
             )));
         }
-        Ok(result["result"].clone())
+        Ok(result["result"].take())
     }
 }
 
-pub(super) fn preflight(
-    tab: &Tab,
+fn rejected_value(reference: &str, text: &str) -> DomainError {
+    errors::action_failed(format!(
+        "Element {reference} did not accept the value {text:?}. Date and time fields take their HTML format, such as 2026-12-31 or 19:30."
+    ))
+}
+
+pub(super) async fn preflight(
+    runtime: &BrowserRuntime,
+    tab: &Rc<Tab>,
     actor: &BrowserActor,
     action: &BrowserAutomationAction,
 ) -> Result<(), DomainError> {
-    let reference = match action {
+    let page = Page {
+        phase: AutomationPhase::Preflight,
+        runtime,
+        connection: runtime.connection(tab)?,
+        tab,
+        actor,
+        epoch: tab.control_epoch.get(),
+    };
+    match action {
         BrowserAutomationAction::Click { reference, .. }
         | BrowserAutomationAction::Hover { reference }
-        | BrowserAutomationAction::Type { reference, .. }
-        | BrowserAutomationAction::Select { reference, .. }
-        | BrowserAutomationAction::Upload { reference, .. } => Some(reference),
-        BrowserAutomationAction::Scroll { reference, .. } => reference.as_ref(),
+        | BrowserAutomationAction::Scroll {
+            reference: Some(reference),
+            ..
+        } => {
+            let point = page.current_point(reference).await?;
+            let viewport = tab.snapshot().viewport;
+            if (0.0..f64::from(viewport.width)).contains(&point.0)
+                && (0.0..f64::from(viewport.height)).contains(&point.1)
+            {
+                page.authorize_point(point).await?;
+            }
+        }
+        BrowserAutomationAction::Type {
+            reference, text, ..
+        } => {
+            let result = page
+                .call_on(
+                    reference,
+                    PREPARE_TEXT_FUNCTION,
+                    json!([{"value": text}, {"value": true}]),
+                )
+                .await?;
+            match result.as_str() {
+                Some("valid") => {}
+                Some("rejected") => return Err(rejected_value(reference, text)),
+                _ => {
+                    return Err(errors::action_failed(format!(
+                        "Element {reference} is not editable."
+                    )));
+                }
+            }
+        }
+        BrowserAutomationAction::Select { reference, .. } => {
+            page.target(reference)?;
+        }
+        BrowserAutomationAction::Upload { reference, paths } => {
+            authorize_upload(&page, reference).await?;
+            return validate_upload_paths(paths).await;
+        }
+        BrowserAutomationAction::Scroll {
+            reference: None, ..
+        } => {
+            let viewport = tab.snapshot().viewport;
+            page.authorize_point((
+                f64::from(viewport.width) / 2.,
+                f64::from(viewport.height) / 2.,
+            ))
+            .await?;
+        }
         BrowserAutomationAction::Press { key } => {
             keys::parse_chord(key).ok_or_else(|| unknown_key(key))?;
-            None
         }
-        _ => None,
-    };
-    let Some(reference) = reference else {
-        return Ok(());
-    };
-    let target = tab
-        .refs
-        .borrow()
-        .get(reference)
-        .cloned()
-        .ok_or_else(|| errors::stale_ref(reference))?;
-    check_agent_access(actor, &target.frame_url)?;
-    if let (BrowserAutomationAction::Upload { .. }, BrowserActor::Agent { policy }) =
-        (action, actor)
-        && denies(
-            policy,
-            &target.frame_url,
-            BrowserSitePermissionKind::Uploads,
-        )
-    {
-        return Err(errors::site_denied("uploads", &target.frame_url));
+        _ => {}
     }
     Ok(())
 }
@@ -335,6 +723,7 @@ pub(super) async fn run(
     epoch: u64,
 ) -> Result<BrowserAutomationResult, DomainError> {
     let page = Page {
+        phase: AutomationPhase::Dispatch,
         runtime,
         connection: runtime.connection(tab)?,
         tab,
@@ -351,9 +740,16 @@ pub(super) async fn run(
             let point = page.point(reference).await?;
             page.mouse("mouseMoved", point, json!({})).await?;
             for count in 1..=*click_count {
-                let extra =
-                    json!({"button": button_name(*button), "clickCount": count, "buttons": 1});
+                let mask = match button {
+                    BrowserMouseButton::Left => 1,
+                    BrowserMouseButton::Right => 2,
+                    BrowserMouseButton::Middle => 4,
+                    BrowserMouseButton::None => 0,
+                };
+                let mut extra =
+                    json!({"button": button_name(*button), "clickCount": count, "buttons": mask});
                 page.mouse("mousePressed", point, extra.clone()).await?;
+                extra["buttons"] = json!(0);
                 page.mouse("mouseReleased", point, extra).await?;
             }
             page.settle().await?;
@@ -370,44 +766,56 @@ pub(super) async fn run(
             submit,
         } => {
             let target = page.target(reference)?;
-            let _ = page
-                .call(
-                    "DOM.focus",
-                    json!({"backendNodeId": target.backend_node_id}),
-                )
-                .await;
+            page.call(
+                "DOM.focus",
+                json!({"backendNodeId": target.backend_node_id}),
+            )
+            .await?;
             let prepared = page
                 .call_on(reference, PREPARE_TEXT_FUNCTION, json!([{"value": text}]))
                 .await?;
             match prepared.as_str() {
-                Some("insert") => {
-                    if !text.is_empty() {
-                        page.call("Input.insertText", json!({"text": text})).await?;
+                Some("editable") => {
+                    let context = page.observe_edit(&target, text).await?;
+                    let edit = page.replace_selection(reference, text).await;
+                    let observed = page.connection.call(Some(&tab.session_id), "Runtime.evaluate", json!({
+                        "contextId":context,"expression":"globalThis.finishEdit()","returnByValue":true
+                    })).await;
+                    edit?;
+                    if observed.map_err(errors::from_cdp)?["result"]["value"] != true {
+                        return Err(rejected_value(reference, text));
                     }
                 }
+                Some("insert") => page.replace_selection(reference, text).await?,
                 Some("set") => {}
-                Some("rejected") => {
-                    return Err(errors::action_failed(format!(
-                        "Element {reference} did not accept the value {text:?}. Date and time fields take their HTML format, such as 2026-12-31 or 19:30."
-                    )));
-                }
+                Some("rejected") => return Err(rejected_value(reference, text)),
                 _ => {
                     return Err(errors::action_failed(format!(
                         "Element {reference} is not a text field."
                     )));
                 }
             }
+            if prepared == "insert" || (*submit && prepared == "set") {
+                let exact = page.call_on(reference, "function (text) {
+                    const root = this.getRootNode();
+                    const field = root instanceof ShadowRoot && root.host instanceof HTMLInputElement ? root.host : this;
+                    return field.value === text;
+                }", json!([{"value": text}])).await?;
+                if exact != true {
+                    return Err(rejected_value(reference, text));
+                }
+            }
             if *submit {
                 let enter =
                     keys::parse_chord("Enter").ok_or_else(|| errors::action_failed("Enter"))?;
-                page.press(&enter).await?;
+                page.press(&enter, Some(reference)).await?;
                 page.settle().await?;
             }
             Ok(BrowserAutomationResult::Done)
         }
         BrowserAutomationAction::Press { key } => {
             let chord = keys::parse_chord(key).ok_or_else(|| unknown_key(key))?;
-            page.press(&chord).await?;
+            page.press(&chord, None).await?;
             page.settle().await?;
             Ok(BrowserAutomationResult::Done)
         }
@@ -427,7 +835,7 @@ pub(super) async fn run(
                     "Element {reference} allows one choice; give a single value or label."
                 ))),
                 Some(0) | None => Err(errors::action_failed(format!(
-                    "No option of {reference} matches the given values or labels."
+                    "Not all values or labels match options of {reference}."
                 ))),
                 Some(_) => Ok(BrowserAutomationResult::Done),
             }
@@ -461,28 +869,30 @@ pub(super) async fn run(
             upload(&page, reference, paths).await
         }
         BrowserAutomationAction::Evaluate { expression } => {
-            let result = page.evaluate(expression).await?;
-            let value = match result.get("value") {
-                Some(value) => Some(
-                    serde_json::to_string(value)
-                        .map_err(|error| errors::action_failed(error.to_string()))?,
-                ),
-                None if result["type"] == "undefined" => None,
-                None => Some(format!(
-                    "{:?}",
-                    result["description"]
-                        .as_str()
-                        .or_else(|| result["type"].as_str())
-                        .unwrap_or_default()
-                )),
-            };
-            let (value_json, truncated) = match value {
-                Some(value) => {
-                    let (value, truncated) =
-                        truncate_bytes(value, BROWSER_MAX_EVALUATE_RESULT_BYTES);
-                    (Some(value), truncated)
+            let script = format!(
+                r#"(async (value, limit) => {{
+                value = await value;
+                if (value === undefined) return null;
+                if (typeof value === 'bigint') value = String(value) + 'n';
+                if (typeof value === 'number' && !Number.isFinite(value)) value = String(value);
+                const text = JSON.stringify(value) ?? JSON.stringify(String(value));
+                const end = limit + 1;
+                return text.slice(0, end + Number(/[\uD800-\uDBFF]/.test(text.charAt(end - 1))));
+            }})((0,eval)({}), {})"#,
+                json!(expression),
+                BROWSER_MAX_EVALUATE_RESULT_BYTES
+            );
+            let mut result = page.evaluate(&script).await?;
+            page.fence()?;
+            let (value_json, truncated) = match result["value"].take() {
+                Value::String(mut text) => {
+                    let truncated = text.len() > BROWSER_MAX_EVALUATE_RESULT_BYTES;
+                    text.truncate(text.floor_char_boundary(BROWSER_MAX_EVALUATE_RESULT_BYTES));
+                    text.shrink_to_fit();
+                    (Some(text), truncated)
                 }
-                None => (None, false),
+                Value::Null => (None, false),
+                _ => return Err(errors::action_failed("Unexpected evaluation result.")),
             };
             Ok(BrowserAutomationResult::Evaluated {
                 value_json,
@@ -502,26 +912,28 @@ pub(super) async fn run(
 }
 
 async fn snapshot(page: &Page<'_>) -> Result<BrowserAutomationResult, DomainError> {
+    let generation = page.tab.document_generation.get();
     let tree = page.call("Page.getFrameTree", json!({})).await?;
-    let main_url = page.runtime.current_url(page.tab).await?;
-    check_agent_access(page.actor, &main_url)?;
     let mut frames: Vec<(Option<String>, Option<String>, String, bool)> = Vec::new();
     let mut queue = vec![(&tree["frameTree"], true)];
+    let mut omitted = false;
     while let Some((node, main)) = queue.pop() {
         if frames.len() >= MAX_SNAPSHOT_FRAMES {
+            omitted = true;
             break;
         }
         let frame = &node["frame"];
         if main {
-            frames.push((None, None, main_url.clone(), false));
+            let origin = super::runtime::document_origin(page.tab, frame);
+            check_agent_access(page.actor, &origin)?;
+            frames.push((None, None, origin, false));
         } else {
-            let url = frame["url"].as_str().unwrap_or("about:blank").to_owned();
+            let url = super::runtime::document_origin(page.tab, frame);
             let denied = check_agent_access(page.actor, &url).is_err();
-            let label = if denied {
-                format!("{url} (not shown: the site policy denies agent access)")
-            } else {
-                url.clone()
-            };
+            let mut label = super::runtime::published_url(&url);
+            if denied {
+                label.push_str(" (not shown: the site policy denies agent access)");
+            }
             frames.push((
                 Some(label),
                 frame["id"].as_str().map(str::to_owned),
@@ -529,32 +941,59 @@ async fn snapshot(page: &Page<'_>) -> Result<BrowserAutomationResult, DomainErro
                 denied,
             ));
         }
-        for child in node["childFrames"].as_array().into_iter().flatten().rev() {
+        omitted |= node["childFrames"]
+            .as_array()
+            .is_some_and(|children| children.len() > MAX_SNAPSHOT_FRAMES - frames.len());
+        for child in node["childFrames"]
+            .as_array()
+            .map(Vec::as_slice)
+            .unwrap_or_default()
+            .iter()
+            .take(MAX_SNAPSHOT_FRAMES - frames.len())
+            .rev()
+        {
             queue.push((child, false));
         }
     }
     let mut trees = Vec::with_capacity(frames.len());
+    let mut remaining = snapshot::MAX_NODES;
     for (label, frame_id, _, denied) in &frames {
-        let nodes = match (frame_id, denied) {
-            (_, true) => Vec::new(),
-            (None, false) => {
-                let result = page.call("Accessibility.getFullAXTree", json!({})).await?;
-                result["nodes"].as_array().cloned().unwrap_or_default()
-            }
+        let mut label = label.clone();
+        let mut result = match (frame_id, denied) {
+            (_, true) => Value::Null,
+            (None, false) => page.call("Accessibility.getFullAXTree", json!({})).await?,
             (Some(id), false) => page
                 .call("Accessibility.getFullAXTree", json!({"frameId": id}))
                 .await
-                .ok()
-                .and_then(|result| result["nodes"].as_array().cloned())
-                .unwrap_or_default(),
+                .unwrap_or_else(|_| {
+                    omitted = true;
+                    label
+                        .get_or_insert_default()
+                        .push_str(" (not shown: accessibility tree unavailable)");
+                    Value::Null
+                }),
         };
-        trees.push(FrameTree {
-            label: label.clone(),
-            nodes,
-        });
+        let nodes = match result["nodes"].take() {
+            Value::Array(nodes) => nodes,
+            _ => Vec::new(),
+        };
+        remaining = remaining.saturating_sub(nodes.len());
+        trees.push(FrameTree { label, nodes });
+        if remaining == 0 {
+            break;
+        }
     }
     page.fence()?;
-    let rendered = snapshot::render(&trees);
+    let issued = page.tab.issued_refs.get();
+    omitted |= trees.len() < frames.len();
+    let rendered = tokio::task::spawn_blocking(move || snapshot::render(&trees, issued))
+        .await
+        .map_err(|_| errors::action_failed("Snapshot rendering failed."))?;
+    page.fence()?;
+    if generation != page.tab.document_generation.get() {
+        return Err(errors::stale_ref("snapshot"));
+    }
+    page.tab.issued_refs.set(issued + rendered.refs.len());
     let mut refs = page.tab.refs.borrow_mut();
     refs.clear();
     for (reference, backend_node_id, frame_index) in &rendered.refs {
@@ -570,9 +1009,18 @@ async fn snapshot(page: &Page<'_>) -> Result<BrowserAutomationResult, DomainErro
     }
     Ok(BrowserAutomationResult::Snapshot {
         text: rendered.text,
-        truncated: rendered.truncated,
+        truncated: rendered.truncated || omitted,
         ref_count: u32::try_from(rendered.refs.len()).unwrap_or(u32::MAX),
     })
+}
+
+async fn validate_upload_paths(paths: &[String]) -> Result<(), DomainError> {
+    for path in paths {
+        if let Some(problem) = upload_file_problem(path).await {
+            return Err(errors::action_failed(problem));
+        }
+    }
+    Ok(())
 }
 
 async fn upload(
@@ -580,21 +1028,8 @@ async fn upload(
     reference: &str,
     paths: &[String],
 ) -> Result<BrowserAutomationResult, DomainError> {
-    let target = page.target(reference)?;
-    if let BrowserActor::Agent { policy } = page.actor
-        && denies(
-            policy,
-            &target.frame_url,
-            BrowserSitePermissionKind::Uploads,
-        )
-    {
-        return Err(errors::site_denied("uploads", &target.frame_url));
-    }
-    for path in paths {
-        upload_file_problem(path)
-            .await
-            .map_or(Ok(()), |problem| Err(errors::action_failed(problem)))?;
-    }
+    validate_upload_paths(paths).await?;
+    let target = authorize_upload(page, reference).await?;
     page.call(
         "DOM.setFileInputFiles",
         json!({"files": paths, "backendNodeId": target.backend_node_id}),
@@ -605,6 +1040,46 @@ async fn upload(
         _ => errors::action_failed(format!("Element {reference} is not a file input.")),
     })?;
     Ok(BrowserAutomationResult::Done)
+}
+
+async fn authorize_upload(page: &Page<'_>, reference: &str) -> Result<RefTarget, DomainError> {
+    let tree = page
+        .call_session(&page.tab.session_id, "Page.getFrameTree", json!({}))
+        .await?;
+    let live = page.target(reference)?;
+    let root = &tree["frameTree"];
+    let mut chain = Vec::new();
+    if !upload_chain(root, live.frame_id.as_deref(), &mut chain) {
+        return Err(errors::stale_ref(reference));
+    }
+    for frame in chain {
+        let origin = super::runtime::document_origin(page.tab, frame);
+        check_agent_access(page.actor, &origin)?;
+        if let BrowserActor::Agent { policy } = page.actor
+            && denies(policy, &origin, BrowserSitePermissionKind::Uploads)
+        {
+            return Err(errors::site_denied("uploads", &origin));
+        }
+    }
+    Ok(live)
+}
+
+fn upload_chain<'a>(node: &'a Value, target: Option<&str>, chain: &mut Vec<&'a Value>) -> bool {
+    if chain.len() >= MAX_SNAPSHOT_FRAMES {
+        return false;
+    }
+    chain.push(&node["frame"]);
+    if target.is_none_or(|id| node["frame"]["id"] == id)
+        || node["childFrames"].as_array().is_some_and(|children| {
+            children
+                .iter()
+                .any(|child| upload_chain(child, target, chain))
+        })
+    {
+        return true;
+    }
+    chain.pop();
+    false
 }
 
 async fn wait(
@@ -620,30 +1095,44 @@ async fn wait(
         let literal = serde_json::to_string(text).unwrap_or_default();
         format!("(() => {{ const body = document.body; return !!body && body.innerText.includes({literal}); }})()")
     });
+    let mut last_url = page.tab.snapshot().url;
     loop {
-        page.fence()?;
-        let url = page.runtime.current_url(page.tab).await?;
-        check_agent_access(page.actor, &url)?;
-        let url_seen = url_includes.is_none_or(|fragment| url.contains(fragment));
-        let text_seen = match &probe {
-            Some(probe) => match page.evaluate(probe).await {
-                Ok(result) => result["value"] == Value::Bool(true),
-                Err(error)
-                    if matches!(
-                        error.code.as_str(),
-                        "BROWSER_USER_IN_CONTROL" | "BROWSER_TAB_NOT_FOUND" | "BROWSER_UNAVAILABLE"
-                    ) =>
-                {
-                    return Err(error);
-                }
-                Err(_) => false,
-            },
-            None => true,
+        let attempt = async {
+            page.fence()?;
+            let url = page
+                .runtime
+                .authorized_document(page.tab, page.actor)
+                .await?;
+            let url_seen = url_includes.is_none_or(|fragment| url.contains(fragment));
+            let text_seen = match &probe {
+                Some(probe) => match page.evaluate(probe).await {
+                    Ok(result) => result["value"] == Value::Bool(true),
+                    Err(error)
+                        if matches!(
+                            error.code.as_str(),
+                            "BROWSER_USER_IN_CONTROL"
+                                | "BROWSER_TAB_NOT_FOUND"
+                                | "BROWSER_UNAVAILABLE"
+                        ) =>
+                    {
+                        return Err(error);
+                    }
+                    Err(_) => false,
+                },
+                None => true,
+            };
+            last_url = url;
+            Ok::<_, DomainError>(text_seen && url_seen)
         };
-        if text_seen && url_seen {
+        let result = tokio::time::timeout_at(deadline, attempt).await;
+        if let Ok(matched) = result
+            && matched?
+            && Instant::now() <= deadline
+        {
             return Ok(());
         }
-        if Instant::now() + WAIT_POLL > deadline {
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        if remaining.is_zero() {
             let wanted = [
                 text.map(|text| format!("text {text:?}")),
                 url_includes.map(|fragment| format!("a URL containing {fragment:?}")),
@@ -652,25 +1141,97 @@ async fn wait(
             .flatten()
             .collect::<Vec<_>>()
             .join(" and ");
+            let url = super::runtime::published_url(&last_url);
             return Err(errors::wait_timed_out(format!(
                 "Waited {timeout_ms} ms without seeing {wanted}; the page is at {url}."
             )));
         }
-        tokio::time::sleep(WAIT_POLL).await;
+        tokio::time::sleep((remaining / 2).clamp(Duration::from_millis(1), WAIT_POLL)).await;
     }
+}
+
+pub(super) async fn authorize_capture(
+    connection: &CdpConnection,
+    tab: &Tab,
+    actor: &BrowserActor,
+) -> Result<(), DomainError> {
+    let generation = tab.document_generation.get();
+    let mut sessions = vec![(tab.session_id.clone(), tab.target_id.clone())];
+    for (id, frame) in tab
+        .isolated_sessions
+        .borrow()
+        .iter()
+        .take(MAX_SNAPSHOT_FRAMES)
+    {
+        if !frame.ready || frame.frame_id.is_empty() {
+            return Err(errors::site_denied("screenshots", "an unknown frame"));
+        }
+        sessions.push((id.clone(), frame.frame_id.clone()));
+    }
+    let mut remaining = MAX_SNAPSHOT_FRAMES;
+    for (session, frame) in sessions {
+        if remaining == 0 {
+            return Err(errors::action_failed(
+                "Too many frames to authorize the capture.",
+            ));
+        }
+        let tree = connection
+            .call(Some(&session), "Page.getFrameTree", json!({}))
+            .await
+            .map_err(errors::from_cdp)?;
+        if tree["frameTree"]["frame"]["id"] != frame || generation != tab.document_generation.get()
+        {
+            return Err(errors::site_denied(
+                "screenshots",
+                "an unknown or changed frame",
+            ));
+        }
+        remaining -= authorize_frames(tab, actor, &tree, remaining)?;
+    }
+    Ok(())
+}
+
+fn authorize_frames(
+    tab: &Tab,
+    actor: &BrowserActor,
+    tree: &Value,
+    limit: usize,
+) -> Result<usize, DomainError> {
+    let mut queue = vec![&tree["frameTree"]];
+    let mut count = 0;
+    while let Some(node) = queue.pop() {
+        count += 1;
+        let frame = &node["frame"];
+        let origin = super::runtime::document_origin(tab, frame);
+        check_agent_access(actor, &origin)?;
+        if let Some(children) = node["childFrames"].as_array() {
+            if count + queue.len() + children.len() > limit {
+                return Err(errors::action_failed(
+                    "Too many frames to authorize the capture.",
+                ));
+            }
+            queue.extend(children);
+        }
+    }
+    Ok(count)
 }
 
 async fn screenshot(page: &Page<'_>) -> Result<BrowserAutomationResult, DomainError> {
     let viewport = page.tab.snapshot().viewport;
     for scale in SCREENSHOT_SCALES {
+        let generation = page.tab.document_generation.get();
+        page.fence()?;
+        authorize_capture(&page.connection, page.tab, page.actor).await?;
+        let metrics = page.call("Page.getLayoutMetrics", json!({})).await?;
+        let visual = &metrics["cssVisualViewport"];
         let captured = page
             .call(
                 "Page.captureScreenshot",
                 json!({
                     "format": "png",
                     "clip": {
-                        "x": 0,
-                        "y": 0,
+                        "x": visual["pageX"],
+                        "y": visual["pageY"],
                         "width": viewport.width,
                         "height": viewport.height,
                         "scale": scale,
@@ -678,6 +1239,13 @@ async fn screenshot(page: &Page<'_>) -> Result<BrowserAutomationResult, DomainEr
                 }),
             )
             .await?;
+        authorize_capture(&page.connection, page.tab, page.actor).await?;
+        page.fence()?;
+        if generation != page.tab.document_generation.get() {
+            return Err(errors::action_failed(
+                "The document changed during capture.",
+            ));
+        }
         let data = captured["data"].as_str().unwrap_or_default();
         if data.len() <= SCREENSHOT_MAX_BASE64_BYTES {
             let pixels =
@@ -716,6 +1284,19 @@ async fn upload_file_problem(path: &str) -> Option<String> {
     }
 }
 
+fn find_frame<'a>(node: &'a Value, id: &str, depth: usize) -> Option<&'a Value> {
+    if node["frame"]["id"] == id {
+        return Some(&node["frame"]);
+    }
+    if depth == 0 {
+        return None;
+    }
+    node["childFrames"]
+        .as_array()?
+        .iter()
+        .find_map(|child| find_frame(child, id, depth - 1))
+}
+
 fn button_name(button: BrowserMouseButton) -> &'static str {
     match button {
         BrowserMouseButton::None => "none",
@@ -743,16 +1324,4 @@ fn exception_text(exception: &Value) -> String {
         .next()
         .unwrap_or_default()
         .to_owned()
-}
-
-fn truncate_bytes(mut text: String, limit: usize) -> (String, bool) {
-    if text.len() <= limit {
-        return (text, false);
-    }
-    let mut end = limit;
-    while !text.is_char_boundary(end) {
-        end -= 1;
-    }
-    text.truncate(end);
-    (text, true)
 }
