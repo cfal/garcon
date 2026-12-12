@@ -1391,6 +1391,9 @@ async fn refuses_a_legacy_only_ledger_before_closing_the_producer_or_deciding() 
                     })
                     .await
                     .unwrap_err();
+                let domain = as_domain_error(error.as_ref()).unwrap();
+                assert_eq!(domain.code, ErrorCode::TRANSCRIPT_UNAVAILABLE);
+                assert_eq!((domain.status, domain.retryable), (422, false));
                 assert!(
                     std::iter::successors(Some(error.as_ref()), |error| error.source()).any(
                         |error| matches!(

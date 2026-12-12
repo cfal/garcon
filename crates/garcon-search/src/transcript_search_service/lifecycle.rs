@@ -3,6 +3,7 @@ use std::{future::Future, io::ErrorKind, pin::Pin, rc::Rc, time::Duration};
 use garcon_base::{
     event_loop::spawn_started,
     panic_containment::{contain_future, contain_sync, defer, test_fault},
+    private_file,
 };
 use garcon_contract::chat_search::TranscriptSearchPhase;
 use serde_json::json;
@@ -192,10 +193,8 @@ impl TranscriptSearchService {
         let directory = self.search_directory.clone();
         self.filesystem
             .spawn_blocking(move || {
-                let mut builder = std::fs::DirBuilder::new();
+                let mut builder = private_file::directory_builder();
                 builder.recursive(true);
-                #[cfg(unix)]
-                std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
                 builder.create(directory)
             })
             .await

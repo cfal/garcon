@@ -567,8 +567,8 @@ mod tests {
                     .unwrap(),
                 );
                 let chat = "idle";
-                let database = root.path().join(chat).join("ledger.sqlite");
-                let wal = database.with_file_name("ledger.sqlite-wal");
+                let database = root.path().join(chat).join("ledger-v4.sqlite");
+                let wal = database.with_file_name("ledger-v4.sqlite-wal");
                 let wal_bytes = || std::fs::metadata(&wal).map_or(0, |file| file.len());
                 let rows = |db: &rusqlite::Connection| -> i64 {
                     db.query_row("SELECT count(*) FROM transcript_rows", [], |row| row.get(0))
@@ -610,7 +610,7 @@ mod tests {
                 store.append(chat, &view.view_id, &[row]).unwrap();
                 let reader = rusqlite::Connection::open(&database).unwrap();
                 reader
-                    .execute_batch("BEGIN; SELECT ordinal FROM transcript_rows")
+                    .execute_batch("BEGIN; SELECT id FROM transcript_rows")
                     .unwrap();
                 drop(pin);
                 let held = wal_bytes();

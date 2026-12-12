@@ -64,7 +64,7 @@ impl Probes {
 }
 
 impl OpenObserver for OpenProbes {
-    fn around_journal_mode(
+    fn around_open_io(
         &mut self,
         db: &rusqlite::Connection,
         run: impl FnOnce() -> rusqlite::Result<()>,
@@ -72,7 +72,7 @@ impl OpenObserver for OpenProbes {
         if let Some(gate) = self.gate.take() {
             gate.hold();
         }
-        self.shipping.around_journal_mode(db, run)
+        self.shipping.around_open_io(db, run)
     }
 
     fn slow_open(&mut self, line: &str) {
@@ -1093,10 +1093,6 @@ fn cold_open_inverse_selects_only_the_armed_ledger() {
             );
             let target = store.register_chat_key(CHAT).unwrap();
             let other = store.register_chat_key("other-chat").unwrap();
-            let target_path = Path::new(&directory).join(CHAT).join("ledger-v4.sqlite");
-            let other_path = Path::new(&directory)
-                .join(other.chat_id())
-                .join("ledger-v4.sqlite");
             let kind = InlineIoKind::ColdOpen;
             let mut held = if forced {
                 store.hold_next_io_on_loop_for_test(CHAT, kind)

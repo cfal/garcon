@@ -13,6 +13,7 @@ use std::{
 };
 
 use garcon_base::panic_containment::test_fault;
+use garcon_contract::chat_types::ChatMessage;
 use rusqlite::{Connection, OpenFlags};
 
 use super::*;
@@ -42,6 +43,75 @@ const CHAT: &str = "chat";
 const VIEW: &str = "chat-view";
 
 #[tokio::test]
+async fn migration_preserves_malformed_embedded_markup_as_transcript_text() {
+    run_local(async {
+        let root = tempfile::tempdir().unwrap();
+        let markup = concat!(
+            r#"<garcon-ticket-read-result ticket-id="G-1" request-view-id="00000000-0000-4000-8000-000000000001" "#,
+            r#"request-ordinal="4" status="error">{"errorCode":"TICKET_NOT_FOUND","message":"first \uDC00","message":"last \ufffd"}</garcon-ticket-read-result>"#,
+        );
+        let row_count = BLOCK_MAX_ROWS + 1;
+        let legacy = write_legacy(
+            root.path(),
+            CHAT,
+            VIEW,
+            &vec![assistant(markup); row_count],
+        );
+        let db = Connection::open(&legacy).unwrap();
+        assert_eq!(
+            db.execute("UPDATE transcript_rows SET payload_json = ' ' || payload_json", [])
+                .unwrap(),
+            row_count
+        );
+        db.close().unwrap();
+        let expected = legacy_rows(&legacy);
+        let store = new_store(root.path());
+        let key = store.register_chat_key(CHAT).unwrap();
+        let messages = || {
+            crate::presentation::ledger_rows_to_messages(CHAT, &store.current_rows(CHAT).unwrap())
+        };
+        let pin = store.probe_existing_pinned(&key).await.unwrap().unwrap();
+        let served_legacy = messages();
+        assert_eq!(served_legacy.len(), row_count);
+        assert!(served_legacy.iter().all(|message| matches!(
+            message,
+            ChatMessage::Assistant(assistant) if assistant.content == markup
+        )));
+        drop(pin);
+        let migration = LedgerMigration::start(
+            &store,
+            Default::default(),
+            LedgerMigrationOptions {
+                startup_delay: Duration::from_secs(3600),
+                ..quick_options()
+            },
+        );
+        tokio::time::timeout(WAIT, migration.ensure_migrated(CHAT))
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(!legacy.exists());
+        let target = root.path().join(CHAT).join(V4_LEDGER_FILENAME);
+        assert_eq!(v4_rows(&target), expected);
+        let db = Connection::open(&target).unwrap();
+        assert_eq!(
+            db.query_row("SELECT end_ordinal FROM transcript_blocks", [], |row| {
+                row.get::<_, i64>(0)
+            })
+            .unwrap(),
+            BLOCK_MAX_ROWS as i64
+        );
+        db.close().unwrap();
+        let pin = store.probe_existing_pinned(&key).await.unwrap().unwrap();
+        assert_eq!(messages(), served_legacy);
+        drop(pin);
+        migration.close().await;
+        store.close_for_test().await.unwrap();
+    })
+    .await;
+}
+
+#[tokio::test]
 async fn a_blob_read_fault_during_published_read_back_retries_and_migrates() {
     run_local(async {
         let root = tempfile::tempdir().unwrap();
@@ -56,7 +126,10 @@ async fn a_blob_read_fault_during_published_read_back_retries_and_migrates() {
         let expected = legacy_rows(&legacy);
         let store = new_store(root.path());
         registered(&store, &[CHAT]);
-        let mut fault = test_fault::fail(fault_points::BLOCK_BLOB_READ, view);
+        let mut fault = test_fault::fail(
+            fault_points::BLOCK_BLOB_READ,
+            &store.ledger_chat_directory(CHAT).join(V4_LEDGER_FILENAME),
+        );
         let recorder = Arc::new(Recorder::default());
         let migration = LedgerMigration::start(
             &store,
@@ -96,7 +169,10 @@ async fn a_blob_read_fault_during_managed_cold_open_does_not_fence_the_ledger() 
         let store = new_store(root.path());
         registered(&store, &[CHAT]);
         let key = store.capture_chat_key(CHAT).unwrap();
-        let mut fault = test_fault::fail(fault_points::BLOCK_BLOB_READ, view);
+        let mut fault = test_fault::fail(
+            fault_points::BLOCK_BLOB_READ,
+            &store.ledger_chat_directory(CHAT).join(V4_LEDGER_FILENAME),
+        );
         let error = store.probe_existing_pinned(&key).await.err().unwrap();
         let retry = error.downcast_ref::<ProbeFailure>().unwrap();
         let cause = retry

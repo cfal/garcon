@@ -500,35 +500,15 @@ impl TranscriptLedgerStore {
         self.acquire_pinned(key, OpenMode::ProbeExisting).await
     }
 
-    pub async fn probe_existing_writable_pinned(
-        self: &Rc<Self>,
-        key: &LedgerKey,
-    ) -> LedgerResult<Option<LedgerPin>> {
-        let Some(pin) = self.probe_existing_pinned(key).await? else {
-            return Ok(None);
-        };
-        if self.installed_format(key) != Some(LedgerFormat::Legacy) {
-            return Ok(Some(pin));
-        }
-        drop(pin);
-        self.upgrade_legacy_ledger(key).await?;
-        let Some(pin) = self.probe_existing_pinned(key).await? else {
-            return Ok(None);
-        };
-        if self.installed_format(key) != Some(LedgerFormat::Legacy) {
-            return Ok(Some(pin));
-        }
-        Err(LedgerError::LegacyLedgerReadOnly {
-            chat_id: key.chat_id().into(),
-        }
-        .into())
-    }
-
-    fn installed_format(&self, key: &LedgerKey) -> Option<LedgerFormat> {
+    pub(super) fn installed_format(&self, key: &LedgerKey) -> LedgerResult<LedgerFormat> {
         let state = self.state.borrow();
         let cache = &state.connections;
-        cache.residency.slot(key).ok()?;
-        cache.entries.get(key.chat_id()).map(|entry| entry.format)
+        cache.residency.slot(key)?;
+        cache
+            .entries
+            .get(key.chat_id())
+            .map(|entry| entry.format)
+            .ok_or_else(|| Admission::NotInstalled.into())
     }
 
     async fn acquire_pinned(

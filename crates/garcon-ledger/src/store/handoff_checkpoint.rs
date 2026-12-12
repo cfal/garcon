@@ -13,6 +13,7 @@ use crate::{
     contracts::LedgerCheckpoint,
     errors::LedgerError,
     failure_fences::{ReadFence, StagedWriteError},
+    fault_points,
     ledger_v4::queries::CURRENT_VIEW_HEAD_SQL,
     sqlite_operations::{LedgerResult, non_negative_integer, run_query},
 };
@@ -52,10 +53,10 @@ impl TranscriptLedgerStore {
                 {
                     return store.finish_return(ticket, entry, Err(error));
                 }
-                let inline = test_fault::reach_blocking(
-                    fault_points::FULL_CHECKPOINT_INLINE,
-                    entry.db.path().unwrap_or_default(),
-                ) == Reached::Fail;
+                let inline =
+                    test_fault::reach_blocking_with(fault_points::FULL_CHECKPOINT_INLINE, || {
+                        entry.db.path().unwrap_or_default()
+                    }) == Reached::Fail;
                 let checkpoint = move || {
                     let read = match contain_sync("ledger.handoff.full", || {
                         run_query(&entry.db, |db| {

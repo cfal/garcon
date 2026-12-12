@@ -54,6 +54,7 @@ mod cleanup;
 mod close_fault;
 mod handoff_checkpoint;
 mod legacy_upgrade;
+mod maintenance;
 mod migration_custody;
 mod passive_checkpoint;
 mod read_pages;
@@ -115,10 +116,6 @@ pub struct TranscriptLedgerStore {
     create_view_id: Rc<dyn Fn() -> LedgerResult<TranscriptViewId>>,
     now: Rc<dyn Fn() -> LedgerResult<String>>,
     legacy_upgrade: RefCell<Option<Rc<dyn LegacyLedgerUpgrade>>>,
-    #[cfg(feature = "test-support")]
-    replayed_rows: Cell<u64>,
-    #[cfg(feature = "test-support")]
-    tail_scan_observer: RefCell<Option<crate::storage_gate::TailScanObserver>>,
 }
 
 struct StoreState {
@@ -177,10 +174,6 @@ impl TranscriptLedgerStore {
                 .now
                 .unwrap_or_else(|| Rc::new(|| Ok(to_iso_string(SystemClock.now_ms())?))),
             legacy_upgrade: RefCell::default(),
-            #[cfg(feature = "test-support")]
-            replayed_rows: Cell::new(0),
-            #[cfg(feature = "test-support")]
-            tail_scan_observer: RefCell::default(),
         })
     }
 
@@ -865,7 +858,7 @@ mod close_tests {
                         let mode = if index == 1 { "TRUNCATE" } else { "PASSIVE" };
                         let (checkpoints, database) =
                             observe_checkpoints(&store, chat, mode, Authorization::Allow);
-                        let wal = database.with_file_name("ledger.sqlite-wal");
+                        let wal = database.with_file_name("ledger-v4.sqlite-wal");
                         assert!(wal.exists(), "{chat}");
                         drop(pin);
                         expected.push((rows, checkpoints, wal));

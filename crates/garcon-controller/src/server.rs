@@ -504,122 +504,14 @@ async fn bind_controller(
             std::mem::take(&mut resources.test.review_store),
         )
         .await;
-    let (ledger_retired, after_ledger_retired) = tokio::sync::oneshot::channel();
-    let chats = resources.chats.insert(
-        start_chat_surface(ChatSurfaceOptions {
-            workspace: lease.workspace_dir(),
-            base_path: config.base_path.clone(),
-            trust_proxy: config.trust_proxy_enabled,
-            shared_page: garcon_http::routes::shares::SharedPageOptions {
-                web_build_dir: config.web_build_dir.clone(),
-                public_url: config.public_url.clone(),
-            },
-            instance_id: instance_id.clone(),
+    let chats = start_chats(
+        &startup,
+        ChatStageInput {
             local,
-            config: executors.clone(),
-            preambles: catalogs.stores.preambles.clone(),
-            max_sessions: config.max_sessions,
-            providers,
-            logger: logger.clone(),
-            activities: activities.clone(),
-            clock: clock.clone(),
-            ledger_opened: Box::new({
-                let retirement = &mut resources.ledger_retirement;
-                let timer_resolution = resources.timer_resolution.clone();
-                move |ledger| {
-                    *retirement = Some(LedgerRetirement::new(
-                        ledger,
-                        lease.clone(),
-                        timer_resolution,
-                        ledger_retired,
-                    ));
-                }
-            }),
-            search_opened: Box::new({
-                let retirement = &mut resources.search_retirement;
-                move |index| {
-                    *retirement = Some(SearchRetirement::new(
-                        index,
-                        lease.clone(),
-                        after_ledger_retired,
-                    ))
-                }
-            }),
-            #[cfg(test)]
-            test: std::mem::take(&mut resources.test.chat_surface),
-            bind_browser: Box::new({
-                let instance_id = instance_id.clone();
-                let activities = activities.clone();
-                let (auth, clock) = (auth.clone(), clock.clone());
-                move |chat, terminals| {
-                    BrowserSockets::new_with_chat_services(
-                        socket_options,
-                        auth,
-                        instance_id,
-                        clock,
-                        chat,
-                        terminals,
-                        activities,
-                    )
-                }
-            }),
-        })
-        .await?,
-    );
-    if let Some(retirement) = &resources.ledger_retirement {
-        retirement.attach_migration(start_ledger_migration(chats, config));
-    }
-    if let Some(local) = &mut resources.local_executor {
-        local
-            .launch(&chats.execution.runtime.manager, lease)
-            .await?;
-    }
-    let browser_sockets = chats.sockets.clone();
-    let boards = chats.boards.clone();
-    let chat_ids = Rc::new(ChatIdAllocator::new(clock.clone()));
-    let scheduled = resources
-        .scheduled
-        .insert(Rc::new(ScheduledPrompts::initialize(ScheduledPromptDeps {
-            workspace: lease.workspace_dir(),
-            chats: chats.registry(),
-            directory: chats.execution.runtime.directory.clone(),
-            inspect_project: chats.execution.runtime.manager.clone(),
-            preambles: catalogs.stores.preambles.clone(),
-            commands: RegisteredScheduledPromptCommands::new(
-                chats.execution.start_commands.clone(),
-                chats.execution.queue_commands.clone(),
-                chats.execution.session_commands.clone(),
-            ),
-            chat_ids: chat_ids.clone(),
-            retain_executor_references: chats.execution.runtime.retain_executor_references.clone(),
-            retain_provider_references: providers.settings_options().retain_provider_references,
-            clock: clock.clone(),
-        })));
-    scheduled.on_invalidated(&browser_sockets);
-    let features =
-        resources
-            .features
-            .insert(compose_workspace_features(WorkspaceFeaturesOptions {
-                prepared_reviews,
-                execution: &chats.execution,
-                registry: chats.registry(),
-                chat_ids: chat_ids.clone(),
-                settings: chats.settings.clone(),
-                metadata: chats.execution.start_commands.metadata.clone(),
-                sockets: chats.sockets.clone(),
-                telegram,
-                providers: providers.access().store.clone(),
-                clock: clock.clone(),
-                project_base_path: chats
-                    .execution
-                    .runtime
-                    .manager
-                    .local_project_base_path()
-                    .map_or_else(
-                        || to_executor_path(&config.project_base_path, None),
-                        str::to_owned,
-                    ),
-                search_settings: chats.search_settings(),
+            stores: &stores,
+            catalogs: &catalogs,
+            ledger_store: TranscriptLedgerStoreOptions {
+                activity_tracker: Some(startup.activities.clone()),
                 #[cfg(test)]
                 connection_cache_size: resources.test.ledger_connection_cache_size.take(),
                 ..Default::default()
@@ -628,6 +520,7 @@ async fn bind_controller(
         ChatSlots {
             chats: &mut resources.chats,
             ledger_retirement: &mut resources.ledger_retirement,
+            search_retirement: &mut resources.search_retirement,
             local_executor: &mut resources.local_executor,
             timer_resolution: resources.timer_resolution.clone(),
         },
@@ -2515,26 +2408,4 @@ mod tests {
             })
             .await;
     }
-}
-
-fn start_ledger_migration(
-    chats: &crate::chat_surface::StartedChatSurface,
-    config: &ServerConfig,
-) -> Rc<garcon_ledger::migration::LedgerMigration> {
-    use garcon_ledger::migration::{LedgerMigration, LedgerMigrationOptions, LedgerMigrationPorts};
-    let registry = chats.registry();
-    let coordinator = chats.execution.runtime.coordinator.clone();
-    let agents = chats.execution.runtime.registry.clone();
-    LedgerMigration::start(
-        &chats.execution.start_commands.transcript_store,
-        LedgerMigrationPorts {
-            chat_exists: Rc::new(move |chat_id| registry.has_chat(chat_id)),
-            chat_busy: Rc::new(move |chat_id| coordinator.owns_execution(chat_id)),
-            has_live_turns: Rc::new(move || !agents.get_running_chat_ids_snapshot().is_empty()),
-        },
-        LedgerMigrationOptions {
-            startup_delay: config.ledger_migration_delay,
-            ..Default::default()
-        },
-    )
 }

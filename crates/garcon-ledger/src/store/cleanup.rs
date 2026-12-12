@@ -13,7 +13,7 @@ use garcon_base::{
     private_file,
 };
 
-use crate::{directories::is_chat_directory_name, sqlite_operations::LedgerResult};
+use crate::{directories::is_chat_directory_name, fault_points, sqlite_operations::LedgerResult};
 
 use super::{
     LOGGER, LedgerKey, TranscriptLedgerStore,

@@ -107,6 +107,8 @@ type BindBrowser =
 
 mod handles;
 mod shutdown;
+mod stages;
+mod store_bootstrap;
 
 use shutdown::record_error;
 #[cfg(test)]

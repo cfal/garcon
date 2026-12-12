@@ -421,7 +421,7 @@ impl<'a> ViewRows<'a> {
             .map_err(as_error)?;
         let payload = BlockPayload {
             payload,
-            view_id: self.view_id,
+            db: self.db,
         };
         open_block_kind_from(block.extent, payload).map_err(|error| match error {
             BlockError::Read(error) => block_read_error(error),
@@ -443,12 +443,14 @@ impl<'a> ViewRows<'a> {
 
 struct BlockPayload<'a> {
     payload: Blob<'a>,
-    view_id: &'a str,
+    db: &'a Connection,
 }
 
 impl io::Read for BlockPayload<'_> {
     fn read(&mut self, bytes: &mut [u8]) -> io::Result<usize> {
-        if test_fault::reach_blocking(fault_points::BLOCK_BLOB_READ, self.view_id) == Reached::Fail
+        if test_fault::reach_blocking_with(fault_points::BLOCK_BLOB_READ, || {
+            self.db.path().unwrap_or_default()
+        }) == Reached::Fail
         {
             return Err(io::Error::other(rusqlite::Error::SqliteFailure(
                 ffi::Error::new(ffi::SQLITE_IOERR_READ),

@@ -158,7 +158,7 @@ async fn seeded_legacy(
 }
 
 #[tokio::test]
-async fn page_and_anchor_reads_never_observe_an_unlinked_ledger_around_cutover() {
+async fn page_anchor_and_snapshot_reads_wait_for_cutover() {
     LocalSet::new()
         .run_until(async {
             let root = tempfile::tempdir().unwrap();
@@ -206,11 +206,28 @@ async fn page_and_anchor_reads_never_observe_an_unlinked_ledger_around_cutover()
                         .unwrap()
                 })
             };
-            settle_pending(&[&|| page.is_finished(), &|| anchor.is_finished()]).await;
+            let snapshot = {
+                let reader = reader.clone();
+                tokio::task::spawn_local(async move {
+                    reader
+                        .with_stored_snapshot(CHAT, |snapshot| std::future::ready(Ok(snapshot)), None)
+                        .await
+                        .unwrap()
+                })
+            };
+            settle_pending(&[
+                &|| page.is_finished(),
+                &|| anchor.is_finished(),
+                &|| snapshot.is_finished(),
+            ])
+            .await;
             assert!(legacy_path(&store, CHAT).is_file());
             gate.release.notify_one();
             let page = timeout(WAIT, page).await.unwrap().unwrap();
             timeout(WAIT, anchor).await.unwrap().unwrap();
+            let snapshot = timeout(WAIT, snapshot).await.unwrap().unwrap();
+            assert_eq!(snapshot.transcript_view_id, view.view_id);
+            assert_eq!(snapshot.rows, rows);
             assert_eq!(
                 serde_json::to_value(&page).unwrap(),
                 serde_json::to_value(&before).unwrap()

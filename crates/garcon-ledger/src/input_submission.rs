@@ -32,8 +32,7 @@ pub fn read_submission(
     view_id: &TranscriptViewId,
     client_message_id: &str,
 ) -> LedgerResult<Option<LedgerRow>> {
-    let db = database.db;
-    run_query(|| -> LedgerResult<_> {
+    run_query(database.db, |db| -> LedgerResult<_> {
         if database.format == LedgerFormat::V4 {
             let stored = lookup_row(db, view_id.as_str(), |seq| {
                 submission_ordinal(db, seq, client_message_id)

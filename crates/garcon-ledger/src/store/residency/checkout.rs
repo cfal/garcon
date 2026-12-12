@@ -25,6 +25,7 @@ pub(in crate::store) enum CheckoutReason {
     Delete,
     HandoffFull,
     StageBatch,
+    Maintain,
     Migrate,
 }
 

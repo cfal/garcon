@@ -275,10 +275,9 @@ async fn tlv5_test_06_seeded_ledger_model_matches_append_page_replay_snapshot_an
                         cleanup.await.unwrap();
                     }
                     for chat in CHATS {
-                        let key = store.capture_chat_key(chat).unwrap();
-                        let pin = store.probe_existing_pinned(&key).await.unwrap().unwrap();
-                        drop(pin);
-                        store.close_chat_for_test(chat).await.unwrap();
+                        store.close_chat_for_test(chat).await.unwrap_or_else(|error| {
+                            panic!("{case}: closing {chat} failed: {error:?}")
+                        });
                     }
                 }
                 _ => {}

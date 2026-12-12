@@ -184,10 +184,7 @@ fn recreates_a_version_11_index_as_an_empty_version_12_index_on_open() {
     assert!(file_contains(&path, "Quartz retained but failed"));
     let opened = open_search_database(&path).unwrap();
     assert!(opened.recreated);
-    assert_eq!(
-        rows(&opened.db, "PRAGMA user_version"),
-        [[json!(TRANSCRIPT_SEARCH_SCHEMA_VERSION)]]
-    );
+    assert_eq!(rows(&opened.db, "PRAGMA user_version"), [[json!(12)]]);
     assert!(list_chat_states(&opened.db).unwrap().is_empty());
     assert_eq!(count(&opened.db, "SELECT COUNT(*) FROM search_chunks"), 0);
     assert_eq!(

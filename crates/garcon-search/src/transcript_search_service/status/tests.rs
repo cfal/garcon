@@ -23,7 +23,7 @@ use crate::{
     transcript_search_service::{
         SearchFrameSource, TranscriptSearchServiceOptions, TranscriptSearchSyncFrame,
         TranscriptSearchSyncRequest,
-        tests::{Logs, directory, eventually, row, search_request, service, sync_request},
+        tests::{SearchLogs, directory, eventually, row, search_request, service, sync_request},
     },
     worker_protocol::WorkerFailure,
     worker_supervisor::{Command, SearchWorker, WorkerSlot},
@@ -1009,7 +1009,7 @@ fn marker_frames(body: &str) -> Vec<TranscriptSearchSyncFrame> {
 
 async fn ready_corrupt_service(
     dir: &tempfile::TempDir,
-    logs: Rc<Logs>,
+    logs: Rc<RecordingLogger>,
 ) -> Rc<TranscriptSearchService> {
     let mut service = service(dir.path(), logs);
     Rc::get_mut(&mut service).unwrap().index_removal = refuse_removal;
@@ -1035,9 +1035,14 @@ async fn ready_corrupt_service(
 
 async fn assert_degraded_across_failed_recreations(
     service: &Rc<TranscriptSearchService>,
-    logs: &Logs,
+    logs: &RecordingLogger,
 ) {
-    eventually(|| logs.has_code("SEARCH_INDEX_RECREATE_FAILED")).await;
+    eventually(|| {
+        logs.codes()
+            .iter()
+            .any(|code| code == "SEARCH_INDEX_RECREATE_FAILED")
+    })
+    .await;
     for _ in 0..6 {
         let status = service.status();
         assert_eq!(status.phase, TranscriptSearchPhase::Degraded);
@@ -1053,7 +1058,7 @@ async fn a_corrupt_query_during_a_count_retry_publishes_degraded_across_failed_r
     LocalSet::new()
         .run_until(async {
             let dir = directory();
-            let logs = Rc::new(Logs::default());
+            let logs = Rc::new(RecordingLogger::default());
             let service = ready_corrupt_service(&dir, logs.clone()).await;
             service.status.borrow_mut().counts_dirty = true;
             service.schedule_retry();
@@ -1074,7 +1079,7 @@ async fn a_corrupt_view_replacement_publishes_degraded_without_its_job_across_fa
     LocalSet::new()
         .run_until(async {
             let dir = directory();
-            let logs = Rc::new(Logs::default());
+            let logs = Rc::new(RecordingLogger::default());
             let service = ready_corrupt_service(&dir, logs.clone()).await;
             let mut replacement =
                 sync_request(CORRUPT_CHAT, 1, marker_frames("Synthetic replacement."));

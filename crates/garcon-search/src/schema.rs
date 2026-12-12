@@ -16,9 +16,9 @@ pub use crate::rows::SEARCH_TIMESTAMP_MAX_BYTES;
 
 pub(crate) use chunk_body::{CHUNK_BODY_INVALID, ChunkBodyDecoder, ChunkBodyEncoder};
 
-pub const TRANSCRIPT_SEARCH_SCHEMA_VERSION: u32 = 12;
-pub const SEARCH_SCHEMA_INVALID: &str = "SEARCH_SCHEMA_INVALID";
-pub const SEARCH_INDEX_CORRUPT: &str = "SEARCH_INDEX_CORRUPT";
+pub(crate) const TRANSCRIPT_SEARCH_SCHEMA_VERSION: u32 = 12;
+pub(crate) const SEARCH_SCHEMA_INVALID: &str = "SEARCH_SCHEMA_INVALID";
+pub(crate) const SEARCH_INDEX_CORRUPT: &str = "SEARCH_INDEX_CORRUPT";
 pub const SEARCH_INGEST_TXN_MAX_ROWS: usize = 256;
 pub const SEARCH_INGEST_TXN_MAX_BYTES: usize = 1_048_576;
 pub const SEARCH_INGEST_ROW_MAX_BYTES: usize = 1_048_576;

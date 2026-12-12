@@ -7,7 +7,7 @@ use crate::{
     codec::{StoredLedgerRow, decode_stored_ledger_row},
     connection_setup::LedgerSynchronous,
     contracts::{TranscriptView, TranscriptViewId, TranscriptViewStatus},
-    directories::chmod,
+    directories::prepare_v4_file,
     errors::LedgerError,
     file_stat::{RegularFileProbe, not_a_regular_file, probe_regular_file},
     sqlite_operations::{LedgerResult, as_error, bind_ordinal, run_transaction},
@@ -38,9 +38,10 @@ impl LedgerV4BulkWriter {
             }
             RegularFileProbe::NotRegular => return Err(not_a_regular_file().into()),
         }
-        let text_path = path
-            .to_str()
-            .ok_or_else(|| LedgerError::Schema("Bulk ledger path is not valid UTF-8".into()))?;
+        if path.to_str().is_none() {
+            return Err(LedgerError::Schema("Bulk ledger path is not valid UTF-8".into()).into());
+        }
+        prepare_v4_file(path, true)?;
         let db = Connection::open(path).map_err(as_error)?;
         db.busy_timeout(BULK_BUSY_TIMEOUT).map_err(as_error)?;
         schema::prepare_new_file(&db).map_err(as_error)?;
@@ -54,7 +55,6 @@ impl LedgerV4BulkWriter {
         })
         .map_err(as_error)?;
         schema::create_schema(&db)?;
-        chmod(text_path, 0o600)?;
         Ok(Self {
             db,
             encoder: BlockEncoder::new()?,

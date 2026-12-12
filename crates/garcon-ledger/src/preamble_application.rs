@@ -3,7 +3,7 @@ use garcon_contract::{
     preambles::{PendingPreambleBoundary, Preamble, render_preamble_content},
     template_tokens::runtime_template_values,
 };
-use garcon_js::{InvalidTimeValue, date_parse::date_parse};
+use garcon_js::{InvalidTimeValue, parse_iso_timestamp};
 use rusqlite::{OptionalExtension, params};
 
 use crate::{
@@ -24,7 +24,7 @@ pub(crate) struct PreparedPreambleInput {
     pub provider_prefix: String,
 }
 
-pub fn has_preamble_boundary_proof(
+pub(crate) fn has_preamble_boundary_proof(
     database: LedgerDatabase<'_>,
     view_id: &TranscriptViewId,
     boundary: &PendingPreambleBoundary,

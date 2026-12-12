@@ -548,7 +548,7 @@ fn recreates_a_stale_or_malformed_derived_file() {
             .db
             .pragma_query_value(None, "user_version", |row| row.get::<_, u32>(0))
             .unwrap(),
-        TRANSCRIPT_SEARCH_SCHEMA_VERSION
+        12
     );
     assert!(
         rows(

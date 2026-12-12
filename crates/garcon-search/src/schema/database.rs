@@ -288,7 +288,7 @@ pub fn open_search_database(db_path: &Path) -> SearchSchemaResult<SearchDatabase
 }
 
 pub fn open_or_create_search_database(db_path: &Path) -> SearchSchemaResult<SearchDatabase> {
-    let mut directory = fs::DirBuilder::new();
+    let mut directory = private_file::directory_builder();
     directory.recursive(true);
     let parent = db_path
         .parent()

@@ -206,7 +206,7 @@ enum Readers {
 struct Recreation {
     _dir: tempfile::TempDir,
     service: Rc<TranscriptSearchService>,
-    logs: Rc<Logs>,
+    logs: Rc<RecordingLogger>,
     signal: CancellationToken,
     resyncs: Rc<Cell<usize>>,
     before: PathBuf,
@@ -238,7 +238,7 @@ async fn corrupt_index_removing_with(
     removal: fn(&Path) -> std::io::Result<()>,
 ) -> Recreation {
     let dir = directory();
-    let logs = Rc::new(Logs::default());
+    let logs = Rc::new(RecordingLogger::default());
     let mut service = service(dir.path(), logs.clone());
     Rc::get_mut(&mut service).unwrap().index_removal = removal;
     let mut held = None;
@@ -347,8 +347,7 @@ impl Recreation {
 
     fn recreation_failed(&self) -> bool {
         self.logs
-            .0
-            .borrow()
+            .codes()
             .iter()
             .any(|code| code == "SEARCH_INDEX_RECREATE_FAILED")
     }
@@ -774,7 +773,7 @@ async fn a_dropped_enable_cannot_remove_index_files_after_close_returns() {
     LocalSet::new()
         .run_until(async {
             let dir = directory();
-            let mut service = service(dir.path(), Rc::new(Logs::default()));
+            let mut service = service(dir.path(), Rc::new(RecordingLogger::default()));
             Rc::get_mut(&mut service).unwrap().index_removal = controlled_removal;
             std::fs::create_dir_all(&service.search_directory).unwrap();
             std::fs::write(&service.db_path, b"not a search index").unwrap();
@@ -907,7 +906,7 @@ async fn an_enable_dropped_at_any_point_leaves_no_unsupervised_worker() {
                 for polls in 0..=MAX_DROP_POINTS {
                     assert!(polls < MAX_DROP_POINTS, "enable never completed");
                     let dir = directory();
-                    let service = service(dir.path(), Rc::new(Logs::default()));
+                    let service = service(dir.path(), Rc::new(RecordingLogger::default()));
                     let garbage: &[u8] = b"not a search index";
                     if invalid_file {
                         std::fs::create_dir_all(&service.search_directory).unwrap();
@@ -1213,7 +1212,7 @@ fn a_dropped_enable_cannot_create_the_index_directory_after_close_returns() {
         .unwrap();
     runtime.block_on(LocalSet::new().run_until(async {
         let dir = directory();
-        let service = service(dir.path(), Rc::new(Logs::default()));
+        let service = service(dir.path(), Rc::new(RecordingLogger::default()));
         let (occupied, release) = std::sync::mpsc::channel::<()>();
         let (holding, held) = oneshot::channel();
         let blocker = tokio::task::spawn_blocking(move || {

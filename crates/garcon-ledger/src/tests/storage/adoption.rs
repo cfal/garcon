@@ -12,6 +12,7 @@ use crate::{
         TranscriptSessionCache,
     },
     contracts::{LedgerNoticeDetail, LedgerRow, LedgerRowData, TranscriptView, transcript_view_id},
+    directories::V4_LEDGER_FILENAME,
     errors::{LedgerError, safe_fence_diagnostic},
     imported_drafts::{ImportedRow, imported_drafts},
     sqlite_operations::LedgerResult,
@@ -443,6 +444,37 @@ async fn until_held(
 
 #[cfg(feature = "test-support")]
 #[tokio::test]
+async fn concurrent_first_opens_seed_one_view_and_notify_once() {
+    if !in_held_storage_child("concurrent_first_opens_seed_one_view_and_notify_once").await {
+        return;
+    }
+    LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let f = fixture(root.path());
+            let mut hold = f.store.hold_next_cold_open_for_test(CHAT).unwrap();
+            let mut first = Box::pin(f.ensure(CHAT, None));
+            until_held(&mut first, &mut hold).await;
+            let mut second = Box::pin(f.ensure(CHAT, None));
+            assert!(futures::poll!(second.as_mut()).is_pending());
+            assert!(f.store.existing_current_view(CHAT).unwrap().is_none());
+            hold.release();
+            let (first, second) = tokio::time::timeout(std::time::Duration::from_secs(10), async {
+                tokio::join!(first, second)
+            })
+            .await
+            .unwrap();
+            let view = first.unwrap();
+            assert_eq!(second.unwrap(), view);
+            assert_eq!(f.ensure(CHAT, None).await.unwrap(), view);
+            assert_eq!(f.adopted.get(), 1);
+            assert_eq!(f.store.existing_current_view(CHAT).unwrap(), Some(view));
+        })
+        .await;
+}
+
+#[cfg(feature = "test-support")]
+#[tokio::test]
 async fn managed_adoption_held_in_seeding_cannot_seed_notify_or_repair_a_same_id_successor() {
     LocalSet::new()
         .run_until(async {
@@ -533,7 +565,7 @@ async fn does_not_recreate_a_ledger_deleted_just_after_the_final_ownership_check
                     .unwrap();
             let mut hold = crate::storage_gate::hold_io_for_test(
                 crate::storage_gate::IoKind::BulkStage,
-                Path::new(&ledgers).join(CHAT).join("ledger.sqlite"),
+                Path::new(&ledgers).join(CHAT).join(V4_LEDGER_FILENAME),
             )
             .unwrap();
             let mut seeding = Box::pin(f.ensure(CHAT, None));
@@ -561,7 +593,7 @@ async fn genesis_rechecks_ownership_before_creating_a_view() {
             let f = fixture(root.path());
             f.registry
                 .reassign_once_seeding
-                .replace(Some(root.path().join(CHAT).join("ledger.sqlite")));
+                .replace(Some(root.path().join(CHAT).join(V4_LEDGER_FILENAME)));
             let error = f.ensure(CHAT, None).await.unwrap_err();
             assert_eq!(
                 error.to_string(),
@@ -572,115 +604,6 @@ async fn genesis_rechecks_ownership_before_creating_a_view() {
             assert_eq!(f.adopted.get(), 0);
             assert!(f.ensure(CHAT, None).await.is_ok());
         })
-        .await;
-}
-
-#[tokio::test]
-async fn runs_lazy_adoption_only_once_under_concurrent_first_opens() {
-    LocalSet::new()
-        .run_until(async {
-            let root = tempfile::tempdir().unwrap();
-            let f = fixture(root.path(), false);
-            let (release, gate) = oneshot::channel();
-            f.frozen.hold_next.replace(Some(gate));
-            let mut first = std::pin::pin!(f.ensure(CHAT, None));
-            while f.frozen.calls.get() == 0 {
-                assert!(futures::poll!(first.as_mut()).is_pending());
-                tokio::task::yield_now().await;
-            }
-            let mut second = std::pin::pin!(f.ensure(CHAT, None));
-            assert!(futures::poll!(second.as_mut()).is_pending());
-            assert_eq!(f.frozen.calls.get(), 1);
-            assert_eq!(f.integrations.history.calls.get(), 0);
-            assert!(f.store.existing_current_view(CHAT).unwrap().is_none());
-            release.send(()).unwrap();
-
-            let adopted = first.await.unwrap();
-            assert_eq!(second.await.unwrap(), adopted);
-            assert_eq!(f.ensure(CHAT, None).await.unwrap(), adopted);
-            assert_eq!(f.frozen.calls.get(), 1);
-            assert_eq!(f.integrations.history.calls.get(), 1);
-            assert_eq!(f.adopted.get(), 1);
-        })
-        .await;
-}
-
-#[tokio::test]
-async fn does_not_recreate_a_deleted_ledger_when_a_queued_adoption_acquires_the_lock() {
-    LocalSet::new()
-        .run_until(async {
-            let root = tempfile::tempdir().unwrap();
-            let f = fixture(root.path(), false);
-            let (release, gate) = oneshot::channel();
-            f.frozen.hold_next.replace(Some(gate));
-            let mut first = std::pin::pin!(f.ensure(CHAT, None));
-            while f.frozen.calls.get() == 0 {
-                assert!(futures::poll!(first.as_mut()).is_pending());
-                tokio::task::yield_now().await;
-            }
-            let mut queued = std::pin::pin!(f.ensure(CHAT, None));
-            assert!(futures::poll!(queued.as_mut()).is_pending());
-            assert_eq!(f.frozen.calls.get(), 1);
-
-            f.registry.removed.set(true);
-            f.store.delete_chat_for_test(CHAT).await.unwrap();
-            release.send(()).unwrap();
-            assert_eq!(
-                first.await.unwrap_err().to_string(),
-                format!("Chat ownership changed while adopting {CHAT}")
-            );
-            assert_eq!(
-                queued.await.unwrap_err().to_string(),
-                format!("Chat ownership changed while adopting {CHAT}")
-            );
-            assert_eq!(f.frozen.calls.get(), 1);
-            assert_eq!(f.adopted.get(), 0);
-            assert!(!root.path().join(CHAT).exists());
-        })
-        .await;
-}
-
-#[tokio::test]
-async fn does_not_recreate_a_ledger_deleted_just_after_the_final_ownership_check() {
-    LocalSet::new()
-        .run_until(async {
-    let root = tempfile::tempdir().unwrap();
-    let f = fixture(root.path(), false);
-    f.frozen.extra_rows.set(501);
-    let mut adoption = std::pin::pin!(f.ensure(CHAT, None));
-    poll_fn(|context| {
-        assert!(adoption.as_mut().poll(context).is_pending());
-        let path = root.path().join(CHAT).join("ledger-v4.sqlite");
-        if !path.exists() {
-            return Poll::Pending;
-        }
-        let db = rusqlite::Connection::open(path).unwrap();
-        let staged: i64 = db.query_row(
-            "SELECT (SELECT count(*) FROM transcript_rows r
-                     JOIN transcript_views v ON v.view_seq = (r.id >> 32) WHERE v.status = 'staging')
-              + (SELECT coalesce(sum(b.end_ordinal - (b.id & 4294967295) + 1), 0) FROM transcript_blocks b
-                 JOIN transcript_views v ON v.view_seq = (b.id >> 32) WHERE v.status = 'staging')",
-            [], |row| row.get(0)).unwrap();
-        if staged == 0 {
-            return Poll::Pending;
-        }
-        assert!(f.registry.lookups.get() >= 3);
-        assert_eq!(staged, 500);
-        assert!(f.store.existing_current_view(CHAT).unwrap().is_none());
-        Poll::Ready(())
-    }).await;
-
-    f.registry.removed.set(true);
-    let (deleted, error) = tokio::join!(f.store.delete_chat_for_test(CHAT), adoption);
-    deleted.unwrap();
-    let error = error.unwrap_err();
-    assert!(!root.path().join(CHAT).exists());
-    assert_eq!(
-        error.to_string(),
-        format!("Chat ownership changed while adopting {CHAT}")
-    );
-    assert_eq!(f.adopted.get(), 0);
-})
         .await;
 }
 
@@ -708,7 +631,7 @@ async fn tlv5_l11_02_corrupt_open_never_seeds_or_rewrites_the_file() {
             let f = fixture(root.path());
             let directory = root.path().join(CHAT);
             std::fs::create_dir(&directory).unwrap();
-            let path = directory.join("ledger-v4.sqlite");
+            let path = directory.join(V4_LEDGER_FILENAME);
             let corrupt = b"not a SQLite database";
             std::fs::write(&path, corrupt).unwrap();
 

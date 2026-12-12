@@ -1,5 +1,7 @@
 use crate::{
-    anchor_page::{AnchorScanInput, AnchorScanProgress, read_anchor_batch, read_anchor_page},
+    anchor_page::{
+        AnchorScanInput, AnchorScanProgress, read_anchor_batch, read_anchor_page_in_steps,
+    },
     connection_entry::LedgerDatabase,
     contracts::{LedgerRowData, LedgerRowDraft, RunOrigin, RunOutcome, transcript_view_id},
     directories::LedgerFormat,
@@ -145,10 +147,11 @@ fn dispatch(function: &str, args: &[Value]) -> Result<Value, CaseError> {
                 .build()
                 .unwrap();
             let page = runtime
-                .block_on(read_anchor_page(
+                .block_on(read_anchor_page_in_steps(
                     &input,
                     |progress, due| read_anchor_batch(database, &view, &input, progress, due),
                     || Ok(()),
+                    EventLoopSteps::new("ledger anchor page"),
                 ))
                 .map_err(error_case)?;
             serialize(page)

@@ -1,9 +1,10 @@
-use std::{path::Path, time::Duration};
+use std::path::Path;
 
 use rusqlite::{Connection, params};
 
 use crate::{
     blocks::{BLOCK_MAX_ROWS, BlockEncoder, BlockRow, BlockRowRef, encoded_row_bytes, plan_blocks},
+    connection_setup::try_truncate_wal,
     errors::LedgerError,
     sqlite_operations::{LedgerResult, as_error, non_negative_integer},
 };
@@ -220,11 +221,7 @@ pub(crate) fn truncate_large_wal(db: &Connection, ledger: &Path) -> LedgerResult
     if std::fs::metadata(&wal).map_or(0, |metadata| metadata.len()) <= WAL_TRUNCATE_BYTES {
         return Ok(false);
     }
-    db.busy_timeout(Duration::ZERO).map_err(as_error)?;
-    let busy: i64 = db
-        .query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |row| row.get(0))
-        .map_err(as_error)?;
-    Ok(busy == 0)
+    try_truncate_wal(db).map_err(as_error)
 }
 
 pub(crate) fn incremental_vacuum(db: &Connection, pages: u64) -> LedgerResult<()> {

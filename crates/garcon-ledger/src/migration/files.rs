@@ -6,7 +6,7 @@ use std::{
     time::{Instant, SystemTime},
 };
 
-use garcon_base::log::Logger;
+use garcon_base::{log::Logger, private_file};
 use sha2::{Digest, Sha256};
 
 use crate::directories::{
@@ -221,7 +221,7 @@ pub fn sqlite_sidecars(database: &Path) -> [PathBuf; 3] {
 
 pub fn fingerprint(path: &Path) -> io::Result<Option<FileFingerprint>> {
     match fs::symlink_metadata(path) {
-        Ok(metadata) if metadata.is_file() => Ok(Some(FileFingerprint {
+        Ok(metadata) if private_file::is_regular_file(&metadata) => Ok(Some(FileFingerprint {
             identity: FileIdentity::of(path, &metadata)?,
             size: metadata.len(),
             modified: metadata.modified().ok(),
@@ -301,14 +301,11 @@ fn hash_chunks(
 }
 
 pub fn create_exclusive(path: &Path) -> io::Result<()> {
-    let mut options = fs::OpenOptions::new();
-    options.write(true).create_new(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        options.mode(0o600);
-    }
-    options.open(path).map(drop)
+    private_file::file_options()
+        .write(true)
+        .create_new(true)
+        .open(path)
+        .map(drop)
 }
 
 pub fn sync_file(path: &Path) -> io::Result<()> {

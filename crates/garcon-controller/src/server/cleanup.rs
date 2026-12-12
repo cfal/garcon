@@ -12,6 +12,7 @@ use garcon_base::{
     timer_resolution::HighResolutionTimerGuard,
 };
 use garcon_http::{cli_listener::CloseError, routes::auth::AuthRoutes, ws::ExecutorSockets};
+use garcon_interface::resources::ExecutorResult;
 use garcon_ledger::{migration::LedgerMigration, service::TranscriptLedgerService};
 use garcon_stores::{
     chat_canvas::store::CanvasStore, executors::config_store::ExecutorConfigStore,
@@ -28,8 +29,10 @@ use super::{
     local_executor::{LocalExecutorNotReaped, LocalExecutorSupervisor},
 };
 use crate::{
-    chat_surface::StartedChatSurface, scheduled_prompts::ScheduledPrompts,
-    search::controller::TranscriptSearchController, workspace_features::WorkspaceFeatures,
+    chat_surface::{QuiescedChatSurface, StartedChatSurface},
+    scheduled_prompts::ScheduledPrompts,
+    search::controller::TranscriptSearchController,
+    workspace_features::WorkspaceFeatures,
     workspace_lease::ControllerLease,
 };
 
@@ -66,6 +69,7 @@ pub(super) struct ControllerResources {
     pub shutdown_timeout: Option<Duration>,
     pub shutdown_phases: Option<super::ShutdownPhases>,
     pub(super) ledger_retirement: Option<LedgerRetirement>,
+    pub(super) search_retirement: Option<SearchRetirement>,
     #[cfg(test)]
     pub test: super::ControllerTestHooks,
     pub(super) timer_resolution: Option<Rc<HighResolutionTimerGuard>>,
@@ -194,6 +198,15 @@ impl SearchRetirement {
         lease: Rc<ControllerLease>,
         ledger_retired: oneshot::Receiver<()>,
     ) -> Self {
+        Self::with_drain_deadline(index, lease, ledger_retired, SHUTDOWN_TIMEOUT)
+    }
+
+    pub(super) fn with_drain_deadline(
+        index: Rc<TranscriptSearchController>,
+        lease: Rc<ControllerLease>,
+        ledger_retired: oneshot::Receiver<()>,
+        drain_deadline: Duration,
+    ) -> Self {
         let mut custody = SearchCustody {
             index,
             lease,
@@ -203,8 +216,7 @@ impl SearchRetirement {
         let (request, start) = oneshot::channel::<()>();
         let task = tokio::task::spawn_local(async move {
             let _ = start.await;
-            let _ = ledger_retired.await;
-            custody.release().await
+            custody.release(ledger_retired).await
         });
         Self { request, task }
     }
@@ -218,8 +230,12 @@ impl SearchRetirement {
 }
 
 impl SearchCustody {
-    async fn release(&mut self) -> Result<(), SearchIndexNotReleased> {
+    async fn release(
+        &mut self,
+        ledger_retired: oneshot::Receiver<()>,
+    ) -> Result<(), SearchIndexNotReleased> {
         let drained = self.index.drain(self.drain_deadline).await;
+        let _ = ledger_retired.await;
         let released = match self.index.release_index().await {
             Ok(()) => Ok(()),
             Err(_) => self.index.release_index().await,
@@ -257,17 +273,7 @@ impl ControllerResources {
         tokio::task::spawn_local(async move {
             let _timer_resolution = self.timer_resolution.take();
             let result = self.close(listener, cli_listener, logger.as_ref()).await;
-            if result.as_ref().is_err_and(|error| {
-                error.is::<LedgerNotDrained>()
-                    || error.is::<LocalExecutorNotReaped>()
-                    || error.is::<SearchIndexNotReleased>()
-            }) {
-                return result;
-            }
-            let released = lease.release().await;
-            result?;
-            released?;
-            Ok(())
+            release(result, lease).await
         })
         .await?
     }
@@ -506,19 +512,32 @@ impl ControllerResources {
             tickets.close().await;
             sequence.closed("tickets");
         }
-        if let Some(retirement) = self.ledger_retirement.take() {
-            retirement.finish().await?;
+        sequence.settle().await;
+        DrainedResources {
+            chats: chats_result,
+            local_executor: local_executor_result,
+            listener: listener_result,
+            cli: cli_result,
         }
-        if let Some(retirement) = self.search_retirement.take() {
-            retirement.finish().await?;
-        }
-        local_executor_result?;
-        listener_result?;
-        if let Some(error) = drain_error {
-            return Err(error);
-        }
-        chats_result?;
-        cli_result??;
+    }
+
+    async fn retire(&mut self) -> Result<(), Box<dyn Error>> {
+        let (ledger, search) = tokio::join!(
+            async {
+                match self.ledger_retirement.take() {
+                    Some(retirement) => retirement.finish().await,
+                    None => Ok(()),
+                }
+            },
+            async {
+                match self.search_retirement.take() {
+                    Some(retirement) => retirement.finish().await,
+                    None => Ok(()),
+                }
+            },
+        );
+        ledger?;
+        search?;
         Ok(())
     }
 }
@@ -527,10 +546,11 @@ async fn release(
     result: Result<(), Box<dyn Error>>,
     lease: Rc<ControllerLease>,
 ) -> Result<(), Box<dyn Error>> {
-    if result
-        .as_ref()
-        .is_err_and(|error| error.is::<LedgerNotDrained>() || error.is::<LocalExecutorNotReaped>())
-    {
+    if result.as_ref().is_err_and(|error| {
+        error.is::<LedgerNotDrained>()
+            || error.is::<LocalExecutorNotReaped>()
+            || error.is::<SearchIndexNotReleased>()
+    }) {
         return result;
     }
     let released = lease.release().await;

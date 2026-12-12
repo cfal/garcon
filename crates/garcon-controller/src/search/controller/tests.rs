@@ -10,6 +10,8 @@ use garcon_contract::{
 };
 use garcon_ledger::{
     contracts::{LedgerCliRowNoticeDetail, LedgerNoticeDetail, LedgerRowDraft, transcript_view_id},
+    directories::V4_LEDGER_FILENAME,
+    fault_points::BLOCK_BLOB_READ,
     store::{InitializeViewInput, TranscriptLedgerStoreOptions},
 };
 use serde::Deserialize;
@@ -221,17 +223,15 @@ async fn a_transient_ledger_probe_logs_the_sqlite_code_without_fencing_search() 
             let logger = Rc::new(IndexWarnings::default());
             let chat = "1111111111111123";
             let f = Fixture::with_logger(tempfile::tempdir().unwrap(), &[chat], logger.clone());
-            let view = seed(
+            seed(
                 &f.store,
                 chat,
                 &vec![message("syntheticmarker"); garcon_ledger::blocks::BLOCK_MAX_ROWS],
             )
             .await;
             f.store.close_chat_for_test(chat).await.unwrap();
-            let mut fault = test_fault::fail(
-                garcon_ledger::fault_points::BLOCK_BLOB_READ,
-                view.view_id.as_str(),
-            );
+            let database = f.store.ledger_directory_for_test(chat).join(V4_LEDGER_FILENAME);
+            let mut fault = test_fault::fail(BLOCK_BLOB_READ, &database);
             f.controller.initialize(true).await.unwrap();
             tokio::time::timeout(CLOSE_TIMEOUT, fault.entered())
                 .await

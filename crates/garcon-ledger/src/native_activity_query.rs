@@ -8,7 +8,7 @@ use crate::{
     sqlite_operations::{LedgerResult, bind_ordinal, non_negative_integer, run_query},
 };
 
-pub fn read_provider_activity_watermark(
+pub(crate) fn read_provider_activity_watermark(
     database: LedgerDatabase<'_>,
     view_id: &TranscriptViewId,
     content_start_ordinal: u64,
@@ -20,7 +20,7 @@ pub fn read_provider_activity_watermark(
             None => Ok(None),
         };
     }
-    run_query(|| {
+    run_query(db, |db| {
         db.prepare_cached(
             "
     SELECT ordinal, at

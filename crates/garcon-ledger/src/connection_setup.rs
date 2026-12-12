@@ -1,6 +1,7 @@
 use std::{
     collections::HashSet,
     panic::{AssertUnwindSafe, catch_unwind},
+    path::Path,
     sync::LazyLock,
     time::Instant,
 };
@@ -90,7 +91,7 @@ pub fn open_connection(
 }
 
 pub(crate) trait OpenObserver {
-    fn around_journal_mode(
+    fn around_open_io(
         &mut self,
         db: &Connection,
         run: impl FnOnce() -> rusqlite::Result<()>,
@@ -105,7 +106,7 @@ pub(crate) struct ShippingObserver {
 }
 
 impl OpenObserver for ShippingObserver {
-    fn around_journal_mode(
+    fn around_open_io(
         &mut self,
         db: &Connection,
         run: impl FnOnce() -> rusqlite::Result<()>,
@@ -202,24 +203,42 @@ fn open_connection_timed(
         let file = resolve_ledger_file(&directory)?;
         Ok::<_, Box<dyn std::error::Error>>((directory, file))
     })?;
-    let database_path = file.path;
+    let file = if file.format == LedgerFormat::V4 {
+        timings.measure("permissions", || {
+            prepare_v4_file(std::path::Path::new(&file.path), !file.existed)?;
+            resolve_ledger_file(&directory)
+        })?
+    } else {
+        file
+    };
+    let database_path = Path::new(&file.path);
     let flags = match file.format {
         LedgerFormat::Legacy => OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
         LedgerFormat::V4 => OpenFlags::default(),
     };
-    let mut db = open_serving_database(&database_path, flags, timings)?;
+    let mut db = timings.measure("sqliteOpen", || open_tracked_database(database_path, flags))?;
     match (file.format, file.existed) {
         (LedgerFormat::Legacy, _) => {
-            let version = read_legacy_version(&db, timings)?;
+            timings
+                .measure("busyTimeout", || {
+                    observer.around_open_io(&db, || configure_read_only(&db))
+                })
+                .map_err(as_error)?;
+            let version = timings.measure("schema", || check_legacy_schema(&db))?;
             if version < LEGACY_LEDGER_SCHEMA_VERSION {
                 timings.measure("legacyProbeClose", || {
-                    db.close().map_err(|(_, error)| as_error(error))
+                    close_tracked_database(db).map_err(|(_, error)| as_error(error))
                 })?;
                 timings.measure("indexMigration", || {
-                    upgrade_legacy_indexes(&database_path, version)
+                    upgrade_legacy_indexes(database_path, version)
                 })?;
-                db = open_serving_database(&database_path, flags, timings)?;
-                if read_legacy_version(&db, timings)? != LEGACY_LEDGER_SCHEMA_VERSION {
+                db = timings.measure("sqliteOpen", || open_tracked_database(database_path, flags))?;
+                timings
+                    .measure("busyTimeout", || configure_read_only(&db))
+                    .map_err(as_error)?;
+                if timings.measure("schema", || check_legacy_schema(&db))?
+                    != LEGACY_LEDGER_SCHEMA_VERSION
+                {
                     return Err(LedgerError::Schema(
                         "Legacy transcript ledger index upgrade did not persist".into(),
                     )
@@ -248,9 +267,6 @@ fn open_connection_timed(
         timings.measure("stagingCleanup", || {
             clean_staging_views(&db, views, retained_staging_views)
         })?;
-    }
-    if file.format == LedgerFormat::V4 {
-        timings.measure("permissions", || chmod(&database_path, 0o600))?;
     }
     let database = LedgerDatabase {
         db: &db,
@@ -285,21 +301,13 @@ fn open_connection_timed(
     })
 }
 
-fn open_serving_database(
-    path: &str,
-    flags: OpenFlags,
-    timings: &mut OpenTimings<'_>,
-) -> LedgerResult<Connection> {
-    let db = timings
-        .measure("sqliteOpen", || {
-            #[cfg(feature = "test-support")]
-            {
-                crate::storage_gate::sqlite_open_started();
-                crate::storage_gate::sqlite_entry("open");
-            }
-            Connection::open_with_flags(path, flags)
-        })
-        .map_err(as_error)?;
+fn open_tracked_database(path: &Path, flags: OpenFlags) -> LedgerResult<Connection> {
+    #[cfg(feature = "test-support")]
+    {
+        crate::storage_gate::sqlite_open_started();
+        crate::storage_gate::sqlite_entry("open", path);
+    }
+    let db = Connection::open_with_flags(path, flags).map_err(as_error)?;
     #[cfg(feature = "test-support")]
     let db = {
         let mut db = db;
@@ -307,13 +315,6 @@ fn open_serving_database(
         db
     };
     Ok(db)
-}
-
-fn read_legacy_version(db: &Connection, timings: &mut OpenTimings<'_>) -> LedgerResult<i64> {
-    timings
-        .measure("busyTimeout", || configure_read_only(db))
-        .map_err(as_error)?;
-    timings.measure("schema", || check_legacy_schema(db))
 }
 
 pub(crate) const OFF_LOOP_BUSY_TIMEOUT: std::time::Duration =
@@ -354,7 +355,7 @@ fn configure_connection(
         .map_err(as_error)?;
     timings
         .measure("journalMode", || {
-            observer.around_journal_mode(db, || db.execute_batch("PRAGMA journal_mode = WAL"))
+            observer.around_open_io(db, || db.execute_batch("PRAGMA journal_mode = WAL"))
         })
         .map_err(as_error)?;
     timings
@@ -435,23 +436,25 @@ fn configure_read_only(db: &Connection) -> rusqlite::Result<()> {
         .map(|_| ())
 }
 
-pub(crate) fn open_legacy_writer(path: &std::path::Path) -> LedgerResult<Connection> {
+pub(crate) fn open_legacy_writer(path: &Path) -> LedgerResult<Connection> {
     private_file::repair_read_only(path)?;
     repair_sqlite_sidecars(path, &SQLITE_SIDECAR_SUFFIXES)?;
-    Connection::open_with_flags(
+    open_tracked_database(
         path,
         OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NO_MUTEX,
     )
-    .map_err(as_error)
 }
 
-fn upgrade_legacy_indexes(path: &str, version: i64) -> LedgerResult<()> {
-    let db = open_legacy_writer(std::path::Path::new(path))?;
-    db.busy_timeout(OFF_LOOP_BUSY_TIMEOUT).map_err(as_error)?;
-    db.set_db_config(DbConfig::SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE, true)
-        .map_err(as_error)?;
-    migrate_schema(&db, version)?;
-    db.close().map_err(|(_, error)| as_error(error))
+fn upgrade_legacy_indexes(path: &Path, version: i64) -> LedgerResult<()> {
+    let db = open_legacy_writer(path)?;
+    let upgraded = (|| {
+        db.busy_timeout(OFF_LOOP_BUSY_TIMEOUT).map_err(as_error)?;
+        db.set_db_config(DbConfig::SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE, true)
+            .map_err(as_error)?;
+        migrate_schema(&db, version)
+    })();
+    let closed = close_tracked_database(db).map_err(|(_, error)| as_error(error));
+    upgraded.and(closed)
 }
 
 pub(crate) fn migrate_schema(db: &Connection, version: i64) -> LedgerResult<()> {
@@ -664,8 +667,6 @@ pub(crate) fn close_connection_with_staging(
     entry: ConnectionEntry,
     staging: CloseStaging,
 ) -> ConnectionCloseAttempt {
-    #[cfg(feature = "test-support")]
-    crate::storage_gate::sqlite_close_started();
     let writable = entry.format == LedgerFormat::V4;
     if writable
         && matches!(staging, CloseStaging::DiscardAbandoned)
@@ -676,24 +677,23 @@ pub(crate) fn close_connection_with_staging(
             "Abandoned transcript view cleanup before close failed: {error}"
         ));
     }
-    #[cfg(feature = "test-support")]
-    crate::storage_gate::sqlite_entry(match staging {
-        CloseStaging::EvictIdle => "truncateCheckpoint",
-        CloseStaging::Preserve | CloseStaging::DiscardAbandoned => "passiveCheckpoint",
-    });
-    let checkpoint_failure = match staging {
-        CloseStaging::EvictIdle => try_truncate_wal(&entry.db).err(),
-        CloseStaging::Preserve | CloseStaging::DiscardAbandoned => entry
-            .db
-            .execute_batch("PRAGMA wal_checkpoint(PASSIVE)")
-            .err(),
+    let checkpoint_failure = if writable {
+        match staging {
+            CloseStaging::EvictIdle => try_truncate_wal(&entry.db).err(),
+            CloseStaging::Preserve | CloseStaging::DiscardAbandoned => {
+                #[cfg(feature = "test-support")]
+                crate::storage_gate::sqlite_db_entry("passiveCheckpoint", &entry.db);
+                entry
+                    .db
+                    .execute_batch("PRAGMA wal_checkpoint(PASSIVE)")
+                    .err()
+            }
+        }
+    } else {
+        None
     }
     .map(as_error);
-    #[cfg(feature = "test-support")]
-    let closed = crate::storage_gate::close_handle(entry.db).map_err(|failure| *failure);
-    #[cfg(not(feature = "test-support"))]
-    let closed = entry.db.close();
-    match closed {
+    match close_tracked_database(entry.db) {
         Ok(()) => ConnectionCloseAttempt::Closed { checkpoint_failure },
         Err((db, failure)) => ConnectionCloseAttempt::Failed {
             entry: Box::new(ConnectionEntry { db, ..entry }),
@@ -702,21 +702,22 @@ pub(crate) fn close_connection_with_staging(
     }
 }
 
-fn try_truncate_wal(db: &Connection) -> rusqlite::Result<bool> {
+pub(crate) fn try_truncate_wal(db: &Connection) -> rusqlite::Result<bool> {
     db.busy_timeout(std::time::Duration::ZERO)?;
+    #[cfg(feature = "test-support")]
+    crate::storage_gate::sqlite_db_entry("truncateCheckpoint", db);
     db.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |row| {
         row.get::<_, i64>(0)
     })
     .map(|busy| busy == 0)
 }
 
-#[cfg(feature = "test-support")]
-fn close_sqlite_handle(db: Connection) -> Result<(), Box<(Connection, rusqlite::Error)>> {
-    let receipt = crate::storage_gate::enter_io(crate::storage_gate::IoKind::PhysicalClose, &db);
-    crate::storage_gate::sqlite_entry("closeHandle");
-    let result = db.close();
-    if let Some(receipt) = receipt {
-        receipt.finish(result.is_ok());
+pub(crate) fn close_tracked_database(db: Connection) -> Result<(), (Connection, rusqlite::Error)> {
+    #[cfg(feature = "test-support")]
+    {
+        crate::storage_gate::sqlite_close_started();
+        crate::storage_gate::close_handle(db).map_err(|failure| *failure)
     }
-    result.map_err(Box::new)
+    #[cfg(not(feature = "test-support"))]
+    db.close()
 }

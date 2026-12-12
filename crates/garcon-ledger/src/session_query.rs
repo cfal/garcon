@@ -21,7 +21,7 @@ pub(crate) const CURRENT_SESSION_QUERY_SQL: &str = "
   ORDER BY ordinal DESC LIMIT 1
 ";
 
-pub fn find_current_session(
+pub(crate) fn find_current_session(
     database: LedgerDatabase<'_>,
     view: &TranscriptView,
 ) -> LedgerResult<Option<LedgerRow>> {

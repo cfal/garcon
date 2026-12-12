@@ -62,7 +62,7 @@ pub(crate) struct OpenTicket(u64);
     clippy::large_enum_variant,
     reason = "moved once per open or close and never stored, so boxing would only add an allocation"
 )]
-pub enum OpenOutcome {
+pub(crate) enum OpenOutcome {
     Opened(ConnectionEntry),
     Missing,
     ProbeFailed(ProbeFailure),
@@ -368,33 +368,13 @@ impl LedgerOpener {
         let wanted =
             permit.is_some() && !self.sealed.get() && installer.wants(flight.ticket, &flight.key);
         let outcome = if wanted {
-            #[cfg(test)]
-            self.probes.submitted();
-            #[cfg(feature = "test-support")]
-            {
-                use crate::storage_gate::{InlineIoKind, is_inline_io_armed};
-                use std::path::Path;
-
-                let directory =
-                    garcon_js::path::native::join(&[&request.root_directory, &request.chat_id]);
-                let path = crate::directories::resolve_ledger_file(&directory)
-                    .map(|file| file.path)
-                    .unwrap_or_else(|_| {
-                        crate::directories::ledger_file_path(
-                            &directory,
-                            crate::directories::LedgerFormat::V4,
-                        )
-                    });
-                if is_inline_io_armed(InlineIoKind::ColdOpen, Path::new(&path)) {
-                    request.run()
-                } else {
-                    tokio::task::spawn_blocking(move || request.run())
-                        .await
-                        .unwrap_or_else(OpenOutcome::lost)
-                }
-            }
-            #[cfg(not(feature = "test-support"))]
-            {
+            test_fault::reach_blocking(fault_points::OPEN_SUBMITTED, &request.root_directory);
+            let inline = test_fault::reach_blocking_with(fault_points::COLD_OPEN_INLINE, || {
+                garcon_js::path::native::join(&[&request.root_directory, &request.chat_id])
+            }) == Reached::Fail;
+            if inline {
+                request.run()
+            } else {
                 tokio::task::spawn_blocking(move || request.run())
                     .await
                     .unwrap_or_else(OpenOutcome::lost)

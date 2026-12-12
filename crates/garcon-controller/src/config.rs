@@ -19,6 +19,8 @@ const TRUST_PROXY: &str = "--trust-proxy";
 const DISABLE_AUTH: &str = "--disable-auth";
 const WITH_LOCAL_EXECUTOR: &str = "--with-local-executor";
 const WITHOUT_LOCAL_EXECUTOR: &str = "--without-local-executor";
+const LEDGER_MIGRATION_DELAY: &str = "GARCON_LEDGER_MIGRATION_DELAY_SECONDS";
+const MAX_LEDGER_MIGRATION_DELAY_SECONDS: u64 = 86_400;
 
 enum HelpFlag {
     Value(CliValueFlag),
@@ -338,9 +340,6 @@ enum CliValueFlag {
     ExecutorBinary,
 }
 
-const LEDGER_MIGRATION_DELAY: &str = "GARCON_LEDGER_MIGRATION_DELAY_SECONDS";
-const MAX_LEDGER_MIGRATION_DELAY_SECONDS: u64 = 86_400;
-
 fn ledger_migration_delay(environment: &ConfigEnvironment<'_>) -> Result<Duration, ConfigError> {
     let seconds = environment.non_negative_integer(
         LEDGER_MIGRATION_DELAY,
@@ -354,14 +353,6 @@ fn ledger_migration_delay(environment: &ConfigEnvironment<'_>) -> Result<Duratio
     }
     Ok(Duration::from_secs(seconds))
 }
-
-const BOOLEAN_FLAGS: [&str; 5] = [
-    "--help",
-    "--trust-proxy",
-    "--disable-auth",
-    "--with-local-executor",
-    "--without-local-executor",
-];
 
 fn reject_unknown_options(args: &[String]) -> Result<(), ConfigError> {
     for argument in args.iter().filter(|argument| argument.starts_with("--")) {

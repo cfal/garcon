@@ -7,9 +7,10 @@ use garcon_base::{
 
 use crate::{
     blocking_store::OpenFailure,
-    connection_entry::LedgerDatabase,
+    connection_entry::ConnectionEntry,
     connection_setup::{rehydrate_checked_out_connection, restore_checked_out_writer},
     failure_fences::{ReadFence, StagedWriteError, staged_write_error},
+    fault_points,
     ledger_v4::{corrupt_storage, validated_next_ordinal},
     sqlite_operations::{run_transaction, with_warm_writer_io},
     staging_views::{Batch, delete_staging_batch, warn_staging_cleanup_deferred},
@@ -150,7 +151,7 @@ impl Stage {
                         fault_points::DELETE_STAGING_BATCH,
                         &entry.directory,
                     );
-                    delete_staging_batch(&entry.db, view)
+                    delete_staging_batch(entry.database(), view)
                 })
                 .await?;
             if result.unwrap_or(true) {
@@ -175,11 +176,10 @@ impl Stage {
             let batch = Batch::encode(&self.view.view_id, rows, &mut cursor, &mut client_ids)?;
             let last = cursor >= rows.len();
             resend = self
-                .run_batch(signal, check, move |database, view| {
-                    let inserted = batch.insert(database, view, resend)?;
+                .run_batch(signal, check, move |entry, view| {
+                    let inserted = batch.insert(entry.database(), view, resend)?;
                     if last
-                        && validated_next_ordinal(database.db, view.as_str())?
-                            != staged_next_ordinal
+                        && validated_next_ordinal(&entry.db, view.as_str())? != staged_next_ordinal
                     {
                         return Err(corrupt_storage(
                             "A staged transcript view does not end where its batches did",
@@ -197,7 +197,7 @@ impl Stage {
         &self,
         signal: Option<TranscriptReadSignal<'_>>,
         check: &impl Fn() -> LedgerResult<()>,
-        sql: impl FnOnce(LedgerDatabase<'_>, &TranscriptViewId) -> BatchOutcome<T> + Send + 'static,
+        sql: impl FnOnce(&ConnectionEntry, &TranscriptViewId) -> BatchOutcome<T> + Send + 'static,
     ) -> LedgerResult<Option<T>> {
         let store = &self.store;
         let ticket = loop {
@@ -246,8 +246,7 @@ impl Stage {
         let view = self.view.view_id.clone();
         let job = tokio::task::spawn_blocking(move || {
             let mut entry = entry;
-            let result = match contain_sync("ledger.staging.batch", || sql(entry.database(), &view))
-            {
+            let result = match contain_sync("ledger.staging.batch", || sql(&entry, &view)) {
                 Ok(result) => result.map_err(|error| {
                     staged_write_error(&mut entry, error, rehydrate_checked_out_connection)
                 }),

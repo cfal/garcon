@@ -149,6 +149,7 @@ pub(crate) struct TranscriptSearchController {
     enabled: Cell<bool>,
     admission_failed: Cell<bool>,
     closed: Cell<bool>,
+    jobs_drained: Cell<bool>,
     index_released: Cell<bool>,
     enable_abort: RefCell<Option<CancellationToken>>,
     admissions: RefCell<Admissions>,
@@ -170,6 +171,7 @@ impl TranscriptSearchController {
             enabled: Cell::default(),
             admission_failed: Cell::default(),
             closed: Cell::default(),
+            jobs_drained: Cell::default(),
             index_released: Cell::default(),
             enable_abort: RefCell::default(),
             admissions: RefCell::default(),
@@ -295,10 +297,14 @@ impl TranscriptSearchController {
     }
 
     pub(crate) async fn drain(&self, timeout: std::time::Duration) -> ExecutorResult<()> {
+        if self.jobs_drained.get() {
+            return Ok(());
+        }
         self.seal();
         let drained = tokio::time::timeout(timeout, self.tasks.wait()).await;
         if drained.is_ok() {
             self.drain_jobs().await;
+            self.jobs_drained.set(true);
         }
         drained.map_err(|_| "server: transcript search drain timed out".into())
     }

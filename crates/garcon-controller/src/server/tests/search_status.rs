@@ -8,6 +8,10 @@ use std::{
     time::Duration,
 };
 
+use garcon_base::{
+    panic_containment::test_fault::{self, Gate, GateReleaser},
+    path_boundary::realpath,
+};
 use garcon_contract::{
     chat_search::{TranscriptSearchPhase, TranscriptSearchStatusV1},
     ws_events::{ServerWsMessage, TranscriptSearchStatusMessage, parse_server_ws_message},

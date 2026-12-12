@@ -111,10 +111,8 @@ impl TranscriptLedgerStore {
             Ok(entry.next_ordinal - 1)
         })?;
         #[cfg(feature = "test-support")]
-        let mut observer = crate::storage_gate::tail_scan(
-            chat_id,
-            std::path::Path::new(&self.state.borrow().connections.root_directory),
-        );
+        let mut observer =
+            crate::storage_gate::tail_scan(chat_id, &self.ledger_chat_directory(chat_id));
         while after < through {
             #[cfg(feature = "test-support")]
             let mut first_page = None;
@@ -245,10 +243,7 @@ impl TranscriptLedgerStore {
             )
         })?;
         #[cfg(feature = "test-support")]
-        crate::storage_gate::replayed(
-            rows.len(),
-            std::path::Path::new(&self.state.borrow().connections.root_directory),
-        );
+        crate::storage_gate::replayed(rows.len(), &self.ledger_chat_directory(chat_id));
         Ok(rows)
     }
 

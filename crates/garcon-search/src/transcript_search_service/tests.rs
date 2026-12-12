@@ -41,34 +41,6 @@ const CHAT: &str = "0000000000000001";
 const OTHER: &str = "0000000000000002";
 const VIEW: &str = "synthetic-view";
 
-#[derive(Default)]
-pub(super) struct Logs(
-    RefCell<Vec<String>>,
-    RefCell<Vec<(String, IndexMap<String, Opaque>)>>,
-);
-
-impl Logs {
-    pub(super) fn has_code(&self, code: &str) -> bool {
-        self.0.borrow().iter().any(|logged| logged == code)
-    }
-}
-
-impl AgentLogger for Logs {
-    fn debug(&self, _: &str, _: Option<&IndexMap<String, Opaque>>) {}
-    fn info(&self, _: &str, _: Option<&IndexMap<String, Opaque>>) {}
-    fn error(&self, _: &str, _: Option<&IndexMap<String, Opaque>>) {}
-    fn warn(&self, message: &str, fields: Option<&IndexMap<String, Opaque>>) {
-        if let Some(fields) = fields
-            && let Some(code) = fields.get("code").and_then(|code| code.as_str())
-        {
-            self.0.borrow_mut().push(code.into());
-            if code == "SEARCH_TIMEOUT" {
-                self.1.borrow_mut().push((message.into(), fields.clone()));
-            }
-        }
-    }
-}
-
 pub(super) fn directory() -> tempfile::TempDir {
     tempfile::Builder::new()
         .prefix("search-service-")
@@ -532,7 +504,7 @@ async fn stale_replacement_rows_are_cleaned_before_new_frames() {
             assert_eq!(states.len(), 1);
             assert_eq!(states[0].status, SearchChatStatus::Indexed);
             assert_eq!(states[0].transcript_view_id, replacement_view);
-            assert!(!logs.0.borrow().iter().any(|code| code.contains("TIMEOUT")));
+            assert!(!logs.codes().iter().any(|code| code.contains("TIMEOUT")));
             service.close().await.unwrap();
         })
         .await;
@@ -1773,6 +1745,28 @@ async fn a_dropped_ingest_drain_releases_its_claims() {
             service.close().await.unwrap();
         })
         .await;
+}
+
+pub(super) trait SearchLogs {
+    fn codes(&self) -> Vec<String>;
+    fn timeouts(&self) -> Vec<(String, serde_json::Map<String, Value>)>;
+}
+
+impl SearchLogs for RecordingLogger {
+    fn codes(&self) -> Vec<String> {
+        self.warnings()
+            .into_iter()
+            .filter_map(|(_, fields)| fields["code"].as_str().map(str::to_owned))
+            .collect()
+    }
+
+    fn timeouts(&self) -> Vec<(String, serde_json::Map<String, Value>)> {
+        self.warnings()
+            .into_iter()
+            .filter(|(_, fields)| fields["code"] == "SEARCH_TIMEOUT")
+            .map(|(message, fields)| (message, fields.as_object().cloned().unwrap_or_default()))
+            .collect()
+    }
 }
 
 mod recreation;

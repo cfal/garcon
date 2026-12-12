@@ -1,4 +1,4 @@
-use std::{error::Error, fs, io};
+use std::{error::Error, fs, io, path::Path};
 
 use garcon_base::{
     errors::{ErrorInput, has_node_error_code},
@@ -102,7 +102,7 @@ pub(crate) fn ensure_ledger_chat_directory(
         return Err(error.into());
     }
     let canonical = validated_chat_directory(root_directory, &directory)?;
-    chmod(&canonical, 0o700)?;
+    OwnerOnly::Directory.restrict(&canonical)?;
     Ok(canonical)
 }
 
@@ -202,6 +202,10 @@ fn restrict_existing_v4_file(path: &Path) -> io::Result<()> {
 fn restrict_existing_v4_file(path: &Path) -> io::Result<()> {
     require_regular_file(&fs::symlink_metadata(path)?)?;
     OwnerOnly::File.restrict(path)
+}
+
+fn realpath(path: &str) -> io::Result<String> {
+    Ok(without_verbatim_prefix(&fs::canonicalize(path)?))
 }
 
 pub(crate) fn without_verbatim_prefix(canonical: &std::path::Path) -> String {

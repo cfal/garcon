@@ -83,7 +83,7 @@ pub(crate) fn ordinal_of_id(id: i64) -> u64 {
 }
 
 pub(crate) fn view_seq(db: &Connection, view_id: &str) -> LedgerResult<Option<ViewSeq>> {
-    run_query(|| {
+    run_query(db, |db| {
         db.prepare_cached("SELECT view_seq FROM transcript_views WHERE view_id = ?")?
             .query_row([view_id], |row| row.get::<_, i64>(0))
             .optional()
@@ -119,7 +119,7 @@ pub(crate) fn require_unoccupied_view(db: &Connection, view_id: &str) -> LedgerR
 }
 
 pub(crate) fn validated_next_ordinal(db: &Connection, view_id: &str) -> LedgerResult<u64> {
-    run_query(|| -> LedgerResult<u64> {
+    run_query(db, |db| -> LedgerResult<u64> {
         match ViewRows::open(db, view_id)? {
             Some(rows) => Ok(rows.validated_last_ordinal()? + 1),
             None => Ok(1),

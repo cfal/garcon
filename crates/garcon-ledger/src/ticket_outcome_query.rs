@@ -31,7 +31,7 @@ pub(crate) const TICKET_OUTCOME_QUERY_SQL: &str = "
   ORDER BY ordinal ASC LIMIT 1
 ";
 
-pub fn find_ticket_outcome_ordinal(
+pub(crate) fn find_ticket_outcome_ordinal(
     database: LedgerDatabase<'_>,
     view_id: &str,
     request_ordinal: u64,

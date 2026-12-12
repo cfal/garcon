@@ -249,6 +249,13 @@ jobs:
           test "$(grep -c '^test result: ok\. 1 passed; 0 failed; 0 ignored;' "$RUNNER_TEMP/read-only-sqlite.log")" -eq 2
           grep -q '^test result: ok\. 5 passed; 0 failed; 0 ignored;' "$RUNNER_TEMP/read-only-sqlite.log"
 
+      - name: Test Direct session appends to read-only files
+        shell: bash
+        run: |
+          set -o pipefail
+          cargo test --locked -p garcon-agent-direct --lib append_repairs_a_read_only_windows_session | tee "$RUNNER_TEMP/read-only-direct.log"
+          grep -q '^test result: ok\. 1 passed; 0 failed; 0 ignored;' "$RUNNER_TEMP/read-only-direct.log"
+
       - name: Test Win32 error code mapping
         shell: bash
         run: |

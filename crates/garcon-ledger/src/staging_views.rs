@@ -127,8 +127,10 @@ fn insert_rows<'a>(
         inserter.insert(first_ordinal + index as u64, row)?;
         #[cfg(feature = "test-support")]
         if index == 0 && has_second_row {
-            timing =
-                crate::storage_gate::enter_io(crate::storage_gate::IoKind::BulkStage, database.db);
+            timing = Some(crate::storage_gate::enter_db_io(
+                crate::storage_gate::IoKind::BulkStage,
+                database.db,
+            ));
         }
     }
     #[cfg(feature = "test-support")]
@@ -156,7 +158,7 @@ pub(crate) struct BoundedPage<Row> {
     pub exhausted: bool,
 }
 
-pub fn read_bounded_page(
+pub(crate) fn read_bounded_page(
     database: LedgerDatabase<'_>,
     view_id: &TranscriptViewId,
     after_ordinal: u64,
@@ -174,7 +176,7 @@ pub fn read_bounded_page(
     })
 }
 
-pub fn read_bounded_stored_page(
+pub(crate) fn read_bounded_stored_page(
     database: LedgerDatabase<'_>,
     view_id: &TranscriptViewId,
     after_ordinal: u64,

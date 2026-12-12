@@ -2,12 +2,14 @@ use garcon_http::compose_routes::RouteMap;
 use garcon_http::http_route_types::Route;
 use garcon_interface::resources::ExecutorResult;
 use garcon_js::Clock;
+use garcon_ledger::migration::{LedgerMigration, LedgerMigrationOptions, LedgerMigrationPorts};
+use garcon_pull_request_reviews::setup_worker::PreparedPullRequestReviews;
 use garcon_stores::tickets::setup::{PreparedTickets, TicketRuntime, TicketRuntimeOwner};
+use tokio::sync::oneshot;
 
 use super::*;
 use crate::chat_surface::StartedChatSurface;
 use crate::workspace_features::WorkspaceFeatures;
-use garcon_pull_request_reviews::setup_worker::PreparedPullRequestReviews;
 
 pub(super) struct StartupContext<'a> {
     pub config: &'a ServerConfig,
@@ -115,6 +117,7 @@ pub(super) struct ChatStageInput<'a> {
 pub(super) struct ChatSlots<'r> {
     pub chats: &'r mut Option<StartedChatSurface>,
     pub ledger_retirement: &'r mut Option<LedgerRetirement>,
+    pub search_retirement: &'r mut Option<SearchRetirement>,
     pub local_executor: &'r mut Option<LocalExecutorSupervisor>,
     pub timer_resolution: Option<Rc<HighResolutionTimerGuard>>,
 }
@@ -136,6 +139,7 @@ pub(super) async fn start_chats<'r>(
     let ChatSlots {
         chats,
         ledger_retirement,
+        search_retirement,
         local_executor,
         timer_resolution,
     } = slots;
@@ -149,6 +153,7 @@ pub(super) async fn start_chats<'r>(
         auth_disabled: config.auth_disabled,
         shutting_down: Rc::clone(shutting_down),
     };
+    let (ledger_retired, after_ledger_retired) = oneshot::channel();
     let chats = chats.insert(
         start_chat_surface(ChatSurfaceOptions {
             workspace: lease.workspace_dir(),
@@ -167,11 +172,22 @@ pub(super) async fn start_chats<'r>(
             logger: logger.clone(),
             activities: activities.clone(),
             clock: clock.clone(),
-            ledger_opened: Box::new(move |ledger| {
-                *ledger_retirement = Some(LedgerRetirement::new(
-                    ledger,
+            ledger_opened: Box::new({
+                let ledger_retirement = &mut *ledger_retirement;
+                move |ledger| {
+                    *ledger_retirement = Some(LedgerRetirement::new(
+                        ledger,
+                        lease.clone(),
+                        timer_resolution,
+                        ledger_retired,
+                    ));
+                }
+            }),
+            search_opened: Box::new(move |index| {
+                *search_retirement = Some(SearchRetirement::new(
+                    index,
                     lease.clone(),
-                    timer_resolution,
+                    after_ledger_retired,
                 ));
             }),
             ledger_store: input.ledger_store,
@@ -194,6 +210,9 @@ pub(super) async fn start_chats<'r>(
         })
         .await?,
     );
+    if let Some(retirement) = ledger_retirement.as_ref() {
+        retirement.attach_migration(start_ledger_migration(chats, config));
+    }
     if let Some(local) = local_executor {
         local.launch(chats.executors(), lease).await?;
     }

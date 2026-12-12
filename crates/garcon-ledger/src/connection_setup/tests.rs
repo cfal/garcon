@@ -9,7 +9,7 @@ use crate::directories::ensure_ledger_root_directory;
 struct Reports(Vec<String>);
 
 impl OpenObserver for Reports {
-    fn around_journal_mode(
+    fn around_open_io(
         &mut self,
         _: &Connection,
         run: impl FnOnce() -> rusqlite::Result<()>,
@@ -134,15 +134,61 @@ fn cold_open_does_not_log_below_the_stall_threshold() {
     assert!(reports.0.is_empty());
 }
 
+#[cfg(feature = "test-support")]
+#[test]
+fn legacy_index_upgrade_records_each_open_and_close_in_its_chat_scope() {
+    let root = tempfile::tempdir().unwrap();
+    let root_path = ensure_ledger_root_directory(root.path().to_str().unwrap()).unwrap();
+    let chat = "legacy-chat";
+    let directory = crate::directories::ensure_ledger_chat_directory(&root_path, chat).unwrap();
+    let path = Path::new(&directory).join(crate::directories::LEGACY_LEDGER_FILENAME);
+    let db = Connection::open(&path).unwrap();
+    create_legacy_schema(&db).unwrap();
+    db.execute_batch(
+        "DROP INDEX transcript_ticket_outcome_correlation;
+         DROP INDEX transcript_session_rows;
+         PRAGMA user_version = 1;",
+    )
+    .unwrap();
+    db.close().unwrap();
+
+    let recorder = crate::storage_gate::Recorder::install(&directory);
+    let _controller_loop = recorder.mark_controller_loop();
+    thread::spawn(move || {
+        let entry = open_connection(&root_path, chat, LedgerSynchronous::Normal, &HashSet::new())
+            .unwrap();
+        assert_eq!(entry.format, LedgerFormat::Legacy);
+        assert_eq!(check_legacy_schema(&entry.db).unwrap(), 3);
+        assert!(matches!(
+            close_connection(entry),
+            ConnectionCloseAttempt::Closed {
+                checkpoint_failure: None,
+            }
+        ));
+    })
+    .join()
+    .unwrap();
+    let counts = serde_json::to_value(recorder.sqlite_threads()).unwrap();
+    for point in ["open", "closeHandle"] {
+        assert_eq!(counts[point], serde_json::json!({"onLoop": 0, "offLoop": 3}));
+    }
+    assert!(counts.get("passiveCheckpoint").is_none());
+}
+
 fn warm_writer(root_path: &str, chat: &str) -> (ConnectionEntry, std::path::PathBuf) {
     let entry =
         open_connection(root_path, chat, LedgerSynchronous::Normal, &HashSet::new()).unwrap();
     configure_warm_writer(&entry.db).unwrap();
     entry
         .db
-        .execute_batch("INSERT INTO transcript_views VALUES ('view', 'current', 'at', 1)")
+        .execute_batch(
+            "INSERT INTO transcript_views(view_id, status, created_at, content_start_ordinal)
+             VALUES ('view', 'current', 'at', 1)",
+        )
         .unwrap();
-    let database = Path::new(root_path).join(chat).join("ledger.sqlite");
+    let database = Path::new(root_path)
+        .join(chat)
+        .join(crate::directories::V4_LEDGER_FILENAME);
     (entry, database)
 }
 
@@ -151,8 +197,9 @@ fn append_rows(db: &Connection, ordinals: std::ops::RangeInclusive<i64>, bytes: 
     db.execute_batch("BEGIN IMMEDIATE").unwrap();
     for ordinal in ordinals {
         db.execute(
-            "INSERT INTO transcript_rows VALUES ('view', ?, 'provider-row', 'at', NULL, ?)",
-            params![ordinal, payload],
+            "INSERT INTO transcript_rows(id, kind, at, client_message_id, payload_bytes, payload_json)
+             VALUES (?, 'provider-row', 'at', NULL, ?, ?)",
+            params![(1_i64 << 32) | ordinal, payload.len() as i64, payload],
         )
         .unwrap();
     }
@@ -160,7 +207,7 @@ fn append_rows(db: &Connection, ordinals: std::ops::RangeInclusive<i64>, bytes: 
 }
 
 fn wal_bytes(database: &Path) -> u64 {
-    std::fs::metadata(database.with_file_name("ledger.sqlite-wal"))
+    std::fs::metadata(database.with_file_name("ledger-v4.sqlite-wal"))
         .map_or(0, |metadata| metadata.len())
 }
 
@@ -178,7 +225,7 @@ fn idle_wal_truncation_is_busy_while_a_reader_pins_wal_frames() {
     append_rows(&entry.db, 1..=4, 1024);
     let reader = Connection::open(&database).unwrap();
     reader
-        .execute_batch("BEGIN; SELECT ordinal FROM transcript_rows")
+        .execute_batch("BEGIN; SELECT id FROM transcript_rows")
         .unwrap();
     let held = wal_bytes(&database);
     assert!(held > 0);
@@ -197,7 +244,7 @@ fn idle_wal_truncation_is_busy_while_a_reader_pins_wal_frames() {
         .unwrap();
     assert_eq!((busy, log), (0, copied));
     reader
-        .execute_batch("BEGIN; SELECT ordinal FROM transcript_rows")
+        .execute_batch("BEGIN; SELECT id FROM transcript_rows")
         .unwrap();
     assert!(wal_bytes(&database) > 0);
     assert!(try_truncate_wal(&entry.db).unwrap());
@@ -235,7 +282,7 @@ fn idle_eviction_close_empties_the_wal_that_a_passive_close_leaves_behind() {
             }
         ));
         assert!(
-            database.with_file_name("ledger.sqlite-wal").is_file(),
+            database.with_file_name("ledger-v4.sqlite-wal").is_file(),
             "{chat}"
         );
         assert_eq!(

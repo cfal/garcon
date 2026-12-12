@@ -3,8 +3,11 @@ use std::{io, time::Duration};
 use rusqlite::Connection;
 
 use crate::{
-    connection_setup::{check_legacy_schema, migrate_schema, open_legacy_writer},
+    connection_setup::{
+        check_legacy_schema, close_tracked_database, migrate_schema, open_legacy_writer,
+    },
     errors::LedgerError,
+    file_stat::{RegularFileProbe, probe_regular_file},
     sqlite_operations::as_error,
 };
 
@@ -13,8 +16,8 @@ use super::{
     control::BuildControl,
     failure::MigrationFailure,
     files::{
-        ChatFiles, SourceGeneration, directory_barrier, fingerprint, non_empty_size,
-        remove_if_exists, sqlite_sidecars, wal,
+        ChatFiles, SourceGeneration, directory_barrier, non_empty_size, remove_if_exists,
+        sqlite_sidecars, wal,
     },
 };
 
@@ -64,8 +67,7 @@ pub fn prepare_source(
         .watch(&db)
         .and_then(|()| recover_source(&db))
         .map_err(|failure| control.interrupted(failure));
-    let closed = db
-        .close()
+    let closed = close_tracked_database(db)
         .map_err(|(_, error)| MigrationFailure::from_source(as_error(error).as_ref()));
     recovered?;
     closed?;
@@ -89,9 +91,12 @@ pub(crate) fn claim_final_name(
 ) -> io::Result<FinalName> {
     let target = files.v4();
     let [wal, shm, journal] = sqlite_sidecars(&target);
-    match fingerprint(&target)? {
-        Some(found) if found.size > 0 => Ok(FinalName::Published),
-        Some(_) => {
+    match probe_regular_file(&target)? {
+        RegularFileProbe::NotRegular => Ok(FinalName::Occupied(
+            "ledger-v4.sqlite is not a regular file",
+        )),
+        RegularFileProbe::Regular(1..) => Ok(FinalName::Published),
+        RegularFileProbe::Regular(0) => {
             if non_empty_size(&wal)? > 0 || non_empty_size(&journal)? > 0 {
                 return Ok(FinalName::Occupied(
                     "a zero-byte ledger-v4.sqlite has WAL or rollback journal content",
@@ -105,7 +110,7 @@ pub(crate) fn claim_final_name(
             directory_barrier(sync_directory, &files.directory)?;
             Ok(FinalName::Free)
         }
-        None => {
+        RegularFileProbe::Missing => {
             for sidecar in [&wal, &shm, &journal] {
                 if exists(sidecar)? {
                     return Ok(FinalName::Occupied(

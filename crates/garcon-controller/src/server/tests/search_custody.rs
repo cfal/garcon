@@ -17,6 +17,7 @@ use rusqlite::Connection;
 use tokio::{
     io::{AsyncBufReadExt, AsyncWriteExt, BufReader, Lines},
     process::{Child, ChildStdin, ChildStdout, Command},
+    sync::oneshot,
     task::LocalSet,
     time::{Duration, sleep, timeout},
 };
@@ -31,6 +32,12 @@ use crate::{
 const WAIT: Duration = Duration::from_secs(30);
 const OUTGOING: &str = "GARCON_SEARCH_CUSTODY_OUTGOING";
 const REPORT: &str = "OUTGOING ";
+
+fn ledger_already_retired() -> oneshot::Receiver<()> {
+    let (notify, retired) = oneshot::channel();
+    notify.send(()).unwrap();
+    retired
+}
 
 #[derive(Clone, Copy, Debug)]
 enum StartupRemoval {
@@ -127,10 +134,7 @@ async fn assert_successor_index_survives(workspace: &Path) {
         .unwrap()
         .query_row("PRAGMA user_version", [], |row| row.get(0))
         .unwrap();
-    assert_eq!(
-        version,
-        garcon_search::schema::TRANSCRIPT_SEARCH_SCHEMA_VERSION
-    );
+    assert_eq!(version, 12);
     successor.release().await.unwrap();
 }
 
@@ -290,7 +294,8 @@ async fn a_dropped_search_retirement_keeps_the_lease_while_a_search_job_holds_a_
             let lease = outgoing_lease(root.path()).await;
             let search = Fixture::within(root.path(), &["legacy"]);
             search.adoption.ignores_abort.set(true);
-            let retirement = SearchRetirement::new(search.controller.clone(), lease);
+            let retirement =
+                SearchRetirement::new(search.controller.clone(), lease, ledger_already_retired());
             search.controller.initialize(true).await.unwrap();
             search.adoption.started.notified().await;
             assert!(search.adoption.file_open.get());
@@ -338,6 +343,7 @@ async fn unfinished_search_job(root: &Path) {
     let retirement = SearchRetirement::with_drain_deadline(
         search.controller.clone(),
         lease,
+        ledger_already_retired(),
         Duration::from_millis(200),
     );
     search.controller.initialize(true).await.unwrap();
@@ -359,6 +365,7 @@ async fn search_retirement_after_a_completed_drain_does_not_wait_again() {
             let retirement = SearchRetirement::with_drain_deadline(
                 search.controller.clone(),
                 lease,
+                ledger_already_retired(),
                 Duration::from_secs(60),
             );
             search

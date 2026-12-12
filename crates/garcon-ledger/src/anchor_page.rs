@@ -1,9 +1,9 @@
+use std::ops::ControlFlow;
+
 use garcon_base::event_loop::EventLoopSteps;
 use garcon_contract::transcript_anchor_page::{
     TranscriptAnchorDirection, TranscriptAnchorPageStatus, is_transcript_anchor,
 };
-use std::ops::ControlFlow;
-
 use rusqlite::params;
 use serde::Serialize;
 
@@ -98,7 +98,7 @@ pub(crate) async fn read_anchor_page_in_steps(
     }
 }
 
-pub fn read_anchor_batch(
+pub(crate) fn read_anchor_batch(
     database: LedgerDatabase<'_>,
     view_id: &TranscriptViewId,
     input: &AnchorScanInput,

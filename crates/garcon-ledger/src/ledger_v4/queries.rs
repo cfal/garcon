@@ -100,7 +100,7 @@ pub(crate) fn provider_activity_watermark(
     seq: ViewSeq,
     content_start_ordinal: u64,
 ) -> LedgerResult<Option<NativeActivityProviderWatermark>> {
-    let watermark = run_query(|| {
+    let watermark = run_query(db, |db| {
         db.prepare_cached(
             "SELECT last_provider_activity_ordinal, last_provider_activity_at
              FROM transcript_views WHERE view_seq = ?",
@@ -131,7 +131,7 @@ fn optional_ordinal(
     sql: &str,
     args: impl rusqlite::Params,
 ) -> LedgerResult<Option<u64>> {
-    run_query(|| {
+    run_query(db, |db| {
         db.prepare_cached(sql)?
             .query_row(args, |row| non_negative_integer(row.get(0)?, 0))
             .optional()

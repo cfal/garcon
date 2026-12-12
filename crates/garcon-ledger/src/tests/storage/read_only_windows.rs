@@ -29,7 +29,7 @@ fn set_read_only(path: &Path) {
 }
 
 #[tokio::test]
-async fn a_read_only_ledger_that_needs_a_migration_opens_and_accepts_a_publish() {
+async fn a_read_only_v4_ledger_cleans_abandoned_staging_and_accepts_a_publish() {
     tokio::task::LocalSet::new()
         .run_until(async {
             let root = tempfile::tempdir().unwrap();
@@ -37,16 +37,28 @@ async fn a_read_only_ledger_that_needs_a_migration_opens_and_accepts_a_publish()
             let pin = initialize(&store, CHAT_ID, VIEW, &[notice("Synthetic restored row")]).await;
             drop(pin);
             store.close_chat_for_test(CHAT_ID).await.unwrap();
-            let database = root.path().join(CHAT_ID).join("ledger.sqlite");
+            let directory = root.path().join(CHAT_ID);
+            let database = directory.join(V4_LEDGER_FILENAME);
             let db = Connection::open(&database).unwrap();
             db.execute_batch(
-                "DROP INDEX transcript_ticket_outcome_correlation; DROP INDEX transcript_session_rows; PRAGMA user_version = 1",
+                "INSERT INTO transcript_views(view_id, status, created_at, content_start_ordinal)
+                 VALUES ('abandoned-staging', 'staging', '2026-12-01T00:00:00.000Z', 1)",
             )
             .unwrap();
+            db.set_db_config(DbConfig::SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE, true)
+                .unwrap();
             db.close().unwrap();
-            set_read_only(&database);
+            let wal = directory.join(format!("{V4_LEDGER_FILENAME}-wal"));
+            let shm = directory.join(format!("{V4_LEDGER_FILENAME}-shm"));
+            let files = [&database, &wal, &shm];
+            for file in files {
+                set_read_only(file);
+            }
 
             let pin = store.pin_chat_for_test(CHAT_ID).await.unwrap();
+            for file in files {
+                assert!(!std::fs::metadata(file).unwrap().permissions().readonly());
+            }
             let view = store.current_view(CHAT_ID).unwrap().unwrap().view_id;
             store
                 .append(CHAT_ID, &view, &[notice("Synthetic row after the restore")])
@@ -55,12 +67,44 @@ async fn a_read_only_ledger_that_needs_a_migration_opens_and_accepts_a_publish()
             drop(pin);
             store.close_chat_for_test(CHAT_ID).await.unwrap();
 
-            assert!(!std::fs::metadata(&database).unwrap().permissions().readonly());
-            let migrated = Connection::open(&database).unwrap();
-            let version: i64 = migrated
+            let repaired = Connection::open(&database).unwrap();
+            let version: i64 = repaired
                 .pragma_query_value(None, "user_version", |row| row.get(0))
                 .unwrap();
-            assert_eq!(version, 3);
+            assert_eq!(version, 4);
+            let abandoned: i64 = repaired
+                .query_row(
+                    "SELECT count(*) FROM transcript_views WHERE status = 'staging'",
+                    [],
+                    |row| row.get(0),
+                )
+                .unwrap();
+            assert_eq!(abandoned, 0);
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn opening_a_read_only_legacy_ledger_leaves_its_attribute_and_bytes_unchanged() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let db = write_legacy_ledger(root.path(), CHAT_ID, VIEW, &[notice("Legacy row")]);
+            db.execute_batch("PRAGMA journal_mode = DELETE").unwrap();
+            db.close().unwrap();
+            let path = root.path().join(CHAT_ID).join(LEGACY_LEDGER_FILENAME);
+            set_read_only(&path);
+            let before = std::fs::read(&path).unwrap();
+
+            let store = store(root.path());
+            let pin = probe_pin(&store, CHAT_ID).await;
+            assert_eq!(store.current_rows(CHAT_ID).unwrap().len(), 1);
+            drop(pin);
+            store.close_chat_for_test(CHAT_ID).await.unwrap();
+
+            assert!(std::fs::metadata(&path).unwrap().permissions().readonly());
+            assert_eq!(std::fs::read(&path).unwrap(), before);
+            garcon_base::private_file::repair_read_only(&path).unwrap();
         })
         .await;
 }
