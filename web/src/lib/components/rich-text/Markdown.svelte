@@ -35,10 +35,12 @@
 		inlineKatex: MathRenderer,
 		blockKatex: MathRenderer,
 	};
-	const hostlessFileUrlPrefix = /^file:\/\/\/(?![/\\\t\r\n]|%2f|%5c)/i;
+	const hostlessFileUrlPrefix = /^file:\/\/\/(?!\/|%2f|%5c)/i;
 	const sanitizeMarkdownUrl: SanitizeUrlFn = (url, context) => {
 		if (context.type === 'image' && /^[A-Za-z]:[/\\]/.test(url)) return url;
-		if (context.type !== 'html' && hostlessFileUrlPrefix.test(url)) return url;
+		if (context.type !== 'html' && hostlessFileUrlPrefix.test(url)) {
+			return /[\\\t\r\n]/.test(url) ? '' : url;
+		}
 		return defaultSanitizeUrl(url, context);
 	};
 </script>

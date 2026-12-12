@@ -296,6 +296,7 @@ describe('Markdown', () => {
 			'file://localhost/share/preview.png',
 			'file:////host/share/preview.png',
 			'file:///\\host/share/preview.png',
+			'file:///workspace/assets\\preview.png',
 			'file:///%2Fhost/share/preview.png',
 			'file:///%5Chost/share/preview.png',
 			'file:relative.png',
