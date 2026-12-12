@@ -1,9 +1,10 @@
 use std::time::Duration;
 
 use garcon_contract::{
+    garcon_workflow_signal::{WORKFLOW_SIGNAL_PAYLOAD_MAX_BYTES, WORKFLOW_SIGNALS_PER_MESSAGE_MAX},
     script::{
-        SCRIPT_MAX_CALLS, SCRIPT_MAX_VALUE_BYTES, SCRIPT_VERSION, ScriptErrorCode, ScriptProfile,
-        ScriptStepReply, ScriptStepRequest, script_fits_encoded,
+        SCRIPT_MAX_EMITTED_BYTES, SCRIPT_VERSION, ScriptErrorCode, ScriptProfile, ScriptStepReply,
+        ScriptStepRequest, script_encoded_len, script_fits_encoded,
     },
     workflows::WorkflowData,
 };
@@ -80,7 +81,15 @@ impl WorkflowDriver {
             return;
         }
         let items = match reply {
-            Some(ScriptStepReply::Emitted { items }) if items.len() <= SCRIPT_MAX_CALLS => items,
+            Some(ScriptStepReply::Emitted { items }) => {
+                if items.len() > WORKFLOW_SIGNALS_PER_MESSAGE_MAX
+                    || !script_fits_encoded(&items, SCRIPT_MAX_EMITTED_BYTES)
+                {
+                    intake.invalid = Some("The producer's signal batch exceeds the block limit.");
+                    return;
+                }
+                items
+            }
             Some(ScriptStepReply::Failed { code, .. })
                 if !matches!(
                     code,
@@ -115,8 +124,12 @@ impl WorkflowDriver {
                 return;
             };
             let data: WorkflowData = data.into_iter().collect();
+            let Some(payload_bytes) = script_encoded_len(&data, WORKFLOW_SIGNAL_PAYLOAD_MAX_BYTES)
+            else {
+                intake.invalid = Some("The producer emitted signal data over the payload limit.");
+                return;
+            };
             if item.name != spec.signal
-                || !script_fits_encoded(&data, SCRIPT_MAX_VALUE_BYTES)
                 || garcon_workflows::check_signal(
                     &spec.run.snapshot.program,
                     &action.id,
@@ -131,9 +144,7 @@ impl WorkflowDriver {
                 );
                 return;
             }
-            bytes += serde_json::to_vec(&data).map_or(SCRIPT_MAX_VALUE_BYTES, |data| data.len())
-                + item.name.len()
-                + item.key.len();
+            bytes += payload_bytes + item.name.len() + item.key.len();
             batch.push(SignalBatchItem {
                 signal_id: item.name,
                 item_key: item.key,

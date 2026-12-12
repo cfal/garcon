@@ -353,7 +353,10 @@ impl ManagedTurnObserver {
         let mut scripts = event
             .scripts
             .iter()
-            .filter(|_| watch.intake == ManagedSignalIntake::EmitOnly)
+            .filter(|script| {
+                watch.intake == ManagedSignalIntake::EmitOnly
+                    && script.source != Err(garcon_contract::script_frame::ScriptFrameError::Mixed)
+            })
             .peekable();
         for row in event.rows {
             let ordinal = row.ordinal;

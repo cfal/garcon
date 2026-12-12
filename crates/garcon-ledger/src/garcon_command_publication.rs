@@ -128,6 +128,8 @@ fn canonicalize(
         if let ChatMessage::Assistant(assistant) = &message
             && let Some(frame) = extract_script(assistant)
         {
+            publication.workflow_signal_rejected |=
+                accepts_workflow_signals && matches!(frame.source, Err(ScriptFrameError::Mixed));
             if let Some(remaining) = frame.remaining_message(assistant) {
                 publication.drafts.push(LedgerRowDraft {
                     at: at.clone(),

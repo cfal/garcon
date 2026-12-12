@@ -90,6 +90,97 @@ fn a_final_signal_script_commits_one_batch_before_producer_close() {
 }
 
 #[test]
+fn signal_script_uses_the_message_limit_not_the_interactive_call_limit() {
+    on_local(async {
+        for (count, valid) in [(17, true), (64, true), (65, false)] {
+            let harness = Harness::open().await;
+            let producer = v2_producer(&harness).await;
+            let items: Vec<_> = (0..count)
+                .map(|index| {
+                    json!({
+                        "name":"finding", "key": format!("F-{index}"), "data":{"claim":"sample"},
+                    })
+                })
+                .collect();
+            harness
+                .managed
+                .signal_scripts
+                .replies
+                .borrow_mut()
+                .push_back(
+                    serde_json::from_value(json!({"kind":"emitted", "items":items})).unwrap(),
+                );
+            queue_signal_script(&harness, &producer);
+            harness.managed.succeed(&producer, "Finished.");
+            let status = if valid {
+                AttemptStatus::Succeeded
+            } else {
+                AttemptStatus::Failed
+            };
+            harness
+                .until_attempts("producer settlement", |attempts| {
+                    attempts
+                        .first()
+                        .is_some_and(|attempt| attempt.status == status)
+                })
+                .await;
+            let evidence = events(&harness).await;
+            assert_eq!(
+                evidence
+                    .iter()
+                    .filter(|entry| matches!(entry.event, JournalEventKind::Signal { .. }))
+                    .count(),
+                if valid { count } else { 0 }
+            );
+            if valid {
+                assert!(matches!(
+                    evidence[count].event,
+                    JournalEventKind::Succeeded { .. }
+                ));
+            }
+            assert_eq!(harness.managed.signal_scripts.calls.borrow().len(), 1);
+            harness.close().await;
+        }
+    });
+}
+
+#[test]
+fn an_oversized_emission_cannot_commit_an_earlier_valid_item_in_its_block() {
+    on_local(async {
+        let harness = Harness::open().await;
+        let producer = v2_producer(&harness).await;
+        let oversized =
+            "x".repeat(garcon_contract::garcon_workflow_signal::WORKFLOW_SIGNAL_PAYLOAD_MAX_BYTES);
+        harness
+            .managed
+            .signal_scripts
+            .replies
+            .borrow_mut()
+            .push_back(
+                serde_json::from_value(json!({"kind":"emitted", "items":[
+                    {"name":"finding","key":"A","data":{"claim":"valid"}},
+                    {"name":"finding","key":"B","data":{"claim":oversized}},
+                ]}))
+                .unwrap(),
+            );
+        queue_signal_script(&harness, &producer);
+        harness.managed.succeed(&producer, "Finished.");
+        harness
+            .until_attempts("oversized emission failure", |attempts| {
+                attempts
+                    .first()
+                    .is_some_and(|attempt| attempt.status == AttemptStatus::Failed)
+            })
+            .await;
+        assert!(!events(&harness).await.iter().any(|entry| matches!(
+            entry.event,
+            JournalEventKind::Signal { .. } | JournalEventKind::IntakeClosed { .. }
+        )));
+        harness.close().await;
+    });
+}
+
+#[test]
 fn stop_cancels_a_held_signal_script_without_waiting_for_the_executor() {
     on_local(async {
         let harness = Harness::open().await;

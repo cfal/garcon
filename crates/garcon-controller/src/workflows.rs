@@ -312,8 +312,9 @@ fn compose_live(
         Rc::new({
             let settings = chats.settings.clone();
             move || {
-                let commands = settings.feature_settings().agent_commands;
-                commands.enabled && commands.scripts_enabled
+                settings
+                    .script_policy()
+                    .is_some_and(|policy| policy.master_enabled && policy.scripts_enabled)
             }
         }),
     ));

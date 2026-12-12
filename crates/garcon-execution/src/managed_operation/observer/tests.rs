@@ -336,6 +336,29 @@ async fn emit_only_scripts_share_the_committed_signal_fifo_and_precede_settlemen
 }
 
 #[tokio::test]
+async fn mixed_command_rows_fail_both_intakes_even_with_a_later_final_answer() {
+    for intake in [ManagedSignalIntake::Legacy, ManagedSignalIntake::EmitOnly] {
+        run(async move |fixture| {
+            let mut watch = fixture.observer.watch_with_intake(key(), intake).unwrap();
+            fixture.ledger.begin_run(CHAT, Some(RUN)).unwrap();
+            let mixed = format!(
+                "{SIGNAL}\n<garcon-script>emit_signal('finding', 'S-1', {{claim='Synthetic'}})</garcon-script>"
+            );
+            fixture.rows(vec![assistant(&mixed)]);
+            fixture.rows(vec![assistant("Final answer.")]);
+            fixture.end(RUN, AgentRunOutcome::Finished {
+                final_response: Some(AgentFinalResponse::Text { text: "Final answer.".into() }),
+            });
+            assert!(matches!(watch.next().await,
+                Some(ManagedTurnEvent::Settled {
+                    evidence: ManagedTurnEvidence::Failed { code, .. }
+                }) if code == MALFORMED_WORKFLOW_SIGNAL_CODE));
+            assert!(watch.next().await.is_none());
+        }).await;
+    }
+}
+
+#[tokio::test]
 async fn ignores_signals_and_terminals_outside_the_exact_live_turn() {
     run(async |fixture| {
         let mut watch = fixture.observer.watch(key()).unwrap();

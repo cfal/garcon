@@ -1,12 +1,10 @@
 import { expect, test } from 'bun:test';
-import { writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
 import type {
   WorkflowItemRequest, WorkflowPreviewRequest, WorkflowPreviewResponse, WorkflowRunDetail, WorkflowRunResponse,
   WorkflowTraceOperation,
 } from '../../../contract/workflow-types.js';
+import type { WorkspaceScriptPolicySnapshot } from '../../../contract/script-permissions.js';
 import { withTimeout } from '../../support/deferred.js';
-import { seedCurrentWorkspace } from '../../support/current-workspace.js';
 import { messagesOfType } from '../../support/chat-assertions.js';
 import { claudeText } from '../../support/fake-claude-model.js';
 import { withIntegrationFixture } from '../../support/integration-fixture.js';
@@ -167,9 +165,23 @@ test.each([
       };
       const preview = await post<WorkflowPreviewResponse>('/preview', intent);
       expect(preview.diagnostics.filter(d => d.severity === 'error')).toEqual([]);
-      const { run } = await post<WorkflowRunResponse>('/runs', {
+      const start = () => post<WorkflowRunResponse>('/runs', {
         ...intent, previewDigest: preview.previewDigest, confirmBypass: preview.requiresBypassConfirmation, requestId: crypto.randomUUID(),
       });
+      const policyPath = '/api/v1/script-permissions/workspace';
+      const { masterEnabled, ...policy } = await fixture.client.get<WorkspaceScriptPolicySnapshot>(policyPath);
+      expect(masterEnabled).toBe(true);
+      expect(policy.scriptsEnabled).toBe(false);
+      if (valid) {
+        const { run: denied } = await start();
+        const failed = await waitForRunDetail(fixture, denied.runId, d =>
+          d.trace.some(op => op.actionId === 'research' && op.status === 'failed'));
+        expect(failed.trace[0]?.attempts[0]?.reason).toContain('cannot evaluate managed signal scripts');
+        expect(env.model.requests()).toHaveLength(0);
+      }
+      const enabled = await fixture.client.put<WorkspaceScriptPolicySnapshot>(policyPath, { ...policy, scriptsEnabled: true });
+      expect(enabled.scriptsEnabled).toBe(true);
+      const { run } = await start();
       const detail = await waitForRunDetail(fixture, run.runId, d =>
         d.trace.some(op => op.actionId === 'research' && op.status === (valid ? 'completed' : 'failed'))
         && (!valid || d.pending.length === 2));
@@ -196,17 +208,6 @@ test.each([
     }, {
       projectRoots: 'separate',
       serverEnvironment: { ...env.serverEnvironment, GARCON_WORKFLOW_V2_LIVE: '1' },
-      prepareControllerWorkspace: async ({ workspace }) => {
-        await seedCurrentWorkspace(workspace);
-        await writeFile(join(workspace, 'project-settings.json'), JSON.stringify({
-          scriptPermissions: {
-            scriptsEnabled: true,
-            scriptDefaults: {},
-            localScriptLimits: { allowWorkspaceReads: false },
-            cliDefaults: { rules: {}, scope: 'this-executor' },
-          },
-        }));
-      },
     });
   } finally {
     env.dispose();
