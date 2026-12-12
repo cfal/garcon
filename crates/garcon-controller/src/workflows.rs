@@ -206,6 +206,8 @@ impl WorkflowFeatures {
                 programs: programs.clone(),
                 launch,
                 clock,
+                manual_v2_live: std::env::var_os("GARCON_WORKFLOW_V2_LIVE")
+                    .is_some_and(|value| value == "1"),
             })
         });
         let runs = match &run_service {

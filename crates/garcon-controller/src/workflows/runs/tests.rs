@@ -80,6 +80,7 @@ impl Harness {
                 programs: Rc::new(ProgramValidator::new(Arc::new(FixedProgramEvaluator))),
                 launch: launch.clone(),
                 clock,
+                manual_v2_live: false,
             },
             launch,
             dir,
@@ -182,6 +183,67 @@ async fn run_count(service: &WorkflowRunService) -> usize {
         .unwrap()
         .runs
         .len()
+}
+
+#[tokio::test]
+async fn manual_v2_requires_explicit_rollout_but_can_replay_a_recorded_start_receipt() {
+    LocalSet::new()
+        .run_until(async {
+            let mut harness = Harness::open().await;
+            let mut body = preview_request(1);
+            let WorkflowLaunchSource::Draft { bundle } = &mut body.source else {
+                unreachable!()
+            };
+            bundle.semantics_version = WorkflowSemanticsVersion::V2;
+            let preview = harness
+                .service
+                .preview(&browser(), intent(body.clone()))
+                .await
+                .unwrap();
+            assert!(preview.preview_digest.is_empty());
+            assert!(
+                preview
+                    .diagnostics
+                    .iter()
+                    .any(|diagnostic| diagnostic.code == "workflow-live-v2-disabled")
+            );
+            let mut start = start_request("v2-start", 1, &preview.preview_digest);
+            start.source = body.source.clone();
+            assert!(
+                harness
+                    .service
+                    .start(&browser(), intent(start.clone()))
+                    .await
+                    .is_err()
+            );
+            assert_eq!(run_count(&harness.service).await, 0);
+
+            harness.service.manual_v2_live = true;
+            let preview = harness
+                .service
+                .preview(&browser(), intent(body))
+                .await
+                .unwrap();
+            assert!(!preview.preview_digest.is_empty());
+            start.preview_digest = preview.preview_digest;
+            let run = harness
+                .service
+                .start(&browser(), intent(start.clone()))
+                .await
+                .unwrap();
+            assert_eq!(run.origin, WorkflowRunOrigin::Manual);
+            assert_eq!(run_count(&harness.service).await, 1);
+            harness.service.manual_v2_live = false;
+            let known = harness
+                .service
+                .start(&browser(), intent(start))
+                .await
+                .unwrap();
+            assert_eq!(known.run_id, run.run_id);
+            assert_eq!(run_count(&harness.service).await, 1);
+            harness.close().await;
+        })
+        .await;
 }
 
 #[tokio::test]
@@ -744,9 +806,14 @@ async fn a_trigger_pins_the_launch_plan_but_journals_the_actual_captured_inputs(
                     intent_digest: "sha256:synthetic".into(),
                 },
             };
+            let mut unapproved = new();
+            unapproved.actor = "scanner".into();
+            unapproved.receipt.actor = unapproved.actor.clone();
+            assert!(service.start_triggered(unapproved, &signal).await.is_err());
             let run = service.start_triggered(new(), &signal).await.unwrap();
             let detail = service.run_detail_record(&run.run_id).await.unwrap();
             assert_eq!(detail.snapshot.inputs, captured);
+            assert_eq!(detail.snapshot.consent.confirmed_by, "account:synthetic");
             assert_ne!(
                 detail.snapshot.consent.preview_digest,
                 prepared.plan.preview_digest(&budget)

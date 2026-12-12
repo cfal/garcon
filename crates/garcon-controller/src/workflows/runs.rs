@@ -53,7 +53,10 @@ pub(crate) struct WorkflowRunService {
     pub(crate) programs: Rc<ProgramValidator>,
     pub(crate) launch: Rc<dyn LaunchContext>,
     pub(crate) clock: Rc<dyn Clock>,
+    pub(crate) manual_v2_live: bool,
 }
+
+const MANUAL_V2_DISABLED: &str = "Live workflow semantics v2 is not enabled on this controller.";
 
 pub(crate) struct TriggeredWorkflowStart {
     pub(crate) definition_id: String,
@@ -155,6 +158,13 @@ fn actor(principal: &WorkflowPrincipal) -> String {
         WorkflowPrincipal::LocalBrowser => "browser:local".to_owned(),
         WorkflowPrincipal::Account { owner_key } => format!("account:{owner_key}"),
     }
+}
+
+fn browser_actor(value: &str) -> bool {
+    value == "browser:local"
+        || value
+            .strip_prefix("account:")
+            .is_some_and(|owner| !owner.is_empty() && !owner.chars().any(char::is_control))
 }
 
 fn receipt(request: &WorkflowRequest, request_id: &str, intent_digest: String) -> Receipt {
@@ -270,7 +280,10 @@ impl WorkflowRunService {
         request: TriggeredWorkflowStart,
         signal: &CancellationToken,
     ) -> ExecutorResult<WorkflowRun> {
-        if request.actor != request.receipt.actor || request.origin == WorkflowRunOrigin::Manual {
+        if request.actor != request.receipt.actor
+            || !browser_actor(&request.actor)
+            || request.origin == WorkflowRunOrigin::Manual
+        {
             return Err(invalid(
                 "A triggered start requires the approved actor and an automatic origin.",
             )
@@ -318,7 +331,7 @@ impl WorkflowRunService {
         }
         if !prepared.semantics.is_v1() {
             return Err(conflict(
-                "This workflow semantics version is available only in simulation.",
+                "This workflow semantics version is not enabled for automatic starts.",
             )
             .into());
         }
@@ -368,6 +381,12 @@ impl WorkflowRunService {
                 signal,
             )
             .await?;
+        if !prepared.semantics.is_v1() {
+            return Err(conflict(
+                "This workflow semantics version is not enabled for automatic starts.",
+            )
+            .into());
+        }
         if signal.is_cancelled() || !prepared.plan.is_trigger_safe() {
             return Err(conflict("An unattended workflow must use approved non-bypass settings and cannot widen agent permissions.").into());
         }
@@ -603,11 +622,21 @@ impl WorkflowRuns for WorkflowRunService {
             },
         )
         .await?;
-        Ok(plan.response(
+        let mut response = plan.response(
             plan.preview_digest(&body.budget),
             &program.bundle_digest,
             &body.budget,
-        ))
+        );
+        if !semantics.is_v1() && !self.manual_v2_live {
+            response.preview_digest.clear();
+            response.diagnostics.push(WorkflowDiagnostic {
+                severity: WorkflowSeverity::Error,
+                code: "workflow-live-v2-disabled".into(),
+                message: MANUAL_V2_DISABLED.into(),
+                source: None,
+            });
+        }
+        Ok(response)
     }
 
     async fn start(
@@ -640,11 +669,8 @@ impl WorkflowRuns for WorkflowRunService {
                 request.signal(),
             )
             .await?;
-        if !prepared.semantics.is_v1() {
-            return Err(conflict(
-                "This workflow semantics version is available only in simulation.",
-            )
-            .into());
+        if !prepared.semantics.is_v1() && !self.manual_v2_live {
+            return Err(conflict(MANUAL_V2_DISABLED).into());
         }
         if prepared.plan.preview_digest(&body.budget) != body.preview_digest {
             return Err(preview_changed().into());

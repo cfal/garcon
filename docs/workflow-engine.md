@@ -22,6 +22,12 @@ does not change a run's pinned version or journal.
 The name still keys fixtures, budgets and trace nodes. `workflow.name` remains
 the display title. V1 keeps the original syntax and fork source lists.
 
+V2 simulation is available without live rollout. During rollout, a controller
+started with `GARCON_WORKFLOW_V2_LIVE=1` accepts manual v2 launches from the
+browser. The agent command settings govern producer scripts separately;
+they are not a grant for user-authored workflows. The manual rollout does not
+authorize schedules or PR triggers.
+
 In v2, `wf.run_id` identifies the entire run. A successful agent result has
 `text`, `chat_id` and an opaque `checkpoint`. Use that checkpoint, never the
 chat ID, to fork an exact result. Simulation produces distinct synthetic
