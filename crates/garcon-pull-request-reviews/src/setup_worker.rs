@@ -174,6 +174,12 @@ impl PullRequestReviewsRuntime {
             .is_none_or(|service| service.store.references_provider(id))
     }
 
+    pub fn references_browser_executor(&self, id: &str) -> bool {
+        self.service
+            .as_ref()
+            .is_none_or(|service| service.store.references_browser_executor(id))
+    }
+
     pub fn handle_transcript_commit(&self, event: &TranscriptCommitEvent) -> ExecutorResult<()> {
         if let Some(service) = &self.service {
             service.runner.handle_transcript_commit(event);
@@ -476,6 +482,8 @@ async fn read<T: Send + 'static>(
 
 #[cfg(test)]
 mod tests;
+
+mod browser;
 
 #[cfg(test)]
 mod scenario_tests;

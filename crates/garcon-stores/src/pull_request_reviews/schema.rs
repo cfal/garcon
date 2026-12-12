@@ -16,6 +16,15 @@ CREATE TABLE IF NOT EXISTS review_repositories (
   repository_name TEXT NOT NULL
 ) STRICT;
 CREATE UNIQUE INDEX IF NOT EXISTS review_repositories_identity ON review_repositories(executor_id, repository_host, repository_name);
+CREATE TABLE IF NOT EXISTS pr_connections (
+  id TEXT PRIMARY KEY,
+  payload_json TEXT NOT NULL,
+  pulls_json TEXT NOT NULL,
+  executor_id TEXT NOT NULL,
+  repository_host TEXT NOT NULL,
+  repository_name TEXT NOT NULL
+) STRICT;
+CREATE UNIQUE INDEX IF NOT EXISTS pr_connections_identity ON pr_connections(executor_id, repository_host, repository_name);
 CREATE TABLE IF NOT EXISTS review_pulls (
   repository_id TEXT NOT NULL REFERENCES review_repositories(id) ON DELETE CASCADE,
   number INTEGER NOT NULL,

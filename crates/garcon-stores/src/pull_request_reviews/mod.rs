@@ -1,3 +1,4 @@
+mod browser;
 pub mod database;
 pub mod errors;
 mod permission_commands;

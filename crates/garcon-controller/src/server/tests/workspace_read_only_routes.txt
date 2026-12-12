@@ -56,6 +56,9 @@ GET /api/v1/pull-request-reviews | Reads review repository and run state.
 GET /api/v1/pull-request-reviews/runs | Lists persisted review runs.
 GET /api/v1/pull-request-reviews/runs/detail | Reads a persisted review.
 GET /api/v1/pull-request-reviews/runs/recovery | Lists recovery candidates without acting on them.
+GET /api/v1/pull-requests | Lists repository connections without running reviews.
+GET /api/v1/pull-requests/detail | Reads a pull request on its connection's executor.
+GET /api/v1/pull-requests/list | Reads the last successful pull request snapshot.
 GET /api/v1/script-permissions/executors/:executorId | Reads the selected executor policy.
 GET /api/v1/script-permissions/workspace | Reads workspace script and CLI policy defaults.
 GET /api/v1/snippets | Lists stored snippets.

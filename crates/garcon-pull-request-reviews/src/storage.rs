@@ -29,6 +29,7 @@ type RepositoryChanged = Rc<dyn Fn(&str, bool)>;
 
 struct Publication {
     references: RefCell<ProviderReferences>,
+    browser_executors: RefCell<HashMap<String, String>>,
     invalidated: OnceCell<Invalidate>,
     repository_changed: OnceCell<RepositoryChanged>,
     committed_revision: Cell<u64>,
@@ -40,6 +41,7 @@ impl Publication {
     fn new() -> Rc<Self> {
         Rc::new(Self {
             references: RefCell::new(ProviderReferences::Unavailable),
+            browser_executors: RefCell::default(),
             invalidated: OnceCell::new(),
             repository_changed: OnceCell::new(),
             committed_revision: Cell::new(0),
@@ -70,6 +72,14 @@ impl Publication {
                 ReferenceDelta::Remove { repository } => {
                     repositories.remove(&repository);
                 }
+                ReferenceDelta::BrowserConnection {
+                    repository,
+                    executor,
+                } => {
+                    self.browser_executors
+                        .borrow_mut()
+                        .insert(repository, executor);
+                }
             }
         }
         fence.disarm();
@@ -78,12 +88,15 @@ impl Publication {
     fn publish(&self, commit: ReviewCommit) {
         self.committed_revision.set(commit.revision);
         if let Some(delta) = commit.references {
-            let (repository, removed) = match &delta {
-                ReferenceDelta::Set { repository, .. } => (repository.clone(), false),
-                ReferenceDelta::Remove { repository } => (repository.clone(), true),
+            let changed_repository = match &delta {
+                ReferenceDelta::Set { repository, .. } => Some((repository.clone(), false)),
+                ReferenceDelta::BrowserConnection { .. } => None,
+                ReferenceDelta::Remove { repository } => Some((repository.clone(), true)),
             };
             self.install(delta);
-            if let Some(changed) = self.repository_changed.get() {
+            if let Some(((repository, removed), changed)) =
+                changed_repository.zip(self.repository_changed.get())
+            {
                 changed(&repository, removed);
             }
         }
@@ -162,6 +175,7 @@ impl ReviewStorage {
         let Some(OpenedReviews {
             references,
             revision,
+            browser_executors,
         }) = opened
         else {
             db.close().await;
@@ -171,6 +185,7 @@ impl ReviewStorage {
             .references
             .replace(ProviderReferences::Ready(references));
         publication.committed_revision.set(revision);
+        publication.browser_executors.replace(browser_executors);
         Ok(Rc::new(Self {
             db: Rc::new(db),
             publication,
@@ -218,6 +233,17 @@ impl ReviewStorage {
                 }
                 ProviderReferences::Unavailable => true,
             }
+    }
+
+    pub(crate) fn references_browser_executor(&self, id: &str) -> bool {
+        self.db.is_sealed()
+            || !self.publication.is_ready()
+            || self
+                .publication
+                .browser_executors
+                .borrow()
+                .values()
+                .any(|executor| executor == id)
     }
 
     pub(crate) fn retain_through_settlement<T: 'static>(

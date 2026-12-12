@@ -229,7 +229,7 @@ impl PullRequestReviewStore {
         self.database.take();
     }
 
-    fn read<T>(&self, operation: impl FnOnce(&Connection) -> Result<T>) -> Result<T> {
+    pub(super) fn read<T>(&self, operation: impl FnOnce(&Connection) -> Result<T>) -> Result<T> {
         let outcome = {
             let database = self.database.borrow();
             let database = database.as_ref().ok_or_else(review_storage_unavailable)?;
@@ -245,7 +245,7 @@ impl PullRequestReviewStore {
         }
     }
 
-    fn write<T>(&self, operation: impl FnOnce(&Connection) -> Result<T>) -> Result<T> {
+    pub(super) fn write<T>(&self, operation: impl FnOnce(&Connection) -> Result<T>) -> Result<T> {
         self.read(|database| {
             let tx = Transaction::new_unchecked(database, TransactionBehavior::Immediate)?;
             let before = database.total_changes();
@@ -315,7 +315,7 @@ impl PullRequestReviewStore {
         pulls: &[PullRequestSummary],
     ) -> Result<()> {
         self.write(|db| {
-            let count = db.query_row("SELECT count(*) FROM review_repositories", [], |row| unsigned(row, 0))?;
+            let count = db.query_row("SELECT (SELECT count(*) FROM review_repositories) + (SELECT count(*) FROM pr_connections)", [], |row| unsigned(row, 0))?;
             if count >= PULL_REQUEST_REVIEW_MAX_REPOSITORIES as u64 {
                 return Err(review_conflict(format!("At most {PULL_REQUEST_REVIEW_MAX_REPOSITORIES} repositories can be connected.")).into());
             }
@@ -735,7 +735,7 @@ pub fn take_review_json_bytes() -> usize {
     REVIEW_JSON_BYTES.with(|bytes| bytes.replace(0))
 }
 
-fn json_column<T: DeserializeOwned>(row: &Row<'_>, index: usize) -> rusqlite::Result<T> {
+pub(super) fn json_column<T: DeserializeOwned>(row: &Row<'_>, index: usize) -> rusqlite::Result<T> {
     let text: String = row.get(index)?;
     #[cfg(feature = "test-support")]
     REVIEW_JSON_BYTES.with(|bytes| bytes.set(bytes.get().saturating_add(text.len())));
@@ -787,7 +787,7 @@ fn run_from_row(row: &Row<'_>) -> rusqlite::Result<StoredRun> {
     })
 }
 
-fn rows<T>(
+pub(super) fn rows<T>(
     db: &Connection,
     sql: &str,
     parameters: impl Params,
@@ -815,7 +815,8 @@ fn assert_identity(
         .ok_or_else(|| review_conflict("The repository has an invalid GitHub identity."))?;
     if exists(
         db,
-        "SELECT id FROM review_repositories WHERE executor_id = ? AND repository_host = ? AND repository_name = ? AND id != ?",
+        "SELECT id FROM review_repositories WHERE executor_id = ?1 AND repository_host = ?2 AND repository_name = ?3 AND id != ?4
+         UNION ALL SELECT id FROM pr_connections WHERE executor_id = ?1 AND repository_host = ?2 AND repository_name = ?3",
         params![
             executor,
             identity.host,

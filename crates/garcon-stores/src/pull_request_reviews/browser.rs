@@ -1,0 +1,333 @@
+use garcon_contract::{
+    executor_path::ExecutorPath,
+    gh::{GhRepositoryIdentity, PullRequestListResult, PullRequestSummary},
+    gh_identity::{gh_repository_identity, same_gh_repository},
+    pull_request_browser::{PullRequestBrowserList, PullRequestConnection},
+    pull_request_reviews::{
+        PULL_REQUEST_REVIEW_MAX_REPOSITORIES, PullRequestReviewRepository, PullRequestReviewScan,
+        PullRequestReviewScanStatus,
+    },
+};
+use garcon_js::clock::to_iso_string;
+use rusqlite::{OptionalExtension, params};
+
+use crate::error::StoreResult;
+
+use super::{
+    database::ReferenceDelta,
+    errors::{review_conflict, review_invalid, review_not_found},
+    store::{PullRequestReviewStore, StoredRepository, json_column, rows},
+};
+
+impl PullRequestReviewStore {
+    pub fn pull_request_connections(&self) -> StoreResult<Vec<PullRequestConnection>> {
+        let mut connections: Vec<_> = self
+            .list_repositories()?
+            .into_iter()
+            .map(legacy_connection)
+            .collect::<StoreResult<_>>()?;
+        connections.extend(self.browser_connections()?);
+        Ok(connections)
+    }
+
+    pub fn browser_connections(&self) -> StoreResult<Vec<PullRequestConnection>> {
+        self.read(|db| {
+            rows(
+                db,
+                "SELECT payload_json FROM pr_connections ORDER BY id",
+                [],
+                |row| json_column(row, 0),
+            )
+        })
+    }
+
+    pub fn require_pull_request_connection(&self, id: &str) -> StoreResult<PullRequestConnection> {
+        if let Some(connection) = self.browser_connection(id)? {
+            return Ok(connection);
+        }
+        self.get_repository(id)?
+            .map(legacy_connection)
+            .transpose()?
+            .ok_or_else(|| review_not_found("Repository connection").into())
+    }
+
+    pub fn browser_connection(&self, id: &str) -> StoreResult<Option<PullRequestConnection>> {
+        self.read(|db| {
+            Ok(db
+                .query_row(
+                    "SELECT payload_json FROM pr_connections WHERE id = ?",
+                    [id],
+                    |row| json_column(row, 0),
+                )
+                .optional()?)
+        })
+    }
+
+    pub fn browser_pulls(&self, id: &str) -> StoreResult<PullRequestBrowserList> {
+        let connection = self.require_pull_request_connection(id)?;
+        let pulls = self.read(|db| {
+            Ok(db
+                .query_row(
+                    "SELECT pulls_json FROM pr_connections WHERE id = ?",
+                    [id],
+                    |row| json_column(row, 0),
+                )
+                .optional()?)
+        })?;
+        Ok(PullRequestBrowserList {
+            connection,
+            pulls: match pulls {
+                Some(pulls) => pulls,
+                None => self.pulls(id)?,
+            },
+        })
+    }
+
+    pub fn connect_browser_repository(
+        &self,
+        id: String,
+        executor_id: String,
+        project_path: ExecutorPath,
+        list: PullRequestListResult,
+        now: i64,
+        delta: &mut Option<ReferenceDelta>,
+    ) -> StoreResult<PullRequestConnection> {
+        let found = list
+            .repo
+            .ok_or_else(|| review_invalid("This folder has no GitHub repository."))?;
+        let identity = gh_repository_identity(&found.name_with_owner, &found.url)
+            .ok_or_else(|| review_invalid("The checkout has an invalid GitHub identity."))?;
+        let now = to_iso_string(now)?;
+        let connection = PullRequestConnection {
+            id,
+            executor_id,
+            project_path,
+            repository: identity,
+            url: found.url,
+            viewer_login: list.viewer_login,
+            updated_at: now.clone(),
+            scan: PullRequestReviewScan {
+                status: PullRequestReviewScanStatus::Ok,
+                scanned_at: Some(now),
+                message: None,
+            },
+        };
+        self.write(|db| {
+            if db.query_row(
+                "SELECT EXISTS(SELECT 1 FROM review_repositories WHERE executor_id = ?1 AND repository_host = ?2 AND repository_name = ?3
+                 UNION ALL SELECT 1 FROM pr_connections WHERE executor_id = ?1 AND repository_host = ?2 AND repository_name = ?3)",
+                params![connection.executor_id, connection.repository.host, connection.repository.name_with_owner],
+                |row| row.get::<_, bool>(0),
+            )? {
+                return Err(review_conflict("This repository is already connected on the selected executor.").into());
+            }
+            let count: usize = db.query_row(
+                "SELECT (SELECT count(*) FROM pr_connections) + (SELECT count(*) FROM review_repositories)",
+                [], |row| row.get(0),
+            )?;
+            if count >= PULL_REQUEST_REVIEW_MAX_REPOSITORIES {
+                return Err(review_conflict(format!("At most {PULL_REQUEST_REVIEW_MAX_REPOSITORIES} repositories can be connected.")).into());
+            }
+            db.execute(
+                "INSERT INTO pr_connections (id, payload_json, pulls_json, executor_id, repository_host, repository_name) VALUES (?, ?, ?, ?, ?, ?)",
+                params![connection.id, serde_json::to_string(&connection)?, serde_json::to_string(&list.pulls)?, connection.executor_id, connection.repository.host, connection.repository.name_with_owner],
+            )?;
+            Ok(())
+        })?;
+        *delta = Some(ReferenceDelta::BrowserConnection {
+            repository: connection.id.clone(),
+            executor: connection.executor_id.clone(),
+        });
+        Ok(connection)
+    }
+
+    pub fn apply_browser_scan(
+        &self,
+        mut connection: PullRequestConnection,
+        list: PullRequestListResult,
+        now: i64,
+    ) -> StoreResult<()> {
+        let found = list.repo.filter(|repo| {
+            identity_matches(&connection.repository, &repo.name_with_owner, &repo.url)
+        });
+        let Some(found) = found else {
+            let message = format!(
+                "The folder is no longer a checkout of {}.",
+                connection.repository.name_with_owner
+            );
+            return self.fail_browser_scan(
+                connection,
+                PullRequestReviewScanStatus::Failed,
+                message,
+            );
+        };
+        connection.scan = PullRequestReviewScan {
+            status: PullRequestReviewScanStatus::Ok,
+            scanned_at: Some(to_iso_string(now)?),
+            message: None,
+        };
+        connection.url = found.url;
+        connection.viewer_login = list.viewer_login;
+        self.write_browser_scan(&connection, Some(&list.pulls))
+    }
+
+    pub fn fail_browser_scan(
+        &self,
+        mut connection: PullRequestConnection,
+        status: PullRequestReviewScanStatus,
+        message: String,
+    ) -> StoreResult<()> {
+        connection.scan.status = status;
+        connection.scan.message = Some(message);
+        self.write_browser_scan(&connection, None)
+    }
+
+    fn write_browser_scan(
+        &self,
+        connection: &PullRequestConnection,
+        pulls: Option<&[PullRequestSummary]>,
+    ) -> StoreResult<()> {
+        self.write(|db| {
+            db.execute(
+                "UPDATE pr_connections SET payload_json = ?, pulls_json = coalesce(?, pulls_json) WHERE id = ? AND json_extract(payload_json, '$.updatedAt') = ?",
+                params![serde_json::to_string(connection)?, pulls.map(serde_json::to_string).transpose()?, connection.id, connection.updated_at],
+            )?;
+            Ok(())
+        })
+    }
+}
+
+fn identity_matches(expected: &GhRepositoryIdentity, name: &str, url: &str) -> bool {
+    gh_repository_identity(name, url).is_some_and(|actual| same_gh_repository(&actual, expected))
+}
+
+fn legacy_connection(
+    repository: PullRequestReviewRepository,
+) -> StoreResult<PullRequestConnection> {
+    let scan = repository.scan.clone();
+    let repository = StoredRepository::from_repository(repository);
+    let identity = gh_repository_identity(&repository.name_with_owner, &repository.url)
+        .ok_or_else(|| review_invalid("The repository has an invalid GitHub identity."))?;
+    Ok(PullRequestConnection {
+        executor_id: repository.executor_id(),
+        project_path: repository.target().project_path.clone(),
+        id: repository.id,
+        repository: identity,
+        url: repository.url,
+        viewer_login: repository.viewer_login,
+        updated_at: repository.updated_at,
+        scan,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use garcon_contract::gh::PullRequestRepository;
+
+    use crate::pull_request_reviews::test_fixtures::{NOW, pending_scan, pull, repository};
+
+    fn snapshot(repository: &str, head: &str) -> PullRequestListResult {
+        PullRequestListResult {
+            pulls: vec![pull(42, head)],
+            repo: Some(PullRequestRepository {
+                name_with_owner: format!("acme/{repository}"),
+                url: format!("https://github.com/acme/{repository}"),
+            }),
+            viewer_login: Some("reader".into()),
+        }
+    }
+
+    #[test]
+    fn browser_connections_reopen_without_review_or_model_records() {
+        let workspace = tempfile::tempdir().unwrap();
+        let store = PullRequestReviewStore::open(workspace.path()).unwrap();
+        let legacy = repository("legacy");
+        store
+            .insert_repository(&legacy, &pending_scan(), &[])
+            .unwrap();
+
+        let mut delta = None;
+        let connection = store
+            .connect_browser_repository(
+                "browser".into(),
+                "local".into(),
+                "/work/browser".into(),
+                snapshot("browser", "aaa"),
+                NOW,
+                &mut delta,
+            )
+            .unwrap();
+        assert!(
+            matches!(delta, Some(ReferenceDelta::BrowserConnection { repository, executor }) if repository == "browser" && executor == "local")
+        );
+        assert_eq!(store.list_repositories().unwrap().len(), 1);
+        assert!(store.get_repository("browser").unwrap().is_none());
+        assert_eq!(store.pull_request_connections().unwrap().len(), 2);
+        store.close();
+
+        let reopened = PullRequestReviewStore::open(workspace.path()).unwrap();
+        assert_eq!(
+            reopened.require_pull_request_connection("browser").unwrap(),
+            connection
+        );
+        assert_eq!(
+            reopened.browser_pulls("browser").unwrap().pulls[0].head_ref_oid,
+            "aaa"
+        );
+        assert!(reopened.snapshot_rows().unwrap().recent_runs.is_empty());
+        assert_eq!(
+            reopened
+                .require_pull_request_connection("legacy")
+                .unwrap()
+                .project_path,
+            "/work/app"
+        );
+    }
+
+    #[test]
+    fn duplicates_and_repository_drift_do_not_overwrite_good_snapshots() {
+        let workspace = tempfile::tempdir().unwrap();
+        let store = PullRequestReviewStore::open(workspace.path()).unwrap();
+        store
+            .insert_repository(&repository("legacy"), &pending_scan(), &[])
+            .unwrap();
+        let connect = |id: &str, name: &str| {
+            store.connect_browser_repository(
+                id.into(),
+                "local".into(),
+                "/work/browser".into(),
+                snapshot(name, "aaa"),
+                NOW,
+                &mut None,
+            )
+        };
+        assert!(connect("second", "legacy").is_err());
+        let connection = connect("browser", "browser").unwrap();
+        assert!(connect("second", "browser").is_err());
+        assert!(
+            store
+                .insert_repository(&repository("browser"), &pending_scan(), &[])
+                .is_err()
+        );
+        store
+            .apply_browser_scan(connection.clone(), snapshot("different", "bbb"), NOW + 1)
+            .unwrap();
+        let stale = store.browser_pulls("browser").unwrap();
+        assert_eq!(
+            stale.connection.scan.status,
+            PullRequestReviewScanStatus::Failed
+        );
+        assert_eq!(stale.connection.scan.scanned_at, connection.scan.scanned_at);
+        assert_eq!(stale.pulls[0].head_ref_oid, "aaa");
+        store
+            .apply_browser_scan(stale.connection, snapshot("browser", "ccc"), NOW + 2)
+            .unwrap();
+        let current = store.browser_pulls("browser").unwrap();
+        assert_eq!(
+            current.connection.scan.status,
+            PullRequestReviewScanStatus::Ok
+        );
+        assert_eq!(current.pulls[0].head_ref_oid, "ccc");
+    }
+}

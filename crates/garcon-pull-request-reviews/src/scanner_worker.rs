@@ -16,9 +16,12 @@ use garcon_base::{
 };
 use garcon_contract::{
     error_codes::ErrorCode,
-    gh::{ListPullRequestsRequest, PullRequestSummary},
+    gh::{
+        GhRepositoryIdentity, ListPullRequestsRequest, PullRequestListResult, PullRequestSummary,
+    },
     gh_identity::gh_repository_identity,
     git_execution::GH_DETAIL_TIMEOUT_MS,
+    pull_request_browser::PullRequestConnection,
     pull_request_reviews::{
         PULL_REQUEST_REVIEW_SCAN_INTERVAL_MINUTES, PullRequestAutoReviewStatus,
         PullRequestReviewRepository, PullRequestReviewScanStatus,
@@ -26,7 +29,10 @@ use garcon_contract::{
 };
 use garcon_interface::resources::{ExecutorCallOptions, ExecutorResult};
 
-use garcon_js::{Clock, Number, clock::to_iso_string};
+use garcon_js::{
+    Clock, Number,
+    clock::{parse_iso_timestamp, to_iso_string},
+};
 use garcon_stores::error::StoreResult;
 use garcon_stores::pull_request_reviews::{
     database::NormalPayload,
@@ -89,6 +95,55 @@ pub(crate) struct PullRequestReviewScanner {
     dispatch_pending: Cell<bool>,
     #[cfg(test)]
     before_evaluation: Cell<Option<EvaluationHold>>,
+}
+
+enum ScanRepository {
+    Legacy(PullRequestReviewRepository),
+    Browser(PullRequestConnection),
+}
+
+impl ScanRepository {
+    fn id(&self) -> &str {
+        match self {
+            Self::Legacy(repository) => &repository.id,
+            Self::Browser(connection) => &connection.id,
+        }
+    }
+
+    fn initial_attempt(&self) -> Option<i64> {
+        match self {
+            Self::Legacy(_) => None,
+            Self::Browser(connection) => connection
+                .scan
+                .scanned_at
+                .as_deref()
+                .and_then(parse_iso_timestamp),
+        }
+    }
+}
+
+pub(crate) async fn scan_repository_pulls(
+    executors: &dyn GhServiceSource,
+    executor: &str,
+    project: String,
+    repository: Option<GhRepositoryIdentity>,
+    signal: Option<CancellationToken>,
+) -> ExecutorResult<PullRequestListResult> {
+    let gh = executors.gh(executor).await?;
+    Ok(gh
+        .list_pull_requests(
+            ListPullRequestsRequest {
+                project_path: project,
+                repository,
+            },
+            Some(ExecutorCallOptions {
+                signal,
+                timeout_ms: Some(GH_DETAIL_TIMEOUT_MS as f64),
+                ..Default::default()
+            }),
+        )
+        .await?
+        .result)
 }
 
 impl PullRequestReviewScanner {
@@ -222,6 +277,15 @@ impl PullRequestReviewScanner {
         self.scan_due();
     }
 
+    pub(crate) fn refresh_connection(self: &Rc<Self>, id: String) {
+        let mut state = self.state.borrow_mut();
+        if !state.scanning.contains(&id) {
+            state.forced.insert(id);
+        }
+        drop(state);
+        self.scan_due();
+    }
+
     pub(crate) fn forget(&self, id: &str) {
         let mut state = self.state.borrow_mut();
         state.generation += 1;
@@ -263,60 +327,120 @@ impl PullRequestReviewScanner {
 
     async fn dispatch_due(self: &Rc<Self>) -> ExecutorResult<()> {
         let generation = self.state.borrow().generation;
-        let mut repositories = self.read(PullRequestReviewStore::list_repositories).await?;
+        let mut repositories = self
+            .read(|store| {
+                let legacy = store.list_repositories()?;
+                let browser = store.browser_connections()?;
+                Ok(legacy
+                    .into_iter()
+                    .map(ScanRepository::Legacy)
+                    .chain(browser.into_iter().map(ScanRepository::Browser))
+                    .collect::<Vec<_>>())
+            })
+            .await?;
         if self.state.borrow().generation != generation || !self.running() {
             self.dispatch_pending.set(true);
             return Ok(());
         }
         let now = self.deps.clock.now_ms();
-        repositories.sort_by_key(|repository| !self.state.borrow().forced.contains(&repository.id));
+        repositories
+            .sort_by_key(|repository| !self.state.borrow().forced.contains(repository.id()));
         for repository in repositories {
+            let id = repository.id().to_owned();
             let mut state = self.state.borrow_mut();
             if state.scanning.len() >= MAX_CONCURRENT_SCANS {
                 break;
             }
-            if state.scanning.contains(&repository.id) {
+            if state.scanning.contains(&id) {
                 continue;
             }
-            if !state.forced.contains(&repository.id)
+            if !state.forced.contains(&id)
                 && state
                     .last_attempt
-                    .get(&repository.id)
-                    .is_some_and(|last| now.saturating_sub(*last) < SCAN_INTERVAL_MS)
+                    .get(&id)
+                    .copied()
+                    .or_else(|| repository.initial_attempt())
+                    .is_some_and(|last| now.saturating_sub(last) < SCAN_INTERVAL_MS)
             {
                 continue;
             }
             let attempted_at = self.deps.clock.now_ms();
-            state.forced.remove(&repository.id);
-            state
-                .last_attempt
-                .insert(repository.id.clone(), attempted_at);
-            state.scanning.insert(repository.id.clone());
-            state
-                .scan_generation
-                .insert(repository.id.clone(), generation);
-            let release_scan = self.release_claim(|state| &mut state.scanning, &repository.id);
+            state.forced.remove(&id);
+            state.last_attempt.insert(id.clone(), attempted_at);
+            state.scanning.insert(id.clone());
+            state.scan_generation.insert(id.clone(), generation);
+            let release_scan = self.release_claim(|state| &mut state.scanning, &id);
             drop(state);
             let scanner = self.clone();
             self.deps.tasks.spawn_local(async move {
-                match contain_future(
-                    "pull_request_reviews.scan",
-                    scanner.scan(&repository, generation),
-                )
+                match contain_future("pull_request_reviews.scan", async {
+                    match repository {
+                        ScanRepository::Legacy(repository) => {
+                            scanner.scan(&repository, generation).await
+                        }
+                        ScanRepository::Browser(connection) => {
+                            scanner.scan_browser(connection, generation).await
+                        }
+                    }
+                })
                 .await
                 {
                     Ok(Ok(())) => {}
                     Ok(Err(error)) => warn("Pull request review scan stopped.", error.as_ref()),
                     Err(report) => log_panic(&report, "Pull request review scan stopped"),
                 }
-                scanner
-                    .state
-                    .borrow_mut()
-                    .scan_generation
-                    .remove(&repository.id);
+                scanner.state.borrow_mut().scan_generation.remove(&id);
                 release_scan.run_now();
                 scanner.scan_due();
             });
+        }
+        Ok(())
+    }
+
+    async fn scan_browser(
+        &self,
+        connection: PullRequestConnection,
+        generation: u64,
+    ) -> ExecutorResult<()> {
+        let Some(stop) = self.state.borrow().timer.clone() else {
+            return Ok(());
+        };
+        let result = scan_repository_pulls(
+            self.deps.executors.as_ref(),
+            &connection.executor_id,
+            connection.project_path.clone(),
+            Some(connection.repository.clone()),
+            Some(stop.clone()),
+        )
+        .await;
+        if !self.generation_is_current(&connection.id, generation) {
+            return Ok(());
+        }
+        match result {
+            Ok(list) => {
+                let now = self.deps.clock.now_ms();
+                let payload = NormalPayload::Large(pull_bytes(&list.pulls));
+                let permit = self.deps.store.db().reserve_public(payload, &stop).await?;
+                if self.generation_is_current(&connection.id, generation) {
+                    permit
+                        .write(move |store| store.apply_browser_scan(connection, list, now))?
+                        .await?;
+                }
+            }
+            Err(error) => {
+                let (status, message) = scan_failure(error.as_ref());
+                let permit = self
+                    .deps
+                    .store
+                    .db()
+                    .reserve_public(NormalPayload::Small, &stop)
+                    .await?;
+                if self.generation_is_current(&connection.id, generation) {
+                    permit
+                        .write(move |store| store.fail_browser_scan(connection, status, message))?
+                        .await?;
+                }
+            }
         }
         Ok(())
     }
@@ -348,25 +472,8 @@ impl PullRequestReviewScanner {
                 if !self.running() || self.deps.store.db().is_sealed() {
                     return Ok(());
                 }
-                let unavailable = as_domain_error(error.as_ref())
-                    .is_some_and(|error| error.code == ErrorCode::EXECUTOR_UNAVAILABLE)
-                    || as_agent_call_error(error.as_ref()).is_some();
-                let (status, message) = if unavailable {
-                    (
-                        PullRequestReviewScanStatus::ExecutorUnavailable,
-                        "The executor is offline. Reviews resume when it reconnects.".into(),
-                    )
-                } else {
-                    (
-                        PullRequestReviewScanStatus::Failed,
-                        error_message(
-                            ErrorInput::Error(error.as_ref()),
-                            Some("The pull requests could not be read."),
-                        ),
-                    )
-                };
-                self.record_failed(repository, status, message.into_owned())
-                    .await?;
+                let (status, message) = scan_failure(error.as_ref());
+                self.record_failed(repository, status, message).await?;
                 return Ok(());
             }
         };
@@ -395,30 +502,27 @@ impl PullRequestReviewScanner {
         let expected = gh_repository_identity(&repository.name_with_owner, &repository.url)
             .ok_or("The connected GitHub repository identity is invalid.")?;
         let stored = StoredRepository::from_repository(repository.clone());
-        let gh = self.deps.executors.gh(&stored.executor_id()).await?;
+        let Some(stop) = self.state.borrow().timer.clone() else {
+            return Ok(ScanOutcome::Stale);
+        };
+        let list = scan_repository_pulls(
+            self.deps.executors.as_ref(),
+            &stored.executor_id(),
+            stored.target().project_path.clone(),
+            Some(expected.clone()),
+            Some(stop.clone()),
+        )
+        .await?;
         if !self.running() {
             return Ok(ScanOutcome::Stale);
         }
-        let list = gh
-            .list_pull_requests(
-                ListPullRequestsRequest {
-                    project_path: stored.target().project_path.clone(),
-                    repository: Some(expected.clone()),
-                },
-                Some(ExecutorCallOptions {
-                    timeout_ms: Some(GH_DETAIL_TIMEOUT_MS as f64),
-                    ..ExecutorCallOptions::default()
-                }),
-            )
-            .await?
-            .result;
         let now = self.deps.clock.now_ms();
         let payload = NormalPayload::Large(pull_bytes(&list.pulls));
         Ok(self
             .deps
             .store
             .db()
-            .reserve_public(payload, &CancellationToken::new())
+            .reserve_public(payload, &stop)
             .await?
             .write_scan(move |store| store.apply_scan(checkpoint, expected, list, now))?
             .await?)
@@ -743,7 +847,30 @@ impl PullRequestReviewScanner {
     }
 }
 
-fn pull_bytes(pulls: &Vec<PullRequestSummary>) -> usize {
+fn scan_failure(
+    error: &(dyn std::error::Error + 'static),
+) -> (PullRequestReviewScanStatus, String) {
+    let unavailable = as_domain_error(error)
+        .is_some_and(|error| error.code == ErrorCode::EXECUTOR_UNAVAILABLE)
+        || as_agent_call_error(error).is_some();
+    if unavailable {
+        (
+            PullRequestReviewScanStatus::ExecutorUnavailable,
+            "The executor is offline. Reviews resume when it reconnects.".into(),
+        )
+    } else {
+        (
+            PullRequestReviewScanStatus::Failed,
+            error_message(
+                ErrorInput::Error(error),
+                Some("The pull requests could not be read."),
+            )
+            .into_owned(),
+        )
+    }
+}
+
+pub(crate) fn pull_bytes(pulls: &Vec<PullRequestSummary>) -> usize {
     let mut bytes = pulls
         .capacity()
         .saturating_mul(std::mem::size_of::<PullRequestSummary>());

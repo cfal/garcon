@@ -33,11 +33,16 @@ pub enum ReferenceDelta {
     Remove {
         repository: String,
     },
+    BrowserConnection {
+        repository: String,
+        executor: String,
+    },
 }
 
 pub struct OpenedReviews {
     pub revision: u64,
     pub references: HashMap<String, Option<String>>,
+    pub browser_executors: HashMap<String, String>,
 }
 
 #[derive(Clone, Copy)]
@@ -118,6 +123,12 @@ impl ReviewDb {
                     .interrupt_active_runs(&to_iso_string(now_ms).ok()?)
                     .ok()?;
                 let revision = store.revision().ok()?;
+                let browser_executors = store
+                    .browser_connections()
+                    .ok()?
+                    .into_iter()
+                    .map(|connection| (connection.id, connection.executor_id))
+                    .collect();
                 let references = store
                     .list_repositories()
                     .ok()?
@@ -133,6 +144,7 @@ impl ReviewDb {
                     OpenedReviews {
                         revision,
                         references,
+                        browser_executors,
                     },
                 ))
             },

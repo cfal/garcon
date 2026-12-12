@@ -87,6 +87,19 @@ pub struct ReviewRequest {
 }
 
 impl ReviewRequest {
+    pub(super) fn browser(
+        context: HttpRouteContext,
+        signal: CancellationToken,
+        mutation: bool,
+    ) -> Option<Self> {
+        context.browser_principal()?;
+        Some(Self {
+            signal,
+            context: Rc::new(context),
+            mutation,
+        })
+    }
+
     pub fn signal(&self) -> &CancellationToken {
         &self.signal
     }

@@ -29,7 +29,6 @@ use garcon_chats::chat_id_allocator::ChatIdAllocator;
 use garcon_contract::error_codes::ErrorCode;
 use garcon_execution::{
     agent_start_selection_service::AgentStartSelectionService,
-    executor_config_guards::executor_config_guards,
     managed_operation::{dispatch::ManagedOperations, observer::ManagedTurnObserver},
     session_commands::ChatDeletionGuard,
 };
@@ -43,7 +42,6 @@ use garcon_http::{
     },
 };
 use garcon_js::Clock;
-use garcon_remote_client::executor_manager::ExecutorConfigGuards;
 use garcon_stores::{
     api_providers::{access::ApiProviderAccess, service::ApiProviderService},
     workflows::{WorkflowJournal, WorkflowJournalOptions, records::OpenedJournal},
@@ -201,7 +199,6 @@ impl WorkflowFeatures {
                 clock.clone(),
             )
         });
-        guard_executor_removal(chats, live.clone());
         let run_service = live.as_ref().map(|live| {
             Rc::new(WorkflowRunService {
                 journal: live.journal.clone(),
@@ -244,6 +241,15 @@ impl WorkflowFeatures {
         Rc::new(move |id| {
             live.as_ref()
                 .is_none_or(|live| live.journal.references_api_provider(id))
+        })
+    }
+
+    pub(crate) fn executor_references(&self) -> Rc<dyn Fn(&str) -> bool> {
+        let live = self.live.as_ref().map(Rc::downgrade);
+        Rc::new(move |id| {
+            live.as_ref()
+                .and_then(std::rc::Weak::upgrade)
+                .is_none_or(|live| live.journal.references_executor(id))
         })
     }
 
@@ -329,32 +335,4 @@ fn compose_live(
         opened: RefCell::new(Some(opened)),
         observer,
     })
-}
-
-fn guard_executor_removal(chats: &StartedChatSurface, live: Option<Rc<LiveWorkflows>>) {
-    let base = executor_config_guards(
-        chats.registry(),
-        chats.execution.runtime.queries.clone(),
-        chats.ownership.clone(),
-    );
-    let assert_removable = base.assert_removable.clone();
-    chats.executors().set_guards(ExecutorConfigGuards {
-        assert_idle: base.assert_idle,
-        assert_removable: Rc::new(move |executor_id| {
-            assert_removable(executor_id)?;
-            if live
-                .as_ref()
-                .is_none_or(|live| live.journal.references_executor(executor_id))
-            {
-                return Err(DomainError::new(
-                    ErrorCode::EXECUTOR_IN_USE,
-                    "A workflow run references this executor. Archive or finish it before deleting the executor.",
-                    409,
-                    false,
-                )
-                .into());
-            }
-            Ok(())
-        }),
-    });
 }

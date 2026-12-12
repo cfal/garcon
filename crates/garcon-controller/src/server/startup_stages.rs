@@ -8,8 +8,12 @@ use super::*;
 use crate::chat_surface::StartedChatSurface;
 use crate::workflows::{OpenedWorkflowJournal, WorkflowDeps, WorkflowFeatures};
 use crate::workspace_features::WorkspaceFeatures;
+use garcon_base::domain_error::DomainError;
+use garcon_contract::error_codes::ErrorCode;
+use garcon_execution::executor_config_guards::executor_config_guards;
 use garcon_execution::session_commands::ChatDeletionGuard;
 use garcon_pull_request_reviews::setup_worker::PreparedPullRequestReviews;
+use garcon_remote_client::executor_manager::ExecutorConfigGuards;
 
 pub(super) struct StartupContext<'a> {
     pub config: &'a ServerConfig,
@@ -287,6 +291,7 @@ pub(super) fn compose_features<'r>(
             providers: providers.access(),
             clock: clock.clone(),
         })?);
+    guard_executor_removal(chats, features, workflows);
     let executor_sockets = slots.executor_sockets.insert(Rc::new(ExecutorSockets::new({
         let manager = Rc::downgrade(chats.executors());
         move |executor_id| manager.upgrade()?.inbound_link(executor_id)
@@ -298,6 +303,34 @@ pub(super) fn compose_features<'r>(
         workflows,
         executor_sockets,
     })
+}
+
+fn guard_executor_removal(
+    chats: &StartedChatSurface,
+    features: &WorkspaceFeatures,
+    workflows: &WorkflowFeatures,
+) {
+    let base = executor_config_guards(
+        chats.registry(),
+        chats.execution.runtime.queries.clone(),
+        chats.ownership.clone(),
+    );
+    let reviews = Rc::downgrade(&features.reviews());
+    let workflows = workflows.executor_references();
+    chats.executors().set_guards(ExecutorConfigGuards {
+        assert_idle: base.assert_idle,
+        assert_removable: Rc::new(move |id| {
+            (base.assert_removable)(id)?;
+            let message = if workflows(id) {
+                "A workflow run references this executor. Archive or finish it before deleting the executor."
+            } else if reviews.upgrade().is_none_or(|reviews| reviews.references_browser_executor(id)) {
+                "A pull request connection references this executor or its references are unavailable."
+            } else {
+                return Ok(());
+            };
+            Err(DomainError::new(ErrorCode::EXECUTOR_IN_USE, message, 409, false).into())
+        }),
+    });
 }
 
 pub(super) struct FeatureRoutes {
