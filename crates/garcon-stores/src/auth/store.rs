@@ -1,7 +1,7 @@
 use std::cell::{Cell, RefCell};
 use std::error::Error;
 use std::io;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use garcon_base::domain_error::DomainError;
@@ -13,12 +13,14 @@ use garcon_base::persistence::Persistence;
 use garcon_base::{listener_set::ListenerSet, subscription::Subscription};
 use garcon_contract::error_codes::ErrorCode;
 use garcon_contract::js_safe_u64::JsSafeU64;
-use garcon_js::{Clock, json::as_number, path::native};
+use garcon_js::{Clock, json::as_number};
 use serde::Serialize;
 use serde_json::{Value, json};
 
 use super::sessions::{AUTH_SESSION_LIMIT, AuthBrowserSession, parse_stored_sessions};
 use crate::error::StoreResult;
+
+const WRITE_LOCK: &str = "auth";
 
 type BoxError = Box<dyn Error>;
 
@@ -161,13 +163,13 @@ impl Drop for PendingWrite<'_> {
 
 #[async_trait::async_trait(?Send)]
 pub trait AuthWriter {
-    async fn write(&self, path: &str, value: &Value) -> Result<(), AuthWriteFailure>;
+    async fn write(&self, path: &Path, value: &Value) -> Result<(), AuthWriteFailure>;
 }
 
 #[async_trait::async_trait(?Send)]
 impl AuthWriter for JsonFileStore {
-    async fn write(&self, path: &str, value: &Value) -> Result<(), AuthWriteFailure> {
-        self.write_json(Path::new(path), value)
+    async fn write(&self, path: &Path, value: &Value) -> Result<(), AuthWriteFailure> {
+        self.write_json(path, value)
             .await
             .map_err(|failure| AuthWriteFailure {
                 renamed: failure.renamed,
@@ -184,8 +186,8 @@ struct StoredState {
 type AuthListener = dyn Fn(AuthChange) -> Result<(), BoxError>;
 
 pub struct AuthAccountStore {
-    file_path: String,
-    pub sessions_file_path: String,
+    file_path: PathBuf,
+    pub sessions_file_path: PathBuf,
     state: RefCell<StoredState>,
     lock: KeyedLock,
     persistence: Persistence,
@@ -201,22 +203,22 @@ impl AuthAccountStore {
         self.persistence.clone()
     }
 
-    pub async fn open(config_dir: &str, clock: Rc<dyn Clock>) -> StoreResult<Rc<Self>> {
-        let file_path = native::join(&[config_dir, "auth.json"]);
+    pub async fn open(config_dir: impl AsRef<Path>, clock: Rc<dyn Clock>) -> StoreResult<Rc<Self>> {
+        let file_path = config_dir.as_ref().join("auth.json");
         Self::open_with_writer(file_path, clock, Rc::new(JsonFileStore::default())).await
     }
 
     pub async fn open_with_writer(
-        file_path: String,
+        file_path: impl Into<PathBuf>,
         clock: Rc<dyn Clock>,
         writer: Rc<dyn AuthWriter>,
     ) -> StoreResult<Rc<Self>> {
-        let sessions_file_path =
-            native::join(&[&native::dirname(&file_path), "auth-sessions.json"]);
+        let file_path = file_path.into();
+        let sessions_file_path = file_path.with_file_name("auth-sessions.json");
         let disk = JsonFileStore::default();
         let parsed = disk
             .read_json_state_file(
-                Path::new(&file_path),
+                &file_path,
                 || ParsedAuth {
                     jwt_secret: None,
                     account: None,
@@ -226,7 +228,7 @@ impl AuthAccountStore {
             )
             .await?;
         let sessions = disk
-            .read_json_state_file(Path::new(&sessions_file_path), Vec::new, |value| {
+            .read_json_state_file(&sessions_file_path, Vec::new, |value| {
                 Ok(parse_stored_sessions(&value)?)
             })
             .await?;
@@ -322,7 +324,7 @@ impl AuthAccountStore {
         prepare: impl FnOnce() -> StoreResult<(AuthBrowserSession, T)>,
     ) -> StoreResult<T> {
         self.persistence
-            .run_exclusive(&self.lock, &self.file_path, || async {
+            .run_exclusive(&self.lock, WRITE_LOCK, || async {
                 self.assert_snapshot(expected)?;
                 let (session, result) = prepare()?;
                 self.add_session(session).await?;
@@ -337,7 +339,7 @@ impl AuthAccountStore {
         prepare: impl FnOnce() -> StoreResult<(AuthAccount, AuthBrowserSession, T)>,
     ) -> StoreResult<T> {
         self.persistence
-            .run_exclusive(&self.lock, &self.file_path, || async {
+            .run_exclusive(&self.lock, WRITE_LOCK, || async {
                 self.assert_snapshot(expected)?;
                 let (account, session, result) = prepare()?;
                 let candidate = Rc::new(AuthSnapshot {
@@ -359,7 +361,7 @@ impl AuthAccountStore {
         prepare: impl FnOnce() -> StoreResult<(AuthAccount, T)>,
     ) -> StoreResult<T> {
         self.persistence
-            .run_exclusive(&self.lock, &self.file_path, || async {
+            .run_exclusive(&self.lock, WRITE_LOCK, || async {
                 self.assert_snapshot(expected)?;
                 let (account, result) = prepare()?;
                 let candidate = Rc::new(AuthSnapshot {
@@ -376,7 +378,7 @@ impl AuthAccountStore {
 
     pub async fn revoke_session(&self, owner_key: &str, session_id: &str) -> StoreResult<()> {
         self.persistence
-            .run_exclusive(&self.lock, &self.file_path, || async {
+            .run_exclusive(&self.lock, WRITE_LOCK, || async {
                 self.assert_healthy()?;
                 let candidate = {
                     let state = self.state.borrow();
@@ -492,7 +494,7 @@ impl AuthAccountStore {
         }
     }
 
-    async fn write(&self, path: &str, data: &Value) -> Result<(), AuthWriteFailure> {
+    async fn write(&self, path: &Path, data: &Value) -> Result<(), AuthWriteFailure> {
         self.write_in_flight.set(true);
         let _pending = PendingWrite(&self.write_in_flight);
         self.writer.write(path, data).await
@@ -820,7 +822,7 @@ mod tests {
 
     #[async_trait::async_trait(?Send)]
     impl AuthWriter for FixtureWriter {
-        async fn write(&self, path: &str, value: &Value) -> Result<(), AuthWriteFailure> {
+        async fn write(&self, path: &Path, value: &Value) -> Result<(), AuthWriteFailure> {
             if let Some(renamed) = self.failure.get()
                 && path.ends_with("auth-sessions.json")
             {

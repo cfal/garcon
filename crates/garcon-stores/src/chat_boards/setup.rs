@@ -1,3 +1,4 @@
+use std::path::Path;
 use std::rc::Rc;
 
 use super::{
@@ -7,7 +8,7 @@ use super::{
 };
 
 pub async fn initialize_chat_board_service(
-    workspace_dir: &str,
+    workspace_dir: impl AsRef<Path>,
     invalidated: Option<InvalidationListener>,
 ) -> Result<Rc<ChatBoardService>> {
     let store = ChatBoardStore::open(workspace_dir).await?;

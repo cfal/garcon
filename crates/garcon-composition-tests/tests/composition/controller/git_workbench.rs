@@ -31,7 +31,7 @@ impl Fixture {
                 .await
                 .unwrap();
             let settings = garcon_stores::settings::SettingsStore::open(
-                &config.workspace_dir.to_string_lossy(),
+                &config.workspace_dir,
                 Default::default(),
             )
             .await

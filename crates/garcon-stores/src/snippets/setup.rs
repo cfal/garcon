@@ -1,4 +1,5 @@
 use garcon_base::reference_retention::RetainReferences;
+use std::path::Path;
 use std::rc::Rc;
 
 use garcon_js::Clock;
@@ -13,10 +14,11 @@ pub struct SnippetAndPreambleStores {
 }
 
 pub async fn initialize_snippet_and_preamble_stores(
-    workspace_dir: &str,
+    workspace_dir: impl AsRef<Path>,
     clock: &dyn Clock,
     retain: Option<RetainReferences>,
 ) -> Result<SnippetAndPreambleStores> {
+    let workspace_dir = workspace_dir.as_ref();
     let snippets = SnippetStore::open(workspace_dir).await?;
     let preambles = initialize_preamble_store(workspace_dir, clock, retain).await?;
     assert_catalogs_do_not_overlap(&snippets, &preambles)?;

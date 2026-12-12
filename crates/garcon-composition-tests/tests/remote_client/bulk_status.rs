@@ -148,7 +148,7 @@ async fn mounted_worker(controller_dials: bool) {
     let workspace = Path::new(&workspace_dir);
     tokio::fs::create_dir_all(workspace).await.unwrap();
     open_workspace(workspace).await.unwrap();
-    let store = ExecutorConfigStore::open(&config.workspace_dir.to_string_lossy())
+    let store = ExecutorConfigStore::open(&config.workspace_dir)
         .await
         .unwrap();
     let wire = Wire::new();

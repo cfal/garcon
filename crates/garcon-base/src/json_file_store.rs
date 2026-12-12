@@ -344,14 +344,14 @@ async fn newest_quarantine_path(file_path: &Path) -> io::Result<Option<PathBuf>>
     Ok(newest.map(|entry| file_path.with_file_name(entry)))
 }
 
-fn containing_dir(file_path: &Path) -> &Path {
+pub fn containing_dir(file_path: &Path) -> &Path {
     file_path
         .parent()
         .filter(|parent| !parent.as_os_str().is_empty())
         .unwrap_or(Path::new("."))
 }
 
-fn file_name_text(file_path: &Path) -> String {
+pub fn file_name_text(file_path: &Path) -> String {
     file_path
         .file_name()
         .map(|name| name.to_string_lossy().into_owned())

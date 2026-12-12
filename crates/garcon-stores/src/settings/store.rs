@@ -88,17 +88,21 @@ impl SettingsStore {
         self.persistence.clone()
     }
 
-    pub async fn open(workspace_dir: &str, options: SettingsStoreOptions) -> StoreResult<Rc<Self>> {
+    pub async fn open(
+        workspace_dir: impl AsRef<Path>,
+        options: SettingsStoreOptions,
+    ) -> StoreResult<Rc<Self>> {
         Self::open_with_writer(workspace_dir, options, Rc::new(JsonFileStore::default())).await
     }
 
     async fn open_with_writer(
-        workspace_dir: &str,
+        workspace_dir: impl AsRef<Path>,
         options: SettingsStoreOptions,
         writer: Rc<dyn AtomicJsonWriter<ProjectSettings>>,
     ) -> StoreResult<Rc<Self>> {
+        let workspace_dir = workspace_dir.as_ref();
         tokio::fs::create_dir_all(workspace_dir).await?;
-        let file_path = Path::new(workspace_dir).join("project-settings.json");
+        let file_path = workspace_dir.join("project-settings.json");
         let (settings, migrated) = read(&file_path).await?;
         let store = Rc::new(Self {
             file_path,
