@@ -15,6 +15,7 @@
 	import WorkflowSimulationPanel from './WorkflowSimulationPanel.svelte';
 	import WorkflowSourceEditor from './WorkflowSourceEditor.svelte';
 	import WorkflowSourceTools from './WorkflowSourceTools.svelte';
+	import WorkflowPaneTabs from './WorkflowPaneTabs.svelte';
 	import { retainedLayoutWidth } from './workflow-layout-width.js';
 	import './workflows.css';
 
@@ -39,8 +40,6 @@
 	let width = $state(0);
 	let body = $state<HTMLElement | null>(null);
 	const wide = $derived(presentation !== 'mobile' && width >= WIDE_EDITOR_PX);
-	const showSource = $derived(wide || session?.pane === 'source');
-	const showSimulation = $derived(wide || session?.pane === 'simulation');
 	const traceId = $derived(`workflow-${presentation}-${draftId}`);
 	const problemsStale = $derived(
 		session ? !session.validation.isCurrent(session.bundle) && session.validation.result !== null : false,
@@ -59,10 +58,26 @@
 		session?.showSource(ref, presentation);
 	}
 
-	function selectPane(pane: WorkflowEditorPane): void {
-		session?.setPane(pane);
-	}
 </script>
+
+{#snippet sourcePanel(draft: NonNullable<typeof session>)}
+	{#if visible}<WorkflowSourceTools session={draft} onShowSource={showSourceRef} />{/if}
+	<div class="min-h-0 flex-1">
+		{#if draft.manifest}
+			<WorkflowManifestPanel manifest={draft.manifest}
+				onOpenFile={(path) => draft.showSource({ bundleDigest: '', relativeFile: path, line: 1 }, presentation)} />
+		{:else}
+			<WorkflowSourceEditor view={draft.view} {host} primary label={m.workflow_source_label()} />
+		{/if}
+	</div>
+	<div class="max-h-[30%] shrink-0 overflow-auto border-t border-border">
+		<WorkflowProblems diagnostics={draft.validation.diagnostics} stale={problemsStale} onNavigate={showSourceRef} />
+	</div>
+{/snippet}
+
+{#snippet simulationPanel(draft: NonNullable<typeof session>)}
+	<WorkflowSimulationPanel session={draft} {visible} {traceId} onShowSource={showSourceRef} />
+{/snippet}
 
 <div
 	class="flex h-full min-h-0 flex-col bg-background"
@@ -89,71 +104,23 @@
 		</div>
 	{:else}
 		<WorkflowEditorToolbar {session} {presentation} {visible} />
-		{#if !wide}
-			<div class="flex shrink-0 border-b border-border" role="tablist" aria-label={m.workflow_panes_label()}>
-				{#each [['source', m.workflow_pane_source()], ['simulation', m.workflow_pane_simulation()]] as [pane, label] (pane)}
-					<button
-						type="button"
-						role="tab"
-						aria-selected={session.pane === pane}
-						class="flex-1 px-3 py-1.5 text-xs font-medium hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
-						class:border-b-2={session.pane === pane}
-						class:border-primary={session.pane === pane}
-						onclick={() => selectPane(pane as WorkflowEditorPane)}>{label}</button
-					>
-				{/each}
+		{#if wide}
+			<div class="flex min-h-0 flex-1" bind:this={body}>
+				<div class="flex min-h-0 min-w-0 flex-col" style:flex-basis={`${session.sourceRatio * 100}%`}>
+					{@render sourcePanel(session)}
+				</div>
+				<WorkflowPaneResizer ratio={session.sourceRatio} container={body} onchange={(ratio) => session.setSourceRatio(ratio)} />
+				<div class="min-h-0 min-w-0 flex-1">{@render simulationPanel(session)}</div>
 			</div>
+		{:else}
+			<WorkflowPaneTabs
+				panes={[{ id: 'source', label: m.workflow_pane_source() }, { id: 'simulation', label: m.workflow_pane_simulation() }] as const}
+				value={session.pane} onchange={(pane: WorkflowEditorPane) => session.setPane(pane)}>
+				{#snippet panel(pane)}
+					{#if pane === 'source'}{@render sourcePanel(session)}
+					{:else}{@render simulationPanel(session)}{/if}
+				{/snippet}
+			</WorkflowPaneTabs>
 		{/if}
-		<div class="flex min-h-0 flex-1" bind:this={body}>
-			{#if showSource}
-				<div
-					class="flex min-h-0 min-w-0 flex-col"
-					style:flex-basis={wide ? `${session.sourceRatio * 100}%` : '100%'}
-					style:flex-grow={wide ? 0 : 1}
-				>
-					{#if visible}<WorkflowSourceTools {session} onShowSource={showSourceRef} />{/if}
-					<div class="min-h-0 flex-1">
-						{#if session.manifest}
-							<WorkflowManifestPanel
-								manifest={session.manifest}
-								onOpenFile={(path) =>
-									session.showSource({ bundleDigest: '', relativeFile: path, line: 1 }, presentation)}
-							/>
-						{:else}
-							<WorkflowSourceEditor
-								view={session.view}
-								{host}
-								primary
-								label={m.workflow_source_label()}
-							/>
-						{/if}
-					</div>
-					<div class="max-h-[30%] shrink-0 overflow-auto border-t border-border">
-						<WorkflowProblems
-							diagnostics={session.validation.diagnostics}
-							stale={problemsStale}
-							onNavigate={showSourceRef}
-						/>
-					</div>
-				</div>
-			{/if}
-			{#if wide}
-				<WorkflowPaneResizer
-					ratio={session.sourceRatio}
-					container={body}
-					onchange={(ratio) => session.setSourceRatio(ratio)}
-				/>
-			{/if}
-			{#if showSimulation}
-				<div class="min-h-0 min-w-0 flex-1">
-					<WorkflowSimulationPanel
-						{session}
-						visible={visible && showSimulation}
-						{traceId}
-						onShowSource={showSourceRef}
-					/>
-				</div>
-			{/if}
-		</div>
 	{/if}
 </div>

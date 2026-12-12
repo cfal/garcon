@@ -20,9 +20,10 @@
 	import WorkflowConfirmDialog from './WorkflowConfirmDialog.svelte';
 	import WorkflowFixtureForm from './WorkflowFixtureForm.svelte';
 	import WorkflowRunAdditionForms from './WorkflowRunAdditionForms.svelte';
+	import WorkflowPaneTabs from './WorkflowPaneTabs.svelte';
 	import WorkflowSourceEditor from './WorkflowSourceEditor.svelte';
 	import WorkflowTrace from './WorkflowTrace.svelte';
-	import { runActionErrorText, runStatusLabel, statusTone } from './workflow-labels.js';
+	import { runActionErrorText, runOriginLabel, runStatusLabel, statusTone } from './workflow-labels.js';
 	import './workflows.css';
 
 	let {
@@ -175,6 +176,7 @@
 					{runStatusLabel(run.status)}
 				</span>
 				{#if run.isDraftTest}<span class="workflow-badge">{m.workflow_run_draft_test()}</span>{/if}
+				<span class="workflow-badge" data-workflow-run-origin={run.origin.kind}>{runOriginLabel(run.origin.kind)}</span>
 				{#if run.archived}<span class="workflow-badge">{m.workflow_run_archived()}</span>{/if}
 			{/if}
 			{#if detail}
@@ -265,21 +267,19 @@
 				>
 			</div>
 		{/if}
-		<div class="flex shrink-0 border-b border-border" role="tablist" aria-label={m.workflow_panes_label()}>
-			{#each [['trace', m.workflow_pane_trace()], ['source', m.workflow_pane_pinned_source()]] as [pane, label] (pane)}
-				<button
-					type="button"
-					role="tab"
-					aria-selected={session.pane === pane}
-					class="flex-1 px-3 py-1.5 text-xs font-medium hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
-					class:border-b-2={session.pane === pane}
-					class:border-primary={session.pane === pane}
-					onclick={() => session.setPane(pane === 'source' ? 'source' : 'trace')}>{label}</button
-				>
-			{/each}
-		</div>
-		<div class="min-h-0 flex-1">
-			{#if session.pane === 'trace'}
+		{#if run?.origin.kind === 'schedule'}
+			<p class="border-b border-border px-3 py-1 text-xs text-muted-foreground">
+				{m.workflow_run_schedule_evidence({ id: run.origin.scheduleId, slot: run.origin.slotUtc })}
+			</p>
+		{:else if run?.origin.kind === 'pullRequest'}
+			<p class="break-all border-b border-border px-3 py-1 text-xs text-muted-foreground">
+				{m.workflow_run_pr_evidence({ number: run.origin.prNumber, head: run.origin.observedHead })}
+			</p>
+		{/if}
+		<WorkflowPaneTabs panes={[{ id: 'trace', label: m.workflow_pane_trace() }, { id: 'source', label: m.workflow_pane_pinned_source() }] as const}
+			value={session.pane} onchange={(pane) => session.setPane(pane)}>
+			{#snippet panel(pane)}
+			{#if pane === 'trace'}
 				{#if session.hasMoreTrace || session.hasNextTraceWindow || session.traceWindowIndex > 0}
 					<div class="flex flex-wrap items-center gap-2 border-b border-border px-3 py-1 text-xs" data-workflow-trace-pages>
 						{#if session.traceWindowIndex > 0}
@@ -304,7 +304,7 @@
 						{/if}
 					</div>
 				{/if}
-				<WorkflowTrace
+				<div class="min-h-0 flex-1"><WorkflowTrace
 					model={session.model}
 					viewState={session.traceView}
 					{visible}
@@ -312,7 +312,7 @@
 					onShowSource={session.bundle ? showSource : undefined}
 					onOpenChat={openChat}
 					actions={liveActions}
-				/>
+				/></div>
 			{:else}
 				<div class="flex h-full min-h-0 flex-col">
 					{#if session.bundle}
@@ -345,7 +345,8 @@
 					</div>
 				</div>
 			{/if}
-		</div>
+			{/snippet}
+		</WorkflowPaneTabs>
 	{/if}
 </div>
 

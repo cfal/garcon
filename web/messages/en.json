@@ -3852,5 +3852,7 @@
 	"workflow_duplicate_draft": "Duplicate draft",
 	"workflow_remove_draft": "Delete draft",
 	"workflow_remove_draft_description": "Delete this draft and its scenario from this browser. Published revisions and runs are not affected.",
-	"workflow_draft_remove_failed": "The draft could not be deleted. Close its editor and try again."
+	"workflow_draft_remove_failed": "The draft could not be deleted. Close its editor and try again.",
+	"workflow_run_schedule_evidence": "Schedule {id} · slot {slot}",
+	"workflow_run_pr_evidence": "Pull request #{number} · observed head {head}"
 }

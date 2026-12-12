@@ -63,11 +63,16 @@ test('the Workflows library creates an editable sample and publishes without lau
     await expect(library.locator('[data-workflow-template="release-note"]')).toHaveCount(0);
     await library.locator('[data-workflow-template="auto-review"]').press('Enter');
     const draft = page.locator('[data-workflow-editor-surface]');
+    await page.setViewportSize({ width: 1050, height: 900 });
     const source = draft.locator('[data-workflow-source-editor] .cm-content');
     await expect(source).toContainText('Review the supplied pull request');
     const original = await source.innerText();
     await replaceSource(page, draft, original.replace('Review the supplied pull request', 'Check the sample pull request'));
     await expect(draft.locator('[data-workflow-validation-status]')).toHaveText('No problems');
+    const sourceTab = draft.getByRole('tab', { name: 'Source', exact: true });
+    await sourceTab.press('ArrowRight');
+    await expect(draft.getByRole('tab', { name: 'Simulation', exact: true })).toHaveAttribute('aria-selected', 'true');
+    await expect(source).toHaveCount(0);
     const simulation = draft.locator('[data-workflow-simulation]');
     await simulation.locator('[data-workflow-simulate]').click();
     await expect(simulation.locator('[data-workflow-simulation-status]')).toContainText('Complete');
@@ -86,6 +91,10 @@ test('the Workflows library creates an editable sample and publishes without lau
     const definitions = await integration.client.get<WorkflowDefinitionsResponse>('/api/v1/workflows/definitions');
     bunExpect(definitions.definitions).toMatchObject([{ name: 'Sample library review', revision: 1 }]);
     bunExpect((await integration.client.get<WorkflowRunsResponse>('/api/v1/workflows/runs')).runs).toEqual([]);
+    await page.reload();
+    await expect(draft.getByRole('tab', { name: 'Simulation', exact: true })).toHaveAttribute('aria-selected', 'true');
+    await draft.getByRole('tab', { name: 'Simulation', exact: true }).press('ArrowLeft');
+    await expect(source).toContainText('Check the sample pull request');
     assertNoBrowserErrors();
   });
 }, 180_000);
