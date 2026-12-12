@@ -75,13 +75,10 @@ impl LocalSlot {
         }
     }
 
-    pub(super) fn has_ready_bulk(&self) -> bool {
+    pub(super) fn managed_executor(&self) -> Option<Rc<dyn ManagedRemoteExecutor>> {
         match self.runtime.borrow().as_ref() {
-            Some(LocalRuntime::Managed { executor, .. }) => {
-                executor.bulk_status().availability
-                    == garcon_contract::executors::ExecutorBulkAvailability::Ready
-            }
-            _ => false,
+            Some(LocalRuntime::Managed { executor, .. }) => Some(executor.clone()),
+            _ => None,
         }
     }
 

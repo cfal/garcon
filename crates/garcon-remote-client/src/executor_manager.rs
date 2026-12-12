@@ -146,7 +146,7 @@ impl ManagedRemote {
 pub struct PinnedScriptWorker {
     executor_id: String,
     instance: String,
-    runtime: Rc<dyn ExecutionRuntimeApi>,
+    worker: Rc<dyn ManagedRemoteExecutor>,
 }
 
 impl PinnedScriptWorker {
@@ -156,8 +156,8 @@ impl PinnedScriptWorker {
                 .ready_instance_id(executor_id)
                 .is_ok_and(|instance| instance == self.instance)
             && manager
-                .require_executor(executor_id)
-                .is_ok_and(|runtime| Rc::ptr_eq(&runtime, &self.runtime))
+                .managed_executor(executor_id)
+                .is_some_and(|worker| Rc::ptr_eq(&worker, &self.worker))
     }
 
     pub async fn step(
@@ -165,7 +165,7 @@ impl PinnedScriptWorker {
         request: ScriptStepRequest,
         options: ExecutorCallOptions,
     ) -> ExecutorResult<ScriptStepReply> {
-        self.runtime
+        self.worker
             .step_script(&self.instance, request, Some(options))
             .await
     }
@@ -341,14 +341,16 @@ impl ExecutorManager {
         if self.quiescing.get() || !self.is_ready(executor_id) {
             return false;
         }
+        self.managed_executor(executor_id).is_some_and(|executor| {
+            executor.bulk_status().availability == ExecutorBulkAvailability::Ready
+        })
+    }
+
+    fn managed_executor(&self, executor_id: &str) -> Option<Rc<dyn ManagedRemoteExecutor>> {
         if executor_id == LOCAL_EXECUTOR_ID {
-            self.local.has_ready_bulk()
+            self.local.managed_executor()
         } else {
-            self.entry(executor_id).is_some_and(|entry| {
-                entry.executor.borrow().as_ref().is_some_and(|executor| {
-                    executor.bulk_status().availability == ExecutorBulkAvailability::Ready
-                })
-            })
+            self.entry(executor_id)?.executor.borrow().clone()
         }
     }
 
@@ -366,7 +368,7 @@ impl ExecutorManager {
         Ok(PinnedScriptWorker {
             executor_id: executor_id.to_owned(),
             instance: self.ready_instance_id(executor_id)?,
-            runtime: self.require_executor(executor_id)?,
+            worker: self.managed_executor(executor_id).ok_or_else(unavailable)?,
         })
     }
 
