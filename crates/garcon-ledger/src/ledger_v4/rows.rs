@@ -210,15 +210,9 @@ impl<'a> ViewRows<'a> {
         through: u64,
         visit: &mut dyn FnMut(StoredLedgerRow) -> LedgerResult<ControlFlow<()>>,
     ) -> LedgerResult<()> {
-        self.scan_ascending(
-            after,
-            through,
-            AscendingPayload::All,
-            &mut |row| match row {
-                EdgeRow::Stored(row) => visit(row).map(|flow| flow.map_continue(|()| None)),
-                EdgeRow::Oversized { .. } => Ok(ControlFlow::Continue(None)),
-            },
-        )
+        self.ascending_page_rows(after, through, &mut |row| {
+            visit(row).map(|flow| flow.map_continue(|()| None))
+        })
         .map(|_| ())
     }
 
@@ -226,14 +220,14 @@ impl<'a> ViewRows<'a> {
         &self,
         after: u64,
         through: u64,
-        visit: &mut dyn FnMut(StoredLedgerRow) -> ControlFlow<(), usize>,
+        visit: &mut dyn FnMut(StoredLedgerRow) -> LedgerResult<ControlFlow<(), Option<usize>>>,
     ) -> LedgerResult<bool> {
         self.scan_ascending(
             after,
             through,
             AscendingPayload::All,
             &mut |row| match row {
-                EdgeRow::Stored(row) => Ok(visit(row).map_continue(Some)),
+                EdgeRow::Stored(row) => visit(row),
                 EdgeRow::Oversized { .. } => Ok(ControlFlow::Continue(None)),
             },
         )

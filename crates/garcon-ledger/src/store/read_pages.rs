@@ -439,11 +439,12 @@ pub(super) fn read_v4_rows(
     mut budget: RowBudget,
 ) -> LedgerResult<Vec<LedgerRow>> {
     if let Some(view) = ViewRows::open(db, view_id.as_str())? {
-        view.ascending(after, through, &mut |row| {
+        view.ascending_page_rows(after, through, &mut |row| {
             if kind.is_some_and(|kind| row.kind != kind) {
-                return Ok(ControlFlow::Continue(()));
+                return Ok(ControlFlow::Continue(None));
             }
-            budget.accept(row)
+            let flow = budget.accept(row)?;
+            Ok(flow.map_continue(|()| budget.payload_bytes.map(|limit| limit - budget.bytes)))
         })?;
     }
     Ok(budget.rows)

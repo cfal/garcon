@@ -1046,6 +1046,79 @@ async fn damaged_interior_blocks_and_misdirected_lookups_fence_only_the_affected
 }
 
 #[tokio::test]
+async fn bounded_replay_defers_an_over_budget_sealed_singleton_until_continuation() {
+    use crate::errors::{LedgerError, UNDECODABLE_LEDGER_ROW, transcript_failure_metadata};
+
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let store = managed(root.path());
+            let view = seed_chat(
+                &store,
+                CHAT,
+                &[notice(1, 128), notice(2, 600 * 1024), notice(3, 128)],
+            )
+            .await;
+            let key = store.capture_chat_key(CHAT).unwrap();
+            assert!(store.maintain_if_idle(&key).await.unwrap());
+            assert_eq!(layout(root.path()), (1, 2));
+            let pin = store.pin_installed(&key).unwrap();
+            let replay = |after, limit, bytes| {
+                store.replay_rows_bounded(CHAT, &view, after, 3, limit, bytes)
+            };
+
+            let budget = {
+                let db = Connection::open(ledger_path(root.path(), CHAT)).unwrap();
+                let (budget, mut frame): (i64, Vec<u8>) = db
+                    .query_row(
+                        "SELECT max_row_bytes, payload_zstd FROM transcript_blocks WHERE end_ordinal = 2",
+                        [],
+                        |row| Ok((row.get(0)?, row.get(1)?)),
+                    )
+                    .unwrap();
+                let budget = usize::try_from(budget).unwrap();
+                for cap in [budget - 1, budget] {
+                    let resumed = replay(1, 3, cap).unwrap();
+                    assert_eq!(resumed.len(), 1);
+                    assert_eq!(resumed[0].ordinal, 2);
+                }
+                *frame.last_mut().unwrap() ^= 1;
+                assert_eq!(
+                    db.execute(
+                        "UPDATE transcript_blocks SET payload_zstd = ? WHERE end_ordinal = 2",
+                        [frame],
+                    )
+                    .unwrap(),
+                    1
+                );
+                budget
+            };
+            let first = replay(0, 3, budget).unwrap();
+            assert_eq!(first.len(), 1);
+            let last = first[0].ordinal;
+            assert_eq!(last, 1);
+            assert_eq!(replay(0, 1, usize::MAX).unwrap(), first);
+            let error = replay(last, 3, budget).unwrap_err();
+            assert!(
+                matches!(
+                    error.downcast_ref(),
+                    Some(LedgerError::Fenced { chat_id, cause })
+                        if chat_id == CHAT && transcript_failure_metadata(cause.as_ref()).code
+                            == Some(UNDECODABLE_LEDGER_ROW)
+                ),
+                "{error:?}"
+            );
+            assert!(matches!(
+                replay(2, 3, budget).unwrap_err().downcast_ref(),
+                Some(LedgerError::Fenced { .. })
+            ));
+            drop(pin);
+            store.close_for_test().await.unwrap();
+        })
+        .await;
+}
+
+#[tokio::test]
 async fn a_cold_open_refuses_a_tail_row_inside_the_sealed_range() {
     tokio::task::LocalSet::new()
         .run_until(async {

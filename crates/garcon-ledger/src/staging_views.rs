@@ -198,8 +198,9 @@ pub(crate) fn read_bounded_stored_page(
             if let Some(view) = ViewRows::open(database.db, view_id.as_str())? {
                 let exhausted =
                     view.ascending_page_rows(after_ordinal, through_ordinal, &mut |row| {
-                        page.push(row)
-                            .map_continue(|()| BULK_READ_BYTES - page.bytes)
+                        Ok(page
+                            .push(row)
+                            .map_continue(|()| Some(BULK_READ_BYTES - page.bytes)))
                     })?;
                 page.full = !exhausted;
             }

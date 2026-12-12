@@ -206,11 +206,12 @@ chat or retrying.
   `busy_timeout = 0`.
 - Before staging cleanup, a v4 cold open validates block coverage, the last
   block's extent, hot-tail continuity and the current view's content boundary.
-  The tail count and byte sum also seed maintenance. If a legacy file remains
-  alongside its receipted current view, cold open checks the migrated prefix
-  and its lookup facts, plus provider activity through the current head,
-  before admitting reads or writes. This exceptional path can read the whole
-  view; it does not wait for the background scan or for legacy deletion.
+  The tail count and byte sum also seed maintenance. When the legacy file
+  and a migration receipt remain, cold open verifies lookup facts and
+  provider activity for the entire current view, including later appends or
+  a replacement view. For the original view it also checks the migrated
+  prefix against the receipt. This runs before read or write admission,
+  without waiting for the background scan or for legacy deletion.
 - `configure_warm_writer` switches the installed warm writer to
   `busy_timeout = 0` and `wal_autocheckpoint = 0`. Automatic checkpoints, which
   measured 5 to 28 ms about every 168 rows, no longer run on the loop.
@@ -243,6 +244,9 @@ No transcript scan may walk the whole history on the serving loop.
 - Managed staging batches hold up to 500 rows or 2 MiB of UTF-8 payload.
   Both staging and whole-view read pages admit a single over-budget row
   alone so the next batch can make progress.
+- Bounded replay and stored-row pages check a sealed singleton's recorded
+  payload size before fetching the block. If it exceeds the remaining byte
+  budget of a nonempty page, the next page reads it instead.
 - The handoff boundary's `rows_after` runs on the pinned warm connection in
   pages bounded by 1,000 rows or 4 MiB of UTF-8 payload
   (`crates/garcon-ledger/src/store/read_pages.rs`). Every row is decoded, the
