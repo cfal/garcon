@@ -124,7 +124,6 @@ async fn wait_for_full_checkout(gate: &Gate<'_>, key: &garcon_ledger::store::Led
 }
 
 #[tokio::test]
-#[ignore = "opt-in physical ledger lifecycle gate"]
 async fn continuation_refuses_an_unsettled_startup_delete_before_command_acceptance() {
     LocalSet::new()
         .run_until(async {
@@ -204,13 +203,11 @@ async fn continuation_refuses_an_unsettled_startup_delete_before_command_accepta
 }
 
 #[tokio::test]
-#[ignore = "opt-in physical ledger lifecycle gate"]
 async fn handoff_full_keeps_the_captured_writer_until_readers_and_checkpoint_settle() {
     prove_handoff_full(false).await;
 }
 
 #[tokio::test]
-#[ignore = "opt-in physical ledger lifecycle gate"]
 async fn handoff_full_returns_the_writer_when_the_http_requester_disconnects() {
     prove_handoff_full(true).await;
 }
@@ -321,7 +318,6 @@ async fn prove_handoff_full(disconnect: bool) {
 }
 
 #[tokio::test]
-#[ignore = "opt-in physical ledger lifecycle gate"]
 async fn handoff_full_leaves_the_journal_unchanged_when_a_disk_reader_blocks_checkpoint() {
     LocalSet::new()
         .run_until(async {

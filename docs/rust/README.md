@@ -176,15 +176,17 @@ provider tests where available, not a live credential-backed substitute.
 
 ### Platform Coverage
 
-Linux CI runs every crate's tests ([Linux native checks](../../.github/workflows/rust-parity.yml));
-Windows and macOS run only the targets below, and where a workflow asserts an
+Linux CI runs every crate's tests ([Linux native checks](../../.github/workflows/rust-parity.yml))
+and then requires each storage fence test listed in
+[check-storage-fence-tests.ts](../../scripts/check-storage-fence-tests.ts) to have passed under
+its listed path in that run; Windows and macOS run only the targets below, and where a workflow asserts an
 exact `test result: ok. N passed` line, N is listed. The workflows are the
 source of truth, and this table must change in the same commit as they do.
 
 | Platform | Crate | Target and filter | Asserted |
 | --- | --- | --- | --- |
 | Windows ([rust-windows.yml](../../.github/workflows/rust-windows.yml)) | `garcon-ipc` | `--lib`, with a second local account | |
-| Windows | `garcon-controller` | `--lib` | |
+| Windows | `garcon-controller` | `--lib`, including the 32 storage decision gate fence tests | |
 | Windows | `garcon-pull-request-reviews` | `--lib` | |
 | Windows | `garcon-executor` | `--lib` | |
 | Windows | `garcon-executor` | `--test integration managed_local::` | 1 passed |

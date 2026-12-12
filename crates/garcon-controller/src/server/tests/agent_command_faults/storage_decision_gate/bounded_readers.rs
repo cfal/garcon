@@ -460,7 +460,6 @@ async fn rejected_tail(gate: &Gate<'_>, chat: &str, stale: bool) -> ScanRejectio
 }
 
 #[tokio::test]
-#[ignore = "opt-in storage lifecycle fixture"]
 async fn activity_leaf_retires_before_the_driver_releases_the_reader() {
     LocalSet::new()
         .run_until(async {
@@ -508,7 +507,6 @@ async fn activity_leaf_retires_before_the_driver_releases_the_reader() {
 }
 
 #[tokio::test]
-#[ignore = "opt-in storage lifecycle fixture"]
 async fn unlocked_tail_requires_the_real_page_bound_and_yield() {
     LocalSet::new()
         .run_until(async {
@@ -553,7 +551,6 @@ async fn unlocked_tail_requires_the_real_page_bound_and_yield() {
 }
 
 #[tokio::test]
-#[ignore = "opt-in storage lifecycle fixture"]
 async fn tail_rejections_keep_the_actual_durable_boundary() {
     LocalSet::new()
         .run_until(async {

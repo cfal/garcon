@@ -566,7 +566,7 @@ fn check_stopped_row(rows: &[LedgerRow], wire_ordinal: u64) {
 }
 
 #[tokio::test]
-#[ignore = "requires the matching callback worker test executable and exclusive recorder"]
+#[ignore = "requires the matching callback worker test executable"]
 async fn held_remote_callbacks_keep_the_two_bound_terminals_in_both_directions() {
     let executable =
         std::env::var_os(PEER_EXE).expect("set the Cargo-selected callback peer executable");

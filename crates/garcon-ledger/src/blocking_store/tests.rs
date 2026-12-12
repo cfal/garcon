@@ -1074,7 +1074,6 @@ fn a_close_settles_only_after_the_ledger_files_are_released() {
 
 #[cfg(feature = "test-support")]
 #[test]
-#[ignore = "runs alone with the shared serving recorder"]
 fn cold_open_inverse_selects_only_the_armed_ledger() {
     use crate::{
         storage_gate::{InlineIoKind, IoKind},
@@ -1163,7 +1162,6 @@ fn cold_open_inverse_selects_only_the_armed_ledger() {
 
 #[cfg(feature = "test-support")]
 #[test]
-#[ignore = "runs alone with the shared serving recorder"]
 fn physical_close_only_plant_leaves_passive_off_loop() {
     use crate::storage_gate::{InlineIoKind, IoKind, hold_io_for_test, hold_io_on_loop_for_test};
     use rusqlite::hooks::{AuthAction, AuthContext, Authorization};

@@ -184,7 +184,7 @@ fn assert_prefix(db: &Connection, view: &str) {
 }
 
 #[tokio::test]
-#[ignore = "opt-in warm writer serving qualification with the shared recorder"]
+#[ignore = "opt-in warm writer latency qualification, which parallel test load pushes past its serving threshold"]
 async fn warm_writer_fails_fast_and_preserves_serving_unless_busy_wait_restored() {
     use super::physical_lifecycle::{serving_gate, start_managed_controller};
 

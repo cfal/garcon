@@ -289,8 +289,8 @@ describe('Rust packaging', () => {
       const step = steps.find(({ name }) => name === codeModeReleaseStep.name);
       return [step, ...steps.filter(other => other !== step)];
     }],
-    ['runs the workspace unit tests on release', steps => steps.map(step => step.run === 'cargo test --locked --profile ci-test'
-      ? { ...step, run: 'cargo test --locked --release' } : step)],
+    ['runs the workspace unit tests on release', steps => steps.map(step => step.name === 'Run Rust unit tests'
+      ? { ...step, run: step.run.replace('cargo test --locked --profile ci-test', 'cargo test --locked --release') } : step)],
   ])('rejects a Rust Parity workflow that %s', async (_, plant) => {
     const steps = (await readWorkflow('rust-parity')).jobs['rust-parity'].steps;
     const planted = plant(steps);

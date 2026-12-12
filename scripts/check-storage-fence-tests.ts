@@ -1,14 +1,13 @@
-import { resolve } from 'node:path';
+import { stripVTControlCharacters } from 'node:util';
 
-export interface IsolatedSuite {
+export interface FenceSuite {
   package: string;
   tests: readonly string[];
 }
 
 const GATE = 'server::tests::agent_command_faults::storage_decision_gate';
-export const CI_TEST_PROFILE = 'ci-test';
 
-export const ISOLATED_STORAGE_TESTS: readonly IsolatedSuite[] = [
+export const STORAGE_FENCE_TESTS: readonly FenceSuite[] = [
   {
     package: 'garcon-controller',
     tests: [
@@ -63,95 +62,67 @@ export const ISOLATED_STORAGE_TESTS: readonly IsolatedSuite[] = [
   },
 ];
 
-const PASSED_ONE = /^test result: ok\. 1 passed; 0 failed; 0 ignored;/;
-const TEST_TIMEOUT_MS = 10 * 60_000;
 
-interface CargoArtifact {
-  reason?: string;
-  package_id?: string;
-  executable?: string | null;
-  profile?: { test?: boolean };
-  target?: { name?: string; kind?: string[] };
-}
+export type TestStatus = 'ok' | 'FAILED' | 'ignored';
 
-export function libraryTestExecutable(messages: string, cargoPackage: string): string {
-  const target = cargoPackage.replaceAll('-', '_');
-  const executables = messages.split('\n').filter(line => line.startsWith('{')).flatMap(line => {
-    const message = JSON.parse(line) as CargoArtifact;
-    return message.reason === 'compiler-artifact' && message.profile?.test && message.executable
-      && message.target?.name === target && message.target.kind?.includes('lib') ? [message.executable] : [];
-  });
-  if (executables.length !== 1) {
-    throw new Error(`Expected one library test executable for ${cargoPackage}, found ${executables.length}`);
+const LIBRARY_SECTION = /^\s*Running unittests src[\\/]lib\.rs \(.*[\\/]([A-Za-z0-9_]+)-[0-9a-f]+(?:\.exe)?\)\s*$/;
+const OTHER_SECTION = /^\s*(?:Running|Doc-tests) /;
+const RESULT = /^test (\S+) \.\.\. (ok|FAILED|ignored)\b/;
+
+export function libraryTestResults(log: string): Map<string, Map<string, TestStatus>> {
+  const results = new Map<string, Map<string, TestStatus>>();
+  let current: Map<string, TestStatus> | undefined;
+  for (const line of stripVTControlCharacters(log).split(/\r?\n/)) {
+    const library = LIBRARY_SECTION.exec(line);
+    if (library) {
+      const target = library[1]!;
+      current = results.get(target) ?? new Map();
+      results.set(target, current);
+      continue;
+    }
+    if (OTHER_SECTION.test(line)) {
+      current = undefined;
+      continue;
+    }
+    const result = RESULT.exec(line);
+    if (result && current) current.set(result[1]!, result[2] as TestStatus);
   }
-  return executables[0]!;
+  return results;
 }
 
-export function listedTests(output: string): Set<string> {
-  return new Set(output.split('\n').flatMap(line => {
-    const match = /^(.+): test$/.exec(line.trim());
-    return match ? [match[1]!] : [];
-  }));
-}
-
-export function unlistedTests(planned: readonly string[], listed: Set<string>): string[] {
-  return planned.filter(name => !listed.has(name));
-}
-
-export function passedExactlyOne(exitCode: number | null, stdout: string): boolean {
-  const summary = stdout.split('\n').reverse().find(line => line.startsWith('test result: '));
-  return exitCode === 0 && summary !== undefined && PASSED_ONE.test(summary);
-}
-
-function run(command: string[], cwd: string, timeout?: number) {
-  const result = Bun.spawnSync(command, { cwd, stdout: 'pipe', stderr: 'pipe', timeout });
-  return { exitCode: result.exitCode, stdout: result.stdout.toString(), stderr: result.stderr.toString() };
-}
-
-function parseArgs(args: string[]): { repeat: number; filter: string } {
-  let repeat = 1;
-  let filter = '';
-  for (let index = 0; index < args.length; index += 2) {
-    const [flag, value] = [args[index], args[index + 1]];
-    if (flag === '--repeat' && value && /^[1-9][0-9]*$/.test(value)) repeat = Number(value);
-    else if (flag === '--filter' && value) filter = value;
-    else throw new Error('usage: bun scripts/run-isolated-storage-tests.ts [--repeat N] [--filter TEXT]');
+export function fenceProblems(
+  results: Map<string, Map<string, TestStatus>>,
+  suites: readonly FenceSuite[] = STORAGE_FENCE_TESTS,
+): string[] {
+  const problems: string[] = [];
+  for (const suite of suites) {
+    const library = results.get(suite.package.replaceAll('-', '_'));
+    for (const test of suite.tests) {
+      const status = library?.get(test);
+      if (status === 'ok') continue;
+      if (status) {
+        problems.push(`${suite.package} ${test} was ${status}`);
+        continue;
+      }
+      const name = test.slice(test.lastIndexOf('::') + 2);
+      const moved = [...(library?.keys() ?? [])].filter(path => path.endsWith(`::${name}`));
+      problems.push(moved.length > 0
+        ? `${suite.package} ${test} ran under a different path: ${moved.join(', ')}`
+        : `${suite.package} ${test} did not run in the ${suite.package} library tests`);
+    }
   }
-  return { repeat, filter };
+  return problems;
 }
 
 if (import.meta.main) {
-  const { repeat, filter } = parseArgs(Bun.argv.slice(2));
-  const root = resolve(import.meta.dir, '..');
-  const failures: string[] = [];
-  let passed = 0;
-  const built = run(
-    ['cargo', 'test', '--locked', '--profile', CI_TEST_PROFILE, '--workspace', '--no-run', '--message-format=json'], root,
-  );
-  if (built.exitCode !== 0) throw new Error(`The workspace tests did not build:\n${built.stderr.slice(-8000)}`);
-  for (const suite of ISOLATED_STORAGE_TESTS) {
-    const executable = libraryTestExecutable(built.stdout, suite.package);
-    const listing = run([executable, '--list', '--ignored'], root);
-    if (listing.exitCode !== 0) throw new Error(`${suite.package} did not list its tests:\n${listing.stderr}`);
-    const missing = unlistedTests(suite.tests, listedTests(listing.stdout));
-    if (missing.length > 0) throw new Error(`Not ignored tests of ${suite.package}:\n  ${missing.join('\n  ')}`);
-    for (const test of suite.tests.filter(name => name.includes(filter))) {
-      for (let attempt = 1; attempt <= repeat; attempt++) {
-        const started = performance.now();
-        const result = run([executable, '--exact', test, '--ignored', '--test-threads=1', '--nocapture'], root,
-          TEST_TIMEOUT_MS);
-        const seconds = ((performance.now() - started) / 1000).toFixed(1);
-        if (passedExactlyOne(result.exitCode, result.stdout)) {
-          passed++;
-          console.log(`ok ${suite.package} ${test} #${attempt} (${seconds} s)`);
-        } else {
-          failures.push(`${suite.package} ${test} #${attempt}`);
-          console.log(`FAILED ${suite.package} ${test} #${attempt} (${seconds} s, exit ${result.exitCode})`);
-          console.log(`${result.stdout.slice(-4000)}\n${result.stderr.slice(-4000)}`);
-        }
-      }
-    }
+  const [log] = Bun.argv.slice(2);
+  if (!log) throw new Error('usage: bun scripts/check-storage-fence-tests.ts <cargo test log>');
+  const problems = fenceProblems(libraryTestResults(await Bun.file(log).text()));
+  const total = STORAGE_FENCE_TESTS.reduce((count, suite) => count + suite.tests.length, 0);
+  if (problems.length > 0) {
+    console.log(problems.join('\n'));
+    console.log(`${problems.length} of ${total} storage fence tests did not pass under their listed paths`);
+    process.exit(1);
   }
-  console.log(`${passed} passed, ${failures.length} failed`);
-  if (failures.length > 0 || passed === 0) process.exit(1);
+  console.log(`${total} storage fence tests passed under their listed paths`);
 }
