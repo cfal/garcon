@@ -17,7 +17,7 @@ import { startScriptedCodexTestEnvironment } from '../../support/scripted-codex.
 
 function resultFromModelInput(input: string): Record<string, unknown> {
   const result = /<garcon-script-result>\s*(\{[^\n]*\})\s*<\/garcon-script-result>/u.exec(input);
-  if (!result) throw new Error('The next Claude turn did not receive a script result');
+  if (!result) throw new Error('The next model turn did not receive a script result');
   return JSON.parse(result[1]);
 }
 
@@ -60,11 +60,28 @@ test('browser direct, queued and handoff prompts can Ask; private CLI prompts ca
 
         for (const surface of ['direct', 'queued', 'handoff', 'cli'] as const) {
           const chatId = fixture.newChatId();
-          claude.model.scriptTurn([claudeText('Synthetic initial reply.')]);
+          const prompt = `Synthetic ${surface} schedule request.`;
+          const initialReply = [claudeText('Synthetic initial reply.')];
+          const held = surface === 'queued' ? claude.model.scriptHeldTurn(initialReply) : null;
+          if (!held) claude.model.scriptTurn(initialReply);
           const started = await client.startChat({
             ...liveClaudeStartRequest({ chatId, projectPath: fixture.executionDirs.project, command: 'Open the synthetic chat.' }),
             model: 'haiku', orderedPreambleIds: [],
           });
+          let queued: { entryId: string; pauseId: string } | undefined;
+          if (held) {
+            try {
+              await held.requested;
+              const { entryId, status } = await client.enqueueNew(chatId, prompt);
+              expect(status).toBe('accepted');
+              const { control: { queue } } = await client.pauseQueue(chatId);
+              expect(queue.entries).toMatchObject([{ id: entryId, kind: 'turn', content: prompt }]);
+              if (queue.pause?.kind !== 'manual') throw new Error('The pending synthetic entry was not paused');
+              queued = { entryId, pauseId: queue.pause.id };
+            } finally {
+              held.release();
+            }
+          }
           expect((await client.waitForTurnTerminal(chatId, started.turnId)).type).toBe('agent-run-finished');
           await client.waitForProcessing(chatId, false);
           const { selection, transcriptViewId } = await client.get<ChatPreambleSelectionTargetResponse>(`/api/v1/chats/preambles?chatId=${chatId}`);
@@ -73,7 +90,6 @@ test('browser direct, queued and handoff prompts can Ask; private CLI prompts ca
             clientRequestId: crypto.randomUUID(), clientMessageId: crypto.randomUUID(), orderedPreambleIds: [marker.id],
           });
           const cursor = client.markEvents();
-          const prompt = `Synthetic ${surface} schedule request.`;
           const finished = `Synthetic ${surface} receipt seen.`;
           let modelInput: string | undefined;
           let result: Record<string, unknown> | undefined;
@@ -102,11 +118,8 @@ test('browser direct, queued and handoff prompts can Ask; private CLI prompts ca
               await client.runChat({ ...liveClaudeRunRequest({ chatId, command: prompt }), model: 'haiku' });
               break;
             case 'queued': {
-              const { control } = await client.pauseQueue(chatId);
-              const pause = control.queue.pause;
-              if (!pause) throw new Error('The synthetic queue was not paused');
-              expect((await client.enqueueNew(chatId, prompt)).status).toBe('accepted');
-              await client.resumeQueue(chatId, pause.id);
+              if (!queued) throw new Error('Missing the paused browser queue entry');
+              await client.resumeQueue(chatId, queued.pauseId);
               break;
             }
             case 'handoff': {
@@ -125,8 +138,11 @@ test('browser direct, queued and handoff prompts can Ask; private CLI prompts ca
               break;
             }
             case 'cli': {
-              const receipt = await runCli(fixture, ['resume-async', chatId, prompt], 'controller');
-              expect(receipt.exitCode).toBe(0);
+              const cli = await runCli(fixture, ['resume-async', chatId, '--json', prompt], 'controller');
+              expect(cli).toMatchObject({ exitCode: 0 });
+              expect(JSON.parse(cli.stdout)).toMatchObject({
+                command: 'resume-async', delivery: 'new-turn', receipt: { chatId, status: 'accepted' },
+              });
               break;
             }
           }
@@ -147,6 +163,12 @@ test('browser direct, queued and handoff prompts can Ask; private CLI prompts ca
             status: 'error', error: { function: 'schedule', code: surface === 'cli' ? 'PERMISSION_DENIED' : 'USER_DENIED' },
             effects: [],
           });
+          expect(modelInput).toContain(prompt);
+          if (queued) {
+            const { queue } = await client.getExecutionControl(chatId);
+            expect(queue.entries).toHaveLength(0);
+            expect(queue.recentlyDispatched).toContainEqual(expect.objectContaining({ entryId: queued.entryId }));
+          }
           if (surface === 'cli') {
             expect(modelInput).not.toContain('return schedule');
             expect((await read()).approval ?? null).toBeNull();
