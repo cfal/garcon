@@ -199,7 +199,7 @@ return workflow { name="Schedule sample", inputs={recipient="text"}, run=functio
   proceed:ask({})
   return saved
 end }`;
-    const post = <T>(path: string, body: unknown) => client.post<T>('/api/v1/workflows' + path, body);
+    const post = <T>(path: string, body: unknown) => fixture.client.post<T>('/api/v1/workflows' + path, body);
     const intent: WorkflowPreviewRequest = {
       source: { draft: { bundle: {
         entry: 'main.lua', files: { 'main.lua': data }, semanticsVersion: 'garcon-workflows/2 lua-5.4',
@@ -232,7 +232,7 @@ end }`;
     const done = await waitForRunDetail(fixture, run.runId, detail => detail.run.status === 'completed');
     expect(done.result).toEqual({ schedule_id: saved.id, next_run_at: saved.schedule.nextRunAt, busy: 'skip' });
     expect(done.budget.launchesUsed).toBe(1);
-    expect((await client.getScheduledPrompts()).prompts).toEqual([saved]);
+    expect((await fixture.client.getScheduledPrompts()).prompts).toEqual([saved]);
     expect(fixture.fakeProviders.openAi.requests().filter(r => r.lastUserText.includes('Read the synthetic update.')))
       .toHaveLength(0);
   }, { serverEnvironment: { GARCON_WORKFLOW_V2_LIVE: '1' } });
