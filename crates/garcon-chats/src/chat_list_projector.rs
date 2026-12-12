@@ -250,6 +250,9 @@ fn list_entry(
         model_endpoint_id: nullable(chat.model_endpoint_id),
         model_protocol: nullable(chat.model_protocol),
         permission_mode: chat.permission_mode,
+        script_permissions: (session.script_permissions.mode()
+            != garcon_contract::script_permissions::ScriptPermissionMode::Global)
+            .then(|| session.script_permissions.clone()),
         thinking_mode: chat.thinking_mode,
         title: chat.title,
         project_path: chat.project_path,

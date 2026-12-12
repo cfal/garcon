@@ -8,6 +8,8 @@ import { parseChatId } from './chat-id.js';
 import { isRecord } from './json.js';
 import { isExecutorId } from './executors.js';
 import { isChatActivityStatus, type ChatActivityStatus } from './chat-activity.js';
+import { parseScriptPermissions } from './script-permission-parsing.js';
+import type { ScriptPermissions } from './script-permissions.js';
 
 export interface ChatListEntry {
   id: string;
@@ -21,6 +23,7 @@ export interface ChatListEntry {
   modelEndpointId?: string | null;
   modelProtocol?: ApiProtocol | null;
   permissionMode: PermissionMode;
+  scriptPermissions?: ScriptPermissions;
   thinkingMode: ThinkingMode;
   agentSettings: AgentSettingsEnvelope;
   title: string;
@@ -108,6 +111,9 @@ function parseChatListEntry(value: unknown, index: number): ChatListEntry {
   const modelEndpointId = optionalNullableString(value.modelEndpointId, field('modelEndpointId'));
   const modelProtocol = optionalProtocol(value.modelProtocol, field('modelProtocol'));
   if (!isPermissionMode(value.permissionMode)) fail(field('permissionMode'));
+  const scriptPermissions = value.scriptPermissions === undefined
+    ? undefined : parseScriptPermissions(value.scriptPermissions);
+  if (scriptPermissions === null) fail(field('scriptPermissions'));
   if (!isThinkingMode(value.thinkingMode)) fail(field('thinkingMode'));
   const agentSettings = parseAgentSettingsEnvelope(value.agentSettings);
   if (!agentSettings || agentSettings.ownerId !== agentId) fail(field('agentSettings'));
@@ -164,6 +170,7 @@ function parseChatListEntry(value: unknown, index: number): ChatListEntry {
     ...(modelEndpointId === undefined ? {} : { modelEndpointId }),
     ...(modelProtocol === undefined ? {} : { modelProtocol }),
     permissionMode: value.permissionMode,
+    ...(scriptPermissions === undefined ? {} : { scriptPermissions }),
     thinkingMode: value.thinkingMode,
     agentSettings,
     title,

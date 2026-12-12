@@ -8,6 +8,7 @@ use garcon_contract::{
     chat_parentage::ChatLineage,
     executors::ExecutorId,
     preambles::{ChatPreambleSelection, PendingPreambleBoundary},
+    script_permissions::{ScriptPermissionMode, ScriptPermissions},
     transcript_seed::NativeSeedReceipt,
 };
 use garcon_interface::transcript::AgentNativeSessionRef;
@@ -76,6 +77,7 @@ entry_fields! {
     ModelProtocol => model_protocol: Option<ApiProtocol> = "modelProtocol",
     LastReadAt => last_read_at: OptionalNullable<String> = "lastReadAt",
     PermissionMode => permission_mode: PermissionMode = "permissionMode",
+    ScriptPermissions => script_permissions: ScriptPermissions = "scriptPermissions",
     ThinkingMode => thinking_mode: ThinkingMode = "thinkingMode",
     CarryOverSegments => carry_over_segments: Vec<CarryOverSegmentRef> = "carryOverSegments",
     NativeSeedReceipt => native_seed_receipt: Option<NativeSeedReceipt> = "nativeSeedReceipt",
@@ -103,6 +105,7 @@ const LOADED_ORDER: &[EntryField] = {
         ModelProtocol,
         LastReadAt,
         PermissionMode,
+        ScriptPermissions,
         ThinkingMode,
         CarryOverSegments,
         NativeSeedReceipt,
@@ -130,6 +133,7 @@ const ADDED_ORDER: &[EntryField] = {
         ModelEndpointId,
         ModelProtocol,
         PermissionMode,
+        ScriptPermissions,
         ThinkingMode,
         CarryOverSegments,
         NativeSeedReceipt,
@@ -182,6 +186,8 @@ impl Serialize for StoredEntry {
         for &field in &self.order {
             if (field == EntryField::ExecutorId && self.entry.executor_id.is_absent())
                 || (field == EntryField::LastReadAt && self.entry.last_read_at.is_absent())
+                || (field == EntryField::ScriptPermissions
+                    && self.entry.script_permissions.mode() == ScriptPermissionMode::Global)
             {
                 continue;
             }
@@ -197,6 +203,8 @@ impl Serialize for ChatRegistryEntry {
         for &field in LOADED_ORDER {
             if (field == EntryField::ExecutorId && self.executor_id.is_absent())
                 || (field == EntryField::LastReadAt && self.last_read_at.is_absent())
+                || (field == EntryField::ScriptPermissions
+                    && self.script_permissions.mode() == ScriptPermissionMode::Global)
             {
                 continue;
             }

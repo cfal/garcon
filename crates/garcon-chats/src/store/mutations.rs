@@ -10,6 +10,7 @@ use garcon_contract::{
     error_codes::ErrorCode,
     executors::{LOCAL_EXECUTOR_ID, is_executor_id},
     preambles::{ChatPreambleSelection, PendingPreambleBoundary},
+    script_permissions::ScriptPermissions,
     transcript_seed::NativeSeedReceipt,
     ws_events::ChatProjectPathUpdatedPayload,
 };
@@ -64,6 +65,7 @@ impl NewChatRegistryEntry {
                 model_protocol: None,
                 last_read_at: OptionalNullable::ABSENT,
                 permission_mode: PermissionMode::Default,
+                script_permissions: ScriptPermissions::default(),
                 thinking_mode: ThinkingMode::None,
                 carry_over_segments: Vec::new(),
                 native_seed_receipt: None,
@@ -157,6 +159,13 @@ struct Update {
     project_path: Option<String>,
     executor_id: Option<OptionalNullable<String>>,
     parent: Option<Option<ChatId>>,
+    script_policy: Option<ScriptPolicyUpdate>,
+}
+
+#[derive(Clone)]
+struct ScriptPolicyUpdate {
+    expected_revision: u64,
+    permissions: ScriptPermissions,
 }
 
 struct LiveUpdate {
@@ -179,6 +188,12 @@ impl Update {
         if let Some(parent) = &self.parent {
             entry.entry.parent_chat_id.clone_from(parent);
         }
+        if let Some(policy) = &self.script_policy {
+            entry
+                .entry
+                .script_permissions
+                .clone_from(&policy.permissions);
+        }
     }
 
     fn events(
@@ -199,6 +214,9 @@ impl Update {
         }
         if self.parent.is_some() {
             events.push(RegistryEvent::ChatParentUpdated(id.clone()));
+        }
+        if before.script_permissions != after.script_permissions {
+            events.push(RegistryEvent::ChatScriptPermissionsUpdated(id.clone()));
         }
         events
     }
@@ -849,6 +867,25 @@ impl ChatRegistry {
         .await
     }
 
+    pub async fn set_script_permissions(
+        self: &Rc<Self>,
+        id: &str,
+        expected_revision: u64,
+        permissions: ScriptPermissions,
+    ) -> Result<Option<PhasedChatUpdate>, RegistryError> {
+        self.update_phased(
+            id,
+            Update {
+                script_policy: Some(ScriptPolicyUpdate {
+                    expected_revision,
+                    permissions,
+                }),
+                ..Default::default()
+            },
+        )
+        .await
+    }
+
     pub async fn update_observed_project_path(
         self: &Rc<Self>,
         id: &str,
@@ -934,6 +971,18 @@ impl ChatRegistry {
             };
             if state.unknown.contains(id) {
                 return Err(RegistryError::DurabilityUnknown(id.clone()));
+            }
+            if let Some(policy) = &update.script_policy
+                && state.chat_revisions.get(id).copied().unwrap_or_default()
+                    != policy.expected_revision
+            {
+                return Err(DomainError::new(
+                    ErrorCode::SCRIPT_POLICY_CHANGED,
+                    "Chat script policy changed",
+                    409,
+                    false,
+                )
+                .into());
             }
             if let Some(parent) = &update.parent {
                 validate_parent(&state, id, &existing.entry, parent.as_ref())?;

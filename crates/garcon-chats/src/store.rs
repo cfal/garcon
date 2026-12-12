@@ -26,7 +26,8 @@ use garcon_base::{
     subscription::Subscription,
 };
 use garcon_contract::{
-    chat_id::ChatId, executors::LOCAL_EXECUTOR_ID, ws_events::ChatProjectPathUpdatedPayload,
+    chat_id::ChatId, executors::LOCAL_EXECUTOR_ID, script_permissions::ScriptPermissions,
+    ws_events::ChatProjectPathUpdatedPayload,
 };
 use garcon_js::OptionalNullable;
 use indexmap::IndexMap;
@@ -56,6 +57,13 @@ impl PreparedRemoval {
 }
 pub type RegistryListener = Rc<RegistryCallback>;
 
+pub struct ScriptChatAuthority {
+    pub revision: u64,
+    pub executor_id: String,
+    pub agent_ownership_epoch: String,
+    pub script_permissions: ScriptPermissions,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ChatRemovalReason {
     UserDeletion,
@@ -70,6 +78,7 @@ pub enum RegistryEvent {
     ChatProjectPathUpdated(ChatProjectPathUpdatedPayload),
     ChatTagsUpdated(ChatId),
     ChatParentUpdated(ChatId),
+    ChatScriptPermissionsUpdated(ChatId),
 }
 
 #[async_trait(?Send)]
@@ -322,6 +331,25 @@ impl ChatRegistry {
             .sessions
             .get(&IdLookup(chat_id))
             .map(|stored| stored.entry.clone())
+    }
+
+    pub fn script_policy(&self, chat_id: &str) -> Option<ScriptChatAuthority> {
+        let state = self.state.borrow();
+        let (id, stored) = state.snapshot.sessions.get_key_value(&IdLookup(chat_id))?;
+        if state.unknown.contains(id) {
+            return None;
+        }
+        let entry = &stored.entry;
+        Some(ScriptChatAuthority {
+            revision: state.chat_revisions.get(id).copied().unwrap_or_default(),
+            executor_id: entry
+                .executor_id
+                .as_deref()
+                .unwrap_or(LOCAL_EXECUTOR_ID)
+                .into(),
+            agent_ownership_epoch: entry.agent_ownership_epoch.clone(),
+            script_permissions: entry.script_permissions.clone(),
+        })
     }
 
     pub fn lookup_native_session(

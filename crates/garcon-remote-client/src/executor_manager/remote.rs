@@ -85,6 +85,7 @@ impl ExecutorManager {
                     config.allow_controller_cli = false;
                     config.allow_executor_management = false;
                     config.cli_permissions = CliPermissions::default();
+                    config.script_limits = Default::default();
                 }
                 (config.id.clone(), config)
             })
@@ -98,6 +99,7 @@ impl ExecutorManager {
                 let old = entry.config.replace(next.clone());
                 if next.cli_permissions != old.cli_permissions
                     || next.script_policy_revision != old.script_policy_revision
+                    || next.allow_controller_cli != old.allow_controller_cli
                     || next.allow_executor_management != old.allow_executor_management
                 {
                     entry.cli_lease.replace(Rc::default()).cancel();

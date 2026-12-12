@@ -127,6 +127,7 @@ impl Host {
                 model_protocol: None,
                 last_read_at: OptionalNullable::ABSENT,
                 permission_mode: PermissionMode::BypassPermissions,
+                script_permissions: Default::default(),
                 thinking_mode: ThinkingMode::High,
                 carry_over_segments: vec![],
                 native_seed_receipt: None,
