@@ -793,6 +793,7 @@ async fn a_trigger_pins_the_launch_plan_but_journals_the_actual_captured_inputs(
                 budget: budget.clone(),
                 preview_digest: approved.clone(),
                 actor: "account:synthetic".into(),
+                actor_username: Some("synthetic-user".into()),
                 origin: WorkflowRunOrigin::PullRequest {
                     trigger_id: "trigger-1".into(),
                     claim_id: "claim-1".into(),
@@ -814,6 +815,10 @@ async fn a_trigger_pins_the_launch_plan_but_journals_the_actual_captured_inputs(
             let detail = service.run_detail_record(&run.run_id).await.unwrap();
             assert_eq!(detail.snapshot.inputs, captured);
             assert_eq!(detail.snapshot.consent.confirmed_by, "account:synthetic");
+            assert_eq!(
+                detail.snapshot.consent.confirmed_username.as_deref(),
+                Some("synthetic-user")
+            );
             assert_ne!(
                 detail.snapshot.consent.preview_digest,
                 prepared.plan.preview_digest(&budget)

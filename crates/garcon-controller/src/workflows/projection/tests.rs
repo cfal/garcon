@@ -101,6 +101,7 @@ fn snapshot() -> RunSnapshot {
             preview_digest: "preview-digest-1".into(),
             bypass_confirmed: false,
             confirmed_by: "user-a".into(),
+            confirmed_username: None,
             confirmed_at: "2025-01-02T00:00:00.000Z".into(),
         },
         targets: RunTargets {

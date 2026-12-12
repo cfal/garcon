@@ -69,6 +69,9 @@ fn validate_snapshot(snapshot: &RunSnapshot) -> FaultResult<String> {
     validation::id("inputsDigest", &snapshot.inputs_digest)?;
     validation::id("previewDigest", &snapshot.consent.preview_digest)?;
     validation::id("confirmedBy", &snapshot.consent.confirmed_by)?;
+    if let Some(username) = &snapshot.consent.confirmed_username {
+        validation::name("confirmedUsername", username)?;
+    }
     for target in snapshot
         .targets
         .executors
@@ -616,6 +619,9 @@ pub(crate) fn extend_budget(
         validate_budget(&request.budget)?;
         validation::id("previewDigest", &request.consent.preview_digest)?;
         validation::id("confirmedBy", &request.consent.confirmed_by)?;
+        if let Some(username) = &request.consent.confirmed_username {
+            validation::name("confirmedUsername", username)?;
+        }
         let budget = &request.budget;
         let mut raised = false;
         for (scope, limit) in std::iter::once((TOTAL_SCOPE, budget.launches)).chain(

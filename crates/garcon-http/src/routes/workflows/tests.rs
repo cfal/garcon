@@ -509,7 +509,8 @@ async fn passes_the_authenticated_account_as_the_principal() {
     assert_eq!(
         *recorder.principals.borrow(),
         [WorkflowPrincipal::Account {
-            owner_key: "owner-a".into()
+            owner_key: "owner-a".into(),
+            username: "user-a".into(),
         }]
     );
 }

@@ -45,7 +45,7 @@ const MAX_CURSOR_UNITS: usize = 512;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum WorkflowPrincipal {
     LocalBrowser,
-    Account { owner_key: String },
+    Account { owner_key: String, username: String },
 }
 
 pub struct WorkflowRequest {
@@ -692,8 +692,13 @@ where
 fn workflow_principal(context: &HttpRouteContext) -> Option<WorkflowPrincipal> {
     match context.browser_principal()? {
         ServerPrincipal::Local => Some(WorkflowPrincipal::LocalBrowser),
-        ServerPrincipal::Authenticated { owner_key, .. } => Some(WorkflowPrincipal::Account {
+        ServerPrincipal::Authenticated {
+            owner_key,
+            username,
+            ..
+        } => Some(WorkflowPrincipal::Account {
             owner_key: owner_key.clone(),
+            username: username.clone(),
         }),
         ServerPrincipal::Executor { .. } => None,
     }

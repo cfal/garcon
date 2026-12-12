@@ -183,6 +183,8 @@ pub struct RunConsent {
     pub preview_digest: String,
     pub bypass_confirmed: bool,
     pub confirmed_by: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub confirmed_username: Option<String>,
     pub confirmed_at: String,
 }
 

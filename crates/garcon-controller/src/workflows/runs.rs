@@ -66,6 +66,7 @@ pub(crate) struct TriggeredWorkflowStart {
     pub(crate) budget: WorkflowBudget,
     pub(crate) preview_digest: String,
     pub(crate) actor: String,
+    pub(crate) actor_username: Option<String>,
     pub(crate) origin: WorkflowRunOrigin,
     pub(crate) receipt: Receipt,
 }
@@ -156,7 +157,7 @@ struct Program {
 fn actor(principal: &WorkflowPrincipal) -> String {
     match principal {
         WorkflowPrincipal::LocalBrowser => "browser:local".to_owned(),
-        WorkflowPrincipal::Account { owner_key } => format!("account:{owner_key}"),
+        WorkflowPrincipal::Account { owner_key, .. } => format!("account:{owner_key}"),
     }
 }
 
@@ -282,6 +283,7 @@ impl WorkflowRunService {
     ) -> ExecutorResult<WorkflowRun> {
         if request.actor != request.receipt.actor
             || !browser_actor(&request.actor)
+            || (request.actor == "browser:local" && request.actor_username.is_some())
             || request.origin == WorkflowRunOrigin::Manual
         {
             return Err(invalid(
@@ -342,6 +344,7 @@ impl WorkflowRunService {
             preview_digest: prepared.plan.preview_digest(&request.budget),
             bypass_confirmed: false,
             confirmed_by: request.actor,
+            confirmed_username: request.actor_username,
             confirmed_at: self.now()?,
         };
         let started = self
@@ -471,6 +474,10 @@ impl WorkflowRunService {
             preview_digest,
             bypass_confirmed: bypass,
             confirmed_by: actor(request.principal()),
+            confirmed_username: match request.principal() {
+                WorkflowPrincipal::LocalBrowser => None,
+                WorkflowPrincipal::Account { username, .. } => Some(username.clone()),
+            },
             confirmed_at: self.now()?,
         })
     }

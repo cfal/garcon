@@ -355,6 +355,7 @@ fn snapshot(target: WorkflowTarget, preview_digest: String, inputs: WorkflowData
             preview_digest,
             bypass_confirmed: false,
             confirmed_by: "browser:local".into(),
+            confirmed_username: None,
             confirmed_at: "2026-01-01T00:00:00.000Z".into(),
         },
         targets: RunTargets::default(),

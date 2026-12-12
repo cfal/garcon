@@ -226,6 +226,7 @@ fn snapshot(launches: u32) -> RunSnapshot {
             preview_digest: "preview-digest-1".into(),
             bypass_confirmed: false,
             confirmed_by: "user-a".into(),
+            confirmed_username: None,
             confirmed_at: "2025-01-02T00:00:00.000Z".into(),
         },
         targets: RunTargets {
@@ -630,6 +631,7 @@ fn each_claimed_attempt_is_charged_once_and_exhaustion_parks_the_intent() {
                 preview_digest: "preview-digest-2".into(),
                 bypass_confirmed: false,
                 confirmed_by: "user-a".into(),
+                confirmed_username: None,
                 confirmed_at: "2025-01-02T00:00:00.000Z".into(),
             },
         }))
@@ -2365,6 +2367,7 @@ fn a_budget_extension_must_raise_a_limit() {
                 preview_digest: "preview-digest-2".into(),
                 bypass_confirmed: false,
                 confirmed_by: "user-a".into(),
+                confirmed_username: None,
                 confirmed_at: "2025-01-02T00:00:00.000Z".into(),
             },
         }))
@@ -2611,6 +2614,7 @@ fn a_retry_returns_the_recorded_outcome_after_server_state_moves_on() {
                 preview_digest: "preview-digest-2".into(),
                 bypass_confirmed: false,
                 confirmed_by: "user-a".into(),
+                confirmed_username: None,
                 confirmed_at: format!("2025-01-02T00:0{expected_version}:00.000Z"),
             },
         }))
@@ -3342,6 +3346,7 @@ fn a_budget_probe_marks_only_still_exhausted_work_and_never_charges() {
                 preview_digest: "preview-digest-2".into(),
                 bypass_confirmed: false,
                 confirmed_by: "user-a".into(),
+                confirmed_username: None,
                 confirmed_at: "2025-01-02T00:00:00.000Z".into(),
             },
         }))
