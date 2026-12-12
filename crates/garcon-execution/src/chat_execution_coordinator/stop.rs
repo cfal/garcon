@@ -161,7 +161,32 @@ impl ChatExecutionCoordinator {
         chat_id: &str,
         turn: &TurnIdentity,
     ) -> ExecutionOperationResult<ManagedStopOutcome> {
+        self.stop_exact_turn_with(chat_id, turn, None).await
+    }
+
+    pub(crate) async fn stop_workflow_turn(
+        &self,
+        chat_id: &str,
+        turn: &TurnIdentity,
+        guard: &crate::workflow_control::WorkflowControlGuard,
+    ) -> ExecutionOperationResult<ManagedStopOutcome> {
+        self.stop_exact_turn_with(chat_id, turn, Some(guard)).await
+    }
+
+    pub(crate) fn workflow_stop_turn(&self, chat_id: &str) -> Option<String> {
+        self.ownership.attempt(chat_id)?.identity().turn_id
+    }
+
+    async fn stop_exact_turn_with(
+        &self,
+        chat_id: &str,
+        turn: &TurnIdentity,
+        guard: Option<&crate::workflow_control::WorkflowControlGuard>,
+    ) -> ExecutionOperationResult<ManagedStopOutcome> {
         loop {
+            if let Some(guard) = guard {
+                guard.check()?;
+            }
             let Some(attempt) = self
                 .ownership
                 .attempt(chat_id)

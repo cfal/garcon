@@ -248,6 +248,7 @@ pub struct UserInputAdmissionOptions {
     pub created_at: Option<String>,
     pub user_message_presentation: Option<UserMessagePresentation>,
     pub managed_script_origin: bool,
+    pub workflow_control_guard: Option<crate::workflow_control::WorkflowControlGuard>,
 }
 
 impl UserInputAdmissionOptions {
@@ -268,6 +269,7 @@ impl UserInputAdmissionOptions {
             created_at: options.created_at.clone(),
             user_message_presentation,
             managed_script_origin: options.managed_script_origin,
+            workflow_control_guard: options.workflow_control_guard.clone(),
         }
     }
 }

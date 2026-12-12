@@ -37,7 +37,9 @@ use garcon_js::{OptionalNullable, json::Opaque};
 use garcon_ledger::store::TranscriptLedgerStore;
 
 use crate::{
-    agent_run_command_input::{agent_run_command_payload, run_exclusions, run_options_for_command},
+    agent_run_command_input::{
+        agent_run_command_payload, attributed_run_payload, run_exclusions, run_options_for_command,
+    },
     attachment_admission::{
         AttachmentSupportInput, CatalogCapabilities, assert_attachments_supported,
     },
@@ -59,6 +61,7 @@ use crate::{
         AcceptedDirectInput, AcceptedExecutionCommand, ChatExecutionCommands,
         DirectInputPreparation, DirectInputScheduleOutcome, ExecutionOperationResult,
     },
+    workflow_control::{WorkflowControlGuard, WorkflowControlIdentity},
 };
 use garcon_remote_client::directory::AgentDirectory;
 
@@ -128,6 +131,27 @@ impl SessionCommands {
         input: AgentRunCommandRequest,
         deadline: f64,
     ) -> ExecutionOperationResult<AgentTurnCommandResponse> {
+        self.submit_direct_run_locked_with(input, deadline, None)
+            .await
+    }
+
+    pub(crate) async fn submit_workflow_resume_locked(
+        &self,
+        input: AgentRunCommandRequest,
+        deadline: f64,
+        workflow: &WorkflowControlIdentity,
+        guard: WorkflowControlGuard,
+    ) -> ExecutionOperationResult<AgentTurnCommandResponse> {
+        self.submit_direct_run_locked_with(input, deadline, Some((workflow, guard)))
+            .await
+    }
+
+    async fn submit_direct_run_locked_with(
+        &self,
+        input: AgentRunCommandRequest,
+        deadline: f64,
+        workflow: Option<(&WorkflowControlIdentity, WorkflowControlGuard)>,
+    ) -> ExecutionOperationResult<AgentTurnCommandResponse> {
         if input.handoff.is_some() {
             return Err(RunRequiresHandoff.into());
         }
@@ -150,7 +174,11 @@ impl SessionCommands {
         .await?;
         let request = require_request_id(&input.client_request_id)?;
         let message = require_message_id(&input.client_message_id)?;
-        let payload = agent_run_command_payload(&input, message)?;
+        let payload = attributed_run_payload(
+            &input,
+            message,
+            workflow.as_ref().map(|(identity, _)| *identity),
+        )?;
         let existing = self
             .ledger
             .get_record(&command_ledger_key("agent-run", chat_id, request))
@@ -159,13 +187,18 @@ impl SessionCommands {
             LedgerAcceptResult::Duplicate { record }
         } else {
             self.assert_run_selection(&input)?;
+            if let Some((_, guard)) = &workflow {
+                guard.check()?;
+            }
             self.accept_http_run(&input, request, payload).await?
         };
+        let mut run = direct_http_run(&input, message, Some(deadline));
+        if let Some((_, guard)) = workflow {
+            run.options.managed_script_origin = true;
+            run.options.workflow_control_guard = Some(guard);
+        }
         let accepted = self
-            .schedule_accepted_http_run_locked(
-                accepted,
-                direct_http_run(&input, message, Some(deadline)),
-            )
+            .schedule_accepted_http_run_locked(accepted, run)
             .await?;
         let response = AgentTurnCommandResponse {
             accepted,

@@ -424,6 +424,9 @@ impl RegisteredTurnRunner {
     }
 
     fn assert_admission(options: &RunAgentTurnOptions) -> ExecutionOperationResult<()> {
+        if let Some(guard) = &options.workflow_control_guard {
+            guard.check()?;
+        }
         if let Some(guard) = &options.script_control_guard {
             guard.check()?;
         }

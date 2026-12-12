@@ -91,4 +91,5 @@ pub mod turn_operation;
 pub mod turn_terminal_settlement;
 pub mod types;
 pub mod usage_service;
+pub mod workflow_control;
 pub mod working_directory_settlement;

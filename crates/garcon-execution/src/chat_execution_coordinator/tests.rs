@@ -155,6 +155,44 @@ fn dispatch_fixture(log: Rc<DispatchLog>) -> Rc<ChatExecutionCoordinator> {
     )
 }
 
+#[tokio::test]
+async fn workflow_stop_refuses_a_revoked_claim_and_never_retargets_another_turn() {
+    use crate::workflow_control::{WorkflowControlGuard, WorkflowControlRefused};
+
+    let coordinator = dispatch_fixture(Rc::new(DispatchLog::default()));
+    let chat = "1700000000000001";
+    let current = TurnIdentity {
+        turn_id: Some("current-turn".into()),
+        client_request_id: None,
+    };
+    let old = TurnIdentity {
+        turn_id: Some("previous-turn".into()),
+        client_request_id: None,
+    };
+    let _reservation = coordinator
+        .ownership
+        .reserve_direct(chat, &current)
+        .unwrap();
+    let allow = WorkflowControlGuard::new(|| Ok(()));
+    let denied = WorkflowControlGuard::new(|| Err("synthetic revoked claim".into()));
+    assert_eq!(
+        coordinator
+            .stop_workflow_turn(chat, &old, &allow)
+            .await
+            .unwrap(),
+        ManagedStopOutcome::NotCurrent,
+    );
+    let error = coordinator
+        .stop_workflow_turn(chat, &current, &denied)
+        .await
+        .unwrap_err();
+    assert!(error.is::<WorkflowControlRefused>());
+    assert_eq!(
+        coordinator.workflow_stop_turn(chat).as_deref(),
+        Some("current-turn")
+    );
+}
+
 async fn assert_dispatch_reporting() {
     let log = Rc::new(DispatchLog::default());
     let coordinator = dispatch_fixture(log.clone());

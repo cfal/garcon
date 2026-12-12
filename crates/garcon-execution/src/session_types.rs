@@ -249,6 +249,7 @@ pub struct RunAgentTurnOptions {
     pub created_at: Option<String>,
     pub managed_script_origin: bool,
     pub script_control_guard: Option<crate::control_state::ScriptControlGuard>,
+    pub workflow_control_guard: Option<crate::workflow_control::WorkflowControlGuard>,
 }
 
 impl Default for RunAgentTurnOptions {
@@ -274,6 +275,7 @@ impl Default for RunAgentTurnOptions {
             created_at: None,
             managed_script_origin: false,
             script_control_guard: None,
+            workflow_control_guard: None,
         }
     }
 }

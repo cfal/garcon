@@ -1,0 +1,416 @@
+use std::{error::Error, fmt, rc::Rc, time::Duration};
+
+use garcon_base::domain_error::DomainError;
+use garcon_chats::agent_ownership_journal::AgentOwnershipJournal;
+use garcon_contract::{
+    chat_command_contracts::{
+        AgentRunCommandRequest, AgentTurnAcknowledgement, CommandRoutingOverrides,
+    },
+    chat_id::ChatId,
+    error_codes::ErrorCode,
+    executors::effective_executor_id,
+    garcon_start_agent::GARCON_START_PROMPT_MAX_BYTES,
+};
+use garcon_js::OptionalNullable;
+use garcon_remote_client::executor_manager::ExecutorManager;
+use garcon_stores::workflows::limits::MAX_ID_BYTES;
+use serde::Serialize;
+use sha2::{Digest, Sha256};
+use tokio_util::sync::CancellationToken;
+
+use crate::{
+    chat_execution_coordinator::ChatExecutionCoordinator,
+    command_ledger::command_ledger_key,
+    managed_operation::{
+        ManagedDispatchError, ManagedStopOutcome, dispatch::classify_dispatch_failure,
+    },
+    session_commands::SessionCommands,
+    turn_identity::TurnIdentity,
+    types::ExecutionOperationResult,
+};
+
+#[cfg(test)]
+mod tests;
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WorkflowControlIdentity {
+    pub run_id: String,
+    pub operation_id: String,
+    pub attempt: u32,
+    pub approved_by: String,
+}
+
+impl WorkflowControlIdentity {
+    fn validate(&self) -> ExecutionOperationResult<()> {
+        let valid_id = |id: &str| {
+            !id.is_empty() && id.len() <= MAX_ID_BYTES && !id.chars().any(char::is_control)
+        };
+        let browser = self.approved_by == "browser:local"
+            || self
+                .approved_by
+                .strip_prefix("account:")
+                .is_some_and(|owner| !owner.trim().is_empty());
+        if !valid_id(&self.run_id)
+            || !valid_id(&self.operation_id)
+            || self.attempt == 0
+            || !browser
+            || !valid_id(&self.approved_by)
+        {
+            return Err(DomainError::new_validation("Invalid workflow control identity").into());
+        }
+        Ok(())
+    }
+
+    fn request_id(&self) -> ExecutionOperationResult<String> {
+        self.validate()?;
+        let bytes = serde_json::to_vec(self)?;
+        Ok(format!("workflow-resume-{:x}", Sha256::digest(bytes)))
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct WorkflowControlTarget {
+    pub chat_id: ChatId,
+    pub transcript_view_id: String,
+    pub agent_ownership_epoch: String,
+    pub executor_id: String,
+    pub executor_instance_id: String,
+}
+
+pub struct WorkflowControlFence {
+    pub deadline: f64,
+    pub signal: CancellationToken,
+    pub is_current: Rc<dyn Fn() -> bool>,
+}
+
+impl WorkflowControlFence {
+    fn check(&self, now: f64) -> ExecutionOperationResult<()> {
+        if !self.deadline.is_finite()
+            || !now.is_finite()
+            || now >= self.deadline
+            || self.signal.is_cancelled()
+            || !(self.is_current)()
+        {
+            return Err(stale_control().into());
+        }
+        Ok(())
+    }
+}
+
+#[derive(Clone)]
+pub struct WorkflowControlGuard(Rc<dyn Fn() -> ExecutionOperationResult<()>>);
+
+impl fmt::Debug for WorkflowControlGuard {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("WorkflowControlGuard")
+    }
+}
+
+impl PartialEq for WorkflowControlGuard {
+    fn eq(&self, other: &Self) -> bool {
+        Rc::ptr_eq(&self.0, &other.0)
+    }
+}
+
+#[derive(Debug, thiserror::Error)]
+#[error("{0}")]
+pub(crate) struct WorkflowControlRefused(#[source] Box<dyn Error>);
+
+impl WorkflowControlGuard {
+    pub(crate) fn new(check: impl Fn() -> ExecutionOperationResult<()> + 'static) -> Self {
+        Self(Rc::new(check))
+    }
+
+    pub(crate) fn check(&self) -> ExecutionOperationResult<()> {
+        (self.0)().map_err(|error| Box::new(WorkflowControlRefused(error)) as Box<dyn Error>)
+    }
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WorkflowResumeReceipt {
+    pub workflow: WorkflowControlIdentity,
+    pub accepted: AgentTurnAcknowledgement,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WorkflowStopReceipt {
+    pub workflow: WorkflowControlIdentity,
+    pub chat_id: ChatId,
+    pub turn_id: String,
+    pub outcome: ManagedStopOutcome,
+}
+
+pub struct WorkflowChatControls {
+    commands: Rc<SessionCommands>,
+    coordinator: Rc<ChatExecutionCoordinator>,
+    executors: Rc<ExecutorManager>,
+    ownership: Rc<AgentOwnershipJournal>,
+}
+
+impl WorkflowChatControls {
+    pub fn new(
+        commands: Rc<SessionCommands>,
+        coordinator: Rc<ChatExecutionCoordinator>,
+        executors: Rc<ExecutorManager>,
+        ownership: Rc<AgentOwnershipJournal>,
+    ) -> Rc<Self> {
+        Rc::new(Self {
+            commands,
+            coordinator,
+            executors,
+            ownership,
+        })
+    }
+
+    pub async fn capture_target(
+        &self,
+        chat_id: ChatId,
+        fence: &WorkflowControlFence,
+    ) -> ExecutionOperationResult<WorkflowControlTarget> {
+        let now = (self.commands.support.now)();
+        fence.check(now)?;
+        self.commands.support.require_chat(&chat_id)?;
+        let store = &self.commands.transcripts;
+        let key = store.capture_chat_key(&chat_id)?;
+        let wait = Duration::from_secs_f64(((fence.deadline - now) / 1000.0).min(10.0));
+        let _pin = tokio::select! {
+            biased;
+            _ = fence.signal.cancelled() => return Err(stale_control().into()),
+            result = tokio::time::timeout(wait, store.probe_existing_pinned(&key)) => {
+                result.map_err(|_| stale_control())??
+            }
+        };
+        fence.check((self.commands.support.now)())?;
+        let chat = self
+            .commands
+            .support
+            .chats
+            .get_chat(&chat_id)
+            .ok_or_else(chat_missing)?;
+        let view = store
+            .existing_current_view(&chat_id)?
+            .ok_or_else(stale_view)?;
+        let executor_id = effective_executor_id(chat.executor_id.as_deref());
+        let executor_instance_id = self.executors.ready_instance_id(&executor_id)?;
+        Ok(WorkflowControlTarget {
+            chat_id,
+            transcript_view_id: view.view_id.to_string(),
+            agent_ownership_epoch: chat.agent_ownership_epoch,
+            executor_id,
+            executor_instance_id,
+        })
+    }
+
+    pub fn capture_stop_turn(&self, target: &WorkflowControlTarget) -> Option<String> {
+        self.coordinator.workflow_stop_turn(&target.chat_id)
+    }
+
+    pub async fn resume(
+        self: &Rc<Self>,
+        workflow: WorkflowControlIdentity,
+        target: WorkflowControlTarget,
+        prompt: String,
+        fence: WorkflowControlFence,
+    ) -> Result<WorkflowResumeReceipt, ManagedDispatchError> {
+        if prompt.len() > GARCON_START_PROMPT_MAX_BYTES {
+            return Err(ManagedDispatchError::Refused(
+                DomainError::new_validation("Workflow resume prompt is too large").into(),
+            ));
+        }
+        let request_id = workflow
+            .request_id()
+            .map_err(ManagedDispatchError::Refused)?;
+        let mut input = resume_input(&target, prompt, request_id.clone());
+        let chat_id = target.chat_id.clone();
+        let key = command_ledger_key("agent-run", &chat_id, &request_id);
+        let deadline = fence.deadline;
+        let guard = self.guard(target, fence);
+        let commands = self.commands.clone();
+        let receipt_identity = workflow.clone();
+        let outcome = self
+            .commands
+            .support
+            .with_chat_mutation_locks(
+                std::slice::from_ref(&chat_id),
+                move |ordinary_deadline| async move {
+                    guard.check()?;
+                    input.expected_agent_id = commands
+                        .support
+                        .chats
+                        .get_chat(&input.chat_id)
+                        .map(|chat| chat.agent_id);
+                    commands
+                        .submit_workflow_resume_locked(
+                            input,
+                            deadline.min(ordinary_deadline),
+                            &workflow,
+                            guard,
+                        )
+                        .await
+                },
+            )
+            .await;
+        match outcome {
+            Ok(response) => Ok(WorkflowResumeReceipt {
+                workflow: receipt_identity,
+                accepted: response.accepted,
+            }),
+            Err(error) if error.is::<WorkflowControlRefused>() => {
+                Err(ManagedDispatchError::Refused(error))
+            }
+            Err(error) => Err(classify_dispatch_failure(
+                self.commands.ledger.get_record(&key).await.as_ref(),
+                error,
+            )),
+        }
+    }
+
+    pub async fn stop(
+        self: &Rc<Self>,
+        workflow: WorkflowControlIdentity,
+        target: WorkflowControlTarget,
+        turn_id: String,
+        fence: WorkflowControlFence,
+    ) -> Result<WorkflowStopReceipt, ManagedDispatchError> {
+        workflow.validate().map_err(ManagedDispatchError::Refused)?;
+        if turn_id.is_empty() || turn_id.len() > 128 {
+            return Err(ManagedDispatchError::Refused(
+                DomainError::new_validation("An exact workflow stop turn is required").into(),
+            ));
+        }
+        let chat_id = target.chat_id.clone();
+        let guard = self.guard(target, fence);
+        let coordinator = self.coordinator.clone();
+        let turn = TurnIdentity {
+            turn_id: Some(turn_id.clone()),
+            client_request_id: None,
+        };
+        let stop_chat = chat_id.clone();
+        let outcome = self
+            .commands
+            .support
+            .with_chat_mutation_locks(std::slice::from_ref(&chat_id), move |_| async move {
+                coordinator
+                    .stop_workflow_turn(&stop_chat, &turn, &guard)
+                    .await
+            })
+            .await;
+        match outcome {
+            Ok(outcome) => Ok(WorkflowStopReceipt {
+                workflow,
+                chat_id,
+                turn_id,
+                outcome,
+            }),
+            Err(error) if error.is::<WorkflowControlRefused>() => {
+                Err(ManagedDispatchError::Refused(error))
+            }
+            Err(error) => Err(ManagedDispatchError::Uncertain(error)),
+        }
+    }
+
+    fn guard(
+        &self,
+        target: WorkflowControlTarget,
+        fence: WorkflowControlFence,
+    ) -> WorkflowControlGuard {
+        let commands = self.commands.clone();
+        let executors = self.executors.clone();
+        let ownership = self.ownership.clone();
+        WorkflowControlGuard::new(move || {
+            fence.check((commands.support.now)())?;
+            if ownership.has_pending(&target.chat_id) {
+                return Err(DomainError::new_ownership_transfer_pending().into());
+            }
+            let chat = commands
+                .support
+                .chats
+                .get_chat(&target.chat_id)
+                .ok_or_else(chat_missing)?;
+            if target.agent_ownership_epoch != chat.agent_ownership_epoch
+                || target.executor_id != effective_executor_id(chat.executor_id.as_deref())
+            {
+                return Err(DomainError::new(
+                    ErrorCode::STALE_CHAT_OWNERSHIP,
+                    "Workflow chat ownership or executor changed",
+                    409,
+                    false,
+                )
+                .into());
+            }
+            let current = commands
+                .transcripts
+                .existing_current_view(&target.chat_id)?;
+            if current.is_none_or(|view| view.view_id.as_str() != target.transcript_view_id) {
+                return Err(stale_view().into());
+            }
+            if executors.ready_instance_id(&target.executor_id)? != target.executor_instance_id {
+                return Err(DomainError::new(
+                    ErrorCode::EXECUTOR_UNAVAILABLE,
+                    "Workflow executor instance changed",
+                    409,
+                    false,
+                )
+                .into());
+            }
+            Ok(())
+        })
+    }
+}
+
+fn resume_input(
+    target: &WorkflowControlTarget,
+    command: String,
+    request_id: String,
+) -> AgentRunCommandRequest {
+    AgentRunCommandRequest {
+        chat_id: target.chat_id.clone(),
+        client_message_id: request_id.clone(),
+        client_request_id: request_id,
+        transcript_view_id: target.transcript_view_id.clone(),
+        command,
+        images: None,
+        excluded_resend_ordinals: None,
+        permission_mode: None,
+        thinking_mode: None,
+        agent_settings: None,
+        model: None,
+        routing: CommandRoutingOverrides {
+            api_provider_id: OptionalNullable::ABSENT,
+            model_endpoint_id: OptionalNullable::ABSENT,
+            model_protocol: OptionalNullable::ABSENT,
+        },
+        expected_agent_id: None,
+        expected_agent_ownership_epoch: Some(target.agent_ownership_epoch.clone()),
+        tags_to_add: None,
+        permission_fallback_policy: None,
+        handoff: None,
+        user_message_presentation: None,
+        question_reply: None,
+    }
+}
+
+fn chat_missing() -> DomainError {
+    DomainError::new(ErrorCode::SESSION_NOT_FOUND, "Chat not found", 404, false)
+}
+
+fn stale_view() -> DomainError {
+    DomainError::new(
+        ErrorCode::STALE_TRANSCRIPT_VIEW,
+        "Workflow chat view changed or is not initialized",
+        409,
+        false,
+    )
+}
+
+fn stale_control() -> DomainError {
+    DomainError::new(
+        ErrorCode::WORKFLOW_CONFLICT,
+        "Workflow control admission is no longer current",
+        409,
+        false,
+    )
+}
