@@ -46,6 +46,7 @@ pub(crate) struct ScriptPermissionService {
     authority: Rc<Authority>,
     pub(crate) broker: Rc<ScriptApprovalBroker>,
     chat_lock: Rc<KeyedLock>,
+    editor_epoch: String,
     _subscriptions: [Subscription; 5],
 }
 
@@ -159,6 +160,7 @@ impl ScriptPermissionService {
             authority,
             broker,
             chat_lock,
+            editor_epoch: uuid::Uuid::new_v4().to_string(),
             _subscriptions: [
                 registry_changes,
                 ledger_changes,
@@ -226,7 +228,7 @@ impl ScriptPermissionService {
             chat_id: chat_id.clone(),
             transcript_view_id: view.map(|_| origin.transcript_view_id),
             agent_ownership_epoch: chat.agent_ownership_epoch,
-            policy_revision: chat.revision.to_string(),
+            policy_revision: format!("{}:{}", self.editor_epoch, chat.revision),
             script_permissions: chat.script_permissions,
             effective: policy.effective,
             approval,
@@ -393,10 +395,7 @@ impl ScriptPermissionRoutes for ScriptPermissionService {
                     if request.policy_revision != current.policy_revision {
                         return Err(policy_changed().into());
                     }
-                    let revision = current
-                        .policy_revision
-                        .parse::<u64>()
-                        .map_err(|_| unavailable())?;
+                    let revision = self.authority.chat(id)?.revision;
                     let updated = self
                         .authority
                         .chats

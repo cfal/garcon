@@ -790,7 +790,7 @@ mod tests {
     #[tokio::test]
     async fn uncertain_config_fences_only_the_affected_credential_and_every_later_write() {
         LocalSet::new().run_until(async {
-            for operation in ["grant", "revoke", "enable", "connector", "remove", "create"] {
+            for operation in ["grant", "revoke", "typed-revoke", "enable", "connector", "remove", "create"] {
                 let root = tempfile::tempdir().unwrap();
                 let workspace = root.path().to_str().unwrap();
                 let writer = Rc::new(FaultWriter::default());
@@ -798,7 +798,7 @@ mod tests {
                 let affected = store.create(create("Affected"), None).await.unwrap();
                 let healthy = store.create(create("Healthy"), None).await.unwrap();
                 if operation == "enable" { store.update(affected.id.clone(), json!({"enabled":false}), None).await.unwrap(); }
-                if operation == "revoke" { store.update(affected.id.clone(), json!({"allowControllerCli":true}), None).await.unwrap(); }
+                if matches!(operation, "revoke" | "typed-revoke") { store.update(affected.id.clone(), json!({"allowControllerCli":true}), None).await.unwrap(); }
                 let path = root.path().join("executors.json");
                 let before = tokio::fs::read(&path).await.unwrap();
                 writer.fail.set(Some(false));
@@ -811,6 +811,12 @@ mod tests {
                     "remove" => store.remove(affected.id.clone()).await,
                     "grant" => store.update(affected.id.clone(), json!({"allowControllerCli":true,"allowExecutorManagement":true}), None).await.map(|_| ()),
                     "revoke" => store.update(affected.id.clone(), json!({"allowControllerCli":false}), None).await.map(|_| ()),
+                    "typed-revoke" => store.set_script_policy(affected.id.clone(), SetExecutorScriptPermissionsRequest {
+                        policy_revision: store.require(&affected.id).unwrap().script_policy_revision,
+                        script_limits: ExecutorScriptLimits::default(),
+                        cli_permissions: CliPermissions::default(),
+                        allow_executor_management: false,
+                    }).await.map(|_| ()),
                     "enable" => store.update(affected.id.clone(), json!({"enabled":true}), None).await.map(|_| ()),
                     _ => store.update(affected.id.clone(), json!({"connection":{"direction":"executor-connects","noTls":true}}), None).await.map(|_| ()),
                 };
@@ -829,6 +835,9 @@ mod tests {
                 assert_eq!(tokio::fs::read(&path).await.unwrap(), persisted);
                 let reopened = ExecutorConfigStore::open(workspace).await.unwrap();
                 assert!(reopened.is_durable(&fenced));
+                if operation == "typed-revoke" {
+                    assert_eq!(reopened.require(&fenced).unwrap().cli_permissions, CliPermissions::default());
+                }
                 assert_eq!(serde_json::to_value(reopened.list()).unwrap(), serde_json::to_value(store.list()).unwrap());
             }
         }).await;
