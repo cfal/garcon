@@ -1,6 +1,7 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { WorkflowRunDetail } from '$shared/workflow-types';
+import * as pullRequestTriggers from '$lib/api/workflow-pull-request-triggers.js';
 import { createLocalSettingsStore } from '$lib/stores/local-settings.svelte.js';
 import {
 	WorkflowRunSession,
@@ -16,6 +17,7 @@ import { outstanding, pendingDecision, reviewLoopTrace } from '$lib/workflows/__
 import WorkflowRunSurfaceTestHost from './WorkflowRunSurfaceTestHost.svelte';
 
 afterEach(cleanup);
+afterEach(() => vi.restoreAllMocks());
 
 function detail(overrides: Partial<WorkflowRunDetail> = {}): WorkflowRunDetail {
 	return {
@@ -267,6 +269,74 @@ describe('WorkflowRunSurface', () => {
 		);
 		session.dispose();
 	});
+
+	it.each(['pr-review-interrupted', 'pr-review-permission-timeout'])(
+		'abandons the exact unknown attempt of a failed PR run (%s)',
+		async (code) => {
+			vi.spyOn(pullRequestTriggers, 'getPullRequestWorkflowPost').mockResolvedValue({ post: null });
+			let head = detail({
+				run: {
+					...detail().run,
+					status: 'failed',
+					journalVersion: 7,
+					origin: {
+						kind: 'pullRequest',
+						triggerId: 'trigger-test',
+						claimId: 'claim-test',
+						repoId: 'repo-test',
+						prNumber: 42,
+						observedHead: 'a'.repeat(40),
+					},
+				},
+				diagnostic: { severity: 'error', code, message: 'The review stopped with an unknown attempt.' },
+				trace: [{
+					...reviewLoopTrace()[0],
+					result: undefined,
+					status: 'unknown',
+					attempts: [{ number: 1, status: 'unknown' }],
+				}],
+				outstanding: outstanding({ unknownAttempts: 1, canAbandon: true }),
+			});
+			const getRun = vi.fn<WorkflowRunApi['getRun']>(async () => head);
+			const abandon = vi.fn<WorkflowRunApi['abandon']>(async () => {
+				head = {
+					...head,
+					run: { ...head.run, status: 'abandoned', journalVersion: 8 },
+					outstanding: outstanding({ unknownAttempts: 1, canArchive: true }),
+				};
+				return { run: head.run };
+			});
+			const onRunCommitted = vi.fn();
+			const session = mount(head, { getRun, abandon }, { onRunCommitted });
+			try {
+				session.traceView.select('op-write');
+				await screen.findByText('The review stopped with an unknown attempt.');
+				expect(screen.queryByRole('button', { name: 'Stop' })).toBeNull();
+				expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull();
+				expect(screen.queryByRole('button', { name: 'Archive' })).toBeNull();
+				await fireEvent.click(await screen.findByRole('button', { name: 'Abandon run' }));
+				const dialog = await screen.findByRole('dialog', { name: 'Abandon this run?' });
+				expect(abandon).not.toHaveBeenCalled();
+				await fireEvent.click(within(dialog).getByRole('button', { name: 'Abandon run' }));
+				await screen.findByRole('button', { name: 'Archive' });
+				expect(abandon).toHaveBeenCalledExactlyOnceWith({
+					runId: head.run.runId,
+					operationId: 'op-write',
+					attempt: 1,
+					journalVersion: 7,
+					confirm: true,
+					requestId: expect.any(String),
+				});
+				expect(onRunCommitted).toHaveBeenCalledExactlyOnceWith(head.run);
+				expect(session.run?.status).toBe('abandoned');
+				expect(session.unresolvedUnknownAttempts).toBe(0);
+				expect(session.detail?.trace[0].attempts[0].status).toBe('unknown');
+				expect(screen.queryByRole('button', { name: 'Abandon run' })).toBeNull();
+			} finally {
+				session.dispose();
+			}
+		},
+	);
 
 	it('offers archive only when the head page says the whole run is archivable', async () => {
 		const session = mount(

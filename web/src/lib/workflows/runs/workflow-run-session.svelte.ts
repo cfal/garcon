@@ -112,10 +112,6 @@ export function isTerminalRunStatus(status: WorkflowRunStatus): boolean {
 	return TERMINAL_RUN_STATUSES.has(status);
 }
 
-function isAbandonable(run: WorkflowRun): boolean {
-	return !run.archived && (!isTerminalRunStatus(run.status) || run.status === 'stopped');
-}
-
 export function parseRunViewSnapshot(value: unknown): WorkflowRunViewSnapshot | null {
 	if (typeof value !== 'object' || value === null) return null;
 	const source = value as Record<string, unknown>;
@@ -194,7 +190,11 @@ export class WorkflowRunSession {
 		const detail = this.detail;
 		return buildWorkflowTraceModel('live', detail?.trace ?? [], detail?.pending ?? [], {
 			runActive: detail ? !isTerminalRunStatus(detail.run.status) : false,
-			runAbandonable: detail ? detail.outstanding.canAbandon && isAbandonable(detail.run) : false,
+			runAbandonable:
+				detail !== null &&
+				detail.outstanding.canAbandon &&
+				!detail.run.archived &&
+				detail.run.status !== 'abandoned',
 			additions: detail?.additions,
 		});
 	});
