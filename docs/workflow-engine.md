@@ -64,6 +64,11 @@ workflow run. The result contains one ordered receipt per recipient.
 Definite partial delivery can be inspected by the workflow; uncertain
 delivery pauses it with the receipts retained. Replay does not send again.
 
+`send_message`, `resume_agent`, and `schedule` refuse existing chats in
+command-executing modes. Normal conversations and non-executing Notes
+remain eligible subject to the usual checks. Command execution requires a
+declared Shell action in the approved workflow.
+
 `resume_agent(chat_id, prompt)` admits a turn in an existing conversation,
 using its current settings and one launch credit. Its receipt identifies
 the chat and accepted turn, not its eventual answer.

@@ -502,7 +502,7 @@ impl WorkspaceWorkflowOperations for WorkspaceWorkflowAdapter {
                 };
                 let target = self
                     .controls
-                    .capture_target(chat_id.clone(), &fence)
+                    .capture_conversational_target(chat_id.clone(), &fence)
                     .await
                     .map_err(ManagedDispatchError::Refused)?;
                 let (turn_id, uncertain) = match self
@@ -651,7 +651,7 @@ impl WorkspaceWorkflowOperations for WorkspaceWorkflowAdapter {
                 };
                 let target = self
                     .controls
-                    .capture_target(chat_id.clone(), &fence)
+                    .capture_conversational_target(chat_id.clone(), &fence)
                     .await
                     .map_err(ManagedDispatchError::Refused)?;
                 let outcome = match self

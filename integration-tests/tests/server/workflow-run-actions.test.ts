@@ -3,6 +3,7 @@ import { readFile, readdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { JsonObject } from '../../../contract/json.js';
 import type { ModelCatalogResponse } from '../../../contract/model-catalog.js';
+import type { ChatScriptPolicySnapshot, SetChatScriptPermissionsRequest } from '../../../contract/script-permissions.js';
 import type {
   WorkflowAddOperationRequest, WorkflowDecideRequest, WorkflowDefinition, WorkflowPreviewRequest,
   WorkflowPreviewResponse, WorkflowRetryRequest, WorkflowRun, WorkflowRunCommand, WorkflowRunDetail,
@@ -154,6 +155,77 @@ end }`);
     expect((await fixture.client.listChats()).sessions).toHaveLength(1);
     expect((await operator.runs(false)).map(({ runId }) => runId)).toEqual([run.runId]);
   }, fixtureOptions);
+}, 90_000);
+
+test('workflow resume, send and schedule refuse an existing command-mode chat without effects', async () => {
+  await withIntegrationFixture('workflow-refuses-existing-command-mode', async fixture => {
+    const { client } = fixture;
+    const chatId = fixture.newChatId();
+    const first = await client.startChat({
+      chatId, agentId: 'shell', model: 'sh', projectPath: fixture.executionDirs.project,
+      permissionMode: 'default', thinkingMode: 'none', agentSettings: { ownerId: 'shell', schemaVersion: 1, values: {} },
+      origin: 'interactive', clientRequestId: crypto.randomUUID(), clientMessageId: crypto.randomUUID(), command: 'true',
+    });
+    expect((await client.waitForTurnTerminal(chatId, first.turnId)).type).toBe('agent-run-finished');
+    await client.waitForProcessing(chatId, false);
+    const policyPath = '/api/v1/chats/script-permissions';
+    const { transcriptViewId, agentOwnershipEpoch, policyRevision } = await client.get<ChatScriptPolicySnapshot>(`${policyPath}?chatId=${chatId}`);
+    await client.put(policyPath, {
+      chatId, transcriptViewId, agentOwnershipEpoch, policyRevision, scriptPermissions: { mode: 'off' },
+    } satisfies SetChatScriptPermissionsRequest);
+    const beforeMessages = await client.getMessages(chatId);
+    const beforeQueue = await client.getExecutionControl(chatId);
+    const beforeSchedules = await client.getScheduledPrompts();
+    const operator = new Operator(fixture);
+    const marker = 'unexpected-workflow-command';
+    const prompt = `printf synthetic > ${marker}`;
+    const launch = async (call: string) => {
+      const intent: WorkflowPreviewRequest = {
+        source: { draft: { bundle: {
+          entry: 'main.lua', semanticsVersion: 'garcon-workflows/2 lua-5.4',
+          files: { 'main.lua': `return workflow {name="Existing target", inputs={chat="text", prompt="text"}, run=function(_, inputs)
+            return ${call}
+          end}` },
+        } } },
+        inputs: { chat: chatId, prompt }, budget: { maxLaunches: 1 },
+        target: { executorId: client.executorId, projectPath: fixture.executionDirs.project, agentId: 'shell' },
+      };
+      const preview = await operator.post<WorkflowPreviewResponse>('/preview', intent);
+      expect(preview.diagnostics.filter(item => item.severity === 'error')).toEqual([]);
+      const { run } = await operator.post<WorkflowRunResponse>('/runs', {
+        ...intent, requestId: crypto.randomUUID(), previewDigest: preview.previewDigest, confirmBypass: false,
+      });
+      return operator.detail(run.runId, detail => detail.run.status === 'completed' || detail.run.status === 'needs-attention');
+    };
+
+    for (const call of [
+      'resume_agent(inputs.chat, inputs.prompt)',
+      'schedule(inputs.chat, {after="4h", busy="skip", body=inputs.prompt})',
+    ]) {
+      const detail = await launch(call);
+      expect(detail.run.status).toBe('needs-attention');
+      expect(detail.trace).toMatchObject([{ status: 'failed', attempts: [{ status: 'failed' }] }]);
+      expect(detail.trace[0]?.attempts[0]?.reason).toContain('not a literal command mode');
+    }
+    const delivery = await launch('send_message(inputs.chat, inputs.prompt)');
+    expect(delivery.run.status).toBe('completed');
+    expect(delivery.result).toMatchObject({ recipients: [{ chat_id: chatId, status: 'rejected', reason: 'target-unavailable' }] });
+    expect(await client.getMessages(chatId)).toEqual(beforeMessages);
+    expect(await client.getExecutionControl(chatId)).toEqual(beforeQueue);
+    expect(await client.getScheduledPrompts()).toEqual(beforeSchedules);
+    expect(await Bun.file(join(fixture.executionDirs.project, marker)).exists()).toBe(false);
+
+    await client.patch('/api/v1/chats/model', { chatId, model: 'notes' });
+    const cursor = client.markEvents();
+    const note = await launch('resume_agent(inputs.chat, inputs.prompt)');
+    expect(note.run.status).toBe('completed');
+    const receipt = note.result as { chat_id: string; turn_id: string };
+    expect(receipt.chat_id).toBe(chatId);
+    expect((await client.waitForTurnTerminal(chatId, receipt.turn_id, { afterIndex: cursor })).type).toBe('agent-run-finished');
+    expect((await client.getMessages(chatId)).messages.map(row => row.message))
+      .toContainEqual(expect.objectContaining({ type: 'user-message', content: prompt }));
+    expect(await Bun.file(join(fixture.executionDirs.project, marker)).exists()).toBe(false);
+  }, { ...fixtureOptions, serverEnvironment: { ...fixtureOptions.serverEnvironment, GARCON_WORKFLOW_V2_LIVE: '1' } });
 }, 90_000);
 
 test('an explicit retry repeats only a definitely failed Shell command and charges each attempt', async () => {
