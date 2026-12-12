@@ -1,13 +1,13 @@
 use super::*;
 
-const V2_FAN_OUT: &str = r#"
+pub(super) const V2_FAN_OUT: &str = r#"
 local producer = agent { name = "producer", prompt = "Find.", signals = { finding = { claim = "text" } } }
 local check = user_decision { name = "check", prompt = "Check.", choices = {{id="ok"}} }
 return workflow { name = "Signal script", run = function()
   return producer:each_signal("finding", {}, function(item) return check:ask(item.data).choice end)
 end }"#;
 
-fn queue_signal_script(harness: &Harness, turn: &ManagedTurnKey) {
+pub(super) fn queue_signal_script(harness: &Harness, turn: &ManagedTurnKey) {
     harness.managed.emit(
         turn,
         ManagedTurnEvent::SignalScript {
@@ -205,6 +205,124 @@ fn stop_cancels_a_held_signal_script_without_waiting_for_the_executor() {
         )));
         assert_eq!(harness.run().await.summary.status, RunStatus::Stopped);
         harness.close().await;
+    });
+}
+
+#[test]
+fn stale_abandon_does_not_drop_a_signal_script_arriving_or_returning_under_its_fence() {
+    for during_evaluation in [false, true] {
+        on_local(async {
+            let harness = Harness::open().await;
+            let producer = v2_producer(&harness).await;
+            let run = harness.run().await;
+            let steps = &harness.managed.signal_scripts;
+            steps.replies.borrow_mut().push_back(
+                serde_json::from_value(json!({
+                    "kind":"emitted", "items":[
+                        {"name":"finding","key":"A","data":{"claim":"one"}},
+                        {"name":"finding","key":"B","data":{"claim":"two"}},
+                    ],
+                }))
+                .unwrap(),
+            );
+            let release = if during_evaluation {
+                let (release, held) = oneshot::channel();
+                steps.hold.replace(Some(held));
+                queue_signal_script(&harness, &producer);
+                until("the held script", || steps.calls.borrow().len() == 1).await;
+                Some(release)
+            } else {
+                None
+            };
+            let fence = harness.driver.fence(RUN);
+            if let Some(release) = release {
+                release.send(()).unwrap();
+                until("the reply is returned", || {
+                    steps.replies.borrow().is_empty()
+                })
+                .await;
+            } else {
+                queue_signal_script(&harness, &producer);
+                until("the script was received while fenced", || {
+                    steps.received.get() == 1
+                })
+                .await;
+                assert!(steps.calls.borrow().is_empty());
+            }
+            assert!(events(&harness).await.is_empty());
+            harness
+                .managed
+                .succeed(&producer, "Final answer after the script");
+            let rejected = harness
+                .journal
+                .abandon(AbandonRequest {
+                    receipt: receipt("stale-abandon"),
+                    run_id: RUN.into(),
+                    operation_id: harness.operations().await[0].id.clone(),
+                    attempt: 1,
+                    expected_version: run.summary.journal_version - 1,
+                })
+                .await
+                .unwrap_err();
+            assert_eq!(rejected.kind, WorkflowStoreErrorKind::StaleVersion);
+            assert!(events(&harness).await.is_empty());
+            drop(fence);
+
+            let operations = harness
+                .until_operations("both signal decisions after rejected Abandon", |ops| {
+                    pending_decisions(ops).len() == 2
+                })
+                .await;
+            for operation in pending_decisions(&operations) {
+                harness
+                    .decide(&operation.id, "ok", WorkflowData::new())
+                    .await;
+            }
+            harness
+                .until_run("completion", |run| {
+                    run.summary.status == RunStatus::Completed
+                })
+                .await;
+            let evidence = events(&harness).await;
+            let signals: Vec<_> = evidence
+                .iter()
+                .filter_map(|entry| match &entry.event {
+                    JournalEventKind::Signal { item_key, .. } => Some(item_key.as_str()),
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(signals, ["A", "B"]);
+            assert!(matches!(
+                evidence[2].event,
+                JournalEventKind::Succeeded { .. }
+            ));
+            assert!(intake_closed(&evidence));
+            assert_eq!(steps.calls.borrow().len(), 1);
+            assert_eq!(harness.managed.count(), 1);
+            assert!(harness.managed.stops().is_empty());
+            harness.close().await;
+        });
+    }
+}
+
+#[test]
+fn draining_does_not_wait_for_a_transient_signal_fence_to_release() {
+    on_local(async {
+        let harness = Harness::open().await;
+        let producer = v2_producer(&harness).await;
+        let fence = harness.driver.fence(RUN);
+        queue_signal_script(&harness, &producer);
+        until("the fenced script is received", || {
+            harness.managed.signal_scripts.received.get() == 1
+        })
+        .await;
+        tokio::time::timeout(Duration::from_secs(1), harness.driver.drain())
+            .await
+            .unwrap();
+        assert!(harness.managed.signal_scripts.calls.borrow().is_empty());
+        assert!(events(&harness).await.is_empty());
+        drop(fence);
+        harness.journal.close().await;
     });
 }
 

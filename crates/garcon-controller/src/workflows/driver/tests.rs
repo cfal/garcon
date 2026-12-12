@@ -308,6 +308,7 @@ pub(super) struct FakeManaged {
 #[derive(Default)]
 struct TestSignalScripts {
     enabled: Cell<bool>,
+    received: Cell<usize>,
     calls: RefCell<Vec<ScriptStepRequest>>,
     replies: RefCell<VecDeque<ScriptStepReply>>,
     hold: RefCell<Option<oneshot::Receiver<()>>>,
@@ -485,6 +486,7 @@ struct FakeEvents {
     events: mpsc::UnboundedReceiver<ManagedTurnEvent>,
     chat_id: String,
     watches: Rc<RefCell<HashMap<String, mpsc::UnboundedSender<ManagedTurnEvent>>>>,
+    signal_scripts: Rc<TestSignalScripts>,
 }
 
 impl Drop for FakeEvents {
@@ -496,7 +498,13 @@ impl Drop for FakeEvents {
 #[async_trait(?Send)]
 impl TurnEvents for FakeEvents {
     async fn next(&mut self) -> Option<ManagedTurnEvent> {
-        self.events.recv().await
+        let event = self.events.recv().await;
+        if matches!(&event, Some(ManagedTurnEvent::SignalScript { .. })) {
+            self.signal_scripts
+                .received
+                .set(self.signal_scripts.received.get() + 1);
+        }
+        event
     }
 }
 
@@ -539,6 +547,7 @@ impl ManagedExecution for FakeManaged {
             events: receiver,
             chat_id: turn.chat_id.to_string(),
             watches: self.watches.clone(),
+            signal_scripts: self.signal_scripts.clone(),
         }))
     }
 

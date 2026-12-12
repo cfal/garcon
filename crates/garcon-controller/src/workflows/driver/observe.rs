@@ -21,6 +21,7 @@ use super::{
     bounded,
     pass::RunContext,
     ports::{SignalScriptExecutor, TurnEvents},
+    pr_permissions::wait_for_expiry,
 };
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -79,7 +80,7 @@ impl WorkflowDriver {
             let event = tokio::select! {
                 biased;
                 () = self.cancel.cancelled() => return,
-                () = super::pr_permissions::wait_for_expiry(watched.permissions.as_ref()) => {
+                () = wait_for_expiry(watched.permissions.as_ref()) => {
                     self.stop_permission_timeout(watched, attempt, events, recorded).await;
                     return;
                 }
@@ -108,6 +109,23 @@ impl WorkflowDriver {
         }
     }
 
+    pub(super) async fn wait_signal_admission(&self, watched: &Watched) -> bool {
+        let Some(live) = &watched.live else {
+            return false;
+        };
+        if self.dispatch_barrier(watched).is_some() {
+            return false;
+        }
+        tokio::select! {
+            biased;
+            () = live.cancelling.cancelled() => false,
+            () = wait_for_expiry(watched.permissions.as_ref()) => false,
+            unfenced = self.wait_unfenced(&watched.run_id) => {
+                unfenced && self.dispatch_barrier(watched).is_none()
+            }
+        }
+    }
+
     async fn accept_signal(
         &self,
         watched: &Watched,
@@ -125,6 +143,9 @@ impl WorkflowDriver {
         let Some(spec) = &watched.intake else {
             return;
         };
+        if !self.wait_signal_admission(watched).await {
+            return;
+        }
         let Some(action) = spec.run.action(spec.action_index) else {
             intake.invalid = Some(INVALID_SIGNAL);
             return;

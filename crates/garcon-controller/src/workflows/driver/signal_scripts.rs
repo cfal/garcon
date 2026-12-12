@@ -20,6 +20,7 @@ use garcon_stores::workflows::{
 use super::{
     WorkflowDriver,
     observe::{Intake, Recorded, Watched},
+    pr_permissions::wait_for_expiry,
 };
 
 const SIGNAL_SCRIPT_DEADLINE: Duration = Duration::from_secs(3);
@@ -41,13 +42,14 @@ impl WorkflowDriver {
             intake.gap = true;
             return;
         };
-        if recorded == Recorded::Unknown
-            || occurrence.executor_id != watched.executor_id
-            || self.is_fenced(&watched.run_id)
-            || watched.cancelled()
-            || self.sealed.get()
-            || !executor.is_current(&occurrence)
-        {
+        if recorded == Recorded::Unknown || occurrence.executor_id != watched.executor_id {
+            intake.gap = true;
+            return;
+        }
+        if !self.wait_signal_admission(watched).await {
+            return;
+        }
+        if !executor.is_current(&occurrence) {
             intake.gap = true;
             return;
         }
@@ -63,6 +65,7 @@ impl WorkflowDriver {
             biased;
             () = self.cancel.cancelled() => None,
             () = cancel.cancelled() => None,
+            () = wait_for_expiry(watched.permissions.as_ref()) => None,
             () = tokio::time::sleep(SIGNAL_SCRIPT_DEADLINE) => None,
             reply = executor.step(ScriptStepRequest {
                 version: SCRIPT_VERSION,
@@ -72,11 +75,10 @@ impl WorkflowDriver {
             }, &cancel) => reply.ok(),
         };
         cancel.cancel();
-        if watched.cancelled()
-            || self.sealed.get()
-            || self.is_fenced(&watched.run_id)
-            || !executor.is_current(&occurrence)
-        {
+        if !self.wait_signal_admission(watched).await {
+            return;
+        }
+        if !executor.is_current(&occurrence) {
             intake.gap = true;
             return;
         }
@@ -178,20 +180,23 @@ impl WorkflowDriver {
                 self.wake(&watched.run_id);
             }
             Ok(_) => {}
-            Err(error)
+            Err(error) => {
+                if !self.wait_signal_admission(watched).await {
+                    return;
+                }
                 if matches!(
                     error.kind,
                     WorkflowStoreErrorKind::Invalid
                         | WorkflowStoreErrorKind::Conflict
                         | WorkflowStoreErrorKind::LimitReached
-                ) && !watched.cancelled()
-                    && !self.is_fenced(&watched.run_id) =>
-            {
-                intake.invalid = Some(
-                    "The producer's signal batch conflicts with its declared intake or an accepted key.",
-                );
+                ) {
+                    intake.invalid = Some(
+                        "The producer's signal batch conflicts with its declared intake or an accepted key.",
+                    );
+                } else {
+                    intake.gap = true;
+                }
             }
-            Err(_) => intake.gap = true,
         }
     }
 }

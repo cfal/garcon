@@ -383,7 +383,7 @@ impl WorkflowDriver {
         .await
     }
 
-    fn dispatch_barrier(&self, watched: &Watched) -> Option<&'static str> {
+    pub(super) fn dispatch_barrier(&self, watched: &Watched) -> Option<&'static str> {
         let Some(live) = &watched.live else {
             return Some("The attempt is no longer driven by this controller.");
         };

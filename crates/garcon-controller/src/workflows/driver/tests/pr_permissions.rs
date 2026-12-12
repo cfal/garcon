@@ -4,6 +4,7 @@ use garcon_stores::workflows::records::{PublishRequest, ReconcileRequest, Settle
 
 use crate::workflows::projection::run_page_view;
 
+use super::super::pr_permissions::PERMISSION_TIMEOUT;
 use super::*;
 
 async fn start_pr(
@@ -74,6 +75,54 @@ async fn advance(duration: Duration) {
     tokio::time::pause();
     tokio::time::advance(duration).await;
     tokio::time::resume();
+}
+
+#[test]
+fn pr_permission_expiry_stops_a_producer_waiting_on_a_transient_signal_fence() {
+    on_local(async {
+        let harness = Harness::open().await;
+        let steps = &harness.managed.signal_scripts;
+        steps.enabled.set(true);
+        start_pr(
+            &harness,
+            super::signals::V2_FAN_OUT,
+            WorkflowSemanticsVersion::V2,
+            1,
+            "a",
+        )
+        .await;
+        harness.driver.wake(RUN);
+        harness.until_dispatched(1).await;
+        let turn = harness.managed.dispatched(0).turn;
+        request_permission(&harness.managed, &turn);
+        let fence = harness.driver.fence(RUN);
+        super::signals::queue_signal_script(&harness, &turn);
+        until("signal script waiting for admission", || {
+            steps.received.get() == 1
+        })
+        .await;
+        advance(PERMISSION_TIMEOUT).await;
+        until("exact Stop despite the transient fence", || {
+            !harness.managed.stops().is_empty()
+        })
+        .await;
+        assert_eq!(harness.managed.stops(), [turn.clone()]);
+        assert!(steps.calls.borrow().is_empty());
+        assert_eq!(harness.run().await.summary.status, RunStatus::Failed);
+        harness.managed.succeed(&turn, "Too late.");
+        drop(fence);
+        harness
+            .until_attempts("failed producer settlement", |attempts| {
+                attempts[0].status == AttemptStatus::Failed
+            })
+            .await;
+        let evidence = harness.journal.events(RUN.into(), None).await.unwrap();
+        assert!(!evidence.events.iter().any(|entry| matches!(
+            entry.event,
+            JournalEventKind::Signal { .. } | JournalEventKind::IntakeClosed { .. }
+        )));
+        harness.close().await;
+    });
 }
 
 #[test]
