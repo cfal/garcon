@@ -22,7 +22,6 @@ mod ipc_shared_operations;
 #[cfg(windows)]
 mod ipc_teardown_descendants;
 #[cfg(windows)]
-#[path = "ipc_restart_probe_windows.rs"]
 mod windows_teardown;
 
 fn report(event: Value) -> io::Result<()> {
