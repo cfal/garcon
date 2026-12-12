@@ -28,7 +28,7 @@ test('a repository connection browses and refreshes pulls without running automa
     const connect = (projectPath: string) => client.post<PullRequestConnectionResponse>(route + '/connections', {
       executorId: client.executorId, projectPath,
     });
-    await expect(rejectionOf(connect('relative'))).resolves.toMatchObject({ status: 400 });
+    expect(await rejectionOf(connect('relative'))).toMatchObject({ status: 400 });
     const { connection } = await connect(projectPath);
     expect(connection).toMatchObject({
       executorId: client.executorId, projectPath,
@@ -37,7 +37,7 @@ test('a repository connection browses and refreshes pulls without running automa
     });
     expect(connection).not.toHaveProperty('settings');
     expect(await client.get<PullRequestConnectionsResponse>(route)).toEqual({ connections: [connection] });
-    await expect(rejectionOf(connect(projectPath))).resolves.toMatchObject({ status: 409 });
+    expect(await rejectionOf(connect(projectPath))).toMatchObject({ status: 409 });
     const query = new URLSearchParams({ connectionId: connection.id });
     const list = () => client.get<PullRequestBrowserList>(route + '/list?' + query);
     expect(await list()).toMatchObject({ pulls: [{ number: 7, headRefOid: firstHead }] });
