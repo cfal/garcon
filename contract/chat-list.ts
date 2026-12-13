@@ -113,10 +113,8 @@ function parseChatListEntry(value: unknown, index: number): ChatListEntry {
   if (!agentSettings || agentSettings.ownerId !== agentId) fail(field('agentSettings'));
   const title = requireString(value.title, field('title'));
   const projectPath = requireString(value.projectPath, field('projectPath'));
-  if (!CHAT_ORDER_GROUPS.includes(String(value.orderGroup) as ChatOrderGroup)) {
-    fail(field('orderGroup'));
-  }
-  const orderGroup = value.orderGroup as ChatOrderGroup;
+  const orderGroup = value.orderGroup;
+  if (!isChatOrderGroup(orderGroup)) fail(field('orderGroup'));
   const tags = requireStringArray(value.tags, field('tags'));
   if (!isRecord(value.activity)) fail(field('activity'));
   const createdAt = nullableTimestamp(value.activity.createdAt, `${field('activity')}.createdAt`);
@@ -237,6 +235,11 @@ function requireBoolean(value: unknown, field: string): boolean {
 function requireStringArray(value: unknown, field: string): string[] {
   if (!Array.isArray(value) || !value.every((entry) => typeof entry === 'string')) fail(field);
   return [...value];
+}
+
+function isChatOrderGroup(value: unknown): value is ChatOrderGroup {
+  return typeof value === 'string'
+    && (CHAT_ORDER_GROUPS as readonly string[]).includes(value);
 }
 
 function isChatProcessingPhase(value: unknown): value is ChatProcessingPhase {
