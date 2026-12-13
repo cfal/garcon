@@ -2,7 +2,7 @@ import { WORKFLOW_SEMANTICS } from '$shared/workflow-types';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { PullRequestConnection } from '$shared/pull-request-browser';
-import type { EnablePullRequestTriggerRequest, PullRequestTriggerPreviewResponse, PullRequestWorkflowPostResponse } from '$shared/pull-request-trigger';
+import type { EnablePullRequestTriggerRequest, PullRequestTriggerPreviewResponse, PullRequestTriggerView, PullRequestWorkflowPostResponse } from '$shared/pull-request-trigger';
 import type { WorkflowPreparedRevision } from '$lib/workflows/definitions/workflow-definition-browser.svelte.js';
 import { WorkflowIntentReceipt } from '$lib/workflows/launch/workflow-intent-receipt.svelte.js';
 import { parseStartIntent } from '$lib/workflows/launch/workflow-launch.svelte.js';
@@ -68,6 +68,25 @@ async function preparePosting(): Promise<HTMLElement> {
 	await fireEvent.click(preview);
 	await screen.findByRole('checkbox', { name: /^Approve future eligible heads/ });
 	return preview;
+}
+
+const activeTrigger: PullRequestTriggerView = {
+	id: 'trigger-test', generation: 3, enabled: true, baselineEstablished: true, pendingClaim: false, remainingFirings: 10,
+	config: {
+		connectionId: connection.id, definitionId: prepared.revision.definitionId, revision: prepared.revision.revision,
+		target: { executorId: connection.executorId, projectPath: connection.projectPath, agentId: 'shell' },
+		budget: { maxLaunches: 1 }, fixedInputs: {}, eventInputs: {},
+		filters: { skipDrafts: true, trustedAuthorsOnly: true, onlyWhenReviewRequested: false },
+		debounceMinutes: 1, dailyLimit: 3, maxFirings: 10,
+	},
+};
+const pausedTrigger = { ...activeTrigger, generation: 4, enabled: false };
+
+async function showActiveTrigger(): Promise<HTMLElement> {
+	fetcher.mockResolvedValueOnce(Response.json({ trigger: activeTrigger }));
+	render(WorkflowPullRequestTriggerDialog, { prepared, connections: [connection], onclose: vi.fn() });
+	await screen.findByText(/Enabled, waiting for changes/);
+	return screen.getByRole('button', { name: 'Pause trigger' });
 }
 
 describe('workflow pull request consent', () => {
@@ -284,6 +303,49 @@ describe('workflow pull request consent', () => {
 		expect(enableUrl).toBe(`${endpoint}/enable`);
 		expect(enableInit.method).toBe('POST');
 		expect(JSON.parse(String(enableInit.body))).toEqual({ config, configDigest: second.configDigest, confirmGithubPosting: true });
+	});
+
+	it('uses the current generation to pause and the new generation to replace the trigger', async () => {
+		const pause = await showActiveTrigger();
+		fetcher.mockResolvedValueOnce(Response.json({ trigger: pausedTrigger }))
+			.mockResolvedValueOnce(Response.json(response))
+			.mockResolvedValueOnce(Response.json({ trigger: { ...activeTrigger, generation: 5 } }));
+		await fireEvent.click(pause);
+		await screen.findByText(/^Paused/);
+		const [url, init] = fetcher.mock.calls[1];
+		expect(url).toBe(`${endpoint}/pause`);
+		expect(JSON.parse(String(init.body))).toEqual({ triggerId: activeTrigger.id, expectedGeneration: 3 });
+
+		await fireEvent.change(screen.getByRole('combobox', { name: 'Agent' }), { target: { value: 'shell' } });
+		await fireEvent.click(await previewButton());
+		await fireEvent.click(await screen.findByRole('checkbox', { name: /^Approve future eligible heads/ }));
+		await fireEvent.click(enable());
+		await screen.findByText(/Enabled, waiting for changes/);
+		const [enableUrl, enableInit] = fetcher.mock.calls[3];
+		expect(enableUrl).toBe(`${endpoint}/enable`);
+		expect(JSON.parse(String(enableInit.body))).toEqual({
+			config: JSON.parse(String(fetcher.mock.calls[2][1].body)), configDigest: response.configDigest, expectedGeneration: 4,
+		});
+	});
+
+	it('locks changes after a lost pause reply until a read-only refresh reconciles the trigger', async () => {
+		const pause = await showActiveTrigger();
+		fetcher.mockRejectedValueOnce(new TypeError('Lost reply'))
+			.mockResolvedValueOnce(Response.json({ trigger: pausedTrigger }));
+		await fireEvent.click(pause);
+		await screen.findByText(/^The change may have been applied/);
+		const selector = screen.getByRole('combobox', { name: 'Repository connection' });
+		for (const control of [selector, pause, enable(), screen.getByRole('button', { name: 'Preview' })]) {
+			expect(control).toHaveProperty('disabled', true);
+		}
+		await fireEvent.click(screen.getByRole('button', { name: 'Refresh' }));
+		await screen.findByText(/^Paused/);
+		expect(selector).toHaveProperty('disabled', false);
+		expect(fetcher.mock.calls.map(([url, init]) => [init.method ?? 'GET', url])).toEqual([
+			['GET', `${endpoint}?connectionId=${connection.id}`],
+			['POST', `${endpoint}/pause`],
+			['GET', `${endpoint}?connectionId=${connection.id}`],
+		]);
 	});
 
 	it('refuses posting without a verified actor and clears both consents after editing the config', async () => {

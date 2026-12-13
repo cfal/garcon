@@ -2,7 +2,7 @@
 	import { onDestroy, untrack } from 'svelte';
 	import * as Dialog from '$lib/components/ui/dialog';
 	import type { PullRequestConnection } from '$shared/pull-request-browser';
-	import type { PullRequestEventField, PullRequestTriggerConfig, PullRequestTriggerExclusion, PullRequestTriggerView } from '$shared/pull-request-trigger';
+	import type { PullRequestEventField, PullRequestTriggerConfig, PullRequestTriggerExclusion, PullRequestTriggerResponse, PullRequestTriggerView } from '$shared/pull-request-trigger';
 	import type { PullRequestSummary } from '$shared/gh';
 	import type { WorkflowRun, WorkflowTarget } from '$shared/workflow-types';
 	import { enablePullRequestTrigger, getPullRequestTrigger, pausePullRequestTrigger, previewPullRequestTrigger } from '$lib/api/workflow-pull-request-triggers.js';
@@ -16,6 +16,7 @@
 	import { compatiblePullRequestInputs, pullRequestRunInputs, suggestedPullRequestInputs, workflowPullRequestInputs } from '$lib/workflows/triggers/workflow-pr-inputs.js';
 	import { WorkflowTriggerPreviewState } from '$lib/workflows/triggers/workflow-trigger-preview.svelte.js';
 	import * as m from '$lib/paraglide/messages.js';
+	import { triggerErrorText } from './workflow-labels.js';
 	import WorkflowPreviewSummary from './WorkflowPreviewSummary.svelte';
 	import WorkflowTargetFields from './WorkflowTargetFields.svelte';
 	import WorkflowPublishedLaunch, { type WorkflowRunOnce } from './WorkflowPublishedLaunch.svelte';
@@ -41,6 +42,10 @@
 	let fixed = $state<Record<string, string>>({});
 	let mapping = $state<Partial<Record<string, PullRequestEventField>>>(untrack(() => suggestedPullRequestInputs(prepared.program?.inputs ?? {})));
 	let trigger = $state.raw<PullRequestTriggerView | null>(null);
+	const triggerStatus = $derived.by(() => {
+		if (!trigger?.enabled) return m.workflow_pr_trigger_paused();
+		return trigger.baselineEstablished ? m.workflow_pr_trigger_waiting() : m.workflow_pr_trigger_setting_up();
+	});
 	let loadedFor = $state<string | null>(null);
 	let loadingError = $state<string | null>(null);
 	let actionError = $state<string | null>(null);
@@ -86,7 +91,7 @@
 			loadedFor = id;
 			unknown = false;
 		}).catch((error: unknown) => {
-			if (!controller.signal.aborted) loadingError = error instanceof Error ? error.message : String(error);
+			if (!controller.signal.aborted) loadingError = triggerErrorText(error);
 		});
 		return () => { controller.abort(); preview.invalidate(); };
 	});
@@ -148,7 +153,7 @@
 				next.repository.nameWithOwner !== selected.repository.nameWithOwner) throw new Error(m.workflow_pr_trigger_scan_required());
 			pulls = response.pulls.filter((pull) => pull.state === 'open' && /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/i.test(pull.headRefOid));
 		} catch (error) {
-			if (!request.signal.aborted) actionError = error instanceof Error ? error.message : String(error);
+			if (!request.signal.aborted) actionError = triggerErrorText(error);
 		} finally {
 			if (pullRequest === request) {
 				pullRequest = null;
@@ -186,7 +191,7 @@
 		} catch (error) {
 			if (disposed || handoverConnection !== selected) return;
 			if (!readOnly) handoverUnknown = !isDefiniteWorkflowRejection(error);
-			actionError = handoverUnknown ? m.workflow_pr_handover_unknown() : error instanceof Error ? error.message : String(error);
+			actionError = handoverUnknown ? m.workflow_pr_handover_unknown() : triggerErrorText(error);
 		} finally {
 			pending = false;
 		}
@@ -206,26 +211,36 @@
 	async function changeTrigger(action: 'enable' | 'pause'): Promise<void> {
 		const id = connectionId;
 		const current = trigger;
-		const captured = config;
-		const consent = preview.approval(captured);
 		if (pending || unknown || loadedFor !== id) return;
-		const githubConsent = captured?.postToGithub === true && confirmPosting && Boolean(consent?.postingActor);
-		if (action === 'enable' ? !captured || !consent || (captured.postToGithub && !githubConsent) : !current?.enabled) return;
+
+		let submit: () => Promise<PullRequestTriggerResponse>;
+		if (action === 'pause') {
+			if (!current?.enabled) return;
+			submit = () => pausePullRequestTrigger({ triggerId: current.id, expectedGeneration: current.generation });
+		} else {
+			const captured = config;
+			const consent = preview.approval(captured);
+			if (!captured || !consent) return;
+			if (captured.postToGithub && (!confirmPosting || !consent.postingActor)) return;
+			submit = () => enablePullRequestTrigger({
+				config: captured,
+				configDigest: consent.configDigest,
+				...(captured.postToGithub ? { confirmGithubPosting: true } : {}),
+				...(current ? { expectedGeneration: current.generation } : {}),
+			});
+		}
+
 		pending = true;
 		actionError = null;
 		try {
-			const response = action === 'enable' && captured && consent
-				? await enablePullRequestTrigger({ config: captured, configDigest: consent.configDigest,
-					...(githubConsent ? { confirmGithubPosting: true } : {}),
-					...(current ? { expectedGeneration: current.generation } : {}) })
-				: current && await pausePullRequestTrigger({ triggerId: current.id, expectedGeneration: current.generation });
+			const response = await submit();
 			if (disposed || connectionId !== id) return;
 			if (!response?.trigger || response.trigger.config.connectionId !== id) throw new Error(m.workflow_trigger_invalid_response());
 			trigger = response.trigger;
 		} catch (error) {
 			if (disposed || connectionId !== id) return;
 			unknown = !isDefiniteWorkflowRejection(error);
-			actionError = unknown ? m.workflow_pr_trigger_outcome_unknown() : error instanceof Error ? error.message : String(error);
+			actionError = unknown ? m.workflow_pr_trigger_outcome_unknown() : triggerErrorText(error);
 		} finally {
 			pending = false;
 			invalidate();
@@ -266,7 +281,7 @@
 			{/if}
 			{#if trigger && loadedFor === connectionId}
 				<p role="status" data-workflow-pr-trigger-status>
-					{trigger.enabled ? trigger.baselineEstablished ? m.workflow_pr_trigger_waiting() : m.workflow_pr_trigger_setting_up() : m.workflow_pr_trigger_paused()}
+					{triggerStatus}
 					· {m.workflow_revision_label({ revision: trigger.config.revision })} · {m.workflow_pr_trigger_remaining({ count: trigger.remainingFirings })}
 				</p>
 				{#if trigger.pendingClaim}<p role="status">{m.workflow_pr_trigger_pending_claim()}</p>{/if}

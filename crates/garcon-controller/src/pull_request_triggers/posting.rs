@@ -13,7 +13,6 @@ use garcon_js::{clock::to_iso_string, utf16};
 use garcon_stores::{
     pull_request_reviews::{
         database::NormalPayload,
-        trigger_policy::approved_pull_request_trigger_digest,
         triggers::{PullRequestTrigger, PullRequestTriggerGeneration},
         workflow_posts::PullRequestWorkflowPostWork,
     },
@@ -101,14 +100,7 @@ impl PullRequestTriggers {
         }
         if !trigger.enabled
             || connection.scan.scanned_at.as_deref() != Some(scanned_at)
-            || approved_pull_request_trigger_digest(
-                &connection,
-                &trigger.grant.config,
-                &trigger.grant.plan_digest,
-                &trigger.grant.actor,
-                trigger.grant.credential_revision,
-                Some(actor),
-            ) != trigger.grant.consent_digest
+            || !trigger.grant.consent_is_current(&connection)
         {
             return Ok(false);
         }

@@ -11,6 +11,10 @@ import type { WorkflowTraceNode } from '$lib/workflows/trace/workflow-trace-mode
 import { branchLabel, WORKFLOW_STOP_ACTION_ID } from '$lib/workflows/trace/workflow-trace-model.js';
 import * as m from '$lib/paraglide/messages.js';
 
+export function triggerErrorText(error: unknown): string {
+	return error instanceof Error ? error.message : String(error);
+}
+
 export function runActionErrorText(error: WorkflowRunActionError): string {
 	switch (error.refusal) {
 		case 'receipts-full':

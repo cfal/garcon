@@ -39,6 +39,19 @@ pub struct PullRequestTriggerGrant {
     pub posting_actor: Option<GhActorIdentity>,
 }
 
+impl PullRequestTriggerGrant {
+    pub fn consent_is_current(&self, connection: &PullRequestConnection) -> bool {
+        approved_pull_request_trigger_digest(
+            connection,
+            &self.config,
+            &self.plan_digest,
+            &self.actor,
+            self.credential_revision,
+            self.posting_actor.as_ref(),
+        ) == self.consent_digest
+    }
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct PullRequestTrigger {
     pub id: String,
@@ -125,14 +138,7 @@ impl PullRequestReviewStore {
             || grant.posting_actor.as_ref().is_some_and(|actor| {
                 connection.viewer_login.as_deref() != Some(actor.login.as_str())
             })
-            || approved_pull_request_trigger_digest(
-                &connection,
-                &grant.config,
-                &grant.plan_digest,
-                &grant.actor,
-                grant.credential_revision,
-                grant.posting_actor.as_ref(),
-            ) != grant.consent_digest
+            || !grant.consent_is_current(&connection)
         {
             return Err(
                 review_conflict("The approved pull request trigger preview changed.").into(),
@@ -314,14 +320,7 @@ impl PullRequestReviewStore {
         let snapshot = self.browser_pulls(&trigger.grant.config.connection_id)?;
         if snapshot.connection.scan.status != PullRequestReviewScanStatus::Ok
             || snapshot.connection.scan.scanned_at.as_deref() != Some(scanned_at)
-            || approved_pull_request_trigger_digest(
-                &snapshot.connection,
-                &trigger.grant.config,
-                &trigger.grant.plan_digest,
-                &trigger.grant.actor,
-                trigger.grant.credential_revision,
-                trigger.grant.posting_actor.as_ref(),
-            ) != trigger.grant.consent_digest
+            || !trigger.grant.consent_is_current(&snapshot.connection)
         {
             return Ok(None);
         }
@@ -357,15 +356,7 @@ impl PullRequestReviewStore {
             return Ok(None);
         }
         let grant = &trigger.grant;
-        if approved_pull_request_trigger_digest(
-            &snapshot.connection,
-            &grant.config,
-            &grant.plan_digest,
-            &grant.actor,
-            grant.credential_revision,
-            grant.posting_actor.as_ref(),
-        ) != grant.consent_digest
-        {
+        if !grant.consent_is_current(&snapshot.connection) {
             self.pause_pull_request_trigger(id, trigger.generation)?;
             return Ok(None);
         }

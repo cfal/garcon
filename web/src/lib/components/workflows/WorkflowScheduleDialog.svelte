@@ -12,6 +12,7 @@
 	import { workflowScheduleCadence } from '$lib/workflows/triggers/workflow-schedule-cadence.js';
 	import { WorkflowTriggerPreviewState } from '$lib/workflows/triggers/workflow-trigger-preview.svelte.js';
 	import * as m from '$lib/paraglide/messages.js';
+	import { triggerErrorText } from './workflow-labels.js';
 	import WorkflowPreviewSummary from './WorkflowPreviewSummary.svelte';
 	import WorkflowTargetFields from './WorkflowTargetFields.svelte';
 
@@ -77,7 +78,7 @@
 			}
 		} catch (error) {
 			saveUnknown = dispatched && !isDefiniteWorkflowRejection(error);
-			saveError = saveUnknown ? m.workflow_schedule_outcome_unknown() : error instanceof Error ? error.message : String(error);
+			saveError = saveUnknown ? m.workflow_schedule_outcome_unknown() : triggerErrorText(error);
 			preview.invalidate();
 		} finally {
 			savePending = false;

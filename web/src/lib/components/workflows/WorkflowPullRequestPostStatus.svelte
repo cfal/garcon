@@ -33,6 +33,13 @@
 		unknown: m.workflow_pr_post_unknown,
 		abandoned: m.workflow_pr_post_abandoned,
 	} satisfies Record<PullRequestReviewPostStatus, () => string>;
+	const statusText = $derived.by(() => {
+		if (abandoning) return m.workflow_pr_post_abandon_pending();
+		if (loading) return m.workflow_loading();
+		if (error) return m.workflow_pr_post_status_error();
+		return labels[post?.status ?? 'none']();
+	});
+
 	const commentUrl = $derived.by(() => {
 		if (post?.status !== 'posted' || !post.commentUrl) return null;
 		try {
@@ -108,7 +115,7 @@
 
 <section class="flex flex-wrap items-center gap-2 border-b border-border px-3 py-1 text-xs" aria-label={m.workflow_pr_post_status()} data-workflow-pr-post-status={post?.status ?? ''}>
 	<strong>{m.workflow_pr_post_status()}</strong>
-	<span role="status">{abandoning ? m.workflow_pr_post_abandon_pending() : loading ? m.workflow_loading() : error ? m.workflow_pr_post_status_error() : post ? labels[post.status]() : m.workflow_pr_post_none()}</span>
+	<span role="status">{statusText}</span>
 	{#if post?.actor}<span>{m.workflow_pr_post_actor({ login: post.actor.login, id: post.actor.id })}</span>{/if}
 	{#if post?.message}<span class="break-words text-muted-foreground">{post.message}</span>{/if}
 	{#if post?.abandonedAt}<time datetime={post.abandonedAt} class="text-muted-foreground">{post.abandonedAt}</time>{/if}
