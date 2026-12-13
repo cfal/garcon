@@ -1,9 +1,9 @@
-pub mod amp_auth;
-pub mod amp_cli;
-mod amp_message;
-pub mod amp_stream_input;
+pub mod auth;
+pub mod cli;
 pub mod config;
 pub mod history_loader;
+mod message;
+pub mod stream_input;
 pub mod tool_use_converter;
 
 use std::rc::Rc;
@@ -64,8 +64,8 @@ use serde_json::json;
 use tokio_util::sync::CancellationToken;
 
 use crate::{
-    amp_auth::get_amp_auth_status,
-    amp_cli::{AmpCliRuntime, AmpProtocol, run_single_query},
+    auth::get_amp_auth_status,
+    cli::{AmpCliRuntime, AmpProtocol, run_single_query},
     config::{AmpConfig, create_amp_config},
     history_loader::load_amp_chat_messages,
 };
