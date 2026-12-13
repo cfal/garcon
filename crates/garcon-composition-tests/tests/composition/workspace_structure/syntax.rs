@@ -38,7 +38,7 @@ impl Source {
         Self::parse(&path.display().to_string(), &text)
     }
 
-    fn parse(path: &str, text: &str) -> Self {
+    pub(super) fn parse(path: &str, text: &str) -> Self {
         let file = syn::parse_file(text).unwrap_or_else(|error| panic!("{path}: {error}"));
         let mut reader = MacroBodyReader::default();
         reader.visit_file(&file);
@@ -323,6 +323,10 @@ impl<'a> Scope<'a> {
 
     pub(super) fn mentions(&self, ident: &str) -> bool {
         self.idents.iter().any(|name| name == ident)
+    }
+
+    pub(super) fn mention_count(&self, ident: &str) -> usize {
+        self.idents.iter().filter(|name| *name == ident).count()
     }
 
     pub(super) fn mentions_part(&self, part: &str) -> bool {

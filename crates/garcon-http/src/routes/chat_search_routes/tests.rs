@@ -328,7 +328,9 @@ fn a_settings_refusal_answers_its_envelope_and_every_other_rebuild_failure_is_re
     assert_eq!(response.headers(), hand_built.headers());
 
     let response = route_failure(Box::new(unavailable())).unwrap();
-    let policy = crate::json_route::unknown_error_response(&unavailable()).unwrap();
+    let policy = crate::route_error::RouteError::reported(Box::new(unavailable()))
+        .into_response()
+        .unwrap();
     assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
     assert_eq!(response.body(), policy.body());
     assert_eq!(response.headers(), policy.headers());
@@ -337,9 +339,10 @@ fn a_settings_refusal_answers_its_envelope_and_every_other_rebuild_failure_is_re
         std::io::Error::other("Synthetic rebuild failure"),
     ))))
     .unwrap();
-    let policy = crate::json_route::unknown_error_response(&std::io::Error::other(
+    let policy = crate::route_error::RouteError::reported(Box::new(std::io::Error::other(
         "Synthetic rebuild failure",
-    ))
+    )))
+    .into_response()
     .unwrap();
     assert_eq!(response.status(), policy.status());
     assert_eq!(response.body(), policy.body());
