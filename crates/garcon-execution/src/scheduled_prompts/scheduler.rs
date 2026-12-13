@@ -598,10 +598,11 @@ impl ScheduledPromptScheduler {
             if request.enabled && !previous.enabled && self.deps.store.has_workflow_prompt(&request.id) {
                 return Err(validation_error("A paused workflow-created chat prompt cannot be re-enabled. Schedule a new one from the workflow.").into());
             }
-            if let Some(grant) = self.deps.store.workflow_grant(&request.id) {
-                if request.enabled && preview.as_deref() != Some(grant.config_digest.as_str()) {
-                    return Err(validation_error("Enabling a workflow schedule requires browser revalidation of its original consent.").into());
-                }
+            if let Some(grant) = self.deps.store.workflow_grant(&request.id)
+                && request.enabled
+                && preview.as_deref() != Some(grant.config_digest.as_str())
+            {
+                return Err(validation_error("Enabling a workflow schedule requires browser revalidation of its original consent.").into());
             }
             let now = self.deps.clock.now_ms();
             let mut replacement = previous.clone();
