@@ -5,7 +5,7 @@ use std::{
     future::Future,
     path::{Path, PathBuf},
     rc::Rc,
-    sync::{Arc, Mutex, atomic::Ordering, mpsc},
+    sync::{Arc, Mutex, mpsc},
     time::{Duration, Instant},
 };
 
@@ -1172,9 +1172,10 @@ fn cold_open_inverse_selects_only_the_armed_ledger() {
 #[cfg(feature = "test-support")]
 #[test]
 fn physical_close_only_plant_leaves_passive_off_loop() {
+    use std::{sync::atomic::Ordering, thread};
+
     use crate::storage_gate::{InlineIoKind, IoKind, hold_io_for_test, hold_io_on_loop_for_test};
     use rusqlite::hooks::{AuthAction, AuthContext, Authorization};
-    use std::thread;
 
     let runtime = Builder::new_current_thread().enable_all().build().unwrap();
     LocalSet::new().block_on(&runtime, async {

@@ -13,19 +13,19 @@ struct SavedSelection {
 }
 
 #[derive(Serialize)]
-pub struct SavedServer {
+pub(crate) struct SavedServer {
     pub url: String,
     pub name: Option<String>,
 }
 
-pub struct ServerSelection {
+pub(crate) struct ServerSelection {
     _lock: fs::File,
     path: PathBuf,
     saved: SavedSelection,
 }
 
 impl ServerSelection {
-    pub fn load(path: PathBuf) -> Result<Self, String> {
+    pub(crate) fn load(path: PathBuf) -> Result<Self, String> {
         fs::create_dir_all(path.parent().ok_or("Invalid settings directory.")?)
             .map_err(|_| "Unable to create the app settings directory.")?;
         let lock = fs::OpenOptions::new()
@@ -51,18 +51,18 @@ impl ServerSelection {
         })
     }
 
-    pub fn last_url(&self) -> Option<String> {
+    pub(crate) fn last_url(&self) -> Option<String> {
         self.saved.last_url.clone()
     }
 
-    pub fn recents(&self) -> Vec<String> {
+    pub(crate) fn recents(&self) -> Vec<String> {
         self.saved
             .recents
             .clone()
             .unwrap_or_else(|| self.saved.last_url.iter().cloned().collect())
     }
 
-    pub fn saved_servers(&self) -> Vec<SavedServer> {
+    pub(crate) fn saved_servers(&self) -> Vec<SavedServer> {
         self.recents()
             .into_iter()
             .map(|url| SavedServer {
@@ -72,7 +72,7 @@ impl ServerSelection {
             .collect()
     }
 
-    pub fn remove_recent(&mut self, url: &str) -> Result<(), String> {
+    pub(crate) fn remove_recent(&mut self, url: &str) -> Result<(), String> {
         let mut candidate = self.saved.clone();
         candidate.recents = Some(
             self.recents()
@@ -89,7 +89,7 @@ impl ServerSelection {
         self.persist(candidate)
     }
 
-    pub fn select_named(
+    pub(crate) fn select_named(
         &mut self,
         deployment: &Deployment,
         name: Option<String>,
