@@ -5,7 +5,7 @@ use garcon_chats::{
     registry_contracts::ChatRegistryEntry,
     store::ChatRegistry,
 };
-use garcon_contract::chat_snapshot::parse_chat_snapshot_response;
+use garcon_contract::chat_snapshot::ChatSnapshotResponse;
 use garcon_execution::{
     control_state::{
         StoredAppliedQueueCommand, StoredChatExecutionControlState, StoredQueueCommandOperation,
@@ -268,7 +268,7 @@ async fn returns_a_bounded_background_snapshot_without_activation() {
     assert_eq!(body["transcript"]["availability"], "available");
     assert_eq!(body["transcript"]["transcriptViewId"], VIEW);
     assert_eq!(
-        parse_chat_snapshot_response(&body)
+        ChatSnapshotResponse::decode(&body)
             .unwrap()
             .chat
             .id
@@ -287,6 +287,11 @@ async fn skips_transcript_loading_at_zero() {
     let f = Fixture::new(None).await;
     let (status, body) = f.get(&format!("chatId={CHAT}&limit=0")).await;
     assert_eq!(status, 200, "{body}");
+    let snapshot = ChatSnapshotResponse::decode(&body).unwrap();
+    assert!(matches!(
+        snapshot.transcript,
+        ChatSnapshotTranscript::NotRequested
+    ));
     assert_eq!(body["messageLimit"], 0);
     assert_eq!(body["transcript"], json!({"availability":"not-requested"}));
     assert_eq!(*f.calls.0.borrow(), [Call::Summary, Call::Control]);
@@ -362,7 +367,7 @@ async fn names_a_typed_ledger_failure_in_the_transcript_section() {
         json!({"availability":"unavailable","errorCode":"LEDGER_FENCED","retryable":true,
         "message":"The transcript ledger is unavailable"})
     );
-    parse_chat_snapshot_response(&body).unwrap();
+    ChatSnapshotResponse::decode(&body).unwrap();
     assert!(f.errors.borrow().is_empty());
 }
 
