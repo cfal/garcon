@@ -1925,7 +1925,8 @@ pub(crate) fn events(
 const OPERATION_COLUMNS: &str = "ordinal, id, branch_key, sequence, action_id, occurrence, kind,
     status, intent_digest, data_json, fork_source, causes_json, attempts, result_sequence,
     created_version, origin, source_json,
-    length(data_json) + length(causes_json) + coalesce(length(source_json), 0)";
+    length(CAST(data_json AS BLOB)) + length(CAST(causes_json AS BLOB))
+      + coalesce(length(CAST(source_json AS BLOB)), 0)";
 const OPERATION_BYTES: usize = 17;
 
 fn operation_record(row: &rusqlite::Row<'_>) -> rusqlite::Result<(u64, OperationRecord)> {
@@ -1954,7 +1955,8 @@ fn operation_record(row: &rusqlite::Row<'_>) -> rusqlite::Result<(u64, Operation
 
 const ATTEMPT_COLUMNS: &str = "sequence, operation_id, number, status, chat_confirmed, claimed_at,
     settled_at, reason, late_outcome_json, executor_id, chat_id, request_id, turn_id,
-    client_message_id, coalesce(length(reason), 0) + coalesce(length(late_outcome_json), 0)";
+    client_message_id, coalesce(length(CAST(reason AS BLOB)), 0)
+      + coalesce(length(CAST(late_outcome_json AS BLOB)), 0)";
 const ATTEMPT_BYTES: usize = 14;
 
 fn attempt_record(row: &rusqlite::Row<'_>) -> rusqlite::Result<(u64, AttemptRecord)> {
@@ -2172,24 +2174,22 @@ pub(crate) fn run_page(
     let Some(detail) = super::runs::run_detail(db, run_id)? else {
         return Ok(None);
     };
-    let records = rows(
-        db,
-        &format!(
-            "SELECT {OPERATION_COLUMNS} FROM workflow_operations
-             WHERE run_id = ? AND ordinal > ? ORDER BY ordinal LIMIT ?"
-        ),
-        params![run_id, lower(after), PAGE_SIZE as i64 + 1],
-        |row| {
-            let (ordinal, record) = operation_record(row)?;
-            Ok((ordinal, record, uint(row, OPERATION_BYTES)?))
-        },
-    )?;
+    let mut statement = db.prepare_cached(&format!(
+        "SELECT {OPERATION_COLUMNS} FROM workflow_operations
+         WHERE run_id = ? AND ordinal > ? ORDER BY ordinal LIMIT ?"
+    ))?;
+    let mut selected = statement.query(params![run_id, lower(after), PAGE_SIZE as i64 + 1])?;
     let (mut operations, mut bytes, mut last, mut next_cursor) = (Vec::new(), 0u64, None, None);
-    for (ordinal, record, record_bytes) in records {
-        if operations.len() == PAGE_SIZE {
+    while let Some(row) = selected.next()? {
+        let record_bytes = uint(row, OPERATION_BYTES)?;
+        if operations.len() == PAGE_SIZE
+            || (!operations.is_empty()
+                && bytes.saturating_add(record_bytes) > JOURNAL_PAGE_BYTES as u64)
+        {
             next_cursor = last;
             break;
         }
+        let (ordinal, record) = operation_record(row)?;
         let (linked, size) = link(db, run_id, record, record_bytes)?;
         if !operations.is_empty() && bytes.saturating_add(size) > JOURNAL_PAGE_BYTES as u64 {
             next_cursor = last;

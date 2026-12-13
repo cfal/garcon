@@ -24,7 +24,7 @@ use garcon_stores::workflows::{
     WorkflowJournal, WorkflowJournalOptions,
     errors::{WorkflowResult, WorkflowStoreErrorKind},
     identity::{checkpoint_id, checkpoint_source, operation_id},
-    limits::{MAX_PAYLOAD_BYTES, MAX_PENDING_BYTES},
+    limits::{JOURNAL_PAGE_BYTES, MAX_PAYLOAD_BYTES, MAX_PENDING_BYTES},
     records::{
         AbandonRequest, AddItemRequest, AddOperationRequest, ArchiveRequest, AttemptOutcome,
         AttemptReservation, AttemptStatus, BudgetExtended, BudgetProbe, CheckpointCapture,
@@ -2975,6 +2975,63 @@ fn a_run_page_is_bounded_by_linked_bytes() {
         .unwrap();
     assert_eq!(rest.operations.len(), 10);
     assert_eq!(rest.next_cursor, None);
+    harness.close();
+}
+
+#[test]
+fn workflow_pages_budget_utf8_bytes_without_skipping_operations() {
+    let workspace = tempfile::tempdir().unwrap();
+    let harness = Harness::open(workspace.path());
+    harness.start(5);
+    let operations: Vec<_> = (0..40)
+        .map(|sequence| {
+            if sequence % 10 == 0 {
+                large(sequence, 200_000)
+            } else {
+                NewOperation {
+                    data: BTreeMap::from([("text".into(), json!("\u{754c}".repeat(80_000)))]),
+                    ..agent(sequence, "write")
+                }
+            }
+        })
+        .collect();
+    let expected: Vec<_> = operations
+        .iter()
+        .map(|operation| operation.id.clone())
+        .collect();
+    harness.commit(operations);
+
+    let (mut seen, mut cursor) = (Vec::new(), None);
+    loop {
+        let detail = harness
+            .block(harness.journal.run_page(RUN.into(), cursor))
+            .unwrap()
+            .unwrap();
+        let page = harness
+            .block(harness.journal.operations(RUN.into(), cursor))
+            .unwrap();
+        assert!(!page.items.is_empty());
+        let bytes = page
+            .items
+            .iter()
+            .map(|record| record.data["text"].as_str().unwrap().len())
+            .sum::<usize>();
+        assert!(bytes <= JOURNAL_PAGE_BYTES);
+        assert!(
+            detail
+                .operations
+                .iter()
+                .map(|operation| &operation.record)
+                .eq(&page.items)
+        );
+        assert_eq!(detail.next_cursor, page.next_cursor);
+        assert!(serde_json::to_vec(&detail.operations).unwrap().len() < 2 * JOURNAL_PAGE_BYTES);
+        seen.extend(page.items.into_iter().map(|item| item.id));
+        let Some(next) = page.next_cursor else { break };
+        assert!(cursor.is_none_or(|previous| next > previous));
+        cursor = Some(next);
+    }
+    assert_eq!(seen, expected);
     harness.close();
 }
 
