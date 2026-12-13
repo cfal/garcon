@@ -134,7 +134,7 @@ to maintain a second implementation or to keep unobservable JS quirks.
   schema check. An adjacently
   tagged enum is read directly when its tag comes first and answers 500
   when its content does, so a request type does not use one; express a
-  tagged request as a struct with an explicit kind field and a `TryFrom`. `json_route/request_value/tests.rs`
+  tagged request as a struct with an explicit kind field and a `TryFrom`. `crates/garcon-contract/src/strict_json/tests.rs`
   pins the kinds each entry point accepts. A refused body answers 400 with
   the route family's error code, a named constant in its contract module. The status and the code are the
   contract; the message names the field path (declared field names and

@@ -10,13 +10,20 @@ pub struct SetChatParentRequest {
     pub parent_chat_id: Option<ChatId>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct SetChatParentResponse {
     pub success: bool,
     pub chat_id: ChatId,
+    #[serde(deserialize_with = "serde::Deserialize::deserialize")]
     pub parent_chat_id: Option<ChatId>,
     pub changed: bool,
+}
+
+impl SetChatParentResponse {
+    pub fn is_confirmation(&self) -> bool {
+        self.success && self.parent_chat_id.as_ref() != Some(&self.chat_id)
+    }
 }
 
 fn only_keys(value: &Value, expected: &[&str]) -> bool {
@@ -39,25 +46,5 @@ pub fn parse_set_chat_parent_request(value: &Value) -> Option<SetChatParentReque
     Some(SetChatParentRequest {
         chat_id: parse_chat_id(&value["chatId"]).ok()?,
         parent_chat_id: parent_chat_id(value)?,
-    })
-}
-
-pub fn parse_set_chat_parent_response(value: &Value) -> Option<SetChatParentResponse> {
-    if !only_keys(value, &["success", "chatId", "parentChatId", "changed"])
-        || value["success"] != true
-    {
-        return None;
-    }
-    let changed = value["changed"].as_bool()?;
-    let chat_id = parse_chat_id(&value["chatId"]).ok()?;
-    let parent_chat_id = parent_chat_id(value)?;
-    if parent_chat_id.as_ref() == Some(&chat_id) {
-        return None;
-    }
-    Some(SetChatParentResponse {
-        success: true,
-        chat_id,
-        parent_chat_id,
-        changed,
     })
 }

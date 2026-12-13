@@ -3,6 +3,8 @@ use garcon_contract::{chat_filter_query, chat_search};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
 
+use crate::helpers::decode_response;
+
 fn typed<T: DeserializeOwned>(function: &str, value: &Value) -> Result<T, CaseError> {
     serde_json::from_value(value.clone()).map_err(|_| CaseError::unhandled(function))
 }
@@ -190,15 +192,12 @@ fn chat_search_cases_match() {
     run("chat-search", |function, args| {
         let first = unknown(function, args.first())?;
         match function {
-            "parseChatSearchResponse" => {
-                let request = typed(function, &first)?;
-                let raw = unknown(function, args.get(1))?;
-                parse_chat_search_response(&request, &raw).map(result).map_err(|error| CaseError::new(error.name(), error.to_string()))
-            }
             "compileChatSearchQuery" => {
                 let query = required_text(function, args.first())?;
                 let tokens: Option<Vec<String>> = round_tripped(function, args.get(1))?
-                    .map(|tokens| typed(function, &tokens)).transpose()?.flatten();
+                    .map(|tokens| typed(function, &tokens))
+                    .transpose()?
+                    .flatten();
                 Ok(result(compile_chat_search_query(query, tokens.as_deref())))
             }
             "classifyChatSearchFailureRecovery" => {
@@ -206,16 +205,31 @@ fn chat_search_cases_match() {
                 let code = required_text(function, args.get(1))?;
                 Ok(result(classify_chat_search_failure_recovery(&stage, code)))
             }
-            "isTranscriptSearchStatusV1" => Ok(json!(is_transcript_search_status_v1(&first).is_some())),
-            "parseTranscriptSearchStatusResponse" => parse_transcript_search_status_response(&first)
-                .map(result).map_err(|error| CaseError::new("Error", error.to_string())),
-            "parseTranscriptSearchRebuildResponse" => parse_transcript_search_rebuild_response(&first)
-                .map(result).map_err(|error| {
-                    let base = CaseError::new("Error", error.to_string());
-                    if let InvalidTranscriptSearchRebuild::InvalidStatus(cause) = error {
-                        base.with_property("cause", json!({"$": "error", "name": "Error", "message": cause.to_string(), "properties": {}}))
-                    } else { base }
-                }),
+            "isTranscriptSearchStatusV1" => {
+                Ok(json!(is_transcript_search_status_v1(&first).is_some()))
+            }
+            "parseChatSearchResponse" => {
+                let request: ChatSearchRequest = typed(function, &first)?;
+                let response: ChatSearchResponse =
+                    decode_response(function, unknown(function, args.get(1))?.as_ref())?;
+                response
+                    .validate_for(&request)
+                    .map_err(|error| CaseError::new("Error", error.to_string()))?;
+                Ok(result(response))
+            }
+            "parseTranscriptSearchStatusResponse" => Ok(result(decode_response::<
+                TranscriptSearchStatusResponse,
+            >(function, &first)?)),
+            "parseTranscriptSearchRebuildResponse" => {
+                let response: TranscriptSearchRebuildResponse = decode_response(function, &first)?;
+                if !response.success {
+                    return Err(CaseError::new(
+                        "Error",
+                        "Invalid transcript search rebuild response: rebuild was not accepted",
+                    ));
+                }
+                Ok(result(response))
+            }
             _ => Err(CaseError::unhandled(function)),
         }
     });

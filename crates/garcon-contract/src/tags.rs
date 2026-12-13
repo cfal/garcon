@@ -63,6 +63,16 @@ pub fn normalize_tags(raw: &[Value]) -> Vec<String> {
     normalize_tag_strings(raw.iter().filter_map(Value::as_str))
 }
 
+pub(crate) fn deserialize_canonical_tags<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Vec<String>, D::Error> {
+    let raw = Vec::<String>::deserialize(deserializer)?;
+    if normalize_tag_strings(raw.iter().map(String::as_str)) != raw {
+        return Err(serde::de::Error::custom("expected canonical tags"));
+    }
+    Ok(raw)
+}
+
 pub(crate) fn normalize_tag_strings<'a>(raw: impl Iterator<Item = &'a str>) -> Vec<String> {
     let seen: IndexSet<_> = raw
         .map(normalize_tag_slug)
