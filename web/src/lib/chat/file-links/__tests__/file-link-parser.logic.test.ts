@@ -277,11 +277,20 @@ describe('parseFileLink', () => {
 	});
 
 	describe('extracts line and column info', () => {
-		it('treats an escaped colon as part of the filename', () => {
-			expect(parseFileLink('main.ts%3A42')).toMatchObject({
-				relativePath: 'main.ts:42',
-				line: undefined,
-			});
+		it.each([
+			['/workspace/report.md#L%37', 'report.md', 7],
+			['/workspace/log:12/report.md:12', 'log:12/report.md', 12],
+		] as const)('extracts only the terminal line reference in %s', (href, relativePath, line) => {
+			const result = parseFileLink(href, { projectBasePath: '/workspace' });
+			expect(result).toMatchObject({ kind: 'file', relativePath, line });
+		});
+
+		it.each([
+			['main.ts%3A42', undefined],
+			['main.ts:42?view=1', undefined],
+			['main.ts:42#L7', 7],
+		] as const)('keeps the colon in the filename for %s', (href, line) => {
+			expect(parseFileLink(href)).toMatchObject({ relativePath: 'main.ts:42', line });
 		});
 
 		it(':line suffix', () => {

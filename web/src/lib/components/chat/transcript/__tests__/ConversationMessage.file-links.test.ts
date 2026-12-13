@@ -143,41 +143,34 @@ describe('ConversationMessage file links', () => {
 	});
 
 	it.each([
-		['file:///workspace/shared/preview%20one.png', '/workspace', 'shared/preview one.png', undefined],
-		['FILE:///workspace/src/main.ts#L42', '/workspace', 'src/main.ts', 42],
-		['file:///workspace/report%23v1%3F.md#L7', '/workspace', 'report#v1?.md', 7],
-		['file:///workspace/report.md#L%37', '/workspace', 'report.md', 7],
-		['file:///workspace/report.md?ref=a%5Cb%2Fc#L7', '/workspace', 'report.md', 7],
-		['file:///workspace/log:12/report.md:12', '/workspace', 'log:12/report.md', 12],
-		['file:///C:/workspace/src/main.ts:12', 'C:/workspace', 'src/main.ts', 12],
-	] as const)('opens %s from the executor root', async (href, root, path, line) => {
-		const openAuto = vi.fn();
-		render(ConversationMessageHost, {
-			message: new AssistantMessage(TS, `Open [file](${href})`),
-			openAuto,
-			projectBasePath: root,
-			chatProjectPath: `${root}/current`,
-		});
-
-		const action = screen.getByRole('button', { name: 'file' });
-		expect(action.closest('a[href]')).toBeNull();
-		await fireEvent.click(action);
-		expect(openAuto).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
-			executorId: 'local', fileRootPath: root, relativePath: path, line, mode: 'auto',
-		}));
-	});
-
-	it.each(['/workspace/main.ts:4%32:7', 'file:///workspace/main.ts:4%32:%37'])(
-		'decodes line and column digits in %s',
-		async (href) => {
+		{ href: 'file:///workspace/shared/preview%20one.png', relativePath: 'shared/preview one.png' },
+		{ href: 'FILE:///workspace/src/main.ts#L42', relativePath: 'src/main.ts', line: 42 },
+		{ href: 'file:///workspace/report%23v1%3F.md#L7', relativePath: 'report#v1?.md', line: 7 },
+		{ href: 'file:///workspace/report.md?ref=a%5Cb%2Fc#L7', relativePath: 'report.md', line: 7 },
+		{ href: '/workspace/main.ts:4%32:7', role: 'link', relativePath: 'main.ts', line: 42, col: 7 },
+		{ href: 'file:///workspace/main.ts:4%32:%37', relativePath: 'main.ts', line: 42, col: 7 },
+		{
+			href: 'file:///C:/workspace/src/main.ts:12',
+			root: 'C:/workspace',
+			relativePath: 'src/main.ts',
+			line: 12,
+		},
+	])(
+		'opens $href from the executor root',
+		async ({ href, role = 'button', root = '/workspace', relativePath, line, col }) => {
 			const openAuto = vi.fn();
 			render(ConversationMessageHost, {
-				message: new AssistantMessage(TS, `[file](${href})`),
+				message: new AssistantMessage(TS, `Open [file](${href})`),
 				openAuto,
+				projectBasePath: root,
+				chatProjectPath: `${root}/current`,
 			});
-			await fireEvent.click(screen.getByText('file'));
+
+			const action = screen.getByRole(role, { name: 'file' });
+			if (role === 'button') expect(action.closest('a[href]')).toBeNull();
+			await fireEvent.click(action);
 			expect(openAuto).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
-				relativePath: 'main.ts', line: 42, col: 7,
+				executorId: 'local', fileRootPath: root, relativePath, line, col, mode: 'auto',
 			}));
 		},
 	);
