@@ -326,18 +326,26 @@ async fn find_existing_backup(
     source: &[u8],
     version: u64,
 ) -> io::Result<Option<PathBuf>> {
-    let prefix = format!("{}.v{version}-backup-", file_name_text(file_path));
+    let mut prefix = file_path.file_name().unwrap_or_default().to_os_string();
+    prefix.push(format!(".v{version}-backup-"));
+    let prefix = prefix.as_encoded_bytes();
     let mut entries = fs::read_dir(containing_dir(file_path)).await?;
     let mut names = Vec::new();
     while let Some(entry) = entries.next_entry().await? {
-        let name = entry.file_name().to_string_lossy().into_owned();
-        if name.starts_with(&prefix) {
-            names.push(name);
-        }
+        let name = entry.file_name();
+        let Some(suffix) = name
+            .as_encoded_bytes()
+            .strip_prefix(prefix)
+            .and_then(|suffix| str::from_utf8(suffix).ok())
+        else {
+            continue;
+        };
+        let sort_key = suffix.to_owned();
+        names.push((name, sort_key));
     }
-    names.sort_by(|left, right| right.encode_utf16().cmp(left.encode_utf16()));
-    for name in names {
-        let path = file_path.with_file_name(&name);
+    names.sort_by(|(_, left), (_, right)| right.encode_utf16().cmp(left.encode_utf16()));
+    for (name, _) in names {
+        let path = file_path.with_file_name(name);
         if let Ok(metadata) = fs::symlink_metadata(&path).await
             && metadata.is_file()
             && metadata.len() == source.len() as u64
