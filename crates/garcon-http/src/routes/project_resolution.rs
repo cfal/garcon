@@ -17,7 +17,8 @@ use url::Url;
 use crate::{
     compose_routes::RouteMap,
     http_route_types::{Route, RouteResult},
-    json_route::{json_response, unknown_error_response},
+    json_route::json_response,
+    route_error::RouteError,
 };
 
 use super::executor_target::requested_executor;
@@ -85,7 +86,7 @@ fn project_resolution_route(
             let mut response = match result {
                 Ok(response) => response,
                 Err(_) if signal.is_cancelled() => Response::builder().status(499).body(None)?,
-                Err(error) => unknown_error_response(error.as_ref())?,
+                Err(error) => RouteError::reported(error).into_response()?,
             };
             response
                 .headers_mut()
