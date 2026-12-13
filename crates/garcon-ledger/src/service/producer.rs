@@ -28,7 +28,10 @@ use crate::{
     garcon_command_request::notice,
     producer_lease::{ProducerLease, ProducerWrite, WriterReadiness},
     sqlite_operations::LedgerResult,
-    store::{LedgerAdmissionError, LedgerKey, LedgerKeyError, LedgerPin, in_ledger_callback},
+    store::{
+        LedgerAdmissionError, LedgerKey, LedgerKeyError, LedgerPin, PinInstalledError,
+        in_ledger_callback,
+    },
 };
 
 use super::{
@@ -84,14 +87,9 @@ impl LeaseWriter {
         }
         match service.pin_installed(&self.key) {
             Ok(pin) => WriterReadiness::Ready(Some(pin)),
-            Err(error)
-                if matches!(
-                    error.downcast_ref(),
-                    Some(LedgerAdmissionError::NotInstalled | LedgerAdmissionError::CheckoutBusy)
-                ) =>
-            {
-                WriterReadiness::Cold
-            }
+            Err(PinInstalledError::Admission(
+                LedgerAdmissionError::NotInstalled | LedgerAdmissionError::CheckoutBusy,
+            )) => WriterReadiness::Cold,
             Err(_) => WriterReadiness::Ready(None),
         }
     }
@@ -196,7 +194,7 @@ impl TranscriptLedgerService {
         self.store.probe_existing_writable_pinned(key).await
     }
 
-    pub fn pin_installed(&self, key: &LedgerKey) -> LedgerResult<LedgerPin> {
+    pub fn pin_installed(&self, key: &LedgerKey) -> Result<LedgerPin, PinInstalledError> {
         self.store.pin_installed(key)
     }
 

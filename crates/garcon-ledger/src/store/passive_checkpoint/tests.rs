@@ -274,7 +274,7 @@ async fn full_checkpoint_restoration_failure_fences_the_returned_writer() {
             );
             assert!(matches!(
                 store.pin_installed(&key),
-                Err(error) if matches!(error.downcast_ref(), Some(LedgerError::Fenced { .. }))
+                Err(crate::store::PinInstalledError::Fenced { .. })
             ));
             assert!(store.current_rows("a").is_err());
             assert!(store.append("a", &view, &[notice()]).is_err());
