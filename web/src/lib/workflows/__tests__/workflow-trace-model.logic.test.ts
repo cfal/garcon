@@ -103,6 +103,16 @@ describe('workflow trace model', () => {
 		expect(model.byId.get('op-fix-1')?.layer).toBe(0);
 	});
 
+	it('keeps graph edges from later operations without treating them as already laid out', () => {
+		const [first, second] = reviewLoopTrace();
+		const trace = [{ ...first, causes: [{ kind: 'completion' as const, operationId: second.id }] }, second];
+		const model = buildWorkflowTraceModel('simulation', trace, []);
+		expect(model.edges.map(({ source, target }) => [source, target])).toEqual([
+			[second.id, first.id], [first.id, second.id],
+		]);
+		expect(model.nodes.map((node) => node.layer)).toEqual([0, 1]);
+	});
+
 	it('flags traces beyond the graph rendering budget', () => {
 		const base = reviewLoopTrace()[0];
 		const trace = Array.from({ length: WORKFLOW_GRAPH_NODE_BUDGET + 1 }, (_, index) => ({

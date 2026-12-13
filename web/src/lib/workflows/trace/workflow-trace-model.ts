@@ -169,23 +169,29 @@ export function buildWorkflowTraceModel(
 	pending: readonly WorkflowPendingFixture[],
 	live: WorkflowLiveTraceContext = { runActive: false, runAbandonable: false },
 ): WorkflowTraceModel {
-	const operationIds = new Set(trace.map((operation) => operation.id));
+	const exceedsGraphBudget = trace.length > WORKFLOW_GRAPH_NODE_BUDGET;
+	const graph = exceedsGraphBudget
+		? null
+		: {
+				operationIds: new Set(trace.map((operation) => operation.id)),
+				laneCounts: new Map<number, number>(),
+			};
 	const awaitingIds = new Set(pending.map((entry) => entry.operationId));
 	const edges: WorkflowTraceEdge[] = [];
-	const layers = new Map<string, number>();
-	const laneCounts = new Map<number, number>();
 	const nodes: WorkflowTraceNode[] = [];
 	const byId = new Map<string, WorkflowTraceNode>();
 	for (const operation of trace) {
-		const incoming = causeEdges(operation).filter((edge) => operationIds.has(edge.source));
-		edges.push(...incoming);
-		const layer = incoming.reduce(
-			(deepest, edge) => Math.max(deepest, (layers.get(edge.source) ?? -1) + 1),
-			0,
-		);
-		layers.set(operation.id, layer);
-		const lane = laneCounts.get(layer) ?? 0;
-		laneCounts.set(layer, lane + 1);
+		let layer = 0;
+		let lane = 0;
+		if (graph) {
+			for (const edge of causeEdges(operation)) {
+				if (!graph.operationIds.has(edge.source)) continue;
+				edges.push(edge);
+				layer = Math.max(layer, (byId.get(edge.source)?.layer ?? -1) + 1);
+			}
+			lane = graph.laneCounts.get(layer) ?? 0;
+			graph.laneCounts.set(layer, lane + 1);
+		}
 		const awaiting = awaitingIds.has(operation.id);
 		const node: WorkflowTraceNode = {
 			id: operation.id,
@@ -212,7 +218,7 @@ export function buildWorkflowTraceModel(
 		nodes,
 		edges,
 		byId,
-		exceedsGraphBudget: nodes.length > WORKFLOW_GRAPH_NODE_BUDGET,
+		exceedsGraphBudget,
 	};
 }
 

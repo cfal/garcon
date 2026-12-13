@@ -1,8 +1,13 @@
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/svelte';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { buildWorkflowTraceModel } from '$lib/workflows/trace/workflow-trace-model.js';
+import type { WorkflowCause } from '$shared/workflow-types';
+import {
+	buildWorkflowTraceModel,
+	WORKFLOW_GRAPH_NODE_BUDGET,
+} from '$lib/workflows/trace/workflow-trace-model.js';
 import { WorkflowTraceViewState } from '$lib/workflows/trace/workflow-trace-view-state.svelte.js';
 import { pendingDecision, reviewLoopTrace } from '$lib/workflows/__tests__/workflow-fixtures.js';
+import * as traceFlow from '../workflow-trace-flow.js';
 import WorkflowTrace from '../WorkflowTrace.svelte';
 
 afterEach(cleanup);
@@ -35,6 +40,68 @@ describe('WorkflowTrace', () => {
 				.querySelector('[data-workflow-node="op-write"]')
 				?.classList.contains('workflow-trace-node-selected'),
 		).toBe(true);
+	});
+
+	it('updates graph selection without remapping edges', async () => {
+		const mapEdges = vi.spyOn(traceFlow, 'workflowFlowEdges');
+		try {
+			const model = buildWorkflowTraceModel('simulation', reviewLoopTrace(), []);
+			const viewState = new WorkflowTraceViewState({ view: 'graph', selectedId: null, camera: null });
+			const { container } = render(WorkflowTrace, {
+				model, viewState, visible: true, traceId: 'trace-edges',
+			});
+			const writeNode = () => container.querySelector('[data-workflow-node="op-write"]');
+			await waitFor(() => expect(writeNode()).not.toBeNull());
+			const initialCalls = mapEdges.mock.calls.length;
+			expect(initialCalls).toBeGreaterThan(0);
+			viewState.select('op-write');
+			await waitFor(() => expect(writeNode()?.classList.contains('workflow-trace-node-selected')).toBe(true));
+			expect(mapEdges).toHaveBeenCalledTimes(initialCalls);
+		} finally {
+			mapEdges.mockRestore();
+		}
+	});
+
+	it('skips graph work above the cap and still inspects a join and its live decision', async () => {
+		const [base, decision] = reviewLoopTrace();
+		const members = Array.from({ length: WORKFLOW_GRAPH_NODE_BUDGET }, (_, index) => ({
+			...base,
+			id: `member-${index}`,
+			occurrence: index + 1,
+		}));
+		const causes = vi.fn((): WorkflowCause[] => [
+			{ kind: 'join', groupId: 'fan-in', memberRefs: members.map((member) => member.id) },
+			{ kind: 'completion', operationId: members[0].id },
+		]);
+		const joined = {
+			...decision,
+			status: 'pending' as const,
+			get causes() {
+				return causes();
+			},
+		};
+		const model = buildWorkflowTraceModel('live', [...members, joined], [pendingDecision(joined.id, 1)], {
+			runActive: true,
+			runAbandonable: false,
+		});
+		expect(causes).not.toHaveBeenCalled();
+		expect(model.edges).toEqual([]);
+		expect(model.byId.get(joined.id)).toMatchObject({ capabilities: { canDecide: true } });
+		const viewState = new WorkflowTraceViewState({ view: 'graph', selectedId: joined.id, camera: null });
+		const { container } = render(WorkflowTrace, {
+			model, viewState, visible: true, traceId: 'trace-large',
+		});
+		expect(screen.getByRole('button', { name: 'Graph' })).toHaveProperty('disabled', true);
+		expect(container.querySelector('[data-workflow-graph]')).toBeNull();
+		const list = screen.getByRole('listbox', { name: 'Operations' });
+		expect(list.firstElementChild?.getAttribute('data-workflow-list-item')).toBe(members[0].id);
+		expect(list.lastElementChild?.getAttribute('data-workflow-list-item')).toBe(joined.id);
+		expect(list.children).toHaveLength(WORKFLOW_GRAPH_NODE_BUDGET + 1);
+		const inspector = screen.getByRole('region', { name: 'Operation details' });
+		expect(inspector.textContent).toContain(`Join fan-in (${WORKFLOW_GRAPH_NODE_BUDGET} results)`);
+		expect(inspector.textContent).toContain('Awaiting response');
+		await fireEvent.click(within(inspector).getByRole('button', { name: 'write #1 completed' }));
+		expect(viewState.selectedId).toBe(members[0].id);
 	});
 
 	it('keeps simulator-issued chat and turn addresses visible as inert evidence', () => {

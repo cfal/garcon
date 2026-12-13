@@ -37,10 +37,12 @@
 	$effect(() => {
 		const current = model;
 		const selectedId = viewState.selectedId;
-		untrack(() => {
-			nodes = workflowFlowNodes(current, selectedId);
-			edges = workflowFlowEdges(current, m.workflow_edge_fork());
-		});
+		untrack(() => (nodes = workflowFlowNodes(current, selectedId)));
+	});
+
+	$effect(() => {
+		const current = model;
+		untrack(() => (edges = workflowFlowEdges(current, m.workflow_edge_fork())));
 	});
 
 	$effect(() => {

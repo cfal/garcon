@@ -1074,13 +1074,16 @@ describe('workflow run session', () => {
 		}
 	});
 
-	it('takes operator additions and the pending cap from decoded run detail pages', async () => {
+	it('takes pending decisions from the head and merges page-local signals from decoded run detail pages', async () => {
 		const trace = reviewLoopTrace();
+		const headDecision = pendingDecision('op-review-2', 2);
+		const tailDecision = pendingDecision('op-review-3', 3);
 		const wire = (index: number) =>
 			JSON.parse(
 				JSON.stringify(
 					detail({
-						trace: index === 0 ? [live(trace[0]), trace[1]] : [live(trace[2])],
+						trace: index === 0 ? [live(trace[0]), trace[1]] : [live(trace[2]), trace[3], trace[5]],
+						pending: [index === 0 ? headDecision : tailDecision],
 						nextCursor: index === 0 ? 'page-1' : undefined,
 						...(index === 0 ? {} : { pendingTruncated: true as const }),
 						additions: {
@@ -1101,6 +1104,9 @@ describe('workflow run session', () => {
 			openSignals: { 'op-write': ['finding'], 'op-fix-1': ['question'] },
 		});
 		expect(session.model.byId.get('op-fix-1')?.capabilities).toMatchObject({ openSignals: ['question'] });
+		expect(session.detail?.pending).toEqual([headDecision]);
+		expect(session.model.byId.get(headDecision.operationId)?.capabilities).toMatchObject({ canDecide: true });
+		expect(session.model.byId.get(tailDecision.operationId)?.capabilities).toMatchObject({ canDecide: false });
 		expect(session.detail?.pendingTruncated).toBeUndefined();
 	});
 

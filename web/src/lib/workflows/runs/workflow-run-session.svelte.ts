@@ -606,7 +606,6 @@ export class WorkflowRunSession {
 	): Promise<WorkflowTraceChain | null> {
 		const first = await this.api.getRun(this.runId, undefined, signal);
 		const trace: WorkflowTraceOperation[] = [];
-		const pending = [...first.pending];
 		const openSignals: Record<string, string[]> = {};
 		let cursor = traceWindow.start;
 		let pages = 0;
@@ -620,8 +619,6 @@ export class WorkflowRunSession {
 			const page = await this.api.getRun(this.runId, cursor, signal);
 			if (page.run.journalVersion !== first.run.journalVersion) return null;
 			trace.push(...page.trace);
-			const pendingIds = new Set(pending.map((entry) => entry.operationId));
-			pending.push(...page.pending.filter((entry) => !pendingIds.has(entry.operationId)));
 			addOpenSignals(openSignals, page.additions);
 			cursor = page.nextCursor;
 			pages += 1;
@@ -630,7 +627,6 @@ export class WorkflowRunSession {
 		const detail: WorkflowRunDetail = {
 			...head,
 			trace,
-			pending,
 			nextCursor: cursor,
 			...(additions ? { additions: { actionIds: additions.actionIds, openSignals } } : {}),
 		};
