@@ -663,24 +663,36 @@ describe('garcon-cli', () => {
     }, { namedWorkspace: WORKSPACE });
   });
 
-  test('set-tags replaces loaded duplicate or unsorted tags', async () => {
+  test('set-tags replaces loaded non-canonical tags', async () => {
     await withCliFixture('garcon-cli-stored-tags', async (fixture) => {
       const agent = fixture.directAgents.openAi;
       const cases = [
         { chatId: fixture.newChatId(), stored: ['ready', 'ready'], tags: ['ready'] },
         { chatId: fixture.newChatId(), stored: ['zeta', 'alpha'], tags: ['alpha', 'zeta'] },
+        { chatId: fixture.newChatId(), stored: ['Review'], tags: ['review'] },
       ];
       await restartWithSeededChats(fixture, Object.fromEntries(cases.map(({ chatId, stored }) => [
         chatId,
         { agentId: agent.agentId, model: agent.provider.model, tags: stored },
       ])));
+      const outcomes: unknown[] = [];
       for (const { chatId, tags } of cases) {
         const result = await runCli(controlArguments(fixture, [
           'set-tags', chatId, ...tags.flatMap((tag) => ['--tag', tag]), '--json',
         ]));
-        expect(result, result.stderr).toMatchObject({ exitCode: 0, stderr: '' });
-        expect(JSON.parse(result.stdout)).toMatchObject({ chatId, tags });
+        outcomes.push({
+          chatId,
+          exitCode: result.exitCode,
+          stderr: result.stderr,
+          reply: result.exitCode === 0 ? JSON.parse(result.stdout) : result.stdout,
+        });
       }
+      expect(outcomes).toEqual(cases.map(({ chatId, tags }) => ({
+        chatId,
+        exitCode: 0,
+        stderr: '',
+        reply: expect.objectContaining({ chatId, tags, changed: false }),
+      })));
       const registry = JSON.parse(await fs.readFile(path.join(fixture.dirs.workspace, 'chats.json'), 'utf8'));
       for (const { chatId, tags } of cases) expect(registry.sessions[chatId].tags).toEqual(tags);
     }, { namedWorkspace: WORKSPACE });
