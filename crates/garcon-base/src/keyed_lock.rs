@@ -43,7 +43,7 @@ impl KeyedLock {
         self.run_exclusive_until(key, work, signal, None).await
     }
 
-    pub(crate) async fn run_exclusive_until<T, F, Fut>(
+    pub async fn run_exclusive_until<T, F, Fut>(
         &self,
         key: &str,
         work: F,

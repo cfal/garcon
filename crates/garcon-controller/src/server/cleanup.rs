@@ -1,6 +1,5 @@
 use std::{cell::Cell, error::Error, future::Future, rc::Rc, time::Duration};
 
-use garcon_base::persistence::Persistence;
 use garcon_base::{
     event_loop_stalls::ActivityTracker, log::Logger, subscription::Subscription,
     timer_resolution::HighResolutionTimerGuard,
@@ -10,7 +9,8 @@ use garcon_interface::resources::ExecutorResult;
 use garcon_ledger::{migration::LedgerMigration, service::TranscriptLedgerService};
 use garcon_stores::{
     browser_policy_store::BrowserPolicyStore, chat_canvas::store::CanvasStore,
-    executors::config_store::ExecutorConfigStore, tickets::setup::TicketRuntimeOwner,
+    executors::config_store::ExecutorConfigStore, persistence::Persistence,
+    tickets::setup::TicketRuntimeOwner,
 };
 use tokio::{
     sync::oneshot,
