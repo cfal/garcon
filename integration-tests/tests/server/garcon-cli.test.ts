@@ -23,7 +23,7 @@ import {
 import { codexAssistantMessage } from '../../support/fake-codex-model.js';
 import { LIVE_TURN_TIMEOUT_MS } from '../../support/live-agent.js';
 import { liveCodexStartRequest } from '../../support/live-codex.js';
-import { waitForPersistedNativeSession } from '../../support/persisted-chat.js';
+import { restartWithSeededChats, waitForPersistedNativeSession } from '../../support/persisted-chat.js';
 import { startScriptedCodexTestEnvironment } from '../../support/scripted-codex.js';
 import { startAndObserveStartupPreferences } from '../../support/startup-preferences-barrier.js';
 
@@ -660,6 +660,29 @@ describe('garcon-cli', () => {
           title: 'Automation review',
           tags: ['automation', 'review'],
         });
+    }, { namedWorkspace: WORKSPACE });
+  });
+
+  test('set-tags replaces loaded duplicate or unsorted tags', async () => {
+    await withCliFixture('garcon-cli-stored-tags', async (fixture) => {
+      const agent = fixture.directAgents.openAi;
+      const cases = [
+        { chatId: fixture.newChatId(), stored: ['ready', 'ready'], tags: ['ready'] },
+        { chatId: fixture.newChatId(), stored: ['zeta', 'alpha'], tags: ['alpha', 'zeta'] },
+      ];
+      await restartWithSeededChats(fixture, Object.fromEntries(cases.map(({ chatId, stored }) => [
+        chatId,
+        { agentId: agent.agentId, model: agent.provider.model, tags: stored },
+      ])));
+      for (const { chatId, tags } of cases) {
+        const result = await runCli(controlArguments(fixture, [
+          'set-tags', chatId, ...tags.flatMap((tag) => ['--tag', tag]), '--json',
+        ]));
+        expect(result, result.stderr).toMatchObject({ exitCode: 0, stderr: '' });
+        expect(JSON.parse(result.stdout)).toMatchObject({ chatId, tags });
+      }
+      const registry = JSON.parse(await fs.readFile(path.join(fixture.dirs.workspace, 'chats.json'), 'utf8'));
+      for (const { chatId, tags } of cases) expect(registry.sessions[chatId].tags).toEqual(tags);
     }, { namedWorkspace: WORKSPACE });
   });
 
