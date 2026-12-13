@@ -86,7 +86,8 @@ fn scheduled_prompt_errors_answer_with_their_status_code_and_own_retryability() 
 
 #[test]
 fn other_scheduled_prompt_failures_stay_reported_and_answer_the_unhandled_error() {
-    let error = std::fs::read("/nonexistent-garcon-scheduled-route-fixture").unwrap_err();
+    let root = tempfile::tempdir().unwrap();
+    let error = std::fs::read(root.path().join("missing")).unwrap_err();
     let response = route_failure(Box::new(error)).into_response().unwrap();
     assert_eq!(response.status(), StatusCode::INTERNAL_SERVER_ERROR);
     assert_eq!(

@@ -27,15 +27,16 @@ const PATH: &str = "/api/v1/api-providers";
 fn an_unclassified_failure_answers_400_as_the_unknown_error_policy_does() {
     use garcon_base::{errors::ErrorInput, http_error::json_error_from_unknown};
 
-    const FIXTURE: &str = "/nonexistent-garcon-provider-route-fixture";
-    let cause = std::fs::read(FIXTURE).unwrap_err();
+    let root = tempfile::tempdir().unwrap();
+    let missing = root.path().join("missing");
+    let cause = std::fs::read(&missing).unwrap_err();
     let direct = json_error_from_unknown(
         ErrorInput::Error(&cause),
         Some(StatusCode::BAD_REQUEST),
         None,
         None,
     );
-    let response = provider_error(Box::new(std::fs::read(FIXTURE).unwrap_err())).unwrap();
+    let response = provider_error(Box::new(std::fs::read(missing).unwrap_err())).unwrap();
     assert_eq!(response.status(), StatusCode::BAD_REQUEST);
     let policy_body: &[u8] = direct.body();
     assert_eq!(response.body().as_deref(), Some(policy_body));
