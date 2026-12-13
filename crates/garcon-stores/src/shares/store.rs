@@ -38,7 +38,6 @@ const PRIVATE_JSON: JsonWriteOptions = JsonWriteOptions {
 };
 
 #[cfg(test)]
-#[path = "store_tests.rs"]
 mod tests;
 
 pub struct SharePublication {
