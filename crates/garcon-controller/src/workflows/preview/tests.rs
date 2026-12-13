@@ -1,5 +1,5 @@
 use garcon_contract::{
-    chat_modes::ThinkingMode,
+    chat_modes::{PermissionMode, ThinkingMode},
     settings::default_execution_defaults,
     workflows::{WorkflowChoice, WorkflowSchema},
 };

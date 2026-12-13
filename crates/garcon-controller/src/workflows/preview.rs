@@ -1,7 +1,6 @@
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 use garcon_contract::{
-    chat_modes::PermissionMode,
     script_permissions::ScriptPermissions,
     settings::RemoteExecutionDefaults,
     start_selection::{
@@ -94,16 +93,15 @@ pub(crate) fn resolve_launch_preview(context: &PreviewContext<'_>) -> LaunchPrev
         preview.actions.push(shown);
         preview.resolved.push(resolved);
     }
-    let modes: BTreeSet<_> = preview
+    let mut modes = preview
         .resolved
         .iter()
-        .filter_map(|action| {
-            (action.target.kind == WorkflowActionKind::Agent)
-                .then_some(action.target.agent.as_ref()?.selection.permission_mode)
-        })
-        .map(permission_rank)
-        .collect();
-    if modes.len() > 1 {
+        .filter(|action| action.target.kind == WorkflowActionKind::Agent)
+        .filter_map(|action| action.target.agent.as_ref())
+        .map(|agent| agent.selection.permission_mode);
+    if let Some(first) = modes.next()
+        && modes.any(|mode| mode != first)
+    {
         preview.diagnostics.push(WorkflowDiagnostic {
                 severity: WorkflowSeverity::Warning,
                 code: "workflow-mixed-fork-permissions".into(),
@@ -445,16 +443,6 @@ fn supports_native_point(catalog: &Value, agent_id: &str) -> bool {
         let flag = |name: &str| agent.as_value()[name].as_bool() == Some(true);
         flag("supportsFork") && flag("supportsForkAtMessage")
     })
-}
-
-fn permission_rank(mode: PermissionMode) -> u8 {
-    match mode {
-        PermissionMode::Plan => 0,
-        PermissionMode::Default => 1,
-        PermissionMode::AcceptEdits => 2,
-        PermissionMode::ManualBypass => 3,
-        PermissionMode::BypassPermissions => 4,
-    }
 }
 
 fn error(code: &str, message: String) -> WorkflowDiagnostic {

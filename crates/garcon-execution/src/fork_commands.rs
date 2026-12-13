@@ -808,12 +808,7 @@ impl ForkSelection {
             up_to_ordinal: self.up_to_ordinal,
             fidelity: self.fidelity.clone(),
         };
-        if let Some(project) = project {
-            fork.create_with_project_approval(input, Some(project))
-                .await
-        } else {
-            fork.create_with_authority(input, authority).await
-        }
+        fork.create_checked(input, project, authority).await
     }
 }
 

@@ -349,26 +349,10 @@ impl ForkCleanupErrors {
 
 impl ForkChatService {
     pub async fn create(&self, input: ForkChatInput<'_>) -> ExecutionOperationResult<ForkedChat> {
-        self.create_with_project_approval(input, None).await
+        self.create_checked(input, None, None).await
     }
 
-    pub(crate) async fn create_with_authority(
-        &self,
-        input: ForkChatInput<'_>,
-        authority: Option<&AssertAuthority>,
-    ) -> ExecutionOperationResult<ForkedChat> {
-        self.create_checked(input, None, authority).await
-    }
-
-    pub(crate) async fn create_with_project_approval(
-        &self,
-        input: ForkChatInput<'_>,
-        approval: Option<&ManagedForkProject>,
-    ) -> ExecutionOperationResult<ForkedChat> {
-        self.create_checked(input, approval, None).await
-    }
-
-    async fn create_checked(
+    pub(crate) async fn create_checked(
         &self,
         input: ForkChatInput<'_>,
         approval: Option<&ManagedForkProject>,
