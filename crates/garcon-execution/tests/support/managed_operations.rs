@@ -678,6 +678,23 @@ async fn workflow_message_command_mode_change_refuses_admission_and_discards_que
 
 impl Harness {
     async fn assert_refused_before_fork(&self, error: Box<dyn std::error::Error>, code: ErrorCode) {
+        self.assert_fork_refusal(error, code).await;
+        assert!(self.forks.calls.borrow().is_empty());
+    }
+
+    async fn assert_discarded_fork(&self, error: Box<dyn std::error::Error>) {
+        self.assert_fork_refusal(error, ErrorCode::STALE_CHAT_OWNERSHIP)
+            .await;
+        assert_eq!(
+            self.forks.calls.borrow().as_slice(),
+            [
+                json!({"fork": 2, "providerMeta": {"position": "source-reply"}}),
+                json!({"discard": "child-native-session"}),
+            ]
+        );
+    }
+
+    async fn assert_fork_refusal(&self, error: Box<dyn std::error::Error>, code: ErrorCode) {
         assert_eq!(
             error.downcast_ref::<CommandValidationError>().unwrap().code,
             code
@@ -693,7 +710,6 @@ impl Harness {
             ManagedDispatchError::Refused(_)
         ));
         self.queue.wait_for_dispatches().await.unwrap();
-        assert!(self.forks.calls.borrow().is_empty());
         assert_eq!(runs(&self.ports), 0);
         assert!(!self.chats.has_chat(CHILD));
     }
@@ -781,6 +797,65 @@ async fn managed_fork_refuses_a_retargeted_launch_alias_even_when_the_source_is_
         .await;
 }
 
+fn narrow_source_permissions(chats: &Rc<ChatRegistry>) {
+    chats
+        .update_chat(
+            SOURCE,
+            ChatRegistryPatch {
+                permission_mode: Some(PermissionMode::Plan),
+                ..Default::default()
+            },
+        )
+        .unwrap()
+        .unwrap();
+}
+
+fn automatic_fork_with_default_permissions() -> ManagedPointFork {
+    let mut fork = request(&ManagedAttemptFence::new());
+    fork.settings.permission_mode = Some(PermissionMode::Default);
+    fork
+}
+
+#[tokio::test]
+async fn automatic_fork_refuses_to_widen_source_permissions_before_copy() {
+    LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let harness = harness(root.path(), "narrow-source").await;
+            narrow_source_permissions(&harness.chats);
+            let error = harness
+                .commands
+                .submit_managed_point_fork_run(automatic_fork_with_default_permissions())
+                .await
+                .unwrap_err();
+            harness
+                .assert_refused_before_fork(error, ErrorCode::STALE_CHAT_OWNERSHIP)
+                .await;
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn automatic_fork_discards_a_native_copy_if_source_permissions_narrow() {
+    LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let harness = harness(root.path(), "narrow-after-copy").await;
+            let chats = harness.chats.clone();
+            harness
+                .forks
+                .copied
+                .replace(Some(Box::new(move || narrow_source_permissions(&chats))));
+            let error = harness
+                .commands
+                .submit_managed_point_fork_run(automatic_fork_with_default_permissions())
+                .await
+                .unwrap_err();
+            harness.assert_discarded_fork(error).await;
+        })
+        .await;
+}
+
 #[tokio::test]
 async fn retargeting_after_native_copy_discards_it_without_registering_a_child() {
     LocalSet::new()
@@ -806,30 +881,7 @@ async fn retargeting_after_native_copy_discards_it_without_registering_a_child()
                 .submit_managed_point_fork_run(request)
                 .await
                 .unwrap_err();
-            assert_eq!(
-                error.downcast_ref::<CommandValidationError>().unwrap().code,
-                ErrorCode::STALE_CHAT_OWNERSHIP
-            );
-            let record = harness
-                .commands
-                .session
-                .ledger
-                .get_record(&command_ledger_key("fork-run", CHILD, "managed-request"))
-                .await;
-            assert!(matches!(
-                classify_point_fork_failure(record.as_ref(), error),
-                ManagedDispatchError::Refused(_)
-            ));
-            assert_eq!(
-                harness.forks.calls.borrow().as_slice(),
-                [
-                    json!({"fork": 2, "providerMeta": {"position": "source-reply"}}),
-                    json!({"discard": "child-native-session"}),
-                ]
-            );
-            assert!(!harness.chats.has_chat(CHILD));
-            harness.queue.wait_for_dispatches().await.unwrap();
-            assert_eq!(runs(&harness.ports), 0);
+            harness.assert_discarded_fork(error).await;
         })
         .await;
 }

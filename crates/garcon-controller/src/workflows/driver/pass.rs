@@ -48,7 +48,6 @@ pub(super) struct RunContext {
     pub(super) run_id: String,
     pub(super) snapshot: RunSnapshot,
     pub(super) version: u64,
-    pub(super) semantics: WorkflowSemanticsVersion,
     pub(super) fork_permissions: ManagedForkPermissionPolicy,
     pub(super) pr_review: bool,
 }
@@ -251,11 +250,9 @@ impl WorkflowDriver {
         if self.sealed.get() {
             return PassEnd::Done;
         }
-        let Some(semantics) =
-            WorkflowSemanticsVersion::from_tag(&detail.snapshot.evaluator_version)
-        else {
+        if WorkflowSemanticsVersion::from_tag(&detail.snapshot.evaluator_version).is_none() {
             return PassEnd::Done;
-        };
+        }
         let workspace = pending
             .iter()
             .filter(|operation| operation.kind == WorkflowOperationKind::Workspace)
@@ -276,8 +273,7 @@ impl WorkflowDriver {
             run_id: run_id.to_owned(),
             snapshot: detail.snapshot,
             version,
-            semantics,
-            fork_permissions: fork_permissions(semantics, &detail.summary.origin),
+            fork_permissions: fork_permissions(&detail.summary.origin),
             pr_review: matches!(detail.summary.origin, WorkflowRunOrigin::PullRequest { .. }),
         });
         let candidates: Vec<Candidate> = pending
@@ -552,10 +548,7 @@ impl WorkflowDriver {
     }
 }
 
-pub(super) fn fork_permissions(
-    _semantics: WorkflowSemanticsVersion,
-    origin: &WorkflowRunOrigin,
-) -> ManagedForkPermissionPolicy {
+fn fork_permissions(origin: &WorkflowRunOrigin) -> ManagedForkPermissionPolicy {
     if *origin == WorkflowRunOrigin::Manual {
         ManagedForkPermissionPolicy::ApprovedDestination
     } else {

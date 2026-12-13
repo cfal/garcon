@@ -25,8 +25,8 @@ use garcon_contract::{
 };
 use garcon_execution::managed_operation::{
     ManagedAttemptFence, ManagedAttemptFenced, ManagedChatStart, ManagedCheckpoint,
-    ManagedCommandOutcome, ManagedDispatch, ManagedDispatchError, ManagedPointFork,
-    ManagedSignalScript, ManagedStartKind, ManagedStopOutcome, ManagedTurnEvent,
+    ManagedCommandOutcome, ManagedDispatch, ManagedDispatchError, ManagedForkPermissionPolicy,
+    ManagedPointFork, ManagedSignalScript, ManagedStartKind, ManagedStopOutcome, ManagedTurnEvent,
     ManagedTurnEvidence, ManagedTurnKey, ManagedUnknownReason,
     observer::{ManagedPermissionWatch, ManagedWatchError},
 };
@@ -307,6 +307,7 @@ pub(super) struct Dispatched {
     executor_id: Option<String>,
     project_path: String,
     checkpoint: Option<ManagedCheckpoint>,
+    fork_policy: Option<ManagedForkPermissionPolicy>,
     fence: ManagedAttemptFence,
     watched: bool,
     claimed: bool,
@@ -609,6 +610,7 @@ impl ManagedExecution for FakeManaged {
             executor_id: request.input.executor_id,
             project_path: request.input.project_path,
             checkpoint: None,
+            fork_policy: None,
             fence: request.fence,
             watched: false,
             claimed: false,
@@ -632,6 +634,7 @@ impl ManagedExecution for FakeManaged {
             executor_id: Some(request.executor_id),
             project_path: request.project_path,
             checkpoint: Some(request.checkpoint),
+            fork_policy: Some(request.permission_policy),
             fence: request.fence,
             watched: false,
             claimed: false,

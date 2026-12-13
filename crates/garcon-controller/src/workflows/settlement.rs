@@ -1,7 +1,4 @@
-use garcon_contract::{
-    command_output::CommandCapture,
-    workflows::{WorkflowOperationKind, WorkflowSemanticsVersion},
-};
+use garcon_contract::{command_output::CommandCapture, workflows::WorkflowOperationKind};
 use garcon_execution::managed_operation::{
     ManagedTurnEvidence, ManagedTurnKey, ManagedUnknownReason,
 };
@@ -15,7 +12,6 @@ pub(super) fn attempt_outcome(
     executor_id: &str,
     key: &ManagedTurnKey,
     kind: WorkflowOperationKind,
-    _semantics: WorkflowSemanticsVersion,
     evidence: ManagedTurnEvidence,
 ) -> AttemptOutcome {
     match evidence {
@@ -155,7 +151,6 @@ mod tests {
                 "worker",
                 &key,
                 WorkflowOperationKind::Agent,
-                WorkflowSemanticsVersion::Monty,
                 ManagedTurnEvidence::AgentSucceeded {
                     text: "complete".into(),
                     checkpoint,
@@ -186,7 +181,6 @@ mod tests {
                 "worker",
                 &turn("turn"),
                 WorkflowOperationKind::Shell,
-                WorkflowSemanticsVersion::Monty,
                 ManagedTurnEvidence::CommandSettled {
                     outcome: ManagedCommandOutcome {
                         exit_code,

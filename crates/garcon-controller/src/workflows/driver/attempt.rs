@@ -202,7 +202,6 @@ impl WorkflowDriver {
                 signal,
             }),
             live: live.clone(),
-            semantics: run.semantics,
             script_executor: None,
             permissions: (run.pr_review
                 && matches!(

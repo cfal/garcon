@@ -1,7 +1,7 @@
 use std::rc::Rc;
 
 use garcon_base::log::Logger;
-use garcon_contract::workflows::{WorkflowOperationKind, WorkflowSemanticsVersion};
+use garcon_contract::workflows::WorkflowOperationKind;
 use garcon_execution::managed_operation::{
     ManagedTurnEvent, ManagedTurnEvidence, ManagedTurnKey, observer::ManagedPermissionWatch,
 };
@@ -41,7 +41,6 @@ pub(super) struct Watched {
     pub(super) turn: ManagedTurnKey,
     pub(super) intake: Option<SignalIntake>,
     pub(super) live: Rc<LiveAttempt>,
-    pub(super) semantics: WorkflowSemanticsVersion,
     pub(super) script_executor: Option<Box<dyn SignalScriptExecutor>>,
     pub(super) permissions: Option<ManagedPermissionWatch>,
 }
@@ -123,23 +122,18 @@ impl WorkflowDriver {
         intake: &Intake,
         evidence: ManagedTurnEvidence,
     ) {
-        let outcome = match attempt_outcome(
-            &watched.executor_id,
-            &watched.turn,
-            watched.kind,
-            watched.semantics,
-            evidence,
-        ) {
-            AttemptOutcome::Settled {
-                settlement: Settlement::Succeeded { .. },
-            } if intake.gap && !watched.cancelled() => {
-                unknown("Some workflow signals from this turn could not be recorded.")
-            }
-            AttemptOutcome::Settled {
-                settlement: Settlement::Succeeded { .. },
-            } if let Some(reason) = intake.invalid => failed(reason),
-            outcome => outcome,
-        };
+        let outcome =
+            match attempt_outcome(&watched.executor_id, &watched.turn, watched.kind, evidence) {
+                AttemptOutcome::Settled {
+                    settlement: Settlement::Succeeded { .. },
+                } if intake.gap && !watched.cancelled() => {
+                    unknown("Some workflow signals from this turn could not be recorded.")
+                }
+                AttemptOutcome::Settled {
+                    settlement: Settlement::Succeeded { .. },
+                } if let Some(reason) = intake.invalid => failed(reason),
+                outcome => outcome,
+            };
         match (recorded, outcome) {
             (Recorded::Claimed, outcome) => {
                 self.settle(watched, outcome).await;

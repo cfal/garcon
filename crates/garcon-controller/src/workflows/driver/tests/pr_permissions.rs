@@ -13,6 +13,25 @@ async fn start_pr(harness: &Harness, source: &str, launches: u32, head: &str) {
         request.run_id = "next-review".into();
         request.receipt = receipt("start-next-review");
     }
+    start_automatic(harness, request, head, pull_request_origin(head)).await;
+}
+
+fn pull_request_origin(head: &str) -> WorkflowRunOrigin {
+    WorkflowRunOrigin::PullRequest {
+        trigger_id: "trigger".into(),
+        claim_id: format!("claim-{head}"),
+        repo_id: "repo".into(),
+        pr_number: 7,
+        observed_head: head.repeat(40),
+    }
+}
+
+async fn start_automatic(
+    harness: &Harness,
+    mut request: StartRunRequest,
+    head: &str,
+    origin: WorkflowRunOrigin,
+) {
     let RunSource::Draft { bundle } = request.source else {
         unreachable!()
     };
@@ -33,19 +52,55 @@ async fn start_pr(harness: &Harness, source: &str, launches: u32, head: &str) {
     };
     harness
         .journal
-        .start_triggered_run(
-            request,
-            WorkflowRunOrigin::PullRequest {
-                trigger_id: "trigger".into(),
-                claim_id: format!("claim-{head}"),
-                repo_id: "repo".into(),
-                pr_number: 7,
-                observed_head: head.repeat(40),
-            },
-            &CancellationToken::new(),
-        )
+        .start_triggered_run(request, origin, &CancellationToken::new())
         .await
         .unwrap();
+}
+
+#[test]
+fn only_manual_runs_dispatch_forks_with_approved_destination_permissions() {
+    const FORK: &str = r#"
+writer = agent(name="writer", prompt="Draft.")
+editor = agent(name="editor", prompt="Edit.")
+async def run(wf, inputs):
+    draft = await wf.run(writer, {})
+    return await wf.fork(editor, draft["checkpoint"], {})
+workflow(name="Fork", run=run)
+"#;
+    on_local(async {
+        let schedule = WorkflowRunOrigin::Schedule {
+            schedule_id: "synthetic".into(),
+            slot_utc: "2026-12-12T00:00:00.000Z".into(),
+        };
+        for (origin, expected) in [
+            (
+                WorkflowRunOrigin::Manual,
+                ManagedForkPermissionPolicy::ApprovedDestination,
+            ),
+            (schedule, ManagedForkPermissionPolicy::SourceCeiling),
+            (
+                pull_request_origin("a"),
+                ManagedForkPermissionPolicy::SourceCeiling,
+            ),
+        ] {
+            let harness = Harness::open().await;
+            if origin == WorkflowRunOrigin::Manual {
+                harness.start(FORK, 2).await;
+            } else {
+                start_automatic(&harness, harness.start_request(FORK, 2), "a", origin).await;
+            }
+            harness.driver.wake(RUN);
+            harness.until_dispatched(1).await;
+            harness
+                .managed
+                .succeed(&harness.managed.dispatched(0).turn, "Draft");
+            harness.until_dispatched(2).await;
+            let fork = harness.managed.dispatched(1);
+            assert_eq!(fork.fork_policy, Some(expected));
+            harness.managed.succeed(&fork.turn, "Edited");
+            harness.close().await;
+        }
+    });
 }
 
 fn request_permission(managed: &FakeManaged, turn: &ManagedTurnKey) {

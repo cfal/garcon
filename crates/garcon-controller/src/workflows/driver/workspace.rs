@@ -32,7 +32,9 @@ use garcon_contract::{
 use garcon_execution::{
     fork_commands::{CapturedNativeCheckpoint, ForkCommands},
     managed_operation::{ManagedDispatchError, ManagedStopOutcome},
-    workflow_control::{WorkflowChatControls, WorkflowControlFence, WorkflowControlIdentity},
+    workflow_control::{
+        WorkflowChatControls, WorkflowControlFence, WorkflowControlIdentity, WorkflowControlTarget,
+    },
 };
 use garcon_interface::domain_error::DomainError;
 use garcon_interface::resources::ExecutorResult;
@@ -77,6 +79,25 @@ pub(crate) struct WorkspaceCallContext<'a> {
     pub(crate) signal: &'a CancellationToken,
     pub(crate) dispatch_allowed: Rc<dyn Fn() -> bool>,
     pub(crate) queued_send: Option<QueuedSendAuthority>,
+}
+
+impl WorkspaceCallContext<'_> {
+    fn control_identity(&self) -> WorkflowControlIdentity {
+        WorkflowControlIdentity {
+            run_id: self.run_id.into(),
+            operation_id: self.operation_id.into(),
+            attempt: self.attempt,
+            approved_by: self.approved_by.into(),
+        }
+    }
+
+    fn control_fence(&self, is_current: Rc<dyn Fn() -> bool>) -> WorkflowControlFence {
+        WorkflowControlFence {
+            deadline: interactive_deadline(),
+            signal: self.signal.clone(),
+            is_current,
+        }
+    }
 }
 
 pub(crate) struct QueuedSendAuthority {
@@ -405,19 +426,7 @@ impl WorkspaceWorkflowOperations for WorkspaceWorkflowAdapter {
         call: &WorkflowWorkspaceCall,
         context: WorkspaceCallContext<'_>,
     ) -> ExecutorResult<WorkspaceEvidence> {
-        let WorkspaceCallContext {
-            run_id,
-            operation_id,
-            attempt,
-            approved_by,
-            approved_username,
-            ticket_store_id,
-            checkpoint_id,
-            at_ms,
-            signal,
-            dispatch_allowed,
-            queued_send,
-        } = context;
+        let signal = context.signal;
         match call {
             WorkflowWorkspaceCall::ListChats {
                 filter,
@@ -479,7 +488,7 @@ impl WorkspaceWorkflowOperations for WorkspaceWorkflowAdapter {
                 Ok(WorkspaceEvidence {
                     result: WorkflowWorkspaceResult::CaptureCheckpoint {
                         chat_id: chat_id.clone(),
-                        checkpoint_id: checkpoint_id.into(),
+                        checkpoint_id: context.checkpoint_id.into(),
                     },
                     capture: Some((capture, lease)),
                 })
@@ -511,13 +520,13 @@ impl WorkspaceWorkflowOperations for WorkspaceWorkflowAdapter {
                 .into())
             }
             WorkflowWorkspaceCall::SendMessage { recipients, body } => {
-                let check = self.non_bypass_targets(recipients, dispatch_allowed)?;
-                let queued = queued_send.ok_or("Missing queued workflow message authority")?;
-                let fence = WorkflowControlFence {
-                    deadline: interactive_deadline(),
-                    signal: signal.clone(),
-                    is_current: queued.is_current,
-                };
+                let check =
+                    self.non_bypass_targets(recipients, context.dispatch_allowed.clone())?;
+                let queued = context
+                    .queued_send
+                    .as_ref()
+                    .ok_or("Missing queued workflow message authority")?;
+                let fence = context.control_fence(queued.is_current.clone());
                 let mut guards = BTreeMap::new();
                 for chat in recipients {
                     if let Ok(guard) = self
@@ -534,10 +543,10 @@ impl WorkspaceWorkflowOperations for WorkspaceWorkflowAdapter {
                 let receipts = self
                     .messages
                     .send_from_workflow(
-                        run_id,
+                        context.run_id,
                         recipients.clone(),
                         body.clone(),
-                        to_iso_string(at_ms)?,
+                        to_iso_string(context.at_ms)?,
                         signal,
                         check,
                         &guards,
@@ -549,24 +558,8 @@ impl WorkspaceWorkflowOperations for WorkspaceWorkflowAdapter {
                 .into())
             }
             WorkflowWorkspaceCall::ResumeAgent { chat_id, prompt } => {
-                let check =
-                    self.non_bypass_targets(std::slice::from_ref(chat_id), dispatch_allowed)?;
-                let identity = WorkflowControlIdentity {
-                    run_id: run_id.into(),
-                    operation_id: operation_id.into(),
-                    attempt,
-                    approved_by: approved_by.into(),
-                };
-                let fence = WorkflowControlFence {
-                    deadline: interactive_deadline(),
-                    signal: signal.clone(),
-                    is_current: check,
-                };
-                let target = self
-                    .controls
-                    .capture_conversational_target(chat_id.clone(), &fence)
-                    .await
-                    .map_err(ManagedDispatchError::Refused)?;
+                let (target, fence) = self.conversational_target(chat_id, &context).await?;
+                let identity = context.control_identity();
                 let (turn_id, uncertain) = match self
                     .controls
                     .resume(identity.clone(), target.clone(), prompt.clone(), fence)
@@ -599,17 +592,8 @@ impl WorkspaceWorkflowOperations for WorkspaceWorkflowAdapter {
                 .into())
             }
             WorkflowWorkspaceCall::StopAgent { chat_id, turn_id } => {
-                let identity = WorkflowControlIdentity {
-                    run_id: run_id.into(),
-                    operation_id: operation_id.into(),
-                    attempt,
-                    approved_by: approved_by.into(),
-                };
-                let fence = WorkflowControlFence {
-                    deadline: interactive_deadline(),
-                    signal: signal.clone(),
-                    is_current: dispatch_allowed,
-                };
+                let identity = context.control_identity();
+                let fence = context.control_fence(context.dispatch_allowed.clone());
                 let target = self
                     .controls
                     .capture_target(chat_id.clone(), &fence)
@@ -656,13 +640,10 @@ impl WorkspaceWorkflowOperations for WorkspaceWorkflowAdapter {
                 .into())
             }
             WorkflowWorkspaceCall::TicketRead { payload } => {
-                let service = self.ticket_service(ticket_store_id)?;
-                let caller =
-                    WorkflowTicketCaller::from_confirmed_actor(approved_by, approved_username)
-                        .map_err(ticket_error)?;
+                let (service, caller) = self.ticket_access(&context)?;
                 let result =
                     workflow_tickets::read(service, &caller, payload.clone(), signal, || {
-                        check_workspace_authority(&dispatch_allowed)
+                        check_workspace_authority(&context.dispatch_allowed)
                     })
                     .await
                     .map_err(ticket_error)?;
@@ -676,46 +657,27 @@ impl WorkspaceWorkflowOperations for WorkspaceWorkflowAdapter {
                 Ok(WorkflowWorkspaceResult::TicketRead { reply }.into())
             }
             WorkflowWorkspaceCall::TicketWrite { payload } => {
-                let service = self.ticket_service(ticket_store_id)?;
-                let caller =
-                    WorkflowTicketCaller::from_confirmed_actor(approved_by, approved_username)
-                        .map_err(ticket_error)?;
+                let (service, caller) = self.ticket_access(&context)?;
                 let receipt = workflow_tickets::write(
                     service,
                     &caller,
                     WorkflowTicketIdentity {
-                        run_id,
-                        operation_id,
-                        attempt,
+                        run_id: context.run_id,
+                        operation_id: context.operation_id,
+                        attempt: context.attempt,
                         expected_store_id: service.store_id(),
                     },
                     payload.clone(),
                     signal,
-                    || check_workspace_authority(&dispatch_allowed),
+                    || check_workspace_authority(&context.dispatch_allowed),
                 )
                 .await
                 .map_err(ticket_error)?;
                 Ok(WorkflowWorkspaceResult::TicketWrite { receipt }.into())
             }
             WorkflowWorkspaceCall::SchedulePrompt { chat_id, schedule } => {
-                let check =
-                    self.non_bypass_targets(std::slice::from_ref(chat_id), dispatch_allowed)?;
-                let identity = WorkflowControlIdentity {
-                    run_id: run_id.into(),
-                    operation_id: operation_id.into(),
-                    attempt,
-                    approved_by: approved_by.into(),
-                };
-                let fence = WorkflowControlFence {
-                    deadline: interactive_deadline(),
-                    signal: signal.clone(),
-                    is_current: check,
-                };
-                let target = self
-                    .controls
-                    .capture_conversational_target(chat_id.clone(), &fence)
-                    .await
-                    .map_err(ManagedDispatchError::Refused)?;
+                let (target, fence) = self.conversational_target(chat_id, &context).await?;
+                let identity = context.control_identity();
                 let outcome = match self
                     .scheduled
                     .schedule_from_workflow(identity, target, schedule.clone(), fence)
@@ -740,6 +702,24 @@ impl WorkspaceWorkflowOperations for WorkspaceWorkflowAdapter {
 }
 
 impl WorkspaceWorkflowAdapter {
+    async fn conversational_target(
+        &self,
+        chat_id: &ChatId,
+        context: &WorkspaceCallContext<'_>,
+    ) -> Result<(WorkflowControlTarget, WorkflowControlFence), ManagedDispatchError> {
+        let check = self.non_bypass_targets(
+            std::slice::from_ref(chat_id),
+            context.dispatch_allowed.clone(),
+        )?;
+        let fence = context.control_fence(check);
+        let target = self
+            .controls
+            .capture_conversational_target(chat_id.clone(), &fence)
+            .await
+            .map_err(ManagedDispatchError::Refused)?;
+        Ok((target, fence))
+    }
+
     fn non_bypass_targets(
         &self,
         recipients: &[ChatId],
@@ -766,10 +746,10 @@ impl WorkspaceWorkflowAdapter {
         Ok(check)
     }
 
-    fn ticket_service(
+    fn ticket_access(
         &self,
-        expected: Option<&str>,
-    ) -> Result<&TicketService, ManagedDispatchError> {
+        context: &WorkspaceCallContext<'_>,
+    ) -> Result<(&TicketService, WorkflowTicketCaller), ManagedDispatchError> {
         let unavailable = || {
             ManagedDispatchError::Refused(
                 DomainError::new_validation(
@@ -784,10 +764,15 @@ impl WorkspaceWorkflowAdapter {
             .ok_or_else(unavailable)?
             .service()
             .map_err(|error| ManagedDispatchError::Refused(error.into()))?;
-        if expected != Some(service.store_id()) {
+        if context.ticket_store_id != Some(service.store_id()) {
             return Err(unavailable());
         }
-        Ok(service)
+        let caller = WorkflowTicketCaller::from_confirmed_actor(
+            context.approved_by,
+            context.approved_username,
+        )
+        .map_err(ticket_error)?;
+        Ok((service, caller))
     }
 }
 
