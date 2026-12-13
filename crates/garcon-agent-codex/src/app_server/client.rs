@@ -625,10 +625,22 @@ struct ClientState {
     initialized: bool,
     shutdown: Option<SharedTask<()>>,
     shutdown_requested: bool,
+    retire_on_exit: bool,
     owned: Vec<Subscription>,
 }
 
 impl ClientState {
+    fn require_connectable(&self) -> ExecutorResult<()> {
+        self.require_exit_observation()?;
+        if self.shutdown_requested {
+            return Err(message("Codex app-server client is shut down"));
+        }
+        if let Some(error) = &self.stdout_failure {
+            return Err(error.clone().into());
+        }
+        Ok(())
+    }
+
     fn require_writable(&self) -> ExecutorResult<()> {
         self.require_exit_observation()?;
         if self.shutdown_requested || self.shutdown.is_some() {
@@ -702,16 +714,14 @@ impl CodexAppServerClient {
         self.0.state.borrow_mut().owned.push(subscription);
     }
 
+    pub(super) fn retire_on_confirmed_exit(&self) {
+        self.0.state.borrow_mut().retire_on_exit = true;
+    }
+
     pub async fn connect(&self) -> ExecutorResult<Opaque> {
         let ready = {
             let mut state = self.0.state.borrow_mut();
-            state.require_exit_observation()?;
-            if state.shutdown_requested {
-                return Err(message("Codex app-server client is shut down"));
-            }
-            if let Some(error) = &state.stdout_failure {
-                return Err(error.clone().into());
-            }
+            state.require_connectable()?;
             if let Some(ready) = &state.ready {
                 ready.clone()
             } else {
@@ -752,9 +762,16 @@ impl CodexAppServerClient {
                 ready
             }
         };
-        let result = ready.await;
-        self.require_exit_observation()?;
-        result.map_err(shared_error)
+        match ready.await {
+            Ok(initialized) => {
+                self.0.state.borrow().require_connectable()?;
+                Ok(initialized)
+            }
+            Err(error) => {
+                self.require_exit_observation()?;
+                Err(shared_error(error))
+            }
+        }
     }
 
     pub(super) fn require_exit_observation(&self) -> ExecutorResult<()> {
@@ -912,6 +929,9 @@ impl CodexAppServerClient {
             let mut state = self.0.state.borrow_mut();
             if state.process_generation != generation {
                 return;
+            }
+            if state.retire_on_exit {
+                state.shutdown_requested = true;
             }
             (state.process.take(), state.shutdown.take())
         };
