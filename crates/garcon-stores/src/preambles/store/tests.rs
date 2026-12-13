@@ -12,9 +12,7 @@ use tokio::{sync::Notify, task::LocalSet};
 use super::*;
 use crate::preambles::{bundled, setup::initialize_preamble_store};
 
-#[path = "store_tests/persistence.rs"]
 mod persistence;
-#[path = "store_tests/v2.rs"]
 mod v2;
 
 const EPOCH: &str = "2026-11-28T09:10:11.123Z";
@@ -68,7 +66,7 @@ fn code(error: impl Into<Box<dyn Error>>) -> PreambleErrorCode {
 fn reads_the_expected_bundled_definitions() {
     use sha2::{Digest, Sha256};
     assert_eq!(
-        format!("{:x}", Sha256::digest(include_bytes!("bundled.json"))),
+        format!("{:x}", Sha256::digest(include_bytes!("../bundled.json"))),
         "ee520a85409aa9ecd080cdcb2ba561e24a7a8faeb1223716ab9d57ef0a25c270"
     );
 }

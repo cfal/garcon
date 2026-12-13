@@ -602,5 +602,4 @@ fn lifetime_limit() -> PreambleDomainError {
 }
 
 #[cfg(test)]
-#[path = "store_tests.rs"]
 mod tests;
