@@ -117,7 +117,7 @@ mod async_question_titles {
     use chat_types::parse_chat_message;
     use garcon_contract::{
         chat_command_contracts::*, garcon_commands::extract_garcon_commands,
-        self_handoff_contracts::parse_self_handoff_run_command_request,
+        self_handoff_contracts::SelfHandoffRunCommandRequest,
     };
 
     fn deserialize_error<T: DeserializeOwned>(value: &Value) -> Option<String> {
@@ -281,12 +281,8 @@ mod async_question_titles {
             parse_start_chat_command_request(&other)
                 .err()
                 .map(|error| error.message),
-            parse_fork_run_command_request(&other)
-                .err()
-                .map(|error| error.message),
-            parse_self_handoff_run_command_request(&other)
-                .err()
-                .map(|error| error.message),
+            deserialize_error::<ForkRunCommandRequest>(&other),
+            deserialize_error::<SelfHandoffRunCommandRequest>(&other),
         ] {
             assert!(failure.unwrap().contains("direct run or steer"));
         }

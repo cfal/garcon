@@ -19,7 +19,7 @@ use garcon_chats::{
     agent_ownership_journal_format::AgentOwnershipJournalFileV5,
     store::{ChatRemovalReason, RegistryEvent, RegistryWriteFailure},
 };
-use garcon_contract::chat_command_contracts::parse_delete_chat_command_request;
+use garcon_contract::chat_command_contracts::DeleteChatCommandRequest;
 use garcon_execution::{
     command_ledger::{CommandLedger, InterruptionReason, LedgerAcceptInput},
     command_validation_error::CommandValidationError,
@@ -119,7 +119,7 @@ async fn trace(mode: &str) -> ExecutionOperationResult<Value> {
     )
     .await?;
     let effects = RefCell::new(Vec::new());
-    let input = parse_delete_chat_command_request(&json!({"chatId":CHAT}))?;
+    let input: DeleteChatCommandRequest = serde_json::from_value(json!({"chatId":CHAT}))?;
     let reply = match commands
         .delete_chat(input, ownership.clone(), settings.clone(), &|_| {
             effects.borrow_mut().push("cancel-handoff");
@@ -192,7 +192,8 @@ async fn aborts_the_running_session_before_removing_the_chat_from_the_registry()
                     Ok(())
                 }
             }));
-            let input = parse_delete_chat_command_request(&json!({"chatId":CHAT})).unwrap();
+            let input: DeleteChatCommandRequest =
+                serde_json::from_value(json!({"chatId":CHAT})).unwrap();
             let deletion = commands.delete_chat(input, ownership.clone(), settings, &|_| {});
             let retire = async {
                 ports.aborting.notified().await;
@@ -238,7 +239,9 @@ async fn deletion_panics_roll_back_a_surviving_chat_but_not_a_removed_one() {
             )
             .await
             .unwrap();
-            let request = || parse_delete_chat_command_request(&json!({"chatId":CHAT})).unwrap();
+            let request = || {
+                serde_json::from_value::<DeleteChatCommandRequest>(json!({"chatId":CHAT})).unwrap()
+            };
             for site in ["execution.deletion.journal", "execution.deletion.retired"] {
                 let deleted = {
                     let _fault = test_fault::arm_once(site);
@@ -349,9 +352,10 @@ async fn a_retried_deletion_keeps_its_fence_after_a_rolled_back_one() {
                 })
                 .await
                 .unwrap();
-            let chat_id = parse_delete_chat_command_request(&json!({"chatId":CHAT}))
-                .unwrap()
-                .chat_id;
+            let chat_id =
+                serde_json::from_value::<DeleteChatCommandRequest>(json!({"chatId":CHAT}))
+                    .unwrap()
+                    .chat_id;
             {
                 let _fault = test_fault::arm_once("execution.deletion.retired");
                 let deleted = contain_future(

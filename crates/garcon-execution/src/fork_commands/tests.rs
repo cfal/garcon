@@ -2,8 +2,8 @@ use std::path::Path;
 
 use garcon_cases::{CaseError, replay, round_tripped, text};
 use garcon_contract::{
-    chat_command_contracts::parse_fork_run_command_request,
-    chat_fork_command_parsing::parse_fork_chat_command_request, chat_id::parse_chat_id,
+    chat_command_contracts::{ForkChatCommandRequest, ForkRunCommandRequest},
+    chat_id::parse_chat_id,
 };
 use tokio::task::LocalSet;
 
@@ -25,11 +25,12 @@ fn fork_command_identities_match_bun_without_handoff_consent() {
             let input = round_tripped(name, args.get(1))?
                 .ok_or_else(|| CaseError::undeliverable("missing fork input"))?;
             let payload = match text(name, args.first())? {
-                Some("fork") => {
-                    fork_chat_payload(&parse_fork_chat_command_request(&input).unwrap())
-                }
+                Some("fork") => fork_chat_payload(
+                    &serde_json::from_value::<ForkChatCommandRequest>(input.into_owned()).unwrap(),
+                ),
                 Some("fork-run") => {
-                    let request = parse_fork_run_command_request(&input).unwrap();
+                    let request: ForkRunCommandRequest =
+                        serde_json::from_value(input.into_owned()).unwrap();
                     fork_run_payload(&request, &request.client_message_id).unwrap()
                 }
                 _ => return Err(CaseError::undeliverable("unknown fork request")),

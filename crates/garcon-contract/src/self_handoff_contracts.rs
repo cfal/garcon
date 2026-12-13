@@ -1,13 +1,11 @@
-use serde::Serialize;
-use serde_json::Value;
+use serde::{Deserialize, Serialize};
 
-use crate::chat_command_contracts::parse_fork_run_command_request;
+use crate::chat_command_contracts::ForkRunCommandRequest;
 use crate::chat_id::ChatId;
-use crate::command_request_validation::CommandRequestValidationError;
 use crate::ws_requests::AgentCommandImage;
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", from = "ForkRunCommandRequest")]
 pub struct SelfHandoffRunCommandRequest {
     pub client_request_id: String,
     pub client_message_id: String,
@@ -18,16 +16,15 @@ pub struct SelfHandoffRunCommandRequest {
     pub images: Option<Vec<AgentCommandImage>>,
 }
 
-pub fn parse_self_handoff_run_command_request(
-    value: &Value,
-) -> Result<SelfHandoffRunCommandRequest, CommandRequestValidationError> {
-    let parsed = parse_fork_run_command_request(value)?;
-    Ok(SelfHandoffRunCommandRequest {
-        client_request_id: parsed.client_request_id,
-        client_message_id: parsed.client_message_id,
-        source_chat_id: parsed.source_chat_id,
-        chat_id: parsed.chat_id,
-        command: parsed.command,
-        images: parsed.images,
-    })
+impl From<ForkRunCommandRequest> for SelfHandoffRunCommandRequest {
+    fn from(fork: ForkRunCommandRequest) -> Self {
+        Self {
+            client_request_id: fork.client_request_id,
+            client_message_id: fork.client_message_id,
+            source_chat_id: fork.source_chat_id,
+            chat_id: fork.chat_id,
+            command: fork.command,
+            images: fork.images,
+        }
+    }
 }

@@ -5,7 +5,7 @@ use garcon_chats::{
 use garcon_contract::{
     api_providers::ApiProtocol, chat_modes::ThinkingMode, chat_parentage::ChatLineageKind,
     error_codes::ErrorCode, executors::parse_executor_id,
-    self_handoff_contracts::parse_self_handoff_run_command_request,
+    self_handoff_contracts::SelfHandoffRunCommandRequest,
 };
 use garcon_execution::{
     command_ledger::{
@@ -396,7 +396,7 @@ async fn re_raises_a_recorded_execution_failure_instead_of_a_projection_error() 
         record_failure(f, "PROVIDER_FAILURE", "the provider failed").await;
         let commands = &f.controller.chats().fork_handoff.continuation;
         let error = commands
-            .submit(parse_self_handoff_run_command_request(&input()).unwrap())
+            .submit(serde_json::from_value::<SelfHandoffRunCommandRequest>(input()).unwrap())
             .await
             .unwrap_err();
         let error = error.downcast_ref::<CommandValidationError>().unwrap();
@@ -451,7 +451,7 @@ async fn preseed_target_metadata(f: &Fixture) {
 async fn fails_while_inheriting_the_source_metadata(f: &Fixture) {
     let commands = &f.controller.chats().fork_handoff.continuation;
     let error = commands
-        .submit(parse_self_handoff_run_command_request(&input()).unwrap())
+        .submit(serde_json::from_value::<SelfHandoffRunCommandRequest>(input()).unwrap())
         .await
         .unwrap_err();
     assert_eq!(

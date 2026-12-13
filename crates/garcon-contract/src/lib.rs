@@ -24,7 +24,6 @@ pub mod chat_execution_command_parsing;
 pub mod chat_execution_control;
 pub mod chat_export_contracts;
 pub mod chat_filter_query;
-pub mod chat_fork_command_parsing;
 pub mod chat_handoff_artifact_contracts;
 pub mod chat_id;
 pub mod chat_id_discovery;

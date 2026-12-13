@@ -67,7 +67,7 @@ async fn validates(input: Value, expected: &str) {
         assert_eq!(status, 400, "{body}");
         assert_eq!(body["success"], false);
         assert_eq!(body["errorCode"], "VALIDATION_FAILED");
-        assert_eq!(body["error"], expected);
+        assert!(body["error"].as_str().unwrap().contains(expected), "{body}");
         assert_not_created(f);
     })
     .await;
@@ -75,21 +75,21 @@ async fn validates(input: Value, expected: &str) {
 
 #[tokio::test]
 async fn returns_400_for_missing_source_chat_id() {
-    validates(json!({"chatId":TARGET}), "sourceChatId is required").await;
+    validates(json!({"chatId":TARGET}), "sourceChatId").await;
 }
 
 #[tokio::test]
 async fn returns_400_for_non_numeric_source_chat_id() {
     validates(
         json!({"sourceChatId":"abc","chatId":TARGET}),
-        "sourceChatId must be a valid 16-digit Unix-microsecond timestamp",
+        "sourceChatId",
     )
     .await;
 }
 
 #[tokio::test]
 async fn returns_400_for_missing_chat_id() {
-    validates(json!({"sourceChatId":CHAT}), "chatId is required").await;
+    validates(json!({"sourceChatId":CHAT}), "chatId").await;
 }
 
 #[tokio::test]
@@ -502,7 +502,11 @@ async fn assert_malformed_consent(f: &Fixture, suffix: &str, mut input: Value) {
     input["allowHandoffFork"] = json!("yes");
     let (status, _, body) = f.http("POST", suffix, input).await;
     assert_eq!(status, 400, "{body}");
-    assert_eq!(body["error"], "allowHandoffFork must be a boolean");
+    assert_eq!(body["errorCode"], "VALIDATION_FAILED");
+    assert!(
+        body["error"].as_str().unwrap().contains("allowHandoffFork"),
+        "{body}"
+    );
     assert!(f.provider.forks.borrow().is_empty());
     assert_not_created(f);
 }
