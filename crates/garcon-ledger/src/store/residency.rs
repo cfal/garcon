@@ -167,7 +167,7 @@ impl From<PinAcquireError> for Box<dyn Error> {
 pub(super) mod checkout;
 pub(in crate::store) use checkout::{CheckoutReason, DrainMode};
 mod prospect;
-pub use prospect::ProspectiveLedger;
+pub use prospect::{ProspectReservationError, ProspectiveLedger};
 #[cfg(test)]
 mod tests;
 

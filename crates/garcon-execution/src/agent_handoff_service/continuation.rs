@@ -27,13 +27,13 @@ impl AgentHandoffService {
             .store
             .reserve_prospective_chat(target)
             .await
-            .map_err(|error| match error.downcast_ref::<LedgerAdmissionError>() {
-                Some(
+            .map_err(|error| match error {
+                ProspectReservationError::Admission(
                     LedgerAdmissionError::AlreadyRegistered
                     | LedgerAdmissionError::Retired
                     | LedgerAdmissionError::CheckoutBusy,
                 ) => continuation_collision(target),
-                _ => error,
+                error => error.into(),
             })?;
         if let Some(pin) = self.deps.store.probe_existing_pinned(target.key()).await?
             && self

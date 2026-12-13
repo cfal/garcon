@@ -1,11 +1,64 @@
+use std::{error::Error, fmt};
+
 use garcon_base::log::Logger;
 
 use super::{
-    Admission, CheckoutReason, LedgerKey, LedgerResult, Registration, TranscriptLedgerStore,
-    validate_chat_directory_name,
+    Admission, CheckoutReason, LedgerAdmissionError, LedgerKey, LedgerResult, Registration,
+    TranscriptLedgerStore, validate_chat_directory_name,
 };
 use crate::connection_setup::CloseStaging;
+use crate::errors::{LedgerCodecError, LedgerError};
+use crate::failure_fences::SharedLedgerFailure;
 use crate::store::{LOGGER, StoreState};
+
+#[derive(Debug)]
+pub enum ProspectReservationError {
+    InvalidDirectoryName(LedgerCodecError),
+    Admission(LedgerAdmissionError),
+    Fenced {
+        chat_id: String,
+        cause: Box<dyn Error>,
+    },
+}
+
+impl ProspectReservationError {
+    fn fenced(chat_id: &str, failure: &SharedLedgerFailure) -> Self {
+        Self::Fenced {
+            chat_id: chat_id.into(),
+            cause: failure.boxed_cause(),
+        }
+    }
+}
+
+impl fmt::Display for ProspectReservationError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::InvalidDirectoryName(error) => fmt::Display::fmt(error, formatter),
+            Self::Admission(error) => fmt::Display::fmt(error, formatter),
+            Self::Fenced { chat_id, .. } => {
+                write!(formatter, "Transcript ledger is fenced for chat {chat_id}")
+            }
+        }
+    }
+}
+
+impl From<LedgerAdmissionError> for ProspectReservationError {
+    fn from(error: LedgerAdmissionError) -> Self {
+        Self::Admission(error)
+    }
+}
+
+impl From<ProspectReservationError> for Box<dyn Error> {
+    fn from(error: ProspectReservationError) -> Self {
+        match error {
+            ProspectReservationError::InvalidDirectoryName(error) => error.into(),
+            ProspectReservationError::Admission(error) => error.into(),
+            ProspectReservationError::Fenced { chat_id, cause } => {
+                LedgerError::Fenced { chat_id, cause }.into()
+            }
+        }
+    }
+}
 
 #[must_use = "the provisional chat key is live only while reserved or registered"]
 pub struct ProspectiveLedger {
@@ -49,8 +102,9 @@ impl TranscriptLedgerStore {
     pub async fn reserve_prospective_chat(
         self: &std::rc::Rc<Self>,
         chat_id: &str,
-    ) -> LedgerResult<ProspectiveLedger> {
-        validate_chat_directory_name(chat_id)?;
+    ) -> Result<ProspectiveLedger, ProspectReservationError> {
+        validate_chat_directory_name(chat_id)
+            .map_err(ProspectReservationError::InvalidDirectoryName)?;
         loop {
             let changed = {
                 let mut state = self.state.borrow_mut();
@@ -77,9 +131,10 @@ impl TranscriptLedgerStore {
                     }
                     Some(Registration::Prospective) => return Err(Admission::CheckoutBusy.into()),
                     Some(Registration::ReleaseFailed) => {
-                        return Err(cache
-                            .open_failure(chat_id)
-                            .unwrap_or_else(|| Admission::Retired.into()));
+                        return Err(cache.open_fence(chat_id).map_or_else(
+                            || Admission::Retired.into(),
+                            |failure| ProspectReservationError::fenced(chat_id, failure),
+                        ));
                     }
                     Some(Registration::Releasing) => residency.changed.clone(),
                 }
