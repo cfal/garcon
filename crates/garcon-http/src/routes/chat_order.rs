@@ -26,7 +26,8 @@ use crate::{
     compose_routes::RouteMap,
     http_route::route_error,
     http_route_types::{Route, RouteResult, own_detached_route},
-    json_route::{json_response, read_json_body, unknown_error_response},
+    json_route::{json_response, read_json_body},
+    route_error::RouteError,
 };
 
 use super::executor_target::query_value;
@@ -294,7 +295,7 @@ where
                 .workspace_write(async move {
                     match handler(routes, body, url).await {
                         Ok(reply) => Ok(reply),
-                        Err(error) => unknown_error_response(error.as_ref()),
+                        Err(error) => RouteError::reported(error).into_response(),
                     }
                 })
                 .await
