@@ -393,10 +393,11 @@ Catalog-dependent ordinary runs need an optional expected ownership epoch. Inclu
 ## Process And Connection Lifetimes
 
 Managed Local and standalone workers prefer the executable CLI beside the
-running executor by prepending its directory to the inherited search path at
-startup. Keep the process and captured child environments consistent. Leave
-`PATH` alone for executor-only installs, non-UTF-8 bundle directories, or
-when `GARCON_CLI_USE_PATH=1`.
+running executor by prepending a private temporary directory containing only
+a CLI symlink (a copy on Windows) before capturing the child environment.
+Other tools retain their original search order. The worker removes the
+directory on normal shutdown. Leave `PATH` alone for executor-only installs,
+non-UTF-8 bundle directories, setup failures, or when `GARCON_CLI_USE_PATH=1`.
 On Unix, prepending uses `/bin:/usr/bin` when `PATH` is unset, but preserves
 an explicitly empty path. This selects a binary, not a runtime or a grant.
 

@@ -222,6 +222,8 @@ async fn provider_and_service_children_find_the_bundled_cli_without_the_controll
             let cli = bundle.join("garcon-cli");
             write_executable(&cli, "#!/bin/sh\nexit 0\n", 0o700).unwrap();
             write_executable(&root.join("garcon-cli"), "#!/bin/sh\nexit 1\n", 0o700).unwrap();
+            write_executable(&root.join("git"), "#!/bin/sh\nexit 42\n", 0o700).unwrap();
+            write_executable(&bundle.join("git"), "#!/bin/sh\nexit 43\n", 0o700).unwrap();
             let bun = garcon_agents_common::which::which("bun".as_ref()).unwrap();
             let source = include_str!("fixtures/worker-child-environment.ts");
             let path = std::env::join_paths(
@@ -337,7 +339,8 @@ async fn provider_and_service_children_find_the_bundled_cli_without_the_controll
                     let command = record["command"].as_str().unwrap();
                     let key = format!("{}:{command}", record["tool"].as_str().unwrap());
                     assert_eq!(record["sentinel"], "preserved", "{key}");
-                    assert_eq!(record["cli"], json!(cli), "{key}");
+                    assert_eq!(record["cli"], 0.0, "{key}");
+                    assert_eq!(record["git"], 42.0, "{key}");
                     assert_eq!(record["runtime"], "executor", "{key}");
                     assert_eq!(record["configDir"], json!(root), "{key}");
                     assert_eq!(
