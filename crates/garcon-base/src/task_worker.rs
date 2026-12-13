@@ -8,12 +8,10 @@ use std::{
     thread,
 };
 
-use garcon_contract::error_codes::ErrorCode;
 use tokio::sync::{OwnedSemaphorePermit, Semaphore, oneshot};
 use tokio_util::sync::CancellationToken;
 
 use crate::{
-    domain_error::DomainError,
     errors::{NamedError, error_metadata},
     keyed_lock::LockAborted,
     panic_containment::{contain_sync, panic_logger, test_fault},
@@ -75,6 +73,7 @@ fn join_thread(join: &Mutex<Option<thread::JoinHandle<()>>>) {
 pub struct TaskWorker<T, I, O> {
     thread_name: String,
     label: String,
+    busy_error: fn(&str) -> Box<dyn Error>,
     handler: Arc<Handler<T, I, O>>,
     thread: WorkerSlot<T, I, O>,
     join: RefCell<Option<WorkerJoin>>,
@@ -88,6 +87,7 @@ impl<T: Send + 'static, I: Send + 'static, O: Send + 'static> TaskWorker<T, I, O
     pub fn new(
         thread_name: impl Into<String>,
         label: impl Into<String>,
+        busy_error: fn(&str) -> Box<dyn Error>,
         handler: impl Fn(T, Vec<I>, &CancellationToken) -> Result<O, TaskFailure>
         + Send
         + Sync
@@ -96,6 +96,7 @@ impl<T: Send + 'static, I: Send + 'static, O: Send + 'static> TaskWorker<T, I, O
         Self {
             thread_name: thread_name.into(),
             label: label.into(),
+            busy_error,
             handler: Arc::new(handler),
             thread: RefCell::default(),
             join: RefCell::default(),
@@ -225,14 +226,10 @@ impl<T: Send + 'static, I: Send + 'static, O: Send + 'static> TaskWorker<T, I, O
     fn admit(&self, signal: Option<&CancellationToken>) -> TaskWorkerResult<Rc<AdmissionSlot>> {
         let mut waiting = self.waiting.borrow_mut();
         waiting.retain(WaitingAdmission::retain_slot);
-        let permit = self.admitted.clone().try_acquire_owned().map_err(|_| {
-            DomainError::new(
-                ErrorCode::TRANSCRIPT_WORK_BUSY,
-                format!("{} capacity is full. Try again later.", self.label),
-                503,
-                true,
-            )
-        })?;
+        let Ok(permit) = self.admitted.clone().try_acquire_owned() else {
+            drop(waiting);
+            return Err((self.busy_error)(&self.label));
+        };
         let slot = Rc::new(RefCell::new(Some(permit)));
         if let Some(signal) = signal {
             waiting.push(WaitingAdmission {
@@ -412,14 +409,19 @@ async fn close_and_join_waits_for_a_retired_handler_to_exit() {
     let started = Mutex::new(Some(started));
     let (release, held) = mpsc::channel();
     let held = Mutex::new(held);
-    let worker = TaskWorker::new("held-test-job", "Test job", move |(), _: Vec<()>, _| {
-        started.lock().unwrap().take().unwrap().send(()).unwrap();
-        held.lock()
-            .unwrap()
-            .recv_timeout(std::time::Duration::from_secs(5))
-            .unwrap();
-        Ok(())
-    });
+    let worker = TaskWorker::new(
+        "held-test-job",
+        "Test job",
+        |label| io::Error::other(label.to_owned()).into(),
+        move |(), _: Vec<()>, _| {
+            started.lock().unwrap().take().unwrap().send(()).unwrap();
+            held.lock()
+                .unwrap()
+                .recv_timeout(std::time::Duration::from_secs(5))
+                .unwrap();
+            Ok(())
+        },
+    );
     let mut job = Box::pin(worker.run((), vec![], None));
     tokio::select! {
         result = &mut job => panic!("job settled before entering: {result:?}"),
