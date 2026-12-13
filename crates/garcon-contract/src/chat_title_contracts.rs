@@ -1,5 +1,5 @@
 use garcon_js::{trim, utf16};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 pub const CHAT_TITLE_MAX_BYTES: usize = 4 * 1024;
@@ -24,13 +24,23 @@ pub struct UpdateChatTitleRequest {
     pub title: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct UpdateChatTitleResponse {
     pub success: bool,
     pub chat_id: String,
     pub title: String,
     pub changed: bool,
+}
+
+impl UpdateChatTitleResponse {
+    pub fn is_confirmation(&self) -> bool {
+        self.success && is_canonical(&self.chat_id) && is_canonical(&self.title)
+    }
+}
+
+fn is_canonical(text: &str) -> bool {
+    !text.is_empty() && trim(text) == text
 }
 
 pub fn parse_update_chat_title_request(value: &Value) -> Option<UpdateChatTitleRequest> {
@@ -49,29 +59,6 @@ pub fn parse_update_chat_title_request(value: &Value) -> Option<UpdateChatTitleR
     Some(UpdateChatTitleRequest {
         chat_id: chat_id.to_owned(),
         title: title.to_owned(),
-    })
-}
-
-pub fn parse_update_chat_title_response(value: &Value) -> Option<UpdateChatTitleResponse> {
-    let record = value.as_object()?;
-    if !record
-        .keys()
-        .all(|key| matches!(key.as_str(), "success" | "chatId" | "title" | "changed"))
-        || record.get("success")?.as_bool() != Some(true)
-    {
-        return None;
-    }
-    let chat_id = record.get("chatId")?.as_str()?;
-    let title = record.get("title")?.as_str()?;
-    let changed = record.get("changed")?.as_bool()?;
-    if chat_id.is_empty() || title.is_empty() || trim(chat_id) != chat_id || trim(title) != title {
-        return None;
-    }
-    Some(UpdateChatTitleResponse {
-        success: true,
-        chat_id: chat_id.to_owned(),
-        title: title.to_owned(),
-        changed,
     })
 }
 
@@ -127,7 +114,8 @@ mod tests {
         );
         let response =
             json!({"success":true,"chatId":"chat-a","title":"New title","changed":false});
-        assert_eq!(json!(parse_update_chat_title_response(&response)), response);
+        let decoded: UpdateChatTitleResponse = serde_json::from_value(response.clone()).unwrap();
+        assert_eq!(json!(decoded), response);
     }
 
     #[test]
@@ -138,12 +126,6 @@ mod tests {
         );
         assert_eq!(
             parse_update_chat_title_request(&json!({"chatId":"chat-a","title":" ","extra":true})),
-            None
-        );
-        assert_eq!(
-            parse_update_chat_title_response(
-                &json!({"success":true,"chatId":"chat-a","title":" New title ","changed":true})
-            ),
             None
         );
     }

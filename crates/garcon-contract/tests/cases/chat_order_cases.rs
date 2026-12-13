@@ -53,7 +53,11 @@ fn chat_order_contracts_cases_match() {
             "parseSortChatOrderRequest" => result(parse_sort_chat_order_request(&value)),
             "parseSetChatPinnedRequest" => result(parse_set_chat_pinned_request(&value)),
             "parseSetChatArchivedRequest" => result(parse_set_chat_archived_request(&value)),
-            "parseSetChatOrderStateResponse" => result(parse_set_chat_order_state_response(&value)),
+            "parseSetChatOrderStateResponse" => result(
+                garcon_contract::strict_json::decode::<SetChatOrderStateResponse>(value.as_ref())
+                    .ok()
+                    .filter(SetChatOrderStateResponse::is_confirmation),
+            ),
             _ => return Err(CaseError::unhandled(function)),
         })
     });

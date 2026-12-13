@@ -170,12 +170,51 @@ for (const backend of backendsForTrace(['remote-controller-dials', 'remote-execu
         expect(started).toMatchObject({ exitCode: 0, stderr: '' });
         const chatId = /^chat id: (\d{16})/m.exec(started.stdout)?.[1];
         expect(chatId).toBeDefined();
+        for (const [command, expected] of [
+          [['archive', chatId!], { orderGroup: 'archived' }],
+          [['unarchive', chatId!], { orderGroup: 'normal' }],
+          [['pin', chatId!], { orderGroup: 'pinned' }],
+          [['unpin', chatId!], { orderGroup: 'normal' }],
+          [['rename', chatId!, 'Synthetic review'], { title: 'Synthetic review' }],
+        ] as const) {
+          const args = [...command, '--json'];
+          const changed = await runCli(fixture, args, 'controller');
+          expect(changed, changed.stderr).toMatchObject({ exitCode: 0, stderr: '' });
+          expect(JSON.parse(changed.stdout)).toMatchObject({ chatId, changed: true, ...expected });
+          const repeated = await runCli(fixture, args, 'controller');
+          expect(repeated, repeated.stderr).toMatchObject({ exitCode: 0, stderr: '' });
+          expect(JSON.parse(repeated.stdout)).toMatchObject({ chatId, changed: false, ...expected });
+          expect(await runCli(fixture, args, 'executor')).toEqual(repeated);
+        }
         const tagged = await runCli(fixture, ['set-tags', chatId!, '--tag', 'Review', '--json']);
         expect(tagged, tagged.stderr).toMatchObject({ exitCode: 0 });
         expect(JSON.parse(tagged.stdout)).toMatchObject({ tags: ['review'], changed: true });
         const sameTags = await runCli(fixture, ['set-tags', chatId!, '--tag', 'review', '--json']);
         expect(sameTags, sameTags.stderr).toMatchObject({ exitCode: 0 });
         expect(JSON.parse(sameTags.stdout)).toMatchObject({ tags: ['review'], changed: false });
+        expect(await runCli(fixture, ['set-tags', chatId!, '--tag', 'review', '--json'], 'controller'))
+          .toEqual(sameTags);
+        const parentArgs = ['set-parent', chatId!, '--clear', '--json'];
+        const directParent = await runCli(fixture, parentArgs, 'controller');
+        expect(directParent, directParent.stderr).toMatchObject({ exitCode: 0 });
+        expect(JSON.parse(directParent.stdout)).toMatchObject({ chatId, parentChatId: null, changed: false });
+        expect(await runCli(fixture, parentArgs, 'executor')).toEqual(directParent);
+        const appendRow = async (runtime: 'controller' | 'executor') => {
+          const result = await runCli(fixture, ['add-row', chatId!, '--color', '0ea5e9,7dd3fc',
+            '--markdown', '--collapsible', '--json', 'Synthetic status note'], runtime);
+          expect(result, result.stderr).toMatchObject({ exitCode: 0, stderr: '' });
+          const { response } = JSON.parse(result.stdout);
+          expect(response).toMatchObject({
+            chatId, status: 'appended', format: 'markdown', disclosure: 'collapsed',
+            presentation: { style: 'custom', customStyle: { lightAccent: '#0ea5e9', darkAccent: '#7dd3fc' } },
+          });
+          expect(Number.isSafeInteger(response.ordinal)).toBeTrue();
+          return response;
+        };
+        const directRow = await appendRow('controller');
+        const forwardedRow = await appendRow('executor');
+        expect(forwardedRow.transcriptViewId).toBe(directRow.transcriptViewId);
+        expect(forwardedRow.ordinal).toBe(directRow.ordinal + 1);
         expect((await client.getChatSnapshot(chatId!)).chat).toMatchObject({ executorId, projectPath: fixture.executionDirs.project });
         const resumed = await runCli(fixture, ['resume', chatId!, '--model', agent.provider.model, 'Synthetic CLI continuation.'], 'executor');
         expect(resumed).toMatchObject({ exitCode: 0, stderr: '' });
