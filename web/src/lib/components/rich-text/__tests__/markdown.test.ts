@@ -262,6 +262,97 @@ describe('Markdown', () => {
 	});
 
 	describe('file link interception', () => {
+		it.each(['file:///workspace/one.md', 'https://example.com/$x$.md'])(
+			'keeps <%s> literal inside a file label without adding a second action',
+			async (url) => {
+				const onLinkNavigate = vi.fn();
+				render(Markdown, {
+					source: `[<${url}>](file:///workspace/two.md)`,
+					fileLinkBasePath: '/workspace',
+					onLinkNavigate,
+				});
+				const action = screen.getByRole('button');
+				expect(action.querySelector('a, .markdown-math')).toBeNull();
+				expect(action.textContent).toBe(`<${url}>`);
+				await fireEvent.click(action);
+				expect(onLinkNavigate).toHaveBeenCalledExactlyOnceWith({
+					kind: 'file',
+					rawHref: '/workspace/two.md',
+				});
+			},
+		);
+
+		it('keeps an angle URL inside a web link label as text', () => {
+			render(Markdown, { source: '[<https://example.com>](https://other.example)' });
+			const link = screen.getByRole('link');
+			expect(link.getAttribute('href')).toBe('https://other.example');
+			expect(link.textContent).toBe('<https://example.com>');
+		});
+
+		it('opens a standalone file autolink', async () => {
+			const onLinkNavigate = vi.fn();
+			render(Markdown, {
+				source: '<file:///workspace/one.md>',
+				fileLinkBasePath: '/workspace',
+				onLinkNavigate,
+			});
+			await fireEvent.click(screen.getByRole('button'));
+			expect(onLinkNavigate).toHaveBeenCalledExactlyOnceWith({
+				kind: 'file',
+				rawHref: '/workspace/one.md',
+			});
+		});
+
+		it.each([
+			'file://host/share/preview.png',
+			'file://localhost/share/preview.png',
+			'file:////host/share/preview.png',
+			'file:///\\host/share/preview.png',
+			'file:///workspace/assets\\preview.png',
+			'file:///workspace/assets%5Cpreview.png',
+			'file:///workspace/assets%2fpreview.png',
+			'file:///%2Fhost/share/preview.png',
+			'file:///%5Chost/share/preview.png',
+			'file:relative.png',
+		])('never turns %s into a navigable link or image source', async (href) => {
+			const onLinkNavigate = vi.fn();
+			const resolveImageFile = vi.fn(() => null);
+			const { container } = render(Markdown, {
+				source: `[file](${href})\n\n![preview](${href})`,
+				fileLinkBasePath: '/',
+				onLinkNavigate,
+				resolveImageFile,
+			});
+			await fireEvent.click(screen.getByText('file'));
+			expect(container.querySelector('a[href], img[src]')).toBeNull();
+			expect(onLinkNavigate).not.toHaveBeenCalled();
+			expect(resolveImageFile).not.toHaveBeenCalled();
+		});
+
+		it('preserves the title on inert file URLs without file navigation', async () => {
+			const { container } = render(Markdown, {
+				source: '[file](file:///workspace/report.md "Report title")',
+			});
+			const label = screen.getByTitle('Report title');
+			expect(label.textContent).toBe('file');
+			await fireEvent.click(label);
+			expect(container.querySelector('a[href], button, [role="alert"]')).toBeNull();
+		});
+
+		it('explains an out-of-root file URL without opening it', async () => {
+			const onLinkNavigate = vi.fn();
+			render(Markdown, {
+				source: '[file](file:///outside/report.md)',
+				fileLinkBasePath: '/workspace',
+				onLinkNavigate,
+			});
+			await fireEvent.click(screen.getByRole('button', { name: 'file' }));
+			expect(onLinkNavigate).not.toHaveBeenCalled();
+			expect(screen.getByRole('alert').textContent).toContain(
+				'outside the accessible folder /workspace',
+			);
+		});
+
 		it.each(['/workspace/.', '/workspace/./', '/workspace/./?view=1'])(
 			'blocks absolute paths that normalize to the root: %s',
 			async (href) => {
@@ -464,6 +555,21 @@ describe('Markdown', () => {
 		const chatId = '1788592720180699';
 		const resolution = { title: 'Chat links design', isCurrent: false } as const;
 		const resolveChatReference = vi.fn(() => resolution);
+
+		it('keeps file URLs distinct from explicit chat references', async () => {
+			const onLinkNavigate = vi.fn();
+			const resolve = vi.fn(() => resolution);
+			render(Markdown, {
+				source: `[file](file:///chat/${chatId})`,
+				chatReferencePolicy: 'explicit',
+				resolveChatReference: resolve,
+				fileLinkBasePath: '/',
+				onLinkNavigate,
+			});
+			expect(resolve).not.toHaveBeenCalled();
+			await fireEvent.click(screen.getByRole('button', { name: 'file' }));
+			expect(onLinkNavigate).toHaveBeenCalledWith({ kind: 'file', rawHref: `/chat/${chatId}` });
+		});
 
 		it('keeps exact chat destinations on the previous absolute-path path by default', () => {
 			render(Markdown, { source: `[${chatId}](/chat/${chatId})` });

@@ -60,8 +60,9 @@
 	let clearRetryFocus: (() => void) | undefined;
 	let element = $state<HTMLSpanElement>();
 	let retryButton = $state<HTMLButtonElement | null>(null);
-	const retryFocusTarget = $derived(element?.closest('a') ?? element);
-	const canOpen = $derived(Boolean(file && onOpen && element && !element.closest('a, button')));
+	const enclosingAction = $derived(element?.closest<HTMLElement>('a, button'));
+	const retryFocusTarget = $derived(enclosingAction ?? element);
+	const canOpen = $derived(Boolean(file && onOpen && element && !enclosingAction));
 	const imageName = $derived(text || title || filePath || '');
 	const openLabel = $derived(m.image_open({ name: imageName }));
 	const retryLabel = $derived(m.image_retry({ name: imageName }).trim());
@@ -187,7 +188,7 @@
 
 		const focusTarget = target;
 		const current = attempt;
-		const needsTabIndex = !focusTarget.matches('a[href], [tabindex]');
+		const needsTabIndex = !focusTarget.matches('a[href], button, [tabindex]');
 		if (needsTabIndex) focusTarget.setAttribute('tabindex', '-1');
 		function releaseFocus(): void {
 			focusTarget.removeEventListener('blur', onBlur);

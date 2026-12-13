@@ -205,7 +205,7 @@ describe('Markdown images', () => {
 		expect(screen.queryByRole('button')).toBeNull();
 	});
 
-	it.each(['C:/workspace/capture.png', 'C:\\workspace\\capture.png'])(
+	it.each(['C:/workspace/capture.png', 'C:\\workspace\\capture.png', 'file:///C:/workspace/capture.png'])(
 		'resolves Windows image path %s without weakening link sanitization',
 		async (href) => {
 			const { container } = render(Markdown, {
@@ -225,7 +225,7 @@ describe('Markdown images', () => {
 				{ executorId: 'windows-worker', projectPath: 'C:/workspace', filePath: 'capture.png' },
 				{ signal: expect.any(AbortSignal), cache: 'no-store' },
 			);
-			expect(container.querySelector('a')?.getAttribute('href')).toBeNull();
+			expect(container.querySelector('a[href]')).toBeNull();
 		},
 	);
 
