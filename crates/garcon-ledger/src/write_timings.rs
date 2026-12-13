@@ -2,6 +2,7 @@ use std::{
     panic::{AssertUnwindSafe, catch_unwind},
     rc::Rc,
     sync::LazyLock,
+    time::Duration,
 };
 
 use garcon_base::performance_clock::performance_now_ms;
@@ -13,7 +14,7 @@ use garcon_js::Number;
 use indexmap::IndexMap;
 use serde::Serialize;
 
-const SLOW_WRITE_MS: f64 = 50.0;
+const SLOW_WRITE: Duration = Duration::from_millis(50);
 static LOGGER: LazyLock<ScopedLogger> = LazyLock::new(|| create_logger("ledger:write"));
 
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq, Serialize)]
@@ -88,7 +89,7 @@ impl<'a> LedgerWriteTimings<'a> {
             finish();
         }
         let wall_ms = (self.wall_clock_ms)() - self.started_at;
-        if wall_ms < SLOW_WRITE_MS {
+        if wall_ms < SLOW_WRITE.as_secs_f64() * 1000.0 {
             return;
         }
         #[derive(Serialize)]
@@ -264,14 +265,16 @@ mod tests {
     }
 
     #[test]
-    fn writes_under_the_slow_threshold_are_not_reported() {
-        let wall = Cell::new(0.0);
-        let wall_ms = || wall.get();
-        let timings = LedgerWriteTimings::new("ledger seed promotion", None, &wall_ms, &|| 0);
-        wall.set(49.9);
-        let mut reported = false;
-        timings.finish(&json!({}), |_| reported = true);
-        assert!(!reported);
+    fn reports_writes_starting_at_fifty_milliseconds() {
+        for (elapsed_ms, expected) in [(49.875, false), (50.0, true), (50.125, true)] {
+            let wall = Cell::new(0.25);
+            let wall_ms = || wall.get();
+            let timings = LedgerWriteTimings::new("ledger seed promotion", None, &wall_ms, &|| 0);
+            wall.set(wall.get() + elapsed_ms);
+            let mut reported = false;
+            timings.finish(&json!({}), |_| reported = true);
+            assert_eq!(reported, expected, "{elapsed_ms} ms");
+        }
     }
 
     fn fail_after_reporting(timings: LedgerWriteTimings<'_>) {
