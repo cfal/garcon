@@ -74,7 +74,6 @@ test('colored Cargo section headers scope results to the library executable', ()
 test('every fence test is declared in its crate and not ignored', () => {
   expect(storageFenceManifestProblems(STORAGE_FENCE_TESTS)).toEqual([]);
   for (const suite of STORAGE_FENCE_TESTS) {
-    expect(new Set(suite.tests).size).toBe(suite.tests.length);
     const functions = suite.tests.map(name => name.slice(name.lastIndexOf('::') + 2));
     const patterns = functions.flatMap(fn => ['-e', `fn ${fn}()`]);
     const declared = Bun.spawnSync(['git', 'grep', '-n', '-B4', ...patterns, '--', `crates/${suite.package}/src`], { cwd: root });
@@ -113,6 +112,17 @@ test('moving a fence test between packages is refused even if the total is uncha
   expect(storageFenceManifestProblems(displaced)).toEqual([
     'Expected 32 storage fence tests for garcon-controller, found 31',
     'Expected 10 storage fence tests for garcon-ledger, found 11',
+  ]);
+});
+
+test.each(['garcon-controller', 'garcon-ledger'])('a repeated %s fence path is refused even if the count is unchanged', packageName => {
+  const suite = STORAGE_FENCE_TESTS.find(suite => suite.package === packageName)!;
+  const repeated = suite.tests[0]!;
+  const duplicate = { ...suite, tests: [...suite.tests.slice(0, -1), repeated] };
+  expect(duplicate.tests).toHaveLength(suite.tests.length);
+  const malformed = STORAGE_FENCE_TESTS.map(entry => entry.package === packageName ? duplicate : entry);
+  expect(storageFenceManifestProblems(malformed)).toEqual([
+    `Repeated storage fence test for ${packageName}: ${repeated}`,
   ]);
 });
 
