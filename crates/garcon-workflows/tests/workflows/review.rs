@@ -1,10 +1,67 @@
 use garcon_contract::workflows::{
     WorkflowCause, WorkflowObservationKind, WorkflowOperationKind, WorkflowOperationStatus,
-    WorkflowSimulationStatus,
+    WorkflowSemanticsVersion, WorkflowSimulationStatus,
 };
+use garcon_workflows::{Interrupt, Limits, run_simulation};
 use serde_json::json;
 
 use crate::support::*;
+
+#[test]
+fn response_only_matches_full_simulation_for_both_semantics_versions() {
+    let inputs = json!({ "topic": "synthetic" });
+    let draft = fixture(&[], "write", 1, agent("Draft"));
+    let approve = fixture(&[], "review", 1, decision("approved", json!({})));
+    let rejected = fixture(&[], "review", 1, agent("Not a decision"));
+    let v2 = r#"
+local writer = agent { name = "write", prompt = "Draft." }
+local review = user_decision { name = "review", prompt = "Approve?", choices = {{ id = "approved" }} }
+return workflow { name = "Sample review", inputs = { topic = "text" }, run = function(wf, inputs)
+  local draft = writer:run { topic = inputs.topic }
+  local verdict = review:ask { text = draft.text }
+  return { draft = draft.text, verdict = verdict.choice }
+end }
+"#;
+    for (version, source) in [
+        (WorkflowSemanticsVersion::V1, REVIEW_LOOP),
+        (WorkflowSemanticsVersion::V2, v2),
+    ] {
+        let complete = request(source, inputs.clone(), json!([draft, approve, approve]));
+        let pending = request(source, inputs.clone(), json!([draft]));
+        let rejected = request(source, inputs.clone(), json!([draft, rejected, approve]));
+        let syntax = request("return !", json!({}), json!([]));
+        let mut missing = pending.clone();
+        missing.bundle.entry = "absent.lua".into();
+        let mut excessive = pending.clone();
+        excessive
+            .scenario
+            .resize(Limits::SERVER.max_fixtures + 1, pending.scenario[0].clone());
+        let limited = request_with_limit(source, inputs.clone(), json!([draft, approve]), 1);
+        use WorkflowSimulationStatus::{AwaitingFixture, BudgetLimited, Completed, Invalid};
+        for (mut request, status, diagnostic, unused, applied) in [
+            (complete, Completed, None, 1, 2),
+            (limited, BudgetLimited, Some("operation-budget"), 1, 1),
+            (pending, AwaitingFixture, None, 0, 1),
+            (rejected, Invalid, Some("observation-rejected"), 1, 1),
+            (syntax, Invalid, Some("lua-syntax"), 0, 0),
+            (missing, Invalid, Some("bundle-missing-entry"), 0, 0),
+            (excessive, Invalid, Some("fixture-limit"), 0, 0),
+        ] {
+            request.bundle.semantics_version = version;
+            let interrupt = Interrupt::new();
+            let full = run_simulation(&request, &interrupt);
+            assert_status(&full.response, status);
+            assert_eq!(codes(&full.response), diagnostic.as_slice());
+            assert_eq!(full.response.unused_fixtures.len(), unused);
+            assert_eq!(full.evaluation.applied, applied);
+            assert_eq!(full.prefix.journal.len(), applied);
+            assert_eq!(
+                garcon_workflows::simulate(&request, &interrupt),
+                full.response
+            );
+        }
+    }
+}
 
 #[test]
 fn immediate_approval_runs_one_agent_and_returns_its_draft() {
@@ -471,8 +528,13 @@ return workflow {
   end
 }
 "#;
-    let run = simulate(&request_with_limit(source, json!({}), json!([]), 1_000));
+    let request = request_with_limit(source, json!({}), json!([]), 1_000);
+    let run = simulate(&request);
     let response = &run.response;
+    assert_eq!(
+        &garcon_workflows::simulate(&request, &Interrupt::new()),
+        response
+    );
     assert_status(response, WorkflowSimulationStatus::AwaitingFixture);
     assert_eq!(run.evaluation.frontier().count(), 600);
     let shared = serde_json::to_string(&response.pending[0].choices)

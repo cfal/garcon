@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::{borrow::Cow, collections::BTreeMap};
 
 use garcon_contract::workflows::{
     WorkflowChoice, WorkflowOperationKind, WorkflowOperationStatus, WorkflowPendingFixture,
@@ -48,10 +48,36 @@ pub fn scenario_digest(request: &WorkflowSimulateRequest) -> String {
     }))
 }
 
+pub fn simulate(
+    request: &WorkflowSimulateRequest,
+    interrupt: &Interrupt,
+) -> WorkflowSimulateResponse {
+    let (evaluation, unused) = evaluate_scenario(request, interrupt, None);
+    respond(request, Cow::Owned(evaluation), unused)
+}
+
 pub fn run_simulation(request: &WorkflowSimulateRequest, interrupt: &Interrupt) -> SimulationRun {
+    let mut journal = Vec::new();
+    let (evaluation, unused) = evaluate_scenario(request, interrupt, Some(&mut journal));
+    let intents = evaluation
+        .operations
+        .iter()
+        .map(|operation| (operation.key.clone(), operation.intent.clone()))
+        .collect();
+    SimulationRun {
+        response: respond(request, Cow::Borrowed(&evaluation), unused),
+        evaluation,
+        prefix: ReplayPrefix { intents, journal },
+    }
+}
+
+fn evaluate_scenario(
+    request: &WorkflowSimulateRequest,
+    interrupt: &Interrupt,
+    journal: Option<&mut Vec<JournalEntry>>,
+) -> (Evaluation, Vec<WorkflowUnusedFixture>) {
     let limits = Limits::with_max_operations(request.limits.max_operations);
     let mut unused = Vec::new();
-    let mut prefix = ReplayPrefix::default();
     let evaluation = match Bundle::capture(&request.bundle, &limits) {
         Err(rejected) => Evaluation {
             bundle_digest: rejected.digest,
@@ -81,34 +107,24 @@ pub fn run_simulation(request: &WorkflowSimulateRequest, interrupt: &Interrupt) 
                     ));
                     evaluation
                 } else {
-                    simulate_fixtures(&mut engine, request, &mut prefix, &mut unused);
-                    let evaluation = engine.finish(prefix.journal.len());
-                    prefix.intents = evaluation
-                        .operations
-                        .iter()
-                        .map(|operation| (operation.key.clone(), operation.intent.clone()))
-                        .collect();
-                    evaluation
+                    let applied = simulate_fixtures(&mut engine, request, journal, &mut unused);
+                    engine.finish(applied)
                 }
             }
         },
     };
-    let response = respond(request, &evaluation, unused);
-    SimulationRun {
-        response,
-        evaluation,
-        prefix,
-    }
+    (evaluation, unused)
 }
 
 fn simulate_fixtures(
     engine: &mut Engine,
     request: &WorkflowSimulateRequest,
-    prefix: &mut ReplayPrefix,
+    mut journal: Option<&mut Vec<JournalEntry>>,
     unused: &mut Vec<WorkflowUnusedFixture>,
-) {
+) -> usize {
     engine.begin(&request.inputs, Default::default());
     engine.drive();
+    let mut applied = 0;
     for (index, fixture) in request.scenario.iter().enumerate() {
         let position = u32::try_from(index).unwrap_or(u32::MAX);
         if engine.is_halted() {
@@ -170,7 +186,10 @@ fn simulate_fixtures(
         };
         match engine.apply(&entry) {
             Ok(()) => {
-                prefix.journal.push(entry);
+                applied += 1;
+                if let Some(journal) = journal.as_mut() {
+                    journal.push(entry);
+                }
                 engine.drive();
             }
             Err(rejection) => {
@@ -178,11 +197,12 @@ fn simulate_fixtures(
             }
         }
     }
+    applied
 }
 
 fn respond(
     request: &WorkflowSimulateRequest,
-    evaluation: &Evaluation,
+    evaluation: Cow<'_, Evaluation>,
     unused_fixtures: Vec<WorkflowUnusedFixture>,
 ) -> WorkflowSimulateResponse {
     let program = evaluation.program.as_ref();
@@ -231,7 +251,29 @@ fn respond(
             accepts: operation.accepts.clone(),
         });
     }
-    let mut diagnostics = evaluation.diagnostics.clone();
+    let status = simulation_status(evaluation.status);
+    let (bundle_digest, trace, mut diagnostics, result) = match evaluation {
+        Cow::Owned(evaluation) => (
+            evaluation.bundle_digest,
+            evaluation
+                .operations
+                .into_iter()
+                .map(|operation| operation.trace)
+                .collect(),
+            evaluation.diagnostics,
+            evaluation.result,
+        ),
+        Cow::Borrowed(evaluation) => (
+            evaluation.bundle_digest.clone(),
+            evaluation
+                .operations
+                .iter()
+                .map(|operation| operation.trace.clone())
+                .collect(),
+            evaluation.diagnostics.clone(),
+            evaluation.result.clone(),
+        ),
+    };
     if truncated {
         diagnostics.push(warning(
             DiagnosticCode::PendingTruncated,
@@ -242,22 +284,17 @@ fn respond(
             None,
         ));
     }
-    let trace = evaluation
-        .operations
-        .iter()
-        .map(|operation| operation.trace.clone())
-        .collect();
     WorkflowSimulateResponse {
         kind: WorkflowSimulationKind::Simulation,
         draft_revision: request.draft_revision,
-        bundle_digest: evaluation.bundle_digest.clone(),
+        bundle_digest,
         scenario_digest: scenario_digest(request),
-        status: simulation_status(evaluation.status),
+        status,
         pending,
         trace,
         diagnostics,
         unused_fixtures,
         truncated,
-        result: evaluation.result.clone(),
+        result,
     }
 }

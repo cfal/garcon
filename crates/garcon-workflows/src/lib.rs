@@ -11,8 +11,8 @@ mod sandbox;
 mod simulation;
 
 use garcon_contract::workflows::{
-    WorkflowData, WorkflowProgram, WorkflowSemanticsVersion, WorkflowSimulateRequest,
-    WorkflowSimulateResponse, WorkflowValidateRequest, WorkflowValidateResponse,
+    WorkflowData, WorkflowProgram, WorkflowSemanticsVersion, WorkflowValidateRequest,
+    WorkflowValidateResponse,
 };
 
 pub use bundle::{Bundle, BundleRejected, bundle_digest};
@@ -28,7 +28,7 @@ pub use journal::{
 pub use limits::{Interrupt, Limits};
 pub use output::SuccessfulOutput;
 pub use simulation::{
-    MAX_PENDING_BYTES, SimulationRun, run_simulation, scenario_digest, simulation_status,
+    MAX_PENDING_BYTES, SimulationRun, run_simulation, scenario_digest, simulate, simulation_status,
 };
 
 use engine::Engine;
@@ -74,13 +74,6 @@ pub fn validate(
         program,
         diagnostics,
     }
-}
-
-pub fn simulate(
-    request: &WorkflowSimulateRequest,
-    interrupt: &Interrupt,
-) -> WorkflowSimulateResponse {
-    run_simulation(request, interrupt).response
 }
 
 pub fn evaluate(request: EvaluationRequest<'_>) -> Evaluation {
