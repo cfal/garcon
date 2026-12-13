@@ -1,11 +1,11 @@
 use std::{cell::RefCell, path::Path};
 
 use garcon_agent_factory::{
-    factory_paths::{get_factory_session_discovery_index_path, get_factory_sessions_root},
     history_loader::{
         find_factory_session_file_by_session_id, find_factory_session_file_by_session_id_strict,
         load_factory_chat_messages,
     },
+    paths::{get_factory_session_discovery_index_path, get_factory_sessions_root},
 };
 use garcon_interface::{
     host::AgentLogger,

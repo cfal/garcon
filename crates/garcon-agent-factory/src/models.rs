@@ -19,8 +19,8 @@ use regex::Regex;
 use tokio::process::Command;
 
 use crate::{
-    config::FactoryConfig, factory_env::build_factory_cli_env,
-    factory_model_id::infer_factory_model_supports_images,
+    config::FactoryConfig, env::build_factory_cli_env,
+    model_id::infer_factory_model_supports_images,
 };
 
 const MODEL_CACHE_TTL_MS: i64 = 5 * 60 * 1000;
