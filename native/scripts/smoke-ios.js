@@ -1,12 +1,13 @@
+import { PNG } from 'pngjs';
 import assert from 'node:assert/strict';
-import { mkdir } from 'node:fs/promises';
+import { cp, mkdir, mkdtemp } from 'node:fs/promises';
 import { resolve } from 'node:path';
-import { chooseSimulator, findSimulatorApp, validateSimulatorApp } from './ios-app.js';
+import { checkScreen, chooseSimulator, findSimulatorApp, validateSimulatorApp } from './ios-app.js';
 
 const root = resolve(import.meta.dir, '..');
 const app = findSimulatorApp(root);
 await validateSimulatorApp(app, root);
-const identifier = 'com.garconcloud.garcon';
+const identifier = 'com.garconcloud.app';
 const artifacts = resolve(root, 'artifacts');
 await mkdir(artifacts, { recursive: true });
 const log = [];
@@ -17,36 +18,89 @@ async function simctl(...args) {
   const errors = new Response(child.stderr).text();
   const code = await child.exited;
   const text = await output;
-  log.push(`${args.join(' ')}\n${text}${await errors}`);
+  await errors;
+  log.push(`simctl ${args[0]} exited ${code}`);
   if (code !== 0) throw new Error(`simctl ${args[0]} failed (${code})`);
   return text.trim();
 }
 
 const catalog = JSON.parse(await simctl('list', '--json'));
-const { runtime, deviceType } = chooseSimulator(catalog);
-let device;
-try {
-  device = await simctl('create', `Garcon-isolated-smoke-${process.pid}`, deviceType, runtime);
-  await simctl('boot', device);
-  await simctl('bootstatus', device, '-b');
-  await simctl('install', device, app);
-  for (const phase of ['cold-launch', 'relaunch']) {
-    const launched = await simctl('launch', device, identifier);
-    const pid = launched.match(/: (\d+)$/)?.[1];
-    assert.ok(pid, `Missing process id: ${launched}`);
-    for (let tick = 0; tick < 5; tick++) {
-      await Bun.sleep(1000);
-      const processes = await simctl('spawn', device, 'launchctl', 'list');
-      assert.ok(processes.split('\n').some(line => line.startsWith(`${pid}\t`) && line.includes(identifier)), 'Simulator app exited after launch');
-    }
-    await simctl('io', device, 'screenshot', resolve(artifacts, `ios-${phase}.png`));
-    await simctl('terminate', device, identifier);
-  }
-  console.log('iOS simulator launch/relaunch passed. Screenshots require review; no login, navigation, or device claim.');
-} finally {
+for (const family of ['iPhone', 'iPad']) {
+  const { runtime, deviceType } = chooseSimulator(catalog, family);
+  let device;
   try {
-    if (device) {
-      try { await simctl('shutdown', device); } finally { await simctl('delete', device); }
+    device = await simctl('create', `Garcon-isolated-smoke-${process.pid}`, deviceType, runtime);
+    await simctl('boot', device);
+    await simctl('bootstatus', device, '-b');
+    await simctl('install', device, app);
+    for (const phase of ['cold-launch', 'relaunch']) {
+      const launched = await simctl('launch', device, identifier);
+      const pid = launched.match(/: (\d+)$/)?.[1];
+      assert.ok(pid, `Missing process id: ${launched}`);
+      for (let tick = 0; tick < 5; tick++) {
+        await Bun.sleep(1000);
+        const processes = await simctl('spawn', device, 'launchctl', 'list');
+        assert.ok(processes.split('\n').some(line => line.startsWith(`${pid}\t`) && line.includes(identifier)), 'Simulator app exited after launch');
+      }
+      const path = resolve(artifacts, `ios-${family}-${phase}.png`);
+      await simctl('io', device, 'screenshot', path);
+      checkScreen(PNG.sync.read(Buffer.from(await Bun.file(path).arrayBuffer())));
+      await simctl('terminate', device, identifier);
     }
-  } finally { await Bun.write(resolve(artifacts, 'ios-launch.log'), log.join('\n')); }
+    await exerciseLauncher(device);
+    console.log(family, 'simulator launcher checks passed');
+  } catch (error) {
+    if (device) await simctl('io', device, 'screenshot', resolve(artifacts, `ios-${family}-failure.png`)).catch(() => {});
+    throw error;
+  } finally {
+    try {
+      if (device) {
+        try { await simctl('shutdown', device); } finally { await simctl('delete', device); }
+      }
+    } finally { await Bun.write(resolve(artifacts, 'ios-launch.log'), log.join('\n')); }
+  }
+}
+
+async function exerciseLauncher(device) {
+  const cwd = await mkdtemp(resolve(artifacts, 'launcher-'));
+  await cp(resolve(root, 'tests/ios'), cwd, { recursive: true });
+  let visits = 0;
+  const server = Bun.serve({
+    hostname: '127.0.0.1', port: 0,
+    fetch(request) {
+      if (new URL(request.url).pathname !== '/mount/') return new Response(null, { status: 404 });
+      const reload = visits++ === 0;
+      return new Response(`<meta name="viewport" content="width=device-width"><button hidden>${reload ? 'Reload fixture' : 'Return from reload'}</button>
+        <script type="module">
+          const host = window.__GARCON_NATIVE__;
+          if (host.titlebar) throw Error();
+          if (window.__TAURI_INTERNALS__) {
+            let denied = false;
+            try { await window.__TAURI_INTERNALS__.invoke('server_choices'); } catch { denied = true; }
+            if (!denied) throw Error();
+          }
+          host.lifecycle.reportReady();
+          const button = document.querySelector('button');
+          button.hidden = false;
+          button.onclick = () => host.${reload ? 'lifecycle.requestReload' : 'requestServerChooser'}();
+        </script>`, { headers: { 'Content-Type': 'text/html' } });
+    },
+  });
+  const stalled = Bun.serve({
+    hostname: '127.0.0.1', port: 0,
+    fetch: () => new Response('<p>Waiting for fixture</p>', { headers: { 'Content-Type': 'text/html' } }),
+  });
+  try {
+    await Bun.write(resolve(cwd, 'Fixture.swift'), `let fixtureURL = "http://127.0.0.1:${server.port}/mount/"
+let stalledURL = "http://127.0.0.1:${stalled.port}/"
+`);
+    for (const cmd of [['xcodegen', 'generate'], ['xcodebuild', 'test', '-project', 'Launcher.xcodeproj',
+      '-scheme', 'Harness', '-destination', `platform=iOS Simulator,id=${device}`, '-parallel-testing-enabled', 'NO']]) {
+      const proc = Bun.spawn(cmd, { cwd, stdout: 'inherit', stderr: 'inherit' });
+      assert.equal(await proc.exited, 0, 'Simulator interaction failed');
+    }
+  } finally {
+    stalled.stop(true);
+    server.stop(true);
+  }
 }
