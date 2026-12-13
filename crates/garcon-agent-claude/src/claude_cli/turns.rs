@@ -96,14 +96,18 @@ impl ClaudeCli {
 
             let retire = || self.wait_for_session_retirement(&session).boxed_local();
             let spawn = || {
-                self.spawn_registered_cli(
-                    &session,
-                    desired_options.clone(),
-                    true,
-                    version,
-                    &execution.proxy,
-                    admission,
-                )
+                async {
+                    let proxy = launch::resolve_launch_proxy(&execution.proxy, admission).await?;
+                    self.spawn_registered_cli(
+                        &session,
+                        desired_options.clone(),
+                        true,
+                        version,
+                        proxy,
+                        admission,
+                    )
+                    .await
+                }
                 .boxed_local()
             };
             configure_claude_session_model(

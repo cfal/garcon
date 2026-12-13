@@ -1,8 +1,23 @@
+use garcon_contract::provider_proxy::ProviderProxyPolicy;
+
 use super::*;
+
+pub(super) async fn resolve_launch_proxy(
+    proxy: &crate::execution::ClaudeLaunchProxy,
+    admission: Option<&dyn garcon_interface::execution::AgentExecutionAdmission>,
+) -> ExecutorResult<ProviderProxyPolicy> {
+    assert_claude_execution_open(admission)?;
+    let signal = admission
+        .map(|admission| admission.signal().clone())
+        .unwrap_or_default();
+    let policy = proxy.resolve(&signal).await?;
+    assert_claude_execution_open(admission)?;
+    Ok(policy)
+}
 
 struct RegisteredLaunch<'a> {
     version: CliVersion,
-    proxy: &'a crate::execution::ClaudeLaunchProxy,
+    proxy: ProviderProxyPolicy,
     admission: Option<&'a dyn garcon_interface::execution::AgentExecutionAdmission>,
 }
 
@@ -32,18 +47,9 @@ impl ClaudeCli {
             prior.as_ref().clone().await?;
         }
         self.retirements.wait(&session.id, &session.chat_id).await?;
-        let proxy = if let Some(launch) = &launch {
+        if let Some(launch) = &launch {
             assert_claude_execution_open(launch.admission)?;
-            let signal = launch
-                .admission
-                .map(|admission| admission.signal().clone())
-                .unwrap_or_default();
-            let proxy = launch.proxy.resolve(&signal).await?;
-            assert_claude_execution_open(launch.admission)?;
-            proxy
-        } else {
-            Default::default()
-        };
+        }
         if self.shutting_down.get()
             || !self
                 .session(&session.id)
@@ -64,7 +70,7 @@ impl ClaudeCli {
             stream_json: true,
             ..Default::default()
         })?;
-        if let Some(RegisteredLaunch { version, .. }) = launch {
+        if let Some(RegisteredLaunch { version, .. }) = &launch {
             let fields = cli_log_fields([
                 ("binary", json!(executable.to_string_lossy())),
                 ("chatId", json!(session.chat_id)),
@@ -88,7 +94,7 @@ impl ClaudeCli {
         )?;
         environment.insert("CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS".into(), "1".into());
         let process = spawn_claude_subprocess(ClaudeProcessOptions {
-            proxy,
+            proxy: launch.map(|launch| launch.proxy).unwrap_or_default(),
             executable,
             arguments: args.into_iter().map(OsString::from).collect(),
             cwd: options.project_path.clone().into(),
@@ -209,7 +215,7 @@ impl ClaudeCli {
         options: ClaudeSessionOptions,
         resume: bool,
         version: CliVersion,
-        proxy: &crate::execution::ClaudeLaunchProxy,
+        proxy: ProviderProxyPolicy,
         admission: Option<&dyn garcon_interface::execution::AgentExecutionAdmission>,
     ) -> ExecutorResult<()> {
         let logger = self.logger.clone();
@@ -261,6 +267,10 @@ impl ClaudeCli {
             return Err("agentSessionId is required when starting a Claude session".into());
         }
 
+        let proxy = resolve_launch_proxy(&execution.proxy, admission).await?;
+        if self.shutting_down.get() {
+            return Err("Claude runtime is shutting down".into());
+        }
         let options = execution.session_options(&agent_session_id);
         let session = Rc::new(ClaudeRunningSession::new(options.clone()));
         session.begin_initialization();
@@ -302,15 +312,8 @@ impl ClaudeCli {
         let mut prepared = None;
         let mut result = async {
             assert_claude_execution_open(admission)?;
-            self.spawn_registered_cli(
-                &session,
-                options,
-                false,
-                version,
-                &execution.proxy,
-                admission,
-            )
-            .await?;
+            self.spawn_registered_cli(&session, options, false, version, proxy, admission)
+                .await?;
             assert_claude_execution_open(admission)?;
             let attachments = prepared.insert(
                 self.prepare_attachments(&execution.command, &execution.images)

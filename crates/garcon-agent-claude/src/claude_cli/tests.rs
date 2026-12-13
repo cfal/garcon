@@ -473,12 +473,16 @@ async fn starts_and_resumes_one_native_process_only_after_execution_admission() 
             let start = tokio::task::spawn_local({
                 let runtime = runtime.clone();
                 let activated = activated.clone();
+                let proxy = proxy.clone();
                 async move {
                     runtime
                         .start_claude_cli_session(ClaudeStartRequest {
                             execution: first,
                             agent_session_id: id.into(),
-                            on_session_activated: Some(Rc::new(move || activated.set(true))),
+                            on_session_activated: Some(Rc::new(move || {
+                                assert_eq!(proxy.0.get(), 1);
+                                activated.set(true);
+                            })),
                         })
                         .await
                 }
