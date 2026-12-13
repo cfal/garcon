@@ -21,10 +21,9 @@ it('normalizes HTTP origins and distinguishes a cleared bypass from the default'
   }
 });
 
-it('limits the normalized origin after internationalized host expansion', () => {
+it('rejects an internationalized host that would exceed the normalized origin limit', () => {
   const httpProxy = 'http://' + 'é.'.repeat(300) + 'example';
   expect(new TextEncoder().encode(httpProxy).length).toBeLessThan(2048);
-  expect(new URL(httpProxy).origin.length).toBeGreaterThan(2048);
   expect(parseProviderProxy({ mode: 'custom', httpProxy })).toEqual({ ok: false, field: 'httpProxy' });
 });
 

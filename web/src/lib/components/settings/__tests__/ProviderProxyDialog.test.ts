@@ -14,24 +14,28 @@ function fixture(): ProxyTarget {
 
 it('keeps the initial draft and owner through invalidation and validates form submissions', async () => {
 	const target = fixture();
-	const view = render(ProviderProxyDialog, { target });
+	const view = render(ProviderProxyDialog, { props: { target } });
 	await fireEvent.click(screen.getByText('Proxy · Custom'));
 	const address = await screen.findByLabelText('Proxy for HTTP destinations');
 	expect((screen.getByLabelText('Bypass (NO_PROXY)') as HTMLInputElement).value).toBe('');
 	await fireEvent.input(address, { target: { value: 'http://invalid/path' } });
 	await fireEvent.submit(address.closest('form')!);
 	expect(target.save).not.toHaveBeenCalled();
-	await view.rerender({ target: { ...fixture(), label: 'Claude · Remote' } });
+	const replacement: ProxyTarget = { ...fixture(), label: 'Claude · Remote', policy: { mode: 'direct' } };
+	await view.rerender({ target: replacement });
+	expect(screen.getByText('Proxy · Direct')).toBeTruthy();
+	expect((address as HTMLInputElement).value).toBe('http://invalid/path');
 	expect(screen.getByText('Claude · Local')).toBeTruthy();
 	await fireEvent.input(address, { target: { value: 'HTTP://NEW:80/' } });
 	await fireEvent.submit(address.closest('form')!);
+	expect(replacement.save).not.toHaveBeenCalled();
 	expect(target.save).toHaveBeenCalledWith({ mode: 'custom', httpProxy: 'http://new', noProxy: '' });
 });
 
 it('hides custom fields for direct and cancels without writing', async () => {
 	const target = fixture();
 	target.policy = { mode: 'direct' };
-	render(ProviderProxyDialog, { target });
+	render(ProviderProxyDialog, { props: { target } });
 	await fireEvent.click(screen.getByText('Proxy · Direct'));
 	await screen.findByText('Cancel');
 	expect(screen.queryByLabelText('Proxy for HTTP destinations')).toBeNull();
@@ -42,7 +46,7 @@ it('hides custom fields for direct and cancels without writing', async () => {
 it('requires reopening after a concurrent edit', async () => {
 	const target = fixture();
 	target.save = vi.fn().mockRejectedValue(new ApiError(409, 'Conflict'));
-	render(ProviderProxyDialog, { target });
+	render(ProviderProxyDialog, { props: { target } });
 	await fireEvent.click(screen.getByText('Proxy · Custom'));
 	await fireEvent.click(await screen.findByText('Save'));
 	expect(await screen.findByText(/Settings changed elsewhere/)).toBeTruthy();
