@@ -75,7 +75,7 @@ once the order or boundary the test checks is no longer required.
 | garcon-agent-antigravity | `antigravity_auth.rs` `refresh_listing`, after the models listing | `defers_listing_eviction_after_an_immediate_cli_refusal` |
 | garcon-agent-claude | `integration.rs` `ClaudeSingleQuery::run` | `cancelled_single_query_does_not_create_a_working_directory` |
 | garcon-agent-amp | `cli.rs`, steer delivery (both hops) | `keeps_a_ready_steering_preparation_from_continuing_in_the_callers_stack` |
-| garcon-agent-factory | `factory_models.rs` `get_catalog` | `retries_catalog_discovery_after_a_missing_binary_fallback_expires` |
+| garcon-agent-factory | `models.rs` `get_catalog` | `retries_catalog_discovery_after_a_missing_binary_fallback_expires` |
 | garcon-agent-opencode | `endpoint_coordinator.rs` `track_protected_native_work` (`await_promise`) | `a_ready_protected_operation_starts_inline_but_settles_after_the_caller` |
 | garcon-agent-opencode | `runtime.rs` `run_request` (`await_promise`) | `a_refused_immediate_deletion_is_retained_after_the_cleanup_yields` |
 | garcon-agent-opencode | `runtime/turns.rs` `run_turn_request` and `runtime/events.rs` `complete_prompt_request`, which wraps it (`await_promise`, nested) | Joint-removal witness: `an_immediately_answered_prompt_completes_after_the_start_returns` fails when both nested `await_promise` calls are removed; removing either alone did not fail this test. |
