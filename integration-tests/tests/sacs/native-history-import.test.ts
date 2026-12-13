@@ -2,6 +2,7 @@ import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import { ANTIGRAVITY_BINARY } from '../../support/scripted-antigravity.js';
 import { readFile, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { parseNativeSessionStatus } from '../../../contract/chat-command-contracts.js';
 import type { ChatMessage } from '../../../contract/chat-types.js';
 import { LedgerFixture, type LedgerRow } from '../../support/ledger-fixture.js';
 import {
@@ -74,6 +75,35 @@ for (const driverFactory of sacsScriptedDriverFactories) {
     });
 
     if (driverFactory.id === 'claude' || driverFactory.id === 'codex') {
+      test('distinguishes a retained session from a cold missing transcript', async () => {
+        const activeDriver = requireDriver(driver, driverFactory.label);
+        await withIntegrationFixture(`${activeDriver.id}-sacs-session-status`, async (fixture) => {
+          try {
+            const { chatId } = await completedChat(fixture, activeDriver, 'SESSION_STATUS');
+            const source = await nativeHistoryImport.prepare(fixture, chatId);
+            const status = () => fixture.client.post<unknown>('/api/v1/chats/native-session-status', { chatId }).then(parseNativeSessionStatus);
+            expect((await status()).availability).toBe('present');
+            const page = await fixture.client.getMessages(chatId);
+            const row = readRows(fixture, chatId, page.transcriptViewId).findLast((entry) => entry.kind === 'session');
+            const path = row?.detail.nativeSession?.value.path;
+            if (typeof path !== 'string') throw new Error('Expected a native transcript path');
+            const original = await readFile(path);
+            await source.remove();
+            expect((await status()).availability).toBe('present');
+            await fixture.restartGarcon({ beforeStart: () => source.remove() });
+            await fixture.client.getMessages(chatId, { purpose: 'activation' });
+            for (let attempt = 0; attempt < 3; attempt++) {
+              expect((await status()).availability).toBe('missing');
+            }
+            await writeFile(path, original);
+            expect((await status()).availability).toBe('present');
+            activeDriver.assertSettled(fixture);
+          } finally {
+            activeDriver.reset();
+          }
+        }, activeDriver.fixtureOptions);
+      }, SACS_TIMEOUT_MS);
+
       test('preserves native fork refusal and explicit handoff consent after cold source loss', async () => {
         const activeDriver = requireDriver(driver, driverFactory.label);
         await withIntegrationFixture(`${activeDriver.id}-sacs-lazy-fork-consent`, async (fixture) => {
@@ -152,6 +182,10 @@ for (const driverFactory of sacsScriptedDriverFactories) {
             expect(fixture.garcon.logs.join('\n')).not.toContain('native session reconciliation');
             const childId = fixture.newChatId();
             await fixture.client.forkChat({ sourceChatId: planted.chatId, chatId: childId });
+            const rediscovered = await fixture.client.post<unknown>('/api/v1/chats/native-session-status', {
+              chatId: planted.chatId,
+            }).then(parseNativeSessionStatus);
+            expect(rediscovered.availability).toBe('present');
             const childBinding = await readRegistrySessionBinding(fixture, childId);
             expect(childBinding.agentSessionId).not.toBe(binding.agentSessionId);
             expect(childBinding.nativeSession).not.toBeNull();

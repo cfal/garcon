@@ -50,6 +50,7 @@ pub mod handoff_commands;
 pub mod integration_chat_reference;
 pub mod listener_dispatch;
 pub mod model_catalog_cache;
+pub mod native_session_status;
 pub mod preamble_selection;
 pub mod producer_bindings;
 pub mod project_admission;

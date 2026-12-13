@@ -196,6 +196,14 @@ impl AgentHandoffService {
         self.tasks.wait().await;
     }
 
+    pub(crate) async fn resolve_selection(
+        &self,
+        input: ResolveHandoffTarget<'_>,
+        selection: crate::agent_handoff_target::Selection,
+    ) -> ExecutionOperationResult<ResolvedAgentHandoffTarget> {
+        self.deps.resolver.resolve_selection(input, selection).await
+    }
+
     pub async fn resolve_target(
         &self,
         input: ResolveHandoffTarget<'_>,

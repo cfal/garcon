@@ -1,7 +1,7 @@
 import { isPermissionMode, isThinkingMode, type PermissionMode, type ThinkingMode } from './chat-modes.js';
 import { parseAgentSettingsEnvelope, type AgentSettingsEnvelope } from './agent-integration.js';
 import type { ApiProtocol } from './api-providers.js';
-import type { AgentHandoffCommandRequest, AgentHandoffRequest } from './chat-command-contracts.js';
+import type { NativeSessionStatus, AgentHandoffCommandRequest, AgentHandoffRequest } from './chat-command-contracts.js';
 import { parseExecutorId } from './executors.js';
 import {
   CommandRequestValidationError,
@@ -12,6 +12,27 @@ import {
   requiredCommandCorrelationId,
   requiredString,
 } from './command-request-validation.js';
+
+export function parseNativeSessionStatus(value: unknown): NativeSessionStatus {
+  const { availability, binding } = requestRecord(value);
+  if (availability !== 'present' && availability !== 'missing' && availability !== 'unknown') {
+    throw new TypeError('Invalid native session availability');
+  }
+  if (binding === null && availability === 'unknown') return { availability, binding };
+  const record = requestRecord(binding);
+  const ordinal = record.sessionOrdinal;
+  if (typeof ordinal !== 'number' || !Number.isSafeInteger(ordinal) || ordinal < 1) {
+    throw new TypeError('Invalid session ordinal');
+  }
+  return {
+    availability,
+    binding: {
+      agentOwnershipEpoch: requiredString(record, 'agentOwnershipEpoch'),
+      transcriptViewId: requiredString(record, 'transcriptViewId'),
+      sessionOrdinal: ordinal,
+    },
+  };
+}
 
 export function parseAgentHandoffCommandRequest(value: unknown): AgentHandoffCommandRequest {
   const body = requestRecord(value);

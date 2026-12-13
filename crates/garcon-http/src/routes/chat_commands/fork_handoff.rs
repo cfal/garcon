@@ -38,10 +38,20 @@ enum Command {
     Fork,
     ForkRun,
     Continue,
+    Status,
+    Fresh,
     Handoff,
 }
 
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct StatusRequest {
+    chat_id: ChatId,
+}
+
 enum Input {
+    Status(StatusRequest),
+    Fresh(garcon_execution::handoff_commands::FreshSessionRequest),
     Fork(ForkChatCommandRequest),
     ForkRun(ForkRunCommandRequest),
     Continue(SelfHandoffRunCommandRequest),
@@ -55,6 +65,8 @@ impl Input {
     ) -> Result<Self, Box<dyn Error>> {
         let code = ErrorCode::VALIDATION_FAILED.as_str();
         Ok(match command {
+            Command::Fresh => Self::Fresh(read_json_request(request, code).await?),
+            Command::Status => Self::Status(read_json_request(request, code).await?),
             Command::Fork => Self::Fork(read_json_request(request, code).await?),
             Command::ForkRun => Self::ForkRun(read_json_request(request, code).await?),
             Command::Continue => Self::Continue(read_json_request(request, code).await?),
@@ -65,6 +77,8 @@ impl Input {
 
 pub fn create_fork_handoff_routes(commands: ForkHandoffRoutes) -> RouteMap<Route> {
     [
+        ("/api/v1/chats/native-session-status", Command::Status),
+        ("/api/v1/chats/fresh-session", Command::Fresh),
         ("/api/v1/chats/fork", Command::Fork),
         ("/api/v1/chats/fork-run", Command::ForkRun),
         ("/api/v1/chats/handoff-run", Command::Continue),
@@ -104,6 +118,27 @@ pub fn create_fork_handoff_routes(commands: ForkHandoffRoutes) -> RouteMap<Route
                             context.assert_current()?;
                             accepted(commands.continuation.submit(input).await?)
                         }
+                        Input::Status(input) => {
+                            context.assert_current()?;
+                            let result = commands
+                                .handoff
+                                .session_status(input.chat_id, signal)
+                                .await?;
+                            Ok(json_response(StatusCode::OK, &result)?)
+                        }
+                        Input::Fresh(input) => {
+                            body.disable_idle_timeout();
+                            context.assert_current()?;
+                            let result = commands.handoff.fresh_session(input, signal).await?;
+                            Ok(json_response(
+                                StatusCode::OK,
+                                &HandoffChat {
+                                    success: result.success,
+                                    chat_id: result.chat_id,
+                                    chat: ProjectedChatListEntry(result.chat),
+                                },
+                            )?)
+                        }
                         Input::Handoff(input) => {
                             body.disable_idle_timeout();
                             context.assert_current()?;
@@ -133,7 +168,7 @@ pub fn create_fork_handoff_routes(commands: ForkHandoffRoutes) -> RouteMap<Route
 
 fn command_error_response(command: Command, error: &(dyn Error + 'static)) -> RouteResult {
     match command {
-        Command::Handoff => command_error_with_control(error),
+        Command::Handoff | Command::Fresh => command_error_with_control(error),
         _ => command_error(error),
     }
 }

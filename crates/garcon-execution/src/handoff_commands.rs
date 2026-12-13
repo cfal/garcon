@@ -6,9 +6,9 @@ use garcon_base::keyed_lock::LockAborted;
 use garcon_chats::agent_ownership_journal_format::AgentHandoffIntent;
 use garcon_contract::{
     chat_command_contracts::{
-        AgentHandoffCommandRequest, AgentHandoffCommandResponse, AgentRunCommandRequest,
-        AgentTurnAcknowledgement, AgentTurnCommandResponse, CommandStatus,
-        PermissionFallbackPolicy,
+        AgentHandoffCommandRequest, AgentHandoffCommandResponse, AgentHandoffRequest,
+        AgentHandoffTarget, AgentRunCommandRequest, AgentTurnAcknowledgement,
+        AgentTurnCommandResponse, CommandStatus, PermissionFallbackPolicy,
     },
     chat_id::ChatId,
     error_codes::ErrorCode,
@@ -25,7 +25,7 @@ use crate::{
     agent_handoff_service::{
         AgentHandoffService, DecideHandoffWork, HandoffDecisionGuard, HandoffPreparationInput,
     },
-    agent_handoff_target::ResolveHandoffTarget,
+    agent_handoff_target::{ResolveHandoffTarget, Selection},
     agent_run_command_input::{agent_run_command_payload, run_exclusions},
     attachment_admission::{
         AttachmentSupportInput, CatalogCapabilities, assert_attachments_supported,
@@ -40,11 +40,45 @@ use crate::{
         QuestionReplyInput, assert_content, assert_question_reply, idempotency_conflict,
         require_message_id, require_request_id, validation,
     },
+    native_session_status::SessionBinding,
     session_commands::{ScheduleAcceptedHttpRun, SessionCommands, with_current_execution_control},
     session_types::RunAgentTurnOptions,
     turn_identity::TurnCommandType,
     types::{ChatExecutionCommands, DirectInputPreparationContext, ExecutionOperationResult},
 };
+
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct FreshSessionRequest {
+    chat_id: ChatId,
+    client_request_id: String,
+    binding: SessionBinding,
+}
+
+enum SelectionRequest {
+    Switch(Box<AgentHandoffRequest>),
+    Fresh(SessionBinding),
+}
+
+fn fresh_handoff(
+    source: &garcon_chats::registry_contracts::ChatRegistryEntry,
+) -> AgentHandoffRequest {
+    AgentHandoffRequest {
+        expected_agent_ownership_epoch: source.agent_ownership_epoch.clone(),
+        target: AgentHandoffTarget {
+            executor_id: source.executor_id.as_option().cloned(),
+            project_path: Some(source.project_path.clone()),
+            agent_id: source.agent_id.clone(),
+            model: source.model.clone(),
+            api_provider_id: source.api_provider_id.clone().into(),
+            model_endpoint_id: source.model_endpoint_id.clone().into(),
+            model_protocol: source.model_protocol.into(),
+            permission_mode: Some(source.permission_mode),
+            thinking_mode: Some(source.thinking_mode),
+            agent_settings: source.agent_settings_by_id.get(&source.agent_id).cloned(),
+        },
+    }
+}
 
 pub struct HandoffCommands {
     pub session: Rc<SessionCommands>,
@@ -54,36 +88,67 @@ pub struct HandoffCommands {
 }
 
 impl HandoffCommands {
+    pub async fn fresh_session(
+        self: &Rc<Self>,
+        input: FreshSessionRequest,
+        signal: CancellationToken,
+    ) -> ExecutionOperationResult<AgentHandoffCommandResponse> {
+        self.select(
+            input.chat_id,
+            input.client_request_id,
+            SelectionRequest::Fresh(input.binding),
+            signal,
+        )
+        .await
+    }
+
     pub async fn submit_selection(
         self: &Rc<Self>,
         input: AgentHandoffCommandRequest,
         signal: CancellationToken,
     ) -> ExecutionOperationResult<AgentHandoffCommandResponse> {
-        require_request_id(&input.client_request_id)?;
+        self.select(
+            input.chat_id,
+            input.client_request_id,
+            SelectionRequest::Switch(Box::new(input.handoff)),
+            signal,
+        )
+        .await
+    }
+
+    async fn select(
+        self: &Rc<Self>,
+        chat_id: ChatId,
+        client_request_id: String,
+        request: SelectionRequest,
+        signal: CancellationToken,
+    ) -> ExecutionOperationResult<AgentHandoffCommandResponse> {
+        require_request_id(&client_request_id)?;
         let this = self.clone();
         self.session
             .support
-            .with_chat_mutation_lock(input.chat_id.clone(), move |deadline| async move {
-                this.submit_selection_locked(input, signal, deadline).await
+            .with_chat_mutation_lock(chat_id.clone(), move |deadline| async move {
+                this.submit_selection_locked(chat_id, client_request_id, request, signal, deadline)
+                    .await
             })
             .await
     }
 
     async fn submit_selection_locked(
         &self,
-        input: AgentHandoffCommandRequest,
+        chat_id: ChatId,
+        client_request_id: String,
+        request: SelectionRequest,
         signal: CancellationToken,
         deadline: f64,
     ) -> ExecutionOperationResult<AgentHandoffCommandResponse> {
-        let chat = &input.chat_id;
+        let chat = &chat_id;
         let queue = self.coordinator.as_ref();
         let check = || TranscriptReadSignal::new(&signal).check();
         let mut reservation = None;
         let result = async {
             check()?;
-            let source = self.session.support.chats.get_chat(chat).ok_or_else(|| {
-                validation(ErrorCode::SESSION_NOT_FOUND, "Session not found", 404)
-            })?;
+            self.session.support.require_chat(chat)?;
             let ledger_key = self.session.transcripts.capture_chat_key(chat)?;
             reservation = Some(queue.reserve_transcript_snapshot(chat)?);
             assert_agent_handoff_idle(&queue.read_chat_execution_control(chat).await?, false)?;
@@ -93,20 +158,40 @@ impl HandoffCommands {
                 .adoption
                 .ensure(&ledger_key, read_signal)
                 .await?;
+            let source = self.session.support.chats.get_chat(chat).ok_or_else(|| {
+                validation(ErrorCode::SESSION_NOT_FOUND, "Session not found", 404)
+            })?;
+            let (handoff, selection) = match request {
+                SelectionRequest::Switch(handoff) => (*handoff, Selection::Switch),
+                SelectionRequest::Fresh(binding) => {
+                    if self.binding(chat)?.as_ref() != Some(&binding) {
+                        return Err(validation(
+                            ErrorCode::STALE_CHAT_OWNERSHIP,
+                            "The session has changed.",
+                            409,
+                        )
+                        .into());
+                    }
+                    (fresh_handoff(&source), Selection::Fresh)
+                }
+            };
             let target = self
                 .service
-                .resolve_target(ResolveHandoffTarget {
-                    chat: &source,
-                    handoff: &input.handoff,
-                    require_explicit_bypass: false,
-                    deadline,
-                    signal: Some(&signal),
-                })
+                .resolve_selection(
+                    ResolveHandoffTarget {
+                        chat: &source,
+                        handoff: &handoff,
+                        require_explicit_bypass: false,
+                        deadline,
+                        signal: Some(&signal),
+                    },
+                    selection,
+                )
                 .await?;
             let preparation = self.service.create_preparation(HandoffPreparationInput {
                 chat_id: chat.to_string(),
-                client_request_id: input.client_request_id,
-                handoff: input.handoff,
+                client_request_id,
+                handoff,
                 source,
                 target,
                 command: None,
