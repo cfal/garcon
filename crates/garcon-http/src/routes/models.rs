@@ -1,10 +1,7 @@
 use std::rc::Rc;
 
 use async_trait::async_trait;
-use garcon_base::{
-    domain_error::DomainError, executor_disconnect::as_agent_integration_error,
-    http_body::fetch_header_value,
-};
+use garcon_base::{domain_error::DomainError, http_body::fetch_header_value};
 use garcon_contract::{
     agent_auth::LOGIN_INSTANCE_QUERY,
     agents::{AgentCatalog, AgentCatalogEntry},
@@ -21,6 +18,7 @@ use garcon_execution::{
     },
     types::ExecutionOperationResult,
 };
+use garcon_interface::errors::executor_disconnect::as_agent_integration_error;
 use garcon_interface::{
     errors::AgentIntegrationErrorCode, model_discovery_error::ModelDiscoveryUnavailableError,
 };

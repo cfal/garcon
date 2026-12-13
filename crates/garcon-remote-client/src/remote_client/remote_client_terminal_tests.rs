@@ -1,6 +1,5 @@
 use std::{cell::RefCell, rc::Rc};
 
-use garcon_base::executor_disconnect::as_agent_call_error;
 use garcon_contract::{
     terminal::{
         TerminalAttachIntent, TerminalCreateRequest, TerminalErrorCode,
@@ -8,6 +7,7 @@ use garcon_contract::{
     },
     terminal_error::TerminalError,
 };
+use garcon_interface::errors::executor_disconnect::as_agent_call_error;
 use garcon_interface::{
     errors::AgentDeliveryOutcome,
     resources::ExecutorResult,

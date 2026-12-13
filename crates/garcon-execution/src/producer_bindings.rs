@@ -14,10 +14,12 @@ use garcon_base::subscription::Subscription;
 use futures::future::{LocalBoxFuture, pending};
 use garcon_base::performance_clock::performance_now_ms;
 use garcon_base::{
-    executor_disconnect::{ExecutorSessionLostError, reconnect_timed_out},
     keyed_lock::LockAborted,
     log::create_logger,
     panic_containment::{PanicReport, contain_future, contain_sync, spawn_contained},
+};
+use garcon_interface::errors::executor_disconnect::{
+    ExecutorSessionLostError, reconnect_timed_out,
 };
 use garcon_interface::{
     errors::{AgentCallError, AgentIntegrationError},

@@ -143,6 +143,109 @@ async fn paginated_point_forks_through_the_named_turn_or_refuses_an_unsettled_po
 }
 
 #[tokio::test]
+async fn exit_during_rejected_fork_unsubscribe_cannot_spawn_an_unowned_server() {
+    LocalSet::new()
+        .run_until(async {
+            let fixture = Fixture::new(FIXTURE);
+            let client = CodexAppServerClient::new(fixture.options("fork-exit-unsubscribe"));
+            let (initialize_again, second_initialize) = oneshot::channel();
+            let initialize_again = Cell::new(Some(initialize_again));
+            let exits = Rc::new(RefCell::new(Vec::new()));
+            let _events = client.on_event(Rc::new({
+                let exits = exits.clone();
+                move |event| {
+                    match event {
+                        CodexAppServerEvent::Exit(exit) => exits.borrow_mut().push(*exit),
+                        CodexAppServerEvent::Notification(note)
+                            if note.method == "synthetic/secondInitialize" =>
+                        {
+                            if let Some(signal) = initialize_again.take() {
+                                let _ = signal.send(());
+                            }
+                        }
+                        _ => {}
+                    }
+                    Ok(())
+                }
+            }));
+            let runtime = CodexAppServerRuntime::new(CodexAppServerRuntimeOptions::new(
+                Rc::new({
+                    let client = client.clone();
+                    move |_, _| Ok(client.clone())
+                }),
+                Rc::new(|| "synthetic-occurrence".into()),
+            ));
+            let bound = Duration::from_secs(5);
+            let mut fork = std::pin::pin!(runtime.fork_session(
+                ThreadForkSource {
+                    agent_session_id: "source-thread".into(),
+                    native_path: None,
+                    model: Some("synthetic-model".into()),
+                    speed: Some(CodexSpeed::Fast),
+                    project_path: "/synthetic".into(),
+                    codex_config: None,
+                    last_turn_id: None,
+                    model_provider: None,
+                },
+                None,
+            ));
+            let observed = tokio::time::timeout(bound, async {
+                tokio::select! {
+                    outcome = &mut fork => Some(outcome),
+                    started = second_initialize => {
+                        started.unwrap();
+                        None
+                    }
+                }
+            })
+            .await;
+            let stopped = tokio::time::timeout(bound, runtime.shutdown()).await;
+            let exits_at_stop = exits.borrow().clone();
+            tokio::time::timeout(bound, client.shutdown())
+                .await
+                .unwrap()
+                .unwrap();
+            let outcome =
+                match observed.expect("fork neither refused nor reached a second initialize") {
+                    Some(outcome) => outcome,
+                    None => tokio::time::timeout(bound, &mut fork).await.unwrap(),
+                };
+            stopped.unwrap().unwrap();
+            let frames = fixture.frames();
+            assert_eq!(
+                frames
+                    .iter()
+                    .filter(|frame| frame.get("argv").is_some())
+                    .count(),
+                1,
+                "the rejected fork tried to spawn outside runtime custody",
+            );
+            assert_eq!(exits_at_stop, [CodexAppServerExit::Exited(8)]);
+            assert_eq!(
+                frames
+                    .iter()
+                    .filter_map(|frame| frame["method"].as_str())
+                    .collect::<Vec<_>>(),
+                [
+                    "initialize",
+                    "initialized",
+                    "thread/fork",
+                    "thread/unsubscribe"
+                ],
+            );
+            assert_eq!(
+                outcome
+                    .unwrap_err()
+                    .downcast::<AgentIntegrationError>()
+                    .unwrap()
+                    .code,
+                AgentIntegrationErrorCode::INVALID_SETTINGS,
+            );
+        })
+        .await;
+}
+
+#[tokio::test]
 async fn fork_registers_its_client_before_yielding() {
     LocalSet::new()
         .run_until(async {

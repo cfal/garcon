@@ -12,7 +12,7 @@ use garcon_chats::{
 };
 use garcon_contract::{
     agent_integration::AgentSettingsEnvelope,
-    chat_command_contracts::parse_agent_handoff_command_request,
+    chat_command_contracts::AgentHandoffCommandRequest,
     chat_id::parse_chat_id,
     chat_modes::{PermissionMode, ThinkingMode},
     chat_types::{AssistantMessage, ChatMessage, UserMessage},
@@ -442,7 +442,7 @@ fn target() -> ResolvedAgentHandoffTarget {
 }
 
 fn managed_preparation(service: &Rc<AgentHandoffService>) -> HandoffPreparation {
-    let request = parse_agent_handoff_command_request(&json!({
+    let request: AgentHandoffCommandRequest = serde_json::from_value(json!({
         "chatId": CHAT, "clientRequestId": "fixture",
         "handoff": {
             "target": {"agentId": "codex", "executorId": EXECUTOR, "projectPath": "/target", "model": "target-model"},
@@ -1316,7 +1316,7 @@ async fn rejects_a_resumed_request_whose_target_differs_from_the_durable_decisio
             let dir = tempfile::tempdir().unwrap();
             let (service, runtime) = service(dir.path()).await;
             let intent = decide(&service).await;
-            let request = parse_agent_handoff_command_request(&json!({
+            let request: AgentHandoffCommandRequest = serde_json::from_value(json!({
                 "chatId": CHAT,
                 "clientRequestId": "fixture",
                 "handoff": {

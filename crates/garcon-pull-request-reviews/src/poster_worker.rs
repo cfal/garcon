@@ -7,7 +7,6 @@ use std::{
 
 use garcon_base::{
     errors::{ErrorInput, abort_error, error_message, is_abort_error},
-    executor_disconnect::as_agent_call_error,
     log::{Logger, create_logger},
 };
 use garcon_contract::{
@@ -25,6 +24,7 @@ use garcon_contract::{
         pull_request_review_marker_prefix,
     },
 };
+use garcon_interface::errors::executor_disconnect::as_agent_call_error;
 use garcon_interface::{
     errors::AgentDeliveryOutcome, git::ExecutionGhService, resources::ExecutorResult,
 };

@@ -2,8 +2,9 @@ use crate::{remote_fault_test, support::remote_faults};
 
 use std::{cell::RefCell, rc::Rc};
 
-use garcon_base::{executor_disconnect::as_agent_call_error, subscription::Subscription};
+use garcon_base::subscription::Subscription;
 use garcon_contract::chat_command_contracts::PermissionDecisionPayload;
+use garcon_interface::errors::executor_disconnect::as_agent_call_error;
 use garcon_interface::{
     errors::AgentDeliveryOutcome,
     execution_runtime::ExecutorAvailability,

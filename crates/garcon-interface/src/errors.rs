@@ -4,6 +4,8 @@ use std::ops::Deref;
 use garcon_contract::json::{JsonObject, JsonValue};
 use garcon_js::json::Opaque;
 
+pub mod executor_disconnect;
+
 pub const AGENT_INTEGRATION_ERROR_CODES: &[AgentIntegrationErrorCode] = &[
     AgentIntegrationErrorCode::AUTH_REQUIRED,
     AgentIntegrationErrorCode::AUTH_LOGIN_SESSION_MISMATCH,

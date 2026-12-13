@@ -5,7 +5,6 @@ use garcon_contract::{
         optional_agent_handoff_request, optional_agent_settings, optional_api_protocol,
         optional_permission_mode, optional_thinking_mode, required_agent_settings,
     },
-    chat_fork_command_parsing::parse_handoff_fork_consent,
 };
 use serde::Serialize;
 use serde_json::{Value, json};
@@ -61,18 +60,6 @@ fn main_dispatch(function: &str, args: &[Value]) -> Result<Value, CaseError> {
         "parseStartChatCommandRequest" => {
             wire(parse_start_chat_command_request(&input).map_err(thrown)?)
         }
-        "parseAgentHandoffCommandRequest" => {
-            wire(parse_agent_handoff_command_request(&input).map_err(thrown)?)
-        }
-        "parseForkChatCommandRequest" => {
-            wire(parse_fork_chat_command_request(&input).map_err(thrown)?)
-        }
-        "parseDeleteChatCommandRequest" => {
-            wire(parse_delete_chat_command_request(&input).map_err(thrown)?)
-        }
-        "parseForkRunCommandRequest" => {
-            wire(parse_fork_run_command_request(&input).map_err(thrown)?)
-        }
         "normalizeAskUserQuestionDecisionResponse" => {
             wire(normalize_ask_user_question_decision_response(&input))
         }
@@ -105,10 +92,6 @@ fn chat_execution_command_cases_match() {
             let value = input.as_deref();
             let field = || string(function, args.get(1));
             Ok(match function {
-                "parseAgentHandoffCommandRequest" => wire(
-                    parse_agent_handoff_command_request(value.unwrap_or(&Value::Null))
-                        .map_err(thrown)?,
-                ),
                 "optionalAgentHandoffRequest" => {
                     optional(optional_agent_handoff_request(value).map_err(thrown)?)
                 }
@@ -138,35 +121,6 @@ fn chat_execution_command_cases_match() {
 }
 
 #[test]
-fn chat_fork_command_cases_match() {
-    recorded_cases(
-        concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/tests/cases/common/chat-fork-command-parsing"
-        ),
-        "contract/chat-fork-command-parsing.ts",
-        |function, args| {
-            let input = unknown(function, args.first())?;
-            Ok(match function {
-                "parseForkChatCommandRequest" => {
-                    wire(parse_fork_chat_command_request(&input).map_err(thrown)?)
-                }
-                "parseDeleteChatCommandRequest" => {
-                    wire(parse_delete_chat_command_request(&input).map_err(thrown)?)
-                }
-                "parseHandoffForkConsent" => {
-                    let body = input
-                        .as_object()
-                        .ok_or_else(|| CaseError::unhandled(function))?;
-                    optional(parse_handoff_fork_consent(body).map_err(thrown)?)
-                }
-                _ => return Err(CaseError::unhandled(function)),
-            })
-        },
-    );
-}
-
-#[test]
 fn wire_matches_bun_parser_field_order_and_permission_response_json() {
     let fixtures =
         garcon_js::json::parse(include_str!("../fixtures/chat-command-wire.json")).unwrap();
@@ -179,8 +133,12 @@ fn wire_matches_bun_parser_field_order_and_permission_response_json() {
             1 => serde_json::to_string(
                 &serde_json::from_value::<AgentRunCommandRequest>(input.clone()).unwrap(),
             ),
-            2 => serde_json::to_string(&parse_agent_handoff_command_request(&input).unwrap()),
-            3 => serde_json::to_string(&parse_fork_chat_command_request(&input).unwrap()),
+            2 => serde_json::to_string(
+                &serde_json::from_value::<AgentHandoffCommandRequest>(input.clone()).unwrap(),
+            ),
+            3 => serde_json::to_string(
+                &serde_json::from_value::<ForkChatCommandRequest>(input.clone()).unwrap(),
+            ),
             4 => serde_json::to_string(
                 &serde_json::from_value::<QueueEntryMoveCommandRequest>(input.clone()).unwrap(),
             ),

@@ -441,6 +441,7 @@ impl CodexAppServerRuntime {
             return Err("Codex app-server runtime is shut down".into());
         }
         let client = (self.0.create_client)(build_codex_env(env, config), config)?;
+        client.retire_on_confirmed_exit();
         let replaced = self.0.clients.borrow_mut().insert(
             client.identity(),
             ManagedClient {

@@ -1,11 +1,11 @@
 use std::{cell::Cell, rc::Rc, time::Duration};
 
-use garcon_base::executor_disconnect::as_agent_call_error;
 use garcon_contract::{
     git::{ProjectOptions, PushOptions},
     git_error::{GitServiceError, GitServiceErrorCode},
     git_execution::GIT_OPERATION_TIMEOUT_MS,
 };
+use garcon_interface::errors::executor_disconnect::as_agent_call_error;
 use garcon_interface::{
     errors::{AgentDeliveryOutcome, AgentIntegrationErrorCode},
     execution_runtime::ExecutorServices,

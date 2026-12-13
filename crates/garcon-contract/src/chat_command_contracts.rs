@@ -1,27 +1,24 @@
 mod control_requests;
+mod fork_requests;
 mod project_path_request;
 mod queue_entry_requests;
+mod request_fields;
 mod responses;
 mod run_requests;
 pub use responses::*;
 
 use std::collections::HashSet;
 
-use garcon_js::{
-    OptionalNullable, is_safe_integer,
-    json::{Opaque, as_number},
-    trim,
-};
+use garcon_js::{OptionalNullable, json::Opaque, trim};
 use serde::{Deserialize, Deserializer, Serialize, de::Error};
 use serde_json::{Map, Value};
 
 use crate::chat_execution_command_parsing::{
-    nullable_string, optional_agent_settings, optional_api_protocol, required_agent_settings,
+    nullable_string, optional_api_protocol, required_agent_settings,
 };
-use crate::chat_fork_command_parsing::parse_handoff_fork_consent;
 use crate::command_request_validation::{
-    optional_chat_id, optional_string, request_record, required_chat_id,
-    required_command_correlation_id, required_content, required_string,
+    optional_chat_id, request_record, required_chat_id, required_command_correlation_id,
+    required_content, required_string,
 };
 use crate::{
     agent_integration::AgentSettingsEnvelope,
@@ -45,10 +42,6 @@ pub use crate::ask_user_question_response::{
     ASK_USER_QUESTION_MAX_ANSWERS, ASK_USER_QUESTION_MAX_SELECTED_OPTIONS,
     AskUserQuestionAnswerPayload, AskUserQuestionDecisionResponse,
     normalize_ask_user_question_decision_response,
-};
-pub use crate::chat_execution_command_parsing::parse_agent_handoff_command_request;
-pub use crate::chat_fork_command_parsing::{
-    parse_delete_chat_command_request, parse_fork_chat_command_request,
 };
 pub use crate::command_request_validation::{
     COMMAND_CORRELATION_ID_MAX_BYTES, CommandRequestValidationError, QUEUE_ENTRY_ID_MAX_BYTES,
@@ -77,8 +70,8 @@ pub fn records_startup_preferences(origin: ChatStartOrigin) -> bool {
     origin == ChatStartOrigin::Interactive
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", try_from = "fork_requests::ForkChatBody")]
 pub struct ForkChatCommandRequest {
     pub source_chat_id: ChatId,
     pub chat_id: ChatId,
@@ -92,8 +85,8 @@ pub struct ForkChatCommandRequest {
     pub client_request_id: Option<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", from = "fork_requests::DeleteChatBody")]
 pub struct DeleteChatCommandRequest {
     pub chat_id: ChatId,
 }
@@ -213,23 +206,26 @@ pub struct AgentHandoffTarget {
     pub agent_settings: Option<AgentSettingsEnvelope>,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(
+    rename_all = "camelCase",
+    try_from = "crate::request_json::RequestJson"
+)]
 pub struct AgentHandoffRequest {
     pub target: AgentHandoffTarget,
     pub expected_agent_ownership_epoch: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", from = "fork_requests::AgentHandoffBody")]
 pub struct AgentHandoffCommandRequest {
     pub chat_id: ChatId,
     pub client_request_id: String,
     pub handoff: AgentHandoffRequest,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", try_from = "fork_requests::ForkRunBody")]
 pub struct ForkRunCommandRequest {
     pub client_request_id: String,
     pub client_message_id: String,
@@ -557,35 +553,6 @@ fn optional_ordered_preamble_ids(
     Ok(Some(result))
 }
 
-pub fn parse_fork_run_command_request(
-    value: &Value,
-) -> Result<ForkRunCommandRequest, ValidationError> {
-    let body = request_record(value)?;
-    reject_question_reply(body)?;
-    let images = optional_images(body.get("images"))?;
-    let agent_settings = optional_agent_settings(body.get("agentSettings"), "agentSettings")?;
-    let model = optional_string(body, "model", true)?.map(str::to_owned);
-    let allow_handoff_fork = parse_handoff_fork_consent(body)?;
-    Ok(ForkRunCommandRequest {
-        client_request_id: required_command_correlation_id(body, "clientRequestId")?.to_owned(),
-        client_message_id: required_command_correlation_id(body, "clientMessageId")?.to_owned(),
-        source_chat_id: required_chat_id(body, "sourceChatId")?,
-        chat_id: required_chat_id(body, "chatId")?,
-        command: content_or_images(body, "command", images.as_deref())?.to_owned(),
-        allow_handoff_fork,
-        images,
-        permission_mode: body
-            .get("permissionMode")
-            .map(|value| normalize_permission_mode(value, DEFAULT_PERMISSION_MODE)),
-        thinking_mode: body
-            .get("thinkingMode")
-            .map(|value| normalize_thinking_mode(value, DEFAULT_THINKING_MODE)),
-        agent_settings,
-        model,
-        routing: routing_overrides(body)?,
-    })
-}
-
 fn routing_overrides(
     body: &Map<String, Value>,
 ) -> Result<CommandRoutingOverrides, ValidationError> {
@@ -598,11 +565,6 @@ fn routing_overrides(
 
 fn property<'a>(body: &'a Map<String, Value>, name: &str) -> &'a Value {
     body.get(name).unwrap_or(&Value::Null)
-}
-
-pub(crate) fn safe_integer(value: Option<&Value>, min: u64) -> Option<u64> {
-    let number = value.and_then(as_number)?;
-    (is_safe_integer(number) && number >= min as f64).then_some(number as u64)
 }
 
 fn content_or_images<'a>(

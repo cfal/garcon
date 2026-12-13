@@ -69,7 +69,7 @@ pub(crate) type PreambleBoundaryFact = (String, String, u64, Option<i64>);
 pub(crate) type ActivityMarker = (u64, Option<String>);
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct LookupFacts {
+pub(crate) struct LookupFacts {
     pub(crate) submissions: BTreeSet<Submission>,
     pub(crate) sessions: BTreeSet<u64>,
     pub(crate) ticket_outcomes: BTreeSet<TicketOutcome>,

@@ -27,6 +27,10 @@ for await (const line of input) {
   const { id, method, params } = JSON.parse(line);
   switch (method) {
     case 'initialize':
+      if (mode === 'fork-exit-unsubscribe' && id !== 1) {
+        write({ method: 'synthetic/secondInitialize' });
+        break;
+      }
       if (mode === 'retry' && id === 1) {
         write({ id, error: { code: -32603, message: 'Synthetic initialization failure' } });
         break;
@@ -136,6 +140,7 @@ for await (const line of input) {
       break;
     case 'thread/unsubscribe':
     case 'thread/archive':
+      if (method === 'thread/unsubscribe' && mode === 'fork-exit-unsubscribe') process.exit(8);
       write({ id, result: {} });
       break;
     case 'thread/compact/start': {

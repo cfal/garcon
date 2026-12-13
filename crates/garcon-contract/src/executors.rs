@@ -1,7 +1,7 @@
 use std::sync::LazyLock;
 
 use regex::Regex;
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{Map, Value};
 
 use garcon_js::{trim, utf16};
@@ -130,15 +130,11 @@ pub struct ExecutorSnapshot {
     pub executor_services: ExecutorServices,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(tag = "direction", rename_all = "kebab-case")]
 pub enum ExecutorConnectionTarget {
     ExecutorConnects {
-        #[serde(
-            rename = "advertisedUrl",
-            default,
-            skip_serializing_if = "Option::is_none"
-        )]
+        #[serde(rename = "advertisedUrl", skip_serializing_if = "Option::is_none")]
         advertised_url: Option<String>,
     },
     ControllerConnects {
@@ -148,45 +144,247 @@ pub enum ExecutorConnectionTarget {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", try_from = "CreateExecutorBody")]
 pub struct CreateExecutorRequest {
     pub label: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub allow_executor_management: Option<bool>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub allow_controller_cli: Option<bool>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub no_tls: Option<bool>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub allow_unverified_tls: Option<bool>,
     #[serde(flatten)]
     pub target: ExecutorConnectionTarget,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", try_from = "UpdateExecutorBody")]
 pub struct UpdateExecutorRequest {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub allow_executor_management: Option<bool>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub label: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub enabled: Option<bool>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub allow_controller_cli: Option<bool>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub connection: Option<ExecutorConnectionUpdate>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", try_from = "ExecutorConnectionUpdateBody")]
 pub struct ExecutorConnectionUpdate {
     pub direction: ExecutorDirection,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub connection_url: Option<String>,
     pub no_tls: bool,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub allow_unverified_tls: Option<bool>,
+}
+
+const INVALID_LABEL: &str = "label must be non-blank text of at most 100 UTF-16 code units";
+const INVALID_CONNECTION_URL: &str =
+    "a connection URL must be non-empty text of at most 4096 UTF-16 code units";
+const UNVERIFIED_TLS_WITHOUT_DIALING_CONTROLLER: &str =
+    "allowUnverifiedTls applies only when the controller connects";
+const CONNECTION_URL_WITHOUT_DIALING_CONTROLLER: &str =
+    "connectionUrl applies only when the controller connects";
+const DIALING_CONTROLLER_WITHOUT_CONNECTION_URL: &str =
+    "connectionUrl is required when the controller connects";
+const ADVERTISED_URL_WITHOUT_LISTENING_CONTROLLER: &str =
+    "advertisedUrl applies only when the executor connects";
+const EMPTY_UPDATE: &str = "an executor update must change at least one field";
+
+#[derive(Debug, PartialEq, Eq, thiserror::Error)]
+#[error("{0}")]
+struct InvalidExecutorRequest(&'static str);
+
+fn non_null<'de, D: Deserializer<'de>, T: Deserialize<'de>>(
+    deserializer: D,
+) -> Result<Option<T>, D::Error> {
+    T::deserialize(deserializer).map(Some)
+}
+
+#[derive(Deserialize)]
+#[serde(try_from = "String")]
+struct ExecutorLabel(String);
+
+impl TryFrom<String> for ExecutorLabel {
+    type Error = InvalidExecutorRequest;
+
+    fn try_from(text: String) -> Result<Self, InvalidExecutorRequest> {
+        if is_label_text(&text) {
+            Ok(Self(trim(&text).to_owned()))
+        } else {
+            Err(InvalidExecutorRequest(INVALID_LABEL))
+        }
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(try_from = "String")]
+struct ConnectionUrl(String);
+
+impl TryFrom<String> for ConnectionUrl {
+    type Error = InvalidExecutorRequest;
+
+    fn try_from(text: String) -> Result<Self, InvalidExecutorRequest> {
+        if is_connection_url_text(&text) {
+            Ok(Self(text))
+        } else {
+            Err(InvalidExecutorRequest(INVALID_CONNECTION_URL))
+        }
+    }
+}
+
+fn refuse_unverified_tls_without_dialing_controller(
+    direction: ExecutorDirection,
+    allow_unverified_tls: Option<bool>,
+) -> Result<(), InvalidExecutorRequest> {
+    if direction == ExecutorDirection::ExecutorConnects && allow_unverified_tls == Some(true) {
+        return Err(InvalidExecutorRequest(
+            UNVERIFIED_TLS_WITHOUT_DIALING_CONTROLLER,
+        ));
+    }
+    Ok(())
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct CreateExecutorBody {
+    label: ExecutorLabel,
+    direction: ExecutorDirection,
+    #[serde(default, deserialize_with = "non_null")]
+    advertised_url: Option<ConnectionUrl>,
+    #[serde(default, deserialize_with = "non_null")]
+    connection_url: Option<ConnectionUrl>,
+    #[serde(default, deserialize_with = "non_null")]
+    no_tls: Option<bool>,
+    #[serde(default, deserialize_with = "non_null")]
+    allow_unverified_tls: Option<bool>,
+    #[serde(default, deserialize_with = "non_null")]
+    allow_controller_cli: Option<bool>,
+    #[serde(default, deserialize_with = "non_null")]
+    allow_executor_management: Option<bool>,
+}
+
+impl TryFrom<CreateExecutorBody> for CreateExecutorRequest {
+    type Error = InvalidExecutorRequest;
+
+    fn try_from(body: CreateExecutorBody) -> Result<Self, InvalidExecutorRequest> {
+        refuse_unverified_tls_without_dialing_controller(
+            body.direction,
+            body.allow_unverified_tls,
+        )?;
+        let target = match body.direction {
+            ExecutorDirection::ExecutorConnects => {
+                if body.connection_url.is_some() {
+                    return Err(InvalidExecutorRequest(
+                        CONNECTION_URL_WITHOUT_DIALING_CONTROLLER,
+                    ));
+                }
+                ExecutorConnectionTarget::ExecutorConnects {
+                    advertised_url: body.advertised_url.map(|url| url.0),
+                }
+            }
+            ExecutorDirection::ControllerConnects => {
+                let Some(connection_url) = body.connection_url else {
+                    return Err(InvalidExecutorRequest(
+                        DIALING_CONTROLLER_WITHOUT_CONNECTION_URL,
+                    ));
+                };
+                if body.advertised_url.is_some() {
+                    return Err(InvalidExecutorRequest(
+                        ADVERTISED_URL_WITHOUT_LISTENING_CONTROLLER,
+                    ));
+                }
+                ExecutorConnectionTarget::ControllerConnects {
+                    connection_url: connection_url.0,
+                }
+            }
+        };
+        Ok(Self {
+            label: body.label.0,
+            allow_executor_management: body.allow_executor_management,
+            allow_controller_cli: body.allow_controller_cli,
+            no_tls: body.no_tls,
+            allow_unverified_tls: body.allow_unverified_tls,
+            target,
+        })
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct UpdateExecutorBody {
+    #[serde(default, deserialize_with = "non_null")]
+    label: Option<ExecutorLabel>,
+    #[serde(default, deserialize_with = "non_null")]
+    enabled: Option<bool>,
+    #[serde(default, deserialize_with = "non_null")]
+    connection: Option<ExecutorConnectionUpdate>,
+    #[serde(default, deserialize_with = "non_null")]
+    allow_controller_cli: Option<bool>,
+    #[serde(default, deserialize_with = "non_null")]
+    allow_executor_management: Option<bool>,
+}
+
+impl TryFrom<UpdateExecutorBody> for UpdateExecutorRequest {
+    type Error = InvalidExecutorRequest;
+
+    fn try_from(body: UpdateExecutorBody) -> Result<Self, InvalidExecutorRequest> {
+        let request = Self {
+            allow_executor_management: body.allow_executor_management,
+            label: body.label.map(|label| label.0),
+            enabled: body.enabled,
+            allow_controller_cli: body.allow_controller_cli,
+            connection: body.connection,
+        };
+        if matches!(
+            request,
+            Self {
+                allow_executor_management: None,
+                label: None,
+                enabled: None,
+                allow_controller_cli: None,
+                connection: None,
+            }
+        ) {
+            return Err(InvalidExecutorRequest(EMPTY_UPDATE));
+        }
+        Ok(request)
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct ExecutorConnectionUpdateBody {
+    direction: ExecutorDirection,
+    #[serde(default, deserialize_with = "non_null")]
+    connection_url: Option<ConnectionUrl>,
+    no_tls: bool,
+    #[serde(default, deserialize_with = "non_null")]
+    allow_unverified_tls: Option<bool>,
+}
+
+impl TryFrom<ExecutorConnectionUpdateBody> for ExecutorConnectionUpdate {
+    type Error = InvalidExecutorRequest;
+
+    fn try_from(body: ExecutorConnectionUpdateBody) -> Result<Self, InvalidExecutorRequest> {
+        refuse_unverified_tls_without_dialing_controller(
+            body.direction,
+            body.allow_unverified_tls,
+        )?;
+        Ok(Self {
+            direction: body.direction,
+            connection_url: body.connection_url.map(|url| url.0),
+            no_tls: body.no_tls,
+            allow_unverified_tls: body.allow_unverified_tls,
+        })
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -210,9 +408,11 @@ fn is_label_text(text: &str) -> bool {
 }
 
 fn is_connection_url(value: &Value) -> bool {
-    value
-        .as_str()
-        .is_some_and(|text| !text.is_empty() && utf16::len(text) <= 4096)
+    value.as_str().is_some_and(is_connection_url_text)
+}
+
+fn is_connection_url_text(text: &str) -> bool {
+    !text.is_empty() && utf16::len(text) <= 4096
 }
 
 fn absent_or_boolean(value: Option<&Value>) -> bool {

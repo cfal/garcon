@@ -6,8 +6,10 @@ use std::{
     time::Duration,
 };
 
-use garcon_base::executor_disconnect::{ExecutorSessionLostError, reconnect_timed_out};
 use garcon_base::performance_clock::performance_now_ms;
+use garcon_interface::errors::executor_disconnect::{
+    ExecutorSessionLostError, reconnect_timed_out,
+};
 use garcon_interface::{
     errors::{AgentCallError, AgentDeliveryOutcome},
     execution_runtime::{ExecutorAvailability, ExecutorInfo},

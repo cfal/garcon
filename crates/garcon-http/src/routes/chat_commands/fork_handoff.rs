@@ -3,12 +3,12 @@ use std::{error::Error, rc::Rc};
 use garcon_chats::chat_list_projector::ProjectedChatListEntry;
 use garcon_contract::{
     chat_command_contracts::{
-        AgentTurnAcknowledgement, ForkRunCommandResponse, parse_fork_run_command_request,
+        AgentHandoffCommandRequest, AgentTurnAcknowledgement, ForkChatCommandRequest,
+        ForkRunCommandRequest, ForkRunCommandResponse,
     },
-    chat_execution_command_parsing::parse_agent_handoff_command_request,
-    chat_fork_command_parsing::parse_fork_chat_command_request,
     chat_id::ChatId,
-    self_handoff_contracts::parse_self_handoff_run_command_request,
+    error_codes::ErrorCode,
+    self_handoff_contracts::SelfHandoffRunCommandRequest,
 };
 use garcon_execution::{
     fork_commands::ForkCommands, handoff_commands::HandoffCommands,
@@ -20,10 +20,11 @@ use serde::Serialize;
 use crate::{
     compose_routes::RouteMap,
     http_route_types::{Route, RouteResult},
-    json_route::{json_response, read_json_body},
+    json_route::{json_response, read_json_request},
+    listener::RequestBody,
 };
 
-use super::{command_error, command_error_with_control, validate_attachments, validation};
+use super::{command_error, command_error_with_control, validate_attachments};
 
 #[derive(Clone)]
 pub struct ForkHandoffRoutes {
@@ -38,6 +39,28 @@ enum Command {
     ForkRun,
     Continue,
     Handoff,
+}
+
+enum Input {
+    Fork(ForkChatCommandRequest),
+    ForkRun(ForkRunCommandRequest),
+    Continue(SelfHandoffRunCommandRequest),
+    Handoff(AgentHandoffCommandRequest),
+}
+
+impl Input {
+    async fn read(
+        command: Command,
+        request: Request<&mut RequestBody>,
+    ) -> Result<Self, Box<dyn Error>> {
+        let code = ErrorCode::VALIDATION_FAILED.as_str();
+        Ok(match command {
+            Command::Fork => Self::Fork(read_json_request(request, code).await?),
+            Command::ForkRun => Self::ForkRun(read_json_request(request, code).await?),
+            Command::Continue => Self::Continue(read_json_request(request, code).await?),
+            Command::Handoff => Self::Handoff(read_json_request(request, code).await?),
+        })
+    }
 }
 
 pub fn create_fork_handoff_routes(commands: ForkHandoffRoutes) -> RouteMap<Route> {
@@ -55,13 +78,10 @@ pub fn create_fork_handoff_routes(commands: ForkHandoffRoutes) -> RouteMap<Route
             async move {
                 let (parts, mut body) = request.into_parts();
                 let signal = body.cancellation().clone();
-                let request = Request::from_parts(parts, &mut body);
-                let value = read_json_body(request).await?;
+                let input = Input::read(command, Request::from_parts(parts, &mut body)).await?;
                 let result = async {
-                    match command {
-                        Command::Fork => {
-                            let input =
-                                parse_fork_chat_command_request(&value).map_err(validation)?;
+                    match input {
+                        Input::Fork(input) => {
                             body.disable_idle_timeout();
                             context.assert_current()?;
                             let result = commands.fork.fork_chat(input, signal).await?;
@@ -73,24 +93,18 @@ pub fn create_fork_handoff_routes(commands: ForkHandoffRoutes) -> RouteMap<Route
                                 },
                             )?)
                         }
-                        Command::ForkRun => {
-                            let mut input =
-                                parse_fork_run_command_request(&value).map_err(validation)?;
+                        Input::ForkRun(mut input) => {
                             body.disable_idle_timeout();
                             validate_attachments(&mut input.images)?;
                             context.assert_current()?;
                             accepted(commands.fork.submit_fork_run(input).await?)
                         }
-                        Command::Continue => {
-                            let mut input = parse_self_handoff_run_command_request(&value)
-                                .map_err(validation)?;
+                        Input::Continue(mut input) => {
                             validate_attachments(&mut input.images)?;
                             context.assert_current()?;
                             accepted(commands.continuation.submit(input).await?)
                         }
-                        Command::Handoff => {
-                            let input =
-                                parse_agent_handoff_command_request(&value).map_err(validation)?;
+                        Input::Handoff(input) => {
                             body.disable_idle_timeout();
                             context.assert_current()?;
                             let result = commands.handoff.submit_selection(input, signal).await?;
@@ -171,6 +185,73 @@ mod tests {
     use serde_json::{Value, json};
 
     use super::*;
+
+    #[tokio::test]
+    async fn refuses_bodies_that_do_not_fit_before_any_command() {
+        for command in [
+            Command::Fork,
+            Command::ForkRun,
+            Command::Continue,
+            Command::Handoff,
+        ] {
+            for body in ["null", "[]", "\"chat\"", "{}"] {
+                let mut request_body =
+                    RequestBody::buffered(body.as_bytes().to_vec().into(), Default::default());
+                let request = Request::post("/api/v1/chats/fork")
+                    .header(http::header::CONTENT_TYPE, "application/json")
+                    .body(&mut request_body)
+                    .unwrap();
+                let refused = Input::read(command, request).await.err().unwrap();
+                let refused = refused
+                    .downcast_ref::<crate::json_route::InvalidRequestBody>()
+                    .unwrap();
+                let response = refused.response();
+                assert_eq!(response.status(), StatusCode::BAD_REQUEST, "{body}");
+                let reply: Value =
+                    garcon_js::json::from_slice(response.body().as_ref().unwrap()).unwrap();
+                assert_eq!(
+                    reply["errorCode"],
+                    ErrorCode::VALIDATION_FAILED.as_str(),
+                    "{body}"
+                );
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn refuses_the_object_form_of_a_model_protocol_before_any_command() {
+        async fn read(command: Command, body: &Value) -> Result<Input, Box<dyn Error>> {
+            let mut request_body =
+                RequestBody::buffered(body.to_string().into_bytes().into(), Default::default());
+            let request = Request::post("/api/v1/chats/fork-run")
+                .header(http::header::CONTENT_TYPE, "application/json")
+                .body(&mut request_body)
+                .unwrap();
+            Input::read(command, request).await
+        }
+
+        let mut body = json!({
+            "clientRequestId":"request","clientMessageId":"message",
+            "sourceChatId":"1783725900000000","chatId":"1783725900000001","command":"go",
+            "model":"fixture","modelProtocol":"openai-compatible"
+        });
+        for command in [Command::ForkRun, Command::Continue] {
+            assert!(read(command, &body).await.is_ok());
+        }
+        body["modelProtocol"] = json!({"openai-compatible": null});
+        for command in [Command::ForkRun, Command::Continue] {
+            let refused = read(command, &body).await.err().unwrap();
+            let refused = refused
+                .downcast_ref::<crate::json_route::InvalidRequestBody>()
+                .unwrap();
+            assert!(!refused.is_unsupported_shape());
+            let response = refused.response();
+            assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+            let reply = response.body().as_ref().unwrap();
+            let reply: Value = garcon_js::json::from_slice(reply).unwrap();
+            assert_eq!(reply["errorCode"], "VALIDATION_FAILED");
+        }
+    }
 
     fn envelope(error: &(dyn Error + 'static)) -> (u16, Value) {
         let response = command_error_response(Command::ForkRun, error).unwrap();

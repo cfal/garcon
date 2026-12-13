@@ -1,10 +1,6 @@
-use garcon_contract::{
-    chat_command_contracts::{
-        AgentRunCommandRequest, AgentStopCommandRequest, ForkChatCommandRequest,
-        PermissionDecisionCommandRequest, SteerCommandRequest, parse_fork_run_command_request,
-        parse_start_chat_command_request,
-    },
-    chat_fork_command_parsing::parse_fork_chat_command_request,
+use garcon_contract::chat_command_contracts::{
+    AgentRunCommandRequest, AgentStopCommandRequest, ForkChatCommandRequest, ForkRunCommandRequest,
+    PermissionDecisionCommandRequest, SteerCommandRequest, parse_start_chat_command_request,
 };
 use http::Method;
 use serde_json::{Value, json};
@@ -335,7 +331,7 @@ async fn starts_a_chat_through_the_start_route() {
 }
 
 fn fork_request() -> ForkChatCommandRequest {
-    parse_fork_chat_command_request(&json!({
+    serde_json::from_value(json!({
         "sourceChatId": SOURCE_CHAT_ID,
         "chatId": CHAT_ID,
     }))
@@ -413,7 +409,7 @@ async fn reports_an_unconfirmed_fork_without_resending_it() {
 
 #[tokio::test]
 async fn fork_runs_and_requires_consistent_relationships() {
-    let request = parse_fork_run_command_request(&json!({
+    let request: ForkRunCommandRequest = serde_json::from_value(json!({
         "clientRequestId": "request-1",
         "clientMessageId": "message-1",
         "sourceChatId": SOURCE_CHAT_ID,

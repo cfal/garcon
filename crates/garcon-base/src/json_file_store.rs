@@ -1,3 +1,4 @@
+use std::cell::Cell;
 use std::error::Error;
 use std::ffi::OsString;
 use std::io;
@@ -9,6 +10,7 @@ use garcon_js::json::Opaque;
 use serde::Serialize;
 use tokio::fs;
 use tokio::io::AsyncWriteExt;
+use tokio::time::Instant;
 use uuid::Uuid;
 
 use crate::errors::{DiagnosticError, ErrorMetadata, INVALID_TIME_VALUE_NAME, io_error_metadata};
@@ -138,6 +140,44 @@ pub struct JsonWriteOptions {
     pub trailing_newline: Option<bool>,
 }
 
+const PRIVATE_JSON: JsonWriteOptions = JsonWriteOptions {
+    access: FileAccess::OwnerOnly,
+    trailing_newline: None,
+};
+
+#[derive(Clone, Copy)]
+enum AtomicWriteStage {
+    Serialize,
+    CandidateSetup,
+    CandidateSync,
+    Rename,
+    DirectorySync,
+    CandidateCleanup,
+}
+
+#[derive(Default)]
+pub struct AtomicWriteProgress(Cell<Option<(AtomicWriteStage, Instant)>>);
+
+impl AtomicWriteProgress {
+    fn mark(&self, stage: AtomicWriteStage) {
+        self.0.set(Some((stage, Instant::now())));
+    }
+
+    pub fn current(&self) -> Option<(&'static str, Instant)> {
+        self.0.get().map(|(stage, since)| {
+            let stage = match stage {
+                AtomicWriteStage::Serialize => "serialize",
+                AtomicWriteStage::CandidateSetup => "candidate_setup",
+                AtomicWriteStage::CandidateSync => "candidate_sync",
+                AtomicWriteStage::Rename => "rename_wait",
+                AtomicWriteStage::DirectorySync => "directory_durability",
+                AtomicWriteStage::CandidateCleanup => "candidate_cleanup",
+            };
+            (stage, since)
+        })
+    }
+}
+
 pub struct JsonFileStore<C = SystemClock, G = fn() -> Uuid> {
     clock: C,
     uuid: G,
@@ -235,11 +275,36 @@ impl<C: Clock, G: Fn() -> Uuid> JsonFileStore<C, G> {
         value: &(impl Serialize + ?Sized),
         options: JsonWriteOptions,
     ) -> Result<(), WriteFileError> {
+        self.write_json_file(file_path, value, options, &|_| {})
+            .await
+    }
+
+    pub async fn write_private_json_with_progress(
+        &self,
+        file_path: &Path,
+        value: &(impl Serialize + ?Sized),
+        progress: &AtomicWriteProgress,
+    ) -> Result<(), AtomicWriteFailure> {
+        self.write_json_file(file_path, value, PRIVATE_JSON, &|stage| {
+            progress.mark(stage)
+        })
+        .await
+        .map_err(AtomicWriteFailure::from_write_error)
+    }
+
+    async fn write_json_file(
+        &self,
+        file_path: &Path,
+        value: &(impl Serialize + ?Sized),
+        options: JsonWriteOptions,
+        mark: &impl Fn(AtomicWriteStage),
+    ) -> Result<(), WriteFileError> {
+        mark(AtomicWriteStage::Serialize);
         let mut payload = serde_json::to_vec_pretty(value)?;
         if options.trailing_newline != Some(false) {
             payload.push(b'\n');
         }
-        self.write_file_atomic(file_path, &payload, options.access)
+        self.write_file(file_path, &payload, options.access, mark)
             .await
     }
 
@@ -249,13 +314,34 @@ impl<C: Clock, G: Fn() -> Uuid> JsonFileStore<C, G> {
         payload: &[u8],
         access: FileAccess,
     ) -> Result<(), WriteFileError> {
+        self.write_file(file_path, payload, access, &|_| {}).await
+    }
+
+    async fn write_file(
+        &self,
+        file_path: &Path,
+        payload: &[u8],
+        access: FileAccess,
+        mark: &impl Fn(AtomicWriteStage),
+    ) -> Result<(), WriteFileError> {
+        mark(AtomicWriteStage::CandidateSetup);
         let dir = containing_dir(file_path);
         let base = file_name_text(file_path);
         let temporary_name = format!(".{base}.{}.{}.tmp", std::process::id(), (self.uuid)());
         let temporary_path = file_path.with_file_name(&temporary_name);
         fs::create_dir_all(dir).await?;
-        let result = write_candidate(&temporary_path, file_path, dir, &base, payload, access).await;
+        let result = write_candidate(
+            &temporary_path,
+            file_path,
+            dir,
+            &base,
+            payload,
+            access,
+            mark,
+        )
+        .await;
         if result.is_err() {
+            mark(AtomicWriteStage::CandidateCleanup);
             let _ = fs::remove_file(&temporary_path).await;
         }
         result
@@ -275,16 +361,9 @@ impl<C: Clock, G: Fn() -> Uuid, T: Serialize + ?Sized> AtomicJsonWriter<T> for J
         Self: 'async_trait,
     {
         Box::pin(async move {
-            self.write_json_file_atomic(
-                path,
-                value,
-                JsonWriteOptions {
-                    access: FileAccess::OwnerOnly,
-                    trailing_newline: None,
-                },
-            )
-            .await
-            .map_err(AtomicWriteFailure::from_write_error)
+            self.write_json_file_atomic(path, value, PRIVATE_JSON)
+                .await
+                .map_err(AtomicWriteFailure::from_write_error)
         })
     }
 }
@@ -371,6 +450,7 @@ async fn write_candidate(
     base: &str,
     payload: &[u8],
     access: FileAccess,
+    mark: &impl Fn(AtomicWriteStage),
 ) -> Result<(), WriteFileError> {
     let mut options = match access {
         FileAccess::ProcessDefault => fs::OpenOptions::new(),
@@ -380,9 +460,11 @@ async fn write_candidate(
     let mut file = options.open(temporary_path).await?;
     file.write_all(payload).await?;
     file.flush().await?;
+    mark(AtomicWriteStage::CandidateSync);
     file.sync_all().await?;
     drop(file);
 
+    mark(AtomicWriteStage::Rename);
     async {
         #[cfg(feature = "test-support")]
         testing::before_rename(file_path).await?;
@@ -396,6 +478,7 @@ async fn write_candidate(
     })?;
     #[cfg(all(unix, feature = "test-support"))]
     crate::process_test_gate::hold_at(file_path, "after-rename");
+    mark(AtomicWriteStage::DirectorySync);
     sync_directory(dir).await.map_err(|cause| AtomicJsonWriteError {
         renamed: true,
         message: format!("Atomic write of {base} renamed the candidate but could not confirm directory durability: {cause}"),

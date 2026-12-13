@@ -9,7 +9,6 @@ use std::time::Duration;
 
 use bytes::Bytes;
 use garcon_base::domain_error::{DomainError, as_domain_error};
-use garcon_base::executor_disconnect::ExecutorSessionLostError;
 use garcon_base::http_body::{MalformedJsonError, fetch_header_value, parse_request_json};
 use garcon_base::http_error::{json_error, status_code};
 use garcon_base::log::{Logger, create_logger};
@@ -17,6 +16,7 @@ use garcon_base::panic_containment::{contain_future, contain_sync, test_fault};
 use garcon_contract::cli_endpoint::CliEndpointContext;
 use garcon_contract::error_codes::ErrorCode;
 use garcon_contract::server_runtime::{CLI_SERVER_INSTANCE_HEADER, parse_cli_context};
+use garcon_interface::errors::executor_disconnect::ExecutorSessionLostError;
 use garcon_interface::errors::{AgentCallError, AgentDeliveryOutcome};
 use garcon_interface::resources::ExecutorResult;
 use garcon_ipc::{Endpoint, Generation, Listener, RuntimeKind};

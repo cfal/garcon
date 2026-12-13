@@ -1,8 +1,10 @@
 use std::{cell::Cell, rc::Rc, time::Duration};
 
 use futures::poll;
-use garcon_base::executor_disconnect::{ExecutorSessionLostError, as_agent_call_error};
 use garcon_base::performance_clock::performance_now_ms;
+use garcon_interface::errors::executor_disconnect::{
+    ExecutorSessionLostError, as_agent_call_error,
+};
 use garcon_interface::{errors::AgentDeliveryOutcome, execution_runtime::ExecutorAvailability};
 use garcon_js::json::Opaque;
 use garcon_link::{limits::BULK_RPC_CALL_LIMIT, rpc::RpcCallOptions, rpc_lane::RpcLane};

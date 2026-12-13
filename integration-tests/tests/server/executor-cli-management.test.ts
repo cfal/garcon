@@ -180,6 +180,20 @@ for (const executionBackend of ['remote-controller-dials', 'remote-executor-dial
           title: 'Synthetic replacement \ufffd',
           createdBy: { kind: 'executor', executorId: backend.executorId },
         });
+        const management = await fetch(`${process.baseUrl}/api/v1/executors/${backend.executorId}`, {
+          method: 'PATCH', headers: { authorization: `Bearer ${process.authToken}`, 'content-type': 'application/json' },
+          body: JSON.stringify({ allowExecutorManagement: true }),
+        });
+        expect(management.status, await management.text()).toBe(200);
+        const objectFormDirection = JSON.stringify({ label: 'Synthetic worker', direction: { 'executor-connects': null } });
+        const forwardedRefusal = await invokeCliProbe<{ status: number; body: unknown }>(worker.config, role,
+          'invalid-executor-create', { body: objectFormDirection });
+        expect(forwardedRefusal).toMatchObject({ status: 400, body: { errorCode: 'VALIDATION_FAILED' } });
+        const directRefusal = await fetch(`${process.baseUrl}/api/v1/executors`, {
+          method: 'POST', headers: { authorization: `Bearer ${process.authToken}`, 'content-type': 'application/json' },
+          body: objectFormDirection,
+        });
+        expect({ status: directRefusal.status, body: await directRefusal.json() }).toEqual(forwardedRefusal);
         await setGrant(false);
         expect(await throwingRejectionOf(context())).toThrow('HTTP 403');
       } finally { await process.stop(); }

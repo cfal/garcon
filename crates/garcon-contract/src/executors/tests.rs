@@ -1,4 +1,5 @@
 use super::*;
+use serde::de::DeserializeOwned;
 use serde_json::json;
 
 const REMOTE_ID: &str = "22222222-2222-4222-8222-222222222222";
@@ -410,5 +411,338 @@ fn public_snapshots_exclude_credentials_and_preserve_unavailable_remote_targets(
     assert_eq!(
         parse_executor_connection(&json!({ "connectionUrl": "wss://worker.test", "noTls": true })),
         None
+    );
+}
+
+const URL: &str = "wss://worker.test/executor#secret=synthetic";
+
+fn read<T: DeserializeOwned>(value: &Value) -> Result<T, serde_json::Error> {
+    serde_json::from_value(value.clone())
+}
+
+fn refusal<B: DeserializeOwned, T: TryFrom<B, Error = InvalidExecutorRequest>>(
+    value: &Value,
+) -> &'static str {
+    let body: B = read(value).unwrap();
+    T::try_from(body).err().unwrap().0
+}
+
+fn field_refusal<B: DeserializeOwned>(value: &Value) -> String {
+    match read::<B>(value) {
+        Ok(_) => panic!("{value} was read"),
+        Err(error) => error.to_string(),
+    }
+}
+
+fn with(base: &Value, fields: Value) -> Value {
+    let mut merged = base.clone();
+    merged
+        .as_object_mut()
+        .unwrap()
+        .extend(fields.as_object().unwrap().clone());
+    merged
+}
+
+fn without(base: &Value, key: &str) -> Value {
+    let mut trimmed = base.clone();
+    trimmed.as_object_mut().unwrap().shift_remove(key);
+    trimmed
+}
+
+fn listening() -> Value {
+    json!({ "label": "Worker", "direction": "executor-connects" })
+}
+
+fn dialing() -> Value {
+    json!({ "label": "Worker", "direction": "controller-connects", "connectionUrl": URL })
+}
+
+fn connection(direction: &str) -> Value {
+    json!({ "direction": direction, "noTls": false })
+}
+
+#[test]
+fn typed_executor_requests_refuse_each_cross_field_rule_in_the_old_parsers_order() {
+    let create = refusal::<CreateExecutorBody, CreateExecutorRequest>;
+    for (base, fields, rule) in [
+        (
+            listening(),
+            json!({ "allowUnverifiedTls": true }),
+            UNVERIFIED_TLS_WITHOUT_DIALING_CONTROLLER,
+        ),
+        (
+            listening(),
+            json!({ "connectionUrl": URL }),
+            CONNECTION_URL_WITHOUT_DIALING_CONTROLLER,
+        ),
+        (
+            listening(),
+            json!({ "allowUnverifiedTls": true, "connectionUrl": URL }),
+            UNVERIFIED_TLS_WITHOUT_DIALING_CONTROLLER,
+        ),
+        (
+            dialing(),
+            json!({ "advertisedUrl": URL }),
+            ADVERTISED_URL_WITHOUT_LISTENING_CONTROLLER,
+        ),
+        (
+            without(&dialing(), "connectionUrl"),
+            json!({}),
+            DIALING_CONTROLLER_WITHOUT_CONNECTION_URL,
+        ),
+        (
+            without(&dialing(), "connectionUrl"),
+            json!({ "advertisedUrl": URL }),
+            DIALING_CONTROLLER_WITHOUT_CONNECTION_URL,
+        ),
+    ] {
+        assert_eq!(create(&with(&base, fields.clone())), rule, "{fields}");
+    }
+    assert_eq!(
+        refusal::<UpdateExecutorBody, UpdateExecutorRequest>(&json!({})),
+        EMPTY_UPDATE
+    );
+    assert_eq!(
+        refusal::<ExecutorConnectionUpdateBody, ExecutorConnectionUpdate>(&with(
+            &connection("executor-connects"),
+            json!({ "allowUnverifiedTls": true })
+        )),
+        UNVERIFIED_TLS_WITHOUT_DIALING_CONTROLLER
+    );
+}
+
+#[test]
+fn typed_executor_requests_accept_what_each_cross_field_rule_allows() {
+    let listening_request =
+        |fields: Value| read::<CreateExecutorRequest>(&with(&listening(), fields)).unwrap();
+    assert_eq!(
+        listening_request(json!({ "allowUnverifiedTls": false })).allow_unverified_tls,
+        Some(false)
+    );
+    assert_eq!(
+        listening_request(json!({ "advertisedUrl": URL })).target,
+        ExecutorConnectionTarget::ExecutorConnects {
+            advertised_url: Some(URL.to_owned())
+        }
+    );
+    let dialing_request =
+        read::<CreateExecutorRequest>(&with(&dialing(), json!({ "allowUnverifiedTls": true })))
+            .unwrap();
+    assert_eq!(dialing_request.allow_unverified_tls, Some(true));
+    assert_eq!(
+        dialing_request.target,
+        ExecutorConnectionTarget::ControllerConnects {
+            connection_url: URL.to_owned()
+        }
+    );
+    for (direction, allow_unverified_tls) in [
+        (ExecutorDirection::ExecutorConnects, false),
+        (ExecutorDirection::ControllerConnects, false),
+        (ExecutorDirection::ControllerConnects, true),
+    ] {
+        let body = json!({
+            "connection": {
+                "direction": direction, "noTls": true, "allowUnverifiedTls": allow_unverified_tls,
+            },
+        });
+        assert_eq!(
+            read::<UpdateExecutorRequest>(&body).unwrap().connection,
+            Some(ExecutorConnectionUpdate {
+                direction,
+                connection_url: None,
+                no_tls: true,
+                allow_unverified_tls: Some(allow_unverified_tls),
+            })
+        );
+    }
+    for field in [
+        json!({ "label": "Worker" }),
+        json!({ "enabled": false }),
+        json!({ "allowControllerCli": false }),
+        json!({ "allowExecutorManagement": false }),
+        json!({ "connection": connection("controller-connects") }),
+    ] {
+        let request = read::<UpdateExecutorRequest>(&field).unwrap();
+        assert_eq!(serde_json::to_value(request).unwrap(), field);
+    }
+}
+
+#[test]
+fn typed_executor_labels_are_measured_untrimmed_and_returned_trimmed() {
+    for label in [
+        String::new(),
+        "  ".to_owned(),
+        "\u{feff}".to_owned(),
+        "L".repeat(101),
+        format!(" {} ", "L".repeat(99)),
+        "\u{10000}".repeat(51),
+    ] {
+        let body = with(&listening(), json!({ "label": label }));
+        assert_eq!(field_refusal::<CreateExecutorBody>(&body), INVALID_LABEL);
+        assert_eq!(
+            field_refusal::<UpdateExecutorBody>(&json!({ "label": label })),
+            INVALID_LABEL
+        );
+    }
+    for (label, trimmed) in [
+        (" Worker ".to_owned(), "Worker".to_owned()),
+        ("L".repeat(100), "L".repeat(100)),
+        (format!("{} ", "L".repeat(99)), "L".repeat(99)),
+        ("\u{10000}".repeat(50), "\u{10000}".repeat(50)),
+    ] {
+        let body = with(&listening(), json!({ "label": label }));
+        assert_eq!(read::<CreateExecutorRequest>(&body).unwrap().label, trimmed);
+        assert_eq!(
+            read::<UpdateExecutorRequest>(&json!({ "label": label }))
+                .unwrap()
+                .label,
+            Some(trimmed)
+        );
+    }
+}
+
+#[test]
+fn typed_executor_connection_urls_are_non_empty_and_bounded_in_utf16_units() {
+    let fits = "u".repeat(4096);
+    let wide = "\u{10000}".repeat(2048);
+    for url in [fits.clone(), wide.clone()] {
+        for body in [
+            with(&listening(), json!({ "advertisedUrl": url })),
+            with(&dialing(), json!({ "connectionUrl": url })),
+        ] {
+            read::<CreateExecutorRequest>(&body).unwrap();
+        }
+        read::<ExecutorConnectionUpdate>(&with(
+            &connection("controller-connects"),
+            json!({ "connectionUrl": url }),
+        ))
+        .unwrap();
+    }
+    for url in [String::new(), "u".repeat(4097), format!("{wide}u")] {
+        for body in [
+            with(&listening(), json!({ "advertisedUrl": url })),
+            with(&dialing(), json!({ "connectionUrl": url })),
+        ] {
+            assert_eq!(
+                field_refusal::<CreateExecutorBody>(&body),
+                INVALID_CONNECTION_URL
+            );
+        }
+        assert_eq!(
+            field_refusal::<ExecutorConnectionUpdateBody>(&with(
+                &connection("controller-connects"),
+                json!({ "connectionUrl": url }),
+            )),
+            INVALID_CONNECTION_URL
+        );
+    }
+}
+
+#[test]
+fn typed_executor_request_fields_refuse_null_mistyped_and_unknown_values() {
+    let not_booleans = [Value::Null, json!("true"), json!(1), json!({}), json!([])];
+    let not_strings = [Value::Null, json!(true), json!(1), json!({}), json!([])];
+    let create_fields = [
+        ("allowExecutorManagement", &not_booleans),
+        ("allowControllerCli", &not_booleans),
+        ("noTls", &not_booleans),
+        ("allowUnverifiedTls", &not_booleans),
+        ("advertisedUrl", &not_strings),
+        ("label", &not_strings),
+        ("direction", &not_strings),
+    ];
+    for (key, values) in create_fields {
+        for value in values {
+            let body = with(&listening(), json!({ key: value }));
+            assert!(read::<CreateExecutorBody>(&body).is_err(), "{body}");
+        }
+    }
+    for value in &not_strings {
+        let body = with(&dialing(), json!({ "connectionUrl": value }));
+        assert!(read::<CreateExecutorBody>(&body).is_err(), "{body}");
+    }
+    let update_fields = [
+        ("allowExecutorManagement", &not_booleans),
+        ("allowControllerCli", &not_booleans),
+        ("enabled", &not_booleans),
+        ("label", &not_strings),
+        ("connection", &not_booleans),
+    ];
+    for (key, values) in update_fields {
+        for value in values {
+            let body = json!({ key: value });
+            assert!(read::<UpdateExecutorBody>(&body).is_err(), "{body}");
+        }
+    }
+    let connection_fields = [
+        ("direction", &not_strings),
+        ("noTls", &not_booleans),
+        ("allowUnverifiedTls", &not_booleans),
+        ("connectionUrl", &not_strings),
+    ];
+    for (key, values) in connection_fields {
+        for value in values {
+            let body = with(&connection("controller-connects"), json!({ key: value }));
+            assert!(
+                read::<ExecutorConnectionUpdateBody>(&body).is_err(),
+                "{body}"
+            );
+        }
+    }
+    for missing in ["label", "direction"] {
+        assert!(read::<CreateExecutorBody>(&without(&listening(), missing)).is_err());
+    }
+    for missing in ["direction", "noTls"] {
+        let body = without(&connection("controller-connects"), missing);
+        assert!(
+            read::<ExecutorConnectionUpdateBody>(&body).is_err(),
+            "{body}"
+        );
+    }
+    for direction in ["", "unknown", "Executor-Connects"] {
+        let body = with(&listening(), json!({ "direction": direction }));
+        assert!(read::<CreateExecutorBody>(&body).is_err(), "{body}");
+    }
+    for extra in [json!({ "secret": "hidden" }), json!({ "enabled": true })] {
+        assert!(read::<CreateExecutorBody>(&with(&listening(), extra.clone())).is_err());
+        assert!(read::<CreateExecutorBody>(&with(&dialing(), extra)).is_err());
+    }
+    for extra in [
+        json!({ "secret": "hidden" }),
+        json!({ "direction": "executor-connects" }),
+    ] {
+        assert!(read::<UpdateExecutorBody>(&with(&json!({ "enabled": true }), extra)).is_err());
+    }
+    for extra in [json!({ "secret": "hidden" }), json!({ "label": "Worker" })] {
+        let body = with(&connection("controller-connects"), extra);
+        assert!(
+            read::<ExecutorConnectionUpdateBody>(&body).is_err(),
+            "{body}"
+        );
+    }
+}
+
+#[test]
+fn typed_executor_requests_serialize_to_bodies_the_stored_configuration_parsers_accept() {
+    let create = with(
+        &dialing(),
+        json!({
+            "label": " Worker ", "noTls": true, "allowUnverifiedTls": true,
+            "allowControllerCli": true, "allowExecutorManagement": false,
+        }),
+    );
+    let request = read::<CreateExecutorRequest>(&create).unwrap();
+    assert_eq!(
+        parse_create_executor_request(&serde_json::to_value(&request).unwrap()),
+        Some(request)
+    );
+    let update = json!({
+        "label": " Worker ", "enabled": false, "allowControllerCli": true, "allowExecutorManagement": true,
+        "connection": { "direction": "controller-connects", "connectionUrl": URL, "noTls": true, "allowUnverifiedTls": false },
+    });
+    let request = read::<UpdateExecutorRequest>(&update).unwrap();
+    assert_eq!(
+        parse_update_executor_request(&serde_json::to_value(&request).unwrap()),
+        Some(request)
     );
 }

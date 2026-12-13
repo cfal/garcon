@@ -9,7 +9,6 @@ use async_trait::async_trait;
 use garcon_base::{
     domain_error::as_domain_error,
     errors::{ErrorInput, error_message},
-    executor_disconnect::as_agent_call_error,
     log::{Logger, create_logger},
     panic_containment::{PanicReport, ScopeGuard, contain_future, defer},
     tracked_tasks::TrackedTasks,
@@ -24,6 +23,7 @@ use garcon_contract::{
         PullRequestReviewRepository, PullRequestReviewScanStatus,
     },
 };
+use garcon_interface::errors::executor_disconnect::as_agent_call_error;
 use garcon_interface::resources::{ExecutorCallOptions, ExecutorResult};
 
 use garcon_js::{Clock, Number, clock::to_iso_string};

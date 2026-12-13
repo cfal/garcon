@@ -125,6 +125,10 @@ impl ChatSearchDep for Index {
         }
         options.insert("snippetLimit".into(), json!(request.snippet_limit));
         self.calls.borrow_mut().push(Value::Object(options));
+        if self.state == "cancelled" {
+            signal.cancel();
+            return Err(abort_error_with_message("Aborted").into());
+        }
         if self.state == "timeout" {
             return Err(DomainError::new(
                 ErrorCode::SEARCH_TIMEOUT,
@@ -246,9 +250,7 @@ async fn run_route(operation: &str, body: &Value, state: &str) -> Value {
     }
     let response = match operation {
         "search" => deps.post_search_chats(body, &signal).await,
-        "navigate" => deps
-            .post_search_navigate(body)
-            .or_else(|error| unknown_error_response(error.as_ref())),
+        "navigate" => deps.post_search_navigate(body).or_else(route_failure),
         "status" => Ok(json_response(
             StatusCode::OK,
             &current_search_status(deps.search_index.as_deref()),
@@ -290,4 +292,95 @@ fn handlers_match_the_original() {
                 .unwrap()
         }))
     });
+}
+
+#[test]
+fn a_settings_refusal_answers_its_envelope_and_every_other_rebuild_failure_is_reported() {
+    let response = route_failure(Box::new(SearchRebuildError::Settings {
+        code: ErrorCode::TRANSCRIPT_SEARCH_DISABLED.as_str(),
+        message: "Transcript search must be enabled before rebuilding the index".into(),
+    }))
+    .unwrap();
+    assert_eq!(response.status(), StatusCode::CONFLICT);
+    assert_eq!(
+        response.body().as_deref(),
+        Some(
+            br#"{"success":false,"error":"Transcript search must be enabled before rebuilding the index","errorCode":"TRANSCRIPT_SEARCH_DISABLED","retryable":false}"#
+                .as_slice()
+        )
+    );
+
+    let response = route_failure(Box::new(SearchRebuildError::Settings {
+        code: "SYNTHETIC_SETTING",
+        message: "Synthetic settings refusal".into(),
+    }))
+    .unwrap();
+    assert_eq!(response.status(), StatusCode::INTERNAL_SERVER_ERROR);
+    let hand_built = garcon_base::http_error::json_error(
+        "Synthetic settings refusal",
+        StatusCode::INTERNAL_SERVER_ERROR,
+        Some("SYNTHETIC_SETTING"),
+        Some(false),
+        None,
+    );
+    let hand_built_body: &[u8] = hand_built.body();
+    assert_eq!(response.body().as_deref(), Some(hand_built_body));
+    assert_eq!(response.headers(), hand_built.headers());
+
+    let response = route_failure(Box::new(unavailable())).unwrap();
+    let policy = crate::json_route::unknown_error_response(&unavailable()).unwrap();
+    assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(response.body(), policy.body());
+    assert_eq!(response.headers(), policy.headers());
+
+    let response = route_failure(Box::new(SearchRebuildError::Other(Box::new(
+        std::io::Error::other("Synthetic rebuild failure"),
+    ))))
+    .unwrap();
+    let policy = crate::json_route::unknown_error_response(&std::io::Error::other(
+        "Synthetic rebuild failure",
+    ))
+    .unwrap();
+    assert_eq!(response.status(), policy.status());
+    assert_eq!(response.body(), policy.body());
+    assert_eq!(response.headers(), policy.headers());
+}
+
+#[tokio::test]
+async fn a_search_timeout_is_warned_about_once_and_cancelled_searches_are_not() {
+    const SCENARIO: &str = "GARCON_HTTP_SEARCH_WARNING_SCENARIO";
+    const TEST: &str = "routes::chat_search_routes::tests::a_search_timeout_is_warned_about_once_and_cancelled_searches_are_not";
+    const WARNING: &str = "Transcript search route timed out";
+
+    let Ok(scenario) = std::env::var(SCENARIO) else {
+        for (scenario, warnings) in [
+            ("timeout", 1usize),
+            ("aborted", 0usize),
+            ("cancelled", 0usize),
+        ] {
+            let mut child = tokio::process::Command::new(std::env::current_exe().unwrap());
+            child
+                .args(["--exact", TEST, "--nocapture"])
+                .env(SCENARIO, scenario)
+                .env(garcon_base::log::LOG_LEVEL_VARIABLE, "warn");
+            let output = garcon_cases::child_test::run_passing_child_test(child).await;
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            assert_eq!(
+                stderr.matches(WARNING).count(),
+                warnings,
+                "{scenario}: {stderr}"
+            );
+        }
+        return;
+    };
+    let body = json!({"query": "needle"});
+    let reply = run_route("search", &body, &scenario).await;
+    if scenario == "timeout" {
+        assert_eq!(reply["status"], 503, "{reply}");
+        assert_eq!(reply["body"]["errorCode"], "SEARCH_TIMEOUT", "{reply}");
+        assert_eq!(reply["body"]["retryable"], true, "{reply}");
+    } else {
+        assert_eq!(reply["status"], 499, "{reply}");
+        assert!(reply["body"].is_null(), "{reply}");
+    }
 }

@@ -360,9 +360,7 @@ async fn reverse_credentials_follow_the_current_assignment_in_both_dial_directio
 
 async fn reverse_credential_policy(controller_dials: bool) {
     use crate::support::remote_faults::Wire;
-    use garcon_base::{
-        executor_connection_url::create_executor_secret, executor_disconnect::as_agent_call_error,
-    };
+    use garcon_base::executor_connection_url::create_executor_secret;
     use garcon_contract::{
         agent_execution::{AgentCredentialReference, AgentCredentialReferenceKind},
         api_providers::{ApiProtocol, ApiProviderCatalogEntry},
@@ -373,6 +371,7 @@ async fn reverse_credential_policy(controller_dials: bool) {
         workspace_version::open_workspace,
     };
     use garcon_executor::testing::WorkerFixtureRelayOptions;
+    use garcon_interface::errors::executor_disconnect::as_agent_call_error;
     use garcon_interface::{
         errors::AgentIntegrationErrorCode as Code, host::AgentResolveCredentialRequest,
     };

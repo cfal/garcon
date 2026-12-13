@@ -1278,7 +1278,7 @@ async fn reply_write_failure_is_observed_once_across_process_reconnect() {
                     .unwrap();
                 let error = within(describe(&first)).await.unwrap_err();
                 assert_eq!(
-                    garcon_base::executor_disconnect::as_agent_call_error(error.as_ref())
+                    garcon_interface::errors::executor_disconnect::as_agent_call_error(error.as_ref())
                         .unwrap()
                         .outcome,
                     AgentDeliveryOutcome::Unknown
@@ -1654,9 +1654,11 @@ async fn a_silent_half_open_primary_retires_once_and_does_not_replay_on_a_fresh_
                 }
                 let error = within(answer).await.unwrap_err();
                 assert_eq!(
-                    garcon_base::executor_disconnect::as_agent_call_error(error.as_ref())
-                        .unwrap()
-                        .outcome,
+                    garcon_interface::errors::executor_disconnect::as_agent_call_error(
+                        error.as_ref()
+                    )
+                    .unwrap()
+                    .outcome,
                     AgentDeliveryOutcome::Unknown
                 );
                 assert_eq!(handled.get(), 0);

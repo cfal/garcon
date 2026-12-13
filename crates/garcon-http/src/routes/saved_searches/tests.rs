@@ -414,3 +414,70 @@ async fn returns_404_when_saved_search_disappears_during_update() {
         })
         .await;
 }
+
+async fn raw(
+    routes: &RouteMap<Route>,
+    method: Method,
+    body: Value,
+) -> (StatusCode, http::HeaderMap, Vec<u8>) {
+    let url = Url::parse(&format!("http://localhost{PATH}")).unwrap();
+    let request = Request::builder()
+        .method(method.clone())
+        .uri(url.as_str())
+        .header(http::header::CONTENT_TYPE, "application/json")
+        .body(RequestBody::buffered(
+            body.to_string().into(),
+            Default::default(),
+        ))
+        .unwrap();
+    let reply = invoke_raw_route(
+        &routes[PATH][&method],
+        request,
+        url,
+        HttpRouteContext::new(None, ([127, 0, 0, 1], 0).into()),
+    )
+    .await
+    .unwrap();
+    let RouteBody::Buffered(Some(bytes)) = reply.body() else {
+        panic!("expected JSON");
+    };
+    (reply.status(), reply.headers().clone(), bytes.to_vec())
+}
+
+#[tokio::test]
+async fn a_direct_refusal_and_a_reported_failure_each_keep_their_own_envelope() {
+    LocalSet::new()
+        .run_until(async {
+            let (_root, store) = fixture().await;
+            let routes = routes(&store, Rc::new(ManualClock::new(1000)));
+            let content_type = http::HeaderValue::from_static("application/json;charset=utf-8");
+            let (status, headers, body) = raw(
+                &routes,
+                Method::POST,
+                json!({"query":"status:active","showAsSidebarPill":false}),
+            )
+            .await;
+            assert_eq!(status, StatusCode::BAD_REQUEST);
+            assert_eq!(headers.get(http::header::CONTENT_TYPE), Some(&content_type));
+            assert_eq!(
+                body.as_slice(),
+                br#"{"success":false,"error":"at least one visibility option is required","errorCode":"VALIDATION_FAILED","retryable":false}"#
+                    .as_slice()
+            );
+            seed(&store).await;
+            let (status, headers, body) = raw(
+                &routes,
+                Method::POST,
+                json!({"query":"status:active","showInSearchDialog":true}),
+            )
+            .await;
+            assert_eq!(status, StatusCode::CONFLICT);
+            assert_eq!(headers.get(http::header::CONTENT_TYPE), Some(&content_type));
+            assert_eq!(
+                body.as_slice(),
+                br#"{"success":false,"error":"Saved search with ID synthetic-search already exists","errorCode":"SAVED_SEARCH_ALREADY_EXISTS","retryable":false}"#
+                    .as_slice()
+            );
+        })
+        .await;
+}

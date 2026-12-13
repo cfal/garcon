@@ -6,9 +6,10 @@ use garcon_cli::client::{
     discovery::{RuntimeDiscoveryOptions, discover_runtime},
 };
 use garcon_contract::{
-    chat_command_contracts::{AgentRunCommandRequest, AgentStopCommandRequest},
+    chat_command_contracts::{
+        AgentRunCommandRequest, AgentStopCommandRequest, ForkChatCommandRequest,
+    },
     chat_export_contracts::TranscriptExportFormat,
-    chat_fork_command_parsing::parse_fork_chat_command_request,
     cli_runtime_paths::RuntimeSelection,
     server_runtime::CLI_SERVER_INSTANCE_HEADER,
     ticket_commands::parse_http_ticket_mutation_request,
@@ -34,6 +35,7 @@ pub(super) async fn invoke(
     let raw_operation = match operation {
         "stale-schedule-delete" => Some((Method::DELETE, "/api/v1/scheduled-prompts")),
         "malformed-ticket" => Some((Method::POST, "/api/v1/tickets/mutate")),
+        "invalid-executor-create" => Some((Method::POST, "/api/v1/executors")),
         "unlisted-password-change" => Some((Method::PATCH, "/api/v1/auth/password")),
         "unlisted-effective-generation" => Some((Method::GET, "/api/v1/app/generation/effective")),
         _ => None,
@@ -112,7 +114,7 @@ async fn shipped_operation(client: &GarconClient, operation: &str, input: &str) 
             response(client.stop_chat(&request, None).await?)
         }
         "fork" => {
-            let request = parse_fork_chat_command_request(&from_str(input)?)?;
+            let request: ForkChatCommandRequest = from_str(input)?;
             response(client.fork_chat(&request, None).await?)
         }
         "ticket-bootstrap" => response(client.get_ticket_bootstrap(None).await?),

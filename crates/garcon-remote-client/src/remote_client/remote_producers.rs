@@ -7,12 +7,9 @@ use std::{
 
 use async_trait::async_trait;
 use futures::future::LocalBoxFuture;
-use garcon_base::{
-    event_loop::spawn_started,
-    executor_disconnect::{
-        EXECUTOR_DISCONNECTED_BEFORE_START, EXECUTOR_DISCONNECTED_MID_TURN, as_agent_call_error,
-    },
-    log::Logger,
+use garcon_base::{event_loop::spawn_started, log::Logger};
+use garcon_interface::errors::executor_disconnect::{
+    EXECUTOR_DISCONNECTED_BEFORE_START, EXECUTOR_DISCONNECTED_MID_TURN, as_agent_call_error,
 };
 use garcon_interface::{
     errors::{

@@ -7,12 +7,13 @@ use std::{
 use async_trait::async_trait;
 use futures::{StreamExt, stream};
 use garcon_agents_common::execution::resolve_endpoint::resolve_agent_endpoint;
-use garcon_base::{executor_disconnect::as_agent_call_error, listener_set::ListenerSet};
+use garcon_base::listener_set::ListenerSet;
 use garcon_contract::{
     agent_execution::AgentEndpointSelection,
     agent_integration::{AgentDescriptor, AgentSettingsEnvelope},
     chat_modes::{PermissionMode, ThinkingMode},
 };
+use garcon_interface::errors::executor_disconnect::as_agent_call_error;
 use garcon_interface::{
     errors::AgentDeliveryOutcome,
     execution::{

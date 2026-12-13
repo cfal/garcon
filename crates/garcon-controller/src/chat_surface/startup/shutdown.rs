@@ -1,4 +1,52 @@
+use std::time::Duration;
+
+use garcon_chats::ShutdownFlushSample;
+use tokio::{task::JoinHandle, time::Instant};
+
 use super::*;
+
+#[derive(Clone, Copy)]
+struct MetadataCloseTiming {
+    outcome: &'static str,
+    waited: Duration,
+    remaining_at_flush: Duration,
+}
+
+fn warn_snapshot_timeout(
+    logger: &dyn Logger,
+    sample: ShutdownFlushSample,
+    reported_phase: ShutdownFlushPhase,
+    budget: Duration,
+    elapsed: Duration,
+    retained: bool,
+    metadata_close: Option<MetadataCloseTiming>,
+) {
+    let final_ms = sample.final_elapsed.map_or_else(
+        || "not_entered".into(),
+        |elapsed| elapsed.as_millis().to_string(),
+    );
+    let store = if metadata_close.is_some() {
+        "metadata"
+    } else {
+        "registry"
+    };
+    let close = metadata_close.map_or_else(String::new, |close| {
+        format!(
+            " close={} close_wait_ms={} flush_budget_ms={}",
+            close.outcome,
+            close.waited.as_millis(),
+            close.remaining_at_flush.as_millis(),
+        )
+    });
+    logger.warn(&format!(
+        "server: final snapshot timeout: store={store} phase=\"{reported_phase}\" writer_phase=\"{}\" stage={} stage_ms={} final_ms={final_ms} budget_ms={} observed_ms={} retained={retained}{close}",
+        sample.phase,
+        sample.stage,
+        sample.stage_age.as_millis(),
+        budget.as_millis(),
+        elapsed.as_millis(),
+    ));
+}
 
 impl StartedChatSurface {
     pub(crate) async fn abort_for_shutdown(
@@ -45,7 +93,7 @@ impl StartedChatSurface {
         timeout: std::time::Duration,
     ) -> ExecutorResult<()> {
         let metadata_closed = quiesced.metadata_closed;
-        let metadata_phase = quiesced.metadata_flush_phase;
+        let metadata_progress = quiesced.metadata_flush_progress;
         let mut error = None;
         let drained = BackgroundDrain {
             commands: Box::pin(self.drain_command_producers()),
@@ -106,36 +154,14 @@ impl StartedChatSurface {
                         .manager
                         .dispose_after_mutation_drain(),
                 ),
-                Box::pin(async {
-                    let deadline = tokio::time::Instant::now() + timeout;
-                    let closed = tokio::time::timeout_at(deadline, metadata_closed).await;
-                    let metadata = self.metadata.clone();
-                    let timeout_message =
-                        |phase| format!("server: metadata drain timed out ({phase})");
-                    metadata_phase.set(ShutdownFlushPhase::DrainingSaves);
-                    let metadata_phase_for_flush = metadata_phase.clone();
-                    let mut flush = tokio::task::spawn_local(async move {
-                        metadata.flush_on_shutdown(&metadata_phase_for_flush).await
-                    });
-                    match tokio::time::timeout_at(deadline, &mut flush).await {
-                        Ok(result) => {
-                            closed.map_err(|_| {
-                                timeout_message(ShutdownFlushPhase::JoiningMetadataClose)
-                            })??;
-                            result?
-                        }
-                        Err(_) => {
-                            let phase = if closed.is_err() {
-                                ShutdownFlushPhase::JoiningMetadataClose
-                            } else {
-                                metadata_phase.get()
-                            };
-                            self.metadata.cancel_save_waits();
-                            flushes.push(flush);
-                            Err(timeout_message(phase).into())
-                        }
-                    }
-                }),
+                Box::pin(flush_metadata_on_shutdown(
+                    &self.metadata,
+                    metadata_closed,
+                    metadata_progress,
+                    flushes,
+                    timeout,
+                    self.logger.as_ref(),
+                )),
             ],
             &mut error,
             self.logger.as_ref(),
@@ -144,16 +170,34 @@ impl StartedChatSurface {
         record_error(
             &mut error,
             {
-                let phase = Rc::new(Cell::new(ShutdownFlushPhase::DrainingWrites));
-                let flush = self.chats.flush_on_shutdown(phase.clone());
-                let mut flush =
-                    tokio::task::spawn_local(async move { flush.await.map_err(Into::into) });
+                let progress = Rc::new(ShutdownFlushProgress::new(
+                    ShutdownFlushPhase::DrainingWrites,
+                ));
+                let flush = self.chats.flush_on_shutdown(progress.clone());
+                let task_progress = progress.clone();
+                let mut flush = tokio::task::spawn_local(async move {
+                    let result = flush.await.map_err(Into::into);
+                    task_progress.result_ready();
+                    result
+                });
+                let started = Instant::now();
                 match tokio::time::timeout(timeout, &mut flush).await {
                     Ok(result) => result.map_err(Into::into).and_then(|result| result),
                     Err(_) => {
-                        let phase = phase.get();
+                        let now = Instant::now();
+                        let sample = progress.sample(now);
+                        let phase = sample.phase;
                         self.chats.cancel_save_waits();
                         flushes.push(flush);
+                        warn_snapshot_timeout(
+                            self.logger.as_ref(),
+                            sample,
+                            phase,
+                            timeout,
+                            now.saturating_duration_since(started),
+                            true,
+                            None,
+                        );
                         Err(format!("server: chat registry drain timed out ({phase})").into())
                     }
                 }
@@ -199,6 +243,75 @@ impl StartedChatSurface {
         self.ledger.drain_commit_notifications().await;
         self.chats.drain().await;
         self.wiring.wait_for_idle().await
+    }
+}
+
+pub(super) async fn flush_metadata_on_shutdown(
+    metadata: &Rc<MetadataIndex>,
+    metadata_closed: JoinHandle<()>,
+    progress: Rc<ShutdownFlushProgress>,
+    flushes: &mut Vec<JoinHandle<ExecutorResult<()>>>,
+    timeout: Duration,
+    logger: &dyn Logger,
+) -> ExecutorResult<()> {
+    let started = Instant::now();
+    let deadline = started + timeout;
+    let closed = tokio::time::timeout_at(deadline, metadata_closed).await;
+    let close_observed = Instant::now();
+    let timeout_message = |phase| format!("server: metadata drain timed out ({phase})");
+    progress.set_phase(ShutdownFlushPhase::DrainingSaves);
+    let mut flush = tokio::task::spawn_local({
+        let metadata = metadata.clone();
+        let progress = progress.clone();
+        async move {
+            let result = metadata.flush_on_shutdown(&progress).await;
+            progress.result_ready();
+            result
+        }
+    });
+    let close_timing = MetadataCloseTiming {
+        outcome: match &closed {
+            Ok(Ok(())) => "joined",
+            Ok(Err(_)) => "join_error",
+            Err(_) => "elapsed",
+        },
+        waited: close_observed.saturating_duration_since(started),
+        remaining_at_flush: deadline.saturating_duration_since(Instant::now()),
+    };
+    let warn = |sample, phase, now: Instant, retained| {
+        warn_snapshot_timeout(
+            logger,
+            sample,
+            phase,
+            timeout,
+            now.saturating_duration_since(started),
+            retained,
+            Some(close_timing),
+        );
+    };
+    match tokio::time::timeout_at(deadline, &mut flush).await {
+        Ok(result) => {
+            closed.map_err(|_| {
+                let phase = ShutdownFlushPhase::JoiningMetadataClose;
+                let now = Instant::now();
+                warn(progress.sample(now), phase, now, false);
+                timeout_message(phase)
+            })??;
+            result?
+        }
+        Err(_) => {
+            let now = Instant::now();
+            let sample = progress.sample(now);
+            let phase = if closed.is_err() {
+                ShutdownFlushPhase::JoiningMetadataClose
+            } else {
+                sample.phase
+            };
+            metadata.cancel_save_waits();
+            flushes.push(flush);
+            warn(sample, phase, now, true);
+            Err(timeout_message(phase).into())
+        }
     }
 }
 

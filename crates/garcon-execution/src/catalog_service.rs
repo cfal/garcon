@@ -3,7 +3,6 @@ use std::{cell::RefCell, collections::HashSet, error::Error, rc::Rc};
 use futures::future::try_join_all;
 use garcon_base::{
     errors::{ErrorInput, is_abort_error},
-    executor_disconnect::as_agent_call_error,
     keyed_lock::LockAborted,
     log::{Logger, ScopedLogger, create_logger},
 };
@@ -17,6 +16,7 @@ use garcon_contract::{
     error_codes::ErrorCode,
     executors::effective_executor_id,
 };
+use garcon_interface::errors::executor_disconnect::as_agent_call_error;
 use garcon_interface::{
     errors::{AgentDeliveryOutcome, AgentIntegrationError, AgentIntegrationErrorCode},
     integration::AgentIntegration,

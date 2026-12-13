@@ -5,9 +5,8 @@ use std::{
 };
 
 use futures::poll;
-use garcon_base::{
-    executor_disconnect::as_agent_call_error, log::create_logger, subscription::Subscription,
-};
+use garcon_base::{log::create_logger, subscription::Subscription};
+use garcon_interface::errors::executor_disconnect::as_agent_call_error;
 use garcon_interface::{
     errors::AgentDeliveryOutcome,
     execution_runtime::ExecutorAvailability,

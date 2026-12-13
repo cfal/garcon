@@ -13,7 +13,9 @@ pub use garcon_interface::diagnostics::{
     abort_error_with_message,
 };
 use garcon_interface::{
-    errors::{AgentCallError, AgentIntegrationError},
+    errors::{
+        AgentCallError, AgentIntegrationError, executor_disconnect::ExecutorSessionLostError,
+    },
     model_discovery_error::ModelDiscoveryUnavailableError,
 };
 use garcon_js::{InvalidTimeValue, json::to_js_string};
@@ -21,7 +23,6 @@ use serde_json::Value;
 
 use crate::{
     domain_error::{DomainError, TranscriptHistoryUnavailableError},
-    executor_disconnect::ExecutorSessionLostError,
     http_body::MalformedJsonError,
     json_file_store::{
         AtomicJsonWriteError, CorruptStateFileError, ReadJsonStateError, WriteFileError,

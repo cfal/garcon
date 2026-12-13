@@ -40,8 +40,9 @@ use crate::{
     compose_routes::RouteMap,
     http_route::malformed_json_response,
     http_route_types::{Route, RouteResult},
-    json_route::{json_response, unknown_error_response},
+    json_route::json_response,
     listener::HttpRequest,
+    route_error::RouteError,
 };
 
 use super::executor_target::query_value;
@@ -110,10 +111,7 @@ pub fn create_chat_preamble_routes(
                 if let Err(error) = &result
                     && let Some(partial) = error.downcast_ref::<ChatPreambleSelectionPartialError>()
                 {
-                    return no_store(Ok(json_response(
-                        StatusCode::SERVICE_UNAVAILABLE,
-                        &partial.0,
-                    )?));
+                    return partial_reply(partial);
                 }
                 no_store(result)
             }
@@ -216,6 +214,13 @@ fn validation(error: impl std::fmt::Display) -> DomainError {
     DomainError::new_validation(error.to_string())
 }
 
+fn partial_reply(partial: &ChatPreambleSelectionPartialError) -> RouteResult {
+    no_store(Ok(json_response(
+        StatusCode::SERVICE_UNAVAILABLE,
+        &partial.0,
+    )?))
+}
+
 fn no_store(result: RouteResult) -> RouteResult {
     let mut response = match result {
         Ok(response) => response,
@@ -227,34 +232,30 @@ fn no_store(result: RouteResult) -> RouteResult {
             None,
         )
         .map(Some),
-        Err(error) => {
-            if let Some(&malformed) = error.downcast_ref::<MalformedJsonError>() {
-                malformed_json_response(malformed)
-            } else if let Some(partial) = error.downcast_ref::<ChatPreambleSelectionPartialError>()
-            {
-                let code = match partial.0.error_code {
-                    PreambleSelectionPartialErrorCode::NoticeFailed => {
-                        "PREAMBLE_SELECTION_NOTICE_FAILED"
-                    }
-                    PreambleSelectionPartialErrorCode::SaveUnknown => {
-                        "PREAMBLE_SELECTION_SAVE_UNKNOWN"
-                    }
-                };
-                json_error(
-                    &partial.0.message,
-                    StatusCode::SERVICE_UNAVAILABLE,
-                    Some(code),
-                    Some(false),
-                    None,
-                )
-                .map(Some)
-            } else {
-                unknown_error_response(error.as_ref())?
-            }
-        }
+        Err(error) => route_failure(error)?,
     };
     response
         .headers_mut()
         .insert(CACHE_CONTROL, HeaderValue::from_static("no-store"));
     Ok(response)
+}
+
+fn route_failure(error: Box<dyn Error>) -> RouteResult {
+    if let Some(&malformed) = error.downcast_ref::<MalformedJsonError>() {
+        return Ok(malformed_json_response(malformed));
+    }
+    if let Some(partial) = error.downcast_ref::<ChatPreambleSelectionPartialError>() {
+        let code = match partial.0.error_code {
+            PreambleSelectionPartialErrorCode::NoticeFailed => "PREAMBLE_SELECTION_NOTICE_FAILED",
+            PreambleSelectionPartialErrorCode::SaveUnknown => "PREAMBLE_SELECTION_SAVE_UNKNOWN",
+        };
+        return RouteError::envelope(
+            StatusCode::SERVICE_UNAVAILABLE,
+            code,
+            partial.0.message.as_str(),
+            false,
+        )
+        .into_response();
+    }
+    RouteError::reported(error).into_response()
 }

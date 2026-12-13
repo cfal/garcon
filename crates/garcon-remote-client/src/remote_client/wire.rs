@@ -1,7 +1,7 @@
 use std::error::Error;
 
-use garcon_base::executor_disconnect::as_agent_call_error;
 use garcon_contract::chat_types::{ChatMessage, parse_chat_message};
+use garcon_interface::errors::executor_disconnect::as_agent_call_error;
 use garcon_interface::{
     errors::AgentDeliveryOutcome, native_history::AgentImportedTranscriptRow,
     resources::ExecutorResult,

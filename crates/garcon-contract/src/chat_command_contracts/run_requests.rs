@@ -1,28 +1,28 @@
-use garcon_js::{OptionalNullable, trim};
-use serde::{Deserialize, Deserializer, de::Error as _};
+use garcon_js::OptionalNullable;
+use serde::{Deserialize, Deserializer};
 use serde_json::Value;
 
 use super::{
     AgentHandoffRequest, AgentRunCommandRequest, CommandRoutingOverrides, PermissionFallbackPolicy,
     SteerCommandRequest, SteerUnavailableTurnPolicy, ValidationError,
+    request_fields::{
+        agent_settings, nullable_trimmed, presentation, question_reply, require_command_or_images,
+    },
 };
 use crate::{
-    agent_integration::{AgentSettingsEnvelope, parse_agent_settings_envelope},
+    agent_integration::AgentSettingsEnvelope,
     api_providers::ApiProtocol,
-    async_user_questions::{
-        AsyncQuestionReply, async_question_reply_text, parse_async_question_reply,
-    },
-    chat_execution_command_parsing::optional_agent_handoff_request,
+    async_user_questions::{AsyncQuestionReply, async_question_reply_text},
     chat_id::ChatId,
     chat_modes::{PermissionMode, ThinkingMode},
     command_request_validation::{
-        CommandChatId, CommandCorrelationId, NonBlankString, PositiveSafeInteger, Present,
-        TrimmedString, absent, present, sorted_unique_ordinals,
+        CommandChatId, CommandCorrelationId, NonBlankString, PositiveSafeInteger, Present, absent,
+        present, sorted_unique_ordinals,
     },
     request_json::RequestJson,
     tags::normalize_tags,
     trimmed_string::NonEmptyTrimmedString,
-    user_message_presentation::{UserMessagePresentation, parse_user_message_presentation},
+    user_message_presentation::UserMessagePresentation,
     ws_requests::AgentCommandImage,
 };
 
@@ -32,7 +32,6 @@ const ENDPOINT_WITHOUT_PROVIDER: &str = "apiProviderId is required with modelEnd
 const HANDOFF_WITH_OVERRIDES: &str =
     "handoff cannot be combined with same-agent execution overrides";
 const TAGS_NOT_ARRAY: &str = "tagsToAdd must be an array";
-const NO_COMMAND_OR_IMAGES: &str = "command or images are required";
 const QUEUED_STEER_PRESENTATION: &str =
     "A steer that may be queued cannot set userMessagePresentation";
 
@@ -71,7 +70,7 @@ pub(super) struct AgentRunBody {
     tags_to_add: Option<RequestJson>,
     #[serde(default)]
     permission_fallback_policy: Option<PermissionFallbackPolicy>,
-    #[serde(default, deserialize_with = "handoff")]
+    #[serde(default, deserialize_with = "present")]
     handoff: Option<AgentHandoffRequest>,
     #[serde(default, deserialize_with = "presentation")]
     user_message_presentation: Option<UserMessagePresentation>,
@@ -128,9 +127,7 @@ impl TryFrom<AgentRunBody> for AgentRunCommandRequest {
             Some(Value::Array(tags)) => Some(normalize_tags(&tags)),
             Some(_) => return Err(ValidationError::new(TAGS_NOT_ARRAY)),
         };
-        if trim(&command).is_empty() && !images_attached {
-            return Err(ValidationError::new(NO_COMMAND_OR_IMAGES));
-        }
+        require_command_or_images(&command, body.images.as_deref())?;
         Ok(Self {
             client_request_id: body.client_request_id.into_string(),
             client_message_id: body.client_message_id.into_string(),
@@ -260,46 +257,6 @@ impl QuestionReplySource<'_> {
     }
 }
 
-fn agent_settings<'de, D: Deserializer<'de>>(
-    deserializer: D,
-) -> Result<Option<AgentSettingsEnvelope>, D::Error> {
-    Option::<RequestJson>::deserialize(deserializer)?
-        .map(|settings| {
-            parse_agent_settings_envelope(settings.as_value())
-                .ok_or_else(|| D::Error::custom("expected agent settings"))
-        })
-        .transpose()
-}
-
-fn nullable_trimmed<'de, D: Deserializer<'de>>(
-    deserializer: D,
-) -> Result<OptionalNullable<String>, D::Error> {
-    Option::<TrimmedString>::deserialize(deserializer)
-        .map(|text| OptionalNullable::from(text.map(TrimmedString::into_string)))
-}
-
-fn handoff<'de, D: Deserializer<'de>>(
-    deserializer: D,
-) -> Result<Option<AgentHandoffRequest>, D::Error> {
-    let handoff = RequestJson::deserialize(deserializer)?;
-    optional_agent_handoff_request(Some(handoff.as_value())).map_err(D::Error::custom)
-}
-
-fn presentation<'de, D: Deserializer<'de>>(
-    deserializer: D,
-) -> Result<Option<UserMessagePresentation>, D::Error> {
-    let presentation = RequestJson::deserialize(deserializer)?;
-    parse_user_message_presentation(Some(presentation.as_value())).map_err(D::Error::custom)
-}
-
-fn question_reply<'de, D: Deserializer<'de>>(
-    deserializer: D,
-) -> Result<Option<AsyncQuestionReply>, D::Error> {
-    let reply = RequestJson::deserialize(deserializer)?;
-    parse_async_question_reply(Some(reply.as_value()))
-        .map_err(|_| D::Error::custom("Invalid async question reply"))
-}
-
 fn turn_policy<'de, D: Deserializer<'de>>(
     deserializer: D,
 ) -> Result<Option<SteerUnavailableTurnPolicy>, D::Error> {
@@ -311,7 +268,8 @@ mod tests {
     use serde::{Serialize, de::DeserializeOwned};
     use serde_json::json;
 
-    use super::*;
+    use super::{super::request_fields::NO_COMMAND_OR_IMAGES, *};
+    use crate::async_user_questions::parse_async_question_reply;
 
     const CHAT: &str = "1783725900000000";
 

@@ -3,7 +3,6 @@ use std::{
     rc::{Rc, Weak},
 };
 
-use garcon_base::executor_disconnect::as_agent_call_error;
 use garcon_contract::{
     executors::effective_executor_id,
     terminal::{
@@ -15,6 +14,7 @@ use garcon_contract::{
     terminal_error::TerminalError,
     terminal_identity::parse_terminal_reference,
 };
+use garcon_interface::errors::executor_disconnect::as_agent_call_error;
 use garcon_interface::{
     errors::{AgentDeliveryOutcome, AgentIntegrationErrorCode},
     terminals::{ExecutionTerminalService, TerminalAttachRequest, TerminalAuthority, TerminalPeer},

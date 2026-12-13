@@ -77,6 +77,73 @@ async fn a_panicking_exit_listener_still_fails_pending_calls_and_the_client_rest
         .await;
 }
 
+#[tokio::test]
+async fn a_forgotten_utility_clone_cannot_restart_but_next_demand_can() {
+    LocalSet::new()
+        .run_until(async {
+            let fixture = Rc::new(Fixture::new(FIXTURE));
+            let replacements = Cell::new(false);
+            let utility = CodexAppServerUtility::new(
+                Rc::new({
+                    let fixture = fixture.clone();
+                    move || {
+                        let mode = if replacements.replace(true) {
+                            ""
+                        } else {
+                            "utility-exit"
+                        };
+                        Ok(CodexAppServerClient::new(fixture.options(mode)))
+                    }
+                }),
+                Rc::new(NoopLogger),
+                NativePathDiscoveryRefreshLimiter::default(),
+            );
+            let bound = Duration::from_secs(5);
+            let stale = tokio::time::timeout(
+                bound,
+                utility.with_utility_client(|client| async move {
+                    let exit = client
+                        .request("thread/list", Some(&json!({})), None)
+                        .await
+                        .unwrap_err();
+                    assert_eq!(exit.to_string(), "Codex app-server exited with code 8");
+                    let stale = client.request("ping", None::<&()>, None).await;
+                    client.shutdown().await?;
+                    stale
+                }),
+            )
+            .await
+            .unwrap();
+            assert_eq!(
+                stale.unwrap_err().to_string(),
+                "Codex app-server client is shut down"
+            );
+            let pong = tokio::time::timeout(
+                bound,
+                utility.with_utility_client(|client| async move {
+                    client.request("ping", None::<&()>, None).await
+                }),
+            )
+            .await
+            .unwrap()
+            .unwrap();
+            assert_eq!(pong["pong"], true);
+            tokio::time::timeout(bound, utility.shutdown())
+                .await
+                .unwrap()
+                .unwrap();
+            assert_eq!(
+                fixture
+                    .frames()
+                    .iter()
+                    .filter(|frame| frame.get("argv").is_some())
+                    .count(),
+                2
+            );
+        })
+        .await;
+}
+
 async fn utility_recovers_after(site: &'static str, expected: &str) {
     let fixture = Rc::new(Fixture::new(FIXTURE));
     let path = fixture._directory.path().join("synthetic.jsonl");

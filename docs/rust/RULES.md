@@ -57,7 +57,7 @@ to maintain a second implementation or to keep unobservable JS quirks.
   `downcast_ref::<Base>()` does not see it. Wherever the original tests
   `instanceof` a base class (`DomainError`, `AgentCallError`), use the
   helper that accepts every subclass (`garcon_base::domain_error::as_domain_error`,
-  `garcon_base::executor_disconnect::as_agent_call_error`), and test the
+  `garcon_interface::errors::executor_disconnect::as_agent_call_error`), and test the
   site with each subclass through the erased path.
 - The erased error type stays `Box<dyn Error>`; do not add a global error
   registry or diagnostic trait object. `garcon_base::errors` recognizes OS

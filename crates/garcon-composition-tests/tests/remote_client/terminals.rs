@@ -5,7 +5,6 @@ use crate::{remote_fault_test, support::remote_faults};
 use std::{cell::RefCell, rc::Rc};
 
 use futures::{future::join_all, poll};
-use garcon_base::executor_disconnect::as_agent_call_error;
 use garcon_contract::{
     terminal::{
         TerminalAttachIntent, TerminalCreateRequest, TerminalErrorCode,
@@ -13,6 +12,7 @@ use garcon_contract::{
     },
     terminal_error::TerminalError,
 };
+use garcon_interface::errors::executor_disconnect::as_agent_call_error;
 use garcon_interface::terminals::{
     TerminalAttachKind, TerminalAttachRequest, TerminalAuthority, TerminalPeer,
 };

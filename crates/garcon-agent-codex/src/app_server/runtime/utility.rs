@@ -218,6 +218,7 @@ impl CodexAppServerUtility {
                 (*generation, client.clone())
             } else {
                 let client = (self.0.create_client)()?;
+                client.retire_on_confirmed_exit();
                 let generation = state.next_generation;
                 state.next_generation += 1;
                 let utility = Rc::downgrade(&self.0);

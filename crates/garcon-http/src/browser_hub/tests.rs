@@ -238,11 +238,11 @@ impl ExecutionRuntimeApi for Runtime {
         _: Option<ExecutorCallOptions>,
     ) -> ExecutorResult<Rc<dyn ExecutionBrowserService>> {
         if self.browser.unsupported.get() {
-            let error = garcon_remote_client::remote_client::browser_unsupported();
+            let error = garcon_remote_client::executor_manager_fixture::browser_unsupported();
             let call = error
                 .cause
                 .as_deref()
-                .and_then(garcon_base::executor_disconnect::as_agent_call_error)
+                .and_then(garcon_interface::errors::executor_disconnect::as_agent_call_error)
                 .expect("delivery");
             assert_eq!(
                 call.outcome,

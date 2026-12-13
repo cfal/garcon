@@ -27,7 +27,7 @@ use garcon_chats::{
 use garcon_contract::{
     agent_execution::AgentEndpointSelection,
     api_providers::ApiProtocol,
-    chat_command_contracts::{AgentHandoffRequest, parse_agent_handoff_command_request},
+    chat_command_contracts::{AgentHandoffCommandRequest, AgentHandoffRequest},
     chat_modes::{PermissionMode, ThinkingMode},
     chat_types::{AssistantMessage, ChatMessage},
     error_codes::ErrorCode,
@@ -508,7 +508,7 @@ impl Fixture {
         if let Some(thinking) = thinking {
             request["handoff"]["target"]["thinkingMode"] = json!(thinking);
         }
-        parse_agent_handoff_command_request(&request)
+        serde_json::from_value::<AgentHandoffCommandRequest>(request)
             .unwrap()
             .handoff
     }

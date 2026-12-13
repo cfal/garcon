@@ -108,6 +108,26 @@ test('split link modules require a revision bump or a trailer but test modules d
   }
 });
 
+test('guards the executor disconnect wire source without guarding its siblings', () => {
+  const file = 'crates/garcon-interface/src/errors/executor_disconnect.rs';
+  const input = { files: [file], before: 80, after: 80, message: 'Move executor disconnect errors' };
+  expect(protocolReviewProblem(input)).toContain(file);
+  expect(protocolReviewProblem({ ...input, after: 81 })).toBeNull();
+  expect(protocolReviewProblem({
+    ...input,
+    message: 'Move executor disconnect errors\n\nProtocol-Unchanged: Only moves the existing disconnect error helpers.',
+  })).toBeNull();
+  expect(requiresProtocolReview(file, false)).toBe(false);
+  for (const other of [
+    'crates/garcon-interface/src/errors/unrelated.rs',
+    'crates/garcon-interface/src/lib.rs',
+    'crates/garcon-interface/src/testing/conformance.rs',
+    'crates/garcon-link/src/rpc/tests.rs',
+  ]) {
+    expect(protocolReviewProblem({ ...input, files: [other] }), other).toBeNull();
+  }
+});
+
 test('a bump or a substantive unchanged declaration records the review', () => {
   const input = { files: ['contract/chat-types.ts'], before: 44, after: 44, message: 'Refactor' };
   expect(protocolReviewProblem({ ...input, after: 45 })).toBeNull();

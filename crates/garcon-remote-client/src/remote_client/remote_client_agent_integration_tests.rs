@@ -1,10 +1,11 @@
 use std::{cell::Cell, rc::Rc, time::Duration};
 
-use garcon_base::{executor_disconnect::as_agent_call_error, log::create_logger};
+use garcon_base::log::create_logger;
 use garcon_contract::{
     agent_integration::AgentSettingsEnvelope, chat_command_contracts::PermissionDecisionPayload,
     chat_modes::ThinkingMode, usage::UsageReadRequest,
 };
+use garcon_interface::errors::executor_disconnect::as_agent_call_error;
 use garcon_interface::{
     abort_signal::AbortSignal,
     cli_updates::AgentCliUpdateStatusRequest,

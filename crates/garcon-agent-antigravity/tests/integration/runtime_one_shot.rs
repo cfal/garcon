@@ -36,8 +36,9 @@ async fn sends_no_prompt_without_confirmation(config_reply: Value, reason: &str)
     )
     .await
     .unwrap_err();
-    let integration = garcon_base::executor_disconnect::as_agent_integration_error(error.as_ref())
-        .expect("an integration error");
+    let integration =
+        garcon_interface::errors::executor_disconnect::as_agent_integration_error(error.as_ref())
+            .expect("an integration error");
     assert_eq!(
         integration.code,
         AgentIntegrationErrorCode::PROVIDER_FAILURE
