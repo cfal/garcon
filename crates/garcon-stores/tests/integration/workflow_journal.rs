@@ -25,6 +25,7 @@ use garcon_stores::workflows::{
     errors::{WorkflowResult, WorkflowStoreErrorKind},
     identity::{checkpoint_id, checkpoint_source, operation_id},
     limits::{JOURNAL_PAGE_BYTES, MAX_PAYLOAD_BYTES, MAX_PENDING_BYTES},
+    pr_reviews::PrReviewFailure,
     records::{
         AbandonRequest, AddItemRequest, AddOperationRequest, ArchiveRequest, AttemptOutcome,
         AttemptReservation, AttemptStatus, BudgetExtended, BudgetProbe, CheckpointCapture,
@@ -543,6 +544,11 @@ fn commits_compare_the_journal_version_and_block_on_a_changed_position() {
         .unwrap();
     assert_eq!(run.summary.status, RunStatus::Blocked);
     assert!(matches!(run.terminal, Some(RunTerminal::Blocked { .. })));
+    assert!(
+        harness
+            .block(harness.journal.blocks_pr_trigger_claim(RUN.into()))
+            .unwrap()
+    );
     let operations = harness
         .block(harness.journal.operations(RUN.into(), None))
         .unwrap();
@@ -3707,6 +3713,65 @@ fn a_budget_probe_marks_only_still_exhausted_work_and_never_charges() {
 }
 
 #[test]
+fn pr_trigger_capacity_checks_run_status_and_late_native_settlement() {
+    let workspace = tempfile::tempdir().unwrap();
+    let harness = Harness::open(workspace.path());
+    let blocks = || harness.block(harness.journal.blocks_pr_trigger_claim(RUN.into()));
+    assert_eq!(kind(blocks()), WorkflowStoreErrorKind::NotFound);
+    let mut request = published_start(&harness);
+    request.run_id = RUN.into();
+    request.snapshot.budget.launches = 1;
+    let origin = WorkflowRunOrigin::PullRequest {
+        trigger_id: "trigger-a".into(),
+        claim_id: "claim-a".into(),
+        repo_id: "repo-a".into(),
+        pr_number: 7,
+        observed_head: "a".repeat(40),
+    };
+    harness
+        .block(
+            harness
+                .journal
+                .start_triggered_run(request, origin, &CancellationToken::new()),
+        )
+        .unwrap();
+    assert!(blocks().unwrap());
+    let write = agent(0, "write");
+    harness.commit(vec![write.clone()]);
+    let ClaimOutcome::Claimed { attempt } = harness.claim(&write.id, "a") else {
+        panic!("synthetic run has launch credit");
+    };
+    harness.settle(
+        &write.id,
+        1,
+        AttemptOutcome::Unknown {
+            reason: "Synthetic worker loss.".into(),
+        },
+    );
+    harness
+        .block(
+            harness
+                .journal
+                .fail_pr_review_turn(attempt, PrReviewFailure::PermissionTimeout),
+        )
+        .unwrap();
+    assert!(blocks().unwrap());
+    let late = harness
+        .block(harness.journal.reconcile(ReconcileRequest {
+            run_id: RUN.into(),
+            operation_id: write.id,
+            attempt: 1,
+            settlement: Settlement::Failed {
+                reason: "Synthetic late terminal.".into(),
+            },
+        }))
+        .unwrap();
+    assert_eq!(late, SettleOutcome::RecordedLate);
+    assert!(!blocks().unwrap());
+    harness.close();
+}
+
+#[test]
 fn whole_run_outstanding_counts_match_archive_and_abandon_rules() {
     let workspace = tempfile::tempdir().unwrap();
     let harness = Harness::open(workspace.path());
@@ -3719,6 +3784,11 @@ fn whole_run_outstanding_counts_match_archive_and_abandon_rules() {
             .unwrap()
             .unwrap()
             .outstanding
+    };
+    let blocks = || {
+        harness
+            .block(harness.journal.blocks_pr_trigger_claim(RUN.into()))
+            .unwrap()
     };
     let archive = |harness: &Harness, operation: &str| {
         harness.block(harness.journal.archive(ArchiveRequest {
@@ -3763,6 +3833,7 @@ fn whole_run_outstanding_counts_match_archive_and_abandon_rules() {
         }))
         .unwrap();
     expect(&harness, 2, 1, false, true);
+    assert!(blocks());
     assert_eq!(
         kind(archive(&harness, "archive-claimed")),
         WorkflowStoreErrorKind::Conflict
@@ -3779,6 +3850,7 @@ fn whole_run_outstanding_counts_match_archive_and_abandon_rules() {
         }))
         .unwrap();
     expect(&harness, 1, 1, false, false);
+    assert!(blocks());
     assert_eq!(
         kind(archive(&harness, "archive-late")),
         WorkflowStoreErrorKind::Conflict
@@ -3791,6 +3863,7 @@ fn whole_run_outstanding_counts_match_archive_and_abandon_rules() {
         },
     );
     expect(&harness, 0, 2, true, false);
+    assert!(!blocks());
     archive(&harness, "archive").unwrap();
     expect(&harness, 0, 2, false, false);
     harness.close();

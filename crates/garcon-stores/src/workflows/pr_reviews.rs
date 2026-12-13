@@ -3,8 +3,8 @@ use rusqlite::{Connection, params};
 
 use super::{
     errors::FaultResult,
-    records::{AttemptRef, RunTerminal},
-    runs::{OUTSTANDING_UNKNOWN, fence_pending},
+    records::{AttemptRef, RunStatus, RunTerminal},
+    runs::{OUTSTANDING_UNKNOWN, fence_pending, run_state},
     store::{Int, rows},
 };
 
@@ -119,6 +119,13 @@ fn fail_run(db: &Connection, run_id: &str, failure: PrReviewFailure, now: &str) 
         fence_pending(db, run_id)?;
     }
     Ok(())
+}
+
+pub(super) fn blocks_trigger_claim(db: &Connection, run_id: &str) -> FaultResult<bool> {
+    match run_state(db, run_id)?.status {
+        RunStatus::Active | RunStatus::Blocked => Ok(true),
+        _ => outstanding(db, run_id),
+    }
 }
 
 pub(super) fn outstanding(db: &Connection, run_id: &str) -> FaultResult<bool> {

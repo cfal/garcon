@@ -424,6 +424,11 @@ fn external_point_capture_is_exact_and_stop_fences_new_checkpoints() {
         }))
         .unwrap();
     assert!(stopped.result.claimed.is_empty());
+    assert!(
+        !harness
+            .block(harness.journal.blocks_pr_trigger_claim(RUN.into()))
+            .unwrap()
+    );
     assert_eq!(
         settle(&second.id, Some(captured)).unwrap(),
         SettleOutcome::RecordedLate

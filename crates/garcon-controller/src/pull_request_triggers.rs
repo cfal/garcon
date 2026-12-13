@@ -42,10 +42,7 @@ use garcon_stores::{
             PullRequestTriggerGeneration, PullRequestTriggerGrant,
         },
     },
-    workflows::{
-        WorkflowJournal,
-        records::{Receipt, RunStatus},
-    },
+    workflows::{WorkflowJournal, records::Receipt},
 };
 use serde_json::json;
 use tokio_util::sync::CancellationToken;
@@ -573,13 +570,7 @@ impl ObservePullRequestScan for PullRequestTriggers {
             return Ok(());
         }
         let previous_active = if let Some(run) = latest {
-            match workflows.journal.run_summary(run.clone()).await {
-                Ok(summary) if matches!(summary.status, RunStatus::Active | RunStatus::Blocked) => {
-                    Ok(true)
-                }
-                Ok(_) => workflows.journal.has_outstanding_pr_turn(run).await,
-                Err(error) => Err(error),
-            }
+            workflows.journal.blocks_pr_trigger_claim(run).await
         } else {
             Ok(false)
         };
@@ -600,9 +591,10 @@ impl ObservePullRequestScan for PullRequestTriggers {
         let work_signal = generation.child_token();
         let _cancel_on_drop = work_signal.clone().drop_guard();
         let durable_signal = work_signal.clone();
+        let scan_stop = stop.clone();
         let next = permit
             .write(move |store| {
-                if durable_signal.is_cancelled() {
+                if durable_signal.is_cancelled() || scan_stop.is_cancelled() {
                     return Ok(None);
                 }
                 let Some(claim) = store.observe_pull_request_trigger(

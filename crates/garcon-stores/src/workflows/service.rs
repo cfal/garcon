@@ -355,6 +355,11 @@ impl WorkflowJournal {
             .await
     }
 
+    pub async fn blocks_pr_trigger_claim(&self, run_id: String) -> WorkflowResult<bool> {
+        self.read(move |db| pr_reviews::blocks_trigger_claim(db, &run_id))
+            .await
+    }
+
     pub async fn fail_pr_review_turn(
         &self,
         attempt: AttemptRef,
