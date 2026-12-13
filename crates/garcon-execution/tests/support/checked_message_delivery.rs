@@ -312,7 +312,7 @@ struct LedgerViews {
 
 impl AgentCommandNotices for LedgerViews {
     fn capture_chat_key(&self, chat: &str) -> LedgerResult<Option<LedgerKey>> {
-        self.store.capture_chat_key(chat).map(Some)
+        Ok(Some(self.store.capture_chat_key(chat)?))
     }
 
     fn probe_existing_pinned<'a>(
