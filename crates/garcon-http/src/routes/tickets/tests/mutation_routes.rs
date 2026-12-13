@@ -392,11 +392,10 @@ async fn returns_conflict_snapshots_and_typed_policies_without_raw_storage_error
                     .map(|code| (error, code))
             }) {
                 let policy = ticket_error_policy(code);
-                let error: Box<dyn std::error::Error> =
-                    ticket_error(registered, "Synthetic domain error").into();
+                let failure = || ticket_error(registered, "Synthetic domain error");
                 for reply in [
-                    ticket_error_response(error.as_ref()),
-                    unknown_error_response(error.as_ref()),
+                    ticket_error_response(failure().into()),
+                    unknown_error_response(&failure()),
                 ] {
                     let reply = reply.unwrap();
                     assert_eq!(reply.status().as_u16(), policy.status, "{registered}");
@@ -407,7 +406,7 @@ async fn returns_conflict_snapshots_and_typed_policies_without_raw_storage_error
                 }
             }
             let error = std::io::Error::other("PRIVATE DATABASE PATH");
-            let reply = ticket_error_response(&error).unwrap();
+            let reply = ticket_error_response(Box::new(error)).unwrap();
             assert_eq!(reply.status(), StatusCode::INTERNAL_SERVER_ERROR);
             let bytes = reply.body().as_ref().expect("error JSON");
             assert!(!str::from_utf8(bytes).unwrap().contains("PRIVATE"));

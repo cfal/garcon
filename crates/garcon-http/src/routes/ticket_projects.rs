@@ -55,7 +55,7 @@ pub fn create_ticket_project_routes(executors: Rc<ExecutorManager>) -> RouteMap<
                 .await;
                 match result {
                     Ok(reply) => Ok(reply),
-                    Err(error) => ticket_error_response(error.as_ref()),
+                    Err(error) => ticket_error_response(error),
                 }
             }
         },
