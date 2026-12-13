@@ -308,6 +308,23 @@ test('multi-line delegation arrows align with titles while single-line keeps tre
   });
 }, 120_000);
 
+test('More actions keeps the idle delegate heading and checkmark on narrow screens', async () => {
+  await withChromiumFixture('sidebar-delegate-menu', async ({ page, integration, assertNoBrowserErrors }) => {
+    const { a } = await createSidebarDelegationFixture(integration);
+    await page.addInitScript(seedLocalSettings, { interfaceFont: 'jetbrains-mono', interfaceFontSize: '20' });
+    await page.setViewportSize({ width: 360, height: 800 });
+    await page.goto(`${integration.garcon.baseUrl}/chat/${a}`);
+    await openSidebar(page);
+    await page.getByRole('button', { name: 'More actions', exact: true }).click();
+    const choice = page.getByRole('menuitemradio', { name: 'Unread with errors' });
+    await browserExpect(choice).toBeChecked();
+    await page.evaluate(() => document.fonts.ready);
+    await browserExpect(page.getByText('Show idle delegated chats when', { exact: true })).toBeInViewport({ ratio: 1 });
+    await browserExpect(choice.locator('svg')).toBeInViewport({ ratio: 1 });
+    assertNoBrowserErrors();
+  });
+}, 120_000);
+
 test('the nested sidebar keeps a failed delegate until it is read and deselected', async () => {
   await withChromiumFixture('sidebar-failed-delegate', async ({ page, integration, assertNoBrowserErrors }) => {
     const { a, a1 } = await createSidebarDelegationFixture(integration);

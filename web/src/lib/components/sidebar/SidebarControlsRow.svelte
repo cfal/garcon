@@ -155,6 +155,7 @@
 			</DropdownMenuTrigger>
 			<DropdownMenuContent
 				align="end"
+				class="max-w-[calc(100vw-1rem)]"
 				inert={actionsHidden}
 				onCloseAutoFocus={handleMenuCloseFocus}
 			>
