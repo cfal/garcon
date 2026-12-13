@@ -106,7 +106,10 @@ fn pr_permission_expiry_stops_a_producer_waiting_on_a_transient_signal_fence() {
             !harness.managed.stops().is_empty()
         })
         .await;
-        assert_eq!(harness.managed.stops(), [turn.clone()]);
+        assert_eq!(
+            harness.managed.stops().as_slice(),
+            std::slice::from_ref(&turn)
+        );
         assert!(steps.calls.borrow().is_empty());
         assert_eq!(harness.run().await.summary.status, RunStatus::Failed);
         harness.managed.succeed(&turn, "Too late.");
