@@ -29,6 +29,7 @@ use crate::{
     compose_routes::RouteMap,
     http_route_types::{HttpRouteContext, Route, RouteResult},
     json_route::{json_response, read_json_body, read_json_request},
+    route_error::RouteError,
 };
 
 use super::command_error;
@@ -64,7 +65,7 @@ pub fn create_chat_settings_routes(
                     .await;
                 match result {
                     Ok(reply) => Ok(reply),
-                    Err(error) => settings_error(error.as_ref()),
+                    Err(error) => settings_error(error),
                 }
             }
         })
@@ -88,7 +89,7 @@ pub fn create_chat_settings_routes(
             .await;
             match result {
                 Ok(reply) => Ok(json_response(StatusCode::OK, &reply)?),
-                Err(error) => command_error(error.as_ref()),
+                Err(error) => command_error(error),
             }
         }
     })
@@ -269,28 +270,26 @@ fn optional_string(body: &Value, field: &str) -> OptionalNullable<String> {
         .unwrap_or(OptionalNullable::ABSENT)
 }
 
-fn settings_error(error: &(dyn Error + 'static)) -> RouteResult {
+pub(super) fn settings_error(error: Box<dyn Error>) -> RouteResult {
     if error.is::<ModelSelectionError>() {
-        return Ok(json_error(
-            error.to_string(),
+        return RouteError::envelope(
             StatusCode::UNPROCESSABLE_ENTITY,
-            Some("MODEL_SELECTION_ERROR"),
-            None,
-            None,
+            "MODEL_SELECTION_ERROR",
+            error.to_string(),
+            false,
         )
-        .map(Some));
+        .into_response();
     }
     if let Some(error) = error.downcast_ref::<AgentIntegrationError>()
         && error.code == AgentIntegrationErrorCode::INVALID_SETTINGS
     {
-        return Ok(json_error(
-            &error.message,
+        return RouteError::envelope(
             StatusCode::UNPROCESSABLE_ENTITY,
-            Some(error.code.as_str()),
-            Some(error.retryable),
-            None,
+            error.code.as_str(),
+            error.message.clone(),
+            error.retryable,
         )
-        .map(Some));
+        .into_response();
     }
     command_error(error)
 }
