@@ -102,6 +102,10 @@ function isNonEmptyString(value: unknown): value is string {
   return typeof value === 'string' && value.length > 0;
 }
 
+function isFileTreeEntryType(value: unknown): value is FileTreeEntryType {
+  return value === 'file' || value === 'directory';
+}
+
 export function isFileRevision(value: unknown): value is FileRevision {
   return (
     typeof value === 'string' && value.length <= MAX_FILE_REVISION_LENGTH
@@ -251,7 +255,7 @@ function parseFileTreeEntry(value: unknown): FileTreeEntry | null {
     !isNonEmptyString(value.name) ||
     !isNonEmptyString(value.path) ||
     !isNonEmptyString(value.relativePath) ||
-    (value.type !== 'file' && value.type !== 'directory') ||
+    !isFileTreeEntryType(value.type) ||
     typeof value.size !== 'number' ||
     !Number.isFinite(value.size) ||
     value.size < 0 ||
@@ -322,10 +326,9 @@ export function parseFileIdentityResponse(
   const executorId = parseExecutorId(fields.executorId);
   if (
     !executorId ||
-    typeof fields.canonicalFileRootPath !== 'string' ||
-    !fields.canonicalFileRootPath ||
+    !isNonEmptyString(fields.canonicalFileRootPath) ||
     typeof fields.normalizedRelativePath !== 'string' ||
-    (fields.type !== 'file' && fields.type !== 'directory') ||
+    !isFileTreeEntryType(fields.type) ||
     (fields.type === 'file' && !fields.normalizedRelativePath)
   )
     return null;

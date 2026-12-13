@@ -412,10 +412,10 @@ pub fn parse_file_identity_response(value: &Value) -> Option<FileIdentityRespons
         return None;
     }
     let executor_id = parse_executor_id(identity.get("executorId").unwrap_or(&Value::Null))?;
-    let canonical_file_root_path = identity.get("canonicalFileRootPath")?;
+    let canonical_file_root_path = identity.get("canonicalFileRootPath")?.as_str()?;
     let normalized_relative_path = identity.get("normalizedRelativePath")?.as_str()?;
     let kind = parse_entry_type(identity.get("type")?)?;
-    if !is_non_empty_string(canonical_file_root_path)
+    if canonical_file_root_path.is_empty()
         || (kind == FileTreeEntryType::File && normalized_relative_path.is_empty())
     {
         return None;
@@ -424,7 +424,7 @@ pub fn parse_file_identity_response(value: &Value) -> Option<FileIdentityRespons
         success: true,
         identity: CanonicalFileIdentity {
             executor_id,
-            canonical_file_root_path: canonical_file_root_path.as_str()?.to_owned(),
+            canonical_file_root_path: canonical_file_root_path.to_owned(),
             normalized_relative_path: normalized_relative_path.to_owned(),
             r#type: kind,
         },
