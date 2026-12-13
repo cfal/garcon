@@ -4028,6 +4028,7 @@
 	"browser_tab_actions": "Browser tab actions",
 	"browser_tab_menu_agent_detail": "Agent, {executor}",
 	"browser_action_failed": "The browser action failed.",
+	"browser_input_busy": "The tab was busy. Check the page before retrying.",
 	"browser_back": "Back",
 	"browser_forward": "Forward",
 	"browser_reload": "Reload",

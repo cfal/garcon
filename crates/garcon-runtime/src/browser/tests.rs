@@ -1167,6 +1167,72 @@ async fn static_overflow_restarts_at_lower_quality_then_smaller_dimensions() {
     }).await;
 }
 
+#[tokio::test(start_paused = true)]
+async fn identical_resize_retries_restore_frames_after_failed_screencast_stop() {
+    LocalSet::new()
+        .run_until(async {
+            let runtime = BrowserRuntime::new(BrowserRuntimeOptions::new("resize-retry"));
+            let (connection, mut reader, mut writer) = testing::connected();
+            let tab = super::runtime::testing::install_browser(&runtime, connection, "target", "session");
+            let sink = Rc::new(RecordingSink::default());
+            let watch = runtime.watch(
+                BrowserWatchRequest { target: target(&tab.snapshot()), watching: true },
+                sink.clone(),
+            );
+            let start = async {
+                let request = read_message(&mut reader).await;
+                assert_eq!(request["method"], "Page.startScreencast");
+                reply(&mut writer, json!({"id":request["id"],"result":{}})).await;
+            };
+            let (watched, ()) = tokio::join!(watch, start);
+            watched.unwrap();
+            let resize = || runtime.resize(garcon_contract::browser::BrowserResizeRequest {
+                target: target(&tab.snapshot()),
+                viewport: garcon_contract::browser::BrowserViewport {
+                    width: 800, height: 600, device_scale_factor: 1.0,
+                },
+            });
+            let fail_stop = async {
+                let metrics = read_message(&mut reader).await;
+                assert_eq!(metrics["method"], "Emulation.setDeviceMetricsOverride");
+                reply(&mut writer, json!({"id":metrics["id"],"result":{}})).await;
+                let stop = read_message(&mut reader).await;
+                assert_eq!(stop["method"], "Page.stopScreencast");
+                reply(&mut writer, json!({"id":stop["id"],"error":{"code":-32000,"message":"stop failed"}})).await;
+            };
+            let (failed, ()) = tokio::join!(resize(), fail_stop);
+            let failed = failed.unwrap_err();
+            let failure = as_domain_error(failed.as_ref()).expect("resize error");
+            assert_eq!(failure.code.as_str(), "BROWSER_ACTION_FAILED");
+            assert!(failure.retryable, "viewer must retry missing capture");
+            let (timed_out, start) = tokio::join!(resize(), read_message(&mut reader));
+            assert_eq!(start["method"], "Page.startScreencast");
+            let timed_out = timed_out.unwrap_err();
+            let timeout = as_domain_error(timed_out.as_ref()).expect("capture timeout");
+            assert_eq!(timeout.code.as_str(), "BROWSER_TIMEOUT");
+            assert!(timeout.retryable);
+            let mut first = resize();
+            let mut second = resize();
+            for retry in [&mut first, &mut second] {
+                assert!(tokio::time::timeout(Duration::from_millis(10), retry).await.is_err(), "retry confirmed before capture restarted");
+            }
+            let restart = tokio::time::timeout(Duration::from_secs(1), read_message(&mut reader))
+                .await
+                .expect("watch restarted");
+            assert_eq!(restart["method"], "Page.startScreencast");
+            reply(&mut writer, json!({"id":restart["id"],"result":{}})).await;
+            let (first, second) = tokio::join!(first, second);
+            first.unwrap();
+            second.unwrap();
+            reply(&mut writer, json!({"sessionId":"session","method":"Page.screencastFrame","params":{"sessionId":42,"data":"AA=="}})).await;
+            let frame = eventually(async || sink.frames.borrow().first().cloned()).await;
+            assert_eq!(frame.data_base64, "AA==");
+            assert_eq!((frame.width, frame.height), (800, 600));
+            runtime.shutdown();
+        })
+        .await;
+}
+
 #[tokio::test(flavor = "current_thread")]
 async fn a_watch_during_a_renderer_swap_starts_the_screencast_on_commit() {
     LocalSet::new()

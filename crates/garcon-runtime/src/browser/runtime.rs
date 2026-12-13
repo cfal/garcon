@@ -1400,6 +1400,14 @@ impl BrowserRuntime {
 
     async fn reconcile_screencast(&self, tab: &Rc<Tab>, restart: bool) -> Result<(), DomainError> {
         let _serialized = tab.screencast_lock.lock().await;
+        self.reconcile_screencast_locked(tab, restart).await
+    }
+
+    async fn reconcile_screencast_locked(
+        &self,
+        tab: &Rc<Tab>,
+        restart: bool,
+    ) -> Result<(), DomainError> {
         let wanted = !tab.watchers.borrow().is_empty() && !tab.closed.get();
         let connection = self.connection(tab)?;
         let session = Some(tab.session_id.as_str());
@@ -2156,14 +2164,12 @@ impl ExecutionBrowserService for BrowserRuntime {
     async fn resize(&self, request: BrowserResizeRequest) -> ExecutorResult<()> {
         let tab = self.tab(&request.target)?;
         request.viewport.validate().map_err(errors::validation)?;
-        let restart = {
-            let _serialized = tab.screencast_lock.lock().await;
-            if tab.handoff.get().is_some() || tab.holder() == BrowserHolder::Agent {
-                return Err(errors::agent_in_control().into());
-            }
-            if tab.snapshot().viewport == request.viewport {
-                return Ok(());
-            }
+        let _serialized = tab.screencast_lock.lock().await;
+        if tab.handoff.get().is_some() || tab.holder() == BrowserHolder::Agent {
+            return Err(errors::agent_in_control().into());
+        }
+        let changed = tab.snapshot().viewport != request.viewport;
+        if changed {
             self.connection(&tab)?
                 .call(
                     Some(&tab.session_id),
@@ -2175,10 +2181,16 @@ impl ExecutionBrowserService for BrowserRuntime {
             tab.update(|state| state.viewport = request.viewport);
             tab.screencast_quality.set(0);
             self.emit_tab(&tab);
-            tab.screencasting.get()
-        };
-        if restart {
-            self.reconcile_screencast(&tab, true).await?;
+        }
+        if let Err(mut error) = self.reconcile_screencast_locked(&tab, changed).await {
+            if error.code == garcon_contract::error_codes::ErrorCode::BROWSER_ACTION_FAILED
+                && !tab.closed.get()
+                && !tab.screencasting.get()
+                && !tab.watchers.borrow().is_empty()
+            {
+                error.retryable = true;
+            }
+            return Err(error.into());
         }
         Ok(())
     }
