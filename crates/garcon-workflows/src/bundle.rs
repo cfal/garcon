@@ -112,7 +112,3 @@ impl Bundle {
         self.files.get(path).map(String::as_str)
     }
 }
-
-pub fn bundle_digest(source: &WorkflowBundle) -> String {
-    source.digest()
-}

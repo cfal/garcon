@@ -45,7 +45,7 @@ use garcon_stores::workflows::{
     },
     store::WorkflowStoreOptions,
 };
-use garcon_workflows::{Interrupt, bundle_digest};
+use garcon_workflows::Interrupt;
 use serde_json::json;
 use tokio::{
     sync::{mpsc, oneshot},
@@ -957,7 +957,7 @@ impl Harness {
             semantics_version,
             files: BTreeMap::from([("main.py".into(), source.into())]),
         };
-        let digest = bundle_digest(&bundle);
+        let digest = bundle.digest();
         let program = validated_program(&bundle);
         StartRunRequest {
             receipt: receipt("start"),

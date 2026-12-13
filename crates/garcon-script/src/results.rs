@@ -1,9 +1,10 @@
 use garcon_contract::chat_search::ChatSearchResponse;
 use garcon_contract::chat_types::ChatMessage;
-use garcon_contract::garcon_ticket_result::{TicketMutationReceipt, TicketResultData};
+use garcon_contract::garcon_ticket_result::TicketMutationReceipt;
 use garcon_contract::script::{SCRIPT_MAX_DEPTH, ScriptCall, ScriptCallResult};
 use garcon_contract::ticket_commands::TicketReadPayload;
-use garcon_contract::workspace_reads::{ListChatsPage, ReadChatWindow, SearchTranscriptsRequest};
+use garcon_contract::workflow_workspace::WorkflowTicketReadResult;
+use garcon_contract::workspace_reads::{ListChatsPage, ReadChatWindow};
 
 use serde::Serialize;
 use serde_json::{Value as Json, json};
@@ -52,7 +53,9 @@ pub(crate) fn answer_value(call: &ScriptCall, answer: &ScriptCallResult) -> Conv
             projected(page)
         }
         (Call::SearchTranscripts(request), Answer::SearchTranscripts(page)) => {
-            search_page_data(request, page)
+            page.validate_for(&request.index_request())
+                .map_err(|_| "invalid host result")?;
+            search_page_data(page)
         }
         (Call::ReadChat(request), Answer::ReadChat(window)) if window.matches_request(request) => {
             read_window_data(window)
@@ -83,12 +86,7 @@ pub(crate) fn answer_value(call: &ScriptCall, answer: &ScriptCallResult) -> Conv
     }
 }
 
-pub fn search_page_data(
-    request: &SearchTranscriptsRequest,
-    page: &ChatSearchResponse,
-) -> Conversion<Json> {
-    page.validate_for(&request.index_request())
-        .map_err(|_| "invalid host result")?;
+pub fn search_page_data(page: &ChatSearchResponse) -> Conversion<Json> {
     let mut page = serde_json::to_value(page).map_err(|_| "invalid host result")?;
     if let Some(fields) = page.as_object_mut() {
         fields.remove("mode");
@@ -97,8 +95,12 @@ pub fn search_page_data(
     Ok(project(page))
 }
 
-pub fn ticket_result_data(result: &TicketResultData) -> serde_json::Result<Json> {
-    projected_data(result)
+pub fn ticket_result_data(result: &WorkflowTicketReadResult) -> serde_json::Result<Json> {
+    match result {
+        WorkflowTicketReadResult::List(page) => projected_data(page),
+        WorkflowTicketReadResult::Read(detail) => projected_data(detail),
+        WorkflowTicketReadResult::History(page) => projected_data(page),
+    }
 }
 
 pub fn ticket_mutation_data(receipt: &TicketMutationReceipt) -> serde_json::Result<Json> {
@@ -223,4 +225,23 @@ fn snake_case(key: &str) -> String {
         }
     }
     converted
+}
+
+#[test]
+fn workflow_ticket_projection_returns_only_the_untagged_page() -> serde_json::Result<()> {
+    use garcon_contract::tickets::{TicketCollectionVersion, TicketPage};
+
+    let result = WorkflowTicketReadResult::List(TicketPage {
+        version: TicketCollectionVersion {
+            store_id: "synthetic".into(),
+            collection_revision: 3,
+        },
+        items: Vec::new(),
+        next_before_number: None,
+    });
+    assert_eq!(
+        ticket_result_data(&result)?,
+        json!({"store_id": "synthetic", "collection_revision": 3, "items": []})
+    );
+    Ok(())
 }

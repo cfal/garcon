@@ -1,4 +1,4 @@
-use std::fmt::Write;
+use garcon_contract::workflows::identity::{self, escape};
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct OperationKey {
@@ -8,13 +8,7 @@ pub struct OperationKey {
 
 impl OperationKey {
     pub fn local_id(&self) -> String {
-        let mut id = String::new();
-        for segment in &self.branch_path {
-            id.push_str(segment);
-            id.push('/');
-        }
-        let _ = write!(id, "{}", self.sequence);
-        id
+        identity::local_id(&self.branch_path, self.sequence)
     }
 }
 
@@ -37,15 +31,13 @@ pub enum Domain {
 }
 
 impl Domain {
-    pub fn qualify(&self, local_id: &str) -> String {
-        match self {
-            Domain::Simulation => format!("sim/{local_id}"),
-            Domain::Live { run_id, .. } => format!("run/{}/{local_id}", escape(run_id)),
-        }
-    }
-
     pub fn operation_id(&self, key: &OperationKey) -> String {
-        self.qualify(&key.local_id())
+        match self {
+            Domain::Simulation => format!("sim/{}", key.local_id()),
+            Domain::Live { run_id, .. } => {
+                identity::operation_id(run_id, &key.branch_path, key.sequence)
+            }
+        }
     }
 }
 
@@ -84,16 +76,4 @@ pub fn parallel_segment(sequence: u32, member: &str) -> String {
 
 pub fn each_segment(sequence: u32, subscriber: &str, item_key: &str) -> String {
     format!("{sequence}:{}:{}", escape(subscriber), escape(item_key))
-}
-
-pub(crate) fn escape(text: &str) -> String {
-    let mut out = String::with_capacity(text.len());
-    for byte in text.bytes() {
-        if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.' | b'~') {
-            out.push(char::from(byte));
-        } else {
-            let _ = write!(out, "%{byte:02X}");
-        }
-    }
-    out
 }

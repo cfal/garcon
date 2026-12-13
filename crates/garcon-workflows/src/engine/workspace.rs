@@ -1,10 +1,9 @@
 use garcon_contract::{
-    garcon_ticket_result::TicketResultData,
     script::script_fits_encoded,
     workflow_workspace::{
         MAX_WORKFLOW_WORKSPACE_RESULT_BYTES, WORKFLOW_CAPTURE_CHECKPOINT_ACTION_ID,
         WorkflowChatAddress, WorkflowChatSummary, WorkflowPage, WorkflowScheduleOutcome,
-        WorkflowTicketReadResult, WorkflowWorkspaceCall, WorkflowWorkspaceResult,
+        WorkflowWorkspaceResult,
     },
     workflows::WorkflowOperationStatus,
 };
@@ -67,10 +66,7 @@ impl Engine {
             }
             WorkflowWorkspaceResult::SearchTranscripts { page } => {
                 reject_checkpoint("A workspace read cannot carry a checkpoint.")?;
-                let WorkflowWorkspaceCall::SearchTranscripts { request } = &call else {
-                    return Err(Rejection::observation("Unexpected workspace read result."));
-                };
-                garcon_script::search_page_data(request, page).map_err(|_| invalid_read())?
+                garcon_script::search_page_data(page).map_err(|_| invalid_read())?
             }
             WorkflowWorkspaceResult::SendMessage { recipients } => {
                 reject_checkpoint("A workspace send cannot carry a checkpoint.")?;
@@ -102,16 +98,7 @@ impl Engine {
             }
             WorkflowWorkspaceResult::TicketRead { reply } => {
                 reject_checkpoint("A ticket query cannot carry a checkpoint.")?;
-                let data = match reply {
-                    WorkflowTicketReadResult::List(page) => TicketResultData::List(page.clone()),
-                    WorkflowTicketReadResult::Read(detail) => {
-                        TicketResultData::Read(detail.clone())
-                    }
-                    WorkflowTicketReadResult::History(page) => {
-                        TicketResultData::History(page.clone())
-                    }
-                };
-                garcon_script::ticket_result_data(&data).map_err(|_| {
+                garcon_script::ticket_result_data(reply).map_err(|_| {
                     Rejection::observation("Could not project the ticket query result.")
                 })?
             }

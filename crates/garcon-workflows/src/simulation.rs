@@ -1,9 +1,10 @@
 use std::{borrow::Cow, collections::BTreeMap};
 
+pub use garcon_contract::workflows::WORKFLOW_MAX_PENDING_BYTES as MAX_PENDING_BYTES;
 use garcon_contract::workflows::{
-    WorkflowChoice, WorkflowOperationKind, WorkflowOperationStatus, WorkflowPendingFixture,
-    WorkflowSimulateRequest, WorkflowSimulateResponse, WorkflowSimulationKind,
-    WorkflowSimulationStatus, WorkflowUnusedFixture, workflow_json_digest,
+    WORKFLOW_PENDING_ENTRY_BYTES, WorkflowChoice, WorkflowOperationKind, WorkflowOperationStatus,
+    WorkflowPendingFixture, WorkflowSimulateRequest, WorkflowSimulateResponse,
+    WorkflowSimulationKind, WorkflowSimulationStatus, WorkflowUnusedFixture, workflow_json_digest,
 };
 use serde_json::json;
 
@@ -13,9 +14,6 @@ use crate::engine::Engine;
 use crate::identity::Domain;
 use crate::journal::{Evaluation, EvaluationStatus, JournalEntry, ReplayPrefix};
 use crate::limits::{Interrupt, Limits};
-
-pub const MAX_PENDING_BYTES: usize = 2 << 20;
-const PENDING_ENTRY_BYTES: usize = 256;
 
 pub struct SimulationRun {
     pub response: WorkflowSimulateResponse,
@@ -237,7 +235,7 @@ fn respond(
                     serde_json::to_string(choices).map_or(usize::MAX, |encoded| encoded.len())
                 })
         };
-        let cost = PENDING_ENTRY_BYTES
+        let cost = WORKFLOW_PENDING_ENTRY_BYTES
             .saturating_add(operation.trace.id.len())
             .saturating_add(operation.key.branch_path.iter().map(String::len).sum())
             .saturating_add(operation.request.action_id.len())

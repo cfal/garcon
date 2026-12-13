@@ -122,20 +122,7 @@ pub(crate) fn parse_call(function: ScriptFunction, mut args: VecDeque<Json>) -> 
         }
         Function::ReadChat if (1..=2).contains(&args.len()) => {
             let chat_id = chat_id(args.pop_front()?)?;
-            let opts: ReadOptions = options(args.pop_front())?;
-            if opts.ordinal.is_none() && (opts.before.is_some() || opts.after.is_some()) {
-                return None;
-            }
-            let request = ReadChatRequest {
-                chat_id,
-                ordinal: opts.ordinal,
-                before: opts.before.unwrap_or(0),
-                after: opts.after.unwrap_or(0),
-                limit: opts.limit,
-                included_categories: Vec::new(),
-                transcript_view_id: opts.transcript_view_id,
-            };
-            ScriptCall::ReadChat(request)
+            ScriptCall::ReadChat(read_chat_request(chat_id, args.pop_front())?)
         }
         Function::Ticket(action) if args.len() == 1 => ticket_call(action, args.pop_front()?)?,
         _ => return None,
@@ -256,6 +243,22 @@ struct ReadOptions {
     after: Option<u32>,
     limit: Option<u32>,
     transcript_view_id: Option<String>,
+}
+
+pub fn read_chat_request<Id>(chat_id: Id, arg: Option<Json>) -> Option<ReadChatRequest<Id>> {
+    let opts: ReadOptions = options(arg)?;
+    if opts.ordinal.is_none() && (opts.before.is_some() || opts.after.is_some()) {
+        return None;
+    }
+    Some(ReadChatRequest {
+        chat_id,
+        ordinal: opts.ordinal,
+        before: opts.before.unwrap_or(0),
+        after: opts.after.unwrap_or(0),
+        limit: opts.limit,
+        included_categories: Vec::new(),
+        transcript_view_id: opts.transcript_view_id,
+    })
 }
 
 fn ticket_call(action: TicketAction, args: Json) -> Option<ScriptCall> {

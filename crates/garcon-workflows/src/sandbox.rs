@@ -4,7 +4,7 @@ use garcon_contract::{
         CHAT_SEARCH_DEFAULT_PAGE_SIZE, CHAT_SEARCH_MAX_SNIPPETS_PER_CHAT, ChatSearchSort,
     },
     garcon_schedule::parse_garcon_schedule_fields,
-    script::ScriptSchedule,
+    script::{ScriptSchedule, script_fits_encoded},
     ticket_commands::{TicketAction, TicketReadPayload, parse_ticket_mutation_payload},
     ticket_query::{parse_ticket_history_query, parse_ticket_list_query, parse_ticket_read_query},
     workflow_workspace::{
@@ -12,24 +12,17 @@ use garcon_contract::{
     },
     workflows::{
         WORKFLOW_BRANCH_MEMBER_MAX_BYTES, WORKFLOW_INPUT_JSON_MAX_BYTES, WorkflowActionKind,
-        WorkflowData, WorkflowSourceRef, workflow_data_json, workflow_due_at_ms,
+        WorkflowData, WorkflowOperationKind, WorkflowSourceRef, workflow_due_at_ms,
     },
-    workspace_reads::{ReadChatRequest, SearchTranscriptsRequest},
+    workspace_reads::SearchTranscriptsRequest,
 };
 use serde::Deserialize;
 use std::collections::{BTreeMap, BTreeSet};
 pub(crate) type WorkspaceCall = WorkflowWorkspaceCall<WorkflowChatAddress>;
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub(crate) enum Method {
-    Run,
-    StartAgent,
-    Fork,
-    Ask,
-}
 
 pub(crate) enum Request {
     Action {
-        method: Method,
+        kind: WorkflowOperationKind,
         action: usize,
         data: WorkflowData,
         checkpoint: Option<Checkpoint>,
@@ -57,23 +50,19 @@ pub(crate) enum Request {
 
 use garcon_eval_protocol::Argument;
 use serde_json::Value;
-use std::cell::RefCell;
+
 pub struct Host {
     pub domain: Domain,
-    pub simulated_chats: RefCell<BTreeMap<SimulatedChatId, BTreeSet<String>>>,
+    pub simulated_chats: BTreeMap<SimulatedChatId, BTreeSet<String>>,
     pub checkpoints: BTreeMap<String, Checkpoint>,
 }
 fn record(v: &Value) -> Result<WorkflowData, String> {
     serde_json::from_value(v.clone()).map_err(|e| e.to_string())
 }
 impl Host {
-    pub(crate) fn issue_simulated_chat(&self, id: SimulatedChatId, turn: Option<String>) {
+    pub(crate) fn issue_simulated_chat(&mut self, id: SimulatedChatId, turn: Option<String>) {
         if self.domain == Domain::Simulation {
-            self.simulated_chats
-                .borrow_mut()
-                .entry(id)
-                .or_default()
-                .extend(turn);
+            self.simulated_chats.entry(id).or_default().extend(turn);
         }
     }
 
@@ -81,7 +70,7 @@ impl Host {
         match address {
             WorkflowChatAddress::Chat(_) => true,
             WorkflowChatAddress::Simulated(id) => {
-                self.domain == Domain::Simulation && self.simulated_chats.borrow().contains_key(id)
+                self.domain == Domain::Simulation && self.simulated_chats.contains_key(id)
             }
         }
     }
@@ -137,16 +126,6 @@ fn capture_list_chats(value: &Value) -> Result<WorkspaceCall, String> {
 
 #[derive(Default, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct ReadOptions {
-    ordinal: Option<u64>,
-    before: Option<u32>,
-    after: Option<u32>,
-    limit: Option<u32>,
-    transcript_view_id: Option<String>,
-}
-
-#[derive(Default, Deserialize)]
-#[serde(deny_unknown_fields)]
 struct SearchOptions {
     filter: Option<String>,
     offset: Option<u64>,
@@ -170,20 +149,10 @@ fn capture_workspace_read(
 
     let options = serde_json::Value::Object(record(second)?.into_iter().collect());
     let call = if method == "read_chat" {
-        let opts: ReadOptions = serde_json::from_value(options).map_err(|_| invalid())?;
-        if opts.ordinal.is_none() && (opts.before.is_some() || opts.after.is_some()) {
-            return Err(invalid());
-        }
+        let chat_id = host.chat_address(first).ok_or_else(invalid)?;
         WorkflowWorkspaceCall::ReadChat {
-            request: ReadChatRequest {
-                chat_id: host.chat_address(first).ok_or_else(invalid)?,
-                ordinal: opts.ordinal,
-                before: opts.before.unwrap_or(0),
-                after: opts.after.unwrap_or(0),
-                limit: opts.limit,
-                transcript_view_id: opts.transcript_view_id,
-                included_categories: Vec::new(),
-            },
+            request: garcon_script::read_chat_request(chat_id, Some(options))
+                .ok_or_else(invalid)?,
         }
     } else {
         let opts: SearchOptions = serde_json::from_value(options).map_err(|_| invalid())?;
@@ -277,7 +246,6 @@ fn capture_chat_control(
         if let (WorkflowChatAddress::Simulated(id), Some(turn)) = (&chat_id, &turn_id)
             && !host
                 .simulated_chats
-                .borrow()
                 .get(id)
                 .is_some_and(|turns| turns.contains(turn))
         {
@@ -450,18 +418,19 @@ impl Host {
             ("run" | "ask" | "start_agent", [Ref { key }, Data { value }])
             | ("fork", [Ref { key }, Ref { .. }, Data { value }]) => {
                 let action = action(key)?;
-                let kind = program.actions[action].kind;
                 let data = data(value)?;
-                let method = match (name, kind) {
+                let kind = match (name, program.actions[action].kind) {
                     ("run", WorkflowActionKind::Shell)
-                        if workflow_data_json(&data).len() <= WORKFLOW_INPUT_JSON_MAX_BYTES =>
+                        if script_fits_encoded(&data, WORKFLOW_INPUT_JSON_MAX_BYTES) =>
                     {
-                        Method::Run
+                        WorkflowOperationKind::Shell
                     }
-                    ("run", WorkflowActionKind::Agent) => Method::Run,
-                    ("ask", WorkflowActionKind::UserDecision) => Method::Ask,
-                    ("start_agent", WorkflowActionKind::Agent) => Method::StartAgent,
-                    ("fork", WorkflowActionKind::Agent) => Method::Fork,
+                    ("run", WorkflowActionKind::Agent) => WorkflowOperationKind::Agent,
+                    ("ask", WorkflowActionKind::UserDecision) => {
+                        WorkflowOperationKind::UserDecision
+                    }
+                    ("start_agent", WorkflowActionKind::Agent) => WorkflowOperationKind::StartAgent,
+                    ("fork", WorkflowActionKind::Agent) => WorkflowOperationKind::Fork,
                     _ => return Err(invalid()),
                 };
                 let checkpoint = if let Ref { key } = &args[1] {
@@ -476,7 +445,7 @@ impl Host {
                     None
                 };
                 return Ok(Request::Action {
-                    method,
+                    kind,
                     action,
                     data,
                     checkpoint,

@@ -12,7 +12,7 @@ use garcon_contract::{
         WORKFLOW_INPUT_JSON_MAX_BYTES, WorkflowAction, WorkflowActionKind, WorkflowAgentAdmission,
         WorkflowCause, WorkflowData, WorkflowDiagnostic, WorkflowOperationKind,
         WorkflowOperationStatus, WorkflowSeverity, check_workflow_record,
-        validate_workflow_decision, workflow_data_digest, workflow_data_json,
+        validate_workflow_decision, workflow_data_digest,
     },
 };
 use rusqlite::{Connection, OptionalExtension, params};
@@ -548,7 +548,7 @@ pub(crate) fn add_operation(
             )));
         }
         if operation.kind == WorkflowOperationKind::Shell
-            && workflow_data_json(&operation.data).len() > WORKFLOW_INPUT_JSON_MAX_BYTES
+            && encoded.data.len() > WORKFLOW_INPUT_JSON_MAX_BYTES
         {
             return Err(limit_reached(format!(
                 "Shell input exceeds {WORKFLOW_INPUT_JSON_MAX_BYTES} UTF-8 bytes of JSON."

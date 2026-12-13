@@ -11,6 +11,7 @@ use crate::request_json::RequestJson;
 use crate::script_permissions::ScriptPermissions;
 use crate::workflow_workspace::{WorkflowChatAddress, WorkflowWorkspaceResult};
 
+pub mod identity;
 mod record_validation;
 
 pub use record_validation::{
@@ -25,6 +26,8 @@ pub const WORKFLOW_MAX_BUNDLE_PATH_BYTES: usize = 512;
 pub const WORKFLOW_MAX_BUNDLE_BYTES: usize = 1024 * 1024;
 pub const WORKFLOW_BRANCH_MEMBER_MAX_BYTES: usize = 64;
 pub const WORKFLOW_INPUT_JSON_MAX_BYTES: usize = 16 * 1024;
+pub const WORKFLOW_MAX_PENDING_BYTES: usize = 2 << 20;
+pub const WORKFLOW_PENDING_ENTRY_BYTES: usize = 256;
 pub const WORKFLOW_TIMER_ACTION_ID: &str = "wf:sleep_until";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

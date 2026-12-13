@@ -619,15 +619,19 @@ impl WorkflowJournal {
         .await
     }
 
+    async fn update_run<T: Send + 'static>(
+        &self,
+        run_id: String,
+        write: impl FnOnce(&Connection, &mut Changes, &str) -> FaultResult<T> + Send + 'static,
+    ) -> WorkflowResult<Acknowledged<T>> {
+        self.write(Class::Normal, acknowledged(move |_| run_id, write))
+            .await
+    }
+
     pub async fn decide(&self, request: DecideRequest) -> WorkflowResult<Acknowledged<Decided>> {
-        let run_id = request.run_id.clone();
-        self.write(
-            Class::Normal,
-            acknowledged(
-                move |_| run_id,
-                move |db, _, now| journal::decide(db, &request, now),
-            ),
-        )
+        self.update_run(request.run_id.clone(), move |db, _, now| {
+            journal::decide(db, &request, now)
+        })
         .await
     }
 
@@ -635,14 +639,9 @@ impl WorkflowJournal {
         &self,
         request: AddItemRequest,
     ) -> WorkflowResult<Acknowledged<SignalOutcome>> {
-        let run_id = request.run_id.clone();
-        self.write(
-            Class::Normal,
-            acknowledged(
-                move |_| run_id,
-                move |db, _, now| journal::add_item(db, &request, now),
-            ),
-        )
+        self.update_run(request.run_id.clone(), move |db, _, now| {
+            journal::add_item(db, &request, now)
+        })
         .await
     }
 
@@ -650,14 +649,9 @@ impl WorkflowJournal {
         &self,
         request: AddOperationRequest,
     ) -> WorkflowResult<Acknowledged<OperationAdded>> {
-        let run_id = request.run_id.clone();
-        self.write(
-            Class::Normal,
-            acknowledged(
-                move |_| run_id,
-                move |db, _, now| journal::add_operation(db, &request, now),
-            ),
-        )
+        self.update_run(request.run_id.clone(), move |db, _, now| {
+            journal::add_operation(db, &request, now)
+        })
         .await
     }
 
@@ -665,26 +659,16 @@ impl WorkflowJournal {
         &self,
         request: RetryRequest,
     ) -> WorkflowResult<Acknowledged<RetryAdmitted>> {
-        let run_id = request.run_id.clone();
-        self.write(
-            Class::Normal,
-            acknowledged(
-                move |_| run_id,
-                move |db, _, now| journal::retry(db, &request, now),
-            ),
-        )
+        self.update_run(request.run_id.clone(), move |db, _, now| {
+            journal::retry(db, &request, now)
+        })
         .await
     }
 
     pub async fn stop(&self, request: StopRequest) -> WorkflowResult<Acknowledged<StoppedRun>> {
-        let run_id = request.run_id.clone();
-        self.write(
-            Class::Normal,
-            acknowledged(
-                move |_| run_id,
-                move |db, _, now| runs::stop(db, &request, now),
-            ),
-        )
+        self.update_run(request.run_id.clone(), move |db, _, now| {
+            runs::stop(db, &request, now)
+        })
         .await
     }
 
@@ -692,14 +676,9 @@ impl WorkflowJournal {
         &self,
         request: AbandonRequest,
     ) -> WorkflowResult<Acknowledged<AbandonedRun>> {
-        let run_id = request.run_id.clone();
-        self.write(
-            Class::Normal,
-            acknowledged(
-                move |_| run_id,
-                move |db, _, now| runs::abandon(db, &request, now),
-            ),
-        )
+        self.update_run(request.run_id.clone(), move |db, _, now| {
+            runs::abandon(db, &request, now)
+        })
         .await
     }
 
@@ -707,14 +686,9 @@ impl WorkflowJournal {
         &self,
         request: ArchiveRequest,
     ) -> WorkflowResult<Acknowledged<ArchivedRun>> {
-        let run_id = request.run_id.clone();
-        self.write(
-            Class::Normal,
-            acknowledged(
-                move |_| run_id,
-                move |db, changes, now| runs::archive(db, changes, &request, now),
-            ),
-        )
+        self.update_run(request.run_id.clone(), move |db, changes, now| {
+            runs::archive(db, changes, &request, now)
+        })
         .await
     }
 
@@ -722,14 +696,9 @@ impl WorkflowJournal {
         &self,
         request: ExtendBudgetRequest,
     ) -> WorkflowResult<Acknowledged<BudgetExtended>> {
-        let run_id = request.run_id.clone();
-        self.write(
-            Class::Normal,
-            acknowledged(
-                move |_| run_id,
-                move |db, _, now| runs::extend_budget(db, &request, now),
-            ),
-        )
+        self.update_run(request.run_id.clone(), move |db, _, now| {
+            runs::extend_budget(db, &request, now)
+        })
         .await
     }
 

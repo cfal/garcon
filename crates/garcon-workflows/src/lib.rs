@@ -15,7 +15,7 @@ use garcon_contract::workflows::{
     WorkflowValidateResponse,
 };
 
-pub use bundle::{Bundle, BundleRejected, bundle_digest};
+pub use bundle::{Bundle, BundleRejected};
 pub use diagnostics::DiagnosticCode;
 pub use identity::{
     Checkpoint, CheckpointOrigin, Domain, IntentDigest, OperationKey, each_segment,

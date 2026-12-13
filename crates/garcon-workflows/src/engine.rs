@@ -4,11 +4,12 @@ use std::rc::Rc;
 use garcon_contract::garcon_workflow_signal::{WORKFLOW_SIGNAL_KEY_MAX_BYTES, is_item_key};
 use garcon_contract::script::{script_encoded_len, script_fits_encoded};
 use garcon_contract::workflow_workspace::SimulatedChatId;
+use garcon_contract::workflows::identity::escape;
 use garcon_contract::workflows::{
-    WORKFLOW_TIMER_ACTION_ID, WorkflowActionKind, WorkflowCause, WorkflowData, WorkflowDiagnostic,
-    WorkflowObservation, WorkflowObservationKind, WorkflowOperationKind, WorkflowOperationStatus,
-    WorkflowProgram, WorkflowSourceRef, WorkflowTraceAttempt, WorkflowTraceOperation,
-    check_workflow_record, workflow_decision_choice, workflow_json_digest,
+    WORKFLOW_TIMER_ACTION_ID, WorkflowCause, WorkflowData, WorkflowDiagnostic, WorkflowObservation,
+    WorkflowObservationKind, WorkflowOperationKind, WorkflowOperationStatus, WorkflowProgram,
+    WorkflowSourceRef, WorkflowTraceAttempt, WorkflowTraceOperation, check_workflow_record,
+    workflow_decision_choice, workflow_json_digest,
 };
 use serde::Serialize;
 use serde_json::{Map, Value, json};
@@ -19,7 +20,7 @@ use crate::data::record_value;
 use crate::declarations::{self, Bindings, Declarations};
 use crate::diagnostics::{DiagnosticCode, error, warning};
 use crate::identity::{
-    Checkpoint, CheckpointOrigin, Domain, IntentDigest, OperationKey, each_segment, escape,
+    Checkpoint, CheckpointOrigin, Domain, IntentDigest, OperationKey, each_segment,
     parallel_segment,
 };
 use crate::journal::{
@@ -29,7 +30,7 @@ use crate::journal::{
 use crate::limits::{Interrupt, Limits};
 use crate::output::SuccessfulOutput;
 
-use crate::sandbox::{Host, Method, Request};
+use crate::sandbox::{Host, Request};
 use garcon_eval_protocol::{
     Command, EvaluatorPass, Event, HostValue, Method as Wire, PassFailure, PassInput, PassOutput,
     Profile, ProposedCall,
@@ -114,7 +115,6 @@ impl Halt {
 pub(crate) struct Rejection {
     pub(crate) code: DiagnosticCode,
     pub(crate) message: String,
-    pub(crate) not_reached: bool,
 }
 
 impl Rejection {
@@ -126,7 +126,6 @@ impl Rejection {
         Rejection {
             code,
             message: message.into(),
-            not_reached: false,
         }
     }
 }
@@ -478,11 +477,7 @@ impl Engine {
     }
 
     pub(crate) fn reject(&mut self, rejection: Rejection, prefix: &str) {
-        let message = if prefix.is_empty() {
-            rejection.message
-        } else {
-            format!("{prefix}{}", rejection.message)
-        };
+        let message = format!("{prefix}{}", rejection.message);
         self.halt(
             EvaluationStatus::Invalid,
             error(rejection.code, message, None),
@@ -546,26 +541,16 @@ impl Engine {
     fn handle(&mut self, branch: usize, request: Request) {
         match request {
             Request::Action {
-                method,
+                kind,
                 action,
                 data,
                 checkpoint,
                 source,
             } => {
-                let (action_id, action_kind) = {
-                    let declarations = &self.program;
-                    let Some(declaration) = declarations.actions.get(action) else {
-                        return;
-                    };
-                    (declaration.id.clone(), declaration.kind)
+                let Some(declaration) = self.program.actions.get(action) else {
+                    return;
                 };
-                let kind = match (method, action_kind) {
-                    (Method::Fork, _) => WorkflowOperationKind::Fork,
-                    (Method::StartAgent, _) => WorkflowOperationKind::StartAgent,
-                    (_, WorkflowActionKind::Shell) => WorkflowOperationKind::Shell,
-                    (_, WorkflowActionKind::UserDecision) => WorkflowOperationKind::UserDecision,
-                    (_, WorkflowActionKind::Agent) => WorkflowOperationKind::Agent,
-                };
+                let action_id = declaration.id.clone();
                 let sequence = self.next_sequence(branch);
                 let path = self.branches[branch].path.clone();
                 let occurrence = self.next_occurrence(&path, &action_id);
@@ -992,14 +977,10 @@ impl Engine {
 
     pub(crate) fn apply(&mut self, entry: &JournalEntry) -> Result<(), Rejection> {
         let Some(&index) = self.op_index.get(&entry.operation) else {
-            return Err(Rejection {
-                code: DiagnosticCode::ObservationRejected,
-                message: format!(
-                    "Operation {} has not been reached.",
-                    self.domain.operation_id(&entry.operation)
-                ),
-                not_reached: true,
-            });
+            return Err(Rejection::observation(format!(
+                "Operation {} has not been reached.",
+                self.domain.operation_id(&entry.operation)
+            )));
         };
         let op = &self.ops[index];
         let id = op.id.clone();
