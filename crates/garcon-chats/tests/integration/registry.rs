@@ -408,8 +408,10 @@ async fn shutdown_flush_seals_an_idle_registry_before_the_future_is_polled() {
         .run_until(async {
             let directory = directory();
             let registry = ChatRegistry::open(directory.path()).await.unwrap();
-            let phase = Rc::new(Cell::new(garcon_chats::ShutdownFlushPhase::DrainingWrites));
-            let flush = registry.flush_on_shutdown(phase);
+            let progress = Rc::new(garcon_chats::ShutdownFlushProgress::new(
+                garcon_chats::ShutdownFlushPhase::DrainingWrites,
+            ));
+            let flush = registry.flush_on_shutdown(progress);
             let result = registry.add_chat(NewChatRegistryEntry {
                 id: id(LOCAL),
                 entry: fixture(LOCAL),

@@ -27,6 +27,18 @@ fn syncs_the_parent_directory_after_the_atomic_rename() {
     assert!(sync.contains("directory.sync_all().await"));
 }
 
+#[test]
+fn unobserved_atomic_writes_keep_send_futures() {
+    use super::{FileAccess, JsonFileStore, JsonWriteOptions, Path};
+
+    fn require_send(_: impl Send) {}
+
+    let store = JsonFileStore::default();
+    let path = Path::new("synthetic.json");
+    require_send(store.write_file_atomic(path, b"{}", FileAccess::OwnerOnly));
+    require_send(store.write_json_file_atomic(path, &(), JsonWriteOptions::default()));
+}
+
 #[cfg(target_os = "linux")]
 #[tokio::test]
 async fn quarantine_lookup_distinguishes_native_basenames_with_the_same_lossy_text() {

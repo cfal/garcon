@@ -1,6 +1,9 @@
 use garcon_base::json_file_store::testing::hold_rename;
 use garcon_contract::preambles::ChatPreambleSelection;
-use tokio::{task::LocalSet, time::timeout};
+use tokio::{
+    task::LocalSet,
+    time::{Instant, timeout},
+};
 
 use super::*;
 use crate::store::NewChatRegistryEntry;
@@ -72,31 +75,33 @@ async fn reports_the_await_holding_metadata_shutdown() {
             index.add_new_chat_metadata(&chat, "Synthetic preview").unwrap();
             timeout(WAIT, first_rename.entered).await.unwrap().unwrap();
 
-            let phase = Cell::new(WritingFinalSnapshot);
-            let mut close = pin!(index.close_for_shutdown(&phase));
+            let progress = ShutdownFlushProgress::new(WritingFinalSnapshot);
+            let mut close = pin!(index.close_for_shutdown(&progress));
             assert!(futures::poll!(&mut close).is_pending());
-            assert_eq!(phase.get(), JoiningMetadataClose);
+            assert_eq!(progress.sample(Instant::now()).phase, JoiningMetadataClose);
             release.send(()).unwrap();
             timeout(WAIT, close).await.unwrap();
             repair.await.unwrap();
 
             let mut lock = pin!(index.write_lock.lock());
             assert!(futures::poll!(&mut lock).is_pending());
-            let mut flush = pin!(index.flush_on_shutdown(&phase));
+            let mut flush = pin!(index.flush_on_shutdown(&progress));
             assert!(futures::poll!(&mut flush).is_pending());
-            assert_eq!(phase.get(), DrainingSaves);
+            assert_eq!(progress.sample(Instant::now()).phase, DrainingSaves);
             first_rename.release.send(Ok(())).unwrap();
             let guard = timeout(WAIT, lock).await.unwrap();
 
             assert!(futures::poll!(&mut flush).is_pending());
-            assert_eq!(phase.get(), TakingWriteLock);
+            assert_eq!(progress.sample(Instant::now()).phase, TakingWriteLock);
             let final_rename = hold_rename(&path, 0);
             drop(guard);
             tokio::select! {
                 result = &mut flush => panic!("metadata flush finished before snapshot rename: {result:?}"),
                 entered = timeout(WAIT, final_rename.entered) => entered.unwrap().unwrap(),
             }
-            assert_eq!(phase.get(), WritingFinalSnapshot);
+            let sample = progress.sample(Instant::now());
+            assert_eq!(sample.phase, WritingFinalSnapshot);
+            assert_eq!(sample.stage, "rename_wait");
             final_rename.release.send(Ok(())).unwrap();
             timeout(WAIT, flush).await.unwrap().unwrap();
         })

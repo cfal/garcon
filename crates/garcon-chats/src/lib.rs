@@ -47,4 +47,4 @@ pub mod token_fitting;
 pub mod transcript_export;
 pub mod transcript_rendering;
 
-pub use shutdown_flush::ShutdownFlushPhase;
+pub use shutdown_flush::{ShutdownFlushPhase, ShutdownFlushProgress, ShutdownFlushSample};
