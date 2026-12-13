@@ -291,8 +291,7 @@ mod tests {
 
     use super::*;
     use crate::{
-        http_route::unhandled_route_error, json_route::unknown_error_response,
-        listener::panic_child,
+        http_route::unhandled_route_error, listener::panic_child, route_error::RouteError,
     };
 
     async fn panicking_write(
@@ -400,8 +399,8 @@ mod tests {
                 .unwrap_err();
             assert!(failure.is::<LoggedRouteFailure>());
             for reply in [
-                unknown_error_response(failure.as_ref()).unwrap(),
                 unhandled_route_error(&create_logger("lib:http-route"), failure.as_ref()),
+                RouteError::reported(failure).into_response().unwrap(),
             ] {
                 assert_eq!(reply.status(), http::StatusCode::INTERNAL_SERVER_ERROR);
                 let body: serde_json::Value =
