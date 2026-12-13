@@ -6,7 +6,9 @@ import {
 	type BrowserStreamServerMessage,
 	type BrowserViewport,
 } from '$shared/browser';
-import type { PrimaryWsConnectionPort } from './connection.svelte.js';
+import { createRandomId } from '$lib/utils/random-id';
+import type { PairedConnectionPort } from './connection.svelte.js';
+import { BulkConnection } from './bulk-connection.js';
 
 export interface BrowserStreamTarget {
 	readonly executorId: string;
@@ -14,12 +16,17 @@ export interface BrowserStreamTarget {
 	readonly tabId: string;
 }
 
-export type BrowserTabEventMessage = Exclude<BrowserStreamServerMessage, BrowserFrameMessage>;
+export type BrowserTabEventMessage = BrowserStreamServerMessage;
+export type ResizeResult = Extract<BrowserStreamServerMessage, { type: 'browser-resize-result' }>;
+export interface ViewerFrame extends BrowserFrameMessage {
+	isCurrent(): boolean;
+	consume(): void;
+}
 
 export interface BrowserTransportOptions {
-	connection: PrimaryWsConnectionPort;
+	connection: PairedConnectionPort;
 	onEvent(message: BrowserTabEventMessage): void;
-	onFrame(message: BrowserFrameMessage): void;
+	onFrame(message: ViewerFrame): void;
 	onReconnected?(): void;
 }
 
@@ -31,7 +38,8 @@ export class BrowserTransport {
 	connected = $state(false);
 
 	readonly #options: BrowserTransportOptions;
-	readonly #watches = new Map<string, BrowserStreamTarget>();
+	readonly #watches = new Map<string, BrowserStreamTarget & { watchId: string }>();
+	readonly #bulk: BulkConnection;
 	readonly #removeMessageConsumer: () => void;
 	readonly #removeConnectionListener: () => void;
 	#destroyed = false;
@@ -39,6 +47,23 @@ export class BrowserTransport {
 	constructor(options: BrowserTransportOptions) {
 		this.#options = options;
 		this.connected = options.connection.isConnected;
+		this.#bulk = new BulkConnection(options.connection, (frame, receipt) => {
+			const { executorId, runtimeId, tabId, watchId, seq } = frame;
+			const key = watchKey(executorId, tabId);
+			const watch = this.#watches.get(key);
+			if (watch?.watchId !== watchId || watch.runtimeId !== runtimeId) return;
+			let consumed = false;
+			const isCurrent = () => !consumed && this.#watches.get(key) === watch && receipt.isCurrent();
+			options.onFrame({
+				...frame,
+				isCurrent,
+				consume: () => {
+					if (!isCurrent()) return;
+					consumed = true;
+					receipt.send({ type: 'browser-frame-ack', executorId, runtimeId, tabId, watchId, seq });
+				},
+			});
+		});
 		this.#removeMessageConsumer = options.connection.addMessageConsumer((data) => {
 			if (typeof data.type !== 'string' || !data.type.startsWith('browser-')) return false;
 			if (this.#destroyed) return true;
@@ -49,8 +74,10 @@ export class BrowserTransport {
 		this.#removeConnectionListener = options.connection.onConnectionChange((connected) => {
 			if (this.#destroyed) return;
 			this.connected = connected;
+			this.#bulk.setDemand(false);
 			if (!connected) return;
 			this.#sendWatches(null);
+			this.#bulk.setDemand(this.#watches.size > 0);
 			this.#options.onReconnected?.();
 		});
 	}
@@ -61,26 +88,23 @@ export class BrowserTransport {
 
 	watch(target: BrowserStreamTarget): void {
 		if (this.#destroyed) return;
-		this.#watches.set(watchKey(target.executorId, target.tabId), target);
 		this.#sendWatch(target);
+		this.#bulk.setDemand(true);
 	}
 
 	unwatch(executorId: string, tabId: string): void {
-		if (!this.#watches.delete(watchKey(executorId, tabId))) return;
-		this.#send({ type: 'browser-unwatch', executorId, tabId });
+		const key = watchKey(executorId, tabId);
+		const watch = this.#watches.get(key);
+		if (!watch) return;
+		this.#watches.delete(key);
+		this.#send({ type: 'browser-unwatch', executorId, tabId, watchId: watch.watchId });
+		if (!this.#watches.size) this.#bulk.setDemand(false);
 	}
 
 	forgetWatches(predicate: (target: BrowserStreamTarget) => boolean): void {
-		for (const [key, target] of this.#watches) {
-			if (!predicate(target)) continue;
-			this.#watches.delete(key);
-			this.#send({ type: 'browser-unwatch', executorId: target.executorId, tabId: target.tabId });
+		for (const target of this.#watches.values()) {
+			if (predicate(target)) this.unwatch(target.executorId, target.tabId);
 		}
-	}
-
-	ackFrame(executorId: string, tabId: string, seq: number): boolean {
-		if (!this.isWatching(executorId, tabId)) return false;
-		return this.#send({ type: 'browser-frame-ack', executorId, tabId, seq });
 	}
 
 	sendInput(target: BrowserStreamTarget, event: BrowserInputEvent): boolean {
@@ -93,9 +117,10 @@ export class BrowserTransport {
 		});
 	}
 
-	resize(target: BrowserStreamTarget, viewport: BrowserViewport): boolean {
+	resize(target: BrowserStreamTarget, viewport: BrowserViewport, resizeId: string): boolean {
 		return this.#send({
 			type: 'browser-resize',
+			resizeId,
 			executorId: target.executorId,
 			runtimeId: target.runtimeId,
 			tabId: target.tabId,
@@ -105,9 +130,8 @@ export class BrowserTransport {
 
 	destroy(): void {
 		if (this.#destroyed) return;
-		for (const target of this.#watches.values()) {
-			this.#send({ type: 'browser-unwatch', executorId: target.executorId, tabId: target.tabId });
-		}
+		this.forgetWatches(() => true);
+		this.#bulk.destroy();
 		this.#destroyed = true;
 		this.#watches.clear();
 		this.#removeMessageConsumer();
@@ -116,10 +140,6 @@ export class BrowserTransport {
 	}
 
 	#handleMessage(message: BrowserStreamServerMessage): void {
-		if (message.type === 'browser-frame') {
-			if (this.isWatching(message.executorId, message.tabId)) this.#options.onFrame(message);
-			return;
-		}
 		this.#options.onEvent(message);
 		if (message.type === 'browser-runtime-changed') this.#sendWatches(message.executorId);
 	}
@@ -131,8 +151,11 @@ export class BrowserTransport {
 	}
 
 	#sendWatch(target: BrowserStreamTarget): void {
+		const watchId = createRandomId();
+		this.#watches.set(watchKey(target.executorId, target.tabId), { ...target, watchId });
 		this.#send({
 			type: 'browser-watch',
+			watchId,
 			executorId: target.executorId,
 			runtimeId: target.runtimeId,
 			tabId: target.tabId,

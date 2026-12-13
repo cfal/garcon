@@ -11,6 +11,7 @@ use garcon_contract::browser::{
     BrowserMouseAction, BrowserResizeRequest, BrowserStreamClientMessage,
     BrowserStreamServerMessage, BrowserTabTarget, BrowserWatchRequest,
 };
+use garcon_contract::browser::{is_valid_browser_id as valid_id, is_valid_frame_base64};
 use garcon_contract::error_codes::ErrorCode;
 use garcon_contract::executors::parse_executor_id;
 use garcon_interface::browser::{BrowserEventSink, BrowserFrameSink, ExecutionBrowserService};
@@ -20,12 +21,11 @@ use garcon_interface::execution_runtime::ExecutorAvailability;
 use garcon_remote_client::executor_manager::ExecutorManager;
 use indexmap::IndexMap;
 use tokio::task::spawn_local;
-use tokio::time::Instant;
 
 use crate::ws::PrimaryPeer;
 
 pub const CONTROLLER_CONNECTION: &str = "controller";
-const FRAME_ACK_TIMEOUT: Duration = Duration::from_secs(2);
+const MAX_WATCHES: usize = 8;
 const MAX_PENDING_INPUTS: usize = 64;
 
 struct PendingInput {
@@ -121,8 +121,19 @@ struct ExecutorEntry {
 }
 
 struct WatchDemand {
+    frames: Rc<HubSink>,
+    attempt: Option<Rc<()>>,
+    latest: Rc<RefCell<Option<BrowserFrame>>>,
     viewers: usize,
     runtime_id: Option<String>,
+}
+
+impl WatchDemand {
+    fn is_pending(&self, attempt: &Rc<()>) -> bool {
+        self.attempt
+            .as_ref()
+            .is_some_and(|current| Rc::ptr_eq(current, attempt))
+    }
 }
 
 impl ExecutorEntry {
@@ -148,20 +159,90 @@ impl ExecutorEntry {
 struct ViewerTab {
     generation: Rc<()>,
     counted: bool,
-    deadline: Option<tokio::task::AbortHandle>,
-    in_flight: Option<(u64, Instant)>,
-    pending: Option<(u64, Bytes)>,
+    watch_id: String,
+    socket: Weak<PrimaryPeer>,
+    key: (String, String),
 }
 
 impl Drop for ViewerTab {
     fn drop(&mut self) {
-        if let Some(deadline) = self.deadline.take() {
-            deadline.abort();
+        if self.counted
+            && let Some(peer) = self.socket.upgrade()
+        {
+            peer.bulk.unwatch(&self.key);
         }
     }
 }
 
+struct Resize {
+    executor_id: String,
+    resize_id: String,
+    request: BrowserResizeRequest,
+}
+
+#[derive(Default)]
+struct ResizeQueue {
+    pending: RefCell<Option<Resize>>,
+}
+
+impl Resize {
+    fn superseded(self, socket: &PrimaryPeer) {
+        self.reply(
+            socket,
+            Err(DomainError::new(
+                ErrorCode::BROWSER_ACTION_FAILED,
+                "Browser resize superseded.",
+                422,
+                false,
+            )
+            .into()),
+        );
+    }
+
+    fn reply(self, socket: &PrimaryPeer, result: garcon_interface::resources::ExecutorResult<()>) {
+        let Self {
+            executor_id,
+            resize_id,
+            request,
+        } = self;
+        let BrowserTabTarget { runtime_id, tab_id } = request.target;
+        let (code, message, retryable) = match result {
+            Ok(()) => (None, None, false),
+            Err(error) => {
+                let domain = as_domain_error(error.as_ref());
+                let code = domain.map_or(ErrorCode::BROWSER_UNAVAILABLE, |domain| domain.code);
+                let message =
+                    domain.map_or_else(|| error.to_string(), |domain| domain.message.clone());
+                (
+                    Some(code.as_str().to_owned()),
+                    Some(message.chars().take(1024).collect()),
+                    domain.is_none_or(|domain| domain.retryable)
+                        || retry_subscription(error.as_ref()),
+                )
+            }
+        };
+        if socket.is_open() && !socket.principal_expired() {
+            send(
+                socket,
+                &BrowserStreamServerMessage::BrowserResizeResult {
+                    executor_id,
+                    runtime_id,
+                    tab_id,
+                    resize_id,
+                    ok: code.is_none(),
+                    code,
+                    message,
+                    retryable,
+                },
+            );
+        }
+    }
+}
+
+type ResizeTarget = (String, String, Option<String>);
+
 struct Viewer {
+    resizes: RefCell<HashMap<ResizeTarget, Weak<ResizeQueue>>>,
     expiry: Option<tokio::task::AbortHandle>,
     socket: Weak<PrimaryPeer>,
     tabs: RefCell<IndexMap<(String, String), ViewerTab>>,
@@ -175,6 +256,7 @@ pub struct BrowserHub {
     availability: RefCell<Option<Subscription>>,
 }
 
+#[derive(Clone)]
 struct HubSink {
     hub: Weak<BrowserHub>,
     executor_id: String,
@@ -277,6 +359,21 @@ impl BrowserHub {
             )
             .into());
         }
+        let replaced = entry
+            .runtime_id
+            .borrow()
+            .as_ref()
+            .is_some_and(|id| id != &inventory.runtime_id);
+        let retired: Vec<_> = entry
+            .watched
+            .borrow()
+            .keys()
+            .filter(|tab| replaced || !inventory.tabs.iter().any(|item| &item.tab_id == *tab))
+            .cloned()
+            .collect();
+        for tab in retired {
+            self.forget_tab(executor_id, &tab);
+        }
         entry.service.replace(Some(Rc::clone(&service)));
         entry.runtime_id.replace(Some(inventory.runtime_id));
         entry.holders.replace(
@@ -293,26 +390,37 @@ impl BrowserHub {
                 executor_id: executor_id.to_owned(),
             });
         }
-        let watched: Vec<String> = entry.watched.borrow().keys().cloned().collect();
+        let watched: Vec<_> = entry
+            .watched
+            .borrow_mut()
+            .iter_mut()
+            .map(|(tab, demand)| {
+                let attempt = Rc::new(());
+                demand.attempt = Some(attempt.clone());
+                demand.frames = Rc::new(sink.as_ref().clone());
+                (tab.clone(), attempt)
+            })
+            .collect();
         if !watched.is_empty() {
             let service = service.clone();
             spawn_local(async move {
                 let generation = sink.generation;
-                for tab_id in watched {
+                for (tab_id, attempt) in watched {
                     if entry.generation.get() != generation {
                         break;
                     }
-                    let Some(runtime_id) = entry
+                    let Some((runtime_id, frames)) = entry
                         .watched
                         .borrow()
                         .get(&tab_id)
-                        .map(|demand| demand.runtime_id.clone())
+                        .filter(|demand| demand.is_pending(&attempt))
+                        .map(|demand| (demand.runtime_id.clone(), demand.frames.clone()))
                     else {
                         continue;
                     };
                     let mut request = watch_request(&tab_id, true);
                     request.target.runtime_id = runtime_id;
-                    let rewatched = service.watch(request.clone(), sink.clone()).await;
+                    let rewatched = service.watch(request.clone(), frames).await;
                     if entry.generation.get() != generation {
                         break;
                     }
@@ -321,16 +429,8 @@ impl BrowserHub {
                         let _ = service.watch(request, sink.clone()).await;
                         continue;
                     }
-                    if let Err(error) = rewatched
-                        && as_domain_error(error.as_ref()).is_some_and(|error| {
-                            matches!(
-                                error.code.as_str(),
-                                "BROWSER_TAB_NOT_FOUND" | "BROWSER_RUNTIME_CHANGED"
-                            )
-                        })
-                        && let Some(hub) = sink.hub.upgrade()
-                    {
-                        hub.forget_tab(&sink.executor_id, &tab_id);
+                    if let Some(hub) = sink.hub.upgrade() {
+                        hub.settle_watch(&sink.executor_id, &tab_id, &attempt, rewatched, None);
                     }
                 }
             });
@@ -383,6 +483,9 @@ impl BrowserHub {
             ExecutorAvailability::Reconnecting | ExecutorAvailability::Offline => {
                 let entry = self.entries.borrow().get(executor_id).cloned();
                 if let Some(entry) = entry {
+                    for demand in entry.watched.borrow_mut().values_mut() {
+                        demand.attempt.take();
+                    }
                     entry.service.borrow_mut().take();
                     entry.sink.borrow_mut().take();
                     entry.generation.set(entry.generation.get() + 1);
@@ -489,32 +592,47 @@ impl BrowserHub {
         }
         let key = (executor_id.to_owned(), tab_id.to_owned());
         for viewer in self.viewers.borrow().values() {
+            viewer
+                .resizes
+                .borrow_mut()
+                .retain(|(executor, tab, _), _| executor != executor_id || tab != tab_id);
             viewer.tabs.borrow_mut().shift_remove(&key);
         }
     }
 
     fn route_frame(&self, executor_id: &str, frame: &BrowserFrame) {
         let key = (executor_id.to_owned(), frame.tab_id.clone());
-        let watching: Vec<Rc<Viewer>> = self
-            .viewers
-            .borrow()
-            .values()
-            .filter(|viewer| viewer.tabs.borrow().contains_key(&key))
-            .cloned()
-            .collect();
-        if watching.is_empty() {
-            return;
-        }
-        let Ok(bytes) = serde_json::to_vec(&BrowserStreamServerMessage::frame(executor_id, frame))
-        else {
+        let Some(entry) = self.entries.borrow().get(executor_id).cloned() else {
             return;
         };
-        let bytes = Bytes::from(bytes);
-        for viewer in watching {
-            if let Some(slot) = viewer.tabs.borrow_mut().get_mut(&key) {
-                slot.pending = Some((frame.seq, bytes.clone()));
+        let watched = entry.watched.borrow();
+        let Some(demand) = watched.get(&frame.tab_id) else {
+            return;
+        };
+        if demand.runtime_id.as_deref() != Some(&frame.runtime_id)
+            || entry.runtime_id.borrow().as_deref() != Some(&frame.runtime_id)
+            || frame.seq > 9_007_199_254_740_991
+            || demand
+                .latest
+                .borrow()
+                .as_ref()
+                .is_some_and(|last| last.seq >= frame.seq)
+            || !valid_id(&frame.runtime_id)
+            || !is_valid_frame_base64(&frame.data_base64)
+        {
+            return;
+        }
+        demand.latest.replace(Some(frame.clone()));
+        for viewer in self.viewers.borrow().values() {
+            if viewer
+                .tabs
+                .borrow()
+                .get(&key)
+                .is_some_and(|slot| slot.counted)
+                && let Some(peer) = viewer.socket.upgrade()
+            {
+                peer.bulk.offer();
             }
-            viewer.flush(&key);
         }
     }
 
@@ -552,6 +670,44 @@ impl BrowserHub {
             );
             return;
         }
+        if let BrowserStreamClientMessage::BrowserResize {
+            executor_id,
+            runtime_id,
+            tab_id,
+            resize_id,
+            viewport,
+        } = message
+        {
+            let target = BrowserTabTarget {
+                runtime_id: runtime_id.clone(),
+                tab_id: tab_id.clone(),
+            };
+            if !valid_executor_id(&executor_id)
+                || !valid_id(&resize_id)
+                || target.validate().is_err()
+            {
+                send(
+                    socket,
+                    &BrowserStreamServerMessage::BrowserError {
+                        executor_id: None,
+                        tab_id: None,
+                        code: ErrorCode::VALIDATION_FAILED.as_str().into(),
+                        message: "Invalid browser resize target.".into(),
+                    },
+                );
+                return;
+            }
+            self.resize(
+                socket,
+                Resize {
+                    executor_id,
+                    resize_id,
+                    request: BrowserResizeRequest { target, viewport },
+                },
+            )
+            .await;
+            return;
+        }
         let (executor_id, tab_id) = message_target(&message);
         if !valid_executor_id(executor_id)
             || (BrowserTabTarget {
@@ -579,29 +735,24 @@ impl BrowserHub {
                 executor_id,
                 runtime_id,
                 tab_id,
+                watch_id,
             } => {
-                self.watch(socket, &viewer, executor_id, runtime_id, tab_id)
+                self.watch(socket, &viewer, executor_id, runtime_id, tab_id, watch_id)
                     .await;
             }
             BrowserStreamClientMessage::BrowserUnwatch {
                 executor_id,
                 tab_id,
-            } => self.unwatch(&viewer, &executor_id, &tab_id).await,
-            BrowserStreamClientMessage::BrowserFrameAck {
-                executor_id,
-                tab_id,
-                seq,
+                watch_id,
             } => {
-                let key = (executor_id, tab_id);
-                if let Some(slot) = viewer.tabs.borrow_mut().get_mut(&key)
-                    && slot.in_flight.is_some_and(|(sent, _)| sent <= seq)
+                if viewer
+                    .tabs
+                    .borrow()
+                    .get(&(executor_id.clone(), tab_id.clone()))
+                    .is_some_and(|slot| slot.watch_id == watch_id)
                 {
-                    slot.in_flight = None;
-                    if let Some(deadline) = slot.deadline.take() {
-                        deadline.abort();
-                    }
+                    self.unwatch(&viewer, &executor_id, &tab_id).await;
                 }
-                viewer.flush(&key);
             }
             BrowserStreamClientMessage::BrowserInput {
                 executor_id,
@@ -673,32 +824,96 @@ impl BrowserHub {
                     }
                 }
             }
-            BrowserStreamClientMessage::BrowserResize {
-                executor_id,
-                runtime_id,
-                tab_id,
-                viewport,
-            } => {
-                let result = async {
-                    let service = self.service(&executor_id).await?;
-                    if socket.principal_expired() || !socket.is_open() {
-                        return Ok(());
-                    }
-                    service
-                        .resize(BrowserResizeRequest {
-                            target: BrowserTabTarget {
-                                runtime_id,
-                                tab_id: tab_id.clone(),
-                            },
-                            viewport,
-                        })
-                        .await
+            BrowserStreamClientMessage::BrowserResize { .. } => {}
+        }
+    }
+
+    async fn resize(self: &Rc<Self>, socket: &Rc<PrimaryPeer>, mut active: Resize) {
+        if active.request.viewport.validate().is_err() {
+            active.reply(
+                socket,
+                Err(DomainError::new_validation("Invalid browser resize.").into()),
+            );
+            return;
+        }
+        let viewer = self.viewer(socket);
+        let key = (
+            active.executor_id.clone(),
+            active.request.target.tab_id.clone(),
+            active.request.target.runtime_id.clone(),
+        );
+        let queue = {
+            let mut queues = viewer.resizes.borrow_mut();
+            queues.retain(|_, entry| entry.strong_count() != 0);
+            if let Some(queue) = queues.get(&key).and_then(Weak::upgrade) {
+                if let Some(old) = queue.pending.replace(Some(active)) {
+                    old.superseded(socket);
                 }
-                .await;
-                if let Err(error) = result {
-                    send_error(socket, &executor_id, Some(&tab_id), error.as_ref());
-                }
+                return;
             }
+            if queues.len() >= MAX_WATCHES {
+                active.reply(
+                    socket,
+                    Err(DomainError::new(
+                        ErrorCode::EXECUTOR_BUSY,
+                        "Too many pending browser resizes.",
+                        503,
+                        true,
+                    )
+                    .into()),
+                );
+                return;
+            }
+            let queue = Rc::new(ResizeQueue::default());
+            queues.insert(key.clone(), Rc::downgrade(&queue));
+            queue
+        };
+        let current = || {
+            viewer
+                .resizes
+                .borrow()
+                .get(&key)
+                .is_some_and(|entry| entry.ptr_eq(&Rc::downgrade(&queue)))
+        };
+        loop {
+            let service = self.service(&active.executor_id).await;
+            if !socket.is_open() || socket.principal_expired() {
+                return;
+            }
+            if let Some(next) = queue.pending.take() {
+                active.superseded(socket);
+                active = next;
+            }
+            if !current() {
+                active.superseded(socket);
+                return;
+            }
+            let result = match service {
+                Err(error) => Err(error),
+                Ok(_)
+                    if active.request.target.runtime_id.as_ref().is_some_and(|id| {
+                        self.entry(&active.executor_id).runtime_id.borrow().as_ref() != Some(id)
+                    }) =>
+                {
+                    Err(DomainError::new(
+                        ErrorCode::BROWSER_RUNTIME_CHANGED,
+                        "The browser runtime changed. List tabs again.",
+                        409,
+                        false,
+                    )
+                    .into())
+                }
+                Ok(service) => service.resize(active.request.clone()).await,
+            };
+            active.reply(socket, result);
+            let Some(next) = queue.pending.take() else {
+                return;
+            };
+            if !current() || !socket.is_open() || socket.principal_expired() {
+                next.superseded(socket);
+                return;
+            }
+            active = next;
         }
     }
 
@@ -709,6 +924,7 @@ impl BrowserHub {
         executor_id: String,
         runtime_id: Option<String>,
         tab_id: String,
+        watch_id: String,
     ) {
         let key = (executor_id.clone(), tab_id.clone());
         let reject_stale = || {
@@ -735,10 +951,43 @@ impl BrowserHub {
         if reject_stale() {
             return;
         }
-        if viewer.tabs.borrow().contains_key(&key) {
+        if !valid_id(&watch_id)
+            || runtime_id.as_deref().is_some_and(|id| !valid_id(id))
+            || (viewer.tabs.borrow().len() >= MAX_WATCHES
+                && !viewer.tabs.borrow().contains_key(&key))
+        {
+            send_error(
+                socket,
+                &executor_id,
+                Some(&tab_id),
+                &DomainError::new(
+                    ErrorCode::VALIDATION_FAILED,
+                    "Invalid browser watch or watch limit exceeded.",
+                    422,
+                    false,
+                ),
+            );
             return;
         }
-        let slot = ViewerTab::default();
+        if let Some(slot) = viewer.tabs.borrow_mut().get_mut(&key) {
+            if slot.watch_id == watch_id {
+                return;
+            }
+            if slot.counted {
+                slot.watch_id.clone_from(&watch_id);
+                if let Some(demand) = self.entry(&executor_id).watched.borrow().get(&tab_id) {
+                    socket.bulk.watch(key, watch_id, demand.latest.clone());
+                }
+                return;
+            }
+        }
+        let slot = ViewerTab {
+            watch_id: watch_id.clone(),
+            socket: Rc::downgrade(socket),
+            key: key.clone(),
+            generation: Rc::new(()),
+            counted: false,
+        };
         let generation = slot.generation.clone();
         viewer.tabs.borrow_mut().insert(key.clone(), slot);
         let still_watching = || {
@@ -787,30 +1036,71 @@ impl BrowserHub {
         }
         let entry = self.entry(&executor_id);
         let runtime_id = runtime_id.or_else(|| entry.runtime_id.borrow().clone());
-        viewer.tabs.borrow_mut()[&key].counted = true;
-        entry
-            .watched
-            .borrow_mut()
-            .entry(tab_id.clone())
-            .or_insert_with(|| WatchDemand {
-                viewers: 0,
-                runtime_id: runtime_id.clone(),
-            })
-            .viewers += 1;
-        let mut request = watch_request(&tab_id, true);
-        request.target.runtime_id = runtime_id;
-        let Some(frames) = self.frame_sink(&executor_id) else {
-            self.unwatch(viewer, &executor_id, &tab_id).await;
+        let Some(sink) = entry.sink.borrow().clone() else {
+            viewer.tabs.borrow_mut().shift_remove(&key);
             return;
         };
-        let result = service.watch(request, Rc::clone(&frames)).await;
+        viewer.tabs.borrow_mut()[&key].counted = true;
+        let attempt = Rc::new(());
+        let frames = {
+            let mut watched = entry.watched.borrow_mut();
+            let demand = watched
+                .entry(tab_id.clone())
+                .or_insert_with(|| WatchDemand {
+                    frames: Rc::new(sink.as_ref().clone()),
+                    attempt: Some(attempt.clone()),
+                    viewers: 0,
+                    runtime_id: runtime_id.clone(),
+                    latest: Rc::default(),
+                });
+            demand.viewers += 1;
+            socket
+                .bulk
+                .watch(key.clone(), watch_id, demand.latest.clone());
+            if demand.viewers > 1 {
+                return;
+            }
+            demand.frames.clone()
+        };
+        let mut request = watch_request(&tab_id, true);
+        request.target.runtime_id = runtime_id;
+        let generation = entry.generation.get();
+        let result = service.watch(request, frames.clone()).await;
         if socket.principal_expired() || !socket.is_open() {
             self.closed(socket);
         }
-        if let Err(error) = result {
-            if !still_watching() {
+        if entry.generation.get() != generation {
+            return;
+        }
+        if !entry.watched.borrow().contains_key(&tab_id) {
+            let _ = service.watch(watch_request(&tab_id, false), frames).await;
+            return;
+        }
+        self.settle_watch(&executor_id, &tab_id, &attempt, result, None);
+    }
+
+    fn settle_watch(
+        self: &Rc<Self>,
+        executor_id: &str,
+        tab_id: &str,
+        attempt: &Rc<()>,
+        result: garcon_interface::resources::ExecutorResult<()>,
+        retry_delay: Option<Duration>,
+    ) {
+        let Some(entry) = self.entries.borrow().get(executor_id).cloned() else {
+            return;
+        };
+        {
+            let mut watched = entry.watched.borrow_mut();
+            let Some(demand) = watched
+                .get_mut(tab_id)
+                .filter(|demand| demand.is_pending(attempt))
+            else {
                 return;
-            }
+            };
+            demand.attempt = None;
+        }
+        if let Err(error) = result {
             let transient = as_domain_error(error.as_ref()).map_or_else(
                 || as_agent_call_error(error.as_ref()).is_some(),
                 |domain| {
@@ -819,19 +1109,83 @@ impl BrowserHub {
                         && domain.code != ErrorCode::BROWSER_RUNTIME_CHANGED
                 },
             );
-            if !transient {
-                self.unwatch(viewer, &executor_id, &tab_id).await;
+            if !transient || retry_delay.is_none() {
+                let key = (executor_id.to_owned(), tab_id.to_owned());
+                for viewer in self.viewers.borrow().values() {
+                    if !viewer
+                        .tabs
+                        .borrow()
+                        .get(&key)
+                        .is_some_and(|slot| slot.counted)
+                    {
+                        continue;
+                    }
+                    if !transient {
+                        viewer.tabs.borrow_mut().shift_remove(&key);
+                    }
+                    if let Some(socket) = viewer.socket.upgrade()
+                        && socket.is_open()
+                        && !socket.principal_expired()
+                    {
+                        send_error(&socket, executor_id, Some(tab_id), error.as_ref());
+                    }
+                }
             }
-            send_error(socket, &executor_id, Some(&tab_id), error.as_ref());
-            return;
-        }
-        let unwatched = self
-            .entries
-            .borrow()
-            .get(&executor_id)
-            .is_none_or(|entry| !entry.watched.borrow().contains_key(&tab_id));
-        if !still_watching() && unwatched {
-            let _ = service.watch(watch_request(&tab_id, false), frames).await;
+            if transient {
+                let delay = retry_delay.unwrap_or(Duration::from_millis(100));
+                let next = Rc::new(());
+                if let Some(demand) = entry.watched.borrow_mut().get_mut(tab_id) {
+                    demand.attempt = Some(next.clone());
+                }
+                let hub = Rc::downgrade(self);
+                let generation = entry.generation.get();
+                let executor_id = executor_id.to_owned();
+                let tab_id = tab_id.to_owned();
+                spawn_local(async move {
+                    tokio::time::sleep(delay).await;
+                    if entry.generation.get() != generation {
+                        return;
+                    }
+                    let Some((runtime, frames)) = entry
+                        .watched
+                        .borrow()
+                        .get(&tab_id)
+                        .filter(|demand| demand.is_pending(&next))
+                        .map(|demand| (demand.runtime_id.clone(), demand.frames.clone()))
+                    else {
+                        return;
+                    };
+                    let Some(service) = entry.service.borrow().clone() else {
+                        return;
+                    };
+                    let mut request = watch_request(&tab_id, true);
+                    request.target.runtime_id = runtime;
+                    let result = service.watch(request, frames).await;
+                    if entry.generation.get() != generation {
+                        return;
+                    }
+                    if !entry.watched.borrow().contains_key(&tab_id) {
+                        Self::stop_if_unwatched(entry, &tab_id).await;
+                    } else if let Some(hub) = hub.upgrade() {
+                        hub.settle_watch(
+                            &executor_id,
+                            &tab_id,
+                            &next,
+                            result,
+                            Some((delay * 2).min(Duration::from_secs(2))),
+                        );
+                    }
+                });
+                return;
+            }
+            entry.watched.borrow_mut().shift_remove(tab_id);
+            let generation = entry.generation.get();
+            let retired = tab_id.to_owned();
+            spawn_local(async move {
+                if entry.generation.get() == generation {
+                    Self::stop_if_unwatched(entry, &retired).await;
+                }
+            });
         }
     }
 
@@ -880,12 +1234,6 @@ impl BrowserHub {
         }
     }
 
-    fn frame_sink(&self, executor_id: &str) -> Option<Rc<dyn BrowserFrameSink>> {
-        let entry = self.entries.borrow().get(executor_id).cloned()?;
-        let sink = entry.sink.borrow().clone()?;
-        Some(sink)
-    }
-
     fn viewer(self: &Rc<Self>, socket: &Rc<PrimaryPeer>) -> Rc<Viewer> {
         Rc::clone(
             self.viewers
@@ -916,6 +1264,7 @@ impl BrowserHub {
                         }
                     };
                     Rc::new(Viewer {
+                        resizes: RefCell::default(),
                         expiry,
                         socket: Rc::downgrade(socket),
                         tabs: RefCell::default(),
@@ -947,16 +1296,6 @@ impl BrowserHub {
             }
         }
     }
-
-    pub(crate) fn drained(&self, socket: &Rc<PrimaryPeer>) {
-        let viewer = self.viewers.borrow().get(&Rc::as_ptr(socket)).cloned();
-        if let Some(viewer) = viewer {
-            let keys: Vec<(String, String)> = viewer.tabs.borrow().keys().cloned().collect();
-            for key in keys {
-                viewer.flush(&key);
-            }
-        }
-    }
 }
 
 impl Drop for Viewer {
@@ -964,58 +1303,6 @@ impl Drop for Viewer {
         if let Some(expiry) = self.expiry.take() {
             expiry.abort();
         }
-    }
-}
-
-impl Viewer {
-    fn flush(self: &Rc<Self>, key: &(String, String)) {
-        let Some(socket) = self.socket.upgrade() else {
-            return;
-        };
-        if !socket.is_open() || socket.principal_expired() {
-            return;
-        }
-        let mut tabs = self.tabs.borrow_mut();
-        let Some(slot) = tabs.get_mut(key) else {
-            return;
-        };
-        if let Some((seq, sent)) = slot.in_flight
-            && sent.elapsed() < FRAME_ACK_TIMEOUT
-        {
-            if slot.pending.is_some() && slot.deadline.is_none() {
-                let viewer = Rc::downgrade(self);
-                let key = key.clone();
-                let due = sent + FRAME_ACK_TIMEOUT;
-                slot.deadline = Some(
-                    spawn_local(async move {
-                        tokio::time::sleep_until(due).await;
-                        if let Some(viewer) = viewer.upgrade()
-                            && viewer
-                                .tabs
-                                .borrow()
-                                .get(&key)
-                                .is_some_and(|slot| slot.in_flight == Some((seq, sent)))
-                        {
-                            viewer.flush(&key);
-                        }
-                    })
-                    .abort_handle(),
-                );
-            }
-            return;
-        }
-        if let Some(deadline) = slot.deadline.take() {
-            deadline.abort();
-        }
-        let Some((seq, bytes)) = slot.pending.take() else {
-            return;
-        };
-        if !socket.has_room_for(bytes.len()) {
-            slot.pending = Some((seq, bytes));
-            return;
-        }
-        socket.send(bytes);
-        slot.in_flight = Some((seq, Instant::now()));
     }
 }
 
@@ -1055,10 +1342,6 @@ fn message_target(message: &BrowserStreamClientMessage) -> (&str, &str) {
             ..
         }
         | BrowserStreamClientMessage::BrowserUnwatch {
-            executor_id,
-            tab_id,
-        }
-        | BrowserStreamClientMessage::BrowserFrameAck {
             executor_id,
             tab_id,
             ..

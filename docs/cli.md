@@ -504,7 +504,7 @@ garcon-cli browser release <tab-id>
 
 | Command | Effect |
 | --- | --- |
-| `tabs` | Lists the executor's tabs with their holder, URL and title. |
+| `tabs` | Lists tab IDs, holders and any visible dialog IDs. |
 | `open [<url>]` | Opens a tab held by the agent and prints its tab ID. Hosts without a scheme use `http` for loopback, IP addresses and explicit ports, `https` otherwise. |
 | `close <tab-id>` | Closes a tab; closing a tab that is already gone succeeds. |
 | `navigate <tab-id> <url>`, `back`, `forward`, `reload` | Navigates the tab. |
@@ -519,7 +519,7 @@ garcon-cli browser release <tab-id>
 | `evaluate <tab-id> <expression\|->` | Evaluates JavaScript in the page and prints the JSON result. `undefined` prints as `undefined` and has a null `valueJson` with `--json`; functions, symbols and `NaN` print as a JSON string of their description. |
 | `wait <tab-id> [--text <text>] [--url <fragment>] [--timeout-ms <ms>]` | Waits for page text or a URL fragment, polling every 250 ms for 1 to 30,000 ms (default 10,000). |
 | `screenshot <tab-id> --output <file.png> [--force]` | Writes a PNG of the viewport, whatever the file's extension. |
-| `dialog <tab-id> accept\|dismiss [--text <prompt-text>]` | Answers the tab's open JavaScript dialog. `accept` without `--text` submits a prompt's default text; `--text` applies only to `prompt()` dialogs. |
+| `dialog <tab-id> accept\|dismiss --dialog-id <id> [--text <prompt-text>]` | Answers the tab's open JavaScript dialog. `accept` without `--text` submits a prompt's default text; `--text` applies only to `prompt()` dialogs. |
 | `release <tab-id>` | Clears the agent's hold so a person or another agent can use the tab. |
 
 Every command accepts `--executor local|<uuid>`. Without it, commands use the
@@ -548,15 +548,20 @@ a new snapshot and use its refs. Snapshots are capped at 20,000 characters and
 evaluation results at 64 KiB; truncation is reported on stderr. While a
 JavaScript dialog is open, page actions fail until `dialog` answers it. No
 command waits for a dialog to appear; poll `tabs --json` and read the tab's
-`dialog`, which reports its kind, message and any default prompt text.
+`dialogId`. Pass that exact value to `dialog --dialog-id`; an ID from a
+previous dialog cannot answer a replacement. A null ID means no dialog is
+visible to the agent. The controller hides it when a person holds the tab
+or the executor cannot confirm access to both the current document and the
+dialog origin. A permitted `about:blank` page can still have a visible ID.
 
 An executor holds at most eight browser tabs, and popups count against that limit.
 A popup a page opens beyond it is closed at once, although the page's
 `window.open` still returns a window object; close a tab and repeat the
 action if a popup is missing.
 
-Plain output after an action prints the tab's ID, URL, title and holder, plus
-any open dialog, loading state and downloads with their executor paths;
+The controller limits every CLI tab record, including `release`, to `tabId`,
+`holder` and `dialogId`. It omits URLs, titles, dialog contents and downloads
+regardless of site access. Plain output shows those IDs and the holder;
 `snapshot` and `evaluate` append their result. `--json` prints the controller's
 typed response instead. Screenshot JSON reports the written path, size and
 byte count rather than the image. Write negative scroll deltas as
@@ -573,9 +578,10 @@ reports the operating system's reason, such as a missing parent directory.
 
 Actions are submitted once and never retried automatically. A timeout, lost
 reply, interruption or server error after submission can mean the action ran;
-the CLI says so and leaves the tab as it is. Inspect it with `tabs` or
-`snapshot` before retrying. Confirmed rejections, such as a stale ref or a
-person in control, keep their original error. Exit codes follow the table in
+the CLI says so and leaves the tab as it is. `BROWSER_ACTION_PARTIAL` (HTTP
+422) also means the page may have changed, for example if typing succeeded
+but submission failed. Inspect the tab with `snapshot` before retrying.
+Confirmed rejections, such as a stale ref or a person in control, keep their original error. Exit codes follow the table in
 [Asynchronous Delivery And Steering](#asynchronous-delivery-and-steering):
 `2` for invalid input, `3` for browser, transport and unknown outcomes, and
 `130` for interruption.

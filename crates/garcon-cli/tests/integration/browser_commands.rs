@@ -12,10 +12,10 @@ use garcon_cli::{
 };
 use garcon_contract::{
     browser::{
-        BrowserAutomateHttpRequest, BrowserAutomationAction, BrowserAutomationResponse,
-        BrowserCloseHttpRequest, BrowserCloseResponse, BrowserControlHttpRequest,
-        BrowserDialogHttpRequest, BrowserList, BrowserMouseButton, BrowserNavigateHttpRequest,
-        BrowserOpenHttpRequest, BrowserTabResponse,
+        BrowserAgentAutomationResponse, BrowserAgentList, BrowserAgentTabResponse,
+        BrowserAutomateHttpRequest, BrowserAutomationAction, BrowserCloseHttpRequest,
+        BrowserCloseResponse, BrowserControlHttpRequest, BrowserDialogHttpRequest,
+        BrowserMouseButton, BrowserNavigateHttpRequest, BrowserOpenHttpRequest,
     },
     cli_runtime_paths::RuntimeSelection,
 };
@@ -91,14 +91,14 @@ impl BrowserCommandClient for FakeBrowser {
         &self,
         executor_id: &str,
         _: Option<&CancellationToken>,
-    ) -> Result<BrowserList, GarconClientError> {
+    ) -> Result<BrowserAgentList, GarconClientError> {
         self.answer("list", json!({ "executorId": executor_id }))
     }
     async fn open_browser_tab(
         &self,
         request: &BrowserOpenHttpRequest,
         _: Option<&CancellationToken>,
-    ) -> Result<BrowserTabResponse, GarconClientError> {
+    ) -> Result<BrowserAgentTabResponse, GarconClientError> {
         self.answer("open", json!(request))
     }
     async fn close_browser_tab(
@@ -112,40 +112,34 @@ impl BrowserCommandClient for FakeBrowser {
         &self,
         request: &BrowserNavigateHttpRequest,
         _: Option<&CancellationToken>,
-    ) -> Result<BrowserTabResponse, GarconClientError> {
+    ) -> Result<BrowserAgentTabResponse, GarconClientError> {
         self.answer("navigate", json!(request))
     }
     async fn control_browser_tab(
         &self,
         request: &BrowserControlHttpRequest,
         _: Option<&CancellationToken>,
-    ) -> Result<BrowserTabResponse, GarconClientError> {
+    ) -> Result<BrowserAgentTabResponse, GarconClientError> {
         self.answer("control", json!(request))
     }
     async fn answer_browser_dialog(
         &self,
         request: &BrowserDialogHttpRequest,
         _: Option<&CancellationToken>,
-    ) -> Result<BrowserTabResponse, GarconClientError> {
+    ) -> Result<BrowserAgentTabResponse, GarconClientError> {
         self.answer("dialog", json!(request))
     }
     async fn automate_browser_tab(
         &self,
         request: &BrowserAutomateHttpRequest,
         _: Option<&CancellationToken>,
-    ) -> Result<BrowserAutomationResponse, GarconClientError> {
+    ) -> Result<BrowserAgentAutomationResponse, GarconClientError> {
         self.answer("automate", json!(request))
     }
 }
 
 fn tab() -> Value {
-    json!({
-        "tabId": "t1", "url": "http://localhost:5173/", "title": "Synthetic page",
-        "loading": false, "canGoBack": false, "canGoForward": false,
-        "holder": "agent", "openedBy": "agent",
-        "viewport": {"width": 1280, "height": 800, "deviceScaleFactor": 1.0},
-        "dialog": null, "downloads": [], "createdAtMs": 1,
-    })
+    json!({"tabId": "t1", "holder": "agent", "dialogId": null})
 }
 
 fn automation(result: Value) -> Reply {
@@ -220,9 +214,7 @@ async fn an_omitted_executor_targets_the_cli_origin_and_an_explicit_one_is_kept(
             [("list", json!({"executorId": expected}))]
         );
         assert!(
-            outcome
-                .stdout
-                .contains("t1   agent   agent      http://localhost:5173/  Synthetic page"),
+            outcome.stdout.contains("t1   agent   -"),
             "{}",
             outcome.stdout
         );
@@ -278,10 +270,7 @@ async fn actions_print_the_tab_state_and_are_submitted_once() {
     let outcome = run(&command(None, click), &client, "/work").await;
     outcome.result.unwrap();
     assert!(outcome.submitted);
-    assert_eq!(
-        outcome.stdout,
-        "tab: t1\nurl: http://localhost:5173/\ntitle: Synthetic page\nholder: agent\n"
-    );
+    assert_eq!(outcome.stdout, "tab: t1\nholder: agent\n");
     assert_eq!(
         client.requests.take(),
         [(
@@ -290,6 +279,84 @@ async fn actions_print_the_tab_state_and_are_submitted_once() {
                 "action": "click", "ref": "e2", "button": "left", "clickCount": 1})
         )]
     );
+}
+
+#[tokio::test]
+async fn dialog_forwards_the_exact_id_and_displays_the_next_one() {
+    let client = FakeBrowser::replying(Reply::Ok(
+        json!({"runtimeId":"runtime","tab":{"tabId":"t1","holder":"agent","dialogId":"next"}}),
+    ));
+    let operation = BrowserOperation::Dialog {
+        tab_id: "t1".into(),
+        dialog_id: "Exact-ID".into(),
+        accept: true,
+        prompt_text: Some("answer".into()),
+    };
+    let outcome = run(&command(None, operation), &client, "/work").await;
+    outcome.result.unwrap();
+    assert!(outcome.stdout.contains("dialogId: next"));
+    assert_eq!(
+        client.requests.take(),
+        [(
+            "dialog",
+            json!({"executorId":ORIGIN,"runtimeId":null,"tabId":"t1","dialogId":"Exact-ID","accept":true,"promptText":"answer"})
+        )]
+    );
+}
+
+#[tokio::test]
+async fn rejected_selection_is_definitive_and_never_replayed() {
+    let client = FakeBrowser::replying(Reply::Rejected(422, "BROWSER_ACTION_FAILED"));
+    let operation = BrowserOperation::Automate {
+        tab_id: "t1".into(),
+        action: BrowserAutomationAction::Select {
+            reference: "e1".into(),
+            values: vec!["missing".into()],
+        },
+    };
+    let error = run(&command(None, operation), &client, "/work")
+        .await
+        .result
+        .unwrap_err();
+    assert!(!error.diagnostic().message.contains("Inspect the tab"));
+    assert!(
+        matches!(error,GarconClientError::Http(http) if http.error_code.as_deref()==Some("BROWSER_ACTION_FAILED"))
+    );
+    assert_eq!(client.requests.take().len(), 1);
+}
+
+#[tokio::test]
+async fn partial_actions_warn_before_retrying_but_preflight_refusals_do_not() {
+    for (status, code) in [
+        (422, "BROWSER_ACTION_PARTIAL"),
+        (422, "BROWSER_ACTION_FAILED"),
+        (403, "BROWSER_SITE_DENIED"),
+        (501, "BROWSER_UNSUPPORTED"),
+    ] {
+        let client = FakeBrowser::replying(Reply::Rejected(status, code));
+        let operation = BrowserOperation::Automate {
+            tab_id: "t1".into(),
+            action: BrowserAutomationAction::Type {
+                reference: "e1".into(),
+                text: "value".into(),
+                submit: true,
+            },
+        };
+        let error = run(&command(None, operation), &client, "/work")
+            .await
+            .result
+            .unwrap_err();
+        assert_eq!(client.requests.take().len(), 1);
+        if code == "BROWSER_ACTION_PARTIAL" {
+            let diagnostic = error.diagnostic();
+            assert!(diagnostic.message.contains("Inspect the tab"));
+            assert!(diagnostic.message.contains("before retrying"));
+        } else {
+            assert!(
+                matches!(error, GarconClientError::Http(http) if http.error_code.as_deref() == Some(code))
+            );
+        }
+    }
 }
 
 #[tokio::test]
@@ -421,10 +488,13 @@ async fn screenshots_are_written_atomically_and_never_overwrite_without_force() 
     assert!(client.requests.take().is_empty());
 
     let client = FakeBrowser::replying(reply());
-    run(&command(None, screenshot(true)), &client, "/work")
-        .await
-        .result
-        .unwrap();
+    let mut overwrite = command(None, screenshot(true));
+    overwrite.json = true;
+    let outcome = run(&overwrite, &client, "/work").await;
+    outcome.result.unwrap();
+    let output: Value = garcon_js::json::from_str(&outcome.stdout).unwrap();
+    assert_eq!(output["tab"], tab());
+    assert!(output.get("result").is_none());
     assert_eq!(std::fs::read(&path).unwrap(), png);
 
     let client = FakeBrowser::replying(automation(

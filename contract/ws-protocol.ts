@@ -1,5 +1,6 @@
 import {
   isBrowserStreamClientMessageType,
+  isValidBrowserId,
   parseBrowserStreamClientMessage,
   parseBrowserStreamServerMessage,
   type BrowserStreamClientMessage,
@@ -20,12 +21,21 @@ import {
   type ServerWsMessage,
 } from './ws-events.js';
 
+export { parseBulkClientMessage, parseBulkServerMessage, type BulkClientMessage, type BulkServerMessage } from './browser.js';
+
+export type BulkControlClientMessage = { readonly type: 'bulk-ticket-request'; readonly requestId: string };
+export type BulkControlServerMessage =
+  | { readonly type: 'bulk-ticket'; readonly requestId: string; readonly ticket: string }
+  | { readonly type: 'bulk-retired'; readonly requestId: string };
+
 export type PrimaryWsClientMessage =
+  | BulkControlClientMessage
   | ClientWsMessage
   | TerminalStreamClientMessage
   | BrowserStreamClientMessage;
 
 export type PrimaryWsServerMessage =
+  | BulkControlServerMessage
   | ServerWsMessage
   | TerminalStreamServerMessage
   | BrowserStreamServerMessage;
@@ -58,6 +68,9 @@ export function isTerminalStreamClientMessageType(
 export function parsePrimaryWsClientMessage(
   data: Record<string, unknown>,
 ): PrimaryWsClientMessage | null {
+  if (data.type === 'bulk-ticket-request')
+    return Object.keys(data).length === 2 && isValidBrowserId(data.requestId)
+      ? { type: data.type, requestId: data.requestId } : null;
   if (isTerminalStreamClientMessageType(data.type)) return parseTerminalStreamClientMessage(data);
   if (isBrowserStreamClientMessageType(data.type)) return parseBrowserStreamClientMessage(data);
   return parseClientWsMessage(data);
@@ -66,6 +79,12 @@ export function parsePrimaryWsClientMessage(
 export function parsePrimaryWsServerMessage(
   data: Record<string, unknown>,
 ): PrimaryWsServerMessage | null {
+  if (data.type === 'bulk-retired')
+    return Object.keys(data).length === 2 && isValidBrowserId(data.requestId)
+      ? { type: data.type, requestId: data.requestId } : null;
+  if (data.type === 'bulk-ticket')
+    return Object.keys(data).length === 3 && isValidBrowserId(data.requestId) && isValidBrowserId(data.ticket)
+      ? { type: data.type, requestId: data.requestId, ticket: data.ticket } : null;
   const terminal = parseTerminalStreamServerMessage(data);
   if (terminal) return terminal;
   if (typeof data.type === 'string' && data.type.startsWith('browser-'))

@@ -132,11 +132,11 @@ impl HttpRouter {
                 && let Some(target) = upgrade_target(&request, path)
             {
                 match target {
-                    UpgradeTarget::Browser => {
+                    UpgradeTarget::Browser | UpgradeTarget::Bulk => {
                         if let Some(sockets) = &self.browser_sockets {
                             return into_http(
                                 sockets
-                                    .upgrade(request)
+                                    .upgrade(request, target)
                                     .await
                                     .unwrap_or_else(|error| self.unhandled(&*error)),
                             );

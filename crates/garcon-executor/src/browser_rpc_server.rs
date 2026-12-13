@@ -21,6 +21,15 @@ struct SessionSink {
 }
 
 impl BrowserEventSink for SessionSink {
+    fn offer_metadata(&self, event: &BrowserEvent) -> bool {
+        self.rpc.upgrade().is_none_or(|rpc| {
+            !rpc.transport.connected()
+                || rpc.offer_browser_metadata(&BrowserNotification {
+                    event: event.clone(),
+                })
+        })
+    }
+
     fn connection_id(&self) -> &str {
         &self.connection_id
     }
@@ -48,14 +57,23 @@ impl BrowserFrameRoute {
     }
 }
 
-impl BrowserFrameSink for BrowserFrameRoute {
+struct BrowserStream {
+    route: Rc<BrowserFrameRoute>,
+    id: String,
+}
+
+impl BrowserFrameSink for BrowserStream {
+    fn stream_id(&self) -> &str {
+        &self.id
+    }
     fn route_id(&self) -> &str {
-        &self.route_id
+        &self.route.route_id
     }
 
     fn offer_frame(&self, frame: &BrowserFrame) -> bool {
-        self.rpc.upgrade().is_some_and(|rpc| {
+        self.route.rpc.upgrade().is_some_and(|rpc| {
             rpc.offer_browser_frame(&BrowserFrameNotification {
+                stream_id: self.id.clone(),
                 frame: frame.clone(),
             })
         })
@@ -111,7 +129,22 @@ impl BrowserRpcServer {
                 self.subscribed.set(true);
                 reply(service.subscribe(sink, Some(options)).await)
             }
-            RpcMethod::BrowserList => reply(service.list(dispatch()).await),
+            RpcMethod::BrowserList => {
+                use garcon_link::browser_protocol::BrowserInventory;
+                match decode(request)? {
+                    BrowserInventory::Viewer => reply(service.list(dispatch()).await),
+                    BrowserInventory::Agent { policy } => {
+                        let check = || Ok(policy.clone());
+                        reply(
+                            service
+                                .list(Some(garcon_interface::browser::BrowserCall::Controller(
+                                    &check,
+                                )))
+                                .await,
+                        )
+                    }
+                }
+            }
             RpcMethod::BrowserOpen => reply(service.open(decode(request)?, dispatch()).await),
             RpcMethod::BrowserClose => reply(service.close(decode(request)?, dispatch()).await),
             RpcMethod::BrowserNavigate => {
@@ -125,7 +158,23 @@ impl BrowserRpcServer {
                         "Browser watches belong to a bulk session.",
                     ))
                 })?;
-                reply_void(service.watch(decode(request)?, frames).await)
+                let watch: garcon_link::browser_protocol::BrowserWatch = decode(request)?;
+                if !garcon_contract::browser::is_valid_browser_id(&watch.stream_id) {
+                    return Err(shared_error(DomainError::new_validation(
+                        "Invalid browser stream.",
+                    )));
+                }
+                reply_void(
+                    service
+                        .watch(
+                            watch.request,
+                            Rc::new(BrowserStream {
+                                route: frames,
+                                id: watch.stream_id,
+                            }),
+                        )
+                        .await,
+                )
             }
             RpcMethod::BrowserInput => reply_void(service.input(decode(request)?).await),
             RpcMethod::BrowserResize => reply_void(service.resize(decode(request)?).await),

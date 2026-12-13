@@ -33,6 +33,7 @@ pub(super) async fn invoke(
     input: &str,
 ) -> Result<()> {
     let raw_operation = match operation {
+        "browser-list" => Some((Method::GET, "/api/v1/browser/tabs")),
         "stale-schedule-delete" => Some((Method::DELETE, "/api/v1/scheduled-prompts")),
         "malformed-ticket" => Some((Method::POST, "/api/v1/tickets/mutate")),
         "invalid-executor-create" => Some((Method::POST, "/api/v1/executors")),
@@ -59,12 +60,31 @@ pub(super) async fn invoke(
     let value = if let (Some((method, path)), Some((endpoint, generation))) =
         (raw_operation, raw_endpoint)
     {
-        let input: RawBody = from_str(input)?;
+        let (path, input) = if operation == "browser-list" {
+            #[derive(Deserialize)]
+            #[serde(rename_all = "camelCase", deny_unknown_fields)]
+            struct BrowserListQuery {
+                executor_id: String,
+            }
+            let query: BrowserListQuery = from_str(input)?;
+            let encoded = url::form_urlencoded::Serializer::new(String::new())
+                .append_pair("executorId", &query.executor_id)
+                .finish();
+            (
+                format!("{path}?{encoded}"),
+                RawBody {
+                    instance: None,
+                    body: String::new(),
+                },
+            )
+        } else {
+            (path.to_owned(), from_str::<RawBody>(input)?)
+        };
         raw_request(
             &endpoint,
             generation,
             method,
-            path,
+            &path,
             input
                 .instance
                 .as_deref()

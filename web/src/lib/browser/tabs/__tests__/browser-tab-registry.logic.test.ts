@@ -15,7 +15,7 @@ const registries: BrowserTabRegistry[] = [];
 
 function setup(options: { lists?: Parameters<typeof fakeBrowserApi>[0] } = {}) {
 	const connection = new FakePrimaryConnection();
-	connection.isConnected = true;
+	connection.setConnected(true);
 	const executors = new FakeBrowserExecutors([browserLocal, browserRemote]);
 	const api = fakeBrowserApi(options.lists);
 	const registry = new BrowserTabRegistry({ connection, executors, api });
@@ -36,6 +36,26 @@ afterEach(() => {
 });
 
 describe('BrowserTabRegistry', () => {
+	it('does not present a live viewport or an overridden reconnect snapshot as recovery inventory', async () => {
+		const { registry, connection, api } = setup({lists:{local:browserList({tabs:[browserTab()]})}});
+		await registry.list('local');
+		const refreshed = vi.fn();
+		const detach = registry.attachViewer(localRef, vi.fn(), undefined, refreshed);
+		const pending = deferred<ReturnType<typeof browserList>>();
+		api.list.mockImplementationOnce(() => pending.promise);
+		connection.setConnected(false);
+		connection.setConnected(true);
+		connection.receive({type:'browser-tab-updated', executorId:'local', runtimeId:localRef.runtimeId, tab:browserTab()});
+		pending.resolve(browserList({tabs:[browserTab()]}));
+		await registry.list('local');
+		expect(refreshed).not.toHaveBeenCalled();
+		connection.setConnected(false);
+		connection.setConnected(true);
+		await registry.list('local');
+		expect(refreshed).toHaveBeenCalledOnce();
+		detach();
+	});
+
 	it('replaces a delayed inventory on reconnect', async () => {
 		const { registry, connection, api } = setup();
 		const pending = deferred<ReturnType<typeof browserList>>();
@@ -201,7 +221,9 @@ describe('BrowserTabRegistry', () => {
 		});
 		await registry.list('local');
 		const detach = registry.attachViewer(localRef, () => undefined);
-		expect(connection.sent.at(-1)).toMatchObject({ type: 'browser-watch', tabId: 'tab-1' });
+		expect(connection.sent).toContainEqual(
+			expect.objectContaining({ type: 'browser-watch', tabId: 'tab-1' }),
+		);
 
 		connection.receive({
 			type: 'browser-tab-updated',
@@ -214,10 +236,10 @@ describe('BrowserTabRegistry', () => {
 		expect(registry.inventory('local')?.runtimeId).toBe('runtime-2');
 		expect(connection.sent.at(-1)).toEqual({
 			type: 'browser-unwatch',
+			watchId: expect.any(String),
 			executorId: 'local',
 			tabId: 'tab-1',
 		});
-		expect(registry.ackFrame(localRef, 1)).toBe(false);
 		detach();
 	});
 
@@ -239,8 +261,11 @@ describe('BrowserTabRegistry', () => {
 		const detachFirst = registry.attachViewer(localRef, first);
 		const detachSecond = registry.attachViewer(localRef, second);
 		expect(connection.sent.filter((message) => message.type === 'browser-watch')).toHaveLength(1);
-		connection.receive({
+		vi.stubGlobal('WebSocket', { OPEN: 1 });
+		const socket = connection.attachBulk();
+		socket.receive({
 			type: 'browser-frame',
+			watchId: connection.sent.find((message) => message.type === 'browser-watch')!.watchId,
 			executorId: 'local',
 			runtimeId: 'runtime-1',
 			tabId: 'tab-1',
@@ -253,15 +278,63 @@ describe('BrowserTabRegistry', () => {
 		});
 		expect(first).toHaveBeenCalledOnce();
 		expect(second).toHaveBeenCalledOnce();
+		first.mock.calls[0][0].consume();
+		expect(socket.sent).toHaveLength(0);
+		second.mock.calls[0][0].consume();
+		expect(socket.sent).toHaveLength(1);
+		vi.unstubAllGlobals();
 		detachFirst();
 		expect(connection.sent.some((message) => message.type === 'browser-unwatch')).toBe(false);
 		detachSecond();
 		expect(connection.sent.at(-1)).toEqual({
 			type: 'browser-unwatch',
+			watchId: expect.any(String),
 			executorId: 'local',
 			tabId: 'tab-1',
 		});
 	});
+
+	it.each(['BROWSER_TAB_NOT_FOUND', 'BROWSER_RUNTIME_CHANGED'])(
+		'reports and relists only matching terminal resize errors: %s',
+		async (code) => {
+			const { connection, registry, api } = setup({
+				lists: { local: browserList({ tabs: [browserTab()] }) },
+			});
+			await registry.list('local');
+			api.list.mockClear();
+			const detach = registry.attachViewer(
+				localRef,
+				vi.fn(),
+				(result) => result?.resizeId === 'latest',
+			);
+			const result = {
+				...localRef,
+				type: 'browser-resize-result',
+				resizeId: 'latest',
+				ok: false,
+				code,
+				message: 'Resize failed',
+				retryable: false,
+			};
+			connection.receive({ ...result, resizeId: 'stale' });
+			connection.receive({ ...result, runtimeId: 'stale' });
+			connection.receive({ ...result, retryable: true });
+			expect(api.list).not.toHaveBeenCalled();
+			expect(registry.tabError(localRef)).toBeNull();
+			const stale = deferred<ReturnType<typeof browserList>>();
+			api.list.mockImplementationOnce(() => stale.promise).mockResolvedValueOnce(browserList({ tabs: [] }));
+			const previous = registry.list('local');
+			connection.receive(result);
+			expect(registry.tabError(localRef)).toEqual({ code, message: 'Resize failed' });
+			expect(api.list).toHaveBeenCalledTimes(2);
+			await registry.list('local');
+			expect(registry.tab(localRef)).toBeNull();
+			stale.resolve(browserList({ tabs: [browserTab()] }));
+			await previous;
+			expect(registry.tab(localRef)).toBeNull();
+			detach();
+		},
+	);
 
 	it('records stream errors on the tab and prunes executors that lose the browser service', async () => {
 		const { api, connection, executors, registry } = setup({

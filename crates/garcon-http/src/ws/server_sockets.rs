@@ -52,7 +52,7 @@ pub struct BrowserSocketOptions {
 }
 
 pub struct BrowserSocketLimits {
-    idle_timeout: Duration,
+    pub(super) idle_timeout: Duration,
     max_message_bytes: usize,
     shared_message_bytes: usize,
     backpressure_bytes: usize,
@@ -117,12 +117,13 @@ pub struct BrowserSockets {
     pub(super) options: BrowserSocketOptions,
     pub(super) auth: BrowserAuth,
     pub(super) admission: Rc<WebSocketAdmissionController>,
-    delivery: PrimarySocketDelivery,
+    pub(super) bulk_admission: Rc<WebSocketAdmissionController>,
+    pub(super) delivery: PrimarySocketDelivery,
     primary: Rc<dyn PrimaryRequests>,
-    pending_upgrades: CancellationToken,
-    tasks: TaskTracker,
+    pub(super) pending_upgrades: CancellationToken,
+    pub(super) tasks: TaskTracker,
     unsubscribe: RefCell<Option<Subscription>>,
-    logger: ScopedLogger,
+    pub(super) logger: ScopedLogger,
     server_logger: Rc<ScopedLogger>,
 }
 
@@ -169,6 +170,7 @@ impl BrowserSockets {
                 disabled: options.auth_disabled,
             },
             delivery: PrimarySocketDelivery::new(options.limits.backpressure_bytes),
+            bulk_admission: WebSocketAdmissionController::new(options.max_clients)?,
             options,
             admission,
             primary,
@@ -434,7 +436,7 @@ impl Drop for BrowserSockets {
     }
 }
 
-struct IdleTimer {
+pub(super) struct IdleTimer {
     input: Instant,
     deadline: Option<Instant>,
     until_ping: Duration,
@@ -443,14 +445,14 @@ struct IdleTimer {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum IdleAction {
+pub(super) enum IdleAction {
     Wait,
     Ping,
     Terminate,
 }
 
 impl IdleTimer {
-    fn new(timeout: Duration, input: Instant) -> Self {
+    pub(super) fn new(timeout: Duration, input: Instant) -> Self {
         let enabled = !timeout.is_zero();
         let seconds = timeout.as_secs().max(8);
         let margin = if seconds >= 32 {
@@ -472,7 +474,7 @@ impl IdleTimer {
         }
     }
 
-    fn observe(&mut self, input: Instant) {
+    pub(super) fn observe(&mut self, input: Instant) {
         if input > self.input {
             self.input = input;
             self.deadline = self
@@ -482,7 +484,7 @@ impl IdleTimer {
         }
     }
 
-    async fn wait(&self) {
+    pub(super) async fn wait(&self) {
         if let Some(deadline) = self.deadline {
             sleep_until(deadline).await;
         } else {
@@ -490,7 +492,7 @@ impl IdleTimer {
         }
     }
 
-    fn tick(&mut self, now: Instant) -> IdleAction {
+    pub(super) fn tick(&mut self, now: Instant) -> IdleAction {
         if self.deadline.is_none_or(|deadline| deadline > now) {
             return IdleAction::Wait;
         }
@@ -793,6 +795,8 @@ mod tests {
 
     const HANDSHAKE: &str =
         "Sec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n";
+
+    mod bulk;
 
     #[tokio::test]
     async fn edge_review_closes_a_handshake_with_an_unsupported_version() {
@@ -1849,7 +1853,10 @@ mod tests {
                     assert_shutdown_upgrade(
                         fixture
                             .sockets
-                            .upgrade(browser_upgrade_request(None))
+                            .upgrade(
+                                browser_upgrade_request(None),
+                                crate::ws::UpgradeTarget::Browser,
+                            )
                             .await
                             .unwrap(),
                     );
@@ -1872,11 +1879,10 @@ mod tests {
             .run_until(async {
                 let fixture = Fixture::start(false, "", 1).await;
                 let (token, _) = fixture.register().await;
-                let mut pending = Box::pin(
-                    fixture
-                        .sockets
-                        .upgrade(browser_upgrade_request(Some(&token))),
-                );
+                let mut pending = Box::pin(fixture.sockets.upgrade(
+                    browser_upgrade_request(Some(&token)),
+                    crate::ws::UpgradeTarget::Browser,
+                ));
                 assert!(futures::poll!(pending.as_mut()).is_pending());
                 assert!(
                     fixture

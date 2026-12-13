@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { BrowserFrameMessage, BrowserInputEvent, BrowserViewport } from '$shared/browser';
+import type { BrowserInputEvent, BrowserViewport } from '$shared/browser';
+import type { ResizeResult, ViewerFrame } from '$lib/ws/browser-transport.svelte.js';
 import type {
 	BrowserFrameSink,
 	BrowserViewerPort,
@@ -20,14 +21,31 @@ class FakeViewerPort implements BrowserViewerPort {
 	readonly inputs: BrowserInputEvent[] = [];
 	readonly resizes: BrowserViewport[] = [];
 
-	attachViewer(_ref: typeof ref, sink: BrowserFrameSink): () => void {
+	resized?: (result: ResizeResult | null) => boolean;
+	refreshed?: (viewport: BrowserViewport) => void;
+	readonly ids: string[] = [];
+	attachViewer(
+		_ref: typeof ref,
+		sink: BrowserFrameSink,
+		resized?: (result: ResizeResult | null) => boolean,
+		refreshed?: (viewport: BrowserViewport) => void,
+	): () => void {
+		this.refreshed = refreshed;
+		this.resized = resized;
 		this.sink = sink;
 		return () => (this.sink = null);
 	}
 
-	ackFrame(_ref: typeof ref, seq: number): boolean {
-		this.acks.push(seq);
-		return true;
+	result(resizeId: string, ok = true, retryable = false) {
+		return this.resized?.({
+			...ref,
+			type: 'browser-resize-result',
+			resizeId,
+			ok,
+			retryable,
+			code: ok ? null : 'failed',
+			message: ok ? null : 'failed',
+		});
 	}
 
 	sendInput(_ref: typeof ref, event: BrowserInputEvent): boolean {
@@ -35,14 +53,18 @@ class FakeViewerPort implements BrowserViewerPort {
 		return true;
 	}
 
-	resize(_ref: typeof ref, viewport: BrowserViewport): boolean {
+	resize(_ref: typeof ref, viewport: BrowserViewport, id: string): boolean {
+		this.ids.push(id);
 		this.resizes.push(viewport);
 		return true;
 	}
 }
 
-function frame(seq: number): BrowserFrameMessage {
+function frame(seq: number, port: FakeViewerPort): ViewerFrame {
 	return {
+		watchId: 'watch',
+		isCurrent: () => true,
+		consume: () => port.acks.push(seq),
 		type: 'browser-frame',
 		executorId: 'local',
 		runtimeId: 'runtime-1',
@@ -137,21 +159,21 @@ describe('BrowserViewerController', () => {
 	it('draws the newest waiting frame and acknowledges each drawn frame after drawing', async () => {
 		const { port, controller, decodes, drawn, closed, finishDecode } = setup();
 		const stop = controller.watch();
-		port.sink?.(frame(1));
-		port.sink?.(frame(2));
-		port.sink?.(frame(3));
+		port.sink?.(frame(1, port));
+		port.sink?.(frame(2, port));
+		port.sink?.(frame(3, port));
 		expect([...decodes.keys()]).toEqual(['frame-1']);
-		expect(port.acks).toEqual([]);
+		expect(port.acks).toEqual([2]);
 		finishDecode('frame-1');
 		await settle();
 		expect(drawn).toEqual(['frame-1']);
-		expect(port.acks).toEqual([1]);
+		expect(port.acks).toEqual([2, 1]);
 		expect([...decodes.keys()]).toEqual(['frame-3']);
 		finishDecode('frame-3');
 		await settle();
 		expect(drawn).toEqual(['frame-1', 'frame-3']);
 		expect(closed).toEqual(['frame-1', 'frame-3']);
-		expect(port.acks).toEqual([1, 3]);
+		expect(port.acks).toEqual([2, 1, 3]);
 		expect(controller.hasFrame).toBe(true);
 		expect(controller.page).toEqual({ width: 800, height: 600 });
 		stop();
@@ -161,7 +183,7 @@ describe('BrowserViewerController', () => {
 	it('maps pointer input to page coordinates and coalesces moves per animation frame', async () => {
 		const { port, controller, finishDecode, animationFrames } = setup();
 		controller.watch();
-		port.sink?.(frame(1));
+		port.sink?.(frame(1, port));
 		finishDecode('frame-1');
 		await settle();
 		controller.pointerMove(pointer({ clientX: 100, clientY: 100, buttons: 0 }), box);
@@ -183,7 +205,7 @@ describe('BrowserViewerController', () => {
 	it('turns a touch drag into wheel scrolling and a tap into a click', async () => {
 		const { port, controller, finishDecode } = setup();
 		controller.watch();
-		port.sink?.(frame(1));
+		port.sink?.(frame(1, port));
 		finishDecode('frame-1');
 		await settle();
 		const touch = { pointerType: 'touch', pointerId: 5 };
@@ -238,7 +260,7 @@ describe('BrowserViewerController', () => {
 	it('sends no input while an agent holds the tab', async () => {
 		const { port, options, controller, finishDecode } = setup({ inputEnabled: false });
 		controller.watch();
-		port.sink?.(frame(1));
+		port.sink?.(frame(1, port));
 		finishDecode('frame-1');
 		await settle();
 		controller.pointerDown(pointer(), box);
@@ -268,39 +290,162 @@ describe('BrowserViewerController', () => {
 		const resize = vi.spyOn(port, 'resize').mockReturnValueOnce(false);
 		controller.observeSurfaceSize(900, 500);
 		vi.advanceTimersByTime(10);
-		port.sink?.(frame(1));
-		port.sink?.(frame(2));
+		port.sink?.(frame(1, port));
+		port.sink?.(frame(2, port));
+		vi.advanceTimersByTime(250);
 		expect(resize).toHaveBeenCalledTimes(2);
 	});
 
-	it('two viewers stop resizing after sharing the reported viewport', async () => {
+	it('two confirmed viewers do not fight over later viewport broadcasts', () => {
 		vi.useFakeTimers();
 		const viewers = [setup(), setup()];
+		for (const viewer of viewers) viewer.controller.watch();
 		viewers.forEach(({ controller }, index) =>
 			controller.observeSurfaceSize(800 + index * 100, 500),
 		);
 		vi.advanceTimersByTime(10);
-		await Promise.resolve();
-		for (const viewer of viewers) {
-			viewer.options.tabViewport = { width: 900, height: 500, deviceScaleFactor: 1 };
-			viewer.controller.syncViewport();
-			expect(viewer.port.resizes).toHaveLength(1);
+		for (const { port } of viewers) expect(port.result(port.ids[0])).toBe(true);
+		for (const { port } of viewers) {
+			for (const viewer of viewers) {
+				viewer.options.tabViewport = port.resizes[0];
+				viewer.controller.syncViewport();
+			}
 		}
+		vi.advanceTimersByTime(15000);
+		for (const { port } of viewers) expect(port.resizes).toHaveLength(1);
 	});
 
-	it('allows a rejected resize to be requested again', async () => {
-		const { port, controller } = setup();
+	it('does not resend a confirmed size on reconnect after another viewer resized', () => {
+		vi.useFakeTimers();
+		const { port, controller, options } = setup();
+		controller.watch();
 		controller.observeSurfaceSize(900, 500);
+		vi.advanceTimersByTime(10);
+		expect(port.result(port.ids[0])).toBe(true);
+		options.tabViewport = { width: 800, height: 500, deviceScaleFactor: 1 };
 		controller.syncViewport();
-		await Promise.resolve();
+		port.streamConnected = false;
+		controller.syncViewport();
+		port.streamConnected = true;
+		port.resized?.(null);
+		controller.syncViewport();
+		vi.advanceTimersByTime(15000);
+		expect(port.resizes).toHaveLength(1);
+	});
+
+	it('retries accepted but unconfirmed resizes on reconnect, ignores stale results and coalesces sizes', () => {
+		vi.useFakeTimers();
+		const { port, controller } = setup();
+		controller.watch();
 		controller.observeSurfaceSize(900, 500);
+		vi.advanceTimersByTime(10);
+		port.streamConnected = false;
+		controller.syncViewport();
+		port.streamConnected = true;
+		port.resized?.(null);
+		expect(new Set(port.ids).size).toBe(2);
+		port.result(port.ids[0]);
+		controller.observeSurfaceSize(950, 500);
+		vi.advanceTimersByTime(10);
+		expect(port.ids).toHaveLength(2);
+		port.result(port.ids[1], false, true);
+		vi.advanceTimersByTime(250);
+		expect(port.resizes[2].width).toBe(950);
+		port.result(port.ids[2]);
+		vi.advanceTimersByTime(15000);
+		expect(port.ids).toHaveLength(3);
+		expect(port.inputs).toEqual([]);
+	});
+
+	it('does not trust cached A after losing B and returning to A before inventory arrives', () => {
+		vi.useFakeTimers();
+		const { port, controller, options } = setup();
+		const initial = options.tabViewport;
+		controller.watch();
+		controller.observeSurfaceSize(900, 500);
+		vi.advanceTimersByTime(10);
+		port.streamConnected = false;
+		controller.observeSurfaceSize(initial.width, initial.height);
+		vi.advanceTimersByTime(10);
+		port.streamConnected = true;
+		port.resized?.(null);
+		expect(port.resizes[1]).toEqual(initial);
+		expect(port.result(port.ids[0], false)).toBe(false);
+		expect(port.result(port.ids[1])).toBe(true);
+		options.tabViewport = port.resizes[0];
+		port.refreshed?.(options.tabViewport);
+		controller.syncViewport();
+		expect(port.resizes[2]).toEqual(initial);
+		expect(new Set(port.ids).size).toBe(3);
+		controller.destroy();
+	});
+
+	it.each(['received', 'missing', 'offline measurement'])('ignores another viewer’s B through a second reconnect: %s', (scenario) => {
+		vi.useFakeTimers();
+		const { port, controller, options } = setup();
+		const initial = options.tabViewport;
+		controller.watch();
+		controller.observeSurfaceSize(900, 500);
+		vi.advanceTimersByTime(10);
+		port.streamConnected = false;
+		controller.observeSurfaceSize(initial.width, initial.height);
+		vi.advanceTimersByTime(10);
+		port.streamConnected = true;
+		port.resized?.(null);
+		expect(port.resizes[1]).toEqual(initial);
+		expect(port.result(port.ids[1])).toBe(true);
+		if (scenario === 'received') {
+			options.tabViewport = { ...initial };
+			port.refreshed?.(options.tabViewport);
+			controller.syncViewport();
+		}
+		if (scenario !== 'offline measurement') options.tabViewport = { ...port.resizes[0] };
 		controller.syncViewport();
 		expect(port.resizes).toHaveLength(2);
+		port.streamConnected = false;
+		if (scenario === 'offline measurement') {
+			controller.observeSurfaceSize(initial.width + 0.5, initial.height + 0.5);
+			vi.advanceTimersByTime(10);
+		}
+		controller.syncViewport();
+		port.streamConnected = true;
+		port.resized?.(null);
+		expect(port.resizes).toHaveLength(2);
+		options.tabViewport = { ...port.resizes[0] };
+		port.refreshed?.({ ...options.tabViewport });
+		controller.syncViewport();
+		vi.advanceTimersByTime(15000);
+		expect(port.resizes).toHaveLength(2);
+	});
+
+	it('bounds timeout retries and stops after permanent failure', () => {
+		vi.useFakeTimers();
+		const { port, controller } = setup();
+		controller.watch();
+		controller.observeSurfaceSize(900, 500);
+		vi.advanceTimersByTime(5260);
+		expect(port.ids).toHaveLength(2);
+		port.result(port.ids[1], false);
+		vi.advanceTimersByTime(15000);
+		expect(port.ids).toHaveLength(2);
+	});
+
+	it('disposes stale decoded frames without painting', async () => {
+		const { port, controller, finishDecode, drawn, closed } = setup();
+		controller.watch();
+		let current = true;
+		port.sink?.({ ...frame(1, port), isCurrent: () => current });
+		current = false;
+		finishDecode('frame-1');
+		await settle();
+		expect(drawn).toEqual([]);
+		expect(closed).toEqual(['frame-1']);
 	});
 
 	it('resizes the tab to the surface once, only while a person may change it', () => {
 		vi.useFakeTimers();
 		const { port, options, controller } = setup({ resizeAllowed: false });
+		controller.watch();
 		controller.observeSurfaceSize(900.4, 500.9);
 		vi.advanceTimersByTime(10);
 		expect(port.resizes).toEqual([]);

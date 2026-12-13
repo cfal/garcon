@@ -32,7 +32,7 @@ import { saveText } from '$lib/api/files.js';
 import { effectiveExecutorId } from '$shared/executors';
 import { TerminalRegistry } from '$lib/terminal/sessions/terminal-registry.svelte.js';
 import { BrowserTabRegistry } from '$lib/browser/tabs/browser-tab-registry.svelte.js';
-import type { PrimaryWsConnectionPort } from '$lib/ws/connection.svelte.js';
+import type { PairedConnectionPort } from '$lib/ws/connection.svelte.js';
 import { createWorkspaceLayoutStore } from './workspace-layout.svelte.js';
 import { getLocalStorageItem, LOCAL_STORAGE_KEYS } from '$lib/utils/local-persistence.js';
 import { WorkspaceInteractionGate } from './workspace-interaction-gate.svelte.js';
@@ -124,7 +124,7 @@ export interface WorkspaceRootDependencies {
 	navigation: NavigationStore;
 	notifications: NotificationsStore;
 	terminalIdentity: { readonly clientId: string | null };
-	ws: PrimaryWsConnectionPort;
+	ws: PairedConnectionPort;
 	chatBoardInvalidations: ChatBoardInvalidationHub;
 	ticketsInvalidations: TicketsInvalidationHub;
 	getRouteIdentity(): string;

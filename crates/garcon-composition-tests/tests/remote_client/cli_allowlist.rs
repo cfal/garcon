@@ -361,6 +361,7 @@ async fn exercise(client: &GarconClient, routes: &RecordingRoutes) -> BTreeSet<S
         action: BrowserControlAction::Release,
     }));
     exercise!(answer_browser_dialog(&BrowserDialogHttpRequest {
+        dialog_id: "Exact-ID".into(),
         executor_id: TARGET.into(),
         runtime_id: None,
         tab_id: "tab".into(),

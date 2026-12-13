@@ -1,6 +1,113 @@
 use super::*;
 use serde_json::json;
 
+#[test]
+fn primary_control_and_bulk_credit_are_disjoint() {
+    use crate::ws_protocol::{parse_primary_ws_client_message, parse_primary_ws_server_message};
+    for data in [
+        json!({"type":"bulk-ticket-request","requestId":"r"}),
+        json!({"type":"browser-watch","watchId":"w","executorId":"local","runtimeId":"r","tabId":"t"}),
+        json!({"type":"browser-unwatch","watchId":"w","executorId":"local","tabId":"t"}),
+        json!({"type":"browser-resize","resizeId":"i","executorId":"local","runtimeId":"r","tabId":"t","viewport":{"width":800,"height":600,"deviceScaleFactor":1.0}}),
+    ] {
+        assert_eq!(
+            serde_json::to_value(
+                parse_primary_ws_client_message(&data).expect("valid wire fixture")
+            )
+            .expect("valid wire fixture"),
+            data
+        );
+        assert!(BulkClientMessage::deserialize(&data).is_err());
+    }
+    for data in [
+        json!({"type":"bulk-ticket","requestId":"r","ticket":"test"}),
+        json!({"type":"bulk-retired","requestId":"r"}),
+        json!({"type":"browser-resize-result","executorId":"local","runtimeId":"r","tabId":"t","resizeId":"i","ok":true,"code":null,"message":null,"retryable":false}),
+    ] {
+        assert_eq!(
+            serde_json::to_value(
+                parse_primary_ws_server_message(&data).expect("valid wire fixture")
+            )
+            .expect("valid wire fixture"),
+            data
+        );
+        assert!(BulkServerMessage::deserialize(&data).is_err());
+    }
+    let mut ack = json!({"type":"browser-frame-ack","executorId":"local","runtimeId":"r","tabId":"t","watchId":"w","seq":1});
+    assert!(
+        parse_primary_ws_client_message(&ack)
+            .expect("valid wire fixture")
+            .is_none()
+    );
+    assert_eq!(
+        serde_json::to_value(BulkClientMessage::deserialize(&ack).expect("valid wire fixture"))
+            .expect("valid wire fixture"),
+        ack
+    );
+    ack["seq"] = json!(1_u64 << 53);
+    assert!(BulkClientMessage::deserialize(&ack).is_err());
+    let mut frame = json!({"type":"browser-frame","executorId":"local","runtimeId":"\u{0001}".repeat(128),"tabId":"\u{0001}".repeat(128),"watchId":"\u{0001}".repeat(128),"seq":9_007_199_254_740_991_u64,"width":3840,"height":2400,"viewportWidth":3840.0,"viewportHeight":2400.0,"dataBase64":"A".repeat(BROWSER_MAX_FRAME_BASE64_BYTES)});
+    assert!(
+        parse_primary_ws_server_message(&frame)
+            .expect("valid wire fixture")
+            .is_none()
+    );
+    let parsed = BulkServerMessage::deserialize(&frame).expect("valid wire fixture");
+    assert!(
+        serde_json::to_vec(&parsed)
+            .expect("valid wire fixture")
+            .len()
+            + 10
+            < 2 * 1024 * 1024
+    );
+    assert_eq!(
+        serde_json::to_value(parsed).expect("valid wire fixture"),
+        frame
+    );
+    frame["watchId"] = json!("é".repeat(65));
+    assert!(BulkServerMessage::deserialize(&frame).is_err());
+}
+
+#[test]
+fn rejects_invalid_browser_envelopes() {
+    use crate::ws_protocol::{parse_primary_ws_client_message, parse_primary_ws_server_message};
+    for bad in ["", "a===", "AAA!", "AA=A", "AAB=", "éAA"] {
+        assert!(!is_valid_frame_base64(bad));
+    }
+    for good in ["AA==", "AAE=", "A+/B"] {
+        assert!(is_valid_frame_base64(good));
+    }
+    assert!(!is_valid_frame_base64(
+        &"A".repeat(BROWSER_MAX_FRAME_BASE64_BYTES + 4)
+    ));
+    for data in [
+        json!({"type":"bulk-ticket-request","requestId":"é".repeat(65)}),
+        json!({"type":"browser-watch","executorId":"local","tabId":"t"}),
+        json!({"type":"bulk-ticket-request","requestId":"r","extra":true}),
+    ] {
+        assert!(
+            parse_primary_ws_client_message(&data)
+                .expect("object")
+                .is_none()
+        );
+    }
+    let invalid = json!({"type":"browser-resize-result","executorId":"local","runtimeId":"r","tabId":"t","resizeId":"i","ok":true,"code":null,"message":null,"retryable":true});
+    assert!(
+        parse_primary_ws_server_message(&invalid)
+            .expect("object")
+            .is_none()
+    );
+    let tab = json!({"tabId":"t","holder":"none","dialogId":"d"});
+    let projected = BrowserAgentTab::deserialize(&tab).expect("projection");
+    assert_eq!(serde_json::to_value(projected).expect("projection"), tab);
+    assert!(
+        BrowserAgentTab::deserialize(
+            &json!({"tabId":"t","holder":"none","dialogId":null,"title":"unexpected"})
+        )
+        .is_err()
+    );
+}
+
 fn url(text: &str) -> Url {
     Url::parse(text).expect("test URL parses")
 }

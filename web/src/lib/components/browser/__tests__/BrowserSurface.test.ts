@@ -68,7 +68,12 @@ describe('BrowserSurface', () => {
 	it.each([null, ''])('accepts a prompt with response %j', async (promptText) => {
 		await mount(
 			browserTab({
-				dialog: { kind: 'prompt', message: 'Question', defaultPrompt: 'x'.repeat(2000) },
+				dialog: {
+					dialogId: 'd',
+					kind: 'prompt',
+					message: 'Question',
+					defaultPrompt: 'x'.repeat(2000),
+				},
 			}),
 		);
 		if (promptText !== null)
@@ -76,7 +81,7 @@ describe('BrowserSurface', () => {
 				target: { value: promptText },
 			});
 		await fireEvent.click(screen.getByRole('button', { name: 'Accept' }));
-		expect(api.dialog).toHaveBeenCalledWith({ ...ref, accept: true, promptText });
+		expect(api.dialog).toHaveBeenCalledWith({ ...ref, dialogId: 'd', accept: true, promptText });
 	});
 
 	it('forwards input-only text once without duplicating composition or paste', async () => {
@@ -181,7 +186,9 @@ describe('BrowserSurface', () => {
 
 	it('keeps takeover above a scrollable, read-only long agent dialog', async () => {
 		const message = 'line\n'.repeat(400);
-		await mount(browserTab({ holder: 'agent', dialog: { kind: 'confirm', message } }));
+		await mount(
+			browserTab({ holder: 'agent', dialog: { dialogId: 'd', kind: 'confirm', message } }),
+		);
 		const banner = screen.getByRole('form');
 		banner.parentElement!.style.width = '320px';
 		const take = screen.getByRole('button', { name: 'Take control' });
@@ -192,6 +199,40 @@ describe('BrowserSurface', () => {
 		for (const button of banner.querySelectorAll('button')) expect(button.disabled).toBe(true);
 		await fireEvent.submit(banner);
 		expect(api.dialog).not.toHaveBeenCalled();
+	});
+
+	it('suppresses input while Take is pending even after a holder update', async () => {
+		await mount(browserTab({ holder: 'agent' }));
+		const send = vi.spyOn(registry, 'sendInput');
+		let finish!: () => void;
+		const pending = new Promise<void>((resolve) => {
+			finish = resolve;
+		});
+		const tab = browserTab({ holder: 'user' });
+		api.control.mockImplementationOnce(async () => {
+			await pending;
+			return { runtimeId: ref.runtimeId, tab };
+		});
+		await fireEvent.click(screen.getByRole('button', { name: 'Take control' }));
+		connection.receive({
+			type: 'browser-tab-updated',
+			executorId: ref.executorId,
+			runtimeId: ref.runtimeId,
+			tab,
+		});
+		await waitFor(() => expect(registry.tab(ref)?.holder).toBe('user'));
+		const input = document.querySelector('textarea')!;
+		await fireEvent.keyDown(input, { key: 'a', code: 'KeyA' });
+		expect(send).not.toHaveBeenCalled();
+		finish();
+		await waitFor(() =>
+			expect(screen.getAllByRole('button', { name: 'Let agent continue' })[0]).toHaveProperty(
+				'disabled',
+				false,
+			),
+		);
+		await fireEvent.keyDown(input, { key: 'b', code: 'KeyB' });
+		expect(send).toHaveBeenCalledOnce();
 	});
 
 	it('keeps the stream unobscured and offers keyboard-focusable control above it', async () => {
@@ -209,7 +250,28 @@ describe('BrowserSurface', () => {
 		expect(api.control).toHaveBeenCalledWith({ ...ref, action: 'take' });
 		await waitFor(() => expect(status.isConnected).toBe(false));
 		expect(screen.getAllByRole('button', { name: 'Let agent continue' }).length).toBeGreaterThan(0);
-		expect(connection.sent).toContainEqual({ type: 'browser-watch', ...ref });
+		expect(connection.sent).toContainEqual({
+			type: 'browser-watch',
+			...ref,
+			watchId: expect.any(String),
+		});
+	});
+
+	it('retains a failed address for correction on the same tab', async () => {
+		await mount(browserTab());
+		api.navigate.mockRejectedValueOnce(new Error('Navigation failed'));
+		const address = screen.getByRole<HTMLInputElement>('textbox', { name: 'Address' });
+		await fireEvent.input(address, { target: { value: 'failed.example' } });
+		await fireEvent.submit(address.closest('form')!);
+		await screen.findByText('Navigation failed');
+		expect(address.value).toBe('failed.example');
+		expect(registry.tab(ref)).not.toBeNull();
+		await fireEvent.input(address, { target: { value: 'corrected.example' } });
+		await fireEvent.submit(address.closest('form')!);
+		expect(api.navigate).toHaveBeenLastCalledWith({
+			...ref,
+			navigation: { kind: 'url', url: 'corrected.example' },
+		});
 	});
 
 	it('keeps a newer address draft when navigation completes', async () => {
@@ -252,22 +314,60 @@ describe('BrowserSurface', () => {
 		expect(api.navigate).toHaveBeenLastCalledWith({ ...ref, navigation: { kind: 'reload' } });
 	});
 
+	it('resets a draft even for an identical replacement prompt', async () => {
+		const dialog = {
+			dialogId: 'first',
+			kind: 'prompt' as const,
+			message: 'Question',
+			defaultPrompt: 'default',
+		};
+		await mount(browserTab({ dialog }));
+		const response = () => screen.getByRole<HTMLInputElement>('textbox', { name: 'Response' });
+		await fireEvent.input(response(), { target: { value: 'private draft' } });
+		connection.receive({
+			type: 'browser-tab-updated',
+			executorId: ref.executorId,
+			runtimeId: ref.runtimeId,
+			tab: browserTab({ dialog: { ...dialog, dialogId: 'second' } }),
+		});
+		await waitFor(() => expect(response().value).toBe('default'));
+		await fireEvent.click(screen.getByRole('button', { name: 'Accept' }));
+		expect(api.dialog).toHaveBeenCalledWith({
+			...ref,
+			dialogId: 'second',
+			accept: true,
+			promptText: null,
+		});
+	});
+
 	it('answers a prompt dialog with the typed text or dismisses it', async () => {
 		await mount(
-			browserTab({ dialog: { kind: 'prompt', message: 'Your name?', defaultPrompt: 'Ada' } }),
+			browserTab({
+				dialog: { dialogId: 'd', kind: 'prompt', message: 'Your name?', defaultPrompt: 'Ada' },
+			}),
 		);
 		expect(screen.getByText('Your name?')).toBeTruthy();
 		const response = screen.getByRole<HTMLInputElement>('textbox', { name: 'Response' });
 		expect(response.value).toBe('Ada');
 		await fireEvent.input(response, { target: { value: 'Grace' } });
 		await fireEvent.click(screen.getByRole('button', { name: 'Accept' }));
-		expect(api.dialog).toHaveBeenCalledWith({ ...ref, accept: true, promptText: 'Grace' });
+		expect(api.dialog).toHaveBeenCalledWith({
+			...ref,
+			dialogId: 'd',
+			accept: true,
+			promptText: 'Grace',
+		});
 	});
 
 	it('dismisses a confirm dialog without prompt text', async () => {
-		await mount(browserTab({ dialog: { kind: 'confirm', message: 'Continue?' } }));
+		await mount(browserTab({ dialog: { dialogId: 'd', kind: 'confirm', message: 'Continue?' } }));
 		await fireEvent.click(screen.getByRole('button', { name: 'Dismiss' }));
-		expect(api.dialog).toHaveBeenCalledWith({ ...ref, accept: false, promptText: null });
+		expect(api.dialog).toHaveBeenCalledWith({
+			...ref,
+			dialogId: 'd',
+			accept: false,
+			promptText: null,
+		});
 	});
 
 	it('explains why a tab ended and why the browser cannot start', async () => {

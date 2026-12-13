@@ -3,12 +3,13 @@ import { isExecutorId } from './executors.js';
 import { isRecord } from './json.js';
 
 export const BROWSER_MAX_TABS = 8;
+export const BROWSER_MAX_FRAME_BASE64_BYTES = 1536 * 1024;
 export const BROWSER_MAX_URL_BYTES = 8 * 1024;
 export const BROWSER_MAX_TEXT_BYTES = 64 * 1024;
 export const BROWSER_MAX_POLICY_SITES = 200;
 export const BROWSER_MAX_PATTERN_BYTES = 256;
 export const BROWSER_MAX_COORDINATE = 100_000;
-const MAX_ID_BYTES = 128;
+export const BROWSER_MAX_ID_BYTES = 128;
 const MAX_KEY_BYTES = 64;
 
 export const BROWSER_VIEWPORT_LIMITS = Object.freeze({
@@ -43,6 +44,7 @@ export interface BrowserViewport {
 }
 
 export interface BrowserDialog {
+  readonly dialogId: string;
   readonly kind: BrowserDialogKind;
   readonly message: string;
   readonly defaultPrompt?: string;
@@ -77,6 +79,29 @@ export interface BrowserList {
   readonly unavailableReason: string | null;
   readonly maxTabs: number;
   readonly tabs: readonly BrowserTab[];
+}
+
+export interface BrowserAgentTab {
+  readonly tabId: string;
+  readonly holder: BrowserHolder;
+  readonly dialogId: string | null;
+}
+
+export interface BrowserAgentList extends Omit<BrowserList, 'tabs'> {
+  readonly tabs: readonly BrowserAgentTab[];
+}
+
+export interface BrowserAgentTabResponse {
+  readonly runtimeId: string;
+  readonly tab: BrowserAgentTab;
+}
+
+export interface BrowserAgentAutomationResponse extends BrowserAgentTabResponse {
+  readonly result:
+    | { readonly kind: 'done' }
+    | { readonly kind: 'snapshot'; readonly text: string; readonly truncated: boolean; readonly refCount: number }
+    | { readonly kind: 'evaluated'; readonly valueJson: string | null; readonly truncated: boolean }
+    | { readonly kind: 'screenshot'; readonly pngBase64: string; readonly width: number; readonly height: number };
 }
 
 export interface BrowserTabResponse {
@@ -140,6 +165,7 @@ export interface BrowserControlHttpRequest extends BrowserHttpTarget {
 }
 
 export interface BrowserDialogHttpRequest extends BrowserHttpTarget {
+  readonly dialogId: string;
   readonly accept: boolean;
   readonly promptText: string | null;
 }
@@ -180,16 +206,16 @@ export type BrowserInputEvent =
 export type BrowserStreamClientMessage =
   | {
       readonly type: 'browser-watch';
+      readonly watchId: string;
       readonly executorId: string;
       readonly runtimeId: string | null;
       readonly tabId: string;
     }
-  | { readonly type: 'browser-unwatch'; readonly executorId: string; readonly tabId: string }
   | {
-      readonly type: 'browser-frame-ack';
+      readonly type: 'browser-unwatch';
+      readonly watchId: string;
       readonly executorId: string;
       readonly tabId: string;
-      readonly seq: number;
     }
   | {
       readonly type: 'browser-input';
@@ -200,6 +226,7 @@ export type BrowserStreamClientMessage =
     }
   | {
       readonly type: 'browser-resize';
+      readonly resizeId: string;
       readonly executorId: string;
       readonly runtimeId: string | null;
       readonly tabId: string;
@@ -207,6 +234,7 @@ export type BrowserStreamClientMessage =
     };
 
 export interface BrowserFrameMessage {
+  readonly watchId: string;
   readonly type: 'browser-frame';
   readonly executorId: string;
   readonly runtimeId: string;
@@ -218,6 +246,11 @@ export interface BrowserFrameMessage {
   readonly viewportWidth: number;
   readonly viewportHeight: number;
 }
+
+export type BulkServerMessage = BrowserFrameMessage;
+export type BulkClientMessage = Pick<BrowserFrameMessage, 'watchId' | 'executorId' | 'runtimeId' | 'tabId' | 'seq'> & {
+  readonly type: 'browser-frame-ack';
+};
 
 export type BrowserStreamServerMessage =
   | {
@@ -233,7 +266,17 @@ export type BrowserStreamServerMessage =
       readonly tabId: string;
       readonly reason: BrowserCloseReason;
     }
-  | BrowserFrameMessage
+  | {
+      readonly type: 'browser-resize-result';
+      readonly resizeId: string;
+      readonly executorId: string;
+      readonly runtimeId: string | null;
+      readonly tabId: string;
+      readonly ok: boolean;
+      readonly code: string | null;
+      readonly message: string | null;
+      readonly retryable: boolean;
+    }
   | { readonly type: 'browser-runtime-changed'; readonly executorId: string }
   | {
       readonly type: 'browser-error';
@@ -249,7 +292,6 @@ export type BrowserStreamServerMessageType = BrowserStreamServerMessage['type'];
 const CLIENT_TYPE_RECORD = {
   'browser-watch': true,
   'browser-unwatch': true,
-  'browser-frame-ack': true,
   'browser-input': true,
   'browser-resize': true,
 } satisfies Record<BrowserStreamClientMessageType, true>;
@@ -257,7 +299,7 @@ const CLIENT_TYPE_RECORD = {
 const SERVER_TYPE_RECORD = {
   'browser-tab-updated': true,
   'browser-tab-closed': true,
-  'browser-frame': true,
+  'browser-resize-result': true,
   'browser-runtime-changed': true,
   'browser-error': true,
 } satisfies Record<BrowserStreamServerMessageType, true>;
@@ -322,12 +364,18 @@ function utf8ByteLength(value: string): number {
   return new TextEncoder().encode(value).byteLength;
 }
 
-function isIdentifier(value: unknown): value is string {
-  return typeof value === 'string' && value.length > 0 && utf8ByteLength(value) <= MAX_ID_BYTES;
+export function isValidBrowserId(value: unknown): value is string {
+  return typeof value === 'string' && value.length > 0 && utf8ByteLength(value) <= BROWSER_MAX_ID_BYTES;
+}
+
+export function isValidFrameBase64(value: unknown): value is string {
+  return typeof value === 'string' && value.length > 0 && value.length <= BROWSER_MAX_FRAME_BASE64_BYTES &&
+    value.length % 4 === 0 && /^[A-Za-z0-9+/]+={0,2}$/.test(value) &&
+    (!value.endsWith('=') || /(?:[AEIMQUYcgkosw048]=|[AQgw]==)$/.test(value));
 }
 
 function isNullableIdentifier(value: unknown): value is string | null {
-  return value === null || isIdentifier(value);
+  return value === null || isValidBrowserId(value);
 }
 
 function isSafeNonNegativeInteger(value: unknown): value is number {
@@ -372,11 +420,12 @@ function parseViewport(value: unknown): BrowserViewport | null {
 
 function parseDialog(value: unknown): BrowserDialog | null | undefined {
   if (value === null) return null;
-  if (!isRecord(value) || !hasOnlyKeys(value, ['kind', 'message', 'defaultPrompt'])) return undefined;
+  if (!isRecord(value) || !hasOnlyKeys(value, ['dialogId', 'kind', 'message', 'defaultPrompt']) || !isValidBrowserId(value.dialogId)) return undefined;
   if (!DIALOG_KINDS.has(value.kind) || typeof value.message !== 'string') return undefined;
   if (value.defaultPrompt !== undefined && typeof value.defaultPrompt !== 'string') return undefined;
   return {
     kind: value.kind as BrowserDialogKind,
+    dialogId: value.dialogId,
     message: value.message,
     ...(value.defaultPrompt === undefined ? {} : { defaultPrompt: value.defaultPrompt }),
   };
@@ -384,7 +433,7 @@ function parseDialog(value: unknown): BrowserDialog | null | undefined {
 
 function parseDownload(value: unknown): BrowserDownload | null {
   if (!isRecord(value) || !hasOnlyKeys(value, ['id', 'fileName', 'url', 'state', 'path'])) return null;
-  if (!isIdentifier(value.id) || typeof value.fileName !== 'string' || typeof value.url !== 'string')
+  if (!isValidBrowserId(value.id) || typeof value.fileName !== 'string' || typeof value.url !== 'string')
     return null;
   if (!DOWNLOAD_STATES.has(value.state)) return null;
   if (value.path !== undefined && typeof value.path !== 'string') return null;
@@ -414,7 +463,7 @@ const TAB_KEYS = [
 
 export function parseBrowserTab(value: unknown): BrowserTab | null {
   if (!isRecord(value) || !hasOnlyKeys(value, TAB_KEYS)) return null;
-  if (!isIdentifier(value.tabId) || typeof value.url !== 'string' || typeof value.title !== 'string')
+  if (!isValidBrowserId(value.tabId) || typeof value.url !== 'string' || typeof value.title !== 'string')
     return null;
   if (
     typeof value.loading !== 'boolean' ||
@@ -455,7 +504,7 @@ export function parseBrowserList(value: unknown): BrowserList | null {
     !hasOnlyKeys(value, ['runtimeId', 'available', 'unavailableReason', 'maxTabs', 'tabs'])
   )
     return null;
-  if (!isIdentifier(value.runtimeId) || typeof value.available !== 'boolean') return null;
+  if (!isValidBrowserId(value.runtimeId) || typeof value.available !== 'boolean') return null;
   if (value.unavailableReason !== null && typeof value.unavailableReason !== 'string') return null;
   if (!isSafeNonNegativeInteger(value.maxTabs) || !Array.isArray(value.tabs)) return null;
   const tabs: BrowserTab[] = [];
@@ -478,12 +527,12 @@ export function parseBrowserList(value: unknown): BrowserList | null {
 export function parseBrowserTabResponse(value: unknown): BrowserTabResponse | null {
   if (!isRecord(value) || !hasOnlyKeys(value, ['runtimeId', 'tab'])) return null;
   const tab = parseBrowserTab(value.tab);
-  return isIdentifier(value.runtimeId) && tab ? { runtimeId: value.runtimeId, tab } : null;
+  return isValidBrowserId(value.runtimeId) && tab ? { runtimeId: value.runtimeId, tab } : null;
 }
 
 export function parseBrowserCloseResponse(value: unknown): BrowserCloseResponse | null {
   if (!isRecord(value) || !hasOnlyKeys(value, ['runtimeId', 'tabId', 'closed'])) return null;
-  return isIdentifier(value.runtimeId) && isIdentifier(value.tabId) && typeof value.closed === 'boolean'
+  return isValidBrowserId(value.runtimeId) && isValidBrowserId(value.tabId) && typeof value.closed === 'boolean'
     ? { runtimeId: value.runtimeId, tabId: value.tabId, closed: value.closed }
     : null;
 }
@@ -580,22 +629,17 @@ export function isValidBrowserInputEvent(value: unknown): value is BrowserInputE
 
 export function parseBrowserStreamClientMessage(value: unknown): BrowserStreamClientMessage | null {
   if (!isRecord(value) || !isBrowserStreamClientMessageType(value.type)) return null;
-  if (!isExecutorId(value.executorId) || !isIdentifier(value.tabId)) return null;
+  if (!isExecutorId(value.executorId) || !isValidBrowserId(value.tabId)) return null;
   const { executorId, tabId } = value;
   switch (value.type) {
     case 'browser-watch':
-      return hasOnlyKeys(value, ['type', 'executorId', 'runtimeId', 'tabId']) &&
+      return hasOnlyKeys(value, ['type', 'executorId', 'runtimeId', 'tabId', 'watchId']) && isValidBrowserId(value.watchId) &&
         isNullableIdentifier(value.runtimeId ?? null)
-        ? { type: value.type, executorId, runtimeId: (value.runtimeId ?? null) as string | null, tabId }
+        ? { type: value.type, executorId, runtimeId: (value.runtimeId ?? null) as string | null, tabId, watchId: value.watchId }
         : null;
     case 'browser-unwatch':
-      return hasOnlyKeys(value, ['type', 'executorId', 'tabId'])
-        ? { type: value.type, executorId, tabId }
-        : null;
-    case 'browser-frame-ack':
-      return hasOnlyKeys(value, ['type', 'executorId', 'tabId', 'seq']) &&
-        isSafeNonNegativeInteger(value.seq)
-        ? { type: value.type, executorId, tabId, seq: value.seq }
+      return hasOnlyKeys(value, ['type', 'executorId', 'tabId', 'watchId']) && isValidBrowserId(value.watchId)
+        ? { type: value.type, executorId, tabId, watchId: value.watchId }
         : null;
     case 'browser-input':
       return hasOnlyKeys(value, ['type', 'executorId', 'runtimeId', 'tabId', 'event']) &&
@@ -611,7 +655,7 @@ export function parseBrowserStreamClientMessage(value: unknown): BrowserStreamCl
         : null;
     case 'browser-resize': {
       const viewport = parseViewport(value.viewport);
-      return hasOnlyKeys(value, ['type', 'executorId', 'runtimeId', 'tabId', 'viewport']) &&
+      return hasOnlyKeys(value, ['type', 'executorId', 'runtimeId', 'tabId', 'viewport', 'resizeId']) && isValidBrowserId(value.resizeId) &&
         isNullableIdentifier(value.runtimeId ?? null) &&
         viewport
         ? {
@@ -619,6 +663,7 @@ export function parseBrowserStreamClientMessage(value: unknown): BrowserStreamCl
             executorId,
             runtimeId: (value.runtimeId ?? null) as string | null,
             tabId,
+            resizeId: value.resizeId,
             viewport,
           }
         : null;
@@ -626,7 +671,17 @@ export function parseBrowserStreamClientMessage(value: unknown): BrowserStreamCl
   }
 }
 
-function parseFrame(value: Record<string, unknown>): BrowserFrameMessage | null {
+export function parseBulkClientMessage(value: unknown): BulkClientMessage | null {
+  if (!isRecord(value) || value.type !== 'browser-frame-ack' ||
+      !hasOnlyKeys(value, ['type', 'executorId', 'runtimeId', 'tabId', 'watchId', 'seq']) ||
+      !isExecutorId(value.executorId) || !isValidBrowserId(value.runtimeId) || !isValidBrowserId(value.tabId) ||
+      !isValidBrowserId(value.watchId) || !isSafeNonNegativeInteger(value.seq)) return null;
+  return { type: value.type, executorId: value.executorId, runtimeId: value.runtimeId,
+    tabId: value.tabId, watchId: value.watchId, seq: value.seq };
+}
+
+export function parseBulkServerMessage(value: unknown): BulkServerMessage | null {
+  if (!isRecord(value) || value.type !== 'browser-frame' || !isValidBrowserId(value.watchId)) return null;
   if (
     !hasOnlyKeys(value, [
       'type',
@@ -634,6 +689,7 @@ function parseFrame(value: Record<string, unknown>): BrowserFrameMessage | null 
       'runtimeId',
       'tabId',
       'seq',
+      'watchId',
       'dataBase64',
       'width',
       'height',
@@ -642,13 +698,11 @@ function parseFrame(value: Record<string, unknown>): BrowserFrameMessage | null 
     ])
   )
     return null;
-  if (!isExecutorId(value.executorId) || !isIdentifier(value.runtimeId) || !isIdentifier(value.tabId))
+  if (!isExecutorId(value.executorId) || !isValidBrowserId(value.runtimeId) || !isValidBrowserId(value.tabId))
     return null;
   if (
     !isSafeNonNegativeInteger(value.seq) ||
-    typeof value.dataBase64 !== 'string' ||
-    value.dataBase64.length === 0 ||
-    value.dataBase64.length % 4 !== 0
+    !isValidFrameBase64(value.dataBase64)
   )
     return null;
   if (
@@ -660,6 +714,7 @@ function parseFrame(value: Record<string, unknown>): BrowserFrameMessage | null 
     return null;
   return {
     type: 'browser-frame',
+    watchId: value.watchId,
     executorId: value.executorId,
     runtimeId: value.runtimeId,
     tabId: value.tabId,
@@ -678,19 +733,27 @@ export function parseBrowserStreamServerMessage(value: unknown): BrowserStreamSe
   if (!isExecutorId(value.executorId)) return null;
   const executorId = value.executorId;
   switch (value.type) {
-    case 'browser-frame':
-      return parseFrame(value);
+    case 'browser-resize-result': {
+      const { runtimeId, tabId, resizeId, ok, code, message, retryable } = value;
+      if (!hasOnlyKeys(value, ['type', 'executorId', 'runtimeId', 'tabId', 'resizeId', 'ok', 'code', 'message', 'retryable']) ||
+          !isNullableIdentifier(runtimeId) || !isValidBrowserId(tabId) || !isValidBrowserId(resizeId) ||
+          typeof ok !== 'boolean' || typeof retryable !== 'boolean') return null;
+      const result = { type: value.type, executorId, runtimeId, tabId, resizeId, ok, retryable } as const;
+      if (ok) return code === null && message === null && !retryable ? { ...result, code, message } : null;
+      return isValidBrowserId(code) && typeof message === 'string' && message.length > 0 && utf8ByteLength(message) <= BROWSER_MAX_TEXT_BYTES
+        ? { ...result, code, message } : null;
+    }
     case 'browser-tab-updated': {
       if (!hasOnlyKeys(value, ['type', 'executorId', 'runtimeId', 'tab'])) return null;
       const tab = parseBrowserTab(value.tab);
-      return isIdentifier(value.runtimeId) && tab
+      return isValidBrowserId(value.runtimeId) && tab
         ? { type: value.type, executorId, runtimeId: value.runtimeId, tab }
         : null;
     }
     case 'browser-tab-closed':
       return hasOnlyKeys(value, ['type', 'executorId', 'runtimeId', 'tabId', 'reason']) &&
-        isIdentifier(value.runtimeId) &&
-        isIdentifier(value.tabId) &&
+        isValidBrowserId(value.runtimeId) &&
+        isValidBrowserId(value.tabId) &&
         CLOSE_REASONS.has(value.reason)
         ? {
             type: value.type,

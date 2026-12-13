@@ -3,10 +3,10 @@ use std::io::Write;
 use base64::{Engine, engine::general_purpose::STANDARD};
 
 use garcon_contract::browser::{
-    BrowserAutomateHttpRequest, BrowserAutomationAction, BrowserAutomationResponse,
-    BrowserAutomationResult, BrowserCloseHttpRequest, BrowserCloseResponse, BrowserControlAction,
-    BrowserControlHttpRequest, BrowserDialogHttpRequest, BrowserList, BrowserNavigateHttpRequest,
-    BrowserOpenHttpRequest, BrowserTab, BrowserTabResponse,
+    BrowserAgentAutomationResponse, BrowserAgentList, BrowserAgentTab, BrowserAgentTabResponse,
+    BrowserAutomateHttpRequest, BrowserAutomationAction, BrowserAutomationResult,
+    BrowserCloseHttpRequest, BrowserCloseResponse, BrowserControlAction, BrowserControlHttpRequest,
+    BrowserDialogHttpRequest, BrowserNavigateHttpRequest, BrowserOpenHttpRequest,
 };
 use garcon_js::path::native;
 use serde::Serialize;
@@ -43,12 +43,12 @@ pub trait BrowserCommandClient {
         &self,
         executor_id: &str,
         signal: Option<&CancellationToken>,
-    ) -> Result<BrowserList, GarconClientError>;
+    ) -> Result<BrowserAgentList, GarconClientError>;
     async fn open_browser_tab(
         &self,
         request: &BrowserOpenHttpRequest,
         signal: Option<&CancellationToken>,
-    ) -> Result<BrowserTabResponse, GarconClientError>;
+    ) -> Result<BrowserAgentTabResponse, GarconClientError>;
     async fn close_browser_tab(
         &self,
         request: &BrowserCloseHttpRequest,
@@ -58,22 +58,22 @@ pub trait BrowserCommandClient {
         &self,
         request: &BrowserNavigateHttpRequest,
         signal: Option<&CancellationToken>,
-    ) -> Result<BrowserTabResponse, GarconClientError>;
+    ) -> Result<BrowserAgentTabResponse, GarconClientError>;
     async fn control_browser_tab(
         &self,
         request: &BrowserControlHttpRequest,
         signal: Option<&CancellationToken>,
-    ) -> Result<BrowserTabResponse, GarconClientError>;
+    ) -> Result<BrowserAgentTabResponse, GarconClientError>;
     async fn answer_browser_dialog(
         &self,
         request: &BrowserDialogHttpRequest,
         signal: Option<&CancellationToken>,
-    ) -> Result<BrowserTabResponse, GarconClientError>;
+    ) -> Result<BrowserAgentTabResponse, GarconClientError>;
     async fn automate_browser_tab(
         &self,
         request: &BrowserAutomateHttpRequest,
         signal: Option<&CancellationToken>,
-    ) -> Result<BrowserAutomationResponse, GarconClientError>;
+    ) -> Result<BrowserAgentAutomationResponse, GarconClientError>;
 }
 
 #[async_trait::async_trait(?Send)]
@@ -85,14 +85,14 @@ impl BrowserCommandClient for GarconClient {
         &self,
         executor_id: &str,
         signal: Option<&CancellationToken>,
-    ) -> Result<BrowserList, GarconClientError> {
+    ) -> Result<BrowserAgentList, GarconClientError> {
         self.list_browser_tabs(executor_id, signal).await
     }
     async fn open_browser_tab(
         &self,
         request: &BrowserOpenHttpRequest,
         signal: Option<&CancellationToken>,
-    ) -> Result<BrowserTabResponse, GarconClientError> {
+    ) -> Result<BrowserAgentTabResponse, GarconClientError> {
         self.open_browser_tab(request, signal).await
     }
     async fn close_browser_tab(
@@ -106,28 +106,28 @@ impl BrowserCommandClient for GarconClient {
         &self,
         request: &BrowserNavigateHttpRequest,
         signal: Option<&CancellationToken>,
-    ) -> Result<BrowserTabResponse, GarconClientError> {
+    ) -> Result<BrowserAgentTabResponse, GarconClientError> {
         self.navigate_browser_tab(request, signal).await
     }
     async fn control_browser_tab(
         &self,
         request: &BrowserControlHttpRequest,
         signal: Option<&CancellationToken>,
-    ) -> Result<BrowserTabResponse, GarconClientError> {
+    ) -> Result<BrowserAgentTabResponse, GarconClientError> {
         self.control_browser_tab(request, signal).await
     }
     async fn answer_browser_dialog(
         &self,
         request: &BrowserDialogHttpRequest,
         signal: Option<&CancellationToken>,
-    ) -> Result<BrowserTabResponse, GarconClientError> {
+    ) -> Result<BrowserAgentTabResponse, GarconClientError> {
         self.answer_browser_dialog(request, signal).await
     }
     async fn automate_browser_tab(
         &self,
         request: &BrowserAutomateHttpRequest,
         signal: Option<&CancellationToken>,
-    ) -> Result<BrowserAutomationResponse, GarconClientError> {
+    ) -> Result<BrowserAgentAutomationResponse, GarconClientError> {
         self.automate_browser_tab(request, signal).await
     }
 }
@@ -326,6 +326,7 @@ async fn mutate(
         }
         BrowserOperation::Dialog {
             tab_id,
+            dialog_id,
             accept,
             prompt_text,
         } => {
@@ -333,6 +334,7 @@ async fn mutate(
                 executor_id: executor,
                 runtime_id: None,
                 tab_id: tab_id.clone(),
+                dialog_id: dialog_id.clone(),
                 accept: *accept,
                 prompt_text: prompt_text.clone(),
             };
@@ -358,10 +360,16 @@ async fn mutate(
 }
 
 fn unknown_outcome(error: GarconClientError) -> GarconClientError {
-    let unsupported = matches!(&error, GarconClientError::Http(error)
-        if error.error_code.as_deref() == Some("BROWSER_UNSUPPORTED"));
-    if unsupported || is_definitive_mutation_rejection(&error) {
-        return error;
+    match &error {
+        GarconClientError::Http(http)
+            if http.error_code.as_deref() == Some("BROWSER_ACTION_PARTIAL") => {}
+        GarconClientError::Http(http)
+            if http.error_code.as_deref() == Some("BROWSER_UNSUPPORTED") =>
+        {
+            return error;
+        }
+        _ if is_definitive_mutation_rejection(&error) => return error,
+        _ => {}
     }
     browser_error(format!(
         "{}; the browser action may have run. Inspect the tab with `browser tabs` or `browser snapshot` before retrying. No automatic retry was made.",
@@ -451,7 +459,7 @@ fn write_json(
 fn write_tabs(
     output: &mut CliOutput<impl Write, impl Write>,
     executor_id: &str,
-    list: &BrowserList,
+    list: &BrowserAgentList,
     json: bool,
 ) -> Result<(), GarconClientError> {
     if json {
@@ -483,13 +491,11 @@ fn write_tabs(
             vec![
                 tab.tab_id.clone(),
                 wire_name(tab.holder),
-                wire_name(tab.opened_by),
-                tab.url.clone(),
-                tab.title.clone(),
+                tab.dialog_id.clone().unwrap_or_else(|| "-".into()),
             ]
         })
         .collect::<Vec<_>>();
-    let headings = ["TAB", "HOLDER", "OPENED BY", "URL", "TITLE"].map(str::to_owned);
+    let headings = ["TAB", "HOLDER", "DIALOG ID"].map(str::to_owned);
     output
         .result(&format_text_table(&headings, &rows))
         .map_err(write_error)
@@ -497,7 +503,7 @@ fn write_tabs(
 
 fn write_tab(
     output: &mut CliOutput<impl Write, impl Write>,
-    response: &BrowserTabResponse,
+    response: &BrowserAgentTabResponse,
     json: bool,
 ) -> Result<(), GarconClientError> {
     if json {
@@ -510,7 +516,7 @@ fn write_tab(
 
 fn write_automation(
     output: &mut CliOutput<impl Write, impl Write>,
-    response: &BrowserAutomationResponse,
+    response: &BrowserAgentAutomationResponse,
     json: bool,
 ) -> Result<(), GarconClientError> {
     if json {
@@ -547,33 +553,13 @@ fn write_automation(
     Ok(())
 }
 
-fn tab_lines(tab: &BrowserTab) -> String {
+fn tab_lines(tab: &BrowserAgentTab) -> String {
     let mut lines = vec![
         format!("tab: {}", terminal_line(&tab.tab_id)),
-        format!("url: {}", terminal_line(&tab.url)),
-        format!("title: {}", terminal_line(&tab.title)),
         format!("holder: {}", wire_name(tab.holder)),
     ];
-    if tab.loading {
-        lines.push("loading: true".into());
-    }
-    if let Some(dialog) = &tab.dialog {
-        lines.push(format!(
-            "dialog: {} {}",
-            wire_name(dialog.kind),
-            terminal_line(&dialog.message)
-        ));
-    }
-    for download in &tab.downloads {
-        lines.push(format!(
-            "download: {} {} {}",
-            wire_name(download.state),
-            terminal_line(&download.file_name),
-            download
-                .path
-                .as_deref()
-                .map_or_else(|| "-".to_owned(), terminal_line)
-        ));
+    if let Some(id) = &tab.dialog_id {
+        lines.push(format!("dialogId: {}", terminal_line(id)));
     }
     lines.join("\n")
 }

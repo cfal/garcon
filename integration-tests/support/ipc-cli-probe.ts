@@ -11,6 +11,7 @@ type Outcome = { kind: 'success' } | { kind: 'beforeDispatch'; generationMismatc
 type ProbeEvent = Pinned | { event: 'result'; outcome: Outcome };
 
 type SharedOperation = 'handoff' | 'export' | 'receipt' | 'stop' | 'fork' | 'ticket-bootstrap' | 'ticket-mutate'
+  | 'browser-list'
   | 'stale-schedule-delete' | 'malformed-ticket' | 'invalid-executor-create' | 'unlisted-password-change'
   | 'unlisted-effective-generation' | 'raw-fork' | 'raw-fork-run';
 

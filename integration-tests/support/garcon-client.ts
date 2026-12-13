@@ -8,7 +8,7 @@ import { isRecord } from '../../contract/json.js';
 import { isErrorCode, type ErrorCode } from '../../contract/error-codes.js';
 import type { BrowserStreamClientMessage } from '../../contract/browser.js';
 import type { TerminalStreamClientMessage } from '../../contract/terminal.js';
-import { parsePrimaryWsServerMessage as parseServerWsMessage, type PrimaryWsServerMessage as ServerWsMessage } from '../../contract/ws-protocol.js';
+import { type BulkControlClientMessage, parsePrimaryWsServerMessage as parseServerWsMessage, type PrimaryWsServerMessage as ServerWsMessage } from '../../contract/ws-protocol.js';
 import type { ApiProtocol, ApiProviderCatalogEntry } from '../../contract/api-providers.js';
 import type {
   AgentInterruptAndSendCommandRequest,
@@ -368,6 +368,7 @@ export class GarconTestClient {
   #closingSocket: GarconWebSocket | null = null;
   #socketGeneration = 0;
   #startupPreferences: StartupPreferencesObserver | undefined;
+  readonly #tickets = new Map<string, Deferred<string>>();
   #protocolError: Error | null = null;
 
   private constructor(baseUrl: string, options: GarconTestClientOptions) {
@@ -1380,6 +1381,25 @@ export class GarconTestClient {
     return { response, parsed };
   }
 
+  async bulkTicket(): Promise<string> {
+    if (!this.#socket || this.#socket.readyState !== WEB_SOCKET_OPEN) throw new Error('Primary not connected');
+    const requestId = crypto.randomUUID();
+    const reply = new Deferred<string>();
+    this.#tickets.set(requestId, reply);
+    try {
+      this.#socket.send(JSON.stringify({ type: 'bulk-ticket-request', requestId } satisfies BulkControlClientMessage));
+      return await withTimeout(reply.promise, 5000, () => 'Missing bulk ticket');
+    } finally {
+      this.#tickets.delete(requestId);
+    }
+  }
+
+  openBulk(ticket: string, port?: string): WebSocket {
+    const url = new URL(this.#baseUrl.replace(/^http/, 'ws') + '/ws/bulk');
+    if (port) url.port = port;
+    return new WebSocket(url.href, [...webSocketProtocolsForAuth(this.#authToken), `garcon-bulk.${ticket}`]);
+  }
+
   sendBrowser(message: BrowserStreamClientMessage): void {
     if (!this.#socket || this.#socket.readyState !== WEB_SOCKET_OPEN) throw new Error('Garcon WebSocket is not connected');
     this.#socket.send(JSON.stringify(message));
@@ -1414,7 +1434,13 @@ export class GarconTestClient {
           : await data.text();
       const raw = JSON.parse(text) as unknown;
       if (!isRecord(raw)) throw new Error(`WebSocket payload is not an object: ${text}`);
+      if (raw.type === 'browser-frame') throw new Error('Browser frame on primary');
       const parsed = parseServerWsMessage(raw);
+      if (raw.type === 'bulk-ticket') {
+        if (parsed?.type !== 'bulk-ticket') throw new Error('Malformed bulk ticket');
+        if (this.#socket === socket) this.#tickets.get(parsed.requestId)?.resolve(parsed.ticket);
+        return;
+      }
       if (!parsed) throw new Error(`Unknown or malformed WebSocket payload: ${text}`);
       if (this.#socket === socket) {
         if (parsed.type === 'settings-changed') this.#startupPreferences?.receive(parsed.settings);

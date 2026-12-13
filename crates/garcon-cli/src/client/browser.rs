@@ -1,9 +1,10 @@
 use std::time::Duration;
 
 use garcon_contract::browser::{
-    BrowserAutomateHttpRequest, BrowserAutomationResponse, BrowserCloseHttpRequest,
-    BrowserCloseResponse, BrowserControlHttpRequest, BrowserDialogHttpRequest, BrowserList,
-    BrowserNavigateHttpRequest, BrowserOpenHttpRequest, BrowserTabResponse,
+    BrowserAgentAutomationResponse, BrowserAgentList, BrowserAgentTabResponse,
+    BrowserAutomateHttpRequest, BrowserCloseHttpRequest, BrowserCloseResponse,
+    BrowserControlHttpRequest, BrowserDialogHttpRequest, BrowserNavigateHttpRequest,
+    BrowserOpenHttpRequest,
 };
 use garcon_js::json;
 use http::Method;
@@ -41,7 +42,7 @@ impl GarconClient {
         &self,
         executor_id: &str,
         signal: Option<&CancellationToken>,
-    ) -> Result<BrowserList, GarconClientError> {
+    ) -> Result<BrowserAgentList, GarconClientError> {
         let query = url::form_urlencoded::Serializer::new(String::new())
             .append_pair("executorId", executor_id)
             .finish();
@@ -62,7 +63,7 @@ impl GarconClient {
         &self,
         request: &BrowserOpenHttpRequest,
         signal: Option<&CancellationToken>,
-    ) -> Result<BrowserTabResponse, GarconClientError> {
+    ) -> Result<BrowserAgentTabResponse, GarconClientError> {
         self.browser_call(
             Method::POST,
             TABS_ROUTE,
@@ -86,7 +87,7 @@ impl GarconClient {
         &self,
         request: &BrowserNavigateHttpRequest,
         signal: Option<&CancellationToken>,
-    ) -> Result<BrowserTabResponse, GarconClientError> {
+    ) -> Result<BrowserAgentTabResponse, GarconClientError> {
         self.browser_call(
             Method::POST,
             "/api/v1/browser/tabs/navigate",
@@ -101,7 +102,7 @@ impl GarconClient {
         &self,
         request: &BrowserControlHttpRequest,
         signal: Option<&CancellationToken>,
-    ) -> Result<BrowserTabResponse, GarconClientError> {
+    ) -> Result<BrowserAgentTabResponse, GarconClientError> {
         self.browser_call(
             Method::POST,
             "/api/v1/browser/tabs/control",
@@ -116,7 +117,7 @@ impl GarconClient {
         &self,
         request: &BrowserDialogHttpRequest,
         signal: Option<&CancellationToken>,
-    ) -> Result<BrowserTabResponse, GarconClientError> {
+    ) -> Result<BrowserAgentTabResponse, GarconClientError> {
         self.browser_call(
             Method::POST,
             "/api/v1/browser/tabs/dialog",
@@ -131,7 +132,7 @@ impl GarconClient {
         &self,
         request: &BrowserAutomateHttpRequest,
         signal: Option<&CancellationToken>,
-    ) -> Result<BrowserAutomationResponse, GarconClientError> {
+    ) -> Result<BrowserAgentAutomationResponse, GarconClientError> {
         self.browser_call(
             Method::POST,
             "/api/v1/browser/tabs/automate",

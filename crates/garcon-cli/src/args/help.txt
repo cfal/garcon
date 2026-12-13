@@ -99,7 +99,7 @@ Browser management:
   evaluate <tab-id> <expression|->  Prints the JSON result
   wait <tab-id> [--text <text>] [--url <fragment>] [--timeout-ms <1..30000>]
   screenshot <tab-id> --output <file.png> [--force]
-  dialog <tab-id> accept|dismiss [--text <prompt-text>]
+  dialog <tab-id> accept|dismiss --dialog-id <id> [--text <prompt-text>]
   release <tab-id>               Lets a person or another agent use the tab
   Without --executor, commands use the CLI's own executor (Local on the controller).
   The CLI acts as an agent under the site policy set in Garcon settings. Refs come from

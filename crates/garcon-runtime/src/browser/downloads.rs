@@ -9,8 +9,9 @@ use tokio::task::spawn_local;
 use super::runtime::{BrowserRuntime, denies};
 use super::tab::Tab;
 
-const MAX_FILE_NAME_CHARS: usize = 200;
 const MAX_NAME_ATTEMPTS: usize = 1000;
+const MAX_SUFFIX_BYTES: usize = " ()".len() + (MAX_NAME_ATTEMPTS - 1).ilog10() as usize + 1;
+const MAX_FILE_NAME_BYTES: usize = 255 - MAX_SUFFIX_BYTES;
 
 pub(super) struct PendingDownload {
     pub tab_id: String,
@@ -58,7 +59,7 @@ pub(super) fn will_begin(runtime: &BrowserRuntime, params: &Value) {
         );
     }
     if tab.record_download(record) {
-        runtime.emit_tab(&tab);
+        runtime.metadata_changed(&tab);
     }
 }
 
@@ -107,7 +108,7 @@ pub(super) fn progress(runtime: &BrowserRuntime, params: &Value) {
         remove_file_later(source);
         record.state = BrowserDownloadState::Canceled;
         if tab.record_download(record) {
-            runtime.emit_tab(&tab);
+            runtime.metadata_changed(&tab);
         }
         return;
     }
@@ -145,7 +146,7 @@ async fn publish(
         return;
     }
     if tab.record_download(record) {
-        runtime.emit_tab(&tab);
+        runtime.metadata_changed(&tab);
     }
 }
 
@@ -198,11 +199,15 @@ fn move_into(source: &Path, directory: &Path, file_name: &str) -> std::io::Resul
     Ok(target)
 }
 
+fn split_extension(file_name: &str) -> (&str, &str) {
+    match file_name.rfind('.') {
+        Some(index) if index > 0 => file_name.split_at(index),
+        _ => (file_name, ""),
+    }
+}
+
 fn reserve_path(directory: &Path, file_name: &str) -> std::io::Result<PathBuf> {
-    let (stem, extension) = match file_name.rsplit_once('.') {
-        Some((stem, extension)) if !stem.is_empty() => (stem, format!(".{extension}")),
-        _ => (file_name, String::new()),
-    };
+    let (stem, extension) = split_extension(file_name);
     for attempt in 0..MAX_NAME_ATTEMPTS {
         let candidate = if attempt == 0 {
             directory.join(file_name)
@@ -230,14 +235,22 @@ pub(super) fn sanitize_file_name(suggested: &str) -> String {
             c if c.is_control() => '_',
             c => c,
         })
-        .take(MAX_FILE_NAME_CHARS)
         .collect();
-    let trimmed = cleaned.trim().trim_matches('.').trim();
+    let trimmed = cleaned.trim_matches(|c: char| c == '.' || c.is_whitespace());
     if trimmed.is_empty() {
-        "download".to_owned()
-    } else {
-        trimmed.to_owned()
+        return "download".to_owned();
     }
+    if trimmed.len() <= MAX_FILE_NAME_BYTES {
+        return trimmed.to_owned();
+    }
+    let (stem, extension) = split_extension(trimmed);
+    let end = stem.floor_char_boundary(MAX_FILE_NAME_BYTES.saturating_sub(extension.len()));
+    if end > 0 {
+        return format!("{}{extension}", &stem[..end]);
+    }
+    trimmed[..trimmed.floor_char_boundary(MAX_FILE_NAME_BYTES)]
+        .trim_end_matches(|c: char| c == '.' || c.is_whitespace())
+        .to_owned()
 }
 
 #[cfg(test)]
@@ -264,9 +277,38 @@ mod tests {
         assert_eq!(sanitize_file_name(" report.csv "), "report.csv");
         assert_eq!(sanitize_file_name("a\u{0}b"), "a_b");
         assert_eq!(
-            sanitize_file_name(&"x".repeat(500)).chars().count(),
-            MAX_FILE_NAME_CHARS
+            sanitize_file_name(&"x".repeat(500)).len(),
+            MAX_FILE_NAME_BYTES
         );
+    }
+
+    #[test]
+    fn unicode_names_leave_room_for_the_last_suffix() {
+        let stem = "界".repeat(83);
+        assert_eq!(sanitize_file_name(&stem), stem);
+        assert_eq!(format!("{stem} ({})", MAX_NAME_ATTEMPTS - 1).len(), 255);
+        assert_eq!(sanitize_file_name(&"𠀀".repeat(100)), "𠀀".repeat(62));
+        let oversized_extension = format!("a.{}", "界".repeat(100));
+        assert_eq!(
+            sanitize_file_name(&oversized_extension),
+            format!("a.{}", "界".repeat(82))
+        );
+    }
+
+    #[test]
+    fn colliding_unicode_downloads_keep_the_extension_and_both_files() {
+        let directory = tempfile::tempdir().expect("temp dir");
+        let name = sanitize_file_name(&format!("{}.txt", "界".repeat(100)));
+        let stem = "界".repeat(81);
+        assert_eq!(name, format!("{stem}.txt"));
+        let original = directory.path().join(&name);
+        let staged = directory.path().join("staged");
+        std::fs::write(&original, b"first").expect("write");
+        std::fs::write(&staged, b"second").expect("stage");
+        let moved = move_into(&staged, directory.path(), &name).expect("move");
+        assert_eq!(moved, directory.path().join(format!("{stem} (1).txt")));
+        assert_eq!(std::fs::read(original).expect("read"), b"first");
+        assert_eq!(std::fs::read(moved).expect("read"), b"second");
     }
 
     #[test]

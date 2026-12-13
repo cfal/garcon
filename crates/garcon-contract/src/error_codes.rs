@@ -260,6 +260,7 @@ impl ErrorCode {
     pub const BROWSER_SITE_DENIED: ErrorCode = ErrorCode("BROWSER_SITE_DENIED");
     pub const BROWSER_STALE_REF: ErrorCode = ErrorCode("BROWSER_STALE_REF");
     pub const BROWSER_ACTION_FAILED: ErrorCode = ErrorCode("BROWSER_ACTION_FAILED");
+    pub const BROWSER_ACTION_PARTIAL: ErrorCode = ErrorCode("BROWSER_ACTION_PARTIAL");
     pub const BROWSER_TIMEOUT: ErrorCode = ErrorCode("BROWSER_TIMEOUT");
 }
 
@@ -490,6 +491,7 @@ pub const ERROR_CODES: &[ErrorCode] = &[
     ErrorCode::BROWSER_SITE_DENIED,
     ErrorCode::BROWSER_STALE_REF,
     ErrorCode::BROWSER_ACTION_FAILED,
+    ErrorCode::BROWSER_ACTION_PARTIAL,
     ErrorCode::BROWSER_TIMEOUT,
 ];
 

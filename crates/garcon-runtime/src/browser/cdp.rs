@@ -32,9 +32,26 @@ type EventHandler = Rc<dyn Fn(CdpEvent)>;
 type CloseHandler = Rc<dyn Fn()>;
 type Reply = Result<Value, CdpError>;
 
+struct PendingCall {
+    sender: oneshot::Sender<Reply>,
+    execution: Option<String>,
+    context: Option<String>,
+    dialog: Option<String>,
+    blocked_by: Option<String>,
+    on_closed: Option<Box<dyn FnOnce()>>,
+}
+
+enum CallOwner<'a> {
+    Browser,
+    Agent(&'a str),
+    Close(Option<&'a str>, Box<dyn FnOnce()>),
+    Dialog(&'a str, Option<&'a str>),
+}
+
 pub(super) struct CdpConnection {
     next_id: Cell<u64>,
-    pending: RefCell<HashMap<u64, oneshot::Sender<Reply>>>,
+    pending: RefCell<HashMap<u64, PendingCall>>,
+    settled: tokio::sync::Notify,
     outgoing: mpsc::UnboundedSender<Vec<u8>>,
     closed: Cell<bool>,
     on_event: RefCell<Option<EventHandler>>,
@@ -50,6 +67,7 @@ impl CdpConnection {
         let connection = Rc::new(CdpConnection {
             next_id: Cell::new(1),
             pending: RefCell::default(),
+            settled: tokio::sync::Notify::new(),
             outgoing,
             closed: Cell::new(false),
             on_event: RefCell::default(),
@@ -72,6 +90,40 @@ impl CdpConnection {
         self.closed.get()
     }
 
+    pub(super) fn executing(&self, session: &str) -> bool {
+        self.pending
+            .borrow()
+            .values()
+            .any(|call| call.execution.as_deref() == Some(session))
+    }
+
+    pub(super) async fn execution_changed(&self) {
+        self.settled.notified().await;
+    }
+
+    pub(super) fn retire_execution(&self, session: &str, context: Option<&str>) {
+        for (_, call) in self.pending.borrow_mut().extract_if(|_, call| {
+            call.execution.as_deref() == Some(session)
+                && context.is_none_or(|id| call.context.as_deref() == Some(id))
+        }) {
+            if context.is_some() {
+                let _ = call.sender.send(Err(CdpError::Protocol {
+                    code: -32000,
+                    message: "The browser document changed during evaluation.".into(),
+                }));
+            }
+        }
+        self.settled.notify_waiters();
+    }
+
+    fn finish(&self, id: u64) -> Option<PendingCall> {
+        let pending = self.pending.borrow_mut().remove(&id)?;
+        if pending.execution.is_some() {
+            self.settled.notify_waiters();
+        }
+        Some(pending)
+    }
+
     pub(super) async fn call(
         &self,
         session_id: Option<&str>,
@@ -89,6 +141,91 @@ impl CdpConnection {
         params: Value,
         timeout: Duration,
     ) -> Result<Value, CdpError> {
+        self.dispatch(session_id, method, params, timeout, CallOwner::Browser)
+            .await
+    }
+
+    pub(super) fn answering(&self, dialog: &str) -> bool {
+        self.pending
+            .borrow()
+            .values()
+            .any(|call| call.dialog.as_deref() == Some(dialog))
+    }
+
+    pub(super) fn dialog_opened(&self, session: &str, dialog: &str) {
+        for call in self.pending.borrow_mut().values_mut() {
+            if call.execution.as_deref() == Some(session) && call.dialog.is_none() {
+                call.blocked_by = Some(dialog.into());
+            }
+        }
+        self.settled.notify_waiters();
+    }
+
+    pub(super) fn blocks_execution(&self, session: &str, dialog: &str) -> bool {
+        self.pending.borrow().values().any(|call| {
+            call.execution.as_deref() == Some(session) && call.blocked_by.as_deref() == Some(dialog)
+        })
+    }
+
+    pub(super) async fn answer_dialog(
+        &self,
+        session: &str,
+        dialog: &str,
+        params: Value,
+        agent: bool,
+    ) -> Reply {
+        self.dispatch(
+            Some(session),
+            "Page.handleJavaScriptDialog",
+            params,
+            DEFAULT_CALL_TIMEOUT,
+            CallOwner::Dialog(dialog, agent.then_some(session)),
+        )
+        .await
+    }
+
+    pub(super) async fn close_target(
+        &self,
+        target: &str,
+        agent_session: Option<&str>,
+        on_closed: impl FnOnce() + 'static,
+    ) -> Reply {
+        self.dispatch(
+            None,
+            "Target.closeTarget",
+            json!({"targetId": target}),
+            DEFAULT_CALL_TIMEOUT,
+            CallOwner::Close(agent_session, Box::new(on_closed)),
+        )
+        .await
+    }
+
+    pub(super) async fn agent_call(
+        &self,
+        owner: &str,
+        session: &str,
+        method: &str,
+        params: Value,
+        timeout: Duration,
+    ) -> Reply {
+        self.dispatch(
+            Some(session),
+            method,
+            params,
+            timeout,
+            CallOwner::Agent(owner),
+        )
+        .await
+    }
+
+    async fn dispatch(
+        &self,
+        session_id: Option<&str>,
+        method: &str,
+        params: Value,
+        timeout: Duration,
+        owner: CallOwner<'_>,
+    ) -> Reply {
         if self.closed.get() {
             return Err(CdpError::Closed);
         }
@@ -103,7 +240,27 @@ impl CdpConnection {
         };
         bytes.push(0);
         let (sender, receiver) = oneshot::channel();
-        self.pending.borrow_mut().insert(id, sender);
+        let (execution, dialog, on_closed) = match owner {
+            CallOwner::Agent(session) => (Some(session.to_owned()), None, None),
+            CallOwner::Close(session, closed) => (session.map(str::to_owned), None, Some(closed)),
+            CallOwner::Dialog(id, session) => {
+                (session.map(str::to_owned), Some(id.to_owned()), None)
+            }
+            CallOwner::Browser => (None, None, None),
+        };
+        let tracked = execution.is_some() || dialog.is_some();
+        let context = params["uniqueContextId"].as_str().map(str::to_owned);
+        self.pending.borrow_mut().insert(
+            id,
+            PendingCall {
+                sender,
+                execution,
+                context,
+                dialog,
+                blocked_by: None,
+                on_closed,
+            },
+        );
         if self.outgoing.send(bytes).is_err() {
             self.pending.borrow_mut().remove(&id);
             return Err(CdpError::Closed);
@@ -115,7 +272,9 @@ impl CdpConnection {
             Ok(Ok(reply)) => reply,
             Ok(Err(_)) => Err(CdpError::Closed),
             Err(_) => {
-                self.pending.borrow_mut().remove(&id);
+                if !tracked {
+                    self.pending.borrow_mut().remove(&id);
+                }
                 Err(CdpError::Timeout(method.to_owned()))
             }
         }
@@ -139,7 +298,7 @@ impl CdpConnection {
 
     fn receive(&self, mut message: Value) {
         if let Some(id) = message.get("id").and_then(Value::as_u64) {
-            let Some(sender) = self.pending.borrow_mut().remove(&id) else {
+            let Some(pending) = self.finish(id) else {
                 return;
             };
             let reply = match message.get("error") {
@@ -156,7 +315,12 @@ impl CdpConnection {
                 }),
                 None => Ok(message["result"].take()),
             };
-            let _ = sender.send(reply);
+            if let Some(closed) = pending.on_closed
+                && reply.as_ref().is_ok_and(|result| result["success"] == true)
+            {
+                closed();
+            }
+            let _ = pending.sender.send(reply);
             return;
         }
         let Some(method) = message.get("method").and_then(Value::as_str) else {
@@ -180,8 +344,9 @@ impl CdpConnection {
             return;
         }
         let pending = std::mem::take(&mut *self.pending.borrow_mut());
-        for sender in pending.into_values() {
-            let _ = sender.send(Err(CdpError::Closed));
+        self.settled.notify_waiters();
+        for call in pending.into_values() {
+            let _ = call.sender.send(Err(CdpError::Closed));
         }
         let handler = self.on_close.borrow_mut().take();
         self.on_event.borrow_mut().take();
@@ -227,9 +392,9 @@ async fn read_loop(mut reader: impl AsyncRead + Unpin, connection: Weak<CdpConne
             buffer.extend_from_slice(part.strip_suffix(&[0]).unwrap_or(part));
             if buffer.len() > MAX_MESSAGE_BYTES {
                 if let Some(id) = reply_id(&buffer)
-                    && let Some(sender) = connection.pending.borrow_mut().remove(&id)
+                    && let Some(pending) = connection.finish(id)
                 {
-                    let _ = sender.send(Err(CdpError::Protocol {
+                    let _ = pending.sender.send(Err(CdpError::Protocol {
                         code: -32000,
                         message: "Browser reply exceeded the 64 MiB message limit.".into(),
                     }));

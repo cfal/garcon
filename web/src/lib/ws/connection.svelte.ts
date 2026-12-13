@@ -96,6 +96,15 @@ export interface PrimaryWsConnectionPort {
 	onConnectionChange(listener: WsConnectionListener): () => void;
 }
 
+export interface BulkParent {
+	isCurrent(): boolean;
+	open(ticket: string): WebSocket;
+}
+
+export interface PairedConnectionPort extends PrimaryWsConnectionPort {
+	readonly bulkParent: BulkParent | null;
+}
+
 export interface WsRequestProgress {
 	readonly type: string;
 	readonly idleTimeoutMs: number;
@@ -137,6 +146,10 @@ function generateRequestId() {
 }
 
 export class WsConnection {
+	#bulkParent: BulkParent | null = null;
+	get bulkParent(): BulkParent | null {
+		return this.#bulkParent;
+	}
 	#ws: WebSocket | null = null;
 	#activeSocket: WebSocket | null = null;
 	#messageLog: WsMessage[] = [];
@@ -261,9 +274,20 @@ export class WsConnection {
 				const now = Date.now();
 				this.#lastInboundAt = now;
 				this.#connectStartedAt = null;
-				this.#setConnected(true);
 				this.#hasEverConnected = true;
 				this.#ws = websocket;
+				this.#bulkParent = {
+					isCurrent: () =>
+						this.#ws === websocket &&
+						websocket.readyState === WebSocket.OPEN &&
+						isBrowserDataCurrent(),
+					open: (ticket) =>
+						new WebSocket(`${wsUrl.split('?')[0]}/bulk`, [
+							...webSocketProtocolsForAuth(token),
+							`garcon-bulk.${ticket}`,
+						]),
+				};
+				this.#setConnected(true);
 				this.#setConnectionStatus({
 					phase: 'connected',
 					reason: null,
@@ -281,6 +305,10 @@ export class WsConnection {
 				this.#lastInboundAt = Date.now();
 				try {
 					const data = JSON.parse(event.data as string) as Record<string, unknown>;
+					if (data.type === 'bulk-ticket' || data.type === 'bulk-retired') {
+						this.#consumeMessage(data, { connectionStartedAt });
+						return;
+					}
 
 					const rid = data.clientRequestId as string | undefined;
 					if (rid && this.#pendingRequests.has(rid)) {
@@ -448,6 +476,7 @@ export class WsConnection {
 	}
 
 	#setConnected(connected: boolean): void {
+		if (!connected) this.#bulkParent = null;
 		if (this.isConnected === connected) return;
 		this.isConnected = connected;
 		for (const listener of [...this.#connectionListeners]) {
