@@ -1,10 +1,37 @@
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/svelte';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { createLocalSettingsStore } from '$lib/stores/local-settings.svelte';
+import { defaultSidebarDisplayPreferences } from '$lib/sidebar/display/sidebar-display-options';
+import SidebarDisplayFields from '../SidebarDisplayFields.svelte';
 import SidebarDisplayDialogHost from './SidebarDisplayDialogHost.svelte';
 
 beforeEach(() => localStorage.clear());
 afterEach(cleanup);
+
+function idleVisibility(name: string) {
+	const group = screen.getByRole('group', { name: 'Show idle delegated chats when' });
+	return within(group).getByRole('radio', { name });
+}
+
+function previewSummary() {
+	return document.querySelector('[data-sidebar-display-preview] > .sr-only')?.textContent;
+}
+
+it('keeps display and onboarding radio selections independent when both are mounted', async () => {
+	const value = defaultSidebarDisplayPreferences();
+	const dialog = render(SidebarDisplayFields, { value, onChange: vi.fn() });
+	const onboarding = render(SidebarDisplayFields, { value, onChange: vi.fn() });
+	for (const [original, alternative] of [
+		['Unread with errors', 'Never'],
+		['Single-line', 'Detailed'],
+	]) {
+		await fireEvent.click(within(onboarding.container).getByRole('radio', { name: alternative }));
+		expect(within(dialog.container).getByRole('radio', { name: original })).toHaveProperty(
+			'checked',
+			true,
+		);
+	}
+});
 
 it('previews drafts without writes and discards Cancel', async () => {
 	const settings = createLocalSettingsStore();
@@ -14,15 +41,15 @@ it('previews drafts without writes and discards Cancel', async () => {
 	render(SidebarDisplayDialogHost, { settings });
 	expect(document.querySelector('[data-sidebar-tree-guides]')).toBeNull();
 	await fireEvent.click(screen.getByRole('checkbox', { name: 'Nest delegated chats' }));
-	expect(document.querySelectorAll('[data-sidebar-tree-guides]')).toHaveLength(2);
+	expect(document.querySelectorAll('[data-sidebar-tree-guides]')).toHaveLength(3);
 	expect(settings.sidebarNestDelegatedChats).toBe(false);
 	await fireEvent.click(screen.getByRole('checkbox', { name: 'Project path' }));
 	await fireEvent.click(screen.getByRole('radio', { name: 'Detailed' }));
 	const preview = document.querySelector('[data-sidebar-display-preview]')!;
-	expect(preview.querySelectorAll('[data-typography-chat-list]')).toHaveLength(4);
+	expect(preview.querySelectorAll('[data-typography-chat-list]')).toHaveLength(5);
 	expect(preview.querySelectorAll('[data-sidebar-project-header]')).toHaveLength(3);
 	expect(preview.querySelectorAll('[data-sidebar-tree-guides]')).toHaveLength(0);
-	expect(preview.querySelectorAll('[data-sidebar-delegation-arrow]')).toHaveLength(2);
+	expect(preview.querySelectorAll('[data-sidebar-delegation-arrow]')).toHaveLength(3);
 	expect(preview.querySelector('[inert]')).toBeTruthy();
 	await fireEvent.click(screen.getByRole('checkbox', { name: 'Executor' }));
 	expect(
@@ -56,8 +83,9 @@ it('retains moved-field focus, applies nesting with display fields, and preserve
 	await fireEvent.click(screen.getByRole('checkbox', { name: 'Combine nested paths' }));
 	await fireEvent.click(screen.getByRole('radio', { name: 'Compact' }));
 	await fireEvent.click(screen.getByRole('checkbox', { name: 'Activity' }));
-	expect(screen.getAllByRole('option')).toHaveLength(9);
-	await fireEvent.change(screen.getByRole('combobox'), { target: { value: '2-weeks' } });
+	const duration = screen.getByRole('combobox', { name: 'Inactivity duration' });
+	expect(within(duration).getAllByRole('option')).toHaveLength(9);
+	await fireEvent.change(duration, { target: { value: '2-weeks' } });
 	await fireEvent.click(screen.getByRole('button', { name: 'Apply' }));
 	expect(apply).toHaveBeenCalledOnce();
 	expect(settings.sidebarGroupingFields[0]).toEqual({ field: 'project', enabled: true });
@@ -73,6 +101,7 @@ it('resets only the draft and keeps inactive options disabled', async () => {
 	const settings = createLocalSettingsStore();
 	settings.set('sidebarSeparateArchivedBranches', true);
 	settings.set('sidebarHideIdleDelegatedChats', false);
+	settings.set('sidebarIdleDelegateVisibility', 'never');
 	settings.set('sidebarChatItemLayout', 'detailed');
 	settings.toggle('sidebarNestDelegatedChats');
 	render(SidebarDisplayDialogHost, { settings });
@@ -98,7 +127,12 @@ it('resets only the draft and keeps inactive options disabled', async () => {
 		'disabled',
 		true,
 	);
-	expect(screen.getByRole('combobox')).toHaveProperty('disabled', true);
+	expect(screen.getByRole('combobox', { name: 'Inactivity duration' })).toHaveProperty(
+		'disabled',
+		true,
+	);
+	expect(idleVisibility('Unread with errors')).toHaveProperty('checked', true);
+	expect(settings.sidebarIdleDelegateVisibility).toBe('never');
 	expect(within(screen.getByRole('dialog')).queryByRole('radio', { name: 'Manual' })).toBeNull();
 	await fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' });
 	expect(settings.sidebarChatItemLayout).toBe('detailed');
@@ -112,9 +146,9 @@ it('previews archive separation and retains its draft while nesting is disabled'
 	const separate = screen.getByRole('checkbox', { name: 'Separate archived branches' });
 	const nesting = screen.getByRole('checkbox', { name: 'Nest delegated chats' });
 	expect(separate).toHaveProperty('disabled', false);
-	expect(document.querySelectorAll('[data-sidebar-tree-guides]')).toHaveLength(2);
+	expect(document.querySelectorAll('[data-sidebar-tree-guides]')).toHaveLength(3);
 	await fireEvent.click(separate);
-	expect(document.querySelectorAll('[data-sidebar-tree-guides]')).toHaveLength(1);
+	expect(document.querySelectorAll('[data-sidebar-tree-guides]')).toHaveLength(2);
 	expect(settings.sidebarSeparateArchivedBranches).toBe(false);
 	await fireEvent.click(nesting);
 	expect(separate).toHaveProperty('disabled', true);
@@ -122,7 +156,7 @@ it('previews archive separation and retains its draft while nesting is disabled'
 	expect(document.querySelectorAll('[data-sidebar-tree-guides]')).toHaveLength(0);
 	await fireEvent.click(nesting);
 	expect(separate).toHaveProperty('checked', true);
-	expect(document.querySelectorAll('[data-sidebar-tree-guides]')).toHaveLength(1);
+	expect(document.querySelectorAll('[data-sidebar-tree-guides]')).toHaveLength(2);
 	await fireEvent.click(screen.getByRole('button', { name: 'Apply' }));
 	expect(settings.sidebarSeparateArchivedBranches).toBe(true);
 	const restored = createLocalSettingsStore();
@@ -138,26 +172,36 @@ it('hides idle delegates in the preview by default and applies an opt-out', asyn
 	const nesting = screen.getByRole('checkbox', { name: 'Nest delegated chats' });
 	const preview = document.querySelector('[data-sidebar-display-preview]')!;
 	const rows = () => preview.querySelectorAll('[data-typography-chat-list]');
-	const summary = () => preview.querySelector(':scope > .sr-only')?.textContent;
 	expect(hideIdle).toHaveProperty('checked', true);
 	expect(rows()).toHaveLength(3);
 	expect(preview.textContent).not.toContain('Previous release audit');
-	expect(summary()).toMatch(/^Three sample chats/);
+	expect(previewSummary()).toContain('Showing 3 of 5 sample chats');
+	expect(previewSummary()).toContain('Release audit, parent chat on Local');
+	expect(previewSummary()).toContain(
+		'Failed build (Unread, Chat error), delegate of Release audit on Local',
+	);
+	expect(previewSummary()).toContain('Weekly notes, independent chat on Remote');
+	expect(previewSummary()).not.toContain('Investigate failing tests');
 	const separate = screen.getByRole('checkbox', { name: 'Separate archived branches' });
 	await fireEvent.click(separate);
 	expect(rows()).toHaveLength(4);
-	expect(summary()).toMatch(/^Four sample chats/);
+	expect(previewSummary()).toContain('Showing 4 of 5 sample chats');
+	expect(previewSummary()).toContain(
+		'Previous release audit (Archived), delegate of Release audit on Local',
+	);
 	await fireEvent.click(separate);
 	await fireEvent.click(nesting);
 	expect(hideIdle).toHaveProperty('disabled', true);
 	expect(hideIdle).toHaveProperty('checked', true);
-	expect(rows()).toHaveLength(4);
-	expect(summary()).toMatch(/^Four sample chats/);
+	expect(idleVisibility('Unread with errors')).toHaveProperty('disabled', true);
+	expect(rows()).toHaveLength(5);
+	expect(previewSummary()).toContain('Showing 5 of 5 sample chats');
 	await fireEvent.click(nesting);
 	await fireEvent.click(hideIdle);
-	expect(rows()).toHaveLength(4);
+	expect(idleVisibility('Unread with errors')).toHaveProperty('disabled', true);
+	expect(rows()).toHaveLength(5);
 	expect(preview.textContent).toContain('Previous release audit');
-	expect(summary()).toMatch(/^Four sample chats/);
+	expect(previewSummary()).toContain('Showing 5 of 5 sample chats');
 	expect(settings.sidebarHideIdleDelegatedChats).toBe(true);
 	await fireEvent.click(screen.getByRole('button', { name: 'Apply' }));
 	expect(settings.sidebarHideIdleDelegatedChats).toBe(false);
@@ -167,12 +211,43 @@ it('hides idle delegates in the preview by default and applies an opt-out', asyn
 	settings.destroy();
 });
 
+it('previews each idle delegate choice and keeps it when the master switch is off', async () => {
+	const settings = createLocalSettingsStore();
+	render(SidebarDisplayDialogHost, { settings });
+	const unread = idleVisibility('Unread');
+	const preview = document.querySelector('[data-sidebar-display-preview]')!;
+	const hideIdle = screen.getByRole('checkbox', { name: 'Hide idle delegated chats' });
+	expect(idleVisibility('Unread with errors')).toHaveProperty('checked', true);
+	expect(preview.querySelector('[data-status="error"]')).toBeTruthy();
+	await fireEvent.click(idleVisibility('Never'));
+	expect(preview.querySelector('[data-status="error"]')).toBeNull();
+	expect(previewSummary()).toContain('Showing 2 of 5 sample chats');
+	await fireEvent.click(unread);
+	expect(preview.textContent).toContain('Investigate failing tests');
+	expect(previewSummary()).toContain('Investigate failing tests (Unread)');
+	expect(previewSummary()).toContain('Failed build (Unread, Chat error)');
+	expect(preview.querySelector('[data-status="error"]')).toBeTruthy();
+	expect(previewSummary()).toContain('Showing 4 of 5 sample chats');
+	await fireEvent.click(hideIdle);
+	expect(unread).toHaveProperty('disabled', true);
+	expect(unread).toHaveProperty('checked', true);
+	expect(settings.sidebarIdleDelegateVisibility).toBe('unread-errors');
+	await fireEvent.click(screen.getByRole('button', { name: 'Apply' }));
+	const restored = createLocalSettingsStore();
+	expect(restored.sidebarIdleDelegateVisibility).toBe('unread');
+	expect(restored.sidebarHideIdleDelegatedChats).toBe(false);
+	restored.destroy();
+	settings.destroy();
+});
+
 it('discards an idle delegate opt-out on Cancel', async () => {
 	const settings = createLocalSettingsStore();
 	render(SidebarDisplayDialogHost, { settings });
+	await fireEvent.click(idleVisibility('Never'));
 	await fireEvent.click(screen.getByRole('checkbox', { name: 'Hide idle delegated chats' }));
 	await fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
 	expect(settings.sidebarHideIdleDelegatedChats).toBe(true);
+	expect(settings.sidebarIdleDelegateVisibility).toBe('unread-errors');
 	settings.destroy();
 });
 

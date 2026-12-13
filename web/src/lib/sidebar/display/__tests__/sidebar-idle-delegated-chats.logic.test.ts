@@ -24,7 +24,7 @@ function family() {
 		delegated('working-leaf', 'idle-middle', working),
 		chat('working-root', working),
 		delegated('idle-delegate', 'working-root'),
-		delegated('unread-child', 'working-root', { isUnread: true }),
+		delegated('unread-child', 'working-root', { isUnread: true, activityStatus: 'error' }),
 		chat('idle-peer'),
 	];
 }
@@ -39,7 +39,7 @@ function chatRow(rows: readonly { type: string }[], id: string): SidebarVirtualC
 }
 
 describe('sidebar idle delegated chat filtering', () => {
-	it('keeps every top-level chat and lists only active delegates', () => {
+	it('keeps every top-level chat and lists working delegates and unread errors by default', () => {
 		const model = buildSidebarRowModel(projectionInput(family(), hidingIdle));
 		expect(model.visibleChatIds).toEqual([
 			'idle-root',
@@ -66,6 +66,52 @@ describe('sidebar idle delegated chat filtering', () => {
 			contextOnly: true,
 			reorderScopeIds: [],
 		});
+	});
+
+	it.each([
+		['never', []],
+		['unread-errors', ['failed']],
+		['unread', ['failed', 'finished', 'unknown']],
+	] as const)('filters idle delegates in %s mode without changing branch counts', (mode, idle) => {
+		const chats = [
+			chat('root'),
+			delegated('working', 'root', { ...working, isUnread: true }),
+			delegated('selected', 'root', { isUnread: true }),
+			delegated('failed', 'root', { isUnread: true, activityStatus: 'error' }),
+			delegated('finished', 'root', { isUnread: true, activityStatus: 'complete' }),
+			delegated('unknown', 'root', { isUnread: true }),
+			delegated('reviewed', 'root', { activityStatus: 'error' }),
+		];
+		const model = buildSidebarRowModel(
+			projectionInput(chats, {
+				...hidingIdle,
+				idleDelegateVisibility: mode,
+				selectedChatId: 'selected',
+			}),
+		);
+		expect(model.visibleChatIds).toEqual(['root', 'working', 'selected', ...idle]);
+		expect(chatRow(model.rows, 'root')?.branch).toMatchObject({
+			descendants: 6,
+			processing: 1,
+			unread: 5,
+		});
+	});
+
+	it('keeps an unread error under a context parent until reviewed and deselected', () => {
+		const failed = delegated('failed', 'finished', { isUnread: true, activityStatus: 'error' });
+		const chats = [
+			chat('root'),
+			delegated('finished', 'root', { isUnread: true, activityStatus: 'complete' }),
+			failed,
+		];
+		const input = projectionInput(chats, hidingIdle);
+		const initial = buildSidebarRowModel(input);
+		expect(initial.visibleChatIds).toEqual(['root', 'finished', 'failed']);
+		expect(initial.actionableChatIds).toEqual(['root', 'failed']);
+		failed.isUnread = false;
+		const selected = buildSidebarRowModel({ ...input, selectedChatId: failed.id });
+		expect(selected.visibleChatIds).toEqual(initial.visibleChatIds);
+		expect(buildSidebarRowModel(input).visibleChatIds).toEqual(['root']);
 	});
 
 	it('treats promoted branches and missing-parent chats as top level', () => {
@@ -210,7 +256,7 @@ describe('sidebar idle delegated chat filtering', () => {
 		).toBe(true);
 	});
 
-	it('selects top-level, working, unread, and selected chats', () => {
+	it('selects top-level, working, unread error, and selected chats', () => {
 		const topLevel = new Set(['idle-root', 'working-root', 'idle-peer']);
 		expect([
 			...sidebarChatIdsWithoutIdleDelegates(family(), (id) => topLevel.has(id), 'idle-child'),

@@ -100,6 +100,7 @@ describe('LocalSettingsStore', () => {
 			...draft,
 			sidebarSeparateArchivedBranches: true,
 			sidebarHideIdleDelegatedChats: false,
+			sidebarIdleDelegateVisibility: 'never',
 			sidebarGroupingFields: [
 				{ field: 'status', enabled: false },
 				{ field: 'project', enabled: true },
@@ -115,6 +116,7 @@ describe('LocalSettingsStore', () => {
 			sidebarNestDelegatedChats: false,
 			sidebarSeparateArchivedBranches: true,
 			sidebarHideIdleDelegatedChats: false,
+			sidebarIdleDelegateVisibility: 'never',
 			chatListDock: 'right',
 			sidebarInactivityDuration: '1-week',
 			sidebarGroupNestedProjectPaths: true,
@@ -160,6 +162,22 @@ describe('LocalSettingsStore', () => {
 		const store = createLocalSettingsStore();
 		expect(store.sidebarHideIdleDelegatedChats).toBe(expected);
 		expect(DEFAULT_SIDEBAR_DISPLAY_OPTIONS.hideIdleDelegatedChats).toBe(true);
+		store.destroy();
+	});
+
+	it.each([
+		[undefined, 'unread-errors'],
+		[false, 'unread-errors'],
+		['invalid', 'unread-errors'],
+		['never', 'never'],
+		['unread', 'unread'],
+	])('restores idle delegate visibility from %j as %s', (value, expected) => {
+		localStorage.setItem(
+			LOCAL_STORAGE_KEYS.localSettings,
+			JSON.stringify({ sidebarIdleDelegateVisibility: value }),
+		);
+		const store = createLocalSettingsStore();
+		expect(store.sidebarIdleDelegateVisibility).toBe(expected);
 		store.destroy();
 	});
 
@@ -447,6 +465,7 @@ describe('LocalSettingsStore', () => {
 		expect(DEFAULT_SIDEBAR_DISPLAY_OPTIONS.nestDelegatedChats).toBe(
 			store.sidebarNestDelegatedChats,
 		);
+		expect(DEFAULT_SIDEBAR_DISPLAY_OPTIONS.idleDelegateVisibility).toBe('unread-errors');
 		expect(DEFAULT_SIDEBAR_DISPLAY_OPTIONS.sortMode).toBe(store.sidebarSortMode);
 		expect(store.sidebarSearchResultSort).toBe('relevance');
 		expect(store.reduceMotion).toBe(false);

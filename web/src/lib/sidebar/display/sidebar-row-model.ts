@@ -10,6 +10,7 @@ import { isSidebarChatInactive } from './chat-inactivity';
 import { buildSidebarDelegationForest, type SidebarDelegationForest } from './sidebar-delegation';
 import {
 	hidesIdleDelegatedChats,
+	type IdleDelegateVisibility,
 	sidebarChatIdsWithoutIdleDelegates,
 	sidebarCollapsesDelegatedChatsByDefault,
 } from './sidebar-idle-delegated-chats';
@@ -50,6 +51,7 @@ export interface SidebarRowModelInput extends SidebarCollapseChoices {
 	nestDelegatedChats: boolean;
 	separateArchivedBranches?: boolean;
 	hideIdleDelegatedChats?: boolean;
+	idleDelegateVisibility?: IdleDelegateVisibility;
 	selectedChatId?: string | null;
 	currentTime: Date;
 	inactivityDuration: SidebarInactivityDuration;
@@ -195,6 +197,7 @@ function filteredChatIds(
 		input.allChats,
 		(id) => forest.branches.get(id)!.parentId === null,
 		input.selectedChatId,
+		input.idleDelegateVisibility,
 	);
 }
 

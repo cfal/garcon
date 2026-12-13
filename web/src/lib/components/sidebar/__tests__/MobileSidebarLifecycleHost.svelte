@@ -1,10 +1,15 @@
 <script lang="ts">
-	import { type SidebarGroupingSelection } from '$lib/sidebar/display/sidebar-preferences';
+	import type { SidebarDisplayPreferences } from '$lib/sidebar/display/sidebar-display-options';
 
 	import { setExecutorsTestContext } from '$lib/executors/__tests__/executors-test-context';
 	setExecutorsTestContext();
 	import { untrack } from 'svelte';
 	import Sidebar from '../Sidebar.svelte';
+	import {
+		DEFAULT_IDLE_DELEGATE_VISIBILITY,
+		parseIdleDelegateVisibility,
+		type IdleDelegateVisibility,
+	} from '$lib/sidebar/display/sidebar-idle-delegated-chats';
 	import SidebarDisplayDialog from '../SidebarDisplayDialog.svelte';
 	import { SidebarOrderController } from '$lib/sidebar/display/sidebar-order-controller.svelte';
 	import { TYPOGRAPHY_DEFAULTS } from '$lib/theme/typography.js';
@@ -28,28 +33,16 @@
 	import type { ChatSessionRecord } from '$lib/chat/sessions/chat-session-types';
 	import type { ReorderChatRequest } from '$shared/chat-order-contracts';
 	import type { ChatSearchSort } from '$shared/chat-search';
-	import type {
-		LocalSettingsStore,
-		SidebarInactivityDuration,
-	} from '$lib/stores/local-settings.svelte';
-	import type { ChatItemLayout } from '$lib/layout/chat-item-layout.js';
+	import type { LocalSettingsStore } from '$lib/stores/local-settings.svelte';
 	import { setWorkspaceWindowDndTestContext } from './workspace-window-dnd-test-context.js';
 	import { workspaceSplitAdmissions } from '$lib/workspace/__tests__/workspace-geometry-test-fixtures.js';
 
-	interface MobileSidebarLifecycleHostProps {
+	interface MobileSidebarLifecycleHostProps extends Partial<SidebarDisplayPreferences> {
 		chats?: ChatSessionRecord[];
 		selectedChatId?: string | null;
 		sidebarSearch?: SidebarSearchStore;
 		initialOpen?: boolean;
 		autoLoadSavedSearches?: boolean;
-		sidebarGroupingFields?: SidebarGroupingSelection[];
-		sidebarNestDelegatedChats?: boolean;
-		sidebarSeparateArchivedBranches?: boolean;
-		sidebarHideIdleDelegatedChats?: boolean;
-		sidebarInactivityDuration?: SidebarInactivityDuration;
-		sidebarGroupNestedProjectPaths?: boolean;
-		sidebarChatItemLayout?: ChatItemLayout;
-		sidebarShowProjectPath?: boolean;
 		collapsedProjectKeys?: Set<string>;
 		writeOrder?: (request: ReorderChatRequest) => Promise<unknown>;
 	}
@@ -64,6 +57,7 @@
 		sidebarNestDelegatedChats = false,
 		sidebarSeparateArchivedBranches = false,
 		sidebarHideIdleDelegatedChats = false,
+		sidebarIdleDelegateVisibility = DEFAULT_IDLE_DELEGATE_VISIBILITY,
 		sidebarInactivityDuration = '3-days',
 		sidebarGroupNestedProjectPaths = false,
 		sidebarChatItemLayout = 'detailed',
@@ -146,6 +140,7 @@
 			sidebarNestDelegatedChats = value.sidebarNestDelegatedChats;
 			sidebarSeparateArchivedBranches = value.sidebarSeparateArchivedBranches;
 			sidebarHideIdleDelegatedChats = value.sidebarHideIdleDelegatedChats;
+			sidebarIdleDelegateVisibility = value.sidebarIdleDelegateVisibility;
 			sidebarInactivityDuration = value.sidebarInactivityDuration;
 			sidebarGroupNestedProjectPaths = value.sidebarGroupNestedProjectPaths;
 			sidebarChatItemLayout = value.sidebarChatItemLayout;
@@ -160,6 +155,9 @@
 		},
 		get sidebarHideIdleDelegatedChats() {
 			return sidebarHideIdleDelegatedChats;
+		},
+		get sidebarIdleDelegateVisibility() {
+			return sidebarIdleDelegateVisibility;
 		},
 		get sidebarGroupingFields() {
 			return sidebarGroupingFields;
@@ -180,10 +178,15 @@
 			return sidebarSearchResultSort;
 		},
 		set(
-			key: 'sidebarSearchResultSort' | 'sidebarHideIdleDelegatedChats',
-			value: ChatSearchSort | boolean,
+			key:
+				| 'sidebarSearchResultSort'
+				| 'sidebarHideIdleDelegatedChats'
+				| 'sidebarIdleDelegateVisibility',
+			value: ChatSearchSort | boolean | IdleDelegateVisibility,
 		) {
 			if (key === 'sidebarHideIdleDelegatedChats') sidebarHideIdleDelegatedChats = value === true;
+			else if (key === 'sidebarIdleDelegateVisibility')
+				sidebarIdleDelegateVisibility = parseIdleDelegateVisibility(value);
 			else if (key === 'sidebarSearchResultSort') sidebarSearchResultSort = value as ChatSearchSort;
 		},
 	} as never);
@@ -240,6 +243,7 @@
 		nestDelegatedChats: sidebarNestDelegatedChats,
 		separateArchivedBranches: sidebarSeparateArchivedBranches,
 		hideIdleDelegatedChats: sidebarHideIdleDelegatedChats,
+		idleDelegateVisibility: sidebarIdleDelegateVisibility,
 		selectedChatId,
 		currentTime: new Date('2025-01-02T00:00:00.000Z'),
 		inactivityDuration: sidebarInactivityDuration,

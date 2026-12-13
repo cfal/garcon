@@ -246,6 +246,12 @@ describe('OnboardingWizard', () => {
 		await fireEvent.click(screen.getByRole('button', { name: 'Continue' }));
 		const preview = document.querySelector('[data-sidebar-display-preview]');
 		expect(preview).toBeTruthy();
+		expect(screen.getByRole('radio', { name: 'Unread with errors' })).toHaveProperty(
+			'checked',
+			true,
+		);
+		await fireEvent.click(screen.getByRole('radio', { name: 'Unread' }));
+		expect(localSettings.sidebarIdleDelegateVisibility).toBe('unread');
 		for (const [layout, label] of [
 			['compact', 'Compact'],
 			['detailed', 'Detailed'],
@@ -253,7 +259,7 @@ describe('OnboardingWizard', () => {
 		] as const) {
 			await fireEvent.click(screen.getByRole('radio', { name: label }));
 			expect(localSettings.sidebarChatItemLayout).toBe(layout);
-			expect(preview?.querySelectorAll('[data-slot="sidebar-chat-summary"]')).toHaveLength(3);
+			expect(preview?.querySelectorAll('[data-slot="sidebar-chat-summary"]')).toHaveLength(4);
 			expect(
 				Array.from(preview!.querySelectorAll('[data-slot="sidebar-chat-summary"]')).every(
 					(row) => row.getAttribute('data-layout') === layout,

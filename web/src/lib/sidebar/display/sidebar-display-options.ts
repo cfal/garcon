@@ -1,10 +1,10 @@
-import type {
-	LocalSettingsSnapshot,
-	SidebarInactivityDuration,
-	SidebarSortMode,
-} from '$lib/stores/local-settings.svelte';
+import type { SidebarInactivityDuration, SidebarSortMode } from '$lib/stores/local-settings.svelte';
 import type { ChatItemLayout } from '$lib/layout/chat-item-layout.js';
 import type { PinnedInsertPosition } from '$shared/settings';
+import {
+	DEFAULT_IDLE_DELEGATE_VISIBILITY,
+	type IdleDelegateVisibility,
+} from './sidebar-idle-delegated-chats';
 import { defaultSidebarGroupingFields, type SidebarGroupingSelection } from './sidebar-preferences';
 
 export interface SidebarDisplayOptions {
@@ -12,6 +12,7 @@ export interface SidebarDisplayOptions {
 	nestDelegatedChats: boolean;
 	separateArchivedBranches: boolean;
 	hideIdleDelegatedChats: boolean;
+	idleDelegateVisibility: IdleDelegateVisibility;
 	inactivityDuration: SidebarInactivityDuration;
 	groupNestedProjectPaths: boolean;
 	chatItemLayout: ChatItemLayout;
@@ -21,17 +22,33 @@ export interface SidebarDisplayOptions {
 	pinnedInsertPosition: PinnedInsertPosition;
 }
 
-export type SidebarDisplayPreferences = Pick<
-	LocalSettingsSnapshot,
-	| 'sidebarGroupingFields'
-	| 'sidebarNestDelegatedChats'
-	| 'sidebarSeparateArchivedBranches'
-	| 'sidebarHideIdleDelegatedChats'
-	| 'sidebarInactivityDuration'
-	| 'sidebarGroupNestedProjectPaths'
-	| 'sidebarChatItemLayout'
-	| 'sidebarShowProjectPath'
->;
+export interface SidebarDisplayPreferences {
+	sidebarGroupingFields: SidebarGroupingSelection[];
+	sidebarNestDelegatedChats: boolean;
+	sidebarSeparateArchivedBranches: boolean;
+	sidebarHideIdleDelegatedChats: boolean;
+	sidebarIdleDelegateVisibility: IdleDelegateVisibility;
+	sidebarInactivityDuration: SidebarInactivityDuration;
+	sidebarGroupNestedProjectPaths: boolean;
+	sidebarChatItemLayout: ChatItemLayout;
+	sidebarShowProjectPath: boolean;
+}
+
+export function pickSidebarDisplayPreferences(
+	settings: SidebarDisplayPreferences,
+): SidebarDisplayPreferences {
+	return {
+		sidebarGroupingFields: settings.sidebarGroupingFields,
+		sidebarNestDelegatedChats: settings.sidebarNestDelegatedChats,
+		sidebarSeparateArchivedBranches: settings.sidebarSeparateArchivedBranches,
+		sidebarHideIdleDelegatedChats: settings.sidebarHideIdleDelegatedChats,
+		sidebarIdleDelegateVisibility: settings.sidebarIdleDelegateVisibility,
+		sidebarInactivityDuration: settings.sidebarInactivityDuration,
+		sidebarGroupNestedProjectPaths: settings.sidebarGroupNestedProjectPaths,
+		sidebarChatItemLayout: settings.sidebarChatItemLayout,
+		sidebarShowProjectPath: settings.sidebarShowProjectPath,
+	};
+}
 
 export function defaultSidebarDisplayPreferences(): SidebarDisplayPreferences {
 	return {
@@ -39,6 +56,7 @@ export function defaultSidebarDisplayPreferences(): SidebarDisplayPreferences {
 		sidebarNestDelegatedChats: true,
 		sidebarSeparateArchivedBranches: false,
 		sidebarHideIdleDelegatedChats: true,
+		sidebarIdleDelegateVisibility: DEFAULT_IDLE_DELEGATE_VISIBILITY,
 		sidebarInactivityDuration: '3-days',
 		sidebarGroupNestedProjectPaths: false,
 		sidebarChatItemLayout: 'single-line',
@@ -55,6 +73,7 @@ export function sidebarDisplayOptions(
 		nestDelegatedChats: preferences.sidebarNestDelegatedChats,
 		separateArchivedBranches: preferences.sidebarSeparateArchivedBranches,
 		hideIdleDelegatedChats: preferences.sidebarHideIdleDelegatedChats,
+		idleDelegateVisibility: preferences.sidebarIdleDelegateVisibility,
 		inactivityDuration: preferences.sidebarInactivityDuration,
 		groupNestedProjectPaths: preferences.sidebarGroupNestedProjectPaths,
 		chatItemLayout: preferences.sidebarChatItemLayout,
