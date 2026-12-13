@@ -6,7 +6,7 @@ use garcon_contract::{
     script::{
         SCRIPT_MAX_CALLS, SCRIPT_MAX_EMITTED_BYTES, SCRIPT_MAX_STEP_BYTES, SCRIPT_MAX_VALUE_BYTES,
         ScriptProfile, ScriptReturn, ScriptStepReply, ScriptStepRequest, object_depth_is_valid,
-        script_fits_encoded,
+        script_encode_json, script_fits_encoded,
     },
 };
 use garcon_js::json::Opaque;
@@ -20,10 +20,7 @@ const MAX_SCRIPT_ERROR_BYTES: usize = 1024;
 pub struct InvalidScriptStep;
 
 fn encode(value: &impl Serialize) -> Result<Opaque, InvalidScriptStep> {
-    if !script_fits_encoded(value, SCRIPT_MAX_STEP_BYTES) {
-        return Err(InvalidScriptStep);
-    }
-    let json = serde_json::to_string(value).map_err(|_| InvalidScriptStep)?;
+    let json = script_encode_json(value, SCRIPT_MAX_STEP_BYTES).ok_or(InvalidScriptStep)?;
     Ok(Opaque::from_value(Value::String(json)))
 }
 
@@ -166,6 +163,28 @@ mod tests {
                 .unwrap(),
             reply
         );
+    }
+
+    #[test]
+    fn script_payload_limit_counts_opaque_json_bytes_including_utf8_and_escapes() {
+        let mut request = interactive();
+        request.source = "return \"sample\"\n".into();
+        let padding = SCRIPT_MAX_STEP_BYTES - serde_json::to_string(&request).unwrap().len();
+        request.source.push_str(&"\u{e9}".repeat(padding / 2));
+        if !padding.is_multiple_of(2) {
+            request.source.push('a');
+        }
+        let expected = serde_json::to_string(&request).unwrap();
+        assert_eq!(expected.len(), SCRIPT_MAX_STEP_BYTES);
+        let encoded = encode_request(&request).unwrap();
+        assert_eq!(encoded.as_str(), Some(expected.as_str()));
+        assert_eq!(decode_request(&encoded).unwrap(), request);
+
+        request.source.push('a');
+        let over = serde_json::to_string(&request).unwrap();
+        assert_eq!(over.len(), SCRIPT_MAX_STEP_BYTES + 1);
+        assert!(encode_request(&request).is_err());
+        assert!(decode_request(&Opaque::from_value(Value::String(over))).is_err());
     }
 
     #[test]

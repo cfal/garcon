@@ -4,7 +4,9 @@ use crate::workflows::driver::{
     evaluation::{LiveJob, LiveReply, evaluate_live},
     pass::{MAX_PREPARED_PER_PASS, live_domain},
 };
+use garcon_contract::workflows::WorkflowSeverity;
 use garcon_stores::workflows::records::ExtendBudgetRequest;
+use garcon_workflows::Domain;
 
 pub(super) fn parallel_writers(count: usize) -> String {
     format!(
@@ -22,6 +24,49 @@ const ENDLESS: &str = r#"
 return workflow { name = "Endless", inputs = {}, run = function()
   while true do end
 end }"#;
+
+#[test]
+fn changing_pinned_source_blocks_live_evaluation() {
+    let mut bundle = WorkflowBundle {
+        entry: "main.lua".into(),
+        semantics_version: WorkflowSemanticsVersion::V1,
+        files: BTreeMap::from([("main.lua".into(), ONE_AGENT.into())]),
+    };
+    let pinned_digest = bundle.digest();
+    bundle
+        .files
+        .insert("main.lua".into(), ONE_AGENT.replace("Draft.", "Changed."));
+    let changed_digest = bundle.digest();
+    for bundle_digest in [&pinned_digest, &changed_digest] {
+        let reply = evaluate_live(
+            LiveJob {
+                domain: Domain::Live {
+                    run_id: RUN.into(),
+                    launch_digest: "synthetic-launch".into(),
+                },
+                evaluator_version: bundle.semantics_version.as_str().into(),
+                version: 0,
+                bundle_digest: bundle_digest.clone(),
+                pinned_digest: pinned_digest.clone(),
+                bundle: bundle.clone(),
+                inputs: WorkflowData::new(),
+                operations: Vec::new(),
+                events: Vec::new(),
+            },
+            &Interrupt::new(),
+        );
+        let LiveReply::Blocked(diagnostic) = reply else {
+            panic!("expected a blocked evaluation, got {reply:?}");
+        };
+        assert_eq!(diagnostic.severity, WorkflowSeverity::Error);
+        assert_eq!(diagnostic.code, "workflow-run-blocked");
+        assert_eq!(
+            diagnostic.message,
+            "The stored workflow source does not match the run's pinned digest."
+        );
+        assert!(diagnostic.source.is_none());
+    }
+}
 
 #[test]
 fn a_frontier_wider_than_one_atomic_commit_blocks_without_partial_admission() {

@@ -92,25 +92,6 @@ impl Bundle {
         })
     }
 
-    pub fn capture_pinned(
-        source: &WorkflowBundle,
-        limits: &Limits,
-        pinned_digest: &str,
-    ) -> Result<Bundle, BundleRejected> {
-        let bundle = Bundle::capture(source, limits)?;
-        if bundle.digest != pinned_digest {
-            return Err(BundleRejected {
-                digest: bundle.digest,
-                diagnostics: vec![error(
-                    DiagnosticCode::BundleDigestMismatch,
-                    "The bundle bytes do not match the digest pinned by the run.",
-                    None,
-                )],
-            });
-        }
-        Ok(bundle)
-    }
-
     pub fn digest(&self) -> &str {
         &self.digest
     }

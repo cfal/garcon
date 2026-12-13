@@ -571,7 +571,7 @@ fn declarations_and_inputs_are_validated() {
 }
 
 #[test]
-fn bundles_are_bounded_and_pinned() {
+fn bundle_paths_reject_escape_and_case_aliases() {
     let mut files = BTreeMap::new();
     files.insert("main.lua".to_owned(), "return 1".to_owned());
     files.insert("Main.lua".to_owned(), "return 2".to_owned());
@@ -591,14 +591,6 @@ fn bundles_are_bounded_and_pinned() {
         .map(|d| d.code.as_str())
         .collect();
     assert_eq!(codes, ["bundle-invalid-path", "bundle-duplicate-path"]);
-
-    let source = bundle_of(&[("main.lua", "return 1")]);
-    let pinned = source.digest();
-    assert!(Bundle::capture_pinned(&source, &Limits::SERVER, &pinned).is_ok());
-    let changed = bundle_of(&[("main.lua", "return 2")]);
-    let rejected =
-        Bundle::capture_pinned(&changed, &Limits::SERVER, &pinned).expect_err("changed bytes");
-    assert_eq!(rejected.diagnostics[0].code, "bundle-digest-mismatch");
 }
 
 #[test]

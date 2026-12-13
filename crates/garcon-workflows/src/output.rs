@@ -1,5 +1,4 @@
-use std::io::{self, Write};
-
+use garcon_contract::script::script_fits_encoded;
 use serde_json::{Value, json};
 
 pub enum SuccessfulOutput<'a> {
@@ -25,23 +24,28 @@ impl SuccessfulOutput<'_> {
             Self::AgentWithChat { text, chat_id } => json!({ "text": text, "chat_id": chat_id }),
             Self::Shell(output) => json!({ "exit_code": 0, "output": output, "complete": true }),
         };
-        serde_json::to_writer(JsonBudget(max_bytes), &result).map_err(|_| TOO_LARGE)?;
+        if !script_fits_encoded(&result, max_bytes) {
+            return Err(TOO_LARGE);
+        }
         Ok(result)
     }
 }
 
-struct JsonBudget(usize);
+#[cfg(test)]
+mod tests {
+    use super::*;
 
-impl Write for JsonBudget {
-    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
-        self.0 = self
-            .0
-            .checked_sub(bytes.len())
-            .ok_or(io::ErrorKind::InvalidData)?;
-        Ok(bytes.len())
-    }
-
-    fn flush(&mut self) -> io::Result<()> {
-        Ok(())
+    #[test]
+    fn output_budget_includes_utf8_escaping_and_record_overhead() {
+        let text = "\u{e9}\n";
+        let max_bytes = "{\"text\":\"\u{e9}\\n\"}".len();
+        assert_eq!(
+            SuccessfulOutput::Agent(text).bounded_result(max_bytes),
+            Ok(json!({ "text": text }))
+        );
+        assert_eq!(
+            SuccessfulOutput::Agent(text).bounded_result(max_bytes - 1),
+            Err("The completed output exceeds the workflow result limit.")
+        );
     }
 }

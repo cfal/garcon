@@ -165,7 +165,7 @@ struct Op {
     source: Option<WorkflowSourceRef>,
     result: Option<Value>,
     checkpoint: Option<Checkpoint>,
-    items: Vec<(String, WorkflowData)>,
+    items: BTreeMap<String, WorkflowData>,
     closed: bool,
     delivery: Option<usize>,
 }
@@ -965,7 +965,7 @@ impl Engine {
             source,
             result: None,
             checkpoint: None,
-            items: Vec::new(),
+            items: BTreeMap::new(),
             closed: false,
             delivery,
         });
@@ -1872,11 +1872,7 @@ impl Engine {
             self.limits.max_value_bytes,
         )
         .map_err(|reason| Rejection::new(DiagnosticCode::ObservationRejected, reason))?;
-        if let Some((_, existing)) = self.ops[index]
-            .items
-            .iter()
-            .find(|(existing, _)| existing == key)
-        {
+        if let Some(existing) = self.ops[index].items.get(key) {
             if existing == data {
                 self.diagnose(warning(
                     DiagnosticCode::DuplicateSignal,
@@ -1921,7 +1917,7 @@ impl Engine {
         if !self.charge_trace(&record_value(data), key.len() + occurrence_id.len()) {
             return Ok(());
         }
-        self.ops[index].items.push((key.to_owned(), data.clone()));
+        self.ops[index].items.insert(key.to_owned(), data.clone());
         let parent = self.groups[group].parent;
         let sequence = self.groups[group].sequence;
         let parent_path = self.branches[parent].path.clone();

@@ -175,6 +175,64 @@ fn two_subscribers_and_two_items_make_four_child_operations_and_ignore_a_duplica
 }
 
 #[test]
+fn reverse_key_intake_preserves_delivery_and_join_order() {
+    let run = simulate(&request(
+        FAN_OUT,
+        json!({ "topic": "synthetic topic" }),
+        json!([
+            fixture(
+                &[],
+                "research",
+                1,
+                signal("finding", "F-9", finding("nine"))
+            ),
+            fixture(
+                &[],
+                "research",
+                1,
+                signal("finding", "F-7", finding("seven"))
+            ),
+            fixture(
+                &[],
+                "research",
+                1,
+                signal("finding", "F-9", finding("nine"))
+            ),
+            fixture(&AUDIT_7, "audit", 1, agent("A7")),
+            fixture(&VERIFY_7, "verify", 1, agent("V7")),
+            fixture(&VERIFY_9, "verify", 1, agent("V9")),
+            fixture(&AUDIT_9, "audit", 1, agent("A9")),
+            fixture(&[], "research", 1, agent("Research finished.")),
+            fixture(&[], "research", 1, close("finding")),
+        ]),
+    ));
+    assert_status(&run.response, WorkflowSimulationStatus::AwaitingFixture);
+    assert_eq!(codes(&run.response), ["duplicate-signal"]);
+    assert_eq!(
+        run.evaluation
+            .deliveries
+            .iter()
+            .map(|delivery| (delivery.item_key.as_str(), delivery.subscriber.as_str()))
+            .collect::<Vec<_>>(),
+        [
+            ("F-9", "audit"),
+            ("F-9", "verify"),
+            ("F-7", "audit"),
+            ("F-7", "verify")
+        ]
+    );
+    let summary = operation(&run.response, "sim/2");
+    assert_eq!(
+        summary.data["audited"],
+        json!([{ "key": "F-9", "value": "A9" }, { "key": "F-7", "value": "A7" }])
+    );
+    assert_eq!(
+        summary.data["verified"],
+        json!([{ "key": "F-9", "value": "V9" }, { "key": "F-7", "value": "V7" }])
+    );
+}
+
+#[test]
 fn the_same_key_with_different_data_is_a_conflict() {
     let run = simulate(&request(
         FAN_OUT,
