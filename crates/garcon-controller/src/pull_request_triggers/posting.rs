@@ -1,6 +1,6 @@
 use garcon_base::panic_containment::defer;
 use garcon_contract::{
-    gh::{GH_COMMENT_BODY_MAX_LENGTH, GhActorIdentity, PullRequestState},
+    gh::{GH_COMMENT_BODY_MAX_LENGTH, GhActorIdentity, PullRequestMarkedComment, PullRequestState},
     git_error::{GitServiceError, GitServiceErrorCode},
     pull_request_reviews::{
         PullRequestReviewPost, PullRequestReviewPostStatus as Status, parse_reviewed_commit,
@@ -32,6 +32,23 @@ fn post(status: Status, actor: &GhActorIdentity, message: Option<&str>) -> PullR
         abandoned_at: None,
         message: message.map(str::to_owned),
     }
+}
+
+fn marked_comment_url(
+    comments: &[PullRequestMarkedComment],
+    marker: &str,
+    actor: &GhActorIdentity,
+) -> Option<String> {
+    comments
+        .iter()
+        .find(|entry| {
+            entry.marker.eq_ignore_ascii_case(marker)
+                && entry
+                    .author
+                    .as_ref()
+                    .is_some_and(|author| author.id == actor.id)
+        })
+        .map(|entry| entry.comment.url.clone())
 }
 
 impl PullRequestTriggers {
@@ -76,15 +93,8 @@ impl PullRequestTriggers {
             let target = reviews
                 .workflow_review_target(&connection, number, stop)
                 .await?;
-            if let Some(found) = target.marked_comments.iter().find(|entry| {
-                entry.marker.eq_ignore_ascii_case(&marker)
-                    && entry
-                        .author
-                        .as_ref()
-                        .is_some_and(|author| author.id == actor.id)
-            }) {
-                self.record_posted(&work, actor, found.comment.url.clone())
-                    .await?;
+            if let Some(url) = marked_comment_url(&target.marked_comments, &marker, actor) {
+                self.record_posted(&work, actor, url).await?;
                 return Ok(false);
             }
             return Ok(true);
@@ -218,14 +228,8 @@ impl PullRequestTriggers {
             .await?;
             return Ok(false);
         }
-        if let Some(existing) = target.marked_comments.iter().find(|entry| {
-            entry.marker.eq_ignore_ascii_case(&marker)
-                && entry
-                    .author
-                    .as_ref()
-                    .is_some_and(|author| author.id == actor.id)
-        }) {
-            let posted = self.posted(actor, existing.comment.url.clone())?;
+        if let Some(url) = marked_comment_url(&target.marked_comments, &marker, actor) {
+            let posted = self.posted(actor, url)?;
             self.begin_post(&work, &generation, stop, posted).await?;
             return Ok(false);
         }

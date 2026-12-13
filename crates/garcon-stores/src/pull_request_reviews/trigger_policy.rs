@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::BTreeSet;
 
 use garcon_contract::{
     gh::{GhActorIdentity, PullRequestAuthorAssociation, PullRequestState, PullRequestSummary},
@@ -121,33 +121,28 @@ pub fn pull_request_trigger_inputs(
 pub(super) fn trigger_matches(
     filters: &PullRequestTriggerFilters,
     pulls: &[PullRequestSummary],
-) -> crate::error::StoreResult<(Vec<PullRequestTriggerMatch>, BTreeMap<u32, EligiblePull>)> {
+) -> crate::error::StoreResult<Vec<PullRequestTriggerMatch>> {
     if pulls.len() > MAX_TRIGGER_SCAN_PULLS {
         return Err(
             review_invalid("The scan exceeds the pull request trigger observation limit.").into(),
         );
     }
-    let mut seen = BTreeMap::new();
-    let mut preview = Vec::with_capacity(pulls.len());
-    let mut eligible = BTreeMap::new();
+    let mut seen = BTreeSet::new();
+    let mut matches = Vec::with_capacity(pulls.len());
     for summary in pulls {
         let event = EligiblePull::from_summary(summary).ok_or_else(|| {
             review_invalid("The scan contains an invalid pull request number or head.")
         })?;
-        if seen.insert(event.number, ()).is_some() {
+        if !seen.insert(event.number) {
             return Err(review_invalid("The scan contains a repeated pull request number.").into());
         }
-        let exclusion = exclude(filters, summary);
-        preview.push(PullRequestTriggerMatch {
+        matches.push(PullRequestTriggerMatch {
             number: event.number,
-            observed_head: event.head.clone(),
-            exclusion,
+            observed_head: event.head,
+            exclusion: exclude(filters, summary),
         });
-        if exclusion.is_none() {
-            eligible.insert(event.number, event);
-        }
     }
-    Ok((preview, eligible))
+    Ok(matches)
 }
 
 fn exclude(filters: &PullRequestTriggerFilters, pull: &PullRequestSummary) -> Option<Exclusion> {

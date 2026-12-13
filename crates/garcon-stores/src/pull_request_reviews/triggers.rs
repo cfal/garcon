@@ -107,7 +107,7 @@ impl PullRequestReviewStore {
         if snapshot.connection.scan.status != PullRequestReviewScanStatus::Ok {
             return Err(review_conflict("A successful pull request scan is required.").into());
         }
-        let (matching, _) = trigger_matches(&config.filters, &snapshot.pulls)?;
+        let matching = trigger_matches(&config.filters, &snapshot.pulls)?;
         Ok((snapshot.connection, matching))
     }
 
@@ -325,8 +325,12 @@ impl PullRequestReviewStore {
         {
             return Ok(None);
         }
-        let (_, eligible) = trigger_matches(&trigger.grant.config.filters, &snapshot.pulls)?;
-        if eligible.get(&claim.event.number) != Some(&claim.event) {
+        let matches = trigger_matches(&trigger.grant.config.filters, &snapshot.pulls)?;
+        if !matches.iter().any(|entry| {
+            entry.exclusion.is_none()
+                && entry.number == claim.event.number
+                && entry.observed_head == claim.event.head
+        }) {
             return Ok(None);
         }
         Ok(Some((trigger.grant, snapshot.connection)))
@@ -367,7 +371,7 @@ impl PullRequestReviewStore {
         }
         let now = parse_iso_timestamp(scanned_at)
             .ok_or_else(|| review_invalid("The scan timestamp is invalid."))?;
-        let (_, eligible) = trigger_matches(&grant.config.filters, &snapshot.pulls)?;
+        let matches = trigger_matches(&grant.config.filters, &snapshot.pulls)?;
         self.write(|db| {
             let (baseline, previous): (Option<Baseline>, Observations) = db.query_row(
                 "SELECT baseline_json, observations_json FROM pr_workflow_triggers WHERE id = ? AND generation = ? AND enabled = 1",
@@ -376,12 +380,16 @@ impl PullRequestReviewStore {
                     Ok((baseline, json_column(row, 1)?))
                 },
             )?;
-            let current: Observations = eligible.values().map(|event| {
-                let since = previous.get(&event.number)
-                    .filter(|seen| seen.head == event.head)
-                    .map_or(now, |seen| seen.since);
-                (event.number, Observation { head: event.head.clone(), since })
-            }).collect();
+            let current: Observations = matches
+                .into_iter()
+                .filter(|entry| entry.exclusion.is_none())
+                .map(|entry| {
+                    let since = previous.get(&entry.number)
+                        .filter(|seen| seen.head == entry.observed_head)
+                        .map_or(now, |seen| seen.since);
+                    (entry.number, Observation { head: entry.observed_head, since })
+                })
+                .collect();
             if let Some(baseline) = baseline {
                 if current != previous {
                     db.execute("UPDATE pr_workflow_triggers SET observations_json = ? WHERE id = ?", params![serde_json::to_string(&current)?, id])?;
@@ -425,8 +433,12 @@ impl PullRequestReviewStore {
                     }
                 }
             } else {
-                let baseline: Baseline = eligible.into_iter().map(|(number, event)| (number, event.head)).collect();
-                db.execute("UPDATE pr_workflow_triggers SET baseline_json = ?, observations_json = ? WHERE id = ?", params![serde_json::to_string(&baseline)?, serde_json::to_string(&current)?, id])?;
+                let observations = serde_json::to_string(&current)?;
+                let baseline: Baseline = current
+                    .into_iter()
+                    .map(|(number, observation)| (number, observation.head))
+                    .collect();
+                db.execute("UPDATE pr_workflow_triggers SET baseline_json = ?, observations_json = ? WHERE id = ?", params![serde_json::to_string(&baseline)?, observations, id])?;
             }
             Ok(None)
         })
@@ -480,6 +492,7 @@ fn assert_no_legacy_repository(
 mod tests {
     use super::*;
     use garcon_contract::{
+        error_codes::ErrorCode,
         gh::{PullRequestListResult, PullRequestRepository, PullRequestSummary},
         pull_request_trigger::PullRequestEventField,
     };
@@ -620,6 +633,56 @@ mod tests {
                 .settle_pull_request_claim(&claim, PullRequestClaimOutcome::Started("other".into()))
                 .is_err()
         );
+    }
+
+    #[test]
+    fn claim_recheck_validates_the_scan_tail_after_the_matching_head() {
+        let root = tempfile::tempdir().unwrap();
+        let store = PullRequestReviewStore::open(root.path()).unwrap();
+        let connection = connect(&store, vec![]);
+        store
+            .enable_pull_request_trigger(approve(&connection, config()), None)
+            .unwrap();
+        assert!(observe(&store, NOW + 1, list(vec![])).is_none());
+        let higher = pull(42, &"A".repeat(40));
+        let lower = pull(7, &"B".repeat(40));
+        let claim = observe(&store, NOW + 2, list(vec![higher, lower.clone()])).unwrap();
+        assert_eq!(claim.event.number, 7);
+        assert_eq!(claim.event.head, "b".repeat(40));
+        let (_, preview) = store.pull_request_trigger_preview(&config()).unwrap();
+        assert_eq!(
+            preview.iter().map(|entry| entry.number).collect::<Vec<_>>(),
+            [42, 7]
+        );
+        let scanned_at = garcon_js::clock::to_iso_string(NOW + 2).unwrap();
+        assert!(
+            store
+                .pull_request_claim_context(&claim, &scanned_at)
+                .unwrap()
+                .is_some()
+        );
+
+        for (offset, tail, message) in [
+            (3, pull(8, "invalid"), "invalid pull request number or head"),
+            (4, lower.clone(), "repeated pull request number"),
+        ] {
+            let scanned_at = store
+                .apply_browser_scan(
+                    connection.clone(),
+                    list(vec![lower.clone(), tail]),
+                    NOW + offset,
+                )
+                .unwrap()
+                .unwrap();
+            let error = store
+                .pull_request_claim_context(&claim, &scanned_at)
+                .unwrap_err();
+            assert_eq!(
+                error.domain_error().unwrap().code,
+                ErrorCode::PULL_REQUEST_REVIEW_VALIDATION_FAILED
+            );
+            assert!(error.to_string().contains(message));
+        }
     }
 
     #[test]
