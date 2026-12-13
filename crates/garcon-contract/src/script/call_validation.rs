@@ -12,8 +12,7 @@ use crate::{
         SCHEDULED_PROMPT_INTERVAL_MINUTES_MAX, SCHEDULED_PROMPT_INTERVAL_MINUTES_MIN,
         ScheduleForChatFirstRun,
     },
-    ticket_commands::{TicketReadPayload, parse_markup_ticket_mutation_payload},
-    ticket_query::{parse_ticket_history_query, parse_ticket_list_query, parse_ticket_read_query},
+    ticket_commands::parse_markup_ticket_mutation_payload,
     ticket_validation::ticket_ref,
     workspace_reads::LIST_CHATS_MAX_LIMIT,
 };
@@ -63,7 +62,8 @@ impl ScriptCall {
                     })
             }
             Self::TicketRead { reference, payload } => {
-                valid_ticket_reference(reference.as_deref()) && valid_ticket_read(payload)
+                valid_ticket_reference(reference.as_deref())
+                    && payload.reparse().is_ok_and(|parsed| &parsed == payload)
             }
         }
     }
@@ -132,15 +132,4 @@ fn valid_ticket_reference(reference: Option<&str>) -> bool {
     reference.is_none_or(|reference| {
         ticket_ref(&json!(reference)).is_ok_and(|parsed| parsed == reference)
     })
-}
-
-fn valid_ticket_read(payload: &TicketReadPayload) -> bool {
-    match payload {
-        TicketReadPayload::List { query } => serde_json::to_value(query)
-            .is_ok_and(|raw| parse_ticket_list_query(&raw).is_ok_and(|parsed| &parsed == query)),
-        TicketReadPayload::Read { query } => serde_json::to_value(query)
-            .is_ok_and(|raw| parse_ticket_read_query(&raw).is_ok_and(|parsed| &parsed == query)),
-        TicketReadPayload::History { query } => serde_json::to_value(query)
-            .is_ok_and(|raw| parse_ticket_history_query(&raw).is_ok_and(|parsed| &parsed == query)),
-    }
 }

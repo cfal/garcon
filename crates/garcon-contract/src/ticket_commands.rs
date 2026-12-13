@@ -1,8 +1,14 @@
+use std::error::Error;
+
 use garcon_js::OptionalNullable;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::{ticket_validation::*, tickets::*};
+use crate::{
+    ticket_query::{parse_ticket_history_query, parse_ticket_list_query, parse_ticket_read_query},
+    ticket_validation::*,
+    tickets::*,
+};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -140,6 +146,22 @@ pub enum TicketReadPayload {
     List { query: TicketListQuery },
     Read { query: TicketReadQuery },
     History { query: TicketHistoryQuery },
+}
+
+impl TicketReadPayload {
+    pub fn reparse(&self) -> Result<Self, Box<dyn Error>> {
+        Ok(match self {
+            Self::List { query } => Self::List {
+                query: parse_ticket_list_query(&serde_json::to_value(query)?)?,
+            },
+            Self::Read { query } => Self::Read {
+                query: parse_ticket_read_query(&serde_json::to_value(query)?)?,
+            },
+            Self::History { query } => Self::History {
+                query: parse_ticket_history_query(&serde_json::to_value(query)?)?,
+            },
+        })
+    }
 }
 
 macro_rules! ticket_actions {

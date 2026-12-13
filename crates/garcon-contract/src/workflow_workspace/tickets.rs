@@ -4,7 +4,6 @@ use serde_json::Value;
 use crate::{
     garcon_ticket_result::{TicketMutationReceipt, TicketResultData},
     ticket_commands::{TicketMutationPayload, TicketReadPayload, parse_ticket_mutation_payload},
-    ticket_query::{parse_ticket_history_query, parse_ticket_list_query, parse_ticket_read_query},
     tickets::{
         TicketActivity, TicketCollectionVersion, TicketDetail, TicketPage, TicketSequencePage,
     },
@@ -99,16 +98,7 @@ pub(super) fn read_action_id(payload: &TicketReadPayload) -> &'static str {
 }
 
 pub(super) fn valid_read(payload: &TicketReadPayload) -> bool {
-    match payload {
-        TicketReadPayload::List { query } => {
-            serde_json::to_value(query).is_ok_and(|value| parse_ticket_list_query(&value).is_ok())
-        }
-        TicketReadPayload::Read { query } => {
-            serde_json::to_value(query).is_ok_and(|value| parse_ticket_read_query(&value).is_ok())
-        }
-        TicketReadPayload::History { query } => serde_json::to_value(query)
-            .is_ok_and(|value| parse_ticket_history_query(&value).is_ok()),
-    }
+    payload.reparse().is_ok()
 }
 
 pub(super) fn mutation<'de, D: Deserializer<'de>>(
@@ -144,4 +134,46 @@ pub(super) fn accepts_mutation(
         && crate::garcon_command_results::is_command_uuid(&receipt.store_id)
         && !receipt.ticket_id.is_empty()
         && receipt.revision > 0
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use crate::{script::ScriptCall, ticket_validation::TicketValidationError};
+
+    use super::*;
+
+    #[test]
+    fn ticket_reads_keep_parse_success_distinct_from_canonical_script_input() {
+        for (action, query) in [
+            ("list", json!({})),
+            ("read", json!({ "ticketId": "G-1" })),
+            ("history", json!({ "ticketId": "G-1" })),
+        ] {
+            let payload: TicketReadPayload =
+                serde_json::from_value(json!({ "action": action, "query": query })).unwrap();
+            assert!(valid_read(&payload));
+            let normalized = payload.reparse().unwrap();
+            assert_ne!(payload, normalized);
+            let call = |payload| ScriptCall::TicketRead {
+                reference: None,
+                payload,
+            };
+            assert!(!call(payload).is_valid());
+            let call = call(normalized);
+            assert!(call.is_valid());
+            assert_eq!(call.function().lua_name(), action);
+            assert_eq!(
+                call.function().qualified_lua_name(),
+                format!("tickets.{action}")
+            );
+        }
+        let invalid: TicketReadPayload = serde_json::from_value(json!({
+            "action": "list", "query": { "beforeNumber": 1 },
+        }))
+        .unwrap();
+        assert!(!valid_read(&invalid));
+        assert!(invalid.reparse().unwrap_err().is::<TicketValidationError>());
+    }
 }
