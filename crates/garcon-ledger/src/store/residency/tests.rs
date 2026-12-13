@@ -360,6 +360,57 @@ fn an_invalid_chat_id_keeps_its_display_and_erased_identity() {
 }
 
 #[tokio::test]
+async fn a_refused_reservation_keeps_its_display_and_erased_identity() {
+    managed(async |_, store| {
+        let Err(invalid) = store.reserve_prospective_chat("not/a/directory").await else {
+            panic!("an unsafe directory name must not be reserved");
+        };
+        assert!(matches!(
+            invalid,
+            ProspectReservationError::InvalidDirectoryName(_)
+        ));
+        assert_eq!(
+            invalid.to_string(),
+            "Chat ID is not a safe ledger directory name"
+        );
+        let invalid: Box<dyn std::error::Error> = invalid.into();
+        assert!(matches!(
+            invalid.downcast_ref(),
+            Some(LedgerCodecError::Type(_))
+        ));
+
+        let _registered = store.register_chat_key("registered").unwrap();
+        let Err(registered) = store.reserve_prospective_chat("registered").await else {
+            panic!("a registered chat must not be reserved");
+        };
+        assert!(matches!(
+            registered,
+            ProspectReservationError::Admission(Admission::AlreadyRegistered)
+        ));
+        assert_eq!(
+            registered.to_string(),
+            "Chat already has a registered transcript ledger incarnation"
+        );
+        let registered: Box<dyn std::error::Error> = registered.into();
+        assert_eq!(
+            registered.downcast_ref(),
+            Some(&Admission::AlreadyRegistered)
+        );
+
+        let held = store.reserve_prospective_chat("held").await.unwrap();
+        let Err(busy) = store.reserve_prospective_chat("held").await else {
+            panic!("a held prospect must not be reserved twice");
+        };
+        assert!(matches!(
+            busy,
+            ProspectReservationError::Admission(Admission::CheckoutBusy)
+        ));
+        drop(held);
+    })
+    .await;
+}
+
+#[tokio::test]
 async fn a_read_fence_outranks_an_open_fence_when_probing() {
     managed(async |_, store| {
         let key = store.register_chat_key("target").unwrap();
