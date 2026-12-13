@@ -3,9 +3,10 @@ use crate::{remote_fault_test, support::remote_faults};
 use std::{cell::RefCell, collections::BTreeMap, net::SocketAddr, path::Path, rc::Rc};
 
 use garcon_agents_common::execution::runtime_events::AgentRuntimeEvent;
-use garcon_base::executor_connection_url::{create_executor_secret, executor_connection_url};
+use garcon_base::executor_secret::create_executor_secret;
 use garcon_contract::{
     chat_types::ChatMessage,
+    executor_connection_url::executor_connection_url,
     executors::{ExecutorBulkAvailability, ExecutorBulkStatus, ExecutorError},
 };
 use garcon_controller::{

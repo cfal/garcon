@@ -6,9 +6,10 @@ use crate::{
 };
 use std::{borrow::Cow, cell::Cell, fmt::Debug, path::Path};
 
-use garcon_base::{executor_connection_url::executor_connection_url, log::create_logger};
+use garcon_base::log::create_logger;
 use garcon_cases::{markers::expand_repeats, round_tripped};
 use garcon_contract::{
+    executor_connection_url::executor_connection_url,
     executors::{
         CreatedExecutor, LOCAL_EXECUTOR_ID, parse_create_executor_request,
         parse_update_executor_request,
@@ -854,6 +855,91 @@ async fn executor_routes_read_creations_and_updates_through_the_request_reader()
                 "{refusal}"
             );
             assert!(f.manager.config.list().is_empty());
+            f.dispose().await;
+        })
+        .await;
+}
+
+const INVALID_CONNECTION_URL: &str = "Invalid executor connection URL";
+const INVALID_CONNECTION_CREDENTIAL: &str = "Invalid executor connection credential";
+const TLS_REQUIRED: &str = "Executor connections require TLS unless no-TLS mode is explicit";
+const UNSPECIFIED_ADDRESS: &str = "Replace the unspecified address with a reachable hostname or IP";
+
+fn validation_failure(message: &str) -> (StatusCode, Value) {
+    (
+        StatusCode::BAD_REQUEST,
+        json!({ "success": false, "error": message, "errorCode": "VALIDATION_FAILED", "retryable": false }),
+    )
+}
+
+#[tokio::test]
+async fn executor_creations_and_updates_refuse_invalid_urls_as_validation_failures() {
+    LocalSet::new()
+        .run_until(async {
+            let f = Fixture::open().await;
+            let secret = "A".repeat(43);
+            for (body, message) in [
+                (
+                    json!({ "label": "Worker", "direction": "controller-connects", "connectionUrl": "not a url" }),
+                    INVALID_CONNECTION_URL,
+                ),
+                (
+                    json!({ "label": "Worker", "direction": "controller-connects", "connectionUrl": "wss://worker.invalid/executor#secret=short" }),
+                    INVALID_CONNECTION_CREDENTIAL,
+                ),
+                (
+                    json!({ "label": "Worker", "direction": "executor-connects", "advertisedUrl": "http://worker.invalid/executor" }),
+                    TLS_REQUIRED,
+                ),
+                (
+                    json!({ "label": "Worker", "direction": "executor-connects", "advertisedUrl": "wss://0.0.0.0:7400/executor" }),
+                    UNSPECIFIED_ADDRESS,
+                ),
+            ] {
+                assert_eq!(
+                    f.create(None, CONTROLLER, context(false), body.clone()).await,
+                    validation_failure(message),
+                    "{body}"
+                );
+            }
+            assert!(f.manager.config.list().is_empty());
+            let (status, created) = f
+                .create(None, CONTROLLER, context(false), input("Worker"))
+                .await;
+            assert_eq!(status, StatusCode::OK);
+            let id = created["id"].as_str().unwrap().to_owned();
+            let before = f.persisted(&id).await;
+            let routes = ExecutorManagementRoutes::new(f.manager.clone(), None, String::new());
+            let url = Url::parse(&format!("{CONTROLLER}{ROUTE}/{id}")).unwrap();
+            for (connection_url, message) in [
+                ("not a url".to_owned(), INVALID_CONNECTION_URL),
+                (
+                    format!("ws://worker.invalid:7400/executor#secret={secret}"),
+                    TLS_REQUIRED,
+                ),
+            ] {
+                let body = json!({ "connection": { "direction": "controller-connects", "connectionUrl": connection_url, "noTls": false } });
+                let reply = routes
+                    .handle(
+                        ExecutorManagementOperation::Update,
+                        body.clone(),
+                        &url,
+                        None,
+                        context(false),
+                    )
+                    .await
+                    .unwrap();
+                assert_eq!(
+                    (
+                        reply.status(),
+                        garcon_js::json::from_slice::<Value>(reply.body().as_deref().unwrap())
+                            .unwrap(),
+                    ),
+                    validation_failure(message),
+                    "{body}"
+                );
+            }
+            assert_eq!(f.persisted(&id).await, before);
             f.dispose().await;
         })
         .await;

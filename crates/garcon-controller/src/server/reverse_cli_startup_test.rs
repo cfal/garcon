@@ -1,6 +1,7 @@
 use std::{cell::Cell, path::Path, rc::Rc, time::Duration};
 
-use garcon_base::executor_connection_url::{create_executor_secret, executor_connection_url};
+use garcon_base::executor_secret::create_executor_secret;
+use garcon_contract::executor_connection_url::executor_connection_url;
 use garcon_js::json::Opaque;
 use garcon_link::{
     link_handshake::LinkRole,

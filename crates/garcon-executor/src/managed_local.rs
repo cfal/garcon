@@ -1,8 +1,10 @@
 use std::fs::File;
 use std::io::{self, ErrorKind, Read};
 
-use garcon_base::executor_connection_url::{ExecutorSocketUrlOptions, parse_executor_socket_url};
-use garcon_contract::executors::is_executor_secret;
+use garcon_contract::{
+    executor_connection_url::{ExecutorSocketUrlOptions, parse_executor_socket_url},
+    executors::is_executor_secret,
+};
 use garcon_interface::resources::ExecutorResult;
 use serde::Deserialize;
 use serde_json::Value;
@@ -143,7 +145,7 @@ fn wipe(bytes: &mut [u8]) {
 mod tests {
     use std::collections::VecDeque;
 
-    use garcon_base::executor_connection_url::create_executor_secret;
+    use garcon_base::executor_secret::create_executor_secret;
 
     use super::*;
 

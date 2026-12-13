@@ -4,7 +4,7 @@ pub mod detached_failures;
 pub mod errors;
 pub mod event_loop;
 pub mod event_loop_stalls;
-pub mod executor_connection_url;
+pub mod executor_secret;
 pub mod file_stat;
 pub mod http_body;
 pub mod http_error;

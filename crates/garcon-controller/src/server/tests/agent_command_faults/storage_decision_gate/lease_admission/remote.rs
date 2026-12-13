@@ -3,8 +3,10 @@ use std::{
     process::Stdio,
 };
 
-use garcon_base::executor_connection_url::{executor_connection_url, parse_connection_url};
-use garcon_contract::chat_types::ChatMessage;
+use garcon_contract::{
+    chat_types::ChatMessage,
+    executor_connection_url::{executor_connection_url, parse_connection_url},
+};
 use garcon_ledger::{
     codec::{StoredLedgerRow, decode_ledger_row},
     contracts::{LedgerPermissionLifecycle, RunOrigin},

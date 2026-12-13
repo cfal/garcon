@@ -5,12 +5,11 @@ use std::{
     time::{Duration, Instant},
 };
 
-use garcon_base::executor_connection_url::create_executor_secret;
-use garcon_base::subscription::Subscription;
 #[cfg(unix)]
 use garcon_base::workspace_lease::{
     AcquireWorkspaceLeaseError, WorkspaceLeaseOptions, acquire_workspace_lease,
 };
+use garcon_base::{executor_secret::create_executor_secret, subscription::Subscription};
 #[cfg(unix)]
 use garcon_contract::chat_modes::{PermissionMode, ThinkingMode};
 use garcon_contract::executors::LOCAL_EXECUTOR_ID;

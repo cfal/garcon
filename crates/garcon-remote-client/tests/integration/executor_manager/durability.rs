@@ -4,13 +4,13 @@ use base64::{Engine, prelude::BASE64_URL_SAFE_NO_PAD};
 use bytes::Bytes;
 use futures::{StreamExt, stream};
 use garcon_base::{
-    executor_connection_url::executor_connection_url,
     json_file_store::{
         WriteFileError,
         testing::{fail_directory_sync, hold_rename},
     },
     subscription::Subscription,
 };
+use garcon_contract::executor_connection_url::executor_connection_url;
 use garcon_link::{
     noise_ws::{NoiseClientOptions, NoiseConnection, NoiseMessage, connect_noise_web_socket},
     websocket_link::{EXECUTOR_NOISE_CONTEXT, LinkFailure},

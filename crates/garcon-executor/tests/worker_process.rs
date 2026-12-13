@@ -5,12 +5,12 @@ use std::{
 };
 
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
-use garcon_base::executor_connection_url::{create_executor_secret, parse_connection_url};
-use garcon_base::subscription::Subscription;
 use garcon_base::workspace_lease::{WorkspaceLeaseOptions, acquire_workspace_lease};
+use garcon_base::{executor_secret::create_executor_secret, subscription::Subscription};
 use garcon_cases::fixtures::write_executable;
 use garcon_contract::{
-    chat_modes::ThinkingMode, gh::GhMethod, git_execution::gh_operation_timeout_ms,
+    chat_modes::ThinkingMode, executor_connection_url::parse_connection_url, gh::GhMethod,
+    git_execution::gh_operation_timeout_ms,
 };
 use garcon_interface::services::AgentSingleQueryRequest;
 use garcon_js::json::Opaque;

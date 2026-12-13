@@ -7,17 +7,18 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use crate::persistence::{DetachedWrites, Persistence};
-use garcon_base::executor_connection_url::{
-    ExecutorSocketUrlOptions, create_executor_secret, executor_connection_url,
-    parse_connection_url, validate_executor_socket_url,
-};
 use garcon_base::{
+    executor_secret::create_executor_secret,
     json_file_store::{AtomicJsonWriter, JsonFileStore, ReadJsonStateError},
     keyed_lock::KeyedLock,
     private_file::assert_private_file,
 };
 use garcon_contract::{
     error_codes::ErrorCode,
+    executor_connection_url::{
+        ConnectionUrl, ExecutorSocketUrlOptions, executor_connection_url, parse_connection_url,
+        validate_executor_socket_url,
+    },
     executors::{
         ExecutorConnection, ExecutorConnectionTarget, ExecutorDirection, LOCAL_EXECUTOR_LABEL,
         is_executor_secret, is_remote_executor_id, parse_create_executor_request,
@@ -252,7 +253,7 @@ impl ExecutorConfigStore {
                     )
                 }
                 ExecutorConnectionTarget::ControllerConnects { connection_url } => {
-                    let parsed = parse_connection_url(&connection_url)?;
+                    let parsed = parse_connection_url_or_400(&connection_url)?;
                     let allow = parsed.socket_url.starts_with("wss:")
                         && request.allow_unverified_tls == Some(true);
                     let target_url = validate_socket(&parsed.socket_url, no_tls)?;
@@ -305,7 +306,7 @@ impl ExecutorConfigStore {
                 if change.connection_url.is_none() && change.direction != previous.connection.direction() {
                     return Err(DomainError::new_validation("Changing connection direction requires a connection URL").into());
                 }
-                let parsed = change.connection_url.as_deref().map(parse_connection_url).transpose()?;
+                let parsed = change.connection_url.as_deref().map(parse_connection_url_or_400).transpose()?;
                 let address = parsed.as_ref().map(|value| value.socket_url.as_str()).or_else(|| previous.connection.address())
                     .map(|value| validate_socket(value, change.no_tls)).transpose()?;
                 executor.connection = match change.direction {
@@ -410,6 +411,10 @@ fn unavailable() -> DomainError {
     )
 }
 
+fn parse_connection_url_or_400(value: &str) -> std::result::Result<ConnectionUrl, DomainError> {
+    parse_connection_url(value).map_err(|error| DomainError::new_validation(error.to_string()))
+}
+
 fn validate_socket(url: &str, no_tls: bool) -> std::result::Result<String, DomainError> {
     validate_executor_socket_url(
         url,
@@ -418,6 +423,7 @@ fn validate_socket(url: &str, no_tls: bool) -> std::result::Result<String, Domai
             allow_placeholder: false,
         },
     )
+    .map_err(|error| DomainError::new_validation(error.to_string()))
 }
 
 fn resolve_connection_url(

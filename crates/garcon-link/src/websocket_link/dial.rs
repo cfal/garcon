@@ -1,7 +1,7 @@
 use std::rc::Rc;
 use std::time::Duration;
 
-use garcon_base::executor_connection_url::{
+use garcon_contract::executor_connection_url::{
     ExecutorSocketUrlError, ExecutorSocketUrlOptions, parse_executor_socket_url,
 };
 use tokio::task::spawn_local;
