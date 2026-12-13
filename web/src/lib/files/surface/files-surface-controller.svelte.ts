@@ -1,4 +1,6 @@
 import { untrack } from 'svelte';
+import type { CanonicalFileIdentity } from '$shared/file-contracts';
+import type { FileTreeDirectoryTarget } from '$lib/files/tree/file-tree-navigation.js';
 import { effectiveExecutorId } from '$shared/executors';
 import { FileTreeStore } from '$lib/files/tree/file-tree.svelte.js';
 import { filePathRelativeToTreeRoot } from '$lib/files/tree/file-tree-path.js';
@@ -90,6 +92,27 @@ export class FilesSurfaceController implements PortableSingletonController {
 
 	refreshForExecutorChange(executorId: string): void {
 		if (this.tree.executorId === executorId) void this.tree.refresh();
+	}
+
+	openDirectory(identity: CanonicalFileIdentity): void {
+		const { executorId, canonicalFileRootPath, normalizedRelativePath } = identity;
+		if (!this.#filesAvailable(executorId)) return;
+		this.#pendingReveal = null;
+		const path = normalizedRelativePath
+			? `${canonicalFileRootPath.replace(/\/$/, '')}/${normalizedRelativePath}`
+			: canonicalFileRootPath;
+		const target: FileTreeDirectoryTarget = {
+			path,
+			label: path,
+			breadcrumbs: [],
+			reason: 'directory-link',
+		};
+		if (this.tree.executorId !== executorId || (!this.browsingExecutor && !this.canGoToChatProject)) {
+			this.#selectedExecutorId = executorId;
+			this.tree.browseExecutor(executorId, target);
+			return;
+		}
+		void this.tree.navigateTo(target);
 	}
 
 	revealFile(fileRootPath: string, relativePath: string, executorId?: string | null): void {

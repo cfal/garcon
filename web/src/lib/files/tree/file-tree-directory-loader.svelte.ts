@@ -128,7 +128,7 @@ export class FileTreeDirectoryLoader {
 		return Boolean(homeDirectory && this.currentDirectoryPath === homeDirectory.path);
 	}
 
-	browseExecutor(executorId: string): void {
+	browseExecutor(executorId: string, target?: FileTreeDirectoryTarget): void {
 		const directoryPath = this.retainedResponse?.directory.path ?? this.#projectPath ?? '';
 		this.#resetBrowsingState();
 		this.#executorId = executorId;
@@ -137,7 +137,7 @@ export class FileTreeDirectoryLoader {
 		this.#chatProjectBreadcrumbs = [];
 		this.#effectiveProjectKey = `executor:${executorId}`;
 		this.#projectRequestsAllowed = true;
-		void this.navigateTo({
+		void this.navigateTo(target ?? {
 			path: directoryPath,
 			label: directoryPath,
 			breadcrumbs: [],

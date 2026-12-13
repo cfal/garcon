@@ -740,6 +740,20 @@ describe('FileSessionRegistry', () => {
 		expect(harness.placementCalls[0]?.target).toBeUndefined();
 	});
 
+	it('keeps directory responses out of ordinary document opens and session restores', async () => {
+		const harness = createHarness();
+		for (const reason of ['user-open', 'responsive-restore'] as const) {
+			harness.resolveFileIdentity.mockResolvedValueOnce({
+				success: true,
+				identity: { ...identity('replaced.ts'), type: 'directory' },
+			});
+			await expect(harness.registry.open({ ...request('replaced.ts'), reason })).resolves.toBeNull();
+		}
+		expect(harness.onOpenError).toHaveBeenCalledTimes(2);
+		expect(harness.registry.sessionCount).toBe(0);
+		expect(harness.readText).not.toHaveBeenCalled();
+	});
+
 	it('reports identity failures without publishing a session', async () => {
 		const harness = createHarness();
 		const error = new Error('Not found');

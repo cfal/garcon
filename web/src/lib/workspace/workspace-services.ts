@@ -412,6 +412,7 @@ export function createWorkspaceServices(deps: WorkspaceRootDependencies): Worksp
 		gitBranchActions,
 	});
 
+	let linkGeneration = 0;
 	let visibleFileDocuments = new Set<string>();
 	const files: FileSessionRegistry = new FileSessionRegistry({
 		saveText: async (request, options) => {
@@ -469,8 +470,27 @@ export function createWorkspaceServices(deps: WorkspaceRootDependencies): Worksp
 				},
 			);
 		},
+		captureDirectoryOpen: (executorId) => {
+			const generation = ++linkGeneration;
+			const pathContext = deps.executors.pathContextKey(executorId);
+			const isCurrent = () => {
+				if (generation !== linkGeneration) return false;
+				if (
+					!deps.executors.filesAvailable(executorId) ||
+					deps.executors.pathContextKey(executorId) !== pathContext
+				) {
+					throw new Error(m.file_command_executor_unavailable());
+				}
+				return true;
+			};
+			return async (identity) => {
+				if (!isCurrent()) return;
+				await coordinator.openSingleton('files');
+				if (isCurrent()) singletonSurfaces.files().openDirectory(identity);
+			};
+		},
 		onOpenError: (request, error) => {
-			console.error('Failed to resolve file identity', error);
+			console.error('Failed to open path', error);
 			deps.notifications.error(
 				m.file_session_open_failed({
 					fileName: request.relativePath.split('/').pop() ?? request.relativePath,
@@ -581,6 +601,7 @@ export function createWorkspaceServices(deps: WorkspaceRootDependencies): Worksp
 		shortcuts,
 		commands,
 		destroy() {
+			linkGeneration++;
 			stopGitExecutorBinding();
 			windowDnd.endDrag();
 			unregisterWorkspaceInteraction();

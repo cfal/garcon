@@ -12,6 +12,7 @@ export type FileTreeDirectoryTargetReason =
 	| 'initial'
 	| 'executor-switch'
 	| 'directory-row'
+	| 'directory-link'
 	| 'parent-row'
 	| 'breadcrumb'
 	| 'home'
