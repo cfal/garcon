@@ -294,7 +294,7 @@ async fn open_managed_reply_fixture() -> Fixture {
     let db = PathBuf::from(&config(root.path()).workspace_dir)
         .join("transcript-ledgers")
         .join(CHAT)
-        .join("ledger.sqlite");
+        .join("ledger-v4.sqlite");
     let provider = Rc::new(Provider::default());
     let controller = start_managed_test_controller(root.path(), &provider).await;
     let surface = controller.chats();

@@ -191,16 +191,18 @@ source of truth, and this table must change in the same commit as they do.
 | Windows | `garcon-executor` | `--lib` | |
 | Windows | `garcon-executor` | `--test integration managed_local::` | 1 passed |
 | Windows | `garcon-ledger` | `--lib blocking_store::tests::` | 25 passed |
+| Windows | `garcon-ledger` | `--lib`, six exact migration barrier, WAL and recovery cases | 6 passed |
 | Windows | `garcon-runtime` | `--lib terminals::pty::thread_refusal_tests` | 6 passed |
 | Windows | `garcon-base` | `--lib path_boundary::windows_tests::` | 3 passed |
 | Windows | `garcon-base` | `--lib private_file::windows_tests::` | 5 passed |
 | Windows | `garcon-base` | `--lib json_file_store::tests::path_operations_match_the_javascript_path_helpers_for_joined_state_files --exact` | 1 passed |
 | Windows | `garcon-stores` | `--test integration state_file_paths::resolved_state_directories_join_state_files_like_the_javascript_path_helpers --exact` | 1 passed |
-| Windows | `garcon-ledger`, `garcon-stores`, `garcon-search` | `--lib read_only_windows` | 1 passed in each |
+| Windows | `garcon-ledger`, `garcon-stores`, `garcon-search` | `--lib read_only_windows` | 5 ledger, 1 store, 1 search |
 | Windows | `garcon-agent-direct` | `--lib append_repairs_a_read_only_windows_session` | 1 passed |
 | Windows | `garcon-base` | `--test integration errors_fs_interop::maps_win32_codes_to_buns_diagnostic_names --exact` | 1 passed |
 | Windows | `garcon-agent-codex` | `--lib code_mode_command_parser` | 28 passed |
 | Windows | `garcon-agent-codex` | `--test cases code_mode_command_parser` | 8 passed |
+| Windows | `garcon-agent-codex` | `--lib app_server::client::tests::reaper_observes_a_real_exit_or_reports_loss_on_a_live_child --exact` | 1 passed |
 | Windows | `garcon-cli` | `--lib config_directory_tests` | 1 passed |
 | Windows | `garcon-cli` | `--test integration ipc_teardown_descendants::` | 4 passed |
 | macOS ([rust-macos.yml](../../.github/workflows/rust-macos.yml)) | `garcon-ipc` | `--lib` | two named `unix::tests` cases pass |

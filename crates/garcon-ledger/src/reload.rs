@@ -216,7 +216,7 @@ impl TranscriptReloadService {
         let ledger = &self.options.ledger;
         let store = ledger.store();
         let pin = ledger
-            .probe_existing_pinned(key)
+            .probe_existing_writable_pinned(key)
             .await?
             .ok_or_else(session_not_found)?;
         signal.check()?;

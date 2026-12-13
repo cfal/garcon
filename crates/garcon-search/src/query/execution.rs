@@ -8,7 +8,7 @@ use garcon_contract::chat_search::{
 };
 use garcon_js::{Number, collation::Collation, is_safe_integer};
 use indexmap::IndexMap;
-use rusqlite::{Connection, OptionalExtension, params};
+use rusqlite::{CachedStatement, Connection, params};
 use serde::{Deserialize, Serialize, Serializer, ser::SerializeStruct};
 use thiserror::Error;
 
@@ -18,7 +18,7 @@ use super::{
     compile_structured_terms,
     snippet::snippet,
 };
-use crate::schema::read_counter;
+use crate::schema::{ChunkBodyDecoder, ChunkBodyError, read_counter};
 
 pub const SEARCH_QUERY_MATCH_ROW_LIMIT: usize = 10_000;
 
@@ -90,6 +90,8 @@ pub enum SearchError {
     Sql(#[from] rusqlite::Error),
     #[error(transparent)]
     Json(#[from] serde_json::Error),
+    #[error(transparent)]
+    ChunkBody(#[from] ChunkBodyError),
 }
 
 type Key = (String, String);
@@ -112,11 +114,24 @@ struct TermMatches {
     truncated: bool,
 }
 
-const READ_BODY: &str = "SELECT body FROM search_chunks WHERE id = ?";
+const READ_BODY: &str = "SELECT body_zstd FROM search_chunks WHERE id = ?";
+
+fn read_body(
+    statement: &mut CachedStatement<'_>,
+    decoder: &mut ChunkBodyDecoder,
+    id: i64,
+) -> Result<String, SearchError> {
+    let mut rows = statement.query([id])?;
+    let Some(row) = rows.next()? else {
+        return Ok(String::new());
+    };
+    Ok(decoder.decode_value(row.get_ref(0)?)?)
+}
 
 fn term_matches(
     db: &Connection,
     term: &CompiledSearchTerm<'_>,
+    decoder: &mut ChunkBodyDecoder,
 ) -> Result<TermMatches, SearchError> {
     let mut statement = db.prepare_cached(
         "SELECT chunks.id, chunks.chat_id, chunks.transcript_view_id, chunks.ordinal,
@@ -166,10 +181,7 @@ fn term_matches(
     let mut matches = IndexMap::<Key, TermMatch>::new();
     for (key, row) in rows {
         if let Some((literal, body)) = &mut verify {
-            let text = body
-                .query_row([row.id], |row| row.get::<_, String>(0))
-                .optional()?
-                .unwrap_or_default();
+            let text = read_body(body, decoder, row.id)?;
             if literal.first_span(&text).is_none() {
                 continue;
             }
@@ -248,6 +260,7 @@ fn hydrate(
     terms: &[CompiledSearchTerm<'_>],
     matches: &[TermMatches],
     snippet_limit: usize,
+    decoder: &mut ChunkBodyDecoder,
 ) -> Result<Vec<ChatSearchResult>, SearchError> {
     let mut statement = db.prepare_cached(READ_BODY)?;
     page.iter()
@@ -270,11 +283,8 @@ fn hydrate(
             }
             let snippets = best
                 .into_iter()
-                .map(|candidate| -> Result<_, rusqlite::Error> {
-                    let body = statement
-                        .query_row([candidate.id], |row| row.get::<_, String>(0))
-                        .optional()?
-                        .unwrap_or_default();
+                .map(|candidate| -> Result<_, SearchError> {
+                    let body = read_body(&mut statement, decoder, candidate.id)?;
                     Ok(ChatSearchSnippet {
                         ordinal: candidate.ordinal,
                         role: role(candidate.role),
@@ -305,6 +315,14 @@ pub fn search_transcript_index_v1(
     db: &Connection,
     options: SearchIndexOptions<'_>,
 ) -> Result<SearchIndexResult, SearchError> {
+    search_transcript_index_with(db, options, &mut ChunkBodyDecoder::default())
+}
+
+pub(crate) fn search_transcript_index_with(
+    db: &Connection,
+    options: SearchIndexOptions<'_>,
+    decoder: &mut ChunkBodyDecoder,
+) -> Result<SearchIndexResult, SearchError> {
     let maximum_snippets = CHAT_SEARCH_MAX_SNIPPETS_PER_CHAT as u64;
     let snippet_limit = clamp(options.snippet_limit, maximum_snippets, maximum_snippets) as usize;
     if options.mode == ChatSearchResultMode::Prefix {
@@ -317,7 +335,8 @@ pub fn search_transcript_index_v1(
     }
     let allowed = prepare_allowed(options.allowed_chats)?;
     stage_allowed(db, &allowed)?;
-    let mut index = index_status(db, allowed.len() as u64)?;
+    let snapshot = db.unchecked_transaction()?;
+    let mut index = index_status(&snapshot, allowed.len() as u64)?;
     let terms = compile_structured_terms(options.query)?;
     let maximum_limit = if options.mode == ChatSearchResultMode::Prefix {
         CHAT_SEARCH_MAX_PREFIX_SIZE
@@ -342,7 +361,7 @@ pub fn search_transcript_index_v1(
     } else {
         let matches = terms
             .iter()
-            .map(|term| term_matches(db, term))
+            .map(|term| term_matches(&snapshot, term, decoder))
             .collect::<Result<Vec<_>, _>>()?;
         let ordered = coverage(&matches, &allowed, options.order);
         page.total = ordered.len() as u64;
@@ -352,8 +371,16 @@ pub fn search_transcript_index_v1(
         page.has_more = next < page.total;
         page.next_offset = page.has_more.then_some(next);
         index.results_truncated = matches.iter().any(|matches| matches.truncated);
-        hydrate(db, &ordered[start..end], &terms, &matches, snippet_limit)?
+        hydrate(
+            &snapshot,
+            &ordered[start..end],
+            &terms,
+            &matches,
+            snippet_limit,
+            decoder,
+        )?
     };
+    snapshot.commit()?;
     Ok(SearchIndexResult {
         mode: options.mode,
         snippet_limit,

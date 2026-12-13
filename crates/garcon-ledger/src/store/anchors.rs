@@ -116,7 +116,7 @@ impl TranscriptLedgerStore {
                 precheck()?;
                 self.read(chat_id, |entry| {
                     assert_current(entry, view_id)?;
-                    read_anchor_batch(&entry.db, view_id, &input, progress, due)
+                    read_anchor_batch(entry.database(), view_id, &input, progress, due)
                 })
             },
             || {
@@ -146,7 +146,7 @@ impl TranscriptLedgerStore {
     ) -> LedgerResult<Option<u64>> {
         self.read(chat_id, |entry| {
             assert_current(entry, view_id)?;
-            find_ticket_outcome_ordinal(&entry.db, view_id.as_str(), request_ordinal)
+            find_ticket_outcome_ordinal(entry.database(), view_id.as_str(), request_ordinal)
         })
     }
 }

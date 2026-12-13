@@ -110,6 +110,7 @@ impl ExecutionRuntimeHandles {
             ledger: self.command_ledger.clone(),
             directory: self.directory.clone(),
             catalog: self.catalog.clone(),
+            endpoints: self.endpoints.clone(),
             transcripts: surface.transcripts.clone(),
             tags: chat_tags.clone(),
             new_id: new_id.clone(),

@@ -89,7 +89,7 @@ fn request(format: TranscriptExportFormat, last_ordinal: u64) -> TranscriptExpor
 
 async fn native_export(root: &Path) -> Vec<Vec<u8>> {
     let store = store(root);
-    let store_pin = store.pin_chat_for_test(CHAT).await.unwrap();
+    let store_pin = store.pin_existing_for_test(CHAT).await.unwrap();
     let watermark = store.high_watermark(CHAT).unwrap();
     let rendering = TranscriptRenderingWorker::new();
     let mut outputs = Vec::new();

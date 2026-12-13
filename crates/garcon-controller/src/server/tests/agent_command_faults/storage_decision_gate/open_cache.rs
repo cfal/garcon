@@ -234,8 +234,9 @@ fn public_create_trial<'a>(gate: &'a Gate<'_>, trial: TrialSpec) -> CellTrial<'a
             );
             let db =
                 Connection::open_with_flags(database, OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
+            garcon_ledger::ledger_inspection::attach_tail_rows(&db).unwrap();
             let count: i64 = db.query_row(
-                "SELECT count(*) FROM transcript_rows WHERE view_id = ?1 AND
+                "SELECT count(*) FROM ledger_rows WHERE view_id = ?1 AND
                  ((kind = 'user-input' AND client_message_id = ?2) OR (kind = 'session' AND ordinal = ?3))",
                 rusqlite::params![session_view.as_str(), request, i64::try_from(session_ordinal).unwrap()], |row| row.get(0),
             ).unwrap();
@@ -368,15 +369,16 @@ fn disk_current(database: &Path) -> (String, u64) {
 
 fn disk_stage(database: &Path, view: &TranscriptViewId) -> Option<(String, i64, i64)> {
     let db = Connection::open_with_flags(database, OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
-    db.query_row(
-        "SELECT status, content_start_ordinal,
-         (SELECT count(*) FROM transcript_rows WHERE view_id = ?1)
-         FROM transcript_views WHERE view_id = ?1",
-        [view.as_str()],
-        |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
-    )
-    .optional()
-    .unwrap()
+    let stage = db
+        .query_row(
+            "SELECT status, content_start_ordinal FROM transcript_views WHERE view_id = ?1",
+            [view.as_str()],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .optional()
+        .unwrap()?;
+    let rows = garcon_ledger::ledger_inspection::row_count(&db, view.as_str()).unwrap();
+    Some((stage.0, stage.1, rows))
 }
 
 async fn evict_under_pressure(gate: &Gate<'_>, victim: &LedgerKey, pressure: &LedgerKey) {

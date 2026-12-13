@@ -5,12 +5,12 @@ use crate::{
         LedgerNoticeDetail, LedgerRowData, LedgerRowDraft, TranscriptViewStatus, transcript_view_id,
     },
     errors::{LedgerError, safe_fence_diagnostic},
-    sqlite_operations::read_stored_row,
     store::{
         InitializeViewInput, LedgerPin, StageViewInput, TranscriptLedgerStore,
         TranscriptLedgerStoreOptions,
     },
 };
+use futures::TryStreamExt;
 use rusqlite::Connection;
 use serde_json::{Value, json};
 use tokio::task::LocalSet;
@@ -69,14 +69,10 @@ fn notices(count: usize, label: &str) -> Vec<LedgerRowDraft> {
 }
 
 fn row_count(root: &Path, view_id: &str) -> i64 {
-    Connection::open(root.join("ledger/ledger.sqlite"))
-        .unwrap()
-        .query_row(
-            "SELECT count(*) FROM transcript_rows WHERE view_id = ?",
-            [view_id],
-            |row| row.get(0),
-        )
-        .unwrap()
+    crate::ledger_v4::test_support::view_row_count(
+        &Connection::open(root.join("ledger/ledger-v4.sqlite")).unwrap(),
+        view_id,
+    )
 }
 
 async fn read_current(root: &Path) -> Value {
@@ -84,25 +80,15 @@ async fn read_current(root: &Path) -> Value {
     let pin = store.pin_chat_for_test("ledger").await.unwrap();
     let view = store.existing_current_view("ledger").unwrap().unwrap();
     let page = store.page("ledger", &view.view_id, 4, None).unwrap();
-    let db = Connection::open(root.join("ledger/ledger.sqlite")).unwrap();
-    let mut statement = db
-        .prepare(
-            "SELECT view_id, ordinal, kind, at, client_message_id, payload_json
-        FROM transcript_rows WHERE view_id = ? ORDER BY ordinal",
-        )
-        .unwrap();
-    let stored = statement
-        .query_map([view.view_id.as_str()], read_stored_row)
-        .unwrap()
-        .collect::<rusqlite::Result<Vec<_>>>()
-        .unwrap();
+    let db = Connection::open(root.join("ledger/ledger-v4.sqlite")).unwrap();
+    let stored = crate::ledger_v4::test_support::stored_rows(&db, view.view_id.as_str());
     drop(pin);
     store.close_for_test().await.unwrap();
     json!({"view": view, "page": page, "stored": stored})
 }
 
 fn view_count(root: &Path) -> i64 {
-    Connection::open(root.join("ledger/ledger.sqlite"))
+    Connection::open(root.join("ledger/ledger-v4.sqlite"))
         .unwrap()
         .query_row("SELECT count(*) FROM transcript_views", [], |row| {
             row.get(0)
@@ -121,11 +107,11 @@ async fn discarded_while_open(root: &Path, view_id: &str) {
 }
 
 #[tokio::test]
-async fn staging_batches_count_utf16_units_and_survive_connection_eviction() {
-    LocalSet::new().run_until(check_utf16_batches()).await;
+async fn staging_batches_respect_utf8_bytes_and_survive_connection_eviction() {
+    LocalSet::new().run_until(check_utf8_batches()).await;
 }
 
-async fn check_utf16_batches() {
+async fn check_utf8_batches() {
     let temp = tempfile::tempdir().unwrap();
     let root = temp.path();
     let store = store(root);
@@ -133,7 +119,13 @@ async fn check_utf16_batches() {
     let key = store.capture_chat_key("ledger").unwrap();
     let current = transcript_view_id("current").unwrap();
     let staging = transcript_view_id("staged").unwrap();
-    let rows = vec![notice(&"\u{754c}".repeat(400_000)); 8];
+    let mut rows = vec![notice(&"\u{754c}".repeat(400_000)); 4];
+    rows.extend([
+        notice(&"x".repeat(2_200_000)),
+        notice(&"y".repeat(2_200_000)),
+        notice(&"z".repeat(4_200_000)),
+        notice("last"),
+    ]);
     let mut stage = std::pin::pin!(store.stage_view_for_test(
         "ledger",
         StageViewInput {
@@ -146,8 +138,8 @@ async fn check_utf16_batches() {
     let pin = store.pin_chat_for_test("ledger").await.unwrap();
     assert_eq!(
         row_count(root, staging.as_str()),
-        6,
-        "the first batch crosses the cap in UTF-16 units, not UTF-8 bytes"
+        1,
+        "a second row would exceed the 2 MiB payload budget"
     );
     assert!(
         store
@@ -173,9 +165,18 @@ async fn check_utf16_batches() {
         .replace_managed_current_view(&mut staged, &pin)
         .unwrap();
     assert_eq!(promoted.status, TranscriptViewStatus::Current);
+    let watermark = store.high_watermark("ledger").unwrap();
+    assert_eq!(watermark.view_id, staging);
+    assert_eq!(watermark.ordinal, rows.len() as u64);
+    let pages = store
+        .row_pages_through("ledger", &watermark, 1, None)
+        .map_ok(|page| page.into_iter().map(|row| row.ordinal).collect::<Vec<_>>())
+        .try_collect::<Vec<_>>()
+        .await
+        .unwrap();
     assert_eq!(
-        store.page("ledger", &staging, 10, None).unwrap().rows.len(),
-        8
+        pages,
+        [vec![1, 2, 3], vec![4, 5], vec![6], vec![7], vec![8]]
     );
     assert!(matches!(
         store
@@ -327,7 +328,7 @@ async fn check_failed_promotion() {
         )
         .await
         .unwrap();
-    let db = Connection::open(root.join("ledger/ledger.sqlite")).unwrap();
+    let db = Connection::open(root.join("ledger/ledger-v4.sqlite")).unwrap();
     db.execute_batch(
         "CREATE TRIGGER reject_promotion BEFORE UPDATE OF status ON transcript_views
         WHEN new.view_id = 'staged' AND new.status = 'current'

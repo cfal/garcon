@@ -95,10 +95,12 @@ primary. Possession of the same secret alone cannot attach an old bulk socket
 to a replacement primary.
 
 Primary carries launches, Stop/abort, permissions, credentials, producer and
-terminal frames, small file identity/revision calls, and `git.getQuickSummary`.
-Bulk carries every other Git/GitHub method, file bodies, directory lists and
-directory creation, the complete history reader sequence, usage reports, and
-large-capable reverse CLI operations.
+terminal frames, browser tab events, controls and input, small file
+identity/revision calls, and `git.getQuickSummary`. Bulk carries every other
+Git/GitHub method, file bodies, directory lists and directory creation, the
+complete history reader sequence, usage reports, browser watches with their
+`browser-frame` notifications and browser automation (whose screenshots can
+be several MiB), and large-capable reverse CLI operations.
 The exhaustive routing policy is checked before dispatch on both peers. There
 is no size-triggered fallback to primary. Primary CLI context, turn receipts,
 Stop, and permission decisions have a 64 KiB encoded request/reply cap, as does
@@ -138,12 +140,14 @@ four messages for typed primary bulk-lifecycle controls. Refused lifecycle and
 producer/terminal offers do not close primary; the bounded lifecycle outbox
 retries on capacity progress. This is admission reservation, not packet preemption.
 Producer frames are admitted only while
-it holds under 4 MiB and 512 messages, and terminal output only while the
-socket is writable and it holds under 2 MiB and 256 messages, so neither can
-crowd out RPC replies. A terminal message split into delivery parts, such as an
-attachment's replay, is admitted whole or not at all: its first part needs a
-writable socket, every part must fit those bounds, and the rest drain in order
-behind it. Successful socket writes leave the queue immediately.
+it holds under 4 MiB and 512 messages, and terminal output and browser frames
+only while the socket is writable and it holds under 2 MiB and 256 messages,
+so neither can crowd out RPC replies. A terminal message split into delivery
+parts, such as an attachment's replay, is admitted whole or not at all: its
+first part needs a writable socket, every part must fit those bounds, and the
+rest drain in order behind it. A refused browser frame is not queued; the
+worker offers the tab's newest frame again later ([browser tabs](./browser.md)).
+Successful socket writes leave the queue immediately.
 The transport has no receipts, replay buffers, or resumption handshakes, and
 any connection loss retires the session. Producer notifications, launch
 outcomes, and journaled RPC replies resume across sessions one layer up; see

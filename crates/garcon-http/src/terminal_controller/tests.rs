@@ -308,6 +308,7 @@ impl ExecutionRuntimeApi for Runtime {
                 gh: false,
                 terminals: true,
                 directory_creation: false,
+                browser: false,
             },
         })
     }
@@ -354,6 +355,13 @@ impl ExecutionRuntimeApi for Runtime {
         _: Option<ExecutorCallOptions>,
     ) -> ExecutorResult<Rc<dyn ExecutionGhService>> {
         unreachable!("the controller titles do not run GitHub")
+    }
+
+    async fn get_browser_service(
+        &self,
+        _: Option<ExecutorCallOptions>,
+    ) -> ExecutorResult<Rc<dyn garcon_interface::browser::ExecutionBrowserService>> {
+        Err("unexpected browser service request".into())
     }
 
     async fn get_terminal_service(

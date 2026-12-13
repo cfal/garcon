@@ -106,12 +106,7 @@ async fn retries_keep_reporting_unconfirmed_directory_durability(method: Method)
             let workspace = tempfile::tempdir().unwrap();
             let directory = workspace.path().join("chat-canvases");
             let path = directory.join("board.json");
-            let open_store = || {
-                CanvasStore::new(
-                    &workspace.path().to_string_lossy(),
-                    Rc::new(ManualClock::new(0)),
-                )
-            };
+            let open_store = || CanvasStore::new(workspace.path(), Rc::new(ManualClock::new(0)));
             let store = open_store();
             let routes = create_canvas_routes(&store);
             let seed = json!({"title":"Synthetic board","nodes":[],"connections":[]});
@@ -189,10 +184,7 @@ async fn with_routes(test: impl AsyncFnOnce(&RouteMap<Route>)) {
     LocalSet::new()
         .run_until(async {
             let workspace = tempfile::tempdir().unwrap();
-            let store = CanvasStore::new(
-                &workspace.path().to_string_lossy(),
-                Rc::new(ManualClock::new(0)),
-            );
+            let store = CanvasStore::new(workspace.path(), Rc::new(ManualClock::new(0)));
             test(&create_canvas_routes(&store)).await;
             store.drain().await;
         })

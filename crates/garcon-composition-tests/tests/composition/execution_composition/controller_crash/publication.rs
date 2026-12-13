@@ -40,7 +40,7 @@ async fn check_publication(phase: &'static str, committed: bool) {
     model.configure(&workspace, CHAT, "local").await;
     let gate = CrashGate::new(
         &workspace,
-        &format!("workspace/transcript-ledgers/{CHAT}/ledger.sqlite"),
+        &format!("workspace/transcript-ledgers/{CHAT}/ledger-v4.sqlite"),
         phase,
     );
     let mut controller = workspace.start(Some(&gate)).await;
@@ -324,7 +324,7 @@ async fn a_session_row_can_commit_after_the_model_request_and_ahead_of_row_n() {
             model.configure(&workspace, CHAT, "local").await;
             let gate = CrashGate::new(
                 &workspace,
-                &format!("workspace/transcript-ledgers/{CHAT}/ledger.sqlite"),
+                &format!("workspace/transcript-ledgers/{CHAT}/ledger-v4.sqlite"),
                 "before-commit",
             );
             let mut controller = workspace.start(Some(&gate)).await;

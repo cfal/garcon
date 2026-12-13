@@ -57,12 +57,12 @@ async fn warm(
 }
 
 fn db_path(root: &Path, chat: &str) -> PathBuf {
-    root.join(chat).join("ledger.sqlite")
+    root.join(chat).join("ledger-v4.sqlite")
 }
 
 fn snapshot(root: &Path, chat: &str) -> Connection {
     let db = Connection::open(db_path(root, chat)).unwrap();
-    db.execute_batch("BEGIN; SELECT ordinal FROM transcript_rows")
+    db.execute_batch("BEGIN; SELECT id FROM transcript_rows")
         .unwrap();
     db
 }
@@ -583,7 +583,7 @@ async fn warm_appends_survive_concurrent_off_loop_header_reads() {
                             .unwrap();
                             for _ in 0..16 {
                                 db.query_row(
-                                    "SELECT max(ordinal) FROM transcript_rows",
+                                    "SELECT max(id & 4294967295) FROM transcript_rows",
                                     [],
                                     |_| Ok(()),
                                 )
@@ -651,7 +651,16 @@ async fn gate_stock_timeout_is_scoped_and_fast_fail_records_real_sqlite_entry() 
             assert_eq!(pragmas(&store, "a"), (5_000, 0));
             assert_eq!(pragmas(&store, "b"), (0, 0));
             drop((a, b));
+            let before = json!(recorder.sqlite_threads());
             store.evict_if_idle(&key).await.unwrap();
+            let after = json!(recorder.sqlite_threads());
+            for (entry, off_loop) in [("truncateCheckpoint", 1), ("passiveCheckpoint", 0)] {
+                for (thread, expected) in [("onLoop", 0), ("offLoop", off_loop)] {
+                    let count =
+                        |counts: &serde_json::Value| counts[entry][thread].as_u64().unwrap_or(0);
+                    assert_eq!(count(&after) - count(&before), expected, "{entry} {thread}");
+                }
+            }
             let reopened = store.probe_existing_pinned(&key).await.unwrap().unwrap();
             assert_eq!(pragmas(&store, "a"), (0, 0));
             let path = db_path(root.path(), "a");

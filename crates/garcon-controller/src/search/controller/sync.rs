@@ -683,7 +683,12 @@ fn search_failure_code(error: &(dyn Error + 'static)) -> String {
             cause
         };
     }
-    if let Some(code) = error_metadata(error).code.and_then(safe_code) {
+    let metadata = if error.is::<ProbeFailure>() {
+        garcon_ledger::errors::transcript_failure_metadata(error)
+    } else {
+        error_metadata(error)
+    };
+    if let Some(code) = metadata.code.and_then(safe_code) {
         return code.into();
     }
     safe_code(&error.to_string())

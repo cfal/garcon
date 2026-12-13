@@ -1,5 +1,9 @@
 import * as m from '$lib/paraglide/messages.js';
-import type { WorkspaceFiles, WorkspaceSingletons } from './workspace-resource-ports.js';
+import type {
+	WorkspaceBrowserTabs,
+	WorkspaceFiles,
+	WorkspaceSingletons,
+} from './workspace-resource-ports.js';
 import type { SurfaceDescriptor } from './surface-types.js';
 
 export interface SurfaceCloseGuardRequest {
@@ -103,12 +107,14 @@ export function disposeClosedSurface(
 	deps: Pick<SurfaceCloseDependencies, 'files' | 'singletons'> & {
 		clearAttachmentError(surfaceId: string): void;
 		onTerminalLauncherDismissed?(): void;
+		browserTabs?: Pick<WorkspaceBrowserTabs, 'release'>;
 	},
 	surface: SurfaceDescriptor,
 ): void | Promise<void> {
 	deps.clearAttachmentError(surface.id);
 	if (surface.type === 'file') return deps.files.destroy(surface.fileSessionId);
 	if (surface.type === 'terminal-launcher') deps.onTerminalLauncherDismissed?.();
+	if (surface.type === 'browser') deps.browserTabs?.release(surface);
 	if (surface.type === 'singleton') {
 		if (surface.kind === 'commit') deps.singletons.commitIfPresent()?.discardDrafts();
 		deps.singletons.disposeSurface(surface.kind);

@@ -13,10 +13,10 @@ use garcon_base::{
     private_file,
 };
 
-use crate::{fault_points, sqlite_operations::LedgerResult};
+use crate::{directories::is_chat_directory_name, fault_points, sqlite_operations::LedgerResult};
 
 use super::{
-    LOGGER, LedgerKey, TranscriptLedgerStore, is_chat_directory_name,
+    LOGGER, LedgerKey, TranscriptLedgerStore,
     residency::{CheckoutReason, checkout::CheckoutTakeFailure},
     validate_chat_directory_name,
 };
@@ -91,6 +91,7 @@ impl TranscriptLedgerStore {
         let opener = self.opener();
         let chat = key.chat_id().to_owned();
         validate_chat_directory_name(&chat)?;
+        self.release_legacy_upgrade(&chat).await;
         let root = PathBuf::from(&self.state.borrow().connections.root_directory);
         let ticket = self.begin_checkout(key, CheckoutReason::Delete)?;
         let (store, key) = (self.clone(), key.clone());
@@ -370,7 +371,7 @@ mod tests {
         fs::write(root.path().join("file"), "old").unwrap();
         let directory = root.path().join("directory");
         fs::create_dir(&directory).unwrap();
-        fs::write(directory.join("ledger.sqlite"), "old").unwrap();
+        fs::write(directory.join("ledger-v4.sqlite"), "old").unwrap();
         sweep_trash(root.path());
         assert!(!root.path().exists());
     }

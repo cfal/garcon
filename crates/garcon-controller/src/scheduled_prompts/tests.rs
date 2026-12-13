@@ -37,6 +37,9 @@ use garcon_interface::{integration::AgentIntegration, resources::ExecutorResult}
 use garcon_js::{OptionalNullable, clock::ManualClock, date_parse::date_parse};
 use garcon_remote_client::directory::{AgentDirectory, ExecutionIntegrationDirectory};
 use garcon_stores::{
+    api_providers::{
+        access::ApiProviderAccess, assignments::ApiProviderAssignmentStore, store::ApiProviderStore,
+    },
     preambles::store::PreambleStore,
     scheduled_prompts::store::{ScheduledPromptDomainError, next_run_at},
 };
@@ -165,10 +168,23 @@ async fn fixture() -> Fixture {
         ..Default::default()
     });
     let inspector = Rc::new(Inspector(Cell::new(0)));
+    let path = workspace.path().to_str().unwrap();
+    ApiProviderAssignmentStore::initialize_fresh_workspace(workspace.path())
+        .await
+        .unwrap();
+    let endpoints = Rc::new(ApiProviderEndpointResolver::new(
+        ApiProviderAccess::new(
+            ApiProviderStore::open(path, clock.clone()).await.unwrap(),
+            ApiProviderAssignmentStore::open(path).await.unwrap(),
+            Rc::new(|id| id == "local"),
+        ),
+        Rc::new(|_, _| vec![]),
+    ));
     let scheduled = Rc::new(ScheduledPrompts::initialize(ScheduledPromptDeps {
         workspace: workspace.path(),
         chats: registry(workspace.path()).await,
         directory: Rc::new(AgentDirectory::new(Rc::new(NoAgents))),
+        endpoints,
         inspect_project: inspector.clone(),
         preambles: PreambleStore::open(workspace.path().to_str().unwrap())
             .await

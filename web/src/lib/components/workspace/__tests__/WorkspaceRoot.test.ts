@@ -1,3 +1,4 @@
+import type { BrowserTabRegistry } from '$lib/browser/tabs/browser-tab-registry.svelte.js';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
 import { tick } from 'svelte';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -71,6 +72,17 @@ vi.mock('$lib/context', () => ({
 	getPullRequestReviews: () => ({ confirmServerInstance: vi.fn() }),
 	getSurfaceFrames: () => testContext.current?.surfaceFrames,
 	getTerminalRegistry: () => testContext.current?.terminals,
+	getBrowserTabs: () => ({
+		hosts: [],
+		hasRemoteHosts: false,
+		canCreate: () => false,
+		orderedTabs: [],
+		executorLabel: (executorId: string) => executorId,
+		tab: () => null,
+	}) satisfies Pick<
+		BrowserTabRegistry,
+		'hosts' | 'hasRemoteHosts' | 'canCreate' | 'orderedTabs' | 'executorLabel' | 'tab'
+	>,
 	getWorkspaceCoordinator: () => testContext.current?.workspace,
 	getWorkspaceHostGeometry: () => testContext.current?.hostGeometry,
 	getWorkspaceWindowDnd: () => testContext.current?.windowDnd,

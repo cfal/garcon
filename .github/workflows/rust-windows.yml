@@ -246,7 +246,21 @@ jobs:
         run: |
           set -o pipefail
           cargo test --locked -p garcon-ledger -p garcon-stores -p garcon-search --lib read_only_windows | tee "$RUNNER_TEMP/read-only-sqlite.log"
-          test "$(grep -c '^test result: ok\. 1 passed; 0 failed; 0 ignored;' "$RUNNER_TEMP/read-only-sqlite.log")" -eq 3
+          test "$(grep -c '^test result: ok\. 1 passed; 0 failed; 0 ignored;' "$RUNNER_TEMP/read-only-sqlite.log")" -eq 2
+          grep -q '^test result: ok\. 5 passed; 0 failed; 0 ignored;' "$RUNNER_TEMP/read-only-sqlite.log"
+
+      - name: Test ledger migration barriers and recovery
+        shell: bash
+        run: |
+          set -o pipefail
+          cargo test --locked -p garcon-ledger --lib -- --exact \
+            migration::files::hash_tests::windows_directory_barrier_only_accepts_approved_native_errors \
+            migration::tests::hardening::directory_barrier_accepts_the_real_windows_directory_flush \
+            migration::tests::hardening::unexplained_sidecars_at_the_final_name_keep_the_legacy_ledger_and_report_the_chat \
+            migration::tests::a_failed_legacy_unlink_leaves_a_writable_dual_file_chat_that_recovery_finishes \
+            migration::tests::a_held_legacy_reader_prevents_migration_until_all_wal_frames_can_be_checkpointed \
+            migration::tests::prepare_upgrades_both_legacy_schemas_with_commits_in_the_wal | tee "$RUNNER_TEMP/ledger-migration.log"
+          grep -q '^test result: ok\. 6 passed; 0 failed; 0 ignored;' "$RUNNER_TEMP/ledger-migration.log"
 
       - name: Test Direct session appends to read-only files
         shell: bash
@@ -270,6 +284,13 @@ jobs:
           grep -q '^test result: ok\. 28 passed; 0 failed; 0 ignored;' "$RUNNER_TEMP/code-mode-lib.log"
           cargo test --locked -p garcon-agent-codex --test cases code_mode_command_parser | tee "$RUNNER_TEMP/code-mode-cases.log"
           grep -q '^test result: ok\. 8 passed; 0 failed; 0 ignored;' "$RUNNER_TEMP/code-mode-cases.log"
+
+      - name: Test Codex app-server reap and observation loss
+        shell: bash
+        run: |
+          set -o pipefail
+          cargo test --locked -p garcon-agent-codex --lib app_server::client::tests::reaper_observes_a_real_exit_or_reports_loss_on_a_live_child -- --exact | tee "$RUNNER_TEMP/codex-app-server-reaper.log"
+          grep -q '^test result: ok\. 1 passed; 0 failed; 0 ignored;' "$RUNNER_TEMP/codex-app-server-reaper.log"
 
       - name: Test Windows CLI config directory discovery
         shell: bash

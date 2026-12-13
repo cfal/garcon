@@ -3,6 +3,7 @@ pub(crate) mod executor_responses;
 pub(crate) mod ipc_http;
 pub(crate) mod schedule_responses;
 
+mod browser;
 mod catalog;
 mod chat_commands;
 mod chat_metadata;
@@ -18,6 +19,7 @@ pub(crate) mod fake_runtime;
 
 use std::{future::Future, time::Duration};
 
+use garcon_contract::error_codes::ErrorCode;
 use garcon_contract::server_runtime::CLI_SERVER_INSTANCE_HEADER;
 use garcon_ipc::{Endpoint, Error as IpcError, Generation};
 use garcon_js::{Clock, SystemClock, date_parse::date_parse, json, string_to_number};
@@ -29,6 +31,7 @@ use crate::{
     abortable_delay::abortable_delay,
     errors::{CliError, CliErrorPhase, CliExitCode},
 };
+pub(crate) use browser::browser_response_error;
 use command_responses::submission_error;
 use discovery::{RuntimeConnection, runtime_name};
 
@@ -159,7 +162,7 @@ fn http_exit_code(phase: CliErrorPhase, status: u16, code: Option<&str>) -> CliE
     let input_status = status == 400
         && matches!(
             phase,
-            CatalogResolution | TitleUpdate | Export | HandoffArtifact | ChatSearch
+            CatalogResolution | TitleUpdate | Export | HandoffArtifact | ChatSearch | Browser
         );
     if phase != Schedules && (input_code || input_status) {
         CliExitCode::InvalidArguments
@@ -436,7 +439,8 @@ impl GarconClient {
             if error_code == Some("CLI_OUTCOME_UNKNOWN") {
                 return Err(transport_error(phase, message).into());
             }
-            let phase = if matches!(status, 401 | 403) {
+            let site_policy = error_code == Some(ErrorCode::BROWSER_SITE_DENIED.as_str());
+            let phase = if matches!(status, 401 | 403) && !site_policy {
                 CliErrorPhase::Authentication
             } else {
                 phase

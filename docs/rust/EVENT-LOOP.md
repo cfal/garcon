@@ -119,8 +119,10 @@ assumes managed residency.
 | --- | --- | --- |
 | Warm committed append or bounded read on an installed chat ledger | Inline call under a `LedgerPin` | Controller loop |
 | Cold open and probe, idle eviction, explicit close, trash deletion, `HandoffFull`, staging batches, abandoned-staging cleanup | Managed ledger lifecycle (`crates/garcon-ledger/src/blocking_store.rs`, `crates/garcon-ledger/src/store/residency.rs`) | Blocking pool, at most four ledger opens at once |
+| Legacy ledger migration build and verification | `LedgerMigration` (`crates/garcon-ledger/src/migration.rs`) | One `ledger-migration` thread, started only when a legacy ledger needs it and joined when its queue drains; its prepare and cutover file steps run on the blocking pool under the chat's `Migrate` checkout |
 | Background checkpoints | `PassiveCheckpoints` (`crates/garcon-ledger/src/store/passive_checkpoint.rs`) | Blocking pool, on a separate connection, at most two at once |
-| `last_run_outcome` | Read-only activity worker (`crates/garcon-ledger/src/store/activity.rs`) | Blocking pool, read-only connection, pages of 256 rows |
+| Idle maintenance of a ledger-v4 chat: sealing tail rows into zstd blocks, `incremental_vacuum`, and a best-effort WAL `TRUNCATE` | `maintain_if_idle` (`crates/garcon-ledger/src/store/maintenance.rs`), started by the idle-trim loop under a `Maintain` checkout | Blocking pool, on the checked-out writer, at most 8 blocks and 1,024 freed pages per step |
+| `last_run_outcome` | Read-only activity worker (`crates/garcon-ledger/src/store/activity.rs`) | Blocking pool, indexed marker lookup on v4, 256-row pages on legacy |
 | Handoff `rows_after` | `scan_rows_after` on the pinned warm connection | Loop, in bounded pages with a yield between pages |
 | Resend candidates and input composition | Connection-local resend cache (`crates/garcon-ledger/src/input_composition.rs`) | Loop on a cache hit; the exact SQL scan on a miss |
 | `tickets.sqlite` and pull-request reviews | Private SQLite worker (`crates/garcon-stores/src/private_sqlite/worker.rs`) on `OwnedWorker` (`crates/garcon-base/src/owned_worker.rs`) | One FIFO thread per database |
@@ -171,12 +173,28 @@ file handle across teardown or rename.
 There is one `ConnectionEntry` per chat incarnation: the store epoch, the chat
 ID and the chat's lifetime. A checkout takes it. The slot is marked exclusive
 before the loop yields, with a `CheckoutReason` of `EvictIdle`, `Close`,
-`Delete`, `HandoffFull` or `StageBatch`
+`Delete`, `HandoffFull`, `StageBatch`, `Maintain` or `Migrate`
 (`crates/garcon-ledger/src/store/residency/checkout.rs`). Admitted uses drain,
 then the writer itself moves to the blocking job, so no loop write and no second
-open runs on that chat while it is checked out. `HandoffFull` and `StageBatch`
-return the writer; `EvictIdle`, `Close` and `Delete` retire it. The off-loop job
-is never a second serving writer on a chat.
+open runs on that chat while it is checked out. `HandoffFull`, `StageBatch` and
+`Maintain` return the writer; `EvictIdle`, `Close` and `Delete` retire it.
+`Migrate` retires the cached connection, activity readers and passive
+checkpoints before preparation, cutover or dual-file recovery. The off-loop
+job is never a second serving writer on a chat.
+
+A `Maintain` checkout starts only for an idle ledger-v4 chat, with no pin and
+none pending, once both its last use and the drop of its last pin are at least
+five seconds old, whose tail holds a complete block (64 rows or 512 KiB) or
+whose freelist exceeds 64 pages, and which has no write fence, open failure or
+suspended maintenance. One predicate decides this for the maintenance
+candidate, the checkout and idle eviction. Every idle writer counts toward the
+cache size; eviction takes the oldest idle writer without due maintenance first
+and falls back to the oldest due one, whose figures a later cold open
+recomputes. The idle-trim loop rechecks cache pressure before every bounded
+maintenance step, so a maintenance backlog never postpones eviction, and a
+writer-returning checkout keeps the time the chat's last pin dropped. A step that rolls back cleanly, or that seals and frees nothing
+while still due, suspends maintenance for that writer instead of fencing the
+chat or retrying.
 
 ### Pragmas
 
@@ -186,13 +204,31 @@ is never a second serving writer on a chat.
   (`crates/garcon-ledger/src/connection_setup.rs`). The read-only activity
   connection keeps that wait; the background checkpoint connection uses
   `busy_timeout = 0`.
+- Before staging cleanup, a v4 cold open validates block coverage, the last
+  block's extent, hot-tail continuity and the current view's content boundary.
+  The tail count and byte sum also seed maintenance. When the legacy file
+  and a migration receipt remain, cold open verifies lookup facts and
+  provider activity for the entire current view, including later appends or
+  a replacement view. For the original view it also checks the migrated
+  prefix against the receipt. This runs before read or write admission,
+  without waiting for the background scan or for legacy deletion.
 - `configure_warm_writer` switches the installed warm writer to
   `busy_timeout = 0` and `wal_autocheckpoint = 0`. Automatic checkpoints, which
   measured 5 to 28 ms about every 168 rows, no longer run on the loop.
 - A checked-out writer keeps the warm settings, except that `HandoffFull` sets
-  `busy_timeout = 5000` around `PRAGMA wal_checkpoint(FULL)`. `HandoffFull` and
-  `StageBatch` both call `restore_checked_out_writer` before the writer returns,
-  whatever the outcome.
+  `busy_timeout = 5000` around `PRAGMA wal_checkpoint(FULL)` and `Maintain` sets
+  it around the seal and vacuum, then returns it to 0 for its WAL `TRUNCATE`.
+  `HandoffFull`, `StageBatch` and `Maintain` all call
+  `restore_checked_out_writer` before the writer returns, whatever the outcome.
+- Serving a legacy `ledger.sqlite` uses a read-only connection with the same
+  connection-local warm settings, no journal-mode change, no staging cleanup
+  and no checkpoint on close. Recovering a hot rollback journal or upgrading
+  version 1 or 2 indexes requires a short writable connection before serving
+  reads. Migration preparation can repair write
+  permissions and must checkpoint the legacy WAL before copying rows.
+  Handoff requests writable admission before closing its producer. This
+  migrates a legacy ledger first or, without an upgrade service, returns
+  `422 TRANSCRIPT_UNAVAILABLE` with cause `LegacyLedgerReadOnly`.
 
 Never raise the warm `busy_timeout` and never re-enable `wal_autocheckpoint` on
 an installed writer. Zero busy timeout bounds lock waits only, not disk I/O.
@@ -201,12 +237,18 @@ an installed writer. Zero busy timeout bounds lock waits only, not disk I/O.
 
 No transcript scan may walk the whole history on the serving loop.
 
-- `last_run_outcome` pages newest first in 256-row pages on the read-only
-  worker, against a fixed view and high watermark, and rechecks the incarnation
-  before returning. At most nine reads are admitted at once: one running and
-  eight queued.
+- `last_run_outcome` looks up the last indexed v4 activity marker or scans a
+  legacy ledger newest first in 256-row pages. Both use the read-only worker,
+  a fixed view and high watermark, and recheck the incarnation before returning.
+  At most nine reads are admitted at once: one running and eight queued.
+- Managed staging batches hold up to 500 rows or 2 MiB of UTF-8 payload.
+  Both staging and whole-view read pages admit a single over-budget row
+  alone so the next batch can make progress.
+- Bounded replay and stored-row pages check a sealed singleton's recorded
+  payload size before fetching the block. If it exceeds the remaining byte
+  budget of a nonempty page, the next page reads it instead.
 - The handoff boundary's `rows_after` runs on the pinned warm connection in
-  pages bounded by 1,000 rows or 4 MiB of payload
+  pages bounded by 1,000 rows or 4 MiB of UTF-8 payload
   (`crates/garcon-ledger/src/store/read_pages.rs`). Every row is decoded, the
   loop gets a turn between pages, and the incarnation and head are rechecked
   afterwards. A corrupt row still fails closed.
@@ -267,6 +309,29 @@ or 60 s intervals while lagged), and logs the recovery when
 the lag clears. Close keeps its best-effort `PASSIVE` checkpoint; an incomplete
 or failed one is diagnostic and never blocks close, delete or lease release.
 
+The serving writer sets no `journal_size_limit`. With a limit, the warm commit
+that restarts the WAL would also truncate the file on the loop, which measured
+over 50 ms for a large WAL. A WAL therefore keeps its largest size while the
+writer stays installed: a `PASSIVE` checkpoint copies frames but never shrinks
+the file. Space is reclaimed off the loop under an exclusive checkout. Idle
+eviction runs one `TRUNCATE` checkpoint with `busy_timeout = 0` in place of the
+close-time `PASSIVE` one, and empties the WAL even when another connection keeps
+the file open and so prevents SQLite from deleting it on close. The checkpoint
+reports busy when another connection holds the checkpoint lock for a competing
+checkpoint, holds the write lock (the checkpoint then runs as `PASSIVE` and
+still reports busy), or pins WAL frames as a reader, that is, holds a snapshot
+that still reads from the log; a snapshot taken after every frame was copied
+does not block it. A busy result is not a failure: the writer closes at once
+and the WAL keeps its size until a later eviction.
+
+A chat that stays installed reclaims its WAL in idle maintenance: after the
+seal and vacuum, a `Maintain` step whose WAL file exceeds 4 MiB runs the same
+`TRUNCATE` with `busy_timeout = 0` (`try_truncate_wal`), under the same busy
+rules, and a completed truncate resets the passive-checkpoint counters. The two
+truncates never overlap, because a chat is either checked out for maintenance
+or for eviction, and a chat evicted while its maintenance is due still gets the
+eviction truncate.
+
 ## Shutdown And Handle Custody
 
 The controller's close (`crates/garcon-controller/src/server/cleanup.rs`) runs
@@ -281,16 +346,30 @@ in this order:
 3. Drain and seal each store owner, wait for admitted HTTP workspace writes,
    close workspace features and tickets, and wait for every persistence owner
    and flush. The ticket worker joins its thread here.
-4. Finish ledger retirement. `LedgerRetirement`, installed when the ledger
-   opens, seals ledger admissions, seals and joins the activity readers and
-   background checkpoints, checks out and physically closes every writer off the
-   loop, joins the lifecycle tasks and waits for tracked trash removals. Closure
-   that cannot be proven is `LedgerNotDrained`.
-5. Release the `ControllerLease` last.
+4. Close the ledger migration, cancelling its queue and in-flight build and
+   joining its thread, then finish ledger retirement. `LedgerRetirement`,
+   installed when the ledger opens, seals ledger admissions, seals and joins
+   the activity readers and background checkpoints, checks out and physically
+   closes every writer off the loop, joins the lifecycle tasks and waits for
+   tracked trash removals. Closure that cannot be proven is
+   `LedgerNotDrained`.
+5. Finish search retirement. It closes the search index only after ledger
+   retirement has settled, including when a cancelled startup or a dropped
+   controller starts both retirements at once.
+6. Release the `ControllerLease` last.
 
 On `LedgerNotDrained` the lease is not released, and the ledger and the lease
-are retained until the process exits. An already-joined failed JSON or metadata
-flush does not hold the lease. A drain phase has a deadline, 3 s in production;
+are retained until the process exits. The derived search index follows the same
+rule through `SearchRetirement`, installed when the search controller is created
+and before its first initialization await: it waits for the search
+controller's jobs, which returns at once after disposal drained them, and then
+closes the search index, which waits for admitted deletions and filesystem work
+and joins every worker, before it lets go of its lease. Its close resumes a
+teardown that failed once; if a job outlives the drain deadline or the workers
+still cannot be proven stopped, shutdown returns `SearchIndexNotReleased` and
+retains the search controller and the lease until the process exits. A cancelled startup or a controller dropped without shutdown
+retires search the same way before the lease can be released. An
+already-joined failed JSON or metadata flush does not hold the lease. A drain phase has a deadline, 3 s in production;
 an expired deadline cancels queued lock waits, never persistence that owns the
 lock.
 

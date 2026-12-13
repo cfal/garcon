@@ -1,4 +1,3 @@
-import { Database } from 'bun:sqlite';
 import { isRecord } from '../../../contract/json.js';
 import type { ChatMessagesMessage, ChatOperationalNoticeMessage, ServerWsMessage } from '../../../contract/ws-events.js';
 import { access, readFile } from 'node:fs/promises';
@@ -35,6 +34,7 @@ import {
   type ScriptedClaudeTestEnvironment,
 } from '../../support/scripted-claude.js';
 import { droppedTranscriptSinkWarnings } from '../../support/transcript-sink-warnings.js';
+import { workspaceLedgerFile, readCurrentLedgerFile } from '../../support/ledger-v4.js';
 
 describe('scripted Claude interrupt lifecycle', () => {
   let environment: ScriptedClaudeTestEnvironment | undefined;
@@ -158,17 +158,8 @@ describe('scripted Claude interrupt lifecycle', () => {
       const chatId = fixture.newChatId();
       const cursor = client.markEvents();
       const rows = () => {
-        const database = new Database(join(dirs.workspace, 'transcript-ledgers', chatId, 'ledger.sqlite'), { readonly: true });
-        try {
-          return database.query<{ ordinal: number; kind: string; payload: string }, []>(`
-            SELECT r.ordinal, r.kind, r.payload_json AS payload
-            FROM transcript_rows r JOIN transcript_views v ON v.view_id = r.view_id
-            WHERE v.status = 'current'
-            ORDER BY r.ordinal
-          `).all();
-        } finally {
-          database.close();
-        }
+        return readCurrentLedgerFile(workspaceLedgerFile(dirs.workspace, chatId))
+          .map(row => ({ ordinal: row.ordinal, kind: row.kind, payload: row.payload_json }));
       };
       await client.startChat(liveClaudeStartRequest({
         chatId, command: 'Hold the first scripted output.', projectPath: executionDirs.project,

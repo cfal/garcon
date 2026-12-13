@@ -2,9 +2,10 @@ use std::collections::HashSet;
 
 use super::*;
 
-const MANAGEMENT_SECTIONS: [&str; 3] = [
+const MANAGEMENT_SECTIONS: [&str; 4] = [
     "Schedule management:",
     "Executor management:",
+    "Browser management:",
     "Ticket management:",
 ];
 

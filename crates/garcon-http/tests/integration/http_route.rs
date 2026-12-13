@@ -1112,9 +1112,7 @@ async fn native_routes_cover_the_original_inventory() {
     let edge_routes = LocalSet::new()
         .run_until(edge_routes("/fixture/build".into(), config.path()))
         .await;
-    let executors = ExecutorConfigStore::open(&config.path().to_string_lossy())
-        .await
-        .unwrap();
+    let executors = ExecutorConfigStore::open(config.path()).await.unwrap();
     let directory = config.path().to_str().unwrap();
     let registry = garcon_chats::store::ChatRegistry::open(config.path())
         .await
@@ -1336,6 +1334,15 @@ async fn native_routes_cover_the_original_inventory() {
                 "POST /api/v1/terminals",
                 "PATCH /api/v1/terminals",
                 "DELETE /api/v1/terminals",
+                "DELETE /api/v1/browser/tabs",
+                "GET /api/v1/browser/policy",
+                "GET /api/v1/browser/tabs",
+                "POST /api/v1/browser/tabs",
+                "POST /api/v1/browser/tabs/automate",
+                "POST /api/v1/browser/tabs/control",
+                "POST /api/v1/browser/tabs/dialog",
+                "POST /api/v1/browser/tabs/navigate",
+                "PUT /api/v1/browser/policy",
                 "GET /api/v1/scheduled-prompts",
                 "POST /api/v1/scheduled-prompts",
                 "PUT /api/v1/scheduled-prompts",

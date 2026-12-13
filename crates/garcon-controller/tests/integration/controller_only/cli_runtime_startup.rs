@@ -108,7 +108,7 @@ async fn startup_preserves_ledgers_if_the_chat_registry_is_missing_or_malformed(
         )
         .await
         .unwrap();
-        let path = ledgers.join(chat).join("ledger.sqlite");
+        let path = ledgers.join(chat).join("ledger-v4.sqlite");
         let before = fs::read(&path).unwrap();
         let output = failed_start(root.path(), 0).await;
         let stderr = String::from_utf8_lossy(&output.stderr);

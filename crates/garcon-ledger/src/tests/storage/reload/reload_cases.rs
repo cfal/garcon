@@ -400,7 +400,7 @@ async fn reopens_the_old_view_producer_when_reload_cutover_rolls_back() {
             let f = plain(root.path(), vec![]).await;
             let lease = f.ledger.open_producer(CHAT, "shell").unwrap();
             let before = f.store.current_rows(CHAT).unwrap();
-            let db = Connection::open(root.path().join(CHAT).join("ledger.sqlite")).unwrap();
+            let db = Connection::open(root.path().join(CHAT).join("ledger-v4.sqlite")).unwrap();
             db.execute_batch(
                 "
                 CREATE TRIGGER reject_demotion BEFORE UPDATE OF status ON transcript_views

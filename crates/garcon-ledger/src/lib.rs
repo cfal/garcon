@@ -1,6 +1,7 @@
 pub mod adoption;
 mod anchor_page;
 mod blocking_store;
+pub mod blocks;
 pub mod clear;
 pub mod codec;
 pub mod connection_entry;
@@ -17,6 +18,11 @@ mod garcon_command_request;
 pub mod imported_drafts;
 mod input_composition;
 pub mod input_submission;
+#[cfg(any(test, feature = "test-support"))]
+pub mod ledger_inspection;
+pub mod ledger_v4;
+pub mod legacy_reader;
+pub mod migration;
 mod native_activity_query;
 pub mod native_history_seed;
 mod off_loop_connection;

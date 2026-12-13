@@ -42,6 +42,7 @@ use garcon_interface::resources::ExecutorResult;
 use garcon_js::Clock;
 use garcon_remote_client::directory::AgentDirectory;
 use garcon_stores::{
+    api_providers::endpoint_resolver::{ApiProviderEndpointResolver, ModelSelectionInput},
     preambles::{
         matching::NewChatPreambleContext, selection::resolve_new_chat_preamble_selection,
         store::PreambleStore,
@@ -56,6 +57,7 @@ pub(crate) struct ScheduledPromptDeps<'a> {
     pub workspace: &'a Path,
     pub chats: Rc<ChatRegistry>,
     pub directory: Rc<AgentDirectory>,
+    pub endpoints: Rc<ApiProviderEndpointResolver>,
     pub inspect_project: Rc<dyn ScheduledProjectInspector>,
     pub preambles: Rc<PreambleStore>,
     pub commands: Rc<dyn ScheduledPromptCommands>,
@@ -75,7 +77,7 @@ pub(crate) struct ScheduledPrompts {
 impl ScheduledPrompts {
     pub(crate) fn initialize(deps: ScheduledPromptDeps<'_>) -> Self {
         let store = Rc::new(ScheduledPromptStore::new(
-            &deps.workspace.to_string_lossy(),
+            deps.workspace,
             ScheduledPromptStoreOptions {
                 retain_executor_references: Some(deps.retain_executor_references),
                 retain_provider_references: deps.retain_provider_references,
@@ -97,6 +99,7 @@ impl ScheduledPrompts {
             validation: Rc::new(Validation {
                 chats: deps.chats,
                 directory: deps.directory,
+                endpoints: deps.endpoints,
                 preambles: deps.preambles,
             }),
             inspect_project: deps.inspect_project,
@@ -187,6 +190,7 @@ impl AgentCommandScheduler for ScheduledAgentCommands {
 struct Validation {
     chats: Rc<ChatRegistry>,
     directory: Rc<AgentDirectory>,
+    endpoints: Rc<ApiProviderEndpointResolver>,
     preambles: Rc<PreambleStore>,
 }
 
@@ -250,12 +254,16 @@ impl ScheduledPromptValidation for Validation {
             Some(message) => {
                 Err(DomainError::new(ErrorCode::VALIDATION_FAILED, message, 422, false).into())
             }
-            None => Ok(
-                garcon_execution::session_settings_service::validate_selection_effort(
-                    &target.model,
-                    target.model_endpoint_id.as_deref(),
-                    target.thinking_mode,
-                )?,
+            None => garcon_execution::session_settings_service::validate_selection_effort(
+                &self.endpoints,
+                ModelSelectionInput {
+                    executor_id: target.executor_id.as_deref(),
+                    agent_id: Some(&target.agent_id),
+                    model: &target.model,
+                    api_provider_id: target.api_provider_id.as_deref(),
+                    model_endpoint_id: target.model_endpoint_id.as_deref(),
+                },
+                target.thinking_mode,
             ),
         }
     }

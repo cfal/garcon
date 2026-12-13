@@ -115,9 +115,10 @@ async fn reports_a_definitely_undelivered_permission_when_pinned_claim_restorati
             );
             assert!(f.provider.decisions.borrow().is_empty());
             let db = Connection::open_with_flags(&f.db, OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
+            garcon_ledger::ledger_inspection::attach_tail_rows(&db).unwrap();
             let permission_rows: String = db
                 .query_row(
-                    "SELECT group_concat(kind, ',') FROM (SELECT kind FROM transcript_rows
+                    "SELECT group_concat(kind, ',') FROM (SELECT kind FROM ledger_rows
                  WHERE view_id = ? AND kind LIKE 'permission-%' ORDER BY ordinal)",
                     [f.view.as_str()],
                     |row| row.get(0),
@@ -264,9 +265,10 @@ async fn closed_producer_settlement_does_not_reopen_or_append() {
             assert_eq!(after.closes_in_callback, before.closes_in_callback);
             assert_eq!(after.handle_drops_on_loop, before.handle_drops_on_loop);
             let db = Connection::open_with_flags(&f.db, OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
+            garcon_ledger::ledger_inspection::attach_tail_rows(&db).unwrap();
             let actual: i64 = db
                 .query_row(
-                    "SELECT max(ordinal) FROM transcript_rows WHERE view_id = ?",
+                    "SELECT max(ordinal) FROM ledger_rows WHERE view_id = ?",
                     [f.view.as_str()],
                     |row| row.get(0),
                 )
@@ -618,10 +620,9 @@ pub(super) async fn arm_local<'a>(
             let db =
                 Connection::open_with_flags(gate.database(&chat), OpenFlags::SQLITE_OPEN_READ_ONLY)
                     .unwrap();
+            garcon_ledger::ledger_inspection::attach_tail_rows(&db).unwrap();
             let mut statement = db
-                .prepare(
-                    "SELECT ordinal, kind FROM transcript_rows WHERE view_id = ? ORDER BY ordinal",
-                )
+                .prepare("SELECT ordinal, kind FROM ledger_rows WHERE view_id = ? ORDER BY ordinal")
                 .unwrap();
             let suffix = statement
                 .query_map([source.as_str()], |row| {
@@ -646,7 +647,7 @@ pub(super) async fn arm_local<'a>(
             assert!(next_ordinal < *resolved_ordinal && *resolved_ordinal < stopped_ordinal);
             let persisted_next: String = db
                 .query_row(
-                    "SELECT json_extract(payload_json, '$.value.content') FROM transcript_rows
+                    "SELECT json_extract(payload_json, '$.value.content') FROM ledger_rows
                      WHERE view_id = ? AND ordinal = ? AND kind = 'provider-row'",
                     (source.as_str(), i64::try_from(next_ordinal).unwrap()),
                     |row| row.get(0),
@@ -656,7 +657,7 @@ pub(super) async fn arm_local<'a>(
             let (outcome, origin): (String, String) = db
                 .query_row(
                     "SELECT json_extract(payload_json, '$.value.outcome'), json_extract(payload_json, '$.value.origin')
-                     FROM transcript_rows WHERE view_id = ? AND ordinal = ? AND kind = 'run-ended'",
+                     FROM ledger_rows WHERE view_id = ? AND ordinal = ? AND kind = 'run-ended'",
                     (source.as_str(), i64::try_from(stopped_ordinal).unwrap()),
                     |row| Ok((row.get(0)?, row.get(1)?)),
                 )
@@ -691,13 +692,14 @@ pub(super) async fn arm_local<'a>(
                 OpenFlags::SQLITE_OPEN_READ_ONLY,
             )
             .unwrap();
+            garcon_ledger::ledger_inspection::attach_tail_rows(&child_db).unwrap();
             let (first, head, count, session, terminal, ends): (i64, i64, i64, i64, i64, i64) = child_db
                 .query_row(
                     "SELECT min(ordinal), max(ordinal), count(*), max(CASE WHEN kind = 'session' THEN ordinal END),
                      max(CASE WHEN kind = 'run-ended' AND json_extract(payload_json, '$.value.outcome') = 'finished'
                      AND json_extract(payload_json, '$.value.origin') = 'provider'
                      THEN ordinal END), count(CASE WHEN kind = 'run-ended' THEN 1 END)
-                     FROM transcript_rows WHERE view_id = ?",
+                     FROM ledger_rows WHERE view_id = ?",
                     [child_view.view_id.as_str()],
                     |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?, row.get(5)?)),
                 )

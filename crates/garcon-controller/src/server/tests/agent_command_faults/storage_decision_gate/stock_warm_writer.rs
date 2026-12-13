@@ -173,9 +173,10 @@ async fn assert_write_fenced(gate: &Gate<'_>, chat: &str, view: &str, id: &str) 
 }
 
 fn assert_prefix(db: &Connection, view: &str) {
+    garcon_ledger::ledger_inspection::attach_tail_rows(db).unwrap();
     let seen: (i64, Option<i64>, Option<i64>) = db
         .query_row(
-            "SELECT count(*), min(ordinal), max(ordinal) FROM transcript_rows WHERE view_id = ?",
+            "SELECT count(*), min(ordinal), max(ordinal) FROM ledger_rows WHERE view_id = ?",
             [view],
             |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
         )

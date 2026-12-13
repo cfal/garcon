@@ -302,11 +302,11 @@ impl ApiProviderEndpointResolver {
         let (Some(profile), Some(endpoint)) = (profile.as_ref(), resolved) else {
             return Err(DomainError::new(ErrorCode::API_PROVIDER_UNAVAILABLE, "The previous provider is missing. Start a new chat to change its execution configuration.", 409, false).into());
         };
-        let model_id = raw_model_from_endpoint_option_value(&endpoint.id, input.model);
-        let model = endpoint
-            .models
-            .iter()
-            .find(|model| raw_model(model) == model_id);
+        let model = selected_model(endpoint, input.model);
+        let model_id = model.map_or_else(
+            || raw_model_from_endpoint_option_value(&endpoint.id, input.model),
+            raw_model,
+        );
         let local = is_local(profile, endpoint, model);
         if model.is_none() && !local {
             return Err(DomainError::new(ErrorCode::API_PROVIDER_UNAVAILABLE, "The previous model classification is unknown. Start a new chat to change its execution configuration.", 409, false).into());
@@ -420,7 +420,9 @@ fn selected_model<'a>(
     endpoint
         .models
         .iter()
-        .find(|model| model.value == selected || raw_model(model) == raw)
+        .find(|model| raw_model(model) == selected)
+        .or_else(|| endpoint.models.iter().find(|model| model.value == selected))
+        .or_else(|| endpoint.models.iter().find(|model| raw_model(model) == raw))
 }
 
 fn raw_model(model: &AgentModelOption) -> &str {

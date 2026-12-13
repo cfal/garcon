@@ -10,6 +10,123 @@ use super::*;
 use crate::server::{ControllerResources, bind_listener};
 
 #[tokio::test]
+async fn new_chat_schedule_rejects_persistent_for_a_literal_routed_model_without_saving() {
+    use super::http_runs::request_json_at;
+
+    LocalSet::new()
+        .run_until(async {
+            let f = Fixture::open_using(false, http_settings::persistent_provider()).await;
+            let route = "/scheduled-prompts";
+            let (status, before) = request_json_at(&f.controller, "GET", route, &Value::Null).await;
+            assert_eq!(status, 200, "{before}");
+            let fire_at = (SystemClock.now_ms().div_euclid(60_000) + 60) * 60_000;
+            let mut definition = json!({
+                "schedule":{"type":"once","runAtUtc":to_iso_string(fire_at).unwrap()},
+                "target":{
+                    "type":"new-chat","agentId":AGENT,"projectPath":f._root.path(),
+                    "model":http_settings::LITERAL_ASTRA,"apiProviderId":http_settings::PROFILE,
+                    "modelEndpointId":http_settings::ENDPOINT,"modelProtocol":"openai-compatible",
+                    "permissionMode":"default","thinkingMode":"persistent",
+                    "agentSettingsById":{(AGENT):settings()},"preambleChoice":{"mode":"defaults"},
+                },
+                "prompt":"Synthetic new chat schedule",
+            });
+            let create = |definition: &Value| json!({
+                "expectedRevision":before["revision"],"scheduledPrompt":definition,
+            });
+            let (status, rejected) = request_json_at(&f.controller, "POST", route, &create(&definition)).await;
+            assert_eq!(status, 422, "{rejected}");
+            assert_eq!(rejected["errorCode"], "VALIDATION_FAILED");
+            assert_eq!(
+                request_json_at(&f.controller, "GET", route, &Value::Null).await,
+                (200, before.clone())
+            );
+            definition["target"]["model"] = json!(http_settings::ASTRA_ALIAS);
+            let (status, saved) = request_json_at(&f.controller, "POST", route, &create(&definition)).await;
+            assert_eq!(status, 201, "{saved}");
+            assert_eq!(saved["scheduledPrompt"]["target"]["model"], http_settings::ASTRA_ALIAS);
+            let file = f._root.path().join("workspace/scheduled-prompts.json");
+            let saved_bytes = tokio::fs::read(&file).await.unwrap();
+            definition["target"]["model"] = json!(http_settings::LITERAL_ASTRA);
+            let (status, rejected) = request_json_at(&f.controller, "PUT", route, &json!({
+                "id":saved["scheduledPrompt"]["id"],"expectedRevision":saved["snapshot"]["revision"],
+                "scheduledPrompt":definition,
+            })).await;
+            assert_eq!(status, 422, "{rejected}");
+            assert_eq!(rejected["errorCode"], "VALIDATION_FAILED");
+            assert_eq!(
+                request_json_at(&f.controller, "GET", route, &Value::Null).await,
+                (200, saved["snapshot"].clone())
+            );
+            assert_eq!(tokio::fs::read(file).await.unwrap(), saved_bytes);
+            f.close().await;
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn existing_chat_schedule_rejects_incompatible_saved_effort_before_admitting_input() {
+    use garcon_base::domain_error::as_domain_error;
+    use garcon_chats::store::ChatRegistryPatch;
+    use garcon_contract::{chat_modes::ThinkingMode, error_codes::ErrorCode};
+    use garcon_execution::{
+        command_ledger::command_ledger_key,
+        scheduled_prompts::dispatcher::{ScheduledExistingChatInput, ScheduledPromptCommands},
+    };
+
+    LocalSet::new()
+        .run_until(async {
+            let f = Fixture::open_using(true, http_settings::persistent_provider()).await;
+            f.controller
+                .chats()
+                .registry()
+                .update_chat(
+                    CHAT,
+                    ChatRegistryPatch {
+                        thinking_mode: Some(ThinkingMode::Persistent),
+                        ..Default::default()
+                    },
+                )
+                .unwrap();
+            let before = f.rows(CHAT).unwrap();
+            let error = f
+                .controller
+                .chats()
+                .scheduled_prompt_commands()
+                .submit_scheduled_existing_chat(ScheduledExistingChatInput {
+                    chat_id: CHAT.into(),
+                    transcript_view_id: Some(f.view.to_string()),
+                    command: "Synthetic scheduled follow-up".into(),
+                    busy_behavior: ScheduledPromptBusyBehavior::Skip,
+                    expected_selection: None,
+                    client_request_id: "scheduled-persistent-request".into(),
+                    client_message_id: "scheduled-persistent-message".into(),
+                })
+                .await
+                .unwrap_err();
+            assert_eq!(
+                as_domain_error(error.as_ref()).unwrap().code,
+                ErrorCode::VALIDATION_FAILED
+            );
+            let ledger = &f.controller.chats().execution.runtime.command_ledger;
+            assert!(
+                ledger
+                    .get_record(&command_ledger_key(
+                        "agent-run",
+                        CHAT,
+                        "scheduled-persistent-request"
+                    ))
+                    .await
+                    .is_none()
+            );
+            assert_eq!(f.rows(CHAT).unwrap(), before);
+            assert!(f.provider.resumed.borrow().is_empty());
+            f.close().await;
+        })
+        .await;
+}
+
+#[tokio::test]
 async fn installs_terminal_consumers_before_scheduled_producers_start() {
     LocalSet::new()
         .run_until(async {

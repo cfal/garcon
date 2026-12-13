@@ -10,10 +10,15 @@ use garcon_contract::{
     execution_defaults::{is_permission_mode_supported, is_thinking_mode_supported},
     scheduled_prompts::NewChatScheduledPromptTarget,
 };
+use garcon_execution::session_settings_service::validate_selection_effort;
 use garcon_interface::resources::ExecutorResult;
 use garcon_remote_client::directory::AgentDirectory;
 use garcon_stores::{
-    api_providers::store::ApiProviderStore, pull_request_reviews::errors::review_invalid,
+    api_providers::{
+        endpoint_resolver::{ApiProviderEndpointResolver, ModelSelectionInput},
+        store::ApiProviderStore,
+    },
+    pull_request_reviews::errors::review_invalid,
 };
 
 pub trait ReviewRepositoryHost {
@@ -32,6 +37,7 @@ pub trait ReviewRepositoryHost {
 
 pub struct WorkspaceReviewHost {
     pub directory: Rc<AgentDirectory>,
+    pub endpoints: Rc<ApiProviderEndpointResolver>,
     pub chats: Rc<ChatRegistry>,
     pub providers: Option<Rc<ApiProviderStore>>,
 }
@@ -45,7 +51,17 @@ impl ReviewRepositoryHost for WorkspaceReviewHost {
             .get(&target.agent_id, executor)
             .ok_or_else(|| review_invalid(format!("Unsupported agent: {}", target.agent_id)))?;
         assert_mode_selection_supported(&target.agent_id, target, &integration.descriptor)?;
-        Ok(())
+        validate_selection_effort(
+            &self.endpoints,
+            ModelSelectionInput {
+                executor_id: executor,
+                agent_id: Some(&target.agent_id),
+                model: &target.model,
+                api_provider_id: target.api_provider_id.as_deref(),
+                model_endpoint_id: target.model_endpoint_id.as_deref(),
+            },
+            target.thinking_mode,
+        )
     }
 
     fn execution_policy(

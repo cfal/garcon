@@ -3,6 +3,7 @@ use std::{error::Error, rc::Rc};
 use indexmap::{IndexMap, IndexSet};
 use serde::Serialize;
 
+use garcon_chats::registry_contracts::ChatRegistryEntry;
 use garcon_contract::{
     agent_execution::{AgentAttachment, AgentEndpointSelection},
     agent_integration::AgentSettingsEnvelope,
@@ -19,6 +20,7 @@ use garcon_interface::{
     transcript::AgentNativeSessionRef,
 };
 use garcon_js::{Number, OptionalNullable, json::Opaque};
+use garcon_stores::api_providers::endpoint_resolver::ModelSelectionInput;
 use serde_json::Value;
 
 pub use crate::command_ledger::{NativeForkCleanup, StartedAgentSession};
@@ -246,6 +248,29 @@ impl Default for RunAgentTurnOptions {
 }
 
 impl RunAgentTurnOptions {
+    pub(crate) fn model_selection<'a>(
+        &'a self,
+        chat: &'a ChatRegistryEntry,
+    ) -> ModelSelectionInput<'a> {
+        fn selected<'a>(
+            option: &'a OptionalNullable<String>,
+            stored: Option<&'a str>,
+        ) -> Option<&'a str> {
+            if option.is_absent() {
+                stored
+            } else {
+                option.as_deref()
+            }
+        }
+        ModelSelectionInput {
+            executor_id: chat.executor_id.as_deref(),
+            agent_id: Some(&chat.agent_id),
+            model: self.model.as_deref().unwrap_or(&chat.model),
+            api_provider_id: selected(&self.api_provider_id, chat.api_provider_id.as_deref()),
+            model_endpoint_id: selected(&self.model_endpoint_id, chat.model_endpoint_id.as_deref()),
+        }
+    }
+
     pub(crate) fn identity(&self) -> TurnIdentity {
         TurnIdentity {
             turn_id: self.turn_id.clone(),

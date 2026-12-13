@@ -8,7 +8,7 @@ import { parseAddChatRowResponse, type AddChatRowRequest } from '../../../contra
 import { AssistantMessage, UserMessage } from '../../../contract/chat-types.js';
 import { withIntegrationFixture } from '../../support/integration-fixture.js';
 import { CURRENT_WORKSPACE_VERSION, LedgerFixture, decodeStoredLedgerRow, readLedgerSnapshot,
-  type LedgerRowDraft } from '../../support/ledger-fixture.js';
+  type LedgerRow, type LedgerRowDraft } from '../../support/ledger-fixture.js';
 import { transcriptLedgerPath } from '../../support/transcript-ledger-probe.js';
 
 const chatId = '1000000000000001';
@@ -50,7 +50,7 @@ test('V5 ledger fixture persists exact rows and rejects stale or partial appends
 
     const db = new Database(path, { readwrite: true });
     try {
-      expect(db.query('PRAGMA user_version').get()).toEqual({ user_version: 3 });
+      expect(db.query('PRAGMA user_version').get()).toEqual({ user_version: 4 });
       expect(db.query('PRAGMA journal_mode').get()).toEqual({ journal_mode: 'wal' });
       db.run('PRAGMA user_version = 999');
     } finally {
@@ -62,6 +62,50 @@ test('V5 ledger fixture persists exact rows and rejects stale or partial appends
     fixture.close();
     await rm(workspace, { recursive: true, force: true });
   }
+});
+
+const nativeAttachmentCases = new URL('../../../crates/garcon-http/tests/cases/json-boundary/cases.jsonl', import.meta.url);
+
+test('ledger reader restores single-copy attachments exactly as the native decoder does', async () => {
+  const cases = (await Bun.file(nativeAttachmentCases).text()).split('\n').filter(Boolean)
+    .map(line => JSON.parse(line) as { fn: string; result: { payload?: unknown; materialized?: unknown } })
+    .flatMap(({ fn, result }) => fn === 'stagedAttachmentBoundary' && typeof result.payload === 'string'
+      && typeof result.materialized === 'string' && !('attachments' in JSON.parse(result.payload).value)
+      ? [{ payload: result.payload, native: JSON.parse(result.materialized) as LedgerRow }]
+      : []);
+  expect(cases.length).toBeGreaterThan(0);
+  const stored = (native: LedgerRow, payload: string) => {
+    if (native.kind !== 'user-input') throw new Error(`Expected a native user-input row, got ${native.kind}`);
+    return { view_id: native.viewId, ordinal: native.ordinal, kind: native.kind, at: native.at,
+      client_message_id: native.detail.clientMessageId, payload_json: payload };
+  };
+  for (const { payload, native } of cases) {
+    const row = decodeStoredLedgerRow(stored(native, payload));
+    if (row.kind !== 'user-input' || native.kind !== 'user-input') throw new Error('Expected user-input rows');
+    expect(row.detail.attachments).toEqual(native.detail.attachments);
+  }
+
+  const { payload, native } = cases[0]!;
+  const withImages = (images: unknown) => {
+    const parsed = JSON.parse(payload) as { value: { message: Record<string, unknown> } };
+    if (images === undefined) delete parsed.value.message.images;
+    else parsed.value.message.images = images;
+    return stored(native, JSON.stringify(parsed));
+  };
+  for (const images of [
+    undefined, null, [], {}, ['data:image/png;base64,YQ=='], [{ name: 'a.png' }],
+    [{ data: '', name: 'a.png' }], [{ data: 7, name: 'a.png' }], [{ data: 'data:image/png;base64,YQ==', name: null }],
+    [{ data: 'data:image/png;base64,YQ==', name: 'a.png', mimeType: 7 }],
+    [{ data: 'data:image/png;base64,YQ==', name: 'a.png', mimeType: null }],
+    [{ data: 'data:image/png;base64,YQ==', name: 'a.png' }, { name: 'b.png' }],
+  ]) {
+    expect(() => decodeStoredLedgerRow(withImages(images))).toThrow('Stored input attachments are invalid');
+  }
+  const untyped = decodeStoredLedgerRow(withImages([{ data: 'data:;base64,YQ==', name: '', mimeType: '' }]));
+  if (untyped.kind !== 'user-input') throw new Error('Expected a user-input row');
+  expect(untyped.detail.attachments).toEqual([
+    { kind: 'image', data: 'data:;base64,YQ==', name: null, mimeType: 'application/octet-stream' },
+  ]);
 });
 
 test.skipIf(process.env.GARCON_TEST_CONTROLLER === 'original')('native server serves fixture rows and commits rows readable directly from SQLite', async () => {

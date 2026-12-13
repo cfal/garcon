@@ -9,6 +9,7 @@ import { LIVE_TURN_TIMEOUT_MS } from '../../support/live-agent.js';
 import { liveClaudeRunRequest, liveClaudeStartRequest } from '../../support/live-claude.js';
 import { createLiveClaudeProtocolProbe } from '../../support/live-claude-protocol-probe.js';
 import { startScriptedClaudeTestEnvironment } from '../../support/scripted-claude.js';
+import { workspaceLedgerFile } from '../../support/ledger-v4.js';
 
 const prompt = 'Synthetic Claude ledger input.';
 const steer = 'Synthetic Claude ledger steer.';
@@ -16,7 +17,7 @@ const command = 'printf %s CLAUDE_CTS_LEDGER_TOOL';
 const reply = 'CLAUDE_CTS_LEDGER_REPLY';
 
 function ledgerPath(fixture: IntegrationFixture, chatId: string): string {
-  return join(fixture.dirs.workspace, 'transcript-ledgers', chatId, 'ledger.sqlite');
+  return workspaceLedgerFile(fixture.dirs.workspace, chatId);
 }
 
 function value(row: ObservedLedgerRow): Record<string, unknown> {

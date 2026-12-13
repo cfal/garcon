@@ -886,3 +886,51 @@ async fn tlv5_chat_row_04_reload_interleaving_core_unit_01_holds_the_shared_muta
         })
         .await;
 }
+
+#[tokio::test]
+async fn reload_on_a_legacy_chat_waits_for_its_cutover_and_matches_a_native_reload() {
+    use super::migration_races::{convert_to_legacy, gated_migration, legacy_path, settle_pending};
+    LocalSet::new()
+        .run_until(async {
+            let native_root = tempfile::tempdir().unwrap();
+            let native = fixture(native_root.path(), REPLACEMENT).await;
+            native
+                .reload_with(TranscriptReloadOptions::default())
+                .await
+                .unwrap();
+            let expected = snapshot(&native.store).await;
+            native.pin.take();
+            native.ledger.drain_managed_for_shutdown().await.unwrap();
+
+            let root = tempfile::tempdir().unwrap();
+            let f = fixture(root.path(), REPLACEMENT).await;
+            f.pin.take();
+            convert_to_legacy(&f.store, CHAT).await;
+            let legacy = legacy_path(&f.store, CHAT);
+            let bytes = std::fs::read(&legacy).unwrap();
+            let (migration, gate) = gated_migration(&f.store);
+            let reload = {
+                let reload = f.reload.clone();
+                tokio::task::spawn_local(async move {
+                    reload
+                        .reload(CHAT, TranscriptReloadOptions::default())
+                        .await
+                })
+            };
+            gate.wait_reached().await;
+            settle_pending(&[&|| reload.is_finished()]).await;
+            assert_eq!(std::fs::read(&legacy).unwrap(), bytes);
+            gate.release.notify_one();
+            let view = timeout(Duration::from_secs(20), reload)
+                .await
+                .unwrap()
+                .unwrap()
+                .unwrap();
+            assert_eq!(view.view_id.as_str(), REPLACEMENT);
+            assert!(!legacy.exists());
+            assert_eq!(snapshot(&f.store).await, expected);
+            migration.close().await;
+            f.ledger.drain_managed_for_shutdown().await.unwrap();
+        })
+        .await;
+}

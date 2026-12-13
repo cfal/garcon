@@ -11,7 +11,7 @@ use std::{
     collections::HashMap,
     error::Error,
     future::Future,
-    path::PathBuf,
+    path::{Path, PathBuf},
     pin::Pin,
     rc::Rc,
     time::Duration,
@@ -23,11 +23,12 @@ use garcon_js::{Clock, SystemClock, json::Opaque};
 use indexmap::IndexMap;
 use serde_json::Value;
 use tokio::{sync::Mutex, time::Instant};
-use tokio_util::sync::CancellationToken;
+use tokio_util::{sync::CancellationToken, task::TaskTracker};
 
 use crate::{
     indexer::{IndexerSlot, indexer_slot},
     query_latency_stats::QueryLatencyStats,
+    schema::remove_search_database,
     worker_protocol::WorkerFailure,
     worker_supervisor::{WorkerError, WorkerSlotError},
 };
@@ -38,9 +39,14 @@ pub use status::{SearchStatusListener, TranscriptSearchResyncScope};
 
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
 const CLOSE_TIMEOUT: Duration = Duration::from_secs(5);
+const SEARCH_TEARDOWN_INCOMPLETE: &str = "SEARCH_TEARDOWN_INCOMPLETE";
 
 pub type SearchResult<T> = Result<T, SearchServiceError>;
 pub type ResyncHandler = Rc<dyn Fn() -> Pin<Box<dyn Future<Output = SearchResult<()>>>>>;
+
+#[derive(Debug, thiserror::Error)]
+#[error("{}", SEARCH_TEARDOWN_INCOMPLETE)]
+pub struct SearchTeardownIncomplete;
 
 #[derive(Debug, thiserror::Error)]
 pub enum SearchServiceError {
@@ -74,6 +80,19 @@ pub enum SearchServiceError {
     Source(Box<dyn Error>),
 }
 
+impl SearchServiceError {
+    fn failure_code(&self) -> Option<&str> {
+        match self {
+            Self::Failure(failure)
+            | Self::Worker(WorkerError::Failure(failure))
+            | Self::Slot(WorkerSlotError::Worker(WorkerError::Failure(failure))) => {
+                Some(&failure.code)
+            }
+            _ => None,
+        }
+    }
+}
+
 pub struct TranscriptSearchServiceOptions {
     pub workspace_directory: PathBuf,
     pub logger: Rc<dyn AgentLogger>,
@@ -88,8 +107,8 @@ pub struct TranscriptSearchService {
     reader_request_timeout: Duration,
     lifecycle: Mutex<()>,
     lifetime: RefCell<CancellationToken>,
+    sealed: CancellationToken,
     enabled: Cell<bool>,
-    closed: Cell<bool>,
     phase_override: Cell<Option<TranscriptSearchPhase>>,
     indexer: IndexerSlot,
     readers: readers::Readers,
@@ -98,6 +117,14 @@ pub struct TranscriptSearchService {
     latency: RefCell<QueryLatencyStats>,
     last_log: RefCell<HashMap<&'static str, Instant>>,
     resync_handler: RefCell<Option<ResyncHandler>>,
+    close_tasks: TaskTracker,
+    deletions: TaskTracker,
+    closing: RefCell<Option<CancellationToken>>,
+    torn_down: Cell<bool>,
+    filesystem: TaskTracker,
+    recreations: TaskTracker,
+    index_removal: fn(&Path) -> std::io::Result<()>,
+    recreation_pending: Cell<bool>,
 }
 
 impl TranscriptSearchService {
@@ -115,8 +142,8 @@ impl TranscriptSearchService {
             reader_request_timeout: options.reader_request_timeout.unwrap_or(REQUEST_TIMEOUT),
             lifecycle: Mutex::new(()),
             lifetime: RefCell::new(CancellationToken::new()),
+            sealed: CancellationToken::new(),
             enabled: Cell::new(false),
-            closed: Cell::new(false),
             phase_override: Cell::new(None),
             indexer: indexer_slot(),
             readers: readers::Readers::new(),
@@ -125,6 +152,14 @@ impl TranscriptSearchService {
             latency: RefCell::new(QueryLatencyStats::default()),
             last_log: RefCell::new(HashMap::new()),
             resync_handler: RefCell::new(None),
+            close_tasks: TaskTracker::new(),
+            deletions: TaskTracker::new(),
+            closing: RefCell::new(None),
+            torn_down: Cell::new(false),
+            filesystem: TaskTracker::new(),
+            recreations: TaskTracker::new(),
+            index_removal: remove_search_database,
+            recreation_pending: Cell::new(false),
         })
     }
 
@@ -137,7 +172,7 @@ impl TranscriptSearchService {
     }
 
     fn running(&self) -> bool {
-        self.enabled.get() && !self.closed.get()
+        self.enabled.get() && !self.sealed.is_cancelled()
     }
 
     fn lifecycle_token(&self) -> CancellationToken {

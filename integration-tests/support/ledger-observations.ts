@@ -1,4 +1,4 @@
-import { Database } from 'bun:sqlite';
+import { readCurrentLedgerFile } from './ledger-v4.js';
 
 export interface ObservedLedgerRow {
   readonly viewId: string;
@@ -9,15 +9,8 @@ export interface ObservedLedgerRow {
 }
 
 export function observeCurrentLedger(path: string): ObservedLedgerRow[] {
-  const database = new Database(path, { readonly: true });
-  try {
-    return database.query<ObservedLedgerRow, []>(`
-      SELECT r.view_id AS viewId, r.ordinal, r.kind, r.client_message_id AS clientMessageId, r.payload_json AS payload
-      FROM transcript_rows r JOIN transcript_views v ON v.view_id = r.view_id
-      WHERE v.status = 'current'
-      ORDER BY r.ordinal
-    `).all();
-  } finally {
-    database.close();
-  }
+  return readCurrentLedgerFile(path).map(row => ({
+    viewId: row.view_id, ordinal: row.ordinal, kind: row.kind,
+    clientMessageId: row.client_message_id, payload: row.payload_json,
+  }));
 }

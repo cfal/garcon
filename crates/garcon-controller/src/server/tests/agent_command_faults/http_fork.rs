@@ -5,6 +5,46 @@ use super::*;
 const TARGET: &str = "1111111111111112";
 const ABSENT: &str = "1111111111111113";
 
+#[tokio::test]
+async fn fork_run_rejects_persistent_for_a_literal_routed_model_before_adoption() {
+    use garcon_execution::command_ledger::command_ledger_key;
+
+    LocalSet::new()
+        .run_until(async {
+            let provider = http_settings::persistent_provider();
+            provider.forking_enabled.set(true);
+            let f = Fixture::open_using(true, provider).await;
+            f.remove_fixture_view(CHAT).await;
+            let mut input = fork_run_body();
+            input["thinkingMode"] = json!("persistent");
+            input["model"] = json!(http_settings::LITERAL_ASTRA);
+            input["apiProviderId"] = json!(http_settings::PROFILE);
+            input["modelEndpointId"] = json!(http_settings::ENDPOINT);
+            let (status, _, body) = f.http("POST", "fork-run", input).await;
+            assert_eq!(status, 422, "{body}");
+            assert_eq!(body["errorCode"], "VALIDATION_FAILED");
+            assert!(
+                body["error"]
+                    .as_str()
+                    .unwrap()
+                    .contains("Persistent reasoning requires")
+            );
+            let ledger = &f.controller.chats().execution.runtime.command_ledger;
+            assert!(
+                ledger
+                    .get_record(&command_ledger_key("fork-run", TARGET, "fork-run-request"))
+                    .await
+                    .is_none()
+            );
+            assert_not_created(&f);
+            f.assert_no_view(CHAT);
+            assert!(f.provider.forks.borrow().is_empty());
+            assert!(f.provider.validated_endpoints.borrow().is_empty());
+            f.close().await;
+        })
+        .await;
+}
+
 async fn with_source(check: impl AsyncFnOnce(&Fixture)) {
     LocalSet::new()
         .run_until(async {
@@ -240,7 +280,7 @@ async fn tlv5_fork_05_removes_the_seeded_child_when_activation_fails() {
                 if let RegistryEvent::ChatAdded(id) = event
                     && id.as_str() == TARGET
                 {
-                    assert!(target_directory.join("ledger.sqlite").is_file());
+                    assert!(target_directory.join("ledger-v4.sqlite").is_file());
                     assert_eq!(fixture_watermark(&store, TARGET).unwrap().ordinal, 1);
                     announced.set(true);
                 }

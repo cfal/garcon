@@ -5,10 +5,10 @@ use garcon_base::errors::DiagnosticError;
 use crate::{
     blocking_store::OpenFailure,
     connection_entry::ConnectionEntry,
-    errors::{LedgerCodecError, LedgerError},
+    errors::{LedgerCodecError, LedgerError, UndecodableLedgerRowError},
     sqlite_operations::{
-        LedgerResult, SqliteError, TransactionFailure, as_error, get_transaction_rollback_failure,
-        is_query_failure,
+        LedgerResult, QueryFailure, SqliteError, TransactionFailure, as_error,
+        get_transaction_rollback_failure, is_query_failure,
     },
 };
 
@@ -155,6 +155,15 @@ pub(crate) enum StagedWriteError {
     },
 }
 
+impl StagedWriteError {
+    pub(crate) fn same_cause(cause: OpenFailure) -> Self {
+        Self::Storage {
+            cause,
+            read: ReadFence::SameCause,
+        }
+    }
+}
+
 pub(crate) enum ReadFence<E> {
     None,
     SameCause,
@@ -222,6 +231,15 @@ impl LedgerFailureFences {
     }
 }
 
+pub(crate) fn compromises_storage(error: &(dyn Error + 'static)) -> bool {
+    if let Some(QueryFailure(cause)) = error.downcast_ref::<QueryFailure>() {
+        return compromises_storage(cause.as_ref());
+    }
+    is_sqlite_corruption_failure(error)
+        || get_transaction_rollback_failure(error).is_some()
+        || error.is::<UndecodableLedgerRowError>()
+}
+
 fn is_read_unsafe_failure(error: &(dyn Error + 'static)) -> bool {
     is_query_failure(error) || is_sqlite_corruption_failure(error)
 }
@@ -229,6 +247,9 @@ fn is_read_unsafe_failure(error: &(dyn Error + 'static)) -> bool {
 fn is_sqlite_corruption_failure(error: &(dyn Error + 'static)) -> bool {
     if let Some(error) = error.downcast_ref::<TransactionFailure>() {
         return is_sqlite_corruption_failure(error.cause.as_ref());
+    }
+    if let Some(QueryFailure(cause)) = error.downcast_ref::<QueryFailure>() {
+        return is_sqlite_corruption_failure(cause.as_ref());
     }
     error
         .downcast_ref::<SqliteError>()

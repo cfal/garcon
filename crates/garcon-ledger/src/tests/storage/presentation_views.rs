@@ -137,9 +137,9 @@ async fn a_stored_non_tool_use_permission_preserves_raw_page_and_replay_progress
         view.as_str(),
         &[notice("Before"), notice("placeholder"), notice("After")],
     ).await;
-    let writer = Connection::open(root.path().join("ledger/ledger.sqlite")).unwrap();
+    let writer = Connection::open(root.path().join("ledger/ledger-v4.sqlite")).unwrap();
     let payload = r#"{"providerMeta":null,"value":{"kind":"requested","incarnation":"11111111-1111-4111-8111-111111111111","requestedTool":{"type":"tool-result","timestamp":"2026-11-28T09:00:00.000Z","toolId":"synthetic-tool","content":"synthetic result"},"options":[{"id":"allow","label":"Allow"}]}}"#;
-    writer.execute("UPDATE transcript_rows SET kind = 'permission-requested', payload_json = ? WHERE ordinal = 2", [payload]).unwrap();
+    writer.execute("UPDATE transcript_rows SET kind = 'permission-requested', payload_json = ? WHERE (id & 4294967295) = 2", [payload]).unwrap();
 
     let raw = store.page("ledger", &view, 1, Some(3)).unwrap();
     assert_eq!(raw.view_id, view);

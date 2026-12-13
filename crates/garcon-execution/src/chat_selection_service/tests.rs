@@ -806,7 +806,7 @@ async fn reports_a_committed_selection_without_its_notice_as_a_typed_partial_fai
                 .path()
                 .join("ledger")
                 .join(CHAT)
-                .join("ledger.sqlite");
+                .join("ledger-v4.sqlite");
             let db = rusqlite::Connection::open(path).unwrap();
             db.execute_batch(
                 "CREATE TRIGGER fixture_refuse_notice BEFORE INSERT ON transcript_rows

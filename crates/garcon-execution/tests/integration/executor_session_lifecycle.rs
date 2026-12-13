@@ -280,7 +280,7 @@ async fn executor_loss_closes_every_producer_even_when_one_chat_cannot_commit_it
                 sessions.mark_launch_dispatched(chat, &run);
             }
             let db =
-                rusqlite::Connection::open(root.path().join(FAILED).join("ledger.sqlite")).unwrap();
+                rusqlite::Connection::open(root.path().join(FAILED).join("ledger-v4.sqlite")).unwrap();
             db.execute_batch(
                 "CREATE TRIGGER fail_terminal BEFORE INSERT ON transcript_rows
             WHEN NEW.kind = 'run-ended' BEGIN SELECT RAISE(FAIL, 'synthetic failure'); END",

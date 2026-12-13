@@ -8,6 +8,7 @@ import type { JsonValue } from '../../../contract/json.js';
 import { LedgerFixture } from '../../support/ledger-fixture.js';
 import { withIntegrationFixture } from '../../support/integration-fixture.js';
 import { rejectionOf } from '../../support/promise-assertions.js';
+import { workspaceLedgerFile } from '../../support/ledger-v4.js';
 
 test('read-fenced activity cannot block mandatory run settlement or leak admission', async () => {
   await withIntegrationFixture('activity-read-fence', async fixture => {
@@ -18,7 +19,7 @@ test('read-fenced activity cannot block mandatory run settlement or leak admissi
       agent: fixture.directAgents.anthropic,
     });
     await held.received;
-    const db = new Database(join(fixture.dirs.workspace, 'transcript-ledgers', chatId, 'ledger.sqlite'));
+    const db = new Database(workspaceLedgerFile(fixture.dirs.workspace, chatId));
     try {
       db.exec("UPDATE transcript_rows SET payload_json = 'invalid' WHERE kind = 'user-input'");
     } finally {

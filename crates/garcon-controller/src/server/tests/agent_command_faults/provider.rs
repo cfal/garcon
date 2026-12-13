@@ -134,11 +134,19 @@ impl Local {
                     PermissionMode::Default,
                     PermissionMode::ManualBypass,
                 ],
-                supported_thinking_modes: vec![
+                supported_thinking_modes: [
                     ThinkingMode::None,
                     ThinkingMode::Medium,
                     ThinkingMode::Ultra,
-                ],
+                ]
+                .into_iter()
+                .chain(
+                    provider
+                        .persistent_effort
+                        .get()
+                        .then_some(ThinkingMode::Persistent),
+                )
+                .collect(),
                 supports_images: provider.supports_images.get(),
                 supports_project_path_update: provider.project_path_updates.get(),
                 requires_native_path_for_project_path_update: false,
@@ -234,6 +242,7 @@ impl ExecutionRuntimeApi for Local {
                 gh: false,
                 terminals: false,
                 directory_creation: false,
+                browser: false,
             },
         })
     }
@@ -296,6 +305,12 @@ impl ExecutionRuntimeApi for Local {
         _: Option<ExecutorCallOptions>,
     ) -> ExecutorResult<Rc<dyn ExecutionTerminalService>> {
         Err("No fixture terminal service".into())
+    }
+    async fn get_browser_service(
+        &self,
+        _: Option<ExecutorCallOptions>,
+    ) -> ExecutorResult<Rc<dyn garcon_interface::browser::ExecutionBrowserService>> {
+        Err("unexpected browser service request".into())
     }
     fn on_availability_changed(&self, _: Rc<dyn Fn(ExecutorAvailability)>) -> Box<dyn Fn()> {
         Box::new(|| {})
@@ -366,6 +381,7 @@ impl ExecutionProjectService for Project {
 pub(in crate::server::tests) struct Provider {
     pub(super) supports_images: Cell<bool>,
     pub(super) endpoint_fixture: Cell<bool>,
+    pub(super) persistent_effort: Cell<bool>,
     pub(super) validated_endpoints: RefCell<Vec<(AgentEndpointSelection, Option<f64>)>>,
     agent_id: OnceCell<String>,
     pub(super) project_delay: Rc<Cell<std::time::Duration>>,

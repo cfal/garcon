@@ -70,6 +70,7 @@ impl Runtime {
                     gh: false,
                     terminals: false,
                     directory_creation: id == "local",
+                    browser: false,
                 },
             }),
             availability: Cell::new(availability),
@@ -163,6 +164,12 @@ impl ExecutionRuntimeApi for Runtime {
         _: Option<ExecutorCallOptions>,
     ) -> ExecutorResult<Rc<dyn ExecutionTerminalService>> {
         Err("unexpected terminal service request".into())
+    }
+    async fn get_browser_service(
+        &self,
+        _: Option<ExecutorCallOptions>,
+    ) -> ExecutorResult<Rc<dyn garcon_interface::browser::ExecutionBrowserService>> {
+        Err("unexpected browser service request".into())
     }
     fn on_availability_changed(&self, listener: AvailabilityListener) -> Box<dyn Fn()> {
         self.listener.replace(Some(listener));

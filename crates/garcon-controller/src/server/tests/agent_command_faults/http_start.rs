@@ -534,7 +534,7 @@ async fn discards_the_attempted_defaults_when_agent_startup_fails() {
             .path()
             .join("workspace/transcript-ledgers")
             .join(CHILD)
-            .join("ledger.sqlite");
+            .join("ledger-v4.sqlite");
         if database.try_exists().unwrap() {
             let connection = rusqlite::Connection::open_with_flags(
                 database,
@@ -586,7 +586,7 @@ async fn managed_definite_start_rejection_retires_the_writer_before_same_id_reus
         let surface = f.controller.chats();
         let runtime = surface.execution.runtime.registry.clone();
         let registry = surface.registry();
-        let path = f.db.parent().unwrap().with_file_name(CHILD).join("ledger.sqlite");
+        let path = f.db.parent().unwrap().with_file_name(CHILD).join("ledger-v4.sqlite");
         let mut browser = Browser::connect(&f.controller).await;
         browser.send(json!({"type":"ws-ping","clientRequestId":"managed-start-ready","sentAt":0})).await;
         assert_eq!(timeout(WAIT, browser.next_matching(&["ws-pong"])).await.unwrap()["clientRequestId"], "managed-start-ready");
@@ -642,7 +642,8 @@ async fn managed_definite_start_rejection_retires_the_writer_before_same_id_reus
             let (failed, ordinal) = timeout(WAIT, committed).await.expect("rejection did not commit its terminal row").unwrap();
             assert_eq!(failed, turn);
             let read = Connection::open_with_flags(&path, OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
-            let outcome: String = read.query_row("SELECT json_extract(payload_json, '$.value.outcome') FROM transcript_rows WHERE view_id = ? AND ordinal = ? AND kind = 'run-ended'",
+            garcon_ledger::ledger_inspection::attach_tail_rows(&read).unwrap();
+            let outcome: String = read.query_row("SELECT json_extract(payload_json, '$.value.outcome') FROM ledger_rows WHERE view_id = ? AND ordinal = ? AND kind = 'run-ended'",
                 (view.as_str(), i64::try_from(ordinal).unwrap()), |row| row.get(0)).unwrap();
             assert_eq!(outcome, "failed");
             read.close().unwrap();
@@ -753,7 +754,8 @@ async fn managed_definite_start_rejection_retires_the_writer_before_same_id_reus
         let new_view = f.store.current_view_for_pin(&successor, &pin).unwrap().unwrap().view_id;
         assert_ne!(old_view, new_view);
         let db = Connection::open_with_flags(&path, OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
-        let evidence: (i64, i64) = db.query_row("SELECT count(*) FILTER (WHERE view_id = ? AND client_message_id = 'same-id-message'), count(*) FILTER (WHERE view_id = ? OR kind = 'run-ended') FROM transcript_rows",
+        garcon_ledger::ledger_inspection::attach_tail_rows(&db).unwrap();
+        let evidence: (i64, i64) = db.query_row("SELECT count(*) FILTER (WHERE view_id = ? AND client_message_id = 'same-id-message'), count(*) FILTER (WHERE view_id = ? OR kind = 'run-ended') FROM ledger_rows",
             (new_view.as_str(), old_view.as_str()), |row| Ok((row.get(0)?, row.get(1)?))).unwrap();
         assert_eq!(evidence, (1, 0));
         db.close().unwrap();

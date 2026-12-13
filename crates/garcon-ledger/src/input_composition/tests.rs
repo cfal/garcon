@@ -276,7 +276,7 @@ async fn cold_corruption_does_not_fail_open_and_non_stops_do_not_hide_it() {
                     original
                         .read(CHAT, |entry| {
                             entry.db.execute(
-                                "UPDATE transcript_rows SET payload_json = '{}' WHERE ordinal = 2",
+                                "UPDATE transcript_rows SET payload_json = '{}' WHERE id & 4294967295 = 2",
                                 [],
                             )?;
                             Ok(())
@@ -542,7 +542,7 @@ async fn measure_case(count: usize, literal: bool, stopped: bool) {
             let replays = count + usize::from(stopped);
             let original_compose = run_transaction(&entry.db, || {
                 let start = Instant::now();
-                let mut prompt = scan(&entry.db, &view, Some(current.ordinal - 1))?.rows;
+                let mut prompt = scan(entry.database(), &view, Some(current.ordinal - 1))?.rows;
                 prompt.push(current.clone());
                 let elapsed = start.elapsed();
                 assert_eq!(prompt, std::slice::from_ref(&current));
@@ -550,7 +550,7 @@ async fn measure_case(count: usize, literal: bool, stopped: bool) {
             })?;
             assert_eq!(take_rows_visited(), replays);
             let start = Instant::now();
-            assert!(scan(&entry.db, &view, None)?.rows.is_empty());
+            assert!(scan(entry.database(), &view, None)?.rows.is_empty());
             let original_resend = start.elapsed().as_secs_f64() * 1_000.0;
             assert_eq!(take_rows_visited(), replays);
             let stats = |mut points: Vec<f64>| {

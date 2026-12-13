@@ -3,7 +3,7 @@ use std::{cell::RefCell, rc::Rc};
 use garcon_interface::{host::AgentLogger, resources::ExecutorResult};
 
 use crate::app_server::{
-    client::{CodexAppServerClient, CodexAppServerEvent},
+    client::{CodexAppServerClient, CodexAppServerEvent, CodexAppServerExit},
     protocol::{JsonRpcNotification, JsonRpcServerRequest},
 };
 
@@ -33,7 +33,7 @@ impl CodexClientEvents {
         client: &CodexAppServerClient,
         logger: Rc<dyn AgentLogger>,
         dispatch: impl Fn(&CodexAppServerClient, BufferedClientEvent) -> ExecutorResult<()> + 'static,
-        on_exit: impl Fn(&CodexAppServerClient, i32) -> ExecutorResult<()> + 'static,
+        on_exit: impl Fn(&CodexAppServerClient, CodexAppServerExit) -> ExecutorResult<()> + 'static,
     ) -> Self {
         let events = Self {
             client: client.clone(),
@@ -50,7 +50,7 @@ impl CodexClientEvents {
                 CodexAppServerEvent::ServerRequest(request) => {
                     BufferedClientEvent::ServerRequest(request.clone())
                 }
-                CodexAppServerEvent::Exit(code) => return on_exit(client, *code),
+                CodexAppServerEvent::Exit(exit) => return on_exit(client, *exit),
                 _ => return Ok(()),
             };
             {
@@ -279,7 +279,7 @@ mod tests {
                 assert_eq!(dispatched.get(), 3);
 
                 client.shutdown().await.unwrap();
-                assert_eq!(exit.get(), Some(0));
+                assert_eq!(exit.get(), Some(CodexAppServerExit::Exited(0)));
             })
             .await;
     }

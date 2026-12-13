@@ -142,7 +142,7 @@ async fn managed_discard_waits_for_the_last_serving_pin_without_reserving_a_chec
         tokio::task::yield_now().await;
         assert_eq!(store.current_rows("ledger").unwrap().len(), 1);
         drop(store.pin_installed(&key).expect("waiting discard must not fence an active producer"));
-        let db = Connection::open(root.path().join("ledger/ledger.sqlite")).unwrap();
+        let db = Connection::open(root.path().join("ledger/ledger-v4.sqlite")).unwrap();
         let old_exists = || db.query_row(
             "SELECT EXISTS(SELECT 1 FROM transcript_views WHERE view_id = 'old' AND status = 'staging')",
             [], |row| row.get::<_, bool>(0)).unwrap();
@@ -173,7 +173,7 @@ async fn cancelled_replacement_batch_joins_delete_before_same_id_reuse() {
         let healthy = store.register_chat_key("healthy").unwrap();
         let old = seed_empty(&store, &key, "old").await;
         let other = seed_empty(&store, &healthy, "healthy").await;
-        let path = std::path::Path::new(&directory).join("ledger/ledger.sqlite");
+        let path = std::path::Path::new(&directory).join("ledger/ledger-v4.sqlite");
         let mut hold = hold_io_for_test(IoKind::BulkStage, path.clone()).unwrap();
         let rows: Vec<_> = (0..501).map(managed_row).collect();
         let mut stage = Box::pin(store.stage_view_for_key(&key, &old.view_id, stage_input("same-view-id", &rows), None));
@@ -182,9 +182,7 @@ async fn cancelled_replacement_batch_joins_delete_before_same_id_reuse() {
             entered = tokio::time::timeout(wait, hold.entered()) => { entered.unwrap().unwrap(); }
         }
         let db = Connection::open(path).unwrap();
-        let committed: i64 = db.query_row(
-            "SELECT count(*) FROM transcript_rows WHERE view_id = 'same-view-id'",
-            [], |row| row.get(0)).unwrap();
+        let committed = crate::ledger_v4::test_support::view_row_count(&db, "same-view-id");
         assert_eq!(committed, 0, "held SQL must not expose a partial batch");
         assert_eq!(store.existing_current_view("ledger").unwrap().as_ref(), Some(&old));
         drop(db);
@@ -207,7 +205,7 @@ async fn cancelled_replacement_batch_joins_delete_before_same_id_reuse() {
         tokio::time::timeout(wait, closing.entered()).await.unwrap().unwrap();
         assert_eq!(store.pin_installed(&key).err().unwrap().downcast_ref(), Some(&LedgerAdmissionError::Retired));
         assert!(store.register_chat_key("ledger").is_err());
-        let db = Connection::open(root.path().join("ledger/ledger.sqlite")).unwrap();
+        let db = Connection::open(root.path().join("ledger/ledger-v4.sqlite")).unwrap();
         let visible: String = db.query_row(
             "SELECT view_id FROM transcript_views WHERE status = 'current'", [], |row| row.get(0)
         ).unwrap();
@@ -278,7 +276,7 @@ async fn delete_fences_during_idle_eviction_and_never_inherits_a_failed_close_as
                 let failure = tokio::time::timeout(wait, delete).await.unwrap().unwrap_err();
                 assert_eq!(safe_fence_diagnostic(failure.source().unwrap()).cause_code, "SQLITE_BUSY");
                 assert!(tokio::time::timeout(wait, eviction).await.unwrap().is_err());
-                assert!(root.path().join("ledger/ledger.sqlite").is_file(), "failed close must not rename");
+                assert!(root.path().join("ledger/ledger-v4.sqlite").is_file(), "failed close must not rename");
                 assert!(store.register_chat_key("ledger").is_err(), "failed close must not allow reuse");
                 drop(statement);
                 store.delete_chat(&key).await.unwrap();
@@ -322,10 +320,10 @@ async fn lost_stage_return_cannot_rename_reopen_or_report_a_clean_shutdown() {
             let _entry = entry;
             panic!("synthetic loss of the checked-out writer");
         }).await.unwrap_err();
-        assert!(store.finish_return_lost(ticket, lost).is_err());
+        assert!(store.finish_return_lost::<()>(ticket, lost).is_err());
         let failure = tokio::time::timeout(Duration::from_secs(5), delete).await.unwrap().unwrap_err();
         assert!(failure.source().is_some_and(|cause| cause.is::<LedgerError>()));
-        assert!(root.path().join("ledger/ledger.sqlite").is_file());
+        assert!(root.path().join("ledger/ledger-v4.sqlite").is_file());
         assert_eq!(
             store.begin_checkout(&key, CheckoutReason::Close).err().unwrap().downcast_ref(),
             Some(&LedgerAdmissionError::Retired),
@@ -381,8 +379,11 @@ async fn managed_seed_keeps_order_and_deduplicates_across_batches() {
         assert_eq!(store.existing_current_view("ledger").unwrap(), None);
         rows.pop();
         let view = store.seed_current_view(&key, seed(&rows)).await.unwrap();
-        let db = Connection::open(root.path().join("ledger/ledger.sqlite")).unwrap();
-        let mut query = db.prepare("SELECT ordinal,client_message_id FROM transcript_rows WHERE view_id = ? ORDER BY ordinal").unwrap();
+        let db = Connection::open(root.path().join("ledger/ledger-v4.sqlite")).unwrap();
+        let mut query = db.prepare("SELECT submissions.ordinal, submissions.client_message_id
+            FROM transcript_submissions AS submissions
+            JOIN transcript_views AS views ON views.view_seq = submissions.view_seq
+            WHERE views.view_id = ? ORDER BY submissions.ordinal").unwrap();
         let persisted = query.query_map([view.view_id.as_str()], |row| Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?)))
             .unwrap().collect::<rusqlite::Result<Vec<_>>>().unwrap();
         assert_eq!(persisted, (0..501).map(|id| (id + 1, format!("client-{id}"))).collect::<Vec<_>>());
@@ -568,7 +569,7 @@ async fn staging_and_seed_commit_failures_preserve_visibility_with_or_without_a_
                         std::iter::successors(Some(failure.as_ref()), |error| error.source())
                             .any(|error| get_transaction_rollback_failure(error).is_some());
                     assert_eq!(rollback_failed, fail_rollback, "{case}");
-                    let db = Connection::open(root.path().join("ledger/ledger.sqlite")).unwrap();
+                    let db = Connection::open(root.path().join("ledger/ledger-v4.sqlite")).unwrap();
                     let durable = db
                         .prepare("SELECT view_id FROM transcript_views WHERE status = 'current'")
                         .unwrap()

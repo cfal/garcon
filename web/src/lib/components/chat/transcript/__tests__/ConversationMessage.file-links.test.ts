@@ -83,7 +83,7 @@ describe('ConversationMessage file links', () => {
 				localExecutor,
 				{
 					...remoteExecutor,
-					executorServices: { files: true, git: false, gh: false, terminals: false, directoryCreation: true },
+					executorServices: { files: true, git: false, gh: false, terminals: false, directoryCreation: true, browser: false },
 				},
 			],
 		});
@@ -112,7 +112,7 @@ describe('ConversationMessage file links', () => {
 				{
 					...remoteExecutor,
 					availability: 'offline',
-					executorServices: { files: true, git: false, gh: false, terminals: false, directoryCreation: true },
+					executorServices: { files: true, git: false, gh: false, terminals: false, directoryCreation: true, browser: false },
 				},
 			],
 		});
@@ -448,7 +448,7 @@ describe('ConversationMessage local images', () => {
 					localExecutor,
 					{
 						...remoteExecutor,
-						executorServices: { files: true, git: false, gh: false, terminals: false, directoryCreation: true },
+						executorServices: { files: true, git: false, gh: false, terminals: false, directoryCreation: true, browser: false },
 					},
 				],
 			});

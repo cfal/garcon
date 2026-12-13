@@ -1,26 +1,35 @@
 use std::{
+    cell::RefCell,
     collections::HashSet,
     fs,
     io::ErrorKind,
     path::{Path, PathBuf},
+    time::Duration,
 };
 
 use garcon_base::private_file::{self, OwnerOnly};
 use garcon_contract::chat_message_coercion::as_optional_number;
 use garcon_js::{trim, trim_end};
-use rusqlite::{Connection, OpenFlags, OptionalExtension, params, types::Value as SqlValue};
+use rusqlite::{
+    Connection, OpenFlags, OptionalExtension, functions::FunctionFlags, params,
+    types::Value as SqlValue,
+};
 use serde::Serialize;
 
 use super::{
-    SEARCH_FTS_AUTOMERGE, SEARCH_FTS_CRISISMERGE, SEARCH_FTS_RANK, SEARCH_TIMESTAMP_MAX_BYTES,
-    SearchDatabase, SearchSchemaError, SearchSchemaResult, TRANSCRIPT_SEARCH_SCHEMA_VERSION,
+    ChunkBodyDecoder, SEARCH_FTS_AUTOMERGE, SEARCH_FTS_CRISISMERGE, SEARCH_FTS_RANK,
+    SEARCH_TIMESTAMP_MAX_BYTES, SearchDatabase, SearchSchemaError, SearchSchemaResult,
+    TRANSCRIPT_SEARCH_SCHEMA_VERSION,
 };
 
 pub const SEARCH_FTS_SHADOW_TABLES: &[&str] = &[
     "search_chunks_fts_data",
     "search_chunks_fts_idx",
+    "search_chunks_fts_docsize",
     "search_chunks_fts_config",
 ];
+
+pub const SEARCH_CHUNK_BODY_FUNCTION: &str = "search_chunk_body";
 
 const SEARCH_SCHEMA_OBJECTS: &[(&str, &str, &str)] = &[
     (
@@ -53,7 +62,7 @@ const SEARCH_SCHEMA_OBJECTS: &[(&str, &str, &str)] = &[
             "256",
             "
   ),
-  body               TEXT NOT NULL,
+  body_zstd          BLOB NOT NULL,
   UNIQUE(chat_id, transcript_view_id, ordinal)
 ) STRICT"
         ),
@@ -63,36 +72,16 @@ const SEARCH_SCHEMA_OBJECTS: &[(&str, &str, &str)] = &[
         "table",
         "CREATE VIRTUAL TABLE search_chunks_fts USING fts5(
   body,
-  content='search_chunks',
-  content_rowid='id',
-  columnsize=0,
+  content='',
   tokenize='unicode61 remove_diacritics 2'
 )",
-    ),
-    (
-        "search_chunks_ai",
-        "trigger",
-        "CREATE TRIGGER search_chunks_ai AFTER INSERT ON search_chunks BEGIN
-  INSERT INTO search_chunks_fts(rowid, body)
-  VALUES (new.id, new.body);
-END",
     ),
     (
         "search_chunks_ad",
         "trigger",
         "CREATE TRIGGER search_chunks_ad AFTER DELETE ON search_chunks BEGIN
   INSERT INTO search_chunks_fts(search_chunks_fts, rowid, body)
-  VALUES ('delete', old.id, old.body);
-END",
-    ),
-    (
-        "search_chunks_au",
-        "trigger",
-        "CREATE TRIGGER search_chunks_au AFTER UPDATE OF body ON search_chunks BEGIN
-  INSERT INTO search_chunks_fts(search_chunks_fts, rowid, body)
-  VALUES ('delete', old.id, old.body);
-  INSERT INTO search_chunks_fts(rowid, body)
-  VALUES (new.id, new.body);
+  VALUES ('delete', old.id, search_chunk_body(old.body_zstd));
 END",
     ),
 ];
@@ -119,13 +108,35 @@ pub fn require_exact_shadow_set(shadows: &HashSet<String>) -> SearchSchemaResult
     Ok(())
 }
 
+const WRITER_BUSY_TIMEOUT: Duration = Duration::from_secs(5);
+
 pub fn configure_connection(db: &Connection) -> SearchSchemaResult<()> {
     db.execute_batch(
         "PRAGMA journal_mode = WAL;
          PRAGMA synchronous = NORMAL;
          PRAGMA foreign_keys = ON;
-         PRAGMA secure_delete = ON;
-         PRAGMA busy_timeout = 5000;",
+         PRAGMA secure_delete = ON;",
+    )?;
+    db.busy_timeout(WRITER_BUSY_TIMEOUT)?;
+    register_chunk_body_function(db)
+}
+
+fn register_chunk_body_function(db: &Connection) -> SearchSchemaResult<()> {
+    let decoder = RefCell::new(ChunkBodyDecoder::default());
+    db.create_scalar_function(
+        SEARCH_CHUNK_BODY_FUNCTION,
+        1,
+        FunctionFlags::SQLITE_UTF8
+            | FunctionFlags::SQLITE_DETERMINISTIC
+            | FunctionFlags::SQLITE_INNOCUOUS,
+        move |context| {
+            let mut decoder = decoder
+                .try_borrow_mut()
+                .map_err(|error| rusqlite::Error::UserFunctionError(Box::new(error)))?;
+            decoder
+                .decode_value(context.get_raw(0))
+                .map_err(|error| rusqlite::Error::UserFunctionError(Box::new(error)))
+        },
     )?;
     Ok(())
 }
@@ -242,8 +253,8 @@ fn ignore_missing(result: std::io::Result<()>) -> std::io::Result<()> {
     }
 }
 
-fn unlink_database_files(path: &Path) -> SearchSchemaResult<()> {
-    for file in database_files(path) {
+pub fn remove_search_database(db_path: &Path) -> std::io::Result<()> {
+    for file in database_files(db_path) {
         ignore_missing(fs::remove_file(file))?;
     }
     Ok(())
@@ -270,6 +281,16 @@ fn create_fresh_database(db_path: &Path) -> SearchSchemaResult<SearchDatabase> {
 }
 
 pub fn open_search_database(db_path: &Path) -> SearchSchemaResult<SearchDatabase> {
+    match open_or_create_search_database(db_path) {
+        Err(SearchSchemaError::InvalidSchema) => {
+            remove_search_database(db_path)?;
+            create_fresh_database(db_path)
+        }
+        opened => opened,
+    }
+}
+
+pub fn open_or_create_search_database(db_path: &Path) -> SearchSchemaResult<SearchDatabase> {
     let mut directory = private_file::directory_builder();
     directory.recursive(true);
     let parent = db_path
@@ -290,15 +311,12 @@ pub fn open_search_database(db_path: &Path) -> SearchSchemaResult<SearchDatabase
         protect_database_files(db_path)?;
         Ok(db)
     };
-    if let Ok(db) = open_existing() {
-        return Ok(SearchDatabase {
-            db,
-            db_path: db_path.to_owned(),
-            recreated: false,
-        });
-    }
-    unlink_database_files(db_path)?;
-    create_fresh_database(db_path)
+    let db = open_existing().map_err(|_| SearchSchemaError::InvalidSchema)?;
+    Ok(SearchDatabase {
+        db,
+        db_path: db_path.to_owned(),
+        recreated: false,
+    })
 }
 
 pub fn open_search_read_database(db_path: &Path) -> SearchSchemaResult<Connection> {
@@ -341,6 +359,13 @@ pub fn run_idle_maintenance(db: &Connection) -> SearchSchemaResult<()> {
 pub struct WalTruncateObservation {
     pub busy: i64,
     pub log_frames: i64,
+}
+
+pub(crate) fn try_wal_truncate(db: &Connection) -> SearchSchemaResult<WalTruncateObservation> {
+    db.busy_timeout(Duration::ZERO)?;
+    let checkpoint = observe_wal_truncate(db);
+    db.busy_timeout(WRITER_BUSY_TIMEOUT)?;
+    checkpoint
 }
 
 pub fn observe_wal_truncate(db: &Connection) -> SearchSchemaResult<WalTruncateObservation> {

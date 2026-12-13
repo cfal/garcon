@@ -12,6 +12,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use tokio::time::Instant;
 
+use garcon_agents_common::lifecycle::process_exit_fence::UnconfirmedProcessExit;
 use garcon_base::{
     errors::NamedError,
     panic_containment::{contain_future, defer, test_fault},
@@ -48,6 +49,7 @@ struct DiscoveryState {
     active_clients: IndexMap<u64, CodexAppServerClient>,
     generation: u64,
     next_probe: u64,
+    closed: bool,
 }
 
 struct Discovery {
@@ -80,33 +82,73 @@ impl CodexSkillDiscovery {
     }
 
     pub async fn clear(&self) {
-        let clients = {
+        let _ = self.clear_probes().await;
+    }
+
+    pub(crate) async fn shutdown(&self) -> Result<(), UnconfirmedProcessExit> {
+        self.0.state.borrow_mut().closed = true;
+        self.clear_probes().await
+    }
+
+    async fn clear_probes(&self) -> Result<(), UnconfirmedProcessExit> {
+        let (clients, pending) = {
             let mut state = self.0.state.borrow_mut();
             state.cache.clear();
-            state.in_flight.clear();
             state.generation += 1;
-            std::mem::take(&mut state.active_clients)
+            (
+                state.active_clients.clone(),
+                std::mem::take(&mut state.in_flight),
+            )
         };
-        let results = join_all(clients.values().map(CodexAppServerClient::shutdown)).await;
-        for result in results {
-            if let Err(error) = result {
-                self.0.logger.warn(
-                    "Codex app-server shutdown failed",
-                    Some(&IndexMap::from([
-                        (
-                            "operation".into(),
-                            Opaque::from_value(json!("skills-discovery-clear")),
-                        ),
-                        ("error".into(), Opaque::from_value(json!(error.to_string()))),
-                    ])),
-                );
-            }
+        drop(pending);
+        join_all(clients.iter().map(|(probe, client)| async {
+            let _ = self.stop_probe(*probe, client).await;
+        }))
+        .await;
+        if clients
+            .values()
+            .any(CodexAppServerClient::has_unconfirmed_exit)
+        {
+            Err(UnconfirmedProcessExit::new(vec![
+                "app-server skills probe".to_owned(),
+            ]))
+        } else {
+            Ok(())
         }
+    }
+
+    async fn stop_probe(&self, probe: u64, client: &CodexAppServerClient) -> ExecutorResult<()> {
+        let result = client.shutdown().await;
+        if !client.has_unconfirmed_exit() {
+            let stopped = self
+                .0
+                .state
+                .borrow_mut()
+                .active_clients
+                .shift_remove(&probe);
+            drop(stopped);
+        }
+        if let Err(error) = &result {
+            self.0.logger.warn(
+                "Codex app-server shutdown failed",
+                Some(&IndexMap::from([
+                    (
+                        "operation".into(),
+                        Opaque::from_value(json!("skills-discovery-probe")),
+                    ),
+                    ("error".into(), Opaque::from_value(json!(error.to_string()))),
+                ])),
+            );
+        }
+        result
     }
 
     async fn ensure(&self, project_path: &str) -> ExecutorResult<Rc<CacheEntry>> {
         let task = {
             let mut state = self.0.state.borrow_mut();
+            if state.closed {
+                return Err("Codex skills discovery is shut down".into());
+            }
             if let Some(cached) = state.cache.get(project_path)
                 && cached.expires_at > Instant::now()
             {
@@ -164,9 +206,10 @@ impl CodexSkillDiscovery {
                                 &[],
                             );
                             if let Some(owner) = owner.upgrade() {
-                                owner.state.borrow_mut().active_clients.shift_remove(&probe);
+                                let _ = Self(owner).stop_probe(probe, &probe_client).await;
+                            } else {
+                                let _ = probe_client.shutdown().await;
                             }
-                            let _ = probe_client.shutdown().await;
                             Err(Rc::new(NamedError {
                                 name: "Error".to_owned(),
                                 message: report.summary(),
@@ -219,12 +262,7 @@ impl CodexSkillDiscovery {
                 Vec::new()
             }
         };
-        self.0
-            .state
-            .borrow_mut()
-            .active_clients
-            .shift_remove(&probe);
-        client.shutdown().await?;
+        self.stop_probe(probe, client).await?;
         Ok(skills)
     }
 }

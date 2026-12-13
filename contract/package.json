@@ -14,6 +14,7 @@
     "./agent-turn-receipt": "./agent-turn-receipt.ts",
     "./agents": "./agents.ts",
     "./attachments": "./attachments.ts",
+    "./browser": "./browser.ts",
     "./ask-user-question-response": "./ask-user-question-response.ts",
     "./async-user-questions": "./async-user-questions.ts",
     "./run-or-steer": "./run-or-steer.ts",

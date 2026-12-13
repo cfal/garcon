@@ -520,7 +520,8 @@ async fn stop_on_wire(
 fn disk_rows(gate: &Gate<'_>, chat: &str, view: &TranscriptViewId) -> Vec<LedgerRow> {
     let db =
         Connection::open_with_flags(gate.database(chat), OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
-    let mut stmt = db.prepare("SELECT ordinal, kind, at, client_message_id, payload_json FROM transcript_rows WHERE view_id = ? ORDER BY ordinal").unwrap();
+    garcon_ledger::ledger_inspection::attach_tail_rows(&db).unwrap();
+    let mut stmt = db.prepare("SELECT ordinal, kind, at, client_message_id, payload_json FROM ledger_rows WHERE view_id = ? ORDER BY ordinal").unwrap();
     let rows: Vec<_> = stmt
         .query_map([view.as_str()], |row| {
             Ok(StoredLedgerRow {

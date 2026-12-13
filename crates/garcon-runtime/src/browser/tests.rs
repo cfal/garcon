@@ -1,0 +1,3714 @@
+use std::cell::RefCell;
+use std::ffi::OsString;
+use std::rc::Rc;
+use std::time::Duration;
+
+use base64::Engine;
+use garcon_base::domain_error::as_domain_error;
+use garcon_contract::browser::{
+    BrowserActor, BrowserAgentPolicy, BrowserAutomationAction, BrowserAutomationRequest,
+    BrowserAutomationResult, BrowserCloseReason, BrowserCloseRequest, BrowserControlAction,
+    BrowserControlRequest, BrowserDialogRequest, BrowserDownloadState, BrowserEvent, BrowserFrame,
+    BrowserHolder, BrowserInputEvent, BrowserInputRequest, BrowserMouseAction, BrowserMouseButton,
+    BrowserNavigateRequest, BrowserNavigation, BrowserOpenRequest, BrowserPermission,
+    BrowserSitePermissions, BrowserSiteRule, BrowserTab, BrowserTabTarget, BrowserWatchRequest,
+};
+use garcon_interface::browser::{BrowserEventSink, BrowserFrameSink, ExecutionBrowserService};
+use serde_json::{Value, json};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::task::LocalSet;
+
+use super::cdp::{CdpError, testing};
+use super::{BrowserRuntime, BrowserRuntimeOptions};
+
+#[tokio::test(flavor = "current_thread")]
+async fn oversized_reply_does_not_break_another_session() {
+    LocalSet::new()
+        .run_until(async {
+            let (connection, mut reader, mut writer) = testing::connected();
+            let peer = async {
+                let request = read_message(&mut reader).await;
+                let header = format!("{{\"id\":{},\"result\":\"", request["id"]);
+                writer.write_all(header.as_bytes()).await.expect("header");
+                let chunk = vec![b'x'; 1024 * 1024];
+                for _ in 0..65 {
+                    if writer.write_all(&chunk).await.is_err() {
+                        return;
+                    }
+                }
+                writer.write_all(b"\"}\0").await.expect("end");
+                let request = read_message(&mut reader).await;
+                assert_eq!(request["sessionId"], "other");
+                writer
+                    .write_all(format!("{{\"id\":{},\"result\":true}}\0", request["id"]).as_bytes())
+                    .await
+                    .expect("reply");
+            };
+            let calls = async {
+                assert!(matches!(
+                    connection
+                        .call(Some("first"), "Runtime.evaluate", json!({}))
+                        .await,
+                    Err(CdpError::Protocol { .. })
+                ));
+                assert_eq!(
+                    connection
+                        .call(Some("other"), "Page.getFrameTree", json!({}))
+                        .await,
+                    Ok(json!(true))
+                );
+            };
+            tokio::join!(peer, calls);
+        })
+        .await;
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn cdp_routes_replies_and_events_and_fails_pending_calls_on_close() {
+    LocalSet::new()
+        .run_until(async {
+            let (connection, mut peer_reader, mut peer_writer) = testing::connected();
+            let events = Rc::new(RefCell::new(Vec::new()));
+            let seen = Rc::clone(&events);
+            connection.set_event_handler(Rc::new(move |event| {
+                seen.borrow_mut()
+                    .push((event.session_id, event.method, event.params));
+            }));
+            let call = {
+                let connection = Rc::clone(&connection);
+                tokio::task::spawn_local(async move {
+                    connection
+                        .call(Some("s1"), "Page.navigate", json!({"url": "about:blank"}))
+                        .await
+                })
+            };
+            let request = read_message(&mut peer_reader).await;
+            assert_eq!(request["method"], "Page.navigate");
+            assert_eq!(request["sessionId"], "s1");
+            let id = request["id"].clone();
+            let mut bytes = serde_json::to_vec(&json!({
+                "method": "Page.loadEventFired", "sessionId": "s1", "params": {"timestamp": 1}
+            }))
+            .expect("event");
+            bytes.push(0);
+            bytes.extend(
+                serde_json::to_vec(&json!({"id": id, "result": {"frameId": "f"}})).expect("reply"),
+            );
+            bytes.push(0);
+            peer_writer.write_all(&bytes).await.expect("write");
+            let reply = call.await.expect("joined").expect("reply");
+            assert_eq!(reply, json!({"frameId": "f"}));
+            assert_eq!(events.borrow().len(), 1);
+            assert_eq!(events.borrow()[0].1, "Page.loadEventFired");
+
+            let failing = {
+                let connection = Rc::clone(&connection);
+                tokio::task::spawn_local(async move {
+                    connection.call(None, "Browser.getVersion", json!({})).await
+                })
+            };
+            let request = read_message(&mut peer_reader).await;
+            let mut error = serde_json::to_vec(&json!({
+                "id": request["id"], "error": {"code": -32000, "message": "No target"}
+            }))
+            .expect("error");
+            error.push(0);
+            peer_writer.write_all(&error).await.expect("write");
+            assert_eq!(
+                failing.await.expect("joined"),
+                Err(CdpError::Protocol {
+                    code: -32000,
+                    message: "No target".into()
+                })
+            );
+
+            let pending = {
+                let connection = Rc::clone(&connection);
+                tokio::task::spawn_local(async move {
+                    connection.call(None, "Target.getTargets", json!({})).await
+                })
+            };
+            let _ = read_message(&mut peer_reader).await;
+            drop(peer_writer);
+            assert_eq!(pending.await.expect("joined"), Err(CdpError::Closed));
+            assert!(connection.is_closed());
+        })
+        .await;
+}
+
+async fn read_message(reader: &mut tokio::io::DuplexStream) -> serde_json::Value {
+    let mut bytes = Vec::new();
+    loop {
+        let byte = reader.read_u8().await.expect("peer reads");
+        if byte == 0 {
+            return garcon_js::json::from_slice(&bytes).expect("request JSON");
+        }
+        bytes.push(byte);
+    }
+}
+
+#[derive(Default)]
+struct RecordingSink {
+    events: RefCell<Vec<BrowserEvent>>,
+    frames: RefCell<Vec<BrowserFrame>>,
+}
+
+impl BrowserFrameSink for RecordingSink {
+    fn route_id(&self) -> &str {
+        "test"
+    }
+
+    fn offer_frame(&self, frame: &BrowserFrame) -> bool {
+        self.frames.borrow_mut().push(frame.clone());
+        true
+    }
+}
+
+impl BrowserEventSink for RecordingSink {
+    fn connection_id(&self) -> &str {
+        "test"
+    }
+
+    fn send_event(&self, event: &BrowserEvent) {
+        self.events.borrow_mut().push(event.clone());
+    }
+}
+
+const FIXTURE: &str = r#"<!doctype html><html><head><title>Fixture</title></head><body>
+<h1>Fixture page</h1>
+<button onclick="document.title='Clicked'">Change title</button>
+<input aria-label="Name" value="old">
+<select aria-label="Size"><option value="s">Small</option><option value="l">Large</option></select>
+<a href="/second">Second</a>
+<a href="/file.txt">Download report</a>
+</body></html>"#;
+
+async fn serve_fixture() -> String {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("bind");
+    let address = listener.local_addr().expect("address");
+    tokio::task::spawn_local(async move {
+        loop {
+            let Ok((mut socket, _)) = listener.accept().await else {
+                return;
+            };
+            tokio::task::spawn_local(async move {
+                let mut request = vec![0; 4096];
+                let read = socket.read(&mut request).await.unwrap_or(0);
+                let request = String::from_utf8_lossy(&request[..read]);
+                let path = request.split_whitespace().nth(1).unwrap_or("/");
+                let (headers, body) = match path {
+                    "/second" => (
+                        "Content-Type: text/html",
+                        "<title>Second</title><p>Second page</p>".to_owned(),
+                    ),
+                    "/file.txt" => (
+                        "Content-Type: text/plain\r\nContent-Disposition: attachment; filename=\"report.txt\"",
+                        "report body".to_owned(),
+                    ),
+                    _ => ("Content-Type: text/html", FIXTURE.to_owned()),
+                };
+                let response = format!(
+                    "HTTP/1.1 200 OK\r\n{headers}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                let _ = socket.write_all(response.as_bytes()).await;
+            });
+        }
+    });
+    format!("http://{address}")
+}
+
+struct Fixture {
+    runtime: BrowserRuntime,
+    sink: Rc<RecordingSink>,
+    origin: String,
+    _temp: tempfile::TempDir,
+}
+
+async fn start_fixture() -> Option<Fixture> {
+    let executable = std::env::var_os("GARCON_TEST_BROWSER_EXECUTABLE")?;
+    Some(fixture_launching(executable).await)
+}
+
+async fn fixture_launching(executable: OsString) -> Fixture {
+    let temp = tempfile::tempdir().expect("temp dir");
+    let mut environment: Vec<(OsString, OsString)> = std::env::vars_os().collect();
+    environment.push(("GARCON_BROWSER_EXECUTABLE".into(), executable));
+    environment.push(("GARCON_BROWSER_NO_SANDBOX".into(), "1".into()));
+    let mut options = BrowserRuntimeOptions::new("runtime-test");
+    options.environment = Some(environment.into());
+    options.temp_root = temp.path().to_path_buf();
+    let runtime = BrowserRuntime::new(options);
+    let sink = Rc::new(RecordingSink::default());
+    let list = runtime
+        .subscribe(sink.clone(), None)
+        .await
+        .expect("subscribe");
+    assert!(list.available, "{:?}", list.unavailable_reason);
+    Fixture {
+        runtime,
+        sink,
+        origin: serve_fixture().await,
+        _temp: temp,
+    }
+}
+
+fn agent(policy: BrowserAgentPolicy) -> BrowserActor {
+    BrowserActor::Agent { policy }
+}
+
+fn target(tab: &BrowserTab) -> BrowserTabTarget {
+    BrowserTabTarget {
+        runtime_id: None,
+        tab_id: tab.tab_id.clone(),
+    }
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn takeover_interrupts_a_pending_load() {
+    LocalSet::new()
+        .run_until(async {
+            let runtime = BrowserRuntime::new(BrowserRuntimeOptions::new("load-test"));
+            let (connection, _reader, _writer) = testing::connected();
+            let tab =
+                super::runtime::testing::install_browser(&runtime, connection, "target", "session");
+            tab.control(&BrowserActor::User, BrowserControlAction::Release, 0)
+                .expect("release");
+            tab.claim(&agent(BrowserAgentPolicy::default()), 0)
+                .expect("claim");
+            tab.state.borrow_mut().loading = true;
+            let wait = super::runtime::wait_for_load(&tab, tab.control_epoch.get());
+            let takeover = async {
+                tokio::task::yield_now().await;
+                tab.control(&BrowserActor::User, BrowserControlAction::Take, 1)
+                    .expect("take");
+            };
+            let (result, ()) =
+                tokio::join!(tokio::time::timeout(Duration::from_secs(1), wait), takeover);
+            result.expect("load wait must stop after takeover");
+            assert!(tab.state.borrow().loading);
+            runtime.shutdown();
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn queued_input_stops_at_a_control_handoff() {
+    LocalSet::new()
+        .run_until(async {
+            let runtime = BrowserRuntime::new(BrowserRuntimeOptions::new("input-test"));
+            let (connection, mut reader, mut writer) = testing::connected();
+            let tab =
+                super::runtime::testing::install_browser(&runtime, connection, "target", "session");
+            let input = |text: &str| BrowserInputRequest {
+                target: target(&tab.snapshot()),
+                event: BrowserInputEvent::Text { text: text.into() },
+            };
+            runtime.input(input("first")).await.expect("first");
+            let first = read_until(&mut reader, &mut writer, "Input.insertText").await;
+            runtime.input(input("second")).await.expect("second");
+            tab.control(&BrowserActor::User, BrowserControlAction::Release, 0)
+                .expect("release");
+            tab.claim(&agent(BrowserAgentPolicy::default()), 0)
+                .expect("claim");
+            reply(&mut writer, json!({"id":first["id"],"result":{}})).await;
+            assert!(
+                tokio::time::timeout(Duration::from_millis(100), read_message(&mut reader))
+                    .await
+                    .is_err()
+            );
+            runtime.shutdown();
+        })
+        .await;
+}
+
+#[tokio::test(flavor = "current_thread", start_paused = true)]
+async fn failed_create_rearms_idle_shutdown() {
+    LocalSet::new()
+        .run_until(async {
+            let runtime = BrowserRuntime::new(BrowserRuntimeOptions::new("idle-test"));
+            let (connection, mut reader, mut writer) = testing::connected();
+            let tab =
+                super::runtime::testing::install_browser(&runtime, connection, "target", "session");
+            runtime.close_tab_locally(&tab, BrowserCloseReason::Closed);
+            tokio::time::sleep(Duration::from_secs(50)).await;
+            let opening = runtime.clone();
+            let pending = tokio::task::spawn_local(async move {
+                opening
+                    .open(
+                        BrowserOpenRequest {
+                            actor: BrowserActor::User,
+                            url: None,
+                            viewport: None,
+                        },
+                        None,
+                    )
+                    .await
+            });
+            let create = read_until(&mut reader, &mut writer, "Target.createTarget").await;
+            tokio::time::sleep(Duration::from_secs(15)).await;
+            assert!(runtime.browser().is_some());
+            reply(
+                &mut writer,
+                json!({"id":create["id"],"error":{"code":-1,"message":"failed"}}),
+            )
+            .await;
+            assert!(pending.await.expect("join").is_err());
+            tokio::time::sleep(Duration::from_secs(61)).await;
+            assert!(runtime.browser().is_none());
+        })
+        .await;
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn failed_close_keeps_target_registered() {
+    LocalSet::new()
+        .run_until(async {
+            let runtime = BrowserRuntime::new(BrowserRuntimeOptions::new("close"));
+            let (connection, mut reader, mut writer) = testing::connected();
+            let tab =
+                super::runtime::testing::install_browser(&runtime, connection, "target", "session");
+            let request = BrowserCloseRequest {
+                target: target(&tab.snapshot()),
+                actor: BrowserActor::User,
+            };
+            let closing = runtime.clone();
+            let pending =
+                tokio::task::spawn_local(async move { closing.close(request, None).await });
+            let close = read_until(&mut reader, &mut writer, "Target.closeTarget").await;
+            reply(
+                &mut writer,
+                json!({"id":close["id"],"error":{"code":-32000,"message":"close failed"}}),
+            )
+            .await;
+            assert!(pending.await.expect("close").is_err());
+            assert_eq!(runtime.tabs().len(), 1);
+            runtime.shutdown();
+        })
+        .await;
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn popup_attach_stops_on_opener_take() {
+    LocalSet::new().run_until(async {
+        let runtime=BrowserRuntime::new(BrowserRuntimeOptions::new("popup"));
+        let (connection,mut reader,mut writer)=testing::connected();
+        let tab=super::runtime::testing::install_browser(&runtime,connection,"target","session");
+        tab.control(&BrowserActor::User,BrowserControlAction::Release,0).expect("release");
+        tab.claim(&agent(Default::default()),0).expect("agent");
+        reply(&mut writer,json!({"method":"Target.attachedToTarget","params":{"sessionId":"new","targetInfo":{"type":"page","targetId":"popup","openerId":"target"}}})).await;
+        let enable=read_until(&mut reader,&mut writer,"Page.enable").await;
+        tab.control(&BrowserActor::User,BrowserControlAction::Take,1).expect("take");
+        reply(&mut writer,json!({"id":enable["id"],"result":{}})).await;
+        loop {
+            let message=read_message(&mut reader).await;
+            assert_ne!(message["method"],"Runtime.runIfWaitingForDebugger");
+            if message["method"]=="Target.closeTarget" {break;}
+            reply(&mut writer,json!({"id":message["id"],"result":{}})).await;
+        }
+        assert_eq!(runtime.tabs().len(),1);
+        runtime.shutdown();
+    }).await;
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn initial_failure_after_user_take_preserves_tab() {
+    LocalSet::new().run_until(async {
+        let runtime=BrowserRuntime::new(BrowserRuntimeOptions::new("initial"));
+        let (connection,mut reader,mut writer)=testing::connected();
+        super::runtime::testing::install_browser(&runtime,connection,"target","session");
+        let opening=runtime.clone();
+        let pending=tokio::task::spawn_local(async move {opening.open(BrowserOpenRequest{actor:agent(Default::default()),url:Some("http://localhost/".into()),viewport:None},None).await});
+        let create=read_until(&mut reader,&mut writer,"Target.createTarget").await;
+        reply(&mut writer,json!({"method":"Target.attachedToTarget","params":{"sessionId":"new","targetInfo":{"type":"page","targetId":"opened"}}})).await;
+        reply(&mut writer,json!({"id":create["id"],"result":{"targetId":"opened"}})).await;
+        let navigate=read_until(&mut reader,&mut writer,"Page.navigate").await;
+        let tab=runtime.tabs().into_iter().find(|tab|tab.target_id=="opened").expect("opened");
+        tab.control(&BrowserActor::User,BrowserControlAction::Take,1).expect("take");
+        reply(&mut writer,json!({"id":navigate["id"],"error":{"code":-32000,"message":"interrupted"}})).await;
+        assert!(pending.await.expect("open").is_err());
+        assert!(!tab.closed.get());
+        assert_eq!(runtime.tabs().len(),2);
+        runtime.shutdown();
+    }).await;
+}
+
+#[tokio::test(flavor = "current_thread", start_paused = true)]
+async fn cancelled_create_closes_the_late_target() {
+    LocalSet::new()
+        .run_until(async {
+            let runtime = BrowserRuntime::new(BrowserRuntimeOptions::new("create-test"));
+            let (connection, mut reader, mut writer) = testing::connected();
+            let _tab =
+                super::runtime::testing::install_browser(&runtime, connection, "target", "session");
+            let opening = runtime.clone();
+            let pending = tokio::task::spawn_local(async move {
+                opening
+                    .open(
+                        BrowserOpenRequest {
+                            actor: BrowserActor::User,
+                            url: None,
+                            viewport: None,
+                        },
+                        None,
+                    )
+                    .await
+            });
+            let create = read_until(&mut reader, &mut writer, "Target.createTarget").await;
+            pending.abort();
+            let _ = pending.await;
+            tokio::time::advance(Duration::from_secs(31)).await;
+            tokio::task::yield_now().await;
+            reply(
+                &mut writer,
+                json!({"id":create["id"],"result":{"targetId":"late"}}),
+            )
+            .await;
+            let close = tokio::time::timeout(Duration::from_secs(1), read_message(&mut reader))
+                .await
+                .expect("close late target");
+            assert_eq!(close["method"], "Target.closeTarget");
+            assert_eq!(close["params"]["targetId"], "late");
+            runtime.shutdown();
+        })
+        .await;
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn failed_initial_navigation_returns_tab_capacity() {
+    LocalSet::new()
+        .run_until(async {
+            let Some(fixture) = start_fixture().await else {
+                return;
+            };
+            let (allowed, _, policy) = denied_neighbor().await;
+            fixture
+                .runtime
+                .open(
+                    BrowserOpenRequest {
+                        actor: agent(policy),
+                        url: Some(format!("{allowed}/redirect")),
+                        viewport: None,
+                    },
+                    None,
+                )
+                .await
+                .expect_err("denied redirect");
+            assert!(
+                fixture
+                    .runtime
+                    .list(None)
+                    .await
+                    .expect("list")
+                    .tabs
+                    .is_empty()
+            );
+            for _ in 0..garcon_contract::browser::BROWSER_MAX_TABS {
+                open_as(&fixture, BrowserActor::User, "about:blank").await;
+            }
+            fixture.runtime.shutdown();
+        })
+        .await;
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn a_watch_during_a_renderer_swap_starts_the_screencast_on_commit() {
+    LocalSet::new()
+        .run_until(async {
+            let temp = tempfile::tempdir().expect("temp dir");
+            let mut options = BrowserRuntimeOptions::new("swap-test");
+            options.temp_root = temp.path().to_path_buf();
+            let runtime = BrowserRuntime::new(options);
+            let (connection, mut peer_reader, mut peer_writer) = testing::connected();
+            let tab = super::runtime::testing::install_browser(&runtime, connection, "target", "session");
+            let sink = Rc::new(RecordingSink::default());
+            let watch = {
+                let runtime = runtime.clone();
+                let sink = Rc::clone(&sink);
+                let target = BrowserTabTarget {
+                    runtime_id: None,
+                    tab_id: tab.id.clone(),
+                };
+                tokio::task::spawn_local(async move {
+                    runtime
+                        .watch(
+                            BrowserWatchRequest {
+                                target,
+                                watching: true,
+                            },
+                            sink,
+                        )
+                        .await
+                })
+            };
+            let request = read_until(&mut peer_reader, &mut peer_writer, "Page.startScreencast").await;
+            reply(
+                &mut peer_writer,
+                json!({"id": request["id"], "error": {"code": -32000, "message": "Not attached to an active page"}}),
+            )
+            .await;
+            watch.await.expect("joined").expect("the watch stays registered");
+            assert!(!tab.screencasting.get());
+            assert!(tab.watchers.borrow().contains_key("test"));
+
+            reply(
+                &mut peer_writer,
+                json!({"method": "Page.frameNavigated", "sessionId": "session",
+                    "params": {"frame": {"id": "target", "loaderId": "l", "url": "http://127.0.0.1/"}}}),
+            )
+            .await;
+            let request = read_until(&mut peer_reader, &mut peer_writer, "Page.startScreencast").await;
+            reply(&mut peer_writer, json!({"id": request["id"], "result": {}})).await;
+            eventually(async || tab.screencasting.get().then_some(())).await;
+        })
+        .await;
+}
+
+async fn read_until(
+    reader: &mut tokio::io::DuplexStream,
+    writer: &mut tokio::io::DuplexStream,
+    method: &str,
+) -> Value {
+    loop {
+        let request = read_message(reader).await;
+        if request["method"] == method {
+            return request;
+        }
+        reply(writer, json!({"id": request["id"], "result": {}})).await;
+    }
+}
+
+async fn reply(writer: &mut tokio::io::DuplexStream, message: Value) {
+    let mut bytes = serde_json::to_vec(&message).expect("message");
+    bytes.push(0);
+    writer.write_all(&bytes).await.expect("write");
+}
+
+async fn eventually<T>(mut probe: impl AsyncFnMut() -> Option<T>) -> T {
+    for _ in 0..100 {
+        if let Some(value) = probe().await {
+            return value;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    panic!("condition not reached within 10 s");
+}
+
+async fn current_tab(runtime: &BrowserRuntime, tab_id: &str) -> Option<BrowserTab> {
+    runtime
+        .list(None)
+        .await
+        .expect("list")
+        .tabs
+        .into_iter()
+        .find(|tab| tab.tab_id == tab_id)
+}
+
+async fn automate(
+    fixture: &Fixture,
+    tab: &BrowserTab,
+    policy: BrowserAgentPolicy,
+    action: BrowserAutomationAction,
+) -> Result<BrowserAutomationResult, String> {
+    fixture
+        .runtime
+        .automate(
+            BrowserAutomationRequest {
+                target: target(tab),
+                policy,
+                action,
+            },
+            None,
+        )
+        .await
+        .map(|response| response.result)
+        .map_err(|error| {
+            as_domain_error(error.as_ref()).map_or_else(
+                || error.to_string(),
+                |domain| domain.code.as_str().to_owned(),
+            )
+        })
+}
+
+fn code(error: Box<dyn std::error::Error>) -> String {
+    as_domain_error(error.as_ref()).map_or_else(
+        || error.to_string(),
+        |domain| domain.code.as_str().to_owned(),
+    )
+}
+
+fn reference_for(snapshot: &str, needle: &str) -> String {
+    let line = snapshot
+        .lines()
+        .find(|line| line.contains(needle))
+        .unwrap_or_else(|| panic!("{needle} in snapshot:\n{snapshot}"));
+    let start = line.find("[ref=").expect("ref") + 5;
+    line[start..].split(']').next().expect("ref end").to_owned()
+}
+
+async fn snapshot_text(fixture: &Fixture, tab: &BrowserTab) -> String {
+    match automate(
+        fixture,
+        tab,
+        BrowserAgentPolicy::default(),
+        BrowserAutomationAction::Snapshot,
+    )
+    .await
+    {
+        Ok(BrowserAutomationResult::Snapshot { text, .. }) => text,
+        other => panic!("snapshot failed: {other:?}"),
+    }
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn a_user_tab_streams_frames_and_arbitrates_control_with_agents() {
+    LocalSet::new()
+        .run_until(async {
+            let Some(fixture) = start_fixture().await else {
+                return;
+            };
+            let opened = fixture
+                .runtime
+                .open(
+                    BrowserOpenRequest {
+                        actor: BrowserActor::User,
+                        url: Some(format!("{}/", fixture.origin)),
+                        viewport: None,
+                    },
+                    None,
+                )
+                .await
+                .expect("open")
+                .tab;
+            assert_eq!(opened.holder, BrowserHolder::User);
+            eventually(async || {
+                current_tab(&fixture.runtime, &opened.tab_id)
+                    .await
+                    .filter(|tab| tab.title == "Fixture")
+            })
+            .await;
+
+            fixture
+                .runtime
+                .watch(
+                    BrowserWatchRequest {
+                        target: target(&opened),
+                        watching: true,
+                    },
+                    fixture.sink.clone(),
+                )
+                .await
+                .expect("watch");
+            let frame = eventually(async || fixture.sink.frames.borrow().last().cloned()).await;
+            let jpeg = base64::engine::general_purpose::STANDARD
+                .decode(&frame.data_base64)
+                .expect("base64 frame");
+            assert_eq!(&jpeg[..2], &[0xFF, 0xD8]);
+            assert_eq!(frame.viewport_width, 1280.0);
+
+            let tab = fixture
+                .runtime
+                .tabs()
+                .into_iter()
+                .find(|tab| tab.id == opened.tab_id)
+                .expect("tab");
+            assert!(tab.screencasting.get());
+            fixture.runtime.end_frames("test");
+            assert!(tab.watchers.borrow().is_empty());
+            eventually(async || (!tab.screencasting.get()).then_some(())).await;
+
+            assert_eq!(
+                automate(
+                    &fixture,
+                    &opened,
+                    BrowserAgentPolicy::default(),
+                    BrowserAutomationAction::Snapshot
+                )
+                .await,
+                Err("BROWSER_USER_IN_CONTROL".into())
+            );
+
+            let control = |action| BrowserControlRequest {
+                target: target(&opened),
+                actor: BrowserActor::User,
+                action,
+            };
+            fixture
+                .runtime
+                .control(control(BrowserControlAction::Release), None)
+                .await
+                .expect("release");
+            let snapshot = snapshot_text(&fixture, &opened).await;
+            let button = reference_for(&snapshot, "button \"Change title\"");
+            let clicked = automate(
+                &fixture,
+                &opened,
+                BrowserAgentPolicy::default(),
+                BrowserAutomationAction::Click {
+                    reference: button,
+                    button: BrowserMouseButton::Left,
+                    click_count: 1,
+                },
+            )
+            .await;
+            assert_eq!(clicked, Ok(BrowserAutomationResult::Done));
+            eventually(async || {
+                current_tab(&fixture.runtime, &opened.tab_id)
+                    .await
+                    .filter(|tab| tab.title == "Clicked" && tab.holder == BrowserHolder::Agent)
+            })
+            .await;
+
+            let input = BrowserInputRequest {
+                target: target(&opened),
+                event: BrowserInputEvent::Mouse {
+                    action: BrowserMouseAction::Move,
+                    x: 10.0,
+                    y: 10.0,
+                    button: BrowserMouseButton::None,
+                    buttons: 0,
+                    click_count: 0,
+                    modifiers: 0,
+                },
+            };
+            assert_eq!(
+                code(
+                    fixture
+                        .runtime
+                        .input(input.clone())
+                        .await
+                        .expect_err("agent holds")
+                ),
+                "BROWSER_AGENT_IN_CONTROL"
+            );
+            fixture
+                .runtime
+                .control(control(BrowserControlAction::Take), None)
+                .await
+                .expect("take");
+            fixture.runtime.input(input).await.expect("user input");
+
+            fixture
+                .runtime
+                .close(
+                    BrowserCloseRequest {
+                        target: target(&opened),
+                        actor: BrowserActor::User,
+                    },
+                    None,
+                )
+                .await
+                .expect("close");
+            assert!(fixture.sink.events.borrow().iter().any(|event| matches!(
+                event,
+                BrowserEvent::TabClosed { tab_id, reason: BrowserCloseReason::Closed, .. }
+                    if *tab_id == opened.tab_id
+            )));
+            fixture.runtime.shutdown();
+        })
+        .await;
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn agents_act_on_refs_within_the_site_policy() {
+    LocalSet::new()
+        .run_until(async {
+            let Some(fixture) = start_fixture().await else {
+                return;
+            };
+            let denied = BrowserAgentPolicy {
+                sites: vec![BrowserSiteRule {
+                    pattern: "127.0.0.1".into(),
+                    access: Some(BrowserPermission::Deny),
+                    downloads: None,
+                    uploads: None,
+                }],
+                ..BrowserAgentPolicy::default()
+            };
+            let refused = fixture
+                .runtime
+                .open(
+                    BrowserOpenRequest {
+                        actor: agent(denied.clone()),
+                        url: Some(format!("{}/", fixture.origin)),
+                        viewport: None,
+                    },
+                    None,
+                )
+                .await
+                .expect_err("denied site");
+            assert_eq!(code(refused), "BROWSER_SITE_DENIED");
+
+            let tab = fixture
+                .runtime
+                .open(
+                    BrowserOpenRequest {
+                        actor: agent(BrowserAgentPolicy::default()),
+                        url: Some(format!("{}/", fixture.origin)),
+                        viewport: None,
+                    },
+                    None,
+                )
+                .await
+                .expect("agent open")
+                .tab;
+            assert_eq!(tab.holder, BrowserHolder::Agent);
+            assert_eq!(tab.title, "Fixture");
+
+            let snapshot = snapshot_text(&fixture, &tab).await;
+            assert!(snapshot.contains("heading \"Fixture page\" [level=1]"), "{snapshot}");
+            let field = reference_for(&snapshot, "textbox \"Name\"");
+            let size = reference_for(&snapshot, "combobox \"Size\"");
+            let link = reference_for(&snapshot, "link \"Second\"");
+
+            let typed = automate(
+                &fixture,
+                &tab,
+                BrowserAgentPolicy::default(),
+                BrowserAutomationAction::Type {
+                    reference: field,
+                    text: "hello".into(),
+                    submit: false,
+                },
+            )
+            .await;
+            assert_eq!(typed, Ok(BrowserAutomationResult::Done));
+            let selected = automate(
+                &fixture,
+                &tab,
+                BrowserAgentPolicy::default(),
+                BrowserAutomationAction::Select {
+                    reference: size,
+                    values: vec!["Large".into()],
+                },
+            )
+            .await;
+            assert_eq!(selected, Ok(BrowserAutomationResult::Done));
+            let evaluated = automate(
+                &fixture,
+                &tab,
+                BrowserAgentPolicy::default(),
+                BrowserAutomationAction::Evaluate {
+                    expression: "[document.querySelector('input').value, document.querySelector('select').value]".into(),
+                },
+            )
+            .await;
+            assert_eq!(
+                evaluated,
+                Ok(BrowserAutomationResult::Evaluated {
+                    value_json: Some(r#"["hello","l"]"#.into()),
+                    truncated: false
+                })
+            );
+
+            assert_eq!(
+                automate(&fixture, &tab, denied.clone(), BrowserAutomationAction::Snapshot).await,
+                Err("BROWSER_SITE_DENIED".into())
+            );
+
+            let screenshot = automate(&fixture, &tab, BrowserAgentPolicy::default(), BrowserAutomationAction::Screenshot).await;
+            let Ok(BrowserAutomationResult::Screenshot { png_base64, width, .. }) = screenshot else {
+                panic!("screenshot: {screenshot:?}");
+            };
+            let png = base64::engine::general_purpose::STANDARD
+                .decode(png_base64)
+                .expect("png");
+            assert_eq!(&png[1..4], b"PNG");
+            assert_eq!(width, 1280);
+
+            let followed = automate(
+                &fixture,
+                &tab,
+                BrowserAgentPolicy::default(),
+                BrowserAutomationAction::Click {
+                    reference: link.clone(),
+                    button: BrowserMouseButton::Left,
+                    click_count: 1,
+                },
+            )
+            .await;
+            assert_eq!(followed, Ok(BrowserAutomationResult::Done));
+            let waited = automate(
+                &fixture,
+                &tab,
+                BrowserAgentPolicy::default(),
+                BrowserAutomationAction::Wait {
+                    text: Some("Second page".into()),
+                    url_includes: Some("/second".into()),
+                    timeout_ms: 5000,
+                },
+            )
+            .await;
+            assert_eq!(waited, Ok(BrowserAutomationResult::Done));
+            assert_eq!(
+                automate(
+                    &fixture,
+                    &tab,
+                    BrowserAgentPolicy::default(),
+                    BrowserAutomationAction::Hover { reference: link },
+                )
+                .await,
+                Err("BROWSER_STALE_REF".into())
+            );
+            assert_eq!(
+                automate(
+                    &fixture,
+                    &tab,
+                    BrowserAgentPolicy::default(),
+                    BrowserAutomationAction::Wait {
+                        text: Some("never shown".into()),
+                        url_includes: None,
+                        timeout_ms: 300,
+                    },
+                )
+                .await,
+                Err("BROWSER_TIMEOUT".into())
+            );
+
+            let back = fixture
+                .runtime
+                .navigate(
+                    BrowserNavigateRequest {
+                        target: target(&tab),
+                        actor: agent(BrowserAgentPolicy::default()),
+                        navigation: BrowserNavigation::Back,
+                    },
+                    None,
+                )
+                .await
+                .expect("back")
+                .tab;
+            assert!(back.url.ends_with('/'), "{}", back.url);
+            assert!(back.can_go_forward);
+            fixture.runtime.shutdown();
+        })
+        .await;
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn downloads_dialogs_and_popups_follow_the_tab() {
+    LocalSet::new()
+        .run_until(async {
+            let Some(fixture) = start_fixture().await else {
+                return;
+            };
+            let no_downloads = BrowserAgentPolicy {
+                sites: vec![BrowserSiteRule {
+                    pattern: "127.0.0.1".into(),
+                    access: None,
+                    downloads: Some(BrowserPermission::Deny),
+                    uploads: None,
+                }],
+                ..BrowserAgentPolicy::default()
+            };
+            let tab = fixture
+                .runtime
+                .open(
+                    BrowserOpenRequest {
+                        actor: agent(no_downloads.clone()),
+                        url: Some(format!("{}/", fixture.origin)),
+                        viewport: None,
+                    },
+                    None,
+                )
+                .await
+                .expect("agent open")
+                .tab;
+            let download = |policy: BrowserAgentPolicy| {
+                let tab = tab.clone();
+                let fixture = &fixture;
+                async move {
+                    let snapshot = snapshot_text(fixture, &tab).await;
+                    let link = reference_for(&snapshot, "link \"Download report\"");
+                    automate(
+                        fixture,
+                        &tab,
+                        policy,
+                        BrowserAutomationAction::Click {
+                            reference: link,
+                            button: BrowserMouseButton::Left,
+                            click_count: 1,
+                        },
+                    )
+                    .await
+                    .expect("click download");
+                }
+            };
+            download(no_downloads).await;
+            eventually(async || {
+                current_tab(&fixture.runtime, &tab.tab_id)
+                    .await
+                    .filter(|tab| {
+                        tab.downloads
+                            .iter()
+                            .any(|download| download.state == BrowserDownloadState::Denied)
+                    })
+            })
+            .await;
+
+            download(BrowserAgentPolicy::default()).await;
+            let completed = eventually(async || {
+                current_tab(&fixture.runtime, &tab.tab_id)
+                    .await
+                    .and_then(|tab| {
+                        tab.downloads
+                            .into_iter()
+                            .find(|download| download.state == BrowserDownloadState::Completed)
+                    })
+            })
+            .await;
+            assert_eq!(completed.file_name, "report.txt");
+            let path = completed.path.expect("download path");
+            assert_eq!(std::fs::read_to_string(&path).expect("file"), "report body");
+
+            automate(
+                &fixture,
+                &tab,
+                BrowserAgentPolicy::default(),
+                BrowserAutomationAction::Evaluate {
+                    expression: "setTimeout(() => { window.answer = confirm('Proceed?'); }, 0); 1"
+                        .into(),
+                },
+            )
+            .await
+            .expect("schedule dialog");
+            let dialog = eventually(async || {
+                current_tab(&fixture.runtime, &tab.tab_id)
+                    .await
+                    .and_then(|tab| tab.dialog)
+            })
+            .await;
+            assert_eq!(dialog.message, "Proceed?");
+            assert_eq!(
+                automate(
+                    &fixture,
+                    &tab,
+                    BrowserAgentPolicy::default(),
+                    BrowserAutomationAction::Snapshot
+                )
+                .await,
+                Err("BROWSER_ACTION_FAILED".into())
+            );
+            fixture
+                .runtime
+                .dialog(
+                    BrowserDialogRequest {
+                        target: target(&tab),
+                        actor: agent(BrowserAgentPolicy::default()),
+                        accept: true,
+                        prompt_text: None,
+                    },
+                    None,
+                )
+                .await
+                .expect("accept dialog");
+            let answer = automate(
+                &fixture,
+                &tab,
+                BrowserAgentPolicy::default(),
+                BrowserAutomationAction::Evaluate {
+                    expression: "window.answer".into(),
+                },
+            )
+            .await;
+            assert_eq!(
+                answer,
+                Ok(BrowserAutomationResult::Evaluated {
+                    value_json: Some("true".into()),
+                    truncated: false
+                })
+            );
+
+            automate(
+                &fixture,
+                &tab,
+                BrowserAgentPolicy::default(),
+                BrowserAutomationAction::Evaluate {
+                    expression: "window.open('/second'); 1".into(),
+                },
+            )
+            .await
+            .expect("open popup");
+            let popup = eventually(async || {
+                let list = fixture.runtime.list(None).await.expect("list");
+                list.tabs
+                    .into_iter()
+                    .find(|candidate| candidate.tab_id != tab.tab_id)
+            })
+            .await;
+            assert_eq!(popup.holder, BrowserHolder::Agent);
+
+            fixture.runtime.shutdown();
+        })
+        .await;
+}
+
+type Route = Rc<dyn Fn(&str) -> (u16, String, String)>;
+
+async fn serve(route: Route) -> String {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("bind");
+    let address = listener.local_addr().expect("address");
+    tokio::task::spawn_local(async move {
+        loop {
+            let Ok((mut socket, _)) = listener.accept().await else {
+                return;
+            };
+            let route = Rc::clone(&route);
+            tokio::task::spawn_local(async move {
+                let mut request = vec![0; 4096];
+                let read = socket.read(&mut request).await.unwrap_or(0);
+                let request = String::from_utf8_lossy(&request[..read]);
+                let path = request.split_whitespace().nth(1).unwrap_or("/").to_owned();
+                let (status, headers, body) = route(&path);
+                let response = format!(
+                    "HTTP/1.1 {status} OK\r\n{headers}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                let _ = socket.write_all(response.as_bytes()).await;
+            });
+        }
+    });
+    format!("http://{address}")
+}
+
+fn html(body: &str) -> (u16, String, String) {
+    (200, "Content-Type: text/html".to_owned(), body.to_owned())
+}
+
+async fn denied_neighbor() -> (String, String, BrowserAgentPolicy) {
+    let denied = serve(Rc::new(|path: &str| match path {
+        "/file.txt" => (
+            200,
+            "Content-Type: text/plain\r\nContent-Disposition: attachment; filename=\"secret.txt\""
+                .to_owned(),
+            "secret".to_owned(),
+        ),
+        _ => html("<title>Denied title</title><button>Secret button</button>"),
+    }))
+    .await;
+    let target = denied.clone();
+    let allowed = serve(Rc::new(move |path: &str| match path {
+        "/redirect" => (302, format!("Location: {target}/"), String::new()),
+        "/embed" => html(&format!(
+            "<title>Embedder</title><button>Outer button</button><iframe src=\"{target}/\"></iframe>"
+        )),
+        "/download" => html(&format!(
+            "<title>Downloads</title><a href=\"{target}/file.txt\">Get secret</a>"
+        )),
+        "/time" => html("<title>Time</title><input type=\"time\" aria-label=\"Delivery\">"),
+        _ => html("<title>Allowed</title><p>Allowed page</p>"),
+    }))
+    .await;
+    let port = denied.rsplit(':').next().expect("port").to_owned();
+    let policy = BrowserAgentPolicy {
+        sites: vec![BrowserSiteRule {
+            pattern: format!("127.0.0.1:{port}"),
+            access: Some(BrowserPermission::Deny),
+            downloads: None,
+            uploads: None,
+        }],
+        ..BrowserAgentPolicy::default()
+    };
+    (allowed, denied, policy)
+}
+
+async fn open_as(fixture: &Fixture, actor: BrowserActor, url: &str) -> BrowserTab {
+    fixture
+        .runtime
+        .open(
+            BrowserOpenRequest {
+                actor,
+                url: Some(url.to_owned()),
+                viewport: None,
+            },
+            None,
+        )
+        .await
+        .expect("open")
+        .tab
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn popup_and_released_redirects_never_request_denied_documents() {
+    LocalSet::new().run_until(async {
+        let Some(fixture) = start_fixture().await else {return;};
+        let hits = Rc::new(RefCell::new(Vec::new()));
+        let requests = hits.clone();
+        let denied = serve(Rc::new(move |path| { requests.borrow_mut().push(path.to_owned()); html("Denied") })).await;
+        let destination = denied.clone();
+        let redirects = Rc::new(std::cell::Cell::new(0));
+        let count = redirects.clone();
+        let origin = serve(Rc::new(move |path| match path {
+            "/redirect" => {count.set(count.get()+1); (302, format!("Location: {destination}/redirected"),String::new())},
+            _ => html("Allowed"),
+        })).await;
+        let policy = BrowserAgentPolicy {sites:vec![BrowserSiteRule{pattern:denied.trim_start_matches("http://").into(),access:Some(BrowserPermission::Deny),downloads:None,uploads:None}],..BrowserAgentPolicy::default()};
+        let tab = open_as(&fixture,agent(policy.clone()),&origin).await;
+        automate(&fixture,&tab,policy.clone(),BrowserAutomationAction::Evaluate {expression:format!("window.open('{denied}/direct'); window.open('/redirect'); setTimeout(()=>location='/redirect',500); true")}).await.expect("schedule");
+        fixture.runtime.control(BrowserControlRequest{target:target(&tab),actor:agent(policy),action:BrowserControlAction::Release},None).await.expect("release");
+        eventually(async || (redirects.get()==2).then_some(())).await;
+        tokio::time::sleep(Duration::from_millis(250)).await;
+        assert!(hits.borrow().is_empty(),"{hits:?}");
+        fixture.runtime.shutdown();
+    }).await;
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn blank_and_inherited_uploads_obey_site_permissions() {
+    LocalSet::new()
+        .run_until(async {
+            let Some(fixture) = start_fixture().await else {
+                return;
+            };
+            let origin = serve(Rc::new(|_| {
+                html("<iframe srcdoc=\"<input type=file aria-label=Attachment>\"></iframe>")
+            }))
+            .await;
+            for url in ["about:blank", origin.as_str()] {
+                let tab = open_as(&fixture, agent(BrowserAgentPolicy::default()), url).await;
+                if url == "about:blank" {
+                    evaluate(
+                        &fixture,
+                        &tab,
+                        "document.body.innerHTML='<input type=file aria-label=Attachment>'",
+                    )
+                    .await;
+                }
+                let reference = reference_for(&snapshot_text(&fixture, &tab).await, "Attachment");
+                let mut policy = BrowserAgentPolicy::default();
+                if url != "about:blank" {
+                    policy.defaults.uploads = BrowserPermission::Allow;
+                    policy.sites.push(BrowserSiteRule {
+                        pattern: "127.0.0.1".into(),
+                        access: None,
+                        downloads: None,
+                        uploads: Some(BrowserPermission::Deny),
+                    });
+                }
+                let (code, _) = automate_message(
+                    &fixture,
+                    &tab,
+                    policy,
+                    BrowserAutomationAction::Upload {
+                        reference,
+                        paths: vec!["relative".into()],
+                    },
+                )
+                .await;
+                assert_eq!(code, "BROWSER_SITE_DENIED");
+            }
+            fixture.runtime.shutdown();
+        })
+        .await;
+}
+
+async fn release_user(fixture: &Fixture, tab: &BrowserTab) {
+    fixture
+        .runtime
+        .control(
+            BrowserControlRequest {
+                target: target(tab),
+                actor: BrowserActor::User,
+                action: BrowserControlAction::Release,
+            },
+            None,
+        )
+        .await
+        .expect("release");
+}
+
+fn deny_site(origin: &str) -> BrowserAgentPolicy {
+    BrowserAgentPolicy {
+        sites: vec![BrowserSiteRule {
+            pattern: origin.trim_start_matches("http://").into(),
+            access: Some(BrowserPermission::Deny),
+            uploads: None,
+            downloads: None,
+        }],
+        ..Default::default()
+    }
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn isolated_child_cannot_request_denied_grandchild() {
+    LocalSet::new()
+        .run_until(async {
+            let Some((_dir, fixture)) = isolated_fixture().await else {
+                return;
+            };
+            let hits = Rc::new(std::cell::Cell::new(0));
+            let requests = hits.clone();
+            let leaf = serve(Rc::new(move |_| {
+                requests.set(requests.get() + 1);
+                html("Denied")
+            }))
+            .await;
+            let policy = deny_site(&leaf);
+            let middle = serve(Rc::new(move |_| {
+                html(&format!("<iframe src='{leaf}'></iframe>"))
+            }))
+            .await
+            .replace("127.0.0.1", "localhost");
+            let origin = serve(Rc::new(move |_| {
+                html(&format!(
+                    "<iframe src='{middle}' onload=\"document.title='finished'\"></iframe>"
+                ))
+            }))
+            .await;
+            let tab = open_as(&fixture, agent(policy), &origin).await;
+            eventually(async || {
+                current_tab(&fixture.runtime, &tab.tab_id)
+                    .await
+                    .filter(|tab| tab.title == "finished")
+            })
+            .await;
+            assert_eq!(hits.get(), 0);
+            fixture.runtime.shutdown();
+        })
+        .await;
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn isolated_downloads_use_the_committed_initiator() {
+    LocalSet::new().run_until(async {
+        let Some((_dir,fixture)) = isolated_fixture().await else {return;};
+        let file = serve(Rc::new(|_| (200,"Content-Disposition: attachment; filename=test.txt".into(),"data".into()))).await;
+        let child = serve(Rc::new(move |_|html(&format!("<script>onmessage=()=>location='{file}/file'</script>")))).await.replace("127.0.0.1","localhost");
+        let mut denied = deny_site(&child);
+        denied.sites[0].access=None;
+        denied.sites[0].downloads=Some(BrowserPermission::Deny);
+        let origin = serve(Rc::new(move |_|html(&format!("<iframe src='{child}' onload=\"this.contentWindow.postMessage('go','*')\"></iframe>")))).await;
+        for (actor,expected) in [(agent(Default::default()),BrowserDownloadState::Completed),(agent(denied),BrowserDownloadState::Denied),(BrowserActor::User,BrowserDownloadState::Completed)] {
+            let tab = open_as(&fixture,actor,&origin).await;
+            eventually(async ||current_tab(&fixture.runtime,&tab.tab_id).await.filter(|tab|tab.downloads.iter().any(|download|download.state==expected))).await;
+        }
+        fixture.runtime.shutdown();
+    }).await;
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn denied_document_prevents_take_and_navigation() {
+    LocalSet::new()
+        .run_until(async {
+            let Some(fixture) = start_fixture().await else {
+                return;
+            };
+            let origin = serve(Rc::new(|_| html("<title>Denied</title>"))).await;
+            let tab = open_as(&fixture, BrowserActor::User, &origin).await;
+            let tab = eventually(async || {
+                current_tab(&fixture.runtime, &tab.tab_id)
+                    .await
+                    .filter(|tab| tab.title == "Denied")
+            })
+            .await;
+            release_user(&fixture, &tab).await;
+            let actor = agent(deny_site(&origin));
+            let take = fixture
+                .runtime
+                .control(
+                    BrowserControlRequest {
+                        target: target(&tab),
+                        actor: actor.clone(),
+                        action: BrowserControlAction::Take,
+                    },
+                    None,
+                )
+                .await;
+            let navigate = fixture
+                .runtime
+                .navigate(
+                    BrowserNavigateRequest {
+                        target: target(&tab),
+                        actor,
+                        navigation: BrowserNavigation::Url {
+                            url: "about:blank".into(),
+                        },
+                    },
+                    None,
+                )
+                .await;
+            assert_eq!(code(take.expect_err("take")), "BROWSER_SITE_DENIED");
+            assert_eq!(code(navigate.expect_err("navigate")), "BROWSER_SITE_DENIED");
+            let after = current_tab(&fixture.runtime, &tab.tab_id)
+                .await
+                .expect("tab");
+            assert_eq!(after.holder, BrowserHolder::None);
+            assert_eq!(after.url, tab.url);
+            fixture.runtime.shutdown();
+        })
+        .await;
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn large_evaluation_releases_oversized_buffer() {
+    LocalSet::new()
+        .run_until(async {
+            let Some(fixture) = start_fixture().await else {
+                return;
+            };
+            let tab = open_forms(&fixture).await;
+            let result = automate(
+                &fixture,
+                &tab,
+                Default::default(),
+                BrowserAutomationAction::Evaluate {
+                    expression: "'x'.repeat(70*1024*1024)".into(),
+                },
+            )
+            .await
+            .expect("evaluation");
+            let BrowserAutomationResult::Evaluated {
+                value_json: Some(text),
+                truncated: true,
+            } = result
+            else {
+                panic!("truncated result")
+            };
+            assert_eq!(
+                text.len(),
+                garcon_contract::browser::BROWSER_MAX_EVALUATE_RESULT_BYTES
+            );
+            assert_eq!(text.capacity(), text.len());
+            fixture.runtime.shutdown();
+        })
+        .await;
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn covered_ref_cannot_click_denied_frame() {
+    LocalSet::new().run_until(async {
+        let Some(fixture) = start_fixture().await else {return;};
+        let child = serve(Rc::new(|_|html("<body onclick=\"parent.postMessage('clicked','*')\" style='height:100vh'>Denied</body>"))).await;
+        let policy = deny_site(&child);
+        let origin = serve(Rc::new(move |_|html(&format!("<script>onmessage=()=>document.title='clicked'</script><button>Covered</button><button style='margin-left:400px'>Safe</button><iframe style='position:absolute;left:0;top:0;border:0' src='{child}' onload=\"document.title='loaded'\"></iframe>")))).await;
+        let tab = open_as(&fixture,BrowserActor::User,&origin).await;
+        eventually(async ||current_tab(&fixture.runtime,&tab.tab_id).await.filter(|tab|tab.title=="loaded")).await;
+        release_user(&fixture,&tab).await;
+        let BrowserAutomationResult::Snapshot{text,..} = automate(&fixture,&tab,policy.clone(),BrowserAutomationAction::Snapshot).await.expect("snapshot") else {panic!("snapshot")};
+        automate(&fixture,&tab,policy.clone(),BrowserAutomationAction::Hover{reference:reference_for(&text,"Safe")}).await.expect("uncovered");
+        let reference = reference_for(&text,"Covered");
+        fixture.runtime.control(BrowserControlRequest{target:target(&tab),actor:agent(policy.clone()),action:BrowserControlAction::Release},None).await.expect("release");
+        let result = automate(&fixture,&tab,policy,BrowserAutomationAction::Click {reference,button:BrowserMouseButton::Left,click_count:1}).await;
+        assert_eq!(result.err().as_deref(),Some("BROWSER_SITE_DENIED"));
+        assert_eq!(current_tab(&fixture.runtime,&tab.tab_id).await.expect("tab").holder,BrowserHolder::None);
+        assert!(!text.lines().any(|line|line.contains("Iframe")&&line.contains("[ref=")));
+        assert_eq!(current_tab(&fixture.runtime,&tab.tab_id).await.expect("tab").title,"loaded");
+        fixture.runtime.shutdown();
+    }).await;
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn unrelated_commit_during_click_preserves_release() {
+    LocalSet::new().run_until(async {
+        let runtime = BrowserRuntime::new(BrowserRuntimeOptions::new("pointer-test"));
+        let (connection, mut reader, mut writer) = testing::connected();
+        let tab = super::runtime::testing::install_browser(&runtime,connection,"target","session");
+        tab.control(&BrowserActor::User,BrowserControlAction::Release,0).expect("release");
+        tab.refs.borrow_mut().insert("e1".into(),super::tab::RefTarget { backend_node_id:1,frame_id:None,frame_url:"about:blank".into() });
+        let request = BrowserAutomationRequest {target:target(&tab.snapshot()),policy:Default::default(),action:BrowserAutomationAction::Click {reference:"e1".into(),button:BrowserMouseButton::Left,click_count:1}};
+        let mut pressed = false;
+        let mut committed = false;
+        let mut released = false;
+        let calls = runtime.automate(request,None);
+        tokio::pin!(calls);
+        loop {
+            let call = tokio::select! {
+                result = &mut calls => {result.expect("click"); break;},
+                call = read_message(&mut reader) => call,
+            };
+            if call["method"] == "DOM.describeNode" && pressed && !committed {
+                reply(&mut writer,json!({"sessionId":"session","method":"Page.frameNavigated","params":{"frame":{"id":"ad","parentId":"target","url":"https://ad.example/"}}})).await;
+                committed = true;
+            }
+            pressed |= call["params"]["type"] == "mousePressed";
+            released |= call["params"]["type"] == "mouseReleased";
+            reply(&mut writer,json!({"id":call["id"],"result":{"frameTree":{"frame":{"id":"target","url":"about:blank"},"childFrames":[{"frame":{"id":"ad","url":"https://ad.example/"}}]},"quads":[[0,0,10,0,10,10,0,10]],"frameId":"target","backendNodeId":1,"node":{"nodeName":"BUTTON"}}})).await;
+        }
+        assert!(committed && released);
+        runtime.shutdown();
+    }).await;
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn closed_shadow_frame_blocks_press_and_submit() {
+    LocalSet::new().run_until(async {
+        let Some(fixture) = start_fixture().await else {return;};
+        let child = serve(Rc::new(|_|html("<input>"))).await;
+        let policy = deny_site(&child);
+        let origin = serve(Rc::new(move |_|html(&format!("<input aria-label='Outer' oninput='focusChild()'><div></div><script>const root=document.querySelector('div').attachShadow({{mode:'closed'}});const frame=document.createElement('iframe');function focusChild(){{frame.contentWindow.focus()}}frame.onload=()=>{{focusChild();document.title='loaded'}};frame.src='{child}';root.append(frame)</script>")))).await;
+        let tab = open_as(&fixture,BrowserActor::User,&origin).await;
+        eventually(async ||current_tab(&fixture.runtime,&tab.tab_id).await.filter(|tab|tab.title=="loaded")).await;
+        release_user(&fixture,&tab).await;
+        let BrowserAutomationResult::Snapshot{text,..} = automate(&fixture,&tab,policy.clone(),BrowserAutomationAction::Snapshot).await.expect("snapshot") else {panic!("snapshot")};
+        let press = automate(&fixture,&tab,policy.clone(),BrowserAutomationAction::Press {key:"Enter".into()}).await;
+        let submit = automate(&fixture,&tab,policy,BrowserAutomationAction::Type {reference:reference_for(&text,"Outer"),text:"abc".into(),submit:true}).await;
+        assert_eq!(press.err().as_deref(),Some("BROWSER_SITE_DENIED"));
+        assert_eq!(submit.err().as_deref(),Some("BROWSER_SITE_DENIED"));
+        fixture.runtime.shutdown();
+    }).await;
+}
+
+async fn released_embed(fixture: &Fixture, isolated: bool) -> (BrowserTab, BrowserAgentPolicy) {
+    released_embed_with_siblings(fixture, isolated, 0).await
+}
+
+async fn released_embed_with_siblings(
+    fixture: &Fixture,
+    isolated: bool,
+    count: usize,
+) -> (BrowserTab, BrowserAgentPolicy) {
+    let child = serve(Rc::new(|_| {
+        html("<input><script>document.querySelector('input').focus();addEventListener('keydown',event=>parent.postMessage(event.key,'*'))</script>")
+    }))
+    .await;
+    let child = if isolated {
+        child.replace("127.0.0.1", "localhost")
+    } else {
+        child
+    };
+    let policy = BrowserAgentPolicy {
+        sites: vec![BrowserSiteRule {
+            pattern: child.trim_start_matches("http://").into(),
+            access: Some(BrowserPermission::Deny),
+            uploads: None,
+            downloads: None,
+        }],
+        ..Default::default()
+    };
+    let siblings = "<iframe hidden srcdoc='empty'></iframe>".repeat(count);
+    let origin = serve(Rc::new(move |_| html(&format!("{siblings}<script>onmessage=event=>document.title=event.data</script><iframe src='{child}' onload=\"this.contentWindow.focus();document.title=document.activeElement===this?'focused':'failed'\"></iframe>")))).await;
+    let tab = open_as(fixture, BrowserActor::User, &origin).await;
+    eventually(async || {
+        current_tab(&fixture.runtime, &tab.tab_id)
+            .await
+            .filter(|tab| tab.title == "focused")
+    })
+    .await;
+    fixture
+        .runtime
+        .control(
+            BrowserControlRequest {
+                target: target(&tab),
+                actor: BrowserActor::User,
+                action: BrowserControlAction::Release,
+            },
+            None,
+        )
+        .await
+        .expect("release");
+    (tab, policy)
+}
+
+async fn isolated_fixture() -> Option<(tempfile::TempDir, Fixture)> {
+    use std::os::unix::fs::PermissionsExt;
+    let chromium = std::env::var_os("GARCON_TEST_BROWSER_EXECUTABLE")?;
+    let dir = tempfile::tempdir().expect("temp dir");
+    let wrapper = dir.path().join("isolated");
+    std::fs::write(
+        &wrapper,
+        format!(
+            "#!/bin/sh\nexec '{}' --site-per-process \"$@\"\n",
+            std::path::Path::new(&chromium).display()
+        ),
+    )
+    .expect("wrapper");
+    std::fs::set_permissions(&wrapper, std::fs::Permissions::from_mode(0o755)).expect("mode");
+    let fixture = fixture_launching(wrapper.into_os_string()).await;
+    Some((dir, fixture))
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn allowed_isolated_child_permits_screenshot() {
+    LocalSet::new()
+        .run_until(async {
+            let Some((_dir, fixture)) = isolated_fixture().await else {
+                return;
+            };
+            let (tab, _) = released_embed(&fixture, true).await;
+            let capture = automate(
+                &fixture,
+                &tab,
+                BrowserAgentPolicy::default(),
+                BrowserAutomationAction::Screenshot,
+            )
+            .await
+            .expect("allowed screenshot");
+            assert!(matches!(
+                capture,
+                BrowserAutomationResult::Screenshot { .. }
+            ));
+            fixture.runtime.shutdown();
+        })
+        .await;
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn isolated_focus_checks_policy_and_delivers_allowed_key() {
+    LocalSet::new()
+        .run_until(async {
+            let Some((_dir, fixture)) = isolated_fixture().await else {
+                return;
+            };
+            let (tab, policy) = released_embed(&fixture, true).await;
+            let press = || BrowserAutomationAction::Press {
+                key: "Enter".into(),
+            };
+            assert_eq!(
+                automate(&fixture, &tab, policy, press())
+                    .await
+                    .err()
+                    .as_deref(),
+                Some("BROWSER_SITE_DENIED")
+            );
+            automate(&fixture, &tab, BrowserAgentPolicy::default(), press())
+                .await
+                .expect("allowed press");
+            eventually(async || {
+                current_tab(&fixture.runtime, &tab.tab_id)
+                    .await
+                    .filter(|tab| tab.title == "Enter")
+            })
+            .await;
+            fixture.runtime.shutdown();
+        })
+        .await;
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn nested_isolated_child_checks_grandchild_origin() {
+    LocalSet::new()
+        .run_until(async {
+            let Some((_dir, fixture)) = isolated_fixture().await else {
+                return;
+            };
+            let leaf = serve(Rc::new(|_| html("<p>Leaf</p>"))).await;
+            let policy = BrowserAgentPolicy {
+                sites: vec![BrowserSiteRule {
+                    pattern: leaf.trim_start_matches("http://").into(),
+                    access: Some(BrowserPermission::Deny),
+                    uploads: None,
+                    downloads: None,
+                }],
+                ..Default::default()
+            };
+            let middle = serve(Rc::new(move |_| {
+                html(&format!("<iframe src='{leaf}'></iframe>"))
+            }))
+            .await
+            .replace("127.0.0.1", "localhost");
+            let origin = serve(Rc::new(move |_| {
+                html(&format!(
+                    "<iframe src='{middle}' onload=\"document.title='loaded'\"></iframe>"
+                ))
+            }))
+            .await;
+            let tab = open_as(&fixture, BrowserActor::User, &origin).await;
+            eventually(async || {
+                current_tab(&fixture.runtime, &tab.tab_id)
+                    .await
+                    .filter(|tab| tab.title == "loaded")
+            })
+            .await;
+            fixture
+                .runtime
+                .control(
+                    BrowserControlRequest {
+                        target: target(&tab),
+                        actor: BrowserActor::User,
+                        action: BrowserControlAction::Release,
+                    },
+                    None,
+                )
+                .await
+                .expect("release");
+            automate(
+                &fixture,
+                &tab,
+                BrowserAgentPolicy::default(),
+                BrowserAutomationAction::Screenshot,
+            )
+            .await
+            .expect("allowed nested frames");
+            assert_eq!(
+                automate(&fixture, &tab, policy, BrowserAutomationAction::Screenshot)
+                    .await
+                    .err()
+                    .as_deref(),
+                Some("BROWSER_SITE_DENIED")
+            );
+            fixture.runtime.shutdown();
+        })
+        .await;
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn isolated_child_blocks_screenshot() {
+    LocalSet::new()
+        .run_until(async {
+            let Some((_dir, fixture)) = isolated_fixture().await else {
+                return;
+            };
+            let (tab, policy) = released_embed(&fixture, true).await;
+            assert_eq!(
+                automate(&fixture, &tab, policy, BrowserAutomationAction::Screenshot)
+                    .await
+                    .err()
+                    .as_deref(),
+                Some("BROWSER_SITE_DENIED")
+            );
+            fixture.runtime.shutdown();
+        })
+        .await;
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn press_rejects_focused_denied_child() {
+    LocalSet::new()
+        .run_until(async {
+            let Some(fixture) = start_fixture().await else {
+                return;
+            };
+            let (tab, policy) = released_embed(&fixture, false).await;
+            assert_eq!(
+                automate(
+                    &fixture,
+                    &tab,
+                    policy,
+                    BrowserAutomationAction::Press {
+                        key: "Enter".into()
+                    }
+                )
+                .await
+                .err()
+                .as_deref(),
+                Some("BROWSER_SITE_DENIED")
+            );
+            assert_eq!(
+                current_tab(&fixture.runtime, &tab.tab_id)
+                    .await
+                    .expect("tab")
+                    .holder,
+                BrowserHolder::None
+            );
+            fixture.runtime.shutdown();
+        })
+        .await;
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn press_follows_focus_among_many_siblings() {
+    LocalSet::new()
+        .run_until(async {
+            let Some(fixture) = start_fixture().await else {
+                return;
+            };
+            let (tab, policy) = released_embed_with_siblings(&fixture, false, 21).await;
+            let press = || BrowserAutomationAction::Press {
+                key: "Enter".into(),
+            };
+            assert_eq!(
+                automate(&fixture, &tab, policy, press())
+                    .await
+                    .err()
+                    .as_deref(),
+                Some("BROWSER_SITE_DENIED")
+            );
+            automate(&fixture, &tab, BrowserAgentPolicy::default(), press())
+                .await
+                .expect("allowed");
+            eventually(async || {
+                current_tab(&fixture.runtime, &tab.tab_id)
+                    .await
+                    .filter(|tab| tab.title == "Enter")
+            })
+            .await;
+            fixture.runtime.shutdown();
+        })
+        .await;
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn denied_data_frame_redacts_snapshot_and_error() {
+    LocalSet::new().run_until(async {
+        let Some(fixture) = start_fixture().await else {return;};
+        let origin = serve(Rc::new(|_|html("<iframe src='data:text/html,privateMarker' onload=\"document.title='ready'\"></iframe>"))).await;
+        let tab = open_as(&fixture,BrowserActor::User,&origin).await;
+        eventually(async ||current_tab(&fixture.runtime,&tab.tab_id).await.filter(|tab|tab.title=="ready")).await;
+        fixture.runtime.control(BrowserControlRequest{target:target(&tab),actor:BrowserActor::User,action:BrowserControlAction::Release},None).await.expect("release");
+        let text = snapshot_text(&fixture,&tab).await;
+        let error = fixture.runtime.automate(BrowserAutomationRequest{target:target(&tab),policy:BrowserAgentPolicy::default(),action:BrowserAutomationAction::Screenshot},None).await.expect_err("denied");
+        assert!(text.contains("not shown") && !text.contains("privateMarker"),"{text}");
+        assert!(error.to_string().contains("data:text/html") && !error.to_string().contains("privateMarker"),"{error}");
+        fixture.runtime.shutdown();
+    }).await;
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn screenshot_shows_scrolled_viewport() {
+    LocalSet::new().run_until(async {
+        let Some(fixture) = start_fixture().await else {return;};
+        let tab = open_forms(&fixture).await;
+        evaluate(&fixture,&tab,"document.body.style.margin='0';document.body.innerHTML='<div style=\"height:100vh;background:red\"></div><div style=\"height:100vh;background:blue\"></div>';scrollTo(0,innerHeight);true").await;
+        let BrowserAutomationResult::Screenshot{png_base64,..}=automate(&fixture,&tab,BrowserAgentPolicy::default(),BrowserAutomationAction::Screenshot).await.expect("capture") else {panic!("png")};
+        let pixel=evaluate(&fixture,&tab,&format!("(async()=>{{const image=new Image();image.src='data:image/png;base64,{png_base64}';await image.decode();const ctx=document.createElement('canvas').getContext('2d');ctx.drawImage(image,0,0);return Array.from(ctx.getImageData(5,5,1,1).data)}})()")).await;
+        assert_eq!(pixel.as_deref(),Some("[0,0,255,255]"));
+        fixture.runtime.shutdown();
+    }).await;
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn short_wait_polls_again_and_bounds_a_stalled_probe() {
+    LocalSet::new().run_until(async {
+        let Some(fixture)=start_fixture().await else{return;};
+        let tab=open_forms(&fixture).await;
+        let wait=||BrowserAutomationAction::Wait{text:Some("later".into()),url_includes:None,timeout_ms:100};
+        evaluate(&fixture,&tab,"setTimeout(()=>document.body.textContent='later',50);true").await;
+        automate(&fixture,&tab,Default::default(),wait()).await.expect("second probe");
+        evaluate(&fixture,&tab,"Object.defineProperty(document.body,'innerText',{get(){const until=performance.now()+500;while(performance.now()<until){}return 'later'}});true").await;
+        assert_eq!(automate(&fixture,&tab,Default::default(),wait()).await.err().as_deref(),Some("BROWSER_TIMEOUT"));
+        fixture.runtime.shutdown();
+    }).await;
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn wait_matches_hash_only_transition() {
+    LocalSet::new()
+        .run_until(async {
+            let Some(fixture) = start_fixture().await else {
+                return;
+            };
+            let tab = open_forms(&fixture).await;
+            evaluate(
+                &fixture,
+                &tab,
+                "setTimeout(()=>location.hash='/settings',100);true",
+            )
+            .await;
+            automate(
+                &fixture,
+                &tab,
+                BrowserAgentPolicy::default(),
+                BrowserAutomationAction::Wait {
+                    text: None,
+                    url_includes: Some("#/settings".into()),
+                    timeout_ms: 2000,
+                },
+            )
+            .await
+            .expect("hash route");
+            fixture.runtime.shutdown();
+        })
+        .await;
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn released_user_page_cannot_screenshot_denied_frames() {
+    LocalSet::new()
+        .run_until(async {
+            let Some(fixture) = start_fixture().await else {
+                return;
+            };
+            let (tab, policy) = released_embed(&fixture, false).await;
+            assert_eq!(
+                automate(&fixture, &tab, policy, BrowserAutomationAction::Screenshot)
+                    .await
+                    .err()
+                    .as_deref(),
+                Some("BROWSER_SITE_DENIED")
+            );
+            assert_eq!(
+                current_tab(&fixture.runtime, &tab.tab_id)
+                    .await
+                    .expect("tab")
+                    .holder,
+                BrowserHolder::None
+            );
+            fixture.runtime.shutdown();
+        })
+        .await;
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn inherited_blank_popup_rejects_denied_automation() {
+    LocalSet::new()
+        .run_until(async {
+            let Some(fixture) = start_fixture().await else {
+                return;
+            };
+            let origin = serve(Rc::new(|_| {
+                html("<script>window.popup=window.open('about:blank')</script>")
+            }))
+            .await;
+            let opener = open_as(&fixture, BrowserActor::User, &origin).await;
+            let popup = eventually(async || {
+                fixture
+                    .runtime
+                    .list(None)
+                    .await
+                    .expect("list")
+                    .tabs
+                    .into_iter()
+                    .find(|tab| tab.tab_id != opener.tab_id)
+            })
+            .await;
+            fixture
+                .runtime
+                .control(
+                    BrowserControlRequest {
+                        target: target(&popup),
+                        actor: BrowserActor::User,
+                        action: BrowserControlAction::Release,
+                    },
+                    None,
+                )
+                .await
+                .expect("release");
+            let mut policy = BrowserAgentPolicy::default();
+            policy.defaults.access = BrowserPermission::Deny;
+            for action in [
+                BrowserAutomationAction::Evaluate {
+                    expression: "document.title".into(),
+                },
+                BrowserAutomationAction::Wait {
+                    text: None,
+                    url_includes: Some("blank".into()),
+                    timeout_ms: 500,
+                },
+            ] {
+                assert_eq!(
+                    automate(&fixture, &popup, policy.clone(), action).await,
+                    Err("BROWSER_SITE_DENIED".into())
+                );
+            }
+            fixture
+                .runtime
+                .control(
+                    BrowserControlRequest {
+                        target: target(&opener),
+                        actor: BrowserActor::User,
+                        action: BrowserControlAction::Release,
+                    },
+                    None,
+                )
+                .await
+                .expect("release opener");
+            evaluate(
+                &fixture,
+                &opener,
+                "window.popup.setTimeout('confirm(1)', 100);true",
+            )
+            .await;
+            eventually(async || {
+                current_tab(&fixture.runtime, &popup.tab_id)
+                    .await
+                    .and_then(|tab| tab.dialog)
+            })
+            .await;
+            let error = fixture
+                .runtime
+                .dialog(
+                    BrowserDialogRequest {
+                        target: target(&popup),
+                        actor: agent(policy),
+                        accept: true,
+                        prompt_text: None,
+                    },
+                    None,
+                )
+                .await
+                .expect_err("denied dialog");
+            assert_eq!(
+                as_domain_error(error.as_ref())
+                    .expect("domain")
+                    .code
+                    .as_str(),
+                "BROWSER_SITE_DENIED"
+            );
+            fixture.runtime.shutdown();
+        })
+        .await;
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn previous_snapshot_refs_never_retarget() {
+    LocalSet::new()
+        .run_until(async {
+            let Some(fixture) = start_fixture().await else {
+                return;
+            };
+            let tab = open_forms(&fixture).await;
+            let reference = reference_for(&snapshot_text(&fixture, &tab).await, "Fruit");
+            evaluate(
+                &fixture,
+                &tab,
+                "document.body.innerHTML='<button>Replacement</button>'",
+            )
+            .await;
+            assert!(snapshot_text(&fixture, &tab).await.contains("Replacement"));
+            assert_eq!(
+                automate(
+                    &fixture,
+                    &tab,
+                    BrowserAgentPolicy::default(),
+                    BrowserAutomationAction::Hover { reference }
+                )
+                .await,
+                Err("BROWSER_STALE_REF".into())
+            );
+            fixture.runtime.shutdown();
+        })
+        .await;
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn browser_loss_removes_staged_download() {
+    LocalSet::new()
+        .run_until(async {
+            let temp = tempfile::tempdir().expect("root");
+            let mut options = BrowserRuntimeOptions::new("lost");
+            options.temp_root = temp.path().to_owned();
+            let runtime = BrowserRuntime::new(options);
+            let (connection, _reader, writer) = testing::connected();
+            let tab =
+                super::runtime::testing::install_browser(&runtime, connection, "target", "session");
+            tab.frames
+                .borrow_mut()
+                .insert("target".into(), "https://example.org".into());
+            let staging =
+                super::downloads::staging_dir(&runtime.0.base_dir, tab.browser_generation);
+            let next =
+                super::downloads::staging_dir(&runtime.0.base_dir, tab.browser_generation + 1);
+            tokio::fs::create_dir_all(&next)
+                .await
+                .expect("next generation");
+            tokio::fs::create_dir_all(&staging).await.expect("staging");
+            super::downloads::will_begin(
+                &runtime,
+                &json!({"frameId":"target","guid":"pending","url":"https://example.org/file"}),
+            );
+            assert!(runtime.0.downloads.borrow().contains_key("pending"));
+            tokio::fs::write(staging.join("pending.crdownload"), b"partial")
+                .await
+                .expect("stage");
+            drop(writer);
+            eventually(async || runtime.browser().is_none().then_some(())).await;
+            eventually(async || {
+                (!tokio::fs::try_exists(&staging).await.expect("exists")).then_some(())
+            })
+            .await;
+            assert!(next.exists());
+            runtime.shutdown();
+        })
+        .await;
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn unreadable_child_marks_snapshot_incomplete() {
+    LocalSet::new().run_until(async {
+        let runtime=BrowserRuntime::new(BrowserRuntimeOptions::new("child-ax"));
+        let (connection,mut reader,mut writer)=testing::connected();
+        let tab=super::runtime::testing::install_browser(&runtime,connection,"target","session");
+        tab.control(&BrowserActor::User,BrowserControlAction::Release,0).expect("release");
+        let request=BrowserAutomationRequest{target:target(&tab.snapshot()),policy:Default::default(),action:BrowserAutomationAction::Snapshot};
+        let capture=runtime.clone();
+        let task=tokio::task::spawn_local(async move {capture.automate(request,None).await.expect("capture").result});
+        loop {
+            let call=read_message(&mut reader).await;
+            if call["method"]=="Accessibility.getFullAXTree" && call["params"]["frameId"]=="child" {
+                reply(&mut writer,json!({"id":call["id"],"error":{"code":-32000,"message":"unavailable"}})).await;
+                break;
+            }
+            reply(&mut writer,json!({"id":call["id"],"result":{"frameTree":{"frame":{"id":"target","url":"about:blank"},"childFrames":[{"frame":{"id":"child","url":"https://example.org"}}]},"nodes":[]}})).await;
+        }
+        let BrowserAutomationResult::Snapshot{text,truncated,..}=task.await.expect("join") else{panic!("snapshot")};
+        assert!(truncated && text.contains("not shown"),"{text}");
+        runtime.shutdown();
+    }).await;
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn frame_commit_invalidates_in_progress_snapshot() {
+    LocalSet::new().run_until(async {
+        let runtime=BrowserRuntime::new(BrowserRuntimeOptions::new("snapshot-test"));
+        let (connection,mut reader,mut writer)=testing::connected();
+        let tab=super::runtime::testing::install_browser(&runtime,connection,"target","session");
+        tab.control(&BrowserActor::User,BrowserControlAction::Release,0).expect("release");
+        let request=BrowserAutomationRequest{target:target(&tab.snapshot()),policy:BrowserAgentPolicy::default(),action:BrowserAutomationAction::Snapshot};
+        let capture=runtime.clone();
+        let task=tokio::task::spawn_local(async move {capture.automate(request,None).await.map_err(code)});
+        loop {
+            let call=read_message(&mut reader).await;
+            let done=call["method"]=="Accessibility.getFullAXTree";
+            if done {reply(&mut writer,json!({"sessionId":"session","method":"Page.frameNavigated","params":{"frame":{"id":"target","url":"https://new.example/"}}})).await;}
+            reply(&mut writer,json!({"id":call["id"],"result":{"targetInfo":{"url":"about:blank"},"frameTree":{"frame":{"id":"target","url":"about:blank"}},"nodes":[]}})).await;
+            if done {break;}
+        }
+        assert_eq!(task.await.expect("join").err().as_deref(),Some("BROWSER_STALE_REF"));
+        runtime.shutdown();
+    }).await;
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn embedded_downloads_remain_restricted_after_release() {
+    LocalSet::new()
+        .run_until(async {
+            let Some(fixture) = start_fixture().await else {
+                return;
+            };
+            let file = serve(Rc::new(|_| {
+                (
+                    200,
+                    "Content-Disposition: attachment; filename=test.txt".into(),
+                    "data".into(),
+                )
+            }))
+            .await;
+            let frame = serve(Rc::new(move |_| {
+                html(&format!(
+                    "<script>onmessage=()=>setTimeout(()=>location='{file}/file',500)</script>"
+                ))
+            }))
+            .await;
+            let pattern = frame.trim_start_matches("http://").to_owned();
+            let origin = serve(Rc::new(move |_| {
+                html(&format!("<iframe src='{frame}/'></iframe>"))
+            }))
+            .await;
+            let policy = BrowserAgentPolicy {
+                sites: vec![BrowserSiteRule {
+                    pattern,
+                    access: None,
+                    downloads: Some(BrowserPermission::Deny),
+                    uploads: None,
+                }],
+                ..BrowserAgentPolicy::default()
+            };
+            for release in [false, true] {
+                let initial = if release {
+                    BrowserAgentPolicy::default()
+                } else {
+                    policy.clone()
+                };
+                let tab = open_as(&fixture, agent(initial.clone()), &origin).await;
+                automate(
+                    &fixture,
+                    &tab,
+                    initial,
+                    BrowserAutomationAction::Evaluate {
+                        expression: "frames[0].postMessage('go','*')".into(),
+                    },
+                )
+                .await
+                .expect("trigger");
+                if release {
+                    fixture
+                        .runtime
+                        .control(
+                            BrowserControlRequest {
+                                target: target(&tab),
+                                actor: agent(policy.clone()),
+                                action: BrowserControlAction::Release,
+                            },
+                            None,
+                        )
+                        .await
+                        .expect("release");
+                }
+                let download = eventually(async || {
+                    current_tab(&fixture.runtime, &tab.tab_id)
+                        .await?
+                        .downloads
+                        .into_iter()
+                        .next()
+                })
+                .await;
+                assert_eq!(download.state, BrowserDownloadState::Denied);
+            }
+            fixture.runtime.shutdown();
+        })
+        .await;
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn refused_document_allows_recovery_on_the_same_tab() {
+    use garcon_contract::browser::BrowserSitePermissionKind;
+    LocalSet::new()
+        .run_until(async {
+            let Some(fixture) = start_fixture().await else {
+                return;
+            };
+            let allowed = serve(Rc::new(|_| html("<title>Recovered</title>"))).await;
+            let tab = open_as(&fixture, agent(Default::default()), "about:blank").await;
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+                .await
+                .expect("listener");
+            let refused = format!("http://{}", listener.local_addr().expect("address"));
+            drop(listener);
+            let navigate = async |navigation| {
+                fixture
+                    .runtime
+                    .navigate(
+                        BrowserNavigateRequest {
+                            target: target(&tab),
+                            actor: agent(Default::default()),
+                            navigation,
+                        },
+                        None,
+                    )
+                    .await
+            };
+            let failure = navigate(BrowserNavigation::Url {
+                url: refused.clone(),
+            })
+            .await
+            .expect_err("refused");
+            assert!(
+                failure.to_string().contains("ERR_CONNECTION_REFUSED"),
+                "{failure}"
+            );
+            let live = fixture.runtime.tabs().pop().expect("live tab");
+            let origin = live.frame_origin(&live.target_id).expect("committed frame");
+            let mut permissive = BrowserAgentPolicy::default();
+            permissive.defaults.uploads = BrowserPermission::Allow;
+            for permission in [
+                BrowserSitePermissionKind::Uploads,
+                BrowserSitePermissionKind::Downloads,
+            ] {
+                assert!(super::runtime::denies(&permissive, &origin, permission));
+            }
+            for action in [BrowserControlAction::Release, BrowserControlAction::Take] {
+                fixture
+                    .runtime
+                    .control(
+                        BrowserControlRequest {
+                            target: target(&tab),
+                            actor: agent(Default::default()),
+                            action,
+                        },
+                        None,
+                    )
+                    .await
+                    .expect("control");
+            }
+            for action in [
+                BrowserAutomationAction::Snapshot,
+                BrowserAutomationAction::Screenshot,
+            ] {
+                automate(&fixture, &tab, Default::default(), action)
+                    .await
+                    .expect("inspect error document");
+            }
+            let denied = fixture
+                .runtime
+                .navigate(
+                    BrowserNavigateRequest {
+                        target: target(&tab),
+                        actor: agent(deny_site(&refused)),
+                        navigation: BrowserNavigation::Reload,
+                    },
+                    None,
+                )
+                .await
+                .expect_err("denied reload");
+            assert_eq!(code(denied), "BROWSER_SITE_DENIED");
+            navigate(BrowserNavigation::Reload)
+                .await
+                .expect("allowed reload");
+            let recovered = navigate(BrowserNavigation::Url {
+                url: allowed.clone(),
+            })
+            .await
+            .expect("recover");
+            assert_eq!(recovered.tab.tab_id, tab.tab_id);
+            assert_eq!(recovered.tab.url, format!("{allowed}/"));
+            navigate(BrowserNavigation::Url { url: refused })
+                .await
+                .expect_err("refused again");
+            let back = navigate(BrowserNavigation::Back)
+                .await
+                .expect("back from error");
+            assert_eq!(back.tab.url, format!("{allowed}/"));
+            fixture.runtime.shutdown();
+        })
+        .await;
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn the_site_policy_covers_frames_redirects_and_download_urls() {
+    LocalSet::new()
+        .run_until(async {
+            let Some(fixture) = start_fixture().await else {
+                return;
+            };
+            let (allowed, _denied, policy) = denied_neighbor().await;
+            let tab = open_as(&fixture, agent(policy.clone()), &format!("{allowed}/embed")).await;
+
+            let snapshot = match automate(
+                &fixture,
+                &tab,
+                policy.clone(),
+                BrowserAutomationAction::Snapshot,
+            )
+            .await
+            {
+                Ok(BrowserAutomationResult::Snapshot { text, .. }) => text,
+                other => panic!("snapshot: {other:?}"),
+            };
+            assert!(snapshot.contains("button \"Outer button\""), "{snapshot}");
+            assert!(!snapshot.contains("Secret button"), "{snapshot}");
+
+            let redirected = fixture
+                .runtime
+                .navigate(
+                    BrowserNavigateRequest {
+                        target: target(&tab),
+                        actor: agent(policy.clone()),
+                        navigation: BrowserNavigation::Url {
+                            url: format!("{allowed}/redirect"),
+                        },
+                    },
+                    None,
+                )
+                .await
+                .expect_err("redirect into a denied site");
+            let message = redirected.to_string();
+            assert_eq!(code(redirected), "BROWSER_SITE_DENIED");
+            assert!(message.contains("or a page it redirected to"), "{message}");
+
+            fixture
+                .runtime
+                .navigate(
+                    BrowserNavigateRequest {
+                        target: target(&tab),
+                        actor: agent(policy.clone()),
+                        navigation: BrowserNavigation::Url {
+                            url: format!("{allowed}/download"),
+                        },
+                    },
+                    None,
+                )
+                .await
+                .expect("allowed page");
+            let link = reference_for(
+                &match automate(
+                    &fixture,
+                    &tab,
+                    policy.clone(),
+                    BrowserAutomationAction::Snapshot,
+                )
+                .await
+                {
+                    Ok(BrowserAutomationResult::Snapshot { text, .. }) => text,
+                    other => panic!("snapshot: {other:?}"),
+                },
+                "link \"Get secret\"",
+            );
+            let mut download_policy = policy.clone();
+            download_policy.sites[0].access = None;
+            download_policy.sites[0].downloads = Some(BrowserPermission::Deny);
+            let _ = automate(
+                &fixture,
+                &tab,
+                download_policy,
+                BrowserAutomationAction::Click {
+                    reference: link,
+                    button: BrowserMouseButton::Left,
+                    click_count: 1,
+                },
+            )
+            .await;
+            let download = eventually(async || {
+                current_tab(&fixture.runtime, &tab.tab_id)
+                    .await?
+                    .downloads
+                    .into_iter()
+                    .next()
+            })
+            .await;
+            assert_eq!(download.state, BrowserDownloadState::Denied);
+            fixture.runtime.shutdown();
+        })
+        .await;
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn taking_control_interrupts_an_agent_wait_and_resizes_need_the_user() {
+    LocalSet::new()
+        .run_until(async {
+            let Some(fixture) = start_fixture().await else {
+                return;
+            };
+            let tab = open_as(
+                &fixture,
+                agent(BrowserAgentPolicy::default()),
+                &format!("{}/", fixture.origin),
+            )
+            .await;
+            let resized = fixture
+                .runtime
+                .resize(garcon_contract::browser::BrowserResizeRequest {
+                    target: target(&tab),
+                    viewport: garcon_contract::browser::BrowserViewport {
+                        width: 800,
+                        height: 600,
+                        device_scale_factor: 1.0,
+                    },
+                })
+                .await
+                .expect_err("agent holds the tab");
+            assert_eq!(code(resized), "BROWSER_AGENT_IN_CONTROL");
+
+            let runtime = fixture.runtime.clone();
+            let waited_tab = tab.clone();
+            let waiting = tokio::task::spawn_local(async move {
+                runtime
+                    .automate(
+                        BrowserAutomationRequest {
+                            target: target(&waited_tab),
+                            policy: BrowserAgentPolicy::default(),
+                            action: BrowserAutomationAction::Wait {
+                                text: Some("never shown".into()),
+                                url_includes: None,
+                                timeout_ms: 20_000,
+                            },
+                        },
+                        None,
+                    )
+                    .await
+                    .map_err(code)
+            });
+            tokio::time::sleep(Duration::from_millis(600)).await;
+            let started = tokio::time::Instant::now();
+            fixture
+                .runtime
+                .control(
+                    BrowserControlRequest {
+                        target: target(&tab),
+                        actor: BrowserActor::User,
+                        action: BrowserControlAction::Take,
+                    },
+                    None,
+                )
+                .await
+                .expect("take");
+            assert!(waiting.is_finished());
+            assert!(started.elapsed() < Duration::from_secs(5));
+            let outcome = waiting.await.expect("joined");
+            assert_eq!(outcome.map(|_| ()), Err("BROWSER_USER_IN_CONTROL".into()));
+            fixture.runtime.shutdown();
+        })
+        .await;
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn simultaneous_popups_stop_at_the_tab_limit_and_iframes_do_not_rename_the_tab() {
+    LocalSet::new()
+        .run_until(async {
+            let Some(fixture) = start_fixture().await else {
+                return;
+            };
+            let (allowed, _denied, _) = denied_neighbor().await;
+            let opener = open_as(
+                &fixture,
+                agent(BrowserAgentPolicy::default()),
+                &format!("{allowed}/embed"),
+            )
+            .await;
+            tokio::time::sleep(Duration::from_millis(500)).await;
+            assert_eq!(
+                current_tab(&fixture.runtime, &opener.tab_id)
+                    .await
+                    .expect("tab")
+                    .title,
+                "Embedder"
+            );
+            for _ in 0..5 {
+                open_as(
+                    &fixture,
+                    agent(BrowserAgentPolicy::default()),
+                    "about:blank",
+                )
+                .await;
+            }
+            automate(
+                &fixture,
+                &opener,
+                BrowserAgentPolicy::default(),
+                BrowserAutomationAction::Evaluate {
+                    expression: "for (let i = 0; i < 4; i++) window.open('about:blank'); 1".into(),
+                },
+            )
+            .await
+            .expect("open popups");
+            tokio::time::sleep(Duration::from_secs(2)).await;
+            let tabs = fixture.runtime.list(None).await.expect("list").tabs;
+            assert_eq!(tabs.len(), garcon_contract::browser::BROWSER_MAX_TABS);
+            fixture.runtime.shutdown();
+        })
+        .await;
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn submit_stops_when_chromium_moves_focus_during_replacement() {
+    LocalSet::new()
+        .run_until(async {
+            let Some(fixture) = start_fixture().await else {
+                return;
+            };
+            let tab = open_forms(&fixture).await;
+            evaluate(
+                &fixture,
+                &tab,
+                r#"
+                    document.body.innerHTML = '<div id=c contenteditable role=textbox>old text</div><div id=f contenteditable role=textbox>\n  <p>old</p>\n</div><input type=time value="10:30">';
+                    window.enters = [];
+                    document.addEventListener('keydown', event => {
+                        if (event.key === 'Enter') enters.push(event.target.id);
+                    }, true);
+                "#,
+            )
+            .await;
+            let submit = |reference, text: &str| BrowserAutomationAction::Type {
+                reference,
+                text: text.into(),
+                submit: true,
+            };
+            let policy = BrowserAgentPolicy::default();
+            let first = reference_for(&snapshot_text(&fixture, &tab).await, "textbox");
+            assert_eq!(
+                automate(&fixture, &tab, policy.clone(), submit(first, "step one")).await,
+                Ok(BrowserAutomationResult::Done)
+            );
+            assert_eq!(
+                evaluate(&fixture, &tab, "[document.activeElement.id, enters, c.lastElementChild.tagName]").await,
+                Some(r#"["c",["c"],"DIV"]"#.into())
+            );
+            let next = reference_for(&snapshot_text(&fixture, &tab).await, "textbox");
+            let (code, message) = automate_message(&fixture, &tab, policy, submit(next, "a  b")).await;
+            assert_eq!(code, "BROWSER_ACTION_FAILED");
+            assert_eq!(message, "The requested field does not have focus.");
+            assert_eq!(
+                current_tab(&fixture.runtime, &tab.tab_id).await.expect("tab").holder,
+                BrowserHolder::Agent
+            );
+            assert_eq!(
+                evaluate(&fixture, &tab, "[document.activeElement.id, enters, c.textContent]").await,
+                Some(r#"["f",["c"],"a  b"]"#.into())
+            );
+            fixture.runtime.shutdown();
+        })
+        .await;
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn submit_preserves_contenteditable_lines_and_spaces() {
+    LocalSet::new().run_until(async {
+        let Some(fixture) = start_fixture().await else { return };
+        let tab = open_forms(&fixture).await;
+        let mut failures = Vec::new();
+        for (initial, text) in [
+            ("old", "new"), ("old", ""), ("<br>", ""), ("old", "a  b"),
+            ("old", "a\n\nb"), ("old", "a\n"), ("old", "\na\n"), ("\n  <p>old</p>\n", "new"),
+        ] {
+            evaluate(&fixture, &tab, r#"
+                document.body.innerHTML = '<div contenteditable role="textbox" aria-label="Composer">old</div>';
+                window.enters = 0;
+                document.body.firstElementChild.onkeydown = event => {
+                    if (event.key === 'Enter') { enters++; event.preventDefault(); }
+                };
+            "#).await;
+            evaluate(&fixture, &tab, &format!("document.body.firstElementChild.innerHTML = {}", json!(initial))).await;
+            let reference = reference_for(&snapshot_text(&fixture, &tab).await, "Composer");
+            let result = automate(&fixture, &tab, BrowserAgentPolicy::default(), BrowserAutomationAction::Type {
+                reference, text: text.into(), submit: true,
+            }).await;
+            let count = evaluate(&fixture, &tab, "enters").await;
+            if result != Ok(BrowserAutomationResult::Done) || count.as_deref() != Some("1") {
+                let html = evaluate(&fixture, &tab, "document.body.firstElementChild.innerHTML").await;
+                failures.push((initial, text, result, count, html));
+            }
+        }
+        fixture.runtime.shutdown();
+        assert!(failures.is_empty(), "{failures:?}");
+    }).await;
+}
+
+async fn check_reverted_submit(markup: &str, handler: &str, requested: &str) {
+    LocalSet::new()
+        .run_until(async {
+            let Some(fixture) = start_fixture().await else {
+                return;
+            };
+            let tab = open_forms(&fixture).await;
+            evaluate(
+                &fixture,
+                &tab,
+                &format!(
+                    r#"
+                document.body.innerHTML = `{markup}`;
+                const field = document.body.firstElementChild;
+                field.setAttribute('aria-label', 'SubmitTarget');
+                window.entered = [];
+                window.handled = false;
+                field.addEventListener('keydown', event => {{
+                    if (event.key === 'Enter') entered.push(field.value ?? field.textContent);
+                }});
+                {handler}
+            "#
+                ),
+            )
+            .await;
+            let reference = reference_for(&snapshot_text(&fixture, &tab).await, "SubmitTarget");
+            let result = automate(
+                &fixture,
+                &tab,
+                BrowserAgentPolicy::default(),
+                BrowserAutomationAction::Type {
+                    reference,
+                    text: requested.into(),
+                    submit: true,
+                },
+            )
+            .await;
+            assert_eq!(evaluate(&fixture, &tab, "entered").await, Some("[]".into()));
+            assert_eq!(
+                evaluate(&fixture, &tab, "handled").await,
+                Some("true".into())
+            );
+            assert_eq!(result, Err("BROWSER_ACTION_FAILED".into()));
+            fixture.runtime.shutdown();
+        })
+        .await;
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn submit_refuses_cancelled_contenteditable_input() {
+    for (initial, requested) in [
+        ("old", "new"),
+        ("\n  <p>old</p>\n", "new"),
+        ("<br><div>a</div><div><br></div>", "\n\na\n"),
+        ("old", ""),
+    ] {
+        check_reverted_submit(
+            &format!("<div contenteditable role=\"textbox\">{initial}</div>"),
+            "field.addEventListener('beforeinput', event => { handled = true; event.preventDefault(); })",
+            requested,
+        )
+        .await;
+    }
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn submit_refuses_reverted_time_input() {
+    check_reverted_submit(
+        "<input type=time value=\"19:45\">",
+        "field.addEventListener('change', () => { handled = true; field.value = '19:45'; })",
+        "18:30",
+    )
+    .await;
+}
+
+async fn check_released_edit(
+    fixture: &Fixture,
+    tab: &BrowserTab,
+    markup: &str,
+    change: &str,
+    text: &str,
+    expected: &str,
+) {
+    evaluate(fixture, tab, &format!(r#"
+        document.body.innerHTML = '<input id="other"><div>{markup}</div>';
+        window.field = document.querySelector('div').firstElementChild;
+        field.setAttribute('aria-label', 'Replacement');
+        field.value = '42';
+        other.focus();
+        window.events = [];
+        for (const name of ['focus','blur','input','change','keydown']) document.body.addEventListener(name, () => events.push(name), true);
+    "#)).await;
+    let reference = reference_for(&snapshot_text(fixture, tab).await, "Replacement");
+    evaluate(fixture, tab, change).await;
+    fixture
+        .runtime
+        .control(
+            BrowserControlRequest {
+                target: target(tab),
+                actor: agent(BrowserAgentPolicy::default()),
+                action: BrowserControlAction::Release,
+            },
+            None,
+        )
+        .await
+        .expect("release");
+    let action = BrowserAutomationAction::Type {
+        reference,
+        text: text.into(),
+        submit: expected == "changed",
+    };
+    if expected == "accepted" {
+        assert_eq!(
+            automate(fixture, tab, BrowserAgentPolicy::default(), action).await,
+            Ok(BrowserAutomationResult::Done)
+        );
+        assert_eq!(
+            evaluate(fixture, tab, "field.value").await,
+            Some(format!("\"{text}\""))
+        );
+        return;
+    }
+    let (_, message) = automate_message(fixture, tab, BrowserAgentPolicy::default(), action).await;
+    if expected == "changed" {
+        assert_eq!(
+            evaluate(fixture, tab, "events.includes('keydown')").await,
+            Some("false".into())
+        );
+        return;
+    }
+    assert_eq!(
+        current_tab(&fixture.runtime, &tab.tab_id)
+            .await
+            .expect("tab")
+            .holder,
+        BrowserHolder::None,
+        "{change}: {message}"
+    );
+    assert!(message.contains(expected), "{change}: {message}");
+    assert_eq!(
+        evaluate(
+            fixture,
+            tab,
+            "[field.value, document.activeElement === other, events]"
+        )
+        .await,
+        Some(r#"["42",true,[]]"#.into())
+    );
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn released_edits_require_exact_replacements() {
+    LocalSet::new()
+        .run_until(async {
+            let Some(fixture) = start_fixture().await else {
+                return;
+            };
+            let tab = open_forms(&fixture).await;
+            for markup in [
+                "<input type=number>",
+                "<input maxlength=3>",
+                "<textarea maxlength=3></textarea>",
+            ] {
+                check_released_edit(&fixture, &tab, markup, "true", "123abc", "did not accept")
+                    .await;
+                check_released_edit(&fixture, &tab, markup, "true", "123", "accepted").await;
+                check_released_edit(&fixture, &tab, markup, "true", "", "accepted").await;
+            }
+            check_released_edit(
+                &fixture,
+                &tab,
+                "<input>",
+                "field.oninput = () => field.value = 'different'",
+                "abc",
+                "changed",
+            )
+            .await;
+            fixture.runtime.shutdown();
+        })
+        .await;
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn released_edits_require_rendered_active_editors() {
+    LocalSet::new()
+        .run_until(async {
+            let Some(fixture) = start_fixture().await else {
+                return;
+            };
+            let tab = open_forms(&fixture).await;
+            for change in [
+                "field.hidden = true",
+                "field.style.visibility = 'hidden'",
+                "field.parentElement.inert = true",
+                "field.remove()",
+            ] {
+                check_released_edit(&fixture, &tab, "<input>", change, "abc", "not editable").await;
+            }
+            fixture.runtime.shutdown();
+        })
+        .await;
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn agents_type_into_time_fields_and_profiles_stay_private() {
+    LocalSet::new()
+        .run_until(async {
+            let Some(fixture) = start_fixture().await else {
+                return;
+            };
+            let (allowed, _denied, _) = denied_neighbor().await;
+            let tab = open_as(
+                &fixture,
+                agent(BrowserAgentPolicy::default()),
+                &format!("{allowed}/time"),
+            )
+            .await;
+            let snapshot = match automate(
+                &fixture,
+                &tab,
+                BrowserAgentPolicy::default(),
+                BrowserAutomationAction::Snapshot,
+            )
+            .await
+            {
+                Ok(BrowserAutomationResult::Snapshot { text, .. }) => text,
+                other => panic!("snapshot: {other:?}"),
+            };
+            let reference = snapshot
+                .lines()
+                .find(|line| line.contains("[ref="))
+                .and_then(|line| line.split("[ref=").nth(1))
+                .and_then(|rest| rest.split(']').next())
+                .expect("a ref")
+                .to_owned();
+            let typed = automate(
+                &fixture,
+                &tab,
+                BrowserAgentPolicy::default(),
+                BrowserAutomationAction::Type {
+                    reference,
+                    text: "19:30".into(),
+                    submit: false,
+                },
+            )
+            .await;
+            assert_eq!(typed, Ok(BrowserAutomationResult::Done));
+            evaluate(&fixture, &tab, "window.previousFocus = document.body.appendChild(document.createElement('input')); previousFocus.focus(); window.events = []; for (const name of ['focus','blur','input','change']) document.addEventListener(name, () => events.push(name), true)").await;
+            for readonly in [false, true] {
+                let reference = reference_for(&snapshot_text(&fixture, &tab).await, "Delivery");
+                evaluate(&fixture, &tab, &format!("document.querySelector('input').readOnly = {readonly}")).await;
+                fixture
+                    .runtime
+                    .control(
+                        BrowserControlRequest {
+                            target: target(&tab),
+                            actor: agent(BrowserAgentPolicy::default()),
+                            action: BrowserControlAction::Release,
+                        },
+                        None,
+                    )
+                    .await
+                    .expect("release");
+                let (_, message) = automate_message(
+                    &fixture,
+                    &tab,
+                    BrowserAgentPolicy::default(),
+                    BrowserAutomationAction::Type {
+                        reference,
+                        text: "25:00".into(),
+                        submit: false,
+                    },
+                )
+                .await;
+                assert_eq!(
+                    current_tab(&fixture.runtime, &tab.tab_id).await.expect("tab").holder,
+                    BrowserHolder::None
+                );
+                if readonly {
+                    assert!(message.contains("not editable"), "{message}");
+                } else {
+                    assert!(message.contains("did not accept"), "{message}");
+                }
+                assert_eq!(
+                    evaluate(&fixture, &tab, "[document.querySelector('input').value, document.activeElement === previousFocus, events]").await,
+                    Some(r#"["19:30",true,[]]"#.into())
+                );
+            }
+            assert_eq!(
+                automate(
+                    &fixture,
+                    &tab,
+                    BrowserAgentPolicy::default(),
+                    BrowserAutomationAction::Evaluate {
+                        expression: "document.querySelector('input').value".into(),
+                    },
+                )
+                .await,
+                Ok(BrowserAutomationResult::Evaluated {
+                    value_json: Some("\"19:30\"".into()),
+                    truncated: false
+                })
+            );
+            {
+                use std::os::unix::fs::PermissionsExt;
+                let mode = std::fs::metadata(&fixture.runtime.0.base_dir)
+                    .expect("base dir")
+                    .permissions()
+                    .mode();
+                assert_eq!(mode & 0o777, 0o700);
+            }
+            fixture.runtime.shutdown();
+        })
+        .await;
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn a_planted_symlink_base_directory_is_refused() {
+    LocalSet::new()
+        .run_until(async {
+            let Some(executable) = std::env::var_os("GARCON_TEST_BROWSER_EXECUTABLE") else {
+                return;
+            };
+            let temp = tempfile::tempdir().expect("temp dir");
+            let elsewhere = tempfile::tempdir().expect("elsewhere");
+            std::os::unix::fs::symlink(
+                elsewhere.path(),
+                temp.path().join("garcon-browser-planted"),
+            )
+            .expect("symlink");
+            let mut environment: Vec<(OsString, OsString)> = std::env::vars_os().collect();
+            environment.push(("GARCON_BROWSER_EXECUTABLE".into(), executable));
+            environment.push(("GARCON_BROWSER_NO_SANDBOX".into(), "1".into()));
+            let mut options = BrowserRuntimeOptions::new("planted");
+            options.environment = Some(environment.into());
+            options.temp_root = temp.path().to_path_buf();
+            let runtime = BrowserRuntime::new(options);
+            let refused = runtime
+                .open(
+                    BrowserOpenRequest {
+                        actor: BrowserActor::User,
+                        url: None,
+                        viewport: None,
+                    },
+                    None,
+                )
+                .await
+                .expect_err("planted directory");
+            assert_eq!(code(refused), "BROWSER_UNAVAILABLE");
+            assert_eq!(
+                std::fs::read_dir(elsewhere.path()).expect("read").count(),
+                0
+            );
+        })
+        .await;
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn shutting_down_during_a_launch_leaves_no_browser() {
+    LocalSet::new()
+        .run_until(async {
+            let Some(chromium) = std::env::var_os("GARCON_TEST_BROWSER_EXECUTABLE") else {
+                return;
+            };
+            let held = tempfile::tempdir().expect("temp dir");
+            let wrapper = held.path().join("held-chromium");
+            let release = held.path().join("release");
+            std::fs::write(
+                &wrapper,
+                format!(
+                    "#!/bin/sh\nwhile [ ! -e '{}' ]; do sleep 0.01; done\nexec '{}' \"$@\"\n",
+                    release.display(),
+                    std::path::Path::new(&chromium).display()
+                ),
+            )
+            .expect("wrapper");
+            {
+                use std::os::unix::fs::PermissionsExt;
+                std::fs::set_permissions(&wrapper, std::fs::Permissions::from_mode(0o755))
+                    .expect("wrapper mode");
+            }
+            let fixture = fixture_launching(wrapper.into_os_string()).await;
+            let runtime = fixture.runtime.clone();
+            let opening = tokio::task::spawn_local(async move {
+                runtime
+                    .open(
+                        BrowserOpenRequest {
+                            actor: BrowserActor::User,
+                            url: None,
+                            viewport: None,
+                        },
+                        None,
+                    )
+                    .await
+                    .map_err(code)
+            });
+            let profile = fixture.runtime.0.base_dir.join("profile-1");
+            eventually(async || profile.exists().then_some(())).await;
+            fixture.runtime.shutdown();
+            std::fs::write(&release, "").expect("release the launch");
+            let outcome = opening.await.expect("joined");
+            assert!(outcome.is_err(), "{outcome:?}");
+            assert!(fixture.runtime.browser().is_none());
+            assert!(
+                fixture
+                    .runtime
+                    .list(None)
+                    .await
+                    .expect("list")
+                    .tabs
+                    .is_empty()
+            );
+            eventually(async || (!profile.exists()).then_some(())).await;
+        })
+        .await;
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn popups_report_the_page_they_loaded_before_they_were_attached() {
+    LocalSet::new()
+        .run_until(async {
+            let Some(fixture) = start_fixture().await else {
+                return;
+            };
+            let (allowed, _denied, policy) = denied_neighbor().await;
+            let opener = open_as(&fixture, agent(policy.clone()), &format!("{allowed}/")).await;
+            for _ in 0..3 {
+                automate(
+                    &fixture,
+                    &opener,
+                    policy.clone(),
+                    BrowserAutomationAction::Evaluate {
+                        expression: format!("window.open('{allowed}/'); 1"),
+                    },
+                )
+                .await
+                .expect("open a popup");
+            }
+            eventually(async || {
+                let tabs = fixture.runtime.list(None).await.expect("list").tabs;
+                let loaded = tabs
+                    .iter()
+                    .filter(|tab| {
+                        tab.tab_id != opener.tab_id && tab.title == "Allowed" && !tab.loading
+                    })
+                    .count();
+                (loaded == 3).then_some(())
+            })
+            .await;
+            fixture.runtime.shutdown();
+        })
+        .await;
+}
+
+const FORMS: &str = r#"<!doctype html><html><head><title>Forms</title></head><body style="height:5000px">
+<select aria-label="Fruit"><option value="apple">Apple</option><option value="cherry">Cherry</option></select>
+<select aria-label="Colors" multiple><option>Red</option><option>Blue</option></select>
+<input type="file" aria-label="Attachment">
+<form onsubmit="event.preventDefault(); window.sent = this.elements[0].value"><input aria-label="Prefilled" value="old"></form>
+</body></html>"#;
+
+async fn open_forms(fixture: &Fixture) -> BrowserTab {
+    let origin = serve(Rc::new(|_: &str| html(FORMS))).await;
+    open_as(
+        fixture,
+        agent(BrowserAgentPolicy::default()),
+        &format!("{origin}/"),
+    )
+    .await
+}
+
+async fn evaluate(fixture: &Fixture, tab: &BrowserTab, expression: &str) -> Option<String> {
+    match automate(
+        fixture,
+        tab,
+        BrowserAgentPolicy::default(),
+        BrowserAutomationAction::Evaluate {
+            expression: expression.into(),
+        },
+    )
+    .await
+    {
+        Ok(BrowserAutomationResult::Evaluated { value_json, .. }) => value_json,
+        other => panic!("evaluate {expression}: {other:?}"),
+    }
+}
+
+async fn automate_message(
+    fixture: &Fixture,
+    tab: &BrowserTab,
+    policy: BrowserAgentPolicy,
+    action: BrowserAutomationAction,
+) -> (String, String) {
+    let error = fixture
+        .runtime
+        .automate(
+            BrowserAutomationRequest {
+                target: target(tab),
+                policy,
+                action,
+            },
+            None,
+        )
+        .await
+        .expect_err("the action fails");
+    let domain = as_domain_error(error.as_ref()).expect("a domain error");
+    (domain.code.as_str().to_owned(), domain.message.clone())
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn a_scroll_returns_once_the_page_has_scrolled() {
+    LocalSet::new()
+        .run_until(async {
+            let Some(fixture) = start_fixture().await else {
+                return;
+            };
+            let tab = open_forms(&fixture).await;
+            let mut expected = 0.0;
+            for delta_y in [900.0, -400.0, 600.0, -1100.0] {
+                assert_eq!(
+                    automate(
+                        &fixture,
+                        &tab,
+                        BrowserAgentPolicy::default(),
+                        BrowserAutomationAction::Scroll {
+                            reference: None,
+                            delta_x: 0.0,
+                            delta_y,
+                        },
+                    )
+                    .await,
+                    Ok(BrowserAutomationResult::Done)
+                );
+                expected = f64::max(0.0, expected + delta_y);
+                assert_eq!(
+                    evaluate(&fixture, &tab, "window.scrollY").await,
+                    Some(format!("{expected}")),
+                    "after scrolling by {delta_y}"
+                );
+            }
+            fixture.runtime.shutdown();
+        })
+        .await;
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn evaluate_tells_undefined_apart_from_the_string_undefined() {
+    LocalSet::new()
+        .run_until(async {
+            let Some(fixture) = start_fixture().await else {
+                return;
+            };
+            let tab = open_forms(&fixture).await;
+            assert_eq!(evaluate(&fixture, &tab, "undefined").await, None);
+            assert_eq!(
+                evaluate(&fixture, &tab, "'undefined'").await,
+                Some("\"undefined\"".into())
+            );
+            assert_eq!(evaluate(&fixture, &tab, "null").await, Some("null".into()));
+            fixture.runtime.shutdown();
+        })
+        .await;
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn an_unknown_key_is_refused_without_claiming_a_released_tab() {
+    LocalSet::new()
+        .run_until(async {
+            let Some(fixture) = start_fixture().await else {
+                return;
+            };
+            let tab = open_forms(&fixture).await;
+            fixture
+                .runtime
+                .control(
+                    BrowserControlRequest {
+                        target: target(&tab),
+                        actor: agent(BrowserAgentPolicy::default()),
+                        action: BrowserControlAction::Release,
+                    },
+                    None,
+                )
+                .await
+                .expect("release");
+            let (code, message) = automate_message(
+                &fixture,
+                &tab,
+                BrowserAgentPolicy::default(),
+                BrowserAutomationAction::Press {
+                    key: "NotAKey".into(),
+                },
+            )
+            .await;
+            assert_eq!(code, "VALIDATION_FAILED");
+            assert!(message.starts_with("Unknown key NotAKey."), "{message}");
+            let after = current_tab(&fixture.runtime, &tab.tab_id)
+                .await
+                .expect("tab");
+            assert_eq!(after.holder, BrowserHolder::None);
+            fixture.runtime.shutdown();
+        })
+        .await;
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn disabled_field_does_not_redirect_typing() {
+    LocalSet::new().run_until(async {
+        let Some(fixture)=start_fixture().await else {return;};
+        let tab=open_forms(&fixture).await;
+        evaluate(&fixture,&tab,"document.body.innerHTML='<form><input id=a value=old><input disabled aria-label=Disabled></form>';document.forms[0].onsubmit=e=>{e.preventDefault();window.sent=true};a.focus();true").await;
+        let reference=reference_for(&snapshot_text(&fixture,&tab).await,"Disabled");
+        let result=automate(&fixture,&tab,Default::default(),BrowserAutomationAction::Type{reference,text:"wrong".into(),submit:true}).await;
+        assert_eq!(evaluate(&fixture,&tab,"[a.value,!!window.sent]").await.as_deref(),Some("[\"old\",false]"));
+        assert!(result.is_err());
+        fixture.runtime.shutdown();
+    }).await;
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn refused_centre_scroll_does_not_claim() {
+    LocalSet::new().run_until(async {
+        let Some(fixture)=start_fixture().await else{return;};
+        let origin=serve(Rc::new(|_|html("<iframe style='position:fixed;inset:0;width:100%;height:100%' src='data:text/html,blocked'></iframe>"))).await;
+        let tab=open_as(&fixture,BrowserActor::User,&origin).await;
+        release_user(&fixture,&tab).await;
+        let action=BrowserAutomationAction::Scroll{reference:None,delta_x:0.,delta_y:100.};
+        assert_eq!(automate(&fixture,&tab,Default::default(),action).await.err().as_deref(),Some("BROWSER_SITE_DENIED"));
+        assert_eq!(current_tab(&fixture.runtime,&tab.tab_id).await.expect("tab").holder,BrowserHolder::None);
+        fixture.runtime.shutdown();
+    }).await;
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn denied_upload_ancestor_leaves_tab_released() {
+    LocalSet::new()
+        .run_until(async {
+            let Some(fixture) = start_fixture().await else {
+                return;
+            };
+            let child = serve(Rc::new(|_| html("<input type=file aria-label=UploadHere>"))).await;
+            let mut policy = BrowserAgentPolicy::default();
+            policy.sites.push(BrowserSiteRule {
+                pattern: child.trim_start_matches("http://").into(),
+                access: None,
+                downloads: None,
+                uploads: Some(BrowserPermission::Allow),
+            });
+            let origin = serve(Rc::new(move |_| {
+                html(&format!("<iframe src='{child}'></iframe>"))
+            }))
+            .await;
+            let tab = open_as(&fixture, agent(Default::default()), &origin).await;
+            let reference = reference_for(&snapshot_text(&fixture, &tab).await, "UploadHere");
+            fixture
+                .runtime
+                .control(
+                    BrowserControlRequest {
+                        target: target(&tab),
+                        actor: agent(policy.clone()),
+                        action: BrowserControlAction::Release,
+                    },
+                    None,
+                )
+                .await
+                .expect("release");
+            let file = tempfile::NamedTempFile::new().expect("file");
+            let (code, _) = automate_message(
+                &fixture,
+                &tab,
+                policy,
+                BrowserAutomationAction::Upload {
+                    reference,
+                    paths: vec![file.path().display().to_string()],
+                },
+            )
+            .await;
+            assert_eq!(code, "BROWSER_SITE_DENIED");
+            assert_eq!(
+                current_tab(&fixture.runtime, &tab.tab_id)
+                    .await
+                    .expect("tab")
+                    .holder,
+                BrowserHolder::None
+            );
+            fixture.runtime.shutdown();
+        })
+        .await;
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn upload_in_first_frame_ignores_unrelated_siblings() {
+    LocalSet::new()
+        .run_until(async {
+            let Some(fixture) = start_fixture().await else {
+                return;
+            };
+            let origin = serve(Rc::new(|_| {
+                html(&format!(
+                    "<iframe srcdoc='<input type=file aria-label=UploadHere>'></iframe>{}",
+                    "<iframe hidden srcdoc='empty'></iframe>".repeat(19)
+                ))
+            }))
+            .await;
+            let tab = open_as(&fixture, agent(Default::default()), &origin).await;
+            let reference = reference_for(&snapshot_text(&fixture, &tab).await, "UploadHere");
+            let file = tempfile::NamedTempFile::new().expect("file");
+            let mut policy = BrowserAgentPolicy::default();
+            policy.defaults.uploads = BrowserPermission::Allow;
+            automate(
+                &fixture,
+                &tab,
+                policy,
+                BrowserAutomationAction::Upload {
+                    reference,
+                    paths: vec![file.path().display().to_string()],
+                },
+            )
+            .await
+            .expect("upload");
+            assert_eq!(
+                evaluate(
+                    &fixture,
+                    &tab,
+                    "frames[0].document.querySelector('input').files.length"
+                )
+                .await
+                .as_deref(),
+                Some("1")
+            );
+            fixture.runtime.shutdown();
+        })
+        .await;
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn pointer_ignores_unrelated_frames() {
+    LocalSet::new()
+        .run_until(async {
+            let Some(fixture) = start_fixture().await else {
+                return;
+            };
+            let origin = serve(Rc::new(|_| {
+                html(&format!(
+                    "<button onclick='document.title=1'>Top</button>{}",
+                    "<iframe hidden srcdoc='x'></iframe>".repeat(24)
+                ))
+            }))
+            .await;
+            let tab = open_as(&fixture, agent(Default::default()), &origin).await;
+            let result = automate(
+                &fixture,
+                &tab,
+                Default::default(),
+                BrowserAutomationAction::Snapshot,
+            )
+            .await
+            .expect("snapshot");
+            let BrowserAutomationResult::Snapshot {
+                text, truncated, ..
+            } = result
+            else {
+                panic!("snapshot")
+            };
+            assert!(truncated);
+            let reference = reference_for(&text, "Top");
+            automate(
+                &fixture,
+                &tab,
+                Default::default(),
+                BrowserAutomationAction::Click {
+                    reference,
+                    button: BrowserMouseButton::Left,
+                    click_count: 1,
+                },
+            )
+            .await
+            .expect("top click");
+            assert_eq!(
+                evaluate(&fixture, &tab, "document.title").await.as_deref(),
+                Some("\"1\"")
+            );
+            fixture.runtime.shutdown();
+        })
+        .await;
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn click_buttons_match_pressed_and_released_masks() {
+    LocalSet::new().run_until(async {
+        let Some(fixture)=start_fixture().await else {return;};
+        let tab=open_forms(&fixture).await;
+        evaluate(&fixture,&tab,"document.body.innerHTML='<button>Button</button>';window.seen=[];oncontextmenu=e=>e.preventDefault();onmousedown=onmouseup=e=>seen.push([e.button,e.buttons]);true").await;
+        let reference=reference_for(&snapshot_text(&fixture,&tab).await,"Button");
+        for button in [BrowserMouseButton::Right,BrowserMouseButton::Middle] {
+            automate(&fixture,&tab,Default::default(),BrowserAutomationAction::Click{reference:reference.clone(),button,click_count:1}).await.expect("click");
+        }
+        assert_eq!(evaluate(&fixture,&tab,"seen").await.as_deref(),Some("[[2,2],[2,0],[1,4],[1,0]]"));
+        fixture.runtime.shutdown();
+    }).await;
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn denied_data_download_has_bounded_metadata() {
+    LocalSet::new().run_until(async {
+        let Some(fixture)=start_fixture().await else {return;};
+        let tab=open_forms(&fixture).await;
+        let mut policy=BrowserAgentPolicy::default();
+        policy.defaults.downloads=BrowserPermission::Deny;
+        automate(&fixture,&tab,policy,BrowserAutomationAction::Evaluate{expression:"const link=document.createElement('a');link.download='data.txt';link.href='data:text/plain,'+'x'.repeat(3*1024*1024);link.click();true".into()}).await.expect("trigger");
+        let record=eventually(async ||current_tab(&fixture.runtime,&tab.tab_id).await?.downloads.into_iter().next()).await;
+        assert_eq!(record.state,BrowserDownloadState::Denied);
+        assert!(record.url.starts_with("data:text/plain") && record.url.len()<100);
+        assert!(serde_json::to_vec(&fixture.runtime.list(None).await.expect("list")).expect("json").len()<16384);
+        fixture.runtime.shutdown();
+    }).await;
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn accepting_a_prompt_without_text_submits_its_default() {
+    LocalSet::new()
+        .run_until(async {
+            let Some(fixture) = start_fixture().await else {
+                return;
+            };
+            let tab = open_forms(&fixture).await;
+            let answer = |accept: bool, prompt_text: Option<&str>| BrowserDialogRequest {
+                target: target(&tab),
+                actor: agent(BrowserAgentPolicy::default()),
+                accept,
+                prompt_text: prompt_text.map(str::to_owned),
+            };
+            let open_dialog = async |script: &str| {
+                evaluate(&fixture, &tab, script).await;
+                eventually(async || {
+                    current_tab(&fixture.runtime, &tab.tab_id)
+                        .await
+                        .and_then(|tab| tab.dialog)
+                })
+                .await
+            };
+            let dialog =
+                open_dialog("setTimeout(() => { window.answer = prompt('q', 'dflt'); }, 0); 1")
+                    .await;
+            assert_eq!(dialog.default_prompt.as_deref(), Some("dflt"));
+            fixture
+                .runtime
+                .dialog(answer(true, None), None)
+                .await
+                .expect("accept prompt");
+            assert_eq!(
+                evaluate(&fixture, &tab, "window.answer").await,
+                Some("\"dflt\"".into())
+            );
+
+            open_dialog("setTimeout(()=>window.answer=prompt('q','x'.repeat(2400)),0);1").await;
+            fixture
+                .runtime
+                .dialog(answer(true, None), None)
+                .await
+                .expect("default");
+            assert_eq!(
+                evaluate(&fixture, &tab, "window.answer.length")
+                    .await
+                    .as_deref(),
+                Some("2400")
+            );
+            open_dialog("setTimeout(()=>window.answer=prompt('q'),0);1").await;
+            let error = fixture
+                .runtime
+                .dialog(answer(true, Some(&"x".repeat(65537))), None)
+                .await
+                .expect_err("oversized");
+            assert_eq!(code(error), "VALIDATION_FAILED");
+            fixture
+                .runtime
+                .dialog(answer(false, None), None)
+                .await
+                .expect("dismiss");
+
+            open_dialog("setTimeout(() => { window.answer = prompt('q', 'dflt'); }, 0); 1").await;
+            fixture
+                .runtime
+                .dialog(answer(true, Some("typed")), None)
+                .await
+                .expect("accept prompt with text");
+            assert_eq!(
+                evaluate(&fixture, &tab, "window.answer").await,
+                Some("\"typed\"".into())
+            );
+
+            open_dialog("setTimeout(() => { window.answer = confirm('ok?'); }, 0); 1").await;
+            let refused = fixture
+                .runtime
+                .dialog(answer(true, Some("text")), None)
+                .await
+                .expect_err("text on a confirm");
+            assert_eq!(code(refused), "VALIDATION_FAILED");
+            fixture
+                .runtime
+                .dialog(answer(true, None), None)
+                .await
+                .expect("accept confirm");
+            assert_eq!(
+                evaluate(&fixture, &tab, "window.answer").await,
+                Some("true".into())
+            );
+            fixture.runtime.shutdown();
+        })
+        .await;
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn submit_does_not_reauthorize_after_enter_changes_focus() {
+    LocalSet::new().run_until(async {
+        let Some(fixture) = start_fixture().await else {return;};
+        let tab = open_forms(&fixture).await;
+        for destination in ["document.querySelector('iframe').contentWindow.focus()", "location.href='/result'"] {
+            evaluate(&fixture,&tab,&format!("document.body.innerHTML='<input aria-label=Search><iframe srcdoc=empty></iframe>';document.querySelector('input').oninput=()=>document.body.append(document.createElement('iframe'));document.querySelector('input').onkeydown=()=>{{document.title='submitted';{destination}}};true")).await;
+            let reference = reference_for(&snapshot_text(&fixture,&tab).await,"Search");
+            automate(&fixture,&tab,Default::default(),BrowserAutomationAction::Type{reference,text:"query".into(),submit:true}).await.expect("submit");
+            eventually(async || current_tab(&fixture.runtime,&tab.tab_id).await.filter(|page|if destination.starts_with("location"){page.url.ends_with("/result")}else{page.title=="submitted"})).await;
+        }
+        fixture.runtime.shutdown();
+    }).await;
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn empty_replacement_submits_empty_text() {
+    LocalSet::new()
+        .run_until(async {
+            let Some(fixture) = start_fixture().await else {
+                return;
+            };
+            let tab = open_forms(&fixture).await;
+            let reference = reference_for(&snapshot_text(&fixture, &tab).await, "\"Prefilled\"");
+            automate(
+                &fixture,
+                &tab,
+                BrowserAgentPolicy::default(),
+                BrowserAutomationAction::Type {
+                    reference,
+                    text: String::new(),
+                    submit: true,
+                },
+            )
+            .await
+            .expect("type and submit");
+            assert_eq!(
+                evaluate(&fixture, &tab, "window.sent").await,
+                Some("\"\"".into())
+            );
+            fixture.runtime.shutdown();
+        })
+        .await;
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn a_single_select_refuses_several_values() {
+    LocalSet::new()
+        .run_until(async {
+            let Some(fixture) = start_fixture().await else {
+                return;
+            };
+            let tab = open_forms(&fixture).await;
+            let snapshot = snapshot_text(&fixture, &tab).await;
+            let fruit = reference_for(&snapshot, "\"Fruit\"");
+            let colors = reference_for(&snapshot, "\"Colors\"");
+            let select = |reference: &str, values: &[&str]| BrowserAutomationAction::Select {
+                reference: reference.to_owned(),
+                values: values.iter().map(|value| (*value).to_owned()).collect(),
+            };
+            let (code, message) = automate_message(
+                &fixture,
+                &tab,
+                BrowserAgentPolicy::default(),
+                select(&fruit, &["cherry", "apple"]),
+            )
+            .await;
+            assert_eq!(code, "VALIDATION_FAILED");
+            assert!(message.contains("allows one choice"), "{message}");
+            assert_eq!(
+                evaluate(&fixture, &tab, "document.querySelector('select').value").await,
+                Some("\"apple\"".into())
+            );
+            for action in [select(&fruit, &["cherry"]), select(&colors, &["Red", "Blue"])] {
+                assert_eq!(
+                    automate(&fixture, &tab, BrowserAgentPolicy::default(), action).await,
+                    Ok(BrowserAutomationResult::Done)
+                );
+            }
+            automate_message(&fixture, &tab, BrowserAgentPolicy::default(), select(&colors, &["missing"])).await;
+            automate_message(&fixture, &tab, BrowserAgentPolicy::default(), select(&colors, &["Blue", "missing"])).await;
+            assert_eq!(
+                evaluate(
+                    &fixture,
+                    &tab,
+                    "[...document.querySelectorAll('select')].map(s => [...s.selectedOptions].map(o => o.value).join())"
+                )
+                .await,
+                Some(r#"["cherry","Red,Blue"]"#.into())
+            );
+            fixture.runtime.shutdown();
+        })
+        .await;
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn uploads_say_why_a_path_cannot_be_used() {
+    LocalSet::new()
+        .run_until(async {
+            let Some(fixture) = start_fixture().await else {
+                return;
+            };
+            let tab = open_forms(&fixture).await;
+            let snapshot = snapshot_text(&fixture, &tab).await;
+            let input = reference_for(&snapshot, "\"Attachment\"");
+            fixture
+                .runtime
+                .control(
+                    BrowserControlRequest {
+                        target: target(&tab),
+                        actor: agent(Default::default()),
+                        action: BrowserControlAction::Release,
+                    },
+                    None,
+                )
+                .await
+                .expect("release");
+            let directory = tempfile::tempdir().expect("temp dir");
+            let missing = directory.path().join("nope.txt");
+            let cases = [
+                (
+                    "relative.txt".to_owned(),
+                    "relative.txt is not an absolute path.",
+                ),
+                (
+                    missing.to_string_lossy().into_owned(),
+                    "does not exist on this executor.",
+                ),
+                (
+                    directory.path().to_string_lossy().into_owned(),
+                    "is not a regular file on this executor.",
+                ),
+            ];
+            for (path, expected) in cases {
+                let (code, message) = automate_message(
+                    &fixture,
+                    &tab,
+                    BrowserAgentPolicy {
+                        defaults: BrowserSitePermissions {
+                            uploads: BrowserPermission::Allow,
+                            ..BrowserAgentPolicy::default().defaults
+                        },
+                        sites: Vec::new(),
+                    },
+                    BrowserAutomationAction::Upload {
+                        reference: input.clone(),
+                        paths: vec![path.clone()],
+                    },
+                )
+                .await;
+                assert_eq!(code, "BROWSER_ACTION_FAILED");
+                assert!(message.contains(expected), "{path}: {message}");
+                assert_eq!(
+                    current_tab(&fixture.runtime, &tab.tab_id)
+                        .await
+                        .expect("tab")
+                        .holder,
+                    BrowserHolder::None
+                );
+            }
+            fixture.runtime.shutdown();
+        })
+        .await;
+}

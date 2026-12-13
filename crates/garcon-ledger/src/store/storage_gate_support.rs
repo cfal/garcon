@@ -58,7 +58,7 @@ impl TranscriptLedgerStore {
         let directory = native::join(&[&state.connections.root_directory, chat_id]);
         let path = match kind {
             crate::storage_gate::IoKind::TrashRename => directory,
-            _ => native::join(&[&directory, "ledger.sqlite"]),
+            _ => crate::directories::resolve_ledger_file(&directory)?.path,
         };
         Ok(path.into())
     }

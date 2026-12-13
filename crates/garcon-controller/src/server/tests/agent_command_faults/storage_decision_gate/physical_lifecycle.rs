@@ -752,7 +752,7 @@ pub(super) async fn startup_unwind_evidence() -> ShutdownEvidence {
     let after = recorder.loop_io();
     assert_eq!(after.closes_on_loop, before.closes_on_loop);
     assert_eq!(after.handle_drops_on_loop, before.handle_drops_on_loop);
-    let db = ledger_root.join(HEALTHY_CHAT).join("ledger.sqlite");
+    let db = ledger_root.join(HEALTHY_CHAT).join("ledger-v4.sqlite");
     let (acquired, reopened) =
         claim_and_reopen(&workspace, &db, WorkspaceLeaseOptions::default()).await;
     ShutdownEvidence {
@@ -977,7 +977,7 @@ pub(super) async fn terminal_close_failure_evidence() -> ShutdownEvidence {
     let db = workspace
         .join("transcript-ledgers")
         .join(CHAT)
-        .join("ledger.sqlite");
+        .join("ledger-v4.sqlite");
     let (acquired, reopened) = claim_and_reopen(
         &workspace,
         &db,

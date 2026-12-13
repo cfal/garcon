@@ -105,7 +105,7 @@ impl ChatReadStorage {
         store_options: TranscriptLedgerStoreOptions,
     ) -> ExecutorResult<Self> {
         let registry = ChatRegistry::open_with_options(workspace, registry_options).await?;
-        let settings = SettingsStore::open(&workspace.to_string_lossy(), settings_options).await?;
+        let settings = SettingsStore::open(workspace, settings_options).await?;
         let transcript = TranscriptStorage::open(workspace, ledger_options, store_options)?;
         Ok(Self {
             registry,

@@ -1,4 +1,5 @@
 use garcon_base::reference_retention::RetainReferences;
+use std::path::Path;
 use std::rc::Rc;
 
 use garcon_base::log::{Logger, create_logger};
@@ -7,7 +8,7 @@ use garcon_js::Clock;
 use super::{Result, bundled, store::PreambleStore};
 
 pub async fn initialize_preamble_store(
-    workspace_dir: &str,
+    workspace_dir: impl AsRef<Path>,
     clock: &dyn Clock,
     retain: Option<RetainReferences>,
 ) -> Result<Rc<PreambleStore>> {

@@ -43,6 +43,7 @@ use garcon_http::controller_cli_routes::HttpControllerCliRoutes;
 use garcon_http::http_request::HttpAuthentication;
 use garcon_http::http_route::{HttpRouteOptions, HttpRouter};
 use garcon_http::listener::Listener;
+use garcon_http::routes::browser::create_browser_routes;
 use garcon_http::routes::chat_boards::create_chat_board_routes;
 use garcon_http::routes::chat_canvases::create_canvas_routes;
 use garcon_http::routes::{
@@ -67,6 +68,7 @@ use garcon_http::routes::{
 };
 use garcon_http::ws::{
     BrowserSocketLimits, BrowserSocketOptions, BrowserSockets, CHAT_TOPIC, ExecutorSockets,
+    ExecutorStreamServices,
 };
 use garcon_ledger::store::TranscriptLedgerStoreOptions;
 use garcon_remote_client::remote_client::cli_dispatcher::ControllerCliDispatcher;
@@ -74,6 +76,7 @@ use garcon_stores::auth::passwords::BunPasswords;
 use garcon_stores::auth::service::AuthService;
 use garcon_stores::auth::store::AuthAccountStore;
 use garcon_stores::auth::token::AuthTokens;
+use garcon_stores::browser_policy_store::BrowserPolicyStore;
 use garcon_stores::chat_canvas::store::CanvasStore;
 use garcon_stores::executors::config_store::ExecutorConfigStore;
 use garcon_stores::telegram_settings_store::TelegramSettingsStore;
@@ -81,13 +84,14 @@ use garcon_stores::tickets::service::TicketServiceOptions;
 use tokio_util::sync::CancellationToken;
 
 use self::catalog_configuration::CatalogConfiguration;
-use self::cleanup::{ControllerResources, LedgerRetirement, RunningListener};
+use self::cleanup::{ControllerResources, LedgerRetirement, RunningListener, SearchRetirement};
 use self::local_executor::LocalExecutorSupervisor;
 use self::options::LocalExecutorStart;
 use self::startup_stages::{
-    BoundListeners, ChatSlots, ChatStageInput, FeatureInputs, FeatureSlots, StartupContext,
-    StoreSlots, bind_listeners, bind_services, build_router, build_routes, compose_features,
-    compose_workspace_routes, open_catalogs, open_stores, start_chats, start_local_executor,
+    BoundListeners, CatalogSlots, ChatSlots, ChatStageInput, FeatureInputs, FeatureSlots,
+    StartupContext, StoreSlots, bind_listeners, bind_services, build_router, build_routes,
+    compose_features, compose_workspace_routes, open_catalogs, open_stores, start_chats,
+    start_local_executor,
 };
 use super::chat_surface::{ChatSurfaceOptions, start_chat_surface};
 use super::config::{ServerConfig, help_text};
@@ -469,24 +473,31 @@ async fn bind_controller(
         },
     )
     .await?;
-    let config_dir = config.config_dir.to_string_lossy();
+    let config_dir = &config.config_dir;
     #[cfg(not(test))]
-    let telegram = TelegramSettingsStore::open(&config_dir, clock.clone()).await?;
+    let telegram = TelegramSettingsStore::open(config_dir, clock.clone()).await?;
     #[cfg(test)]
     let telegram = match resources.test.telegram_settings_writes.take() {
         Some(gate) => {
             garcon_stores::telegram_settings_store::testing::open_gated(
-                &config_dir,
+                config_dir,
                 clock.clone(),
                 gate,
             )
             .await?
         }
-        None => TelegramSettingsStore::open(&config_dir, clock.clone()).await?,
+        None => TelegramSettingsStore::open(config_dir, clock.clone()).await?,
     };
     let telegram = Rc::new(telegram);
-    let catalogs =
-        open_catalogs(&startup, &mut resources.canvases, &mut resources.catalogs).await?;
+    let catalogs = open_catalogs(
+        &startup,
+        CatalogSlots {
+            canvases: &mut resources.canvases,
+            browser_policy: &mut resources.browser_policy,
+            catalogs: &mut resources.catalogs,
+        },
+    )
+    .await?;
     let local = start_local_executor(&startup, start_local, &mut resources.local_executor).await?;
     let prepared_tickets =
         garcon_stores::tickets::setup::prepare_tickets(lease.workspace_dir()).await;
@@ -520,6 +531,7 @@ async fn bind_controller(
         ChatSlots {
             chats: &mut resources.chats,
             ledger_retirement: &mut resources.ledger_retirement,
+            search_retirement: &mut resources.search_retirement,
             local_executor: &mut resources.local_executor,
             timer_resolution: resources.timer_resolution.clone(),
         },
@@ -639,6 +651,7 @@ mod tests {
     mod event_loop_monitor;
     #[cfg(target_os = "linux")]
     mod ledger_custody;
+    mod search_custody;
     mod search_status;
     mod share_shutdown;
     mod shutdown_bounds;
@@ -1035,6 +1048,7 @@ mod tests {
                         "catalogs",
                         "boards",
                         "canvases",
+                        "browser_policy",
                         "workspace writes drain",
                         "features",
                         "tickets",
@@ -1973,7 +1987,7 @@ mod tests {
 
             fs::create_dir_all(&config.workspace_dir).await.unwrap();
             open_workspace(Path::new(&config.workspace_dir)).await.unwrap();
-            let settings = SettingsStore::open(&config.workspace_dir.to_string_lossy(), SettingsStoreOptions::default()).await.unwrap();
+            let settings = SettingsStore::open(&config.workspace_dir, SettingsStoreOptions::default()).await.unwrap();
             settings.save_settings(&serde_json::json!({
                 "ui":{"appIdentity":{"title":"  Tool & <Team>  "}},
                 "remoteSettingsVersion": 19,
@@ -2024,7 +2038,7 @@ mod tests {
                 let workspace = PathBuf::from(&config.workspace_dir);
                 fs::create_dir_all(&workspace).await.unwrap();
                 open_workspace(&workspace).await.unwrap();
-                let store = ExecutorConfigStore::open(&config.workspace_dir.to_string_lossy())
+                let store = ExecutorConfigStore::open(&config.workspace_dir)
                     .await
                     .unwrap();
                 let stored = store

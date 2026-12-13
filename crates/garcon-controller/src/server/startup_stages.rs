@@ -2,12 +2,14 @@ use garcon_http::compose_routes::RouteMap;
 use garcon_http::http_route_types::Route;
 use garcon_interface::resources::ExecutorResult;
 use garcon_js::Clock;
+use garcon_ledger::migration::{LedgerMigration, LedgerMigrationOptions, LedgerMigrationPorts};
+use garcon_pull_request_reviews::setup_worker::PreparedPullRequestReviews;
 use garcon_stores::tickets::setup::{PreparedTickets, TicketRuntime, TicketRuntimeOwner};
+use tokio::sync::oneshot;
 
 use super::*;
 use crate::chat_surface::StartedChatSurface;
 use crate::workspace_features::WorkspaceFeatures;
-use garcon_pull_request_reviews::setup_worker::PreparedPullRequestReviews;
 
 pub(super) struct StartupContext<'a> {
     pub config: &'a ServerConfig,
@@ -43,8 +45,8 @@ pub(super) async fn open_stores<'r>(
         ..
     } = *startup;
     open_workspace(lease.workspace_dir()).await?;
-    let config_dir = config.config_dir.to_string_lossy();
-    let store = AuthAccountStore::open(&config_dir, clock.clone()).await?;
+    let config_dir = &config.config_dir;
+    let store = AuthAccountStore::open(config_dir, clock.clone()).await?;
     let auth = Rc::new(AuthService::new(
         store,
         AuthTokens::new(config.jwt_token_expiry.clone(), clock.clone()),
@@ -56,10 +58,10 @@ pub(super) async fn open_stores<'r>(
         config.auth_disabled,
         config.trust_proxy_enabled,
     )?);
-    let profiles = ProviderProfiles::open(&config_dir, clock.clone()).await?;
+    let profiles = ProviderProfiles::open(config_dir, clock.clone()).await?;
     let executors = slots
         .executors
-        .insert(ExecutorConfigStore::open(&lease.workspace_dir().to_string_lossy()).await?);
+        .insert(ExecutorConfigStore::open(lease.workspace_dir()).await?);
     let providers = slots
         .providers
         .insert(ProviderConfiguration::open(profiles, lease.workspace_dir(), executors).await?);
@@ -71,21 +73,38 @@ pub(super) async fn open_stores<'r>(
     })
 }
 
+pub(super) struct CatalogSlots<'r> {
+    pub canvases: &'r mut Option<Rc<CanvasStore>>,
+    pub browser_policy: &'r mut Option<Rc<BrowserPolicyStore>>,
+    pub catalogs: &'r mut Option<CatalogConfiguration>,
+}
+
 pub(super) struct OpenedCatalogs<'r> {
     pub canvases: &'r Rc<CanvasStore>,
+    pub browser_policy: &'r Rc<BrowserPolicyStore>,
     pub catalogs: &'r CatalogConfiguration,
 }
 
 pub(super) async fn open_catalogs<'r>(
     startup: &StartupContext<'_>,
-    canvases: &'r mut Option<Rc<CanvasStore>>,
-    catalogs: &'r mut Option<CatalogConfiguration>,
+    slots: CatalogSlots<'r>,
 ) -> Result<OpenedCatalogs<'r>, Box<dyn Error>> {
-    let workspace = startup.lease.workspace_dir().to_string_lossy();
-    let canvases = canvases.insert(CanvasStore::new(&workspace, startup.clock.clone()));
-    let catalogs =
-        catalogs.insert(CatalogConfiguration::open(&workspace, startup.clock.as_ref()).await?);
-    Ok(OpenedCatalogs { canvases, catalogs })
+    let workspace = startup.lease.workspace_dir();
+    let config_dir = &startup.config.config_dir;
+    let browser_policy = slots
+        .browser_policy
+        .insert(Rc::new(BrowserPolicyStore::open(config_dir).await?));
+    let canvases = slots
+        .canvases
+        .insert(CanvasStore::new(workspace, startup.clock.clone()));
+    let catalogs = slots
+        .catalogs
+        .insert(CatalogConfiguration::open(workspace, startup.clock.as_ref()).await?);
+    Ok(OpenedCatalogs {
+        canvases,
+        browser_policy,
+        catalogs,
+    })
 }
 
 pub(super) async fn start_local_executor(
@@ -115,6 +134,7 @@ pub(super) struct ChatStageInput<'a> {
 pub(super) struct ChatSlots<'r> {
     pub chats: &'r mut Option<StartedChatSurface>,
     pub ledger_retirement: &'r mut Option<LedgerRetirement>,
+    pub search_retirement: &'r mut Option<SearchRetirement>,
     pub local_executor: &'r mut Option<LocalExecutorSupervisor>,
     pub timer_resolution: Option<Rc<HighResolutionTimerGuard>>,
 }
@@ -136,6 +156,7 @@ pub(super) async fn start_chats<'r>(
     let ChatSlots {
         chats,
         ledger_retirement,
+        search_retirement,
         local_executor,
         timer_resolution,
     } = slots;
@@ -149,6 +170,7 @@ pub(super) async fn start_chats<'r>(
         auth_disabled: config.auth_disabled,
         shutting_down: Rc::clone(shutting_down),
     };
+    let (ledger_retired, after_ledger_retired) = oneshot::channel();
     let chats = chats.insert(
         start_chat_surface(ChatSurfaceOptions {
             workspace: lease.workspace_dir(),
@@ -167,11 +189,22 @@ pub(super) async fn start_chats<'r>(
             logger: logger.clone(),
             activities: activities.clone(),
             clock: clock.clone(),
-            ledger_opened: Box::new(move |ledger| {
-                *ledger_retirement = Some(LedgerRetirement::new(
-                    ledger,
+            ledger_opened: Box::new({
+                let ledger_retirement = &mut *ledger_retirement;
+                move |ledger| {
+                    *ledger_retirement = Some(LedgerRetirement::new(
+                        ledger,
+                        lease.clone(),
+                        timer_resolution,
+                        ledger_retired,
+                    ));
+                }
+            }),
+            search_opened: Box::new(move |index| {
+                *search_retirement = Some(SearchRetirement::new(
+                    index,
                     lease.clone(),
-                    timer_resolution,
+                    after_ledger_retired,
                 ));
             }),
             ledger_store: input.ledger_store,
@@ -179,14 +212,14 @@ pub(super) async fn start_chats<'r>(
                 let instance_id = instance_id.to_owned();
                 let activities = activities.clone();
                 let (auth, clock) = (input.stores.auth.clone(), clock.clone());
-                move |chat, terminals| {
+                move |chat, terminals, browser| {
                     BrowserSockets::new_with_chat_services(
                         socket_options,
                         auth,
                         instance_id,
                         clock,
                         chat,
-                        terminals,
+                        ExecutorStreamServices { terminals, browser },
                         activities,
                     )
                 }
@@ -194,10 +227,56 @@ pub(super) async fn start_chats<'r>(
         })
         .await?,
     );
+    if let Some(retirement) = ledger_retirement.as_ref() {
+        retirement.attach_migration(start_ledger_migration(chats, config));
+    }
     if let Some(local) = local_executor {
         local.launch(chats.executors(), lease).await?;
     }
     Ok(chats)
+}
+
+fn start_ledger_migration(
+    chats: &StartedChatSurface,
+    config: &ServerConfig,
+) -> Rc<LedgerMigration> {
+    LedgerMigration::start(
+        &chats.execution.start_commands.transcript_store,
+        ledger_migration_ports(chats),
+        LedgerMigrationOptions {
+            startup_delay: config.ledger_migration_delay,
+            ..Default::default()
+        },
+    )
+}
+
+pub(super) fn ledger_migration_ports(chats: &StartedChatSurface) -> LedgerMigrationPorts {
+    let registry = Rc::downgrade(&chats.registry());
+    let coordinator = Rc::downgrade(&chats.execution.runtime.coordinator);
+    let agents = Rc::downgrade(chats.agent_registry());
+    LedgerMigrationPorts {
+        chat_exists: Rc::new({
+            let coordinator = coordinator.clone();
+            let agents = agents.clone();
+            move |chat_id| {
+                coordinator.upgrade().is_some()
+                    && agents.upgrade().is_some()
+                    && registry
+                        .upgrade()
+                        .is_some_and(|registry| registry.has_chat(chat_id))
+            }
+        }),
+        chat_busy: Rc::new(move |chat_id| {
+            coordinator
+                .upgrade()
+                .is_none_or(|coordinator| coordinator.owns_execution(chat_id))
+        }),
+        has_live_turns: Rc::new(move || {
+            agents
+                .upgrade()
+                .is_none_or(|agents| agents.get_running_session_count() != 0)
+        }),
+    }
 }
 
 pub(super) struct FeatureInputs {
@@ -242,6 +321,7 @@ pub(super) fn compose_features<'r>(
                 workspace: lease.workspace_dir(),
                 chats: chats.registry(),
                 directory: chats.agent_directory().clone(),
+                endpoints: chats.model_endpoints().clone(),
                 inspect_project: chats.executors().clone(),
                 preambles: catalogs.catalogs.stores.preambles.clone(),
                 commands: chats.scheduled_prompt_commands(),
@@ -469,6 +549,7 @@ pub(super) fn compose_workspace_routes(
         &create_git_routes(chats.executors().clone(), git_budget_ms),
         &generation_routes::create_git_generation_routes(chats, chats.settings.clone()),
         &create_terminal_routes(chats.terminals.clone()),
+        &create_browser_routes(chats.browser.clone(), catalogs.browser_policy.clone()),
         &create_project_resolution_routes(chats.registry(), chats.executors().clone()),
         &routes.provider_catalogs,
         &routes.providers,

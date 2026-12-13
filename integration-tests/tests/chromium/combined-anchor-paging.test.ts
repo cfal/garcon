@@ -10,6 +10,7 @@ import { COMBINED_PROMPT, COMBINED_RESPONSE, seedCombinedAnchorHistory } from '.
 import { withChromiumFixture } from '../../support/chromium-fixture.js';
 import { seedLocalSettings } from '../../support/local-settings-seed.js';
 import { seedRecentTranscriptCache } from '../../support/transcript-cache-seed.js';
+import { workspaceLedgerFile, deleteRowsAfter } from '../../support/ledger-v4.js';
 
 test('a tall viewport receives prompt, tools, and answer in its first whole anchor response', async () => {
   await withChromiumFixture('combined-anchor-single-response', async ({ integration, page, context }) => {
@@ -446,9 +447,9 @@ test('reconnect replaces a same-view lost tail and accepts a commit at its reuse
     }, { timeout: 60_000 });
     phase('simulating committed tail loss while the isolated controller is stopped');
     await integration.crashAndRestartGarcon({ reusePort: true, beforeStart: async () => {
-      const db = new Database(join(integration.dirs.workspace, 'transcript-ledgers', chatId, 'ledger.sqlite'));
+      const db = new Database(workspaceLedgerFile(integration.dirs.workspace, chatId));
       try {
-        expect(db.query('DELETE FROM transcript_rows WHERE view_id = ? AND ordinal = ?').run(transcriptViewId, head).changes).toBe(1);
+        expect(deleteRowsAfter(db, transcriptViewId, head - 1)).toBe(1);
       } finally { db.close(); }
     } });
     const response = await snapshot;

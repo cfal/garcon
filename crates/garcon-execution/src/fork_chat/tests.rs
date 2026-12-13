@@ -317,11 +317,11 @@ pub(crate) async fn seed_batch_failure_fixture(
     drop(pin);
     store.evict_if_idle(prospective.key()).await.unwrap();
     drop(prospective);
-    let db = rusqlite::Connection::open(root.join(target).join("ledger.sqlite")).unwrap();
+    let db = rusqlite::Connection::open(root.join(target).join("ledger-v4.sqlite")).unwrap();
     db.execute_batch(&format!(
         "CREATE TRIGGER fail_seed_batch BEFORE INSERT ON transcript_rows
-         WHEN NEW.ordinal = 501 AND EXISTS (
-             SELECT 1 FROM transcript_rows WHERE view_id = NEW.view_id AND ordinal = 500
+         WHEN (NEW.id & 4294967295) = 501 AND EXISTS (
+             SELECT 1 FROM transcript_rows WHERE id = NEW.id - 1
          ) BEGIN SELECT RAISE(ABORT, '{SEED_BATCH_FAILURE}'); END;"
     ))
     .unwrap();
@@ -525,7 +525,9 @@ async fn fork_promotes_the_seed_and_removes_it_if_cancelled_before_registration(
                     )
                     .await
                     .unwrap();
-                let database = ledger_root.join(target_id.as_str()).join("ledger.sqlite");
+                let database = ledger_root
+                    .join(target_id.as_str())
+                    .join("ledger-v4.sqlite");
                 assert!(database.is_file());
                 assert!(!service.registry.has_chat(&target_id));
                 let signal = CancellationToken::new();

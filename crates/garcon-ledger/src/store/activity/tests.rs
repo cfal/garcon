@@ -326,7 +326,7 @@ async fn check_retirement_before_delete() {
     drop(pin);
     store.close_chat_for_test("chat").await.unwrap();
     assert!(
-        !root.path().join("chat/ledger.sqlite-wal").exists(),
+        !root.path().join("chat/ledger-v4.sqlite-wal").exists(),
         "no SQLite handle remains"
     );
     store.delete_chat_for_test("chat").await.unwrap();
@@ -394,7 +394,7 @@ async fn check_seal_joins_dropped_reads() {
         .expect("seal did not finish after releasing its reader");
     drop(pin);
     store.close_for_test().await.unwrap();
-    assert!(!root.path().join("chat/ledger.sqlite-wal").exists());
+    assert!(!root.path().join("chat/ledger-v4.sqlite-wal").exists());
 }
 
 #[cfg(target_os = "linux")]
@@ -442,7 +442,7 @@ async fn check_seal_waits_for_connections() {
     if after_seal != writer {
         assert_eq!(after_seal, writer + 1, "unexpected ledger descriptors");
         let _reopened = Connection::open_with_flags(
-            ledger.join("ledger.sqlite"),
+            ledger.join("ledger-v4.sqlite"),
             OpenFlags::SQLITE_OPEN_READ_ONLY,
         )
         .unwrap();

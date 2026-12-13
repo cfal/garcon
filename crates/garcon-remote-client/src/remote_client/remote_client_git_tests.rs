@@ -123,6 +123,7 @@ async fn an_executor_without_git_or_gh_refuses_before_dispatch() {
                     gh: false,
                     terminals: true,
                     directory_creation: true,
+                    browser: false,
                 },
                 reply(status()),
             );

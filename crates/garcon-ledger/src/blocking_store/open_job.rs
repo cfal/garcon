@@ -14,8 +14,8 @@ use crate::{
     connection_setup::{
         CloseStaging, LedgerSynchronous, close_connection_with_staging, open_connection_observed,
     },
-    errors::{LedgerError, safe_fence_diagnostic},
-    file_stat::stat_size_if_exists,
+    directories::resolve_ledger_file,
+    errors::{BlockReadFailure, LedgerError, io_or_sqlite_cause, safe_fence_diagnostic},
     sqlite_operations::{QueryFailure, SqliteError, TransactionFailure},
 };
 
@@ -31,13 +31,8 @@ pub(super) struct OpenRequest {
     pub(super) probes: super::tests::OpenProbes,
 }
 
-#[derive(Debug, Clone, thiserror::Error)]
-#[error("{message}")]
-pub struct ProbeFailure {
-    kind: io::ErrorKind,
-    os_code: Option<i32>,
-    message: String,
-}
+#[derive(Debug, Clone)]
+pub struct ProbeFailure(Arc<io::Error>);
 
 #[derive(Debug, Clone)]
 pub(crate) struct OpenFailure(Arc<OpenCause>);
@@ -91,11 +86,11 @@ impl OpenRequest {
 
     fn open(self) -> OpenOutcome {
         if !self.create {
-            let path = native::join(&[&self.root_directory, &self.chat_id, "ledger.sqlite"]);
-            match stat_size_if_exists(path) {
-                Ok(None | Some(0)) => return OpenOutcome::Missing,
-                Ok(Some(_)) => {}
-                Err(error) => return OpenOutcome::ProbeFailed(ProbeFailure::from_io(&error)),
+            let directory = native::join(&[&self.root_directory, &self.chat_id]);
+            match resolve_ledger_file(&directory) {
+                Ok(file) if !file.existed => return OpenOutcome::Missing,
+                Ok(_) => {}
+                Err(error) => return OpenOutcome::ProbeFailed(ProbeFailure(Arc::new(error))),
             }
         }
         #[cfg(test)]
@@ -110,8 +105,17 @@ impl OpenRequest {
             &mut observer,
         ) {
             Ok(entry) => OpenOutcome::Opened(entry),
-            Err(error) => OpenOutcome::Failed(OpenFailure::capture(error)),
+            Err(error) => classify_open_failure(error),
         }
+    }
+}
+
+fn classify_open_failure(error: Box<dyn Error>) -> OpenOutcome {
+    let block_read = std::iter::successors(Some(error.as_ref()), |&cause| cause.source())
+        .find_map(|cause| cause.downcast_ref::<BlockReadFailure>());
+    match block_read {
+        Some(read) => OpenOutcome::ProbeFailed(ProbeFailure(read.0.clone())),
+        None => OpenOutcome::Failed(OpenFailure::capture(error)),
     }
 }
 
@@ -176,23 +180,27 @@ pub(super) fn lost_close(error: &tokio::task::JoinError) -> OpenFailure {
 }
 
 impl ProbeFailure {
-    fn from_io(error: &io::Error) -> Self {
-        Self {
-            kind: error.kind(),
-            os_code: error.raw_os_error(),
-            message: error.to_string(),
-        }
-    }
-
     pub fn kind(&self) -> io::ErrorKind {
-        self.kind
+        self.0.kind()
     }
 
     pub fn to_io_error(&self) -> io::Error {
-        self.os_code.map_or_else(
-            || io::Error::new(self.kind, self.message.clone()),
+        self.0.raw_os_error().map_or_else(
+            || io::Error::new(self.kind(), self.0.clone()),
             io::Error::from_raw_os_error,
         )
+    }
+}
+
+impl fmt::Display for ProbeFailure {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.0.fmt(formatter)
+    }
+}
+
+impl Error for ProbeFailure {
+    fn source(&self) -> Option<&(dyn Error + 'static)> {
+        Some(io_or_sqlite_cause(&self.0))
     }
 }
 
@@ -269,17 +277,22 @@ impl fmt::Display for OpenFailure {
 
 impl OpenCause {
     fn capture(error: Box<dyn Error>) -> Self {
-        let error = match error.downcast::<io::Error>() {
-            Ok(error) => {
-                return Self::Io {
-                    kind: error.kind(),
-                    os_code: error.raw_os_error(),
-                    message: error.to_string(),
-                };
-            }
-            Err(error) => error,
+        let storage_cause = if error.is::<BlockReadFailure>()
+            || error.is::<ProbeFailure>()
+            || error.is::<SqliteError>()
+        {
+            error.source().unwrap_or(error.as_ref())
+        } else {
+            error.as_ref()
         };
-        if let Some(error) = error.downcast_ref::<SqliteError>() {
+        if let Some(error) = storage_cause.downcast_ref::<io::Error>() {
+            return Self::Io {
+                kind: error.kind(),
+                os_code: error.raw_os_error(),
+                message: error.to_string(),
+            };
+        }
+        if let Some(error) = storage_cause.downcast_ref::<rusqlite::Error>() {
             return Self::Sqlite(SqliteCause::capture(error));
         }
         let error = match error.downcast::<QueryFailure>() {
@@ -345,21 +358,18 @@ impl OpenCause {
 }
 
 impl SqliteCause {
-    fn capture(error: &SqliteError) -> Self {
-        match error
-            .source()
-            .and_then(|source| source.downcast_ref::<rusqlite::Error>())
-        {
-            Some(rusqlite::Error::SqliteFailure(failure, message)) => Self::Failure {
+    fn capture(error: &rusqlite::Error) -> Self {
+        match error {
+            rusqlite::Error::SqliteFailure(failure, message) => Self::Failure {
                 extended_code: failure.extended_code,
                 message: message.clone(),
             },
-            Some(rusqlite::Error::SqlInputError {
+            rusqlite::Error::SqlInputError {
                 error,
                 msg,
                 sql,
                 offset,
-            }) => Self::Input {
+            } => Self::Input {
                 extended_code: error.extended_code,
                 message: msg.clone(),
                 sql: sql.clone(),

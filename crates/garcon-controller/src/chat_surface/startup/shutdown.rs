@@ -19,6 +19,7 @@ impl StartedChatSurface {
     pub(crate) async fn dispose(self, quiesced: QuiescedChatSurface) -> ExecutorResult<()> {
         let persistence = self.persistence();
         let artifacts = self.artifacts.clone();
+        let search_index = self.search.index.clone();
         let mut flushes = Vec::new();
         let mut result = self
             .dispose_with_flushes(quiesced, &mut flushes, crate::server::TEST_SHUTDOWN_TIMEOUT)
@@ -33,7 +34,8 @@ impl StartedChatSurface {
         for owner in persistence {
             owner.wait().await;
         }
-        result
+        let released = search_index.release_index().await.map_err(Into::into);
+        result.and(released)
     }
 
     pub(crate) async fn dispose_with_flushes(
@@ -93,7 +95,7 @@ impl StartedChatSurface {
         self.execution.runtime.unsubscribe();
         settle_shutdown_cleanups(
             [
-                Box::pin(self.search.close(timeout)),
+                Box::pin(self.search.drain(timeout)),
                 Box::pin(async {
                     self.carryover.close();
                     Ok(())

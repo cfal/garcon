@@ -222,7 +222,7 @@ const mockModelCatalog = {
 	),
 	getThinkingModes: vi.fn((agentId: string, model?: string) =>
 		agentId === 'codex'
-			? ['none', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra', ...(model === 'gpt-6.3-astra' ? ['persistent'] : [])]
+			? ['none', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra', ...(model === 'gpt-6.3-astra' || model === 'route:gpt-6.3-astra' ? ['persistent'] : [])]
 			: ['none', 'low', 'medium', 'high', 'xhigh', 'max'],
 	),
 	getModels: vi.fn(modelsForAgent),
@@ -463,6 +463,269 @@ describe('NewChatFormState', () => {
 		formState.dispose();
 	});
 
+	const routedAstraSelection = {
+		model: 'gpt-6.3-astra',
+		apiProviderId: 'route',
+		modelEndpointId: 'route',
+		modelProtocol: 'openai-compatible' as const,
+	};
+
+	function preparePersistentDraft() {
+		formState.restoreSelection('codex', routedAstraSelection);
+		formState.setThinkingMode('persistent');
+		formState.settingsLoaded = true;
+		formState.firstMessage = 'Start this task';
+	}
+
+	function useExecutorSpecificModels(includeRemoteAstra = false) {
+		mockModelCatalog.getModels.mockImplementation(() =>
+			formState.executorId === 'local' || includeRemoteAstra
+				? [
+						{
+							value: 'route:gpt-6.3-astra',
+							label: 'Routed Astra',
+							rawModel: 'gpt-6.3-astra',
+							apiProviderId: 'route',
+							endpointId: 'route',
+							protocol: 'openai-compatible',
+						},
+						{ value: 'gpt-5.4', label: 'GPT-5.4' },
+					]
+				: [{ value: 'gpt-5.4', label: 'GPT-5.4' }],
+		);
+	}
+
+	it('normalizes Persistent after an explicit executor change settles on a fallback model', async () => {
+		useExecutorSpecificModels();
+		preparePersistentDraft();
+		expect(formState.modelValue).toBe('route:gpt-6.3-astra');
+		expect(formState.modelSelectionTarget).toEqual(routedAstraSelection);
+		const refresh = deferred<void>();
+		mockModelCatalog.refreshIfStale.mockReturnValueOnce(refresh.promise);
+		mockModelCatalog.isValidated = false;
+
+		formState.selectExecutor(remoteExecutor.id);
+
+		expect(formState.thinkingMode).toBe('persistent');
+		expect(formState.selectedModelsByAgent.codex).toBeUndefined();
+		expect(formState.canSubmit).toBe(false);
+
+		mockModelCatalog.isValidated = true;
+		formState.validateAllModelsAgainstLive();
+		formState.projectPath = '/valid/path';
+		formState.validationStatus = 'valid';
+
+		expect(formState.modelValue).toBe('gpt-5.4');
+		expect(formState.thinkingMode).toBe('none');
+		expect(formState.thinkingModes).toContain('none');
+		expect(formState.executionModeError).toBeNull();
+		expect(formState.canSubmit).toBe(true);
+		expect(formState.buildConfig()).toMatchObject({
+			executorId: remoteExecutor.id,
+			model: 'gpt-5.4',
+			thinkingMode: 'none',
+		});
+		refresh.resolve();
+		await refresh.promise;
+		formState.dispose();
+	});
+
+	it('preserves restored selections while their executor is unavailable', () => {
+		useExecutorSpecificModels();
+		preparePersistentDraft();
+		executors.applySnapshot([localExecutor, { ...remoteExecutor, availability: 'offline' }]);
+
+		formState.selectExecutor(remoteExecutor.id);
+		formState.validateAllModelsAgainstLive();
+
+		expect(formState.executorReady).toBe(false);
+		expect(formState.thinkingMode).toBe('persistent');
+		expect(formState.selectedModelsByAgent.codex).toBeUndefined();
+		expect(formState.canSubmit).toBe(false);
+		expect(formState.buildConfig()).toBeNull();
+
+		executors.applySnapshot([localExecutor, remoteExecutor]);
+		formState.validateAllModelsAgainstLive();
+		formState.projectPath = '/valid/path';
+		formState.validationStatus = 'valid';
+
+		expect(formState.executorReady).toBe(true);
+		expect(formState.modelValue).toBe('gpt-5.4');
+		expect(formState.thinkingMode).toBe('none');
+		expect(formState.canSubmit).toBe(true);
+		expect(formState.buildConfig()).toMatchObject({
+			executorId: remoteExecutor.id,
+			model: 'gpt-5.4',
+			thinkingMode: 'none',
+		});
+		formState.dispose();
+	});
+
+	it('normalizes Persistent when switching away from an unavailable restored selection', () => {
+		mockModelCatalog.getModels.mockImplementation(() =>
+			formState.executorId === 'local' ? [] : [{ value: 'gpt-5.4', label: 'GPT-5.4' }],
+		);
+		preparePersistentDraft();
+		expect(formState.resolvedModelSelection).toBeNull();
+
+		formState.selectExecutor(remoteExecutor.id);
+		formState.projectPath = '/valid/path';
+		formState.validationStatus = 'valid';
+
+		expect(formState.modelValue).toBe('gpt-5.4');
+		expect(formState.thinkingMode).toBe('none');
+		expect(formState.canSubmit).toBe(true);
+		expect(formState.buildConfig()).toMatchObject({
+			executorId: remoteExecutor.id,
+			model: 'gpt-5.4',
+			thinkingMode: 'none',
+		});
+		formState.dispose();
+	});
+
+	it('keeps explicit fallback intent until an initially empty catalog is populated', async () => {
+		let populated = false;
+		mockModelCatalog.getModels.mockImplementation(() => {
+			if (formState.executorId === 'local') {
+				return [
+					{
+						value: 'route:gpt-6.3-astra',
+						label: 'Routed Astra',
+						rawModel: 'gpt-6.3-astra',
+						apiProviderId: 'route',
+						endpointId: 'route',
+						protocol: 'openai-compatible',
+					},
+					{ value: 'gpt-5.4', label: 'GPT-5.4' },
+				];
+			}
+			return populated ? [{ value: 'gpt-5.4', label: 'GPT-5.4' }] : [];
+		});
+		preparePersistentDraft();
+		const refresh = deferred<void>();
+		mockModelCatalog.refreshIfStale.mockReturnValueOnce(refresh.promise);
+
+		formState.selectExecutor(remoteExecutor.id);
+
+		expect(formState.selectedModelsByAgent.codex).toBeUndefined();
+		expect(formState.thinkingMode).toBe('persistent');
+		expect(formState.canSubmit).toBe(false);
+
+		populated = true;
+		refresh.resolve();
+		await refresh.promise;
+		await Promise.resolve();
+		formState.projectPath = '/valid/path';
+		formState.validationStatus = 'valid';
+
+		expect(formState.selectedModelsByAgent.codex).toBe('gpt-5.4');
+		expect(formState.modelValue).toBe('gpt-5.4');
+		expect(formState.thinkingMode).toBe('none');
+		expect(formState.canSubmit).toBe(true);
+		expect(formState.buildConfig()).toMatchObject({
+			executorId: remoteExecutor.id,
+			model: 'gpt-5.4',
+			thinkingMode: 'none',
+		});
+		formState.dispose();
+	});
+
+	it('restores a saved routed Astra while its executor is offline until the same model is available', () => {
+		useExecutorSpecificModels(true);
+		formState.settingsLoaded = true;
+		formState.firstMessage = 'Start this task';
+		executors.applySnapshot([localExecutor, { ...remoteExecutor, availability: 'offline' }]);
+
+		formState.restoreStartup({
+			...routedAstraSelection,
+			executorId: remoteExecutor.id,
+			agentId: 'codex',
+			projectPath: '/valid/path',
+			permissionMode: 'default',
+			thinkingMode: 'persistent',
+			agentSettingsById: {},
+			tags: [],
+			preambleChoice: { mode: 'defaults' },
+		});
+
+		expect(formState.executorReady).toBe(false);
+		expect(formState.modelValue).toBe('route:gpt-6.3-astra');
+		expect(formState.modelSelectionTarget).toEqual(routedAstraSelection);
+		expect(formState.thinkingMode).toBe('persistent');
+		expect(formState.canSubmit).toBe(false);
+		expect(formState.buildConfig()).toBeNull();
+
+		executors.applySnapshot([localExecutor, remoteExecutor]);
+		formState.validateAllModelsAgainstLive();
+		formState.projectPath = '/valid/path';
+		formState.validationStatus = 'valid';
+
+		expect(formState.executorReady).toBe(true);
+		expect(formState.modelValue).toBe('route:gpt-6.3-astra');
+		expect(formState.modelSelectionTarget).toEqual(routedAstraSelection);
+		expect(formState.thinkingMode).toBe('persistent');
+		expect(formState.canSubmit).toBe(true);
+		expect(formState.buildConfig()).toMatchObject({
+			...routedAstraSelection,
+			executorId: remoteExecutor.id,
+			thinkingMode: 'persistent',
+		});
+		formState.dispose();
+	});
+
+	it('does not let an out-of-order refresh clear a restored selection', async () => {
+		useExecutorSpecificModels();
+		preparePersistentDraft();
+		const forExecutor = mockModelCatalog.forExecutor;
+		const remoteCatalog = { ...mockModelCatalog };
+		mockModelCatalog.forExecutor = () => remoteCatalog;
+		const first = deferred<void>();
+		const second = deferred<void>();
+		mockModelCatalog.refreshIfStale
+			.mockReturnValueOnce(first.promise)
+			.mockReturnValueOnce(second.promise);
+		mockModelCatalog.isValidated = false;
+		remoteCatalog.isValidated = false;
+
+		try {
+			formState.selectExecutor(remoteExecutor.id);
+			formState.selectExecutor('local');
+			mockModelCatalog.isValidated = true;
+			remoteCatalog.isValidated = true;
+
+			second.resolve();
+			await second.promise;
+			await Promise.resolve();
+			formState.projectPath = '/valid/path';
+			formState.validationStatus = 'valid';
+			expect(formState.modelValue).toBe('route:gpt-6.3-astra');
+			expect(formState.modelSelectionTarget).toEqual(routedAstraSelection);
+			expect(formState.thinkingMode).toBe('persistent');
+
+			first.resolve();
+			await first.promise;
+			await Promise.resolve();
+
+			expect(formState.modelValue).toBe('route:gpt-6.3-astra');
+			expect(formState.modelSelectionTarget).toEqual(routedAstraSelection);
+			expect(formState.thinkingMode).toBe('persistent');
+			expect(formState.canSubmit).toBe(true);
+			expect(formState.buildConfig()).toMatchObject({
+				executorId: 'local',
+				model: 'gpt-6.3-astra',
+				apiProviderId: 'route',
+				modelEndpointId: 'route',
+				modelProtocol: 'openai-compatible',
+				thinkingMode: 'persistent',
+			});
+		} finally {
+			first.resolve();
+			second.resolve();
+			mockModelCatalog.forExecutor = forExecutor;
+			formState.dispose();
+		}
+	});
+
 	it('explicit restoration supersedes a pending executor-change model after failed discovery', async () => {
 		mockModelCatalog.getModels.mockReturnValue([
 			{ value: 'opus', label: 'Default' },
@@ -639,7 +902,7 @@ describe('NewChatFormState', () => {
 					git: false,
 					gh: false,
 					terminals: false,
-					directoryCreation: true,
+					directoryCreation: true, browser: false,
 				},
 			},
 		]);

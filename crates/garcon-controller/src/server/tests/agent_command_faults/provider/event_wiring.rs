@@ -179,6 +179,12 @@ impl ExecutionRuntimeApi for ProjectFaultRuntime {
     ) -> ExecutorResult<Rc<dyn ExecutionTerminalService>> {
         self.inner.get_terminal_service(options).await
     }
+    async fn get_browser_service(
+        &self,
+        options: Option<ExecutorCallOptions>,
+    ) -> ExecutorResult<Rc<dyn garcon_interface::browser::ExecutionBrowserService>> {
+        self.inner.get_browser_service(options).await
+    }
 
     fn on_availability_changed(&self, listener: Rc<dyn Fn(ExecutorAvailability)>) -> Box<dyn Fn()> {
         self.inner.on_availability_changed(listener)
@@ -211,7 +217,7 @@ async fn project_fault_fixture_in(
     let db = PathBuf::from(&config.workspace_dir)
         .join("transcript-ledgers")
         .join(CHAT)
-        .join("ledger.sqlite");
+        .join("ledger-v4.sqlite");
     let provider = Rc::new(Provider::default());
     let project = Rc::new(ProjectFaults::default());
     let controller = start_with_hooks(

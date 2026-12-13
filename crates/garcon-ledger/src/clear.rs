@@ -176,7 +176,7 @@ impl TranscriptClearService {
         assert_empty_queue(self.0.execution.has_pending_turn_input(chat_id).await?)?;
         let pin_existing = async || {
             ledger
-                .probe_existing_pinned(&key)
+                .probe_existing_writable_pinned(&key)
                 .await?
                 .ok_or_else(|| Box::<dyn std::error::Error>::from(session_not_found()))
         };
