@@ -33,9 +33,6 @@ fn snippets_cases_match() {
                 "normalizeExpandSnippetRequest" => {
                     Ok(plain(normalize_expand_snippet_request(&value)))
                 }
-                "normalizeExpandSnippetResponse" => {
-                    Ok(plain(normalize_expand_snippet_response(&value)))
-                }
                 "normalizeSnippet" => Ok(plain(normalize_snippet(&value))),
                 "normalizeSnippetArgumentsInput" => {
                     Ok(plain(normalize_snippet_arguments_input(&value)))
@@ -43,10 +40,6 @@ fn snippets_cases_match() {
                 "normalizeSnippetDefinitionInput" => {
                     Ok(plain(normalize_snippet_definition_input(&value)))
                 }
-                "normalizeSnippetsMutationResponse" => {
-                    Ok(plain(normalize_snippets_mutation_response(&value)))
-                }
-                "normalizeSnippetsSnapshot" => Ok(plain(normalize_snippets_snapshot(&value))),
                 "snippetTemplateTokenSignature" => {
                     Ok(json!(snippet_template_token_signature(string_arg(0)?)))
                 }
@@ -77,7 +70,6 @@ fn snippet_generator_and_record_boundary_match_bun() {
     struct Fixtures {
         tokens: Vec<(String, Value)>,
         inherited: (Value, Value),
-        cross_realm: (Value, Value),
     }
 
     let output = bun_fixtures("snippet-fixtures.ts");
@@ -92,6 +84,4 @@ fn snippet_generator_and_record_boundary_match_bun() {
     }
     let (input, expected) = fixtures.inherited;
     assert_eq!(plain(normalize_snippet_definition_input(&input)), expected);
-    let (input, expected) = fixtures.cross_realm;
-    assert_eq!(plain(normalize_snippets_snapshot(&input)), expected);
 }

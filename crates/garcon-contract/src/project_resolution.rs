@@ -1,12 +1,11 @@
 use std::fmt;
 
-use garcon_js::{OptionalNullable, trim};
+use garcon_js::OptionalNullable;
 use serde::{Deserialize, Serialize};
-use serde_json::{Map, Value};
+use serde_json::Value;
 
-use crate::chat_id::parse_chat_id;
 use crate::executor_path::ExecutorPath;
-use crate::executors::{ExecutorId, effective_executor_id, is_executor_id};
+use crate::executors::{ExecutorId, effective_executor_id};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(
@@ -105,94 +104,6 @@ pub fn is_project_unavailable_reason(value: &Value) -> Option<ProjectUnavailable
         .find(|reason| reason.as_str() == text)
 }
 
-pub fn parse_project_resolution_response(value: &Value) -> Option<ProjectResolutionResponse> {
-    let object = value.as_object()?;
-    if !has_exact_keys(object, &["target", "resolution"]) {
-        return None;
-    }
-    let target = parse_project_target(object.get("target")?)?;
-    let resolution = parse_project_resolution(object.get("resolution")?)?;
-    Some(ProjectResolutionResponse { target, resolution })
-}
-
-fn parse_project_target(value: &Value) -> Option<ProjectTarget> {
-    let object = value.as_object()?;
-    let project_path = object
-        .get("projectPath")
-        .and_then(Value::as_str)
-        .filter(|project_path| !trim(project_path).is_empty())?;
-    let executor_id = match object.get("executorId") {
-        None => OptionalNullable::ABSENT,
-        Some(Value::Null) => OptionalNullable::NULL,
-        Some(value @ Value::String(text)) if is_executor_id(value) => {
-            OptionalNullable::some(text.to_owned())
-        }
-        Some(_) => return None,
-    };
-    let has_executor = object.contains_key("executorId");
-    let kind = object.get("kind").and_then(Value::as_str);
-    if kind == Some("path")
-        && has_exact_keys(
-            object,
-            if has_executor {
-                &["kind", "projectPath", "executorId"]
-            } else {
-                &["kind", "projectPath"]
-            },
-        )
-    {
-        return Some(ProjectTarget::Path {
-            executor_id,
-            project_path: project_path.to_owned(),
-        });
-    }
-    if kind != Some("chat")
-        || !has_exact_keys(
-            object,
-            if has_executor {
-                &["kind", "chatId", "projectPath", "executorId"]
-            } else {
-                &["kind", "chatId", "projectPath"]
-            },
-        )
-    {
-        return None;
-    }
-    let chat_id = parse_chat_id(object.get("chatId")?).ok()?;
-    Some(ProjectTarget::Chat {
-        chat_id: chat_id.as_str().to_owned(),
-        executor_id,
-        project_path: project_path.to_owned(),
-    })
-}
-
-fn parse_project_resolution(value: &Value) -> Option<ProjectResolution> {
-    let object = value.as_object()?;
-    let kind = |kind: &str| object.get("kind").and_then(Value::as_str) == Some(kind);
-    if kind("available")
-        && has_exact_keys(object, &["kind", "effectiveProjectKey"])
-        && let Some(effective_project_key) = object
-            .get("effectiveProjectKey")
-            .and_then(Value::as_str)
-            .filter(|key| !trim(key).is_empty())
-    {
-        return Some(ProjectResolution::Available {
-            effective_project_key: effective_project_key.to_owned(),
-        });
-    }
-    if kind("unavailable")
-        && has_exact_keys(object, &["kind", "reason"])
-        && let Some(reason) = object.get("reason").and_then(is_project_unavailable_reason)
-    {
-        return Some(ProjectResolution::Unavailable { reason });
-    }
-    None
-}
-
-fn has_exact_keys(object: &Map<String, Value>, keys: &[&str]) -> bool {
-    object.len() == keys.len() && keys.iter().all(|key| object.contains_key(*key))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -205,71 +116,6 @@ mod tests {
             chat_id: CHAT_ID.to_owned(),
             executor_id,
             project_path: "/project".to_owned(),
-        }
-    }
-
-    #[test]
-    fn round_trips_both_target_and_resolution_variants() {
-        let chat = parse_project_resolution_response(&json!({
-            "target": { "kind": "chat", "chatId": CHAT_ID, "projectPath": "/workspace/project" },
-            "resolution": { "kind": "available", "effectiveProjectKey": "/real/project" },
-        }))
-        .unwrap();
-        assert_eq!(
-            chat,
-            ProjectResolutionResponse {
-                target: ProjectTarget::Chat {
-                    chat_id: CHAT_ID.to_owned(),
-                    executor_id: OptionalNullable::ABSENT,
-                    project_path: "/workspace/project".to_owned(),
-                },
-                resolution: ProjectResolution::Available {
-                    effective_project_key: "/real/project".to_owned(),
-                },
-            }
-        );
-        let path = parse_project_resolution_response(&json!({
-            "target": { "kind": "path", "projectPath": "/workspace/missing" },
-            "resolution": { "kind": "unavailable", "reason": "not-found" },
-        }))
-        .unwrap();
-        assert_eq!(
-            path,
-            ProjectResolutionResponse {
-                target: ProjectTarget::Path {
-                    executor_id: OptionalNullable::ABSENT,
-                    project_path: "/workspace/missing".to_owned(),
-                },
-                resolution: ProjectResolution::Unavailable {
-                    reason: ProjectUnavailableReason::NotFound,
-                },
-            }
-        );
-    }
-
-    #[test]
-    fn rejects_malformed_and_open_ended_payloads() {
-        for value in [
-            Value::Null,
-            json!({}),
-            json!({
-                "target": { "kind": "chat", "chatId": "chat", "projectPath": "/workspace/project" },
-                "resolution": { "kind": "available", "effectiveProjectKey": "/real/project" },
-            }),
-            json!({
-                "target": { "kind": "path", "projectPath": " " },
-                "resolution": { "kind": "unavailable", "reason": "missing" },
-            }),
-            json!({
-                "target": { "kind": "path", "projectPath": "/workspace/project", "extra": true },
-                "resolution": { "kind": "available", "effectiveProjectKey": "/real/project" },
-            }),
-            json!({
-                "target": { "kind": "path", "projectPath": "/workspace/project" },
-                "resolution": { "kind": "available", "effectiveProjectKey": "", "reason": "not-found" },
-            }),
-        ] {
-            assert_eq!(parse_project_resolution_response(&value), None, "{value}");
         }
     }
 
@@ -310,56 +156,6 @@ mod tests {
     }
 
     #[test]
-    fn reads_an_executor_and_keeps_it_as_it_came() {
-        let remote = "22222222-2222-4222-8222-222222222222";
-        let resolution = json!({ "kind": "available", "effectiveProjectKey": "/real" });
-        for (executor, expected) in [
-            (json!(null), OptionalNullable::NULL),
-            (json!("local"), OptionalNullable::some("local".to_owned())),
-            (json!(remote), OptionalNullable::some(remote.to_owned())),
-        ] {
-            let target = json!({ "kind": "path", "executorId": executor, "projectPath": "/w" });
-            let response = parse_project_resolution_response(
-                &json!({ "target": target, "resolution": resolution }),
-            );
-            assert_eq!(
-                response.map(|response| response.target),
-                Some(ProjectTarget::Path {
-                    executor_id: expected,
-                    project_path: "/w".to_owned(),
-                }),
-                "{executor}"
-            );
-        }
-        let chat = json!({ "kind": "chat", "chatId": CHAT_ID, "executorId": "local", "projectPath": "/w" });
-        let response = parse_project_resolution_response(&json!({
-            "target": chat,
-            "resolution": resolution,
-        }))
-        .unwrap();
-        assert_eq!(
-            response.target,
-            ProjectTarget::Chat {
-                chat_id: CHAT_ID.to_owned(),
-                executor_id: OptionalNullable::some("local".to_owned()),
-                project_path: "/w".to_owned(),
-            }
-        );
-        for target in [
-            json!({ "kind": "path", "executorId": "worker", "projectPath": "/w" }),
-            json!({ "kind": "path", "executorId": 5, "projectPath": "/w" }),
-            json!({ "kind": "path", "executorId": "LOCAL", "projectPath": "/w" }),
-            json!({ "kind": "path", "executorId": " local ", "projectPath": "/w" }),
-        ] {
-            let response = parse_project_resolution_response(&json!({
-                "target": target,
-                "resolution": resolution,
-            }));
-            assert_eq!(response, None, "{target}");
-        }
-    }
-
-    #[test]
     fn reads_each_reason_and_rejects_any_other() {
         for (reason, expected) in [
             ("not-found", Some(ProjectUnavailableReason::NotFound)),
@@ -378,16 +174,6 @@ mod tests {
                 expected.map(|reason| reason.to_string()),
                 Some(reason.to_owned())
             );
-            let response = parse_project_resolution_response(&json!({
-                "target": { "kind": "path", "projectPath": "/w" },
-                "resolution": { "kind": "unavailable", "reason": reason },
-            }));
-            assert_eq!(
-                response.map(|response| response.resolution),
-                Some(ProjectResolution::Unavailable {
-                    reason: expected.unwrap(),
-                }),
-            );
         }
         for other in [
             json!("missing"),
@@ -397,11 +183,6 @@ mod tests {
             json!([]),
         ] {
             assert_eq!(is_project_unavailable_reason(&other), None, "{other}");
-            let response = parse_project_resolution_response(&json!({
-                "target": { "kind": "path", "projectPath": "/w" },
-                "resolution": { "kind": "unavailable", "reason": other },
-            }));
-            assert_eq!(response, None, "{other}");
         }
     }
 

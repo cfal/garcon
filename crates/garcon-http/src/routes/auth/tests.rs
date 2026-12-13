@@ -1,7 +1,7 @@
 use std::{cell::RefCell, error::Error, future::ready, path::Path, pin::pin, task::Poll};
 
 use garcon_base::json_file_store::JsonFileStore;
-use garcon_contract::auth::{AuthSessionResponse, parse_auth_session_response};
+use garcon_contract::auth::AuthSessionResponse;
 use garcon_js::{ManualClock, json::from_slice};
 use garcon_stores::auth::{
     passwords::Passwords,
@@ -112,7 +112,7 @@ impl Fixture {
                 br#"{"username":"owner-before","password":"password-before"}"#,
             )
             .await;
-        parse_auth_session_response(&response).unwrap()
+        serde_json::from_value(response).unwrap()
     }
 
     async fn call(

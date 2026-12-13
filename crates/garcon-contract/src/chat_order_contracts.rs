@@ -246,40 +246,12 @@ pub fn parse_reorder_chat_request(value: &Value) -> Option<ReorderChatRequest> {
     Some(ReorderChatRequest { chat_id, placement })
 }
 
-pub fn parse_reorder_chat_response(value: &Value) -> Option<ReorderChatResponse> {
-    if value["success"] != true {
-        return None;
-    }
-    let changed = value["changed"].as_bool()?;
-    let chat_id = nonempty_string(&value["chatId"])?;
-    let order_group = order_group(&value["orderGroup"])?;
-    Some(ReorderChatResponse {
-        success: true,
-        chat_id,
-        order_group,
-        changed,
-    })
-}
-
 pub fn parse_sort_chat_order_request(value: &Value) -> Option<SortChatOrderRequest> {
     if !has_only_keys(value, &["sortKey"]) {
         return None;
     }
     let sort_key = is_chat_order_sort_key(&value["sortKey"])?;
     Some(SortChatOrderRequest { sort_key })
-}
-
-pub fn parse_sort_chat_order_response(value: &Value) -> Option<SortChatOrderResponse> {
-    if !has_only_keys(value, &["success", "sortKey", "changed"]) || value["success"] != true {
-        return None;
-    }
-    let changed = value["changed"].as_bool()?;
-    let sort_key = is_chat_order_sort_key(&value["sortKey"])?;
-    Some(SortChatOrderResponse {
-        success: true,
-        sort_key,
-        changed,
-    })
 }
 
 pub fn parse_set_chat_pinned_request(value: &Value) -> Option<SetChatPinnedRequest> {

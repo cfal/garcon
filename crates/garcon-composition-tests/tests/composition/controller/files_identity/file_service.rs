@@ -1,10 +1,7 @@
 use std::cell::Cell;
 
 use garcon_base::{domain_error::as_domain_error, path_boundary::resolve_real_within_base};
-use garcon_contract::{
-    error_codes::ErrorCode,
-    file_contracts::{FileTreeResponse, parse_file_tree_response},
-};
+use garcon_contract::{error_codes::ErrorCode, file_contracts::FileTreeResponse};
 use garcon_interface::files::{
     ExecutionDirectoryRequest, ExecutionFileTarget, ExecutionFilesService,
 };
@@ -143,7 +140,7 @@ impl Home {
             )
             .await
             .unwrap();
-        parse_file_tree_response(&json!(tree)).unwrap()
+        serde_json::from_value(json!(tree)).unwrap()
     }
 
     fn expected(&self) -> Value {

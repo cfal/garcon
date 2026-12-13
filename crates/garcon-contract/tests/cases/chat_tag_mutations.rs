@@ -1,6 +1,5 @@
 use garcon_cases::{CaseError, unknown};
 use garcon_contract::chat_tag_mutations::{
-    normalize_chat_tag_conflict_response, normalize_chat_tags_mutation_response,
     normalize_command_tag_mutation_outcome, normalize_recover_chat_tags_response,
 };
 
@@ -17,12 +16,6 @@ fn chat_tag_mutation_cases_match() {
         |function, args| {
             let value = unknown(function, args.first())?;
             match function {
-                "normalizeChatTagConflictResponse" => {
-                    Ok(plain(normalize_chat_tag_conflict_response(&value)))
-                }
-                "normalizeChatTagsMutationResponse" => {
-                    Ok(plain(normalize_chat_tags_mutation_response(&value)))
-                }
                 "normalizeCommandTagMutationOutcome" => {
                     Ok(plain(normalize_command_tag_mutation_outcome(&value)))
                 }
