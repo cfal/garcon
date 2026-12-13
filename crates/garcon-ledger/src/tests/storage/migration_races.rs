@@ -1,5 +1,6 @@
 use std::{path::Path, rc::Rc, time::Duration};
 
+use garcon_contract::transcript_anchor_page::{TranscriptAnchorDirection, TranscriptAnchorRequest};
 use garcon_interface::producer::AgentProducerSink;
 use garcon_js::Number;
 use rusqlite::{Connection, params};
@@ -169,7 +170,13 @@ async fn page_anchor_and_snapshot_reads_wait_for_cutover() {
                 Rc::new(AdoptExisting(store.clone())),
             ));
             let before = reader
-                .page(CHAT, Number(1000.0), None, Some(view.view_id.as_str()), None)
+                .page(
+                    CHAT,
+                    Number(1000.0),
+                    None,
+                    Some(view.view_id.as_str()),
+                    None,
+                )
                 .await
                 .unwrap();
             assert_eq!(before.messages.len(), rows.len());
@@ -200,7 +207,15 @@ async fn page_anchor_and_snapshot_reads_wait_for_cutover() {
                 tokio::task::spawn_local(async move {
                     reader
                         .anchor_page(
-                            &json!({"chatId": CHAT, "direction": "backward", "anchorsRemaining": 1}),
+                            &TranscriptAnchorRequest {
+                                chat_id: CHAT.into(),
+                                direction: TranscriptAnchorDirection::Backward,
+                                anchors_remaining: 1,
+                                transcript_view_id: None,
+                                cursor_ordinal: None,
+                                watermark_ordinal: None,
+                                purpose: None,
+                            },
                             None,
                         )
                         .await
@@ -211,16 +226,18 @@ async fn page_anchor_and_snapshot_reads_wait_for_cutover() {
                 let reader = reader.clone();
                 tokio::task::spawn_local(async move {
                     reader
-                        .with_stored_snapshot(CHAT, |snapshot| std::future::ready(Ok(snapshot)), None)
+                        .with_stored_snapshot(
+                            CHAT,
+                            |snapshot| std::future::ready(Ok(snapshot)),
+                            None,
+                        )
                         .await
                         .unwrap()
                 })
             };
-            settle_pending(&[
-                &|| page.is_finished(),
-                &|| anchor.is_finished(),
-                &|| snapshot.is_finished(),
-            ])
+            settle_pending(&[&|| page.is_finished(), &|| anchor.is_finished(), &|| {
+                snapshot.is_finished()
+            }])
             .await;
             assert!(legacy_path(&store, CHAT).is_file());
             gate.release.notify_one();
@@ -235,7 +252,10 @@ async fn page_anchor_and_snapshot_reads_wait_for_cutover() {
             );
             assert!(!legacy_path(&store, CHAT).exists());
             let pin = store.probe_existing_pinned(&key).await.unwrap().unwrap();
-            assert_eq!(store.ledger_format_for_pin(&key, &pin).unwrap(), LedgerFormat::V4);
+            assert_eq!(
+                store.ledger_format_for_pin(&key, &pin).unwrap(),
+                LedgerFormat::V4
+            );
             drop(pin);
             migration.close().await;
             store.close_for_test().await.unwrap();
