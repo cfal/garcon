@@ -1,8 +1,4 @@
-import type {
-	LocalSettingsSnapshot,
-	SidebarInactivityDuration,
-	SidebarSortMode,
-} from '$lib/stores/local-settings.svelte';
+import type { SidebarInactivityDuration, SidebarSortMode } from '$lib/stores/local-settings.svelte';
 import type { ChatItemLayout } from '$lib/layout/chat-item-layout.js';
 import type { PinnedInsertPosition } from '$shared/settings';
 import {
@@ -26,18 +22,33 @@ export interface SidebarDisplayOptions {
 	pinnedInsertPosition: PinnedInsertPosition;
 }
 
-export type SidebarDisplayPreferences = Pick<
-	LocalSettingsSnapshot,
-	| 'sidebarGroupingFields'
-	| 'sidebarNestDelegatedChats'
-	| 'sidebarSeparateArchivedBranches'
-	| 'sidebarHideIdleDelegatedChats'
-	| 'sidebarIdleDelegateVisibility'
-	| 'sidebarInactivityDuration'
-	| 'sidebarGroupNestedProjectPaths'
-	| 'sidebarChatItemLayout'
-	| 'sidebarShowProjectPath'
->;
+export interface SidebarDisplayPreferences {
+	sidebarGroupingFields: SidebarGroupingSelection[];
+	sidebarNestDelegatedChats: boolean;
+	sidebarSeparateArchivedBranches: boolean;
+	sidebarHideIdleDelegatedChats: boolean;
+	sidebarIdleDelegateVisibility: IdleDelegateVisibility;
+	sidebarInactivityDuration: SidebarInactivityDuration;
+	sidebarGroupNestedProjectPaths: boolean;
+	sidebarChatItemLayout: ChatItemLayout;
+	sidebarShowProjectPath: boolean;
+}
+
+export function pickSidebarDisplayPreferences(
+	settings: SidebarDisplayPreferences,
+): SidebarDisplayPreferences {
+	return {
+		sidebarGroupingFields: settings.sidebarGroupingFields,
+		sidebarNestDelegatedChats: settings.sidebarNestDelegatedChats,
+		sidebarSeparateArchivedBranches: settings.sidebarSeparateArchivedBranches,
+		sidebarHideIdleDelegatedChats: settings.sidebarHideIdleDelegatedChats,
+		sidebarIdleDelegateVisibility: settings.sidebarIdleDelegateVisibility,
+		sidebarInactivityDuration: settings.sidebarInactivityDuration,
+		sidebarGroupNestedProjectPaths: settings.sidebarGroupNestedProjectPaths,
+		sidebarChatItemLayout: settings.sidebarChatItemLayout,
+		sidebarShowProjectPath: settings.sidebarShowProjectPath,
+	};
+}
 
 export function defaultSidebarDisplayPreferences(): SidebarDisplayPreferences {
 	return {

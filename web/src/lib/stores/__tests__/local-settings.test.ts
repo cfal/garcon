@@ -178,7 +178,6 @@ describe('LocalSettingsStore', () => {
 		);
 		const store = createLocalSettingsStore();
 		expect(store.sidebarIdleDelegateVisibility).toBe(expected);
-		expect(DEFAULT_SIDEBAR_DISPLAY_OPTIONS.idleDelegateVisibility).toBe('unread-errors');
 		store.destroy();
 	});
 
@@ -466,6 +465,7 @@ describe('LocalSettingsStore', () => {
 		expect(DEFAULT_SIDEBAR_DISPLAY_OPTIONS.nestDelegatedChats).toBe(
 			store.sidebarNestDelegatedChats,
 		);
+		expect(DEFAULT_SIDEBAR_DISPLAY_OPTIONS.idleDelegateVisibility).toBe('unread-errors');
 		expect(DEFAULT_SIDEBAR_DISPLAY_OPTIONS.sortMode).toBe(store.sidebarSortMode);
 		expect(store.sidebarSearchResultSort).toBe('relevance');
 		expect(store.reduceMotion).toBe(false);

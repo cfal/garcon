@@ -1,9 +1,6 @@
 <script lang="ts">
 	import { sidebarOrderErrorMessage } from '../sidebar-order-notifications';
-	import {
-		normalizeSidebarGroupingFields,
-		type SidebarGroupingSelection,
-	} from '$lib/sidebar/display/sidebar-preferences';
+	import { normalizeSidebarGroupingFields } from '$lib/sidebar/display/sidebar-preferences';
 
 	import { setExecutorsTestContext } from '$lib/executors/__tests__/executors-test-context';
 	import { localExecutor } from '$lib/executors/__tests__/fixtures';
@@ -15,7 +12,6 @@
 	import {
 		DEFAULT_IDLE_DELEGATE_VISIBILITY,
 		parseIdleDelegateVisibility,
-		type IdleDelegateVisibility,
 	} from '$lib/sidebar/display/sidebar-idle-delegated-chats';
 	import SidebarDisplayDialog from '../SidebarDisplayDialog.svelte';
 	import { SidebarOrderController } from '$lib/sidebar/display/sidebar-order-controller.svelte';
@@ -42,16 +38,12 @@
 	import type { ChatSessionRecord } from '$lib/chat/sessions/chat-session-types';
 	import type { ChatSessionsStore } from '$lib/chat/sessions/chat-sessions.svelte.js';
 	import { SidebarProjectCollapseStore } from '$lib/sidebar/projects/sidebar-project-collapse.svelte';
-	import type {
-		SidebarInactivityDuration,
-		SidebarSortMode,
-	} from '$lib/stores/local-settings.svelte';
-	import type { ChatItemLayout } from '$lib/layout/chat-item-layout.js';
+	import type { SidebarSortMode } from '$lib/stores/local-settings.svelte';
 	import type { ChatSearchSort } from '$shared/chat-search';
 	import { setWorkspaceWindowDndTestContext } from './workspace-window-dnd-test-context.js';
 	import { workspaceSplitAdmissions } from '$lib/workspace/__tests__/workspace-geometry-test-fixtures.js';
 
-	interface SidebarHostProps {
+	interface SidebarHostProps extends Partial<SidebarDisplayPreferences> {
 		executors?: readonly ExecutorSnapshot[];
 		chats?: ChatSessionRecord[];
 		chatSessions?: ChatSessionsStore;
@@ -61,15 +53,6 @@
 		selectedChatId?: string | null;
 		sidebarSearch?: SidebarSearchStore;
 		autoLoadSavedSearches?: boolean;
-		sidebarGroupingFields?: SidebarGroupingSelection[];
-		sidebarNestDelegatedChats?: boolean;
-		sidebarSeparateArchivedBranches?: boolean;
-		sidebarHideIdleDelegatedChats?: boolean;
-		sidebarIdleDelegateVisibility?: IdleDelegateVisibility;
-		sidebarInactivityDuration?: SidebarInactivityDuration;
-		sidebarGroupNestedProjectPaths?: boolean;
-		sidebarChatItemLayout?: ChatItemLayout;
-		sidebarShowProjectPath?: boolean;
 		reduceMotion?: boolean;
 		collapseDelegatedChatsByDefault?: boolean;
 		sidebarSortMode?: SidebarSortMode;

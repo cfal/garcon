@@ -2,22 +2,15 @@
 	import { getLocalSettings, getRemoteSettings } from '$lib/context';
 	import SidebarDisplayFields from '../sidebar/SidebarDisplayFields.svelte';
 	import SidebarDisplayPreview from '../sidebar/SidebarDisplayPreview.svelte';
-	import { sidebarDisplayOptions } from '$lib/sidebar/display/sidebar-display-options';
+	import {
+		pickSidebarDisplayPreferences,
+		sidebarDisplayOptions,
+	} from '$lib/sidebar/display/sidebar-display-options';
 	import { typographyScale } from '$lib/theme/typography';
 	import * as m from '$lib/paraglide/messages.js';
 	const settings = getLocalSettings();
 	const remote = getRemoteSettings();
-	const preferences = $derived({
-		sidebarGroupingFields: settings.sidebarGroupingFields,
-		sidebarNestDelegatedChats: settings.sidebarNestDelegatedChats,
-		sidebarSeparateArchivedBranches: settings.sidebarSeparateArchivedBranches,
-		sidebarHideIdleDelegatedChats: settings.sidebarHideIdleDelegatedChats,
-		sidebarIdleDelegateVisibility: settings.sidebarIdleDelegateVisibility,
-		sidebarInactivityDuration: settings.sidebarInactivityDuration,
-		sidebarGroupNestedProjectPaths: settings.sidebarGroupNestedProjectPaths,
-		sidebarChatItemLayout: settings.sidebarChatItemLayout,
-		sidebarShowProjectPath: settings.sidebarShowProjectPath,
-	});
+	const preferences = $derived(pickSidebarDisplayPreferences(settings));
 	const options = $derived(
 		sidebarDisplayOptions(preferences, {
 			sortMode: settings.sidebarSortMode,

@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { type SidebarGroupingSelection } from '$lib/sidebar/display/sidebar-preferences';
+	import type { SidebarDisplayPreferences } from '$lib/sidebar/display/sidebar-display-options';
 
 	import { setExecutorsTestContext } from '$lib/executors/__tests__/executors-test-context';
 	setExecutorsTestContext();
@@ -33,29 +33,16 @@
 	import type { ChatSessionRecord } from '$lib/chat/sessions/chat-session-types';
 	import type { ReorderChatRequest } from '$shared/chat-order-contracts';
 	import type { ChatSearchSort } from '$shared/chat-search';
-	import type {
-		LocalSettingsStore,
-		SidebarInactivityDuration,
-	} from '$lib/stores/local-settings.svelte';
-	import type { ChatItemLayout } from '$lib/layout/chat-item-layout.js';
+	import type { LocalSettingsStore } from '$lib/stores/local-settings.svelte';
 	import { setWorkspaceWindowDndTestContext } from './workspace-window-dnd-test-context.js';
 	import { workspaceSplitAdmissions } from '$lib/workspace/__tests__/workspace-geometry-test-fixtures.js';
 
-	interface MobileSidebarLifecycleHostProps {
+	interface MobileSidebarLifecycleHostProps extends Partial<SidebarDisplayPreferences> {
 		chats?: ChatSessionRecord[];
 		selectedChatId?: string | null;
 		sidebarSearch?: SidebarSearchStore;
 		initialOpen?: boolean;
 		autoLoadSavedSearches?: boolean;
-		sidebarGroupingFields?: SidebarGroupingSelection[];
-		sidebarNestDelegatedChats?: boolean;
-		sidebarSeparateArchivedBranches?: boolean;
-		sidebarHideIdleDelegatedChats?: boolean;
-		sidebarIdleDelegateVisibility?: IdleDelegateVisibility;
-		sidebarInactivityDuration?: SidebarInactivityDuration;
-		sidebarGroupNestedProjectPaths?: boolean;
-		sidebarChatItemLayout?: ChatItemLayout;
-		sidebarShowProjectPath?: boolean;
 		collapsedProjectKeys?: Set<string>;
 		writeOrder?: (request: ReorderChatRequest) => Promise<unknown>;
 	}
