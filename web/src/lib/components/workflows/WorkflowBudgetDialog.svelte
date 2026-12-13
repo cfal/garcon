@@ -5,7 +5,7 @@
 	import type { WorkflowRunSession } from '$lib/workflows/runs/workflow-run-session.svelte.js';
 	import * as m from '$lib/paraglide/messages.js';
 	import { runActionErrorText } from './workflow-labels.js';
-	import WorkflowPreviewSummary from './WorkflowPreviewSummary.svelte';
+	import WorkflowPreviewApproval from './WorkflowPreviewApproval.svelte';
 
 	let {
 		session,
@@ -64,16 +64,11 @@
 				</button>
 			</form>
 			{#if preview}
-				{#if !extension.previewCurrent}
-					<p role="status" class="text-status-warning-foreground">{m.workflow_launch_preview_stale()}</p>
-				{/if}
-				<WorkflowPreviewSummary {preview} />
-				{#if preview.requiresBypassConfirmation}
-					<label class="flex items-start gap-2 rounded border border-status-warning-border bg-status-warning p-2">
-						<input type="checkbox" bind:checked={extension.confirmBypass} disabled={!extension.previewCurrent} />
-						<span>{m.workflow_launch_confirm_bypass({ count: preview.budget.maxLaunches })}</span>
-					</label>
-				{/if}
+				<WorkflowPreviewApproval
+					{preview}
+					previewCurrent={extension.previewCurrent}
+					bind:confirmBypass={extension.confirmBypass}
+				/>
 			{/if}
 			{#if extension.error}<p role="alert" class="text-destructive">{extension.error}</p>{/if}
 			{#if session.actionError?.action === 'extend-budget'}

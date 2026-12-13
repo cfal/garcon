@@ -81,9 +81,20 @@ export async function previewWorkflow(request: WorkflowPreviewRequest, signal?: 
 	return decodePreviewResponse(await apiPost<unknown>(`${endpoint}/preview`, request, { signal }));
 }
 
-export async function startWorkflow(request: WorkflowStartRequest) {
-	return decodeRunResponse(await apiPost<unknown>(`${endpoint}/runs`, request));
+function runMutation<Request extends WorkflowRunCommand | WorkflowStartRequest>(suffix = '') {
+	const url = `${endpoint}/runs${suffix}`;
+	return async (request: Request) => decodeRunResponse(await apiPost<unknown>(url, request));
 }
+
+export const startWorkflow = runMutation<WorkflowStartRequest>();
+export const decideWorkflowOperation = runMutation<WorkflowDecideRequest>('/decide');
+export const addWorkflowItem = runMutation<WorkflowItemRequest>('/items');
+export const addWorkflowOperation = runMutation<WorkflowAddOperationRequest>('/operations');
+export const stopWorkflowRun = runMutation<WorkflowRunCommand>('/stop');
+export const retryWorkflowOperation = runMutation<WorkflowRetryRequest>('/retry');
+export const abandonWorkflowOperation = runMutation<WorkflowAbandonRequest>('/abandon');
+export const archiveWorkflowRun = runMutation<WorkflowRunCommand>('/archive');
+export const extendWorkflowBudget = runMutation<WorkflowExtendBudgetRequest>('/extend-budget');
 
 export async function listWorkflowRuns(
 	cursor?: string,
@@ -101,42 +112,10 @@ export async function getWorkflowRun(runId: string, cursor?: string, signal?: Ab
 	);
 }
 
-export async function decideWorkflowOperation(request: WorkflowDecideRequest) {
-	return decodeRunResponse(await apiPost<unknown>(`${endpoint}/runs/decide`, request));
-}
-
-export async function addWorkflowItem(request: WorkflowItemRequest) {
-	return decodeRunResponse(await apiPost<unknown>(`${endpoint}/runs/items`, request));
-}
-
-export async function addWorkflowOperation(request: WorkflowAddOperationRequest) {
-	return decodeRunResponse(await apiPost<unknown>(`${endpoint}/runs/operations`, request));
-}
-
-export async function stopWorkflowRun(request: WorkflowRunCommand) {
-	return decodeRunResponse(await apiPost<unknown>(`${endpoint}/runs/stop`, request));
-}
-
-export async function retryWorkflowOperation(request: WorkflowRetryRequest) {
-	return decodeRunResponse(await apiPost<unknown>(`${endpoint}/runs/retry`, request));
-}
-
-export async function abandonWorkflowOperation(request: WorkflowAbandonRequest) {
-	return decodeRunResponse(await apiPost<unknown>(`${endpoint}/runs/abandon`, request));
-}
-
-export async function archiveWorkflowRun(request: WorkflowRunCommand) {
-	return decodeRunResponse(await apiPost<unknown>(`${endpoint}/runs/archive`, request));
-}
-
 export async function previewWorkflowBudget(request: WorkflowBudgetPreviewRequest, signal?: AbortSignal) {
 	return decodePreviewResponse(
 		await apiPost<unknown>(`${endpoint}/runs/budget-preview`, request, { signal }),
 	);
-}
-
-export async function extendWorkflowBudget(request: WorkflowExtendBudgetRequest) {
-	return decodeRunResponse(await apiPost<unknown>(`${endpoint}/runs/extend-budget`, request));
 }
 
 export async function captureWorkflow(request: WorkflowCaptureRequest, signal?: AbortSignal) {

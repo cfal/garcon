@@ -18,7 +18,7 @@
 		type WorkflowStartReceipt,
 	} from '$lib/workflows/launch/workflow-launch.svelte.js';
 	import * as m from '$lib/paraglide/messages.js';
-	import WorkflowPreviewSummary from './WorkflowPreviewSummary.svelte';
+	import WorkflowPreviewApproval from './WorkflowPreviewApproval.svelte';
 	import WorkflowTargetFields from './WorkflowTargetFields.svelte';
 
 	let {
@@ -147,19 +147,13 @@
 				{launch.previewing ? m.workflow_launch_previewing() : m.workflow_launch_preview()}
 			</button>
 			{#if preview}
-				{#if !launch.previewCurrent}
-					<p role="status" class="text-status-warning-foreground">{m.workflow_launch_preview_stale()}</p>
-				{/if}
-				<WorkflowPreviewSummary {preview} {lastSimulationDigest} />
-				{#if noLivePreview}
-					<p role="status" class="text-status-warning-foreground">{m.workflow_launch_version_simulation_only()}</p>
-				{/if}
-				{#if preview.requiresBypassConfirmation}
-					<label class="flex items-start gap-2 rounded border border-status-warning-border bg-status-warning p-2">
-						<input type="checkbox" bind:checked={launch.confirmBypass} disabled={!launch.previewCurrent} />
-						<span>{m.workflow_launch_confirm_bypass({ count: preview.budget.maxLaunches })}</span>
-					</label>
-				{/if}
+				<WorkflowPreviewApproval
+					{preview}
+					{lastSimulationDigest}
+					{noLivePreview}
+					previewCurrent={launch.previewCurrent}
+					bind:confirmBypass={launch.confirmBypass}
+				/>
 			{/if}
 			{#if launch.outcomeUnknown}
 				{@const detail = launch.error ?? m.workflow_launch_previous_attempt()}
