@@ -62,7 +62,7 @@ async fn explicit_refs_replay_legacy_receipts_after_restart_before_project_io() 
             let dir = tempfile::tempdir().unwrap();
             let path = dir.path();
             let token = CancellationToken::new();
-            let service = open(&path).await;
+            let service = open(path).await;
             let payload = create("Synthetic ticket", None);
             let context = markup_ticket_context(
                 service.store_id().to_owned(),
@@ -87,7 +87,7 @@ async fn explicit_refs_replay_legacy_receipts_after_restart_before_project_io() 
                 .await
                 .unwrap();
             service.close().await;
-            let service = open(&path).await;
+            let service = open(path).await;
             let consumed = Cell::new(0);
             let replay = write(
                 &service,

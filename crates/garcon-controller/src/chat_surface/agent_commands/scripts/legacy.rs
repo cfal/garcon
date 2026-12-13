@@ -332,7 +332,7 @@ impl Ports {
                 };
                 (code, error.message.as_str())
             })
-            .map(Clone::clone);
+            .cloned();
         let source = AgentCommandSource {
             chat_id: invocation.origin.ledger_key.chat_id(),
             view_id: &invocation.origin.view_id,
