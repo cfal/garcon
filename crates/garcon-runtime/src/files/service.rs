@@ -387,7 +387,8 @@ impl ExecutionFilesService for FilesService {
             let root = self.root(&request.project_path).await?;
             let target = resolve_real_within_base(&root, &input).await?;
             let metadata = fs::metadata(&target).await?;
-            let kind = if metadata.is_file() {
+            let normalized_relative_path = relative_file_path(&root, &target);
+            let kind = if metadata.is_file() && !normalized_relative_path.is_empty() {
                 FileTreeEntryType::File
             } else if metadata.is_dir() {
                 FileTreeEntryType::Directory
@@ -403,7 +404,7 @@ impl ExecutionFilesService for FilesService {
             Ok(CanonicalFileIdentity {
                 executor_id: self.options.executor_id.clone(),
                 canonical_file_root_path: to_executor_path(&root, None),
-                normalized_relative_path: relative_file_path(&root, &target),
+                normalized_relative_path,
                 r#type: kind,
             })
         })

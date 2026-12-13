@@ -77,6 +77,25 @@ async fn identity_classifies_the_canonical_target_including_the_root() {
 }
 
 #[tokio::test]
+async fn identity_rejects_a_regular_file_as_the_project_root() {
+    let fixture = Fixture::new().await;
+    let service = fixture.service(FilesServiceOptions::default());
+    let result = service
+        .identity(
+            ExecutionFileTarget {
+                project_path: format!("{}/file.txt", fixture.target.project_path),
+                file_path: ".".to_owned(),
+            },
+            None,
+        )
+        .await
+        .unwrap_err();
+    let error = as_domain_error(result.as_ref()).unwrap();
+    assert_eq!(error.status, 400);
+    assert_eq!(error.code, ErrorCode::FILE_PATH_MUST_IDENTIFY_FILE);
+}
+
+#[tokio::test]
 async fn unsupported_directory_creation_wins_before_validating_the_request() {
     let fixture = Fixture::new().await;
     let service = fixture.service(FilesServiceOptions {
