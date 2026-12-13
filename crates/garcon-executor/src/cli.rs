@@ -550,6 +550,7 @@ fn bundled_cli_path(
         return None;
     }
     let directory = executor.parent()?;
+    directory.to_str()?;
     let cli = directory.join(format!("garcon-cli{}", std::env::consts::EXE_SUFFIX));
     let metadata = cli.metadata().ok()?;
     if !metadata.is_file() {
@@ -1465,6 +1466,22 @@ Footer prose names --no-tls.
             let arguments = [full.clone(), vec![format!("{flag}={blank}")]].concat();
             assert_eq!(managed_local_error(&arguments), message);
         }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn bundled_cli_skips_non_utf8_directory() {
+        use std::os::unix::ffi::OsStrExt;
+
+        let root = tempfile::tempdir().unwrap();
+        let directory = root.path().join(OsStr::from_bytes(b"bundle\xff"));
+        std::fs::create_dir(&directory).unwrap();
+        std::os::unix::fs::symlink("/bin/sh", directory.join("garcon-cli")).unwrap();
+        let executor = directory.join("garcon-executor");
+        assert_eq!(
+            bundled_cli_path(&executor, Some(OsStr::new("/bin")), None),
+            None
+        );
     }
 
     #[test]
