@@ -226,7 +226,10 @@ async fn one_shot_child_observes_proxy_after_environment_overrides() {
                     .await
                     .unwrap()
                     .unwrap();
-                assert_eq!(serde_json::from_str::<Value>(&answer).unwrap(), expected);
+                assert_eq!(
+                    garcon_js::json::from_str::<Value>(&answer).unwrap(),
+                    expected
+                );
             }
         })
         .await;
