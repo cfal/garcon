@@ -1,5 +1,5 @@
-use garcon_base::log::Logger;
-use garcon_stores::workflows::records::{OpenedJournal, RunFilter, RunStatus};
+use garcon_base::{event_loop::EventLoopSteps, log::Logger};
+use garcon_stores::workflows::records::OpenedJournal;
 
 use super::WorkflowDriver;
 
@@ -12,26 +12,14 @@ impl WorkflowDriver {
                 opened.recovered.len()
             ));
         }
-        let mut cursor = None;
-        loop {
-            let page = match self.deps.journal.runs(RunFilter::Unarchived, cursor).await {
-                Ok(page) => page,
-                Err(error) => {
-                    self.logger.warn(&format!(
-                        "Workflow recovery could not list runs: {}",
-                        error.message
-                    ));
-                    return;
-                }
-            };
-            for run in page.items {
-                if run.status == RunStatus::Active {
-                    self.wake(&run.id);
-                }
+        let mut steps = EventLoopSteps::new("workflow recovery wakes");
+        for run_id in &opened.active_run_ids {
+            if self.sealed.get() {
+                return;
             }
-            match page.next_cursor {
-                Some(next) => cursor = Some(next),
-                None => return,
+            self.wake(run_id);
+            if steps.due() {
+                steps.next().await;
             }
         }
     }

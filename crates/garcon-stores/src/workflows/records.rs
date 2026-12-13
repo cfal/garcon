@@ -968,4 +968,5 @@ pub struct RunReferences {
 pub struct OpenedJournal {
     pub revision: u64,
     pub recovered: Vec<AttemptRef>,
+    pub active_run_ids: Vec<String>,
 }

@@ -239,6 +239,29 @@ fn recovery_commits_a_never_evaluated_decision_and_finishes_after_the_answer() {
 }
 
 #[test]
+fn recovery_does_not_evaluate_a_run_stopped_after_open() {
+    on_local(async {
+        let harness = Harness::open().await;
+        harness.start(ONE_AGENT, 2).await;
+        let (harness, opened) = harness.restart().await;
+        assert_eq!(opened.active_run_ids, [RUN]);
+        assert!(harness.stop().await.is_empty());
+        let stopped = harness.run().await.summary;
+
+        harness.driver.recover(&opened).await;
+        until("the fenced recovery pass", || {
+            harness.driver.passes.borrow().is_empty()
+        })
+        .await;
+        assert_eq!(harness.run().await.summary, stopped);
+        assert_eq!(stopped.status, RunStatus::Stopped);
+        assert_eq!(harness.managed.count(), 0);
+        assert!(harness.operations().await.is_empty());
+        harness.close().await;
+    });
+}
+
+#[test]
 fn recovery_dispatches_a_committed_intent_that_was_never_claimed() {
     on_local(async {
         let harness = Harness::open().await;

@@ -660,9 +660,31 @@ fn restart_turns_claimed_attempts_unknown_and_reconciles_them_once() {
     let (write, review) = (agent(0, "write"), agent(1, "review"));
     harness.commit(vec![write.clone(), review.clone()]);
     harness.claim(&write.id, "a");
+    for run_id in ["newer-run", "stopped-run"] {
+        harness
+            .block(harness.journal.start_run(StartRunRequest {
+                receipt: receipt(run_id),
+                run_id: run_id.into(),
+                source: RunSource::Draft {
+                    bundle: bundle("return 1"),
+                },
+                snapshot: snapshot(1),
+            }))
+            .unwrap();
+    }
+    harness
+        .block(harness.journal.stop(StopRequest {
+            receipt: receipt("stop-newest"),
+            run_id: "stopped-run".into(),
+        }))
+        .unwrap();
+    let revision = harness.journal.revision();
     harness.close();
 
     let harness = Harness::open(workspace.path());
+    assert_eq!(harness.opened.active_run_ids, ["newer-run", RUN]);
+    assert_eq!(harness.opened.revision, revision + 1);
+    assert!(harness.journal.references_chat("chat-a"));
     assert_eq!(harness.opened.recovered.len(), 1);
     assert_eq!(harness.opened.recovered[0].operation_id, write.id);
     assert_eq!(harness.opened.recovered[0].reservation, reservation("a"));
@@ -2163,7 +2185,7 @@ fn a_refused_external_reference_does_not_start_the_run() {
 }
 
 #[test]
-fn a_dropped_publish_caller_still_commits_and_invalidates_before_close() {
+fn a_dropped_publish_caller_still_commits_and_publishes_before_close() {
     let workspace = tempfile::tempdir().unwrap();
     let (release, gate) = mpsc::channel::<()>();
     let gate = Mutex::new(gate);
@@ -2186,12 +2208,7 @@ fn a_dropped_publish_caller_still_commits_and_invalidates_before_close() {
         None,
     )
     .unwrap();
-    let next_revision = harness.journal.revision() + 1;
-    let invalidated = Rc::new(Cell::new(None));
-    assert!(harness.journal.bind_invalidation(Rc::new({
-        let invalidated = invalidated.clone();
-        move |revision| invalidated.set(Some(revision))
-    })));
+    let revision = harness.journal.revision();
     harness.block(async {
         let publish = harness.journal.publish(PublishRequest {
             receipt: receipt("publish"),
@@ -2209,10 +2226,11 @@ fn a_dropped_publish_caller_still_commits_and_invalidates_before_close() {
             }
         }
     });
-    assert_eq!(invalidated.get(), None);
+    assert_eq!(harness.journal.revision(), revision);
     release.send(()).unwrap();
-    harness.close();
-    assert_eq!(invalidated.get(), Some(next_revision));
+    harness.block(harness.journal.close());
+    assert_eq!(harness.journal.revision(), revision + 1);
+    drop(harness);
 
     let reopened = Harness::open(workspace.path());
     let definitions = reopened.block(reopened.journal.definitions(None)).unwrap();

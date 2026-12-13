@@ -1,5 +1,5 @@
 use std::{
-    cell::{Cell, OnceCell, RefCell},
+    cell::{Cell, RefCell},
     collections::HashMap,
     path::Path,
     rc::Rc,
@@ -46,12 +46,9 @@ pub struct WorkflowJournalOptions {
     pub store: WorkflowStoreOptions,
 }
 
-type Invalidate = Rc<dyn Fn(u64)>;
-
 struct Publication {
     references: RefCell<Option<HashMap<String, RunReferences>>>,
     revision: Cell<u64>,
-    invalidated: OnceCell<Invalidate>,
 }
 
 impl Publication {
@@ -68,9 +65,6 @@ impl Publication {
                     }
                 }
             }
-        }
-        if let Some(invalidated) = self.invalidated.get() {
-            invalidated(commit.revision);
         }
     }
 
@@ -122,7 +116,6 @@ impl WorkflowJournal {
         let publication = Rc::new(Publication {
             references: RefCell::new(None),
             revision: Cell::new(0),
-            invalidated: OnceCell::new(),
         });
         let path = workspace_dir.to_owned();
         let (worker, opened) = Worker::open(
@@ -173,10 +166,6 @@ impl WorkflowJournal {
 
     pub fn revision(&self) -> u64 {
         self.publication.revision.get()
-    }
-
-    pub fn bind_invalidation(&self, invalidated: Rc<dyn Fn(u64)>) -> bool {
-        self.publication.invalidated.set(invalidated).is_ok()
     }
 
     pub async fn close(&self) {

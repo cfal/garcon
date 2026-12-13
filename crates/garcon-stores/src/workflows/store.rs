@@ -198,17 +198,22 @@ impl WorkflowStore {
     }
 
     pub(crate) fn opened(&self, now: &str) -> WorkflowResult<Opened> {
-        let (recovered, _) = self.write(|db, changes| recover_claimed_attempts(db, changes, now));
+        let (recovered, _) = self.write(|db, _| recover_claimed_attempts(db, now));
         let recovered = recovered?;
         self.read(|db| {
             let mut references = HashMap::new();
-            let ids: Vec<String> = rows(
+            let mut active_run_ids = Vec::new();
+            let runs = rows(
                 db,
-                "SELECT id FROM workflow_runs WHERE archived = 0 ORDER BY sequence",
+                "SELECT id, status = 'active' FROM workflow_runs
+                 WHERE archived = 0 ORDER BY sequence DESC",
                 [],
-                |row| row.get(0),
+                |row| Ok((row.get::<_, String>(0)?, row.get::<_, bool>(1)?)),
             )?;
-            for id in ids {
+            for (id, active) in runs {
+                if active {
+                    active_run_ids.push(id.clone());
+                }
                 if let Some(run) = run_references(db, &id)? {
                     references.insert(id, run);
                 }
@@ -217,6 +222,7 @@ impl WorkflowStore {
                 journal: OpenedJournal {
                     revision: meta_revision(db)?,
                     recovered,
+                    active_run_ids,
                 },
                 references,
             })
@@ -224,11 +230,7 @@ impl WorkflowStore {
     }
 }
 
-fn recover_claimed_attempts(
-    db: &Connection,
-    changes: &mut Changes,
-    now: &str,
-) -> FaultResult<Vec<AttemptRef>> {
+fn recover_claimed_attempts(db: &Connection, now: &str) -> FaultResult<Vec<AttemptRef>> {
     let claimed = rows(
         db,
         &format!(
@@ -270,7 +272,6 @@ fn recover_claimed_attempts(
             false,
         )?;
         if let Some(reservation) = reservation {
-            changes.references(db, &run_id)?;
             native.push(AttemptRef {
                 run_id,
                 operation_id,
