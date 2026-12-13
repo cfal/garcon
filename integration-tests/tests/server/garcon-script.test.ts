@@ -233,6 +233,31 @@ test('Python ticket comment deletion requires a one-time approval even after a s
   }, { prepareControllerWorkspace: dirs => enableScripts(dirs, { write_tickets: 'ask' }) });
 }, 60_000);
 
+test('Stop cancels an unanswered script approval after its provider turn finishes', async () => {
+  await withIntegrationFixture('script-stop-after-terminal', async fixture => {
+    const { client, fakeProviders: { openAi } } = fixture;
+    const chatId = fixture.newChatId();
+    const route = '/api/v1/chats/script-permissions';
+    const policy = () => client.get<ChatScriptPolicySnapshot>(`${route}?chatId=${chatId}`);
+    const content = 'Synthetic schedule request';
+    const initial = openAi.holdNext({ lastUserText: content });
+    const turn = await client.startDirectChat({
+      chatId, content, projectPath: fixture.executionDirs.project, agent: fixture.directAgents.openAi,
+    });
+    await initial.received;
+    expect(initial.releaseText('<garcon-script>return schedule({"after":"60m","body":"Synthetic prompt"})</garcon-script>')).toBe(true);
+    expect((await client.waitForTurnTerminal(chatId, turn.turnId)).type).toBe('agent-run-finished');
+    const { approvalId } = await waitForApproval(policy);
+    const schedules = await client.getScheduledPrompts();
+    await client.stopChat({ chatId, clientRequestId: crypto.randomUUID() });
+    const late = client.post(`${route}/decision`, { chatId, approvalId, decision: 'allow-once' });
+    expect(await rejectionOf(late)).toMatchObject({ status: 409, body: { errorCode: 'SCRIPT_POLICY_CHANGED' } });
+    expect(await policy()).toMatchObject({ approval: null, sessionGrants: [] });
+    expect(await client.getScheduledPrompts()).toEqual(schedules);
+    expect(openAi.requests()).toHaveLength(1);
+  }, { prepareControllerWorkspace: dirs => enableScripts(dirs, { schedule: 'ask' }) });
+}, 60_000);
+
 test('browser direct, queued and handoff prompts can Ask; private CLI prompts cannot', async () => {
   const claude = await startScriptedClaudeTestEnvironment();
   try {

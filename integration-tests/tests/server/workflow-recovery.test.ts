@@ -105,7 +105,7 @@ workflow(name="Wait across restart", run=run)`);
   }, { serverEnvironment: { GARCON_WORKFLOW_LIVE: '1' } });
 }, 90_000);
 
-test('losing the packaged evaluator refuses validation until the worker is restored', async () => {
+test('losing the evaluator refuses validation and defers a live decision without repeating its effect', async () => {
   const root = await mkdtemp(join(tmpdir(), 'workflow-worker-loss-'));
   try {
     const [binary] = controllerLaunch(fileURLToPath(new URL('../../..', import.meta.url))).command;
@@ -116,24 +116,46 @@ test('losing the packaged evaluator refuses validation until the worker is resto
     for (const name of ['garcon-executor', 'garcon-monty-worker']) {
       await copyFile(join(dirname(binary), name + suffix), join(root, name + suffix));
     }
-    await withIntegrationFixture('workflow-worker-loss', async ({ client }) => {
-      const bundle = singleFileWorkflowBundle(`async def run(wf, inputs):
-    return "ok"
+    await withIntegrationFixture('workflow-worker-loss', async fixture => {
+      const { client } = fixture;
+      const bundle = singleFileWorkflowBundle(`approve = user_decision(name="approve", prompt="Continue?", choices=[{"id": "yes"}])
+record = shell(name="record", script="printf x >> effects.log")
+async def run(wf, inputs):
+    await wf.ask(approve, {})
+    return await wf.run(record, {})
 workflow(name="Worker availability", run=run)`);
       const validate = (draftRevision: number) => client.post<WorkflowValidateResponse>(
         '/api/v1/workflows/validate', { bundle, draftRevision },
       );
       const first = await validate(1);
       expect(first.program?.name).toBe('Worker availability');
+      const { runId } = await startWorkflowWithoutBypass(client, {
+        source: { draft: { bundle } }, inputs: {}, budget: { maxLaunches: 1 },
+        target: { executorId: client.executorId, projectPath: fixture.executionDirs.project, agentId: 'shell' },
+      });
+      const waiting = await waitForRunDetail(fixture, runId, detail => detail.pending.length === 1);
+      const effectsPath = join(fixture.executionDirs.project, 'effects.log');
       await rename(worker, worker + '.offline');
       try {
         expect(await rejectionOf(validate(2))).toMatchObject({ status: 503, body: { errorCode: 'WORKFLOW_EVALUATION_UNAVAILABLE' } });
         await client.ping();
+        await client.post('/api/v1/workflows/runs/decide', {
+          requestId: crypto.randomUUID(), runId, operationId: waiting.pending[0]!.operationId, choice: 'yes', fields: {},
+        });
+        const deferred = await waitForRunDetail(fixture, runId, detail => detail.diagnostic?.code === 'evaluator-unavailable');
+        expect(deferred.trace).toMatchObject([{ actionId: 'approve', status: 'completed', result: { choice: 'yes' } }]);
+        expect(deferred.budget.launchesUsed).toBe(0);
+        expect(await Bun.file(effectsPath).exists()).toBe(false);
       } finally {
         await rename(worker + '.offline', worker);
       }
+      const completed = await waitForRunDetail(fixture, runId, detail => detail.run.status === 'completed');
+      expect(completed.diagnostic).toBeUndefined();
+      expect(completed.budget.launchesUsed).toBe(1);
+      expect(completed.trace[1]?.attempts).toHaveLength(1);
+      expect(await Bun.file(effectsPath).text()).toBe('x');
       expect((await validate(3)).program).toEqual(first.program);
-    }, { controllerBinary });
+    }, { controllerBinary, serverEnvironment: { GARCON_WORKFLOW_LIVE: '1' } });
   } finally {
     await rm(root, { recursive: true, force: true });
   }

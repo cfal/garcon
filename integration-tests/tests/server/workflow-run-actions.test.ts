@@ -156,7 +156,7 @@ workflow(name="Declared Shell", run=run)`);
   }, fixtureOptions);
 }, 90_000);
 
-test('workflow resume, send and schedule refuse an existing command-mode chat without effects', async () => {
+test('command-mode chats refuse conversational workflow calls and fence Stop to the requested turn', async () => {
   await withIntegrationFixture('workflow-refuses-existing-command-mode', async fixture => {
     const { client } = fixture;
     const chatId = fixture.newChatId();
@@ -213,6 +213,25 @@ workflow(name="Existing target", inputs={"chat": "text", "prompt": "text"}, run=
     expect(await client.getExecutionControl(chatId)).toEqual(beforeQueue);
     expect(await client.getScheduledPrompts()).toEqual(beforeSchedules);
     expect(await Bun.file(join(fixture.executionDirs.project, marker)).exists()).toBe(false);
+
+    const idle = await launch('stop_agent(inputs["chat"])');
+    expect(idle.result).toEqual({ chat_id: chatId, outcome: 'already-idle' });
+
+    const afterIndex = client.markEvents();
+    const replacement = await client.runChat({
+      chatId, model: 'sh', command: 'while [ ! -f release-turn ]; do sleep 0.05; done',
+      clientRequestId: crypto.randomUUID(), clientMessageId: crypto.randomUUID(),
+    });
+    try {
+      await client.waitForProcessing(chatId, true, { afterIndex });
+      const stopped = await launch(`stop_agent(inputs["chat"], ${JSON.stringify(first.turnId)})`);
+      expect(stopped.result).toEqual({ chat_id: chatId, turn_id: first.turnId, outcome: 'not-current' });
+    } finally {
+      await Bun.write(join(fixture.executionDirs.project, 'release-turn'), 'released');
+    }
+    const terminal = await client.waitForTurnTerminal(chatId, replacement.turnId, { afterIndex });
+    expect(terminal.type).toBe('agent-run-finished');
+    await client.waitForProcessing(chatId, false, { afterIndex });
 
     await client.patch('/api/v1/chats/model', { chatId, model: 'notes' });
     const cursor = client.markEvents();
