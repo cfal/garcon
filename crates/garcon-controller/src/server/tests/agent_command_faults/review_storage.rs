@@ -230,16 +230,18 @@ async fn review_connect_and_target_update_reject_invalid_persistent_without_savi
             target["model"] = json!("gpt-6.2-astra");
             target["thinkingMode"] = json!("persistent");
             let route = "/pull-request-reviews/repositories";
-            let read = || {
-                PullRequestReviewStore::open(&workspace)
+            let read = async || {
+                controller
+                    .reviews()
+                    .snapshot(&ReviewRequest::testing())
+                    .await
                     .unwrap()
-                    .list_repositories()
-                    .unwrap()
+                    .repositories
                     .into_iter()
                     .map(StoredRepository::from_repository)
                     .collect::<Vec<_>>()
             };
-            let before = read();
+            let before = read().await;
             let connect = json!({"target":target,"settings":repo["settings"]});
             let (status, reply) = review_http(&controller, "POST", route, &connect).await;
             assert_eq!(status, 422, "{reply}");
@@ -250,7 +252,7 @@ async fn review_connect_and_target_update_reject_invalid_persistent_without_savi
                     .unwrap()
                     .contains("Persistent reasoning requires")
             );
-            assert_eq!(read(), before);
+            assert_eq!(read().await, before);
 
             target["apiProviderId"] = json!(http_settings::PROFILE);
             target["modelEndpointId"] = json!(http_settings::ENDPOINT);
@@ -270,15 +272,15 @@ async fn review_connect_and_target_update_reject_invalid_persistent_without_savi
                     .unwrap()
                     .contains("Persistent reasoning requires")
             );
-            assert_eq!(read(), before);
+            assert_eq!(read().await, before);
 
             target["model"] = json!(http_settings::ASTRA);
             let (status, reply) = review_http(&controller, "PUT", route, &update(&target)).await;
             assert_eq!(status, 200, "{reply}");
+            controller.shutdown().await.unwrap();
             let store = PullRequestReviewStore::open(&workspace).unwrap();
             let saved = store.require_repository(REPOSITORY).unwrap();
             assert_eq!(serde_json::to_value(saved.input.target).unwrap(), target);
-            controller.shutdown().await.unwrap();
         })
         .await;
 }
