@@ -31,7 +31,7 @@ use super::{
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum RecoveryOutcome {
+pub(crate) enum RecoveryOutcome {
     Resolved,
     NotDualFile,
     RemovedLegacy { bytes: u64 },
@@ -43,7 +43,7 @@ enum Inspected<T> {
     Invalid(String),
 }
 
-pub fn recover_under_custody(
+pub(crate) fn recover_under_custody(
     files: &ChatFiles,
     control: &BuildControl,
     sync_directory: &super::DirectorySync,

@@ -77,7 +77,7 @@ impl FileIdentity {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct FileFingerprint {
+pub(crate) struct FileFingerprint {
     pub identity: FileIdentity,
     pub size: u64,
     modified: Option<SystemTime>,
@@ -88,7 +88,7 @@ pub struct FileFingerprint {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SourceGeneration {
     pub directory: FileIdentity,
-    pub legacy: FileFingerprint,
+    pub(crate) legacy: FileFingerprint,
     header: Vec<u8>,
 }
 
@@ -98,7 +98,7 @@ pub struct ChatFiles {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Publication {
+pub(crate) enum Publication {
     Published,
     DestinationExists,
 }
@@ -205,21 +205,21 @@ fn is_generated_temporary_name(name: &str) -> bool {
         .is_ok_and(|parsed| parsed.hyphenated().to_string() == identifier)
 }
 
-pub fn sidecar(database: &Path, suffix: &str) -> PathBuf {
+pub(crate) fn sidecar(database: &Path, suffix: &str) -> PathBuf {
     let mut name = database.as_os_str().to_owned();
     name.push(suffix);
     PathBuf::from(name)
 }
 
-pub fn wal(database: &Path) -> PathBuf {
+pub(crate) fn wal(database: &Path) -> PathBuf {
     sidecar(database, WAL_SUFFIX)
 }
 
-pub fn sqlite_sidecars(database: &Path) -> [PathBuf; 3] {
+pub(crate) fn sqlite_sidecars(database: &Path) -> [PathBuf; 3] {
     SQLITE_SIDECAR_SUFFIXES.map(|suffix| sidecar(database, suffix))
 }
 
-pub fn fingerprint(path: &Path) -> io::Result<Option<FileFingerprint>> {
+pub(crate) fn fingerprint(path: &Path) -> io::Result<Option<FileFingerprint>> {
     match fs::symlink_metadata(path) {
         Ok(metadata) if private_file::is_regular_file(&metadata) => Ok(Some(FileFingerprint {
             identity: FileIdentity::of(path, &metadata)?,
@@ -252,7 +252,7 @@ fn read_header(path: &Path) -> io::Result<Vec<u8>> {
     Ok(header)
 }
 
-pub fn non_empty_size(path: &Path) -> io::Result<u64> {
+pub(crate) fn non_empty_size(path: &Path) -> io::Result<u64> {
     Ok(fingerprint(path)?.map_or(0, |found| found.size))
 }
 
@@ -300,7 +300,7 @@ fn hash_chunks(
     Ok(format!("{:x}", hasher.finalize()))
 }
 
-pub fn create_exclusive(path: &Path) -> io::Result<()> {
+pub(crate) fn create_exclusive(path: &Path) -> io::Result<()> {
     private_file::file_options()
         .write(true)
         .create_new(true)
@@ -308,7 +308,7 @@ pub fn create_exclusive(path: &Path) -> io::Result<()> {
         .map(drop)
 }
 
-pub fn sync_file(path: &Path) -> io::Result<()> {
+pub(crate) fn sync_file(path: &Path) -> io::Result<()> {
     fs::OpenOptions::new()
         .read(true)
         .write(true)
@@ -316,7 +316,7 @@ pub fn sync_file(path: &Path) -> io::Result<()> {
         .sync_all()
 }
 
-pub fn remove_if_exists(path: &Path) -> io::Result<bool> {
+pub(crate) fn remove_if_exists(path: &Path) -> io::Result<bool> {
     match fs::remove_file(path) {
         Ok(()) => Ok(true),
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
@@ -324,14 +324,14 @@ pub fn remove_if_exists(path: &Path) -> io::Result<bool> {
     }
 }
 
-pub fn remove_database(path: &Path) -> io::Result<()> {
+pub(crate) fn remove_database(path: &Path) -> io::Result<()> {
     for sidecar in sqlite_sidecars(path) {
         remove_if_exists(&sidecar)?;
     }
     remove_if_exists(path).map(drop)
 }
 
-pub fn publish(temporary: &Path, destination: &Path) -> io::Result<Publication> {
+pub(crate) fn publish(temporary: &Path, destination: &Path) -> io::Result<Publication> {
     match fs::hard_link(temporary, destination) {
         Ok(()) => Ok(Publication::Published),
         Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
@@ -342,12 +342,12 @@ pub fn publish(temporary: &Path, destination: &Path) -> io::Result<Publication> 
 }
 
 #[cfg(unix)]
-pub fn fsync_directory(directory: &Path) -> io::Result<()> {
+pub(crate) fn fsync_directory(directory: &Path) -> io::Result<()> {
     fs::File::open(directory)?.sync_all()
 }
 
 #[cfg(windows)]
-pub fn fsync_directory(directory: &Path) -> io::Result<()> {
+pub(crate) fn fsync_directory(directory: &Path) -> io::Result<()> {
     use std::os::windows::fs::OpenOptionsExt;
     use windows_sys::Win32::Storage::FileSystem::FILE_FLAG_BACKUP_SEMANTICS;
 
@@ -412,7 +412,7 @@ fn is_unsupported_directory_sync(error: &io::Error) -> bool {
 }
 
 #[cfg(unix)]
-pub fn available_bytes(path: &Path) -> io::Result<u64> {
+pub(crate) fn available_bytes(path: &Path) -> io::Result<u64> {
     use std::{ffi::CString, mem::MaybeUninit, os::unix::ffi::OsStrExt};
 
     let path = CString::new(path.as_os_str().as_bytes()).map_err(io::Error::other)?;
@@ -434,7 +434,7 @@ fn widen<T: Into<u64>>(value: T) -> u64 {
 }
 
 #[cfg(windows)]
-pub fn available_bytes(path: &Path) -> io::Result<u64> {
+pub(crate) fn available_bytes(path: &Path) -> io::Result<u64> {
     use std::os::windows::ffi::OsStrExt;
     use windows_sys::Win32::Storage::FileSystem::GetDiskFreeSpaceExW;
 

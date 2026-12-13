@@ -35,7 +35,7 @@ pub struct MigrationFailure {
     pub message: String,
 }
 
-pub const PARITY_MISMATCH: &str = "LEDGER_MIGRATION_PARITY_MISMATCH";
+pub(crate) const PARITY_MISMATCH: &str = "LEDGER_MIGRATION_PARITY_MISMATCH";
 const SOURCE_CHANGED: &str = "LEDGER_MIGRATION_SOURCE_CHANGED";
 const CANCELLED: &str = "LEDGER_MIGRATION_CANCELLED";
 const LOW_DISK: &str = "LEDGER_MIGRATION_LOW_DISK";

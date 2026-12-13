@@ -25,7 +25,7 @@ use super::{
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum CutoverOutcome {
+pub(crate) enum CutoverOutcome {
     Migrated { legacy_retired: bool },
     DestinationExists,
 }
