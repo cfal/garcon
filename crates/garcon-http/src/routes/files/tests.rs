@@ -8,7 +8,8 @@ use garcon_contract::{
     executors::LOCAL_EXECUTOR_ID,
     file_contracts::{
         CanonicalFileIdentity, DirectoryEntry, FileRevisionResponse, FileTreeResponse,
-        SaveTextResponse,
+        MAX_FILE_REVISION_LENGTH, SaveTextResponse, parse_create_directory_request,
+        parse_save_text_request,
     },
     preambles::ChatPreambleSelection,
 };
@@ -47,6 +48,131 @@ use super::*;
 const CHAT: &str = "1000000000000001";
 const REMOTE: &str = "22222222-2222-4222-8222-222222222222";
 const EDIT: &str = r#"{"content":"must not write","expectedRevision":"v1:synthetic","conflictResolution":"overwrite"}"#;
+
+fn file_request_cases(function: &str) -> Vec<Value> {
+    let corpus = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../garcon-contract/tests/cases/common/file-contracts/cases.jsonl");
+    std::fs::read_to_string(corpus)
+        .unwrap()
+        .lines()
+        .map(|line| garcon_js::json::from_str::<Value>(line).unwrap())
+        .filter(|row| row["fn"] == function)
+        .map(|row| {
+            garcon_cases::unknown(function, row["args"].get(0))
+                .unwrap()
+                .into_owned()
+        })
+        .collect()
+}
+
+#[test]
+fn typed_create_directory_matches_legacy_body_admission() {
+    let cases = file_request_cases("parseCreateDirectoryRequest");
+    assert_eq!(cases.len(), 73);
+    let mut accepted = 0;
+    let mut refused = 0;
+    for body in [
+        Value::Null,
+        json!("project"),
+        json!([]),
+        json!({}),
+        json!({"name":false}),
+        json!({"name":null}),
+        json!({"name":123}),
+        json!({"name":[]}),
+        json!({"name":""}),
+        json!({"name":"  "}),
+        json!({"name":".."}),
+        json!({"name":"a/b"}),
+        json!({"name":"x".repeat(256)}),
+        json!({"name":"project", "unrelated":true}),
+    ]
+    .into_iter()
+    .chain(cases)
+    {
+        let actual = directory_body(body.clone());
+        match (parse_create_directory_request(&body), actual) {
+            (Some(legacy), Ok(typed)) => {
+                assert_eq!(typed, legacy, "{body}");
+                accepted += 1;
+            }
+            (None, Err(error)) => {
+                assert_eq!(
+                    as_domain_error(error.as_ref()).unwrap().code,
+                    ErrorCode::VALIDATION_FAILED,
+                    "{body}"
+                );
+                refused += 1;
+            }
+            (legacy, actual) => panic!("{body}: legacy={legacy:?}, typed={actual:?}"),
+        }
+    }
+    assert_eq!(accepted + refused, 87);
+    assert!(
+        accepted >= 6 && refused >= 8,
+        "{accepted} accepted, {refused} refused"
+    );
+}
+
+#[test]
+fn typed_save_text_matches_worker_acceptance_and_payload() {
+    let mut cases = file_request_cases("parseSaveTextRequest");
+    assert_eq!(cases.len(), 87);
+    let base = json!({ "content": "", "expectedRevision": "v1:abcdef", "conflictResolution": "reject", "extra": true });
+    for key in ["content", "expectedRevision", "conflictResolution"] {
+        for value in [
+            None,
+            Some(Value::Null),
+            Some(json!(false)),
+            Some(json!(42)),
+            Some(json!([])),
+            Some(json!({"reject": null})),
+            Some(json!({"overwrite": null})),
+            Some(json!("")),
+            Some(json!("  ")),
+            Some(json!("v1:a")),
+            Some(json!("v1:a+")),
+            Some(json!(format!(
+                "v1:{}",
+                "a".repeat(MAX_FILE_REVISION_LENGTH - 3)
+            ))),
+            Some(json!(format!(
+                "v1:{}",
+                "a".repeat(MAX_FILE_REVISION_LENGTH - 2)
+            ))),
+            Some(json!("reject")),
+            Some(json!("overwrite")),
+        ] {
+            let mut body = base.clone();
+            if let Some(value) = value {
+                body[key] = value;
+            } else {
+                body.as_object_mut().unwrap().shift_remove(key);
+            }
+            cases.push(body);
+        }
+    }
+    for body in cases {
+        let actual = save_body(body.clone())
+            .map(|request| request.0)
+            .map_err(|error| as_domain_error(error.as_ref()).unwrap().code);
+        let expected = parse_save_text_request(&body).ok_or(ErrorCode::VALIDATION_FAILED);
+        assert_eq!(actual, expected, "{body}");
+    }
+}
+
+#[test]
+fn file_body_rejects_target_overrides_even_when_another_field_is_malformed() {
+    let err = save_body(json!({ "executorId": null, "content": false }))
+        .err()
+        .unwrap();
+    let error = as_domain_error(err.as_ref()).unwrap();
+    assert_eq!(error.code, ErrorCode::VALIDATION_FAILED);
+    assert_eq!(
+        error.message,
+        "File targets must be supplied in the URL, not the request body"
+    );
+}
 
 #[test]
 fn maps_a_requested_directory_read_failure_instead_of_returning_an_empty_tree() {
