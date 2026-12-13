@@ -18,7 +18,8 @@ use serde_json::Value;
 use crate::browser_hub::BrowserHub;
 use crate::compose_routes::RouteMap;
 use crate::http_route_types::{HttpRouteContext, Route, RouteResponse};
-use crate::json_route::{json_response, read_json_body, unknown_error_response};
+use crate::json_route::{json_response, read_json_body};
+use crate::route_error::RouteError;
 
 use super::executor_target::query_value;
 
@@ -58,7 +59,7 @@ pub fn create_browser_routes(
                 };
                 match routes.handle(operation, &url, &context, body).await {
                     Ok(response) => Ok(response),
-                    Err(error) => unknown_error_response(error.as_ref()),
+                    Err(error) => RouteError::reported(error).into_response(),
                 }
             }
         });
