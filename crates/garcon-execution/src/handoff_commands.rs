@@ -164,6 +164,7 @@ impl HandoffCommands {
             let (handoff, kind) = match request {
                 SelectionRequest::Switch(handoff) => (*handoff, HandoffKind::Switch),
                 SelectionRequest::Fresh(binding) => {
+                    let _pin = self.session.transcripts.pin_installed(&ledger_key)?;
                     let snapshot = self.session.transcripts.native_activity_state(chat)?;
                     if SessionBinding::from_snapshot(snapshot, &source) != Some(binding) {
                         return Err(validation(

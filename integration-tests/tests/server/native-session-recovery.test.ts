@@ -4,7 +4,7 @@ import { type AgentHandoffCommandResponse, parseNativeSessionStatus } from '../.
 import type { ChatDetailsResponse } from '../../../contract/chat-details.js';
 import { withIntegrationFixture } from '../../support/integration-fixture.js';
 import { expectedCarriedInput } from '../../support/carried-context.js';
-import { throwingRejectionOf } from '../../support/promise-assertions.js';
+import { rejectionOf } from '../../support/promise-assertions.js';
 import { probeTranscriptLedger, transcriptLedgerPath } from '../../support/transcript-ledger-probe.js';
 
 function directSessionPath(details: ChatDetailsResponse): string {
@@ -49,17 +49,17 @@ test('recovers a missing native session in place', async () => {
     const recover = (extra: Record<string, unknown> = {}) => fixture.client.post<AgentHandoffCommandResponse>(
       '/api/v1/chats/fresh-session', { chatId, clientRequestId: crypto.randomUUID(), binding, ...extra },
     );
-    const expectRecoveryRejected = async (extra?: Record<string, unknown>) => {
-      expect(await throwingRejectionOf(recover(extra))).toThrow();
-    };
+    const stale = { status: 409, body: { errorCode: 'STALE_CHAT_OWNERSHIP' } };
+    const invalid = { status: 400, body: { errorCode: 'VALIDATION_FAILED' } };
+    const busy = { status: 409, body: { errorCode: 'AGENT_HANDOFF_REQUIRES_IDLE' } };
     for (const change of [
       { agentOwnershipEpoch: 'stale' },
       { transcriptViewId: 'wrong' },
       { sessionOrdinal: binding.sessionOrdinal + 1 },
     ]) {
-      await expectRecoveryRejected({ binding: { ...binding, ...change } });
+      expect(await rejectionOf(recover({ binding: { ...binding, ...change } }))).toMatchObject(stale);
     }
-    expect(await throwingRejectionOf(fixture.client.post('/api/v1/chats/agent-handoff', {
+    expect(await rejectionOf(fixture.client.post('/api/v1/chats/agent-handoff', {
       chatId, clientRequestId: crypto.randomUUID(),
       handoff: {
         expectedAgentOwnershipEpoch: binding.agentOwnershipEpoch,
@@ -69,9 +69,9 @@ test('recovers a missing native session in place', async () => {
           modelProtocol: agent.provider.protocol, agentSettings: agent.agentSettings,
         },
       },
-    }))).toThrow();
-    await expectRecoveryRejected({ handoff: {} });
-    await expectRecoveryRejected({ command: 'forbidden' });
+    }))).toMatchObject(invalid);
+    expect(await rejectionOf(recover({ handoff: {} }))).toMatchObject(invalid);
+    expect(await rejectionOf(recover({ command: 'forbidden' }))).toMatchObject(invalid);
     const { chat } = await recover();
     expect(chat.agentOwnershipEpoch).not.toBe(before.agentOwnershipEpoch);
     for (const field of [
@@ -80,7 +80,7 @@ test('recovers a missing native session in place', async () => {
     ] as const) expect(chat[field]).toEqual(before[field]);
     expect((await details()).agentSessionId).toBeNull();
     expect((await status()).binding).toBeNull();
-    await expectRecoveryRejected();
+    expect(await rejectionOf(recover())).toMatchObject(stale);
     expect(fixture.fakeProviders.openAi.requests()).toHaveLength(count);
     await fixture.restartGarcon();
     expect((await fixture.client.getMessages(chatId)).transcriptViewId).toBe(page.transcriptViewId);
@@ -93,7 +93,7 @@ test('recovers a missing native session in place', async () => {
     expect((await details()).agentSessionId).not.toBe(previous.agentSessionId);
     expect(fixture.fakeProviders.openAi.requests().at(-1)?.body.messages.map(({ content }) => content))
       .toEqual([expectedCarriedInput(['prior input', 'echo:prior input'], 'new input')]);
-    await expectRecoveryRejected();
+    expect(await rejectionOf(recover())).toMatchObject(stale);
     const current = await status();
     expect(current.availability).toBe('present');
     const held = fixture.fakeProviders.openAi.holdNext({ lastUserText: 'active input' });
@@ -101,7 +101,7 @@ test('recovers a missing native session in place', async () => {
     await held.received;
     let entryId: string;
     try {
-      await expectRecoveryRejected({ binding: current.binding });
+      expect(await rejectionOf(recover({ binding: current.binding }))).toMatchObject(busy);
       const queued = await fixture.client.enqueue({ chatId, clientRequestId: crypto.randomUUID(), content: 'queued' });
       entryId = queued.entryId;
       expect((await fixture.client.pauseQueue(chatId)).control.queue.pause).not.toBeNull();
@@ -111,7 +111,7 @@ test('recovers a missing native session in place', async () => {
     expect((await fixture.client.waitForTurnTerminal(chatId, active.turnId)).type).toBe('agent-run-finished');
     const paused = await status();
     expect(paused.binding).not.toBeNull();
-    await expectRecoveryRejected({ binding: paused.binding });
+    expect(await rejectionOf(recover({ binding: paused.binding }))).toMatchObject(busy);
     await fixture.client.deleteQueued({ chatId, clientRequestId: crypto.randomUUID(), entryId });
     const healthy = await status();
     expect(healthy.availability).toBe('present');
