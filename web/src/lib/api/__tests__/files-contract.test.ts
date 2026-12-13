@@ -245,6 +245,7 @@ describe('files API contract', () => {
 					executorId: 'local',
 					canonicalFileRootPath: '/workspace/project',
 					normalizedRelativePath: 'src/file.ts',
+					type: 'file',
 				},
 			}),
 		);
@@ -261,6 +262,7 @@ describe('files API contract', () => {
 				executorId: 'local',
 				canonicalFileRootPath: '/workspace/project',
 				normalizedRelativePath: 'src/file.ts',
+				type: 'file',
 			},
 		});
 		const [url] = fetchMock.mock.calls[0];
@@ -287,7 +289,7 @@ describe('files API contract', () => {
 		fetchMock.mockResolvedValueOnce(
 			jsonResponse({
 				success: true,
-				identity: { executorId, canonicalFileRootPath: '/worker', normalizedRelativePath: 'a.ts' },
+				identity: { executorId, canonicalFileRootPath: '/worker', normalizedRelativePath: 'a.ts', type: 'file' },
 			}),
 		);
 		expect((await resolveFileIdentity({ ...target, relativePath: 'a.ts' })).identity.executorId).toBe(
@@ -308,6 +310,18 @@ describe('files API contract', () => {
 		expect(new URL(getContentUrl(target), 'http://controller').searchParams.get('executorId')).toBe(
 			executorId,
 		);
+	});
+
+	it('accepts an empty canonical relative path only for a directory', async () => {
+		const identity = { executorId: 'local', canonicalFileRootPath: '/workspace', normalizedRelativePath: '' };
+		const request = { projectPath: '/workspace', relativePath: '.' };
+		for (const type of ['file', 'other', undefined]) {
+			fetchMock.mockResolvedValueOnce(jsonResponse({ success: true, identity: { ...identity, type } }));
+			await expect(resolveFileIdentity(request)).rejects.toThrow('Invalid file identity response');
+		}
+		const root = { success: true, identity: { ...identity, type: 'directory' } };
+		fetchMock.mockResolvedValueOnce(jsonResponse(root));
+		await expect(resolveFileIdentity(request)).resolves.toEqual(root);
 	});
 
 	it('rejects an invalid canonical file identity payload', async () => {

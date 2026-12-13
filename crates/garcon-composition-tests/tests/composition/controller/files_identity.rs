@@ -153,7 +153,7 @@ impl Reply {
 
 fn identity(root: &Path, file: &str) -> Value {
     json!({"executorId":"local","canonicalFileRootPath":root.to_str().unwrap(),
-        "normalizedRelativePath":file})
+        "normalizedRelativePath":file,"type":"file"})
 }
 
 #[tokio::test]
@@ -245,9 +245,24 @@ async fn rejects_an_absolute_file_path() {
 }
 
 #[tokio::test]
-async fn rejects_a_directory_target() {
+async fn resolves_directories_and_the_project_root_without_following_escaping_aliases() {
     with_files(async |f| {
-        assert_eq!(f.identity(&f.project, "src", None).await.0, 400);
+        symlink(f.project.join("src"), f.project.join("alias")).unwrap();
+        symlink(&f.outside, f.project.join("escape")).unwrap();
+        for (path, relative) in [("src", "src"), ("alias", "src"), (".", "")] {
+            let (status, body) = f.identity(&f.project, path, None).await;
+            assert_eq!(status, 200);
+            assert_eq!(
+                body["identity"],
+                json!({
+                    "executorId": "local",
+                    "canonicalFileRootPath": f.project,
+                    "normalizedRelativePath": relative,
+                    "type": "directory"
+                })
+            );
+        }
+        assert_eq!(f.identity(&f.project, "escape", None).await.0, 403);
     })
     .await;
 }

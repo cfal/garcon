@@ -22,10 +22,20 @@ afterEach(() => {
 	vi.unstubAllGlobals();
 });
 
-function markdownSession(content: string, relativePath = 'docs/guides/current.md'): FileSession {
+const remoteFilesExecutor = {
+	...remoteExecutor,
+	projectBasePath: '/workspace',
+	executorServices: { ...remoteExecutor.executorServices, files: true },
+};
+
+function markdownSession(
+	content: string,
+	relativePath = 'docs/guides/current.md',
+	executorId = 'local',
+): FileSession {
 	const session = new FileSession(
 		{
-			executorId: 'local',
+			executorId,
 			canonicalFileRootPath: '/workspace/project',
 			normalizedRelativePath: relativePath,
 		},
@@ -91,14 +101,7 @@ describe('MarkdownViewer', () => {
 		render(MarkdownViewerTestHost, {
 			session,
 			onOpen,
-			executors: [
-				localExecutor,
-				{
-					...remoteExecutor,
-					projectBasePath: '/workspace',
-					executorServices: { ...remoteExecutor.executorServices, files: true },
-				},
-			],
+			executors: [localExecutor, remoteFilesExecutor],
 		});
 		await waitFor(() =>
 			expect(read).toHaveBeenCalledWith(
@@ -117,7 +120,7 @@ describe('MarkdownViewer', () => {
 			fileRootPath: '/workspace',
 			relativePath: 'docs/images/capture.png',
 			mode: 'auto',
-			reason: 'user-open',
+			reason: 'link',
 		}));
 	});
 
@@ -300,7 +303,7 @@ describe('MarkdownViewer', () => {
 				relativePath: 'docs/guides/sibling.md',
 				mode: 'auto',
 				origin: presentation,
-				reason: 'user-open',
+				reason: 'link',
 				line: undefined,
 				col: undefined,
 			});
@@ -334,6 +337,22 @@ describe('MarkdownViewer', () => {
 		await fireEvent.click(screen.getByRole(role, { name: 'Root' }));
 
 		expect(onOpen).toHaveBeenCalledWith(expect.objectContaining({ relativePath: 'README.md' }));
+	});
+
+	it('opens a relative directory from the containing document on its own executor', async () => {
+		const onOpen = vi.fn();
+		render(MarkdownViewerTestHost, {
+			session: markdownSession('[Up](../)', 'docs/guides/report.md', remoteExecutor.id),
+			executors: [localExecutor, remoteFilesExecutor],
+			onOpen,
+		});
+		await fireEvent.click(screen.getByRole('link', { name: 'Up' }));
+		expect(onOpen).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+			executorId: remoteExecutor.id,
+			fileRootPath: '/workspace/project',
+			relativePath: 'docs',
+			reason: 'link',
+		}));
 	});
 
 	it('emits the current file target for registry-level identity deduplication', async () => {

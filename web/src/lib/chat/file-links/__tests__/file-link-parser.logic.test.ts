@@ -15,10 +15,6 @@ describe('parseFileLink', () => {
 			kind: 'ignored',
 			blockedReason: 'invalid-path',
 		});
-		expect(parseFileLink('/', { projectBasePath: '/' })).toMatchObject({
-			kind: 'ignored',
-			blockedReason: 'invalid-path',
-		});
 		for (const href of [
 			'//example.com/docs',
 			'https://example.com/docs',
@@ -325,8 +321,17 @@ describe('parseFileLink', () => {
 	});
 
 	describe('edge cases', () => {
-		it('dot-only path collapses to ignored', () => {
-			expect(parseFileLink('.').kind).toBe('ignored');
+		it.each(['.', './', '././', '/workspace', '/workspace/', '/workspace/.'])(
+			'preserves a directory reference for %s',
+			(href) => {
+				expect(parseFileLink(href, { projectBasePath: '/workspace' })).toMatchObject({
+					kind: 'file', relativePath: '.',
+				});
+			},
+		);
+
+		it.each(['#section', '?query', ':42'])('ignores a suffix without a path: %s', (href) => {
+			expect(parseFileLink(href).kind).toBe('ignored');
 		});
 
 		it('multiple dots collapse correctly', () => {

@@ -90,7 +90,7 @@
 				executorId: session.executorId,
 				mode: 'auto',
 				origin: presentation,
-				reason: 'user-open',
+				reason: 'link',
 			})
 			.then((opened) => {
 				if (!opened || presentation !== 'dialog') return;

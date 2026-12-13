@@ -13,6 +13,7 @@ pub struct CanonicalFileIdentity {
     pub executor_id: ExecutorId,
     pub canonical_file_root_path: String,
     pub normalized_relative_path: String,
+    pub r#type: FileTreeEntryType,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
