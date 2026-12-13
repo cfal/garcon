@@ -1,4 +1,5 @@
 use bytes::Bytes;
+use garcon_interface::errors::{AgentCallError, AgentDeliveryOutcome, AgentIntegrationErrorCode};
 use http::{Request, StatusCode, header::CONTENT_TYPE};
 use serde_json::{Value, json};
 
@@ -116,6 +117,158 @@ fn reported_errors_answer_through_the_unknown_error_policy() {
             "retryable": true,
         })
     );
+}
+
+#[test]
+fn reported_errors_with_a_status_answer_as_the_unknown_error_policy_does_with_that_status() {
+    const SECRET: &str = "secret-token-5b1e could not be read";
+    type Case = (
+        fn() -> Box<dyn Error>,
+        StatusCode,
+        StatusCode,
+        Option<&'static [u8]>,
+    );
+    let cases: [Case; 5] = [
+        (
+            || std::io::Error::other(SECRET).into(),
+            StatusCode::BAD_REQUEST,
+            StatusCode::BAD_REQUEST,
+            Some(
+                br#"{"success":false,"error":"secret-token-5b1e could not be read","errorCode":"VALIDATION_FAILED","retryable":false}"#
+                    .as_slice(),
+            ),
+        ),
+        (
+            || std::io::Error::other(SECRET).into(),
+            StatusCode::INTERNAL_SERVER_ERROR,
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Some(
+                br#"{"success":false,"error":"Internal server error","errorCode":"INTERNAL_ERROR","retryable":true}"#
+                    .as_slice(),
+            ),
+        ),
+        (
+            || {
+                std::fs::read("/nonexistent-garcon-status-hint-fixture")
+                    .unwrap_err()
+                    .into()
+            },
+            StatusCode::BAD_REQUEST,
+            StatusCode::BAD_REQUEST,
+            None,
+        ),
+        (
+            || {
+                Box::new(DomainError::new(
+                    ErrorCode::SESSION_NOT_FOUND,
+                    "Session not found",
+                    404,
+                    false,
+                ))
+            },
+            StatusCode::INTERNAL_SERVER_ERROR,
+            StatusCode::NOT_FOUND,
+            Some(
+                br#"{"success":false,"error":"Session not found","errorCode":"SESSION_NOT_FOUND","retryable":false}"#
+                    .as_slice(),
+            ),
+        ),
+        (
+            || {
+                Box::new(AgentCallError::with_code(
+                    AgentDeliveryOutcome::NotDispatched,
+                    "Executor busy",
+                    AgentIntegrationErrorCode::EXECUTOR_BUSY,
+                ))
+            },
+            StatusCode::BAD_REQUEST,
+            StatusCode::TOO_MANY_REQUESTS,
+            Some(
+                br#"{"success":false,"error":"Executor busy","errorCode":"EXECUTOR_BUSY","retryable":true}"#
+                    .as_slice(),
+            ),
+        ),
+    ];
+    for (make, hint, status, expected) in cases {
+        let actual = RouteError::reported_with_status(make(), hint)
+            .into_response()
+            .unwrap();
+        let direct =
+            json_error_from_unknown(ErrorInput::Error(make().as_ref()), Some(hint), None, None);
+        assert_eq!(actual.status(), status);
+        assert_eq!(direct.status(), status);
+        assert_eq!(actual.headers(), direct.headers());
+        assert_eq!(
+            actual.headers()[CONTENT_TYPE],
+            "application/json;charset=utf-8"
+        );
+        let policy_body: &[u8] = direct.body();
+        assert_eq!(actual.body().as_deref(), Some(policy_body));
+        if let Some(expected) = expected {
+            assert_eq!(actual.body().as_deref(), Some(expected));
+        }
+    }
+}
+
+#[test]
+fn a_status_hint_never_changes_an_already_logged_failure() {
+    use crate::listener::panic_child;
+
+    const TEST: &str = "route_error::tests::a_status_hint_never_changes_an_already_logged_failure";
+
+    if let Some(stderr) = panic_child::stderr_of(TEST) {
+        let logged = stderr.matches("Unhandled route error").count();
+        assert_eq!(logged, 0, "{stderr}");
+        return;
+    }
+    let plain = RouteError::reported(Box::new(LoggedRouteFailure))
+        .into_response()
+        .unwrap();
+    assert_eq!(plain.status(), StatusCode::INTERNAL_SERVER_ERROR);
+    for hint in [StatusCode::BAD_REQUEST, StatusCode::INTERNAL_SERVER_ERROR] {
+        let hinted = RouteError::reported_with_status(Box::new(LoggedRouteFailure), hint)
+            .into_response()
+            .unwrap();
+        assert_eq!(hinted.status(), StatusCode::INTERNAL_SERVER_ERROR, "{hint}");
+        assert_eq!(hinted.body(), plain.body(), "{hint}");
+        assert_eq!(hinted.headers(), plain.headers(), "{hint}");
+        assert_eq!(
+            hinted.body().as_deref(),
+            Some(br#"{"success":false,"error":"Internal server error","errorCode":"INTERNAL_ERROR","retryable":true}"#.as_slice())
+        );
+        assert_eq!(
+            hinted.headers()[CONTENT_TYPE],
+            "application/json;charset=utf-8"
+        );
+    }
+}
+
+#[test]
+fn a_hint_of_500_hides_the_cause_and_logs_it_once_and_a_hint_of_400_shows_it_without_logging() {
+    use crate::listener::panic_child;
+
+    const TEST: &str = "route_error::tests::a_hint_of_500_hides_the_cause_and_logs_it_once_and_a_hint_of_400_shows_it_without_logging";
+
+    if let Some(stderr) = panic_child::stderr_of(TEST) {
+        let logged = stderr.matches("[http:error] Unhandled route error").count();
+        assert_eq!(logged, 1, "{stderr}");
+        assert!(stderr.contains("secret-token-5b1e"), "{stderr}");
+        return;
+    }
+    let hidden = RouteError::reported_with_status(
+        std::io::Error::other("secret-token-5b1e could not be read").into(),
+        StatusCode::INTERNAL_SERVER_ERROR,
+    )
+    .into_response()
+    .unwrap();
+    let shown = RouteError::reported_with_status(
+        std::io::Error::other("name is required").into(),
+        StatusCode::BAD_REQUEST,
+    )
+    .into_response()
+    .unwrap();
+    assert_eq!(body(&hidden)["error"], "Internal server error");
+    assert_eq!(body(&shown)["error"], "name is required");
 }
 
 #[tokio::test]

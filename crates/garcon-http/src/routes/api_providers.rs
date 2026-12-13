@@ -2,8 +2,7 @@ use std::{error::Error, rc::Rc};
 
 use garcon_base::{
     domain_error::DomainError,
-    errors::ErrorInput,
-    http_error::{json_error, json_error_from_unknown},
+    http_error::json_error,
     json_file_store::{CorruptStateFileError, ReadJsonStateError},
 };
 use garcon_contract::{
@@ -18,7 +17,8 @@ use url::Url;
 use crate::{
     compose_routes::RouteMap,
     http_route_types::{Route, RouteMetadata, RouteResult},
-    json_route::{json_response, read_json_body, unknown_error_response},
+    json_route::{json_response, read_json_body},
+    route_error::RouteError,
 };
 
 use super::executor_target::{query_value, requested_executor};
@@ -47,7 +47,7 @@ pub fn create_api_provider_routes(
                         Ok(executor) => {
                             respond(service.create(body, &executor).await, StatusCode::CREATED)
                         }
-                        Err(error) => provider_storage_error(&error),
+                        Err(error) => provider_storage_error(Box::new(error)),
                     },
                     ProfileMutation::Update => {
                         let Some(id) = query_value(&url, "id").filter(|id| !id.is_empty()) else {
@@ -154,9 +154,9 @@ fn delete_profile(
                 );
             };
             if query_value(&url, "acknowledgeSharedImpact").as_deref() != Some("true") {
-                return provider_storage_error(&DomainError::new_validation(
+                return provider_storage_error(Box::new(DomainError::new_validation(
                     "Deleting a shared profile requires acknowledgement of its impact on other workspaces.",
-                ));
+                )));
             }
             match service
                 .delete(id.into_owned(), move |id| Ok(is_referenced(id)))
@@ -166,7 +166,7 @@ fn delete_profile(
                     clear_catalog();
                     Ok(json_response(StatusCode::OK, &Deleted { success: true })?)
                 }
-                Err(error) => provider_storage_error(Box::<dyn Error>::from(error).as_ref()),
+                Err(error) => provider_storage_error(error.into()),
             }
         }
     }).workspace_mutation()
@@ -178,39 +178,36 @@ fn respond(
 ) -> RouteResult {
     match result {
         Ok(body) => Ok(json_response(status, &body)?),
-        Err(error) => provider_storage_error(error.into().as_ref()),
+        Err(error) => provider_storage_error(error.into()),
     }
 }
 
-pub(super) fn provider_storage_error(error: &(dyn Error + 'static)) -> RouteResult {
-    if renamed_write(error) {
-        let unavailable = DomainError::new(
-            ErrorCode::API_PROVIDER_STORAGE_UNAVAILABLE,
-            "Provider save durability is unknown. Reload after checking controller configuration.",
-            503,
-            false,
-        );
-        return unknown_error_response(&unavailable);
+pub(super) fn provider_storage_error(error: Box<dyn Error>) -> RouteResult {
+    if renamed_write(error.as_ref()) {
+        return RouteError::reported(
+            DomainError::new(
+                ErrorCode::API_PROVIDER_STORAGE_UNAVAILABLE,
+                "Provider save durability is unknown. Reload after checking controller configuration.",
+                503,
+                false,
+            )
+            .into(),
+        )
+        .into_response();
     }
     provider_error(error)
 }
 
-pub(super) fn provider_error(error: &(dyn Error + 'static)) -> RouteResult {
+pub(super) fn provider_error(error: Box<dyn Error>) -> RouteResult {
     let corrupt = error.is::<CorruptStateFileError>()
         || matches!(
             error.downcast_ref::<ReadJsonStateError>(),
             Some(ReadJsonStateError::Corrupt(_))
         );
     if corrupt {
-        return unknown_error_response(error);
+        return RouteError::reported(error).into_response();
     }
-    Ok(json_error_from_unknown(
-        ErrorInput::Error(error),
-        Some(StatusCode::BAD_REQUEST),
-        None,
-        None,
-    )
-    .map(Some))
+    RouteError::reported_with_status(error, StatusCode::BAD_REQUEST).into_response()
 }
 
 #[cfg(test)]

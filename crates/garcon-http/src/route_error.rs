@@ -1,20 +1,23 @@
 use std::{borrow::Cow, error::Error};
 
 use garcon_base::{
-    domain_error::DomainError, http_body::MalformedJsonError, http_error::json_error,
+    domain_error::DomainError,
+    errors::ErrorInput,
+    http_body::MalformedJsonError,
+    http_error::{json_error, json_error_from_unknown},
 };
 use garcon_contract::error_codes::ErrorCode;
 use http::StatusCode;
 
 use crate::{
     http_route::{malformed_json_response, shutting_down},
-    http_route_types::RouteResult,
+    http_route_types::{LoggedRouteFailure, RouteResult},
     json_route::{InvalidRequestBody, unknown_error_response},
 };
 
 pub(crate) enum RouteError {
     Envelope(Envelope),
-    Reported(Box<dyn Error>),
+    Reported(Box<dyn Error>, Option<StatusCode>),
     Propagated(Box<dyn Error>),
 }
 
@@ -54,7 +57,11 @@ impl RouteError {
     }
 
     pub(crate) fn reported(error: Box<dyn Error>) -> Self {
-        Self::Reported(error)
+        Self::Reported(error, None)
+    }
+
+    pub(crate) fn reported_with_status(error: Box<dyn Error>, status: StatusCode) -> Self {
+        Self::Reported(error, Some(status))
     }
 
     pub(crate) fn into_response(self) -> RouteResult {
@@ -67,9 +74,22 @@ impl RouteError {
                 None,
             )
             .map(Some)),
-            Self::Reported(error) => unknown_error_response(error.as_ref()),
+            Self::Reported(error, status) => reported_response(error, status),
             Self::Propagated(error) => propagated_response(error),
         }
+    }
+}
+
+fn reported_response(error: Box<dyn Error>, status: Option<StatusCode>) -> RouteResult {
+    match status {
+        Some(status) if !error.is::<LoggedRouteFailure>() => Ok(json_error_from_unknown(
+            ErrorInput::Error(error.as_ref()),
+            Some(status),
+            None,
+            None,
+        )
+        .map(Some)),
+        _ => unknown_error_response(error.as_ref()),
     }
 }
 
