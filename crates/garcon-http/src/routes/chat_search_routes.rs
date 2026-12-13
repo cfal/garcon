@@ -5,7 +5,6 @@ use garcon_base::{
     domain_error::DomainError,
     errors::{abort_error_with_message, is_abort_error},
     event_loop::spawn_started,
-    http_error::json_error,
     log::{Logger, create_logger},
 };
 use garcon_chats::{chat_list_projector::ChatListProjector, store::ChatRegistry};
@@ -33,7 +32,8 @@ use crate::{
     compose_routes::RouteMap,
     http_route::route_error,
     http_route_types::{Route, RouteResult, own_detached},
-    json_route::{json_response, read_json_body, unknown_error_response},
+    json_route::{json_response, read_json_body},
+    route_error::RouteError,
 };
 
 const MAX_SEARCH_QUERY_CHARS: usize = 4_096;
@@ -297,8 +297,7 @@ pub fn create_chat_search_routes(deps: Rc<ChatSearchRouteDeps>) -> RouteMap<Rout
             let deps = deps.clone();
             async move {
                 let body = read_json_body(request).await?;
-                deps.post_search_navigate(&body)
-                    .or_else(|error| unknown_error_response(error.as_ref()))
+                deps.post_search_navigate(&body).or_else(route_failure)
             }
         })
         .workspace_mutation()
@@ -390,7 +389,7 @@ impl ChatSearchRouteDeps {
                         None,
                     ));
                 }
-                unknown_error_response(error.as_ref())
+                route_failure(error)
             }
         }
     }
@@ -480,7 +479,7 @@ impl ChatSearchRouteDeps {
     async fn post_search_rebuild(&self, disable_idle_timeout: impl FnOnce()) -> RouteResult {
         let (Some(index), Some(maintenance)) = (&self.search_index, &self.search_maintenance)
         else {
-            return unknown_error_response(&unavailable());
+            return route_failure(Box::new(unavailable()));
         };
         disable_idle_timeout();
         let maintenance = maintenance.clone();
@@ -496,17 +495,29 @@ impl ChatSearchRouteDeps {
                     status: current_search_status(Some(index.as_ref())),
                 },
             )?),
-            Err(SearchRebuildError::Settings { code, message }) => {
-                let status = if code == ErrorCode::TRANSCRIPT_SEARCH_DISABLED.as_str() {
-                    StatusCode::CONFLICT
-                } else {
-                    StatusCode::INTERNAL_SERVER_ERROR
-                };
-                Ok(json_error(message, status, Some(code), Some(false), None).map(Some))
-            }
-            Err(SearchRebuildError::Other(error)) => unknown_error_response(error.as_ref()),
+            Err(error) => route_failure(Box::new(error)),
         }
     }
+}
+
+fn route_failure(error: Box<dyn Error>) -> RouteResult {
+    let failure = match error.downcast::<SearchRebuildError>() {
+        Ok(failure) => *failure,
+        Err(error) => return RouteError::reported(error).into_response(),
+    };
+    match failure {
+        SearchRebuildError::Settings { code, message } => rebuild_refusal(code, message),
+        SearchRebuildError::Other(error) => RouteError::reported(error).into_response(),
+    }
+}
+
+fn rebuild_refusal(code: &'static str, message: String) -> RouteResult {
+    let status = if code == ErrorCode::TRANSCRIPT_SEARCH_DISABLED.as_str() {
+        StatusCode::CONFLICT
+    } else {
+        StatusCode::INTERNAL_SERVER_ERROR
+    };
+    RouteError::envelope(status, code, message, false).into_response()
 }
 
 fn check_signal(signal: &CancellationToken) -> ExecutorResult<()> {

@@ -14,8 +14,9 @@ use crate::{
     compose_routes::RouteMap,
     http_route::route_error,
     http_route_types::{Route, RouteResponse, RouteResult},
-    json_route::{json_response, read_json_request, unknown_error_response},
+    json_route::{json_response, read_json_request},
     listener::HttpRequest,
+    route_error::RouteError,
 };
 
 pub fn create_saved_search_routes(
@@ -61,7 +62,7 @@ fn create_saved_search_routes_with_id(
                 .await
                 {
                     Ok(response) => Ok(response),
-                    Err(error) => unknown_error_response(error.as_ref()),
+                    Err(error) => RouteError::reported(error).into_response(),
                 }
             }
         })
