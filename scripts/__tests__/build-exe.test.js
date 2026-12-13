@@ -284,7 +284,7 @@ describe('Rust packaging', () => {
     expect(build).toBeLessThan(steps.findIndex(step => step.run?.includes('scripts/smoke-rust-processes.js')));
     expect(steps).toContainEqual({
       name: 'Test worker confinement and cleanup on parent loss',
-      run: 'cargo test --locked -p garcon-eval-client --test supervision',
+      run: 'cargo test --locked -p garcon-eval-client --lib --test supervision',
     });
   });
 

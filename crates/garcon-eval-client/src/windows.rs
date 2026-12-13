@@ -50,13 +50,19 @@ impl Child {
     }
     pub fn kill(&self) -> io::Result<()> {
         // SAFETY: The job belongs exclusively to this child.
-        checked(unsafe { TerminateJobObject(self._job.as_raw_handle(), SUPERVISOR_EXIT) })
+        checked("TerminateJobObject", unsafe {
+            TerminateJobObject(self._job.as_raw_handle(), SUPERVISOR_EXIT)
+        })
     }
 }
 
-fn checked(ok: i32) -> io::Result<()> {
+fn checked(operation: &str, ok: i32) -> io::Result<()> {
     if ok == 0 {
-        Err(io::Error::last_os_error())
+        let error = io::Error::last_os_error();
+        Err(io::Error::new(
+            error.kind(),
+            format!("{operation}: {error}"),
+        ))
     } else {
         Ok(())
     }
@@ -66,7 +72,7 @@ fn pipe() -> io::Result<(File, File)> {
     let (mut r, mut w) = (null_mut(), null_mut());
     // SAFETY: CreatePipe initializes both owned file handles on success.
     unsafe {
-        checked(CreatePipe(&mut r, &mut w, null(), 0))?;
+        checked("CreatePipe", CreatePipe(&mut r, &mut w, null(), 0))?;
         Ok((File::from_raw_handle(r), File::from_raw_handle(w)))
     }
 }
@@ -78,20 +84,25 @@ pub fn confine() -> io::Result<()> {
     let mut job = 0;
     // SAFETY: Output buffers are sized for the requested token and job flags.
     unsafe {
-        checked(OpenProcessToken(
-            GetCurrentProcess(),
-            TOKEN_QUERY,
-            &mut token,
-        ))?;
+        checked(
+            "OpenProcessToken",
+            OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token),
+        )?;
         let token = OwnedHandle::from_raw_handle(token);
-        checked(GetTokenInformation(
-            token.as_raw_handle(),
-            TokenIsAppContainer,
-            (&raw mut isolated).cast(),
-            4,
-            &mut len,
-        ))?;
-        checked(IsProcessInJob(GetCurrentProcess(), null_mut(), &mut job))?;
+        checked(
+            "GetTokenInformation",
+            GetTokenInformation(
+                token.as_raw_handle(),
+                TokenIsAppContainer,
+                (&raw mut isolated).cast(),
+                4,
+                &mut len,
+            ),
+        )?;
+        checked(
+            "IsProcessInJob",
+            IsProcessInJob(GetCurrentProcess(), null_mut(), &mut job),
+        )?;
     }
     if isolated == 0 || job == 0 {
         return Err(io::ErrorKind::PermissionDenied.into());
@@ -139,27 +150,32 @@ pub fn spawn(path: &Path, dir: &Path) -> io::Result<Process> {
     // SAFETY: All attribute buffers, the SID and inherited handles remain live until CreateProcessW returns. Each successful allocation transfers once.
     unsafe {
         for h in handles {
-            checked(SetHandleInformation(
-                h,
-                HANDLE_FLAG_INHERIT,
-                HANDLE_FLAG_INHERIT,
-            ))?;
+            checked(
+                "SetHandleInformation",
+                SetHandleInformation(h, HANDLE_FLAG_INHERIT, HANDLE_FLAG_INHERIT),
+            )?;
         }
         let raw = CreateJobObjectW(null(), null());
         if raw.is_null() {
             return Err(io::Error::last_os_error());
         }
         let job = OwnedHandle::from_raw_handle(raw);
-        checked(SetInformationJobObject(
-            raw,
-            JobObjectExtendedLimitInformation,
-            (&raw const limits).cast(),
-            size_of_val(&limits) as u32,
-        ))?;
+        checked(
+            "SetInformationJobObject",
+            SetInformationJobObject(
+                raw,
+                JobObjectExtendedLimitInformation,
+                (&raw const limits).cast(),
+                size_of_val(&limits) as u32,
+            ),
+        )?;
         InitializeProcThreadAttributeList(null_mut(), 3, 0, &mut size);
         let mut storage = vec![0usize; size.div_ceil(size_of::<usize>())];
         let list = storage.as_mut_ptr().cast();
-        checked(InitializeProcThreadAttributeList(list, 3, 0, &mut size))?;
+        checked(
+            "InitializeProcThreadAttributeList",
+            InitializeProcThreadAttributeList(list, 3, 0, &mut size),
+        )?;
         startup.lpAttributeList = list;
         let result = (|| {
             if DeriveAppContainerSidFromAppContainerName(name.as_ptr(), &mut caps.AppContainerSid)
@@ -184,28 +200,34 @@ pub fn spawn(path: &Path, dir: &Path) -> io::Result<Process> {
                     size_of_val(&caps),
                 ),
             ] {
-                checked(UpdateProcThreadAttribute(
-                    list,
-                    0,
-                    attr as usize,
-                    value,
-                    len,
+                checked(
+                    "UpdateProcThreadAttribute",
+                    UpdateProcThreadAttribute(
+                        list,
+                        0,
+                        attr as usize,
+                        value,
+                        len,
+                        null_mut(),
+                        null(),
+                    ),
+                )?;
+            }
+            checked(
+                "CreateProcessW",
+                CreateProcessW(
+                    wide(path).as_ptr(),
                     null_mut(),
                     null(),
-                ))?;
-            }
-            checked(CreateProcessW(
-                wide(path).as_ptr(),
-                null_mut(),
-                null(),
-                null(),
-                1,
-                EXTENDED_STARTUPINFO_PRESENT | CREATE_NO_WINDOW | CREATE_UNICODE_ENVIRONMENT,
-                [0u16, 0].as_ptr().cast(),
-                wide(dir).as_ptr(),
-                &startup.StartupInfo,
-                &mut info,
-            ))
+                    null(),
+                    1,
+                    EXTENDED_STARTUPINFO_PRESENT | CREATE_NO_WINDOW | CREATE_UNICODE_ENVIRONMENT,
+                    [0u16, 0].as_ptr().cast(),
+                    wide(dir).as_ptr(),
+                    &startup.StartupInfo,
+                    &mut info,
+                ),
+            )
         })();
         DeleteProcThreadAttributeList(list);
         if !caps.AppContainerSid.is_null() {

@@ -390,3 +390,6 @@ impl EvaluatorPass for Pass {
         }
     }
 }
+
+#[cfg(test)]
+mod tests;

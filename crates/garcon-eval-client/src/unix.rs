@@ -85,7 +85,11 @@ pub fn confine() -> io::Result<()> {
                 },
             ) != 0
             {
-                return Err(io::Error::last_os_error());
+                let error = io::Error::last_os_error();
+                return Err(io::Error::new(
+                    error.kind(),
+                    format!("setrlimit({resource}, {max}): {error}"),
+                ));
             }
         }
     }
@@ -105,7 +109,10 @@ fn restrict(parent: i32) -> io::Result<()> {
     let policy = c"(version 1)(deny default)(allow process-info* (target self))(allow sysctl-read)";
     // SAFETY: The profile is NUL terminated and the optional diagnostic pointer is null.
     if unsafe { sandbox_init(policy.as_ptr(), 0, std::ptr::null_mut()) } != 0 {
-        return Err(io::ErrorKind::PermissionDenied.into());
+        return Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            "sandbox_init failed",
+        ));
     }
     std::thread::Builder::new().spawn(move || {
         loop {

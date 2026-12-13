@@ -41,7 +41,7 @@ jobs:
         run: bun scripts/stage-rust-test-worker.js dev
 
       - name: Test worker confinement and cleanup on parent loss
-        run: cargo test --locked -p garcon-eval-client --test supervision
+        run: cargo test --locked -p garcon-eval-client --lib --test supervision
 
       - name: Test local CLI IPC with two Windows accounts
         run: |
