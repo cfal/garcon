@@ -161,16 +161,18 @@ pub struct SortChatOrderResponse {
     pub changed: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct SetChatPinnedRequest {
+    #[serde(deserialize_with = "deserialize_order_chat_id")]
     pub chat_id: String,
     pub is_pinned: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct SetChatArchivedRequest {
+    #[serde(deserialize_with = "deserialize_order_chat_id")]
     pub chat_id: String,
     pub is_archived: bool,
 }
@@ -260,25 +262,4 @@ pub fn parse_sort_chat_order_request(value: &Value) -> Option<SortChatOrderReque
     }
     let sort_key = is_chat_order_sort_key(&value["sortKey"])?;
     Some(SortChatOrderRequest { sort_key })
-}
-
-pub fn parse_set_chat_pinned_request(value: &Value) -> Option<SetChatPinnedRequest> {
-    if !has_only_keys(value, &["chatId", "isPinned"]) {
-        return None;
-    }
-    let chat_id = nonempty_string(&value["chatId"])?;
-    let is_pinned = value["isPinned"].as_bool()?;
-    Some(SetChatPinnedRequest { chat_id, is_pinned })
-}
-
-pub fn parse_set_chat_archived_request(value: &Value) -> Option<SetChatArchivedRequest> {
-    if !has_only_keys(value, &["chatId", "isArchived"]) {
-        return None;
-    }
-    let chat_id = nonempty_string(&value["chatId"])?;
-    let is_archived = value["isArchived"].as_bool()?;
-    Some(SetChatArchivedRequest {
-        chat_id,
-        is_archived,
-    })
 }
