@@ -1,6 +1,6 @@
 use std::rc::Rc;
 
-use garcon_base::{domain_error::DomainError, http_error::json_error};
+use garcon_base::domain_error::DomainError;
 use garcon_chats::{
     agent_ownership_journal::AgentOwnershipJournal, chat_transient_feed::ChatTransientFeedStore,
     last_selected_chat_state::InMemoryLastSelectedChatState, store::ChatRegistry,
@@ -28,6 +28,7 @@ use crate::{
     compose_routes::RouteMap,
     http_route_types::Route,
     json_route::{json_response, read_json_request},
+    route_error::RouteError,
     routes::executor_target::query_value,
 };
 
@@ -216,14 +217,13 @@ pub fn create_chat_delete_routes(
                 .or_else(|| in_query.as_deref().map(trim))
                 .filter(|chat| !chat.is_empty());
             let Some(chat_id) = chat_id else {
-                return Ok(json_error(
-                    "chatId is required",
+                return RouteError::envelope(
                     StatusCode::BAD_REQUEST,
-                    None,
-                    None,
-                    None,
+                    ErrorCode::VALIDATION_FAILED.as_str(),
+                    "chatId is required",
+                    false,
                 )
-                .map(Some));
+                .into_response();
             };
             let result = async {
                 let input = ChatId::parse_str(chat_id)

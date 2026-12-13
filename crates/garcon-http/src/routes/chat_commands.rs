@@ -1,9 +1,6 @@
 use std::{error::Error, rc::Rc};
 
-use garcon_base::{
-    domain_error::DomainError,
-    http_error::{json_error, status_code},
-};
+use garcon_base::{domain_error::DomainError, http_error::status_code};
 use garcon_chats::{chat_list_projector::ProjectedChatListEntry, store::ChatRegistry};
 use garcon_contract::{
     chat_clear::{ClearChatRequest, ClearChatTarget},
@@ -156,24 +153,22 @@ async fn read_queue(
         .query_pairs()
         .find_map(|(key, value)| (key == "chatId").then_some(value));
     let Some(chat_id) = chat_id.as_deref().filter(|chat_id| !chat_id.is_empty()) else {
-        return Ok(json_error(
-            "chatId query parameter is required",
+        return RouteError::envelope(
             StatusCode::BAD_REQUEST,
-            None,
-            None,
-            None,
+            ErrorCode::VALIDATION_FAILED.as_str(),
+            "chatId query parameter is required",
+            false,
         )
-        .map(Some));
+        .into_response();
     };
     if !registry.has_chat(chat_id) {
-        return Ok(json_error(
-            "Session not found",
+        return RouteError::envelope(
             StatusCode::NOT_FOUND,
-            Some("SESSION_NOT_FOUND"),
-            None,
-            None,
+            ErrorCode::SESSION_NOT_FOUND.as_str(),
+            "Session not found",
+            false,
         )
-        .map(Some));
+        .into_response();
     }
     let control = queries.read_chat_execution_control(chat_id).await?;
     Ok(json_response(
