@@ -187,6 +187,7 @@ impl ExecutionFilesService for Disk {
             executor_id: LOCAL_EXECUTOR_ID.into(),
             canonical_file_root_path: request.project_path,
             normalized_relative_path: relative.into(),
+            r#type: FileTreeEntryType::File,
         })
     }
 

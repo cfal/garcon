@@ -5,7 +5,7 @@ use serde::{Deserialize, Deserializer, Serialize, de};
 use serde_json::Value;
 
 use crate::executors::{ExecutorId, is_executor_id};
-use crate::file_contracts::{CanonicalFileIdentity, FileRevision, is_file_revision};
+use crate::file_contracts::{FileRevision, is_file_revision};
 use crate::workflows::{
     WORKFLOW_MAX_BUNDLE_BYTES, WORKFLOW_MAX_BUNDLE_FILES, WorkflowBundle,
     validate_workflow_relative_path,
@@ -37,8 +37,16 @@ pub struct WorkflowCaptureFile {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct WorkflowCaptureBuffer {
-    pub identity: CanonicalFileIdentity,
+    pub identity: WorkflowDocumentIdentity,
     pub content: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WorkflowDocumentIdentity {
+    pub executor_id: ExecutorId,
+    pub canonical_file_root_path: String,
+    pub normalized_relative_path: String,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

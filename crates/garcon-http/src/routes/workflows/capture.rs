@@ -8,7 +8,9 @@ use std::{
 use garcon_contract::{
     error_codes::ErrorCode,
     executor_path::is_canonical_executor_path,
-    file_contracts::{CanonicalFileIdentity, FileRevision, FileRevisionResponse},
+    file_contracts::{
+        CanonicalFileIdentity, FileRevision, FileRevisionResponse, FileTreeEntryType,
+    },
     project_resolution::ProjectResolution,
     workflow_capture::{
         WorkflowCaptureFile, WorkflowCaptureOrigin, WorkflowCaptureRequest,
@@ -202,7 +204,17 @@ impl Sources<'_> {
     }
 
     async fn identity(&self, target: ExecutionFileTarget) -> ExecutorResult<CanonicalFileIdentity> {
-        self.files.identity(target, self.options()).await
+        let identity = self.files.identity(target, self.options()).await?;
+        if identity.r#type != FileTreeEntryType::File {
+            return Err(DomainError::new(
+                ErrorCode::FILE_PATH_MUST_IDENTIFY_FILE,
+                "File path must identify a file",
+                400,
+                false,
+            )
+            .into());
+        }
+        Ok(identity)
     }
 
     async fn revision(&self, target: ExecutionFileTarget) -> ExecutorResult<FileRevision> {
