@@ -594,6 +594,7 @@ impl ChatExecutionCoordinator {
             let control = self.query_state.repository.load(chat_id);
             if self.queue_drainer.handoff_head(chat_id, &control).is_none() {
                 self.ownership.consume_drain_request(chat_id);
+                self.invalidate_processing(chat_id)?;
                 return Ok(None);
             }
         }
