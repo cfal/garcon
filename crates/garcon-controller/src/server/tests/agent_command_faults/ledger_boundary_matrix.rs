@@ -444,11 +444,8 @@ async fn tlv5_l11_03_a_corrupt_replay_does_not_block_a_peer_provider_or_its_sock
                 assert_eq!(failed["chatId"], DAMAGED);
                 assert_eq!(failed["code"], "HISTORY_LOAD_FAILED");
                 assert!(matches!(
-                    f.store
-                        .existing_current_view(DAMAGED)
-                        .unwrap_err()
-                        .downcast_ref(),
-                    Some(garcon_ledger::errors::LedgerError::Fenced { .. })
+                    f.store.existing_current_view(DAMAGED),
+                    Err(garcon_ledger::store::CurrentViewError::Fenced { .. })
                 ));
                 assert!(f.ledger.is_run_active(CHAT, Some(&turn)));
 
