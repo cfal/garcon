@@ -3,7 +3,10 @@ use std::{cell::Cell, future::Future, pin::Pin};
 use garcon_ledger::{
     contracts::transcript_view_id,
     storage_gate::{InlineIoKind, IoKind},
-    store::{LedgerAdmissionError, LedgerKey, LedgerPin, PinInstalledError, StageViewInput},
+    store::{
+        LedgerAdmissionError, LedgerKey, LedgerPin, PinAcquireError, PinInstalledError,
+        StageViewInput,
+    },
 };
 use rusqlite::{Connection, OpenFlags, OptionalExtension};
 
@@ -103,13 +106,6 @@ async fn join_cold_writer(gate: &Gate<'_>, key: &LedgerKey, trial: TrialSpec) ->
 fn physical_opens(gate: &Gate<'_>) -> u64 {
     let counts = &json!(gate.recorder.sqlite_threads())["open"];
     counts["onLoop"].as_u64().unwrap_or(0) + counts["offLoop"].as_u64().unwrap_or(0)
-}
-
-fn admission(error: &(dyn std::error::Error + 'static), expected: LedgerAdmissionError) {
-    assert_eq!(
-        error.downcast_ref::<LedgerAdmissionError>(),
-        Some(&expected)
-    );
 }
 
 async fn cold_open_trials(gate: &Gate<'_>, healthy: &TranscriptViewId, save: impl FnMut(Value)) {
@@ -326,7 +322,10 @@ async fn assert_missing_and_retired(gate: &Gate<'_>) {
     let Err(error) = timeout(WAIT, late).await.unwrap() else {
         panic!("retired waiter reached the successor")
     };
-    admission(error.as_ref(), LedgerAdmissionError::Retired);
+    assert!(matches!(
+        error,
+        PinAcquireError::Admission(LedgerAdmissionError::Retired)
+    ));
     assert_eq!(
         gate.store
             .current_view_for_pin(&successor, &pin)

@@ -118,7 +118,10 @@ async fn a_settled_probe_failure_waits_for_reset_instead_of_leaking_busy() {
             "settled probe failure does not escape through reset"
         );
         store.finish_ledger_drain(reset, Ok(())).unwrap();
-        assert_eq!(error(probe.await).downcast_ref(), Some(&Admission::Retired));
+        assert!(matches!(
+            probe.await,
+            Err(PinAcquireError::Admission(Admission::Retired))
+        ));
     })
     .await;
 }
