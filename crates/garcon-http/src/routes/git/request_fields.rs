@@ -6,6 +6,7 @@ use garcon_base::{
     http_body::MalformedJsonError,
 };
 use garcon_contract::{
+    error_codes::ErrorCode,
     executors::parse_executor_id,
     git::GitMethod,
     git_error::{GitServiceError, GitServiceErrorCode},
@@ -23,7 +24,7 @@ use url::Url;
 
 use crate::{
     http_route::malformed_json_response, http_route_types::RouteResult, json_route::read_json_body,
-    listener::HttpRequest,
+    listener::HttpRequest, route_error::RouteError,
 };
 
 pub(super) struct GitInput {
@@ -58,10 +59,13 @@ impl GitInputError {
             Self::Validation(message) => message.to_owned(),
             Self::Message(message) => message,
         };
-        Ok(
-            garcon_base::http_error::json_error(message, StatusCode::BAD_REQUEST, None, None, None)
-                .map(Some),
+        RouteError::envelope(
+            StatusCode::BAD_REQUEST,
+            ErrorCode::VALIDATION_FAILED.as_str(),
+            message,
+            false,
         )
+        .into_response()
     }
 }
 
