@@ -79,7 +79,7 @@ function isWithinRoot(targetPath: string, rootPath: string): boolean {
 }
 
 function relativeFromRoot(targetPath: string, rootPath: string): string {
-	if (targetPath === rootPath) return '';
+	if (targetPath === rootPath) return '.';
 	const prefix = rootPath.endsWith('/') ? rootPath : `${rootPath}/`;
 	return targetPath.slice(prefix.length);
 }
@@ -103,7 +103,7 @@ export function resolveFileLinkTarget(
 
 	return {
 		fileRootPath,
-		relativePath: relativeFromRoot(targetPath, fileRootPath) || '.',
+		relativePath: relativeFromRoot(targetPath, fileRootPath),
 		line: parsed.line,
 		col: parsed.col,
 	};

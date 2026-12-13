@@ -16,8 +16,13 @@ test('opens linked directories in Files and reports in their viewer while preser
     const chatId = integration.newChatId();
     const started = await integration.client.startDirectChat({
       chatId,
-      content: `[Blocked report](/tmp/synthetic-report/REPORT.md)\n\n[Allowed report](${reportPath})\n\n[Output](file://${folder})\n\n[Project](.)`,
-      projectPath: integration.executionDirs.project,
+      content: [
+        '[Blocked report](/tmp/synthetic-report/REPORT.md)',
+        `[Allowed report](${reportPath})`,
+        `[Output](file://${folder})`,
+        '[Project](.)',
+      ].join('\n\n'),
+      projectPath: project,
       agent: integration.directAgents.openAi,
     });
     await integration.client.waitForTurnTerminal(chatId, started.turnId);
@@ -31,13 +36,14 @@ test('opens linked directories in Files and reports in their viewer while preser
     const before = await page.evaluate(() => localStorage.getItem('workspace_layout_v2'));
     const fileRequests: string[] = [];
     page.on('request', request => {
-      if (new URL(request.url()).pathname.startsWith('/api/v1/files/')) fileRequests.push(request.url());
+      const { pathname } = new URL(request.url());
+      if (pathname.startsWith('/api/v1/files/')) fileRequests.push(pathname);
     });
     const blocked = chatWindow.getByRole('link', { name: 'Blocked report', exact: true }).last();
     await blocked.focus();
     await page.keyboard.press('Enter');
     await browserExpect(chatWindow.getByRole('alert')).toContainText('outside the accessible folder');
-    await browserExpect(chatWindow.getByRole('alert')).toContainText(integration.executionDirs.project);
+    await browserExpect(chatWindow.getByRole('alert')).toContainText(project);
     expect(fileRequests).toEqual([]);
     expect(new URL(page.url()).pathname).toBe(`/chat/${chatId}`);
     expect(await page.evaluate(() => localStorage.getItem('workspace_layout_v2'))).toBe(before);
@@ -50,7 +56,7 @@ test('opens linked directories in Files and reports in their viewer while preser
     await chatWindow.getByRole('link', { name: 'Project', exact: true }).last().click();
     await browserExpect(rows.filter({ hasText: 'REPORT.md' })).toBeVisible();
     await browserExpect(rows.filter({ hasText: 'artifact.txt' })).toHaveCount(0);
-    expect(fileRequests.some(url => new URL(url).pathname === '/api/v1/files/content')).toBe(false);
+    expect(fileRequests).not.toContain('/api/v1/files/content');
     await browserExpect(chatWindow.getByRole('alert')).toHaveCount(0);
     expect(new URL(page.url()).pathname).toBe(`/chat/${chatId}`);
     await chatWindow.getByRole('link', { name: 'Allowed report', exact: true }).last().click();
@@ -58,7 +64,7 @@ test('opens linked directories in Files and reports in their viewer while preser
     await browserExpect(viewer.getByRole('heading', { name: 'Synthetic report' })).toBeVisible();
     await browserExpect(viewer).toContainText('Verified report contents.');
     await browserExpect(filesWindow).toBeVisible();
-    expect(fileRequests.some(url => new URL(url).pathname === '/api/v1/files/identity')).toBe(true);
+    expect(fileRequests).toContain('/api/v1/files/identity');
     await chatWindow.getByRole('tab').first().click();
     await browserExpect(composer).toHaveValue('Retained draft');
     await browserExpect(chatWindow.getByRole('alert')).toHaveCount(0);

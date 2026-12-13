@@ -47,15 +47,13 @@ function normalizePath(raw: string): string {
 }
 
 function stripBasePath(absolutePath: string, basePath: string): string | null {
-	const normalizedAbsolutePath = absolutePath.replace(/\\/g, '/');
-	let prefix = basePath.replace(/\\/g, '/');
-	if (DRIVE_LETTER_RE.test(prefix) && normalizedAbsolutePath.startsWith('/')) prefix = `/${prefix}`;
-	if (normalizedAbsolutePath === prefix || normalizedAbsolutePath + '/' === prefix) return '.';
-	if (!prefix.endsWith('/')) prefix += '/';
-	if (normalizedAbsolutePath.startsWith(prefix)) {
-		return normalizedAbsolutePath.slice(prefix.length);
-	}
-	return null;
+	const path = absolutePath.replace(/\\/g, '/');
+	let root = basePath.replace(/\\/g, '/');
+	if (DRIVE_LETTER_RE.test(root) && path.startsWith('/')) root = `/${root}`;
+	if (root.endsWith('/')) root = root.slice(0, -1);
+	if (path === root) return '';
+	const prefix = `${root}/`;
+	return path.startsWith(prefix) ? path.slice(prefix.length) : null;
 }
 
 function matchesUncBasePath(path: string, basePath: string | undefined): boolean {
