@@ -1,4 +1,4 @@
-use std::rc::Rc;
+use std::{error::Error, rc::Rc};
 
 use garcon_contract::{
     error_codes::ErrorCode, request_json::RequestJson, trimmed_string::NonEmptyTrimmedString,
@@ -15,8 +15,9 @@ use crate::{
     compose_routes::RouteMap,
     http_route::route_error,
     http_route_types::{Route, RouteResult},
-    json_route::{json_response, read_json_request, unknown_error_response},
+    json_route::{json_response, read_json_request},
     listener::HttpRequest,
+    route_error::RouteError,
 };
 
 use super::executor_target::query_value;
@@ -108,8 +109,12 @@ async fn mutate(
     };
     match reply {
         Ok(reply) => Ok(reply),
-        Err(error) => unknown_error_response(error.as_ref()),
+        Err(error) => route_failure(error).into_response(),
     }
+}
+
+fn route_failure(error: Box<dyn Error>) -> RouteError {
+    RouteError::reported(error)
 }
 
 async fn create(
@@ -184,8 +189,9 @@ fn folder_mutation(folder: ChatFolder) -> RouteResult {
 
 #[cfg(test)]
 mod tests {
+    use bytes::Bytes;
     use garcon_js::clock::ManualClock;
-    use http::{Request, header::CONTENT_TYPE};
+    use http::{HeaderMap, Request, header::CONTENT_TYPE};
     use serde_json::json;
     use tokio::task::LocalSet;
 
@@ -199,7 +205,11 @@ mod tests {
 
     const PATH: &str = "/api/v1/app/folders";
 
-    async fn request(routes: &RouteMap<Route>, method: &Method, body: &str) -> (StatusCode, Value) {
+    async fn raw_request(
+        routes: &RouteMap<Route>,
+        method: &Method,
+        body: &str,
+    ) -> (StatusCode, HeaderMap, Bytes) {
         let url = Url::parse(&format!("http://fixture.test{PATH}")).unwrap();
         let request = Request::builder()
             .method(method)
@@ -221,7 +231,12 @@ mod tests {
         let RouteBody::Buffered(Some(body)) = reply.body() else {
             panic!("folder responses are buffered JSON");
         };
-        (reply.status(), garcon_js::json::from_slice(body).unwrap())
+        (reply.status(), reply.headers().clone(), body.clone())
+    }
+
+    async fn request(routes: &RouteMap<Route>, method: &Method, body: &str) -> (StatusCode, Value) {
+        let (status, _, body) = raw_request(routes, method, body).await;
+        (status, garcon_js::json::from_slice(&body).unwrap())
     }
 
     async fn with_routes(test: impl AsyncFnOnce(&Rc<SettingsStore>, &RouteMap<Route>)) {
@@ -236,6 +251,71 @@ mod tests {
                 test(&settings, &routes).await;
             })
             .await;
+    }
+
+    #[tokio::test]
+    async fn reports_folder_store_failures_with_the_original_envelopes() {
+        with_routes(async |settings, _| {
+            let folder = ChatFolder {
+                id: "fixture".into(),
+                name: "Fixture".into(),
+                filter: sanitize_folder_filter(&Value::Null),
+                created_at: "1970-01-01T00:00:01.000Z".into(),
+            };
+            settings.add_folder(folder.clone()).await.unwrap();
+            for (error, status, expected) in [
+                (
+                    settings.add_folder(folder).await.unwrap_err(),
+                    StatusCode::CONFLICT,
+                    r#"{"success":false,"error":"Folder with ID fixture already exists","errorCode":"FOLDER_ALREADY_EXISTS","retryable":false}"#,
+                ),
+                (
+                    settings
+                        .update_folder("missing".into(), FolderPatch { name: None, filter: None })
+                        .await
+                        .unwrap_err(),
+                    StatusCode::NOT_FOUND,
+                    r#"{"success":false,"error":"Folder not found: missing","errorCode":"FOLDER_NOT_FOUND","retryable":false}"#,
+                ),
+            ] {
+                let reply = route_failure(error.into()).into_response().unwrap();
+                assert_eq!(reply.status(), status);
+                assert_eq!(reply.headers()[CONTENT_TYPE], "application/json;charset=utf-8");
+                assert_eq!(reply.body().as_deref(), Some(expected.as_bytes()));
+            }
+        })
+        .await;
+    }
+
+    #[tokio::test]
+    async fn reports_a_missing_folder_update_through_the_route() {
+        with_routes(async |settings, routes| {
+            let (status, headers, body) =
+                raw_request(routes, &Method::PUT, r#"{"id":"missing","name":"Renamed"}"#).await;
+            assert_eq!(status, StatusCode::NOT_FOUND);
+            assert_eq!(headers[CONTENT_TYPE], "application/json;charset=utf-8");
+            assert_eq!(
+                body.as_ref(),
+                br#"{"success":false,"error":"Folder not found: missing","errorCode":"FOLDER_NOT_FOUND","retryable":false}"#
+            );
+            assert!(settings.folders().is_empty());
+        })
+        .await;
+    }
+
+    #[test]
+    fn reports_unexpected_folder_failures_as_internal_errors() {
+        let root = tempfile::tempdir().unwrap();
+        let error = std::fs::read(root.path().join("missing")).unwrap_err();
+        let reply = route_failure(error.into()).into_response().unwrap();
+        assert_eq!(reply.status(), StatusCode::INTERNAL_SERVER_ERROR);
+        assert_eq!(
+            reply.body().as_deref(),
+            Some(
+                r#"{"success":false,"error":"Internal server error","errorCode":"INTERNAL_ERROR","retryable":true}"#
+                    .as_bytes()
+            )
+        );
     }
 
     #[tokio::test]
