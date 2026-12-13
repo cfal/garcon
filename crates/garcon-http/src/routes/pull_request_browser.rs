@@ -81,43 +81,49 @@ pub fn create_pull_request_browser_routes(
         ("/detail", Method::GET, Action::Detail),
         ("/scan", Method::POST, Action::Scan),
     ] {
-        let mutation = method == Method::POST;
         let browser = browser.clone();
-        let route = Route::new(RouteMetadata::default(), move |request, url, context| {
-            let browser = browser.clone();
-            async move {
-                let Some(access) = ReviewRequest::browser(
-                    context,
-                    request.body().cancellation().clone(),
-                    mutation,
-                ) else {
-                    return Ok(route_error(
-                        "A browser session is required",
-                        StatusCode::FORBIDDEN,
-                        None,
-                        None,
-                    ));
-                };
+        let route =
+            review_browser_route(method == Method::POST, async move |request, url, access| {
                 match handle(browser.as_ref(), &access, action, request, &url).await {
-                    Ok(result) => Ok(result),
                     Err(error) if error.is::<GitServiceError>() => {
                         git::route_failure(error).into_response()
                     }
-                    Err(error) => pull_request_error_response(error),
+                    result => result.or_else(pull_request_error_response),
                 }
-            }
-        });
-        let route = if mutation {
-            route.workspace_mutation()
-        } else {
-            route
-        };
+            });
         routes
             .entry(format!("/api/v1/pull-requests{path}"))
             .or_default()
             .insert(method, route);
     }
     routes
+}
+
+pub(super) fn review_browser_route(
+    mutation: bool,
+    handler: impl AsyncFn(HttpRequest, Url, ReviewRequest) -> RouteResult + Clone + 'static,
+) -> Route {
+    let route = Route::new(RouteMetadata::default(), move |request, url, context| {
+        let handler = handler.clone();
+        async move {
+            let Some(access) =
+                ReviewRequest::browser(context, request.body().cancellation().clone(), mutation)
+            else {
+                return Ok(route_error(
+                    "A browser session is required",
+                    StatusCode::FORBIDDEN,
+                    None,
+                    None,
+                ));
+            };
+            handler(request, url, access).await
+        }
+    });
+    if mutation {
+        route.workspace_mutation()
+    } else {
+        route
+    }
 }
 
 pub(super) fn pull_request_error_response(error: Box<dyn Error>) -> RouteResult {

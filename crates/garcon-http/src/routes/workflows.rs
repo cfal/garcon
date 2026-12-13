@@ -632,45 +632,29 @@ async fn handle_run_action(
     match action {
         Definitions => {
             let cursor = cursor(url)?;
+            let service = require_runs(runs.as_deref(), unavailable)?;
             transport
-                .reply(
-                    require_runs(runs.as_deref(), unavailable)?
-                        .definitions(access, cursor)
-                        .await,
-                )
+                .reply(service.definitions(access, cursor).await)
                 .await
         }
         Definition => {
             let id = required_id(url, "id")?;
             let cursor = cursor(url)?;
+            let service = require_runs(runs.as_deref(), unavailable)?;
             transport
-                .reply(
-                    require_runs(runs.as_deref(), unavailable)?
-                        .definition(access, id, cursor)
-                        .await,
-                )
+                .reply(service.definition(access, id, cursor).await)
                 .await
         }
         Publish => mutation!(publish, committed),
         Bundle => {
             let digest = required_id(url, "digest")?;
-            transport
-                .reply(
-                    require_runs(runs.as_deref(), unavailable)?
-                        .bundle(access, digest)
-                        .await,
-                )
-                .await
+            let service = require_runs(runs.as_deref(), unavailable)?;
+            transport.reply(service.bundle(access, digest).await).await
         }
         Preview => {
             let intent = transport.intent(request).await?;
-            transport
-                .reply(
-                    require_runs(runs.as_deref(), unavailable)?
-                        .preview(access, intent)
-                        .await,
-                )
-                .await
+            let service = require_runs(runs.as_deref(), unavailable)?;
+            transport.reply(service.preview(access, intent).await).await
         }
         Start => mutation!(start, committed_run),
         Runs => {
@@ -679,23 +663,15 @@ async fn handle_run_action(
                 archived: archived(url)?,
                 origin: run_origin(url)?,
             };
-            transport
-                .reply(
-                    require_runs(runs.as_deref(), unavailable)?
-                        .runs(access, query)
-                        .await,
-                )
-                .await
+            let service = require_runs(runs.as_deref(), unavailable)?;
+            transport.reply(service.runs(access, query).await).await
         }
         RunDetail => {
             let run_id = required_id(url, "runId")?;
             let cursor = cursor(url)?;
+            let service = require_runs(runs.as_deref(), unavailable)?;
             transport
-                .reply(
-                    require_runs(runs.as_deref(), unavailable)?
-                        .run_detail(access, run_id, cursor)
-                        .await,
-                )
+                .reply(service.run_detail(access, run_id, cursor).await)
                 .await
         }
         Decide => mutation!(decide, committed_run),
@@ -707,12 +683,9 @@ async fn handle_run_action(
         Archive => mutation!(archive, committed_run),
         BudgetPreview => {
             let body = transport.body(request).await?;
+            let service = require_runs(runs.as_deref(), unavailable)?;
             transport
-                .reply(
-                    require_runs(runs.as_deref(), unavailable)?
-                        .budget_preview(access, body)
-                        .await,
-                )
+                .reply(service.budget_preview(access, body).await)
                 .await
         }
         ExtendBudget => mutation!(extend_budget, committed_run),

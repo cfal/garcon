@@ -18,14 +18,15 @@ use url::Url;
 
 use crate::{
     compose_routes::RouteMap,
-    http_route::route_error,
-    http_route_types::{Route, RouteMetadata, RouteResponse},
+    http_route_types::{Route, RouteResponse},
     json_route::{json_response, read_json_request},
     listener::HttpRequest,
 };
 
 use super::{
-    pull_request_browser::{bounded_id, pull_request_error_response, required_query},
+    pull_request_browser::{
+        bounded_id, pull_request_error_response, required_query, review_browser_route,
+    },
     pull_request_reviews_worker::ReviewRequest,
 };
 
@@ -87,32 +88,11 @@ pub fn create_pull_request_trigger_routes(
     ] {
         let mutation = matches!(action, Action::Enable | Action::Pause | Action::AbandonPost);
         let service = service.clone();
-        let route = Route::new(RouteMetadata::default(), move |request, url, context| {
-            let service = service.clone();
-            async move {
-                let Some(access) = ReviewRequest::browser(
-                    context,
-                    request.body().cancellation().clone(),
-                    mutation,
-                ) else {
-                    return Ok(route_error(
-                        "A browser session is required",
-                        StatusCode::FORBIDDEN,
-                        None,
-                        None,
-                    ));
-                };
-                match handle(service.as_ref(), &access, action, request, &url).await {
-                    Ok(response) => Ok(response),
-                    Err(error) => pull_request_error_response(error),
-                }
-            }
+        let route = review_browser_route(mutation, async move |request, url, access| {
+            handle(service.as_ref(), &access, action, request, &url)
+                .await
+                .or_else(pull_request_error_response)
         });
-        let route = if mutation {
-            route.workspace_mutation()
-        } else {
-            route
-        };
         routes
             .entry(format!("/api/v1/pull-requests/triggers{path}"))
             .or_default()

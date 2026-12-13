@@ -272,15 +272,7 @@ impl JsonCodec {
         code: &'static str,
         signal: &CancellationToken,
     ) -> ExecutorResult<T> {
-        self.run(
-            Box::new(move || {
-                let decoded = decode_json_body::<T>(&body, code);
-                drop(body);
-                decoded.map(|value| Box::new(value) as Box<dyn Any + Send>)
-            }),
-            signal,
-        )
-        .await
+        self.decode_then(body, code, signal, Ok).await
     }
 
     pub async fn decode_then<T, U, F>(
