@@ -22,8 +22,8 @@ use garcon_interface::{
 use serde_json::Value;
 
 use crate::{
-    antigravity_acp_event_converter::split_executor_error,
-    antigravity_acp_policy::{apply_mode, apply_model_selection},
+    acp_event_converter::split_executor_error,
+    acp_policy::{apply_mode, apply_model_selection},
     config::{AntigravityConfig, child_environment, integration_error},
 };
 
