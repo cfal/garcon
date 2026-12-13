@@ -13,7 +13,7 @@ import { parseTicketDetail, parseTicketHistoryPage, parseTicketPage } from '$sha
 import type { PullRequestTriggerConfig, PullRequestTriggerPreviewResponse, PullRequestTriggerResponse, PullRequestWorkflowPostResponse } from '$shared/pull-request-trigger';
 import type { GhActorIdentity } from '$shared/gh';
 import { SCRIPT_PERMISSION_KEYS, type ScriptPermissions } from '$shared/script-permissions';
-import { isWorkflowSemanticsVersion } from '$lib/workflows/source/workflow-semantics.js';
+import { isWorkflowSemanticsVersion } from '$shared/workflow-types';
 import { isSimulatedWorkflowChatId } from '$lib/workflows/simulation/workflow-simulated-chat-address.js';
 import { liveWorkflowChatId } from '$lib/workflows/trace/workflow-live-chat-id.js';
 import type {

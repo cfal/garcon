@@ -1,10 +1,10 @@
 import {
+	isWorkflowSemanticsVersion,
 	WORKFLOW_MAX_BUNDLE_BYTES,
 	WORKFLOW_MAX_BUNDLE_FILES,
 	type WorkflowBundle,
 } from '$shared/workflow-types';
 import { isWorkflowRelativePath } from '$shared/workflow-capture';
-import { isWorkflowSemanticsVersion } from './workflow-semantics.js';
 
 export const WORKFLOW_SOURCE_FILE_MAX_BYTES = 8 * WORKFLOW_MAX_BUNDLE_BYTES;
 

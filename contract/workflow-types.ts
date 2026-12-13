@@ -6,7 +6,13 @@ import type { TicketActivity, TicketDetail, TicketPage, TicketSequencePage } fro
 import type { PermissionMode, ThinkingMode } from './chat-modes.js';
 import type { ScriptPermissions } from './script-permissions.js';
 
-export type WorkflowSemanticsVersion = 'garcon-workflows/1 lua-5.4' | 'garcon-workflows/2 lua-5.4';
+export const WORKFLOW_SEMANTICS_V1 = 'garcon-workflows/1 lua-5.4';
+export const WORKFLOW_SEMANTICS_V2 = 'garcon-workflows/2 lua-5.4';
+export type WorkflowSemanticsVersion = typeof WORKFLOW_SEMANTICS_V1 | typeof WORKFLOW_SEMANTICS_V2;
+
+export function isWorkflowSemanticsVersion(value: unknown): value is WorkflowSemanticsVersion {
+  return value === WORKFLOW_SEMANTICS_V1 || value === WORKFLOW_SEMANTICS_V2;
+}
 
 export interface WorkflowBundle {
   entry: string;

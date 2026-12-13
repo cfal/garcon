@@ -1,6 +1,9 @@
 import { stableJsonStringify } from '$shared/json';
-import { WORKFLOW_MAX_BUNDLE_BYTES, type WorkflowSemanticsVersion } from '$shared/workflow-types';
-import { isWorkflowSemanticsVersion } from '../source/workflow-semantics.js';
+import {
+	isWorkflowSemanticsVersion,
+	WORKFLOW_MAX_BUNDLE_BYTES,
+	type WorkflowSemanticsVersion,
+} from '$shared/workflow-types';
 import { WORKFLOW_UNTITLED_ENTRY } from '../simulation/workflow-presets.js';
 import { canPersistBrowserData } from '$lib/utils/browser-data-lifetime.js';
 import { setLocalStorageWithCacheRecovery } from '$lib/utils/local-storage-cache-recovery.js';

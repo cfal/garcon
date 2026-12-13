@@ -6,8 +6,11 @@ import {
 	type WorkflowCaptureResponse,
 	type WorkflowCapturedFile,
 } from '$shared/workflow-capture';
-import { WORKFLOW_MAX_BUNDLE_FILES, type WorkflowBundle } from '$shared/workflow-types';
-import { isWorkflowSemanticsVersion } from '../source/workflow-semantics.js';
+import {
+	isWorkflowSemanticsVersion,
+	WORKFLOW_MAX_BUNDLE_FILES,
+	type WorkflowBundle,
+} from '$shared/workflow-types';
 import { ApiError } from '$lib/api/client.js';
 import { isAbortError } from '$lib/utils/is-abort-error.js';
 

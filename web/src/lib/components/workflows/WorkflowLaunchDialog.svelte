@@ -1,7 +1,13 @@
 <script lang="ts">
 	import { untrack } from 'svelte';
 	import * as Dialog from '$lib/components/ui/dialog';
-	import type { WorkflowLaunchSource, WorkflowRun, WorkflowSchema, WorkflowTarget } from '$shared/workflow-types';
+	import {
+		WORKFLOW_SEMANTICS_V2,
+		type WorkflowLaunchSource,
+		type WorkflowRun,
+		type WorkflowSchema,
+		type WorkflowTarget,
+	} from '$shared/workflow-types';
 	import {
 		convertFields,
 		type WorkflowFieldsResult,
@@ -168,7 +174,7 @@
 					<p role="status" class="text-status-warning-foreground">{m.workflow_launch_preview_stale()}</p>
 				{/if}
 				<WorkflowPreviewSummary {preview} {lastSimulationDigest} />
-				{#if noLivePreview && preview.semanticsVersion === 'garcon-workflows/2 lua-5.4'}
+				{#if noLivePreview && preview.semanticsVersion === WORKFLOW_SEMANTICS_V2}
 					<p role="status" class="text-status-warning-foreground">{m.workflow_launch_version_simulation_only()}</p>
 				{/if}
 				{#if preview.requiresBypassConfirmation}

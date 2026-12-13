@@ -1,4 +1,4 @@
-import type { WorkflowSemanticsVersion } from '$shared/workflow-types';
+import { WORKFLOW_SEMANTICS_V2, type WorkflowSemanticsVersion } from '$shared/workflow-types';
 
 export type WorkflowSnippet = 'agent' | 'decision' | 'timer' | 'parallel';
 
@@ -10,7 +10,7 @@ export const WORKFLOW_SNIPPET_SIGNATURES = {
 } satisfies Readonly<Record<WorkflowSnippet, string>>;
 
 export function workflowSnippet(kind: WorkflowSnippet, version: WorkflowSemanticsVersion | undefined): string | null {
-	const v2 = version === 'garcon-workflows/2 lua-5.4';
+	const v2 = version === WORKFLOW_SEMANTICS_V2;
 	const name = v2 ? 'name' : 'id';
 	switch (kind) {
 		case 'agent': return `local step = agent { ${name} = "step", prompt = "Write a summary." }`;
