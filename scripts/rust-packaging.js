@@ -71,6 +71,22 @@ async function buildRustBinaries(required, { profile, cargoArgs = [], env }) {
   }));
 }
 
+export async function stageIsolatedCli(cli) {
+  const bin = path.dirname(cli);
+  const isolated = path.join(bin, 'garcon-cli-only');
+  await fs.mkdir(isolated, { recursive: true });
+  if (!(await fs.lstat(isolated)).isDirectory()) throw new Error(`Expected a directory: ${isolated}`);
+  const staging = await fs.mkdtemp(path.join(bin, '.cli-'));
+  try {
+    const name = path.basename(cli);
+    const copy = path.join(staging, name);
+    await fs.copyFile(cli, copy);
+    await fs.rename(copy, path.join(isolated, name));
+  } finally {
+    await fs.rm(staging, { recursive: true, force: true });
+  }
+}
+
 async function stageBundle({ withWebBuild }) {
   if (withWebBuild && !(await fs.stat(path.join(webBuildDir, 'index.html')).catch(() => null))?.isFile()) {
     throw new Error('Missing web/build/index.html. Run "bun run build" first.');
@@ -87,9 +103,7 @@ async function stageBundle({ withWebBuild }) {
       await fs.copyFile(executable, path.join(bin, path.basename(executable)));
     }
     const cli = executables.get('garcon-cli');
-    const isolated = path.join(bin, 'garcon-cli-only');
-    await fs.mkdir(isolated);
-    await fs.copyFile(cli, path.join(isolated, path.basename(cli)));
+    await stageIsolatedCli(path.join(bin, path.basename(cli)));
     if (withWebBuild) {
       await fs.cp(webBuildDir, path.join(staging, 'web', 'build'),
         { recursive: true, filter: (source) => source !== webBuildMarker });
@@ -143,8 +157,13 @@ export async function packageRustStaticExecutor() {
 
 if (import.meta.main) {
   const [mode, ...extra] = Bun.argv.slice(2);
-  if (extra.length || (mode !== undefined && mode !== '--binaries-only')) {
-    throw new Error('Usage: bun scripts/rust-packaging.js [--binaries-only]');
+  if (extra.length || ![undefined, '--binaries-only', '--source'].includes(mode)) {
+    throw new Error('Usage: bun scripts/rust-packaging.js [--binaries-only | --source]');
   }
-  await (mode ? packageRustBinaries() : packageRust());
+  if (mode === '--source') {
+    const executables = await buildRustBinaries(rustBundleBinaries, { profile: 'release' });
+    await stageIsolatedCli(executables.get('garcon-cli'));
+  } else {
+    await (mode ? packageRustBinaries() : packageRust());
+  }
 }

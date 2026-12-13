@@ -53,7 +53,7 @@
     "test:live:claude": "bun run --cwd integration-tests test:live:claude",
     "test:live:codex": "bun run --cwd integration-tests test:live:codex",
     "test:live:opencode": "bun run --cwd integration-tests test:live:opencode",
-    "rust:build": "cargo build --locked --release",
+    "rust:build": "bun scripts/rust-packaging.js --source",
     "rust:bench": "bun parity/bench.ts",
     "parity:replay:native": "bun parity/cli.ts replay --build target/release/garcon-controller --report parity/replay-report-native.md",
     "lint": "bun run --cwd web lint",
