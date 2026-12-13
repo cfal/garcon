@@ -13,9 +13,9 @@ use indexmap::IndexMap;
 use serde::Serialize;
 
 use crate::{
-    http_route::{malformed_json_response, shutting_down},
+    http_route::{malformed_json_response, route_error, shutting_down},
     http_route_types::{LoggedRouteFailure, RouteResult},
-    json_route::{InvalidRequestBody, json_response, unknown_error_response},
+    json_route::{InvalidRequestBody, json_response},
 };
 
 pub(crate) enum RouteError {
@@ -119,6 +119,18 @@ fn reported_response(error: Box<dyn Error>, status: Option<StatusCode>) -> Route
         .map(Some)),
         _ => unknown_error_response(error.as_ref()),
     }
+}
+
+fn unknown_error_response(error: &(dyn Error + 'static)) -> RouteResult {
+    if error.is::<LoggedRouteFailure>() {
+        return Ok(route_error(
+            "Internal server error",
+            StatusCode::INTERNAL_SERVER_ERROR,
+            None,
+            None,
+        ));
+    }
+    Ok(json_error_from_unknown(ErrorInput::Error(error), None, None, None).map(Some))
 }
 
 impl From<Envelope> for RouteError {

@@ -2,9 +2,8 @@ use std::error::Error;
 
 use bytes::{Buf, Bytes};
 use garcon_base::{
-    errors::ErrorInput,
     http_body::{JsonBodyError, parse_json_body},
-    http_error::{json_error, json_error_from_unknown},
+    http_error::json_error,
     log::{Logger, create_logger},
 };
 use garcon_contract::strict_json;
@@ -17,9 +16,7 @@ use serde::{Serialize, de::DeserializeOwned};
 use serde_json::Value;
 
 use super::http_route::route_error;
-use super::http_route_types::{
-    LoggedRouteFailure, RouteResponse, RouteResult, WorkspaceWriteFence,
-};
+use super::http_route_types::{RouteResponse, WorkspaceWriteFence};
 const DEEP_REQUEST_DEPTH: usize = 128;
 const DEEP_REQUEST_STACK_BYTES: usize = 16 * 1024 * 1024;
 
@@ -135,18 +132,6 @@ fn body_result<T>(
     }
 }
 
-pub fn unknown_error_response(error: &(dyn Error + 'static)) -> RouteResult {
-    if error.is::<LoggedRouteFailure>() {
-        return Ok(route_error(
-            "Internal server error",
-            StatusCode::INTERNAL_SERVER_ERROR,
-            None,
-            None,
-        ));
-    }
-    Ok(json_error_from_unknown(ErrorInput::Error(error), None, None, None).map(Some))
-}
-
 pub fn json_response(
     status: StatusCode,
     body: &impl Serialize,
@@ -219,6 +204,7 @@ mod tests {
         use tokio::task::LocalSet;
 
         use super::*;
+        use crate::route_error::RouteError;
 
         type Case = (&'static str, Box<dyn Error>, (u16, &'static str));
 
@@ -572,7 +558,7 @@ mod tests {
             let mut cases = LocalSet::new().run_until(real_failures(root.path())).await;
             cases.extend(constructed());
             for (label, error, (status, code)) in cases {
-                let response = unknown_error_response(error.as_ref()).unwrap();
+                let response = RouteError::reported(error).into_response().unwrap();
                 let body: Value = from_slice(response.body().as_ref().unwrap()).unwrap();
                 assert_eq!(
                     (response.status().as_u16(), body["errorCode"].as_str()),
@@ -588,7 +574,7 @@ mod tests {
                 ChatBoardDomainError::new("CHAT_TAG_REVISION_CONFLICT", "Tags changed", 409, true);
             error.current_tags = Some(vec!["ready".into()]);
             let error: Box<dyn Error> = Box::new(error);
-            let response = unknown_error_response(error.as_ref()).unwrap();
+            let response = RouteError::reported(error).into_response().unwrap();
             let body: Value = from_slice(response.body().as_ref().unwrap()).unwrap();
             assert_eq!(response.status(), StatusCode::INTERNAL_SERVER_ERROR);
             assert_eq!(
