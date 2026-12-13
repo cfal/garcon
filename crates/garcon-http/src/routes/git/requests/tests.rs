@@ -1,6 +1,7 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
+use garcon_cases::{markers::expand_repeats, unknown};
 use garcon_contract::{executors::parse_executor_id, git::GIT_METHODS};
 use http::{Method, Request, StatusCode};
 use serde_json::{Map, json};
@@ -438,6 +439,137 @@ fn edge_rewrites(method: GitMethod, body: &Value) -> bool {
         GitMethod::CreateBranch => field("baseRef") == Some(&json!("")),
         _ => false,
     }
+}
+
+fn recorded_http_body(mut request: Value) -> Value {
+    if let Some(fields) = request.as_object_mut() {
+        if let Some(extra) = fields.shift_remove("project") {
+            fields.insert("unexpectedProject".into(), extra);
+        }
+        if let Some(project) = fields.shift_remove("projectPath") {
+            fields.insert("project".into(), project);
+        }
+    }
+    request
+}
+
+fn recorded_expected_http_refusal(
+    method: GitMethod,
+    body: &Value,
+    worker_error: &Value,
+) -> (u16, Value) {
+    let status = worker_error["status"].as_u64().unwrap() as u16;
+    let code = &worker_error["code"];
+    let Ok(fields) = allowed_fields(method, body, &[]) else {
+        return (status, code.clone());
+    };
+    if validate_field_shapes(fields).is_err() || code != "GIT_INVALID_INPUT" {
+        return (status, code.clone());
+    }
+    let nonempty = |key: &str| body[key].as_str().is_some_and(|text| !text.is_empty());
+    let missing = !nonempty("project")
+        || match method {
+            GitMethod::Checkout => !nonempty("ref") && !nonempty("branch"),
+            GitMethod::CreateBranch => !nonempty("branch"),
+            GitMethod::Commit => {
+                !nonempty("message")
+                    || body["files"].as_array().is_none_or(|files| {
+                        files.is_empty()
+                            || files
+                                .iter()
+                                .any(|file| file.as_str().is_none_or(str::is_empty))
+                    })
+            }
+            GitMethod::AcceptConflictSide => {
+                !nonempty("file") || !matches!(body["side"].as_str(), Some("ours" | "theirs"))
+            }
+            GitMethod::Discard | GitMethod::DeleteUntracked | GitMethod::MarkConflictResolved => {
+                !nonempty("file")
+            }
+            GitMethod::ApplyStash | GitMethod::DropStash | GitMethod::PopStash => {
+                !nonempty("stashRef") || !nonempty("expectedHash")
+            }
+            GitMethod::RevertCommit => !nonempty("commit"),
+            _ => false,
+        };
+    (
+        status,
+        if missing {
+            json!("VALIDATION_FAILED")
+        } else {
+            code.clone()
+        },
+    )
+}
+
+#[test]
+fn typed_git_bodies_match_the_recorded_worker_corpus_under_http_normalization() {
+    let file = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../garcon-contract/tests/cases/common/git-request-validation/cases.jsonl");
+    let mut worker_accepted = 0;
+    let mut worker_refused = 0;
+    let mut normalized_acceptance = 0;
+    let mut edge_validation = 0;
+    for line in std::fs::read_to_string(file).unwrap().lines() {
+        let mut row: Value = garcon_js::json::from_str(line).unwrap();
+        if row["fn"] != "validateGitRequest" {
+            continue;
+        }
+        let method: GitMethod = serde_json::from_value(row["args"][0].clone()).unwrap();
+        if typed_reader(method).is_none() {
+            continue;
+        }
+        expand_repeats([&mut row]).unwrap();
+        let id = &row["id"];
+        let worker = unknown("validateGitRequest", row["args"].get(1))
+            .unwrap()
+            .into_owned();
+        let expected = &row["result"];
+        match validate_git_request(method, &worker) {
+            Ok(()) => {
+                assert_eq!(expected["$"], "undefined", "{id}");
+                worker_accepted += 1;
+            }
+            Err(error) => {
+                assert_eq!(expected["$"], "error", "{id}");
+                assert_eq!(expected["properties"]["status"], error.status, "{id}");
+                assert_eq!(expected["properties"]["code"], error.code.as_str(), "{id}");
+                worker_refused += 1;
+            }
+        }
+        let mut normalized = worker.clone();
+        if method == GitMethod::CreateStash
+            && let Some(fields) = normalized.as_object_mut()
+        {
+            fields
+                .entry("includeUntracked")
+                .or_insert(Value::Bool(false));
+        }
+        let empty_base_ref = method == GitMethod::CreateBranch && worker["baseRef"] == "";
+        if empty_base_ref {
+            normalized.as_object_mut().unwrap().shift_remove("baseRef");
+            normalized_acceptance += 1;
+        }
+        let body = recorded_http_body(worker);
+        let actual = typed(method, &body);
+        if expected["$"] == "undefined" || empty_base_ref {
+            let payload = json!({"method": method, "request": normalized});
+            validate_git_request(method, &payload["request"]).unwrap();
+            let expected: ExecutionGitRequests = serde_json::from_value(payload).unwrap();
+            assert_eq!(actual.unwrap(), ("local".to_owned(), expected), "{id}");
+        } else {
+            let expected = recorded_expected_http_refusal(method, &body, &expected["properties"]);
+            edge_validation += usize::from(expected.1 == "VALIDATION_FAILED");
+            assert_eq!(refusal(actual.unwrap_err()), expected, "{id}");
+        }
+    }
+    assert_eq!(
+        (worker_accepted, worker_refused, normalized_acceptance),
+        (97, 462, 1)
+    );
+    println!(
+        "559 Git corpus rows: {worker_accepted} worker accepts, {worker_refused} worker refusals; {normalized_acceptance} edge normalization acceptance, {edge_validation} HTTP validation refusals"
+    );
 }
 
 #[test]
