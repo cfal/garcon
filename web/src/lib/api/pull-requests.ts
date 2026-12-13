@@ -1,10 +1,12 @@
 import { apiGet, apiPost, withDefaultTimeout, type ApiFetchOptions } from './client.js';
 import { ghApiGet } from './gh.js';
 import { gitDocumentKey, gitProjectQuery, type GitProjectTarget } from './git-client.js';
+import { WorkflowDecodeError } from './workflow-decode-error.js';
 import type { GhRepositoryIdentity, PullRequestDetail as PullRequestDetailWire } from '$shared/gh';
 import { ghOperationTimeoutMs } from '$shared/git-execution';
 import type {
 	ConnectPullRequestRepository,
+	HandoverPullRequestRepository,
 	PullRequestBrowserList,
 	PullRequestConnection,
 	PullRequestConnectionResponse,
@@ -40,6 +42,31 @@ export function connectPullRequestRepository(input: ConnectPullRequestRepository
 	return apiPost<PullRequestConnectionResponse>(`${BROWSER_PATH}/connections`, input, {
 		timeoutMs: 75_000,
 	});
+}
+
+export async function handoverWorkflowRepository(
+	connection: PullRequestConnection,
+): Promise<PullRequestConnection> {
+	const request = {
+		connectionId: connection.id,
+		expectedUpdatedAt: connection.updatedAt,
+		confirm: true,
+	} satisfies HandoverPullRequestRepository;
+	const response = await apiPost<PullRequestConnectionResponse>(`${BROWSER_PATH}/connections/handover`, request);
+	const next = response?.connection;
+	if (
+		!next ||
+		next.id !== connection.id ||
+		next.legacyReview ||
+		next.executorId !== connection.executorId ||
+		next.projectPath !== connection.projectPath ||
+		next.viewerLogin !== connection.viewerLogin ||
+		next.repository?.host !== connection.repository.host ||
+		next.repository?.nameWithOwner !== connection.repository.nameWithOwner
+	) {
+		throw new WorkflowDecodeError('pullRequestConnection.handover');
+	}
+	return next;
 }
 
 export function listConnectedPullRequests(connectionId: string, options?: ApiFetchOptions) {

@@ -56,13 +56,9 @@ import type {
 	WorkflowValidateResponse,
 	WorkflowWorkspaceResult,
 } from '$shared/workflow-types';
+import { WorkflowDecodeError } from './workflow-decode-error.js';
 
-export class WorkflowDecodeError extends Error {
-	constructor(path: string) {
-		super(`Invalid workflow response at ${path}`);
-		this.name = 'WorkflowDecodeError';
-	}
-}
+export { WorkflowDecodeError } from './workflow-decode-error.js';
 
 type Decoder<T> = (value: unknown, path: string) => T;
 

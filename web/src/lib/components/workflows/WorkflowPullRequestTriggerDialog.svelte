@@ -6,8 +6,11 @@
 	import type { PullRequestSummary } from '$shared/gh';
 	import type { WorkflowRun, WorkflowTarget } from '$shared/workflow-types';
 	import { enablePullRequestTrigger, getPullRequestTrigger, pausePullRequestTrigger, previewPullRequestTrigger } from '$lib/api/workflow-pull-request-triggers.js';
-	import { handoverWorkflowRepository } from '$lib/api/workflow-pr-connections.js';
-	import { getPullRequestConnections, listConnectedPullRequests } from '$lib/api/pull-requests.js';
+	import {
+		getPullRequestConnections,
+		handoverWorkflowRepository,
+		listConnectedPullRequests,
+	} from '$lib/api/pull-requests.js';
 	import { isDefiniteWorkflowRejection } from '$lib/workflows/launch/workflow-intent-receipt.svelte.js';
 	import type { WorkflowPreparedRevision } from '$lib/workflows/definitions/workflow-definition-browser.svelte.js';
 	import { compatiblePullRequestInputs, pullRequestRunInputs, suggestedPullRequestInputs, workflowPullRequestInputs } from '$lib/workflows/triggers/workflow-pr-inputs.js';
