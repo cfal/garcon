@@ -97,11 +97,7 @@ pub async fn connect_server(
     let deployment = Deployment::parse(&url)?;
     let id = locked(app.state::<Host>().inner())?.begin(generation, deployment.clone(), name)?;
     if mode == ConnectionMode::SingleWebview {
-        let result = window
-            .navigate(deployment.url().clone())
-            .map_err(|_| "Unable to open the server.".to_string());
-        locked(app.state::<Host>().inner())?.complete_attempt(id)?;
-        return result;
+        return navigate_mobile(window, id);
     }
     #[cfg(desktop)]
     {
@@ -123,13 +119,14 @@ pub fn retry_connection(
     app: tauri::AppHandle,
 ) -> Result<(), String> {
     launcher(&window)?;
+    if connection_mode(std::env::consts::OS) == ConnectionMode::SingleWebview {
+        let next = locked(app.state::<Host>().inner())?.retry_attempt(id)?;
+        return navigate_mobile(window, next);
+    }
     #[cfg(desktop)]
     return crate::loading::retry(&app, id);
     #[cfg(mobile)]
-    {
-        let _ = (id, app);
-        Err("Desktop connections are unavailable.".into())
-    }
+    Err("Server connections are unavailable.".into())
 }
 
 #[tauri::command]
@@ -139,13 +136,13 @@ pub fn cancel_connection(
     app: tauri::AppHandle,
 ) -> Result<(), String> {
     launcher(&window)?;
+    if connection_mode(std::env::consts::OS) == ConnectionMode::SingleWebview {
+        return return_to_launcher(&window, Some(id));
+    }
     #[cfg(desktop)]
     return crate::loading::cancel(&app, id);
     #[cfg(mobile)]
-    {
-        let _ = (id, app);
-        Err("Desktop connections are unavailable.".into())
-    }
+    Err("Server connections are unavailable.".into())
 }
 
 #[tauri::command]
@@ -468,6 +465,108 @@ pub fn install_menu(app: &tauri::AppHandle) -> tauri::Result<()> {
         request_host_chooser(app, source);
     });
     Ok(())
+}
+
+pub fn return_to_launcher(window: &WebviewWindow, expected: Option<u64>) -> Result<(), String> {
+    {
+        let binding = window.state::<Host>();
+        let mut host = locked(binding.inner())?;
+        if let Some(id) = expected.or_else(|| host.mobile_id())
+            && !host.return_mobile(id)
+        {
+            return Err("Connection changed.".into());
+        }
+    }
+    launcher_page(window)
+}
+
+fn show_mobile_failure(window: &WebviewWindow, id: u64, message: &str) -> Result<(), String> {
+    if !locked(window.state::<Host>().inner())?.fail_mobile(id, message) {
+        return Ok(());
+    }
+    if window.url().is_ok_and(|page| {
+        crate::platform::main_navigation_allowed(
+            ConnectionMode::SingleWebview,
+            None,
+            &page,
+            window.app_handle().config().build.dev_url.as_ref(),
+        )
+    }) {
+        window
+            .eval("window.dispatchEvent(new Event('garcon-chooser-update'))")
+            .map_err(|_| "Unable to update the launcher.".into())
+    } else {
+        launcher_page(window)
+    }
+}
+
+fn launcher_page(window: &WebviewWindow) -> Result<(), String> {
+    window
+        .navigate(url::Url::parse("tauri://localhost/index.html").unwrap())
+        .map_err(|_| "Unable to reopen the launcher.".into())
+}
+
+fn navigate_mobile(window: WebviewWindow, id: u64) -> Result<(), String> {
+    let target = locked(window.state::<Host>().inner())?
+        .attempt(id)?
+        .target
+        .url
+        .clone();
+    let _ = window.eval("window.dispatchEvent(new Event('garcon-chooser-update'))");
+    if window.navigate(target).is_err() {
+        return show_mobile_failure(&window, id, "Unable to open the server.");
+    }
+    tauri::async_runtime::spawn(async move {
+        tokio::time::sleep(std::time::Duration::from_secs(30)).await;
+        let _ = show_mobile_failure(&window, id, "Garcon did not become ready.");
+    });
+    Ok(())
+}
+
+pub fn mobile_request(app: &tauri::AppHandle, request: &url::Url) {
+    use crate::switcher::{CHOOSER_REQUEST, READY_REQUEST, RELOAD_REQUEST};
+    let action = match request.as_str() {
+        READY_REQUEST => READY_REQUEST,
+        RELOAD_REQUEST => RELOAD_REQUEST,
+        CHOOSER_REQUEST => CHOOSER_REQUEST,
+        _ => return,
+    };
+    let (id, document) = {
+        let binding = app.state::<Host>();
+        let Ok(host) = binding.lock() else { return };
+        let Some(id) = host.mobile_id() else { return };
+        (
+            id,
+            host.attempt.as_ref().map_or(0, |attempt| attempt.document),
+        )
+    };
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        let Some(window) = app.get_webview_window("main") else {
+            return;
+        };
+        let Ok(page) = window.url() else { return };
+        let binding = app.state::<Host>();
+        let Ok(mut host) = binding.lock() else { return };
+        if !host.allows_navigation(id, &page) {
+            return;
+        }
+        match action {
+            READY_REQUEST => {
+                host.mobile_ready(id, document, &page);
+            }
+            RELOAD_REQUEST => {
+                if let Some(next) = host.reload_mobile(id, page) {
+                    drop(host);
+                    let _ = navigate_mobile(window, next);
+                }
+            }
+            _ => {
+                drop(host);
+                let _ = return_to_launcher(&window, Some(id));
+            }
+        }
+    });
 }
 
 #[cfg(test)]

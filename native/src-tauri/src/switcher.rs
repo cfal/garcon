@@ -176,6 +176,71 @@ impl Switcher {
         Ok(self.start_attempt(target, source))
     }
 
+    pub fn fail_mobile(&mut self, id: u64, message: &str) -> bool {
+        let Some(attempt) = self.attempt_mut(id) else {
+            return false;
+        };
+        if attempt.failure.is_some() {
+            return false;
+        }
+        attempt.failure = Some(message.into());
+        self.windows.remove(&id);
+        true
+    }
+
+    pub fn mobile_id(&self) -> Option<u64> {
+        self.attempt
+            .as_ref()
+            .map(|attempt| attempt.id)
+            .or_else(|| self.windows.keys().next_back().copied())
+    }
+
+    pub fn mobile_document_started(&mut self, page: &url::Url) {
+        if let Some(attempt) = &mut self.attempt
+            && attempt.failure.is_none()
+            && attempt.target.server.deployment.allows(page)
+        {
+            attempt.document_started();
+        }
+    }
+
+    pub fn mobile_ready(&mut self, id: u64, document: u64, page: &url::Url) -> bool {
+        self.attempt(id).is_ok_and(|attempt| {
+            attempt.document > 0
+                && attempt.document == document
+                && attempt.failure.is_none()
+                && attempt.target.server.deployment.allows(page)
+        }) && self.complete_attempt(id).is_ok()
+    }
+
+    pub fn reload_mobile(&mut self, id: u64, page: url::Url) -> Option<u64> {
+        if !self.allows_navigation(id, &page) {
+            return None;
+        }
+        let server = self.windows.get(&id)?.clone();
+        self.return_mobile(id);
+        Some(self.start_attempt(
+            ConnectionTarget {
+                server,
+                url: page,
+                placement: None,
+            },
+            None,
+        ))
+    }
+
+    pub fn return_mobile(&mut self, id: u64) -> bool {
+        if self.cancel_attempt(id).is_ok() {
+            return true;
+        }
+        if self.windows.remove(&id).is_none() {
+            return false;
+        }
+        self.generation += 1;
+        self.chooser_open = true;
+        true
+    }
+
     pub fn complete_attempt(&mut self, id: u64) -> Result<Option<u64>, String> {
         let source = self.attempt(id)?.source;
         self.attempt = None;
@@ -261,6 +326,71 @@ mod tests {
             Switcher::new(ServerSelection::load(directory.join("servers.json"))),
             directory,
         )
+    }
+
+    #[test]
+    fn mobile_recovery_fences_failed_cancelled_and_retired_deployments() {
+        let (mut host, directory) = fixture("mobile");
+        let deployment = Deployment::parse("https://synthetic.test/mount/").unwrap();
+        let page = deployment.url();
+        let first = host.begin(0, deployment.clone(), None).unwrap();
+        assert_eq!(host.attempt(first).unwrap().target.url, *page);
+        assert!(host.fail_mobile(first, "unreachable"));
+        let status = host.choices().unwrap().connection.unwrap();
+        assert!(status.can_retry);
+        assert_eq!(status.message.as_deref(), Some("unreachable"));
+        assert!(host.windows.is_empty());
+        assert!(!host.mobile_ready(first, 1, page));
+        let retry = host.retry_attempt(first).unwrap();
+        assert!(!host.fail_mobile(first, "timeout"));
+        assert!(!host.mobile_ready(first, 1, page));
+        assert!(host.return_mobile(retry));
+        assert!(!host.mobile_ready(retry, 1, page));
+        let next = host
+            .begin(host.generation, deployment.clone(), None)
+            .unwrap();
+        assert!(!host.mobile_ready(next, 0, page));
+        host.mobile_document_started(&page.join("/other/").unwrap());
+        assert_eq!(host.attempt(next).unwrap().document, 0);
+        host.mobile_document_started(page);
+        for outside in ["https://synthetic.test/other/", "https://other.test/mount/"] {
+            assert!(!host.mobile_ready(next, 1, &url::Url::parse(outside).unwrap()));
+        }
+        let redirect = page.join("auth/callback?mode=test#chat").unwrap();
+        host.mobile_document_started(&redirect);
+        assert!(!host.mobile_ready(next, 1, page));
+        assert!(host.mobile_ready(next, 2, &redirect));
+        let reload = host.reload_mobile(next, redirect.clone()).unwrap();
+        assert_eq!(host.attempt(reload).unwrap().target.url, redirect);
+        assert!(!host.mobile_ready(next, 2, &redirect));
+        host.mobile_document_started(&redirect);
+        assert!(host.mobile_ready(reload, 1, &redirect));
+        assert!(!host.fail_mobile(next, "timeout"));
+        assert!(host.return_mobile(reload));
+        assert!(host.windows.is_empty());
+        drop(host);
+        let relaunched = Switcher::new(ServerSelection::load(directory.join("servers.json")));
+        assert_eq!(
+            relaunched.choices().unwrap().last_url.as_deref(),
+            Some(page.as_str())
+        );
+        std::fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn mobile_process_loss_retires_opening_and_ready_pages() {
+        let (mut host, directory) = fixture("mobile-termination");
+        let deployment = Deployment::parse("https://synthetic.test/").unwrap();
+        let id = host.begin(0, deployment.clone(), None).unwrap();
+        host.mobile_document_started(deployment.url());
+        assert!(host.return_mobile(host.mobile_id().unwrap()));
+        assert!(!host.mobile_ready(id, 1, deployment.url()));
+        assert!(host.mobile_id().is_none());
+        open(&mut host, deployment.url().as_str(), None);
+        assert!(host.return_mobile(host.mobile_id().unwrap()));
+        assert!(host.chooser_open && host.windows.is_empty() && host.attempt.is_none());
+        drop(host);
+        std::fs::remove_dir_all(directory).unwrap();
     }
 
     fn open(host: &mut Switcher, url: &str, name: Option<&str>) -> u64 {

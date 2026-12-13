@@ -15,7 +15,14 @@ use tauri::{Manager, WebviewUrl, WebviewWindowBuilder};
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    tauri::Builder::default()
+    let builder = tauri::Builder::default();
+    #[cfg(target_os = "ios")]
+    let builder = builder.on_web_content_process_terminate(|webview| {
+        if let Some(window) = webview.app_handle().get_webview_window("main") {
+            let _ = host::return_to_launcher(&window, None);
+        }
+    });
+    builder
         .invoke_handler(tauri::generate_handler![
             host::server_choices,
             host::connect_server,
@@ -47,24 +54,45 @@ pub fn run() {
             let navigation_app = app.handle().clone();
             let chooser =
                 WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
-                    .title("Garcon")
-                    .inner_size(520.0, 720.0)
-                    .visible(cfg!(mobile))
-                    .disable_drag_drop_handler()
-                    .on_navigation(move |url| {
-                        let host = navigation_app.state::<host::Host>();
-                        let Ok(host) = host.lock() else {
-                            return false;
-                        };
-                        let active = host
-                            .windows
-                            .values()
-                            .next_back()
-                            .map(|window| &window.deployment);
-                        platform::main_navigation_allowed(mode, active, url, dev_url.as_ref())
+                    .title("Garcon");
+            #[cfg(desktop)]
+            let chooser = chooser.inner_size(520.0, 720.0);
+            let chooser = if mode == platform::ConnectionMode::SingleWebview {
+                chooser
+                    .initialization_script(include_str!("../mobile.js"))
+                    .on_page_load(|window, payload| {
+                        if payload.event() == tauri::webview::PageLoadEvent::Started
+                            && let Ok(mut host) = window.state::<host::Host>().lock()
+                        {
+                            host.mobile_document_started(payload.url());
+                        }
                     })
-                    .on_new_window(|_, _| tauri::webview::NewWindowResponse::Deny)
-                    .build()?;
+            } else {
+                chooser
+            };
+            let chooser = chooser
+                .visible(cfg!(mobile))
+                .disable_drag_drop_handler()
+                .on_navigation(move |url| {
+                    if mode == platform::ConnectionMode::SingleWebview
+                        && url.scheme() == "garcon-host"
+                    {
+                        host::mobile_request(&navigation_app, url);
+                        return false;
+                    }
+                    let host = navigation_app.state::<host::Host>();
+                    let Ok(host) = host.lock() else {
+                        return false;
+                    };
+                    let active = host
+                        .windows
+                        .values()
+                        .next_back()
+                        .map(|window| &window.deployment);
+                    platform::main_navigation_allowed(mode, active, url, dev_url.as_ref())
+                })
+                .on_new_window(|_, _| tauri::webview::NewWindowResponse::Deny)
+                .build()?;
             let handle = app.handle().clone();
             chooser.on_window_event(move |event| {
                 #[cfg(desktop)]

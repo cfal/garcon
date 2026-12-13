@@ -1,3 +1,5 @@
+[workspace]
+
 [package]
 name = "garcon-native"
 version = "0.4.2"
@@ -10,8 +12,6 @@ license = "GPL-3.0"
 name = "garcon_native"
 crate-type = ["staticlib", "cdylib", "rlib"]
 
-# A copy of the workspace lint table: this crate is outside the workspace and
-# cannot inherit it, so keep the two in step.
 [lints.clippy]
 allow_attributes = "deny"
 allow_attributes_without_reason = "deny"
@@ -36,7 +36,6 @@ gtk = "=0.18.2"
 webkit2gtk = { version = "=2.0.2", features = ["v2_20"] }
 
 [package.metadata.cargo-machete]
-# build.rs calls it.
 ignored = ["tauri-build"]
 
 [profile.dev]
