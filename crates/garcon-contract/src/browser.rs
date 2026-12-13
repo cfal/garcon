@@ -1174,20 +1174,46 @@ fn frame_data<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<Strin
     Ok(data)
 }
 
-impl BulkServerMessage {
-    pub fn frame(executor_id: &str, watch_id: &str, frame: &BrowserFrame) -> Self {
-        Self::BrowserFrame {
-            watch_id: watch_id.to_owned(),
-            executor_id: executor_id.to_owned(),
+/// Retains the shared JSON body instead of a second copy of the JPEG.
+pub struct EncodedBrowserFrame {
+    pub runtime_id: String,
+    pub seq: u64,
+    body: Vec<u8>,
+}
+
+impl EncodedBrowserFrame {
+    pub fn encode(frame: &BrowserFrame) -> serde_json::Result<Self> {
+        let mut body = Vec::with_capacity(frame.data_base64.len() + 256);
+        serde_json::to_writer(&mut body, frame)?;
+        // BrowserFrame is a nonempty JSON object. The watch envelope supplies the opening brace.
+        body[0] = b',';
+        Ok(Self {
             runtime_id: frame.runtime_id.clone(),
-            tab_id: frame.tab_id.clone(),
             seq: frame.seq,
-            data_base64: frame.data_base64.clone(),
-            width: frame.width,
-            height: frame.height,
-            viewport_width: frame.viewport_width,
-            viewport_height: frame.viewport_height,
+            body,
+        })
+    }
+
+    pub fn for_watch(&self, executor_id: &str, watch_id: &str) -> serde_json::Result<Vec<u8>> {
+        #[derive(Serialize)]
+        #[serde(tag = "type", rename = "browser-frame", rename_all = "camelCase")]
+        struct Envelope<'a> {
+            watch_id: &'a str,
+            executor_id: &'a str,
         }
+
+        let mut payload =
+            Vec::with_capacity(self.body.len() + executor_id.len() + watch_id.len() + 64);
+        serde_json::to_writer(
+            &mut payload,
+            &Envelope {
+                watch_id,
+                executor_id,
+            },
+        )?;
+        payload.pop();
+        payload.extend_from_slice(&self.body);
+        Ok(payload)
     }
 }
 

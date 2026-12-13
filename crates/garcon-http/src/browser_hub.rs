@@ -9,7 +9,7 @@ use garcon_base::subscription::Subscription;
 use garcon_contract::browser::{
     BrowserEvent, BrowserFrame, BrowserHolder, BrowserInputEvent, BrowserInputRequest,
     BrowserMouseAction, BrowserResizeRequest, BrowserStreamClientMessage,
-    BrowserStreamServerMessage, BrowserTabTarget, BrowserWatchRequest,
+    BrowserStreamServerMessage, BrowserTabTarget, BrowserWatchRequest, EncodedBrowserFrame,
 };
 use garcon_contract::browser::{is_valid_browser_id as valid_id, is_valid_frame_base64};
 use garcon_contract::error_codes::ErrorCode;
@@ -123,7 +123,7 @@ struct ExecutorEntry {
 struct WatchDemand {
     frames: Rc<HubSink>,
     attempt: Option<Rc<()>>,
-    latest: Rc<RefCell<Option<BrowserFrame>>>,
+    latest: Rc<RefCell<Option<EncodedBrowserFrame>>>,
     viewers: usize,
     runtime_id: Option<String>,
 }
@@ -180,12 +180,39 @@ struct Resize {
     request: BrowserResizeRequest,
 }
 
-#[derive(Default)]
 struct ResizeQueue {
+    entry: Rc<ExecutorEntry>,
+    readiness: u64,
     pending: RefCell<Option<Resize>>,
 }
 
+impl ResizeQueue {
+    fn retired(&self) -> bool {
+        self.entry.readiness.get() != self.readiness
+    }
+
+    fn fail_retired(&self, socket: &PrimaryPeer, active: Resize) {
+        active.unavailable(socket);
+        if let Some(pending) = self.pending.take() {
+            pending.unavailable(socket);
+        }
+    }
+}
+
 impl Resize {
+    fn unavailable(self, socket: &PrimaryPeer) {
+        self.reply(
+            socket,
+            Err(DomainError::new(
+                ErrorCode::BROWSER_UNAVAILABLE,
+                "The browser primary session is unavailable.",
+                503,
+                true,
+            )
+            .into()),
+        );
+    }
+
     fn superseded(self, socket: &PrimaryPeer) {
         self.reply(
             socket,
@@ -622,7 +649,10 @@ impl BrowserHub {
         {
             return;
         }
-        demand.latest.replace(Some(frame.clone()));
+        let Ok(encoded) = EncodedBrowserFrame::encode(frame) else {
+            return;
+        };
+        demand.latest.replace(Some(encoded));
         for viewer in self.viewers.borrow().values() {
             if viewer
                 .tabs
@@ -836,6 +866,10 @@ impl BrowserHub {
             );
             return;
         }
+        if !self.executors.is_ready(&active.executor_id) {
+            active.unavailable(socket);
+            return;
+        }
         let viewer = self.viewer(socket);
         let key = (
             active.executor_id.clone(),
@@ -844,7 +878,7 @@ impl BrowserHub {
         );
         let queue = {
             let mut queues = viewer.resizes.borrow_mut();
-            queues.retain(|_, entry| entry.strong_count() != 0);
+            queues.retain(|_, queue| queue.upgrade().is_some_and(|queue| !queue.retired()));
             if let Some(queue) = queues.get(&key).and_then(Weak::upgrade) {
                 if let Some(old) = queue.pending.replace(Some(active)) {
                     old.superseded(socket);
@@ -864,7 +898,12 @@ impl BrowserHub {
                 );
                 return;
             }
-            let queue = Rc::new(ResizeQueue::default());
+            let entry = self.entry(&active.executor_id);
+            let queue = Rc::new(ResizeQueue {
+                readiness: entry.readiness.get(),
+                entry,
+                pending: RefCell::default(),
+            });
             queues.insert(key.clone(), Rc::downgrade(&queue));
             queue
         };
@@ -878,6 +917,10 @@ impl BrowserHub {
         loop {
             let service = self.service(&active.executor_id).await;
             if !socket.is_open() || socket.principal_expired() {
+                return;
+            }
+            if queue.retired() {
+                queue.fail_retired(socket, active);
                 return;
             }
             if let Some(next) = queue.pending.take() {
@@ -905,6 +948,10 @@ impl BrowserHub {
                 }
                 Ok(service) => service.resize(active.request.clone()).await,
             };
+            if queue.retired() {
+                queue.fail_retired(socket, active);
+                return;
+            }
             active.reply(socket, result);
             let Some(next) = queue.pending.take() else {
                 return;

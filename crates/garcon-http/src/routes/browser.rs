@@ -5,7 +5,7 @@ use garcon_base::domain_error::DomainError;
 use garcon_contract::browser::{
     BrowserActor, BrowserAgentAutomationResponse, BrowserAgentList, BrowserAgentPolicy,
     BrowserAgentTab, BrowserAgentTabResponse, BrowserAutomateHttpRequest, BrowserAutomationRequest,
-    BrowserAutomationResponse, BrowserCloseHttpRequest, BrowserCloseRequest,
+    BrowserAutomationResponse, BrowserCloseHttpRequest, BrowserCloseRequest, BrowserControlAction,
     BrowserControlHttpRequest, BrowserControlRequest, BrowserDialogHttpRequest,
     BrowserDialogRequest, BrowserHolder, BrowserList, BrowserNavigateHttpRequest,
     BrowserNavigateRequest, BrowserOpenHttpRequest, BrowserOpenRequest, BrowserPolicyDocument,
@@ -18,6 +18,7 @@ use garcon_stores::browser_policy_store::BrowserPolicyStore;
 use http::{Method, StatusCode};
 use serde::de::DeserializeOwned;
 use serde_json::Value;
+use tokio_util::sync::CancellationToken;
 
 use crate::browser_hub::BrowserHub;
 use crate::compose_routes::RouteMap;
@@ -55,12 +56,13 @@ pub fn create_browser_routes(
         let route = Route::new(Default::default(), move |request, url, context| {
             let routes = routes.clone();
             async move {
+                let signal = request.body().cancellation().clone();
                 let body = if matches!(operation, Operation::List | Operation::ReadPolicy) {
                     Value::Null
                 } else {
                     read_json_body(request).await?
                 };
-                match routes.handle(operation, &url, &context, body).await {
+                match routes.handle(operation, &url, &context, body, signal).await {
                     Ok(response) => Ok(response),
                     Err(error) => browser_error_response(&context, error.as_ref()),
                 }
@@ -117,6 +119,7 @@ impl BrowserRoutes {
         url: &url::Url,
         context: &HttpRouteContext,
         body: Value,
+        signal: CancellationToken,
     ) -> Result<RouteResponse, Box<dyn Error>> {
         if context.principal.is_none() {
             return Err(DomainError::new(
@@ -131,9 +134,7 @@ impl BrowserRoutes {
             context.assert_current()?;
             Ok(self.policy.policy())
         };
-        let dispatch = Some(garcon_interface::browser::BrowserCall::Controller(
-            &authority,
-        ));
+        let dispatch = Some(BrowserCall::Controller(&authority));
         match operation {
             Operation::List => {
                 let executor_id = executor_id(
@@ -213,6 +214,13 @@ impl BrowserRoutes {
             }
             Operation::Control => {
                 let request: BrowserControlHttpRequest = decode(body)?;
+                let dispatch = match request.action {
+                    BrowserControlAction::Take => Some(BrowserCall::CancellableController {
+                        check: &authority,
+                        signal,
+                    }),
+                    BrowserControlAction::Release => dispatch,
+                };
                 let service = self.service(&request.executor_id).await?;
                 context.assert_current()?;
                 let mut response = service

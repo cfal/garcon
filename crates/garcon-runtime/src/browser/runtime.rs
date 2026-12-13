@@ -1593,7 +1593,12 @@ impl BrowserRuntime {
             tab.check_agent_holder(epoch)?;
         }
         let url = published_url(&url);
-        match result["errorText"].as_str().filter(|text| !text.is_empty()) {
+        let error = match result["errorText"].as_str() {
+            Some("net::ERR_ABORTED") if result["isDownload"] == true => None,
+            Some("") => None,
+            error => error,
+        };
+        match error {
             Some(text) if actor.is_agent() && text.contains("ERR_BLOCKED_BY_CLIENT") => Err(
                 errors::site_denied("access", &format!("{url} or a page it redirected to")),
             ),

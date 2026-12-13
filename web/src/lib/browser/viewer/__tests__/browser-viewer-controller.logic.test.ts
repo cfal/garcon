@@ -315,6 +315,31 @@ describe('BrowserViewerController', () => {
 		for (const { port } of viewers) expect(port.resizes).toHaveLength(1);
 	});
 
+	it('refits once on regaining resize authority without chasing later viewport broadcasts', () => {
+		vi.useFakeTimers();
+		const { port, controller, options } = setup();
+		const target = { width: 900, height: 500, deviceScaleFactor: 1 };
+		controller.watch();
+		controller.observeSurfaceSize(target.width, target.height);
+		vi.advanceTimersByTime(10);
+		expect(port.result(port.ids[0])).toBe(true);
+		options.tabViewport = port.resizes[0];
+		options.resizeAllowed = false;
+		controller.syncViewport();
+		options.tabViewport = { width: 800, height: 500, deviceScaleFactor: 1 };
+		controller.syncViewport();
+		expect(port.resizes).toHaveLength(1);
+
+		options.resizeAllowed = true;
+		controller.syncViewport();
+		expect(port.resizes).toEqual([target, target]);
+		expect(port.result(port.ids[1])).toBe(true);
+		options.tabViewport = { width: 750, height: 500, deviceScaleFactor: 1 };
+		controller.syncViewport();
+		vi.advanceTimersByTime(15000);
+		expect(port.resizes).toHaveLength(2);
+	});
+
 	it('does not resend a confirmed size on reconnect after another viewer resized', () => {
 		vi.useFakeTimers();
 		const { port, controller, options } = setup();

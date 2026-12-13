@@ -173,6 +173,7 @@ export class BrowserViewerController {
 			!size ||
 			!this.#options.port.streamConnected
 		) {
+			if (!resizeAllowed) this.#resizePending = true;
 			this.#clearAttempt();
 			return;
 		}
