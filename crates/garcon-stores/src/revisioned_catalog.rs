@@ -6,9 +6,9 @@ use std::{
     rc::Rc,
 };
 
+use crate::persistence::{DetachedWrites, Persistence, WriteGuard};
 use garcon_base::{
     json_file_store::{AtomicBytesWriter, AtomicWriteFailure, WriteFileError},
-    persistence::{DetachedWrites, Persistence, WriteGuard},
     reference_retention::ReferenceLease,
 };
 use serde::Serialize;

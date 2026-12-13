@@ -1,6 +1,6 @@
 use std::{cell::RefCell, future::Future, rc::Rc, time::Duration};
 
-use garcon_base::persistence::DetachedWrites;
+use garcon_stores::persistence::DetachedWrites;
 use tokio_util::sync::CancellationToken;
 
 #[derive(Default)]

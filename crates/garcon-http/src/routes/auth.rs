@@ -79,7 +79,7 @@ impl AuthRoutes {
         self.writes.wait().await;
     }
 
-    pub fn persistence(&self) -> garcon_base::persistence::Persistence {
+    pub fn persistence(&self) -> garcon_stores::persistence::Persistence {
         self.service.store.persistence()
     }
 

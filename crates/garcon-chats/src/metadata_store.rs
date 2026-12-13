@@ -23,13 +23,13 @@ use garcon_base::{
     },
     log::{Logger, create_logger},
     panic_containment::{contain_future, defer},
-    persistence::{DetachedWrites, Persistence},
     stored_json::parse_stored_json,
     subscription::Subscription,
 };
 use garcon_contract::{chat_activity::ChatRunOutcome, chat_id::ChatId, chat_types::ChatMessage};
 use garcon_js::{Clock, InvalidTimeValue, SystemClock, to_iso_string, utf16};
 use garcon_ledger::store::LedgerPin;
+use garcon_stores::persistence::{DetachedWrites, Persistence};
 use indexmap::IndexMap;
 use serde::Serialize;
 use tokio::sync::{Mutex, oneshot};

@@ -2,8 +2,8 @@ mod mutations;
 #[cfg(test)]
 mod shutdown_tests;
 
-use garcon_base::persistence::{DetachedWrites, Persistence};
 use garcon_base::reference_retention::{ReferenceLease, RetainReferences};
+use garcon_stores::persistence::{DetachedWrites, Persistence};
 use std::{
     cell::{OnceCell, RefCell},
     collections::{HashMap, HashSet},

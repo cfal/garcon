@@ -1,7 +1,7 @@
 use std::path::Path;
 use std::{collections::HashSet, error::Error, rc::Rc};
 
-use garcon_base::persistence::Persistence;
+use crate::persistence::Persistence;
 use garcon_base::{
     errors::{DiagnosticError, ErrorInput, ErrorMetadata, js_string},
     json_file_store::{AtomicBytesWriter, JsonFileStore, WriteFileError},
