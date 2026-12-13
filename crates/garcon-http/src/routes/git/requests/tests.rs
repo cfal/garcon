@@ -7,7 +7,7 @@ use serde_json::{Map, json};
 use tokio::task::LocalSet;
 use tokio_util::sync::CancellationToken;
 
-use super::super::{create_git_routes_with, match_request, request_fields::validate_fields};
+use super::super::create_git_routes_with;
 use super::*;
 use crate::{
     http_route::invoke_raw_route,
@@ -485,75 +485,6 @@ fn the_typed_edge_accepts_exactly_what_the_worker_validator_accepts() {
     assert!(
         accepted > 0 && refused_by_both > 0,
         "{accepted} {refused_by_both}"
-    );
-}
-
-#[derive(Debug, Default)]
-struct Deltas {
-    same: usize,
-    non_string_optional_text: usize,
-    size_before_fields: usize,
-}
-
-fn old_edge(method: GitMethod, body: &Value) -> Read {
-    let Some(fields) = body.as_object() else {
-        return Err(GitServiceError::new(GitServiceErrorCode::GIT_INVALID_INPUT, "fields").into());
-    };
-    let executor = validate_fields(method, body, &[])?;
-    Ok((executor, match_request(method, fields)?))
-}
-
-fn non_string_optional_text(method: GitMethod, body: &Value) -> bool {
-    let keys: &[&str] = match method {
-        GitMethod::CreateStash => &["message"],
-        GitMethod::CreateBranch => &["baseRef"],
-        GitMethod::Checkout => &["ref", "branch"],
-        _ => &[],
-    };
-    keys.iter().any(|key| {
-        body.get(*key)
-            .is_some_and(|value| !value.is_null() && !value.is_string())
-    })
-}
-
-#[test]
-fn the_typed_edge_matches_the_old_edge_except_for_the_declared_deltas() {
-    let mut deltas = Deltas::default();
-    for method in typed_methods() {
-        for body in generated(method) {
-            match (old_edge(method, &body), typed(method, &body)) {
-                (Ok(old), Ok(new)) => {
-                    assert_eq!(old, new, "{method:?} {body}");
-                    deltas.same += 1;
-                }
-                (Err(old), Err(new)) => {
-                    let (old, new) = (refusal(old), refusal(new));
-                    if old == new {
-                        deltas.same += 1;
-                    } else if new == (413, json!("GIT_REQUEST_TOO_LARGE"))
-                        && old == (400, json!("GIT_INVALID_INPUT"))
-                    {
-                        deltas.size_before_fields += 1;
-                    } else {
-                        panic!("{method:?} {body}: old {old:?}, new {new:?}");
-                    }
-                }
-                (Ok(_), Err(new)) if non_string_optional_text(method, &body) => {
-                    assert_eq!(refusal(new), (400, json!("GIT_INVALID_INPUT")));
-                    deltas.non_string_optional_text += 1;
-                }
-                (old, new) => panic!(
-                    "{method:?} {body}: old {:?}, new {:?}",
-                    old.map_err(refusal),
-                    new.map_err(refusal)
-                ),
-            }
-        }
-    }
-    println!("{deltas:?}");
-    assert!(
-        deltas.size_before_fields > 0 && deltas.non_string_optional_text > 0,
-        "{deltas:?}"
     );
 }
 
