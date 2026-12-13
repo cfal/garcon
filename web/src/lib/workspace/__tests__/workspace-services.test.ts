@@ -16,7 +16,7 @@ import { ExecutorsStore } from '$lib/executors/executors-store.svelte';
 import { localExecutor } from '$lib/executors/__tests__/fixtures';
 import { createNavigationStore } from '$lib/stores/navigation.js';
 import { createNotificationsStore } from '$lib/stores/notifications.svelte.js';
-import type { PrimaryWsConnectionPort } from '$lib/ws/connection.svelte.js';
+import type { PairedConnectionPort } from '$lib/ws/connection.svelte.js';
 import type { ChatListEntry } from '$shared/chat-list';
 import type { ProjectTarget } from '$shared/project-resolution';
 import { fileSurfaceId, type WorkspaceWindowId } from '$lib/workspace/surface-types.js';
@@ -137,11 +137,12 @@ function assembleWorkspaceServices(
 	ghCapability.forExecutor('local').hasChecked = true;
 	ghCapability.forExecutor('local').available = true;
 	const ws = {
+		bulkParent: null,
 		isConnected: false,
 		sendMessage: () => false,
 		addMessageConsumer: () => () => undefined,
 		onConnectionChange: () => () => undefined,
-	} satisfies PrimaryWsConnectionPort;
+	} satisfies PairedConnectionPort;
 	const executors = new ExecutorsStore();
 	executors.applySnapshot([localExecutor]);
 	const services = createWorkspaceServices({

@@ -171,10 +171,15 @@ export class BrowserSurfaceState {
 		return this.#run('control', () => this.#options.tabs.control(this.#options.ref, 'release'));
 	}
 
-	answerDialog(accept: boolean, promptText: string | null = null): Promise<boolean> {
+	answerDialog(
+		dialogId: string,
+		accept: boolean,
+		promptText: string | null = null,
+	): Promise<boolean> {
+		if (this.tab?.dialog?.dialogId !== dialogId) return Promise.resolve(false);
 		const text = accept && this.tab?.dialog?.kind === 'prompt' ? promptText : null;
 		return this.#run('dialog', () =>
-			this.#options.tabs.answerDialog(this.#options.ref, accept, text),
+			this.#options.tabs.answerDialog(this.#options.ref, dialogId, accept, text),
 		);
 	}
 

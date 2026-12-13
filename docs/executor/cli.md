@@ -404,8 +404,22 @@ mean Local. Every forwarded or direct CLI request acts as an agent: the
 controller attaches its site policy and the executor enforces it.
 `/api/v1/browser/policy` and the viewer's watch and input traffic remain
 excluded, so an agent cannot change the policy that governs it. Actions are
-never retried; an oversized or lost reply is an unknown outcome. Protocol
-revision 82 requires matched builds.
+never retried; an oversized or lost reply is an unknown outcome.
+
+The controller projects tab records for both CLI paths to `tabId`, `holder`
+and nullable `dialogId` before serialization, including on release. User-held
+tabs never expose a dialog ID. The executor checks the document and dialog
+origins on agent lists. A mutation reply keeps its ID only when a fresh list
+confirms the same runtime, tab and opening. Unconfirmed IDs are omitted as
+null without failing the mutation. Browser errors preserve their status,
+code and retryability without forwarding page-specific diagnostics.
+Authorized automation results remain separate.
+`browser dialog <tab-id> accept|dismiss --dialog-id <id> [--text <text>]`
+forwards the exact nonblank `dialogId` from `browser tabs --json`. Stale
+IDs fail before dispatch. Preserve `BROWSER_ACTION_PARTIAL` (422,
+`retryable:false`): a page mutation may have occurred, so the CLI warns the
+caller to inspect the tab before retrying. Protocol revision 84 requires
+matched builds.
 
 ## Execution Targeting
 

@@ -11,6 +11,7 @@ use crate::websocket_capacity::Reservation;
 
 use super::{
     BroadcastTopic,
+    bulk::{BulkPair, BulkUpgrade, PARENT_GONE},
     transport::{BroadcastDeflate, BroadcastMessage, PrimaryTransport, SendResult},
 };
 
@@ -20,6 +21,7 @@ const SERVER_SHUTTING_DOWN: BrowserClose = BrowserClose {
 };
 
 pub(crate) struct PrimaryPeer {
+    pub(crate) bulk: BulkPair,
     pub(crate) principal: BrowserPrincipal,
     transport: Rc<dyn PrimaryTransport>,
     reservation: RefCell<Option<Reservation>>,
@@ -54,24 +56,22 @@ impl PrimaryPeer {
         }
         let result = send(self.transport.as_ref());
         if self.transport.buffered_amount() > self.budget {
-            self.retire();
+            self.retire(PARENT_GONE);
             self.transport.terminate();
             return SendResult::Dropped;
         }
         if result == SendResult::Dropped {
-            self.retire();
+            self.retire(PARENT_GONE);
         }
         result
     }
 
-    fn retire(&self) -> bool {
-        self.reservation.borrow_mut().take().is_some()
-    }
-
-    pub(crate) fn has_room_for(&self, bytes: usize) -> bool {
-        let buffered = self.transport.buffered_amount();
-        self.is_open()
-            && (buffered + bytes <= self.budget / 4 || buffered == 0 && bytes <= self.budget / 2)
+    fn retire(&self, close: BrowserClose) -> bool {
+        if self.reservation.borrow_mut().take().is_none() {
+            return false;
+        }
+        self.bulk.retire(close);
+        true
     }
 
     pub(crate) fn principal_expired(&self) -> bool {
@@ -84,7 +84,7 @@ impl PrimaryPeer {
     }
 
     pub(crate) fn close(&self, close: BrowserClose) {
-        if self.retire() {
+        if self.retire(close) {
             self.transport.close(close);
         }
     }
@@ -115,6 +115,7 @@ impl PrimarySocketDelivery {
     ) -> Rc<PrimaryPeer> {
         let id = reservation.id();
         let peer = Rc::new(PrimaryPeer {
+            bulk: BulkPair::default(),
             principal,
             transport,
             reservation: RefCell::new(Some(reservation)),
@@ -131,7 +132,7 @@ impl PrimarySocketDelivery {
 
     pub(crate) fn remove(&self, id: Uuid) -> Option<Rc<PrimaryPeer>> {
         let peer = self.peers.borrow_mut().shift_remove(&id)?;
-        peer.retire();
+        peer.retire(PARENT_GONE);
         Some(peer)
     }
 
@@ -149,7 +150,7 @@ impl PrimarySocketDelivery {
             let Some(close) = reason(&peer.principal) else {
                 return true;
             };
-            if peer.retire() {
+            if peer.retire(close) {
                 retired.push((Rc::clone(peer), close));
             }
             false
@@ -158,6 +159,17 @@ impl PrimarySocketDelivery {
             peer.transport.close(*close);
         }
         retired.len()
+    }
+
+    pub(super) fn consume_ticket(
+        &self,
+        ticket: &str,
+        principal: &BrowserPrincipal,
+    ) -> Option<BulkUpgrade> {
+        self.peers
+            .borrow()
+            .values()
+            .find_map(|peer| peer.consume_ticket(ticket, principal))
     }
 
     pub(crate) fn publish(&self, topic: BroadcastTopic, payload: &Bytes) -> isize {

@@ -1,3 +1,4 @@
+mod bulk;
 mod chat_reload;
 mod chat_session_state;
 mod chat_subscribe;

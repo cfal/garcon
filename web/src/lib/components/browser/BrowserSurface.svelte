@@ -48,7 +48,7 @@
 		port: browserTabs,
 		ref,
 		get inputEnabled() {
-			return surface.tab !== null && surface.tab.holder !== 'agent';
+			return canResize;
 		},
 		get resizeAllowed() {
 			return canResize;
@@ -58,7 +58,13 @@
 		},
 	});
 	const open = $derived(surface.view.kind === 'open');
-	const canResize = $derived(visible && open && surface.tab?.holder !== 'agent');
+	const canResize = $derived(
+		visible &&
+			open &&
+			surface.executorReady &&
+			!surface.isPending('control') &&
+			surface.tab?.holder !== 'agent',
+	);
 	const closeView = $derived(
 		presentation === 'mobile' ? () => void workspace.closeSurface(surfaceId) : undefined,
 	);
@@ -67,7 +73,7 @@
 
 	$effect(() => {
 		if (!visible || !open) return;
-		return viewer.watch();
+		return untrack(() => viewer.watch());
 	});
 
 	$effect(() => {
@@ -107,7 +113,9 @@
 	{#if surface.view.kind === 'open'}
 		{@const current = surface.view.tab}
 		{#if surface.agentInControl}
-			<div class="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-status-info-border bg-status-info px-2 py-1 text-xs text-status-info-foreground">
+			<div
+				class="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-status-info-border bg-status-info px-2 py-1 text-xs text-status-info-foreground"
+			>
 				<span role="status">{m.browser_agent_in_control()}</span>
 				<button
 					bind:this={takeControl}
@@ -122,11 +130,14 @@
 			</div>
 		{/if}
 		{#if current.dialog}
-			<BrowserDialogBanner
-				dialog={current.dialog}
-				busy={surface.agentInControl || surface.isPending('dialog') || !surface.executorReady}
-				onanswer={(accept, promptText) => void surface.answerDialog(accept, promptText)}
-			/>
+			{#key current.dialog.dialogId}
+				<BrowserDialogBanner
+					dialog={current.dialog}
+					busy={surface.agentInControl || surface.exclusiveBusy || !surface.executorReady}
+					onanswer={(dialogId, accept, promptText) =>
+						void surface.answerDialog(dialogId, accept, promptText)}
+				/>
+			{/key}
 		{/if}
 		<BrowserViewport
 			watching={surface.agentInControl}

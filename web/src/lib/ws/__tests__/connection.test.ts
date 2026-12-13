@@ -115,6 +115,28 @@ describe('WsConnection', () => {
 		vi.stubGlobal('WebSocket', originalWebSocket);
 	});
 
+	it('opens a paired socket with primary authentication and discards late tickets before logging', () => {
+		const connection = new WsConnection();
+		connection.onConnectionChange((online) => {
+			if (online) connection.sendMessage({ type: 'bulk-ticket-request', requestId: 'first' });
+		});
+		connection.connect('token');
+		const primary = mockSockets[0];
+		primary.open();
+		expect(lastSentPayload(primary)).toEqual({ type: 'bulk-ticket-request', requestId: 'first' });
+		const parent = connection.bulkParent!;
+		parent.open('test');
+		expect(mockSockets[1].url).toBe(`${primary.url.split('?')[0]}/bulk`);
+		expect(mockSockets[1].protocols).toEqual([
+			...(primary.protocols as string[]),
+			'garcon-bulk.test',
+		]);
+		primary.message({ type: 'bulk-ticket', requestId: 'first', ticket: 'test' });
+		expect(connection.messages).toEqual([]);
+		connection.disconnect();
+		expect(parent.isCurrent()).toBe(false);
+	});
+
 	it('bounds a stalled drain without dropping pushes or corrupting its next read', () => {
 		const warning = vi.spyOn(console, 'warn').mockImplementation(() => {});
 		const ws = new WsConnection();
@@ -161,7 +183,9 @@ describe('WsConnection', () => {
 			expect(request).not.toHaveProperty('connectionStartedAt');
 			mockSockets[0].message({ type: 'reply-test', clientRequestId: request.clientRequestId });
 			await reply;
-			expect(consume).toHaveBeenLastCalledWith(expect.objectContaining({ type: 'reply-test' }), { connectionStartedAt: 10 });
+			expect(consume).toHaveBeenLastCalledWith(expect.objectContaining({ type: 'reply-test' }), {
+				connectionStartedAt: 10,
+			});
 
 			clock.mockReturnValue(30);
 			connection.connect('token');
@@ -1400,7 +1424,10 @@ describe('WsConnection', () => {
 			connection.resumeForAuth('token');
 			await vi.advanceTimersByTimeAsync(30_000);
 			expect(mockSockets).toHaveLength(1);
-			expect(connection.connectionStatus).toMatchObject({ phase: 'idle', reason: 'workspace-inactive' });
+			expect(connection.connectionStatus).toMatchObject({
+				phase: 'idle',
+				reason: 'workspace-inactive',
+			});
 			connection.connect('token');
 			expect(mockSockets).toHaveLength(2);
 		} finally {

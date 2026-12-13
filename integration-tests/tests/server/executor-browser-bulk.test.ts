@@ -1,9 +1,9 @@
 import { expect, test } from 'bun:test';
 import type { BrowserCloseResponse, BrowserTabResponse } from '../../../contract/browser.js';
+import { BrowserBulk } from '../../support/browser-bulk.js';
 import { browserEnvironment, browserEvent, browserExecutablePath } from '../../support/browser-fixture.js';
 import { controllerToWorkerDirection, withBulkFixture } from '../../support/executor-bulk-fixture.js';
 import { remoteLaneBackends } from '../../support/execution-backend.js';
-import type { GarconTestClient } from '../../support/garcon-client.js';
 import { rejectionOf } from '../../support/promise-assertions.js';
 
 const ANIMATED = `<!doctype html><html><head><title>Animated</title></head><body style="margin:0">
@@ -38,7 +38,8 @@ function serveFixture() {
 }
 
 async function receiveFrames(
-  client: GarconTestClient,
+  child: BrowserBulk,
+  watchId: string,
   target: { executorId: string; tabId: string },
   count: number,
   afterSeq: number,
@@ -47,12 +48,13 @@ async function receiveFrames(
   let lastSeq = afterSeq;
   let bytes = 0;
   for (let received = 0; received < count; received++) {
-    const frame = await client.waitForEvent(browserEvent('browser-frame', message =>
-      message.executorId === target.executorId && message.tabId === target.tabId && message.seq > lastSeq),
-    `browser frame after ${lastSeq}`, { afterIndex: 0, timeoutMs });
+    const frame = await child.next(watchId, timeoutMs);
+    expect(frame.tabId).toBe(target.tabId);
+    expect(frame.executorId).toBe(target.executorId);
+    expect(frame.seq).toBeGreaterThan(lastSeq);
     lastSeq = frame.seq;
     bytes += frame.dataBase64.length;
-    client.sendBrowser({ type: 'browser-frame-ack', ...target, seq: frame.seq });
+    child.ack(frame);
   }
   return { lastSeq, bytes };
 }
@@ -99,12 +101,14 @@ for (const backend of remoteLaneBackends()) {
         bulk.disconnect();
         await reconnect;
         const afterIndex = client.markEvents();
-        client.sendBrowser({ type: 'browser-watch', ...target, runtimeId: opened.runtimeId });
+        const child = await BrowserBulk.connect(client);
+        const watchId = crypto.randomUUID();
+        client.sendBrowser({ type: 'browser-watch', watchId, ...target, runtimeId: opened.runtimeId });
         const error = await client.waitForEvent(browserEvent('browser-error', message => message.tabId === target.tabId),
           'watch timeout', { afterIndex, timeoutMs: 50_000 });
         expect(error.message).toContain('did not reconnect in time');
         proxy.releaseConnections();
-        await receiveFrames(client, target, 1, 0, 30_000);
+        await receiveFrames(child, watchId, target, 1, 0, 30_000);
         expect(primary.connected).toBe(true);
         await client.delete<BrowserCloseResponse>('/api/v1/browser/tabs', target);
       }, { serverEnvironment: browserEnvironment() });
@@ -123,12 +127,14 @@ for (const backend of remoteLaneBackends()) {
         const fromWorker = controllerToWorkerDirection(backend) === 'toTarget' ? 'fromTarget' : 'toTarget';
         const opened = await client.post<BrowserTabResponse>('/api/v1/browser/tabs', { executorId, url: `${origin}/` });
         const target = { executorId, tabId: opened.tab.tabId };
-        client.sendBrowser({ type: 'browser-watch', ...target, runtimeId: opened.runtimeId });
-        let { lastSeq } = await receiveFrames(client, target, 1, 0);
+        const child = await BrowserBulk.connect(client);
+        const watchId = crypto.randomUUID();
+        client.sendBrowser({ type: 'browser-watch', watchId, ...target, runtimeId: opened.runtimeId });
+        let { lastSeq } = await receiveFrames(child, watchId, target, 1, 0);
 
         const primaryBefore = primary.received[fromWorker];
         const bulkBefore = bulk.received[fromWorker];
-        const streamed = await receiveFrames(client, target, 20, lastSeq);
+        const streamed = await receiveFrames(child, watchId, target, 20, lastSeq);
         lastSeq = streamed.lastSeq;
         const primaryBytes = primary.received[fromWorker] - primaryBefore;
         const bulkBytes = bulk.received[fromWorker] - bulkBefore;
@@ -153,16 +159,16 @@ for (const backend of remoteLaneBackends()) {
         });
         expect(primary.connected).toBe(true);
         bulk.restore();
-        lastSeq = (await receiveFrames(client, target, 3, lastSeq)).lastSeq;
+        lastSeq = (await receiveFrames(child, watchId, target, 3, lastSeq)).lastSeq;
 
         const stale = await fixture.connectObserver('stale-viewer');
         const afterIndex = stale.markEvents();
-        stale.sendBrowser({ type: 'browser-watch', ...target, runtimeId: 'stale-runtime' });
+        stale.sendBrowser({ type: 'browser-watch', watchId: crypto.randomUUID(), ...target, runtimeId: 'stale-runtime' });
         const error = await stale.waitForEvent(browserEvent('browser-error', message => message.tabId === target.tabId),
           'reject stale viewer', { afterIndex });
         expect(error.code).toBe('BROWSER_RUNTIME_CHANGED');
         bulk.disconnect();
-        await receiveFrames(client, target, 3, lastSeq, 30_000);
+        await receiveFrames(child, watchId, target, 3, lastSeq, 30_000);
         expect(primary.connected).toBe(true);
 
         await client.post('/api/v1/browser/tabs/control', { ...target, action: 'release' });

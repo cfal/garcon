@@ -238,10 +238,57 @@ async fn live_primary_delivers_terminal_and_producer_frames_but_retired_rpc_cann
 }
 
 #[tokio::test(start_paused = true)]
+async fn metadata_offer_refusal_preserves_primary() {
+    struct Blocked(Cell<bool>);
+    impl SessionSocket for Blocked {
+        fn can_send(&self, _: usize) -> bool {
+            !self.0.get()
+        }
+        fn send(&self, _: String) -> Result<(), SessionError> {
+            Ok(())
+        }
+        fn close(&self) {}
+    }
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let transport = SessionTransport::new(
+                "session".into(),
+                "peer".into(),
+                Rc::new(|_| {}),
+                SessionTransportOptions::default(),
+            )
+            .unwrap();
+            let socket = Rc::new(Blocked(Cell::new(true)));
+            let _attachment = transport.attach(socket.clone()).unwrap();
+            let rpc = ExecutorRpc::new(transport.clone(), Default::default());
+            let event = BrowserNotification {
+                event: garcon_contract::browser::BrowserEvent::TabClosed {
+                    runtime_id: "runtime".into(),
+                    tab_id: "tab".into(),
+                    reason: garcon_contract::browser::BrowserCloseReason::Closed,
+                },
+            };
+            for _ in 0..1024 {
+                assert!(!rpc.offer_browser_metadata(&event));
+            }
+            assert_eq!(transport.channel.queued_frames(), 0);
+            rpc.publish_browser_event(&event);
+            assert_eq!(transport.channel.queued_frames(), 1);
+            assert!(transport.connected());
+            assert!(transport.channel.failure().is_none());
+            socket.0.set(false);
+            assert!(rpc.offer_browser_metadata(&event));
+            transport.close(None);
+        })
+        .await;
+}
+
+#[tokio::test(start_paused = true)]
 async fn browser_frames_are_offered_only_on_bulk() {
     tokio::task::LocalSet::new()
         .run_until(async {
             let frame = |seq| crate::browser_protocol::BrowserFrameNotification {
+                stream_id: "s".repeat(128),
                 frame: garcon_contract::browser::BrowserFrame {
                     runtime_id: "runtime".into(),
                     tab_id: "tab".into(),
@@ -266,6 +313,16 @@ async fn browser_frames_are_offered_only_on_bulk() {
             }));
             assert!(bulk_worker.offer_browser_frame(&frame(1)));
             assert_eq!(next_notification(&mut heard).await, "1");
+            let mut largest = frame(9_007_199_254_740_991);
+            largest.frame.data_base64 =
+                "A".repeat(garcon_contract::browser::BROWSER_MAX_FRAME_BASE64_BYTES);
+            largest.frame.runtime_id = "a".repeat(128);
+            largest.frame.tab_id = "b".repeat(128);
+            assert!(bulk_worker.offer_browser_frame(&largest));
+            assert_eq!(
+                next_notification(&mut heard).await,
+                largest.frame.seq.to_string()
+            );
 
             let (primary_controller, primary_worker) = pair(
                 "primary-frames",

@@ -1,4 +1,6 @@
-import type { BrowserFrameMessage, BrowserInputEvent, BrowserViewport } from '$shared/browser';
+import type { BrowserInputEvent, BrowserViewport } from '$shared/browser';
+import type { ViewerFrame, ResizeResult } from '$lib/ws/browser-transport.svelte.js';
+import { createRandomId } from '$lib/utils/random-id';
 import type { BrowserViewerPort } from '$lib/browser/tabs/browser-tab-registry.svelte.js';
 import type { BrowserTabRef } from '$lib/browser/tabs/browser-tab-reference.js';
 import {
@@ -91,7 +93,7 @@ export class BrowserViewerController {
 	readonly #pressedButtons = new Set<number>();
 	#renderer: BrowserFrameRenderer | null = null;
 	#decoding = false;
-	#pendingFrame: BrowserFrameMessage | null = null;
+	#pendingFrame: ViewerFrame | null = null;
 	#pendingMove: BrowserInputEvent | null = null;
 	#cancelMoveFlush: (() => void) | null = null;
 	#touch: {
@@ -104,6 +106,12 @@ export class BrowserViewerController {
 	} | null = null;
 	#surfaceSize: { width: number; height: number } | null = null;
 	#resizePending = true;
+	#viewportUncertain = false;
+	#interrupted: BrowserViewport | null = null;
+	#reconnectViewport: BrowserViewport | null = null;
+	#attempt: { id: string; viewport: BrowserViewport } | null = null;
+	#deadline: ReturnType<typeof setTimeout> | null = null;
+	#retryDelay = 250;
 	#resizeTimer: ReturnType<typeof setTimeout> | null = null;
 	#watching = false;
 	#destroyed = false;
@@ -121,13 +129,25 @@ export class BrowserViewerController {
 
 	watch(): () => void {
 		if (this.#destroyed) return () => {};
-		const detach = this.#options.port.attachViewer(this.#options.ref, (frame) =>
-			this.#receiveFrame(frame),
+		const detach = this.#options.port.attachViewer(
+			this.#options.ref,
+			(frame) => this.#receiveFrame(frame),
+			(result) => this.#resizeResult(result),
+			(viewport) => {
+				const interrupted = this.#reconnectViewport;
+				this.#reconnectViewport = null;
+				if (!interrupted || !sameViewport(interrupted, viewport)) return;
+				this.#resizePending = true;
+				this.syncViewport();
+			},
 		);
 		this.#watching = true;
+		this.syncViewport();
 		return () => {
 			detach();
 			this.#watching = false;
+			this.#clearAttempt();
+			this.#pendingFrame?.consume();
 			this.#pendingFrame = null;
 		};
 	}
@@ -143,19 +163,94 @@ export class BrowserViewerController {
 	}
 
 	syncViewport(): void {
-		if (!this.#options.resizeAllowed) this.#resizePending = true;
-		if (!this.#resizePending) return;
 		const { resizeAllowed, tabViewport } = this.#options;
 		const size = this.#surfaceSize;
-		if (this.#destroyed || !resizeAllowed || !tabViewport || !size) return;
+		if (
+			this.#destroyed ||
+			!this.#watching ||
+			!resizeAllowed ||
+			!tabViewport ||
+			!size ||
+			!this.#options.port.streamConnected
+		) {
+			this.#clearAttempt();
+			return;
+		}
+		if (!this.#resizePending || this.#deadline) return;
 		const target = viewportForSurface(
 			size.width,
 			size.height,
 			this.#options.devicePixelRatio?.() ?? globalThis.devicePixelRatio ?? 1,
 		);
-		this.#resizePending = false;
-		if (target && !sameViewport(target, tabViewport))
-			this.#resizePending = !this.#options.port.resize(this.#options.ref, target);
+		if (!target || (!this.#viewportUncertain && sameViewport(target, tabViewport))) {
+			this.#resizePending = false;
+			return;
+		}
+		const id = createRandomId();
+		this.#attempt = { id, viewport: target };
+		if (this.#options.port.resize(this.#options.ref, target, id)) {
+			this.#viewportUncertain = true;
+			this.#deadline = setTimeout(() => this.#retryResize(), 5000);
+		} else this.#retryResize();
+	}
+
+	#clearAttempt(): void {
+		if (this.#attempt) this.#interrupted = this.#attempt.viewport;
+		if (this.#deadline) clearTimeout(this.#deadline);
+		this.#deadline = null;
+		this.#attempt = null;
+	}
+
+	#retryResize(): void {
+		this.#clearAttempt();
+		this.#deadline = setTimeout(() => {
+			this.#deadline = null;
+			this.syncViewport();
+		}, this.#retryDelay);
+		this.#retryDelay = Math.min(5000, this.#retryDelay * 2);
+	}
+
+	#resizeResult(result: ResizeResult | null): boolean {
+		if (this.#destroyed || !this.#watching) return false;
+		if (!result) {
+			this.#clearAttempt();
+			this.#reconnectViewport = this.#interrupted;
+			this.#interrupted = null;
+			if (this.#resizePending) this.syncViewport();
+			return false;
+		}
+		if (!this.#resizePending) return false;
+		const { ref } = this.#options;
+		if (
+			result.resizeId !== this.#attempt?.id ||
+			result.executorId !== ref.executorId ||
+			result.tabId !== ref.tabId ||
+			result.runtimeId !== ref.runtimeId
+		)
+			return false;
+		const size = this.#surfaceSize;
+		const desired =
+			size &&
+			viewportForSurface(
+				size.width,
+				size.height,
+				this.#options.devicePixelRatio?.() ?? globalThis.devicePixelRatio ?? 1,
+			);
+		const superseded = desired && !sameViewport(this.#attempt.viewport, desired);
+		if (!result.ok || (this.#reconnectViewport && sameViewport(this.#reconnectViewport, this.#attempt.viewport)))
+			this.#reconnectViewport = null;
+		this.#interrupted = null;
+		this.#attempt = null;
+		this.#clearAttempt();
+		if (!result.ok && result.retryable) {
+			this.#retryResize();
+			return true;
+		}
+		this.#viewportUncertain = Boolean(superseded);
+		this.#retryDelay = 250;
+		this.#resizePending = Boolean(superseded);
+		if (superseded) this.syncViewport();
+		return !superseded;
 	}
 
 	pointerDown(pointer: BrowserPointerState, box: ViewerBox): void {
@@ -292,6 +387,8 @@ export class BrowserViewerController {
 
 	destroy(): void {
 		this.#destroyed = true;
+		this.#clearAttempt();
+		this.#pendingFrame?.consume();
 		this.#cancelMoveFlush?.();
 		this.#cancelMoveFlush = null;
 		if (this.#resizeTimer) clearTimeout(this.#resizeTimer);
@@ -312,19 +409,20 @@ export class BrowserViewerController {
 		return this.#options.port.sendInput(this.#options.ref, input);
 	}
 
-	#receiveFrame(frame: BrowserFrameMessage): void {
-		if (this.#destroyed) return;
+	#receiveFrame(frame: ViewerFrame): void {
+		if (this.#destroyed || !frame.isCurrent()) return frame.consume();
 		if (this.#resizePending && !this.#resizeTimer) this.syncViewport();
 		if (this.#decoding) {
+			this.#pendingFrame?.consume();
 			this.#pendingFrame = frame;
 			return;
 		}
 		void this.#drawFrames(frame);
 	}
 
-	async #drawFrames(first: BrowserFrameMessage): Promise<void> {
+	async #drawFrames(first: ViewerFrame): Promise<void> {
 		this.#decoding = true;
-		let frame: BrowserFrameMessage | null = first;
+		let frame: ViewerFrame | null = first;
 		try {
 			while (frame && !this.#destroyed) {
 				await this.#drawFrame(frame);
@@ -336,11 +434,12 @@ export class BrowserViewerController {
 		}
 	}
 
-	async #drawFrame(frame: BrowserFrameMessage): Promise<void> {
+	async #drawFrame(frame: ViewerFrame): Promise<void> {
 		try {
+			if (!frame.isCurrent()) return;
 			const image = await (this.#options.decodeFrame ?? decodeJpegFrame)(frame.dataBase64);
 			try {
-				if (!this.#destroyed && this.#renderer) {
+				if (!this.#destroyed && this.#watching && frame.isCurrent() && this.#renderer) {
 					this.#renderer.draw(image);
 					this.page = { width: frame.viewportWidth, height: frame.viewportHeight };
 					this.hasFrame = true;
@@ -348,10 +447,10 @@ export class BrowserViewerController {
 			} finally {
 				image.close();
 			}
-		} catch (error) {
-			console.warn('Failed to draw a browser frame', error);
+		} catch {
+			console.warn('Failed to draw a browser frame');
+		} finally {
+			frame.consume();
 		}
-		if (this.#watching && !this.#destroyed)
-			this.#options.port.ackFrame(this.#options.ref, frame.seq);
 	}
 }

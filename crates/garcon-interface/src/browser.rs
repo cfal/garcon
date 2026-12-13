@@ -18,9 +18,16 @@ pub enum BrowserCall<'a> {
 pub trait BrowserEventSink {
     fn connection_id(&self) -> &str;
     fn send_event(&self, event: &BrowserEvent);
+    fn offer_metadata(&self, event: &BrowserEvent) -> bool {
+        self.send_event(event);
+        true
+    }
 }
 
 pub trait BrowserFrameSink {
+    fn stream_id(&self) -> &str {
+        self.route_id()
+    }
     fn route_id(&self) -> &str;
     fn offer_frame(&self, frame: &BrowserFrame) -> bool;
 }

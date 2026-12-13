@@ -39,7 +39,11 @@ const WEBSOCKET_KEY_DECODER: GeneralPurpose = GeneralPurpose::new(
 );
 
 impl BrowserSockets {
-    pub(crate) async fn upgrade(self: &Rc<Self>, mut request: HttpRequest) -> RouteResult {
+    pub(crate) async fn upgrade(
+        self: &Rc<Self>,
+        mut request: HttpRequest,
+        target: UpgradeTarget<'_>,
+    ) -> RouteResult {
         if self.options.shutting_down.get() {
             return Ok(shutting_down());
         }
@@ -62,7 +66,13 @@ impl BrowserSockets {
                 "Unauthorized",
             ));
         };
-        let reservation = match self.admission.try_reserve(Uuid::new_v4()) {
+        let bulk = target == UpgradeTarget::Bulk;
+        let admission = if bulk {
+            &self.bulk_admission
+        } else {
+            &self.admission
+        };
+        let reservation = match admission.try_reserve(Uuid::new_v4()) {
             Ok(reservation) => reservation,
             Err(error) => {
                 return Ok(text_response(
@@ -72,7 +82,7 @@ impl BrowserSockets {
                 ));
             }
         };
-        let handshake = match browser_handshake(&request) {
+        let mut handshake = match browser_handshake(&request) {
             Ok(handshake) => handshake,
             Err(InvalidUpgrade::InvalidRequest) => {
                 return Ok(text_response(
@@ -93,6 +103,23 @@ impl BrowserSockets {
                 return Ok(response);
             }
         };
+        if bulk {
+            if self.auth.rejection(&principal).is_some() {
+                return Ok(text_response(
+                    method,
+                    StatusCode::UNAUTHORIZED,
+                    "Unauthorized",
+                ));
+            }
+            let Some(parent) = bulk_ticket(&request)
+                .and_then(|ticket| self.delivery.consume_ticket(&ticket, &principal))
+            else {
+                return Ok(text_response(method, StatusCode::FORBIDDEN, "Forbidden"));
+            };
+            handshake.deflate = false;
+            self.begin_bulk(hyper::upgrade::on(&mut request), reservation, parent);
+            return Ok(handshake.response());
+        }
         self.begin_upgrade(
             hyper::upgrade::on(&mut request),
             handshake.deflate,
@@ -101,6 +128,20 @@ impl BrowserSockets {
         );
         Ok(handshake.response())
     }
+}
+
+fn bulk_ticket<B>(request: &Request<B>) -> Option<String> {
+    use garcon_contract::ws_auth::{GARCON_WS_PROTOCOL, parse_web_socket_protocol_header};
+    let offered = fetch_header_value(request.headers(), &SEC_WEBSOCKET_PROTOCOL)?;
+    let protocols = parse_web_socket_protocol_header(Some(&offered));
+    if !protocols.contains(&GARCON_WS_PROTOCOL) {
+        return None;
+    }
+    let mut tickets = protocols
+        .iter()
+        .filter_map(|protocol| protocol.strip_prefix("garcon-bulk."));
+    let ticket = tickets.next()?;
+    tickets.next().is_none().then(|| ticket.to_owned())
 }
 
 type InboundLink = dyn Fn(&str) -> Option<Rc<WebSocketLink>>;
@@ -139,6 +180,7 @@ impl ExecutorSockets {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum UpgradeTarget<'a> {
     Browser,
+    Bulk,
     Executor(&'a str),
 }
 
@@ -153,6 +195,9 @@ pub(crate) fn upgrade_target<'a, B>(
     }
     if path == "/ws" {
         return Some(UpgradeTarget::Browser);
+    }
+    if path == "/ws/bulk" {
+        return Some(UpgradeTarget::Bulk);
     }
     let id = path.strip_prefix("/executor/")?;
     (!id.is_empty()

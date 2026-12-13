@@ -891,6 +891,13 @@ fn validate_operation(
     {
         return Err(invalid());
     }
+    if method == "POST /api/v1/browser/tabs/dialog"
+        && body["dialogId"].as_str().is_none_or(|id| {
+            !garcon_contract::browser::is_valid_browser_id(id) || id.trim().is_empty()
+        })
+    {
+        return Err(invalid());
+    }
     if method.contains("/api/v1/executors") && !query.is_empty()
         || method == "DELETE /api/v1/executors/:executorId" && !body.is_null()
     {
@@ -1145,7 +1152,24 @@ mod tests {
             "POST /api/v1/browser/tabs/dialog",
             "POST /api/v1/browser/tabs/automate",
         ] {
-            let body = json!({"executorId": remote, "tabId": "tab"});
+            let mut body = json!({"executorId": remote, "tabId": "tab"});
+            if operation == "POST /api/v1/browser/tabs/dialog" {
+                assert!(request(operation, json!([]), body.clone()).is_err());
+                for invalid in [
+                    Value::Null,
+                    json!(42),
+                    json!(""),
+                    json!("  "),
+                    json!("x".repeat(129)),
+                ] {
+                    body["dialogId"] = invalid;
+                    assert!(request(operation, json!([]), body.clone()).is_err());
+                }
+                body["dialogId"] = json!("Exact-ID");
+                body["accept"] = json!(false);
+                let parsed = request(operation, json!([]), body.clone()).unwrap();
+                assert_eq!(json!(parsed.http.body), body);
+            }
             assert!(
                 request(operation, json!([]), body.clone()).is_ok(),
                 "{operation}"

@@ -271,9 +271,10 @@ impl RemoteExecutorClient {
         let endpoint = connection.on_endpoint(Rc::new(move |endpoint| {
             if endpoint.transport.lane == RpcLane::Bulk {
                 let browser = browser.clone();
+                let source = Rc::downgrade(&endpoint);
                 endpoint.set_browser_frame_handler(Rc::new(move |notification| {
-                    if let Some(browser) = browser.upgrade() {
-                        browser.receive_frame(notification);
+                    if let (Some(browser), Some(source)) = (browser.upgrade(), source.upgrade()) {
+                        browser.receive_frame(notification, &source);
                     }
                     Ok(())
                 }));
