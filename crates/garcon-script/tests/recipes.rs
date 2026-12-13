@@ -294,17 +294,18 @@ fn fake_host(call: &ScriptCall) -> (ScriptCallResult, Value) {
             (ScriptCallResult::ListChats(serde_json::from_value(page.0).unwrap()), page.1)
         }
         ScriptCall::SearchTranscripts(request) => {
-            let page = page(request.limit, request.offset);
+            let (mut wire_page, python_page) = page(request.limit, request.offset);
+            wire_page["page"]["nextOffset"] = Value::Null;
             let wire = json!({
                 "query":request.query,"mode":"page","snippetLimit":request.snippet_limit,
-                "results":[],"page":page.0["page"],
+                "results":[],"page":wire_page["page"],
                 "index":{"indexedChatCount":1,"pendingChatCount":0,"failedChatCount":0,
                     "unindexedChatCount":0,"unsupportedChatCount":0,"resultsTruncated":false,
                     "failedChats":[],"failedChatsOmittedCount":0},
                 "removedStaleResultCount":0
             });
             let python = json!({
-                "query":request.query,"results":[],"page":page.1["page"],
+                "query":request.query,"results":[],"page":python_page["page"],
                 "index":{"indexed_chat_count":1,"pending_chat_count":0,"failed_chat_count":0,
                     "unindexed_chat_count":0,"unsupported_chat_count":0,"results_truncated":false,
                     "failed_chats":[],"failed_chats_omitted_count":0},

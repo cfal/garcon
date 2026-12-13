@@ -71,7 +71,7 @@ fn search_uses_the_shared_request_and_returns_ranked_results_and_coverage_only()
         "kind":"search_transcripts","query":"needle","mode":"page","snippetLimit":1,
         "results":[{
             "chatId":"1700000000000001","transcriptViewId":"scope-1","score":2,
-            "matchedMessageCount":3,"snippets":[{"ordinal":4,"role":"assistant","text":"Synthetic needle"}]
+            "matchedMessageCount":3,"snippets":[{"ordinal":4,"role":"assistant","timestamp":null,"text":"Synthetic needle"}]
         }],
         "page":{"offset":0,"limit":5,"total":1,"hasMore":false,"nextOffset":null},
         "index":{
