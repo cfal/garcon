@@ -29,7 +29,7 @@ use tokio::{
 use tokio_util::sync::CancellationToken;
 
 use crate::{
-    claude_cli::ClaudeCli,
+    cli::ClaudeCli,
     cli_process_transport::{
         ClaudeProcessOptions, ClaudeProcessSignal, ClaudeSubprocess, override_subprocess_spawn,
     },
