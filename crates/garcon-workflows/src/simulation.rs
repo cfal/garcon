@@ -3,13 +3,11 @@ use std::collections::BTreeMap;
 use garcon_contract::workflows::{
     WorkflowChoice, WorkflowOperationKind, WorkflowOperationStatus, WorkflowPendingFixture,
     WorkflowSimulateRequest, WorkflowSimulateResponse, WorkflowSimulationKind,
-    WorkflowSimulationStatus, WorkflowUnusedFixture,
+    WorkflowSimulationStatus, WorkflowUnusedFixture, workflow_json_digest,
 };
 use serde_json::json;
 
-use crate::bundle::{Bundle, bundle_digest};
-use crate::canonical::digest_of;
-use crate::data::record_value;
+use crate::bundle::Bundle;
 use crate::diagnostics::{DiagnosticCode, error, warning};
 use crate::engine::Engine;
 use crate::identity::Domain;
@@ -42,9 +40,9 @@ pub fn simulation_status(status: EvaluationStatus) -> WorkflowSimulationStatus {
 pub fn scenario_digest(request: &WorkflowSimulateRequest) -> String {
     let scenario = serde_json::to_value(&request.scenario).unwrap_or_default();
     let limits = serde_json::to_value(&request.limits).unwrap_or_default();
-    digest_of(&json!({
+    workflow_json_digest(json!({
         "semantics": request.bundle.semantics_version.as_str(),
-        "inputs": record_value(&request.inputs),
+        "inputs": request.inputs,
         "scenario": scenario,
         "limits": limits,
     }))
@@ -52,12 +50,11 @@ pub fn scenario_digest(request: &WorkflowSimulateRequest) -> String {
 
 pub fn run_simulation(request: &WorkflowSimulateRequest, interrupt: &Interrupt) -> SimulationRun {
     let limits = Limits::with_max_operations(request.limits.max_operations);
-    let digest = bundle_digest(&request.bundle);
     let mut unused = Vec::new();
     let mut prefix = ReplayPrefix::default();
     let evaluation = match Bundle::capture(&request.bundle, &limits) {
         Err(rejected) => Evaluation {
-            bundle_digest: digest.clone(),
+            bundle_digest: rejected.digest,
             program: None,
             status: EvaluationStatus::Invalid,
             operations: Vec::new(),
@@ -67,7 +64,7 @@ pub fn run_simulation(request: &WorkflowSimulateRequest, interrupt: &Interrupt) 
             result: None,
         },
         Ok(bundle) => match Engine::load(&bundle, Domain::Simulation, &limits, interrupt) {
-            Err(halt) => halt.into_evaluation(&digest),
+            Err(halt) => halt.into_evaluation(bundle.digest()),
             Ok(mut engine) => {
                 if request.scenario.len() > limits.max_fixtures {
                     let mut evaluation = engine.finish(0);
@@ -96,7 +93,7 @@ pub fn run_simulation(request: &WorkflowSimulateRequest, interrupt: &Interrupt) 
             }
         },
     };
-    let response = respond(request, &digest, &evaluation, unused);
+    let response = respond(request, &evaluation, unused);
     SimulationRun {
         response,
         evaluation,
@@ -185,7 +182,6 @@ fn simulate_fixtures(
 
 fn respond(
     request: &WorkflowSimulateRequest,
-    digest: &str,
     evaluation: &Evaluation,
     unused_fixtures: Vec<WorkflowUnusedFixture>,
 ) -> WorkflowSimulateResponse {
@@ -254,7 +250,7 @@ fn respond(
     WorkflowSimulateResponse {
         kind: WorkflowSimulationKind::Simulation,
         draft_revision: request.draft_revision,
-        bundle_digest: digest.to_owned(),
+        bundle_digest: evaluation.bundle_digest.clone(),
         scenario_digest: scenario_digest(request),
         status: simulation_status(evaluation.status),
         pending,

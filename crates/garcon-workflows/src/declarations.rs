@@ -6,12 +6,11 @@ use garcon_contract::garcon_workflow_signal::is_signal_name;
 use garcon_contract::script_permissions::{ScriptPermissionMode, ScriptPermissions};
 use garcon_contract::workflows::{
     WorkflowAction, WorkflowActionKind, WorkflowChoice, WorkflowDiagnostic, WorkflowFieldType,
-    WorkflowProgram, WorkflowSchema, WorkflowSettings, WorkflowSourceRef,
+    WorkflowProgram, WorkflowSchema, WorkflowSettings, WorkflowSourceRef, workflow_json_digest,
 };
 use mlua::chunk::ChunkMode;
 use mlua::{Function, Lua, Table, Value as LuaValue};
 
-use crate::canonical::digest_of;
 use crate::diagnostics::{DiagnosticCode, error};
 use crate::sandbox::{ActionHandle, Host, Phase, WorkflowHandle};
 use garcon_script::keys::{EntriesError, sorted_entries};
@@ -353,7 +352,7 @@ fn declare(lua: &Lua, host: &Host, mut action: WorkflowAction) -> mlua::Result<A
     declarations.actions.push(ActionDeclaration {
         action,
         source,
-        digest: digest_of(&encoded),
+        digest: workflow_json_digest(encoded),
     });
     Ok(ActionHandle(index))
 }

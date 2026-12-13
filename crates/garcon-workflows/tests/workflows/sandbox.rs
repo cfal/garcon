@@ -2,8 +2,8 @@ use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
 
 use garcon_contract::workflows::{
-    WORKFLOW_DATA_MAX_DEPTH, WorkflowBundle, WorkflowData, WorkflowSimulationStatus,
-    WorkflowValidateRequest,
+    WORKFLOW_DATA_MAX_DEPTH, WorkflowBundle, WorkflowData, WorkflowSemanticsVersion,
+    WorkflowSimulationStatus, WorkflowValidateRequest,
 };
 use garcon_workflows::{
     Bundle, Domain, Evaluation, EvaluationRequest, EvaluationStatus, Interrupt, Limits,
@@ -599,6 +599,35 @@ fn bundles_are_bounded_and_pinned() {
     let rejected =
         Bundle::capture_pinned(&changed, &Limits::SERVER, &pinned).expect_err("changed bytes");
     assert_eq!(rejected.diagnostics[0].code, "bundle-digest-mismatch");
+}
+
+#[test]
+fn invalid_bundles_keep_their_digest_in_validation_and_simulation() {
+    for (entry, source, code) in [
+        ("absent.lua", "return 1", "bundle-missing-entry"),
+        ("main.lua", "return !", "lua-syntax"),
+    ] {
+        let mut request = request(source, json!({}), json!([]));
+        request.bundle.entry = entry.into();
+        request.bundle.semantics_version = WorkflowSemanticsVersion::V2;
+        let digest = request.bundle.digest();
+        let validation = validate(
+            &WorkflowValidateRequest {
+                draft_revision: request.draft_revision,
+                bundle: request.bundle.clone(),
+            },
+            &Interrupt::new(),
+        );
+        assert_eq!(validation.bundle_digest, digest);
+        assert!(validation.program.is_none());
+        assert_eq!(validation.diagnostics[0].code, code);
+
+        let run = simulate(&request);
+        assert_eq!(run.evaluation.bundle_digest, digest);
+        assert_eq!(run.response.bundle_digest, digest);
+        assert_status(&run.response, WorkflowSimulationStatus::Invalid);
+        assert_eq!(codes(&run.response), [code]);
+    }
 }
 
 #[test]

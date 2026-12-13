@@ -21,6 +21,16 @@ return workflow {
 "#;
 
 #[test]
+fn long_simulated_chat_ids_hash_raw_operation_bytes() {
+    let operation = format!("sim/1:verify:{}/1", "%C3%A9".repeat(20));
+    let chat = simulated_chat(&operation, 2).expect("valid simulated chat");
+    assert_eq!(
+        chat.as_str(),
+        "sim:sim/hash:de528cd6a888d9346d5818b95c0a83f5f29b5578f6221c325ddcfa28d7db0ccd:2"
+    );
+}
+
+#[test]
 fn every_evaluation_releases_its_lua_state_and_host() {
     let source = WorkflowBundle {
         entry: "main.lua".into(),

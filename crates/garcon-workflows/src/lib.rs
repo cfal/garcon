@@ -1,5 +1,4 @@
 mod bundle;
-mod canonical;
 mod data;
 mod declarations;
 mod diagnostics;
@@ -57,14 +56,18 @@ pub fn validate(
     request: &WorkflowValidateRequest,
     interrupt: &Interrupt,
 ) -> WorkflowValidateResponse {
-    let bundle_digest = bundle_digest(&request.bundle);
-    let (program, diagnostics) = match Bundle::capture(&request.bundle, &Limits::SERVER) {
-        Err(rejected) => (None, rejected.diagnostics),
-        Ok(bundle) => match Engine::load(&bundle, Domain::Simulation, &Limits::SERVER, interrupt) {
-            Ok(engine) => (Some(engine.program().clone()), Vec::new()),
-            Err(halt) => (halt.program, halt.diagnostics),
-        },
-    };
+    let (bundle_digest, program, diagnostics) =
+        match Bundle::capture(&request.bundle, &Limits::SERVER) {
+            Err(rejected) => (rejected.digest, None, rejected.diagnostics),
+            Ok(bundle) => {
+                let (program, diagnostics) =
+                    match Engine::load(&bundle, Domain::Simulation, &Limits::SERVER, interrupt) {
+                        Ok(engine) => (Some(engine.into_program()), Vec::new()),
+                        Err(halt) => (halt.program, halt.diagnostics),
+                    };
+                (bundle.digest().to_owned(), program, diagnostics)
+            }
+        };
     WorkflowValidateResponse {
         draft_revision: request.draft_revision,
         bundle_digest,
@@ -82,12 +85,8 @@ pub fn simulate(
 
 pub fn evaluate(request: EvaluationRequest<'_>) -> Evaluation {
     let limits = request.limits.clamped();
-    let mut engine = match Engine::load(
-        request.bundle,
-        request.domain.clone(),
-        &limits,
-        request.interrupt,
-    ) {
+    let mut engine = match Engine::load(request.bundle, request.domain, &limits, request.interrupt)
+    {
         Ok(engine) => engine,
         Err(halt) => return halt.into_evaluation(request.bundle.digest()),
     };

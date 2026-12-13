@@ -12,15 +12,15 @@ use garcon_contract::workflows::{
     WORKFLOW_TIMER_ACTION_ID, WorkflowActionKind, WorkflowCause, WorkflowData, WorkflowDiagnostic,
     WorkflowObservation, WorkflowObservationKind, WorkflowOperationKind, WorkflowOperationStatus,
     WorkflowProgram, WorkflowSourceRef, WorkflowTraceAttempt, WorkflowTraceOperation,
-    check_workflow_record, workflow_decision_choice,
+    check_workflow_record, workflow_decision_choice, workflow_json_digest,
 };
 use mlua::chunk::ChunkMode;
 use mlua::thread::ThreadStatus;
 use mlua::{Function, MultiValue, Table, Value as LuaValue};
 use serde_json::{Map, Value, json};
+use sha2::{Digest, Sha256};
 
 use crate::bundle::Bundle;
-use crate::canonical::digest_of;
 use crate::data::{Converter, Purpose, record_to_lua, record_value, to_lua};
 use crate::declarations::{self, Program};
 use crate::diagnostics::{DiagnosticCode, error, warning};
@@ -266,10 +266,9 @@ fn simulated_chat(operation_id: &str, attempt: u32) -> Result<SimulatedChatId, R
     let address = if address.len() <= SimulatedChatId::MAX_BYTES {
         address
     } else {
-        let digest = crate::canonical::sha256(operation_id.as_bytes());
         format!(
-            "sim:sim/hash:{}:{attempt}",
-            digest.trim_start_matches("sha256:")
+            "sim:sim/hash:{:x}:{attempt}",
+            Sha256::digest(operation_id.as_bytes())
         )
     };
     SimulatedChatId::parse(&address).ok_or_else(|| {
@@ -358,13 +357,13 @@ fn intent_digest(
     let subscription = request.subscription.as_ref().map(|subscription| {
         json!({ "signal": subscription.signal_id, "subscribers": subscription.subscribers })
     });
-    IntentDigest(digest_of(&json!({
+    IntentDigest(workflow_json_digest(json!({
         "semantics": semantics,
         "domain": domain,
         "kind": request.kind.as_str(),
         "action": request.action_id,
         "declaration": declaration,
-        "data": record_value(&request.data),
+        "data": request.data,
         "forkFrom": request.fork_source.as_ref().map(checkpoint_value),
         "subscription": subscription,
     })))
@@ -454,8 +453,8 @@ impl Engine {
         })
     }
 
-    pub(crate) fn program(&self) -> &WorkflowProgram {
-        &self.program.workflow
+    pub(crate) fn into_program(self) -> WorkflowProgram {
+        self.program.workflow
     }
 
     pub(crate) fn is_halted(&self) -> bool {
@@ -1108,8 +1107,7 @@ impl Engine {
         self.queue.push_back(branch);
     }
 
-    fn accepts(&self, index: usize) -> Vec<WorkflowObservationKind> {
-        let op = &self.ops[index];
+    fn accepts(op: &Op) -> Vec<WorkflowObservationKind> {
         let success = match op.request.kind {
             WorkflowOperationKind::Agent | WorkflowOperationKind::Fork => {
                 WorkflowObservationKind::Agent
@@ -1148,8 +1146,8 @@ impl Engine {
         }
     }
 
-    fn next_attempt(&self, index: usize) -> u32 {
-        match self.ops[index].attempts.last() {
+    fn next_attempt(op: &Op) -> u32 {
+        match op.attempts.last() {
             None => 1,
             Some(attempt) if attempt.status == WorkflowOperationStatus::Failed => {
                 attempt.number + 1
@@ -1166,17 +1164,16 @@ impl Engine {
     ) -> Option<(OperationKey, IntentDigest, u32, WorkflowOperationStatus)> {
         self.ops
             .iter()
-            .enumerate()
-            .find(|(_, op)| {
+            .find(|op| {
                 op.key.branch_path == branch_path
                     && op.request.action_id == action_id
                     && op.request.occurrence == occurrence
             })
-            .map(|(index, op)| {
+            .map(|op| {
                 (
                     op.key.clone(),
                     op.intent.clone(),
-                    self.next_attempt(index),
+                    Self::next_attempt(op),
                     op.status,
                 )
             })
@@ -1234,26 +1231,27 @@ impl Engine {
                 not_reached: true,
             });
         };
-        let id = self.ops[index].id.clone();
-        if self.ops[index].intent != entry.intent {
+        let op = &self.ops[index];
+        let id = op.id.clone();
+        if op.intent != entry.intent {
             return Err(Rejection::new(
                 DiagnosticCode::HistoryMismatch,
                 format!("The observation for {id} was recorded against a different call."),
             ));
         }
         let kind = observation_kind(&entry.observation);
-        if !self.accepts(index).contains(&kind) {
+        if !Self::accepts(op).contains(&kind) {
             return Err(Rejection::new(
                 DiagnosticCode::ObservationRejected,
                 format!(
                     "Operation {id} ({}) does not accept {} observations while {}.",
-                    self.ops[index].request.kind.as_str(),
+                    op.request.kind.as_str(),
                     observation_kind_name(kind),
-                    self.ops[index].status.as_str()
+                    op.status.as_str()
                 ),
             ));
         }
-        let attempt = self.next_attempt(index);
+        let attempt = Self::next_attempt(op);
         if entry.attempt != attempt {
             return Err(Rejection::new(
                 DiagnosticCode::ObservationRejected,
@@ -2022,54 +2020,56 @@ impl Engine {
             ));
         }
         let halted = self.halted.is_some();
-        let operations = (0..self.ops.len())
-            .map(|index| {
+        let operations = self
+            .ops
+            .into_iter()
+            .map(|op| {
                 let accepts = if halted {
                     Vec::new()
                 } else {
-                    self.accepts(index)
+                    Self::accepts(&op)
                 };
-                let next_attempt = self.next_attempt(index);
-                let op = &self.ops[index];
+                let next_attempt = Self::next_attempt(&op);
+                let trace = WorkflowTraceOperation {
+                    id: op.id,
+                    kind: op.request.kind,
+                    branch_path: op.key.branch_path.clone(),
+                    action_id: op.request.action_id.clone(),
+                    occurrence: op.request.occurrence,
+                    status: op.status,
+                    data: op.request.data.clone(),
+                    result: op.result,
+                    attempts: op.attempts,
+                    causes: op.causes,
+                    fork_from: op
+                        .request
+                        .fork_source
+                        .as_ref()
+                        .map(|checkpoint| self.domain.operation_id(&checkpoint.operation)),
+                    source: op.source,
+                };
                 EvaluatedOperation {
-                    key: op.key.clone(),
-                    intent: op.intent.clone(),
-                    request: op.request.clone(),
+                    key: op.key,
+                    intent: op.intent,
+                    request: op.request,
                     accepts,
                     next_attempt,
-                    checkpoint: op.checkpoint.clone(),
+                    checkpoint: op.checkpoint,
                     delivery: op.delivery,
-                    trace: WorkflowTraceOperation {
-                        id: op.id.clone(),
-                        kind: op.request.kind,
-                        branch_path: op.key.branch_path.clone(),
-                        action_id: op.request.action_id.clone(),
-                        occurrence: op.request.occurrence,
-                        status: op.status,
-                        data: op.request.data.clone(),
-                        result: op.result.clone(),
-                        attempts: op.attempts.clone(),
-                        causes: op.causes.clone(),
-                        fork_from: op
-                            .request
-                            .fork_source
-                            .as_ref()
-                            .map(|checkpoint| self.domain.operation_id(&checkpoint.operation)),
-                        source: op.source.clone(),
-                    },
+                    trace,
                 }
             })
             .collect();
         Evaluation {
             bundle_digest: self.sandbox.host.bundle.digest().to_owned(),
-            program: Some(self.program.workflow.clone()),
+            program: Some(self.program.workflow),
             status,
             operations,
-            deliveries: self.deliveries.clone(),
+            deliveries: self.deliveries,
             applied,
-            diagnostics: self.diagnostics.clone(),
+            diagnostics: self.diagnostics,
             result: if status == EvaluationStatus::Completed {
-                self.result.clone()
+                self.result
             } else {
                 None
             },
