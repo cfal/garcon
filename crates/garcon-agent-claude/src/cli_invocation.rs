@@ -339,19 +339,7 @@ printf ' synthetic answer \n'
                 ClaudeSingleQueryOptions {
                     proxy: crate::execution::ClaudeLaunchProxy {
                         native: host.proxy,
-                        endpoint: Some(garcon_contract::agent_execution::AgentEndpointSelection {
-                            proxy: garcon_contract::provider_proxy::ProviderProxyPolicy::Direct,
-                            api_provider_id: "synthetic-provider".into(),
-                            endpoint_id: "synthetic-endpoint".into(),
-                            provider_label: "Synthetic".into(),
-                            protocol: garcon_contract::api_providers::ApiProtocol::AnthropicMessages,
-                            base_url: "https://synthetic.invalid".into(),
-                            model: "haiku".into(),
-                            is_local: false,
-                            capabilities: None,
-                            headers: IndexMap::new(),
-                            credential: None,
-                        }),
+                        profile: Some(garcon_contract::provider_proxy::ProviderProxyPolicy::Direct),
                     },
                     model: Some("haiku".into()),
                     cwd: Some(root.path().to_owned()),

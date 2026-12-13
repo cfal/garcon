@@ -1,23 +1,38 @@
-use garcon_contract::{
-    agent_execution::AgentEndpointSelection, provider_proxy::ProviderProxyPolicy,
+use garcon_contract::provider_proxy::ProviderProxyPolicy;
+use garcon_interface::{
+    execution::AgentExecutionAdmission, host::AgentProxyReader, resources::ExecutorResult,
 };
-use garcon_interface::{host::AgentProxyReader, resources::ExecutorResult};
 use tokio::process::Command;
 use tokio_util::sync::CancellationToken;
 
-use super::admission::check_signal;
+use super::admission::{assert_execution_open, check_signal};
 
 pub async fn launch_proxy(
-    endpoint: Option<&AgentEndpointSelection>,
+    profile: Option<&ProviderProxyPolicy>,
     native: &dyn AgentProxyReader,
     signal: &CancellationToken,
 ) -> ExecutorResult<ProviderProxyPolicy> {
     check_signal(Some(signal))?;
-    if let Some(endpoint) = endpoint {
-        return Ok(endpoint.proxy.clone());
+    if let Some(policy) = profile {
+        return Ok(policy.clone());
     }
     let policy = native.resolve(signal.clone()).await?;
     check_signal(Some(signal))?;
+    Ok(policy)
+}
+
+pub async fn launch_proxy_for_admission(
+    profile: Option<&ProviderProxyPolicy>,
+    native: &dyn AgentProxyReader,
+    admission: Option<&dyn AgentExecutionAdmission>,
+) -> ExecutorResult<ProviderProxyPolicy> {
+    let signal = admission
+        .map(|admission| admission.signal().clone())
+        .unwrap_or_default();
+    let policy = launch_proxy(profile, native, &signal).await?;
+    if let Some(admission) = admission {
+        assert_execution_open(admission)?;
+    }
     Ok(policy)
 }
 

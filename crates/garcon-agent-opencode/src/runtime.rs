@@ -691,11 +691,11 @@ impl OpenCodeRuntime {
         if self.is_shutting_down() {
             return Err(closed());
         }
-        let (admissions, signal) = match acquisition {
+        let (admissions, signal, timeout) = match acquisition {
             Acquisition::Control => return Ok(None),
-            Acquisition::Discovery => (0, None),
-            Acquisition::Query(signal) => (0, Some(signal)),
-            Acquisition::Turn(signal) => (1, Some(signal)),
+            Acquisition::Discovery => (0, None, self.options.model_discovery_timeout),
+            Acquisition::Query(signal) => (0, Some(signal), self.options.startup_timeout),
+            Acquisition::Turn(signal) => (1, Some(signal), self.options.startup_timeout),
         };
         if let Some(signal) = &signal {
             signal.throw_if_aborted()?;
@@ -708,11 +708,6 @@ impl OpenCodeRuntime {
         }
         let generation = self.generation();
         let reader = self.options.proxy.clone();
-        let timeout = if signal.is_none() {
-            self.options.model_discovery_timeout
-        } else {
-            self.options.startup_timeout
-        };
         let resolved = with_abortable_timeout(
             move |signal| async move { launch_proxy(None, reader.as_ref(), signal.token()).await },
             Some(timeout),

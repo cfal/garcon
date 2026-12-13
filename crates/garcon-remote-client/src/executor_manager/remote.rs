@@ -403,7 +403,7 @@ pub(super) async fn resolve_provider_call(
     let integration = integrations
         .and_then(|integrations| integrations.get(&call.integration_id).cloned())
         .ok_or_else(credential_denied)?;
-    match call.method {
+    let reply = match call.method {
         RpcMethod::AgentProxyResolve => {
             #[derive(Deserialize)]
             #[serde(deny_unknown_fields)]
@@ -413,25 +413,27 @@ pub(super) async fn resolve_provider_call(
                 .config
                 .agent_proxy(executor_id, &call.integration_id)
                 .map_err(|error| SessionError::from(Box::<dyn std::error::Error>::from(error)))?;
-            return encode(policy).map(Some).map_err(SessionError::from);
+            encode(policy)
         }
-        RpcMethod::CredentialsResolve => {}
+        RpcMethod::CredentialsResolve => {
+            #[derive(Deserialize)]
+            struct CredentialRequest {
+                reference: AgentCredentialReference,
+            }
+            let CredentialRequest { reference } =
+                decode(Some(&call.request)).map_err(SessionError::from)?;
+            let resolved = (manager.resolve_credential)(
+                executor_id.to_owned(),
+                integration.descriptor.supported_endpoint_protocols.clone(),
+                AgentResolveCredentialRequest { reference, signal },
+            )
+            .await
+            .map_err(SessionError::from)?;
+            encode(resolved)
+        }
         _ => return Err(credential_denied()),
-    }
-    #[derive(Deserialize)]
-    struct CredentialRequest {
-        reference: AgentCredentialReference,
-    }
-    let CredentialRequest { reference } =
-        decode(Some(&call.request)).map_err(SessionError::from)?;
-    let resolved = (manager.resolve_credential)(
-        executor_id.to_owned(),
-        integration.descriptor.supported_endpoint_protocols.clone(),
-        AgentResolveCredentialRequest { reference, signal },
-    )
-    .await
-    .map_err(SessionError::from)?;
-    encode(resolved).map(Some).map_err(SessionError::from)
+    };
+    reply.map(Some).map_err(SessionError::from)
 }
 
 async fn dispatch_cli(

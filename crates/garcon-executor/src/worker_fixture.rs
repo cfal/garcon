@@ -65,10 +65,7 @@ impl WorkerFixture {
                 terminal_runtime_id: Some(link.runtime_id.clone()),
                 user_shell: None,
                 child_environment: Some(environment),
-                integrations: Some(ExecutorIntegrationOptions::for_worker(
-                    &worker,
-                    project.into(),
-                )),
+                integrations: Some(worker.integration_options()),
             },
             &[&class],
         )?;

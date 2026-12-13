@@ -44,11 +44,12 @@
 <section class="space-y-4">
 	<div class="space-y-3">
 		{#each OTHER_AGENT_IDS as agentId (agentId)}
+			{@const agentName = agentLabelFor(agentId)}
 			<AgentCard
 				{agentId}
 				{offline}
-				proxy={proxyFor?.(agentId, agentLabelFor(agentId))}
-				agentName={agentLabelFor(agentId)}
+				proxy={proxyFor?.(agentId, agentName)}
+				{agentName}
 				auth={settingsAuth.authFor(agentId)}
 				open={isOpen(agentId)}
 				onOpenChange={(open) => setOpen(agentId, open)}

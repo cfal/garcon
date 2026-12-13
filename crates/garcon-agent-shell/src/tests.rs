@@ -56,23 +56,11 @@ use tokio_util::sync::CancellationToken;
 
 const CHAT_ID: &str = "1783725900000000";
 
-fn clone_host(host: &AgentHost) -> AgentHost {
-    AgentHost {
-        agent_id: host.agent_id.clone(),
-        scope: host.scope.clone(),
-        logger: host.logger.clone(),
-        storage: host.storage.clone(),
-        environment: host.environment.clone(),
-        proxy: host.proxy.clone(),
-        api_providers: host.api_providers.clone(),
-    }
-}
-
 struct Fixture {
     _directory: tempfile::TempDir,
     root: PathBuf,
     host: Rc<support::Host>,
-    agent_host: garcon_interface::host::AgentHost,
+    agent_host: AgentHost,
     integration: AgentIntegration,
     events: Rc<RefCell<Vec<AgentProducerNotificationEvent>>>,
     request: AgentStartRequestV5,
@@ -85,7 +73,7 @@ impl Fixture {
         let directory = tempfile::tempdir().unwrap();
         let root = directory.path().to_path_buf();
         let (agent_host, host) = host(&root);
-        let integration = ShellIntegration.create(clone_host(&agent_host));
+        let integration = ShellIntegration.create(agent_host.clone());
         let events = Rc::new(RefCell::new(Vec::new()));
         let unsubscribe = integration.producers.subscribe({
             let events = events.clone();

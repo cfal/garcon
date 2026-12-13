@@ -1,4 +1,3 @@
-use garcon_contract::provider_proxy::ProviderProxyPolicy;
 use std::cell::{Cell, RefCell};
 use std::collections::HashSet;
 use std::future::Future;
@@ -25,10 +24,11 @@ use garcon_contract::{
         is_api_provider_template_id, label_for_protocol,
     },
     error_codes::ErrorCode,
+    provider_proxy::ProviderProxyPolicy,
 };
 use garcon_js::{Clock, clock::to_iso_string, json, trim, utf16};
 use indexmap::IndexMap;
-use serde::{Serialize, Serializer, ser::SerializeStruct};
+use serde::{Deserialize, Serialize, Serializer, ser::SerializeStruct};
 use serde_json::Value;
 use url::Url;
 
@@ -592,8 +592,7 @@ fn normalize_stored_provider(raw: &Value, clock: &dyn Clock) -> Result<StoredApi
         label: label.into(),
         proxy: raw
             .get("proxy")
-            .cloned()
-            .map(serde_json::from_value)
+            .map(ProviderProxyPolicy::deserialize)
             .transpose()
             .map_err(|_| invalid())?
             .unwrap_or_default(),

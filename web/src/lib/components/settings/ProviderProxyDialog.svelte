@@ -31,17 +31,19 @@
 	let noProxy = $state(DEFAULT_NO_PROXY);
 	let saving = $state(false);
 	let error = $state('');
-	const validation = $derived(parseProviderProxy(mode === 'custom'
-		? { mode, httpProxy, httpsProxy, noProxy } : { mode }));
+	const draft = $derived(mode === 'custom' ? { mode, httpProxy, httpsProxy, noProxy } : { mode });
+	const validation = $derived(parseProviderProxy(draft));
+	const submission = $derived(validation.ok && !saving && !error ? validation.value : null);
 
 	function start() {
 		if (!target) return;
 		active = target;
-		const policy = target.policy;
+		const { policy } = target;
+		const custom = policy.mode === 'custom' ? policy : undefined;
 		mode = policy.mode;
-		httpProxy = policy.mode === 'custom' ? policy.httpProxy ?? '' : '';
-		httpsProxy = policy.mode === 'custom' ? policy.httpsProxy ?? '' : '';
-		noProxy = policy.mode === 'custom' ? policy.noProxy : DEFAULT_NO_PROXY;
+		httpProxy = custom?.httpProxy ?? '';
+		httpsProxy = custom?.httpsProxy ?? '';
+		noProxy = custom?.noProxy ?? DEFAULT_NO_PROXY;
 		error = '';
 	}
 
@@ -52,10 +54,11 @@
 	async function submit(event: SubmitEvent) {
 		event.preventDefault();
 		event.stopPropagation();
-		if (!active || !validation.ok || saving || error) return;
+		const policy = submission;
+		if (!active || !policy) return;
 		saving = true;
 		try {
-			await active.save(validation.value);
+			await active.save(policy);
 			active = null;
 		} catch (cause) {
 			error = cause instanceof ApiError && cause.status === 409
@@ -109,7 +112,7 @@
 			{#if error}<p role="alert" class="text-destructive">{error}</p>{/if}
 			<Dialog.Footer>
 				<Button type="button" variant="outline" disabled={saving} onclick={requestClose}>{m.common_cancel()}</Button>
-				<Button type="submit" disabled={!validation.ok || saving || !!error}>
+				<Button type="submit" disabled={!submission}>
 					{active?.kind === 'draft' ? m.settings_proxy_apply() : m.common_save()}
 				</Button>
 			</Dialog.Footer>

@@ -97,17 +97,30 @@
 	const borderColorClass = $derived(agentProviderStyle(agentId)?.leftBorderClass ?? 'border-l-border');
 
 	let isReady = $derived(auth.authenticated || readiness?.ready === true);
-	let statusLabel = $derived(
-		auth.authenticated
-			? auth.label || m.settings_agents_auth_status_connected()
-			: readiness?.ready === true
-				? 'Ready'
-				: m.settings_agents_auth_status_disconnected(),
+	let readyLabel = $derived(
+		auth.authenticated ? auth.label || m.settings_agents_auth_status_connected() : 'Ready',
 	);
 	let expandable = $derived(
 		!offline && !auth.loading && !noLogin && !(auth.authenticated && !auth.canReauth && !cliOnly),
 	);
 </script>
+
+{#snippet agentStatus()}
+	<span class="break-words font-medium text-foreground">{agentName}</span>
+	{#if !offline && auth.loading}
+		<Badge variant="secondary" class="text-xs">{m.settings_agents_auth_status_checking()}</Badge>
+	{:else if !offline && isReady}
+		<Badge
+			class="max-w-full whitespace-normal break-words text-xs bg-status-success text-status-success-foreground border-status-success-border"
+		>
+			{readyLabel}
+		</Badge>
+	{:else if expandable}
+		<Badge class="text-xs bg-status-neutral text-status-neutral-foreground border-status-neutral-border">
+			{m.settings_agents_auth_status_disconnected()}
+		</Badge>
+	{/if}
+{/snippet}
 
 <Collapsible.Root
 	{open}
@@ -117,22 +130,7 @@
 	<div class="flex flex-wrap items-center gap-3 px-4 py-3">
 		{#if expandable}
 			<Collapsible.Trigger class="flex min-w-0 flex-1 flex-wrap items-center gap-2 text-left cursor-pointer">
-				<span class="break-words font-medium text-foreground">{agentName}</span>
-
-				{#if isReady}
-					<Badge
-						class="max-w-full whitespace-normal break-words text-xs bg-status-success text-status-success-foreground border-status-success-border"
-					>
-						{statusLabel}
-					</Badge>
-				{:else}
-					<Badge
-						class="text-xs bg-status-neutral text-status-neutral-foreground border-status-neutral-border"
-					>
-						{m.settings_agents_auth_status_disconnected()}
-					</Badge>
-				{/if}
-
+				{@render agentStatus()}
 				<ChevronDownIcon
 					class="size-4 text-muted-foreground shrink-0 transition-transform duration-200 {open
 						? 'rotate-180'
@@ -140,18 +138,7 @@
 				/>
 			</Collapsible.Trigger>
 		{:else}
-			<span class="break-words font-medium text-foreground">{agentName}</span>
-
-			{#if !offline && auth.loading}
-				<Badge variant="secondary" class="text-xs">{m.settings_agents_auth_status_checking()}</Badge
-				>
-			{:else if !offline && isReady}
-				<Badge
-					class="max-w-full whitespace-normal break-words text-xs bg-status-success text-status-success-foreground border-status-success-border"
-				>
-					{statusLabel}
-				</Badge>
-			{/if}
+			{@render agentStatus()}
 		{/if}
 		{#if proxy !== undefined}<ProviderProxyDialog target={proxy} />{/if}
 

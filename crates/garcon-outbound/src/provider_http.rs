@@ -20,7 +20,11 @@ use header::{
     ACCEPT, ACCEPT_ENCODING, CONNECTION, CONTENT_TYPE, HeaderMap, HeaderValue, USER_AGENT,
 };
 
-static CLIENT: OnceCell<Client> = OnceCell::const_new();
+static INHERITED_CLIENT: OnceCell<Client> = OnceCell::const_new();
+static DIRECT_CLIENT: OnceCell<Client> = OnceCell::const_new();
+const CUSTOM_CAPACITY: usize = 8;
+static CUSTOM_CLIENTS: std::sync::Mutex<Vec<(ProviderProxyPolicy, Client)>> =
+    std::sync::Mutex::new(Vec::new());
 static PUBLIC_CLIENT: OnceCell<Client> = OnceCell::const_new();
 
 #[derive(Clone)]
@@ -141,11 +145,6 @@ fn create_client(
         .build()?)
 }
 
-static DIRECT_CLIENT: OnceCell<Client> = OnceCell::const_new();
-const CUSTOM_CAPACITY: usize = 8;
-static CUSTOM_CLIENTS: std::sync::Mutex<Vec<(ProviderProxyPolicy, Client)>> =
-    std::sync::Mutex::new(Vec::new());
-
 fn reuse_custom(
     clients: &mut Vec<(ProviderProxyPolicy, Client)>,
     policy: &ProviderProxyPolicy,
@@ -190,7 +189,7 @@ async fn build_client(policy: &ProviderProxyPolicy) -> ExecutorResult<Client> {
 
 async fn provider_client_for(policy: &ProviderProxyPolicy) -> ExecutorResult<Client> {
     let cell = match policy {
-        ProviderProxyPolicy::Inherit => &CLIENT,
+        ProviderProxyPolicy::Inherit => &INHERITED_CLIENT,
         ProviderProxyPolicy::Direct => &DIRECT_CLIENT,
         ProviderProxyPolicy::Custom { .. } => return custom_client(policy).await,
     };

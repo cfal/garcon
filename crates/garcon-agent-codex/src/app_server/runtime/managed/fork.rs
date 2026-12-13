@@ -1,7 +1,9 @@
 use std::error::Error;
 
+use garcon_agents_common::execution::provider_proxy::launch_proxy;
 use garcon_agents_common::forking::jsonl_forking::missing_native_point;
 use garcon_base::event_loop::spawn_started;
+use garcon_contract::provider_proxy::ProviderProxyPolicy;
 use garcon_interface::errors::{AgentIntegrationError, AgentIntegrationErrorCode};
 use garcon_js::json::Opaque;
 use indexmap::IndexMap;
@@ -25,7 +27,7 @@ impl CodexAppServerRuntime {
         &self,
         source: ThreadForkSource,
         env: Option<IndexMap<String, String>>,
-        endpoint: Option<garcon_contract::agent_execution::AgentEndpointSelection>,
+        profile_proxy: Option<ProviderProxyPolicy>,
         signal: tokio_util::sync::CancellationToken,
     ) -> ExecutorResult<Option<CodexStartedSession>> {
         if source.agent_session_id.is_empty() {
@@ -36,12 +38,8 @@ impl CodexAppServerRuntime {
             runtime
                 .wait_for_closing_thread(&source.agent_session_id, None)
                 .await?;
-            let proxy = garcon_agents_common::execution::provider_proxy::launch_proxy(
-                endpoint.as_ref(),
-                runtime.0.proxy.as_ref(),
-                &signal,
-            )
-            .await?;
+            let proxy =
+                launch_proxy(profile_proxy.as_ref(), runtime.0.proxy.as_ref(), &signal).await?;
             crate::history_profile::check_aborted(&signal)?;
             runtime.assert_thread_exited(&source.agent_session_id)?;
             let (client, events) = runtime.new_client(

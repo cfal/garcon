@@ -5,8 +5,6 @@ mod tests;
 type TestPathLookup =
     Rc<dyn Fn(CancellationToken) -> LocalBoxFuture<'static, ExecutorResult<Option<String>>>>;
 
-use garcon_agents_common::execution::provider_proxy::{apply_proxy, launch_proxy};
-use garcon_contract::provider_proxy::ProviderProxyPolicy;
 use std::{
     cell::RefCell,
     ffi::{OsStr, OsString},
@@ -26,6 +24,7 @@ use garcon_agents_common::{
         request::{CliExecutionRequest, CliResumeRequest, CliStartRequest, CliStartedSession},
         runtime::{CliSession, CliTurn, CliTurnRuntime, PendingStart, fields},
     },
+    execution::provider_proxy::{apply_proxy, launch_proxy, launch_proxy_for_admission},
     execution::runtime_events::{ProviderRunOutcome, panic_error},
     lifecycle::{
         command_runner::{CommandDiagnostics, CommandStdin, collect_output, spawn_command},
@@ -47,6 +46,7 @@ use garcon_contract::{
         normalize_permission_mode, normalize_thinking_mode,
     },
     chat_types::{ChatMessage, ThinkingMessage, ToolResultMessage},
+    provider_proxy::ProviderProxyPolicy,
 };
 use garcon_interface::{
     abort_signal::AbortSignal, host::AgentLogger, producer::AgentFinalResponse,
@@ -597,13 +597,12 @@ async fn launch(
     runtime
         .launch(session, turn, async {
             runtime.assert_admitting()?;
-            let proxy = launch_proxy(
+            let proxy = launch_proxy_for_admission(
                 None,
                 runtime.protocol().config.proxy.as_ref(),
-                &execution.signal().cloned().unwrap_or_default(),
+                execution.admission.as_deref(),
             )
             .await?;
-            execution.assert_open()?;
             runtime.assert_admitting()?;
             assert_not_retired(turn)?;
             execution.mark_started().await?;

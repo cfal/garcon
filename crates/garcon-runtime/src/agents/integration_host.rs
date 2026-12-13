@@ -146,7 +146,7 @@ impl IntegrationHostFactory {
             return Err(format!("Invalid agent integration ID: {agent_id}").into());
         }
         if let Some(record) = self.hosts.borrow().get(agent_id) {
-            return Ok(clone_host(&record.host));
+            return Ok(record.host.clone());
         }
         let options = &self.options;
         let scope = AgentResourceScope {
@@ -183,7 +183,7 @@ impl IntegrationHostFactory {
             scope,
             environment: environment.clone(),
         };
-        let result = clone_host(&host);
+        let result = host.clone();
         self.hosts
             .borrow_mut()
             .insert(agent_id.into(), Rc::new(HostRecord { host, environment }));
@@ -202,18 +202,6 @@ impl IntegrationHostFactory {
             .cloned()
             .ok_or_else(|| format!("Agent host has not been constructed: {agent_id}"))?;
         record.environment.bind(names)
-    }
-}
-
-fn clone_host(host: &AgentHost) -> AgentHost {
-    AgentHost {
-        agent_id: host.agent_id.clone(),
-        scope: host.scope.clone(),
-        logger: host.logger.clone(),
-        storage: host.storage.clone(),
-        environment: host.environment.clone(),
-        proxy: host.proxy.clone(),
-        api_providers: host.api_providers.clone(),
     }
 }
 

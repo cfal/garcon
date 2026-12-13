@@ -6,6 +6,7 @@ use std::{
 
 use futures::future::join_all;
 use garcon_agents_common::{
+    execution::provider_proxy::launch_proxy_for_admission,
     execution::runtime_events::{RuntimeSteerRequest, RuntimeSteerTarget},
     lifecycle::process_exit_fence::{PreviousProcessNotExited, UnconfirmedProcessExit},
     shared::idle_session_purger::{
@@ -15,7 +16,10 @@ use garcon_agents_common::{
     shared::shared_probe::wait_unless_aborted,
 };
 use garcon_base::panic_containment::defer;
-use garcon_contract::chat_types::{ChatMessage, ErrorMessage};
+use garcon_contract::{
+    chat_types::{ChatMessage, ErrorMessage},
+    provider_proxy::ProviderProxyPolicy,
+};
 use garcon_interface::{
     execution::{AgentExecutionAdmission, AgentRunningSession},
     host::{AgentLogger, AgentProxyReader, InheritProxy},
@@ -85,7 +89,7 @@ type CodexClientFactory = Rc<
     dyn Fn(
         Option<IndexMap<String, String>>,
         Option<&CodexProviderConfig>,
-        garcon_contract::provider_proxy::ProviderProxyPolicy,
+        ProviderProxyPolicy,
     ) -> ExecutorResult<CodexAppServerClient>,
 >;
 
@@ -466,20 +470,13 @@ impl CodexAppServerRuntime {
     async fn execution_proxy(
         &self,
         request: &CodexExecutionRequest,
-    ) -> ExecutorResult<garcon_contract::provider_proxy::ProviderProxyPolicy> {
-        let signal = request
-            .admission
-            .as_ref()
-            .map(|admission| admission.signal().clone())
-            .unwrap_or_default();
-        let proxy = garcon_agents_common::execution::provider_proxy::launch_proxy(
-            request.endpoint.as_ref(),
+    ) -> ExecutorResult<ProviderProxyPolicy> {
+        launch_proxy_for_admission(
+            request.endpoint.as_ref().map(|endpoint| &endpoint.proxy),
             self.0.proxy.as_ref(),
-            &signal,
+            request.admission.as_deref(),
         )
-        .await?;
-        request.assert_open()?;
-        Ok(proxy)
+        .await
     }
 
     fn new_client(
@@ -487,7 +484,7 @@ impl CodexAppServerRuntime {
         env: Option<&IndexMap<String, String>>,
         config: Option<&CodexProviderConfig>,
         thread_id: Option<&str>,
-        proxy: garcon_contract::provider_proxy::ProviderProxyPolicy,
+        proxy: ProviderProxyPolicy,
     ) -> ExecutorResult<(CodexAppServerClient, CodexClientEvents)> {
         let client = self.open_owned_client(
             env,
@@ -522,7 +519,7 @@ impl CodexAppServerRuntime {
         &self,
         env: Option<&IndexMap<String, String>>,
         config: Option<&CodexProviderConfig>,
-        proxy: garcon_contract::provider_proxy::ProviderProxyPolicy,
+        proxy: ProviderProxyPolicy,
         kind: ManagedClientKind,
     ) -> ExecutorResult<CodexAppServerClient> {
         if self.0.closed.get() {
@@ -551,7 +548,7 @@ impl CodexAppServerRuntime {
         let client = self.open_owned_client(
             None,
             None,
-            garcon_contract::provider_proxy::ProviderProxyPolicy::Inherit,
+            ProviderProxyPolicy::Inherit,
             ManagedClientKind::PaginatedHistory,
         )?;
         let cleanup = defer(|| {

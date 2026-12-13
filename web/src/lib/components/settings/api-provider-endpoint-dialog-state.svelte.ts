@@ -162,9 +162,14 @@ export class ApiProviderEndpointDialogState {
 		return this.canProbe && this.canSave && !this.isTesting;
 	}
 
+	get #probeWithOwnKey(): boolean {
+		return Boolean(this.apiKey);
+	}
+
 	get canProbe(): boolean {
-		return this.options.isExecutorReady() && (!this.apiProviderId || Boolean(this.apiKey)
-			|| this.options.providers.isAssigned(this.options.modelCatalog.executorId, this.apiProviderId));
+		if (!this.options.isExecutorReady()) return false;
+		if (!this.apiProviderId || this.#probeWithOwnKey) return true;
+		return this.options.providers.isAssigned(this.options.modelCatalog.executorId, this.apiProviderId);
 	}
 
 	get canSave(): boolean {
@@ -405,7 +410,7 @@ export class ApiProviderEndpointDialogState {
 				protocol: this.protocol,
 				baseUrl: this.baseUrl.trim(),
 				apiKey: this.apiKey || undefined,
-				...(!this.apiKey && {
+				...(!this.#probeWithOwnKey && {
 					apiProviderId: this.apiProviderId,
 					endpointId: this.#savedEndpointId,
 					revision: this.revision,
@@ -439,13 +444,13 @@ export class ApiProviderEndpointDialogState {
 		if (!this.canTest) return;
 		const catalog = this.options.modelCatalog;
 		const version = this.#contextVersion;
-		const draft = JSON.stringify(this.payload());
+		const input = this.payload();
+		const draft = JSON.stringify(input);
 		this.isTesting = true;
 		this.error = null;
 		this.testMessage = null;
 		try {
-			const input = this.payload();
-			if (input.endpoint.apiKey) {
+			if (this.#probeWithOwnKey) {
 				delete input.apiProviderId;
 				delete input.endpointId;
 				delete input.revision;

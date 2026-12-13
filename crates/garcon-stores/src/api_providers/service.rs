@@ -16,6 +16,7 @@ use garcon_contract::{
 };
 use garcon_interface::execution_runtime::ApiProviderDiscoveryRequest;
 use garcon_js::trim;
+use serde::Deserialize;
 use serde_json::{Map, Value};
 use url::Url;
 
@@ -314,19 +315,20 @@ impl ApiProviderService {
             )
             .into());
         }
-        if !keyless && request.api_key.is_none() && !stored.api_key.is_empty() {
-            if profile.proxy != request.proxy {
-                return Ok(needs_key(
-                    "Save the proxy change first or enter a key to test it.".into(),
-                ));
-            }
-            if Url::parse(&stored.base_url)?.origin() != Url::parse(&request.base_url)?.origin() {
-                return Ok(needs_key(format!(
-                    "Enter the API key for this base URL before {action}."
-                )));
-            }
-            request.api_key = Some(stored.api_key);
+        if keyless || request.api_key.is_some() || stored.api_key.is_empty() {
+            return Ok(PreparedDiscovery::Request(request));
         }
+        if profile.proxy != request.proxy {
+            return Ok(needs_key(
+                "Save the proxy change first or enter a key to test it.".into(),
+            ));
+        }
+        if Url::parse(&stored.base_url)?.origin() != Url::parse(&request.base_url)?.origin() {
+            return Ok(needs_key(format!(
+                "Enter the API key for this base URL before {action}."
+            )));
+        }
+        request.api_key = Some(stored.api_key);
         Ok(PreparedDiscovery::Request(request))
     }
 }
@@ -458,8 +460,7 @@ fn manual_models(value: &Value, default: &str) -> Vec<AgentModelOption> {
 fn parse_proxy(input: &Value) -> Result<Option<ProviderProxyPolicy>> {
     input
         .get("proxy")
-        .cloned()
-        .map(serde_json::from_value)
+        .map(ProviderProxyPolicy::deserialize)
         .transpose()
         .map_err(|_| DomainError::new_validation("Invalid proxy").into())
 }

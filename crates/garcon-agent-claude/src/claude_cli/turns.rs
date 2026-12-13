@@ -97,7 +97,7 @@ impl ClaudeCli {
             let retire = || self.wait_for_session_retirement(&session).boxed_local();
             let spawn = || {
                 async {
-                    let proxy = launch::resolve_launch_proxy(&execution.proxy, admission).await?;
+                    let proxy = execution.proxy.resolve_for_admission(admission).await?;
                     self.spawn_registered_cli(
                         &session,
                         desired_options.clone(),

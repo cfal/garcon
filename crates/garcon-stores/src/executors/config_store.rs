@@ -27,7 +27,7 @@ use garcon_contract::{
     provider_proxy::ProviderProxyPolicy,
 };
 use garcon_js::{trim, utf16};
-use serde::{Serialize, Serializer, ser::SerializeStruct};
+use serde::{Deserialize, Serialize, Serializer, ser::SerializeStruct};
 use serde_json::Value;
 
 use super::public_url::executor_public_url;
@@ -136,12 +136,13 @@ pub const PROXY_AGENT_IDS: &[&str] = &[
     "pi",
 ];
 
+#[derive(Clone)]
 enum Change {
     ExecutorRecord(String),
     AgentProxies(String),
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 struct State {
     executors: Vec<RemoteExecutorConfig>,
     agent_proxies: AgentProxies,
@@ -217,7 +218,7 @@ impl ExecutorConfigStore {
             return Err(unavailable().into());
         }
         if id != LOCAL_EXECUTOR_ID {
-            self.require(id)?;
+            self.require_index(id)?;
         }
         Ok(())
     }
@@ -257,8 +258,7 @@ impl ExecutorConfigStore {
             if !PROXY_AGENT_IDS.contains(&agent.as_str()) {
                 return Err(DomainError::new_validation("Invalid agentId").into());
             }
-            let mut by_agent = store.agent_proxies(&id)?;
-            if by_agent.get(&agent).cloned().unwrap_or_default() != expected {
+            if store.agent_proxy(&id, &agent)? != expected {
                 return Err(DomainError::new(
                     ErrorCode::API_PROVIDER_CONFIGURATION_CHANGED,
                     "Agent proxy changed. Reload before saving.",
@@ -268,24 +268,22 @@ impl ExecutorConfigStore {
                 .into());
             }
             if expected == proxy {
-                return Ok(by_agent);
+                return store.agent_proxies(&id);
             }
+            let mut candidate = store.state.borrow().clone();
+            let by_agent = candidate.agent_proxies.entry(id.clone()).or_default();
             if proxy == ProviderProxyPolicy::Inherit {
                 by_agent.remove(&agent);
             } else {
                 by_agent.insert(agent, proxy);
             }
-            let mut proxies = store.state.borrow().agent_proxies.clone();
-            if by_agent.is_empty() {
-                proxies.remove(&id);
-            } else {
-                proxies.insert(id.clone(), by_agent.clone());
+            let snapshot = by_agent.clone();
+            if snapshot.is_empty() {
+                candidate.agent_proxies.remove(&id);
             }
-            store
-                .save(store.list(), proxies, Change::AgentProxies(id))
-                .await?;
+            store.save(candidate, Change::AgentProxies(id)).await?;
             notify()?;
-            Ok(by_agent)
+            Ok(snapshot)
         })
         .await
     }
@@ -300,18 +298,28 @@ impl ExecutorConfigStore {
     }
 
     pub fn require(&self, id: &str) -> Result<RemoteExecutorConfig> {
+        let index = self.require_index(id)?;
+        Ok(self.state.borrow().executors[index].clone())
+    }
+
+    fn require_index(&self, id: &str) -> Result<usize> {
         if !self.is_durable(id) {
             return Err(unavailable().into());
         }
-        self.get(id).ok_or_else(|| {
-            DomainError::new(
-                ErrorCode::EXECUTOR_NOT_FOUND,
-                "Executor not found",
-                404,
-                false,
-            )
-            .into()
-        })
+        self.state
+            .borrow()
+            .executors
+            .iter()
+            .position(|executor| executor.id == id)
+            .ok_or_else(|| {
+                DomainError::new(
+                    ErrorCode::EXECUTOR_NOT_FOUND,
+                    "Executor not found",
+                    404,
+                    false,
+                )
+                .into()
+            })
     }
 
     pub fn connection(&self, id: &str, public_base: Option<&str>) -> Result<ExecutorConnection> {
@@ -372,9 +380,11 @@ impl ExecutorConfigStore {
                 created_here: true,
             };
             resolve_connection_url(&executor, public_base.as_deref())?;
-            let mut candidate = store.list();
-            candidate.push(executor.clone());
-            store.save_records(candidate, &executor.id).await?;
+            let mut candidate = store.state.borrow().clone();
+            candidate.executors.push(executor.clone());
+            store
+                .save(candidate, Change::ExecutorRecord(executor.id.clone()))
+                .await?;
             Ok(executor)
         })
         .await
@@ -388,7 +398,9 @@ impl ExecutorConfigStore {
     ) -> Result<RemoteExecutorConfig> {
         self.serialized(move |store| async move {
             let request = parse_update_executor_request(&raw).ok_or_else(|| DomainError::new_validation("Invalid executor update"))?;
-            let previous = store.require(&id)?;
+            let index = store.require_index(&id)?;
+            let mut candidate = store.state.borrow().clone();
+            let previous = &candidate.executors[index];
             let mut executor = previous.clone();
             if let Some(label) = request.label {
                 if label != trim(&previous.label) { store.assert_label_available(&label, Some(&id))?; }
@@ -416,22 +428,20 @@ impl ExecutorConfigStore {
                     && matches!(&executor.connection, RemoteExecutorConnection::ControllerConnects { target_url } if target_url.starts_with("wss:"));
                 resolve_connection_url(&executor, None)?;
             }
-            if let Some(guard) = assert_allowed { guard(&previous, &executor)?; }
-            let candidate = store.list().into_iter().map(|entry| if entry.id == id { executor.clone() } else { entry }).collect();
-            store.save_records(candidate, &id).await?;
+            if let Some(guard) = assert_allowed { guard(previous, &executor)?; }
+            candidate.executors[index] = executor.clone();
+            store.save(candidate, Change::ExecutorRecord(id)).await?;
             Ok(executor)
         }).await
     }
 
     pub async fn remove(self: &Rc<Self>, id: String) -> Result<()> {
         self.serialized(move |store| async move {
-            store.require(&id)?;
-            let candidate = store
-                .list()
-                .into_iter()
-                .filter(|entry| entry.id != id)
-                .collect();
-            store.save_records(candidate, &id).await
+            let index = store.require_index(&id)?;
+            let mut candidate = store.state.borrow().clone();
+            candidate.executors.remove(index);
+            candidate.agent_proxies.remove(&id);
+            store.save(candidate, Change::ExecutorRecord(id)).await
         })
         .await
     }
@@ -477,42 +487,21 @@ impl ExecutorConfigStore {
         Ok(())
     }
 
-    async fn save_records(&self, candidate: Vec<RemoteExecutorConfig>, id: &str) -> Result<()> {
-        let mut proxies = self.state.borrow().agent_proxies.clone();
-        if !candidate.iter().any(|entry| entry.id == id) {
-            proxies.remove(id);
-        }
-        self.save(candidate, proxies, Change::ExecutorRecord(id.into()))
-            .await
-    }
-
-    async fn save(
-        &self,
-        candidate: Vec<RemoteExecutorConfig>,
-        agent_proxies: AgentProxies,
-        change: Change,
-    ) -> Result<()> {
-        assert_unique_executors(&candidate)?;
+    async fn save(&self, mut candidate: State, change: Change) -> Result<()> {
+        assert_unique_executors(&candidate.executors)?;
         let snapshot = StoredConfig {
             version: 1,
-            executors: &candidate,
-            agent_proxies: &agent_proxies,
+            executors: &candidate.executors,
+            agent_proxies: &candidate.agent_proxies,
         };
         if let Err(failure) = self.writer.write_json(&self.path, &snapshot).await {
             if failure.renamed {
-                self.state.replace(State {
-                    executors: candidate,
-                    agent_proxies,
-                    uncertain: Some(change),
-                });
+                candidate.uncertain = Some(change);
+                self.state.replace(candidate);
             }
             return Err(failure.cause.into());
         }
-        self.state.replace(State {
-            executors: candidate,
-            agent_proxies,
-            uncertain: None,
-        });
+        self.state.replace(candidate);
         Ok(())
     }
 }
@@ -575,8 +564,7 @@ fn normalize_snapshot(value: &Value) -> Result<State> {
     let invalid = "Invalid agentProxies";
     let mut agent_proxies: AgentProxies = value
         .get("agentProxies")
-        .cloned()
-        .map(serde_json::from_value)
+        .map(AgentProxies::deserialize)
         .transpose()
         .map_err(|_| invalid)?
         .unwrap_or_default();

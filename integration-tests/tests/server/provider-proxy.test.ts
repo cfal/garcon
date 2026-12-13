@@ -190,13 +190,15 @@ test('provider proxy applies native Claude settings and lets profiles override t
       await writeFile(binary, `#!${process.execPath}
 import { appendFileSync } from 'node:fs';
 const flags = process.argv.slice(2).map(arg => arg.split('=', 1)[0]);
-const query = flags.includes('--print') && !flags.includes('--output-format');
-if (query || flags.includes('--resume') || flags.includes('--session-id')) {
-  const kind = query ? 'query' : flags.includes('--resume') ? 'resume' : 'start';
+let kind;
+if (flags.includes('--print') && !flags.includes('--output-format')) kind = 'query';
+else if (flags.includes('--resume')) kind = 'resume';
+else if (flags.includes('--session-id')) kind = 'start';
+if (kind) {
   const env = Object.fromEntries(${JSON.stringify(names)}.map(name => [name, process.env[name]]));
   appendFileSync(${JSON.stringify(join(root, 'launches'))}, JSON.stringify({ kind, env }) + '\\n');
 }
-if (query) console.log('Synthetic title');
+if (kind === 'query') console.log('Synthetic title');
 else await import(${JSON.stringify(fake.href)});
 `, { mode: 0o755 });
       environment.CLAUDE_BINARY = binary;

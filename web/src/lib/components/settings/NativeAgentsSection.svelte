@@ -20,11 +20,12 @@
 </script>
 
 {#each NATIVE_AGENT_IDS as agentId (agentId)}
+	{@const agentName = nativeSourceLabelFor(agentId)}
 	<AgentCard
 		{agentId}
 		{offline}
-		proxy={proxyFor?.(agentId, nativeSourceLabelFor(agentId))}
-		agentName={nativeSourceLabelFor(agentId)}
+		proxy={proxyFor?.(agentId, agentName)}
+		{agentName}
 		auth={settingsAuth.authFor(agentId)}
 		readiness={settingsAuth.readinessFor(agentId)}
 		deviceAuth={settingsAuth.deviceAuthFor(agentId)}

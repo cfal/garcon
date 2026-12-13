@@ -1,5 +1,5 @@
 use super::*;
-use garcon_agents_common::execution::provider_proxy::{apply_proxy, launch_proxy};
+use garcon_agents_common::execution::provider_proxy::{apply_proxy, launch_proxy_for_admission};
 
 impl PiRpcRuntime {
     pub(super) async fn resolve_turn_session(
@@ -108,13 +108,12 @@ impl PiRpcRuntime {
             resume.map(|(_, path)| path),
         )?;
         let (binary, args) = argv.split_first().ok_or("Pi CLI command is empty")?;
-        let signal = request
-            .execution_admission
-            .as_ref()
-            .map(|a| a.signal().clone())
-            .unwrap_or_default();
-        let proxy = launch_proxy(None, self.0.config.proxy.as_ref(), &signal).await?;
-        assert_pi_execution_open(request)?;
+        let proxy = launch_proxy_for_admission(
+            None,
+            self.0.config.proxy.as_ref(),
+            request.execution_admission.as_deref(),
+        )
+        .await?;
         self.accepting_operations()?;
         let env = build_pi_cli_env(request.env_overrides.as_ref());
         let path = env.get("PATH").map(OsStr::new);

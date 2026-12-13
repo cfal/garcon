@@ -793,19 +793,14 @@ impl Worker {
                 terminal_runtime_id: Some(self.link.runtime_id.clone()),
                 user_shell,
                 child_environment,
-                integrations: Some(ExecutorIntegrationOptions::for_worker(
-                    self,
-                    self.data_dir.clone(),
-                )),
+                integrations: Some(self.integration_options()),
             },
             &default_agent_integrations(),
         )
     }
-}
 
-impl ExecutorIntegrationOptions {
-    fn for_worker(worker: &Rc<Worker>, workspace_dir: String) -> Self {
-        let worker = Rc::downgrade(worker);
+    fn integration_options(self: &Rc<Self>) -> ExecutorIntegrationOptions {
+        let worker = Rc::downgrade(self);
         let current = move || {
             worker.upgrade().and_then(|worker| {
                 worker
@@ -815,8 +810,8 @@ impl ExecutorIntegrationOptions {
                     .map(|serving| serving.connection.clone())
             })
         };
-        Self {
-            workspace_dir,
+        ExecutorIntegrationOptions {
+            workspace_dir: self.data_dir.clone(),
             resolve_credential: Rc::new({
                 let current = current.clone();
                 move |request| Box::pin(resolve_credential(current(), request))

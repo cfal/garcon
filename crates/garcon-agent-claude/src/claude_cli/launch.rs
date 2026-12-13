@@ -2,19 +2,6 @@ use garcon_contract::provider_proxy::ProviderProxyPolicy;
 
 use super::*;
 
-pub(super) async fn resolve_launch_proxy(
-    proxy: &crate::execution::ClaudeLaunchProxy,
-    admission: Option<&dyn garcon_interface::execution::AgentExecutionAdmission>,
-) -> ExecutorResult<ProviderProxyPolicy> {
-    assert_claude_execution_open(admission)?;
-    let signal = admission
-        .map(|admission| admission.signal().clone())
-        .unwrap_or_default();
-    let policy = proxy.resolve(&signal).await?;
-    assert_claude_execution_open(admission)?;
-    Ok(policy)
-}
-
 struct RegisteredLaunch<'a> {
     version: CliVersion,
     proxy: ProviderProxyPolicy,
@@ -267,7 +254,7 @@ impl ClaudeCli {
             return Err("agentSessionId is required when starting a Claude session".into());
         }
 
-        let proxy = resolve_launch_proxy(&execution.proxy, admission).await?;
+        let proxy = execution.proxy.resolve_for_admission(admission).await?;
         if self.shutting_down.get() {
             return Err("Claude runtime is shutting down".into());
         }

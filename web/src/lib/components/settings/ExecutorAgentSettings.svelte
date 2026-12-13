@@ -16,6 +16,7 @@
 	import NativeAgentsSection from './NativeAgentsSection.svelte';
 
 	let { executorId, section }: { executorId: string; section: 'native' | 'other-agents' } = $props();
+	const executors = getExecutors();
 	const catalog = getModelCatalog();
 	const providers = getApiProviders();
 	let snapshot = $state.raw<{ id: string; proxies: AgentProxies } | null>(null);
@@ -24,10 +25,9 @@
 		const id = executorId;
 		const version = providers.invalidation;
 		let current = true;
-		void getAgentProxies(id).then(proxies => {
-			if (current && version === providers.invalidation) snapshot = { id, proxies };
-		}).catch(() => {
-			if (current && version === providers.invalidation) snapshot = null;
+		void getAgentProxies(id).catch(() => null).then((proxies) => {
+			if (!current || version !== providers.invalidation) return;
+			snapshot = proxies ? { id, proxies } : null;
 		});
 		return () => { current = false; };
 	});
@@ -51,7 +51,6 @@
 		};
 	}
 
-	const executors = getExecutors();
 	const authExecutorId = $derived(executorId);
 	const settingsAuth = $derived(new SettingsAuthState(catalog.forExecutor(authExecutorId)));
 	const cliUpdates = $derived(new SettingsCliUpdateState(executorId, NATIVE_AGENT_IDS));

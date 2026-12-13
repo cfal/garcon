@@ -572,7 +572,7 @@ impl AgentSingleQuery for ClaudeSingleQuery {
                 ClaudeSingleQueryOptions {
                     proxy: crate::execution::ClaudeLaunchProxy {
                         native: self.proxy.clone(),
-                        endpoint: request.endpoint,
+                        profile: request.endpoint.map(|endpoint| endpoint.proxy),
                     },
                     model: Some(request.model),
                     cwd: Some(directory.into()),

@@ -1,8 +1,6 @@
 #[cfg(all(test, unix))]
 mod tests;
 
-use garcon_agents_common::execution::provider_proxy::{apply_proxy, launch_proxy};
-use garcon_contract::provider_proxy::ProviderProxyPolicy;
 use std::{
     cell::{Cell, RefCell},
     collections::{HashSet, VecDeque},
@@ -18,6 +16,7 @@ use garcon_agents_common::{
         runtime::{CliSession, CliTurn, CliTurnRuntime, WeakCliTurnRuntime, fields},
     },
     execution::admission::check_signal,
+    execution::provider_proxy::{apply_proxy, launch_proxy, launch_proxy_for_admission},
     execution::runtime_events::{
         AgentRuntimeEvent, ProviderRunOutcome, RuntimeSteerRequest, RuntimeSteerTarget,
     },
@@ -36,7 +35,10 @@ use garcon_base::{
     event_loop::{microtask_hop, spawn_started},
     panic_containment::test_fault,
 };
-use garcon_contract::chat_types::{ChatMessage, UserMessage};
+use garcon_contract::{
+    chat_types::{ChatMessage, UserMessage},
+    provider_proxy::ProviderProxyPolicy,
+};
 use garcon_interface::{
     abort_signal::AbortSignal,
     host::AgentLogger,
@@ -448,14 +450,10 @@ impl CliTurnProtocol for AmpProtocol {
         if execution.chat_id.is_empty() {
             return Err("Cannot resume without chat ID".into());
         }
-        let proxy = launch_proxy(
-            None,
-            runtime.protocol().config.proxy.as_ref(),
-            &execution.signal().cloned().unwrap_or_default(),
-        )
-        .await?;
-        execution.assert_open()?;
         let admission = execution.admission.as_deref();
+        let proxy =
+            launch_proxy_for_admission(None, runtime.protocol().config.proxy.as_ref(), admission)
+                .await?;
         runtime.exits().wait(id, admission).await?;
         execution.assert_open()?;
         runtime.check_resumable(id, &execution.chat_id)?;
@@ -556,13 +554,12 @@ async fn start_session_owned(
     if execution.chat_id.is_empty() {
         return Err("chatId is required when starting an Amp session".into());
     }
-    let proxy = launch_proxy(
+    let proxy = launch_proxy_for_admission(
         None,
         runtime.protocol().config.proxy.as_ref(),
-        &execution.signal().cloned().unwrap_or_default(),
+        execution.admission.as_deref(),
     )
     .await?;
-    execution.assert_open()?;
     let id =
         create_runtime_thread(runtime, &execution.project_path, &execution.chat_id, &proxy).await?;
     execution.assert_open()?;

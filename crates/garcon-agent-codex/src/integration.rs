@@ -614,7 +614,7 @@ impl AgentSingleQuery for CodexSingleQuery {
                             }
                         };
                         let proxy = garcon_agents_common::execution::provider_proxy::launch_proxy(
-                            request.endpoint.as_ref(),
+                            request.endpoint.as_ref().map(|endpoint| &endpoint.proxy),
                             execution.host.proxy.as_ref(),
                             signal.token(),
                         )
@@ -727,8 +727,11 @@ async fn fork_codex_native_session(
                 model_provider,
             },
             Some(env),
-            request.endpoint.clone(),
-            request.signal.clone(),
+            request
+                .endpoint
+                .as_ref()
+                .map(|endpoint| endpoint.proxy.clone()),
+            request.signal,
         )
         .await
     {

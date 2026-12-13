@@ -10,6 +10,7 @@ use tokio_util::sync::CancellationToken;
 
 use crate::resources::{AgentResourceScope, ExecutorResult};
 
+#[derive(Clone)]
 pub struct AgentHost {
     pub proxy: Rc<dyn AgentProxyReader>,
     pub agent_id: String,
