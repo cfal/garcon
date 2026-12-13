@@ -6,6 +6,7 @@ use garcon_contract::{
     garcon_ticket_result::{TicketMutationReceipt, TicketResultData, ticket_mutation_receipt},
     ticket_commands::{TicketMutationPayload, TicketReadPayload, parse_ticket_mutation_payload},
     tickets::TicketActor,
+    workflows::WorkflowBrowserActor,
 };
 use garcon_interface::resources::ExecutorResult;
 use garcon_stores::tickets::{
@@ -28,15 +29,11 @@ impl WorkflowTicketCaller {
         actor: &str,
         username: Option<&str>,
     ) -> Result<Self, TicketOperationError> {
-        let principal = match (actor, username) {
-            ("browser:local", None) => TicketPrincipal::Local,
-            (actor, Some(username)) => {
-                let Some(key) = actor
-                    .strip_prefix("account:")
-                    .filter(|key| !key.is_empty() && !key.chars().any(char::is_control))
-                else {
-                    return Err(invalid_caller());
-                };
+        let principal = match (WorkflowBrowserActor::parse(actor), username) {
+            (Some(WorkflowBrowserActor::Local), None) => TicketPrincipal::Local,
+            (Some(WorkflowBrowserActor::Account(key)), Some(username))
+                if !key.is_empty() && !key.chars().any(char::is_control) =>
+            {
                 TicketPrincipal::Authenticated { key, username }
             }
             _ => return Err(invalid_caller()),

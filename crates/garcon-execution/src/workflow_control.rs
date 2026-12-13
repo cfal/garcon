@@ -15,6 +15,7 @@ use garcon_contract::{
     error_codes::ErrorCode,
     executors::effective_executor_id,
     garcon_start_agent::GARCON_START_PROMPT_MAX_BYTES,
+    workflows::WorkflowBrowserActor,
 };
 use garcon_interface::integration::AgentIntegration;
 use garcon_js::OptionalNullable;
@@ -87,11 +88,11 @@ impl WorkflowControlIdentity {
         let valid_id = |id: &str| {
             !id.is_empty() && id.len() <= MAX_ID_BYTES && !id.chars().any(char::is_control)
         };
-        let browser = self.approved_by == "browser:local"
-            || self
-                .approved_by
-                .strip_prefix("account:")
-                .is_some_and(|owner| !owner.trim().is_empty());
+        let browser = match WorkflowBrowserActor::parse(&self.approved_by) {
+            Some(WorkflowBrowserActor::Local) => true,
+            Some(WorkflowBrowserActor::Account(owner)) => !owner.trim().is_empty(),
+            None => false,
+        };
         if !valid_id(&self.run_id)
             || !valid_id(&self.operation_id)
             || self.attempt == 0

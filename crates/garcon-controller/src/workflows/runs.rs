@@ -5,15 +5,16 @@ use garcon_base::domain_error::DomainError;
 use garcon_contract::{
     error_codes::ErrorCode,
     workflows::{
-        WorkflowAbandonRequest, WorkflowActionKind, WorkflowAddOperationRequest, WorkflowBudget,
-        WorkflowBudgetPreviewRequest, WorkflowBundle, WorkflowBundleResponse, WorkflowCause,
-        WorkflowData, WorkflowDecideRequest, WorkflowDefinition, WorkflowDefinitionResponse,
-        WorkflowDefinitionsResponse, WorkflowDiagnostic, WorkflowExtendBudgetRequest,
-        WorkflowItemRequest, WorkflowLaunchSource, WorkflowOperationKind, WorkflowPreviewRequest,
-        WorkflowPreviewResponse, WorkflowProgram, WorkflowPublishRequest, WorkflowRetryRequest,
-        WorkflowRun, WorkflowRunCommand, WorkflowRunDetail, WorkflowRunOrigin,
-        WorkflowRunsResponse, WorkflowSemanticsVersion, WorkflowSeverity, WorkflowStartRequest,
-        WorkflowTarget, workflow_data_digest, workflow_json_digest, workflow_run_id,
+        WorkflowAbandonRequest, WorkflowActionKind, WorkflowAddOperationRequest,
+        WorkflowBrowserActor, WorkflowBudget, WorkflowBudgetPreviewRequest, WorkflowBundle,
+        WorkflowBundleResponse, WorkflowCause, WorkflowData, WorkflowDecideRequest,
+        WorkflowDefinition, WorkflowDefinitionResponse, WorkflowDefinitionsResponse,
+        WorkflowDiagnostic, WorkflowExtendBudgetRequest, WorkflowItemRequest, WorkflowLaunchSource,
+        WorkflowOperationKind, WorkflowPreviewRequest, WorkflowPreviewResponse, WorkflowProgram,
+        WorkflowPublishRequest, WorkflowRetryRequest, WorkflowRun, WorkflowRunCommand,
+        WorkflowRunDetail, WorkflowRunOrigin, WorkflowRunsResponse, WorkflowSemanticsVersion,
+        WorkflowSeverity, WorkflowStartRequest, WorkflowTarget, workflow_data_digest,
+        workflow_json_digest, workflow_run_id,
     },
 };
 use garcon_http::routes::workflows::{
@@ -170,16 +171,20 @@ struct Program {
 
 fn actor(principal: &WorkflowPrincipal) -> String {
     match principal {
-        WorkflowPrincipal::LocalBrowser => "browser:local".to_owned(),
-        WorkflowPrincipal::Account { owner_key, .. } => format!("account:{owner_key}"),
+        WorkflowPrincipal::LocalBrowser => WorkflowBrowserActor::Local,
+        WorkflowPrincipal::Account { owner_key, .. } => WorkflowBrowserActor::Account(owner_key),
     }
+    .to_string()
 }
 
-fn browser_actor(value: &str) -> bool {
-    value == "browser:local"
-        || value
-            .strip_prefix("account:")
-            .is_some_and(|owner| !owner.is_empty() && !owner.chars().any(char::is_control))
+fn browser_approver(actor: &str, username: Option<&str>) -> bool {
+    match WorkflowBrowserActor::parse(actor) {
+        Some(WorkflowBrowserActor::Local) => username.is_none(),
+        Some(WorkflowBrowserActor::Account(owner)) => {
+            !owner.is_empty() && !owner.chars().any(char::is_control)
+        }
+        None => false,
+    }
 }
 
 fn receipt(request: &WorkflowRequest, request_id: &str, intent_digest: String) -> Receipt {
@@ -352,8 +357,7 @@ impl WorkflowRunService {
         signal: &CancellationToken,
     ) -> ExecutorResult<WorkflowRun> {
         if request.actor != request.receipt.actor
-            || !browser_actor(&request.actor)
-            || (request.actor == "browser:local" && request.actor_username.is_some())
+            || !browser_approver(&request.actor, request.actor_username.as_deref())
             || request.origin == WorkflowRunOrigin::Manual
         {
             return Err(invalid(

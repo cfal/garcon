@@ -5,7 +5,7 @@ use garcon_contract::{
         MAX_WORKFLOW_SCHEDULE_FIRINGS, ScheduledPrompt, ScheduledPromptSchedule,
         ScheduledPromptScheduleInput, ScheduledPromptTarget, WorkflowScheduleConfig,
     },
-    workflows::workflow_json_digest,
+    workflows::{WorkflowBrowserActor, workflow_json_digest},
 };
 use garcon_js::clock::parse_iso_timestamp;
 use serde::{Deserialize, Serialize};
@@ -89,13 +89,13 @@ impl WorkflowScheduleGrant {
                 }
             })
             && self.config_digest == Self::digest(config, &self.plan_digest)
-            && (self.actor == "browser:local"
-                || self
-                    .actor
-                    .strip_prefix("account:")
-                    .is_some_and(|key| !key.is_empty()))
-            && (self.actor != "browser:local"
-                || (self.username.is_none() && self.credential_revision.is_none()))
+            && match WorkflowBrowserActor::parse(&self.actor) {
+                Some(WorkflowBrowserActor::Local) => {
+                    self.username.is_none() && self.credential_revision.is_none()
+                }
+                Some(WorkflowBrowserActor::Account(key)) => !key.is_empty(),
+                None => false,
+            }
             && target.definition_id == config.definition_id
             && target.revision == config.revision
             && target.target == config.target

@@ -195,6 +195,8 @@ fn a_chat_or_executor_is_not_a_workflow_approver() {
         "chat:1700000000000001",
         "executor:synthetic",
         "account:",
+        "account:   ",
+        "account:synthetic\noperator",
         "",
     ] {
         let identity = WorkflowControlIdentity {

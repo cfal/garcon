@@ -1,4 +1,5 @@
 use std::collections::BTreeMap;
+use std::fmt;
 
 use serde::{Deserialize, Deserializer, Serialize, de::Error};
 use serde_json::Value;
@@ -25,6 +26,34 @@ pub const WORKFLOW_MAX_BUNDLE_PATH_BYTES: usize = 512;
 pub const WORKFLOW_MAX_BUNDLE_BYTES: usize = 1024 * 1024;
 pub const WORKFLOW_INPUT_JSON_MAX_BYTES: usize = 16 * 1024;
 pub const WORKFLOW_TIMER_ACTION_ID: &str = "wf:sleep_until";
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WorkflowBrowserActor<'a> {
+    Local,
+    Account(&'a str),
+}
+
+impl<'a> WorkflowBrowserActor<'a> {
+    const LOCAL: &'static str = "browser:local";
+    const ACCOUNT_PREFIX: &'static str = "account:";
+
+    pub fn parse(value: &'a str) -> Option<Self> {
+        if value == Self::LOCAL {
+            Some(Self::Local)
+        } else {
+            value.strip_prefix(Self::ACCOUNT_PREFIX).map(Self::Account)
+        }
+    }
+}
+
+impl fmt::Display for WorkflowBrowserActor<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Local => f.write_str(Self::LOCAL),
+            Self::Account(key) => write!(f, "{}{key}", Self::ACCOUNT_PREFIX),
+        }
+    }
+}
 
 pub fn workflow_run_id(actor: &str, receipt_id: &str) -> String {
     let digest = workflow_json_digest(serde_json::json!([actor, receipt_id]));
@@ -965,6 +994,27 @@ mod tests {
     use serde_json::json;
 
     use super::*;
+
+    #[test]
+    fn workflow_browser_actor_round_trips_the_spelling_without_validating_the_key() {
+        for (text, actor) in [
+            ("browser:local", WorkflowBrowserActor::Local),
+            ("account:owner", WorkflowBrowserActor::Account("owner")),
+            ("account:", WorkflowBrowserActor::Account("")),
+            ("account: \t", WorkflowBrowserActor::Account(" \t")),
+        ] {
+            assert_eq!(WorkflowBrowserActor::parse(text), Some(actor));
+            assert_eq!(actor.to_string(), text);
+        }
+        for text in [
+            "browser:local ",
+            "browser:remote",
+            "executor:local",
+            "Account:owner",
+        ] {
+            assert_eq!(WorkflowBrowserActor::parse(text), None);
+        }
+    }
 
     #[test]
     fn workflow_operation_codes_match_serde_and_keep_their_spellings() {

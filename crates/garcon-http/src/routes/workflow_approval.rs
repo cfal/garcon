@@ -1,6 +1,7 @@
 use std::rc::Rc;
 
 use garcon_base::subscription::Subscription;
+use garcon_contract::workflows::WorkflowBrowserActor;
 use garcon_interface::resources::ExecutorResult;
 use garcon_stores::auth::{
     service::invalid_principal,
@@ -26,7 +27,7 @@ impl TriggerAuthority {
     pub fn capture(&self, principal: Option<&ServerPrincipal>) -> ExecutorResult<TriggerApprover> {
         match (&self.0, principal) {
             (None, Some(ServerPrincipal::Local)) => Ok(TriggerApprover {
-                actor: "browser:local".into(),
+                actor: WorkflowBrowserActor::Local.to_string(),
                 username: None,
                 credential_revision: None,
             }),
@@ -43,7 +44,7 @@ impl TriggerAuthority {
                 && store.is_session_current(owner_key, session_id, *expires_at_ms) =>
             {
                 Ok(TriggerApprover {
-                    actor: format!("account:{owner_key}"),
+                    actor: WorkflowBrowserActor::Account(owner_key).to_string(),
                     username: Some(username.clone()),
                     credential_revision: Some(*credential_revision),
                 })
@@ -53,11 +54,15 @@ impl TriggerAuthority {
     }
 
     pub fn is_current(&self, actor: &str, credential_revision: Option<u64>) -> bool {
-        match (&self.0, credential_revision) {
-            (None, None) => actor == "browser:local",
-            (Some(store), Some(revision)) => actor
-                .strip_prefix("account:")
-                .is_some_and(|owner| store.is_current(owner, revision)),
+        match (
+            &self.0,
+            credential_revision,
+            WorkflowBrowserActor::parse(actor),
+        ) {
+            (None, None, Some(WorkflowBrowserActor::Local)) => true,
+            (Some(store), Some(revision), Some(WorkflowBrowserActor::Account(owner))) => {
+                store.is_current(owner, revision)
+            }
             _ => false,
         }
     }
