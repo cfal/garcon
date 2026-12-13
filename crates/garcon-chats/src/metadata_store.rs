@@ -18,7 +18,9 @@ use async_trait::async_trait;
 use futures::{Stream, StreamExt, future::LocalBoxFuture};
 use garcon_base::{
     event_loop::{EventLoopSteps, yield_to_event_loop},
-    json_file_store::{AtomicJsonWriter, JsonFileStore, repair_private_permissions},
+    json_file_store::{
+        AtomicJsonWriter, AtomicWriteProgress, JsonFileStore, repair_private_permissions,
+    },
     log::{Logger, create_logger},
     panic_containment::{contain_future, defer},
     persistence::{DetachedWrites, Persistence},
@@ -33,7 +35,7 @@ use serde::Serialize;
 use tokio::sync::{Mutex, oneshot};
 
 use crate::{
-    ShutdownFlushPhase,
+    ShutdownFlushPhase, ShutdownFlushProgress,
     carryover::segments::carry_over_revision,
     chat_activity_outcomes::{ActivityOutcomeAttempt, ChatActivityOutcomes},
     debounced_save::DebouncedSave,
@@ -123,12 +125,32 @@ pub struct MetadataSnapshot {
 #[async_trait(?Send)]
 pub trait MetadataWriter {
     async fn write(&self, path: &Path, snapshot: &MetadataSnapshot) -> Result<(), BoxError>;
+
+    async fn write_final_snapshot(
+        &self,
+        path: &Path,
+        snapshot: &MetadataSnapshot,
+        _progress: &AtomicWriteProgress,
+    ) -> Result<(), BoxError> {
+        self.write(path, snapshot).await
+    }
 }
 
 #[async_trait(?Send)]
 impl MetadataWriter for JsonFileStore {
     async fn write(&self, path: &Path, snapshot: &MetadataSnapshot) -> Result<(), BoxError> {
         self.write_json(path, snapshot)
+            .await
+            .map_err(|failure| failure.cause)
+    }
+
+    async fn write_final_snapshot(
+        &self,
+        path: &Path,
+        snapshot: &MetadataSnapshot,
+        progress: &AtomicWriteProgress,
+    ) -> Result<(), BoxError> {
+        self.write_private_json_with_progress(path, snapshot, progress)
             .await
             .map_err(|failure| failure.cause)
     }
@@ -381,8 +403,8 @@ impl MetadataIndex {
         let _ = receiver.await;
     }
 
-    pub async fn close_for_shutdown(&self, phase: &Cell<ShutdownFlushPhase>) {
-        phase.set(ShutdownFlushPhase::JoiningMetadataClose);
+    pub async fn close_for_shutdown(&self, progress: &ShutdownFlushProgress) {
+        progress.set_phase(ShutdownFlushPhase::JoiningMetadataClose);
         self.close().await;
     }
 
@@ -733,15 +755,15 @@ impl MetadataIndex {
 
     pub async fn flush_on_shutdown(
         &self,
-        phase: &Cell<ShutdownFlushPhase>,
+        progress: &ShutdownFlushProgress,
     ) -> Result<(), BoxError> {
-        phase.set(ShutdownFlushPhase::DrainingSaves);
+        progress.set_phase(ShutdownFlushPhase::DrainingSaves);
         self.drain_saves().await;
         self.cancel_save_waits();
-        phase.set(ShutdownFlushPhase::TakingWriteLock);
+        progress.set_phase(ShutdownFlushPhase::TakingWriteLock);
         let _lock = self.write_lock.lock().await;
-        phase.set(ShutdownFlushPhase::WritingFinalSnapshot);
-        self.write_snapshot().await
+        progress.set_phase(ShutdownFlushPhase::WritingFinalSnapshot);
+        self.write_snapshot(Some(progress)).await
     }
 
     async fn save(&self) -> Result<(), BoxError> {
@@ -749,10 +771,13 @@ impl MetadataIndex {
             return Ok(());
         }
         let _lock = self.persistence.lock(&self.write_lock).await?;
-        self.write_snapshot().await
+        self.write_snapshot(None).await
     }
 
-    async fn write_snapshot(&self) -> Result<(), BoxError> {
+    async fn write_snapshot(
+        &self,
+        shutdown: Option<&ShutdownFlushProgress>,
+    ) -> Result<(), BoxError> {
         let Some(path) = &self.options.path else {
             return Ok(());
         };
@@ -760,7 +785,15 @@ impl MetadataIndex {
             version: METADATA_VERSION,
             chats: self.entries.borrow().clone(),
         };
-        self.options.writer.write(path, &snapshot).await
+        match shutdown {
+            Some(progress) => {
+                self.options
+                    .writer
+                    .write_final_snapshot(path, &snapshot, progress.enter_writer())
+                    .await
+            }
+            None => self.options.writer.write(path, &snapshot).await,
+        }
     }
 }
 

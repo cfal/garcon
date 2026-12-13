@@ -20,7 +20,8 @@ use async_trait::async_trait;
 use garcon_base::{
     errors::{DiagnosticError, ErrorMetadata},
     json_file_store::{
-        AtomicJsonWriter, JsonFileStore, WriteFileError, repair_private_permissions,
+        AtomicJsonWriter, AtomicWriteProgress, JsonFileStore, WriteFileError,
+        repair_private_permissions,
     },
     listener_set::ListenerSet,
     log::{Logger, create_logger},
@@ -81,6 +82,15 @@ pub trait RegistryWriter {
         path: &Path,
         snapshot: &ChatRegistrySnapshot,
     ) -> Result<(), RegistryWriteFailure>;
+
+    async fn write_final_snapshot(
+        &self,
+        path: &Path,
+        snapshot: &ChatRegistrySnapshot,
+        _progress: &AtomicWriteProgress,
+    ) -> Result<(), RegistryWriteFailure> {
+        self.write(path, snapshot).await
+    }
 }
 
 pub use garcon_base::json_file_store::AtomicWriteFailure as RegistryWriteFailure;
@@ -93,6 +103,16 @@ impl RegistryWriter for JsonFileStore {
         snapshot: &ChatRegistrySnapshot,
     ) -> Result<(), RegistryWriteFailure> {
         self.write_json(path, snapshot).await
+    }
+
+    async fn write_final_snapshot(
+        &self,
+        path: &Path,
+        snapshot: &ChatRegistrySnapshot,
+        progress: &AtomicWriteProgress,
+    ) -> Result<(), RegistryWriteFailure> {
+        self.write_private_json_with_progress(path, snapshot, progress)
+            .await
     }
 }
 

@@ -1,4 +1,4 @@
-use std::{cell::Cell, future::Future, rc::Rc};
+use std::{future::Future, rc::Rc};
 
 use garcon_base::domain_error::DomainError;
 use garcon_base::reference_retention::{ReferenceLease, RetainReferences};
@@ -25,7 +25,7 @@ use super::{
     RegistryError, RegistryEvent, State, provider_ids,
 };
 use crate::{
-    ShutdownFlushPhase,
+    ShutdownFlushPhase, ShutdownFlushProgress,
     debounced_save::DebouncedSave,
     registry_contracts::{
         CarryOverMigrationQuarantine, CarryOverSegmentRef, ChatRegistryEntry, EntryField,
@@ -515,7 +515,11 @@ impl ChatRegistry {
         );
     }
 
-    async fn write_snapshot(&self, snapshot: &ChatRegistrySnapshot) -> Result<(), RegistryError> {
+    async fn write_snapshot(
+        &self,
+        snapshot: &ChatRegistrySnapshot,
+        shutdown: Option<&ShutdownFlushProgress>,
+    ) -> Result<(), RegistryError> {
         let providers = provider_ids(snapshot);
         let inherited = {
             let state = self.state.borrow();
@@ -529,7 +533,15 @@ impl ChatRegistry {
             providers.iter().map(String::as_str),
             inherited.iter().map(String::as_str),
         )?;
-        let write = self.options.writer.write(&self.path, snapshot).await;
+        let write = match shutdown {
+            Some(progress) => {
+                self.options
+                    .writer
+                    .write_final_snapshot(&self.path, snapshot, progress.enter_writer())
+                    .await
+            }
+            None => self.options.writer.write(&self.path, snapshot).await,
+        };
         match write {
             Ok(()) => {
                 let mut state = self.state.borrow_mut();
@@ -573,7 +585,7 @@ impl ChatRegistry {
 
     pub fn flush_on_shutdown(
         self: &Rc<Self>,
-        phase: Rc<Cell<ShutdownFlushPhase>>,
+        progress: Rc<ShutdownFlushProgress>,
     ) -> impl Future<Output = Result<(), RegistryError>> + use<> {
         self.stop_save_scheduling();
         if self.writes.is_empty() {
@@ -581,28 +593,31 @@ impl ChatRegistry {
         }
         let registry = self.clone();
         async move {
-            phase.set(ShutdownFlushPhase::DrainingWrites);
+            progress.set_phase(ShutdownFlushPhase::DrainingWrites);
             registry.writes.wait().await;
             registry.cancel_save_waits();
-            phase.set(ShutdownFlushPhase::TakingWriteLock);
+            progress.set_phase(ShutdownFlushPhase::TakingWriteLock);
             let _lock = registry.write_lock.lock().await;
-            phase.set(ShutdownFlushPhase::WritingFinalSnapshot);
-            registry.flush_current().await
+            progress.set_phase(ShutdownFlushPhase::WritingFinalSnapshot);
+            registry.flush_current(Some(&progress)).await
         }
     }
 
     async fn flush_ordered(&self) -> Result<(), RegistryError> {
         self.save_timer.cancel();
         let _lock = self.persistence.lock(&self.write_lock).await?;
-        self.flush_current().await
+        self.flush_current(None).await
     }
 
-    async fn flush_current(&self) -> Result<(), RegistryError> {
+    async fn flush_current(
+        &self,
+        shutdown: Option<&ShutdownFlushProgress>,
+    ) -> Result<(), RegistryError> {
         let (snapshot, revision) = {
             let state = self.state.borrow();
             (state.snapshot.clone(), state.revision)
         };
-        self.write_snapshot(&snapshot).await?;
+        self.write_snapshot(&snapshot, shutdown).await?;
         let mut state = self.state.borrow_mut();
         if state.revision == revision {
             state.dirty = false;
@@ -759,7 +774,7 @@ impl ChatRegistry {
     ) -> Result<Option<ResolvedChat>, RegistryError> {
         self.save_timer.cancel();
         let (lock, flushed) = match self.persistence.lock(&self.write_lock).await {
-            Ok(lock) => (Some(lock), self.flush_current().await),
+            Ok(lock) => (Some(lock), self.flush_current(None).await),
             Err(error) => (None, Err(error.into())),
         };
         if let Err(error) = flushed {
@@ -966,7 +981,7 @@ impl ChatRegistry {
             snapshot.sessions.insert(id.clone(), candidate);
             (id.clone(), entry, snapshot, state.revision, changed)
         };
-        let durability = match self.write_snapshot(&candidate_snapshot).await {
+        let durability = match self.write_snapshot(&candidate_snapshot, None).await {
             Ok(()) => RegistryDurability::Durable,
             Err(RegistryError::Write(error)) if error.renamed => {
                 self.state.borrow_mut().unknown.insert(id.clone());
