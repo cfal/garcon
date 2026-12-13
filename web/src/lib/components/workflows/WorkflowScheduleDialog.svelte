@@ -13,7 +13,7 @@
 	import { WorkflowTriggerPreviewState } from '$lib/workflows/triggers/workflow-trigger-preview.svelte.js';
 	import * as m from '$lib/paraglide/messages.js';
 	import WorkflowPreviewSummary from './WorkflowPreviewSummary.svelte';
-	import WorkflowTriggerTargetFields from './WorkflowTriggerTargetFields.svelte';
+	import WorkflowTargetFields from './WorkflowTargetFields.svelte';
 
 	let { prepared, onclose, onviewschedules }: {
 		prepared: WorkflowPreparedRevision;
@@ -99,7 +99,7 @@
 			<Dialog.Description>{m.workflow_schedule_description()}</Dialog.Description>
 		</Dialog.Header>
 		<div class="grid min-w-0 gap-3 text-xs">
-			<WorkflowTriggerTargetFields {target} {maxLaunches} disabled={savePending || saveUnknown}
+			<WorkflowTargetFields {target} {maxLaunches} disabled={savePending || saveUnknown}
 				ontarget={(value) => { target = value; preview.invalidate(); }} onbudget={(value) => { maxLaunches = value; preview.invalidate(); }} />
 			<fieldset disabled={savePending || saveUnknown} class="grid min-w-0 gap-2 sm:grid-cols-2" oninput={() => preview.invalidate()} onchange={() => preview.invalidate()}>
 				<label class="block"><span>{m.workflow_publish_name()}</span><input class="workflow-input text-base mt-1 w-full" bind:value={name} /></label>

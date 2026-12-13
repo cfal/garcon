@@ -13,13 +13,14 @@
 		type WorkflowFieldsResult,
 	} from '$lib/workflows/fields/workflow-field-values.js';
 	import { previewWorkflow, startWorkflow } from '$lib/api/workflows.js';
-	import { getExecutors, getModelCatalog, getWorkspaceContext } from '$lib/context';
+	import { getModelCatalog, getWorkspaceContext } from '$lib/context';
 	import {
 		WorkflowLaunchState,
 		type WorkflowStartReceipt,
 	} from '$lib/workflows/launch/workflow-launch.svelte.js';
 	import * as m from '$lib/paraglide/messages.js';
 	import WorkflowPreviewSummary from './WorkflowPreviewSummary.svelte';
+	import WorkflowTargetFields from './WorkflowTargetFields.svelte';
 
 	let {
 		title,
@@ -44,7 +45,6 @@
 		onstarted: (run: WorkflowRun) => void;
 		onclose: () => void;
 	} = $props();
-	const executors = getExecutors();
 	const modelCatalog = getModelCatalog();
 	const workspaceContext = getWorkspaceContext();
 	const initial = workspaceContext.current;
@@ -70,7 +70,6 @@
 		},
 		untrack(() => initialBudget),
 	);
-	const agents = $derived(modelCatalog.forExecutor(launch.executorId).getSelectableAgents());
 	const preview = $derived(launch.preview?.response ?? null);
 	const noLivePreview = $derived(preview !== null && !preview.previewDigest.trim());
 	const inputsResult = $derived(currentInputs());
@@ -80,12 +79,19 @@
 		if (run) onstarted(run);
 	}
 
-	function changeExecutor(executorId: string): void {
-		launch.executorId = executorId;
+	function targetForExecutor(executorId: string): WorkflowTarget {
 		const available = modelCatalog.forExecutor(executorId).getSelectableAgents();
-		if (!available.includes(launch.agentId as (typeof available)[number])) {
-			launch.agentId = available[0] ?? '';
-		}
+		return {
+			executorId,
+			projectPath: launch.projectPath,
+			agentId: available.find((agent) => agent === launch.agentId) ?? available[0] ?? '',
+		};
+	}
+
+	function setTarget(target: WorkflowTarget): void {
+		launch.executorId = target.executorId;
+		launch.projectPath = target.projectPath;
+		launch.agentId = target.agentId;
 	}
 </script>
 
@@ -104,42 +110,14 @@
 			<Dialog.Description>{m.workflow_launch_description()}</Dialog.Description>
 		</Dialog.Header>
 		<div class="space-y-3 text-xs" data-workflow-launch>
-			<div class="grid gap-2 sm:grid-cols-3">
-				<label class="block">
-					<span class="text-muted-foreground">{m.workflow_launch_executor()}</span>
-					<select
-						class="workflow-input text-base mt-1 block w-full"
-						value={launch.executorId}
-						onchange={(event) => changeExecutor(event.currentTarget.value)}
-					>
-						{#each executors.executors as executor (executor.id)}
-							<option value={executor.id}>{executor.label}</option>
-						{/each}
-					</select>
-				</label>
-				<label class="block sm:col-span-2">
-					<span class="text-muted-foreground">{m.workflow_launch_folder()}</span>
-					<input class="workflow-input text-base mt-1 block w-full" bind:value={launch.projectPath} />
-				</label>
-				<label class="block">
-					<span class="text-muted-foreground">{m.workflow_launch_agent()}</span>
-					<select class="workflow-input text-base mt-1 block w-full" bind:value={launch.agentId}>
-						{#each agents as agent (agent)}
-							<option value={agent}>{modelCatalog.forExecutor(launch.executorId).getAgentLabel(agent)}</option>
-						{/each}
-					</select>
-				</label>
-				<label class="block">
-					<span class="text-muted-foreground">{m.workflow_launch_budget()}</span>
-					<input
-						class="workflow-input text-base mt-1 block w-full"
-						type="number"
-						min="1"
-						step="1"
-						bind:value={launch.maxLaunches}
-					/>
-				</label>
-			</div>
+			<WorkflowTargetFields
+				target={launch.target}
+				maxLaunches={launch.maxLaunches}
+				layout="launch"
+				{targetForExecutor}
+				ontarget={setTarget}
+				onbudget={(value) => (launch.maxLaunches = value)}
+			/>
 			{#if inputSchema && Object.keys(inputSchema).length > 0}
 				<fieldset class="space-y-1" data-workflow-launch-inputs>
 					<legend class="font-medium">{m.workflow_scenario_inputs()}</legend>

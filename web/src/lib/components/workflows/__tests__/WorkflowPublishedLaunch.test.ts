@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/svelte';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type {
 	WorkflowPreviewRequest,
@@ -93,6 +93,56 @@ function folder(): HTMLInputElement {
 }
 
 describe('published revision launch', () => {
+	it('keeps unavailable recovered executor and agent values visible without substituting defaults', () => {
+		const storage = new MemoryIntentReceiptStorage();
+		const target = { executorId: 'missing-executor', projectPath: '/synthetic/recovery/', agentId: 'missing-agent' };
+		const claim = receiptFor(storage).claim('["sha256:preview-1",false]', null, () => ({
+			target,
+			maxLaunches: 7,
+			previewDigest: 'sha256:preview-1',
+			confirmBypass: false,
+		}));
+		expect(claim.ok).toBe(true);
+		render(WorkflowPublishedLaunchTestHost, {
+			receipt: receiptFor(storage), revision: 1, inputSchema: {}, onstarted: vi.fn(),
+		});
+
+		const executor = screen.getByRole('combobox', { name: 'Executor' });
+		const agent = screen.getByRole('combobox', { name: 'Agent' });
+		expect(executor).toHaveProperty('value', target.executorId);
+		expect(agent).toHaveProperty('value', target.agentId);
+		expect(within(executor).getByRole('option', { name: target.executorId })).toHaveProperty('disabled', true);
+		expect(within(agent).getByRole('option', { name: target.agentId })).toHaveProperty('disabled', true);
+		expect(folder().value).toBe(target.projectPath);
+		expect(screen.getByRole('spinbutton', { name: 'Launch budget' })).toHaveProperty('value', '7');
+		expect(screen.getByRole('button', { name: 'Start live run' })).toHaveProperty('disabled', true);
+		expect(server.previews).toEqual([]);
+	});
+
+	it('keeps the folder and available agent on an executor change and otherwise selects the new default', async () => {
+		render(WorkflowPublishedLaunchTestHost, { receipt: receiptFor(), revision: 1, inputSchema: {}, onstarted: vi.fn() });
+		const executor = screen.getByRole('combobox', { name: 'Executor' });
+		const agent = screen.getByRole('combobox', { name: 'Agent' });
+		const budget = screen.getByRole('spinbutton', { name: 'Launch budget' });
+		const previewButton = screen.getByRole('button', { name: 'Preview' });
+		await fireEvent.input(folder(), { target: { value: '/synthetic/custom/' } });
+		await fireEvent.change(executor, { target: { value: 'remote-shared' } });
+		expect(agent).toHaveProperty('value', 'shell');
+		expect(folder().value).toBe('/synthetic/custom/');
+		await fireEvent.change(executor, { target: { value: 'remote-default' } });
+		expect(agent).toHaveProperty('value', 'synthetic-default');
+		expect(folder().value).toBe('/synthetic/custom/');
+		await fireEvent.input(budget, { target: { value: '' } });
+		expect(previewButton).toHaveProperty('disabled', true);
+		await fireEvent.input(budget, { target: { value: '7' } });
+		await fireEvent.click(previewButton);
+		await waitFor(() => expect(server.previews).toHaveLength(1));
+		expect(server.previews[0]).toMatchObject({
+			target: { executorId: 'remote-default', projectPath: '/synthetic/custom/', agentId: 'synthetic-default' },
+			budget: { maxLaunches: 7 },
+		});
+	});
+
 	it('previews and starts the exact revision and reuses its receipt after an ambiguous reply and reopen', async () => {
 		server.failures.push(new ApiError(503, 'Store unavailable', 'WORKFLOW_STORE_UNAVAILABLE'));
 		const receipt = receiptFor();

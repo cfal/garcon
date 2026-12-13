@@ -85,6 +85,8 @@ describe('workflow pull request consent', () => {
 				archived: false, isDraftTest: false, bundleDigest: 'sha256:bundle', createdAt: connection.updatedAt, updatedAt: connection.updatedAt,
 			} }));
 		render(WorkflowPullRequestTriggerDialog, { prepared: ready, connections: [connection], onstarted, onclose: vi.fn() });
+		expect(screen.getByRole('combobox', { name: 'Executor' })).toHaveProperty('disabled', true);
+		expect(screen.getByRole('textbox', { name: 'Folder' })).toHaveProperty('readOnly', true);
 		await fireEvent.change(screen.getByRole('combobox', { name: 'Agent' }), { target: { value: 'shell' } });
 		await fireEvent.click(screen.getByRole('button', { name: 'Load open pull requests' }));
 		const picker = await screen.findByRole('combobox', { name: 'Pull request' });

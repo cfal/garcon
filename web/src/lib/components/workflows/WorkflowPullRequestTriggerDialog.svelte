@@ -17,7 +17,7 @@
 	import { WorkflowTriggerPreviewState } from '$lib/workflows/triggers/workflow-trigger-preview.svelte.js';
 	import * as m from '$lib/paraglide/messages.js';
 	import WorkflowPreviewSummary from './WorkflowPreviewSummary.svelte';
-	import WorkflowTriggerTargetFields from './WorkflowTriggerTargetFields.svelte';
+	import WorkflowTargetFields from './WorkflowTargetFields.svelte';
 	import WorkflowPublishedLaunch, { type WorkflowRunOnce } from './WorkflowPublishedLaunch.svelte';
 
 	let { prepared, connections, onconnectionchanged, onstarted, onclose }: {
@@ -265,7 +265,7 @@
 				{#if trigger.enabled}<p role="status">{m.workflow_pr_trigger_pause_to_replace()}</p>{/if}
 			{/if}
 			{#if target && !connection?.legacyReview}
-				<WorkflowTriggerTargetFields {target} {maxLaunches} fixedCheckout disabled={pending || unknown}
+				<WorkflowTargetFields {target} {maxLaunches} fixedCheckout disabled={pending || unknown}
 					ontarget={selectTarget} onbudget={(value) => { maxLaunches = value; invalidate(); }} />
 				<fieldset disabled={pending || unknown} class="grid gap-2 sm:grid-cols-2" oninput={invalidate} onchange={invalidate}>
 					<label><input type="checkbox" bind:checked={skipDrafts} /> {m.workflow_pr_trigger_skip_drafts()}</label>

@@ -52,7 +52,10 @@ export async function handoverWorkflowRepository(
 		expectedUpdatedAt: connection.updatedAt,
 		confirm: true,
 	} satisfies HandoverPullRequestRepository;
-	const response = await apiPost<PullRequestConnectionResponse>(`${BROWSER_PATH}/connections/handover`, request);
+	const response = await apiPost<PullRequestConnectionResponse>(
+		`${BROWSER_PATH}/connections/handover`,
+		request,
+	);
 	const next = response?.connection;
 	if (
 		!next ||

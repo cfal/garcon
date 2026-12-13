@@ -70,7 +70,7 @@ export class WorkflowLaunchState {
 	executorId = $state('');
 	projectPath = $state('');
 	agentId = $state('');
-	maxLaunches = $state(WORKFLOW_DEFAULT_LAUNCH_BUDGET);
+	maxLaunches = $state<number | undefined>(WORKFLOW_DEFAULT_LAUNCH_BUDGET);
 	preview = $state.raw<WorkflowLaunchPreview | null>(null);
 	previewing = $state(false);
 	starting = $state(false);
@@ -119,17 +119,25 @@ export class WorkflowLaunchState {
 	}
 
 	get budgetValid(): boolean {
-		return Number.isSafeInteger(this.maxLaunches) && this.maxLaunches > 0;
+		return this.#validMaxLaunches !== undefined;
+	}
+
+	get #validMaxLaunches(): number | undefined {
+		const maxLaunches = this.maxLaunches;
+		return maxLaunches !== undefined && Number.isSafeInteger(maxLaunches) && maxLaunches > 0
+			? maxLaunches
+			: undefined;
 	}
 
 	#request(): WorkflowPreviewRequest | null {
 		const inputs = this.deps.inputs();
-		if (!inputs || !this.targetComplete || !this.budgetValid) return null;
+		const maxLaunches = this.#validMaxLaunches;
+		if (!inputs || !this.targetComplete || maxLaunches === undefined) return null;
 		return {
 			source: this.deps.source(),
 			target: { ...this.target, projectPath: this.projectPath.trim() },
 			inputs,
-			budget: { maxLaunches: this.maxLaunches },
+			budget: { maxLaunches },
 		};
 	}
 

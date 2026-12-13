@@ -17,12 +17,31 @@
 		onstarted: (run: WorkflowRun) => void;
 	} = $props();
 	untrack(() => {
-		setExecutors({ executors: [{ id: 'local', label: 'Local' }] } as unknown as Parameters<typeof setExecutors>[0]);
+		setExecutors({
+			executors: [
+				{ id: 'local', label: 'Local' },
+				{ id: 'remote-shared', label: 'Shared executor' },
+				{ id: 'remote-default', label: 'Other executor' },
+			],
+		} as unknown as Parameters<typeof setExecutors>[0]);
+		const agentsByExecutor: Record<string, string[]> = {
+			local: ['shell'],
+			'remote-shared': ['synthetic-other', 'shell'],
+			'remote-default': ['synthetic-default'],
+		};
 		setModelCatalog({
-			forExecutor: () => ({ getSelectableAgents: () => ['shell'], getAgentLabel: () => 'Shell' }),
+			forExecutor: (executorId: string) => ({
+				getSelectableAgents: () => agentsByExecutor[executorId] ?? [],
+				getAgentLabel: (id: string) => (id === 'shell' ? 'Shell' : id),
+			}),
 		} as unknown as Parameters<typeof setModelCatalog>[0]);
 		setWorkspaceContext({
-			current: { executorId: 'local', projectPath: '/synthetic/project', chatId: 'chat', target: null },
+			current: {
+				executorId: 'local',
+				projectPath: '/synthetic/project',
+				chatId: 'chat',
+				target: null,
+			},
 		} as unknown as Parameters<typeof setWorkspaceContext>[0]);
 	});
 	const published = untrack(() => ({ definitionId: 'definition-synthetic', revision }));
