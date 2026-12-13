@@ -441,7 +441,7 @@ fn loopback_buffer_limit() -> usize {
 #[cfg(target_os = "linux")]
 #[tokio::test]
 async fn a_stalled_reader_detaches_terminal_output_with_the_worker_queue_bounded() {
-    use garcon_base::executor_connection_url::create_executor_secret;
+    use garcon_base::executor_secret::create_executor_secret;
     use garcon_link::link_handshake::LinkRole;
     use garcon_link::rpc_connection::ExecutorRpcConnection;
     use garcon_link::session_socket::SESSION_SOCKET_BUFFER_BYTES;
@@ -616,7 +616,7 @@ impl TerminalPeer for OutputPeer {
 async fn a_full_replay_buffer_crosses_a_real_link_whole() {
     use base64::Engine;
     use base64::engine::general_purpose::STANDARD;
-    use garcon_base::executor_connection_url::create_executor_secret;
+    use garcon_base::executor_secret::create_executor_secret;
     use garcon_contract::terminal::framing::TERMINAL_STREAM_TARGET_MESSAGE_BYTES;
     use garcon_link::link_handshake::LinkRole;
     use garcon_link::rpc_connection::ExecutorRpcConnection;

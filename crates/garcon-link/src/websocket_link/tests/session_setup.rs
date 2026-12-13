@@ -11,7 +11,8 @@ use crate::{
     message_session::SessionError,
     websocket_link::{WebSocketLink, WebSocketLinkOptions},
 };
-use garcon_base::{executor_connection_url::create_executor_secret, panic_containment::test_fault};
+use garcon_base::executor_secret::create_executor_secret;
+use garcon_base::panic_containment::test_fault;
 use tokio::{sync::mpsc, task::LocalSet, time::timeout};
 
 async fn reconnect_survives_one_setup_failure(

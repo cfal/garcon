@@ -2,13 +2,12 @@ use std::{error::Error, fmt, io};
 
 use garcon_base::{
     errors::NamedError,
-    executor_connection_url::InvalidUrl,
     json_file_store::{AtomicWriteFailure, ReadJsonStateError, WriteFileError},
     stored_json::MalformedStoredJsonError,
 };
 use garcon_contract::{
-    auth::AuthValidationError, template_tokens::TemplateExpansionError,
-    ticket_validation::TicketValidationError,
+    auth::AuthValidationError, executor_connection_url::InvalidUrl,
+    template_tokens::TemplateExpansionError, ticket_validation::TicketValidationError,
 };
 use garcon_interface::{
     domain_error::DomainError, errors::AgentCallError, ticket_error::TicketDomainError,
@@ -469,7 +468,7 @@ mod tests {
             ),
             (
                 "InvalidUrl",
-                garcon_base::executor_connection_url::executor_connection_url("not a url", "")
+                garcon_contract::executor_connection_url::executor_connection_url("not a url", "")
                     .unwrap_err()
                     .into(),
                 |error| error.is::<InvalidUrl>(),
