@@ -41,6 +41,54 @@ addEventListener('mouseup', () => {
 });
 </script>`;
 
+test.skipIf(!browserExecutablePath)(`primary stays responsive during sustained web preview fan-out (${backend})`, async () => {
+  const server = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch: () => new Response(page, { headers: { 'Content-Type': 'text/html' } }) });
+  try {
+    await withIntegrationFixture(`web-fanout-${backend}`, async fixture => {
+      const { client } = fixture;
+      const executorId = client.executorId;
+      const opened = await client.post<BrowserTabResponse>('/api/v1/browser/tabs', { executorId, url: `http://127.0.0.1:${server.port}/` });
+      const target = { executorId, runtimeId: opened.runtimeId, tabId: opened.tab.tabId };
+      const viewers = await Promise.all(Array.from({ length: 16 }, async (_, index) => {
+        const observer = await fixture.connectObserver(`viewer-${index}`);
+        const bulk = await BrowserBulk.connect(observer);
+        const watchId = crypto.randomUUID();
+        observer.sendBrowser({ type: 'browser-watch', ...target, watchId });
+        const first = await bulk.next(watchId);
+        return { bulk, watchId, first };
+      }));
+
+      // Start all consumers with credit withheld so the probe overlaps actual fan-out.
+      const until = performance.now() + 1500;
+      const consume = viewers.map(async ({ bulk, watchId, first }) => {
+        let previous = first;
+        let largeFrames = 0;
+        while (performance.now() < until) {
+          bulk.ack(previous);
+          const frame = await bulk.next(watchId);
+          expect(frame.seq).toBeGreaterThan(previous.seq);
+          if (frame.dataBase64.length > 32_768) largeFrames++;
+          previous = frame;
+        }
+        expect(largeFrames).toBeGreaterThanOrEqual(5);
+      });
+      const probe = async () => {
+        let worstMs = 0;
+        while (performance.now() < until) {
+          const start = performance.now();
+          await client.ping({ trace: 'omit' });
+          worstMs = Math.max(worstMs, performance.now() - start);
+          await Bun.sleep(25);
+        }
+        expect(worstMs).toBeLessThan(500);
+      };
+      await Promise.all([...consume, probe()]);
+    }, { executionBackend: backend, serverEnvironment: browserEnvironment() });
+  } finally {
+    server.stop(true);
+  }
+}, 120_000);
+
 test.skipIf(!browserExecutablePath)(`held web bulk isolates primary and recovers static frames (${backend})`, async () => {
   const server = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch: () => new Response(page, { headers: { 'Content-Type': 'text/html' } }) });
   try {

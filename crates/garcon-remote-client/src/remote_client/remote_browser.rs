@@ -111,7 +111,11 @@ impl RemoteBrowserService {
         }
     }
 
-    pub(super) fn receive_frame(&self, notification: BrowserFrameNotification, source: &Rc<ExecutorRpc>) {
+    pub(super) fn receive_frame(
+        &self,
+        notification: BrowserFrameNotification,
+        source: &Rc<ExecutorRpc>,
+    ) {
         if !self.current_bulk(source) {
             return;
         }
@@ -432,6 +436,13 @@ impl RemoteBrowserService {
     ) -> ExecutorResult<T> {
         let (options, authority) = match call {
             Some(BrowserCall::Controller(check)) => (None, Some(check)),
+            Some(BrowserCall::CancellableController { check, signal }) => (
+                Some(ExecutorCallOptions {
+                    signal: Some(signal),
+                    ..Default::default()
+                }),
+                Some(check),
+            ),
             Some(BrowserCall::Executor(options)) => (Some(options), None),
             None => (None, None),
         };
@@ -870,6 +881,56 @@ mod tests {
                 service.bulk_ready(bulk.rpc.clone());
                 tokio::time::sleep(std::time::Duration::from_secs(1)).await;
                 assert!(worker.calls.borrow().is_empty());
+            })
+            .await;
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn disconnected_take_cancels_worker_after_controller_waiter_drops() {
+        use garcon_contract::browser::BrowserControlAction;
+        use std::cell::Cell;
+        use std::time::Duration;
+        use tokio_util::sync::CancellationToken;
+
+        tokio::task::LocalSet::new()
+            .run_until(async {
+                let (started, received) = tokio::sync::oneshot::channel();
+                let started = Cell::new(Some(started));
+                let worker = Worker::new(Rc::new(move |_, _, signal| {
+                    started.take().unwrap().send(signal).unwrap();
+                    Box::pin(std::future::pending())
+                }));
+                let service = RemoteBrowserService::new(worker.sessions.clone());
+                let checked = Cell::new(false);
+                let authority = || {
+                    checked.set(true);
+                    Ok(BrowserAgentPolicy::default())
+                };
+                let signal = CancellationToken::new();
+                let take = service.control(
+                    BrowserControlRequest {
+                        target: BrowserTabTarget {
+                            runtime_id: None,
+                            tab_id: "tab".into(),
+                        },
+                        actor: BrowserActor::User,
+                        action: BrowserControlAction::Take,
+                    },
+                    Some(BrowserCall::CancellableController {
+                        check: &authority,
+                        signal: signal.clone(),
+                    }),
+                );
+                let worker_signal = tokio::select! {
+                    result = take => panic!("Take settled before disconnect: {result:?}"),
+                    started = received => started.unwrap(),
+                };
+                assert!(checked.get());
+                assert!(!worker_signal.is_cancelled());
+                signal.cancel();
+                tokio::time::timeout(Duration::from_secs(1), worker_signal.cancelled())
+                    .await
+                    .expect("Take must cancel before the RPC timeout");
             })
             .await;
     }

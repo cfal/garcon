@@ -2,17 +2,24 @@ use std::rc::Rc;
 
 use async_trait::async_trait;
 use garcon_contract::browser::{
-    BrowserAutomationRequest, BrowserAutomationResponse, BrowserCloseRequest, BrowserCloseResponse,
-    BrowserControlRequest, BrowserDialogRequest, BrowserEvent, BrowserFrame, BrowserInputRequest,
-    BrowserList, BrowserNavigateRequest, BrowserOpenRequest, BrowserResizeRequest,
-    BrowserTabResponse, BrowserWatchRequest,
+    BrowserAgentPolicy, BrowserAutomationRequest, BrowserAutomationResponse, BrowserCloseRequest,
+    BrowserCloseResponse, BrowserControlRequest, BrowserDialogRequest, BrowserEvent, BrowserFrame,
+    BrowserInputRequest, BrowserList, BrowserNavigateRequest, BrowserOpenRequest,
+    BrowserResizeRequest, BrowserTabResponse, BrowserWatchRequest,
 };
+use tokio_util::sync::CancellationToken;
 
 use crate::resources::{ExecutorCallOptions, ExecutorResult};
 
+type BrowserAuthority<'a> = &'a dyn Fn() -> ExecutorResult<BrowserAgentPolicy>;
+
 pub enum BrowserCall<'a> {
     Executor(ExecutorCallOptions),
-    Controller(&'a dyn Fn() -> ExecutorResult<garcon_contract::browser::BrowserAgentPolicy>),
+    Controller(BrowserAuthority<'a>),
+    CancellableController {
+        check: BrowserAuthority<'a>,
+        signal: CancellationToken,
+    },
 }
 
 pub trait BrowserEventSink {

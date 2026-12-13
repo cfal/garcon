@@ -441,23 +441,41 @@ async fn snapshot_shares_a_long_frame_url_across_refs() {
 
 #[tokio::test(flavor = "current_thread")]
 async fn user_navigation_reports_load_failure_without_closing_the_tab() {
-    LocalSet::new().run_until(async {
-        let runtime = BrowserRuntime::new(BrowserRuntimeOptions::new("navigation-test"));
-        let (connection, mut reader, mut writer) = testing::connected();
-        let tab = super::runtime::testing::install_browser(&runtime,connection,"target","session");
-        let navigation = runtime.navigate(BrowserNavigateRequest {
-            target: target(&tab.snapshot()), actor: BrowserActor::User,
-            navigation: BrowserNavigation::Url { url: "http://localhost/".into() },
-        },None);
-        let peer = async {
-            let request = read_until(&mut reader,&mut writer,"Page.navigate").await;
-            reply(&mut writer,json!({"id":request["id"],"result":{"errorText":"net::ERR_CONNECTION_REFUSED"}})).await;
-        };
-        let (result,()) = tokio::join!(navigation,peer);
-        assert_eq!(code(result.expect_err("load failure")),"BROWSER_ACTION_FAILED");
-        assert!(!tab.closed.get());
-        runtime.shutdown();
-    }).await;
+    LocalSet::new()
+        .run_until(async {
+            let runtime = BrowserRuntime::new(BrowserRuntimeOptions::new("navigation-test"));
+            let (connection, mut reader, mut writer) = testing::connected();
+            let tab =
+                super::runtime::testing::install_browser(&runtime, connection, "target", "session");
+            for error in ["net::ERR_CONNECTION_REFUSED", "net::ERR_ABORTED"] {
+                let navigation = runtime.navigate(
+                    BrowserNavigateRequest {
+                        target: target(&tab.snapshot()),
+                        actor: BrowserActor::User,
+                        navigation: BrowserNavigation::Url {
+                            url: "http://localhost/".into(),
+                        },
+                    },
+                    None,
+                );
+                let peer = async {
+                    let request = read_until(&mut reader, &mut writer, "Page.navigate").await;
+                    reply(
+                        &mut writer,
+                        json!({"id":request["id"],"result":{"errorText":error}}),
+                    )
+                    .await;
+                };
+                let (result, ()) = tokio::join!(navigation, peer);
+                assert_eq!(
+                    code(result.expect_err("load failure")),
+                    "BROWSER_ACTION_FAILED"
+                );
+                assert!(!tab.closed.get());
+            }
+            runtime.shutdown();
+        })
+        .await;
 }
 
 fn user_control(tab: &BrowserTab, action: BrowserControlAction) -> BrowserControlRequest {
@@ -1702,6 +1720,50 @@ async fn agents_act_on_refs_within_the_site_policy() {
                 .tab;
             assert!(back.url.ends_with('/'), "{}", back.url);
             assert!(back.can_go_forward);
+            fixture.runtime.shutdown();
+        })
+        .await;
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn direct_attachment_open_keeps_the_download_tab_and_enforces_policy() {
+    LocalSet::new()
+        .run_until(async {
+            let Some(fixture) = start_fixture().await else {
+                return;
+            };
+            let url = format!("{}/file.txt", fixture.origin);
+            let denied = BrowserAgentPolicy {
+                sites: vec![BrowserSiteRule {
+                    pattern: "127.0.0.1".into(),
+                    access: None,
+                    downloads: Some(BrowserPermission::Deny),
+                    uploads: None,
+                }],
+                ..BrowserAgentPolicy::default()
+            };
+            for (actor, expected) in [
+                (BrowserActor::User, BrowserDownloadState::Completed),
+                (agent(Default::default()), BrowserDownloadState::Completed),
+                (agent(denied), BrowserDownloadState::Denied),
+            ] {
+                let tab = open_as(&fixture, actor, &url).await;
+                let download = eventually(async || {
+                    current_tab(&fixture.runtime, &tab.tab_id)
+                        .await?
+                        .downloads
+                        .into_iter()
+                        .find(|record| record.state == expected)
+                })
+                .await;
+                assert_eq!(download.url, url);
+                if expected == BrowserDownloadState::Completed {
+                    let path = download.path.expect("retained attachment");
+                    assert_eq!(tokio::fs::read(path).await.unwrap(), b"report body");
+                } else {
+                    assert!(download.path.is_none());
+                }
+            }
             fixture.runtime.shutdown();
         })
         .await;

@@ -1,6 +1,8 @@
 use super::*;
 use crate::ws::primary_delivery::testing;
-use garcon_contract::browser::{BROWSER_MAX_FRAME_BASE64_BYTES, BROWSER_MAX_ID_BYTES};
+use garcon_contract::browser::{
+    BROWSER_MAX_FRAME_BASE64_BYTES, BROWSER_MAX_ID_BYTES, BrowserFrame, BulkServerMessage,
+};
 use garcon_stores::auth::token::VerifiedAuthClaims;
 
 #[tokio::test(start_paused = true)]
@@ -31,17 +33,21 @@ async fn partial_writes_reset_after_each_drain_across_watches() {
     let (socket, mut reader) = tokio::io::duplex(64);
     let bulk = BrowserTransport::bulk(socket, ACK_LIMIT, WRITE_LIMIT).unwrap();
     peer.bulk.attach(bulk.clone());
-    let watches = ["one", "two"].map(|tab| {
-        let latest = Rc::new(RefCell::new(Some(BrowserFrame {
+    let encode = |tab: &str, seq| {
+        EncodedBrowserFrame::encode(&BrowserFrame {
             runtime_id: "runtime".into(),
             tab_id: tab.into(),
-            seq: 1,
+            seq,
             data_base64: "AA==".into(),
             width: 1,
             height: 1,
             viewport_width: 1.,
             viewport_height: 1.,
-        })));
+        })
+        .unwrap()
+    };
+    let watches = ["one", "two"].map(|tab| {
+        let latest = Rc::new(RefCell::new(Some(encode(tab, 1))));
         peer.bulk
             .watch(("local".into(), tab.into()), tab.into(), latest.clone());
         latest
@@ -64,9 +70,9 @@ async fn partial_writes_reset_after_each_drain_across_watches() {
             } = garcon_js::json::from_slice(&bytes).unwrap();
             let mut latest = watches[index % 2].borrow_mut();
             let frame = latest.as_mut().unwrap();
-            assert_eq!(frame.tab_id, tab_id);
+            assert_eq!(["one", "two"][index % 2], tab_id);
             assert_eq!(frame.seq, seq);
-            frame.seq += 1;
+            *frame = encode(&tab_id, seq + 1);
             drop(latest);
             peer.bulk.ack(BulkClientMessage::BrowserFrameAck {
                 executor_id,
@@ -100,7 +106,9 @@ async fn static_ack_deadline_and_claims_deadline_close_only_the_child() {
     peer.bulk.watch(
         ("local".into(), "tab".into()),
         "watch".into(),
-        Rc::new(RefCell::new(Some(frame))),
+        Rc::new(RefCell::new(Some(
+            EncodedBrowserFrame::encode(&frame).unwrap(),
+        ))),
     );
     for (expiry, expected) in [(None, STALLED), (Some(Duration::from_secs(1)), EXPIRED)] {
         let ticket = peer.issue_ticket("request").unwrap();
@@ -171,6 +179,50 @@ async fn tickets_require_exact_live_principal_and_epoch() {
 }
 
 #[tokio::test]
+async fn shared_frame_preserves_the_wire_contract_for_distinct_watch_envelopes() {
+    let frame = BrowserFrame {
+        runtime_id: "runtime".into(),
+        tab_id: "tab".into(),
+        seq: 42,
+        data_base64: "AA==".into(),
+        width: 800,
+        height: 600,
+        viewport_width: 640.5,
+        viewport_height: 480.,
+    };
+    let latest = Rc::new(RefCell::new(Some(
+        EncodedBrowserFrame::encode(&frame).unwrap(),
+    )));
+    let executor = "executor\"\\";
+    for watch in ["first\nwatch", "second\"watch"] {
+        let pair = BulkPair::default();
+        let wire = testing::RecordingWire::default();
+        pair.watch(
+            (executor.into(), frame.tab_id.clone()),
+            watch.into(),
+            latest.clone(),
+        );
+        pair.drain(&wire).unwrap();
+        let expected = BulkServerMessage::BrowserFrame {
+            watch_id: watch.into(),
+            executor_id: executor.into(),
+            runtime_id: frame.runtime_id.clone(),
+            tab_id: frame.tab_id.clone(),
+            seq: frame.seq,
+            data_base64: frame.data_base64.clone(),
+            width: frame.width,
+            height: frame.height,
+            viewport_width: frame.viewport_width,
+            viewport_height: frame.viewport_height,
+        };
+        assert_eq!(
+            wire.deliveries.borrow()[0],
+            serde_json::to_vec(&expected).unwrap()
+        );
+    }
+}
+
+#[tokio::test]
 async fn maximum_json_frame_fits_empty_bulk_and_never_charges_primary() {
     let id = "\u{1}".repeat(BROWSER_MAX_ID_BYTES);
     let frame = BrowserFrame {
@@ -190,7 +242,9 @@ async fn maximum_json_frame_fits_empty_bulk_and_never_charges_primary() {
     peer.bulk.watch(
         (id.clone(), id.clone()),
         id,
-        Rc::new(RefCell::new(Some(frame))),
+        Rc::new(RefCell::new(Some(
+            EncodedBrowserFrame::encode(&frame).unwrap(),
+        ))),
     );
     assert!(peer.bulk.drain(bulk.as_ref()).unwrap().is_some());
     assert!((BROWSER_MAX_FRAME_BASE64_BYTES..=WRITE_LIMIT).contains(&bulk.buffered_amount()));

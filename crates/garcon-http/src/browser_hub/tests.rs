@@ -506,6 +506,50 @@ fn resize(width: u32, tab: &str) -> BrowserStreamClientMessage {
 }
 
 #[tokio::test]
+async fn queued_resize_cannot_cross_primary_replacement_with_the_same_runtime() {
+    LocalSet::new()
+        .run_until(async {
+            for overlap in [false, true] {
+                let (_root, hub, browser) = hub().await;
+                let (peer, wire) = testing::peer(1024 * 1024);
+                let (release, held) = oneshot::channel();
+                browser.hold_resize.replace(Some(held));
+                let active = hub.message(&peer, Some(resize(800, "t1")));
+                tokio::pin!(active);
+                assert!(futures::poll!(&mut active).is_pending());
+                hub.message(&peer, Some(resize(810, "t1"))).await;
+                assert_eq!(*browser.widths.borrow(), [800]);
+                hub.availability_changed(LOCAL_EXECUTOR_ID, ExecutorAvailability::Reconnecting);
+                hub.availability_changed(LOCAL_EXECUTOR_ID, ExecutorAvailability::Ready);
+                hub.service(LOCAL_EXECUTOR_ID).await.unwrap();
+                if overlap {
+                    hub.message(&peer, Some(resize(820, "t1"))).await;
+                }
+                release.send(()).unwrap();
+                active.await;
+                if !overlap {
+                    hub.message(&peer, Some(resize(820, "t1"))).await;
+                }
+                assert_eq!(*browser.widths.borrow(), [800, 820]);
+                let mut replies = std::collections::HashSet::new();
+                for payload in wire.deliveries.borrow().iter() {
+                    let result: Value = garcon_js::json::from_slice(payload).unwrap();
+                    assert_eq!(result["type"], "browser-resize-result");
+                    assert_eq!(result["executorId"], LOCAL_EXECUTOR_ID);
+                    assert_eq!(result["runtimeId"], "runtime");
+                    assert_eq!(result["tabId"], "t1");
+                    let id = result["resizeId"].as_str().unwrap().parse::<u32>().unwrap();
+                    assert!(replies.insert(id));
+                    assert_eq!(result["ok"], id == 820);
+                    assert_eq!(result["retryable"], id != 820);
+                }
+                assert_eq!(replies, [800, 810, 820].into());
+            }
+        })
+        .await;
+}
+
+#[tokio::test]
 async fn held_resize_burst_converges_with_one_reply_per_request() {
     LocalSet::new()
         .run_until(async {

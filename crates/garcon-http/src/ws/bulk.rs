@@ -5,7 +5,7 @@ use std::time::{Duration, SystemTime};
 
 use super::server_sockets::{IdleAction, IdleTimer};
 use garcon_base::event_loop::yield_to_event_loop;
-use garcon_contract::browser::{BrowserFrame, BulkClientMessage, BulkServerMessage};
+use garcon_contract::browser::{BulkClientMessage, EncodedBrowserFrame};
 use garcon_contract::ws_auth::{AUTH_REVOKED_CLOSE_CODE, AUTH_REVOKED_CLOSE_REASON};
 use garcon_contract::ws_protocol::BulkControlServerMessage;
 use hyper::upgrade::OnUpgrade;
@@ -66,7 +66,7 @@ struct BulkTicket {
 
 struct Credit {
     watch_id: String,
-    latest: Rc<RefCell<Option<BrowserFrame>>>,
+    latest: Rc<RefCell<Option<EncodedBrowserFrame>>>,
     sent: Option<u64>,
     deadline: Option<Instant>,
 }
@@ -166,7 +166,7 @@ impl BulkPair {
         &self,
         key: (String, String),
         watch_id: String,
-        latest: Rc<RefCell<Option<BrowserFrame>>>,
+        latest: Rc<RefCell<Option<EncodedBrowserFrame>>>,
     ) {
         self.watches.borrow_mut().insert(
             key,
@@ -241,9 +241,9 @@ impl BulkPair {
             if wire.buffered_amount() != 0 {
                 break;
             }
-            let payload =
-                serde_json::to_vec(&BulkServerMessage::frame(executor, &credit.watch_id, frame))
-                    .map_err(|_| INVALID)?;
+            let payload = frame
+                .for_watch(executor, &credit.watch_id)
+                .map_err(|_| INVALID)?;
             if payload.len() > WRITE_LIMIT - HEADER
                 || wire.send(payload.into()) == SendResult::Dropped
             {
