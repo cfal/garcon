@@ -50,11 +50,10 @@ pub fn apply_proxy(command: &mut Command, policy: &ProviderProxyPolicy) {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
 
-    #[cfg(unix)]
     #[tokio::test]
     async fn applies_only_to_the_selected_child_and_removes_all_fallbacks() {
         let run = |policy| async move {
