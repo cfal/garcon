@@ -49,6 +49,7 @@ fn main() {
             assert!(
                 process::Command::new(binary("garcon-monty-worker"))
                     .arg("control")
+                    .env("GARCON_TEST_EVALUATOR_PARENT", "synthetic")
                     .status()
                     .unwrap()
                     .success()
@@ -56,6 +57,7 @@ fn main() {
             listener.accept().unwrap();
             assert!(
                 process::Command::new(binary("driver"))
+                    .env("GARCON_TEST_EVALUATOR_PARENT", "synthetic")
                     .status()
                     .unwrap()
                     .success()
@@ -171,6 +173,7 @@ fn begin(mode: &str) -> Command {
     }
 }
 fn driver() {
+    assert!(std::env::var_os("GARCON_TEST_EVALUATOR_PARENT").is_some());
     let cancelled = Arc::new(AtomicBool::new(false));
     let token = cancelled.clone();
     let cancel = thread::spawn(move || {
@@ -367,6 +370,10 @@ fn worker(exe: &Path) {
     if !control {
         confine().unwrap();
     }
+    assert_eq!(
+        std::env::var_os("GARCON_TEST_EVALUATOR_PARENT").is_some(),
+        control
+    );
     assert_eq!(fs::read(dir.join("sentinel")).is_ok(), control);
     assert_eq!(TcpStream::connect(("127.0.0.1", port)).is_ok(), control);
     if control {

@@ -115,6 +115,17 @@ fn wide(path: &Path) -> Vec<u16> {
     path.as_os_str().encode_wide().chain([0]).collect()
 }
 
+fn worker_environment() -> io::Result<Vec<u16>> {
+    let directory = std::env::var_os("LOCALAPPDATA")
+        .filter(|path| Path::new(path).is_absolute())
+        .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "LOCALAPPDATA is unavailable"))?;
+    Ok("LOCALAPPDATA="
+        .encode_utf16()
+        .chain(directory.encode_wide())
+        .chain([0, 0])
+        .collect())
+}
+
 struct AppContainerProfile {
     name: Vec<u16>,
     sid: PSID,
@@ -186,6 +197,7 @@ pub fn spawn(path: &Path, dir: &Path) -> io::Result<Process> {
     ] = handles;
     let mut info = PROCESS_INFORMATION::default();
     let mut size = 0;
+    let environment = worker_environment()?;
     let profile = AppContainerProfile::create()?;
     caps.AppContainerSid = profile.sid;
     // SAFETY: All attribute buffers, the SID and inherited handles remain live until CreateProcessW returns. Each successful allocation transfers once.
@@ -258,7 +270,7 @@ pub fn spawn(path: &Path, dir: &Path) -> io::Result<Process> {
                     null(),
                     1,
                     EXTENDED_STARTUPINFO_PRESENT | CREATE_NO_WINDOW | CREATE_UNICODE_ENVIRONMENT,
-                    [0u16, 0].as_ptr().cast(),
+                    environment.as_ptr().cast(),
                     wide(dir).as_ptr(),
                     &startup.StartupInfo,
                     &mut info,
