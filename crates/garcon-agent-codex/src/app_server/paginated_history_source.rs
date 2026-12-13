@@ -1,8 +1,6 @@
-use std::{
-    collections::{HashMap, HashSet},
-    rc::Rc,
-};
+use std::collections::{HashMap, HashSet};
 
+use garcon_agents_common::shared::shared_probe::wait_unless_aborted;
 use garcon_base::event_loop::EventLoopSteps;
 use garcon_contract::chat_types::ChatMessage;
 use garcon_interface::{
@@ -26,6 +24,7 @@ use super::{
         CodexPaginatedItemEvidence, load_paginated_user_message_evidence,
     },
     protocol::{CodexItemsView, ThreadItemEntry},
+    runtime::managed::CodexAppServerRuntime,
 };
 
 const HISTORY_PAGE_SIZE: usize = 100;
@@ -54,35 +53,35 @@ pub struct PaginatedCodexHistorySource {
     pub native_path: String,
     pub thread_id: String,
     pub created_at: String,
-    pub create_client: Rc<dyn Fn() -> ExecutorResult<CodexAppServerClient>>,
 }
 
 impl PaginatedCodexHistorySource {
-    pub async fn load(&self, signal: &CancellationToken) -> ExecutorResult<Vec<HistoryMessage>> {
+    pub async fn load(
+        &self,
+        runtime: &CodexAppServerRuntime,
+        signal: &CancellationToken,
+    ) -> ExecutorResult<Vec<HistoryMessage>> {
         check_aborted(signal)?;
-        let client = (self.create_client)()?;
-        let loaded = self.load_with(&client, signal).await;
-        let result = match loaded {
-            Err(error) => match check_aborted(signal) {
-                Err(abort) => Err(abort),
-                Ok(()) if error.is::<AgentIntegrationError>() => Err(error),
-                Ok(()) => Err(AgentIntegrationError::new(
-                    Code::TRANSCRIPT_UNAVAILABLE,
-                    "Codex paginated history is unavailable",
-                    true,
-                    Some(Map::from_iter([
-                        ("operation".into(), json!("load-paginated-history")),
-                        ("provider".into(), json!("codex")),
-                        ("reason".into(), json!("provider-error")),
-                    ])),
-                )
-                .into()),
-            },
+        let loaded = runtime
+            .with_paginated_history_reader(async |client| {
+                wait_unless_aborted(self.load_with(client, signal), Some(signal)).await
+            })
+            .await?;
+        check_aborted(signal)?;
+        match loaded {
+            Err(error) if !error.is::<AgentIntegrationError>() => Err(AgentIntegrationError::new(
+                Code::TRANSCRIPT_UNAVAILABLE,
+                "Codex paginated history is unavailable",
+                true,
+                Some(Map::from_iter([
+                    ("operation".into(), json!("load-paginated-history")),
+                    ("provider".into(), json!("codex")),
+                    ("reason".into(), json!("provider-error")),
+                ])),
+            )
+            .into()),
             loaded => loaded,
-        };
-        client.shutdown().await?;
-        check_aborted(signal)?;
-        result
+        }
     }
 
     async fn load_with(
@@ -427,7 +426,7 @@ async fn step(steps: &mut EventLoopSteps) {
 mod tests {
     use super::super::protocol::parse_codex_thread_item;
     use super::*;
-    use std::{cell::Cell, future::poll_fn, pin::pin};
+    use std::{cell::Cell, future::poll_fn, pin::pin, rc::Rc};
 
     #[tokio::test]
     async fn a_non_null_cursor_cannot_silently_truncate_native_history() {

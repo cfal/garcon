@@ -215,6 +215,27 @@ pub(crate) fn failure<T: std::fmt::Debug>(
     )
 }
 
+pub(crate) fn repeated(times: usize, body: &Value) -> Vec<Reply> {
+    (0..times).map(|_| Reply::ok(body.clone())).collect()
+}
+
+pub(crate) fn amended(base: &Value, member: &str, replacement: Option<Value>) -> Value {
+    let mut body = base.clone();
+    let (parent, key) = member.rsplit_once('/').unwrap();
+    match body.pointer_mut(parent).expect("the parent member exists") {
+        Value::Object(fields) => match replacement {
+            Some(replacement) => {
+                fields.insert(key.to_owned(), replacement);
+            }
+            None => {
+                fields.shift_remove(key);
+            }
+        },
+        other => panic!("{member} is inside {other}"),
+    }
+    body
+}
+
 pub(crate) fn acceptance(command_type: &str, request_id: &str) -> Value {
     json!({
         "success": true,

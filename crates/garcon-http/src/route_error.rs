@@ -6,13 +6,16 @@ use garcon_base::{
     http_body::MalformedJsonError,
     http_error::{json_error, json_error_from_unknown},
 };
-use garcon_contract::error_codes::ErrorCode;
+use garcon_contract::{error_codes::ErrorCode, http_error::HttpErrorResponse};
+use garcon_js::json::Opaque;
 use http::StatusCode;
+use indexmap::IndexMap;
+use serde::Serialize;
 
 use crate::{
     http_route::{malformed_json_response, shutting_down},
     http_route_types::{LoggedRouteFailure, RouteResult},
-    json_route::{InvalidRequestBody, unknown_error_response},
+    json_route::{InvalidRequestBody, json_response, unknown_error_response},
 };
 
 pub(crate) enum RouteError {
@@ -22,10 +25,25 @@ pub(crate) enum RouteError {
 }
 
 pub(crate) struct Envelope {
-    message: String,
     status: StatusCode,
-    code: Cow<'static, str>,
-    retryable: Option<bool>,
+    base: Base,
+    extra: IndexMap<&'static str, Opaque>,
+}
+
+enum Base {
+    RetryableFromStatus {
+        message: String,
+        code: Cow<'static, str>,
+    },
+    Fixed(HttpErrorResponse),
+}
+
+#[derive(Serialize)]
+struct ExtendedBody<'a> {
+    #[serde(flatten)]
+    base: &'a HttpErrorResponse,
+    #[serde(flatten)]
+    extra: &'a IndexMap<&'static str, Opaque>,
 }
 
 impl RouteError {
@@ -35,12 +53,7 @@ impl RouteError {
         message: impl Into<String>,
         retryable: bool,
     ) -> Self {
-        Self::Envelope(Envelope {
-            message: message.into(),
-            status,
-            code: code.into(),
-            retryable: Some(retryable),
-        })
+        Self::from(Envelope::new(status, code, message, retryable))
     }
 
     pub(crate) fn envelope_defaulting_retryable(
@@ -49,10 +62,12 @@ impl RouteError {
         message: impl Into<String>,
     ) -> Self {
         Self::Envelope(Envelope {
-            message: message.into(),
             status,
-            code: code.into(),
-            retryable: None,
+            base: Base::RetryableFromStatus {
+                message: message.into(),
+                code: code.into(),
+            },
+            extra: IndexMap::new(),
         })
     }
 
@@ -66,14 +81,7 @@ impl RouteError {
 
     pub(crate) fn into_response(self) -> RouteResult {
         match self {
-            Self::Envelope(envelope) => Ok(json_error(
-                envelope.message,
-                envelope.status,
-                Some(envelope.code.as_ref()),
-                envelope.retryable,
-                None,
-            )
-            .map(Some)),
+            Self::Envelope(envelope) => envelope.into_response(),
             Self::Reported(error, status) => reported_response(error, status),
             Self::Propagated(error) => propagated_response(error),
         }
@@ -93,9 +101,67 @@ fn reported_response(error: Box<dyn Error>, status: Option<StatusCode>) -> Route
     }
 }
 
+impl From<Envelope> for RouteError {
+    fn from(envelope: Envelope) -> Self {
+        Self::Envelope(envelope)
+    }
+}
+
 impl From<Box<dyn Error>> for RouteError {
     fn from(error: Box<dyn Error>) -> Self {
         Self::Propagated(error)
+    }
+}
+
+impl Envelope {
+    pub(crate) fn new(
+        status: StatusCode,
+        code: impl Into<Cow<'static, str>>,
+        message: impl Into<String>,
+        retryable: bool,
+    ) -> Self {
+        let message: String = message.into();
+        let code: Cow<'static, str> = code.into();
+        Self {
+            status,
+            base: Base::Fixed(HttpErrorResponse::new(message, code, retryable, None)),
+            extra: IndexMap::new(),
+        }
+    }
+
+    pub(crate) fn with_field<V: Serialize + ?Sized>(
+        mut self,
+        name: &'static str,
+        value: Option<&V>,
+    ) -> Result<Self, serde_json::Error> {
+        if let Some(value) = value {
+            self.extra
+                .insert(name, Opaque::parse(&garcon_js::json::to_string(value)?)?);
+        }
+        Ok(self)
+    }
+
+    fn into_response(self) -> RouteResult {
+        match self.base {
+            Base::RetryableFromStatus { message, code } => {
+                Ok(json_error(message, self.status, Some(code.as_ref()), None, None).map(Some))
+            }
+            Base::Fixed(base) if self.extra.is_empty() => Ok(json_error(
+                base.error,
+                self.status,
+                Some(base.error_code.as_str()),
+                Some(base.retryable),
+                None,
+            )
+            .map(Some)),
+            Base::Fixed(base) => Ok(json_response(
+                self.status,
+                &ExtendedBody {
+                    base: &base,
+                    extra: &self.extra,
+                },
+            )?),
+        }
     }
 }
 

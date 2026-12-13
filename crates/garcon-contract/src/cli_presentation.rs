@@ -1,4 +1,4 @@
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize, de};
 use serde_json::Value;
 
 pub const CLI_PRESENTATION_STYLE_LIST: &str = "info, notice, error, custom";
@@ -75,15 +75,65 @@ pub fn is_cli_preset_presentation_style(value: &Value) -> Option<CliPresetPresen
 }
 
 pub fn is_hex_color(value: &Value) -> bool {
-    value
-        .as_str()
-        .and_then(|value| value.strip_prefix('#'))
-        .is_some_and(|hex| {
-            hex.len() == 6
-                && hex
-                    .bytes()
-                    .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
-        })
+    value.as_str().is_some_and(is_canonical_hex_color)
+}
+
+fn is_canonical_hex_color(value: &str) -> bool {
+    value.strip_prefix('#').is_some_and(|hex| {
+        hex.len() == 6
+            && hex
+                .bytes()
+                .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+    })
+}
+
+pub(crate) fn deserialize_row_presentation<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> Result<CliPresentation, D::Error> {
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase", deny_unknown_fields)]
+    struct CustomStyle {
+        light_accent: HexColor,
+        dark_accent: HexColor,
+    }
+
+    fn custom_style<'de, D: Deserializer<'de>>(
+        deserializer: D,
+    ) -> Result<Option<CliCustomStyle>, D::Error> {
+        let CustomStyle {
+            light_accent,
+            dark_accent,
+        } = CustomStyle::deserialize(deserializer)?;
+        if !is_canonical_hex_color(&light_accent) || !is_canonical_hex_color(&dark_accent) {
+            return Err(de::Error::custom("expected canonical row accent colors"));
+        }
+        Ok(Some(CliCustomStyle {
+            light_accent,
+            dark_accent,
+        }))
+    }
+
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase", deny_unknown_fields)]
+    struct Presentation {
+        style: CliPresentationStyle,
+        #[serde(default, deserialize_with = "custom_style")]
+        custom_style: Option<CliCustomStyle>,
+    }
+
+    let Presentation {
+        style,
+        custom_style,
+    } = Presentation::deserialize(deserializer)?;
+    match (style, custom_style) {
+        (CliPresentationStyle::Custom, Some(custom_style)) => {
+            Ok(CliPresentation::Custom { custom_style })
+        }
+        (CliPresentationStyle::Custom, _) | (_, Some(_)) => {
+            Err(de::Error::custom("expected a canonical row presentation"))
+        }
+        (style, None) => Ok(preset_presentation(style)),
+    }
 }
 
 pub fn normalize_cli_hex_color(value: &str) -> Option<HexColor> {

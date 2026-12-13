@@ -1,4 +1,4 @@
-use garcon_base::persistence::Persistence;
+use crate::persistence::Persistence;
 use garcon_base::reference_retention::RetainReferences;
 use std::path::Path;
 use std::{collections::HashSet, error::Error, rc::Rc};

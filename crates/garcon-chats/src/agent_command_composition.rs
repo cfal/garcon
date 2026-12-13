@@ -84,7 +84,7 @@ pub struct AgentCommandLedgerNotices {
 
 impl AgentCommandNotices for AgentCommandLedgerNotices {
     fn capture_chat_key(&self, chat_id: &str) -> LedgerResult<Option<LedgerKey>> {
-        self.store.capture_chat_key(chat_id).map(Some)
+        Ok(Some(self.store.capture_chat_key(chat_id)?))
     }
 
     fn probe_existing_pinned<'a>(

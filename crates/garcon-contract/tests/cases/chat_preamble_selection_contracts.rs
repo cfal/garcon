@@ -3,10 +3,7 @@ use garcon_contract::chat_preamble_selection_contracts::*;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use crate::{
-    bun::bun_fixtures,
-    helpers::{plain, recorded_cases},
-};
+use crate::{bun::bun_fixtures, helpers::recorded_cases};
 
 #[test]
 fn chat_preamble_selection_cases_match() {
@@ -19,12 +16,6 @@ fn chat_preamble_selection_cases_match() {
         |function, args| {
             let value = unknown(function, args.first())?;
             match function {
-                "parseChatPreambleSelectionTargetResponse" => {
-                    Ok(plain(parse_chat_preamble_selection_target_response(&value)))
-                }
-                "parsePreambleSelectionPartialError" => {
-                    Ok(plain(parse_preamble_selection_partial_error(&value)))
-                }
                 "parsePreambleSelectionPreviewRequest" => {
                     parse_preamble_selection_preview_request(&value)
                         .map(|result| json!(result))
@@ -32,18 +23,12 @@ fn chat_preamble_selection_cases_match() {
                             CaseError::new("CommandRequestValidationError", error.message)
                         })
                 }
-                "parsePreambleSelectionPreviewResponse" => {
-                    Ok(plain(parse_preamble_selection_preview_response(&value)))
-                }
                 "parseUpdateChatPreambleSelectionRequest" => {
                     parse_update_chat_preamble_selection_request(&value)
                         .map(|result| json!(result))
                         .map_err(|error| {
                             CaseError::new("CommandRequestValidationError", error.message)
                         })
-                }
-                "parseUpdateChatPreambleSelectionResponse" => {
-                    Ok(plain(parse_update_chat_preamble_selection_response(&value)))
                 }
                 _ => Err(CaseError::unhandled(function)),
             }

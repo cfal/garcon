@@ -85,13 +85,9 @@ impl Step {
     }
 }
 
-fn workspace_path(workspace: &TempDir) -> &str {
-    workspace.path().to_str().unwrap()
-}
-
 fn store(workspace: &TempDir) -> ScheduledPromptStore {
     ScheduledPromptStore::new(
-        workspace_path(workspace),
+        workspace.path(),
         Default::default(),
         Rc::new(ManualClock::new(CLAIM_TIME)),
     )
@@ -138,8 +134,8 @@ async fn run_store_script(input: &Value) -> Result<Value> {
     while let Some(entry) = entries.next_entry().await? {
         if entry
             .file_name()
-            .to_string_lossy()
-            .starts_with("scheduled-prompts.json.v")
+            .as_encoded_bytes()
+            .starts_with(b"scheduled-prompts.json.v")
         {
             backups.push(fs::read_to_string(entry.path()).await?);
         }
@@ -459,11 +455,16 @@ async fn warns_once_for_ignored_prompt_records_and_reports_the_backup() {
             let text = format!(
                 "[scheduled-prompts] Ignored {count} invalid or duplicate scheduled prompt record{suffix} while loading scheduled-prompts.json. Original file backed up to "
             );
-            let backup = warnings[0]
+            let logged_path = warnings[0]
                 .strip_prefix(&text)
                 .and_then(|path| path.strip_suffix('.'))
                 .unwrap();
-            assert_eq!(Path::new(backup).parent(), Some(workspace.path()));
+            let backup =
+                find_existing_backup(&workspace.path().join(FILE_NAME), &bytes, FILE_VERSION)
+                    .await
+                    .unwrap()
+                    .unwrap();
+            assert_eq!(logged_path, backup.display().to_string());
             assert_eq!(fs::read(backup).await.unwrap(), bytes);
         }
     }
@@ -594,10 +595,9 @@ async fn failed_migration_leaves_its_original_and_reuses_the_private_backup() {
 async fn exclusive_backup_collision_does_not_delete_an_existing_file() {
     let workspace = tempfile::tempdir().unwrap();
     let store = store(&workspace);
-    let backup = format!(
-        "{}.v1-backup-20300101T120000000Z-00000000",
-        store.file_path.display()
-    );
+    let backup = store
+        .file_path
+        .with_file_name("scheduled-prompts.json.v1-backup-20300101T120000000Z-00000000");
     fs::write(&backup, b"Existing backup").await.unwrap();
     let error: Box<dyn std::error::Error> = backup_file(
         &store.file_path,
@@ -614,6 +614,134 @@ async fn exclusive_backup_collision_does_not_delete_an_existing_file() {
         io::ErrorKind::AlreadyExists
     );
     assert_eq!(fs::read(&backup).await.unwrap(), b"Existing backup");
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn backup_lookup_keeps_native_names_and_prefers_the_newest_matching_backup() {
+    use std::ffi::OsStr;
+    use std::os::unix::ffi::OsStrExt;
+    use std::os::unix::fs::PermissionsExt;
+
+    let workspace = tempfile::tempdir().unwrap();
+    let path = workspace.path().join(OsStr::from_bytes(b"state-\xff.json"));
+    let other = workspace.path().join(OsStr::from_bytes(b"state-\xfe.json"));
+    let alias = workspace.path().join("state-\u{fffd}.json");
+    let source = b"synthetic source";
+    for (path, time) in [(&other, CLAIM_TIME + 1), (&alias, CLAIM_TIME + 2)] {
+        backup_file(path, source, 3, time, Uuid::nil())
+            .await
+            .unwrap();
+    }
+    assert_eq!(find_existing_backup(&path, source, 3).await.unwrap(), None);
+
+    let invalid_suffix = workspace
+        .path()
+        .join(OsStr::from_bytes(b"state-\xff.json.v3-backup-\xff"));
+    fs::write(&invalid_suffix, source).await.unwrap();
+    fs::set_permissions(&invalid_suffix, std::fs::Permissions::from_mode(0o600))
+        .await
+        .unwrap();
+    assert_eq!(find_existing_backup(&path, source, 3).await.unwrap(), None);
+
+    let older = backup_file(&path, b"different source", 3, CLAIM_TIME - 1, Uuid::nil())
+        .await
+        .unwrap();
+    let newest = backup_file(&path, source, 3, CLAIM_TIME, Uuid::nil())
+        .await
+        .unwrap();
+    fs::write(older, source).await.unwrap();
+    assert_eq!(
+        find_existing_backup(&path, source, 3).await.unwrap(),
+        Some(newest)
+    );
+}
+
+#[tokio::test]
+async fn backup_lookup_prefers_utf16_order_over_utf8_byte_order() {
+    let workspace = tempfile::tempdir().unwrap();
+    let store = store(&workspace);
+    let bmp = store
+        .file_path
+        .with_file_name("scheduled-prompts.json.v3-backup-\u{e000}");
+    let supplementary = store
+        .file_path
+        .with_file_name("scheduled-prompts.json.v3-backup-\u{10000}");
+    let source = b"synthetic source";
+    for path in [&bmp, &supplementary] {
+        let mut backup = private_file::async_file_options()
+            .write(true)
+            .create_new(true)
+            .open(path)
+            .await
+            .unwrap();
+        backup.write_all(source).await.unwrap();
+        backup.flush().await.unwrap();
+    }
+    assert_eq!(
+        find_existing_backup(&store.file_path, source, 3)
+            .await
+            .unwrap()
+            .as_deref(),
+        Some(bmp.as_path())
+    );
+    fs::remove_file(bmp).await.unwrap();
+    assert_eq!(
+        find_existing_backup(&store.file_path, source, 3)
+            .await
+            .unwrap(),
+        Some(supplementary)
+    );
+}
+
+#[cfg(windows)]
+#[tokio::test]
+async fn backup_lookup_does_not_confuse_an_unpaired_surrogate_basename_with_its_lossy_alias() {
+    use std::os::windows::ffi::OsStringExt;
+
+    let workspace = tempfile::tempdir().unwrap();
+    let mut native_name = OsString::from("state-");
+    native_name.push(OsString::from_wide(&[0xd800]));
+    native_name.push(".json");
+    let alias = "state-\u{fffd}.json";
+    assert!(native_name.to_str().is_none());
+    assert_eq!(native_name.to_string_lossy(), alias);
+    let path = workspace.path().join(native_name);
+    let alias_path = workspace.path().join(alias);
+    let backup = alias_path.with_file_name("state-\u{fffd}.json.v3-backup-\u{fffd}");
+    let source = b"synthetic source";
+    fs::write(&backup, source).await.unwrap();
+    assert_eq!(
+        find_existing_backup(&alias_path, source, 3).await.unwrap(),
+        Some(backup)
+    );
+    assert_eq!(find_existing_backup(&path, source, 3).await.unwrap(), None);
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn migration_reuses_a_backup_under_a_non_utf8_parent() {
+    use std::ffi::OsStr;
+    use std::os::unix::ffi::OsStrExt;
+
+    let root = tempfile::tempdir().unwrap();
+    let workspace = root.path().join(OsStr::from_bytes(b"workspace-\xff"));
+    fs::create_dir(&workspace).await.unwrap();
+    let store = ScheduledPromptStore::new(
+        &workspace,
+        Default::default(),
+        Rc::new(ManualClock::new(CLAIM_TIME)),
+    );
+    let source = b"{ \"version\": 3, \"prompts\": [] }\n";
+    fs::write(&store.file_path, source).await.unwrap();
+    let backup = backup_file(&store.file_path, source, 3, CLAIM_TIME, Uuid::nil())
+        .await
+        .unwrap();
+
+    store.init().await.unwrap();
+    assert_eq!(read_json(&store.file_path).await["version"], FILE_VERSION);
+    assert_eq!(fs::read(&backup).await.unwrap(), source);
+    assert_eq!(std::fs::read_dir(workspace).unwrap().count(), 2);
 }
 
 struct UnconfirmedWrite;
@@ -792,10 +920,9 @@ async fn writes_a_private_backup_instead_of_reusing_one_that_others_can_read() {
     let workspace = tempfile::tempdir().unwrap();
     let store = store(&workspace);
     let source = b"{ \"version\": 3, \"prompts\": [] }\n";
-    let exposed = format!(
-        "{}.v3-backup-20300101T120000000Z-ffffffff",
-        store.file_path.display()
-    );
+    let exposed = store
+        .file_path
+        .with_file_name("scheduled-prompts.json.v3-backup-20300101T120000000Z-ffffffff");
     fs::write(&exposed, source).await.unwrap();
     fs::set_permissions(&exposed, std::fs::Permissions::from_mode(0o644))
         .await

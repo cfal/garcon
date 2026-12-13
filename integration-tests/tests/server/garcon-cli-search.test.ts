@@ -7,6 +7,7 @@ import { cliEnvironment } from '../../support/cli-environment.js';
 import {
   type IntegrationFixture,
   cliConnectionArguments,
+  runCli as runFixtureCli,
   spawnCli,
   withCliFixture,
 } from '../../support/cli-fixture.js';
@@ -228,6 +229,14 @@ describe('garcon-cli chat research', () => {
         queryStats: { served: 0, timedOut: 0, rejectedBusy: 0 },
       });
 
+      if (fixture.client.executorId !== 'local') {
+        expect(await runFixtureCli(fixture, ['transcript-search', 'status', '--json'], 'controller'))
+          .toEqual(searchStatus);
+        const directRebuild = await runFixtureCli(fixture, ['transcript-search', 'rebuild', '--json'], 'controller');
+        expect(directRebuild).toMatchObject({ exitCode: 0, stderr: '' });
+        expect(JSON.parse(directRebuild.stdout)).toMatchObject({ success: true, status: { version: 1 } });
+        await fixture.client.waitForSearchPhase(['ready'], { timeoutMs: 60_000 });
+      }
       const rebuilt = await runCli(fixture, ['transcript-search', 'rebuild', '--json']);
       expect(rebuilt).toMatchObject({ exitCode: 0, stderr: '' });
       expect(JSON.parse(rebuilt.stdout)).toMatchObject({
@@ -269,13 +278,17 @@ describe('garcon-cli chat research', () => {
         chats: [{ chatId, projectPath }],
       });
 
-      const unquoted = await runCli(fixture, [
+      const searchArgs = [
         'search', `${firstTerm} ${secondTerm}`,
         '--filter', `project:${projectPath}`,
         '--json',
-      ]);
+      ];
+      const unquoted = await runCli(fixture, searchArgs);
       expect(unquoted.exitCode).toBe(0);
       expect(unquoted.stderr).toBe('');
+      if (fixture.client.executorId !== 'local') {
+        expect(await runFixtureCli(fixture, searchArgs, 'controller')).toEqual(unquoted);
+      }
       const searchResult = JSON.parse(unquoted.stdout);
       expect(searchResult).toMatchObject({
         candidateChatCount: 1,

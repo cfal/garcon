@@ -16,7 +16,7 @@ use garcon_ledger::{
     errors::LedgerError,
     input_submission::input_detail,
     service::AppendInput,
-    store::{LedgerAdmissionError, LedgerKey, TranscriptWatermark},
+    store::{LedgerAdmissionError, LedgerKey, PinInstalledError, TranscriptWatermark},
 };
 
 use crate::server_event_wiring::QueuedResendCandidates;
@@ -280,8 +280,9 @@ impl Fanout {
         assert!(
             matches!(
                 store.pin_installed(key),
-                Err(ref error) if error.downcast_ref::<LedgerAdmissionError>()
-                    == Some(&LedgerAdmissionError::NotInstalled)
+                Err(PinInstalledError::Admission(
+                    LedgerAdmissionError::NotInstalled
+                ))
             ),
             "the evicted ledger was reopened"
         );

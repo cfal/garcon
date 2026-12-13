@@ -59,7 +59,7 @@ impl ChatBoardService {
         self.store.drain().await;
     }
 
-    pub fn persistence(&self) -> garcon_base::persistence::Persistence {
+    pub fn persistence(&self) -> crate::persistence::Persistence {
         self.store.persistence()
     }
 

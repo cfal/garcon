@@ -40,6 +40,8 @@ use garcon_contract::settings::{
     parse_executor_project_preferences_patch,
 };
 
+use crate::helpers::confirmed_response;
+
 fn assert_recording(
     module: &str,
     dispatcher: impl FnMut(&str, &[Value]) -> Result<Value, CaseError>,
@@ -755,37 +757,6 @@ fn round_trips_through_remote_settings() {
             "pendingLink": false, "linkUrl": null}
     })).unwrap().unwrap();
     assert_eq!(json!(snapshot.ui.ticket_chat), prompt);
-}
-
-#[test]
-fn ticket_source_navigation_recordings() {
-    use garcon_contract::ticket_source_navigation::parse_ticket_source_resolution;
-    assert_recording(
-        "ticket-source-navigation",
-        |function, args| match function {
-            "parseTicketSourceResolution" => ticket_recording_result(
-                parse_ticket_source_resolution(unknown(function, args.first())?.as_ref()),
-            ),
-            _ => Err(CaseError::unhandled(function)),
-        },
-    );
-}
-
-#[test]
-fn ticket_source_navigation_disallows_an_extra_target_on_an_unavailable_outcome() {
-    use garcon_contract::ticket_source_navigation::*;
-    let mut wire = json!({"kind":"outcome-unavailable","chatId":"1000000000000001"});
-    assert!(matches!(
-        parse_ticket_source_resolution(&wire),
-        Ok(TicketSourceResolution::OutcomeUnavailable { .. })
-    ));
-    wire["target"] = json!({"chatId":"1000000000000001","transcriptViewId":"11111111-1111-4111-8111-111111111111","ordinal":1});
-    assert_eq!(
-        parse_ticket_source_resolution(&wire)
-            .unwrap_err()
-            .to_string(),
-        "Unexpected ticket field."
-    );
 }
 
 #[test]
@@ -1526,8 +1497,6 @@ fn ticket_responses_recordings() {
             "parseTicketCommentsPage" => ticket_recording_result(parse_ticket_comments_page(value)),
             "parseTicketHistoryPage" => ticket_recording_result(parse_ticket_history_page(value)),
             "parseTicketDetail" => ticket_recording_result(parse_ticket_detail(value)),
-            "parseTicketCounts" => ticket_recording_result(parse_ticket_counts(value)),
-            "parseTicketFacets" => ticket_recording_result(parse_ticket_facets(value)),
             "parseTicketProjectDefault" => {
                 ticket_recording_result(parse_ticket_project_default(value))
             }
@@ -1977,8 +1946,16 @@ fn chat_row_contracts_recordings() {
             "parseChatRowContent" => json!(parse_chat_row_content(&value).map_err(error)?),
             "parseChatRowTitle" => optional_record(parse_chat_row_title(&value).map_err(error)?),
             "parseAddChatRowRequest" => json!(parse_add_chat_row_request(&value).map_err(error)?),
-            "parseChatRowTargetResponse" => json!(parse_chat_row_target_response(&value)),
-            "parseAddChatRowResponse" => json!(parse_add_chat_row_response(&value)),
+            "parseChatRowTargetResponse" => confirmed_response::<ChatRowTargetResponse>(
+                function,
+                &value,
+                ChatRowTargetResponse::is_confirmation,
+            )?,
+            "parseAddChatRowResponse" => confirmed_response::<AddChatRowResponse>(
+                function,
+                &value,
+                AddChatRowResponse::is_confirmation,
+            )?,
             _ => return Err(CaseError::unhandled(function)),
         })
     });
@@ -2002,12 +1979,6 @@ fn auth_recordings() {
             }
             "parseLoginRequest" => json!(parse_login_request(&value).map_err(error)?),
             "parseRegisterRequest" => json!(parse_register_request(&value).map_err(error)?),
-            "parseAuthUser" => json!(parse_auth_user(&value).map_err(error)?),
-            "parseAuthSessionResponse" => {
-                json!(parse_auth_session_response(&value).map_err(error)?)
-            }
-            "parseAuthUserResponse" => json!(parse_auth_user_response(&value).map_err(error)?),
-            "parseAuthStatusResponse" => json!(parse_auth_status_response(&value).map_err(error)?),
             "parseAuthTokenIdentity" => json!(parse_auth_token_identity(&value)),
             "isAuthSessionId" => json!(is_auth_session_id(&value)),
             "new AuthValidationError" => {
@@ -2643,11 +2614,11 @@ fn chat_title_contracts_recordings() {
                     unknown(function, args.first())?.as_ref()
                 ))
             }
-            "parseUpdateChatTitleResponse" => {
-                json!(parse_update_chat_title_response(
-                    unknown(function, args.first())?.as_ref()
-                ))
-            }
+            "parseUpdateChatTitleResponse" => confirmed_response::<UpdateChatTitleResponse>(
+                function,
+                unknown(function, args.first())?.as_ref(),
+                UpdateChatTitleResponse::is_confirmation,
+            )?,
             _ => return Err(CaseError::unhandled(function)),
         })
     });

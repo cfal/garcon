@@ -1,6 +1,6 @@
 use std::fmt;
 
-use garcon_contract::request_json::RequestJson;
+use crate::request_json::RequestJson;
 use serde::Deserialize;
 use serde::de::{EnumAccess, IgnoredAny, MapAccess, SeqAccess};
 
@@ -67,7 +67,7 @@ impl<'de> Visitor<'de> for Record {
     }
 }
 
-type EntryPoint = fn(&Value) -> Result<&'static str, RequestError>;
+type EntryPoint = fn(&Value) -> Result<&'static str, StrictJsonError>;
 
 #[test]
 fn every_entry_point_hands_out_exactly_the_json_kinds_in_its_row() {
@@ -329,7 +329,7 @@ fn the_method_list_is_the_locked_serde_core_deserializer() {
 
 #[test]
 fn the_reader_defines_every_method_but_the_private_content_hook() {
-    let source = include_str!("../request_value.rs");
+    let source = include_str!("../strict_json.rs");
     let implementation = &source[source
         .find("impl<'de, 'p> Deserializer<'de> for RequestValue<'de, 'p>")
         .unwrap()..];

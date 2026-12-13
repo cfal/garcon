@@ -1,8 +1,28 @@
 import { describe, expect, test } from 'bun:test';
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { requireRustBinaries, rustBundleBinaries, shippedRustProfile, writeBundleChecksums } from '../rust-packaging.js';
+import { requireRustBinaries, rustBundleBinaries, shippedRustProfile, stageIsolatedCli, writeBundleChecksums } from '../rust-packaging.js';
+
+for (const name of ['garcon-cli', 'garcon-cli.exe']) {
+  test(`source builds stage and refresh only ${name}`, async () => {
+    const bin = await mkdtemp(path.join(os.tmpdir(), 'garcon-source-'));
+    try {
+      const cli = path.join(bin, name);
+      const isolated = path.join(bin, 'garcon-cli-only');
+      await writeFile(path.join(bin, 'other-tool'), 'unrelated');
+      for (const version of ['first', 'updated']) {
+        await writeFile(cli, version, { mode: 0o755 });
+        await stageIsolatedCli(cli);
+        expect(await readdir(isolated)).toEqual([name]);
+        expect(await readFile(path.join(isolated, name), 'utf8')).toBe(version);
+      }
+      expect(await readFile(path.join(bin, 'other-tool'), 'utf8')).toBe('unrelated');
+    } finally {
+      await rm(bin, { recursive: true, force: true });
+    }
+  });
+}
 
 const repoRoot = path.resolve(import.meta.dir, '../..');
 const readWorkflow = async (name) => Bun.YAML.parse(await Bun.file(path.join(repoRoot, `.github/workflows/${name}.yml`)).text());

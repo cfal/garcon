@@ -1,12 +1,14 @@
 use bytes::Bytes;
 use garcon_interface::errors::{AgentCallError, AgentDeliveryOutcome, AgentIntegrationErrorCode};
+use garcon_js::Number;
 use http::{Request, StatusCode, header::CONTENT_TYPE};
+use serde::Serialize;
 use serde_json::{Value, json};
 
 use super::*;
 use crate::{
     http_route_types::{LoggedRouteFailure, RouteResponse},
-    json_route::read_json_request,
+    json_route::{json_response, read_json_request},
     listener::RequestBody,
 };
 
@@ -88,6 +90,91 @@ fn envelopes_default_retryability_from_their_status() {
 }
 
 #[test]
+fn extra_fields_follow_the_envelope_fields_in_the_order_they_are_added() {
+    let catalog = json!({"revision": 3, "boards": []});
+    let tags = ["review".to_owned(), "release".to_owned()];
+    let envelope = Envelope::new(
+        StatusCode::CONFLICT,
+        "SYNTHETIC_CONFLICT",
+        "Conflicted",
+        false,
+    )
+    .with_field("catalog", Some(&catalog))
+    .unwrap()
+    .with_field("currentTags", Some(&tags[..]))
+    .unwrap()
+    .with_field("recoveryRequired", None::<&bool>)
+    .unwrap();
+    let response = RouteError::from(envelope).into_response().unwrap();
+    assert_eq!(response.status(), StatusCode::CONFLICT);
+    assert_eq!(
+        response.headers()[CONTENT_TYPE],
+        "application/json;charset=utf-8"
+    );
+    assert_eq!(
+        response.body().as_deref(),
+        Some(br#"{"success":false,"error":"Conflicted","errorCode":"SYNTHETIC_CONFLICT","retryable":false,"catalog":{"revision":3,"boards":[]},"currentTags":["review","release"]}"#.as_slice())
+    );
+}
+
+#[test]
+fn an_extended_envelope_renders_the_bytes_of_the_typed_body_it_replaces() {
+    #[derive(Serialize)]
+    #[serde(rename_all = "camelCase")]
+    struct TypedBody {
+        success: bool,
+        error: String,
+        error_code: &'static str,
+        retryable: bool,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        current_tags: Option<Vec<String>>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        recovery_required: Option<bool>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        measure: Option<Number>,
+    }
+    for (current_tags, recovery_required, measure) in [
+        (
+            Some(vec!["review".to_owned(), "release".to_owned()]),
+            Some(true),
+            Some(Number::from(1e21)),
+        ),
+        (None, None, None),
+        (Some(Vec::new()), Some(false), Some(Number::from(1.5))),
+    ] {
+        let envelope = Envelope::new(
+            StatusCode::CONFLICT,
+            "CHAT_TAG_REVISION_CONFLICT",
+            "Tags changed",
+            true,
+        )
+        .with_field("currentTags", current_tags.as_deref())
+        .unwrap()
+        .with_field("recoveryRequired", recovery_required.as_ref())
+        .unwrap()
+        .with_field("measure", measure.as_ref())
+        .unwrap();
+        let typed = json_response(
+            StatusCode::CONFLICT,
+            &TypedBody {
+                success: false,
+                error: "Tags changed".to_owned(),
+                error_code: "CHAT_TAG_REVISION_CONFLICT",
+                retryable: true,
+                current_tags,
+                recovery_required,
+                measure,
+            },
+        )
+        .unwrap();
+        let response = RouteError::from(envelope).into_response().unwrap();
+        assert_eq!(response.status(), typed.status());
+        assert_eq!(response.headers(), typed.headers());
+        assert_eq!(response.body(), typed.body());
+    }
+}
+
+#[test]
 fn reported_errors_answer_through_the_unknown_error_policy() {
     let domain = DomainError::new(ErrorCode::VALIDATION_FAILED, "Invalid branch", 400, false);
     let response = RouteError::reported(Box::new(domain))
@@ -149,9 +236,8 @@ fn reported_errors_with_a_status_answer_as_the_unknown_error_policy_does_with_th
         ),
         (
             || {
-                std::fs::read("/nonexistent-garcon-status-hint-fixture")
-                    .unwrap_err()
-                    .into()
+                let root = tempfile::tempdir().unwrap();
+                std::fs::read(root.path().join("missing")).unwrap_err().into()
             },
             StatusCode::BAD_REQUEST,
             StatusCode::BAD_REQUEST,

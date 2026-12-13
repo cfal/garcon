@@ -1,10 +1,8 @@
 use std::{cell::OnceCell, path::PathBuf};
 
-use garcon_base::{
-    persistence::Persistence,
-    task_worker::{TaskFailure, TaskWorker, TaskWorkerResult},
-};
+use garcon_base::task_worker::{TaskFailure, TaskWorker, TaskWorkerResult};
 use garcon_ledger::codec::StoredLedgerRow;
+use garcon_stores::persistence::Persistence;
 use garcon_stores::shares::{
     RenderShareRows, RenderedShareSnapshot, ShareRendering, ShareSnapshotFormat,
     ShareSnapshotHeader,

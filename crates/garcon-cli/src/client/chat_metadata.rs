@@ -2,28 +2,20 @@ use garcon_contract::{
     chat_id::ChatId,
     chat_order_contracts::{
         SetChatArchivedRequest, SetChatOrderStateResponse, SetChatPinnedRequest,
-        parse_set_chat_order_state_response,
     },
-    chat_parent_contracts::{
-        SetChatParentRequest, SetChatParentResponse, parse_set_chat_parent_response,
-    },
-    chat_row_contracts::{
-        AddChatRowRequest, AddChatRowResponse, ChatRowTargetResponse, parse_add_chat_row_response,
-        parse_chat_row_target_response,
-    },
-    chat_tag_mutations::normalize_recover_chat_tags_response,
-    chat_tags_contracts::{SetChatTagsRequest, SetChatTagsResponse, parse_set_chat_tags_response},
-    chat_title_contracts::{
-        UpdateChatTitleRequest, UpdateChatTitleResponse, parse_update_chat_title_response,
-    },
+    chat_parent_contracts::{SetChatParentRequest, SetChatParentResponse},
+    chat_row_contracts::{AddChatRowRequest, AddChatRowResponse, ChatRowTargetResponse},
+    chat_tag_mutations::RecoverChatTagsResponse,
+    chat_tags_contracts::{SetChatTagsRequest, SetChatTagsResponse},
+    chat_title_contracts::{UpdateChatTitleRequest, UpdateChatTitleResponse},
 };
 use garcon_js::json;
 use http::Method;
-use serde_json::Value;
+use serde::de::DeserializeOwned;
 use tokio_util::sync::CancellationToken;
 
 use super::{
-    CorrelatedSubmission, GarconClient, GarconClientError, REQUEST_TIMEOUT,
+    CorrelatedSubmission, GarconClient, GarconClientError, REQUEST_TIMEOUT, decode_response_json,
     is_ambiguous_submission_error, is_definitive_mutation_rejection, one_shot_mutation,
     submission_error,
 };
@@ -40,10 +32,10 @@ impl GarconClient {
             request,
             signal,
             "server returned an invalid pinned-state response",
-            |value| {
-                parse_set_chat_order_state_response(value).filter(|response| {
-                    response.chat_id == request.chat_id && response.is_pinned == request.is_pinned
-                })
+            |response: &SetChatOrderStateResponse| {
+                response.is_confirmation()
+                    && response.chat_id == request.chat_id
+                    && response.is_pinned == request.is_pinned
             },
         )
         .await
@@ -59,11 +51,10 @@ impl GarconClient {
             request,
             signal,
             "server returned an invalid archived-state response",
-            |value| {
-                parse_set_chat_order_state_response(value).filter(|response| {
-                    response.chat_id == request.chat_id
-                        && response.is_archived == request.is_archived
-                })
+            |response: &SetChatOrderStateResponse| {
+                response.is_confirmation()
+                    && response.chat_id == request.chat_id
+                    && response.is_archived == request.is_archived
             },
         )
         .await
@@ -79,11 +70,10 @@ impl GarconClient {
             request,
             signal,
             "server returned an invalid parent-state response",
-            |value| {
-                parse_set_chat_parent_response(value).filter(|response| {
-                    response.chat_id == request.chat_id
-                        && response.parent_chat_id == request.parent_chat_id
-                })
+            |response: &SetChatParentResponse| {
+                response.is_confirmation()
+                    && response.chat_id == request.chat_id
+                    && response.parent_chat_id == request.parent_chat_id
             },
         )
         .await
@@ -97,9 +87,10 @@ impl GarconClient {
         let query = url::form_urlencoded::Serializer::new(String::new())
             .append_pair("chatId", &request.chat_id)
             .finish();
-        let value = self
-            .request(
-                CliErrorPhase::Submission,
+        let invalid = "server returned an invalid tag recovery response";
+        let recovery: RecoverChatTagsResponse = self
+            .request_json(
+                submission_error(invalid),
                 Method::GET,
                 &format!("/api/v1/chats/tags?{query}"),
                 None,
@@ -107,34 +98,30 @@ impl GarconClient {
                 Some(REQUEST_TIMEOUT),
             )
             .await?;
-        if normalize_recover_chat_tags_response(&value)
-            .is_none_or(|response| response.chat_id != request.chat_id)
-        {
-            return Err(
-                submission_error("server returned an invalid tag recovery response").into(),
-            );
+        if !recovery.success || recovery.chat_id != request.chat_id {
+            return Err(submission_error(invalid).into());
         }
         self.submit_chat_metadata(
             "/api/v1/chats/tags",
             request,
             signal,
             "server returned an invalid tag-state response",
-            |value| {
-                parse_set_chat_tags_response(value).filter(|response| {
-                    response.chat_id == request.chat_id && response.tags == request.tags
-                })
+            |response: &SetChatTagsResponse| {
+                response.is_confirmation()
+                    && response.chat_id == request.chat_id
+                    && response.tags == request.tags
             },
         )
         .await
     }
 
-    async fn submit_chat_metadata<T>(
+    async fn submit_chat_metadata<T: DeserializeOwned>(
         &self,
         route: &str,
         request: &impl serde::Serialize,
         signal: Option<&CancellationToken>,
         invalid: &str,
-        parse: impl FnOnce(&Value) -> Option<T>,
+        matches_request: impl FnOnce(&T) -> bool,
     ) -> Result<T, GarconClientError> {
         let phase = CliErrorPhase::Submission;
         one_shot_mutation(phase, signal, is_definitive_mutation_rejection, async {
@@ -143,9 +130,9 @@ impl GarconClient {
                 .map_err(|error| {
                     submission_error("could not encode the submitted command").with_cause(error)
                 })?;
-            let raw = self
-                .request(
-                    phase,
+            let response = self
+                .request_json(
+                    submission_error(invalid),
                     Method::PUT,
                     route,
                     Some(&body),
@@ -153,7 +140,10 @@ impl GarconClient {
                     Some(REQUEST_TIMEOUT),
                 )
                 .await?;
-            parse(&raw).ok_or_else(|| submission_error(invalid).into())
+            if !matches_request(&response) {
+                return Err(submission_error(invalid).into());
+            }
+            Ok(response)
         })
         .await
     }
@@ -166,9 +156,10 @@ impl GarconClient {
         let query = url::form_urlencoded::Serializer::new(String::new())
             .append_pair("chatId", chat_id.as_str())
             .finish();
-        let value = self
-            .request(
-                CliErrorPhase::Submission,
+        let invalid = || submission_error("server returned an invalid chat row target");
+        let response: ChatRowTargetResponse = self
+            .request_json(
+                invalid(),
                 Method::GET,
                 &format!("/api/v1/chats/rows?{query}"),
                 None,
@@ -176,9 +167,10 @@ impl GarconClient {
                 Some(REQUEST_TIMEOUT),
             )
             .await?;
-        parse_chat_row_target_response(&value)
-            .filter(|response| response.chat_id == chat_id.as_str())
-            .ok_or_else(|| submission_error("server returned an invalid chat row target").into())
+        if !response.is_confirmation() || response.chat_id != chat_id.as_str() {
+            return Err(invalid().into());
+        }
+        Ok(response)
     }
 
     pub async fn add_chat_row(
@@ -196,9 +188,12 @@ impl GarconClient {
                     && is_ambiguous_submission_error(error)
             },
         };
-        self.submit_correlated(submit, request, signal, |value| {
-            let response = parse_add_chat_row_response(value)
-                .ok_or_else(|| submission_error("server returned an invalid add-row response"))?;
+        self.submit_correlated_decoded(submit, request, signal, |text| {
+            let invalid = || submission_error("server returned an invalid add-row response");
+            let response: AddChatRowResponse = decode_response_json(text, invalid())?;
+            if !response.is_confirmation() {
+                return Err(invalid());
+            }
             if response.client_request_id != request.client_request_id
                 || response.client_message_id != request.client_message_id
                 || response.chat_id != request.chat_id.as_str()
@@ -222,6 +217,13 @@ impl GarconClient {
         signal: Option<&CancellationToken>,
     ) -> Result<UpdateChatTitleResponse, GarconClientError> {
         let phase = CliErrorPhase::TitleUpdate;
+        let invalid = || {
+            CliError::new(
+                phase,
+                "server returned an invalid title update response",
+                CliExitCode::ConnectionFailure,
+            )
+        };
         one_shot_mutation(phase, signal, is_definitive_mutation_rejection, async {
             let body = serde_json::to_value(request)
                 .map(json::Opaque::from)
@@ -229,9 +231,9 @@ impl GarconClient {
                     CliError::new(phase, error.to_string(), CliExitCode::ConnectionFailure)
                         .with_cause(error)
                 })?;
-            let value = self
-                .request(
-                    phase,
+            let response: UpdateChatTitleResponse = self
+                .request_json(
+                    invalid(),
                     Method::PUT,
                     "/api/v1/app/session-name",
                     Some(&body),
@@ -239,20 +241,17 @@ impl GarconClient {
                     Some(REQUEST_TIMEOUT),
                 )
                 .await?;
-            parse_update_chat_title_response(&value)
-                .filter(|response| {
-                    response.chat_id == request.chat_id
-                        && response.title == garcon_js::trim(&request.title)
-                })
-                .ok_or_else(|| {
-                    CliError::new(
-                        phase,
-                        "server returned an invalid title update response",
-                        CliExitCode::ConnectionFailure,
-                    )
-                    .into()
-                })
+            if !response.is_confirmation()
+                || response.chat_id != request.chat_id
+                || response.title != garcon_js::trim(&request.title)
+            {
+                return Err(invalid().into());
+            }
+            Ok(response)
         })
         .await
     }
 }
+
+#[cfg(test)]
+mod tests;

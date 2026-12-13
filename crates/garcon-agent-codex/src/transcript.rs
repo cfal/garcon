@@ -83,7 +83,7 @@ impl AgentNativeEvidenceSource for CodexNativeEvidence {
         Ok(AgentNativeEvidenceSnapshot {
             messages: self
                 .history
-                .load(path.as_deref(), thread_id, &request.signal)
+                .load(&self.runtime, path.as_deref(), thread_id, &request.signal)
                 .await?,
         })
     }

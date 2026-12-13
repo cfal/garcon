@@ -1,4 +1,5 @@
 use garcon_base::panic_containment::test_fault;
+use garcon_ledger::store::LedgerKeyError;
 
 use crate::fault_points::{STARTUP_METADATA_CLOSE, STARTUP_METADATA_CLOSED};
 
@@ -179,11 +180,8 @@ impl OwnershipLedger for OwnershipTranscript {
     async fn delete_chat(&self, chat_id: &str) -> ExecutorResult<()> {
         let key = match self.store.capture_chat_key(chat_id) {
             Ok(key) => key,
-            Err(error)
-                if matches!(
-                    error.downcast_ref(),
-                    Some(LedgerAdmissionError::UnknownChat)
-                ) && self
+            Err(LedgerKeyError::Admission(LedgerAdmissionError::UnknownChat))
+                if self
                     .bootstrap_chats
                     .borrow()
                     .as_ref()
@@ -191,7 +189,7 @@ impl OwnershipLedger for OwnershipTranscript {
             {
                 return self.store.confirm_startup_delete_absent(chat_id).await;
             }
-            Err(error) => return Err(error),
+            Err(error) => return Err(error.into()),
         };
         self.ledger.delete_managed_chat(&key).await
     }

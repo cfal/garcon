@@ -294,7 +294,7 @@ fn ignore_missing(result: io::Result<()>) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::store::TranscriptLedgerStoreOptions;
+    use crate::store::{LedgerAdmissionError, LedgerKeyError, TranscriptLedgerStoreOptions};
 
     #[tokio::test]
     async fn startup_delete_proves_only_exact_path_absence_without_a_ledger_key() {
@@ -310,7 +310,7 @@ mod tests {
         assert!(!transcript_root.join(chat).exists());
         assert!(matches!(
             store.capture_chat_key(chat),
-            Err(error) if matches!(error.downcast_ref(), Some(crate::store::LedgerAdmissionError::UnknownChat))
+            Err(LedgerKeyError::Admission(LedgerAdmissionError::UnknownChat))
         ));
 
         let path = transcript_root.join(chat);
@@ -329,7 +329,7 @@ mod tests {
         }
         assert!(matches!(
             store.capture_chat_key(chat),
-            Err(error) if matches!(error.downcast_ref(), Some(crate::store::LedgerAdmissionError::UnknownChat))
+            Err(LedgerKeyError::Admission(LedgerAdmissionError::UnknownChat))
         ));
     }
 

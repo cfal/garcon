@@ -10,7 +10,8 @@ appendFileSync(capture, JSON.stringify({
   command: tool === 'codex' && args[0] === 'exec' ? 'query' : command,
   credential: process.env.GARCON_CONTROLLER_URL ?? null,
   sentinel: process.env.ENV_SENTINEL,
-  cli: Bun.which('garcon-cli'),
+  cli: Bun.spawnSync(['garcon-cli']).exitCode,
+  git: Bun.spawnSync(['git']).exitCode,
   runtime: process.env.GARCON_RUNTIME,
   configDir: process.env.GARCON_CONFIG_DIR,
 }) + '\n');
