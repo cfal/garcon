@@ -286,7 +286,7 @@ describe('Markdown', () => {
 			render(Markdown, { source: '[<https://example.com>](https://other.example)' });
 			const link = screen.getByRole('link');
 			expect(link.getAttribute('href')).toBe('https://other.example');
-			expect(link.textContent).toContain('https://example.com');
+			expect(link.textContent).toBe('<https://example.com>');
 		});
 
 		it('opens a standalone file autolink', async () => {

@@ -9,6 +9,11 @@
 		type SanitizeUrlFn,
 	} from '@humanspeak/svelte-markdown';
 	import { markedKatex } from '@humanspeak/svelte-markdown/extensions/katex';
+	import {
+		parseFileLink,
+		splitFileHref,
+		type ParsedFileLink,
+	} from '$lib/chat/file-links/file-link-parser.js';
 	import { createChatReferenceMarkdownExtension } from '$lib/chat/transcript/chat-reference-markdown.js';
 	import MathRenderer from '$lib/components/rich-text/MathRenderer.svelte';
 	import { createLiteralHtmlMarkdownExtension } from '$lib/components/rich-text/markdown-html-policy';
@@ -35,14 +40,25 @@
 		inlineKatex: MathRenderer,
 		blockKatex: MathRenderer,
 	};
+
 	const hostlessFileUrlPrefix = /^file:\/\/\/(?!\/)/i;
+	const invalidFileUrlCharacter = /[\\\t\r\n]/;
+	const encodedPathSeparator = /%(?:2f|5c)/i;
+
+	function pathFromFileUrl(href: string | undefined): string | undefined {
+		if (!href || !hostlessFileUrlPrefix.test(href)) return;
+		return href.slice('file://'.length);
+	}
+
 	const sanitizeMarkdownUrl: SanitizeUrlFn = (url, context) => {
 		if (context.type === 'image' && /^[A-Za-z]:[/\\]/.test(url)) return url;
-		if (context.type !== 'html' && hostlessFileUrlPrefix.test(url)) {
-			if (/[\\\t\r\n]/.test(url) || /^[^?#]*%(?:2f|5c)/i.test(url)) return '';
-			return url;
+		if (context.type === 'html' || !hostlessFileUrlPrefix.test(url)) {
+			return defaultSanitizeUrl(url, context);
 		}
-		return defaultSanitizeUrl(url, context);
+		if (invalidFileUrlCharacter.test(url) || encodedPathSeparator.test(splitFileHref(url).path)) {
+			return '';
+		}
+		return url;
 	};
 </script>
 
@@ -56,7 +72,6 @@
 	import CodeBlock from '$lib/components/rich-text/CodeBlock.svelte';
 	import ChatReference from '$lib/components/chat/ChatReference.svelte';
 	import MermaidBlock from '$lib/components/rich-text/MermaidBlock.svelte';
-	import { parseFileLink, type ParsedFileLink } from '$lib/chat/file-links/file-link-parser.js';
 	import {
 		parseChatReferenceHref,
 		type ResolveChatReference,
@@ -182,15 +197,14 @@
 		scheduleMarkdownTokenCacheTrim();
 	});
 
-	function openImageFile(rawHref: string): void {
+	function openFile(rawHref: string): void {
 		onLinkNavigate?.({ rawHref, kind: 'file' });
 	}
 
-	function activateFileLink(parsed: ParsedFileLink): void {
-		const { rawHref, kind, blockedReason } = parsed;
+	function activateFileLink({ rawHref, kind, blockedReason }: ParsedFileLink): void {
 		blockedLink = null;
 		if (kind === 'file') {
-			onLinkNavigate?.({ rawHref, kind });
+			openFile(rawHref);
 		} else if (blockedReason) {
 			blockedLink = { href: rawHref, source, basePath: fileLinkBasePath, reason: blockedReason };
 		}
@@ -228,11 +242,11 @@
 
 		{#snippet image({ href, title, text })}
 			<MarkdownImage
-				href={href?.replace(hostlessFileUrlPrefix, '/')}
+				href={pathFromFileUrl(href) ?? href}
 				{title}
 				{text}
 				{resolveImageFile}
-				onOpen={onLinkNavigate ? openImageFile : undefined}
+				onOpen={onLinkNavigate ? openFile : undefined}
 			/>
 		{/snippet}
 
@@ -248,22 +262,20 @@
 		{#snippet link({ href, title, text, children })}
 			<MarkdownLinkActions>
 				{@const chatId = chatReferencePolicy === 'disabled' ? null : parseChatReferenceHref(href)}
-				{#if href && hostlessFileUrlPrefix.test(href)}
-					{#if onLinkNavigate}
-						{@const path = href.replace(hostlessFileUrlPrefix, '/')}
-						<button
-							type="button"
-							{title}
-							class={`markdown-file-link ${styles.link} cursor-pointer text-start font-medium underline`}
-							onpointerdowncapture={stopParentContextTriggerGesture}
-							oncontextmenu={stopParentContextTriggerGesture}
-							onclick={() => activateFileLink(parseFileLink(path, parserOptions))}
-						>
-							{@render children?.()}
-						</button>
-					{:else}
-						<span {title}>{@render children?.()}</span>
-					{/if}
+				{@const filePath = pathFromFileUrl(href)}
+				{#if filePath && onLinkNavigate}
+					<button
+						type="button"
+						{title}
+						class={`markdown-file-link ${styles.link} cursor-pointer text-start font-medium underline`}
+						onpointerdowncapture={stopParentContextTriggerGesture}
+						oncontextmenu={stopParentContextTriggerGesture}
+						onclick={() => activateFileLink(parseFileLink(filePath, parserOptions))}
+					>
+						{@render children?.()}
+					</button>
+				{:else if filePath}
+					<span {title}>{@render children?.()}</span>
 				{:else if chatId}
 					<ChatReference
 						{chatId}
@@ -279,9 +291,7 @@
 					</ChatReference>
 				{:else}
 					{@const parsed = parseFileLink(href, parserOptions)}
-					{@const isFile = parsed.kind === 'file'}
-					{@const isAbsPath = parsed.blockedReason !== undefined}
-					{@const isExternal = !isFile && !isAbsPath}
+					{@const isExternal = parsed.kind === 'ignored' && !parsed.blockedReason}
 					<a
 						{href}
 						{title}
@@ -290,12 +300,12 @@
 						rel={isExternal ? 'noopener noreferrer' : undefined}
 						onpointerdowncapture={stopParentContextTriggerGesture}
 						oncontextmenu={stopParentContextTriggerGesture}
-						onclick={isFile || isAbsPath
-							? (event: MouseEvent) => {
+						onclick={isExternal
+							? undefined
+							: (event: MouseEvent) => {
 									event.preventDefault();
 									activateFileLink(parsed);
-								}
-							: undefined}
+								}}
 					>
 						{@render children?.()}
 					</a>

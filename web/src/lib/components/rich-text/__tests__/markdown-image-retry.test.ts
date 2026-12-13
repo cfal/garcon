@@ -262,13 +262,13 @@ describe('Markdown image recovery', () => {
 			await fireEvent.click(retry);
 			const image = await screen.findByAltText('Capture');
 			await fireEvent.load(image);
-			const link = screen.getByRole(role);
-			expect(document.activeElement).toBe(link);
-			expect(link.hasAttribute('tabindex')).toBe(false);
+			const action = screen.getByRole(role);
+			expect(document.activeElement).toBe(action);
+			expect(action.hasAttribute('tabindex')).toBe(false);
 			await fireEvent.error(image);
 			await screen.findByRole('button', { name: 'Retry image Capture' });
 			expect(screen.queryByRole('alert')).toBeNull();
-			expect(document.activeElement).toBe(link);
+			expect(document.activeElement).toBe(action);
 			expect(filesApi.readContent).toHaveBeenCalledTimes(href.startsWith('https:') ? 0 : 2);
 		},
 	);

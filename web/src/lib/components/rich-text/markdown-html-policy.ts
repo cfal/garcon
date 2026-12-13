@@ -10,8 +10,8 @@ const literalHtmlTextTokenizer: TokenizerExtension = {
 	tokenizer(source) {
 		if (HTML_COMMENT.test(source)) return;
 
-		const match =
-			INLINE_HTML_TAG.exec(source) ?? (this.lexer.state.inLink ? ANGLE_AUTOLINK.exec(source) : null);
+		let match = INLINE_HTML_TAG.exec(source);
+		if (!match && this.lexer.state.inLink) match = ANGLE_AUTOLINK.exec(source);
 		if (!match) return;
 
 		return {
