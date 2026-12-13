@@ -310,6 +310,15 @@ async fn call(
     path: &str,
     body: Option<&Value>,
 ) -> (StatusCode, Value) {
+    json_body(exchange(routes, method, path, body).await)
+}
+
+async fn exchange(
+    routes: &RouteMap<Route>,
+    method: Method,
+    path: &str,
+    body: Option<&Value>,
+) -> Response<RouteBody> {
     let mut builder = Request::builder()
         .method(method.clone())
         .uri(path)
@@ -325,16 +334,14 @@ async fn call(
         .body(RequestBody::buffered(bytes, CancellationToken::new()))
         .unwrap();
     let url = request_url(&request).unwrap();
-    json_body(
-        crate::http_route::invoke_raw_route(
-            &routes[path][&method],
-            request,
-            url,
-            HttpRouteContext::new(Some(ServerPrincipal::Local), "127.0.0.1:1".parse().unwrap()),
-        )
-        .await
-        .unwrap(),
+    crate::http_route::invoke_raw_route(
+        &routes[path][&method],
+        request,
+        url,
+        HttpRouteContext::new(Some(ServerPrincipal::Local), "127.0.0.1:1".parse().unwrap()),
     )
+    .await
+    .unwrap()
 }
 
 async fn create(f: &Fixture, expected_revision: u64) -> Value {
@@ -722,4 +729,29 @@ async fn drain_awaits_an_admitted_write_that_has_not_landed_yet() {
             .unwrap();
         })
         .await;
+}
+
+#[tokio::test]
+async fn oversized_template_expansion_keeps_its_reply_bytes_status_and_headers() {
+    let routes = create_scheduled_prompt_render_routes(Rc::new(ManualClock::default()));
+    let response = exchange(
+        &routes,
+        Method::POST,
+        "/api/v1/scheduled-prompts/render",
+        Some(&json!({"chatId": "1000000000000001", "prompt": "{{chat_id}}".repeat(2500)})),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+    assert_eq!(response.headers().len(), 1, "{:?}", response.headers());
+    assert_eq!(
+        response.headers()[http::header::CONTENT_TYPE],
+        "application/json;charset=utf-8"
+    );
+    let RouteBody::Buffered(Some(body)) = response.body() else {
+        panic!("the route answers with JSON");
+    };
+    assert_eq!(
+        std::str::from_utf8(body).unwrap(),
+        r#"{"success":false,"error":"Expanded template exceeds 32000 characters","errorCode":"SCHEDULED_PROMPT_VALIDATION_FAILED","retryable":false}"#
+    );
 }
