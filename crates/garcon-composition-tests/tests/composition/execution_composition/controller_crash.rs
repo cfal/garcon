@@ -112,11 +112,10 @@ impl Workspace {
     }
 
     async fn seed(&self, relative: &str, value: Value) {
-        let mut file = fs::OpenOptions::new()
+        let mut file = garcon_base::private_file::async_file_options()
             .write(true)
             .create(true)
             .truncate(true)
-            .mode(0o600)
             .open(self.path(relative))
             .await
             .unwrap();
@@ -341,6 +340,16 @@ fn assert_accepted((status, value): (u16, Value)) {
 
 async fn read_json(path: &Path) -> Value {
     garcon_js::json::from_slice(&fs::read(path).await.unwrap()).unwrap()
+}
+
+#[tokio::test]
+async fn seeded_provider_assignments_are_private_before_startup() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let workspace = Workspace::new().await;
+    let path = workspace.path("workspace/api-provider-assignments.json");
+    let metadata = fs::metadata(path).await.unwrap();
+    assert_eq!(metadata.permissions().mode() & 0o777, 0o600);
 }
 
 #[tokio::test]
