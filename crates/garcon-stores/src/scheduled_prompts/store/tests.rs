@@ -859,7 +859,6 @@ fn messages(result: &ReconciliationResult) -> Vec<&str> {
         .collect()
 }
 
-#[cfg(unix)]
 async fn read_json(path: impl AsRef<std::path::Path>) -> Value {
     garcon_js::json::from_slice(&fs::read(path).await.unwrap()).unwrap()
 }
