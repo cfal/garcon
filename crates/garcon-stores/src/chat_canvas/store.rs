@@ -1,7 +1,7 @@
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
-use garcon_base::persistence::{DetachedWrites, Persistence};
+use crate::persistence::{DetachedWrites, Persistence};
 use garcon_base::{
     errors::{DiagnosticError, ErrorInput, ErrorMetadata, has_node_error_code},
     json_file_store::{FileAccess, JsonFileStore, JsonWriteOptions, sync_directory},

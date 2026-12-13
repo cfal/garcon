@@ -152,7 +152,7 @@ pub struct ExecutorManager {
     changing: RefCell<HashSet<String>>,
     reference_writes: Rc<ExecutorReferenceWrites>,
     mutations: RefCell<Option<MutationTail>>,
-    mutation_admission: garcon_base::persistence::Persistence,
+    mutation_admission: garcon_stores::persistence::Persistence,
     mutation_tasks: TaskTracker,
     disposed: Cell<bool>,
     quiescing: Cell<bool>,

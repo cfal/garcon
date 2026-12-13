@@ -207,7 +207,7 @@ impl StartedChatSurface {
         error.map_or(Ok(()), Err)
     }
 
-    pub(crate) fn persistence(&self) -> [garcon_base::persistence::Persistence; 2] {
+    pub(crate) fn persistence(&self) -> [garcon_stores::persistence::Persistence; 2] {
         [self.artifacts.persistence(), self.ownership.persistence()]
     }
 

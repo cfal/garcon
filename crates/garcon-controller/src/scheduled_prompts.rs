@@ -127,7 +127,7 @@ impl ScheduledPrompts {
         self.scheduler.drain().await;
     }
 
-    pub(crate) fn persistence(&self) -> garcon_base::persistence::Persistence {
+    pub(crate) fn persistence(&self) -> garcon_stores::persistence::Persistence {
         self.store.persistence()
     }
 

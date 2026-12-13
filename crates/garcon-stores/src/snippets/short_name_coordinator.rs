@@ -1,9 +1,7 @@
 use std::{collections::HashSet, future::Future, rc::Rc};
 
-use garcon_base::{
-    keyed_lock::KeyedLock,
-    persistence::{DetachedWrites, Persistence},
-};
+use crate::persistence::{DetachedWrites, Persistence};
+use garcon_base::keyed_lock::KeyedLock;
 
 use crate::preambles::store::PreambleStore;
 

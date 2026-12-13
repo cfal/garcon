@@ -8,6 +8,7 @@ use std::{
     rc::Rc,
 };
 
+use crate::persistence::Persistence;
 use garcon_base::{
     errors::{DiagnosticError, ErrorInput, ErrorMetadata, js_string},
     json_file_store::{
@@ -15,7 +16,6 @@ use garcon_base::{
     },
     keyed_lock::KeyedLock,
     log::{Logger, create_logger},
-    persistence::Persistence,
     private_file,
     reference_retention::{ReferenceLease, RetainReferences},
     stored_json::{MalformedStoredJsonError, parse_stored_json},
