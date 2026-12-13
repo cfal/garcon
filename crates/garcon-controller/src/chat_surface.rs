@@ -697,6 +697,9 @@ mod resend_candidates_tests;
 #[cfg(test)]
 mod chat_details_tests;
 
+#[cfg(test)]
+mod bootstrap_tests;
+
 struct LedgerOutcomes(Rc<TranscriptLedgerService>);
 
 #[async_trait(?Send)]

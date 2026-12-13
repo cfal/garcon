@@ -14,7 +14,7 @@ use crate::{
     errors::LedgerError,
     ledger_v4::queries::TICKET_OUTCOME_LOOKUP_SQL,
     sqlite_operations::LedgerResult,
-    store::{StageViewInput, TranscriptLedgerStore, TranscriptReadSignal},
+    store::{LedgerAdmissionError, StageViewInput, TranscriptLedgerStore, TranscriptReadSignal},
     view_reader::{
         TranscriptHistoryUnavailableError, TranscriptViewAdoption, TranscriptViewReader,
     },
@@ -478,6 +478,65 @@ async fn tlv5_l11_01_view_reader_unit_01_presents_fenced_reads_as_non_retryable_
                     message: None,
                 }
             );
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn the_probe_forward_presents_a_fenced_ledger_as_non_retryable_degraded_history() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let store = store(root.path());
+            let _pin = initialize(&store, CHAT_ID, VIEW, &[notice("synthetic")]).await;
+            let reader = reader(&store);
+            let db = Connection::open(root.path().join(CHAT_ID).join("ledger-v4.sqlite")).unwrap();
+            db.execute("UPDATE transcript_rows SET payload_json = '{}'", [])
+                .unwrap();
+            reader
+                .page(CHAT_ID, Number(1.0), None, Some(VIEW), None)
+                .await
+                .unwrap_err();
+            let key = reader.capture_chat_key(CHAT_ID).unwrap();
+            let Err(error) = reader.probe_existing_pinned(&key).await else {
+                panic!("a fenced ledger must not be pinned");
+            };
+            let error = error
+                .downcast::<TranscriptHistoryUnavailableError>()
+                .unwrap();
+            assert_eq!(error.domain_error().code, ErrorCode::TRANSCRIPT_UNAVAILABLE);
+            assert!(!error.domain_error().retryable);
+            assert!(matches!(
+                error.source().and_then(|source| source.downcast_ref()),
+                Some(LedgerError::Fenced { .. })
+            ));
+            assert_eq!(
+                error.history_state,
+                ChatHistoryState::Degraded {
+                    error_code: "LEDGER_FENCED".into(),
+                    retryable: false,
+                    message: None,
+                }
+            );
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn the_probe_forward_passes_a_retired_ledger_through_without_degraded_history() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let store = store(root.path());
+            drop(initialize(&store, CHAT_ID, VIEW, &[notice("synthetic")]).await);
+            let reader = reader(&store);
+            let key = reader.capture_chat_key(CHAT_ID).unwrap();
+            store.delete_chat_for_test(CHAT_ID).await.unwrap();
+            let Err(error) = reader.probe_existing_pinned(&key).await else {
+                panic!("a retired ledger must not be pinned");
+            };
+            assert!(!error.is::<TranscriptHistoryUnavailableError>(), "{error}");
+            assert_eq!(error.downcast_ref(), Some(&LedgerAdmissionError::Retired));
         })
         .await;
 }
