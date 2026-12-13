@@ -7,6 +7,13 @@ import { expectedCarriedInput } from '../../support/carried-context.js';
 import { throwingRejectionOf } from '../../support/promise-assertions.js';
 import { probeTranscriptLedger, transcriptLedgerPath } from '../../support/transcript-ledger-probe.js';
 
+function directSessionPath(details: ChatDetailsResponse): string {
+  if (details.transcriptSource?.kind !== 'filesystem-path') {
+    throw new Error(`Chat ${details.chatId} has no Direct filesystem source.`);
+  }
+  return details.transcriptSource.value;
+}
+
 for (const backend of ['local', 'remote-controller-dials', 'remote-executor-dials'] as const) {
   test(`recovers a missing native session in place (${backend})`, async () => {
     await withIntegrationFixture(`fresh-session-${backend}`, async (fixture) => {
@@ -26,7 +33,7 @@ for (const backend of ['local', 'remote-controller-dials', 'remote-executor-dial
       if (!before) throw new Error('Missing synthetic chat');
       const page = await fixture.client.getMessages(chatId);
       const rows = probeTranscriptLedger(ledger);
-      const file = await fixture.directOpenAiNativePath(chatId);
+      const file = directSessionPath(previous);
       const bytes = await readFile(file);
       await fixture.restartGarcon({ beforeStart: () => rm(file) });
       expect((await fixture.client.getMessages(chatId, { purpose: 'activation' })).messages).toEqual(page.messages);
@@ -109,7 +116,7 @@ for (const backend of ['local', 'remote-controller-dials', 'remote-executor-dial
       await fixture.client.deleteQueued({ chatId, clientRequestId: crypto.randomUUID(), entryId });
       const healthy = await status();
       expect(healthy.availability).toBe('present');
-      const healthyFile = await fixture.directOpenAiNativePath(chatId);
+      const healthyFile = directSessionPath(await details());
       const healthyBytes = await readFile(healthyFile);
       const requests = fixture.fakeProviders.openAi.requests().length;
       const manual = await recover({ binding: healthy.binding });
