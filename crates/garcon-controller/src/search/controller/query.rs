@@ -30,8 +30,8 @@ impl TranscriptSearchController {
         &self,
         options: TranscriptSearchOptions<'_>,
     ) -> ExecutorResult<ChatSearchResponse> {
-        if !self.enabled() {
-            return Err(if self.admission_failed.get() || self.closed.get() {
+        let Some(token) = self.enabled_token() else {
+            return Err(if self.admission.borrow().unavailable() {
                 unavailable(
                     ErrorCode::SEARCH_INDEX_UNAVAILABLE,
                     "Transcript search is unavailable",
@@ -45,12 +45,8 @@ impl TranscriptSearchController {
                 )
             }
             .into());
-        }
-        let execution = self
-            .enable_abort
-            .borrow()
-            .as_ref()
-            .map_or_else(CancellationToken::new, CancellationToken::child_token);
+        };
+        let execution = token.child_token();
         let timeout = self.deps.timeout.unwrap_or(DEFAULT_SEARCH_TIMEOUT);
         let deadline = tokio::time::sleep_until(Instant::now() + timeout);
         let timeout_signal = execution.clone();
