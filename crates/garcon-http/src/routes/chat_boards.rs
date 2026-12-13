@@ -2,10 +2,9 @@ use std::{error::Error, rc::Rc};
 
 use garcon_contract::{
     chat_boards::{
-        CHAT_BOARD_ERROR_CODES, ChatBoard, ChatBoardCatalog, ChatBoardId,
-        ChatBoardMutationResponse, ChatBoardUuid, CreateChatBoardRequest, CreateChatBoardResponse,
-        DeleteChatBoardRequest, ReorderChatBoardsRequest, UpdateChatBoardRequest,
-        normalize_chat_board,
+        CHAT_BOARD_ERROR_CODES, ChatBoard, ChatBoardId, ChatBoardMutationResponse, ChatBoardUuid,
+        CreateChatBoardRequest, CreateChatBoardResponse, DeleteChatBoardRequest,
+        ReorderChatBoardsRequest, UpdateChatBoardRequest, normalize_chat_board,
     },
     js_safe_u64::JsSafeU64,
     request_json::RequestJson,
@@ -13,13 +12,14 @@ use garcon_contract::{
 use garcon_js::json::drop_value;
 use garcon_stores::chat_boards::{errors::as_chat_board_error, service::ChatBoardService};
 use http::{Method, StatusCode};
-use serde::{Deserialize, Deserializer, Serialize, de::Error as _};
+use serde::{Deserialize, Deserializer, de::Error as _};
 
 use crate::{
     compose_routes::RouteMap,
     http_route_types::{Route, RouteResult},
-    json_route::{json_response, read_json_request, unknown_error_response},
+    json_route::{json_response, read_json_request},
     listener::HttpRequest,
+    route_error::{Envelope, RouteError},
 };
 
 #[derive(Clone, Copy)]
@@ -44,7 +44,7 @@ pub fn create_chat_board_routes(service: &Rc<ChatBoardService>) -> RouteMap<Rout
                 let request = BoardRequest::read(operation, request).await?;
                 match mutate(&service, request).await {
                     Ok(response) => Ok(response),
-                    Err(error) => error_response(error.as_ref()),
+                    Err(error) => route_failure(error),
                 }
             }
         })
@@ -179,31 +179,18 @@ async fn mutate(service: &Rc<ChatBoardService>, request: BoardRequest) -> RouteR
     )?)
 }
 
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-struct BoardError<'a> {
-    success: bool,
-    error: &'a str,
-    error_code: &'a str,
-    retryable: bool,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    catalog: Option<&'a ChatBoardCatalog>,
-}
-
-fn error_response(error: &(dyn Error + 'static)) -> RouteResult {
-    if let Some(error) = as_chat_board_error(error) {
-        return Ok(json_response(
-            StatusCode::from_u16(error.status)?,
-            &BoardError {
-                success: false,
-                error: &error.message,
-                error_code: &error.code,
-                retryable: error.retryable,
-                catalog: error.catalog.as_ref(),
-            },
-        )?);
-    }
-    unknown_error_response(error)
+fn route_failure(error: Box<dyn Error>) -> RouteResult {
+    let Some(board) = as_chat_board_error(error.as_ref()) else {
+        return RouteError::reported(error).into_response();
+    };
+    let envelope = Envelope::new(
+        StatusCode::from_u16(board.status)?,
+        board.code.clone(),
+        board.message.clone(),
+        board.retryable,
+    )
+    .with_field("catalog", board.catalog.as_ref())?;
+    RouteError::from(envelope).into_response()
 }
 
 #[cfg(test)]
