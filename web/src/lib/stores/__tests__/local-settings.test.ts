@@ -66,25 +66,22 @@ describe('LocalSettingsStore', () => {
 		}
 	});
 
-	it.each([undefined, null, 'false', 0])(
-		'defaults delegated trees to collapsed for %j',
-		(value) => {
-			localStorage.setItem(
-				LOCAL_STORAGE_KEYS.localSettings,
-				JSON.stringify({ collapseDelegatedChatsByDefault: value }),
-			);
-			const store = createLocalSettingsStore();
-			expect(store.collapseDelegatedChatsByDefault).toBe(true);
-			store.destroy();
-		},
-	);
-
-	it('remembers opting out of collapsed delegated trees', () => {
+	it.each([undefined, null, 'true', 1])('defaults delegated trees to expanded for %j', (value) => {
+		localStorage.setItem(
+			LOCAL_STORAGE_KEYS.localSettings,
+			JSON.stringify({ collapseDelegatedChatsByDefault: value }),
+		);
 		const store = createLocalSettingsStore();
-		expect(store.collapseDelegatedChatsByDefault).toBe(true);
+		expect(store.collapseDelegatedChatsByDefault).toBe(false);
+		store.destroy();
+	});
+
+	it('remembers opting into collapsed delegated trees', () => {
+		const store = createLocalSettingsStore();
+		expect(store.collapseDelegatedChatsByDefault).toBe(false);
 		store.toggle('collapseDelegatedChatsByDefault');
 		const restored = createLocalSettingsStore();
-		expect(restored.collapseDelegatedChatsByDefault).toBe(false);
+		expect(restored.collapseDelegatedChatsByDefault).toBe(true);
 		store.destroy();
 		restored.destroy();
 	});
