@@ -6,11 +6,10 @@ use garcon_contract::{
     executors::LOCAL_EXECUTOR_ID,
     ticket_records::parse_ticket_write_result,
     ticket_responses::{
-        parse_ticket_bootstrap, parse_ticket_comments_page, parse_ticket_counts,
-        parse_ticket_detail, parse_ticket_facets, parse_ticket_history_page, parse_ticket_page,
-        parse_ticket_project_default,
+        parse_ticket_bootstrap, parse_ticket_comments_page, parse_ticket_detail,
+        parse_ticket_history_page, parse_ticket_page, parse_ticket_project_default,
     },
-    tickets::{TicketProjectDefault, TicketProjectKind, TicketStatus},
+    tickets::{TicketCounts, TicketFacets, TicketProjectDefault, TicketProjectKind, TicketStatus},
 };
 use garcon_interface::{
     abort_signal::AbortSignal,
@@ -347,8 +346,8 @@ async fn round_trips_typed_reads_and_principal_attributed_creation_without_probi
         let detail = get(&routes, &format!("{ROOT}/detail?ticketId={}", ticket.id)).await;
         assert!(parse_ticket_detail(&detail).unwrap().comments.items[0].can_edit);
         assert_eq!(parse_ticket_page(&get(&routes, ROOT).await).unwrap().items[0].comment_count, 1);
-        assert_eq!(parse_ticket_counts(&get(&routes, &format!("{ROOT}/counts")).await).unwrap().counts[&TicketStatus::Open], 1);
-        assert_eq!(parse_ticket_facets(&get(&routes, &format!("{ROOT}/facets?field=project&prefix=Arbitrary")).await).unwrap().values, ["Arbitrary <project>"]);
+        assert_eq!(serde_json::from_value::<TicketCounts>(get(&routes, &format!("{ROOT}/counts")).await).unwrap().counts[&TicketStatus::Open], 1);
+        assert_eq!(serde_json::from_value::<TicketFacets>(get(&routes, &format!("{ROOT}/facets?field=project&prefix=Arbitrary")).await).unwrap().values, ["Arbitrary <project>"]);
         let comments = get(&routes, &format!("{ROOT}/comments?ticketId={}", ticket.id)).await;
         assert_eq!(parse_ticket_comments_page(&comments).unwrap().items.len(), 1);
         let history = get(&routes, &format!("{ROOT}/history?ticketId={}", ticket.id)).await;
