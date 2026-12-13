@@ -1,10 +1,10 @@
-use std::{future::Future, rc::Rc};
+use std::{error::Error, future::Future, rc::Rc};
 
 use async_trait::async_trait;
 use garcon_base::{
     errors::{ErrorInput, error_message},
     event_loop::spawn_started,
-    http_error::{json_error, json_error_from_unknown},
+    http_error::json_error,
     json_file_store::{CorruptStateFileError, ReadJsonStateError},
     tracked_tasks::TrackedTasks,
 };
@@ -29,7 +29,8 @@ use crate::{
     http_route_types::{
         LoggedRouteFailure, Route, RouteMetadata, RouteResponse, RouteResult, own_detached_route,
     },
-    json_route::{json_response, read_json_body, unknown_error_response},
+    json_route::{json_response, read_json_body},
+    route_error::RouteError,
 };
 
 const TELEGRAM_LINK_POLL_SECONDS: f64 = 20.0;
@@ -172,18 +173,14 @@ async fn handle(
         Test => reply_to_test(test(services).await),
         TokenTest => token_test(services, &as_json_body(raw))
             .await
-            .or_else(|error| unknown_error_response(error.as_ref())),
+            .or_else(reported),
         PutToken => put_token(services, &as_json_body(raw), context)
             .await
-            .or_else(|error| unknown_error_response(error.as_ref())),
-        DeleteToken => delete_token(services)
-            .await
-            .or_else(|error| unknown_error_response(error.as_ref())),
+            .or_else(reported),
+        DeleteToken => delete_token(services).await.or_else(reported),
         Link => reply_or_corrupt(link(services).await),
         Resolve => reply_or_corrupt(resolve(services, context).await),
-        DeleteRecipient => delete_recipient(services)
-            .await
-            .or_else(|error| unknown_error_response(error.as_ref())),
+        DeleteRecipient => delete_recipient(services).await.or_else(reported),
     }
 }
 
@@ -471,15 +468,7 @@ fn reply_to_test(result: ExecutorResult<RouteResponse>) -> RouteResult {
             } else {
                 StatusCode::INTERNAL_SERVER_ERROR
             };
-            Ok(
-                json_error_from_unknown(
-                    ErrorInput::Error(error.as_ref()),
-                    Some(status),
-                    None,
-                    None,
-                )
-                .map(Some),
-            )
+            RouteError::reported_with_status(error, status).into_response()
         }
     }
 }
@@ -487,22 +476,23 @@ fn reply_to_test(result: ExecutorResult<RouteResponse>) -> RouteResult {
 fn reply_or_corrupt(result: ExecutorResult<RouteResponse>) -> RouteResult {
     match result {
         Ok(response) => Ok(response),
-        Err(error) if error.is::<LoggedRouteFailure>() => unknown_error_response(error.as_ref()),
+        Err(error) if error.is::<LoggedRouteFailure>() => reported(error),
         Err(error) => {
             let corrupt = error.is::<CorruptStateFileError>()
                 || matches!(
                     error.downcast_ref::<ReadJsonStateError>(),
                     Some(ReadJsonStateError::Corrupt(_))
                 );
-            Ok(json_error_from_unknown(
-                ErrorInput::Error(error.as_ref()),
-                (!corrupt).then_some(StatusCode::BAD_REQUEST),
-                None,
-                None,
-            )
-            .map(Some))
+            if corrupt {
+                return reported(error);
+            }
+            RouteError::reported_with_status(error, StatusCode::BAD_REQUEST).into_response()
         }
     }
+}
+
+fn reported(error: Box<dyn Error>) -> RouteResult {
+    RouteError::reported(error).into_response()
 }
 
 #[cfg(test)]
