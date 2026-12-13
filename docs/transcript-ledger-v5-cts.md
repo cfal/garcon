@@ -668,7 +668,7 @@ Key current evidence:
 - The OpenCode cross-chat scripted case holds a stale chat A event ahead of
   chat B's named event and proves B commits on the same unchanged global
   stream.
-- [Claude runtime lifecycle tests](../crates/garcon-agent-claude/src/claude_cli/tests/cli_runtime/lifecycle.rs)
+- [Claude runtime lifecycle tests](../crates/garcon-agent-claude/src/cli/tests/cli_runtime/lifecycle.rs)
   cover continuation routing and exact session retirement.
 - [OpenCode operation routing](../crates/garcon-agent-opencode/src/runtime/tests/operation_routing.rs)
   and [route policy tests](../crates/garcon-agent-opencode/src/operation_routes/tests.rs)
