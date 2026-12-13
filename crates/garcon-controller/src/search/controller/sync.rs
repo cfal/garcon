@@ -1,10 +1,12 @@
+use garcon_ledger::store::LedgerKeyError;
+
 use super::*;
 
 const LEDGER_FENCED_VIEW: &str = "ledger-fenced";
 const LEDGER_UNADOPTED_VIEW: &str = "ledger-unadopted";
 
 impl TranscriptSearchController {
-    pub(super) fn capture_chat_key(&self, chat_id: &str) -> ExecutorResult<LedgerKey> {
+    pub(super) fn capture_chat_key(&self, chat_id: &str) -> Result<LedgerKey, LedgerKeyError> {
         self.deps.store.capture_chat_key(chat_id)
     }
 

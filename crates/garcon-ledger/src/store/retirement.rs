@@ -306,11 +306,16 @@ impl TranscriptLedgerStore {
 mod tests {
     use std::time::Duration;
 
+    use garcon_base::errors::DiagnosticError;
+
     use super::*;
     use crate::store::{
-        InitializeViewInput, LedgerAdmissionError, LedgerPin, close_tests::hold_statement,
+        InitializeViewInput, LedgerAdmissionError, LedgerKeyError, LedgerPin,
+        close_tests::hold_statement,
     };
-    use crate::{blocking_store::CloseOutcome, service::TranscriptLedgerService};
+    use crate::{
+        blocking_store::CloseOutcome, errors::LedgerCodecError, service::TranscriptLedgerService,
+    };
 
     const WAIT: Duration = Duration::from_secs(5);
 
@@ -348,13 +353,31 @@ mod tests {
 
                 let mut first = Box::pin(ledger.drain_managed_for_shutdown());
                 assert!(futures::poll!(&mut first).is_pending());
-                assert_eq!(
-                    store
-                        .capture_chat_key(key.chat_id())
-                        .unwrap_err()
-                        .downcast_ref(),
-                    Some(&LedgerAdmissionError::Sealed)
-                );
+                let sealed = store.capture_chat_key(key.chat_id()).unwrap_err();
+                assert!(matches!(
+                    sealed,
+                    LedgerKeyError::Admission(LedgerAdmissionError::Sealed)
+                ));
+                let erased: Box<dyn std::error::Error> = sealed.into();
+                assert_eq!(erased.downcast_ref(), Some(&LedgerAdmissionError::Sealed));
+                for refused in [
+                    store.capture_chat_key("../synthetic"),
+                    store.register_chat_key("../synthetic"),
+                ] {
+                    let invalid = refused.unwrap_err();
+                    assert!(matches!(invalid, LedgerKeyError::InvalidDirectoryName(_)));
+                    assert_eq!(
+                        invalid.to_string(),
+                        "Chat ID is not a safe ledger directory name"
+                    );
+                    let erased: Box<dyn std::error::Error> = invalid.into();
+                    let codec = erased.downcast_ref::<LedgerCodecError>().unwrap();
+                    assert_eq!(codec.diagnostic_metadata().name, "TypeError");
+                    assert_eq!(
+                        erased.to_string(),
+                        "Chat ID is not a safe ledger directory name"
+                    );
+                }
                 drop(first);
 
                 let mut second = Box::pin(store.close_managed_for_shutdown());

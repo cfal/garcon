@@ -193,15 +193,15 @@ async fn one_writer_survives_idle_pressure_and_preserves_the_full_mirror_after_r
 #[tokio::test]
 async fn missing_registered_and_unprobed_are_distinct_through_prospective_reuse() {
     managed(async |root, store| {
-        assert_eq!(
-            error(store.capture_chat_key("target")).downcast_ref(),
-            Some(&Admission::UnknownChat)
-        );
+        assert!(matches!(
+            store.capture_chat_key("target"),
+            Err(LedgerKeyError::Admission(Admission::UnknownChat))
+        ));
         let prospective = store.reserve_prospective_chat("target").await.unwrap();
-        assert_eq!(
-            error(store.capture_chat_key("target")).downcast_ref(),
-            Some(&Admission::UnknownChat)
-        );
+        assert!(matches!(
+            store.capture_chat_key("target"),
+            Err(LedgerKeyError::Admission(Admission::UnknownChat))
+        ));
         assert!(
             store
                 .probe_existing_pinned(prospective.key())
@@ -298,10 +298,10 @@ async fn delete_ticket_holds_absence_until_the_rename_and_never_retargets_waiter
         drop(store.ensure_open_pinned(&key).await.unwrap());
         let ticket = store.begin_checkout(&key, CheckoutReason::Delete).unwrap();
         take_and_close(&store, &key, &ticket).await;
-        assert_eq!(
-            error(store.register_chat_key("target")).downcast_ref(),
-            Some(&Admission::Retired)
-        );
+        assert!(matches!(
+            store.register_chat_key("target"),
+            Err(LedgerKeyError::Admission(Admission::Retired))
+        ));
         assert!(root.join("target/ledger-v4.sqlite").exists());
         std::fs::rename(root.join("target"), root.join("retired")).unwrap();
         store.finish_delete(ticket, Ok(())).unwrap();

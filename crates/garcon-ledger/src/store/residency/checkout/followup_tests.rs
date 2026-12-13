@@ -1,6 +1,8 @@
 use super::*;
 use crate::{
-    errors::safe_fence_diagnostic, sqlite_operations::SqliteError, store::residency::tests::managed,
+    errors::safe_fence_diagnostic,
+    sqlite_operations::SqliteError,
+    store::{LedgerKeyError, residency::tests::managed},
 };
 
 async fn close_ticket(store: &TranscriptLedgerStore, ticket: &CheckoutTicket) -> LedgerResult<()> {
@@ -31,9 +33,11 @@ fn assert_reset_failed_closed(store: &TranscriptLedgerStore, drain: DrainTicket,
         .finish_ledger_reset_after_close_failures(drain, message.into())
         .unwrap_err();
     assert_eq!(failure.to_string(), message);
-    assert_eq!(
-        store.capture_chat_key("a").unwrap_err().downcast_ref(),
-        Some(&Admission::CheckoutBusy),
+    assert!(
+        matches!(
+            store.capture_chat_key("a"),
+            Err(LedgerKeyError::Admission(Admission::CheckoutBusy))
+        ),
         "{why}"
     );
 }
@@ -98,9 +102,11 @@ async fn localized_close_failure_does_not_reopen_shutdown_admission() {
                 .unwrap_err()
                 .is::<SqliteError>()
         );
-        assert_eq!(
-            store.capture_chat_key("a").unwrap_err().downcast_ref(),
-            Some(&Admission::Sealed),
+        assert!(
+            matches!(
+                store.capture_chat_key("a"),
+                Err(LedgerKeyError::Admission(Admission::Sealed))
+            ),
             "a failed shutdown must keep store admission sealed"
         );
         drop(statement);
