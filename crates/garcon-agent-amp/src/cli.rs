@@ -55,11 +55,11 @@ use tokio::{
 use tokio_util::sync::CancellationToken;
 
 use crate::{
-    amp_message::{
+    config::AmpConfig,
+    message::{
         convert_amp_message_to_chat_messages, get_assistant_content, get_user_text, tool_result,
     },
-    amp_stream_input::build_amp_user_input,
-    config::AmpConfig,
+    stream_input::build_amp_user_input,
 };
 
 pub(crate) const AMP_DEFAULT_FLAGS: &[&str] = &[

@@ -12,8 +12,8 @@ use async_trait::async_trait;
 use futures::FutureExt;
 use garcon_agent_amp::{
     AmpAgentIntegration,
-    amp_auth::get_amp_auth_status,
-    amp_cli::{AmpCliRuntime, AmpProtocol, create_thread, export_thread, run_single_query},
+    auth::get_amp_auth_status,
+    cli::{AmpCliRuntime, AmpProtocol, create_thread, export_thread, run_single_query},
     config::{AmpConfig, create_amp_config},
     history_loader::load_amp_chat_messages,
 };
