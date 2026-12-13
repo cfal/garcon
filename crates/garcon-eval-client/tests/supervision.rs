@@ -372,7 +372,7 @@ fn worker(exe: &Path) {
     if control {
         return;
     }
-    #[cfg(target_os = "linux")]
+    #[cfg(unix)]
     {
         // SAFETY: An anonymous mapping is requested without a fixed address and never dereferenced.
         let mapping = unsafe {
@@ -386,6 +386,9 @@ fn worker(exe: &Path) {
             )
         };
         assert_eq!(mapping, libc::MAP_FAILED);
+    }
+    #[cfg(target_os = "linux")]
+    {
         // SAFETY: fork is denied under the production filter. Exit immediately if unexpectedly permitted.
         unsafe {
             match libc::fork() {

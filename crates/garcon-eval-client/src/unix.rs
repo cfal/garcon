@@ -53,7 +53,38 @@ fn attach_pipes(mut child: std::process::Child) -> io::Result<Process> {
     })
 }
 
+const MEMORY_BUDGET: libc::rlim_t = 384 << 20;
+
+#[cfg(target_os = "macos")]
+fn address_space_limit() -> io::Result<libc::rlim_t> {
+    use std::mem::MaybeUninit;
+
+    let mut task = MaybeUninit::<libc::proc_taskinfo>::uninit();
+    let size = size_of::<libc::proc_taskinfo>() as i32;
+    // SAFETY: The buffer is the exact size of proc_taskinfo and is read only after a complete fill.
+    let mapped = unsafe {
+        let bytes = libc::proc_pidinfo(
+            libc::getpid(),
+            libc::PROC_PIDTASKINFO,
+            0,
+            task.as_mut_ptr().cast(),
+            size,
+        );
+        if bytes != size {
+            return Err(io::Error::last_os_error());
+        }
+        task.assume_init().pti_virtual_size
+    };
+    mapped
+        .checked_add(MEMORY_BUDGET)
+        .ok_or_else(|| io::ErrorKind::InvalidData.into())
+}
+
 pub fn confine() -> io::Result<()> {
+    #[cfg(target_os = "macos")]
+    let address_space = address_space_limit()?;
+    #[cfg(not(target_os = "macos"))]
+    let address_space = MEMORY_BUDGET;
     let parent = std::env::var("EVAL_PARENT")
         .ok()
         .and_then(|v| v.parse::<i32>().ok())
@@ -68,14 +99,7 @@ pub fn confine() -> io::Result<()> {
             (libc::RLIMIT_CPU, 11),
             (libc::RLIMIT_NOFILE, 3),
             (libc::RLIMIT_NPROC, 0),
-            (
-                libc::RLIMIT_AS,
-                if cfg!(target_os = "macos") {
-                    8 << 30
-                } else {
-                    384 << 20
-                },
-            ),
+            (libc::RLIMIT_AS, address_space),
         ] {
             if libc::setrlimit(
                 resource,
