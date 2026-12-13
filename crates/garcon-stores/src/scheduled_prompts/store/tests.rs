@@ -594,7 +594,10 @@ async fn failed_migration_leaves_its_original_and_reuses_the_private_backup() {
 async fn exclusive_backup_collision_does_not_delete_an_existing_file() {
     let workspace = tempfile::tempdir().unwrap();
     let store = store(&workspace);
-    let backup = format!("{}.v1-backup-20300101T120000000Z-00000000", store.file_path);
+    let backup = format!(
+        "{}.v1-backup-20300101T120000000Z-00000000",
+        store.file_path.display()
+    );
     fs::write(&backup, b"Existing backup").await.unwrap();
     let error: Box<dyn std::error::Error> = backup_file(
         &store.file_path,
@@ -619,7 +622,7 @@ struct UnconfirmedWrite;
 impl ScheduledPromptWriter for UnconfirmedWrite {
     async fn write(
         &self,
-        path: &str,
+        path: &std::path::Path,
         file: &ScheduledPromptsFile,
     ) -> std::result::Result<(), ScheduledPromptWriteError> {
         JsonFileStore::default().write(path, file).await?;
@@ -720,12 +723,12 @@ fn messages(result: &ReconciliationResult) -> Vec<&str> {
 }
 
 #[cfg(unix)]
-async fn read_json(path: &str) -> Value {
+async fn read_json(path: impl AsRef<std::path::Path>) -> Value {
     garcon_js::json::from_slice(&fs::read(path).await.unwrap()).unwrap()
 }
 
 #[cfg(unix)]
-async fn mode(path: &str) -> u32 {
+async fn mode(path: impl AsRef<std::path::Path>) -> u32 {
     use std::os::unix::fs::PermissionsExt;
     fs::metadata(path).await.unwrap().permissions().mode() & 0o777
 }
@@ -789,7 +792,10 @@ async fn writes_a_private_backup_instead_of_reusing_one_that_others_can_read() {
     let workspace = tempfile::tempdir().unwrap();
     let store = store(&workspace);
     let source = b"{ \"version\": 3, \"prompts\": [] }\n";
-    let exposed = format!("{}.v3-backup-20300101T120000000Z-ffffffff", store.file_path);
+    let exposed = format!(
+        "{}.v3-backup-20300101T120000000Z-ffffffff",
+        store.file_path.display()
+    );
     fs::write(&exposed, source).await.unwrap();
     fs::set_permissions(&exposed, std::fs::Permissions::from_mode(0o644))
         .await

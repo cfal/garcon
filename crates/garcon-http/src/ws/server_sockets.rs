@@ -515,6 +515,7 @@ mod tests {
     use garcon_stores::auth::token::{AuthTokens, VerifiedAuthClaims};
     use serde_json::Value;
     use std::net::SocketAddr;
+    use std::path::Path;
     use std::task::Poll;
     use tokio::task::{JoinHandle, LocalSet};
 
@@ -2030,7 +2031,7 @@ mod tests {
 
     #[async_trait::async_trait(?Send)]
     impl AuthWriter for UncertainSessionWriter {
-        async fn write(&self, path: &str, value: &Value) -> Result<(), AuthWriteFailure> {
+        async fn write(&self, path: &Path, value: &Value) -> Result<(), AuthWriteFailure> {
             AuthWriter::write(&self.inner, path, value).await?;
             if self.armed.get() && path.ends_with("auth-sessions.json") {
                 return Err(AuthWriteFailure { renamed: true });

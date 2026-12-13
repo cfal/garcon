@@ -482,7 +482,7 @@ struct HeldRollback {
 impl ScheduledPromptWriter for HeldRollback {
     async fn write(
         &self,
-        path: &str,
+        path: &std::path::Path,
         file: &ScheduledPromptsFile,
     ) -> Result<(), ScheduledPromptWriteError> {
         let write = self.writes.get() + 1;

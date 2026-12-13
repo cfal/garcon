@@ -190,16 +190,17 @@ impl ApiProviderStore {
         self.persistence.clone()
     }
 
-    pub async fn open(config_dir: &str, clock: Rc<dyn Clock>) -> Result<Rc<Self>> {
+    pub async fn open(config_dir: impl AsRef<Path>, clock: Rc<dyn Clock>) -> Result<Rc<Self>> {
         Self::open_with_writer(config_dir, clock, Rc::new(JsonFileStore::default())).await
     }
 
     pub(super) async fn open_with_writer(
-        config_dir: &str,
+        config_dir: impl AsRef<Path>,
         clock: Rc<dyn Clock>,
         writer: Rc<dyn AtomicJsonWriter<Snapshot>>,
     ) -> Result<Rc<Self>> {
-        let path = Path::new(config_dir).join("api-providers.json");
+        let config_dir = config_dir.as_ref();
+        let path = config_dir.join("api-providers.json");
         tokio::fs::create_dir_all(config_dir).await?;
         let snapshot = JsonFileStore::default()
             .read_json_state_file(&path, Snapshot::default, |raw| {

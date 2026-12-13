@@ -83,7 +83,7 @@ impl TelegramSettingsStore {
         self.persistence.clone()
     }
 
-    pub async fn open(config_dir: &str, clock: Rc<dyn Clock>) -> StoreResult<Self> {
+    pub async fn open(config_dir: impl AsRef<Path>, clock: Rc<dyn Clock>) -> StoreResult<Self> {
         Self::open_with(
             config_dir,
             clock,
@@ -94,13 +94,14 @@ impl TelegramSettingsStore {
     }
 
     async fn open_with(
-        config_dir: &str,
+        config_dir: impl AsRef<Path>,
         clock: Rc<dyn Clock>,
         link_code: fn() -> io::Result<String>,
         writer: Rc<dyn AtomicJsonWriter<NotificationSecretsSnapshot>>,
     ) -> StoreResult<Self> {
+        let config_dir = config_dir.as_ref();
         tokio::fs::create_dir_all(config_dir).await?;
-        let file_path = Path::new(config_dir).join("notifications.json");
+        let file_path = config_dir.join("notifications.json");
         let snapshot = read(&file_path).await?;
         writer
             .write_json(&file_path, &snapshot)
@@ -388,7 +389,7 @@ pub mod testing {
     use crate::error::StoreResult;
 
     pub async fn open_gated(
-        config_dir: &str,
+        config_dir: impl AsRef<Path>,
         clock: Rc<dyn Clock>,
         gate: Rc<WriteGate>,
     ) -> StoreResult<TelegramSettingsStore> {
