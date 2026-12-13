@@ -115,6 +115,7 @@ impl Local {
             base: project_base_path.map(str::to_owned),
             completed_disposals: Some(Cell::default()),
             project_delay: Rc::default(),
+            project_resolutions: Rc::default(),
             file_mention_failure: Rc::default(),
             project_inspect: None,
             files: None,
