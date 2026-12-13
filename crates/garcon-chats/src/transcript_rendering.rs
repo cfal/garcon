@@ -9,8 +9,8 @@ use garcon_stores::shares::{
 };
 use tokio_util::{sync::CancellationToken, task::TaskTracker};
 
-use crate::shares::upgrade_share;
 use crate::transcript_export::{TranscriptExportDocumentRequest, render_stored_export};
+use crate::{diagnostics::transcript_work_busy, shares::upgrade_share};
 
 pub struct TranscriptRenderingWorker {
     worker: TaskWorker<RenderTask, StoredLedgerRow, Rendered>,
@@ -52,6 +52,7 @@ impl TranscriptRenderingWorker {
             worker: TaskWorker::new(
                 "garcon-transcript-rendering",
                 "Transcript rendering",
+                transcript_work_busy,
                 render,
             ),
             share_reads: TaskTracker::new(),
