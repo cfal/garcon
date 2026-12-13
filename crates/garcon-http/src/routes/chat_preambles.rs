@@ -6,7 +6,6 @@ use std::{error::Error, rc::Rc};
 use garcon_base::{
     domain_error::DomainError,
     http_body::{MalformedJsonError, fetch_header_value, parse_request_json},
-    http_error::json_error,
 };
 use garcon_contract::{
     chat_id::ChatId,
@@ -16,6 +15,7 @@ use garcon_contract::{
         UpdateChatPreambleSelectionResponse, parse_preamble_selection_preview_request,
         parse_update_chat_preamble_selection_request,
     },
+    error_codes::ErrorCode,
     preambles::ChatPreambleSelection,
 };
 use garcon_execution::chat_selection_service::{
@@ -224,14 +224,13 @@ fn partial_reply(partial: &ChatPreambleSelectionPartialError) -> RouteResult {
 fn no_store(result: RouteResult) -> RouteResult {
     let mut response = match result {
         Ok(response) => response,
-        Err(error) if error.is::<BodyTooLarge>() => json_error(
-            format!("Request body exceeds {CHAT_PREAMBLE_SELECTION_BODY_MAX_BYTES} bytes"),
+        Err(error) if error.is::<BodyTooLarge>() => RouteError::envelope(
             StatusCode::PAYLOAD_TOO_LARGE,
-            None,
-            None,
-            None,
+            ErrorCode::VALIDATION_FAILED.as_str(),
+            format!("Request body exceeds {CHAT_PREAMBLE_SELECTION_BODY_MAX_BYTES} bytes"),
+            false,
         )
-        .map(Some),
+        .into_response()?,
         Err(error) => route_failure(error)?,
     };
     response
