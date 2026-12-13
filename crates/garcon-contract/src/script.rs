@@ -307,19 +307,23 @@ pub enum ScriptCallResult {
     TicketHistory(crate::tickets::TicketSequencePage<crate::tickets::TicketActivity>),
 }
 
-struct SizeLimit(usize);
+struct SizeLimit<W> {
+    writer: W,
+    remaining: usize,
+}
 
-impl Write for SizeLimit {
+impl<W: Write> Write for SizeLimit<W> {
     fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
-        self.0 = self
-            .0
-            .checked_sub(bytes.len())
-            .ok_or_else(|| io::Error::other("script encoding exceeds the size limit"))?;
-        Ok(bytes.len())
+        if bytes.len() > self.remaining {
+            return Err(io::Error::other("script encoding exceeds the size limit"));
+        }
+        let written = self.writer.write(bytes)?;
+        self.remaining -= written;
+        Ok(written)
     }
 
     fn flush(&mut self) -> io::Result<()> {
-        Ok(())
+        self.writer.flush()
     }
 }
 
@@ -328,7 +332,19 @@ pub fn script_fits_encoded(value: &(impl Serialize + ?Sized), max_bytes: usize) 
 }
 
 pub fn script_encoded_len(value: &(impl Serialize + ?Sized), max_bytes: usize) -> Option<usize> {
-    let mut limit = SizeLimit(max_bytes);
+    let mut limit = SizeLimit {
+        writer: io::sink(),
+        remaining: max_bytes,
+    };
     serde_json::to_writer(&mut limit, value).ok()?;
-    Some(max_bytes - limit.0)
+    Some(max_bytes - limit.remaining)
+}
+
+pub fn script_encode_json(value: &(impl Serialize + ?Sized), max_bytes: usize) -> Option<String> {
+    let mut limit = SizeLimit {
+        writer: Vec::new(),
+        remaining: max_bytes,
+    };
+    serde_json::to_writer(&mut limit, value).ok()?;
+    String::from_utf8(limit.writer).ok()
 }
