@@ -375,7 +375,7 @@ impl ExecutionFilesService for FilesService {
             let normalized = native::normalize(&input);
             if input.is_empty()
                 || native::is_absolute(&input)
-                || matches!(normalized.as_str(), "." | "..")
+                || normalized == ".."
                 || normalized
                     .strip_prefix("..")
                     .is_some_and(|suffix| suffix.starts_with(native::SEP))
@@ -386,7 +386,13 @@ impl ExecutionFilesService for FilesService {
             }
             let root = self.root(&request.project_path).await?;
             let target = resolve_real_within_base(&root, &input).await?;
-            if !fs::metadata(&target).await?.is_file() {
+            let metadata = fs::metadata(&target).await?;
+            let normalized_relative_path = relative_file_path(&root, &target);
+            let kind = if metadata.is_file() && !normalized_relative_path.is_empty() {
+                FileTreeEntryType::File
+            } else if metadata.is_dir() {
+                FileTreeEntryType::Directory
+            } else {
                 return Err(DomainError::new(
                     ErrorCode::FILE_PATH_MUST_IDENTIFY_FILE,
                     "File path must identify a file",
@@ -394,11 +400,12 @@ impl ExecutionFilesService for FilesService {
                     false,
                 )
                 .into());
-            }
+            };
             Ok(CanonicalFileIdentity {
                 executor_id: self.options.executor_id.clone(),
                 canonical_file_root_path: to_executor_path(&root, None),
-                normalized_relative_path: relative_file_path(&root, &target),
+                normalized_relative_path,
+                r#type: kind,
             })
         })
         .await

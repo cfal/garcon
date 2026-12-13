@@ -354,16 +354,18 @@ describe('Markdown', () => {
 		});
 
 		it.each(['/workspace/.', '/workspace/./', '/workspace/./?view=1'])(
-			'blocks absolute paths that normalize to the root: %s',
+			'handles absolute directory links that normalize to the root: %s',
 			async (href) => {
-				render(Markdown, { source: `Open [directory](${href})`, fileLinkBasePath: '/workspace' });
+				const onLinkNavigate = vi.fn();
+				render(Markdown, { source: `Open [directory](${href})`, fileLinkBasePath: '/workspace', onLinkNavigate });
 				const link = screen.getByRole('link', { name: 'directory' });
 				const event = new MouseEvent('click', { bubbles: true, cancelable: true });
 				link.dispatchEvent(event);
 				await tick();
 				expect(event.defaultPrevented).toBe(true);
 				expect(link.getAttribute('target')).toBeNull();
-				expect(screen.getByRole('alert').textContent).toContain('valid file path');
+				expect(onLinkNavigate).toHaveBeenCalledExactlyOnceWith({ kind: 'file', rawHref: href });
+				expect(screen.queryByRole('alert')).toBeNull();
 			},
 		);
 		it.each(['/tmp/synthetic-report/REPORT.md', '%2Ftmp%2Fsynthetic-report%2FREPORT.md'])(

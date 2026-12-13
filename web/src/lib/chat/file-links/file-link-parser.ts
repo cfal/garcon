@@ -43,27 +43,17 @@ function decodeFileHref(href: string): { path: string; line?: number; col?: numb
 
 function normalizePath(raw: string): string {
 	const parts = raw.replace(/\\/g, '/').split('/');
-	const result: string[] = [];
-	for (const part of parts) {
-		if (part === '.' || part === '') continue;
-		if (part === '..') {
-			result.push('..');
-		} else {
-			result.push(part);
-		}
-	}
-	return result.join('/');
+	return parts.filter((part) => part && part !== '.').join('/') || '.';
 }
 
 function stripBasePath(absolutePath: string, basePath: string): string | null {
-	const normalizedAbsolutePath = absolutePath.replace(/\\/g, '/');
-	let prefix = basePath.replace(/\\/g, '/');
-	if (DRIVE_LETTER_RE.test(prefix) && normalizedAbsolutePath.startsWith('/')) prefix = `/${prefix}`;
-	if (!prefix.endsWith('/')) prefix += '/';
-	if (normalizedAbsolutePath.startsWith(prefix)) {
-		return normalizedAbsolutePath.slice(prefix.length);
-	}
-	return null;
+	const path = absolutePath.replace(/\\/g, '/');
+	let root = basePath.replace(/\\/g, '/');
+	if (DRIVE_LETTER_RE.test(root) && path.startsWith('/')) root = `/${root}`;
+	if (root.endsWith('/')) root = root.slice(0, -1);
+	if (path === root) return '';
+	const prefix = `${root}/`;
+	return path.startsWith(prefix) ? path.slice(prefix.length) : null;
 }
 
 function matchesUncBasePath(path: string, basePath: string | undefined): boolean {
@@ -107,6 +97,7 @@ export function parseFileLink(
 		return ignored(href);
 	}
 	const { path, line, col } = decoded;
+	if (!path) return ignored(href);
 	if (SCHEME_RE.test(path) && !DRIVE_LETTER_RE.test(path)) return ignored(href);
 	if (PROTOCOL_RELATIVE_RE.test(path) && !matchesUncBasePath(path, options?.projectBasePath)) {
 		return ignored(href);
@@ -124,13 +115,9 @@ export function parseFileLink(
 		relativePath = relative;
 	}
 
-	const normalized = normalizePath(relativePath);
-	if (!normalized) {
-		return isAbsolute ? { ...ignored(href), blockedReason: 'invalid-path' } : ignored(href);
-	}
 	return {
 		kind: 'file',
-		relativePath: normalized,
+		relativePath: normalizePath(relativePath),
 		rawHref: href,
 		line,
 		col,

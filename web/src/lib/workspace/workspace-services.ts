@@ -1,4 +1,5 @@
 import * as m from '$lib/paraglide/messages.js';
+import type { CanonicalFileIdentity } from '$shared/file-contracts';
 import type { AppShellStore } from '$lib/stores/app-shell.svelte.js';
 import type { ChatSessionsStore } from '$lib/chat/sessions/chat-sessions.svelte.js';
 import { FileSessionRegistry } from '$lib/files/sessions/file-session-registry.svelte.js';
@@ -412,6 +413,38 @@ export function createWorkspaceServices(deps: WorkspaceRootDependencies): Worksp
 		gitBranchActions,
 	});
 
+	let linkGeneration = 0;
+	function captureDirectoryOpen(executorId: string) {
+		const generation = ++linkGeneration;
+		const dialogId = layout.snapshot.dialogFileSurfaceId;
+		const pathContext = deps.executors.pathContextKey(executorId);
+
+		function assertExecutorCurrent(): void {
+			if (
+				!deps.executors.filesAvailable(executorId) ||
+				deps.executors.pathContextKey(executorId) !== pathContext
+			) {
+				throw new Error(m.file_command_executor_unavailable());
+			}
+		}
+
+		return async (identity: CanonicalFileIdentity) => {
+			if (generation !== linkGeneration) return;
+			assertExecutorCurrent();
+			await coordinator.openSingleton('files');
+			if (generation !== linkGeneration) return;
+			assertExecutorCurrent();
+			singletonSurfaces.files().openDirectory(identity);
+
+			if (dialogId && !deps.appShell.isMobile && layout.snapshot.dialogFileSurfaceId === dialogId) {
+				deps.notifications.info(
+					m.file_session_opened_in_another_view({ fileName: m.workspace_surface_files() }),
+					{ key: 'file-opened-behind-dialog' },
+				);
+			}
+		};
+	}
+
 	let visibleFileDocuments = new Set<string>();
 	const files: FileSessionRegistry = new FileSessionRegistry({
 		saveText: async (request, options) => {
@@ -469,8 +502,9 @@ export function createWorkspaceServices(deps: WorkspaceRootDependencies): Worksp
 				},
 			);
 		},
+		captureDirectoryOpen,
 		onOpenError: (request, error) => {
-			console.error('Failed to resolve file identity', error);
+			console.error('Failed to open path', error);
 			deps.notifications.error(
 				m.file_session_open_failed({
 					fileName: request.relativePath.split('/').pop() ?? request.relativePath,
@@ -581,6 +615,7 @@ export function createWorkspaceServices(deps: WorkspaceRootDependencies): Worksp
 		shortcuts,
 		commands,
 		destroy() {
+			linkGeneration++;
 			stopGitExecutorBinding();
 			windowDnd.endDrag();
 			unregisterWorkspaceInteraction();

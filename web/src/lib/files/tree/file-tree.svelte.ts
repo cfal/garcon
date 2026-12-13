@@ -188,8 +188,8 @@ export class FileTreeStore {
 		return this.#directories.isAtHome;
 	}
 
-	browseExecutor(executorId: string): void {
-		this.#directories.browseExecutor(executorId);
+	browseExecutor(executorId: string, target?: FileTreeDirectoryTarget): void {
+		this.#directories.browseExecutor(executorId, target);
 	}
 
 	setExecutorAvailable(available: boolean): void {

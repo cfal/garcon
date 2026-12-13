@@ -1,6 +1,6 @@
 import type { MarkdownLinkNavigateEvent } from '$lib/components/rich-text/Markdown.svelte';
 import {
-	resolveFileLinkTarget, resolveImageFileTarget, type ResolveMarkdownImageFile,
+	resolveFileLinkTarget, resolveImageFileTarget, type ResolvedFileLinkTarget, type ResolveMarkdownImageFile,
 } from '$lib/chat/file-links/file-link-resolver.js';
 import { resolveFileOpenTarget } from '$lib/chat/file-links/file-open-target.js';
 import {
@@ -72,16 +72,13 @@ export function createChatMarkdownNavigation(options: ChatMarkdownNavigationOpti
 		if (resolved) openFile(executorId, resolved);
 	}
 
-	function openFile(executorId: string, resolved: NonNullable<ReturnType<typeof resolveFileLinkTarget>>): void {
+	function openFile(executorId: string, target: ResolvedFileLinkTarget): void {
 		void fileSessions.open({
+			...target,
 			executorId,
-			fileRootPath: resolved.fileRootPath,
-			relativePath: resolved.relativePath,
 			mode: 'auto',
 			origin: appShell.isMobile ? 'mobile' : workspace.currentWindowId,
-			reason: 'user-open',
-			line: resolved.line,
-			col: resolved.col,
+			reason: 'link',
 		});
 	}
 

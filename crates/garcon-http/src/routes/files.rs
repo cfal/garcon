@@ -16,8 +16,8 @@ use garcon_contract::{
     error_codes::ErrorCode,
     executors::effective_executor_id,
     file_contracts::{
-        FILE_REVISION_HEADER, ReadTextResponse, parse_create_directory_request,
-        parse_save_text_request,
+        FILE_REVISION_HEADER, FileIdentityResponse, ReadTextResponse,
+        parse_create_directory_request, parse_save_text_request,
     },
     project_resolution::ProjectResolution,
 };
@@ -31,7 +31,7 @@ use garcon_interface::{
 };
 use garcon_remote_client::executor_manager::ExecutorManager;
 use http::{HeaderValue, Method, Response, StatusCode, header::CONTENT_TYPE};
-use serde_json::{Value, json};
+use serde_json::Value;
 use tokio_util::sync::CancellationToken;
 use url::Url;
 
@@ -343,7 +343,10 @@ async fn project_read(
                 .await?;
             Ok(json_response(
                 StatusCode::OK,
-                &json!({ "success": true, "identity": identity }),
+                &FileIdentityResponse {
+                    success: true,
+                    identity,
+                },
             )?)
         }
         Revision => Ok(json_response(
