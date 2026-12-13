@@ -281,7 +281,7 @@ async fn a_committed_mutation_reply_survives_a_saturated_codec() {
             let recorder = Rc::new(Recorder::default());
             *recorder.gate.borrow_mut() = Some(gate.clone());
             let codec = Rc::new(JsonCodec::new());
-            let routes = create_workflow_run_routes(recorder.clone(), codec.clone());
+            let routes = create_workflow_run_routes(Some(recorder.clone()), codec.clone());
             let fence = WorkspaceWriteFence::default();
             let url = Url::parse("http://localhost/api/v1/workflows/runs/decide").unwrap();
             let route = &routes[url.path()][&Method::POST];

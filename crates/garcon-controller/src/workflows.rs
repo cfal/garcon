@@ -37,7 +37,7 @@ use garcon_http::{
     http_route_types::Route,
     json_codec::JsonCodec,
     routes::workflows::{
-        capture::create_workflow_capture_routes, create_workflow_authoring_routes,
+        WorkflowRuns, capture::create_workflow_capture_routes, create_workflow_authoring_routes,
         create_workflow_run_routes,
     },
 };
@@ -61,7 +61,6 @@ use launch::{
     AdmissionGenerations, LaunchContext, WorkspaceLaunchAdmission, WorkspaceLaunchContext,
 };
 use program::ProgramValidator;
-use runs::UnavailableRuns;
 pub(crate) use runs::{TriggeredWorkflowPreview, TriggeredWorkflowStart, WorkflowRunService};
 
 pub(crate) struct OpenedWorkflowJournal {
@@ -245,10 +244,12 @@ impl WorkflowFeatures {
                 emit_enabled,
             })
         });
-        let runs = match &run_service {
-            Some(service) => create_workflow_run_routes(service.clone(), codec.clone()),
-            None => create_workflow_run_routes(Rc::new(UnavailableRuns), codec.clone()),
-        };
+        let runs = create_workflow_run_routes(
+            run_service
+                .clone()
+                .map(|service| service as Rc<dyn WorkflowRuns>),
+            codec.clone(),
+        );
         let routes = compose_routes([
             &create_workflow_authoring_routes(authoring.clone()),
             &create_workflow_capture_routes(chats.executors().clone(), codec.clone()),

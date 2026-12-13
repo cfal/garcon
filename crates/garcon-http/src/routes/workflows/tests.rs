@@ -116,7 +116,7 @@ impl WorkflowAuthoring for Recorder {
 }
 
 fn run_routes(runs: Rc<dyn WorkflowRuns>) -> RouteMap<Route> {
-    create_workflow_run_routes(runs, Rc::new(JsonCodec::new()))
+    create_workflow_run_routes(Some(runs), Rc::new(JsonCodec::new()))
 }
 
 fn run(run_id: &str) -> WorkflowRun {
@@ -583,6 +583,72 @@ async fn refuses_malformed_bodies_before_reaching_the_service() {
         assert_eq!(status, StatusCode::BAD_REQUEST, "{path}");
     }
     assert!(recorder.calls.borrow().is_empty());
+}
+
+#[tokio::test]
+async fn unavailable_live_routes_keep_browser_validation_and_shutdown_precedence() {
+    let routes = create_workflow_run_routes(None, Rc::new(JsonCodec::new()));
+    let stop = "/api/v1/workflows/runs/stop";
+    let stop_body = r#"{"requestId":"stop-a","runId":"run-a"}"#;
+    let (status, reply) = call(
+        &routes,
+        Method::POST,
+        stop,
+        Some("{"),
+        HttpRouteContext::private_cli(None),
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    assert_eq!(reply["errorCode"], "WORKFLOW_BROWSER_REQUIRED");
+
+    for (method, path, body) in [
+        (Method::GET, "/api/v1/workflows/definitions?cursor=", None),
+        (Method::GET, "/api/v1/workflows/definitions/detail", None),
+        (Method::GET, "/api/v1/workflows/bundles", None),
+        (Method::GET, "/api/v1/workflows/runs?origin=synthetic", None),
+        (Method::GET, "/api/v1/workflows/runs/detail", None),
+        (Method::POST, "/api/v1/workflows/preview", Some("{}")),
+        (
+            Method::POST,
+            "/api/v1/workflows/runs/budget-preview",
+            Some("{}"),
+        ),
+        (Method::POST, stop, Some("{}")),
+    ] {
+        let (status, reply) = call(&routes, method, path, body, browser()).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{path}");
+        assert_eq!(reply["errorCode"], "WORKFLOW_VALIDATION_FAILED", "{path}");
+    }
+
+    for (method, path, body) in [
+        (Method::GET, "/api/v1/workflows/runs", None),
+        (Method::POST, stop, Some(stop_body)),
+    ] {
+        let (status, reply) = call(&routes, method, path, body, browser()).await;
+        assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+        assert_eq!(
+            reply,
+            json!({
+                "success": false,
+                "error": "Workflow storage is unavailable. Restart the server or restore a valid database.",
+                "errorCode": "WORKFLOW_STORAGE_UNAVAILABLE",
+                "retryable": true,
+            })
+        );
+    }
+
+    let fence = crate::http_route_types::WorkspaceWriteFence::default();
+    fence.close();
+    let (status, reply) = call(
+        &routes,
+        Method::POST,
+        stop,
+        Some(stop_body),
+        browser().with_workspace_writes(Some(fence)),
+    )
+    .await;
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(reply["errorCode"], "SERVER_SHUTTING_DOWN");
 }
 
 #[tokio::test]

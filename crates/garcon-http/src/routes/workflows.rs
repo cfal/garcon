@@ -18,7 +18,7 @@ use garcon_contract::{
 };
 use garcon_interface::resources::ExecutorResult;
 use garcon_js::utf16;
-use garcon_stores::workflows::limits::MAX_PAYLOAD_BYTES;
+use garcon_stores::workflows::{errors::WorkflowStoreError, limits::MAX_PAYLOAD_BYTES};
 use http::{Method, StatusCode};
 use serde::{Serialize, de::DeserializeOwned};
 use tokio::sync::Semaphore;
@@ -377,7 +377,7 @@ pub fn create_workflow_authoring_routes(authoring: Rc<dyn WorkflowAuthoring>) ->
 }
 
 pub fn create_workflow_run_routes(
-    runs: Rc<dyn WorkflowRuns>,
+    runs: Option<Rc<dyn WorkflowRuns>>,
     codec: Rc<JsonCodec>,
 ) -> RouteMap<Route> {
     use RunAction::*;
@@ -577,8 +577,19 @@ impl Transport<'_> {
     }
 }
 
+fn require_runs(runs: Option<&dyn WorkflowRuns>) -> Result<&dyn WorkflowRuns, DomainError> {
+    runs.ok_or_else(|| {
+        DomainError::new(
+            ErrorCode::WORKFLOW_STORAGE_UNAVAILABLE,
+            WorkflowStoreError::unavailable().message,
+            503,
+            true,
+        )
+    })
+}
+
 async fn handle_run_action(
-    runs: Rc<dyn WorkflowRuns>,
+    runs: Option<Rc<dyn WorkflowRuns>>,
     action: RunAction,
     request: HttpRequest,
     url: &Url,
@@ -590,34 +601,49 @@ async fn handle_run_action(
         ($method:ident, $reply:ident) => {{
             let intent = transport.intent(request).await?;
             let result = transport
-                .mutate(move |access| async move { runs.$method(&access, intent).await })
+                .mutate(move |access| async move {
+                    require_runs(runs.as_deref())?
+                        .$method(&access, intent)
+                        .await
+                })
                 .await;
             transport.$reply(result).await
         }};
     }
     match action {
         Definitions => {
+            let cursor = cursor(url)?;
             transport
-                .reply(runs.definitions(access, cursor(url)?).await)
+                .reply(
+                    require_runs(runs.as_deref())?
+                        .definitions(access, cursor)
+                        .await,
+                )
                 .await
         }
         Definition => {
+            let id = required_id(url, "id")?;
+            let cursor = cursor(url)?;
             transport
                 .reply(
-                    runs.definition(access, required_id(url, "id")?, cursor(url)?)
+                    require_runs(runs.as_deref())?
+                        .definition(access, id, cursor)
                         .await,
                 )
                 .await
         }
         Publish => mutation!(publish, committed),
         Bundle => {
+            let digest = required_id(url, "digest")?;
             transport
-                .reply(runs.bundle(access, required_id(url, "digest")?).await)
+                .reply(require_runs(runs.as_deref())?.bundle(access, digest).await)
                 .await
         }
         Preview => {
             let intent = transport.intent(request).await?;
-            transport.reply(runs.preview(access, intent).await).await
+            transport
+                .reply(require_runs(runs.as_deref())?.preview(access, intent).await)
+                .await
         }
         Start => mutation!(start, committed_run),
         Runs => {
@@ -626,12 +652,17 @@ async fn handle_run_action(
                 archived: archived(url)?,
                 origin: run_origin(url)?,
             };
-            transport.reply(runs.runs(access, query).await).await
+            transport
+                .reply(require_runs(runs.as_deref())?.runs(access, query).await)
+                .await
         }
         RunDetail => {
+            let run_id = required_id(url, "runId")?;
+            let cursor = cursor(url)?;
             transport
                 .reply(
-                    runs.run_detail(access, required_id(url, "runId")?, cursor(url)?)
+                    require_runs(runs.as_deref())?
+                        .run_detail(access, run_id, cursor)
                         .await,
                 )
                 .await
@@ -646,7 +677,11 @@ async fn handle_run_action(
         BudgetPreview => {
             let body = transport.body(request).await?;
             transport
-                .reply(runs.budget_preview(access, body).await)
+                .reply(
+                    require_runs(runs.as_deref())?
+                        .budget_preview(access, body)
+                        .await,
+                )
                 .await
         }
         ExtendBudget => mutation!(extend_budget, committed_run),
