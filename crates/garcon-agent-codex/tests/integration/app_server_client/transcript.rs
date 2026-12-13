@@ -20,10 +20,7 @@ async fn native_evidence_keeps_pathless_identity_but_fails_closed_for_explicit_l
             let make_client =
                 Rc::new(move || Ok(CodexAppServerClient::new(fixture.options("no-rollout"))));
             let runtime = CodexAppServerRuntime::new(CodexAppServerRuntimeOptions::new(
-                Rc::new({
-                    let make_client = make_client.clone();
-                    move |_, _| make_client()
-                }),
+                Rc::new(move |_, _| make_client()),
                 Rc::new(|| "synthetic-occurrence".into()),
             ));
             let codec = Rc::new(PathNativeSessionCodec::new("codex"));
@@ -35,7 +32,6 @@ async fn native_evidence_keeps_pathless_identity_but_fails_closed_for_explicit_l
             let evidence = CodexNativeEvidence {
                 runtime: runtime.clone(),
                 history: Rc::new(CodexHistoryService {
-                    create_client: make_client,
                     logger: Rc::new(NoopLogger),
                 }),
                 native_sessions: codec,
