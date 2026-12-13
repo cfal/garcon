@@ -34,7 +34,7 @@ pub trait OpenCodeIdleLifecycleHost {
     fn has_startup(&self) -> bool;
     fn routes_idle(&self) -> bool;
     fn decisions_idle(&self) -> bool;
-    fn has_pending_turn_waiters(&self) -> bool;
+    fn has_pending_work(&self) -> bool;
     fn is_shutting_down(&self) -> bool;
     fn invalidate_models(&self);
     fn close_instance(&self);
@@ -206,7 +206,7 @@ impl OpenCodeIdleLifecycle {
         );
         if host.is_shutting_down()
             || since_activity < options.retirement_delay.unwrap_or(DEFAULT_RETIREMENT_DELAY)
-            || !self.can_retire_instance(host.as_ref())
+            || !self.can_retire_instance(host.as_ref(), 0)
         {
             return false;
         }
@@ -218,13 +218,17 @@ impl OpenCodeIdleLifecycle {
         true
     }
 
-    fn can_retire_instance(&self, host: &dyn OpenCodeIdleLifecycleHost) -> bool {
+    pub fn can_retire_instance(
+        &self,
+        host: &dyn OpenCodeIdleLifecycleHost,
+        admissions: usize,
+    ) -> bool {
         if !host.has_instance()
             || host.has_startup()
-            || !self.options.endpoint.idle()
+            || !self.options.endpoint.idle_except(admissions)
             || !host.routes_idle()
             || !host.decisions_idle()
-            || host.has_pending_turn_waiters()
+            || host.has_pending_work()
         {
             return false;
         }
@@ -276,7 +280,7 @@ mod tests {
         fn decisions_idle(&self) -> bool {
             !self.decision_pending.get()
         }
-        fn has_pending_turn_waiters(&self) -> bool {
+        fn has_pending_work(&self) -> bool {
             false
         }
         fn is_shutting_down(&self) -> bool {
@@ -293,7 +297,7 @@ mod tests {
     fn endpoint(logger: Rc<RecordingLogger>) -> Rc<OpenCodeEndpointCoordinator> {
         OpenCodeEndpointCoordinator::new(OpenCodeEndpointCoordinatorOptions {
             assert_available: Rc::new(|| Box::pin(std::future::ready(Ok(())))),
-            ensure_unlocked: Rc::new(|| {
+            ensure_unlocked: Rc::new(|_| {
                 Box::pin(async { Err(error("Error", "Unexpected provider startup")) })
             }),
             logger,

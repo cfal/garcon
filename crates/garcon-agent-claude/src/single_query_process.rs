@@ -24,6 +24,7 @@ pub(crate) const MAX_SINGLE_QUERY_STDERR_BYTES: usize = 16 * 1024;
 const SINGLE_QUERY_EXIT_GRACE: Duration = Duration::from_secs(1);
 
 pub(crate) struct ClaudeSingleQueryProcessOptions<'a> {
+    pub proxy: garcon_contract::provider_proxy::ProviderProxyPolicy,
     pub binary: OsString,
     pub args: Vec<OsString>,
     pub model: Option<&'a str>,
@@ -44,6 +45,7 @@ pub(crate) async fn run_claude_single_query_process(
     check_aborted(options.signal)?;
     let process = spawn_claude_subprocess_with_stdin(
         ClaudeProcessOptions {
+            proxy: options.proxy,
             executable: options.binary,
             arguments: options.args,
             cwd: options.cwd,
@@ -211,6 +213,7 @@ mod tests {
         logger: &'a Logger,
     ) -> ClaudeSingleQueryProcessOptions<'a> {
         ClaudeSingleQueryProcessOptions {
+            proxy: Default::default(),
             binary: "bun".into(),
             args: vec!["-e".into(), script.into()],
             cwd: cwd.to_owned(),

@@ -1,4 +1,5 @@
 <script lang="ts">
+	import ProviderProxyDialog, { type ProxyTarget } from './ProviderProxyDialog.svelte';
 	import { onDestroy } from 'svelte';
 	import { copyToClipboard } from '$lib/utils/clipboard';
 	import { agentProviderStyle } from '$lib/agents/agent-provider-style';
@@ -18,6 +19,8 @@
 	type AgentId = string;
 
 	let {
+		proxy,
+		offline = false,
 		agentId,
 		agentName,
 		auth,
@@ -32,6 +35,8 @@
 		readiness = undefined,
 		noLogin = false,
 	}: {
+		proxy?: ProxyTarget | null;
+		offline?: boolean;
 		agentId: AgentId;
 		agentName: string;
 		auth: AuthStatus;
@@ -100,25 +105,21 @@
 				: m.settings_agents_auth_status_disconnected(),
 	);
 	let expandable = $derived(
-		!auth.loading && !noLogin && !(auth.authenticated && !auth.canReauth && !cliOnly),
+		!offline && !auth.loading && !noLogin && !(auth.authenticated && !auth.canReauth && !cliOnly),
 	);
 </script>
 
-{#if expandable}
-	<Collapsible.Root
-		{open}
-		{onOpenChange}
-		class="border border-border rounded-lg overflow-hidden border-l-4 {borderColorClass}"
-	>
-		<div class="flex flex-wrap items-center gap-3 px-4 py-3">
+<Collapsible.Root
+	{open}
+	{onOpenChange}
+	class="border border-border rounded-lg overflow-hidden border-l-4 {borderColorClass}"
+>
+	<div class="flex flex-wrap items-center gap-3 px-4 py-3">
+		{#if expandable}
 			<Collapsible.Trigger class="flex min-w-0 flex-1 flex-wrap items-center gap-2 text-left cursor-pointer">
 				<span class="break-words font-medium text-foreground">{agentName}</span>
 
-				{#if auth.loading}
-					<Badge variant="secondary" class="text-xs"
-						>{m.settings_agents_auth_status_checking()}</Badge
-					>
-				{:else if isReady}
+				{#if isReady}
 					<Badge
 						class="max-w-full whitespace-normal break-words text-xs bg-status-success text-status-success-foreground border-status-success-border"
 					>
@@ -138,19 +139,35 @@
 						: ''}"
 				/>
 			</Collapsible.Trigger>
+		{:else}
+			<span class="break-words font-medium text-foreground">{agentName}</span>
 
-			{#if !cliOnly && !noLogin && !auth.loading && !auth.authenticated && !open && auth.canReauth && !deviceAuth}
-				<Button variant="outline" size="sm" onclick={onLogin} disabled={pending}>
-					{#if pending}
-						<LoaderIcon class="size-3.5 mr-1.5 animate-spin" />
-					{:else}
-						<LogInIcon class="size-3.5 mr-1.5" />
-					{/if}
-					{m.settings_agents_login_button()}
-				</Button>
+			{#if !offline && auth.loading}
+				<Badge variant="secondary" class="text-xs">{m.settings_agents_auth_status_checking()}</Badge
+				>
+			{:else if !offline && isReady}
+				<Badge
+					class="max-w-full whitespace-normal break-words text-xs bg-status-success text-status-success-foreground border-status-success-border"
+				>
+					{statusLabel}
+				</Badge>
 			{/if}
-		</div>
+		{/if}
+		{#if proxy !== undefined}<ProviderProxyDialog target={proxy} />{/if}
 
+		{#if expandable && !cliOnly && !auth.authenticated && !open && auth.canReauth && !deviceAuth}
+			<Button variant="outline" size="sm" onclick={onLogin} disabled={pending}>
+				{#if pending}
+					<LoaderIcon class="size-3.5 mr-1.5 animate-spin" />
+				{:else}
+					<LogInIcon class="size-3.5 mr-1.5" />
+				{/if}
+				{m.settings_agents_login_button()}
+			</Button>
+		{/if}
+	</div>
+
+	{#if expandable}
 		<Collapsible.Content>
 			<div class="border-t border-border px-4 py-3 space-y-4">
 				{#if deviceAuth}
@@ -294,24 +311,5 @@
 				{/if}
 			</div>
 		</Collapsible.Content>
-	</Collapsible.Root>
-{:else}
-	<div
-		class="border border-border rounded-lg overflow-hidden border-l-4 {borderColorClass}"
-	>
-		<div class="flex flex-wrap items-center gap-3 px-4 py-3">
-			<span class="break-words font-medium text-foreground">{agentName}</span>
-
-			{#if auth.loading}
-				<Badge variant="secondary" class="text-xs">{m.settings_agents_auth_status_checking()}</Badge
-				>
-			{:else if isReady}
-				<Badge
-					class="max-w-full whitespace-normal break-words text-xs bg-status-success text-status-success-foreground border-status-success-border"
-				>
-					{statusLabel}
-				</Badge>
-			{/if}
-		</div>
-	</div>
-{/if}
+	{/if}
+</Collapsible.Root>

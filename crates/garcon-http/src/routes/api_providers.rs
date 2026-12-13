@@ -94,6 +94,25 @@ pub fn create_api_provider_routes(
         })
         .workspace_mutation()
     };
+    let editor = Route::new(RouteMetadata::default(), {
+        let service = service.clone();
+        move |_, _, context| {
+            let service = service.clone();
+            async move {
+                if context.is_cli() {
+                    return Ok(json_error(
+                        "Provider settings require browser access",
+                        StatusCode::FORBIDDEN,
+                        None,
+                        None,
+                        None,
+                    )
+                    .map(Some));
+                }
+                respond(service.editor_snapshot(), StatusCode::OK)
+            }
+        }
+    });
     let management = Route::new(RouteMetadata::default(), {
         let service = service.clone();
         move |_, _, _| {
@@ -105,7 +124,7 @@ pub fn create_api_provider_routes(
         (
             "/api/v1/api-providers".into(),
             [
-                (Method::GET, management.clone()),
+                (Method::GET, editor),
                 (Method::POST, profiles(ProfileMutation::Create)),
                 (Method::PUT, profiles(ProfileMutation::Update)),
                 (

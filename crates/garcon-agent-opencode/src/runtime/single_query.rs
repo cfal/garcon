@@ -73,7 +73,7 @@ impl OpenCodeRuntime {
         request: OpenCodeSingleQueryRequest,
     ) -> ExecutorResult<String> {
         let signal = request.signal.clone();
-        self.with_client_lease(
+        self.endpoint.acquire_lease(
             |client| async move {
                 let scope = create_open_code_request_scope(Some(&request.project_path));
                 let generation = self.generation();
@@ -162,7 +162,7 @@ impl OpenCodeRuntime {
                     .await;
                 reply
             },
-            Some(signal),
+Some(signal.clone()), Acquisition::Query(signal),
         )
         .await
     }

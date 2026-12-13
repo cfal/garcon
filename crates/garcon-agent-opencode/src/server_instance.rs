@@ -209,17 +209,48 @@ fn process_platform() -> &'static str {
     }
 }
 
+fn server_command(
+    executable: &OsStr,
+    environment: &ServerEnvironment,
+    applied_proxy: &garcon_contract::provider_proxy::ProviderProxyPolicy,
+) -> Command {
+    let mut command = Command::new(executable);
+    command
+        .args(["serve", "--hostname=127.0.0.1", "--port=0"])
+        .env_clear()
+        .envs(
+            environment
+                .iter()
+                .filter_map(|(key, value)| value.as_deref().map(|value| (key, value))),
+        )
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .kill_on_drop(true);
+    garcon_agents_common::execution::provider_proxy::apply_proxy(&mut command, applied_proxy);
+    command
+}
+
 pub(super) async fn create_open_code_instance(
     signal: AbortSignal,
+    applied_proxy: garcon_contract::provider_proxy::ProviderProxyPolicy,
     processes: TaskTracker,
     plugin: SessionIdentityPlugin,
 ) -> ExecutorResult<Rc<OpenCodeInstance>> {
-    create_open_code_instance_at(OsStr::new("opencode"), signal, &processes, plugin).await
+    create_open_code_instance_at(
+        OsStr::new("opencode"),
+        signal,
+        applied_proxy,
+        &processes,
+        plugin,
+    )
+    .await
 }
 
 async fn create_open_code_instance_at(
     executable: &OsStr,
     signal: AbortSignal,
+    applied_proxy: garcon_contract::provider_proxy::ProviderProxyPolicy,
     processes: &TaskTracker,
     plugin: SessionIdentityPlugin,
 ) -> ExecutorResult<Rc<OpenCodeInstance>> {
@@ -234,19 +265,7 @@ async fn create_open_code_instance_at(
         return Err(error("Error", "OpenCode runtime is shutting down"));
     }
     let environment = build_open_code_server_env(None, &url?, None)?;
-    let mut command = Command::new(executable);
-    command
-        .args(["serve", "--hostname=127.0.0.1", "--port=0"])
-        .env_clear()
-        .envs(
-            environment
-                .iter()
-                .filter_map(|(key, value)| value.as_deref().map(|value| (key, value))),
-        )
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .kill_on_drop(true);
+    let mut command = server_command(executable, &environment, &applied_proxy);
     #[cfg(test)]
     if let Some(attempted) = &plugin.attempted_spawn {
         attempted.store(true, std::sync::atomic::Ordering::Relaxed);
@@ -322,6 +341,7 @@ async fn create_open_code_instance_at(
     .boxed_local()
     .shared();
     Ok(Rc::new(OpenCodeInstance {
+        applied_proxy,
         client: Rc::new(OpenCodeSdkClient::new(&url)),
         base_url: Some(url),
         server: Some(OpenCodeServer {
@@ -551,10 +571,73 @@ exec /bin/sleep 60\n";
         (directory, path)
     }
 
+    #[tokio::test]
+    async fn child_receives_proxy_after_server_environment_merge() {
+        use garcon_contract::provider_proxy::ProviderProxyPolicy;
+        let (_directory, path) = fake_cli("exec /usr/bin/env");
+        let keys = [
+            "HTTP_PROXY",
+            "http_proxy",
+            "HTTPS_PROXY",
+            "https_proxy",
+            "NO_PROXY",
+            "no_proxy",
+            "ALL_PROXY",
+            "all_proxy",
+        ];
+        let mut base = ServerEnvironment::new();
+        for key in keys {
+            base.insert(key.into(), OptionalNullable::some(format!("old-{key}")));
+        }
+        base.insert("SENTINEL".into(), OptionalNullable::some("keep".into()));
+        let environment =
+            build_open_code_server_env(Some(&base), "file:///plugin.js", None).unwrap();
+        for policy in [
+            ProviderProxyPolicy::Inherit,
+            ProviderProxyPolicy::Direct,
+            ProviderProxyPolicy::Custom {
+                http_proxy: Some("http://proxy.test:8080".into()),
+                https_proxy: None,
+                no_proxy: "localhost".into(),
+            },
+        ] {
+            let output = server_command(path.as_os_str(), &environment, &policy)
+                .output()
+                .await
+                .unwrap();
+            assert!(output.status.success());
+            let stdout = String::from_utf8(output.stdout).unwrap();
+            assert!(stdout.lines().any(|line| line == "SENTINEL=keep"));
+            for key in keys {
+                let original = format!("old-{key}");
+                let expected = match &policy {
+                    ProviderProxyPolicy::Inherit => Some(original.as_str()),
+                    ProviderProxyPolicy::Direct => None,
+                    ProviderProxyPolicy::Custom { .. } => match key {
+                        "HTTP_PROXY" | "http_proxy" => Some("http://proxy.test:8080"),
+                        "NO_PROXY" | "no_proxy" => Some("localhost"),
+                        _ => None,
+                    },
+                };
+                assert_eq!(
+                    stdout
+                        .lines()
+                        .find_map(|line| line.strip_prefix(format!("{key}=").as_str())),
+                    expected
+                );
+                assert_eq!(
+                    environment.get(key).unwrap().as_deref(),
+                    Some(original.as_str())
+                );
+            }
+        }
+    }
+
     async fn start_fake_cli(path: &std::path::Path) -> ExecutorResult<Rc<OpenCodeInstance>> {
         create_open_code_instance_at(
             path.as_os_str(),
             AbortSignal::new(),
+            Default::default(),
             &TaskTracker::new(),
             SessionIdentityPlugin::default(),
         )
@@ -571,7 +654,8 @@ exec /bin/sleep 60\n";
                 create_instance: Some(Rc::new({
                     let plugin = plugin.clone();
                     let processes = processes.clone();
-                    move |signal| {
+                    move |launch| {
+                        let crate::runtime_options::OpenCodeLaunch { signal, proxy } = launch;
                         let executable = executable.clone();
                         let plugin = plugin.clone();
                         let processes = processes.clone();
@@ -579,6 +663,7 @@ exec /bin/sleep 60\n";
                             create_open_code_instance_at(
                                 executable.as_os_str(),
                                 signal,
+                                proxy,
                                 &processes,
                                 plugin,
                             )
@@ -766,6 +851,7 @@ exec /bin/sleep 60\n";
                 let failure = create_open_code_instance_at(
                     missing.as_os_str(),
                     AbortSignal::new(),
+                    Default::default(),
                     &processes,
                     SessionIdentityPlugin::default(),
                 )
@@ -934,7 +1020,9 @@ wait \"$child\"\n";
                             let path = path.clone();
                             let processes = processes.clone();
                             let plugin = plugin.clone();
-                            move |signal| {
+                            move |launch| {
+                                let crate::runtime_options::OpenCodeLaunch { signal, proxy } =
+                                    launch;
                                 let path = path.clone();
                                 let processes = processes.clone();
                                 let plugin = plugin.clone();
@@ -942,6 +1030,7 @@ wait \"$child\"\n";
                                     create_open_code_instance_at(
                                         path.as_os_str(),
                                         signal,
+                                        proxy,
                                         &processes,
                                         plugin,
                                     )
@@ -973,6 +1062,7 @@ wait \"$child\"\n";
                             create_open_code_instance_at(
                                 path.as_os_str(),
                                 AbortSignal::new(),
+                                Default::default(),
                                 &processes,
                                 plugin.clone(),
                             )

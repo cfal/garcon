@@ -82,7 +82,8 @@ impl CursorAgentIntegration {
         host: AgentHost,
         reader: Rc<CursorTranscriptSource>,
     ) -> AgentIntegration {
-        let config = CursorConfig::new(host.environment);
+        let mut config = CursorConfig::new(host.environment);
+        config.proxy = host.proxy;
         let logger = create_scoped_agent_logger(host.logger.clone(), CURSOR_AGENT_ID);
         let codec = Rc::new(PathNativeSessionCodec::new(CURSOR_AGENT_ID));
         let runtime = AcpAgentRuntime::new(

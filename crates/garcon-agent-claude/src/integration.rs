@@ -283,6 +283,7 @@ impl AgentIntegrationClass for ClaudeAgentIntegration {
             steering: Some(create_agent_steering(producer, runtime.clone(), new_id)),
             endpoints: Some(Rc::new(ClaudeConfigurationValidation)),
             single_query: Some(Rc::new(ClaudeSingleQuery {
+                proxy: host.proxy.clone(),
                 config,
                 api_providers: host.api_providers.clone(),
                 logger,
@@ -538,6 +539,7 @@ impl AgentEndpoints for ClaudeConfigurationValidation {
 }
 
 struct ClaudeSingleQuery {
+    proxy: Rc<dyn garcon_interface::host::AgentProxyReader>,
     config: ClaudeConfig,
     api_providers: Rc<dyn AgentApiProviderReader>,
     logger: Rc<dyn AgentLogger>,
@@ -568,6 +570,10 @@ impl AgentSingleQuery for ClaudeSingleQuery {
             run_single_query(
                 request.prompt,
                 ClaudeSingleQueryOptions {
+                    proxy: crate::execution::ClaudeLaunchProxy {
+                        native: self.proxy.clone(),
+                        endpoint: request.endpoint,
+                    },
                     model: Some(request.model),
                     cwd: Some(directory.into()),
                     permission_mode: runtime.values.get("permissionMode").and_then(|value| {

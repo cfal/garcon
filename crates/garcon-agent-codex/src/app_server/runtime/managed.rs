@@ -17,7 +17,7 @@ use garcon_agents_common::{
 use garcon_contract::chat_types::{ChatMessage, ErrorMessage};
 use garcon_interface::{
     execution::{AgentExecutionAdmission, AgentRunningSession},
-    host::AgentLogger,
+    host::{AgentLogger, AgentProxyReader, InheritProxy},
     producer::AgentFinalResponse,
     resources::ExecutorResult,
     services::{AgentSteerRejectionReason, AgentSteerResult},
@@ -80,10 +80,12 @@ type CodexClientFactory = Rc<
     dyn Fn(
         Option<IndexMap<String, String>>,
         Option<&CodexProviderConfig>,
+        garcon_contract::provider_proxy::ProviderProxyPolicy,
     ) -> ExecutorResult<CodexAppServerClient>,
 >;
 
 pub struct CodexAppServerRuntimeOptions {
+    pub proxy: Rc<dyn AgentProxyReader>,
     pub create_client: CodexClientFactory,
     pub new_occurrence_id: Rc<dyn Fn() -> String>,
     pub logger: Rc<dyn AgentLogger>,
@@ -102,6 +104,7 @@ impl CodexAppServerRuntimeOptions {
         new_occurrence_id: Rc<dyn Fn() -> String>,
     ) -> Self {
         Self {
+            proxy: Rc::new(InheritProxy),
             create_client,
             new_occurrence_id,
             logger: Rc::new(NoopLogger),
@@ -117,6 +120,7 @@ impl CodexAppServerRuntimeOptions {
 }
 
 struct ManagedRuntime {
+    proxy: Rc<dyn AgentProxyReader>,
     create_client: CodexClientFactory,
     logger: Rc<dyn AgentLogger>,
     clock: Rc<dyn Clock>,
@@ -164,7 +168,7 @@ impl CodexAppServerRuntime {
     pub fn new(options: CodexAppServerRuntimeOptions) -> Self {
         let create_shared_client: Rc<dyn Fn() -> ExecutorResult<CodexAppServerClient>> = {
             let create = options.create_client.clone();
-            Rc::new(move || create(None, None))
+            Rc::new(move || create(None, None, Default::default()))
         };
         let utility = CodexAppServerUtility::new(
             create_shared_client.clone(),
@@ -173,6 +177,7 @@ impl CodexAppServerRuntime {
         );
         let skills = CodexSkillDiscovery::new(create_shared_client, options.logger.clone());
         Self(Rc::new(ManagedRuntime {
+            proxy: options.proxy,
             create_client: options.create_client,
             approvals: Rc::new(CodexApprovalEvents::new(
                 options.logger.clone(),
@@ -209,6 +214,7 @@ impl CodexAppServerRuntime {
             request.execution.env_overrides.as_ref(),
             request.execution.activation.codex_config.as_ref(),
             None,
+            self.execution_proxy(&request.execution).await?,
         )?;
         let mut active = None;
         let result = self
@@ -395,7 +401,10 @@ impl CodexAppServerRuntime {
                     .as_str()
                     .filter(|home| !home.is_empty())
                     .map(str::to_owned),
-                model_endpoint_id: request.model_endpoint_id.clone(),
+                model_endpoint_id: request
+                    .endpoint
+                    .as_ref()
+                    .map(|endpoint| endpoint.endpoint_id.clone()),
                 runtime_identity: codex_source_runtime_identity(
                     request.env_overrides.as_ref(),
                     request.activation.codex_config.as_ref(),
@@ -431,16 +440,36 @@ impl CodexAppServerRuntime {
         Ok(source)
     }
 
+    async fn execution_proxy(
+        &self,
+        request: &CodexExecutionRequest,
+    ) -> ExecutorResult<garcon_contract::provider_proxy::ProviderProxyPolicy> {
+        let signal = request
+            .admission
+            .as_ref()
+            .map(|admission| admission.signal().clone())
+            .unwrap_or_default();
+        let proxy = garcon_agents_common::execution::provider_proxy::launch_proxy(
+            request.endpoint.as_ref(),
+            self.0.proxy.as_ref(),
+            &signal,
+        )
+        .await?;
+        request.assert_open()?;
+        Ok(proxy)
+    }
+
     fn new_client(
         &self,
         env: Option<&IndexMap<String, String>>,
         config: Option<&CodexProviderConfig>,
         thread_id: Option<&str>,
+        proxy: garcon_contract::provider_proxy::ProviderProxyPolicy,
     ) -> ExecutorResult<(CodexAppServerClient, CodexClientEvents)> {
         if self.0.closed.get() {
             return Err("Codex app-server runtime is shut down".into());
         }
-        let client = (self.0.create_client)(build_codex_env(env, config), config)?;
+        let client = (self.0.create_client)(build_codex_env(env, config), config, proxy)?;
         client.retire_on_confirmed_exit();
         let replaced = self.0.clients.borrow_mut().insert(
             client.identity(),

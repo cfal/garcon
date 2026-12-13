@@ -419,7 +419,13 @@ async fn exec_sweeps_a_grandchild_that_holds_its_output() {
     }));
     let output = timeout(
         Duration::from_secs(10),
-        run_factory_exec(&["exec".to_owned()], "synthetic prompt", &config, false),
+        run_factory_exec(
+            &["exec".to_owned()],
+            "synthetic prompt",
+            &config,
+            false,
+            &garcon_contract::provider_proxy::ProviderProxyPolicy::Inherit,
+        ),
     )
     .await
     .expect("a grandchild held the Factory output open")

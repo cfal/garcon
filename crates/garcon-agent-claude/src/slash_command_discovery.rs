@@ -243,6 +243,7 @@ async fn probe_claude_slash_commands(
     .map(OsString::from)
     .collect();
     let process = match spawn_claude_subprocess(ClaudeProcessOptions {
+        proxy: Default::default(),
         executable: binary,
         arguments,
         cwd: project_path.into(),

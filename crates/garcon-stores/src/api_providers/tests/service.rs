@@ -120,3 +120,68 @@ async fn validates_api_provider_input_before_persistence() {
         })
         .await;
 }
+
+#[tokio::test]
+async fn saved_keys_require_the_saved_proxy_for_test_and_fetch() {
+    use garcon_contract::provider_proxy::ProviderProxyPolicy;
+    LocalSet::new()
+        .run_until(async {
+            let f = Fixture::new().await;
+            let mut draft = provider();
+            draft["proxy"] = json!({"mode":"direct"});
+            let created = f.create(draft.clone()).await;
+            draft["endpoint"]["apiKey"] = Value::Null;
+            draft["apiProviderId"] = json!(created.id);
+            draft["endpointId"] = json!(created.endpoints[0].id);
+            draft["revision"] = json!(created.revision);
+            draft["protocol"] = json!("openai-compatible");
+            draft["baseUrl"] = json!(ORIGIN);
+            for prepare in [
+                ApiProviderService::prepare_test,
+                ApiProviderService::prepare_discovery,
+            ] {
+                let mut input = draft.clone();
+                let PreparedDiscovery::Request(request) =
+                    prepare(&f.service, &input, "local").unwrap()
+                else {
+                    panic!("matching policy rejected")
+                };
+                assert_eq!(request.api_key.as_deref(), Some(SECRET));
+                assert_eq!(request.proxy, ProviderProxyPolicy::Direct);
+                input.as_object_mut().unwrap().remove("proxy");
+                assert!(matches!(
+                    prepare(&f.service, &input, "local").unwrap(),
+                    PreparedDiscovery::Answer(_)
+                ));
+                input["proxy"] = json!({"mode":"custom","httpsProxy":"http://proxy.example"});
+                assert!(matches!(
+                    prepare(&f.service, &input, "local").unwrap(),
+                    PreparedDiscovery::Answer(_)
+                ));
+                input["apiKey"] = json!("draft");
+                input["endpoint"]["apiKey"] = json!("draft");
+                assert!(prepare(&f.service, &input, REMOTE).is_err());
+                let PreparedDiscovery::Request(request) =
+                    prepare(&f.service, &input, "local").unwrap()
+                else {
+                    panic!("explicit key rejected")
+                };
+                assert_eq!(request.api_key.as_deref(), Some("draft"));
+                assert!(matches!(request.proxy, ProviderProxyPolicy::Custom { .. }));
+                input["modelDiscovery"] = json!("ollama-tags");
+                input["endpoint"]["modelDiscovery"] = json!("ollama-tags");
+                let PreparedDiscovery::Request(request) =
+                    prepare(&f.service, &input, "local").unwrap()
+                else {
+                    panic!("keyless discovery rejected")
+                };
+                assert!(request.api_key.is_none());
+            }
+            assert!(
+                serde_json::to_value(f.service.management().unwrap()).unwrap()["providers"][0]
+                    .get("proxy")
+                    .is_none()
+            );
+        })
+        .await;
+}

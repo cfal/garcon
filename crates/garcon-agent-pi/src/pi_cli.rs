@@ -1,3 +1,5 @@
+use garcon_agents_common::execution::provider_proxy::{apply_proxy, launch_proxy};
+use garcon_contract::provider_proxy::ProviderProxyPolicy;
 use std::{ffi::OsStr, process::Stdio};
 
 use garcon_agents_common::lifecycle::process_group::{ProcessGroupChild, warn_sweep_failure};
@@ -156,6 +158,7 @@ async fn run_pi_command(
     config: &PiConfig,
     cwd: Option<&str>,
     input: Option<&str>,
+    proxy: &ProviderProxyPolicy,
 ) -> ExecutorResult<String> {
     let binary = config.binary()?;
     let env = build_pi_cli_env(None);
@@ -173,6 +176,7 @@ async fn run_pi_command(
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .kill_on_drop(true);
+        apply_proxy(command, proxy);
         if let Some(cwd) = cwd.filter(|cwd| !cwd.is_empty()) {
             command.current_dir(cwd);
         }
@@ -235,7 +239,11 @@ pub async fn run_single_query(
             signal,
             timeout_ms: options.get("timeoutMs"),
         },
-        |_| async { Ok(trim(&run_pi_command(&args, config, cwd, Some(prompt)).await?).to_owned()) },
+        |signal| async move {
+            let proxy = launch_proxy(None, config.proxy.as_ref(), signal.token()).await?;
+            signal.throw_if_aborted()?;
+            Ok(trim(&run_pi_command(&args, config, cwd, Some(prompt), &proxy).await?).to_owned())
+        },
     )
     .await
 }

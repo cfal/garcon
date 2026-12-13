@@ -394,6 +394,7 @@ fn build_endpoint_selection(
     is_local: bool,
 ) -> AgentEndpointSelection {
     AgentEndpointSelection {
+        proxy: profile.proxy.clone(),
         api_provider_id: profile.id.clone(),
         endpoint_id: endpoint.id.clone(),
         provider_label: profile.label.clone(),

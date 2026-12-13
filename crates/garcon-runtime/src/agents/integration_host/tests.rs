@@ -9,6 +9,7 @@ fn options(workspace: &Path) -> IntegrationHostFactoryOptions {
         workspace_dir: workspace.to_str().unwrap().into(),
         executor_id: None,
         instance_id: None,
+        resolve_proxy: Rc::new(|_, _| Box::pin(async { Ok(Default::default()) })),
         resolve_credential: Rc::new(|_| Box::pin(async { Ok(None) })),
         read_environment: None,
         logger_factory: None,

@@ -1,6 +1,8 @@
 #[cfg(all(test, unix))]
 mod tests;
 
+use garcon_agents_common::execution::provider_proxy::{apply_proxy, launch_proxy};
+use garcon_contract::provider_proxy::ProviderProxyPolicy;
 use std::{
     cell::{Cell, RefCell},
     collections::{HashSet, VecDeque},
@@ -110,6 +112,7 @@ async fn spawn_amp_command(
     cwd: Option<&str>,
     has_input: bool,
     config: &AmpConfig,
+    proxy: &ProviderProxyPolicy,
 ) -> ExecutorResult<ProcessGroupChild> {
     let binary = config.binary()?;
     let stdin = if has_input {
@@ -120,6 +123,7 @@ async fn spawn_amp_command(
     let path = std::env::var_os("PATH");
     spawn_command(&binary, path.as_deref(), stdin, |command| {
         command.args(args).envs(std::env::vars_os());
+        apply_proxy(command, proxy);
         if let Some(cwd) = cwd.filter(|cwd| !cwd.is_empty()) {
             command.current_dir(cwd);
         }
@@ -132,13 +136,15 @@ async fn run_amp_command(
     cwd: Option<&str>,
     input: Option<&str>,
     config: &AmpConfig,
+    proxy: &ProviderProxyPolicy,
 ) -> ExecutorResult<String> {
-    let child = spawn_amp_command(args, cwd, input.is_some(), config).await?;
+    let child = spawn_amp_command(args, cwd, input.is_some(), config, proxy).await?;
     collect_output(child, input, "Amp", "Amp command").await
 }
 
 pub async fn create_thread(cwd: &str, config: &AmpConfig) -> ExecutorResult<String> {
-    let raw = run_amp_command(&create_thread_args(), Some(cwd), None, config).await?;
+    let proxy = launch_proxy(None, config.proxy.as_ref(), &CancellationToken::new()).await?;
+    let raw = run_amp_command(&create_thread_args(), Some(cwd), None, config, &proxy).await?;
     thread_id_from_output(&raw)
 }
 
@@ -184,7 +190,14 @@ pub async fn export_thread(
     let mut args = vec!["threads", "export"];
     args.extend_from_slice(AMP_DEFAULT_FLAGS);
     args.push(id);
-    let child = spawn_amp_command(&args, Some(cwd), false, config).await?;
+    let child = spawn_amp_command(
+        &args,
+        Some(cwd),
+        false,
+        config,
+        &ProviderProxyPolicy::Inherit,
+    )
+    .await?;
     let wait = child.wait_with_output(warn_sweep_failure);
     let output = match signal {
         Some(signal) => tokio::select! {
@@ -232,8 +245,10 @@ pub async fn run_single_query(
             signal,
             timeout_ms: options.get("timeoutMs"),
         },
-        |_| async move {
-            let raw = match run_amp_command(&args, cwd, Some(prompt), config).await {
+        |signal| async move {
+            let proxy = launch_proxy(None, config.proxy.as_ref(), signal.token()).await?;
+            signal.throw_if_aborted()?;
+            let raw = match run_amp_command(&args, cwd, Some(prompt), config, &proxy).await {
                 Ok(raw) => raw,
                 Err(error) => {
                     logger.error(
@@ -433,6 +448,13 @@ impl CliTurnProtocol for AmpProtocol {
         if execution.chat_id.is_empty() {
             return Err("Cannot resume without chat ID".into());
         }
+        let proxy = launch_proxy(
+            None,
+            runtime.protocol().config.proxy.as_ref(),
+            &execution.signal().cloned().unwrap_or_default(),
+        )
+        .await?;
+        execution.assert_open()?;
         let admission = execution.admission.as_deref();
         runtime.exits().wait(id, admission).await?;
         execution.assert_open()?;
@@ -449,7 +471,7 @@ impl CliTurnProtocol for AmpProtocol {
         session.activate(turn.clone());
         session.touch(runtime.now_ms());
         runtime.insert_session(id.clone(), session.clone());
-        launch_turn(runtime, &session, &turn, &request.start, false).await?;
+        launch_turn(runtime, &session, &turn, &request.start, false, &proxy).await?;
         runtime.publish(&session, &turn, AgentRuntimeEvent::Steerable);
         turn.completed().await;
         Ok(())
@@ -534,7 +556,15 @@ async fn start_session_owned(
     if execution.chat_id.is_empty() {
         return Err("chatId is required when starting an Amp session".into());
     }
-    let id = create_runtime_thread(runtime, &execution.project_path, &execution.chat_id).await?;
+    let proxy = launch_proxy(
+        None,
+        runtime.protocol().config.proxy.as_ref(),
+        &execution.signal().cloned().unwrap_or_default(),
+    )
+    .await?;
+    execution.assert_open()?;
+    let id =
+        create_runtime_thread(runtime, &execution.project_path, &execution.chat_id, &proxy).await?;
     execution.assert_open()?;
     runtime.assert_admitting()?;
     if runtime.bound_to_other_chat(&id, &execution.chat_id) {
@@ -551,7 +581,7 @@ async fn start_session_owned(
         activate(&started)?;
     }
     runtime.insert_session(id, session.clone());
-    launch_turn(runtime, &session, &turn, &request, true).await?;
+    launch_turn(runtime, &session, &turn, &request, true, &proxy).await?;
     runtime.retire_superseded(&session);
     runtime.publish(&session, &turn, AgentRuntimeEvent::Steerable);
     Ok(started)
@@ -561,6 +591,7 @@ async fn create_runtime_thread(
     runtime: &AmpCliRuntime,
     cwd: &str,
     chat_id: &str,
+    proxy: &ProviderProxyPolicy,
 ) -> ExecutorResult<String> {
     runtime.assert_admitting()?;
     let key = format!("thread creation for chat {chat_id}");
@@ -570,6 +601,7 @@ async fn create_runtime_thread(
         Some(cwd),
         false,
         &runtime.protocol().config,
+        proxy,
     )
     .await?;
     let kill_on_unwind = ChildKillGuard::new_process_group(child.pid());
@@ -608,6 +640,7 @@ async fn launch_turn(
     turn: &Turn,
     request: &CliStartRequest,
     new_session: bool,
+    proxy: &ProviderProxyPolicy,
 ) -> ExecutorResult<()> {
     let execution = &request.execution;
     let signal = execution.signal();
@@ -618,7 +651,7 @@ async fn launch_turn(
             execution.assert_open()?;
             runtime.assert_admitting()?;
             assert_turn_open(turn, execution)?;
-            spawn_amp(runtime, session, turn, request).await?;
+            spawn_amp(runtime, session, turn, request, proxy).await?;
             assert_turn_open(turn, execution)
         })
         .await;
@@ -639,6 +672,7 @@ async fn spawn_amp(
     session: &Session,
     turn: &Turn,
     request: &CliStartRequest,
+    proxy: &ProviderProxyPolicy,
 ) -> ExecutorResult<()> {
     let id = session.id();
     let args = build_continue_args(&id, &request.execution.model);
@@ -654,6 +688,7 @@ async fn spawn_amp(
     let path = std::env::var_os("PATH");
     let mut child = spawn_command(&binary, path.as_deref(), CommandStdin::Piped, |command| {
         command.args(args.as_slice()).envs(std::env::vars_os());
+        apply_proxy(command, proxy);
         if !request.execution.project_path.is_empty() {
             command.current_dir(&request.execution.project_path);
         }

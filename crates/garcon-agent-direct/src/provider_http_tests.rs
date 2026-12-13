@@ -7,6 +7,7 @@ use base64::{Engine, engine::general_purpose::STANDARD};
 use garcon_base::errors::NamedError;
 use garcon_cases::child_test::run_child_test;
 use garcon_contract::chat_modes::ThinkingMode;
+use garcon_contract::provider_proxy::ProviderProxyPolicy;
 use garcon_interface::errors::{AgentIntegrationError, AgentIntegrationErrorCode};
 use garcon_interface::resources::ExecutorResult;
 use garcon_outbound::provider_http::header::{
@@ -282,7 +283,7 @@ async fn maybe_run_child() -> bool {
         return false;
     };
     let endpoint = env::var(ENDPOINT).unwrap();
-    let result = query(&kind, endpoint.clone()).await;
+    let result = query(&kind, endpoint.clone(), ProviderProxyPolicy::Inherit).await;
     if let Ok(target) = env::var(REDIRECT_TARGET) {
         let error = result.unwrap_err();
         let error = error.downcast_ref::<AgentIntegrationError>().unwrap();
@@ -303,7 +304,15 @@ async fn maybe_run_child() -> bool {
     true
 }
 
-async fn query(kind: &str, base_url: String) -> ExecutorResult<String> {
+fn custom_proxy(listener: &TcpListener) -> ProviderProxyPolicy {
+    ProviderProxyPolicy::Custom {
+        http_proxy: Some(format!("http://{}", listener.local_addr().unwrap())),
+        https_proxy: None,
+        no_proxy: String::new(),
+    }
+}
+
+async fn query(kind: &str, base_url: String, proxy: ProviderProxyPolicy) -> ExecutorResult<String> {
     let endpoint = ProviderHttpEndpoint {
         runtime_label: "Synthetic provider".into(),
         default_model: "fixture".into(),
@@ -311,6 +320,7 @@ async fn query(kind: &str, base_url: String) -> ExecutorResult<String> {
         credential: Some("synthetic-token".into()),
     };
     let options = DirectSingleQueryOptions {
+        proxy,
         model: String::new(),
         thinking_mode: ThinkingMode::Low,
         timeout_ms: Some(3000.0),
@@ -524,7 +534,7 @@ async fn read_fixture_json_body(
         socket.shutdown().await.unwrap();
     };
     let reading = async {
-        let response = post_json(&url, HeaderMap::new(), &json!({})).await?;
+        let response = post_json(&Default::default(), &url, HeaderMap::new(), &json!({})).await?;
         read_json_response(response, "Synthetic source").await
     };
     tokio::time::timeout(Duration::from_secs(5), async {
@@ -720,6 +730,66 @@ async fn uses_absolute_http_targets_and_connect_for_https_and_honors_no_proxy() 
 }
 
 #[tokio::test]
+async fn isolates_custom_and_direct_queries_from_inherited_proxy() {
+    if env::var_os(MODE).is_none() {
+        let inherited = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+        let mut child = child_command(
+            "provider_http_tests::isolates_custom_and_direct_queries_from_inherited_proxy",
+            "isolated",
+            "",
+        );
+        child.env(
+            "all_proxy",
+            format!("http://{}", inherited.local_addr().unwrap()),
+        );
+        let serve = async {
+            let (mut socket, _) = inherited.accept().await.unwrap();
+            let line = take_request(&mut socket).await.line;
+            assert!(line.starts_with("POST http://127.0.0.1:"));
+            reply(&mut socket, "200 OK", "text/event-stream", CHAT_OK).await;
+        };
+        tokio::time::timeout(Duration::from_secs(15), async {
+            tokio::join!(run_child(child), serve)
+        })
+        .await
+        .unwrap();
+        return;
+    }
+    let target = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+    let a = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+    let b = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+    let url = format!("http://{}/v1", target.local_addr().unwrap());
+    let absolute = format!("POST {url}/chat/completions HTTP/1.1");
+    for (listener, policy, expected) in [
+        (&a, custom_proxy(&a), absolute.as_str()),
+        (
+            &target,
+            ProviderProxyPolicy::Direct,
+            "POST /v1/chat/completions HTTP/1.1",
+        ),
+        (&b, custom_proxy(&b), absolute.as_str()),
+    ] {
+        let serve = async {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            assert_eq!(take_request(&mut socket).await.line, expected);
+            reply(&mut socket, "200 OK", "text/event-stream", CHAT_OK).await;
+        };
+        let (answer, ()) = tokio::time::timeout(Duration::from_secs(5), async {
+            tokio::join!(query("chat", url.clone(), policy), serve)
+        })
+        .await
+        .unwrap();
+        assert_eq!(answer.unwrap(), "answer");
+    }
+    assert_eq!(
+        query("chat", url, ProviderProxyPolicy::Inherit)
+            .await
+            .unwrap(),
+        "answer"
+    );
+}
+
+#[tokio::test]
 async fn cancels_or_times_out_after_receiving_sse_headers_and_data() {
     const TEST: &str =
         "provider_http_tests::cancels_or_times_out_after_receiving_sse_headers_and_data";
@@ -729,14 +799,19 @@ async fn cancels_or_times_out_after_receiving_sse_headers_and_data() {
     }
     for timeout in [false, true] {
         let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
-        let url = format!("http://{}/v1", listener.local_addr().unwrap());
+        let proxy = custom_proxy(&listener);
         let server = tokio::spawn(async move {
             let (mut socket, _) = listener.accept().await.unwrap();
-            take_request(&mut socket).await;
+            assert_eq!(
+                take_request(&mut socket).await.line,
+                "POST http://provider.invalid/v1 HTTP/1.1"
+            );
             socket.write_all(b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: 1000\r\n\r\ndata: partial\n\n").await.unwrap();
             assert_eq!(socket.read(&mut [0; 1]).await.unwrap(), 0);
         });
-        let response = post_json(&url, json_headers(), &()).await.unwrap();
+        let response = post_json(&proxy, "http://provider.invalid/v1", json_headers(), &())
+            .await
+            .unwrap();
         let span = Duration::from_secs(5);
         let signal = CancellationToken::new();
         let (send, receive) = tokio::sync::oneshot::channel();
@@ -812,11 +887,12 @@ async fn retries_an_unresolved_checkpoint_once_and_only_before_output() {
         ),
     ] {
         let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+        let proxy = custom_proxy(&listener);
         let protocol = OpenAiCompatibleResponsesProtocol {
             endpoint: ProviderHttpEndpoint {
                 runtime_label: "Synthetic provider".into(),
                 default_model: "fixture".into(),
-                base_url: format!("http://{}/v1", listener.local_addr().unwrap()),
+                base_url: "http://provider.invalid/v1".into(),
                 credential: None,
             },
             endpoint_id: "fixture".into(),
@@ -827,7 +903,10 @@ async fn retries_an_unresolved_checkpoint_once_and_only_before_output() {
             for (status, media_type, body) in replies {
                 let (mut socket, _) = listener.accept().await.unwrap();
                 let request = take_request(&mut socket).await;
-                assert_eq!(request.line, "POST /v1/responses HTTP/1.1");
+                assert_eq!(
+                    request.line,
+                    "POST http://provider.invalid/v1/responses HTTP/1.1"
+                );
                 received
                     .push(garcon_js::json::from_slice::<serde_json::Value>(&request.body).unwrap());
                 reply(&mut socket, status, media_type, body).await;
@@ -835,6 +914,7 @@ async fn retries_an_unresolved_checkpoint_once_and_only_before_output() {
             received
         });
         let session = DirectStreamSession {
+            proxy,
             model: "fixture".into(),
             thinking_mode: ThinkingMode::None,
             messages: [
@@ -918,6 +998,23 @@ async fn accepts_buffered_responses_and_redacts_invalid_json_but_not_provider_er
             "data: {\"type\":\"error\",\"error\":{\"message\":\"provider failed\"}}\n\n",
         ),
     ] {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+        let proxy = custom_proxy(&listener);
+        let server = async {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let request = take_request(&mut socket).await;
+            assert!(request.line.starts_with("POST http://provider.invalid/v1/"));
+            reply(&mut socket, "200 OK", "application/json", json).await;
+        };
+        let (result, ()) = tokio::time::timeout(Duration::from_secs(5), async {
+            tokio::join!(
+                query(kind, "http://provider.invalid/v1".into(), proxy),
+                server
+            )
+        })
+        .await
+        .unwrap();
+        assert_eq!(result.unwrap(), "answer");
         let error_reply = format!("{partial}{stream_error}");
         for (media_type, payload, expected) in [
             ("application/json", json, Ok("answer".to_owned())),
@@ -944,7 +1041,7 @@ async fn accepts_buffered_responses_and_redacts_invalid_json_but_not_provider_er
                 take_request(&mut socket).await;
                 reply(&mut socket, "200 OK", media_type, payload).await;
             };
-            let (result, ()) = tokio::join!(query(kind, url), server);
+            let (result, ()) = tokio::join!(query(kind, url, ProviderProxyPolicy::Inherit), server);
             assert_eq!(
                 result.map_err(|error| error.to_string()),
                 expected,

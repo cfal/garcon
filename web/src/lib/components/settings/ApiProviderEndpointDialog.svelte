@@ -1,4 +1,5 @@
 <script lang="ts">
+	import ProviderProxyDialog from './ProviderProxyDialog.svelte';
 	import * as Dialog from '$lib/components/ui/dialog';
 	import { Button } from '$lib/components/ui/button';
 	import { Input } from '$lib/components/ui/input';
@@ -118,6 +119,12 @@
 						>{m.settings_api_provider_dialog_display_name()}</label
 					>
 					<Input id="api-provider-label" bind:value={dialog.label} />
+					<ProviderProxyDialog target={{
+						label: [dialog.label, ...dialog.executorIds.map(id => executors.label(id))].join(' · '),
+						policy: dialog.proxy,
+						kind: 'draft',
+						save: policy => dialog.applyProxy(policy),
+					}} />
 				</div>
 
 				<div class="grid gap-2">

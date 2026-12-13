@@ -42,6 +42,9 @@
                 ],
                 "id": "seeded_openai",
                 "label": "Seeded OpenAI",
+                "proxy": {
+                  "mode": "inherit"
+                },
                 "revision": 3,
                 "templateId": "custom",
                 "updatedAt": "{{timestamp}}"
@@ -68,6 +71,9 @@
                 ],
                 "id": "seeded_anthropic",
                 "label": "Seeded Anthropic",
+                "proxy": {
+                  "mode": "inherit"
+                },
                 "revision": 3,
                 "templateId": "custom",
                 "updatedAt": "{{timestamp}}"
@@ -1528,6 +1534,9 @@
                 ],
                 "id": "seeded_openai",
                 "label": "Renamed OpenAI",
+                "proxy": {
+                  "mode": "inherit"
+                },
                 "revision": 16,
                 "templateId": "custom",
                 "updatedAt": "{{timestamp}}"
@@ -1554,6 +1563,9 @@
                 ],
                 "id": "seeded_anthropic",
                 "label": "Seeded Anthropic",
+                "proxy": {
+                  "mode": "inherit"
+                },
                 "revision": 3,
                 "templateId": "custom",
                 "updatedAt": "{{timestamp}}"
@@ -3656,6 +3668,9 @@
                 ],
                 "id": "seeded_openai",
                 "label": "Renamed OpenAI",
+                "proxy": {
+                  "mode": "inherit"
+                },
                 "revision": 17,
                 "templateId": "custom",
                 "updatedAt": "{{timestamp}}"

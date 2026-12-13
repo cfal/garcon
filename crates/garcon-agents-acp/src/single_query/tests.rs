@@ -19,6 +19,7 @@ const FIXTURE: &str = concat!(
 fn options(bun: &Path, mode: &str, capture: &Path) -> AcpSingleQueryOptions {
     AcpSingleQueryOptions {
         spawn: AcpSpawnSpec {
+            proxy: Default::default(),
             command: bun.to_str().unwrap().to_owned(),
             args: vec![
                 FIXTURE.to_owned(),
@@ -166,6 +167,67 @@ async fn refuses_a_session_reply_that_is_null_as_a_provider_failure() {
                 provider.message,
                 "ACP session response did not include a string sessionId"
             );
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn one_shot_child_observes_proxy_after_environment_overrides() {
+    use garcon_contract::provider_proxy::ProviderProxyPolicy;
+    LocalSet::new()
+        .run_until(async {
+            let bun = which(OsStr::new("bun")).unwrap();
+            let dir = tempfile::tempdir().unwrap();
+            let url = "http://proxy.invalid:8080";
+            for (proxy, expected) in [
+                (
+                    ProviderProxyPolicy::Inherit,
+                    json!([
+                        "old", "old", "old", "old", "old", "old", "old", "old", "kept"
+                    ]),
+                ),
+                (
+                    ProviderProxyPolicy::Direct,
+                    json!([null, null, null, null, null, null, null, null, "kept"]),
+                ),
+                (
+                    ProviderProxyPolicy::Custom {
+                        http_proxy: Some(url.into()),
+                        https_proxy: None,
+                        no_proxy: "localhost".into(),
+                    },
+                    json!([
+                        url,
+                        url,
+                        null,
+                        null,
+                        null,
+                        null,
+                        "localhost",
+                        "localhost",
+                        "kept"
+                    ]),
+                ),
+            ] {
+                let mut query = options(&bun, "proxy", &dir.path().join("requests.jsonl"));
+                query.spawn.proxy = proxy;
+                for name in ["HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY"] {
+                    query.spawn.env.insert(name.into(), Some("old".into()));
+                    query
+                        .spawn
+                        .env
+                        .insert(name.to_ascii_lowercase(), Some("old".into()));
+                }
+                query
+                    .spawn
+                    .env
+                    .insert("SENTINEL".into(), Some("kept".into()));
+                let answer = timeout(LIMIT, run_acp_single_query(query))
+                    .await
+                    .unwrap()
+                    .unwrap();
+                assert_eq!(serde_json::from_str::<Value>(&answer).unwrap(), expected);
+            }
         })
         .await;
 }

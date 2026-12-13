@@ -230,3 +230,92 @@ async fn reports_uncertain_provider_persistence_explicitly_for_s() {
         })
         .await;
 }
+
+#[tokio::test]
+async fn browser_proxy_edits_require_revision_and_survive_restart() {
+    LocalSet::new().run_until(check_browser_proxy_edits()).await;
+}
+
+async fn check_browser_proxy_edits() {
+    let f = Fixture::new().await;
+    let (_, created) = f.request(Method::POST, "", provider("Example")).await;
+    let query = format!("?id={}", created["id"].as_str().unwrap());
+    let (_, snapshot) = f.request(Method::GET, "", Value::Null).await;
+    assert_eq!(snapshot["providers"][0]["proxy"], json!({"mode":"inherit"}));
+    assert!(
+        f.read_profiles().await["apiProviders"][0]
+            .get("proxy")
+            .is_none()
+    );
+    let direct = json!({"mode":"direct"});
+    let invalid = json!({"mode":"custom","httpProxy":"http://secret@proxy.example"});
+    for bad in [
+        json!({"proxy":direct}),
+        json!({"revision":1,"proxy":null}),
+        json!({"revision":1,"proxy":["direct"]}),
+        json!({"revision":1,"proxy":invalid}),
+    ] {
+        let (status, body) = f.request(Method::PUT, &query, bad).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        assert!(body.to_string().contains("proxy"));
+        assert!(!body.to_string().contains("secret"));
+    }
+    let patch = json!({"revision":1,"proxy":direct});
+    let (status, result) = f.request(Method::PUT, &query, patch.clone()).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(result["revision"], 2);
+    assert_eq!(
+        f.request(Method::PUT, &query, patch).await.0,
+        StatusCode::CONFLICT
+    );
+    let (_, snapshot) = f.request(Method::GET, "", Value::Null).await;
+    assert_eq!(snapshot["providers"][0]["proxy"], direct);
+    let reopened = ApiProviderStore::open(f.config.path().to_str().unwrap(), Rc::new(SystemClock))
+        .await
+        .unwrap();
+    assert_eq!(
+        reopened.list().unwrap()[0].proxy,
+        garcon_contract::provider_proxy::ProviderProxyPolicy::Direct
+    );
+    let reset = json!({"revision":2,"proxy":{"mode":"inherit"}});
+    assert_eq!(
+        f.request(Method::PUT, &query, reset).await.0,
+        StatusCode::OK
+    );
+    let mut disk = f.read_profiles().await;
+    assert!(disk["apiProviders"][0].get("proxy").is_none());
+    disk["apiProviders"][0]["proxy"] = Value::Null;
+    tokio::fs::write(
+        f.config.path().join("api-providers.json"),
+        serde_json::to_vec(&disk).unwrap(),
+    )
+    .await
+    .unwrap();
+    assert!(
+        ApiProviderStore::open(f.config.path().to_str().unwrap(), Rc::new(SystemClock))
+            .await
+            .is_err()
+    );
+    f.drain().await;
+}
+
+#[tokio::test]
+async fn cli_cannot_read_editor_profiles() {
+    let f = Fixture::new().await;
+    let url = Url::parse(&format!("http://localhost{PATH}")).unwrap();
+    let request = Request::get(url.as_str())
+        .body(RequestBody::buffered(
+            Default::default(),
+            CancellationToken::new(),
+        ))
+        .unwrap();
+    let response = invoke_raw_route(
+        &f.routes[PATH][&Method::GET],
+        request,
+        url,
+        HttpRouteContext::private_cli(None),
+    )
+    .await
+    .unwrap();
+    assert_eq!(response.status(), StatusCode::FORBIDDEN);
+}

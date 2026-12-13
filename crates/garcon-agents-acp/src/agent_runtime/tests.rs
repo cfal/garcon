@@ -84,13 +84,65 @@ fn setup(
     UnboundedSender<AgentRuntimeEvent>,
     UnboundedReceiver<AgentRuntimeEvent>,
 ) {
-    setup_with_converter(strategy, session_reply, Rc::new(Converter::default()))
+    setup_with_converter(
+        strategy,
+        session_reply,
+        Rc::new(Converter::default()),
+        Rc::default(),
+    )
+}
+
+#[derive(Default)]
+struct ProxyReads(Cell<usize>);
+
+#[async_trait::async_trait(?Send)]
+impl garcon_interface::host::AgentProxyReader for ProxyReads {
+    async fn resolve(
+        &self,
+        _: CancellationToken,
+    ) -> ExecutorResult<garcon_contract::provider_proxy::ProviderProxyPolicy> {
+        self.0.set(self.0.get() + 1);
+        Ok(garcon_contract::provider_proxy::ProviderProxyPolicy::Direct)
+    }
+}
+
+#[tokio::test]
+async fn failed_proxy_lookup_prevents_session_spawn() {
+    struct Unavailable;
+
+    #[async_trait::async_trait(?Send)]
+    impl garcon_interface::host::AgentProxyReader for Unavailable {
+        async fn resolve(
+            &self,
+            _: CancellationToken,
+        ) -> ExecutorResult<garcon_contract::provider_proxy::ProviderProxyPolicy> {
+            Err("proxy unavailable".into())
+        }
+    }
+
+    bounded(async {
+        let mut policy = AcpAgentPolicy::new("synthetic", "synthetic-agent");
+        policy.proxy = Rc::new(Unavailable);
+        let (runtime, _, spawns) = held_runtime(policy);
+        let (events, _received) = unbounded_channel();
+        let result = runtime
+            .start_session(AcpStartRequest {
+                execution: request("opening", "must not be sent", &events),
+                on_session_activated: None,
+            })
+            .await;
+        assert_eq!(result.err().unwrap().to_string(), "proxy unavailable");
+        assert_eq!(spawns.get(), 0);
+        runtime.shutdown().await.unwrap();
+    })
+    .await;
 }
 
 fn setup_with_converter(
     strategy: AcpAbortStrategy,
     session_reply: Option<&str>,
     converter: Rc<Converter>,
+    proxy: Rc<ProxyReads>,
 ) -> (
     AcpAgentRuntime,
     UnboundedSender<AgentRuntimeEvent>,
@@ -98,6 +150,7 @@ fn setup_with_converter(
 ) {
     let command = which(OsStr::new("bun")).expect("the pinned Bun is available");
     let mut policy = AcpAgentPolicy::new("synthetic", command.to_str().unwrap());
+    policy.proxy = proxy;
     policy.args = Some(
         std::iter::once(concat!(
             env!("CARGO_MANIFEST_DIR"),
@@ -639,7 +692,9 @@ async fn resumes_the_exact_session_and_replaces_only_the_restart_policy_process(
             (AcpAbortStrategy::Cancel, 2),
             (AcpAbortStrategy::ProcessRestart, 1),
         ] {
-            let (runtime, sender, mut events) = setup(strategy, None);
+            let reads = Rc::new(ProxyReads::default());
+            let (runtime, sender, mut events) =
+                setup_with_converter(strategy, None, Rc::default(), reads.clone());
             let session = runtime
                 .start_session(AcpStartRequest {
                     execution: request("first", "hold", &sender),
@@ -675,6 +730,7 @@ async fn resumes_the_exact_session_and_replaces_only_the_restart_policy_process(
                 panic!("expected the resumed turn to finish");
             };
             assert_eq!(text, format!("answer:{prompts}"));
+            assert_eq!(reads.0.get(), if prompts == 2 { 1 } else { 2 });
             assert!(!runtime.is_running(&id));
             runtime.shutdown().await.unwrap();
         }
@@ -950,8 +1006,12 @@ async fn a_turn_dropped_by_an_outer_boundary_after_a_sibling_panic_frees_its_ses
 async fn a_converter_release_panic_during_abandoned_turn_cleanup_closes_its_process() {
     bounded(async {
         let converter = Rc::new(Converter::default());
-        let (runtime, sender, mut events) =
-            setup_with_converter(AcpAbortStrategy::Cancel, None, converter.clone());
+        let (runtime, sender, mut events) = setup_with_converter(
+            AcpAbortStrategy::Cancel,
+            None,
+            converter.clone(),
+            Rc::default(),
+        );
         let session = runtime
             .start_session(AcpStartRequest {
                 execution: request("first", "first", &sender),

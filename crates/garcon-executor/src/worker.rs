@@ -46,7 +46,7 @@ use garcon_link::websocket_link::{
 use garcon_runtime::ChildEnvironment;
 use garcon_runtime::agents::integration_host::{
     IntegrationHostFactory, IntegrationHostFactoryOptions, ReadIntegrationEnvironment,
-    ResolveIntegrationCredential, ResolveIntegrationCredentialRequest,
+    ResolveIntegrationCredential, ResolveIntegrationCredentialRequest, ResolveIntegrationProxy,
 };
 use garcon_runtime::agents::integration_registry::IntegrationRegistry;
 #[cfg(unix)]
@@ -105,6 +105,7 @@ pub(crate) struct ExecutorOptions {
 
 pub(crate) struct ExecutorIntegrationOptions {
     pub workspace_dir: String,
+    pub resolve_proxy: Rc<ResolveIntegrationProxy>,
     pub resolve_credential: Rc<ResolveIntegrationCredential>,
 }
 
@@ -353,6 +354,7 @@ impl Executor {
                     workspace_dir: integrations.workspace_dir,
                     executor_id: Some(options.executor_id.clone()),
                     instance_id: Some(instance_id.clone()),
+                    resolve_proxy: integrations.resolve_proxy,
                     resolve_credential: integrations.resolve_credential,
                     read_environment: options.child_environment.as_ref().map(|environment| {
                         let environment = environment.clone();
@@ -791,26 +793,78 @@ impl Worker {
                 terminal_runtime_id: Some(self.link.runtime_id.clone()),
                 user_shell,
                 child_environment,
-                integrations: Some(ExecutorIntegrationOptions {
-                    workspace_dir: self.data_dir.clone(),
-                    resolve_credential: Rc::new({
-                        let worker = Rc::downgrade(self);
-                        move |request| {
-                            let connection = worker.upgrade().and_then(|worker| {
-                                worker
-                                    .serving
-                                    .borrow()
-                                    .as_ref()
-                                    .map(|serving| serving.connection.clone())
-                            });
-                            Box::pin(resolve_credential(connection, request))
-                        }
-                    }),
-                }),
+                integrations: Some(ExecutorIntegrationOptions::for_worker(
+                    self,
+                    self.data_dir.clone(),
+                )),
             },
             &default_agent_integrations(),
         )
     }
+}
+
+impl ExecutorIntegrationOptions {
+    fn for_worker(worker: &Rc<Worker>, workspace_dir: String) -> Self {
+        let worker = Rc::downgrade(worker);
+        let current = move || {
+            worker.upgrade().and_then(|worker| {
+                worker
+                    .serving
+                    .borrow()
+                    .as_ref()
+                    .map(|serving| serving.connection.clone())
+            })
+        };
+        Self {
+            workspace_dir,
+            resolve_credential: Rc::new({
+                let current = current.clone();
+                move |request| Box::pin(resolve_credential(current(), request))
+            }),
+            resolve_proxy: Rc::new(move |agent, signal| {
+                Box::pin(resolve_proxy(current(), agent, signal))
+            }),
+        }
+    }
+}
+
+async fn resolve_proxy(
+    connection: Option<Rc<ExecutorRpcConnection>>,
+    agent: String,
+    signal: CancellationToken,
+) -> ExecutorResult<garcon_contract::provider_proxy::ProviderProxyPolicy> {
+    if signal.is_cancelled() {
+        return Err(abort_error());
+    }
+    let connection = connection.ok_or_else(|| {
+        AgentCallError::new(
+            AgentDeliveryOutcome::Rejected,
+            "Executor controller is disconnected",
+        )
+    })?;
+    let result = connection
+        .primary
+        .call(
+            &agent,
+            RpcMethod::AgentProxyResolve,
+            Opaque::from_value(json!({})),
+            RpcCallOptions {
+                signal: Some(signal.clone()),
+                ..Default::default()
+            },
+        )
+        .await;
+    if signal.is_cancelled() {
+        return Err(abort_error());
+    }
+    let unavailable = || {
+        AgentCallError::new(
+            AgentDeliveryOutcome::Rejected,
+            "Agent proxy settings are unavailable",
+        )
+    };
+    let reply = result.map_err(|_| unavailable())?.ok_or_else(unavailable)?;
+    decode_opaque(&reply).map_err(|_| unavailable().into())
 }
 
 async fn resolve_credential(
@@ -1174,6 +1228,7 @@ mod tests {
             child_environment: None,
             integrations: Some(ExecutorIntegrationOptions {
                 workspace_dir: root.into(),
+                resolve_proxy: Rc::new(|_, _| Box::pin(async { Ok(Default::default()) })),
                 resolve_credential: Rc::new(|_| Box::pin(async { Ok(None) })),
             }),
         }
@@ -1494,7 +1549,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_cancelled_credential_resolution_fails_as_an_abort() {
+    async fn cancelled_provider_reads_fail_as_aborts() {
         LocalSet::new()
             .run_until(async {
                 let project = tempfile::tempdir().unwrap();
@@ -1555,6 +1610,23 @@ mod tests {
                         .unwrap()
                         .unwrap()
                 ));
+                let signal = CancellationToken::new();
+                let pending = tokio::task::spawn_local(resolve_proxy(
+                    current(),
+                    "claude".into(),
+                    signal.clone(),
+                ));
+                assert_eq!(
+                    timeout(Duration::from_secs(5), calls.recv()).await.unwrap(),
+                    Some(RpcMethod::AgentProxyResolve)
+                );
+                signal.cancel();
+                let error = timeout(Duration::from_secs(5), pending)
+                    .await
+                    .unwrap()
+                    .unwrap()
+                    .unwrap_err();
+                assert!(garcon_base::errors::is_abort_error(error.as_ref()));
                 pair.controller.dispose().await;
                 pair.link.dispose().await;
             })
@@ -1577,6 +1649,20 @@ mod tests {
                     } = ManagedPair::connect(root, named).await;
                     connection.primary.handle(Rc::new(|call, _, _, _| {
                         Box::pin(async move {
+                            if call.method == RpcMethod::AgentProxyResolve {
+                                assert_eq!(call.request.as_value(), &json!({}));
+                                return match call.integration_id.as_str() {
+                                    "missing" => Ok(None),
+                                    "malformed" => {
+                                        Ok(Some(Opaque::from_value(json!({"mode":"invalid"}))))
+                                    }
+                                    _ => Err(Rc::new(AgentCallError::new(
+                                        AgentDeliveryOutcome::Rejected,
+                                        "synthetic refusal",
+                                    ))
+                                        as SessionError),
+                                };
+                            }
                             assert_eq!(call.method, RpcMethod::CredentialsResolve);
                             Ok(Some(Opaque::from_value(
                                 json!({"kind": "api-key", "value": "synthetic-secret"}),
@@ -1600,6 +1686,16 @@ mod tests {
                         assert_eq!(described["info"]["executorId"], LOCAL_EXECUTOR_ID);
                         assert!(!described["integrations"].as_array().unwrap().is_empty());
                         let current = worker.serving.borrow().as_ref().unwrap().connection.clone();
+                        for agent in ["missing", "malformed", "denied", "disconnected"] {
+                            let connection = (agent != "disconnected").then(|| current.clone());
+                            let error =
+                                resolve_proxy(connection, agent.into(), CancellationToken::new())
+                                    .await
+                                    .unwrap_err();
+                            let rejected = error.downcast_ref::<AgentCallError>().unwrap();
+                            assert_eq!(rejected.outcome, AgentDeliveryOutcome::Rejected);
+                            assert!(!rejected.message.contains("synthetic"));
+                        }
                         let credential = resolve_credential(
                             Some(current),
                             credential_request(CancellationToken::new()),
@@ -1752,7 +1848,7 @@ mod tests {
                     "prompt":"synthetic", "model":"fixture", "thinkingMode":"none",
                     "settings":{"ownerId":id,"schemaVersion":1,"values":{}},
                     "endpoint":{
-                        "apiProviderId":"provider", "endpointId":"endpoint", "providerLabel":"Synthetic", "protocol":"openai-compatible",
+                        "proxy":{"mode":"inherit"},"apiProviderId":"provider", "endpointId":"endpoint", "providerLabel":"Synthetic", "protocol":"openai-compatible",
                         "baseUrl":"http://127.0.0.1:0/v1", "model":"fixture", "isLocal":true, "headers":{}, "capabilities":null, "credential":reference,
                     },
                 })), options()).await.unwrap_err();
@@ -1832,7 +1928,7 @@ mod tests {
                     .call(
                         "",
                         RpcMethod::ApiProvidersDiscoverModels,
-                        Opaque::from_value(json!({"protocol":"openai-compatible","baseUrl":"","modelDiscovery":"none"})),
+                        Opaque::from_value(json!({"proxy":{"mode":"inherit"},"protocol":"openai-compatible","baseUrl":"","modelDiscovery":"none"})),
                         options(),
                     )
                     .await

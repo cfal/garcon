@@ -39,6 +39,7 @@ fn protocol(wire: &Wire) -> OpenAiCompatibleResponsesProtocol {
 
 fn options() -> DirectSingleQueryOptions {
     DirectSingleQueryOptions {
+        proxy: Default::default(),
         model: String::new(),
         thinking_mode: ThinkingMode::None,
         timeout_ms: None,
@@ -300,6 +301,7 @@ async fn preserves_caller_abort_while_reading_a_one_shot_stream() {
     .await;
     let protocol = protocol(&wire);
     let options = DirectSingleQueryOptions {
+        proxy: Default::default(),
         model: String::new(),
         thinking_mode: ThinkingMode::None,
         timeout_ms: None,
@@ -514,6 +516,41 @@ async fn continues_from_the_durable_checkpoint_with_only_the_current_input() {
         wire.assert_no_more_requests();
         assert_eq!(last_checkpoint(&fixture.store, &started.agent_session_id).await, Some(checkpoint("resp-2")));
     }).await;
+}
+
+#[tokio::test]
+async fn changes_proxy_between_turns_without_losing_the_checkpoint() {
+    LocalSet::new()
+        .run_until(async {
+            let fixture = Fixture::new();
+            let mut a = Wire::start([completion("first", "resp-1")]).await;
+            let mut b = Wire::start([completion("second", "resp-2")]).await;
+            let mut protocol = protocol(&a);
+            protocol.endpoint.base_url = "http://provider.invalid/v1".into();
+            let runtime = runtime(&fixture.store, protocol);
+            let turn = |id: &str, wire: &Wire| {
+                let mut request = execution(id, MODEL, id, ThinkingMode::None);
+                request.endpoint.selection.proxy = ProviderProxyPolicy::Custom {
+                    http_proxy: Some(wire.base_url.clone()),
+                    https_proxy: None,
+                    no_proxy: String::new(),
+                };
+                request
+            };
+            let (started, _, outcome) = start(&runtime, turn("first", &a), None, |_| {}).await;
+            assert!(matches!(outcome, ProviderRunOutcome::Finished { .. }));
+            runtime
+                .run_turn(for_started(turn("second", &b), &started))
+                .await
+                .unwrap();
+            let line = "POST http://provider.invalid/v1/responses HTTP/1.1";
+            assert_eq!(a.next().await.line, line);
+            let second = b.next().await;
+            assert_eq!(second.line, line);
+            assert_eq!(second.body["previous_response_id"], "resp-1");
+            assert!(second.body.get("proxy").is_none());
+        })
+        .await;
 }
 
 #[tokio::test]

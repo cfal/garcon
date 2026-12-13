@@ -5,6 +5,8 @@ mod tests;
 type TestPathLookup =
     Rc<dyn Fn(CancellationToken) -> LocalBoxFuture<'static, ExecutorResult<Option<String>>>>;
 
+use garcon_agents_common::execution::provider_proxy::{apply_proxy, launch_proxy};
+use garcon_contract::provider_proxy::ProviderProxyPolicy;
 use std::{
     cell::RefCell,
     ffi::{OsStr, OsString},
@@ -256,12 +258,14 @@ async fn run_factory_exec(
     prompt: &str,
     config: &FactoryConfig,
     airgap: bool,
+    proxy: &ProviderProxyPolicy,
 ) -> ExecutorResult<String> {
     let binary = config.binary()?;
     let env = build_factory_environment(config, airgap)?;
     let path = env.get(OsStr::new("PATH")).map(OsString::as_os_str);
     let child = spawn_command(&binary, path, CommandStdin::Piped, |command| {
         command.args(args).env_clear().envs(&env);
+        apply_proxy(command, proxy);
     })
     .await?;
     collect_output(child, Some(prompt), "Factory", "Factory exec").await
@@ -289,7 +293,7 @@ pub async fn run_single_query(
             signal,
             timeout_ms: options.get("timeoutMs"),
         },
-        |_| async move {
+        |signal| async move {
             if !model.is_empty() {
                 models.get_model_metadata(model).await?;
             }
@@ -302,11 +306,14 @@ pub async fn run_single_query(
             );
             args[2] = "json".to_owned();
             let next = build_factory_prompt(prompt, &[], false, permission, None).await?;
+            let proxy = launch_proxy(None, config.proxy.as_ref(), signal.token()).await?;
+            signal.throw_if_aborted()?;
             let stdout = run_factory_exec(
                 &args,
                 &next.text,
                 config,
                 should_airgap_factory_invocation(model, false),
+                &proxy,
             )
             .await?;
             let result = js_json::parse(&stdout)
@@ -590,6 +597,15 @@ async fn launch(
     runtime
         .launch(session, turn, async {
             runtime.assert_admitting()?;
+            let proxy = launch_proxy(
+                None,
+                runtime.protocol().config.proxy.as_ref(),
+                &execution.signal().cloned().unwrap_or_default(),
+            )
+            .await?;
+            execution.assert_open()?;
+            runtime.assert_admitting()?;
+            assert_not_retired(turn)?;
             execution.mark_started().await?;
             execution.assert_open()?;
             runtime.assert_admitting()?;
@@ -608,6 +624,7 @@ async fn launch(
                     .current_dir(&execution.project_path)
                     .env_clear()
                     .envs(&env);
+                apply_proxy(command, &proxy);
             })
             .await?;
             let mut stdin = child.take_stdin();

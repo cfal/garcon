@@ -206,6 +206,7 @@ async fn authenticate_once(config: &AntigravityConfig) -> ExecutorResult<bool> {
     );
     let binary = config.binary_async().await?;
     let spec = AcpSpawnSpec {
+        proxy: Default::default(),
         command: binary.clone(),
         args: vec!["acp".into()],
         cwd: std::env::temp_dir().to_string_lossy().into_owned(),

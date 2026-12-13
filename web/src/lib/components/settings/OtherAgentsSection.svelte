@@ -1,5 +1,7 @@
 <script lang="ts">
+	import { OTHER_AGENT_IDS, type ProxyAgentId } from '$shared/provider-proxy';
 	import { agentLabelFor } from '$lib/agents/agent-labels';
+	import type { ProxyTarget } from './ProviderProxyDialog.svelte';
 	import AgentCard from './AgentCard.svelte';
 	import type { SettingsAuthState } from './settings-auth-state.svelte.js';
 
@@ -14,20 +16,19 @@
 		| 'completeLogin'
 	>;
 
-	type AgentConfig = {
-		id: 'opencode' | 'amp' | 'cursor' | 'factory' | 'pi';
-		loginCommand: string;
+	const loginCommands: Record<typeof OTHER_AGENT_IDS[number], string> = {
+		amp: 'amp login',
+		cursor: 'cursor-agent login',
+		factory: 'droid',
+		opencode: 'opencode auth login',
+		pi: 'pi',
 	};
 
-	const agents: AgentConfig[] = [
-		{ id: 'amp', loginCommand: 'amp login' },
-		{ id: 'cursor', loginCommand: 'cursor-agent login' },
-		{ id: 'factory', loginCommand: 'droid' },
-		{ id: 'opencode', loginCommand: 'opencode auth login' },
-		{ id: 'pi', loginCommand: 'pi' },
-	];
-
-	let { settingsAuth }: { settingsAuth: OtherAgentsAuth } = $props();
+	let { settingsAuth, proxyFor, offline = false }: {
+		settingsAuth: OtherAgentsAuth;
+		proxyFor?: (agent: ProxyAgentId, name: string) => ProxyTarget | null;
+		offline?: boolean;
+	} = $props();
 
 	let openByAgent = $state<Record<string, boolean>>({});
 
@@ -42,21 +43,23 @@
 
 <section class="space-y-4">
 	<div class="space-y-3">
-		{#each agents as agent (agent.id)}
+		{#each OTHER_AGENT_IDS as agentId (agentId)}
 			<AgentCard
-				agentId={agent.id}
-				agentName={agentLabelFor(agent.id)}
-				auth={settingsAuth.authFor(agent.id)}
-				open={isOpen(agent.id)}
-				onOpenChange={(open) => setOpen(agent.id, open)}
-				cliOnly={!settingsAuth.supportsAuthLogin(agent.id)}
-				loginCommand={agent.loginCommand}
-				readiness={settingsAuth.readinessFor(agent.id)}
-				deviceAuth={settingsAuth.deviceAuthFor(agent.id)}
-				pending={settingsAuth.isLoginPending(agent.id)}
-				onLogin={() => settingsAuth.handleLogin(agent.id)}
+				{agentId}
+				{offline}
+				proxy={proxyFor?.(agentId, agentLabelFor(agentId))}
+				agentName={agentLabelFor(agentId)}
+				auth={settingsAuth.authFor(agentId)}
+				open={isOpen(agentId)}
+				onOpenChange={(open) => setOpen(agentId, open)}
+				cliOnly={!settingsAuth.supportsAuthLogin(agentId)}
+				loginCommand={loginCommands[agentId]}
+				readiness={settingsAuth.readinessFor(agentId)}
+				deviceAuth={settingsAuth.deviceAuthFor(agentId)}
+				pending={settingsAuth.isLoginPending(agentId)}
+				onLogin={() => settingsAuth.handleLogin(agentId)}
 				onCompleteLogin={(code) => {
-					void settingsAuth.completeLogin(agent.id, code);
+					void settingsAuth.completeLogin(agentId, code);
 				}}
 			/>
 		{/each}

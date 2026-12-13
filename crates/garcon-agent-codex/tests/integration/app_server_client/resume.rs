@@ -1,4 +1,5 @@
 use super::*;
+use garcon_contract::provider_proxy::ProviderProxyPolicy;
 
 use garcon_agent_codex::runtime_types::{CodexProviderConfig, CodexResumeRequest};
 use garcon_contract::chat_types::CompactionTrigger;
@@ -9,6 +10,73 @@ use tokio::{
 };
 
 use crate::admission::{Admission, assert_matches_receipt, cancellation_cases};
+
+#[derive(Default)]
+struct NativeProxy(Cell<usize>);
+
+#[async_trait::async_trait(?Send)]
+impl garcon_interface::host::AgentProxyReader for NativeProxy {
+    async fn resolve(
+        &self,
+        _: tokio_util::sync::CancellationToken,
+    ) -> garcon_interface::resources::ExecutorResult<ProviderProxyPolicy> {
+        self.0.set(self.0.get() + 1);
+        if self.0.get() > 1 {
+            return Err("unexpected proxy lookup".into());
+        }
+        Ok(ProviderProxyPolicy::Direct)
+    }
+}
+
+#[tokio::test]
+async fn custom_inherit_bypasses_native_lookup_and_native_failure_prevents_creation() {
+    use garcon_contract::{agent_execution::AgentEndpointSelection, api_providers::ApiProtocol};
+
+    LocalSet::new()
+        .run_until(async {
+            let reader = Rc::new(NativeProxy(Cell::new(1)));
+            let mut options = CodexAppServerRuntimeOptions::new(
+                Rc::new(|_, _, proxy| {
+                    assert_eq!(proxy, ProviderProxyPolicy::Inherit);
+                    Err("custom client reached".into())
+                }),
+                Rc::new(String::new),
+            );
+            options.proxy = reader.clone();
+            let runtime = CodexAppServerRuntime::new(options);
+            let endpoint = AgentEndpointSelection {
+                api_provider_id: "synthetic".into(),
+                endpoint_id: "endpoint".into(),
+                provider_label: "Synthetic".into(),
+                protocol: ApiProtocol::OpenAiCompatible,
+                base_url: "https://synthetic.invalid".into(),
+                model: "synthetic-model".into(),
+                is_local: false,
+                capabilities: None,
+                headers: IndexMap::new(),
+                credential: None,
+                proxy: ProviderProxyPolicy::Inherit,
+            };
+            for (endpoint, expected, calls) in [
+                (Some(endpoint), "custom client reached", 1),
+                (None, "unexpected proxy lookup", 2),
+            ] {
+                let (mut execution, _events) = request(std::path::Path::new("/synthetic"), "start");
+                execution.endpoint = endpoint;
+                let error = runtime
+                    .start_session(CodexStartRequest {
+                        execution,
+                        on_session_activated: None,
+                    })
+                    .await
+                    .unwrap_err();
+                assert_eq!(error.to_string(), expected);
+                assert_eq!(reader.0.get(), calls);
+            }
+            runtime.shutdown().await.unwrap();
+        })
+        .await;
+}
 
 fn request(
     path: &std::path::Path,
@@ -32,7 +100,7 @@ fn request(
                 codex_config: None,
             },
             thinking_mode: None,
-            model_endpoint_id: None,
+            endpoint: None,
             client_message_id: Some(format!("input-{run_id}")),
             admission: None,
             command: "Synthetic prompt.".into(),
@@ -104,7 +172,7 @@ async fn tlv5_l07_07_a_refused_same_chat_start_preserves_the_established_codex_w
                 let release = release.to_str().unwrap().to_owned();
                 Rc::new(
                     move |overrides: Option<IndexMap<String, String>>,
-                          _: Option<&garcon_agent_codex::runtime_types::CodexProviderConfig>| {
+                          _: Option<&garcon_agent_codex::runtime_types::CodexProviderConfig>, _| {
                         let refusal = overrides.is_some_and(|values| values.contains_key("FIXTURE_START_REFUSAL"));
                         let mut options = fixture.options(if refusal { "start-refusal" } else { "managed-steer-terminal" });
                         options.env.insert("SYNTHETIC_CODEX_NATIVE_PATH".into(), native_path.to_str().unwrap().into());
@@ -196,7 +264,7 @@ plugins = false
                 let runtime = CodexAppServerRuntime::new(CodexAppServerRuntimeOptions::new(
                     Rc::new({
                         let home = root.to_str().unwrap().to_owned();
-                        move |_, _| {
+                        move |_, _, _| {
                             Ok(CodexAppServerClient::new(super::pinned::pinned_options(
                                 &home,
                             )))
@@ -275,7 +343,8 @@ async fn abort_during_native_path_discovery_matches_the_original_receipt() {
                         move |_,
                               _: Option<
                             &garcon_agent_codex::runtime_types::CodexProviderConfig,
-                        >| {
+                        >,
+                              _| {
                             let mut options = fixture.options("held-discovery");
                             options.env.insert(
                                 "SYNTHETIC_CODEX_DISCOVERY_RELEASE".into(),
@@ -349,7 +418,8 @@ async fn abort_while_waiting_for_an_interrupted_writer_matches_the_original_rece
                         move |_,
                               _: Option<
                             &garcon_agent_codex::runtime_types::CodexProviderConfig,
-                        >| {
+                        >,
+                              _| {
                             let mut options = fixture.options("held-turn");
                             options
                                 .env
@@ -443,7 +513,7 @@ async fn resume_reconciles_a_missing_path_and_reuses_the_writer_for_compaction()
         let factory = {
             let fixture = fixture.clone();
             let native_path = actual_path.clone();
-            Rc::new(move |_, _: Option<&garcon_agent_codex::runtime_types::CodexProviderConfig>| {
+            Rc::new(move |_, _: Option<&garcon_agent_codex::runtime_types::CodexProviderConfig>, _| {
                 let mut options = fixture.options("managed-resume");
                 options.env.insert("SYNTHETIC_CODEX_NATIVE_PATH".into(), native_path.clone());
                 Ok(CodexAppServerClient::new(options))
@@ -451,6 +521,8 @@ async fn resume_reconciles_a_missing_path_and_reuses_the_writer_for_compaction()
         };
         let clock = Rc::new(ManualClock::new(0));
         let mut options = CodexAppServerRuntimeOptions::new(factory, Rc::new(|| "synthetic-occurrence".into()));
+        let reader = Rc::new(NativeProxy::default());
+        options.proxy = reader.clone();
         options.clock = clock.clone();
         options.retained_source_idle_ms = 10;
         options.retained_source_purge_interval_ms = 5;
@@ -468,6 +540,7 @@ async fn resume_reconciles_a_missing_path_and_reuses_the_writer_for_compaction()
         let messages = completed(&mut events, "compaction").await;
         assert!(matches!(messages.as_slice(), [ChatMessage::Compaction(message)] if message.trigger == CompactionTrigger::Manual), "compaction must carry the manual trigger");
         assert_eq!(runtime.source_endpoint_id("thread"), Some(None));
+        assert_eq!(reader.0.get(), 1);
         clock.set(10);
         runtime.start_purge_timer();
         tokio::time::timeout(Duration::from_secs(3), async {
@@ -524,7 +597,7 @@ async fn assert_retained_operation_reserves_the_writer(run_id: &str, compact: bo
             tokio::fs::write(&path, "{}\n").await.unwrap();
             let factory = {
                 let fixture = fixture.clone();
-                Rc::new(move |_, _: Option<&CodexProviderConfig>| {
+                Rc::new(move |_, _: Option<&CodexProviderConfig>, _| {
                     let mut options = fixture.options("managed-resume");
                     options.env.insert(
                         "SYNTHETIC_CODEX_NATIVE_PATH".into(),
@@ -609,7 +682,9 @@ async fn concurrent_resume_and_compaction_do_not_replace_an_active_writer() {
             let factory = {
                 let fixture = fixture.clone();
                 Rc::new(
-                    move |_, _: Option<&garcon_agent_codex::runtime_types::CodexProviderConfig>| {
+                    move |_,
+                          _: Option<&garcon_agent_codex::runtime_types::CodexProviderConfig>,
+                          _| {
                         let mut options = fixture.options("held-turn");
                         options
                             .env
@@ -684,8 +759,13 @@ async fn retained_resume_waits_for_the_reserved_settings_reply_and_delivers_once
                 let path = path.to_str().unwrap().to_owned();
                 let release = release.to_str().unwrap().to_owned();
                 Rc::new(
-                    move |_, _: Option<&garcon_agent_codex::runtime_types::CodexProviderConfig>| {
+                    move |_,
+                          _: Option<&garcon_agent_codex::runtime_types::CodexProviderConfig>,
+                          proxy| {
                         let mut options = fixture.options("managed-resume");
+                        options.proxy = proxy;
+                        options.env.insert("ALL_PROXY".into(), "synthetic".into());
+                        options.env.insert("all_proxy".into(), "synthetic".into());
                         options
                             .env
                             .insert("SYNTHETIC_CODEX_NATIVE_PATH".into(), path.clone());
@@ -696,10 +776,22 @@ async fn retained_resume_waits_for_the_reserved_settings_reply_and_delivers_once
                     },
                 )
             };
-            let runtime = CodexAppServerRuntime::new(CodexAppServerRuntimeOptions::new(
+            let script = fs::read_to_string(&fixture.command).unwrap();
+            fs::write(
+                &fixture.command,
+                script.replace(
+                    "exec bun",
+                    "test -z \"${ALL_PROXY+x}${all_proxy+x}\" || exit 1\nexec bun",
+                ),
+            )
+            .unwrap();
+            let reader = Rc::new(NativeProxy::default());
+            let mut options = CodexAppServerRuntimeOptions::new(
                 factory,
                 Rc::new(|| "synthetic-occurrence".into()),
-            ));
+            );
+            options.proxy = reader.clone();
+            let runtime = CodexAppServerRuntime::new(options);
             let (execution, mut events) = request(root, "initial");
             runtime
                 .start_session(CodexStartRequest {
@@ -753,6 +845,7 @@ async fn retained_resume_waits_for_the_reserved_settings_reply_and_delivers_once
                 .unwrap()
                 .unwrap();
             completed(&mut events, "next").await;
+            assert_eq!(reader.0.get(), 1);
             runtime.shutdown().await.unwrap();
             let frames = fixture.frames();
             assert_eq!(

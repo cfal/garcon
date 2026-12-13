@@ -43,6 +43,7 @@ const LIMIT: Duration = Duration::from_secs(5);
 
 fn spec(command: &str, args: &[&str], env: BTreeMap<String, Option<String>>) -> AcpSpawnSpec {
     AcpSpawnSpec {
+        proxy: Default::default(),
         command: command.to_owned(),
         args: args.iter().map(|arg| (*arg).to_owned()).collect(),
         cwd: env!("CARGO_MANIFEST_DIR").to_owned(),

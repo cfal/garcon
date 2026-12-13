@@ -22,6 +22,7 @@ use crate::{
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ApiProviderDiscoveryRequest {
+    pub proxy: garcon_contract::provider_proxy::ProviderProxyPolicy,
     pub protocol: ApiProtocol,
     pub base_url: String,
     #[serde(skip_serializing_if = "Option::is_none")]

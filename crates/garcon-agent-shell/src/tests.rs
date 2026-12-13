@@ -63,6 +63,7 @@ fn clone_host(host: &AgentHost) -> AgentHost {
         logger: host.logger.clone(),
         storage: host.storage.clone(),
         environment: host.environment.clone(),
+        proxy: host.proxy.clone(),
         api_providers: host.api_providers.clone(),
     }
 }

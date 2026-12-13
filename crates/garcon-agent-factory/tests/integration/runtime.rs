@@ -22,6 +22,7 @@ use garcon_agents_common::{
     },
 };
 use garcon_base::errors::{ErrorInput, error_metadata, has_node_error_code};
+use garcon_contract::provider_proxy::ProviderProxyPolicy;
 use garcon_contract::{
     chat_modes::{PermissionMode, ThinkingMode},
     chat_types::{ChatMessage, ToolUseChatMessage},
@@ -105,6 +106,13 @@ fn setup(root: &Path) -> FactoryCliRuntime {
 
 fn setup_with_logger(root: &Path, logger: Rc<dyn AgentLogger>) -> FactoryCliRuntime {
     let config = Rc::new(create_factory_config(Rc::new(install_fixture(root))));
+    configured_runtime(config, logger)
+}
+
+fn configured_runtime(
+    config: Rc<garcon_agent_factory::config::FactoryConfig>,
+    logger: Rc<dyn AgentLogger>,
+) -> FactoryCliRuntime {
     let clock: Rc<dyn Clock> = Rc::new(ManualClock::new(946_684_800_000));
     let models = Rc::new(FactoryModelCatalogService::new(
         config.clone(),
@@ -113,12 +121,45 @@ fn setup_with_logger(root: &Path, logger: Rc<dyn AgentLogger>) -> FactoryCliRunt
     factory_cli_runtime(config, logger, models, clock, Default::default())
 }
 
+struct LaunchProxy;
+
+#[async_trait::async_trait(?Send)]
+impl garcon_interface::host::AgentProxyReader for LaunchProxy {
+    async fn resolve(
+        &self,
+        _: tokio_util::sync::CancellationToken,
+    ) -> ExecutorResult<ProviderProxyPolicy> {
+        Ok(ProviderProxyPolicy::Custom {
+            http_proxy: None,
+            https_proxy: Some("http://proxy.example:3128".into()),
+            no_proxy: String::new(),
+        })
+    }
+}
+fn proxied_factory(root: &Path) -> Rc<garcon_agent_factory::config::FactoryConfig> {
+    let mut env = install_fixture(root);
+    let binary = root.join("proxy-droid");
+    garcon_cases::fixtures::write_executable(
+        &binary,
+        br#"#!/bin/sh
+[ "$HTTPS_PROXY" = http://proxy.example:3128 ] && [ "$https_proxy" = "$HTTPS_PROXY" ] || exit 81
+[ "${HTTP_PROXY+x}${http_proxy+x}${ALL_PROXY+x}${all_proxy+x}" = "" ] || exit 82
+[ "${NO_PROXY-unset}:${no_proxy-unset}" = : ] || exit 83
+exec "${0%/*}/droid.ts" "$@"
+"#,
+        0o700,
+    )
+    .unwrap();
+    env.binary = binary.to_str().unwrap().to_owned();
+    Rc::new(create_factory_config(Rc::new(env)).with_proxy(Rc::new(LaunchProxy)))
+}
 #[tokio::test]
 async fn starts_only_with_a_native_transcript_and_resumes_after_the_process_exits() {
     LocalSet::new().run_until(async {
         timeout(Duration::from_secs(10), async {
             let root = tempfile::tempdir().unwrap();
-            let runtime = setup(root.path());
+            let logger = conformance_host("factory", root.path()).unwrap().logger;
+            let runtime = configured_runtime(proxied_factory(root.path()), logger);
             let events = Rc::new(RefCell::new(Vec::new()));
             let initial = request(root.path(), "hold", "synthetic-chat", events.clone());
             let established = runtime.start_session(initial).await.unwrap();
@@ -569,7 +610,7 @@ async fn continues_an_existing_session_and_emits_assistant_messages() {
 #[tokio::test]
 async fn the_one_shot_returns_visible_text_and_does_not_echo_invalid_output() {
     let root = tempfile::tempdir().unwrap();
-    let config = Rc::new(create_factory_config(Rc::new(install_fixture(root.path()))));
+    let config = proxied_factory(root.path());
     let models = FactoryModelCatalogService::new(config.clone(), Rc::new(ManualClock::new(0)));
     let options = json!({ "cwd": root.path(), "timeoutMs": 5000 });
     assert_eq!(

@@ -68,6 +68,7 @@ async fn drains_real_cli_pipes_and_preserves_ordered_json_lines_and_redacted_std
     LocalSet::new().run_until(async {
         let directory = tempfile::tempdir().unwrap();
         let child = spawn_claude_subprocess(ClaudeProcessOptions {
+            proxy: Default::default(),
             executable: "bun".into(), arguments: vec!["-e".into(), r#"
                 const { createInterface } = require('node:readline');
                 process.stdout.write('startup noise\n');
@@ -111,6 +112,7 @@ async fn signalling_a_live_child_keeps_its_exit_observable() {
 
     let directory = tempfile::tempdir().unwrap();
     let mut child = spawn_claude_subprocess(ClaudeProcessOptions {
+        proxy: Default::default(),
         executable: "bun".into(),
         arguments: vec![
             "-e".into(),
@@ -154,6 +156,7 @@ async fn stdout_driver_panic_retires_and_reaps_the_child() {
             let limit = Duration::from_secs(5);
             for panics in [true, false] {
                 let process = spawn_claude_subprocess(ClaudeProcessOptions {
+                    proxy: Default::default(),
                     executable: "bun".into(),
                     arguments: vec![
                         "-e".into(),
@@ -849,6 +852,7 @@ mod owned_grandchild {
         then: &str,
     ) -> ClaudeSubprocess {
         let process = spawn_claude_subprocess(ClaudeProcessOptions {
+            proxy: Default::default(),
             executable: "sh".into(),
             arguments: vec!["-c".into(), grandchild.script(term, then).into()],
             cwd: grandchild.directory().to_owned(),

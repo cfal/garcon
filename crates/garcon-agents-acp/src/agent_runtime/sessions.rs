@@ -38,7 +38,15 @@ impl AcpAgentRuntime {
         ));
         let mut opening = OpeningClient(Some(Rc::clone(&client)));
         let open = async {
+            let proxy = garcon_agents_common::execution::provider_proxy::launch_proxy(
+                None,
+                policy.proxy.as_ref(),
+                &signal.token,
+            )
+            .await?;
+            signal.check()?;
             let spec = AcpSpawnSpec {
+                proxy,
                 command,
                 args: policy
                     .args

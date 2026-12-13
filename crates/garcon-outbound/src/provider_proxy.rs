@@ -1,5 +1,6 @@
 use std::net::IpAddr;
 
+use garcon_contract::provider_proxy::ProviderProxyPolicy;
 use ipnet::IpNet;
 use reqwest::Url;
 
@@ -78,6 +79,23 @@ pub(super) struct ProviderProxy {
 }
 
 impl ProviderProxy {
+    pub(super) fn from_policy(policy: &ProviderProxyPolicy) -> Self {
+        match policy {
+            ProviderProxyPolicy::Inherit => Self::from_lookup(|name| std::env::var(name).ok()),
+            ProviderProxyPolicy::Direct => Self::from_lookup(|_| None),
+            ProviderProxyPolicy::Custom {
+                http_proxy,
+                https_proxy,
+                no_proxy,
+            } => Self::from_lookup(|name| match name {
+                "http_proxy" => http_proxy.clone(),
+                "https_proxy" => https_proxy.clone(),
+                "no_proxy" => Some(no_proxy.clone()),
+                _ => None,
+            }),
+        }
+    }
+
     pub(super) fn from_lookup(lookup: impl Fn(&str) -> Option<String>) -> Self {
         let read = |lower, upper| {
             lookup(lower)

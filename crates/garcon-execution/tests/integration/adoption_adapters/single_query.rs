@@ -379,7 +379,7 @@ async fn passes_an_owner_bound_settings_envelope_and_provider_neutral_endpoint_s
     assert_eq!(
         json!(validation[0]),
         json!({
-            "apiProviderId": "acme", "endpointId": "acme_openai", "providerLabel": "Acme",
+            "proxy":{"mode":"inherit"},"apiProviderId": "acme", "endpointId": "acme_openai", "providerLabel": "Acme",
             "protocol": "openai-compatible", "baseUrl": "https://api.acme.test/v1",
             "model": "acme-code", "isLocal": false, "capabilities": {"chatCompletions":true,"responses":true},
             "headers": {"HTTP-Referer":"https://github.com/cfal/garcon","X-OpenRouter-Title":"Garcon"},

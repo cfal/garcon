@@ -48,6 +48,34 @@ use crate::{
     },
 };
 
+pub(crate) struct ClaudeLaunchProxy {
+    pub endpoint: Option<garcon_contract::agent_execution::AgentEndpointSelection>,
+    pub native: Rc<dyn garcon_interface::host::AgentProxyReader>,
+}
+
+impl ClaudeLaunchProxy {
+    pub async fn resolve(
+        &self,
+        signal: &tokio_util::sync::CancellationToken,
+    ) -> ExecutorResult<garcon_contract::provider_proxy::ProviderProxyPolicy> {
+        garcon_agents_common::execution::provider_proxy::launch_proxy(
+            self.endpoint.as_ref(),
+            self.native.as_ref(),
+            signal,
+        )
+        .await
+    }
+}
+
+impl Default for ClaudeLaunchProxy {
+    fn default() -> Self {
+        Self {
+            endpoint: None,
+            native: Rc::new(garcon_interface::host::InheritProxy),
+        }
+    }
+}
+
 pub(crate) struct ClaudeExecution {
     pub host: Rc<AgentHost>,
     pub runtime: Rc<ClaudeCli>,
@@ -111,6 +139,7 @@ impl AgentRuntimeExecution for ClaudeExecution {
         let (activated, activation) = oneshot::channel::<ExecutorResult<()>>();
         let activated = Rc::new(RefCell::new(Some(activated)));
         let execution = execution_fields(
+            self.host.proxy.clone(),
             context,
             command,
             attachments,
@@ -172,6 +201,7 @@ impl AgentRuntimeExecution for ClaudeExecution {
         self.runtime
             .run_claude_turn(ClaudeResumeRequest {
                 execution: execution_fields(
+                    self.host.proxy.clone(),
                     request.context,
                     request.prompt,
                     request.attachments,
@@ -308,6 +338,7 @@ impl AgentProjectPathUpdatePreparation for Relocation {
 }
 
 fn execution_fields(
+    native: Rc<dyn garcon_interface::host::AgentProxyReader>,
     context: AgentRuntimeExecutionContext,
     command: String,
     images: Vec<garcon_contract::agent_execution::AgentAttachment>,
@@ -315,6 +346,10 @@ fn execution_fields(
     publish: AgentRuntimePublisher,
 ) -> ClaudeExecutionRequest {
     ClaudeExecutionRequest {
+        proxy: ClaudeLaunchProxy {
+            native,
+            endpoint: context.endpoint,
+        },
         chat_id: context.chat_id,
         project_path: context.project_path,
         model: context.model,
@@ -506,6 +541,7 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let (provider, mut request) = fixture(root.path());
         request.context.endpoint = Some(AgentEndpointSelection {
+            proxy: Default::default(),
             api_provider_id: "synthetic-provider".into(),
             endpoint_id: "synthetic-endpoint".into(),
             provider_label: "Synthetic".into(),
@@ -824,6 +860,7 @@ mod tests {
                             move || activated.set(true)
                         })),
                         execution: execution_fields(
+                            Rc::new(garcon_interface::host::InheritProxy),
                             request.context,
                             request.prompt,
                             request.attachments,

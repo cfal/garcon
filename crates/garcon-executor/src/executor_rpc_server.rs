@@ -381,6 +381,7 @@ impl ExecutorRpcServer {
             | RpcMethod::UsageHistoryRead
             | RpcMethod::CliUpdatesStatus
             | RpcMethod::CliUpdatesStartUpdate
+            | RpcMethod::AgentProxyResolve
             | RpcMethod::CredentialsResolve
             | RpcMethod::CallsReconcile => {
                 let integration = resolve_worker_integration(
@@ -820,6 +821,7 @@ async fn handle_integration(
         RpcMethod::CliUpdatesStartUpdate => {
             reply(capability(&integration.cli_updates)?.start_update().await)
         }
+        RpcMethod::AgentProxyResolve => Err(rejected("Agent proxy resolution is controller-owned")),
         RpcMethod::CredentialsResolve => Err(rejected("Credential resolution is controller-owned")),
         RpcMethod::CallsReconcile => Err(rejected("Call reconciliation belongs to the RPC layer")),
         _ => Err(unknown_method(method)),

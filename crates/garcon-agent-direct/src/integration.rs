@@ -224,11 +224,13 @@ impl<R: DirectCompatibleRuntime> AgentSingleQuery for SingleQuery<R> {
         )
         .await?
         .ok_or_else(|| invalid_endpoint(self.missing_endpoint_message))?;
+        let proxy = endpoint.selection.proxy.clone();
         self.runtime
             .run_single_query(
                 request.prompt,
                 endpoint,
                 DirectSingleQueryOptions {
+                    proxy,
                     model: request.model,
                     thinking_mode: request.thinking_mode,
                     timeout_ms: request.timeout_ms.map(|timeout| timeout.0),

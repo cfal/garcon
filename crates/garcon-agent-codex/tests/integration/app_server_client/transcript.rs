@@ -22,7 +22,7 @@ async fn native_evidence_keeps_pathless_identity_but_fails_closed_for_explicit_l
             let runtime = CodexAppServerRuntime::new(CodexAppServerRuntimeOptions::new(
                 Rc::new({
                     let make_client = make_client.clone();
-                    move |_, _| make_client()
+                    move |_, _, _| make_client()
                 }),
                 Rc::new(|| "synthetic-occurrence".into()),
             ));

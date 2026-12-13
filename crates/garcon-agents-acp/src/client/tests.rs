@@ -39,6 +39,7 @@ fn client(method: Option<&str>) -> (AcpClient, FakeAcpControl, UnboundedReceiver
 
 fn spec() -> AcpSpawnSpec {
     AcpSpawnSpec {
+        proxy: Default::default(),
         command: "agent".to_owned(),
         args: vec!["acp".to_owned()],
         cwd: "/work".to_owned(),

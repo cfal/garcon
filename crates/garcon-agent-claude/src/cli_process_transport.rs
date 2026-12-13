@@ -187,6 +187,7 @@ pub(crate) struct ClaudeSubprocess {
 }
 
 pub(crate) struct ClaudeProcessOptions {
+    pub proxy: garcon_contract::provider_proxy::ProviderProxyPolicy,
     pub executable: OsString,
     pub arguments: Vec<OsString>,
     pub cwd: PathBuf,
@@ -242,6 +243,7 @@ pub(crate) async fn spawn_claude_subprocess_with_stdin(
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .kill_on_drop(true);
+        garcon_agents_common::execution::provider_proxy::apply_proxy(command, &options.proxy);
     });
     let mut child = match spawned {
         Ok(child) => child,

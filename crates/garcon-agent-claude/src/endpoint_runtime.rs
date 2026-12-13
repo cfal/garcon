@@ -129,6 +129,7 @@ mod tests {
                 };
                 let endpoint = ResolvedAgentEndpoint {
                     selection: AgentEndpointSelection {
+                        proxy: Default::default(),
                         api_provider_id: selection["apiProviderId"]
                             .as_str()
                             .unwrap_or_default()

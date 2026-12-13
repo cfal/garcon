@@ -1,5 +1,5 @@
 use std::cell::RefCell;
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 use std::error::Error;
 use std::future::Future;
 use std::io;
@@ -20,10 +20,11 @@ use garcon_base::{
 use garcon_contract::{
     error_codes::ErrorCode,
     executors::{
-        ExecutorConnection, ExecutorConnectionTarget, ExecutorDirection, LOCAL_EXECUTOR_LABEL,
-        is_executor_secret, is_remote_executor_id, parse_create_executor_request,
-        parse_update_executor_request,
+        ExecutorConnection, ExecutorConnectionTarget, ExecutorDirection, LOCAL_EXECUTOR_ID,
+        LOCAL_EXECUTOR_LABEL, is_executor_secret, is_remote_executor_id,
+        parse_create_executor_request, parse_update_executor_request,
     },
+    provider_proxy::ProviderProxyPolicy,
 };
 use garcon_js::{trim, utf16};
 use serde::{Serialize, Serializer, ser::SerializeStruct};
@@ -111,6 +112,8 @@ impl Serialize for RemoteExecutorConfig {
 struct StoredConfig<'a> {
     version: u8,
     executors: &'a [RemoteExecutorConfig],
+    #[serde(rename = "agentProxies", skip_serializing_if = "BTreeMap::is_empty")]
+    agent_proxies: &'a AgentProxies,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -121,10 +124,28 @@ pub struct ExecutorConfigUpgradeError {
     pub(crate) cause: Option<BoxError>,
 }
 
+type AgentProxies = BTreeMap<String, BTreeMap<String, ProviderProxyPolicy>>;
+pub const PROXY_AGENT_IDS: &[&str] = &[
+    "claude",
+    "codex",
+    "antigravity",
+    "amp",
+    "cursor",
+    "factory",
+    "opencode",
+    "pi",
+];
+
+enum Change {
+    ExecutorRecord(String),
+    AgentProxies(String),
+}
+
 #[derive(Default)]
 struct State {
     executors: Vec<RemoteExecutorConfig>,
-    uncertain_executor_id: Option<String>,
+    agent_proxies: AgentProxies,
+    uncertain: Option<Change>,
 }
 
 pub struct ExecutorConfigStore {
@@ -161,18 +182,15 @@ impl ExecutorConfigStore {
     ) -> Result<Rc<Self>> {
         let path = workspace.as_ref().join("executors.json");
         assert_private_file(&path).await?;
-        let executors = JsonFileStore::default()
-            .read_json_state_file(&path, Vec::new, |value| {
+        let state = JsonFileStore::default()
+            .read_json_state_file(&path, State::default, |value| {
                 normalize_snapshot(&value).map_err(Into::into)
             })
             .await
             .map_err(|error| describe_open_error(&path, error))?;
         Ok(Rc::new(Self {
             path,
-            state: RefCell::new(State {
-                executors,
-                ..Default::default()
-            }),
+            state: RefCell::new(state),
             lock: KeyedLock::new(),
             persistence: Persistence::default(),
             writes: DetachedWrites::new(),
@@ -191,7 +209,85 @@ impl ExecutorConfigStore {
     }
 
     pub fn is_durable(&self, id: &str) -> bool {
-        self.state.borrow().uncertain_executor_id.as_deref() != Some(id)
+        !matches!(&self.state.borrow().uncertain, Some(Change::ExecutorRecord(key)) if key == id)
+    }
+
+    fn require_proxy_target(&self, id: &str) -> Result<()> {
+        if matches!(&self.state.borrow().uncertain, Some(Change::AgentProxies(key)) if key == id) {
+            return Err(unavailable().into());
+        }
+        if id != LOCAL_EXECUTOR_ID {
+            self.require(id)?;
+        }
+        Ok(())
+    }
+
+    pub fn agent_proxies(&self, id: &str) -> Result<BTreeMap<String, ProviderProxyPolicy>> {
+        self.require_proxy_target(id)?;
+        Ok(self
+            .state
+            .borrow()
+            .agent_proxies
+            .get(id)
+            .cloned()
+            .unwrap_or_default())
+    }
+
+    pub fn agent_proxy(&self, executor_id: &str, agent_id: &str) -> Result<ProviderProxyPolicy> {
+        self.require_proxy_target(executor_id)?;
+        Ok(self
+            .state
+            .borrow()
+            .agent_proxies
+            .get(executor_id)
+            .and_then(|agents| agents.get(agent_id))
+            .cloned()
+            .unwrap_or_default())
+    }
+
+    pub async fn set_agent_proxy(
+        self: &Rc<Self>,
+        id: String,
+        agent: String,
+        expected: ProviderProxyPolicy,
+        proxy: ProviderProxyPolicy,
+        notify: Rc<dyn Fn() -> std::result::Result<(), BoxError>>,
+    ) -> Result<BTreeMap<String, ProviderProxyPolicy>> {
+        self.serialized(move |store| async move {
+            if !PROXY_AGENT_IDS.contains(&agent.as_str()) {
+                return Err(DomainError::new_validation("Invalid agentId").into());
+            }
+            let mut by_agent = store.agent_proxies(&id)?;
+            if by_agent.get(&agent).cloned().unwrap_or_default() != expected {
+                return Err(DomainError::new(
+                    ErrorCode::API_PROVIDER_CONFIGURATION_CHANGED,
+                    "Agent proxy changed. Reload before saving.",
+                    409,
+                    false,
+                )
+                .into());
+            }
+            if expected == proxy {
+                return Ok(by_agent);
+            }
+            if proxy == ProviderProxyPolicy::Inherit {
+                by_agent.remove(&agent);
+            } else {
+                by_agent.insert(agent, proxy);
+            }
+            let mut proxies = store.state.borrow().agent_proxies.clone();
+            if by_agent.is_empty() {
+                proxies.remove(&id);
+            } else {
+                proxies.insert(id.clone(), by_agent.clone());
+            }
+            store
+                .save(store.list(), proxies, Change::AgentProxies(id))
+                .await?;
+            notify()?;
+            Ok(by_agent)
+        })
+        .await
     }
 
     pub fn get(&self, id: &str) -> Option<RemoteExecutorConfig> {
@@ -278,7 +374,7 @@ impl ExecutorConfigStore {
             resolve_connection_url(&executor, public_base.as_deref())?;
             let mut candidate = store.list();
             candidate.push(executor.clone());
-            store.save(candidate, &executor.id).await?;
+            store.save_records(candidate, &executor.id).await?;
             Ok(executor)
         })
         .await
@@ -322,7 +418,7 @@ impl ExecutorConfigStore {
             }
             if let Some(guard) = assert_allowed { guard(&previous, &executor)?; }
             let candidate = store.list().into_iter().map(|entry| if entry.id == id { executor.clone() } else { entry }).collect();
-            store.save(candidate, &id).await?;
+            store.save_records(candidate, &id).await?;
             Ok(executor)
         }).await
     }
@@ -335,7 +431,7 @@ impl ExecutorConfigStore {
                 .into_iter()
                 .filter(|entry| entry.id != id)
                 .collect();
-            store.save(candidate, &id).await
+            store.save_records(candidate, &id).await
         })
         .await
     }
@@ -352,7 +448,7 @@ impl ExecutorConfigStore {
                 store
                     .persistence
                     .run_exclusive(&store.lock, WRITE_LOCK, || async {
-                        if store.state.borrow().uncertain_executor_id.is_some() {
+                        if store.state.borrow().uncertain.is_some() {
                             return Err(unavailable().into());
                         }
                         operation(store.clone()).await
@@ -381,22 +477,42 @@ impl ExecutorConfigStore {
         Ok(())
     }
 
-    async fn save(&self, candidate: Vec<RemoteExecutorConfig>, id: &str) -> Result<()> {
+    async fn save_records(&self, candidate: Vec<RemoteExecutorConfig>, id: &str) -> Result<()> {
+        let mut proxies = self.state.borrow().agent_proxies.clone();
+        if !candidate.iter().any(|entry| entry.id == id) {
+            proxies.remove(id);
+        }
+        self.save(candidate, proxies, Change::ExecutorRecord(id.into()))
+            .await
+    }
+
+    async fn save(
+        &self,
+        candidate: Vec<RemoteExecutorConfig>,
+        agent_proxies: AgentProxies,
+        change: Change,
+    ) -> Result<()> {
         assert_unique_executors(&candidate)?;
         let snapshot = StoredConfig {
             version: 1,
             executors: &candidate,
+            agent_proxies: &agent_proxies,
         };
         if let Err(failure) = self.writer.write_json(&self.path, &snapshot).await {
             if failure.renamed {
                 self.state.replace(State {
                     executors: candidate,
-                    uncertain_executor_id: Some(id.into()),
+                    agent_proxies,
+                    uncertain: Some(change),
                 });
             }
             return Err(failure.cause.into());
         }
-        self.state.borrow_mut().executors = candidate;
+        self.state.replace(State {
+            executors: candidate,
+            agent_proxies,
+            uncertain: None,
+        });
         Ok(())
     }
 }
@@ -446,7 +562,7 @@ fn resolve_connection_url(
     Ok(url)
 }
 
-fn normalize_snapshot(value: &Value) -> Result<Vec<RemoteExecutorConfig>> {
+fn normalize_snapshot(value: &Value) -> Result<State> {
     let entries = value["executors"]
         .as_array()
         .filter(|_| value["version"].as_f64() == Some(1.0))
@@ -456,7 +572,30 @@ fn normalize_snapshot(value: &Value) -> Result<Vec<RemoteExecutorConfig>> {
         .map(parse_stored_executor)
         .collect::<Result<_>>()?;
     assert_unique_executors(&executors)?;
-    Ok(executors)
+    let invalid = "Invalid agentProxies";
+    let mut agent_proxies: AgentProxies = value
+        .get("agentProxies")
+        .cloned()
+        .map(serde_json::from_value)
+        .transpose()
+        .map_err(|_| invalid)?
+        .unwrap_or_default();
+    for (id, agents) in &mut agent_proxies {
+        if (id != LOCAL_EXECUTOR_ID && !executors.iter().any(|entry| &entry.id == id))
+            || agents
+                .keys()
+                .any(|agent| !PROXY_AGENT_IDS.contains(&agent.as_str()))
+        {
+            return Err(invalid.into());
+        }
+        agents.retain(|_, policy| *policy != ProviderProxyPolicy::Inherit);
+    }
+    agent_proxies.retain(|_, agents| !agents.is_empty());
+    Ok(State {
+        executors,
+        agent_proxies,
+        uncertain: None,
+    })
 }
 
 fn parse_stored_executor(value: &Value) -> Result<RemoteExecutorConfig> {
@@ -669,6 +808,7 @@ mod tests {
                 assert!(result.is_err());
                 let fenced = if operation == "create" { store.list().last().unwrap().id.clone() } else { affected.id };
                 assert!(!store.is_durable(&fenced));
+                assert!(store.agent_proxy(&fenced, "pi").is_err());
                 let error: Box<dyn std::error::Error> = store.connection(&fenced, Some("https://synthetic.test")).unwrap_err().into();
                 assert_eq!(as_domain_error(error.as_ref()).unwrap().code, ErrorCode::EXECUTOR_UNAVAILABLE);
                 assert_eq!(store.require(&healthy.id).unwrap().label, "Healthy");
@@ -746,6 +886,174 @@ mod tests {
                         .map(|entry| entry.label)
                         .collect::<Vec<_>>(),
                     ["Cancelled caller", "Second caller"]
+                );
+            })
+            .await;
+    }
+
+    #[tokio::test]
+    async fn proxy_failures_fence_only_uncertain_settings() {
+        use ProviderProxyPolicy::{Direct, Inherit};
+        LocalSet::new()
+            .run_until(async {
+                for local in [true, false] {
+                    let root = tempfile::tempdir().unwrap();
+                    let writer = Rc::new(FaultWriter::default());
+                    let store = ExecutorConfigStore::open_with(
+                        root.path(),
+                        writer.clone(),
+                        || uuid::Uuid::new_v4().to_string(),
+                        create_executor_secret,
+                    )
+                    .await
+                    .unwrap();
+                    let remote = store.create(create("Remote"), None).await.unwrap();
+                    let id = if local { "local" } else { remote.id.as_str() };
+                    for renamed in [false, true] {
+                        writer.fail.set(Some(renamed));
+                        assert!(
+                            store
+                                .set_agent_proxy(
+                                    id.into(),
+                                    "pi".into(),
+                                    Inherit,
+                                    Direct,
+                                    Rc::new(|| panic!("failed write notified"))
+                                )
+                                .await
+                                .is_err()
+                        );
+                        if !renamed {
+                            assert_eq!(store.agent_proxy(id, "pi").unwrap(), Inherit);
+                        }
+                    }
+                    assert!(store.agent_proxy(id, "pi").is_err());
+                    assert!(store.is_durable(id));
+                    assert_eq!(store.require(&remote.id).unwrap().secret, remote.secret);
+                    assert!(
+                        store
+                            .connection(&remote.id, Some("https://synthetic.test"))
+                            .is_ok()
+                    );
+                    assert!(
+                        store
+                            .agent_proxies(if local { &remote.id } else { "local" })
+                            .is_ok()
+                    );
+                    assert!(store.remove(remote.id.clone()).await.is_err());
+                    let reopened = ExecutorConfigStore::open(root.path()).await.unwrap();
+                    assert_eq!(reopened.agent_proxy(id, "pi").unwrap(), Direct);
+                }
+            })
+            .await;
+    }
+
+    #[tokio::test]
+    async fn sparse_proxy_edits_survive_record_changes_and_prune_on_removal() {
+        use ProviderProxyPolicy::{Direct, Inherit};
+        LocalSet::new()
+            .run_until(async {
+                let root = tempfile::tempdir().unwrap();
+                let store = ExecutorConfigStore::open(root.path()).await.unwrap();
+                let set = |id: String, agent: &str| {
+                    store.set_agent_proxy(id, agent.into(), Inherit, Direct, Rc::new(|| Ok(())))
+                };
+                set("local".into(), "pi").await.unwrap();
+                let id = store.create(create("Remote"), None).await.unwrap().id;
+                let (one, two) = tokio::join!(set(id.clone(), "codex"), set(id.clone(), "claude"));
+                one.unwrap();
+                two.unwrap();
+                store
+                    .update(id.clone(), json!({"enabled":false}), None)
+                    .await
+                    .unwrap();
+                let reopened = ExecutorConfigStore::open(root.path()).await.unwrap();
+                assert_eq!(reopened.agent_proxies(&id).unwrap().len(), 2);
+                assert_eq!(reopened.agent_proxy(&id, "shell").unwrap(), Inherit);
+                reopened.remove(id.clone()).await.unwrap();
+                assert!(
+                    reopened
+                        .set_agent_proxy(id, "pi".into(), Inherit, Direct, Rc::new(|| Ok(())))
+                        .await
+                        .is_err()
+                );
+                reopened
+                    .set_agent_proxy(
+                        "local".into(),
+                        "pi".into(),
+                        Direct,
+                        Inherit,
+                        Rc::new(|| Ok(())),
+                    )
+                    .await
+                    .unwrap();
+                let raw: Value =
+                    garcon_js::json::from_slice(&tokio::fs::read(&reopened.path).await.unwrap())
+                        .unwrap();
+                assert_eq!(raw, json!({"version":1,"executors":[]}));
+            })
+            .await;
+    }
+
+    #[test]
+    fn rejects_invalid_stored_proxy_maps() {
+        for proxies in [
+            Value::Null,
+            json!({"local":{"shell":{"mode":"inherit"}}}),
+            json!({"missing":{}}),
+            json!({"local":{"pi":null}}),
+            json!({"local":{"pi":["direct"]}}),
+        ] {
+            assert!(
+                normalize_snapshot(&json!({"version":1,"executors":[],"agentProxies":proxies}))
+                    .is_err()
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn disconnected_proxy_editor_still_invalidates_after_commit() {
+        LocalSet::new()
+            .run_until(async {
+                let root = tempfile::tempdir().unwrap();
+                let writer = Rc::new(StagedWriter::default());
+                let store = ExecutorConfigStore::open_with(
+                    root.path(),
+                    writer.clone(),
+                    || uuid::Uuid::new_v4().to_string(),
+                    create_executor_secret,
+                )
+                .await
+                .unwrap();
+                let notified = Rc::new(Cell::new(false));
+                let caller = tokio::task::spawn_local({
+                    let store = store.clone();
+                    let notified = notified.clone();
+                    async move {
+                        store
+                            .set_agent_proxy(
+                                "local".into(),
+                                "codex".into(),
+                                ProviderProxyPolicy::Inherit,
+                                ProviderProxyPolicy::Direct,
+                                Rc::new(move || {
+                                    notified.set(true);
+                                    Ok(())
+                                }),
+                            )
+                            .await
+                    }
+                });
+                writer.started.notified().await;
+                caller.abort();
+                assert!(caller.await.is_err());
+                assert!(!notified.get());
+                writer.release.notify_one();
+                store.drain().await;
+                assert!(notified.get());
+                assert_eq!(
+                    store.agent_proxy("local", "codex").unwrap(),
+                    ProviderProxyPolicy::Direct
                 );
             })
             .await;

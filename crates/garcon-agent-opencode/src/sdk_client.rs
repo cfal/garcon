@@ -240,7 +240,7 @@ impl OpenCodeClient for OpenCodeSdkClient {
         let response = tokio::select! {
             biased;
             () = signal.token().cancelled() => Err(signal.abort_reason().into()),
-            response = provider_http::send(method, &url, headers, body) => response,
+            response = provider_http::send_with_proxy(&garcon_contract::provider_proxy::ProviderProxyPolicy::Direct, method, &url, headers, body) => response,
         };
         let response = match response {
             Ok(response) => response,
@@ -258,7 +258,7 @@ impl OpenCodeClient for OpenCodeSdkClient {
         let response = tokio::select! {
             biased;
             () = signal.token().cancelled() => return Err(signal.abort_reason().into()),
-            response = provider_http::send(Method::GET, &url, header::HeaderMap::new(), None) => response?,
+            response = provider_http::send_with_proxy(&garcon_contract::provider_proxy::ProviderProxyPolicy::Direct, Method::GET, &url, header::HeaderMap::new(), None) => response?,
         };
         let status = response.status();
         if !status.is_success() {
@@ -452,9 +452,15 @@ pub(super) mod tests {
         expected: &str,
     ) {
         let (url, release, server) = serve_held_chunked_body(status, media, fragment, fault).await;
-        let response = provider_http::send(Method::GET, &url, header::HeaderMap::new(), None)
-            .await
-            .unwrap();
+        let response = provider_http::send_with_proxy(
+            &garcon_contract::provider_proxy::ProviderProxyPolicy::Direct,
+            Method::GET,
+            &url,
+            header::HeaderMap::new(),
+            None,
+        )
+        .await
+        .unwrap();
         let mut read = std::pin::pin!(decode_response(OpenCodeRequest::SessionMessages, response));
         assert!(futures::poll!(&mut read).is_pending());
         release.send(()).unwrap();

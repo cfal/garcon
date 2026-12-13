@@ -1,4 +1,3 @@
-use std::env;
 use std::error::Error;
 use std::future::Future;
 use std::io;
@@ -6,6 +5,7 @@ use std::time::Duration;
 
 use garcon_base::errors::abort_error;
 use garcon_base::log::{Logger, create_logger};
+use garcon_contract::provider_proxy::ProviderProxyPolicy;
 use garcon_interface::errors::{AgentIntegrationError, AgentIntegrationErrorCode};
 use garcon_interface::resources::ExecutorResult;
 use garcon_tls::verified_client_config;
@@ -112,10 +112,6 @@ fn redirect_policy() -> reqwest::redirect::Policy {
     })
 }
 
-fn environment_proxy() -> ProviderProxy {
-    ProviderProxy::from_lookup(|key| env::var(key).ok())
-}
-
 fn create_client(
     redirects: reqwest::redirect::Policy,
     proxy_for: impl Fn(&reqwest::Url) -> Option<String> + Send + Sync + 'static,
@@ -145,22 +141,79 @@ fn create_client(
         .build()?)
 }
 
+static DIRECT_CLIENT: OnceCell<Client> = OnceCell::const_new();
+const CUSTOM_CAPACITY: usize = 8;
+static CUSTOM_CLIENTS: std::sync::Mutex<Vec<(ProviderProxyPolicy, Client)>> =
+    std::sync::Mutex::new(Vec::new());
+
+fn reuse_custom(
+    clients: &mut Vec<(ProviderProxyPolicy, Client)>,
+    policy: &ProviderProxyPolicy,
+) -> Option<Client> {
+    let index = clients.iter().position(|(key, _)| key == policy)?;
+    let entry = clients.remove(index);
+    let client = entry.1.clone();
+    clients.push(entry);
+    Some(client)
+}
+
+async fn custom_client(policy: &ProviderProxyPolicy) -> ExecutorResult<Client> {
+    let cache = || {
+        CUSTOM_CLIENTS
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    };
+    if let Some(client) = reuse_custom(&mut cache(), policy) {
+        return Ok(client);
+    }
+    let client = build_client(policy).await?;
+    let mut clients = cache();
+    if let Some(existing) = reuse_custom(&mut clients, policy) {
+        return Ok(existing);
+    }
+    if clients.len() == CUSTOM_CAPACITY {
+        clients.remove(0);
+    }
+    clients.push((policy.clone(), client.clone()));
+    Ok(client)
+}
+
+async fn build_client(policy: &ProviderProxyPolicy) -> ExecutorResult<Client> {
+    let policy = policy.clone();
+    tokio::task::spawn_blocking(move || {
+        let proxy = ProviderProxy::from_policy(&policy);
+        create_client(redirect_policy(), move |url| proxy.for_url(url))
+    })
+    .await?
+    .map_err(|error| -> Box<dyn Error> { error })
+}
+
+async fn provider_client_for(policy: &ProviderProxyPolicy) -> ExecutorResult<Client> {
+    let cell = match policy {
+        ProviderProxyPolicy::Inherit => &CLIENT,
+        ProviderProxyPolicy::Direct => &DIRECT_CLIENT,
+        ProviderProxyPolicy::Custom { .. } => return custom_client(policy).await,
+    };
+    Ok(cell.get_or_try_init(|| build_client(policy)).await?.clone())
+}
+
 pub async fn send(
+    method: Method,
+    url: &str,
+    headers: HeaderMap,
+    body: Option<Vec<u8>>,
+) -> ExecutorResult<Response> {
+    send_with_proxy(&ProviderProxyPolicy::Inherit, method, url, headers, body).await
+}
+
+pub async fn send_with_proxy(
+    policy: &ProviderProxyPolicy,
     method: Method,
     url: &str,
     mut headers: HeaderMap,
     body: Option<Vec<u8>>,
 ) -> ExecutorResult<Response> {
-    let client = CLIENT
-        .get_or_try_init(|| async {
-            tokio::task::spawn_blocking(|| {
-                let proxy = environment_proxy();
-                create_client(redirect_policy(), move |url| proxy.for_url(url))
-            })
-            .await?
-            .map_err(|error| -> Box<dyn Error> { error })
-        })
-        .await?;
+    let client = provider_client_for(policy).await?;
     headers.remove(USER_AGENT);
     let mut request = client.request(method, url).headers(headers);
     if let Some(body) = body {
@@ -170,11 +223,13 @@ pub async fn send(
 }
 
 pub async fn post_json(
+    policy: &ProviderProxyPolicy,
     url: &str,
     headers: HeaderMap,
     request: &impl Serialize,
 ) -> ExecutorResult<Response> {
-    send(
+    send_with_proxy(
+        policy,
         Method::POST,
         url,
         headers,
@@ -191,7 +246,7 @@ pub async fn get_public_metadata(
     let client = PUBLIC_CLIENT
         .get_or_try_init(|| async {
             tokio::task::spawn_blocking(|| {
-                let proxy = environment_proxy();
+                let proxy = ProviderProxy::from_policy(&ProviderProxyPolicy::Inherit);
                 create_client(reqwest::redirect::Policy::limited(20), move |url| {
                     proxy.for_url(url)
                 })

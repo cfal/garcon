@@ -1,3 +1,4 @@
+use garcon_contract::provider_proxy::ProviderProxyPolicy;
 use std::cell::{Cell, RefCell};
 use std::collections::HashSet;
 use std::future::Future;
@@ -43,6 +44,7 @@ pub struct StoredApiProvider {
     pub id: String,
     pub revision: i64,
     pub label: String,
+    pub proxy: ProviderProxyPolicy,
     pub template_id: Option<ApiProviderTemplateId>,
     pub endpoints: Vec<StoredApiProviderEndpoint>,
     pub created_at: String,
@@ -54,11 +56,15 @@ impl Serialize for StoredApiProvider {
     fn serialize<S: Serializer>(&self, serializer: S) -> std::result::Result<S::Ok, S::Error> {
         let mut fields = serializer.serialize_struct(
             "StoredApiProvider",
-            6 + usize::from(self.template_id.is_some()),
+            6 + usize::from(self.proxy != ProviderProxyPolicy::Inherit)
+                + usize::from(self.template_id.is_some()),
         )?;
         fields.serialize_field("id", &self.id)?;
         fields.serialize_field("revision", &self.revision)?;
         fields.serialize_field("label", &self.label)?;
+        if self.proxy != ProviderProxyPolicy::Inherit {
+            fields.serialize_field("proxy", &self.proxy)?;
+        }
         if let Some(template) = self.template_id {
             fields.serialize_field("templateId", &template)?;
         }
@@ -122,6 +128,7 @@ impl StoredApiProvider {
 }
 
 pub struct CreateApiProviderInput {
+    pub proxy: ProviderProxyPolicy,
     pub template_id: ApiProviderTemplateId,
     pub label: String,
     pub protocol: ApiProtocol,
@@ -149,6 +156,7 @@ pub struct UpdateApiProviderEndpointInput {
 
 #[derive(Default)]
 pub struct UpdateApiProviderInput {
+    pub proxy: Option<ProviderProxyPolicy>,
     pub revision: Option<i64>,
     pub label: Option<String>,
     pub endpoint: Option<UpdateApiProviderEndpointInput>,
@@ -309,6 +317,7 @@ impl ApiProviderStore {
             let api_key = input.api_key.unwrap_or_default();
             let api_provider = StoredApiProvider {
                 revision: 1,
+                proxy: input.proxy,
                 label,
                 template_id: Some(input.template_id),
                 created_at: now.clone(),
@@ -358,6 +367,12 @@ impl ApiProviderStore {
                 .iter_mut()
                 .find(|entry| entry.id == id)
                 .ok_or_else(|| format!("Unknown API provider: {id}"))?;
+            if patch.proxy.is_some() && patch.revision.is_none() {
+                return Err(DomainError::new_validation(
+                    "Provider revision required for proxy edits",
+                )
+                .into());
+            }
             if patch
                 .revision
                 .is_some_and(|revision| revision != provider.revision)
@@ -368,6 +383,9 @@ impl ApiProviderStore {
                 return Err("API provider revision exhausted".into());
             }
             provider.revision += 1;
+            if let Some(proxy) = patch.proxy {
+                provider.proxy = proxy;
+            }
             if let Some(label) = patch.label {
                 provider.label = required_string(Some(&label), "label")?;
             }
@@ -572,6 +590,13 @@ fn normalize_stored_provider(raw: &Value, clock: &dyn Clock) -> Result<StoredApi
             .filter(|value| *value > 0)
             .unwrap_or(1),
         label: label.into(),
+        proxy: raw
+            .get("proxy")
+            .cloned()
+            .map(serde_json::from_value)
+            .transpose()
+            .map_err(|_| invalid())?
+            .unwrap_or_default(),
         template_id: is_api_provider_template_id(&raw["templateId"]),
         endpoints,
         created_at: raw["createdAt"].as_str().unwrap_or(&now).into(),

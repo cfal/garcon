@@ -618,6 +618,7 @@ fn execution_request(operation: AgentRuntimeOperation) -> ClaudeExecutionRequest
         permission_mode: PermissionMode::Default,
         thinking_mode: ThinkingMode::None,
         claude_thinking_mode: None,
+        proxy: Default::default(),
         execution_admission: None,
         command: "hello".into(),
         images: Vec::new(),

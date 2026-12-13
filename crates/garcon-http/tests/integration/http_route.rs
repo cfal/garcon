@@ -1177,6 +1177,7 @@ async fn native_routes_cover_the_original_inventory() {
     );
     let routes = compose_routes::compose_routes([
         &edge_routes,
+        &routes::agent_proxies::create_agent_proxy_routes(executors.clone(), Rc::new(|| Ok(()))),
         &routes::api_providers::create_api_provider_routes(
             providers,
             Rc::new(|_| true),

@@ -1,4 +1,5 @@
 use super::*;
+use garcon_agents_common::execution::provider_proxy::{apply_proxy, launch_proxy};
 
 impl PiRpcRuntime {
     pub(super) async fn resolve_turn_session(
@@ -107,6 +108,14 @@ impl PiRpcRuntime {
             resume.map(|(_, path)| path),
         )?;
         let (binary, args) = argv.split_first().ok_or("Pi CLI command is empty")?;
+        let signal = request
+            .execution_admission
+            .as_ref()
+            .map(|a| a.signal().clone())
+            .unwrap_or_default();
+        let proxy = launch_proxy(None, self.0.config.proxy.as_ref(), &signal).await?;
+        assert_pi_execution_open(request)?;
+        self.accepting_operations()?;
         let env = build_pi_cli_env(request.env_overrides.as_ref());
         let path = env.get("PATH").map(OsStr::new);
         let mut proc = match ProcessGroupChild::spawn_with_child_path(binary, path, |command| {
@@ -119,6 +128,7 @@ impl PiRpcRuntime {
                 .stdout(Stdio::piped())
                 .stderr(Stdio::piped())
                 .kill_on_drop(true);
+            apply_proxy(command, &proxy);
         }) {
             Ok(child) => child,
             Err(error) => return Err(spawn_failure_async(binary, error).await.into()),

@@ -32,6 +32,7 @@ pub(crate) fn to_agent_endpoint_selection(
         reference.api_provider.label
     };
     Ok(Some(AgentEndpointSelection {
+        proxy: reference.api_provider.proxy,
         api_provider_id: api_provider_id.clone(),
         endpoint_id: endpoint_id.clone(),
         provider_label,

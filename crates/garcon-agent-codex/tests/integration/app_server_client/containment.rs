@@ -326,7 +326,7 @@ async fn running_turn(fixture: &Rc<Fixture>) -> (CodexAppServerRuntime, RuntimeE
     let factory = {
         let fixture = fixture.clone();
         Rc::new(
-            move |_, _: Option<&garcon_agent_codex::runtime_types::CodexProviderConfig>| {
+            move |_, _: Option<&garcon_agent_codex::runtime_types::CodexProviderConfig>, _| {
                 let mut options = fixture.options("managed-steer-terminal");
                 options.env.insert(
                     "SYNTHETIC_CODEX_NATIVE_PATH".into(),
@@ -356,7 +356,7 @@ async fn running_turn(fixture: &Rc<Fixture>) -> (CodexAppServerRuntime, RuntimeE
                     codex_config: None,
                 },
                 thinking_mode: None,
-                model_endpoint_id: None,
+                endpoint: None,
                 client_message_id: None,
                 admission: None,
                 command: "first".into(),

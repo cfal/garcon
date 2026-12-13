@@ -1700,6 +1700,7 @@ version = "0.4.2"
 dependencies = [
  "futures",
  "garcon-base",
+ "garcon-contract",
  "garcon-interface",
  "garcon-js",
  "garcon-tls",

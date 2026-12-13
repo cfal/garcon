@@ -2,6 +2,7 @@ use std::{future::Future, time::Duration};
 
 use garcon_base::errors::abort_error;
 use garcon_contract::chat_modes::ThinkingMode;
+use garcon_contract::provider_proxy::ProviderProxyPolicy;
 use garcon_interface::abort_signal::AbortSignal;
 use garcon_interface::resources::ExecutorResult;
 
@@ -9,6 +10,7 @@ pub const DEFAULT_DIRECT_SINGLE_QUERY_TIMEOUT_MS: u64 = 30_000;
 pub const MAX_DIRECT_SINGLE_QUERY_TIMEOUT_MS: u64 = 15 * 60_000;
 
 pub struct DirectSingleQueryOptions {
+    pub proxy: ProviderProxyPolicy,
     pub model: String,
     pub thinking_mode: ThinkingMode,
     pub timeout_ms: Option<f64>,

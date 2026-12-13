@@ -251,3 +251,14 @@ describe('AgentCard', () => {
 		expect(screen.getByText('Error: code rejected')).toBeTruthy();
 	});
 });
+
+it('keeps offline proxy settings editable without login actions', async () => {
+	render(AgentCard, {
+		agentId: 'claude', agentName: 'Claude', offline: true,
+		auth: { authenticated: false, canReauth: true, label: '', loading: false, error: null },
+		proxy: { kind: 'agent', label: 'Claude · Remote', policy: { mode: 'inherit' }, save: vi.fn() },
+	});
+	expect(screen.getAllByRole('button')).toHaveLength(1);
+	await fireEvent.click(screen.getByText('Proxy · Inherit'));
+	expect(await screen.findByText('Claude · Remote')).toBeTruthy();
+});

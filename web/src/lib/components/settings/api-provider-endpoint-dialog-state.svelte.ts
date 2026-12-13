@@ -16,6 +16,7 @@ import {
 	type OpenAiEndpointCapabilities,
 } from '$shared/api-providers';
 
+import type { ProviderProxyPolicy } from '$shared/provider-proxy';
 import type { ApiKeyProviderDraft } from './api-key-provider';
 
 interface DialogOptions {
@@ -32,6 +33,7 @@ interface DialogOptions {
 
 export class ApiProviderEndpointDialogState {
 	open = $state(false);
+	proxy = $state.raw<ProviderProxyPolicy>({ mode: 'inherit' });
 	templateId = $state<ApiProviderTemplateId>('custom');
 	label = $state('');
 	baseUrl = $state('');
@@ -196,6 +198,7 @@ export class ApiProviderEndpointDialogState {
 		this.apiProviderId = found.apiProvider.id;
 		this.#savedEndpointId = found.endpoint.id;
 		this.revision = found.apiProvider.revision;
+		this.proxy = found.apiProvider.proxy;
 		this.label = found.apiProvider.label;
 		this.baseUrl = found.endpoint.baseUrl;
 		this.defaultModel = found.endpoint.defaultModel;
@@ -226,6 +229,11 @@ export class ApiProviderEndpointDialogState {
 		this.#saveUnconfirmed = false;
 	}
 
+	applyProxy(proxy: ProviderProxyPolicy) {
+		this.clearProbeResults();
+		this.proxy = proxy;
+	}
+
 	clearProbeResults(): void {
 		this.#contextVersion++;
 		this.isTesting = false;
@@ -239,6 +247,7 @@ export class ApiProviderEndpointDialogState {
 	}
 
 	beginCreate(): void {
+		this.proxy = { mode: 'inherit' };
 		this.#duplicateRequiresApiKey = false;
 		const initialKeyDraft = this.options.getInitialKeyDraft?.();
 		const template =
@@ -308,6 +317,7 @@ export class ApiProviderEndpointDialogState {
 
 	payload(): ApiProviderInput {
 		return {
+			proxy: this.proxy,
 			revision: this.revision,
 			apiProviderId: this.apiProviderId ?? undefined,
 			endpointId: this.#savedEndpointId ?? undefined,
@@ -391,12 +401,15 @@ export class ApiProviderEndpointDialogState {
 					? discoveryKindForProtocol(this.protocol)
 					: this.modelDiscovery;
 			const result = await discoverApiProviderModels({
+				proxy: this.proxy,
 				protocol: this.protocol,
 				baseUrl: this.baseUrl.trim(),
 				apiKey: this.apiKey || undefined,
-				apiProviderId: this.apiProviderId,
-				endpointId: this.#savedEndpointId,
-				revision: this.revision,
+				...(!this.apiKey && {
+					apiProviderId: this.apiProviderId,
+					endpointId: this.#savedEndpointId,
+					revision: this.revision,
+				}),
 				modelDiscovery: discoveryKind,
 			}, catalog.executorId);
 			if (!this.#isCurrent(catalog, version) || draft !== JSON.stringify(this.payload())) return;
@@ -431,7 +444,14 @@ export class ApiProviderEndpointDialogState {
 		this.error = null;
 		this.testMessage = null;
 		try {
-			const result = await testApiProvider(this.payload(), catalog.executorId);
+			const input = this.payload();
+			if (input.endpoint.apiKey) {
+				delete input.apiProviderId;
+				delete input.endpointId;
+				delete input.revision;
+				delete input.endpoint.id;
+			}
+			const result = await testApiProvider(input, catalog.executorId);
 			if (!this.#isCurrent(catalog, version) || draft !== JSON.stringify(this.payload())) return;
 			if (!result.success) {
 				this.error = result.error || m.settings_api_provider_dialog_test_failed();

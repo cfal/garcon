@@ -200,12 +200,13 @@ impl OpenCodeModelDiscovery {
         let result = self
             .options
             .endpoint
-            .with_client_lease(
+            .acquire_lease(
                 |client| {
                     generation.set(self.instance_generation());
                     self.discover(client)
                 },
                 None,
+                crate::endpoint_coordinator::Acquisition::Discovery,
             )
             .await;
         let generation = generation.get().or_else(|| self.instance_generation());

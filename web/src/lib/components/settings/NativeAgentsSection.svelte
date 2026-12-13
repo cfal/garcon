@@ -1,9 +1,7 @@
-<script lang="ts" module>
-	export const NATIVE_AGENT_IDS = ['claude', 'codex', 'antigravity'] as const;
-</script>
-
 <script lang="ts">
+	import { NATIVE_AGENT_IDS, type ProxyAgentId } from '$shared/provider-proxy';
 	import { nativeSourceLabelFor } from '$lib/agents/agent-labels';
+	import type { ProxyTarget } from './ProviderProxyDialog.svelte';
 	import AgentCard from './AgentCard.svelte';
 	import type { SettingsAuthState } from './settings-auth-state.svelte.js';
 
@@ -12,7 +10,11 @@
 		'authFor' | 'readinessFor' | 'deviceAuthFor' | 'isLoginPending' | 'handleLogin' | 'completeLogin'
 	>;
 
-	let { settingsAuth }: { settingsAuth: NativeAgentsAuth } = $props();
+	let { settingsAuth, proxyFor, offline = false }: {
+		settingsAuth: NativeAgentsAuth;
+		proxyFor?: (agent: ProxyAgentId, name: string) => ProxyTarget | null;
+		offline?: boolean;
+	} = $props();
 
 	let openByAgent = $state<Record<string, boolean>>({});
 </script>
@@ -20,6 +22,8 @@
 {#each NATIVE_AGENT_IDS as agentId (agentId)}
 	<AgentCard
 		{agentId}
+		{offline}
+		proxy={proxyFor?.(agentId, nativeSourceLabelFor(agentId))}
 		agentName={nativeSourceLabelFor(agentId)}
 		auth={settingsAuth.authFor(agentId)}
 		readiness={settingsAuth.readinessFor(agentId)}

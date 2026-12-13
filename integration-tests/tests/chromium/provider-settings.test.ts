@@ -2,17 +2,23 @@ import { expect, test } from 'bun:test';
 import { expect as browserExpect } from 'playwright/test';
 import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
-import type { ApiProviderManagement } from '../../../contract/api-providers.js';
+import { NATIVE_AGENT_IDS, OTHER_AGENT_IDS } from '../../../contract/provider-proxy.js';
+import type { ProviderEditorSnapshot } from '../../../contract/api-providers.js';
 import { withChromiumFixture } from '../../support/chromium-fixture.js';
 
 test.each(['remote-controller-dials', 'remote-executor-dials'] as const)('provider access is a saved draft with responsive switches and executor pills (%s)', async (executionBackend) => {
-  await withChromiumFixture(`provider-settings-${executionBackend}`, async ({ page, context, integration, assertNoBrowserErrors }, phase) => {
+  await withChromiumFixture(`provider-settings-${executionBackend}`, async ({ page, context, integration, assertNoBrowserErrors, withExpectedConsoleErrors }, phase) => {
     const { client, directAgents } = integration;
     const profileId = directAgents.openAi.provider.providerId;
     const workerLabel = 'Production build and review execution host';
     await client.patch(`/api/v1/executors/${client.executorId}`, { label: workerLabel });
     const offline = await client.post<{ id: string }>('/api/v1/executors', { label: 'Offline worker', direction: 'executor-connects' });
-    const savedAccess = async () => (await client.get<ApiProviderManagement>('/api/v1/api-providers')).assignments.assignments;
+    const savedAccess = async () => (await client.get<ProviderEditorSnapshot>('/api/v1/api-providers')).assignments.assignments;
+    for (const agentId of [...NATIVE_AGENT_IDS, ...OTHER_AGENT_IDS]) {
+      await client.put('/api/v1/agent-proxies?executorId=local', {
+        agentId, expected: { mode: 'inherit' }, proxy: { mode: 'inherit' },
+      });
+    }
     let saves = 0;
     page.on('request', (request) => {
       if (new URL(request.url()).pathname === '/api/v1/api-providers' && ['POST', 'PUT'].includes(request.method())) saves++;
@@ -71,6 +77,58 @@ test.each(['remote-controller-dials', 'remote-executor-dials'] as const)('provid
       await page.screenshot({ path: join(artifacts, `provider-list-${executionBackend}-${width}.png`) });
     }
     await cdp.detach();
+    await page.setViewportSize({ width: 1440, height: 900 });
+    phase('edit the shared proxy draft without saving the profile');
+    await row.getByRole('button', { name: 'Edit Integration Fake OpenAI', exact: true }).click();
+    await editor.getByRole('button', { name: 'Proxy · Inherit' }).click();
+    const proxy = page.getByRole('dialog', { name: 'Proxy settings', exact: true });
+    await browserExpect(proxy).toContainText(workerLabel);
+    await proxy.getByLabel('Mode', { exact: true }).click();
+    await page.getByRole('option', { name: 'Custom', exact: true }).click();
+    await browserExpect(proxy.getByLabel('Bypass (NO_PROXY)')).toHaveValue('localhost,127.0.0.1');
+    await proxy.getByLabel('Proxy for HTTP destinations').fill('http://proxy.invalid:3128');
+    await proxy.getByLabel('Proxy for HTTP destinations').press('Enter');
+    await browserExpect(editor.getByRole('button', { name: 'Proxy · Custom' })).toBeVisible();
+    await editor.getByRole('button', { name: 'Cancel', exact: true }).click();
+    expect(saves).toBe(1);
+    await browserExpect(row.getByRole('button', { name: 'Proxy · Inherit' })).toBeVisible();
+
+    phase('save a shared proxy without changing executor access');
+    await row.getByRole('button', { name: 'Proxy · Inherit' }).click();
+    await browserExpect(proxy).toContainText('Offline worker');
+    await proxy.getByLabel('Mode', { exact: true }).click();
+    await page.getByRole('option', { name: 'Direct', exact: true }).click();
+    await proxy.getByRole('button', { name: 'Save', exact: true }).click();
+    await browserExpect(row.getByRole('button', { name: 'Proxy · Direct' })).toBeVisible();
+    await browserExpect(row.locator('[data-slot="api-provider-executor"]')).toHaveCount(3);
+
+    phase('reject stale offline edits across browser tabs');
+    const offlineSection = settings.getByRole('region', { name: 'Offline worker', exact: true });
+    await offlineSection.getByRole('button', { name: 'Proxy · Inherit' }).first().click();
+    const second = await context.newPage();
+    try {
+      await second.goto(integration.garcon.baseUrl);
+      await second.getByRole('button', { name: 'More actions', exact: true }).click();
+      await second.getByRole('menuitem', { name: 'Settings', exact: true }).click();
+      await second.getByRole('tab', { name: 'Providers', exact: true }).click();
+      const remote = second.getByRole('region', { name: 'Offline worker', exact: true });
+      await remote.getByRole('button', { name: 'Proxy · Inherit' }).first().click();
+      const otherProxy = second.getByRole('dialog', { name: 'Proxy settings', exact: true });
+      await otherProxy.getByLabel('Mode', { exact: true }).click();
+      await second.getByRole('option', { name: 'Direct', exact: true }).click();
+      await otherProxy.getByRole('button', { name: 'Save', exact: true }).click();
+      await browserExpect(remote.getByRole('button', { name: 'Proxy · Direct' })).toBeVisible();
+    } finally {
+      await second.close();
+    }
+    await withExpectedConsoleErrors(['Failed to load resource: the server responded with a status of 409 (Conflict)'], async () => {
+      await proxy.getByRole('button', { name: 'Save', exact: true }).click();
+      await browserExpect(proxy.getByRole('alert')).toContainText('Settings changed elsewhere');
+    });
+    await proxy.getByRole('button', { name: 'Cancel', exact: true }).click();
+    await browserExpect(offlineSection.getByRole('button', { name: 'Proxy · Direct' })).toBeVisible();
+    await browserExpect(settings.getByRole('region', { name: 'Local', exact: true })
+      .getByRole('button', { name: 'Proxy · Inherit' })).toHaveCount(3);
     assertNoBrowserErrors();
   }, undefined, { executionBackend });
 }, 120_000);

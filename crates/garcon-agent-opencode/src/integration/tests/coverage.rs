@@ -129,7 +129,8 @@ async fn cancels_native_history_lease_acquisition_without_cancelling_shared_star
             let (release, held) = oneshot::channel::<Rc<OpenCodeInstance>>();
             let pair = Cell::new(Some((started, held)));
             let runtime = OpenCodeRuntime::new(OpenCodeRuntimeOptions {
-                create_instance: Some(Rc::new(move |signal| {
+                create_instance: Some(Rc::new(move |launch| {
+                    let signal = launch.signal;
                     let (started, held) = pair.take().unwrap();
                     async move {
                         assert!(started.send(signal).is_ok());
@@ -173,6 +174,7 @@ async fn cancels_native_history_lease_acquisition_without_cancelling_shared_star
             assert!(
                 release
                     .send(Rc::new(OpenCodeInstance {
+                        applied_proxy: Default::default(),
                         client: client.clone(),
                         base_url: None,
                         server: Some(OpenCodeServer {

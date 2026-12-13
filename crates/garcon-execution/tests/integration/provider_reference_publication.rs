@@ -97,6 +97,7 @@ impl Fixture {
             .unwrap();
         let provider = store
             .create_api_provider(CreateApiProviderInput {
+                proxy: Default::default(),
                 template_id: ApiProviderTemplateId::Custom,
                 label: "Synthetic".into(),
                 protocol: ApiProtocol::OpenAiCompatible,

@@ -9,6 +9,7 @@ use futures::{
     FutureExt,
     future::{LocalBoxFuture, Shared},
 };
+use garcon_agents_common::execution::provider_proxy::launch_proxy;
 use garcon_agents_common::execution::runtime_events::{
     AgentRuntimeEvent, AgentRuntimeOperation, ProviderRunOutcome,
 };
@@ -18,6 +19,7 @@ use garcon_base::{
     event_loop::spawn_started,
     panic_containment::{contain_sync, defer, test_fault},
 };
+use garcon_contract::provider_proxy::ProviderProxyPolicy;
 use garcon_interface::abort_signal::AbortSignal;
 use garcon_interface::{
     host::AgentLogger,
@@ -36,8 +38,8 @@ use tokio_util::task::TaskTracker;
 use self::state::{Cooldown, RuntimeLifecycle, RuntimeState, ServerState};
 use super::{
     endpoint_coordinator::{
-        OpenCodeEndpointCoordinator, OpenCodeEndpointCoordinatorOptions, OpenCodeEndpointRequest,
-        OpenCodeRequestControl, OpenCodeRequestTimeout,
+        Acquisition, OpenCodeEndpointCoordinator, OpenCodeEndpointCoordinatorOptions,
+        OpenCodeEndpointRequest, OpenCodeRequestControl, OpenCodeRequestTimeout,
     },
     global_event_listener::{OpenCodeGlobalEventListener, OpenCodeGlobalEventListenerOptions},
     idle_lifecycle::{OpenCodeIdleLifecycle, OpenCodeIdleLifecycleOptions},
@@ -152,10 +154,15 @@ impl OpenCodeRuntime {
                 }),
                 ensure_unlocked: Rc::new({
                     let weak = weak.clone();
-                    move || {
+                    move |acquisition| {
                         let runtime = weak.upgrade();
-                        async move { runtime.ok_or_else(closed)?.ensure_unlocked().await }
-                            .boxed_local()
+                        async move {
+                            runtime
+                                .ok_or_else(closed)?
+                                .ensure_unlocked(acquisition)
+                                .await
+                        }
+                        .boxed_local()
                     }
                 }),
                 logger: logger.clone(),
@@ -667,14 +674,84 @@ impl OpenCodeRuntime {
         self.reject_all_waiters(failure);
     }
 
-    async fn ensure(self: &Rc<Self>) -> ExecutorResult<Rc<OpenCodeInstance>> {
+    async fn ensure(
+        self: &Rc<Self>,
+        acquisition: Acquisition,
+    ) -> ExecutorResult<Rc<OpenCodeInstance>> {
         let runtime = self.clone();
         self.endpoint
-            .run_transition(move || async move { runtime.ensure_unlocked().await })
+            .run_transition(move || async move { runtime.ensure_unlocked(acquisition).await })
             .await
     }
 
-    async fn ensure_unlocked(self: &Rc<Self>) -> ExecutorResult<Rc<OpenCodeInstance>> {
+    async fn refresh_proxy(
+        &self,
+        acquisition: Acquisition,
+    ) -> ExecutorResult<Option<ProviderProxyPolicy>> {
+        if self.is_shutting_down() {
+            return Err(closed());
+        }
+        let (admissions, signal) = match acquisition {
+            Acquisition::Control => return Ok(None),
+            Acquisition::Discovery => (0, None),
+            Acquisition::Query(signal) => (0, Some(signal)),
+            Acquisition::Turn(signal) => (1, Some(signal)),
+        };
+        if let Some(signal) = &signal {
+            signal.throw_if_aborted()?;
+        }
+        let Some(instance) = self.instance() else {
+            return Ok(None);
+        };
+        if !self.idle.can_retire_instance(self, admissions) {
+            return Ok(None);
+        }
+        let generation = self.generation();
+        let reader = self.options.proxy.clone();
+        let timeout = if signal.is_none() {
+            self.options.model_discovery_timeout
+        } else {
+            self.options.startup_timeout
+        };
+        let resolved = with_abortable_timeout(
+            move |signal| async move { launch_proxy(None, reader.as_ref(), signal.token()).await },
+            Some(timeout),
+            "OpenCode proxy lookup",
+            signal.as_ref(),
+        )
+        .await;
+        if self.is_shutting_down() {
+            return Err(closed());
+        }
+        if let Some(signal) = &signal {
+            signal.throw_if_aborted()?;
+        }
+        if generation != self.generation() || self.assert_instance_current(&instance).is_err() {
+            return Ok(None);
+        }
+        if let Some(outcome) = instance
+            .server
+            .as_ref()
+            .and_then(|server| server.termination.clone())
+            .and_then(FutureExt::now_or_never)
+        {
+            self.handle_server_termination(&instance, outcome);
+            return Ok(None);
+        }
+        let proxy = resolved?;
+        if proxy == instance.applied_proxy || !self.idle.can_retire_instance(self, admissions) {
+            return Ok(None);
+        }
+        self.models.invalidate();
+        self.close_instance();
+        Ok(Some(proxy))
+    }
+
+    async fn ensure_unlocked(
+        self: &Rc<Self>,
+        acquisition: Acquisition,
+    ) -> ExecutorResult<Rc<OpenCodeInstance>> {
+        let proxy = self.refresh_proxy(acquisition).await?;
         let pending = match &self.state.borrow().server {
             ServerState::Running(instance) => return Ok(instance.clone()),
             ServerState::Starting { startup, .. } => Some(startup.clone()),
@@ -709,7 +786,7 @@ impl OpenCodeRuntime {
         let runtime = self.clone();
         spawn_local(async move {
             test_fault::maybe_panic("opencode.startup");
-            let result = runtime.start_instance(&signal).await;
+            let result = runtime.start_instance(&signal, proxy).await;
             if let Err(failure) = &result {
                 let reason = failure.to_string();
                 if runtime.mark_temporarily_unavailable(reason.clone(), None) {
@@ -728,6 +805,7 @@ impl OpenCodeRuntime {
     async fn start_instance(
         self: &Rc<Self>,
         signal: &AbortSignal,
+        proxy: Option<ProviderProxyPolicy>,
     ) -> ExecutorResult<Rc<OpenCodeInstance>> {
         let available = !self.options.requires_executable || self.find_executable().await;
         if self.is_shutting_down() || signal.aborted() {
@@ -737,11 +815,35 @@ impl OpenCodeRuntime {
             return Err(error("Error", "opencode executable not found in $PATH"));
         }
         let factory = self.options.create_instance.clone();
+        let reader = self.options.proxy.clone();
+        let runtime = Rc::downgrade(self);
         let tracker = self.creations.clone();
         let instance = with_abortable_timeout(
             move |signal| {
                 let provider_signal = signal.clone();
-                tracker.track(move || factory(provider_signal), signal)
+                tracker.track(
+                    move || async move {
+                        let policy = match proxy {
+                            Some(value) => value,
+                            None => {
+                                launch_proxy(None, reader.as_ref(), provider_signal.token()).await?
+                            }
+                        };
+                        provider_signal.throw_if_aborted()?;
+                        if runtime
+                            .upgrade()
+                            .is_none_or(|runtime| runtime.is_shutting_down())
+                        {
+                            return Err(closed());
+                        }
+                        factory(crate::runtime_options::OpenCodeLaunch {
+                            signal: provider_signal,
+                            proxy: policy,
+                        })
+                        .await
+                    },
+                    signal,
+                )
             },
             Some(self.options.startup_timeout),
             "OpenCode startup",
@@ -773,7 +875,7 @@ impl OpenCodeRuntime {
 
     pub async fn get_client(self: &Rc<Self>) -> ExecutorResult<Rc<dyn OpenCodeClient>> {
         self.assert_available().await?;
-        Ok(self.ensure().await?.client.clone())
+        Ok(self.ensure(Acquisition::Control).await?.client.clone())
     }
 
     pub fn get_client_if_initialized(&self) -> Option<Rc<dyn OpenCodeClient>> {

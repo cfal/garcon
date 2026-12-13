@@ -1,5 +1,7 @@
 <script lang="ts">
 	import { Button } from '$lib/components/ui/button';
+	import ProviderProxyDialog, { type ProxyTarget } from './ProviderProxyDialog.svelte';
+	import { updateApiProvider } from '$lib/api/api-providers';
 	import PencilIcon from '@lucide/svelte/icons/pencil';
 	import CopyIcon from '@lucide/svelte/icons/copy';
 	import TrashIcon from '@lucide/svelte/icons/trash';
@@ -7,7 +9,7 @@
 	import { getApiProviders, getExecutors } from '$lib/context';
 	import * as m from '$lib/paraglide/messages.js';
 	import type {
-		ApiProviderCatalogEntry,
+		ProviderEditorProfile,
 		ApiProviderEndpointCatalogEntry,
 	} from '$shared/api-providers';
 
@@ -17,7 +19,7 @@
 		onEdit,
 		onDuplicate,
 	}: {
-		profile: ApiProviderCatalogEntry;
+		profile: ProviderEditorProfile;
 		endpoint: ApiProviderEndpointCatalogEntry;
 		onEdit: () => void;
 		onDuplicate: () => void;
@@ -31,6 +33,22 @@
 			label: executors.get(id)?.label ?? id,
 		})),
 	);
+
+	function proxyTarget({ id, label, proxy, revision }: ProviderEditorProfile): ProxyTarget {
+		return {
+			label: [label, ...assignedExecutors.map(entry => entry.label)].join(' · '),
+			policy: proxy,
+			kind: 'profile',
+			async save(policy) {
+				try {
+					await updateApiProvider(id, { revision, proxy: policy });
+				} finally {
+					providers.invalidate();
+					await providers.refresh();
+				}
+			},
+		};
+	}
 </script>
 
 <div data-api-provider-id={profile.id} class="rounded-lg border border-border px-4 py-3">
@@ -72,6 +90,7 @@
 		</div>
 	</div>
 	<div class="mt-3 flex min-w-0 flex-wrap gap-1.5">
+		<ProviderProxyDialog target={proxyTarget(profile)} />
 		{#each assignedExecutors as executor (executor.id)}
 			<ExecutorPill label={executor.label} data-slot="api-provider-executor" />
 		{:else}

@@ -37,6 +37,8 @@ test('a moved file is unchanged unless its content changed', () => {
   expect(parseTreeChanges(`:000000 100644 ${'0'.repeat(40)} ${'a'.repeat(40)} A\0new file.rs\0`))
     .toEqual([{ path: 'new file.rs', before: null, after: 'a'.repeat(40) }]);
   expect(requiresProtocolReview('crates/garcon-link/src/rpc.rs')).toBe(true);
+  expect(requiresProtocolReview('contract/provider-proxy.ts')).toBe(true);
+  expect(requiresProtocolReview('crates/garcon-contract/src/provider_proxy.rs')).toBe(true);
   expect(requiresProtocolReview('legacy/server/remote/transport/rpc.ts')).toBe(true);
   expect(requiresProtocolReview('crates/garcon-link/src/lib.rs')).toBe(false);
   expect(requiresProtocolReview('crates/garcon-contract/src/git/review.rs')).toBe(true);

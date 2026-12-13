@@ -11,7 +11,9 @@ use garcon_interface::{
     resources::{ExecutorCallOptions, ExecutorResult},
 };
 use garcon_js::{number_to_string, trim};
-use garcon_outbound::provider_http::{Method, header, read_json_response, send, sensitive_header};
+use garcon_outbound::provider_http::{
+    Method, header, read_json_response, send_with_proxy, sensitive_header,
+};
 use serde_json::Value;
 use url::Url;
 
@@ -58,8 +60,13 @@ fn key(request: &ApiProviderDiscoveryRequest) -> Option<&str> {
     request.api_key.as_deref().filter(|key| !key.is_empty())
 }
 
-async fn get_json(url: &str, headers: header::HeaderMap, label: &str) -> ExecutorResult<Value> {
-    let response = send(Method::GET, url, headers, None).await?;
+async fn get_json(
+    proxy: &garcon_contract::provider_proxy::ProviderProxyPolicy,
+    url: &str,
+    headers: header::HeaderMap,
+    label: &str,
+) -> ExecutorResult<Value> {
+    let response = send_with_proxy(proxy, Method::GET, url, headers, None).await?;
     if !response.status().is_success() {
         return Err(format!("{label} failed with HTTP {}.", response.status().as_u16()).into());
     }
@@ -96,7 +103,13 @@ async fn anthropic_models(
         if let Some(cursor) = &cursor {
             url.query_pairs_mut().append_pair("after_id", cursor);
         }
-        let body = get_json(url.as_str(), headers.clone(), "Model discovery").await?;
+        let body = get_json(
+            &request.proxy,
+            url.as_str(),
+            headers.clone(),
+            "Model discovery",
+        )
+        .await?;
         if body.is_null() {
             return Err("null is not an object (evaluating 'body.data')".into());
         }
@@ -146,6 +159,7 @@ async fn discover(request: ApiProviderDiscoveryRequest) -> ExecutorResult<Vec<Ag
             let url = format!("{}/api/tags", base.strip_suffix("/v1").unwrap_or(base));
             let url = Url::parse(&url).map_err(|_| "fetch() URL is invalid")?;
             let body = get_json(
+                &request.proxy,
                 url.as_str(),
                 header::HeaderMap::new(),
                 "Ollama model discovery",
@@ -191,7 +205,13 @@ async fn discover(request: ApiProviderDiscoveryRequest) -> ExecutorResult<Vec<Ag
                 );
             }
             Ok(open_ai_models(
-                &get_json(&format!("{base}/{suffix}"), headers, "Model discovery").await?,
+                &get_json(
+                    &request.proxy,
+                    &format!("{base}/{suffix}"),
+                    headers,
+                    "Model discovery",
+                )
+                .await?,
             ))
         }
     }

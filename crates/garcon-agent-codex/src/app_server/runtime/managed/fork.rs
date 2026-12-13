@@ -25,6 +25,8 @@ impl CodexAppServerRuntime {
         &self,
         source: ThreadForkSource,
         env: Option<IndexMap<String, String>>,
+        endpoint: Option<garcon_contract::agent_execution::AgentEndpointSelection>,
+        signal: tokio_util::sync::CancellationToken,
     ) -> ExecutorResult<Option<CodexStartedSession>> {
         if source.agent_session_id.is_empty() {
             return Ok(None);
@@ -34,10 +36,19 @@ impl CodexAppServerRuntime {
             runtime
                 .wait_for_closing_thread(&source.agent_session_id, None)
                 .await?;
+            let proxy = garcon_agents_common::execution::provider_proxy::launch_proxy(
+                endpoint.as_ref(),
+                runtime.0.proxy.as_ref(),
+                &signal,
+            )
+            .await?;
+            crate::history_profile::check_aborted(&signal)?;
+            runtime.assert_thread_exited(&source.agent_session_id)?;
             let (client, events) = runtime.new_client(
                 env.as_ref(),
                 source.codex_config.as_ref(),
                 Some(&source.agent_session_id),
+                proxy,
             )?;
             let forked = async {
                 events.release()?;

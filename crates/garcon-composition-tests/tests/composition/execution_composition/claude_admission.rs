@@ -145,6 +145,7 @@ async fn cancelled_receipt(cause: &str, undelivered_read: bool) -> Value {
             thinking_mode: ThinkingMode::None,
             settings: integration.settings.defaults().unwrap(),
             endpoint: Some(AgentEndpointSelection {
+                proxy: Default::default(),
                 api_provider_id: "synthetic-provider".into(),
                 endpoint_id: "synthetic-endpoint".into(),
                 provider_label: "Synthetic".into(),
