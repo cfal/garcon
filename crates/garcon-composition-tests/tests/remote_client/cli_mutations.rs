@@ -190,7 +190,7 @@ async fn assert_title(client: &GarconClient, stores: &Stores) {
     let title = "\u{1f600}".repeat(CHAT_TITLE_MAX_BYTES / 4);
     let request = |title| UpdateChatTitleRequest {
         chat_id: CHAT.into(),
-        title,
+        title: format!(" {title} "),
     };
     let accepted = client
         .update_chat_title(&request(title.clone()), None)
@@ -207,6 +207,21 @@ async fn assert_title(client: &GarconClient, stores: &Stores) {
     };
     assert_eq!(error.status, 400);
     assert_eq!(error.error_code.as_deref(), Some("VALIDATION_FAILED"));
+    let missing = client
+        .update_chat_title(
+            &UpdateChatTitleRequest {
+                chat_id: "not-a-registry-id".into(),
+                title: "Never stored".into(),
+            },
+            None,
+        )
+        .await
+        .unwrap_err();
+    let GarconClientError::Http(missing) = missing else {
+        panic!("{missing}");
+    };
+    assert_eq!(missing.status, 404);
+    assert_eq!(missing.error_code.as_deref(), Some("SESSION_NOT_FOUND"));
     assert_eq!(
         stores.read("project-settings.json").await["chatNames"][CHAT],
         title

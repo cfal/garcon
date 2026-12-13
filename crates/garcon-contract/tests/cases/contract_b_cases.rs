@@ -2609,11 +2609,6 @@ fn chat_title_contracts_recordings() {
                 required_text(function, args.first())?,
                 required_text(function, args.get(1))?,
             )),
-            "parseUpdateChatTitleRequest" => {
-                json!(parse_update_chat_title_request(
-                    unknown(function, args.first())?.as_ref()
-                ))
-            }
             "parseUpdateChatTitleResponse" => confirmed_response::<UpdateChatTitleResponse>(
                 function,
                 unknown(function, args.first())?.as_ref(),
