@@ -1,6 +1,7 @@
 use garcon_js::{trim, utf16};
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
+
+use crate::trimmed_string::NonEmptyTrimmedString;
 
 pub const CHAT_TITLE_MAX_BYTES: usize = 4 * 1024;
 
@@ -17,11 +18,45 @@ pub fn fit_derived_chat_title(title: &str, suffix: &str) -> String {
     result
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", from = "UpdateChatTitleBody")]
 pub struct UpdateChatTitleRequest {
     pub chat_id: String,
     pub title: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct UpdateChatTitleBody {
+    chat_id: NonEmptyTrimmedString,
+    title: BoundedTitle,
+}
+
+#[derive(Deserialize)]
+#[serde(try_from = "NonEmptyTrimmedString")]
+struct BoundedTitle(NonEmptyTrimmedString);
+
+const TITLE_TOO_LONG: &str = "expected a title within the 4096-byte limit";
+
+impl TryFrom<NonEmptyTrimmedString> for BoundedTitle {
+    type Error = &'static str;
+
+    fn try_from(title: NonEmptyTrimmedString) -> Result<Self, Self::Error> {
+        if is_chat_title_within_limit(title.as_str()) {
+            Ok(Self(title))
+        } else {
+            Err(TITLE_TOO_LONG)
+        }
+    }
+}
+
+impl From<UpdateChatTitleBody> for UpdateChatTitleRequest {
+    fn from(body: UpdateChatTitleBody) -> Self {
+        Self {
+            chat_id: body.chat_id.into_string(),
+            title: body.title.0.into_string(),
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -43,52 +78,10 @@ fn is_canonical(text: &str) -> bool {
     !text.is_empty() && trim(text) == text
 }
 
-pub fn parse_update_chat_title_request(value: &Value) -> Option<UpdateChatTitleRequest> {
-    let record = value.as_object()?;
-    if !record
-        .keys()
-        .all(|key| matches!(key.as_str(), "chatId" | "title"))
-    {
-        return None;
-    }
-    let chat_id = trim(record.get("chatId")?.as_str()?);
-    let title = trim(record.get("title")?.as_str()?);
-    if chat_id.is_empty() || title.is_empty() || !is_chat_title_within_limit(title) {
-        return None;
-    }
-    Some(UpdateChatTitleRequest {
-        chat_id: chat_id.to_owned(),
-        title: title.to_owned(),
-    })
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use serde_json::json;
-
-    #[test]
-    fn chat_title_writes_enforce_a_utf_8_byte_bound_after_trimming() {
-        for title in [
-            "a".repeat(CHAT_TITLE_MAX_BYTES),
-            "\u{1f600}".repeat(CHAT_TITLE_MAX_BYTES / 4),
-        ] {
-            let request = json!({"chatId":"synthetic","title":format!(" {title} ")});
-            assert_eq!(
-                parse_update_chat_title_request(&request),
-                Some(UpdateChatTitleRequest {
-                    chat_id: "synthetic".to_owned(),
-                    title: title.clone()
-                })
-            );
-            let request = json!({"chatId":"synthetic","title":format!("{title}x")});
-            assert_eq!(parse_update_chat_title_request(&request), None);
-        }
-        assert_eq!(
-            parse_update_chat_title_request(&json!({"chatId":"synthetic","title":" "})),
-            None
-        );
-    }
 
     #[test]
     fn derived_titles_reserve_suffix_bytes_without_splitting_unicode_characters() {
@@ -105,28 +98,10 @@ mod tests {
     }
 
     #[test]
-    fn normalizes_title_requests_and_validates_canonical_responses() {
-        assert_eq!(
-            json!(parse_update_chat_title_request(
-                &json!({"chatId":" chat-a ","title":" New title "})
-            )),
-            json!({"chatId":"chat-a","title":"New title"})
-        );
+    fn validates_canonical_title_responses() {
         let response =
             json!({"success":true,"chatId":"chat-a","title":"New title","changed":false});
         let decoded: UpdateChatTitleResponse = serde_json::from_value(response.clone()).unwrap();
         assert_eq!(json!(decoded), response);
-    }
-
-    #[test]
-    fn rejects_malformed_title_contracts() {
-        assert_eq!(
-            parse_update_chat_title_request(&json!({"chatId":"chat-a"})),
-            None
-        );
-        assert_eq!(
-            parse_update_chat_title_request(&json!({"chatId":"chat-a","title":" ","extra":true})),
-            None
-        );
     }
 }

@@ -160,7 +160,8 @@ async fn assert_invalid_session_name_request(body: Value) {
     )
     .await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
-    assert_eq!(body["error"], "Invalid chat title request");
+    assert_eq!(body["errorCode"], "VALIDATION_FAILED");
+    assert_eq!(body["retryable"], false);
     assert!(!root.path().join("project-settings.json").exists());
 }
 
