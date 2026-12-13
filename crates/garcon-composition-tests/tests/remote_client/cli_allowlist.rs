@@ -106,7 +106,7 @@ async fn every_rust_client_operation_is_forwarded_and_nothing_else_is_allowliste
                 "Rust client methods exercised"
             );
             let seen: BTreeSet<_> = routes.0.take().into_iter().collect();
-            assert_eq!(seen, CLI_OPERATIONS.iter().map(|(name, _)| *name).collect());
+            assert_eq!(seen, CLI_OPERATIONS.iter().map(|operation| operation.as_str()).collect());
         },
     )
     .await;

@@ -112,44 +112,7 @@ pub enum CliTargetCheck {
 }
 
 pub fn cli_target_check(operation: CliOperation) -> CliTargetCheck {
-    use CliTargetCheck::*;
-    match operation.as_str() {
-        "POST /api/v1/chats/catalog" | "POST /api/v1/chats/search-page" => ScopedPage,
-        "GET /api/v1/models"
-        | "GET /api/v1/chats/messages"
-        | "POST /api/v1/chats/read-window"
-        | "GET /api/v1/chats/snapshot"
-        | "GET /api/v1/chats/turn-receipt"
-        | "GET /api/v1/chats/export"
-        | "GET /api/v1/chats/handoff-artifact"
-        | "POST /api/v1/chats/lookup-native-session"
-        | "POST /api/v1/chats/start"
-        | "POST /api/v1/chats/run"
-        | "POST /api/v1/chats/fork"
-        | "POST /api/v1/chats/fork-run"
-        | "POST /api/v1/chats/steer"
-        | "POST /api/v1/chats/stop"
-        | "POST /api/v1/chats/permissions/decision"
-        | "GET /api/v1/chats/rows"
-        | "POST /api/v1/chats/rows"
-        | "PUT /api/v1/app/session-name"
-        | "PUT /api/v1/chats/pin"
-        | "PUT /api/v1/chats/archive"
-        | "GET /api/v1/chats/tags"
-        | "PUT /api/v1/chats/tags"
-        | "PUT /api/v1/chats/parent"
-        | "POST /api/v1/tickets/project-default" => Targeted,
-        "GET /api/v1/chats"
-        | "POST /api/v1/chats/search"
-        | "GET /api/v1/chats/search/status"
-        | "GET /api/v1/preambles"
-        | "GET /api/v1/scheduled-prompts"
-        | "POST /api/v1/scheduled-prompts"
-        | "PUT /api/v1/scheduled-prompts"
-        | "DELETE /api/v1/scheduled-prompts"
-        | "PUT /api/v1/scheduled-prompts/enabled" => Workspace,
-        _ => Unscoped,
-    }
+    operation.target_check
 }
 
 pub fn assert_cli_grants(
@@ -159,78 +122,20 @@ pub fn assert_cli_grants(
     use CliPermissionKey::*;
     let operation = request.operation.as_str();
     let body = request.body.as_value();
-    let required: &[CliPermissionKey] = match operation {
-        "GET /api/v1/chats" => &[ChatMetadata, Transcripts, WorkspaceRead],
-        "POST /api/v1/chats/catalog" => &[ChatMetadata],
-        "POST /api/v1/chats/search-page" => &[ChatMetadata, Transcripts],
-        "GET /api/v1/chats/snapshot" => &[ChatMetadata, Transcripts],
-        "GET /api/v1/chats/rows"
-        | "GET /api/v1/chats/messages"
-        | "POST /api/v1/chats/read-window"
-        | "GET /api/v1/chats/export"
-        | "GET /api/v1/chats/handoff-artifact" => &[Transcripts],
-        "POST /api/v1/chats/search" | "GET /api/v1/chats/search/status" => {
-            &[Transcripts, WorkspaceRead]
-        }
-        "GET /api/v1/executors"
-        | "GET /api/v1/models"
-        | "GET /api/v1/app/settings"
-        | "POST /api/v1/chats/lookup-native-session" => &[ChatMetadata],
-        "GET /api/v1/preambles" => &[ChatMetadata, WorkspaceRead],
-        "PUT /api/v1/app/session-name"
-        | "PUT /api/v1/chats/pin"
-        | "PUT /api/v1/chats/archive"
-        | "GET /api/v1/chats/tags"
-        | "PUT /api/v1/chats/tags"
-        | "PUT /api/v1/chats/parent" => &[ChatMetadata, Maintenance],
-        "GET /api/v1/chats/turn-receipt"
-        | "POST /api/v1/chats/steer"
-        | "POST /api/v1/chats/stop" => &[Control],
-        "POST /api/v1/chats/permissions/decision" => &[ProviderPermissions],
-        "POST /api/v1/chats/start" | "POST /api/v1/chats/run" => {
-            if body.get("handoff").is_some_and(is_truthy) {
-                &[Execution, Transcripts]
-            } else {
-                &[Execution]
-            }
-        }
-        "POST /api/v1/chats/fork" | "POST /api/v1/chats/fork-run" => &[Execution, Transcripts],
-        "POST /api/v1/chats/rows" => &[Control, Transcripts],
-        "GET /api/v1/tickets/bootstrap"
-        | "GET /api/v1/tickets"
-        | "GET /api/v1/tickets/detail"
-        | "GET /api/v1/tickets/history"
-        | "POST /api/v1/tickets/project-default" => &[ReadTickets],
-        "POST /api/v1/tickets/mutate" => &[ReadTickets, WriteTickets],
-        "GET /api/v1/scheduled-prompts" => &[ReadSchedules, WorkspaceRead, Transcripts],
-        "POST /api/v1/scheduled-prompts"
-        | "PUT /api/v1/scheduled-prompts"
-        | "DELETE /api/v1/scheduled-prompts"
-        | "PUT /api/v1/scheduled-prompts/enabled" => &[
-            ReadSchedules,
-            WriteSchedules,
-            WorkspaceRead,
-            Transcripts,
-            Execution,
-        ],
-        "POST /api/v1/chats/search/rebuild" | "PUT /api/v1/app/settings" => &[Maintenance],
-        "POST /api/v1/executors"
-        | "PATCH /api/v1/executors/:executorId"
-        | "DELETE /api/v1/executors/:executorId"
-        | "GET /api/v1/executors/:executorId/connection"
-        | "GET /api/v1/api-provider-assignments"
-        | "PUT /api/v1/api-provider-assignments"
-        | "DELETE /api/v1/api-provider-assignments" => {
-            if permissions.allows_management {
-                return Ok(());
-            }
-            return Err(denied(
-                "Executor management is not enabled for this executor",
-            ));
-        }
-        _ => return Err(denied("CLI operation is not classified")),
-    };
-    if !required.iter().all(|key| permissions.allows(*key)) {
+    if request.operation.policy().management {
+        return assert_cli_management(permissions);
+    }
+    if !request
+        .operation
+        .grants
+        .iter()
+        .all(|key| permissions.allows(*key))
+        || (matches!(
+            operation,
+            "POST /api/v1/chats/start" | "POST /api/v1/chats/run"
+        ) && body.get("handoff").is_some_and(is_truthy)
+            && !permissions.allows(Transcripts))
+    {
         return Err(denied(
             "The executor's CLI grants do not allow this operation",
         ));
@@ -272,6 +177,15 @@ pub fn assert_cli_grants(
     }
 }
 
+pub fn assert_cli_management(permissions: &EffectiveCliPermissions) -> Result<(), DomainError> {
+    if permissions.allows_management {
+        return Ok(());
+    }
+    Err(denied(
+        "Executor management is not enabled for this executor",
+    ))
+}
+
 #[cfg(test)]
 mod grants_tests {
     use garcon_contract::script_permissions::{CliDefaults, CliPermissions};
@@ -306,8 +220,9 @@ mod grants_tests {
     fn full_classifies_every_registered_route_and_does_not_grant_management() {
         let full = CliPermissions::from_legacy(true).resolve(&CliDefaults::default(), false);
         let management = CliPermissions::from_legacy(true).resolve(&CliDefaults::default(), true);
-        for (operation, policy) in CLI_OPERATIONS {
-            let body = match *operation {
+        for spec in CLI_OPERATIONS {
+            let operation = spec.as_str();
+            let body = match operation {
                 "PUT /api/v1/app/settings" => {
                     json!({"features":{"transcriptSearch":{"enabled":true}}})
                 }
@@ -327,7 +242,7 @@ mod grants_tests {
             );
             assert_eq!(
                 assert_cli_grants(&request, &full).is_err(),
-                policy.management,
+                spec.policy().management,
                 "{operation}"
             );
         }
@@ -538,80 +453,106 @@ mod grants_tests {
     }
 }
 
-pub const CLI_OPERATIONS: &[(&str, CliPolicy)] = &[
-    ("GET /api/v1/scheduled-prompts", READ),
-    ("POST /api/v1/scheduled-prompts", WRITE),
-    ("PUT /api/v1/scheduled-prompts", WRITE),
-    ("DELETE /api/v1/scheduled-prompts", WRITE),
-    ("PUT /api/v1/scheduled-prompts/enabled", WRITE),
-    ("GET /api/v1/executors", READ),
-    ("POST /api/v1/executors", WRITE_MANAGEMENT),
-    ("PATCH /api/v1/executors/:executorId", WRITE_MANAGEMENT),
-    ("DELETE /api/v1/executors/:executorId", WRITE_MANAGEMENT),
-    (
-        "GET /api/v1/executors/:executorId/connection",
-        READ_MANAGEMENT,
-    ),
-    ("GET /api/v1/api-provider-assignments", READ_MANAGEMENT),
-    ("PUT /api/v1/api-provider-assignments", WRITE_MANAGEMENT),
-    ("DELETE /api/v1/api-provider-assignments", WRITE_MANAGEMENT),
-    ("GET /api/v1/models", READ),
-    ("GET /api/v1/app/settings", READ),
-    ("GET /api/v1/preambles", READ),
-    ("GET /api/v1/chats", READ),
-    ("POST /api/v1/chats/catalog", READ),
-    ("GET /api/v1/chats/messages", READ),
-    ("POST /api/v1/chats/read-window", READ),
-    ("GET /api/v1/chats/snapshot", READ),
-    ("GET /api/v1/chats/turn-receipt", READ_PRIMARY),
-    ("GET /api/v1/chats/export", DOCUMENT),
-    ("GET /api/v1/chats/handoff-artifact", DOCUMENT),
-    ("POST /api/v1/chats/lookup-native-session", READ),
-    ("POST /api/v1/chats/search", READ),
-    ("POST /api/v1/chats/search-page", READ),
-    ("GET /api/v1/chats/search/status", READ),
-    ("POST /api/v1/chats/search/rebuild", MAINTENANCE),
-    ("PUT /api/v1/app/settings", MAINTENANCE),
-    ("POST /api/v1/chats/start", WRITE),
-    ("POST /api/v1/chats/run", WRITE),
-    ("POST /api/v1/chats/fork", MAINTENANCE),
-    ("POST /api/v1/chats/fork-run", MAINTENANCE),
-    ("POST /api/v1/chats/steer", WRITE),
-    ("POST /api/v1/chats/stop", WRITE_PRIMARY),
-    ("POST /api/v1/chats/permissions/decision", WRITE_PRIMARY),
-    ("GET /api/v1/chats/rows", READ),
-    ("POST /api/v1/chats/rows", WRITE),
-    ("PUT /api/v1/app/session-name", WRITE),
-    ("PUT /api/v1/chats/pin", WRITE),
-    ("PUT /api/v1/chats/archive", WRITE),
-    ("GET /api/v1/chats/tags", READ),
-    ("PUT /api/v1/chats/tags", WRITE),
-    ("PUT /api/v1/chats/parent", WRITE),
-    ("GET /api/v1/tickets/bootstrap", READ),
-    ("GET /api/v1/tickets", READ),
-    ("GET /api/v1/tickets/detail", READ),
-    ("GET /api/v1/tickets/history", READ),
-    ("POST /api/v1/tickets/project-default", READ),
-    ("POST /api/v1/tickets/mutate", WRITE),
-];
+#[rustfmt::skip]
+pub const CLI_OPERATIONS: &[CliOperation] = {
+    use CliPermissionKey::*;
+    use CliTargetCheck::*;
+
+    const METADATA_WRITE: &[CliPermissionKey] = &[ChatMetadata, Maintenance];
+    const SCHEDULE_WRITE: &[CliPermissionKey] = &[ReadSchedules, WriteSchedules, WorkspaceRead, Transcripts, Execution];
+
+    &[
+        route("GET /api/v1/scheduled-prompts", READ, Workspace, &[ReadSchedules, WorkspaceRead, Transcripts]),
+        route("POST /api/v1/scheduled-prompts", WRITE, Workspace, SCHEDULE_WRITE),
+        route("PUT /api/v1/scheduled-prompts", WRITE, Workspace, SCHEDULE_WRITE),
+        route("DELETE /api/v1/scheduled-prompts", WRITE, Workspace, SCHEDULE_WRITE),
+        route("PUT /api/v1/scheduled-prompts/enabled", WRITE, Workspace, SCHEDULE_WRITE),
+        route("GET /api/v1/executors", READ, Unscoped, &[ChatMetadata]),
+        route("POST /api/v1/executors", WRITE_MANAGEMENT, Unscoped, &[]),
+        route("PATCH /api/v1/executors/:executorId", WRITE_MANAGEMENT, Unscoped, &[]),
+        route("DELETE /api/v1/executors/:executorId", WRITE_MANAGEMENT, Unscoped, &[]),
+        route("GET /api/v1/executors/:executorId/connection", READ_MANAGEMENT, Unscoped, &[]),
+        route("GET /api/v1/api-provider-assignments", READ_MANAGEMENT, Unscoped, &[]),
+        route("PUT /api/v1/api-provider-assignments", WRITE_MANAGEMENT, Unscoped, &[]),
+        route("DELETE /api/v1/api-provider-assignments", WRITE_MANAGEMENT, Unscoped, &[]),
+        route("GET /api/v1/models", READ, Targeted, &[ChatMetadata]),
+        route("GET /api/v1/app/settings", READ, Unscoped, &[ChatMetadata]),
+        route("GET /api/v1/preambles", READ, Workspace, &[ChatMetadata, WorkspaceRead]),
+        route("GET /api/v1/chats", READ, Workspace, &[ChatMetadata, Transcripts, WorkspaceRead]),
+        route("POST /api/v1/chats/catalog", READ, ScopedPage, &[ChatMetadata]),
+        route("GET /api/v1/chats/messages", READ, Targeted, &[Transcripts]),
+        route("POST /api/v1/chats/read-window", READ, Targeted, &[Transcripts]),
+        route("GET /api/v1/chats/snapshot", READ, Targeted, &[ChatMetadata, Transcripts]),
+        route("GET /api/v1/chats/turn-receipt", READ_PRIMARY, Targeted, &[Control]),
+        route("GET /api/v1/chats/export", DOCUMENT, Targeted, &[Transcripts]),
+        route("GET /api/v1/chats/handoff-artifact", DOCUMENT, Targeted, &[Transcripts]),
+        route("POST /api/v1/chats/lookup-native-session", READ, Targeted, &[ChatMetadata]),
+        route("POST /api/v1/chats/search", READ, Workspace, &[Transcripts, WorkspaceRead]),
+        route("POST /api/v1/chats/search-page", READ, ScopedPage, &[ChatMetadata, Transcripts]),
+        route("GET /api/v1/chats/search/status", READ, Workspace, &[Transcripts, WorkspaceRead]),
+        route("POST /api/v1/chats/search/rebuild", MAINTENANCE, Unscoped, &[Maintenance]),
+        route("PUT /api/v1/app/settings", MAINTENANCE, Unscoped, &[Maintenance]),
+        route("POST /api/v1/chats/start", WRITE, Targeted, &[Execution]),
+        route("POST /api/v1/chats/run", WRITE, Targeted, &[Execution]),
+        route("POST /api/v1/chats/fork", MAINTENANCE, Targeted, &[Execution, Transcripts]),
+        route("POST /api/v1/chats/fork-run", MAINTENANCE, Targeted, &[Execution, Transcripts]),
+        route("POST /api/v1/chats/steer", WRITE, Targeted, &[Control]),
+        route("POST /api/v1/chats/stop", WRITE_PRIMARY, Targeted, &[Control]),
+        route("POST /api/v1/chats/permissions/decision", WRITE_PRIMARY, Targeted, &[ProviderPermissions]),
+        route("GET /api/v1/chats/rows", READ, Targeted, &[Transcripts]),
+        route("POST /api/v1/chats/rows", WRITE, Targeted, &[Control, Transcripts]),
+        route("PUT /api/v1/app/session-name", WRITE, Targeted, METADATA_WRITE),
+        route("PUT /api/v1/chats/pin", WRITE, Targeted, METADATA_WRITE),
+        route("PUT /api/v1/chats/archive", WRITE, Targeted, METADATA_WRITE),
+        route("GET /api/v1/chats/tags", READ, Targeted, METADATA_WRITE),
+        route("PUT /api/v1/chats/tags", WRITE, Targeted, METADATA_WRITE),
+        route("PUT /api/v1/chats/parent", WRITE, Targeted, METADATA_WRITE),
+        route("GET /api/v1/tickets/bootstrap", READ, Unscoped, &[ReadTickets]),
+        route("GET /api/v1/tickets", READ, Unscoped, &[ReadTickets]),
+        route("GET /api/v1/tickets/detail", READ, Unscoped, &[ReadTickets]),
+        route("GET /api/v1/tickets/history", READ, Unscoped, &[ReadTickets]),
+        route("POST /api/v1/tickets/project-default", READ, Targeted, &[ReadTickets]),
+        route("POST /api/v1/tickets/mutate", WRITE, Unscoped, &[ReadTickets, WriteTickets]),
+    ]
+};
 
 #[derive(Debug, Clone, Copy, Eq, PartialEq)]
-pub struct CliOperation(&'static str, CliPolicy);
+pub struct CliOperation {
+    name: &'static str,
+    policy: CliPolicy,
+    target_check: CliTargetCheck,
+    grants: &'static [CliPermissionKey],
+}
+
+const fn route(
+    name: &'static str,
+    policy: CliPolicy,
+    target_check: CliTargetCheck,
+    grants: &'static [CliPermissionKey],
+) -> CliOperation {
+    assert!(policy.management == grants.is_empty());
+    CliOperation {
+        name,
+        policy,
+        target_check,
+        grants,
+    }
+}
 
 impl CliOperation {
     pub fn parse(key: &str) -> Option<Self> {
         CLI_OPERATIONS
             .iter()
-            .find(|(name, _)| key == *name)
-            .map(|(name, policy)| Self(name, *policy))
+            .copied()
+            .find(|operation| operation.name == key)
     }
 
     pub fn as_str(self) -> &'static str {
-        self.0
+        self.name
     }
 
     pub fn policy(self) -> CliPolicy {
-        self.1
+        self.policy
     }
 }
 

@@ -310,7 +310,7 @@ Dispatch is concurrent and asynchronous. A start or catalog request can require 
 `CLI_OPERATIONS` in `crates/garcon-link/src/cli_protocol.rs` is the authoritative
 method/path registry. `crates/garcon-composition-tests/tests/remote_client/cli_allowlist.rs`
 checks it against the HTTP operations emitted by the client. Every entry declares
-its lane, mutation semantics, deadline, and management permission. Additions
+its lane, mutation semantics, deadline, target check, and required grants. Additions
 require explicit contract and authorization tests; a route prefix never grants
 access to all routes beneath it.
 
