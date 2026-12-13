@@ -2,7 +2,6 @@ use super::*;
 use std::{future::Future, path::PathBuf};
 
 use garcon_base::errors::error_metadata;
-use garcon_interface::host::AgentEnvironmentReader;
 use serde_json::{Value, json};
 use tokio::{fs, task::LocalSet, time::sleep};
 
@@ -26,12 +25,7 @@ impl Peer {
     }
 
     fn config(&self, method: &str, key: Option<&str>) -> AntigravityConfig {
-        struct Environment(IndexMap<&'static str, String>);
-        impl AgentEnvironmentReader for Environment {
-            fn get(&self, name: &str) -> ExecutorResult<Option<String>> {
-                Ok(self.0.get(name).cloned())
-            }
-        }
+        use garcon_test_doubles::TestEnvironment;
         let mut vars = IndexMap::from([
             (
                 "GARCON_ANTIGRAVITY_BINARY",
@@ -42,7 +36,7 @@ impl Peer {
         if let Some(key) = key {
             vars.insert("GEMINI_API_KEY", key.into());
         }
-        AntigravityConfig::new(Rc::new(Environment(vars)))
+        AntigravityConfig::new(Rc::new(TestEnvironment::new(vars)))
     }
 
     fn probes(&self, method: &str) -> AntigravityProbes {

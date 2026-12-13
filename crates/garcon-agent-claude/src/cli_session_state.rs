@@ -278,15 +278,9 @@ mod tests {
         steering::CLAUDE_STEER_IDLE_FENCE_TIMEOUT,
     };
 
-    use super::*;
+    use garcon_test_doubles::SilentLogger;
 
-    struct Logger;
-    impl AgentLogger for Logger {
-        fn debug(&self, _: &str, _: Option<&IndexMap<String, Opaque>>) {}
-        fn info(&self, _: &str, _: Option<&IndexMap<String, Opaque>>) {}
-        fn warn(&self, _: &str, _: Option<&IndexMap<String, Opaque>>) {}
-        fn error(&self, _: &str, _: Option<&IndexMap<String, Opaque>>) {}
-    }
+    use super::*;
 
     #[test]
     fn provider_idle_cannot_finish_an_outstanding_background_continuation_or_steer() {
@@ -308,7 +302,7 @@ mod tests {
         let input = turn.protocol.borrow().input_uuid.clone();
         let ended = Rc::new(RefCell::new(Vec::new()));
         let handlers = ClaudeProviderStateHandlers {
-            logger: Rc::new(Logger),
+            logger: Rc::new(SilentLogger),
             finish: Rc::new({
                 let ended = ended.clone();
                 move |_| ended.borrow_mut().push("finish".to_owned())

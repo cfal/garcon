@@ -6,24 +6,13 @@ use garcon_contract::{
     chat_modes::{PermissionMode, ThinkingMode},
     transcript_seed::CarriedContext,
 };
-use garcon_interface::{
-    execution::AgentExecutionAdmission, host::AgentEnvironmentReader,
-    transcript::AgentChatReference,
-};
-use garcon_test_doubles::conformance_host;
+use garcon_interface::{execution::AgentExecutionAdmission, transcript::AgentChatReference};
+use garcon_test_doubles::{TestEnvironment, conformance_host};
 use tokio::{sync::mpsc, task::LocalSet};
 use tokio_util::sync::CancellationToken;
 
 use super::*;
 use crate::config::create_claude_config;
-
-struct Environment(String);
-
-impl AgentEnvironmentReader for Environment {
-    fn get(&self, name: &str) -> ExecutorResult<Option<String>> {
-        Ok((name == "CLAUDE_CONFIG_DIR").then(|| self.0.clone()))
-    }
-}
 
 struct Admission(CancellationToken);
 
@@ -41,7 +30,7 @@ impl AgentExecutionAdmission for Admission {
 fn fixture(root: &std::path::Path) -> (ClaudeExecution, AgentRuntimeStartRequest) {
     let mut host = conformance_host("claude", root).unwrap();
     let config_home = root.join("config").to_string_lossy().into_owned();
-    host.environment = Rc::new(Environment(config_home));
+    host.environment = Rc::new(TestEnvironment::new([("CLAUDE_CONFIG_DIR", config_home)]));
     let config = create_claude_config(host.environment.clone());
     let logger = host.logger.clone();
     let runtime = ClaudeCli::with_executable_reader(

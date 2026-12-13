@@ -6,20 +6,13 @@ use garcon_agents_common::{
     lifecycle::process_exit_fence::DEFAULT_TIMINGS,
 };
 use garcon_contract::chat_modes::{PermissionMode, ThinkingMode};
-use garcon_interface::host::AgentEnvironmentReader;
 use garcon_js::ManualClock;
 use garcon_test_doubles::conformance_host;
 use tokio::{process::Command, task::LocalSet, time::timeout};
 
 use super::*;
 
-struct Binary(String);
-
-impl AgentEnvironmentReader for Binary {
-    fn get(&self, name: &str) -> ExecutorResult<Option<String>> {
-        Ok((name == "AMP_BINARY").then(|| self.0.clone()))
-    }
-}
+use garcon_test_doubles::TestEnvironment;
 
 fn make_runtime(path: &Path) -> AmpCliRuntime {
     let host = conformance_host("amp", path).unwrap();
@@ -31,9 +24,9 @@ fn make_runtime(path: &Path) -> AmpCliRuntime {
     )
     .unwrap();
     AmpCliRuntime::new(
-        AmpProtocol::new(Rc::new(crate::config::create_amp_config(Rc::new(Binary(
-            binary.to_str().unwrap().to_owned(),
-        ))))),
+        AmpProtocol::new(Rc::new(crate::config::create_amp_config(Rc::new(
+            TestEnvironment::new([("AMP_BINARY", binary.to_str().unwrap().to_owned())]),
+        )))),
         host.logger,
         Rc::new(ManualClock::new(0)),
         DEFAULT_TIMINGS,
@@ -305,8 +298,10 @@ async fn thread_creation_sweeps_a_grandchild_that_holds_its_output() {
         0o700,
     )
     .unwrap();
-    let config =
-        crate::config::create_amp_config(Rc::new(Binary(binary.to_str().unwrap().to_owned())));
+    let config = crate::config::create_amp_config(Rc::new(TestEnvironment::new([(
+        "AMP_BINARY",
+        binary.to_str().unwrap().to_owned(),
+    )])));
     let created = timeout(
         Duration::from_secs(10),
         create_thread(grandchild.directory().to_str().unwrap(), &config),

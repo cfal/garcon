@@ -1,4 +1,4 @@
-use std::{cell::RefCell, path::Path};
+use std::path::Path;
 
 use garcon_agent_factory::{
     history_loader::{
@@ -7,12 +7,10 @@ use garcon_agent_factory::{
     },
     paths::{get_factory_session_discovery_index_path, get_factory_sessions_root},
 };
-use garcon_interface::{
-    host::AgentLogger,
-    native_message_source::{get_native_message_revision_source, get_native_message_source},
+use garcon_interface::native_message_source::{
+    get_native_message_revision_source, get_native_message_source,
 };
-use garcon_js::json::Opaque;
-use indexmap::IndexMap;
+use garcon_test_doubles::RecordingLogger;
 use serde_json::json;
 use tokio::fs;
 
@@ -98,33 +96,6 @@ async fn normalizes_persisted_factory_session_messages_into_visible_canonical_me
     );
 }
 
-#[derive(Default)]
-struct Diagnostics(RefCell<Vec<String>>);
-
-impl Diagnostics {
-    fn record(&self, text: &str, fields: Option<&IndexMap<String, Opaque>>) {
-        self.0.borrow_mut().push(format!(
-            "{text} {}",
-            serde_json::to_string(&fields).unwrap()
-        ));
-    }
-}
-
-impl AgentLogger for Diagnostics {
-    fn debug(&self, text: &str, fields: Option<&IndexMap<String, Opaque>>) {
-        self.record(text, fields);
-    }
-    fn info(&self, text: &str, fields: Option<&IndexMap<String, Opaque>>) {
-        self.record(text, fields);
-    }
-    fn warn(&self, text: &str, fields: Option<&IndexMap<String, Opaque>>) {
-        self.record(text, fields);
-    }
-    fn error(&self, text: &str, fields: Option<&IndexMap<String, Opaque>>) {
-        self.record(text, fields);
-    }
-}
-
 #[tokio::test]
 async fn keeps_malformed_native_transcript_content_out_of_diagnostics() {
     let directory = tempfile::tempdir().unwrap();
@@ -136,18 +107,12 @@ async fn keeps_malformed_native_transcript_content_out_of_diagnostics() {
     fs::write(&file, format!("{{SYNTHETIC_SENTINEL\n{valid}\n"))
         .await
         .unwrap();
-    let diagnostics = Diagnostics::default();
+    let diagnostics = RecordingLogger::default();
     let rows = load_factory_chat_messages(file.to_str().unwrap(), Some(&diagnostics), false)
         .await
         .unwrap();
     assert_eq!(rows.len(), 1);
-    assert!(
-        diagnostics
-            .0
-            .borrow()
-            .iter()
-            .all(|line| !line.contains("SYNTHETIC_SENTINEL"))
-    );
+    assert!(!diagnostics.diagnostics().contains("SYNTHETIC_SENTINEL"));
 }
 
 #[tokio::test]

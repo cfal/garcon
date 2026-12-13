@@ -10,25 +10,18 @@ use garcon_interface::{
     errors::AgentIntegrationError,
     host::{
         AgentApiProviderReader, AgentEnvironmentReader, AgentHost, AgentLegacyDirectoryClaim,
-        AgentLogger, AgentResolveCredentialRequest, AgentResolvedCredential, AgentScopedStorage,
+        AgentResolveCredentialRequest, AgentResolvedCredential, AgentScopedStorage,
     },
     resources::ExecutorResult,
 };
-use garcon_js::{SystemClock, json::Opaque};
-use indexmap::IndexMap;
+use garcon_js::SystemClock;
+use garcon_test_doubles::SilentLogger;
 
 pub(crate) struct Host {
     root: String,
     pub environment: RefCell<Option<String>>,
     pub storage_root: RefCell<Option<PathBuf>>,
     pub storage_failure: Cell<bool>,
-}
-
-impl AgentLogger for Host {
-    fn debug(&self, _: &str, _: Option<&IndexMap<String, Opaque>>) {}
-    fn info(&self, _: &str, _: Option<&IndexMap<String, Opaque>>) {}
-    fn warn(&self, _: &str, _: Option<&IndexMap<String, Opaque>>) {}
-    fn error(&self, _: &str, _: Option<&IndexMap<String, Opaque>>) {}
 }
 
 impl AgentEnvironmentReader for Host {
@@ -103,7 +96,7 @@ pub(crate) fn host(root: &Path) -> (AgentHost, Rc<Host>) {
                 instance_id: "test-instance".into(),
                 integration_id: "shell".into(),
             },
-            logger: host.clone(),
+            logger: Rc::new(SilentLogger),
             storage: host.clone(),
             environment: host.clone(),
             api_providers: host.clone(),

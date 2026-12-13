@@ -1,20 +1,14 @@
-use std::{
-    cell::{Cell, RefCell},
-    io,
-    path::Path,
-    rc::Rc,
-    time::Duration,
-};
+use std::{cell::Cell, io, path::Path, rc::Rc, time::Duration};
 
 use garcon_base::{
     json_file_store::testing::{fail_directory_sync, hold_rename},
-    log::Logger,
     workspace_lease::{AcquireWorkspaceLeaseError, WorkspaceLeaseOptions, acquire_workspace_lease},
 };
 use garcon_contract::chat_id::ChatId;
 use garcon_ledger::store::InitializeViewInput;
+use garcon_test_doubles::{LogLevel, RecordingLogger};
 use tokio::{
-    sync::{Notify, oneshot},
+    sync::oneshot,
     task::LocalSet,
     time::{Instant, timeout},
 };
@@ -100,25 +94,15 @@ async fn returns_earlier_failures_after_running_later_drain_phases() {
 const SNAPSHOT_WARNING: &str = "server: final snapshot timeout: ";
 const WAIT: Duration = Duration::from_secs(30);
 
-#[derive(Default)]
-struct SnapshotWarnings {
-    lines: RefCell<Vec<String>>,
-    reported: Notify,
+fn snapshot_warnings(logger: &RecordingLogger) -> Vec<String> {
+    logger
+        .messages(LogLevel::Warn)
+        .into_iter()
+        .filter_map(|message| message.strip_prefix(SNAPSHOT_WARNING).map(str::to_owned))
+        .collect()
 }
 
-impl Logger for SnapshotWarnings {
-    fn debug(&self, _: &str) {}
-    fn info(&self, _: &str) {}
-    fn warn(&self, message: &str) {
-        if let Some(fields) = message.strip_prefix(SNAPSHOT_WARNING) {
-            self.lines.borrow_mut().push(fields.to_owned());
-            self.reported.notify_one();
-        }
-    }
-    fn error(&self, _: &str) {}
-}
-
-async fn snapshot_controller(root: &Path, logger: Rc<SnapshotWarnings>) -> Controller {
+async fn snapshot_controller(root: &Path, logger: Rc<RecordingLogger>) -> Controller {
     Controller::start_with_resources(
         config(root),
         async |_| Ok(None),
@@ -134,7 +118,7 @@ async fn assert_final_snapshot_timeout(file: &str, store: &str, error: &str) {
     LocalSet::new()
         .run_until(async {
             let root = tempfile::tempdir().unwrap();
-            let logger = Rc::new(SnapshotWarnings::default());
+            let logger = Rc::new(RecordingLogger::default());
             let controller = snapshot_controller(root.path(), logger.clone())
                 .await
                 .with_test_shutdown_timeout(SHUTDOWN_TIMEOUT);
@@ -146,11 +130,11 @@ async fn assert_final_snapshot_timeout(file: &str, store: &str, error: &str) {
                 result = &mut shutdown => panic!("shutdown completed before the final rename: {result:?}"),
                 entered = timeout(WAIT, rename.entered) => entered.unwrap().unwrap(),
             }
-            assert!(logger.lines.borrow().is_empty());
+            assert!(snapshot_warnings(&logger).is_empty());
             tokio::time::pause();
             tokio::time::advance(SHUTDOWN_TIMEOUT + Duration::from_millis(10)).await;
             tokio::time::resume();
-            timeout(WAIT, logger.reported.notified()).await.unwrap();
+            timeout(WAIT, logger.wait_for(|message, _| message.starts_with(SNAPSHOT_WARNING))).await.unwrap();
             let warning_received = Instant::now();
 
             let options = || WorkspaceLeaseOptions { retries: Some(0), ..Default::default() };
@@ -164,7 +148,7 @@ async fn assert_final_snapshot_timeout(file: &str, store: &str, error: &str) {
             assert_eq!(actual.to_string(), error);
             acquire_workspace_lease(&workspace, options()).await.unwrap().release().await.unwrap();
 
-            let lines = logger.lines.borrow();
+            let lines = snapshot_warnings(&logger);
             assert_eq!(lines.len(), 1);
             let prefix = format!(
                 "store={store} phase=\"writing the final snapshot\" writer_phase=\"writing the final snapshot\" stage=rename_wait "
@@ -221,7 +205,7 @@ async fn elapsed_metadata_close_retains_the_final_snapshot_and_keeps_the_lease()
     LocalSet::new()
         .run_until(async {
             let root = tempfile::tempdir().unwrap();
-            let logger = Rc::new(SnapshotWarnings::default());
+            let logger = Rc::new(RecordingLogger::default());
             let controller = snapshot_controller(root.path(), logger.clone()).await;
             add_controller_chat(&controller, CHAT);
             {
@@ -270,7 +254,7 @@ async fn elapsed_metadata_close_retains_the_final_snapshot_and_keeps_the_lease()
                 entered = timeout(WAIT, rename.entered) => entered.unwrap().unwrap(),
             }
             {
-                let lines = logger.lines.borrow();
+                let lines = snapshot_warnings(&logger);
                 assert_eq!(lines.len(), 1);
                 let fields = lines[0]
                     .strip_prefix("store=metadata phase=\"joining metadata close and repair\" ")
@@ -309,10 +293,10 @@ async fn final_snapshot_timeout_warning_is_absent_on_success_and_completed_write
     LocalSet::new()
         .run_until(async {
             let root = tempfile::tempdir().unwrap();
-            let logger = Rc::new(SnapshotWarnings::default());
+            let logger = Rc::new(RecordingLogger::default());
             let controller = snapshot_controller(root.path(), logger.clone()).await;
             controller.shutdown().await.unwrap();
-            assert!(logger.lines.borrow().is_empty());
+            assert!(snapshot_warnings(&logger).is_empty());
 
             let controller = snapshot_controller(root.path(), logger.clone()).await;
             let path = controller.lease.workspace_dir().to_owned();
@@ -325,14 +309,14 @@ async fn final_snapshot_timeout_warning_is_absent_on_success_and_completed_write
             rename.release.send(Err(io::Error::other("Synthetic rename refusal"))).unwrap();
             let error = timeout(WAIT, shutdown).await.unwrap().unwrap().unwrap_err();
             assert!(error.to_string().contains("Synthetic rename refusal"));
-            assert!(logger.lines.borrow().is_empty());
+            assert!(snapshot_warnings(&logger).is_empty());
 
             let controller = snapshot_controller(root.path(), logger.clone()).await;
             let path = controller.lease.workspace_dir().to_owned();
             let _failure = fail_directory_sync(&path);
             let error = controller.shutdown().await.unwrap_err();
             assert!(error.to_string().contains("could not confirm directory durability"));
-            assert!(logger.lines.borrow().is_empty());
+            assert!(snapshot_warnings(&logger).is_empty());
         })
         .await;
 }

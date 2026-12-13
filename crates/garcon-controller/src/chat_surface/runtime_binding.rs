@@ -130,29 +130,18 @@ where
 
 #[cfg(test)]
 mod tests {
+    use garcon_test_doubles::{LogLevel, RecordingLogger};
     use std::cell::{Cell, RefCell};
 
     use tokio::{sync::Notify, task::LocalSet, time::Instant};
 
     use super::*;
 
-    #[derive(Default)]
-    struct Warnings(RefCell<Vec<String>>);
-
-    impl Logger for Warnings {
-        fn debug(&self, _: &str) {}
-        fn info(&self, _: &str) {}
-        fn warn(&self, message: &str) {
-            self.0.borrow_mut().push(message.into());
-        }
-        fn error(&self, _: &str) {}
-    }
-
     #[tokio::test]
     async fn ignores_running_session_records_without_usable_chat_ids() {
         LocalSet::new()
             .run_until(async {
-                let log: Rc<dyn Logger> = Rc::new(Warnings::default());
+                let log: Rc<dyn Logger> = Rc::new(RecordingLogger::default());
                 let attempted = Cell::new(false);
                 wait_for_session_aborts(["".into()].into(), Duration::from_secs(1), &log, |_| {
                     attempted.set(true);
@@ -169,7 +158,7 @@ mod tests {
     async fn awaits_all_running_session_aborts_before_completing() {
         LocalSet::new()
             .run_until(async {
-                let log: Rc<dyn Logger> = Rc::new(Warnings::default());
+                let log: Rc<dyn Logger> = Rc::new(RecordingLogger::default());
                 let release = Rc::new(Notify::new());
                 let entered = Rc::new(RefCell::new(Vec::new()));
                 let completed = Rc::new(RefCell::new(IndexSet::new()));
@@ -206,7 +195,7 @@ mod tests {
     async fn returns_after_the_timeout_when_an_abort_does_not_settle() {
         LocalSet::new()
             .run_until(async {
-                let log: Rc<dyn Logger> = Rc::new(Warnings::default());
+                let log: Rc<dyn Logger> = Rc::new(RecordingLogger::default());
                 let timeout = Duration::from_millis(5);
                 let started = Instant::now();
                 let error = tokio::time::timeout(
@@ -231,7 +220,7 @@ mod tests {
     async fn reports_individual_abort_errors_without_rejecting_the_shutdown_wait() {
         LocalSet::new()
             .run_until(async {
-                let warnings = Rc::new(Warnings::default());
+                let warnings = Rc::new(RecordingLogger::default());
                 let log: Rc<dyn Logger> = warnings.clone();
                 wait_for_session_aborts(
                     ["chat-1".into()].into(),
@@ -242,7 +231,7 @@ mod tests {
                 .await
                 .unwrap();
                 assert_eq!(
-                    &*warnings.0.borrow(),
+                    warnings.messages(LogLevel::Warn),
                     &["server: abort during shutdown failed for chat-1: interrupt failed"]
                 );
             })

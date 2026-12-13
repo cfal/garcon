@@ -1,10 +1,9 @@
-use std::cell::RefCell;
 use std::rc::Rc;
 
 use garcon_agents_common::logging::scoped_agent_logger::create_scoped_agent_logger;
 use garcon_cases::{CaseError, replay, round_tripped, text};
-use garcon_interface::host::AgentLogger;
 use garcon_js::json::Opaque;
+use garcon_test_doubles::{LogLevel, RecordingLogger};
 use indexmap::IndexMap;
 use serde::Serialize;
 use serde_json::Value;
@@ -26,18 +25,6 @@ fn opaque_fields(value: Option<&Value>) -> LoggerFields {
         .collect()
 }
 
-#[derive(Default)]
-struct Captured(RefCell<Option<LoggerFields>>);
-
-impl AgentLogger for Captured {
-    fn debug(&self, _message: &str, _fields: Option<&LoggerFields>) {}
-    fn info(&self, _message: &str, fields: Option<&LoggerFields>) {
-        *self.0.borrow_mut() = fields.cloned();
-    }
-    fn warn(&self, _message: &str, _fields: Option<&LoggerFields>) {}
-    fn error(&self, _message: &str, _fields: Option<&LoggerFields>) {}
-}
-
 #[test]
 fn recorded_scoped_agent_logger_matches() {
     let stats = replay(
@@ -48,7 +35,7 @@ fn recorded_scoped_agent_logger_matches() {
         |function, args| {
             let scope = text(function, args.first())?
                 .ok_or_else(|| CaseError::undeliverable("expected a scope"))?;
-            let captured = Rc::new(Captured::default());
+            let captured = Rc::new(RecordingLogger::default());
             let logger = create_scoped_agent_logger(captured.clone(), scope);
             let value = match function {
                 "scopedFields" => opaque_fields(round_tripped(function, args.get(1))?.as_deref()),
@@ -56,12 +43,12 @@ fn recorded_scoped_agent_logger_matches() {
                 _ => return Err(CaseError::unhandled(function)),
             };
             logger.info("message", Some(&value));
-            let captured = captured.0.borrow();
-            wire(
-                captured
-                    .as_ref()
-                    .ok_or_else(|| CaseError::undeliverable("the logger was not called"))?,
-            )
+            let (_, _, fields) = captured
+                .calls()
+                .into_iter()
+                .find(|(level, _, _)| *level == LogLevel::Info)
+                .ok_or_else(|| CaseError::undeliverable("the logger was not called"))?;
+            wire(Opaque::from_value(fields))
         },
     );
     assert_eq!(stats.with_wildcards, 0);
