@@ -1,6 +1,6 @@
 use std::{error::Error, rc::Rc};
 
-use garcon_base::{domain_error::DomainError, http_error::json_error};
+use garcon_base::domain_error::DomainError;
 use garcon_chats::store::ChatRegistry;
 use garcon_contract::{
     agent_integration::AgentSettingsEnvelope,
@@ -128,14 +128,13 @@ async fn update(
         Patch::Model => Some(required_string(body, "model")?),
     };
     let Some(original) = registry.get_chat(chat_id) else {
-        return Ok(json_error(
-            "Session not found",
+        return RouteError::envelope(
             StatusCode::NOT_FOUND,
-            Some(ErrorCode::SESSION_NOT_FOUND.as_str()),
-            None,
-            None,
+            ErrorCode::SESSION_NOT_FOUND.as_str(),
+            "Session not found",
+            false,
         )
-        .map(Some));
+        .into_response();
     };
     if let Some(model) = model {
         let provider = optional_string(body, "apiProviderId");
@@ -197,14 +196,13 @@ async fn update(
                 .collect(),
         ),
         Some(_) => {
-            return Ok(json_error(
-                "agentSettingsPatch must be an object",
+            return RouteError::envelope(
                 StatusCode::BAD_REQUEST,
-                Some(ErrorCode::VALIDATION_FAILED.as_str()),
-                None,
-                None,
+                ErrorCode::VALIDATION_FAILED.as_str(),
+                "agentSettingsPatch must be an object",
+                false,
             )
-            .map(Some));
+            .into_response();
         }
     };
     let patch = AgentSessionSettingsPatch {

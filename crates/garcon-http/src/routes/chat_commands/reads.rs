@@ -1,6 +1,6 @@
 use std::{future::Future, rc::Rc};
 
-use garcon_base::{domain_error::as_domain_error, http_error::json_error};
+use garcon_base::domain_error::as_domain_error;
 use garcon_chats::store::{ChatRegistry, NativeSessionLookupResult};
 use garcon_contract::{
     agents::AgentId,
@@ -24,7 +24,8 @@ use url::Url;
 use crate::{
     compose_routes::RouteMap,
     http_route_types::{Route, RouteResult},
-    json_route::{json_response, read_json_body, unknown_error_response},
+    json_route::{json_response, read_json_body},
+    route_error::RouteError,
     routes::executor_target::{capture_executor, query_value},
 };
 
@@ -189,7 +190,7 @@ where
             if as_domain_error(error.as_ref()).is_some()
                 || as_agent_call_error(error.as_ref()).is_some() =>
         {
-            unknown_error_response(error.as_ref())
+            RouteError::reported(error).into_response()
         }
         Err(error) => invalid_path(StatusCode::OK, &error.to_string(), "unknown"),
     }
@@ -218,7 +219,7 @@ fn invalid_path(status: StatusCode, error: &str, error_code: &str) -> RouteResul
 }
 
 fn lookup_error(status: StatusCode, code: ErrorCode, message: &str) -> RouteResult {
-    Ok(json_error(message, status, Some(code.as_str()), Some(false), None).map(Some))
+    RouteError::envelope(status, code.as_str(), message, false).into_response()
 }
 
 #[cfg(test)]
