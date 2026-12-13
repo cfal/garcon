@@ -20,7 +20,10 @@ use tokio::{
 };
 
 use super::*;
-use crate::connection_setup::{OpenObserver, ShippingObserver};
+use crate::{
+    connection_setup::{OpenObserver, ShippingObserver},
+    errors::transcript_failure_metadata,
+};
 
 const CHAT: &str = "synthetic-chat";
 const WAIT: Duration = Duration::from_secs(10);
@@ -601,6 +604,12 @@ fn a_transient_stat_failure_is_a_typed_probe_failure_that_creates_nothing() {
             ),
             "{result:?}"
         );
+        if let FlightResult::ProbeFailed(failure) = &result {
+            let source = std::error::Error::source(failure).unwrap();
+            let expected = garcon_base::errors::error_metadata(source);
+            let actual = transcript_failure_metadata(failure);
+            assert_eq!((actual.name, actual.code), (expected.name, expected.code));
+        }
         assert_eq!(installer.kinds().len(), 1);
         assert!(root.path().join(CHAT).is_file());
 
