@@ -7,12 +7,12 @@ use garcon_chats::{
 };
 use garcon_contract::{
     chat_order_contracts::{
-        ChatOrderPlacement, ReorderChatErrorResponse, SortChatOrderResponse,
-        parse_reorder_chat_request, parse_set_chat_archived_request, parse_set_chat_pinned_request,
-        parse_sort_chat_order_request,
+        ChatOrderPlacement, ReorderChatErrorResponse, SetChatArchivedRequest, SetChatPinnedRequest,
+        SortChatOrderResponse, parse_reorder_chat_request, parse_sort_chat_order_request,
     },
     chat_order_sort::ChatOrderSortKey,
     error_codes::ErrorCode,
+    strict_json,
 };
 use garcon_execution::execution_errors::server_shutting_down_error;
 use garcon_stores::settings::{ChatOrderStateMutationResult, FailedChatReorder, SettingsStore};
@@ -153,7 +153,7 @@ impl ChatOrderRoutes {
         let registry = self.registry.clone();
         let result = match group {
             OrderGroup::Pinned => {
-                let Some(input) = parse_set_chat_pinned_request(body) else {
+                let Ok(input) = strict_json::decode::<SetChatPinnedRequest>(body) else {
                     return Ok(validation("Invalid desired pinned state"));
                 };
                 self.settings
@@ -163,7 +163,7 @@ impl ChatOrderRoutes {
                     .await?
             }
             OrderGroup::Archived => {
-                let Some(input) = parse_set_chat_archived_request(body) else {
+                let Ok(input) = strict_json::decode::<SetChatArchivedRequest>(body) else {
                     return Ok(validation("Invalid desired archived state"));
                 };
                 self.settings
