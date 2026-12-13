@@ -22,6 +22,8 @@ members = [
   "crates/garcon-composition-tests",
   "crates/garcon-contract",
   "crates/garcon-controller",
+  "crates/garcon-eval-client",
+  "crates/garcon-eval-protocol",
   "crates/garcon-execution",
   "crates/garcon-executor",
   "crates/garcon-http",
@@ -30,14 +32,17 @@ members = [
   "crates/garcon-js",
   "crates/garcon-ledger",
   "crates/garcon-link",
+  "crates/garcon-monty-worker",
   "crates/garcon-outbound",
   "crates/garcon-pull-request-reviews",
   "crates/garcon-remote-client",
   "crates/garcon-runtime",
+  "crates/garcon-script",
   "crates/garcon-search",
   "crates/garcon-stores",
   "crates/garcon-test-doubles",
   "crates/garcon-tls",
+  "crates/garcon-workflows",
 ]
 
 [workspace.package]
@@ -67,6 +72,8 @@ garcon-chats = { path = "crates/garcon-chats" }
 garcon-cli = { path = "crates/garcon-cli" }
 garcon-contract = { path = "crates/garcon-contract" }
 garcon-controller = { path = "crates/garcon-controller" }
+garcon-eval-client = { path = "crates/garcon-eval-client" }
+garcon-eval-protocol = { path = "crates/garcon-eval-protocol" }
 garcon-execution = { path = "crates/garcon-execution" }
 garcon-executor = { path = "crates/garcon-executor" }
 garcon-http = { path = "crates/garcon-http" }
@@ -75,14 +82,17 @@ garcon-ipc = { path = "crates/garcon-ipc" }
 garcon-js = { path = "crates/garcon-js" }
 garcon-ledger = { path = "crates/garcon-ledger" }
 garcon-link = { path = "crates/garcon-link" }
+garcon-monty-worker = { path = "crates/garcon-monty-worker" }
 garcon-outbound = { path = "crates/garcon-outbound" }
 garcon-pull-request-reviews = { path = "crates/garcon-pull-request-reviews" }
 garcon-remote-client = { path = "crates/garcon-remote-client" }
 garcon-runtime = { path = "crates/garcon-runtime" }
+garcon-script = { path = "crates/garcon-script" }
 garcon-search = { path = "crates/garcon-search" }
 garcon-stores = { path = "crates/garcon-stores" }
 garcon-test-doubles = { path = "crates/garcon-test-doubles" }
 garcon-tls = { path = "crates/garcon-tls" }
+garcon-workflows = { path = "crates/garcon-workflows" }
 async-trait = "0.1"
 base64 = "0.23"
 bytes = "1"
@@ -98,17 +108,23 @@ indexmap = { version = "2", features = ["serde"] }
 libc = "0.2"
 memchr = "2"
 mimalloc = { version = "=0.1.52", default-features = false }
+monty = "=1.7.0"
+monty-alloc = { version = "=1.7.0", features = ["exit-code"] }
+monty-types = "=1.7.0"
 portable-pty = "0.9"
 proptest = { version = "1", default-features = false, features = ["std"] }
 rcgen = { version = "0.14", default-features = false, features = ["pem", "ring"] }
 regex = "1"
 regress = "0.12"
+ruff_python_ast = "=0.0.21"
+ruff_python_parser = "=0.0.21"
 rusqlite = { version = "=0.43.0", features = ["bundled"] }
 rustix = "1"
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 rustls-pki-types = "1"
 ryu-js = "1"
 serde = { version = "1", features = ["derive"] }
+serde_ignored = "0.1.14"
 serde_json = { version = "1", features = ["float_roundtrip", "preserve_order", "raw_value", "unbounded_depth"] }
 sha1 = "0.10"
 sha2 = "0.10"

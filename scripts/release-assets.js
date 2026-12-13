@@ -4,7 +4,7 @@ import { chmod, copyFile, lstat, mkdir, mkdtemp, readFile, readdir, rm, writeFil
 import { basename, dirname, join, relative, resolve, sep } from 'node:path';
 import { inspectArtifact, targets } from '../native/scripts/distribution.js';
 import { readReleaseVersion, releaseTag } from './release-version.js';
-import { linuxLibcs, rustBundleBinaries, sha256File, staticExecutorName } from './rust-packaging.js';
+import { linuxLibcs, rustBundleBinaries, sha256File, staticBinaries } from './rust-packaging.js';
 
 const root = resolve(import.meta.dir, '..');
 const nativePlatforms = {
@@ -108,15 +108,17 @@ export async function bundleFiles(directory) {
 }
 
 export async function staticExecutorFiles(directory, libc) {
-  const name = staticExecutorName(libc);
+  const names = staticBinaries(libc);
   const files = relativeFiles(directory, await filesUnder(directory));
-  if (!sameNames(files, [name, `${name}.sha256`])) {
+  if (!sameNames(files, names.flatMap(name => [name, `${name}.sha256`]))) {
     throw new Error('Invalid static executor artifact');
   }
-  const binary = join(directory, name);
-  await regularFileInfo(binary);
-  if (await readFile(`${binary}.sha256`, 'utf8') !== `${await sha256File(binary)}  ${name}\n`) {
-    throw new Error('Static executor checksum mismatch');
+  for (const name of names) {
+    const binary = join(directory, name);
+    await regularFileInfo(binary);
+    if (await readFile(`${binary}.sha256`, 'utf8') !== `${await sha256File(binary)}  ${name}\n`) {
+      throw new Error('Static executor checksum mismatch');
+    }
   }
   return files;
 }
@@ -201,7 +203,7 @@ export async function assembleRelease({ input, output, version, sourceCommit, re
           const destination = join(work, file);
           await mkdir(dirname(destination), { recursive: true });
           await copyFile(join(source, file), destination);
-          if (file.startsWith('bin/') || file === staticExecutorName(entry.libc)) await chmod(destination, 0o755);
+          if (file.startsWith('bin/') || staticBinaries(entry.libc).includes(file)) await chmod(destination, 0o755);
         }
         await copyFile(join(directory, 'LICENSE'), join(work, 'LICENSE'));
         command(['tar', '--sort=name', '--owner=0', '--group=0', '--numeric-owner', '-czf', archive, entry.artifact], staging);

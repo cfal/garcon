@@ -140,6 +140,7 @@ event_keys! {
     SnippetsInvalidated,
     PreamblesInvalidated,
     ChatPreamblesInvalidated,
+    ChatScriptPermissionsInvalidated,
     ReconnectState,
     WsFault,
     WsPong,

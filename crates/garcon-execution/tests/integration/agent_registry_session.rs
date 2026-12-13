@@ -80,6 +80,7 @@ impl ExecutionAbortDirectory for AbortPorts {
         &self,
         agent: &str,
         handle: &AgentExecutionHandle,
+        _: Option<garcon_interface::resources::ExecutorCallOptions>,
     ) -> ExecutionOperationResult<LocalExecutionFuture<'static, bool>> {
         let scope = &handle.scope;
         self.effects

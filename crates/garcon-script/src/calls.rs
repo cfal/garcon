@@ -1,0 +1,341 @@
+use garcon_contract::chat_id::ChatId;
+use garcon_contract::chat_row_contracts::parse_chat_row_title;
+use garcon_contract::chat_search::{
+    CHAT_SEARCH_DEFAULT_PAGE_SIZE, CHAT_SEARCH_MAX_SNIPPETS_PER_CHAT, ChatSearchSort,
+};
+use garcon_contract::garcon_commands::GARCON_MESSAGE_BODY_MAX_BYTES;
+use garcon_contract::garcon_schedule::parse_garcon_schedule_fields;
+use garcon_contract::garcon_start_agent::GARCON_START_PROMPT_MAX_BYTES;
+use garcon_contract::script::{
+    ScriptCall, ScriptFunction, ScriptResumeAgent, ScriptSchedule, ScriptSendMessage,
+    ScriptStartAgent, ScriptStopAgent,
+};
+use garcon_contract::ticket_commands::{
+    TicketAction, TicketReadPayload, parse_markup_ticket_mutation_payload,
+};
+use garcon_contract::ticket_query::{
+    parse_ticket_history_query, parse_ticket_list_query, parse_ticket_read_query,
+};
+use garcon_contract::ticket_validation::ticket_ref;
+use garcon_contract::workspace_reads::{
+    ListChatsRequest, ReadChatRequest, SearchTranscriptsRequest,
+};
+use serde::Deserialize;
+use serde_json::{Map, Value as Json, json};
+use std::collections::VecDeque;
+
+pub(crate) fn parse_call(function: ScriptFunction, mut args: VecDeque<Json>) -> Option<ScriptCall> {
+    use ScriptFunction as Function;
+    let call = match function {
+        Function::ChatId if args.is_empty() => ScriptCall::ChatId,
+        Function::StartAgent if args.len() == 1 => {
+            let opts = record(args.pop_front()?)?;
+            let mut start: ScriptStartAgent = serde_json::from_value(Json::Object(opts)).ok()?;
+            start.title = parse_chat_row_title(&json!(start.title))
+                .ok()?
+                .map(str::to_owned);
+            ScriptCall::StartAgent(Box::new(start))
+        }
+        Function::ResumeAgent if (2..=3).contains(&args.len()) => {
+            let chat_id = chat_id(args.pop_front()?)?;
+            let prompt = string(args.pop_front()?, GARCON_START_PROMPT_MAX_BYTES)?;
+            let opts: ResumeOptions = options(args.pop_front())?;
+            ScriptCall::ResumeAgent(ScriptResumeAgent {
+                chat_id,
+                prompt,
+                notify: opts.notify,
+                reference: opts.reference,
+            })
+        }
+        Function::StopAgent if (1..=2).contains(&args.len()) => {
+            let chat_id = chat_id(args.pop_front()?)?;
+            let opts: StopOptions = options(args.pop_front())?;
+            ScriptCall::StopAgent(ScriptStopAgent {
+                chat_id,
+                remove: opts.remove,
+            })
+        }
+        Function::SendMessage if (2..=3).contains(&args.len()) => {
+            let targets = args.pop_front()?;
+            let recipients = if matches!(targets, Json::String(_)) {
+                vec![chat_id(targets)?]
+            } else {
+                let Json::Array(ids) = targets else {
+                    return None;
+                };
+                serde_json::from_value::<Vec<ChatId>>(Json::Array(ids)).ok()?
+            };
+            let body = string(args.pop_front()?, GARCON_MESSAGE_BODY_MAX_BYTES)?;
+            let opts: SendOptions = options(args.pop_front())?;
+            ScriptCall::SendMessage(ScriptSendMessage {
+                recipients,
+                body,
+                hide_sender: opts.hide_sender,
+            })
+        }
+        Function::Schedule if args.len() == 1 => {
+            let config: ScheduleOptions =
+                serde_json::from_value(Json::Object(record(args.pop_front()?)?)).ok()?;
+            let schedule = parse_garcon_schedule_fields(
+                config.after.as_deref(),
+                config.at.as_deref(),
+                config.every.as_deref(),
+                config.end_at.as_deref(),
+                config.busy.as_deref(),
+                &config.body,
+            )?;
+            ScriptCall::Schedule(ScriptSchedule {
+                first_run: schedule.first_run,
+                interval_minutes: schedule.interval_minutes,
+                end_at: schedule.end_at_utc,
+                busy: schedule.busy_behavior,
+                body: schedule.body,
+            })
+        }
+        Function::Children if args.len() <= 1 => {
+            let page: PageOptions = options(args.pop_front())?;
+            ScriptCall::Children {
+                limit: page.limit,
+                offset: page.offset,
+            }
+        }
+        Function::ListChats if args.len() <= 1 => {
+            let request: ListOptions = options(args.pop_front())?;
+            ScriptCall::ListChats(ListChatsRequest {
+                filter: request.filter,
+                limit: request.limit,
+                offset: request.offset,
+            })
+        }
+        Function::SearchTranscripts if (1..=2).contains(&args.len()) => {
+            let query = string(args.pop_front()?, 16 << 10)?;
+            let opts: SearchOptions = options(args.pop_front())?;
+            let request = SearchTranscriptsRequest {
+                query,
+                filter: opts.filter,
+                sort: ChatSearchSort::Relevance,
+                offset: opts.offset,
+                limit: opts.limit,
+                snippet_limit: opts.snippet_limit,
+            };
+            ScriptCall::SearchTranscripts(request)
+        }
+        Function::ReadChat if (1..=2).contains(&args.len()) => {
+            let chat_id = chat_id(args.pop_front()?)?;
+            let opts: ReadOptions = options(args.pop_front())?;
+            if opts.ordinal.is_none() && (opts.before.is_some() || opts.after.is_some()) {
+                return None;
+            }
+            let request = ReadChatRequest {
+                chat_id,
+                ordinal: opts.ordinal,
+                before: opts.before.unwrap_or(0),
+                after: opts.after.unwrap_or(0),
+                limit: opts.limit,
+                included_categories: Vec::new(),
+                transcript_view_id: opts.transcript_view_id,
+            };
+            ScriptCall::ReadChat(request)
+        }
+        Function::Ticket(action) if args.len() == 1 => ticket_call(action, args.pop_front()?)?,
+        _ => return None,
+    };
+    call.is_valid().then_some(call)
+}
+
+fn chat_id(value: Json) -> Option<ChatId> {
+    ChatId::parse_str(&string(value, 32)?).ok()
+}
+
+fn string(value: Json, max_bytes: usize) -> Option<String> {
+    let Json::String(string) = value else {
+        return None;
+    };
+    (string.len() <= max_bytes).then_some(string)
+}
+
+fn record(value: Json) -> Option<Map<String, Json>> {
+    if let Json::Object(fields) = value {
+        Some(fields)
+    } else {
+        None
+    }
+}
+
+fn options<T: for<'de> Deserialize<'de>>(arg: Option<Json>) -> Option<T> {
+    let options = match arg {
+        None => Map::new(),
+        Some(value) => record(value)?,
+    };
+    serde_json::from_value(Json::Object(options)).ok()
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ResumeOptions {
+    #[serde(default)]
+    notify: bool,
+    #[serde(rename = "ref")]
+    reference: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct StopOptions {
+    #[serde(default)]
+    remove: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SendOptions {
+    #[serde(default)]
+    hide_sender: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ScheduleOptions {
+    after: Option<String>,
+    at: Option<String>,
+    every: Option<String>,
+    end_at: Option<String>,
+    busy: Option<String>,
+    #[serde(default)]
+    body: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PageOptions {
+    #[serde(default = "default_limit")]
+    limit: u32,
+    #[serde(default)]
+    offset: u64,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ListOptions {
+    filter: Option<String>,
+    #[serde(default = "default_limit")]
+    limit: u32,
+    #[serde(default)]
+    offset: u64,
+}
+
+fn default_limit() -> u32 {
+    50
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SearchOptions {
+    filter: Option<String>,
+    #[serde(default)]
+    offset: u64,
+    #[serde(default = "default_search_limit")]
+    limit: u32,
+    #[serde(default = "default_snippet_limit")]
+    snippet_limit: u32,
+}
+
+fn default_search_limit() -> u32 {
+    CHAT_SEARCH_DEFAULT_PAGE_SIZE as u32
+}
+
+fn default_snippet_limit() -> u32 {
+    CHAT_SEARCH_MAX_SNIPPETS_PER_CHAT as u32
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ReadOptions {
+    ordinal: Option<u64>,
+    before: Option<u32>,
+    after: Option<u32>,
+    limit: Option<u32>,
+    transcript_view_id: Option<String>,
+}
+
+fn ticket_call(action: TicketAction, args: Json) -> Option<ScriptCall> {
+    use TicketAction::{Create, History, List, Read, Update};
+    let mut data = record(args)?;
+    let reference = match data.remove("ref") {
+        Some(value) => Some(ticket_ref(&value).ok()?.to_owned()),
+        None => None,
+    };
+    let mut data = rename_ticket_fields(data, false, action == Update)?;
+    let payload = match action {
+        List => TicketReadPayload::List {
+            query: parse_ticket_list_query(&Json::Object(data)).ok()?,
+        },
+        Read => TicketReadPayload::Read {
+            query: parse_ticket_read_query(&Json::Object(data)).ok()?,
+        },
+        History => TicketReadPayload::History {
+            query: parse_ticket_history_query(&Json::Object(data)).ok()?,
+        },
+        _ => {
+            if data.contains_key("action") {
+                return None;
+            }
+            let value = if action == Create {
+                json!({"action": action, "input": data})
+            } else {
+                data.insert("action".into(), json!(action));
+                Json::Object(data)
+            };
+            return Some(ScriptCall::TicketWrite {
+                reference,
+                payload: parse_markup_ticket_mutation_payload(&value).ok()?,
+            });
+        }
+    };
+    Some(ScriptCall::TicketRead { reference, payload })
+}
+
+pub fn ticket_argument_fields(
+    fields: Map<String, Json>,
+    allow_patch: bool,
+) -> Option<Map<String, Json>> {
+    rename_ticket_fields(fields, false, allow_patch)
+}
+
+fn rename_ticket_fields(
+    fields: Map<String, Json>,
+    in_patch: bool,
+    allow_patch: bool,
+) -> Option<Map<String, Json>> {
+    let mut result = Map::new();
+    for (key, mut value) in fields {
+        if value.is_null() && !(in_patch && matches!(key.as_str(), "assignee" | "parent_id")) {
+            return None;
+        }
+        if let Json::Object(fields) = value {
+            value = Json::Object(rename_ticket_fields(
+                fields,
+                allow_patch && key == "patch",
+                false,
+            )?);
+        }
+        if key.bytes().any(|byte| byte.is_ascii_uppercase()) {
+            return None;
+        }
+        let mut parts = key.split('_');
+        let first = parts.next()?;
+        if first.is_empty() {
+            return None;
+        }
+        let mut new_key = first.to_owned();
+        for part in parts {
+            let mut bytes = part.chars();
+            new_key.push(bytes.next()?.to_ascii_uppercase());
+            new_key.extend(bytes);
+        }
+        if result.insert(new_key, value).is_some() {
+            return None;
+        }
+    }
+    Some(result)
+}

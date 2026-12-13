@@ -1,6 +1,7 @@
 use garcon_base::stored_json::parse_stored_json;
 use garcon_contract::{
     error_codes::ErrorCode,
+    script::{SCRIPT_MAX_VALUE_BYTES, script_fits_encoded},
     ticket_records::parse_ticket_activity,
     ticket_stored::normalize_stored_ticket_activity,
     ticket_validation::{
@@ -38,6 +39,7 @@ fn oversized() -> StoreError {
 pub(super) enum TicketReadBudget<'a> {
     Http,
     Markup(&'a dyn Fn(serde_json::Value) -> usize),
+    Script,
 }
 
 impl TicketReadBudget<'_> {
@@ -47,6 +49,7 @@ impl TicketReadBudget<'_> {
             Self::Markup(measure) => {
                 measure(serde_json::to_value(page)?) <= TICKET_LIMITS.markup_bytes
             }
+            Self::Script => script_fits_encoded(page, SCRIPT_MAX_VALUE_BYTES - 1024),
         })
     }
 }

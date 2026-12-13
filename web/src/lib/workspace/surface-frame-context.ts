@@ -36,6 +36,10 @@ export class SurfaceFrameBridge {
 	#activation: PendingActivation | null = null;
 	#focusIntent: PendingFocusIntent | null = null;
 
+	get active(): boolean {
+		return this.#active;
+	}
+
 	provideRenderer(provider: RetainedRendererProvider): () => void {
 		const entry = { token: Symbol('surface-renderer'), value: provider };
 		if (this.#provider && this.#attached?.token === this.#provider.token) {
@@ -145,7 +149,9 @@ export class SurfaceFrameBridge {
 			.then(
 				() => {
 					if (!this.#isCurrent(activation, provider.token)) {
-						this.#detachQuietly(provider.value);
+						if (!this.#attachedLater(provider.token, activation.generation)) {
+							this.#detachQuietly(provider.value);
+						}
 						return;
 					}
 					this.#readyRenderer = {
@@ -183,7 +189,7 @@ export class SurfaceFrameBridge {
 				this.#provider?.token !== provider.token ||
 				this.#activationGeneration !== generation
 			) {
-				this.#detachQuietly(provider.value);
+				if (!this.#attachedLater(provider.token, generation)) this.#detachQuietly(provider.value);
 				return;
 			}
 			this.#readyRenderer = { generation, token: provider.token };
@@ -224,6 +230,15 @@ export class SurfaceFrameBridge {
 			this.#provider?.token === providerToken &&
 			this.#attached?.generation === activation.generation &&
 			this.#attached.token === providerToken
+		);
+	}
+
+	#attachedLater(token: symbol, generation: number): boolean {
+		return (
+			this.#active &&
+			this.#provider?.token === token &&
+			this.#attached?.token === token &&
+			this.#attached.generation > generation
 		);
 	}
 

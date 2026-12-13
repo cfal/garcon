@@ -2,34 +2,66 @@ use std::{error::Error, rc::Rc};
 
 use garcon_base::http_error::status_code;
 use garcon_contract::{
+    error_codes::ErrorCode,
     js_safe_u64::JsSafeU64,
     request_json::RequestJson,
     scheduled_prompt_render::{RenderScheduledPromptRequest, RenderScheduledPromptResponse},
     scheduled_prompts::{
-        CreateScheduledPromptResponse, RemoveScheduledPromptRequest,
+        CreateScheduledPromptResponse, CreateWorkflowScheduleRequest, RemoveScheduledPromptRequest,
         ReorderScheduledPromptsRequest, SCHEDULED_PROMPT_VALIDATION_FAILED,
         ScheduledPromptsMutationResponse, ScheduledPromptsSnapshot,
-        SetScheduledPromptEnabledRequest, render_scheduled_prompt,
+        SetScheduledPromptEnabledRequest, WorkflowScheduleConfig, render_scheduled_prompt,
     },
     template_tokens::{TemplateExpansionError, runtime_template_values},
     trimmed_string::NonEmptyTrimmedString,
 };
 use garcon_execution::scheduled_prompts::scheduler::{
-    ScheduledPromptCreationResult, ScheduledPromptScheduler,
+    ScheduledPromptCreationResult, ScheduledPromptScheduler, WorkflowScheduleApprover,
 };
+use garcon_interface::domain_error::DomainError;
 use garcon_js::Clock;
 use garcon_stores::scheduled_prompts::store::ScheduledPromptDomainError;
 use http::{Method, StatusCode};
-use serde::{Deserialize, Deserializer};
+use serde::{Deserialize, Deserializer, de::DeserializeOwned};
 use serde_json::{Map, Value};
+use tokio_util::sync::CancellationToken;
 
 use crate::{
     compose_routes::RouteMap,
     http_route_types::{Route, RouteResult},
+    json_codec::{ByteLimit, decode_json_body, read_bounded_body},
     json_route::{json_response, read_json_request},
+    listener::HttpRequest,
     route_error::RouteError,
     route_request::RouteRequest,
 };
+
+use super::{
+    workflow_approval::TriggerAuthority,
+    workflows::{WORKFLOW_BODIES, browser_route, request_too_large},
+};
+
+const WORKFLOW_SCHEDULE_BODY: ByteLimit = ByteLimit {
+    bytes: 32 * 1024,
+    exceeded: request_too_large,
+};
+
+async fn read_workflow_schedule<T: DeserializeOwned>(
+    request: HttpRequest,
+) -> Result<T, Box<dyn Error>> {
+    let body = read_bounded_body(request, WORKFLOW_SCHEDULE_BODY, WORKFLOW_BODIES).await?;
+    let raw: RequestJson = decode_json_body(&body, SCHEDULED_PROMPT_VALIDATION_FAILED)
+        .map_err(|error| -> Box<dyn Error> { error })?;
+    garcon_js::json::from_str(&garcon_js::json::stringify(raw.as_value())).map_err(|_| {
+        DomainError::new(
+            ErrorCode::WORKFLOW_VALIDATION_FAILED,
+            "Invalid workflow schedule request.",
+            400,
+            false,
+        )
+        .into()
+    })
+}
 
 fn route_failure(error: Box<dyn Error>) -> RouteError {
     match error.downcast::<ScheduledPromptDomainError>() {
@@ -97,16 +129,20 @@ enum ScheduledPromptRoute {
 
 pub fn create_scheduled_prompt_routes(
     scheduled_prompts: &Rc<ScheduledPromptScheduler>,
+    authority: Option<TriggerAuthority>,
 ) -> RouteMap<Route> {
     let get = {
         let scheduler = Rc::clone(scheduled_prompts);
-        Route::shared(Default::default(), move |_, _| {
+        Route::shared(Default::default(), move |_, context| {
             let scheduler = Rc::clone(&scheduler);
             async move {
                 let reconciling = Rc::clone(&scheduler);
                 scheduler
                     .spawn_tracked(async move {
-                        match reconciling.snapshot_after_reconciliation().await {
+                        match reconciling
+                            .snapshot_after_reconciliation_checked(|| Ok(context.assert_current()?))
+                            .await
+                        {
                             Ok(snapshot) => Ok(json_response(StatusCode::OK, &snapshot)?),
                             Err(error) => route_failure(error).into_response(),
                         }
@@ -139,16 +175,27 @@ pub fn create_scheduled_prompt_routes(
         ),
     ] {
         let scheduler = Rc::clone(scheduled_prompts);
-        let route = Route::shared(Default::default(), move |mut request, _| {
+        let authority = authority.clone();
+        let route = Route::shared(Default::default(), move |mut request, context| {
             let scheduler = Rc::clone(&scheduler);
+            let authority = authority.clone();
             async move {
+                let browser_signal = context
+                    .browser_principal()
+                    .map(|_| request.cancellation().clone());
                 let request = ScheduledPromptRequest::read(action, &mut request).await?;
                 let writing = Rc::clone(&scheduler);
                 scheduler
                     .spawn_tracked(async move {
-                        mutate(&writing, request)
-                            .await
-                            .or_else(|error| route_failure(error).into_response())
+                        mutate(
+                            &writing,
+                            request,
+                            browser_signal.as_ref(),
+                            &context,
+                            authority.as_ref(),
+                        )
+                        .await
+                        .or_else(|error| route_failure(error).into_response())
                     })
                     .await?
             }
@@ -156,6 +203,71 @@ pub fn create_scheduled_prompt_routes(
         .workspace_mutation();
         routes.entry(path.into()).or_default().insert(method, route);
     }
+    let Some(authority) = authority else {
+        return routes;
+    };
+    let preview = {
+        let scheduler = Rc::clone(scheduled_prompts);
+        let authority = authority.clone();
+        browser_route(move |request, _, access, context| {
+            let scheduler = Rc::clone(&scheduler);
+            let authority = authority.clone();
+            async move {
+                context.assert_current()?;
+                authority.capture(context.browser_principal())?;
+                let config: WorkflowScheduleConfig = read_workflow_schedule(request).await?;
+                let preview = match scheduler
+                    .preview_workflow_schedule(config, access.signal())
+                    .await
+                {
+                    Ok(preview) => preview,
+                    Err(error) => return route_failure(error).into_response(),
+                };
+                Ok(json_response(StatusCode::OK, &preview)?)
+            }
+        })
+    };
+    let create = {
+        let scheduler = Rc::clone(scheduled_prompts);
+        browser_route(move |request, _, access, context| {
+            let scheduler = Rc::clone(&scheduler);
+            let authority = authority.clone();
+            async move {
+                context.assert_current()?;
+                let captured = authority.capture(context.browser_principal())?;
+                let request: CreateWorkflowScheduleRequest =
+                    read_workflow_schedule(request).await?;
+                let approver = WorkflowScheduleApprover {
+                    actor: captured.actor,
+                    username: captured.username,
+                    credential_revision: captured.credential_revision,
+                };
+                let signal = access.signal().clone();
+                let writing = Rc::clone(&scheduler);
+                scheduler
+                    .spawn_tracked(async move {
+                        match writing
+                            .create_workflow_schedule_checked(request, approver, &signal, || {
+                                context.assert_current()?;
+                                authority.capture(context.browser_principal())?;
+                                Ok(())
+                            })
+                            .await
+                        {
+                            Ok(result) => created(result),
+                            Err(error) => route_failure(error).into_response(),
+                        }
+                    })
+                    .await?
+            }
+        })
+        .workspace_mutation()
+    };
+    routes.insert(
+        format!("{base}/workflows/preview"),
+        [(Method::POST, preview)].into(),
+    );
+    routes.insert(format!("{base}/workflows"), [(Method::POST, create)].into());
     routes
 }
 
@@ -267,14 +379,19 @@ impl ScheduleInBody {
 async fn mutate(
     scheduler: &Rc<ScheduledPromptScheduler>,
     request: ScheduledPromptRequest,
+    browser_signal: Option<&CancellationToken>,
+    context: &crate::http_route_types::HttpRouteContext,
+    authority: Option<&TriggerAuthority>,
 ) -> RouteResult {
+    let check = || Ok(context.assert_current()?);
     let snapshot = match request {
         ScheduledPromptRequest::Create(body) => {
             return created(
                 scheduler
-                    .create(
+                    .create_checked(
                         body.expected_revision.get(),
                         body.scheduled_prompt.as_value(),
+                        check,
                     )
                     .await?,
             );
@@ -284,28 +401,48 @@ async fn mutate(
         }
         ScheduledPromptRequest::Update(body) => {
             scheduler
-                .update(
+                .update_checked(
                     body.id.as_str(),
                     body.expected_revision.get(),
                     body.scheduled_prompt.as_value(),
+                    check,
                 )
                 .await?
         }
         ScheduledPromptRequest::Enable(body) => {
-            scheduler
-                .set_enabled(SetScheduledPromptEnabledRequest {
-                    expected_revision: body.expected_revision.get(),
-                    id: body.id.into_string(),
-                    enabled: body.enabled,
-                })
-                .await?
+            let request = SetScheduledPromptEnabledRequest {
+                expected_revision: body.expected_revision.get(),
+                id: body.id.into_string(),
+                enabled: body.enabled,
+            };
+            match browser_signal {
+                Some(signal) => {
+                    let acquire =
+                        request.enabled && scheduler.is_published_workflow_schedule(&request.id);
+                    scheduler
+                        .set_enabled_from_browser_checked(request, signal, || {
+                            check()?;
+                            if acquire {
+                                let authority = authority
+                                    .ok_or_else(garcon_stores::auth::service::invalid_principal)?;
+                                authority.capture(context.browser_principal())?;
+                            }
+                            Ok(())
+                        })
+                        .await?
+                }
+                None => scheduler.set_enabled_checked(request, check).await?,
+            }
         }
         ScheduledPromptRequest::Delete(body) => {
             scheduler
-                .remove(RemoveScheduledPromptRequest {
-                    expected_revision: body.expected_revision.get(),
-                    id: body.id.into_string(),
-                })
+                .remove_checked(
+                    RemoveScheduledPromptRequest {
+                        expected_revision: body.expected_revision.get(),
+                        id: body.id.into_string(),
+                    },
+                    check,
+                )
                 .await?
         }
         ScheduledPromptRequest::Reorder(body) => {

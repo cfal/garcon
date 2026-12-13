@@ -198,6 +198,7 @@ fn replays_run_log_retention_whitespace_and_utf16_limits() {
                     }),
                     outcome: ScheduledPromptRunOutcome::Sent,
                     chat_id: Some("123".into()),
+                    workflow_run_id: None,
                     message: format!("entry\n{index}"),
                 },
                 at,

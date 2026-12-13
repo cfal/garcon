@@ -81,8 +81,7 @@ impl Pair {
                     let access = CliDispatchAccess::from_rpc(
                         &endpoint,
                         signal,
-                        Rc::new(|| Ok(())),
-                        Rc::new(|| Ok(())),
+                        Rc::new(|| Ok(full_permissions(true))),
                     );
                     let reply = service
                         .request(call.request.as_value(), &access, &guard)

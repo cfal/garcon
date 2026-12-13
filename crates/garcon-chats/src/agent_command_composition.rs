@@ -1,6 +1,7 @@
 use std::{cell::OnceCell, rc::Rc};
 
 use futures::TryFutureExt;
+pub use crate::inter_agent_message_composition::InterAgentMessageComposition;
 use garcon_base::{
     keyed_lock::KeyedLock,
     log::{Logger, create_logger},
@@ -39,7 +40,6 @@ use crate::{
         ChatIdDiscoveryController, ChatIdDiscoveryControllerOptions, ChatIdDiscoveryExecution,
         ChatIdDiscoveryRequest,
     },
-    inter_agent_message_composition::InterAgentMessageComposition,
     inter_agent_message_controller::{
         InterAgentMessageAdoption, InterAgentMessageControllerOptions, InterAgentMessageExecution,
         InterAgentMessageRequest,
@@ -135,7 +135,8 @@ struct Controllers {
 
 #[derive(Default)]
 pub struct AgentCommandComposition {
-    pub inter_agent_messages: InterAgentMessageComposition,
+    legacy_usage: crate::agent_command_usage::LegacyCommandUsage,
+    pub inter_agent_messages: Rc<InterAgentMessageComposition>,
     controllers: OnceCell<Controllers>,
     tasks: TaskTracker,
 }
@@ -228,7 +229,12 @@ impl AgentCommandComposition {
             .map_err(|_| "Agent command controllers are already initialized".into())
     }
 
+    pub fn observe_legacy_usage(&self, input: &GarconCommandDispatch<'_>) {
+        self.legacy_usage.observe(input);
+    }
+
     pub fn dispatch(&self, input: GarconCommandDispatch<'_>) -> LedgerResult<()> {
+        self.observe_legacy_usage(&input);
         let ready = |message| self.controllers.get().ok_or(message);
         match input {
             GarconCommandDispatch::Request { source, command } => {
@@ -269,6 +275,7 @@ impl AgentCommandComposition {
                 view_id,
                 run_id,
                 at,
+                ..
             } => {
                 let controllers = ready("Chat ID discovery controller is not initialized")?;
                 controllers
@@ -287,6 +294,7 @@ impl AgentCommandComposition {
                 recipients,
                 hide_sender,
                 body,
+                ..
             } => {
                 self.inter_agent_messages
                     .request(InterAgentMessageRequest {

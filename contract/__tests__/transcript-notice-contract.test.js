@@ -17,6 +17,21 @@ import {
 
 const AT = '2026-08-16T00:00:00.000Z';
 
+it('round-trips only bounded script summaries, never private results', () => {
+  const detail = {
+    type: 'script-outcome', requestViewId: '00000000-0000-0000-0000-000000000001', requestOrdinal: 1,
+    status: 'error', code: 'SYNTAX', line: 3, effectCount: 0,
+  };
+  const message = new TranscriptNoticeMessage(AT, 'Invalid Python', detail);
+  expect(parseChatMessage(JSON.parse(JSON.stringify(message)))).toEqual(message);
+  for (const invalid of [
+    { requestOrdinal: 0 }, { effectCount: -1 }, { line: 0 }, { status: 'accepted' },
+    { value: 'private' }, { source: 'private' }, { persist: {} },
+  ]) {
+    expect(parseTranscriptNoticeDetail({ ...detail, ...invalid })).toBeNull();
+  }
+});
+
 describe('agent startup progress notice contracts', () => {
   it.each(AGENT_START_PROGRESS_PHASES)('round-trips the %s milestone', (phase) => {
     const detail = { type: 'agent-start-progress', phase };
@@ -163,6 +178,8 @@ describe('transcript notice contracts', () => {
         { chatId: '1787973671383699', status: 'queued' },
         { chatId: '1787971111111111', status: 'failed', reason: 'target-not-found' },
         { chatId: '1787972222222222', status: 'failed', reason: 'disabled' },
+        { chatId: '1787973333333333', status: 'failed', reason: 'delivery-unknown' },
+        { chatId: '1787974444444444', status: 'failed', reason: 'not-attempted' },
       ],
     };
     const received = {

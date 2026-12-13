@@ -1,5 +1,5 @@
 use std::{
-    cell::Cell,
+    cell::{Cell, RefCell},
     convert::Infallible,
     error::Error,
     future::ready,
@@ -18,7 +18,15 @@ use garcon_base::{
     log::{ScopedLogger, create_logger},
     panic_containment::contain_future,
 };
-use garcon_link::cli_protocol::{CliHttpRequest, cli_route};
+use garcon_chats::store::ChatRegistry;
+use garcon_contract::{
+    chat_id::ChatId, error_codes::ErrorCode, executors::is_executor_id,
+    script_permissions::CliTargetScope,
+};
+use garcon_interface::domain_error::{DomainError, as_domain_error};
+use garcon_link::cli_protocol::{
+    CliHttpRequest, CliTargetCheck, cli_policy, cli_route, cli_target_check,
+};
 use garcon_remote_client::remote_client::cli_dispatcher::{
     CliRouteResponse, ControllerCliRoutes, DelegatedCliContext,
 };
@@ -46,6 +54,7 @@ pub struct HttpControllerCliRoutes {
     routes: RouteMap<Route>,
     logger: ScopedLogger,
     workspace_writes: Option<WorkspaceWriteFence>,
+    registry: Option<Rc<ChatRegistry>>,
 }
 
 impl HttpControllerCliRoutes {
@@ -54,11 +63,17 @@ impl HttpControllerCliRoutes {
             routes: routes.clone(),
             logger: create_logger("lib:http-route"),
             workspace_writes: None,
+            registry: None,
         }
     }
 
     pub fn with_workspace_writes(mut self, writes: WorkspaceWriteFence) -> Self {
         self.workspace_writes = Some(writes);
+        self
+    }
+
+    pub fn with_chat_registry(mut self, registry: Rc<ChatRegistry>) -> Self {
+        self.registry = Some(registry);
         self
     }
 
@@ -96,7 +111,7 @@ impl HttpControllerCliRoutes {
                     &std::io::Error::other("Local CLI routes must return buffered JSON"),
                 ),
             },
-            Err(error) => unhandled_route_error(&self.logger, error.as_ref()),
+            Err(error) => self.route_failure(error.as_ref()),
         };
         for (name, value) in &route.metadata.response_headers {
             response.headers_mut().insert(name.clone(), value.clone());
@@ -223,12 +238,57 @@ impl ControllerCliRoutes for HttpControllerCliRoutes {
         context: DelegatedCliContext,
     ) -> Option<CliRouteResponse> {
         let signal = context.signal().clone();
+        let scoped_page_revision = (cli_target_check(request.operation)
+            == CliTargetCheck::ScopedPage
+            && (context.permissions().scope == CliTargetScope::ThisExecutor
+                || !context
+                    .permissions()
+                    .allows(garcon_contract::script_permissions::CliPermissionKey::WorkspaceRead)))
+        .then(|| {
+            self.registry
+                .as_ref()
+                .map(|registry| registry.ownership_revision())
+        })
+        .flatten();
+        let mutation = cli_policy(request.operation, request.body.as_value()).mutation;
         let origin = context.executor_id().to_owned();
+        let permissions = context.permissions().clone();
+        let target_assertion = match self.target_assertion(
+            &request,
+            context.executor_id(),
+            context.permissions().scope,
+        ) {
+            Ok(check) => check,
+            Err(error) => {
+                let response = self.route_failure(&error);
+                return Some(cli_response(response));
+            }
+        };
+        let publication = Rc::new({
+            let registry = self.registry.clone();
+            let target_assertion = target_assertion.clone();
+            move || {
+                target_assertion()?;
+                if scoped_page_revision.is_some_and(|revision| {
+                    registry
+                        .as_ref()
+                        .is_none_or(|registry| registry.ownership_revision() != revision)
+                }) {
+                    return Err(scope_denied());
+                }
+                Ok(())
+            }
+        });
         let route_context =
             HttpRouteContext::delegated(origin, SocketAddr::from(([127, 0, 0, 1], 0)), {
                 let context = context.clone();
-                move || context.assert_current()
+                let target_assertion = target_assertion.clone();
+                move || {
+                    context.assert_current()?;
+                    target_assertion()
+                }
             })
+            .with_cli_permissions(permissions)
             .with_workspace_writes(self.workspace_writes.clone());
         let dispatched = contain_future(
             "http.cli_route",
@@ -236,20 +296,218 @@ impl ControllerCliRoutes for HttpControllerCliRoutes {
         );
         let response = match dispatched.await {
             Ok(Ok(response)) => response?,
-            Ok(Err(error)) => unhandled_route_error(&self.logger, error.as_ref()),
+            Ok(Err(error)) => self.route_failure(error.as_ref()),
             Err(report) => {
                 report.log(&self.logger, "Unhandled route error");
                 internal_server_error()
             }
         };
-        Some(CliRouteResponse {
-            status: response.status().as_u16(),
-            retry_after: fetch_header_value(response.headers(), &RETRY_AFTER),
-            body: response
-                .into_body()
-                .map(|body| stream::once(ready(Ok(body))).boxed_local()),
-        })
+        if publication().is_err() {
+            return Some(cli_response(if mutation {
+                route_error(
+                    "CLI target changed after dispatch; inspect the result before retrying",
+                    StatusCode::CONFLICT,
+                    Some(ErrorCode::CLI_OUTCOME_UNKNOWN.as_str()),
+                    None,
+                )
+            } else {
+                self.route_failure(&scope_denied())
+            }));
+        }
+        context.fence_reply(publication);
+        Some(cli_response(response))
     }
+}
+
+fn cli_response(response: RouteResponse) -> CliRouteResponse {
+    CliRouteResponse {
+        status: response.status().as_u16(),
+        retry_after: fetch_header_value(response.headers(), &RETRY_AFTER),
+        body: response
+            .into_body()
+            .map(|body| stream::once(ready(Ok(body))).boxed_local()),
+    }
+}
+
+type CheckTarget = dyn Fn() -> Result<(), DomainError>;
+
+impl HttpControllerCliRoutes {
+    fn route_failure(&self, error: &(dyn Error + 'static)) -> RouteResponse {
+        as_domain_error(error).map_or_else(
+            || unhandled_route_error(&self.logger, error),
+            |error| {
+                garcon_base::http_error::json_error(
+                    error.message.clone(),
+                    garcon_base::http_error::status_code(error.status),
+                    Some(error.code.as_str()),
+                    Some(error.retryable),
+                    None,
+                )
+                .map(Some)
+            },
+        )
+    }
+
+    fn target_assertion(
+        &self,
+        request: &CliHttpRequest,
+        origin: &str,
+        scope: CliTargetScope,
+    ) -> Result<Rc<CheckTarget>, DomainError> {
+        if cli_target_check(request.operation) != CliTargetCheck::Targeted
+            || scope == CliTargetScope::AllExecutors
+        {
+            return Ok(Rc::new(|| Ok(())));
+        }
+        let CliTargets {
+            executors,
+            mut chats,
+            destination,
+        } = explicit_targets(request)?;
+        if executors.iter().any(|executor| executor != origin) {
+            return Err(scope_denied());
+        }
+        if chats.is_empty() && destination.is_none() {
+            return Ok(Rc::new(|| Ok(())));
+        }
+        let registry = self.registry.clone().ok_or_else(scope_denied)?;
+        let origin = origin.to_owned();
+        let reparent =
+            (request.operation.as_str() == "PUT /api/v1/chats/parent").then(|| chats[0].clone());
+        if let Some(parent) = reparent.as_ref().and_then(|chat| {
+            registry
+                .get_chat(chat)
+                .and_then(|entry| entry.parent_chat_id)
+        }) {
+            chats.push(parent);
+        }
+        let owners = chats
+            .into_iter()
+            .map(|chat| {
+                let owner = registry
+                    .chat_ownership(&chat, &origin)
+                    .ok_or_else(scope_denied)?;
+                Ok((chat, owner))
+            })
+            .collect::<Result<Vec<_>, DomainError>>()?;
+        let destination_owner = RefCell::new(None);
+        let check = Rc::new(move || {
+            let allowed = owners
+                .iter()
+                .all(|(id, owner)| registry.chat_ownership(id, &origin).as_ref() == Some(owner))
+                && reparent
+                    .as_ref()
+                    .and_then(|id| registry.get_chat(id))
+                    .and_then(|entry| entry.parent_chat_id)
+                    .is_none_or(|id| owners.iter().any(|(captured, _)| *captured == id));
+            if !allowed {
+                return Err(scope_denied());
+            }
+            if let Some(id) = &destination {
+                let mut captured = destination_owner.borrow_mut();
+                let current = registry.chat_ownership(id, &origin);
+                if let Some(previous) = captured.as_ref() {
+                    if current.as_ref() != Some(previous) {
+                        return Err(scope_denied());
+                    }
+                } else if let Some(current) = current {
+                    *captured = Some(current);
+                } else if registry.has_chat(id) {
+                    return Err(scope_denied());
+                }
+            }
+            Ok(())
+        });
+        check()?;
+        Ok(check)
+    }
+}
+
+fn scope_denied() -> DomainError {
+    DomainError::new(
+        ErrorCode::CLI_ACCESS_DENIED,
+        "CLI operation is outside this executor's target scope",
+        403,
+        false,
+    )
+}
+
+struct CliTargets {
+    executors: Vec<String>,
+    chats: Vec<ChatId>,
+    destination: Option<ChatId>,
+}
+
+fn explicit_targets(request: &CliHttpRequest) -> Result<CliTargets, DomainError> {
+    let body = request.body.as_value();
+    let query = |name: &str| {
+        let mut values = request.query.iter().filter(|pair| pair[0] == name);
+        let first = values.next()?;
+        values.next().is_none().then_some(first[1].as_str())
+    };
+    let executor = |value: &serde_json::Value| {
+        value
+            .as_str()
+            .filter(|_| is_executor_id(value))
+            .map(str::to_owned)
+            .ok_or_else(scope_denied)
+    };
+    let chat = |value: Option<&str>| {
+        value
+            .and_then(|value| ChatId::parse_str(value).ok())
+            .ok_or_else(scope_denied)
+    };
+    let mut executors = Vec::new();
+    let mut chats = Vec::new();
+    let mut destination = None;
+    match request.operation.as_str() {
+        "GET /api/v1/browser/tabs" | "GET /api/v1/models" => {
+            executors.push(executor(&serde_json::json!(query("executorId")))?)
+        }
+        "POST /api/v1/browser/tabs"
+        | "DELETE /api/v1/browser/tabs"
+        | "POST /api/v1/browser/tabs/navigate"
+        | "POST /api/v1/browser/tabs/control"
+        | "POST /api/v1/browser/tabs/dialog"
+        | "POST /api/v1/browser/tabs/automate"
+        | "POST /api/v1/chats/start"
+        | "POST /api/v1/chats/lookup-native-session"
+        | "POST /api/v1/tickets/project-default" => {
+            executors.push(executor(&body["executorId"])?);
+            if request.operation.as_str() == "POST /api/v1/chats/start" {
+                destination = Some(chat(body["chatId"].as_str())?);
+                if let Some(parent) = body.get("parentChatId").filter(|value| !value.is_null()) {
+                    chats.push(chat(parent.as_str())?);
+                }
+            }
+        }
+        "POST /api/v1/chats/fork" | "POST /api/v1/chats/fork-run" => {
+            chats.push(chat(body["sourceChatId"].as_str())?);
+            destination = Some(chat(body["chatId"].as_str())?);
+        }
+        "POST /api/v1/chats/run" => {
+            chats.push(chat(body["chatId"].as_str())?);
+            if body.get("handoff").is_some_and(|value| !value.is_null()) {
+                executors.push(executor(
+                    body.pointer("/handoff/target/executorId")
+                        .ok_or_else(scope_denied)?,
+                )?);
+            }
+        }
+        "PUT /api/v1/chats/parent" => {
+            chats.push(chat(body["chatId"].as_str())?);
+            if let Some(parent) = body.get("parentChatId").filter(|value| !value.is_null()) {
+                chats.push(chat(parent.as_str())?);
+            }
+        }
+        operation if operation.starts_with("GET ") => chats.push(chat(query("chatId"))?),
+        _ => chats.push(chat(body["chatId"].as_str())?),
+    }
+    Ok(CliTargets {
+        executors,
+        chats,
+        destination,
+    })
 }
 
 #[cfg(test)]
@@ -280,6 +538,8 @@ mod tests {
     const ORIGIN: &str = "11111111-1111-4111-8111-111111111111";
     const TARGET: &str = "22222222-2222-4222-8222-222222222222";
 
+    mod drift;
+
     fn context() -> HttpRouteContext {
         HttpRouteContext::delegated(ORIGIN.into(), SocketAddr::from(([127, 0, 0, 1], 0)), || {
             Ok(())
@@ -294,6 +554,82 @@ mod tests {
         parse_controller_cli_request(&json!({"expectedServerInstanceId":"fixture", "http":http}))
             .unwrap()
             .http
+    }
+
+    #[test]
+    fn scoped_browser_routes_refuse_other_executors() {
+        let router = HttpControllerCliRoutes::new(&RouteMap::new());
+        for operation in [
+            "GET /api/v1/browser/tabs",
+            "POST /api/v1/browser/tabs",
+            "DELETE /api/v1/browser/tabs",
+            "POST /api/v1/browser/tabs/navigate",
+            "POST /api/v1/browser/tabs/control",
+            "POST /api/v1/browser/tabs/dialog",
+            "POST /api/v1/browser/tabs/automate",
+        ] {
+            for target in [ORIGIN, "local"] {
+                let request = if operation.starts_with("GET ") {
+                    request(
+                        operation,
+                        json!([["executorId", target]]),
+                        Value::Null,
+                        None,
+                    )
+                } else {
+                    request(operation, json!([]), json!({"executorId":target}), None)
+                };
+                let result =
+                    router.target_assertion(&request, ORIGIN, CliTargetScope::ThisExecutor);
+                assert_eq!(result.is_ok(), target == ORIGIN, "{operation} {target}");
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn scoped_start_and_fork_check_the_live_destination_not_just_the_submitted_targets() {
+        use garcon_chats::store::NewChatRegistryEntry;
+        use garcon_contract::preambles::ChatPreambleSelection;
+        use garcon_js::OptionalNullable;
+
+        tokio::task::LocalSet::new().run_until(async {
+            const SOURCE: &str = "1787000000000001";
+            const DESTINATION: &str = "1787000000000002";
+            let root = tempfile::tempdir().unwrap();
+            let registry = ChatRegistry::open(root.path()).await.unwrap();
+            let add = |id: &str| {
+                let mut chat = NewChatRegistryEntry::new(
+                    ChatId::parse_str(id).unwrap(), "shell".into(), "synthetic".into(), "/synthetic".into(),
+                    ChatPreambleSelection { revision: 0, ordered_preamble_ids: vec![] },
+                );
+                chat.entry.executor_id = OptionalNullable::some(ORIGIN.into());
+                assert!(registry.add_chat(chat).unwrap());
+            };
+            add(SOURCE);
+            let router = HttpControllerCliRoutes::new(&RouteMap::new()).with_chat_registry(registry.clone());
+            let requests = [
+                request("POST /api/v1/chats/start", json!([]), json!({
+                    "executorId":ORIGIN, "origin":"cli", "parentChatId":SOURCE, "chatId":DESTINATION,
+                }), None),
+                request("POST /api/v1/chats/fork-run", json!([]), json!({
+                    "sourceChatId":SOURCE, "chatId":DESTINATION,
+                }), None),
+            ];
+            let fences: Vec<_> = requests.iter().map(|request| {
+                router.target_assertion(request, ORIGIN, CliTargetScope::ThisExecutor).unwrap()
+            }).collect();
+            add(DESTINATION);
+            for check in &fences { check().unwrap(); }
+            registry.install_agent_ownership(DESTINATION, Some(TARGET.into()), "/synthetic".into(), Default::default()).await.unwrap().unwrap();
+            for request in &requests {
+                let refused = router.target_assertion(request, ORIGIN, CliTargetScope::ThisExecutor).err().unwrap();
+                assert_eq!(refused.code, ErrorCode::CLI_ACCESS_DENIED);
+            }
+            registry.install_agent_ownership(DESTINATION, Some(ORIGIN.into()), "/synthetic".into(), Default::default()).await.unwrap().unwrap();
+            for check in fences {
+                assert_eq!(check().unwrap_err().code, ErrorCode::CLI_ACCESS_DENIED);
+            }
+        }).await;
     }
 
     #[tokio::test]

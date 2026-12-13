@@ -6,24 +6,25 @@ use garcon_base::{
     event_loop::spawn_started,
     log::{Logger, create_logger},
 };
-use garcon_chats::{chat_list_projector::ChatListProjector, store::ChatRegistry};
+use garcon_chats::{
+    chat_list_projector::ChatListProjector, store::ChatRegistry,
+    workspace_reads::search_transcripts,
+};
 use garcon_contract::chat_search::{
-    CHAT_SEARCH_MAX_CHAT_IDS, CHAT_SEARCH_MAX_COMPILED_QUERY_BYTES, CHAT_SEARCH_MAX_OFFSET,
-    CHAT_SEARCH_MAX_PAGE_SIZE, CHAT_SEARCH_MAX_PREFIX_SIZE, CHAT_SEARCH_MAX_SNIPPETS_PER_CHAT,
-    CHAT_SEARCH_MAX_TERMS, CHAT_SEARCH_MAX_WORDS, ChatSearchNavigateRequest,
-    ChatSearchNavigateResponse, ChatSearchResponse, ChatSearchResultMode, ChatSearchSort,
+    ChatSearchNavigateRequest, ChatSearchNavigateResponse, ChatSearchSort,
     TranscriptSearchChatCounts, TranscriptSearchPhase, TranscriptSearchQueryStatsV1,
     TranscriptSearchRebuildResponse, TranscriptSearchStatusResponse, TranscriptSearchStatusV1,
-    compile_chat_search_query,
 };
 use garcon_contract::{
     chat_id::ChatId,
     chat_order_sort::{ChatOrderTimestamps, chat_activity_time_ms, chat_creation_time_ms},
     error_codes::ErrorCode,
     strict_json,
+    workspace_reads::{CHAT_SEARCH_PAGE_PATH, SearchTranscriptsRequest},
 };
 use garcon_interface::{domain_error::DomainError, resources::ExecutorResult};
-use garcon_js::{is_safe_integer, json::as_number, trim, utf16};
+use garcon_js::{is_safe_integer, json::as_number};
+use garcon_link::cli_protocol::{CLI_ENVELOPE_BYTES, CLI_REPLY_BYTES};
 use http::{Method, StatusCode};
 use serde_json::Value;
 use tokio_util::sync::CancellationToken;
@@ -35,27 +36,9 @@ use crate::{
     route_error::RouteError,
 };
 
-const MAX_SEARCH_QUERY_CHARS: usize = 4_096;
-const MAX_SEARCH_TEXT_TOKEN_CHARS: usize = 1_024;
-const MAX_SEARCH_TEXT_CHARS: usize = 8_192;
-const MAX_SEARCH_CHAT_ID_CHARS: usize = 512;
-
-#[derive(Debug, serde::Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct NormalizedChatSearchRequest {
-    pub query: String,
-    pub effective_query: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub text_tokens: Option<Vec<String>>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub chat_ids: Option<Vec<String>>,
-    pub sort: ChatSearchSort,
-    pub mode: ChatSearchResultMode,
-    pub offset: u64,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub limit: Option<u64>,
-    pub snippet_limit: usize,
-}
+pub use garcon_chats::workspace_reads::{
+    ChatSearchDep, NormalizedChatSearchRequest, parse_search_request,
+};
 
 pub(crate) fn parse_search_navigate_request(
     body: &Value,
@@ -68,184 +51,6 @@ pub(crate) fn parse_search_navigate_request(
                 && request.ordinal > 0
         })
         .ok_or_else(|| DomainError::new_validation("Invalid search navigation request"))
-}
-
-pub(crate) fn parse_search_request(
-    body: &Value,
-) -> Result<NormalizedChatSearchRequest, DomainError> {
-    let text_tokens = optional_bounded_string_array(
-        body.get("textTokens"),
-        "textTokens",
-        MAX_SEARCH_TEXT_CHARS,
-        MAX_SEARCH_TEXT_TOKEN_CHARS,
-        MAX_SEARCH_TEXT_CHARS,
-    )?;
-    let raw_query = body["query"].as_str().unwrap_or_default();
-    if utf16::len(raw_query) > MAX_SEARCH_QUERY_CHARS {
-        return Err(DomainError::new_validation(format!(
-            "query must be at most {MAX_SEARCH_QUERY_CHARS} characters"
-        )));
-    }
-    let normalized_query = trim(raw_query);
-    let token_query;
-    let effective_query = if normalized_query.is_empty() {
-        token_query = text_tokens
-            .as_ref()
-            .map_or_else(String::new, |tokens| tokens.join(" "));
-        token_query.as_str()
-    } else {
-        normalized_query
-    };
-    if effective_query.is_empty() {
-        return Err(DomainError::new_validation("query is required"));
-    }
-    let compiled = compile_chat_search_query(effective_query, text_tokens.as_deref());
-    if compiled.clauses.len() > CHAT_SEARCH_MAX_TERMS {
-        return Err(DomainError::new_validation(format!(
-            "search must contain at most {CHAT_SEARCH_MAX_TERMS} terms"
-        )));
-    }
-    let words: usize = compiled
-        .clauses
-        .iter()
-        .map(|clause| clause.tokens().len())
-        .sum();
-    if words > CHAT_SEARCH_MAX_WORDS {
-        return Err(DomainError::new_validation(format!(
-            "search must contain at most {CHAT_SEARCH_MAX_WORDS} words"
-        )));
-    }
-    let compiled_bytes = serde_json::to_vec(&compiled)
-        .expect("serializable search query")
-        .len();
-    if compiled_bytes > CHAT_SEARCH_MAX_COMPILED_QUERY_BYTES {
-        return Err(DomainError::new_validation("search query is too large"));
-    }
-    let mode = match body.get("mode").map(Value::as_str) {
-        None | Some(Some("page")) => ChatSearchResultMode::Page,
-        Some(Some("prefix")) => ChatSearchResultMode::Prefix,
-        _ => return Err(DomainError::new_validation("mode must be page or prefix")),
-    };
-    let offset =
-        optional_integer(body.get("offset"), "offset", 0, CHAT_SEARCH_MAX_OFFSET)?.unwrap_or(0);
-    let snippet_limit = optional_integer(
-        body.get("snippetLimit"),
-        "snippetLimit",
-        1,
-        CHAT_SEARCH_MAX_SNIPPETS_PER_CHAT as u64,
-    )?
-    .map_or(CHAT_SEARCH_MAX_SNIPPETS_PER_CHAT, |number| number as usize);
-    if mode == ChatSearchResultMode::Prefix && (offset != 0 || snippet_limit != 1) {
-        return Err(DomainError::new_validation(
-            "prefix mode requires offset 0 and snippetLimit 1",
-        ));
-    }
-    let chat_ids = optional_bounded_string_array(
-        body.get("chatIds"),
-        "chatIds",
-        CHAT_SEARCH_MAX_CHAT_IDS,
-        MAX_SEARCH_CHAT_ID_CHARS,
-        CHAT_SEARCH_MAX_CHAT_IDS * MAX_SEARCH_CHAT_ID_CHARS,
-    )?;
-    let sort = match body.get("sort").map(Value::as_str) {
-        None | Some(Some("relevance")) => ChatSearchSort::Relevance,
-        Some(Some("activity")) => ChatSearchSort::Activity,
-        Some(Some("created")) => ChatSearchSort::Created,
-        _ => {
-            return Err(DomainError::new_validation(
-                "sort must be relevance, activity, or created",
-            ));
-        }
-    };
-    let max_limit = match mode {
-        ChatSearchResultMode::Prefix => CHAT_SEARCH_MAX_PREFIX_SIZE,
-        ChatSearchResultMode::Page => CHAT_SEARCH_MAX_PAGE_SIZE,
-    };
-    let limit = optional_integer(body.get("limit"), "limit", 1, max_limit)?;
-    Ok(NormalizedChatSearchRequest {
-        query: raw_query.into(),
-        effective_query: effective_query.into(),
-        text_tokens,
-        chat_ids,
-        sort,
-        mode,
-        offset,
-        limit,
-        snippet_limit,
-    })
-}
-
-fn optional_integer(
-    value: Option<&Value>,
-    field: &str,
-    min: u64,
-    max: u64,
-) -> Result<Option<u64>, DomainError> {
-    let Some(value) = value else {
-        return Ok(None);
-    };
-    let number = as_number(value)
-        .filter(|&number| is_safe_integer(number) && (min as f64..=max as f64).contains(&number))
-        .ok_or_else(|| {
-            DomainError::new_validation(format!("{field} must be an integer from {min} to {max}"))
-        })?;
-    Ok(Some(number as u64))
-}
-
-fn optional_bounded_string_array(
-    value: Option<&Value>,
-    field: &str,
-    max_items: usize,
-    max_item_chars: usize,
-    max_total_chars: usize,
-) -> Result<Option<Vec<String>>, DomainError> {
-    let Some(value) = value else {
-        return Ok(None);
-    };
-    let values = value
-        .as_array()
-        .filter(|entries| entries.iter().all(Value::is_string))
-        .ok_or_else(|| {
-            DomainError::new_validation(format!("{field} must be an array of strings"))
-        })?;
-    if values.len() > max_items {
-        return Err(DomainError::new_validation(format!(
-            "{field} must contain at most {max_items} items"
-        )));
-    }
-    let mut total_chars = 0;
-    let mut normalized = Vec::with_capacity(values.len());
-    for value in values.iter().filter_map(Value::as_str) {
-        let chars = utf16::len(value);
-        if chars > max_item_chars {
-            return Err(DomainError::new_validation(format!(
-                "{field} entries must be at most {max_item_chars} characters"
-            )));
-        }
-        total_chars += chars;
-        if total_chars > max_total_chars {
-            return Err(DomainError::new_validation(format!("{field} is too large")));
-        }
-        let value = trim(value);
-        if !value.is_empty() {
-            normalized.push(value.to_owned());
-        }
-    }
-    Ok(Some(normalized))
-}
-
-#[async_trait(?Send)]
-pub trait ChatSearchDep {
-    fn validate_result_view(&self, chat_id: &str, transcript_view_id: &str)
-    -> ExecutorResult<bool>;
-    fn status(&self) -> TranscriptSearchStatusV1;
-    fn query_stats(&self) -> TranscriptSearchQueryStatsV1;
-    async fn search(
-        &self,
-        request: &NormalizedChatSearchRequest,
-        allowed_chat_ids: &[String],
-        signal: &CancellationToken,
-    ) -> ExecutorResult<ChatSearchResponse>;
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -269,6 +74,30 @@ pub struct ChatSearchRouteDeps {
 }
 
 pub fn create_chat_search_routes(deps: Rc<ChatSearchRouteDeps>) -> RouteMap<Route> {
+    let search_page = {
+        let deps = deps.clone();
+        Route::new(Default::default(), move |request, _, context| {
+            let deps = deps.clone();
+            async move {
+                let signal = request.body().cancellation().clone();
+                let request: SearchTranscriptsRequest =
+                    super::workspace_reads::read_request(request).await?;
+                context.assert_current()?;
+                let index = deps.search_index.as_deref().ok_or_else(unavailable)?;
+                let page = search_transcripts(
+                    (&deps.registry, &deps.chat_list_projector, index),
+                    &request,
+                    context.chat_list_access(),
+                    CLI_REPLY_BYTES - CLI_ENVELOPE_BYTES * 2,
+                    &signal,
+                )
+                .await?;
+                let reply = super::chat_messages::transcript_json_response(page).await?;
+                context.assert_current()?;
+                Ok(reply)
+            }
+        })
+    };
     let search = {
         let deps = deps.clone();
         Route::shared(Default::default(), move |mut request, _| {
@@ -317,6 +146,10 @@ pub fn create_chat_search_routes(deps: Rc<ChatSearchRouteDeps>) -> RouteMap<Rout
         }
     });
     RouteMap::from([
+        (
+            CHAT_SEARCH_PAGE_PATH.into(),
+            [(Method::POST, search_page)].into(),
+        ),
         (
             "/api/v1/chats/search".into(),
             [(Method::POST, search)].into(),

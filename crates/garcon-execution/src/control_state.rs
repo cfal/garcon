@@ -1,3 +1,6 @@
+use std::{fmt, rc::Rc};
+
+use garcon_chats::script_invocations::ScriptReplyChain;
 use garcon_contract::attachments::MAX_CHAT_ATTACHMENT_TOTAL_BYTES;
 use garcon_contract::chat_execution_control::ChatExecutionControlState;
 pub use garcon_contract::queue_state::MAX_RECENTLY_DISPATCHED_QUEUE_ENTRIES;
@@ -5,12 +8,87 @@ use garcon_contract::queue_state::{
     ChatQueueState, QueueEntry, QueueEntryAttachment, QueueEntryKind, QueuePause,
     RecentlyDispatchedQueueEntry,
 };
+use garcon_contract::script_permissions::ScriptTurnProfile;
 use garcon_contract::transcript_notice_details::TranscriptNoticeDetail;
 use garcon_contract::ws_requests::AgentCommandImage;
 use garcon_js::{Number, utf16};
 use serde::Serialize;
 
 use crate::control_projection::{ClientChatExecutionControlState, ClientQueueEntry};
+
+#[derive(Clone)]
+pub struct ScriptControlCheck {
+    check: Rc<dyn Fn() -> bool>,
+    profile: ScriptTurnProfile,
+    managed: bool,
+    reply_chain: Option<Rc<ScriptReplyChain>>,
+}
+
+impl ScriptControlCheck {
+    pub fn new(check: impl Fn() -> bool + 'static) -> Self {
+        Self::from_turn(ScriptTurnProfile::Unattended, false, check)
+    }
+
+    pub fn from_turn(
+        profile: ScriptTurnProfile,
+        managed: bool,
+        check: impl Fn() -> bool + 'static,
+    ) -> Self {
+        Self {
+            check: Rc::new(check),
+            profile,
+            managed,
+            reply_chain: None,
+        }
+    }
+
+    pub fn for_reply(
+        profile: ScriptTurnProfile,
+        managed: bool,
+        chain: Rc<ScriptReplyChain>,
+        check: impl Fn() -> bool + 'static,
+    ) -> Self {
+        Self {
+            reply_chain: Some(chain),
+            ..Self::from_turn(profile, managed, check)
+        }
+    }
+
+    pub(crate) fn reply_chain(&self) -> Option<Rc<ScriptReplyChain>> {
+        self.reply_chain.clone()
+    }
+
+    pub(crate) fn provenance(&self) -> (ScriptTurnProfile, bool) {
+        (self.profile, self.managed)
+    }
+
+    pub fn is_current(&self) -> bool {
+        self.reply_chain
+            .as_ref()
+            .is_none_or(|chain| !chain.lifetime().is_cancelled())
+            && (self.check)()
+    }
+
+    pub(crate) fn check(&self) -> Result<(), garcon_base::keyed_lock::LockAborted> {
+        if self.is_current() {
+            Ok(())
+        } else {
+            Err(garcon_base::keyed_lock::LockAborted)
+        }
+    }
+}
+
+impl fmt::Debug for ScriptControlCheck {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str("ScriptControlCheck")
+    }
+}
+
+impl PartialEq for ScriptControlCheck {
+    fn eq(&self, other: &Self) -> bool {
+        Rc::ptr_eq(&self.check, &other.check)
+    }
+}
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -19,6 +97,8 @@ pub struct StoredQueueSubmissionIdentity {
     pub transcript_view_id: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub excluded_resend_ordinals: Option<Vec<Number>>,
+    #[serde(skip)]
+    pub script_profile: ScriptTurnProfile,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -121,6 +201,10 @@ pub struct StoredControlInput {
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct StoredControlInputEntry {
     pub id: String,
+    #[serde(skip)]
+    pub script_guard: Option<ScriptControlCheck>,
+    #[serde(skip)]
+    pub workflow_guard: Option<crate::workflow_control::WorkflowControlCheck>,
     #[serde(flatten)]
     pub input: StoredControlInput,
 }

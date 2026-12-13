@@ -474,6 +474,16 @@ fn provider_activity_watermarks_match_legacy_at_each_append_prefix() {
         (ended(RunOutcome::Finished, RunOrigin::Core), false),
         (ended(RunOutcome::Finished, RunOrigin::Provider), true),
         (input(None, None), true),
+        (notice(json!({"type": "script-request"})), true),
+        (notice(json!({"type": "script-outcome"})), false),
+        (
+            notice(json!({"type": "script-outcome", "nativeResultInput": true})),
+            true,
+        ),
+        (
+            notice(json!({"type": "script-outcome", "nativeResultInput": false})),
+            false,
+        ),
         (notice(json!({"type": "chat-id-request"})), true),
         (
             notice(json!({"type": "agent-start-outcome", "nativeResultInput": true})),

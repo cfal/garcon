@@ -1,5 +1,9 @@
 use garcon_base::reference_retention::RetainReferences;
-use std::{cell::RefCell, path::Path, rc::Rc};
+use std::{
+    cell::{OnceCell, RefCell},
+    path::Path,
+    rc::Rc,
+};
 
 use async_trait::async_trait;
 use garcon_base::subscription::Subscription;
@@ -17,6 +21,7 @@ use garcon_contract::{
         NewChatScheduledPromptTarget, ScheduleForChatRequest, ScheduledPrompt,
         ScheduledPromptExecutionSelection,
     },
+    script::{ScriptSchedule, ScriptScheduledPrompt},
     template_tokens::TEMPLATE_VALIDATION_VALUES,
     ws_events::ScheduledPromptsInvalidatedMessage,
 };
@@ -24,18 +29,23 @@ use garcon_execution::{
     registered_execution_commands::chat_execution_policy,
     scheduled_prompts::{
         dispatcher::{ScheduledPromptCommands, ScheduledPromptDispatcher},
+        registered_commands::RegisteredScheduledPromptCommands,
         run_log::ScheduledPromptRunLog,
         scheduler::{
             ScheduledProjectInspector, ScheduledPromptChat,
             ScheduledPromptCreationOutcomeUnknownError, ScheduledPromptScheduler,
-            ScheduledPromptSchedulerDependencies, ScheduledPromptValidation, TokioCronRuntime,
+            ScheduledPromptSchedulerDependencies, ScheduledPromptValidation,
+            ScheduledWorkflowDispatch, TokioCronRuntime,
         },
     },
+    workflow_control::{WorkflowControlFence, WorkflowControlIdentity, WorkflowControlTarget},
 };
 use garcon_http::{
     compose_routes::RouteMap,
     http_route_types::Route,
-    routes::scheduled_prompts::create_scheduled_prompt_routes,
+    routes::{
+        scheduled_prompts::create_scheduled_prompt_routes, workflow_approval::TriggerAuthority,
+    },
     ws::{BrowserSockets, CHAT_TOPIC},
 };
 use garcon_interface::{domain_error::DomainError, resources::ExecutorResult};
@@ -49,6 +59,8 @@ use garcon_stores::{
     },
     scheduled_prompts::store::{ScheduledPromptStore, ScheduledPromptStoreOptions},
 };
+
+mod workflow;
 
 #[cfg(test)]
 mod tests;
@@ -72,6 +84,8 @@ pub(crate) struct ScheduledPrompts {
     scheduler: Rc<ScheduledPromptScheduler>,
     clock: Rc<dyn Clock>,
     subscriptions: RefCell<Vec<Subscription>>,
+    trusted_commands: OnceCell<Rc<RegisteredScheduledPromptCommands>>,
+    trigger_authority: OnceCell<TriggerAuthority>,
 }
 
 impl ScheduledPrompts {
@@ -111,6 +125,8 @@ impl ScheduledPrompts {
             scheduler,
             clock: deps.clock,
             subscriptions: RefCell::default(),
+            trusted_commands: OnceCell::new(),
+            trigger_authority: OnceCell::new(),
         }
     }
 
@@ -139,15 +155,86 @@ impl ScheduledPrompts {
         self.scheduler.spawn_tracked(work)
     }
 
-    pub(crate) fn routes(&self) -> RouteMap<Route> {
-        create_scheduled_prompt_routes(&self.scheduler)
+    pub fn routes(&self) -> RouteMap<Route> {
+        create_scheduled_prompt_routes(&self.scheduler, self.trigger_authority.get().cloned())
     }
 
     pub(crate) fn references_api_provider(&self, id: &str) -> bool {
         self.store.references_api_provider(id)
     }
 
-    pub(crate) fn on_invalidated(&self, sockets: &Rc<BrowserSockets>) {
+    pub(crate) fn references_workflow_executor(&self, id: &str) -> bool {
+        self.store.references_workflow_executor(id)
+    }
+
+    pub(crate) fn bind_workflows(
+        &self,
+        workflows: &crate::workflows::WorkflowFeatures,
+        authority: TriggerAuthority,
+    ) {
+        let scheduler = Rc::downgrade(&self.scheduler);
+        if let Some(subscription) = authority.on_revocation(move || {
+            if let Some(scheduler) = scheduler.upgrade() {
+                scheduler.revoke_workflow_admissions();
+            }
+        }) {
+            self.subscriptions.borrow_mut().push(subscription);
+        }
+        let dispatch: Rc<dyn ScheduledWorkflowDispatch> = Rc::new(workflow::WorkflowDispatch::new(
+            workflows,
+            authority.clone(),
+        ));
+        assert!(self.scheduler.bind_workflow_dispatch(dispatch));
+        assert!(self.trigger_authority.set(authority).is_ok());
+    }
+
+    pub(crate) fn bind_trusted_commands(&self, commands: Rc<RegisteredScheduledPromptCommands>) {
+        assert!(self.trusted_commands.set(commands).is_ok());
+    }
+
+    pub(crate) async fn schedule_from_workflow(
+        self: &Rc<Self>,
+        caller: WorkflowControlIdentity,
+        target: WorkflowControlTarget,
+        request: ScriptSchedule,
+        fence: WorkflowControlFence,
+    ) -> Result<ScriptScheduledPrompt, AgentScheduleError> {
+        let commands = self
+            .trusted_commands
+            .get()
+            .ok_or_else(|| {
+                AgentScheduleError::Failed(
+                    "Workflow scheduled prompt admission is unavailable".into(),
+                )
+            })?
+            .clone();
+        let grant = commands
+            .workflow_prompt_grant(caller, &target, &fence)
+            .map_err(AgentScheduleError::Failed)?;
+        let owner = self.clone();
+        self.scheduler
+            .spawn_tracked(async move {
+                let stored_grant = grant.clone();
+                garcon_chats::script_operations::schedule::schedule(
+                    &target.chat_id,
+                    request,
+                    || commands.check_workflow_prompt(&grant, &target, &fence),
+                    async move |request, admit| {
+                        schedule_result(
+                            owner
+                                .scheduler
+                                .schedule_workflow_prompt(&request, stored_grant, admit)
+                                .await,
+                        )
+                    },
+                )
+                .await
+            })
+            .await
+            .map_err(|error| AgentScheduleError::Failed(error.into()))?
+    }
+
+    pub fn on_invalidated(&self, sockets: &Rc<BrowserSockets>) {
         let sockets = Rc::downgrade(sockets);
         let subscription = self.scheduler.on_invalidated(Rc::new(move |reason| {
             let payload = serde_json::to_vec(&ScheduledPromptsInvalidatedMessage::new(reason));
@@ -161,6 +248,18 @@ impl ScheduledPrompts {
     pub(crate) fn agent_scheduler(self: &Rc<Self>) -> Rc<dyn AgentCommandScheduler> {
         Rc::new(ScheduledAgentCommands(self.scheduler.clone()))
     }
+
+    pub(crate) async fn schedule_script_prompt(
+        &self,
+        request: ScheduleForChatRequest,
+        admit: impl FnOnce() -> ExecutorResult<()>,
+    ) -> Result<ScheduledPrompt, AgentScheduleError> {
+        schedule_result(
+            self.scheduler
+                .schedule_for_chat_checked(&request, None, admit)
+                .await,
+        )
+    }
 }
 
 struct ScheduledAgentCommands(Rc<ScheduledPromptScheduler>);
@@ -171,20 +270,26 @@ impl AgentCommandScheduler for ScheduledAgentCommands {
         &self,
         request: ScheduleForChatRequest,
     ) -> Result<ScheduledPrompt, AgentScheduleError> {
-        self.0
-            .schedule_for_chat(&request, None)
-            .await
-            .map(|created| created.scheduled_prompt)
-            .map_err(
-                |error| match error.downcast::<ScheduledPromptCreationOutcomeUnknownError>() {
-                    Ok(error) => AgentScheduleError::OutcomeUnknown {
-                        schedule_id: error.schedule_id.clone(),
-                        cause: error.into(),
-                    },
-                    Err(error) => AgentScheduleError::Failed(error),
-                },
-            )
+        schedule_result(self.0.schedule_for_chat(&request, None).await)
     }
+}
+
+fn schedule_result(
+    result: ExecutorResult<
+        garcon_execution::scheduled_prompts::scheduler::ScheduledPromptCreationResult,
+    >,
+) -> Result<ScheduledPrompt, AgentScheduleError> {
+    result
+        .map(|created| created.scheduled_prompt)
+        .map_err(
+            |error| match error.downcast::<ScheduledPromptCreationOutcomeUnknownError>() {
+                Ok(error) => AgentScheduleError::OutcomeUnknown {
+                    schedule_id: error.schedule_id.clone(),
+                    cause: error.into(),
+                },
+                Err(error) => AgentScheduleError::Failed(error),
+            },
+        )
 }
 
 struct Validation {

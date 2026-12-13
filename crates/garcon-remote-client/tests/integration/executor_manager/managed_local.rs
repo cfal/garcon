@@ -18,6 +18,7 @@ use garcon_contract::{
     executors::{
         AgentExecutionTarget, ExecutorSnapshotAvailability, LOCAL_EXECUTOR_ID, parse_executors,
     },
+    script::{SCRIPT_VERSION, ScriptProfile, ScriptStepRequest},
     terminal::{
         TerminalAttachIntent, TerminalErrorCode, TerminalStreamServerMessage,
         TerminalStreamServerPayload,
@@ -75,7 +76,7 @@ fn description(instance: &str) -> Value {
         "info": {
             "executorId": LOCAL_EXECUTOR_ID, "instanceId": instance, "projectBasePath": PROJECT,
             "integrationIds": ["fixture"],
-            "services": {"files":true,"git":true,"gh":true,"terminals":true,"directoryCreation":true,"browser":false},
+            "services": {"files":true,"git":true,"gh":true,"terminals":true,"directoryCreation":true,"browser":false,"scriptEvaluation":true},
         },
         "integrations": [{
             "descriptor": {"id":"fixture","label":"Fixture","icon":null,"supportedPermissionModes":[],"supportedThinkingModes":[],"supportsImages":false,"supportsProjectPathUpdate":false,"requiresNativePathForProjectPathUpdate":false,"supportedEndpointProtocols":["openai-compatible"],"configuration":[]},
@@ -95,7 +96,7 @@ fn ready_wire(instance: &str) -> String {
             r#""allowControllerCli":true,"allowExecutorManagement":true,"availability":"ready","#,
             r#""projectBasePath":"{}","instanceId":"{}","bulk":null,"lastError":null,"#,
             r#""executorServices":{{"files":true,"git":true,"gh":true,"terminals":true,"#,
-            r#""directoryCreation":true,"browser":false}}}}"#,
+            r#""directoryCreation":true,"browser":false,"scriptEvaluation":true}}}}"#,
         ),
         PROJECT, instance
     )
@@ -109,6 +110,8 @@ const HELD: [RpcMethod; 3] = [
 
 #[derive(Default)]
 struct Received {
+    description: RefCell<Value>,
+    script_failed: Cell<bool>,
     calls: RefCell<Vec<(RpcMethod, RpcLane)>>,
     arrived: Notify,
     release: Notify,
@@ -124,7 +127,23 @@ async fn serve(
     received.calls.borrow_mut().push((method, lane));
     received.arrived.notify_one();
     match method {
-        RpcMethod::ExecutorDescribe => Ok(Some(Opaque::from_value(description(instance)))),
+        RpcMethod::ScriptStep => {
+            let invalidated = received.script_failed.replace(true);
+            if hold && !invalidated {
+                received.release.notified().await;
+            }
+            Err(Rc::new(AgentCallError::new(
+                AgentDeliveryOutcome::Rejected,
+                if invalidated {
+                    "Script evaluation is unavailable."
+                } else {
+                    "Synthetic evaluator unavailable"
+                },
+            )))
+        }
+        RpcMethod::ExecutorDescribe => Ok(Some(Opaque::from_value(
+            received.description.borrow().clone(),
+        ))),
         RpcMethod::LifecycleStart | RpcMethod::ProducersBind | RpcMethod::TerminalsAttach => {
             Ok(None)
         }
@@ -154,13 +173,16 @@ struct Worker {
 }
 
 impl Worker {
-    fn dial(address: &str, instance: &'static str, hold: bool) -> Self {
+    fn dial(address: &str, instance: &'static str, hold: bool, description: Value) -> Self {
         let mut options = WebSocketLinkOptions::new(LinkRole::Worker, SECRET.into());
         options.no_tls = true;
         options.redial_delays_ms = Some(vec![600_000]);
         let link = WebSocketLink::new(options).unwrap();
         let serving = Rc::new(RefCell::new(None));
-        let received = Rc::new(Received::default());
+        let received = Rc::new(Received {
+            description: RefCell::new(description),
+            ..Default::default()
+        });
         let session = link
             .on_session(Rc::new({
                 let (link, serving, received) =
@@ -222,6 +244,15 @@ impl Worker {
                 RpcCallOptions::default(),
             )
             .await
+    }
+
+    fn count(&self, method: RpcMethod) -> usize {
+        self.received
+            .calls
+            .borrow()
+            .iter()
+            .filter(|(m, _)| *m == method)
+            .count()
     }
 
     async fn received(&self, method: RpcMethod) -> RpcLane {
@@ -389,7 +420,7 @@ impl Controller {
     }
 
     async fn connect(&self, instance: &'static str, hold: bool) -> Worker {
-        let worker = Worker::dial(&self.address, instance, hold);
+        let worker = Worker::dial(&self.address, instance, hold, description(instance));
         self.until(|| {
             self.manager.is_ready(LOCAL_EXECUTOR_ID)
                 && self
@@ -446,12 +477,320 @@ fn domain(error: &SessionError) -> (ErrorCode, String, u16, bool) {
 }
 
 #[tokio::test]
+async fn evaluation_loss_and_restoration_refresh_the_same_worker() {
+    LocalSet::new()
+        .run_until(async {
+            let controller = Controller::start().await;
+            let manager = &controller.manager;
+            let worker = controller.connect("stable", false).await;
+            controller
+                .until(|| manager.is_script_ready(LOCAL_EXECUTOR_ID))
+                .await;
+            let pinned = manager.pin_script_worker(LOCAL_EXECUTOR_ID).unwrap();
+            let descriptions = || {
+                worker
+                    .received
+                    .calls
+                    .borrow()
+                    .iter()
+                    .filter(|(method, _)| *method == RpcMethod::ExecutorDescribe)
+                    .count()
+            };
+            let initial = descriptions();
+            let changes = controller.changes.get();
+            worker.received.description.borrow_mut()["info"]["services"]["scriptEvaluation"] =
+                json!(false);
+            let result = tokio::join!(
+                manager.refresh_script_ready(LOCAL_EXECUTOR_ID),
+                manager.refresh_script_ready(LOCAL_EXECUTOR_ID)
+            );
+            assert_eq!(result, (false, false));
+            assert_eq!(descriptions(), initial + 1);
+            assert_eq!(controller.changes.get(), changes + 1);
+            assert!(!manager.list()[0].executor_services.script_evaluation);
+            assert!(!pinned.is_current(manager, LOCAL_EXECUTOR_ID));
+            assert!(manager.pin_script_worker(LOCAL_EXECUTOR_ID).is_err());
+            assert!(manager.is_bulk_ready(LOCAL_EXECUTOR_ID));
+
+            worker.received.description.borrow_mut()["info"]["services"]["scriptEvaluation"] =
+                json!(true);
+            manager.refresh_script_catalog(None);
+            manager.refresh_script_catalog(None);
+            controller
+                .until(|| manager.is_script_ready(LOCAL_EXECUTOR_ID))
+                .await;
+            assert_eq!(descriptions(), initial + 2);
+            assert_eq!(controller.changes.get(), changes + 2);
+            assert_eq!(controller.wire(), ready_wire("stable"));
+
+            worker.received.description.borrow_mut()["info"]["instanceId"] = json!("different");
+            assert!(!manager.refresh_script_ready(LOCAL_EXECUTOR_ID).await);
+            assert!(!manager.is_script_ready(LOCAL_EXECUTOR_ID));
+            manager.dispose().await.unwrap();
+            worker.link.dispose().await;
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn healthy_admission_uses_cached_info_and_a_failed_step_refreshes_without_replay() {
+    LocalSet::new()
+        .run_until(async {
+            let controller = Controller::start().await;
+            let manager = &controller.manager;
+            let worker = controller.connect("stable", false).await;
+            controller
+                .until(|| manager.is_script_ready(LOCAL_EXECUTOR_ID))
+                .await;
+            let pinned = manager.pin_script_worker(LOCAL_EXECUTOR_ID).unwrap();
+            let initial = worker.count(RpcMethod::ExecutorDescribe);
+            assert!(manager.ensure_script_ready(LOCAL_EXECUTOR_ID).await);
+            assert_eq!(worker.count(RpcMethod::ExecutorDescribe), initial);
+            worker.received.description.borrow_mut()["info"]["services"]["scriptEvaluation"] =
+                json!(false);
+            let error = pinned
+                .step(
+                    ScriptStepRequest {
+                        version: SCRIPT_VERSION,
+                        source: "return 1".into(),
+                        profile: ScriptProfile::EmitOnly,
+                        answers: Vec::new(),
+                    },
+                    Default::default(),
+                )
+                .await
+                .unwrap_err();
+            assert_eq!(
+                as_agent_call_error(error.as_ref()).unwrap().outcome,
+                AgentDeliveryOutcome::Rejected
+            );
+            assert!(!manager.is_script_ready(LOCAL_EXECUTOR_ID));
+            assert!(!manager.list()[0].executor_services.script_evaluation);
+            timeout(DEADLINE, async {
+                while worker.count(RpcMethod::ExecutorDescribe) == initial {
+                    worker.received.arrived.notified().await;
+                }
+            })
+            .await
+            .unwrap();
+            assert_eq!(worker.count(RpcMethod::ScriptStep), 1);
+            assert!(manager.is_bulk_ready(LOCAL_EXECUTOR_ID));
+            manager.dispose().await.unwrap();
+            worker.link.dispose().await;
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn lost_evaluator_failure_is_recovered_by_one_probe_on_the_next_invocation() {
+    LocalSet::new()
+        .run_until(async {
+            let controller = Controller::start().await;
+            let manager = &controller.manager;
+            let worker = controller.connect("stable", true).await;
+            controller
+                .until(|| manager.is_script_ready(LOCAL_EXECUTOR_ID))
+                .await;
+            let initial = worker.count(RpcMethod::ExecutorDescribe);
+            let request = ScriptStepRequest {
+                version: SCRIPT_VERSION,
+                source: "return 1".into(),
+                profile: ScriptProfile::EmitOnly,
+                answers: Vec::new(),
+            };
+            let first = manager.pin_script_worker(LOCAL_EXECUTOR_ID).unwrap();
+            let signal = CancellationToken::new();
+            let call = first.step(
+                request.clone(),
+                garcon_interface::resources::ExecutorCallOptions {
+                    signal: Some(signal.clone()),
+                    ..Default::default()
+                },
+            );
+            let cancel = async {
+                assert_eq!(worker.received(RpcMethod::ScriptStep).await, RpcLane::Bulk);
+                assert!(worker.received.script_failed.get());
+                signal.cancel();
+            };
+            assert!(tokio::join!(call, cancel).0.is_err());
+            worker.release();
+            assert!(manager.ensure_script_ready(LOCAL_EXECUTOR_ID).await);
+            assert_eq!(worker.count(RpcMethod::ExecutorDescribe), initial);
+            let fresh = manager.pin_script_worker(LOCAL_EXECUTOR_ID).unwrap();
+            let refusal = fresh.step(request, Default::default()).await.unwrap_err();
+            assert!(garcon_link::script_protocol::evaluator_unavailable(
+                refusal.as_ref()
+            ));
+            assert!(!manager.is_script_ready(LOCAL_EXECUTOR_ID));
+            controller
+                .until(|| manager.is_script_ready(LOCAL_EXECUTOR_ID))
+                .await;
+            assert_eq!(worker.count(RpcMethod::ExecutorDescribe), initial + 1);
+            assert_eq!(worker.count(RpcMethod::ScriptStep), 2);
+            manager.dispose().await.unwrap();
+            worker.link.dispose().await;
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn coalesced_admissions_follow_a_replacement_probe_on_the_same_sessions() {
+    LocalSet::new()
+        .run_until(async {
+            let controller = Controller::start().await;
+            let manager = &controller.manager;
+            let worker = controller.connect("stable", false).await;
+            controller
+                .until(|| manager.is_script_ready(LOCAL_EXECUTOR_ID))
+                .await;
+            for replacement in [true, false] {
+                let initial = worker.count(RpcMethod::ExecutorDescribe);
+                let mut first = Box::pin(manager.refresh_script_ready(LOCAL_EXECUTOR_ID));
+                let mut delayed = Box::pin(manager.refresh_script_ready(LOCAL_EXECUTOR_ID));
+                assert!(futures::poll!(&mut first).is_pending());
+                assert!(futures::poll!(&mut delayed).is_pending());
+                assert!(first.await);
+                worker.received.description.borrow_mut()["info"]["services"]["scriptEvaluation"] =
+                    json!(replacement);
+                let mut third = Box::pin(manager.refresh_script_ready(LOCAL_EXECUTOR_ID));
+                assert!(futures::poll!(&mut third).is_pending());
+                if replacement {
+                    assert!(futures::poll!(&mut delayed).is_pending());
+                }
+                assert_eq!(third.await, replacement);
+                assert_eq!(delayed.await, replacement);
+                assert_eq!(manager.is_script_ready(LOCAL_EXECUTOR_ID), replacement);
+                assert_eq!(worker.count(RpcMethod::ExecutorDescribe), initial + 2);
+            }
+            manager.dispose().await.unwrap();
+            worker.link.dispose().await;
+        })
+        .await;
+}
+
+async fn wait_for_step_reply(mut step: std::pin::Pin<&mut impl Future>) {
+    struct ReplyReady(Notify);
+
+    impl std::task::Wake for ReplyReady {
+        fn wake(self: std::sync::Arc<Self>) {
+            self.0.notify_one();
+        }
+    }
+
+    let ready = std::sync::Arc::new(ReplyReady(Notify::new()));
+    let waker = std::task::Waker::from(ready.clone());
+    assert!(
+        step.as_mut()
+            .poll(&mut std::task::Context::from_waker(&waker))
+            .is_pending()
+    );
+    timeout(DEADLINE, ready.0.notified()).await.unwrap();
+}
+
+#[tokio::test]
+async fn cancelled_received_refusal_refreshes_only_the_originating_session() {
+    LocalSet::new()
+        .run_until(async {
+            let controller = Controller::start().await;
+            let manager = &controller.manager;
+            let worker = controller.connect("original", false).await;
+            controller
+                .until(|| manager.is_script_ready(LOCAL_EXECUTOR_ID))
+                .await;
+            let pinned = manager.pin_script_worker(LOCAL_EXECUTOR_ID).unwrap();
+            let initial = worker.count(RpcMethod::ExecutorDescribe);
+            let request = ScriptStepRequest {
+                version: SCRIPT_VERSION,
+                source: "return 1".into(),
+                profile: ScriptProfile::EmitOnly,
+                answers: Vec::new(),
+            };
+            let signal = CancellationToken::new();
+            let mut first = Box::pin(pinned.step(
+                request.clone(),
+                garcon_interface::resources::ExecutorCallOptions {
+                    signal: Some(signal.clone()),
+                    ..Default::default()
+                },
+            ));
+            wait_for_step_reply(first.as_mut()).await;
+            signal.cancel();
+            let error = first.await.unwrap_err();
+            assert_eq!(
+                as_agent_call_error(error.as_ref()).unwrap().outcome,
+                AgentDeliveryOutcome::Unknown
+            );
+            assert!(!manager.is_script_ready(LOCAL_EXECUTOR_ID));
+            controller
+                .until(|| manager.is_script_ready(LOCAL_EXECUTOR_ID))
+                .await;
+            assert_eq!(worker.count(RpcMethod::ExecutorDescribe), initial + 1);
+            assert_eq!(worker.count(RpcMethod::ScriptStep), 1);
+
+            let signal = CancellationToken::new();
+            let mut stale = Box::pin(pinned.step(
+                request,
+                garcon_interface::resources::ExecutorCallOptions {
+                    signal: Some(signal.clone()),
+                    ..Default::default()
+                },
+            ));
+            wait_for_step_reply(stale.as_mut()).await;
+            worker.link.dispose().await;
+            controller
+                .until(|| manager.is_reconnecting(LOCAL_EXECUTOR_ID))
+                .await;
+            let replacement = controller.connect("replacement", false).await;
+            controller
+                .until(|| manager.is_script_ready(LOCAL_EXECUTOR_ID))
+                .await;
+            let changes = controller.changes.get();
+            signal.cancel();
+            let error = stale.await.unwrap_err();
+            assert_eq!(
+                as_agent_call_error(error.as_ref()).unwrap().outcome,
+                AgentDeliveryOutcome::Unknown
+            );
+            assert!(manager.is_script_ready(LOCAL_EXECUTOR_ID));
+            assert_eq!(controller.changes.get(), changes);
+            assert_eq!(replacement.count(RpcMethod::ExecutorDescribe), 1);
+            assert_eq!(replacement.count(RpcMethod::ScriptStep), 0);
+            manager.dispose().await.unwrap();
+            replacement.link.dispose().await;
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn healthy_bulk_without_evaluation_cannot_pin_a_script_worker() {
+    LocalSet::new()
+        .run_until(async {
+            let controller = Controller::start().await;
+            let manager = &controller.manager;
+            let mut info = description("no-evaluator");
+            info["info"]["services"]["scriptEvaluation"] = json!(false);
+            let worker = Worker::dial(&controller.address, "no-evaluator", false, info);
+            controller
+                .until(|| manager.is_bulk_ready(LOCAL_EXECUTOR_ID))
+                .await;
+            assert!(!manager.list()[0].executor_services.script_evaluation);
+            assert!(!manager.is_script_ready(LOCAL_EXECUTOR_ID));
+            assert!(manager.pin_script_worker(LOCAL_EXECUTOR_ID).is_err());
+            manager.dispose().await.unwrap();
+            worker.link.dispose().await;
+        })
+        .await;
+}
+
+#[tokio::test]
 async fn managed_local_projects_the_local_wire_shape_and_serves_provider_reads() {
     LocalSet::new()
         .run_until(async {
             let controller = Controller::start().await;
             let manager = &controller.manager;
             assert!(!manager.is_ready(LOCAL_EXECUTOR_ID));
+            assert!(!manager.is_script_ready(LOCAL_EXECUTOR_ID));
+            assert!(manager.pin_script_worker(LOCAL_EXECUTOR_ID).is_err());
             assert_eq!(
                 controller.local().availability,
                 ExecutorSnapshotAvailability::Offline
@@ -470,6 +809,11 @@ async fn managed_local_projects_the_local_wire_shape_and_serves_provider_reads()
 
             let worker = controller.connect("first-instance", false).await;
             assert_eq!(controller.wire(), ready_wire("first-instance"));
+            controller
+                .until(|| manager.is_script_ready(LOCAL_EXECUTOR_ID))
+                .await;
+            let pinned = manager.pin_script_worker(LOCAL_EXECUTOR_ID).unwrap();
+            assert!(pinned.is_current(manager, LOCAL_EXECUTOR_ID));
             assert_eq!(manager.local_project_base_path(), Some(PROJECT));
             assert_eq!(manager.known_agent_support("fixture", None), Some(true));
             assert!(manager.inbound_link(LOCAL_EXECUTOR_ID).is_none());
@@ -547,6 +891,7 @@ async fn managed_local_projects_the_local_wire_shape_and_serves_provider_reads()
             );
 
             manager.quiesce();
+            assert!(!pinned.is_current(manager, LOCAL_EXECUTOR_ID));
             assert!(controller.link.quiescing());
             manager.dispose().await.unwrap();
             assert_eq!(
@@ -704,11 +1049,20 @@ async fn an_exit_report_for_a_replaced_worker_leaves_the_replacement_serving() {
             let controller = Controller::start().await;
             let manager = &controller.manager;
             let first = controller.connect("instance-a", false).await;
+            controller
+                .until(|| manager.is_script_ready(LOCAL_EXECUTOR_ID))
+                .await;
+            let pinned = manager.pin_script_worker(LOCAL_EXECUTOR_ID).unwrap();
             first.link.dispose().await;
             controller
                 .until(|| manager.is_reconnecting(LOCAL_EXECUTOR_ID))
                 .await;
+            assert!(!pinned.is_current(manager, LOCAL_EXECUTOR_ID));
             let second = controller.connect("instance-b", true).await;
+            controller
+                .until(|| manager.is_script_ready(LOCAL_EXECUTOR_ID))
+                .await;
+            assert!(!pinned.is_current(manager, LOCAL_EXECUTOR_ID));
             let held = controller.resolve_mentions();
             second
                 .received(RpcMethod::ProjectsResolveFileMentions)

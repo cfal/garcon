@@ -11,7 +11,7 @@ import { runScenario } from './src/runner.js';
 import { loadScenarios } from './src/scenario.js';
 
 const repoRoot = resolve(import.meta.dir, '..');
-const nativeCommand = 'target/release/garcon-controller';
+const nativeCommand = `${process.env.CARGO_TARGET_DIR ?? 'target'}/release/garcon-controller${process.platform === 'win32' ? '.exe' : ''}`;
 
 const usage = `Usage:
   bun parity/cli.ts replay [--build "<native command>"] [--scenario <name>] [--report <path>] [--reload-jsonl <path>]

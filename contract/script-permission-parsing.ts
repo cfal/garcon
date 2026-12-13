@@ -1,0 +1,288 @@
+import { parseChatId } from './chat-id.js';
+import { isRecord } from './json.js';
+import {
+	CLI_PERMISSION_KEYS,
+	SCRIPT_PERMISSION_KEYS,
+	type ChatScriptPolicySnapshot,
+	type CliDefaults,
+	type CliPermissionKey,
+	type CliPermissions,
+	type CliPermissionValue,
+	type CliRuleOverride,
+	type CliTargetScope,
+	type EffectiveCliPermissions,
+	type EffectiveScriptPolicy,
+	type EffectiveScriptRule,
+	type ExecutorScriptLimits,
+	type ExecutorScriptPolicySnapshot,
+	type PendingScriptApproval,
+	type ScriptApprovalPresentation,
+	type ScriptDefaults,
+	type ScriptPermissionKey,
+	type ScriptPermissions,
+	type ScriptPermissionValue,
+	type ScriptRuleOverride,
+	type ScriptSessionGrant,
+	type WorkspaceScriptPolicySnapshot,
+} from './script-permissions.js';
+
+export const SCRIPT_PERMISSION_BUILT_INS = {
+	chat_id: 'allow',
+	persist: 'allow',
+	children: 'allow',
+	start_agent: 'allow',
+	resume_agent: 'allow',
+	stop_agent: 'allow',
+	copy_history: 'allow',
+	change_target: 'ask',
+	remove_agent: 'ask',
+	send_message: 'allow',
+	schedule: 'ask',
+	read_tickets: 'allow',
+	write_tickets: 'allow',
+	list_chats: 'deny',
+	search_transcripts: 'deny',
+	read_chat: 'deny',
+} as const satisfies Record<ScriptPermissionKey, ScriptPermissionValue>;
+
+export function scriptPermissionSupportsAsk(key: ScriptPermissionKey): boolean {
+	return key !== 'chat_id' && key !== 'persist' && key !== 'children';
+}
+
+function isValue(value: unknown): value is ScriptPermissionValue {
+	return value === 'allow' || value === 'ask' || value === 'deny';
+}
+
+function hasOnly(value: object, keys: readonly string[]): boolean {
+	return Object.keys(value).every((key) => keys.includes(key));
+}
+
+const ruleKeys = new Set<string>(SCRIPT_PERMISSION_KEYS);
+const cliKeys = new Set<string>(CLI_PERMISSION_KEYS);
+const maxOperationBytes = 12 * 1024;
+const maxOperationDetails = 32;
+const maxSessionGrants = 16;
+
+function isRuleKey(key: string): key is ScriptPermissionKey {
+	return ruleKeys.has(key);
+}
+
+function isCliKey(key: string): key is CliPermissionKey {
+	return cliKeys.has(key);
+}
+
+function isCliValue(value: unknown): value is CliPermissionValue {
+	return value === 'allow' || value === 'deny';
+}
+
+function isTargetScope(value: unknown): value is CliTargetScope {
+	return value === 'this-executor' || value === 'all-executors';
+}
+
+export function parseScriptDefaults(value: unknown): ScriptDefaults | null {
+	if (!isRecord(value)) return null;
+	const rules: ScriptDefaults = {};
+	for (const [key, choice] of Object.entries(value)) {
+		if (!isRuleKey(key) || !isValue(choice) ||
+			(choice === 'ask' && !scriptPermissionSupportsAsk(key))) return null;
+		rules[key] = choice;
+	}
+	return rules;
+}
+
+export function parseExecutorScriptLimits(value: unknown): ExecutorScriptLimits | null {
+	if (!isRecord(value) || !hasOnly(value, ['allowWorkspaceReads']) ||
+		typeof value.allowWorkspaceReads !== 'boolean') return null;
+	return { allowWorkspaceReads: value.allowWorkspaceReads };
+}
+
+function parseCliRules(value: unknown): CliDefaults['rules'] | null {
+	if (!isRecord(value)) return null;
+	const rules: CliDefaults['rules'] = {};
+	for (const [key, choice] of Object.entries(value)) {
+		if (!isCliKey(key) || !isCliValue(choice)) return null;
+		rules[key] = choice;
+	}
+	return rules;
+}
+
+export function parseCliDefaults(value: unknown): CliDefaults | null {
+	if (!isRecord(value) || !hasOnly(value, ['scope', 'rules']) || !isTargetScope(value.scope)) return null;
+	const rules = parseCliRules(value.rules);
+	return rules ? { rules, scope: value.scope } : null;
+}
+
+export function parseCliPermissions(value: unknown): CliPermissions | null {
+	if (!isRecord(value) || !hasOnly(value, ['mode', 'rules', 'scope'])) return null;
+	const { mode, rules, scope } = value;
+	if (mode === 'off' || mode === 'global' || mode === 'full') {
+		return Object.hasOwn(value, 'rules') || Object.hasOwn(value, 'scope') ? null : { mode };
+	}
+	if (mode !== 'custom' || (Object.hasOwn(value, 'scope') && !isTargetScope(scope))) return null;
+	const policy: CliPermissions = { mode };
+	if (isTargetScope(scope)) policy.scope = scope;
+	if (Object.hasOwn(value, 'rules')) {
+		if (!isRecord(rules)) return null;
+		const normalized: Partial<Record<CliPermissionKey, CliRuleOverride>> = {};
+		for (const [key, choice] of Object.entries(rules)) {
+			if (!isCliKey(key) || (choice !== 'global' && !isCliValue(choice))) return null;
+			normalized[key] = choice;
+		}
+		policy.rules = normalized;
+	}
+	return policy;
+}
+
+export function parseEffectiveCliPermissions(value: unknown): EffectiveCliPermissions | null {
+	if (!isRecord(value) || !hasOnly(value, ['scope', 'rules', 'allowsManagement']) ||
+		!isTargetScope(value.scope) || typeof value.allowsManagement !== 'boolean') return null;
+	const rules = parseCliRules(value.rules);
+	if (!rules || !CLI_PERMISSION_KEYS.every((key) => rules[key] !== undefined)) return null;
+	return { rules: rules as EffectiveCliPermissions['rules'], scope: value.scope, allowsManagement: value.allowsManagement };
+}
+
+export function parseWorkspaceScriptPolicySnapshot(value: unknown): WorkspaceScriptPolicySnapshot | null {
+	if (!isRecord(value) || !hasOnly(value, [
+		'masterEnabled', 'scriptPolicyConfigured', 'scriptsEnabled', 'scriptDefaults', 'localScriptLimits', 'cliDefaults', 'policyRevision',
+	])) return null;
+	const { masterEnabled, scriptPolicyConfigured, scriptsEnabled, policyRevision } = value;
+	if (typeof masterEnabled !== 'boolean' || typeof scriptPolicyConfigured !== 'boolean' ||
+		typeof scriptsEnabled !== 'boolean' || (scriptsEnabled && !scriptPolicyConfigured) ||
+		!nonemptyString(policyRevision)) return null;
+	const scriptDefaults = parseScriptDefaults(value.scriptDefaults);
+	const localScriptLimits = parseExecutorScriptLimits(value.localScriptLimits);
+	const cliDefaults = parseCliDefaults(value.cliDefaults);
+	return scriptDefaults && localScriptLimits && cliDefaults
+		? { masterEnabled, scriptPolicyConfigured, scriptsEnabled, policyRevision, scriptDefaults, localScriptLimits, cliDefaults }
+		: null;
+}
+
+export function parseExecutorScriptPolicySnapshot(value: unknown): ExecutorScriptPolicySnapshot | null {
+	if (!isRecord(value) || !hasOnly(value, [
+		'executorId', 'scriptLimits', 'cliPermissions', 'effectiveCliPermissions', 'allowExecutorManagement', 'policyRevision',
+	])) return null;
+	const { executorId, allowExecutorManagement, policyRevision } = value;
+	if (!nonemptyString(executorId) || typeof allowExecutorManagement !== 'boolean' ||
+		!nonemptyString(policyRevision)) return null;
+	const scriptLimits = parseExecutorScriptLimits(value.scriptLimits);
+	const cliPermissions = parseCliPermissions(value.cliPermissions);
+	const effectiveCliPermissions = parseEffectiveCliPermissions(value.effectiveCliPermissions);
+	return scriptLimits && cliPermissions && effectiveCliPermissions
+		? { executorId, allowExecutorManagement, policyRevision, scriptLimits, cliPermissions, effectiveCliPermissions }
+		: null;
+}
+
+export function parseScriptPermissions(value: unknown): ScriptPermissions | null {
+	if (!isRecord(value) || !hasOnly(value, ['mode', 'rules'])) return null;
+	const { mode, rules } = value;
+	if (mode === 'global' || mode === 'bypass' || mode === 'off') {
+		return Object.hasOwn(value, 'rules') ? null : { mode };
+	}
+	if (mode !== 'custom') return null;
+	if (!Object.hasOwn(value, 'rules')) return { mode };
+	if (!isRecord(rules)) return null;
+	const normalized: Partial<Record<ScriptPermissionKey, ScriptRuleOverride>> = {};
+	for (const [key, choice] of Object.entries(rules)) {
+		if (!isRuleKey(key) || (choice !== 'global' && !isValue(choice))) return null;
+		if (choice === 'ask' && !scriptPermissionSupportsAsk(key)) return null;
+		normalized[key] = choice;
+	}
+	return { mode, rules: normalized };
+}
+
+function parseEffectiveRule(value: unknown, key: ScriptPermissionKey): EffectiveScriptRule | null {
+	if (!isRecord(value) || !hasOnly(value, ['value', 'globalValue', 'constraint'])) return null;
+	const { value: effective, globalValue, constraint } = value;
+	if (!isValue(effective) || !isValue(globalValue)) return null;
+	if ((effective === 'ask' || globalValue === 'ask') && !scriptPermissionSupportsAsk(key)) return null;
+	if (constraint === undefined) return { value: effective, globalValue };
+	if (effective !== 'deny' || (constraint !== 'workspace-disabled' &&
+		constraint !== 'executor-limit' && constraint !== 'turn-profile')) return null;
+	return { value: effective, globalValue, constraint };
+}
+
+function parseEffectivePolicy(value: unknown): EffectiveScriptPolicy | null {
+	if (!isRecord(value) || !hasOnly(value, SCRIPT_PERMISSION_KEYS)) return null;
+	const policy: Partial<EffectiveScriptPolicy> = {};
+	for (const key of SCRIPT_PERMISSION_KEYS) {
+		const rule = parseEffectiveRule(value[key], key);
+		if (!rule) return null;
+		policy[key] = rule;
+	}
+	return policy as EffectiveScriptPolicy;
+}
+
+function nonemptyString(value: unknown): value is string {
+	return typeof value === 'string' && value.trim().length > 0;
+}
+
+function parseOperation(value: unknown): ScriptApprovalPresentation | null {
+	if (!isRecord(value) || !hasOnly(value, ['summary', 'details'])) return null;
+	const { summary, details } = value;
+	if (!nonemptyString(summary) || summary.length > maxOperationBytes || !Array.isArray(details) ||
+		details.length > maxOperationDetails) return null;
+	const encoder = new TextEncoder();
+	let bytes = encoder.encode(summary).length;
+	for (const line of details) {
+		if (typeof line !== 'string' || line.length > maxOperationBytes) return null;
+		bytes += encoder.encode(line).length;
+		if (bytes > maxOperationBytes) return null;
+	}
+	if (bytes > maxOperationBytes) return null;
+	return { summary, details: [...details] };
+}
+
+function parseApproval(value: unknown): PendingScriptApproval | null {
+	if (!isRecord(value) || !hasOnly(value, ['approvalId', 'allowsSession', 'expiresAt', 'operation'])) return null;
+	const { approvalId, allowsSession, expiresAt } = value;
+	if (!nonemptyString(approvalId) || typeof allowsSession !== 'boolean' ||
+		typeof expiresAt !== 'string') return null;
+	const expiry = Date.parse(expiresAt);
+	if (!Number.isFinite(expiry) || new Date(expiry).toISOString() !== expiresAt) return null;
+	const operation = parseOperation(value.operation);
+	return operation ? { approvalId, allowsSession, expiresAt, operation } : null;
+}
+
+function parseGrants(value: unknown): ScriptSessionGrant[] | null {
+	if (!Array.isArray(value) || value.length > maxSessionGrants) return null;
+	const ids = new Set<string>();
+	const grants: ScriptSessionGrant[] = [];
+	for (const candidate of value) {
+		if (!isRecord(candidate) || !hasOnly(candidate, ['grantId', 'operation'])) return null;
+		const { grantId } = candidate;
+		if (!nonemptyString(grantId) || ids.has(grantId)) return null;
+		const operation = parseOperation(candidate.operation);
+		if (!operation) return null;
+		ids.add(grantId);
+		grants.push({ grantId, operation });
+	}
+	return grants;
+}
+
+export function parseChatScriptPolicySnapshot(value: unknown): ChatScriptPolicySnapshot | null {
+	if (!isRecord(value) || !hasOnly(value, [
+		'chatId', 'transcriptViewId', 'agentOwnershipEpoch', 'policyRevision', 'scriptPermissions',
+		'effective', 'approval', 'sessionGrants',
+	])) return null;
+	let chatId: string;
+	try {
+		chatId = parseChatId(value.chatId);
+	} catch {
+		return null;
+	}
+	const { transcriptViewId, agentOwnershipEpoch, policyRevision } = value;
+	if ((transcriptViewId !== null && !nonemptyString(transcriptViewId)) || !nonemptyString(agentOwnershipEpoch) ||
+		!nonemptyString(policyRevision)) return null;
+	const scriptPermissions = parseScriptPermissions(value.scriptPermissions);
+	const effective = parseEffectivePolicy(value.effective);
+	const approval = value.approval === null ? null : parseApproval(value.approval);
+	const sessionGrants = parseGrants(value.sessionGrants);
+	if (!scriptPermissions || !effective || (value.approval !== null && !approval) || !sessionGrants) {
+		return null;
+	}
+	if (transcriptViewId === null && (approval || sessionGrants.length > 0)) return null;
+	return {
+		chatId, transcriptViewId, agentOwnershipEpoch, policyRevision, scriptPermissions,
+		effective, approval, sessionGrants,
+	};
+}

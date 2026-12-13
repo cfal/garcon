@@ -52,7 +52,7 @@ An `AgentIntegration` is shared by that provider's chats on an executor; it is n
 
 ## ExecutionRuntimeApi Contract
 
-The [native runtime contract](../../crates/garcon-interface/src/execution_runtime.rs) now exposes Files, Git/GitHub, and Terminals. The first-stage interface below deliberately left these service accessors unsupported:
+The [native runtime contract](../../crates/garcon-interface/src/execution_runtime.rs) now exposes Files, Git/GitHub, Terminals and [script evaluation](transport.md) through `script.step` with the `scriptEvaluation` service bit. The first-stage interface below deliberately left these service accessors unsupported:
 
 ```ts
 type ExecutorAvailability = 'ready' | 'reconnecting' | 'offline' | 'disposed';

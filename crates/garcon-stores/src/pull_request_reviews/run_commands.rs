@@ -63,6 +63,7 @@ impl PullRequestReviewStore {
         trigger: Trigger,
         now: i64,
     ) -> Result<StoredRun> {
+        self.assert_legacy_repository_active(repository)?;
         if self.has_active_run(repository, pull.number)? {
             return Err(review_conflict("This pull request is already being reviewed.").into());
         }
@@ -97,6 +98,7 @@ impl PullRequestReviewStore {
         let Some(repository) = self.get_repository(&queued.repository_id)? else {
             return Ok(None);
         };
+        self.assert_legacy_repository_active(&repository.id)?;
         if !self.can_claim_repository(&repository.id)? {
             return Ok(None);
         }

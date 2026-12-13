@@ -38,9 +38,12 @@ pub mod preambles;
 mod project_path_resolver;
 pub mod project_resolution;
 pub mod prompt_refinement;
+pub mod pull_request_browser;
 pub mod pull_request_reviews_worker;
+pub mod pull_request_triggers;
 pub mod saved_searches;
 pub mod scheduled_prompts;
+pub mod script_permissions;
 pub mod session_name;
 pub mod shares;
 pub mod snippets;
@@ -52,6 +55,9 @@ pub mod tickets;
 pub mod title_generation;
 mod transcript_history_error;
 pub mod usage;
+pub mod workflow_approval;
+pub mod workflows;
+mod workspace_reads;
 
 use std::rc::Rc;
 

@@ -1,0 +1,857 @@
+use std::{
+    cell::{Cell, RefCell},
+    collections::HashMap,
+    path::Path,
+    rc::Rc,
+};
+
+use garcon_base::reference_retention::{ReferenceLease, ReferenceWrites, RetainReferences};
+use garcon_contract::workflows::{WorkflowRunOrigin, WorkflowRunOriginKind};
+use garcon_js::{Clock, clock::to_iso_string};
+use rusqlite::Connection;
+use tokio_util::{sync::CancellationToken, task::TaskTracker};
+
+use crate::private_sqlite::worker::{Class, Worker};
+
+use super::{
+    definitions,
+    errors::{FaultResult, WorkflowResult, WorkflowStoreError, WorkflowStoreErrorKind},
+    journal, pr_reviews, receipts,
+    records::{
+        AbandonRequest, AbandonedRun, Acknowledged, AddItemRequest, AddOperationRequest,
+        ArchiveRequest, ArchivedRun, AttemptOutcome, AttemptRecord, AttemptRef, BudgetExtended,
+        BudgetProbe, Checkpoint, CheckpointSource, ClaimOutcome, ClaimRequest, CloseIntakeRequest,
+        CommitOutcome, ConfirmLinkRequest, Cursor, DecideRequest, Decided, DefinitionSummary,
+        DeleteDefinitionRequest, DeletedDefinition, ExtendBudgetRequest, IntakeClosed,
+        JournalCommit, JournalPage, LinkedOperation, OpenedJournal, OperationAdded,
+        OperationRecord, Page, PendingTimer, PublishRequest, PublishedRevision, Receipt, Receipted,
+        ReconcileRequest, RetryAdmitted, RetryRequest, RunDetail, RunFilter, RunPageRecord,
+        RunReferences, RunSummary, SettleOutcome, SettleRequest, Settlement, SignalBatchRequest,
+        SignalOutcome, SignalRequest, StartRunRequest, StartedRun, StopRequest, StoppedRun,
+        StoredBundle, TimerFireOutcome, TimerPage, WorkspaceClaimOutcome,
+        WorkspaceSettlementRequest,
+    },
+    runs,
+    store::{Changes, WorkflowCommit, WorkflowStore, WorkflowStoreOptions},
+    timers, triggered_starts,
+};
+
+const NORMAL_CAPACITY: usize = 32;
+const LIFECYCLE_CAPACITY: usize = 16;
+
+pub struct WorkflowJournalOptions {
+    pub clock: Rc<dyn Clock>,
+    pub retain_executor_references: Option<RetainReferences>,
+    pub retain_provider_references: Option<RetainReferences>,
+    pub store: WorkflowStoreOptions,
+}
+
+struct Publication {
+    references: RefCell<Option<HashMap<String, RunReferences>>>,
+    revision: Cell<u64>,
+}
+
+impl Publication {
+    fn publish(&self, commit: WorkflowCommit) {
+        self.revision.set(commit.revision);
+        if let Some(runs) = self.references.borrow_mut().as_mut() {
+            for (run_id, references) in commit.references {
+                match references {
+                    Some(references) => {
+                        runs.insert(run_id, references);
+                    }
+                    None => {
+                        runs.remove(&run_id);
+                    }
+                }
+            }
+        }
+    }
+
+    fn holds(&self, select: impl Fn(&RunReferences) -> bool) -> bool {
+        self.references
+            .borrow()
+            .as_ref()
+            .is_none_or(|runs| runs.values().any(select))
+    }
+}
+
+#[derive(Default)]
+struct PendingWrites {
+    executors: ReferenceWrites,
+    api_providers: ReferenceWrites,
+    chats: ReferenceWrites,
+}
+
+#[derive(Default)]
+struct Retained {
+    executors: Vec<String>,
+    api_providers: Vec<String>,
+    chats: Vec<String>,
+}
+
+pub struct WorkflowJournal {
+    worker: Worker<WorkflowStore, WorkflowCommit>,
+    publication: Rc<Publication>,
+    pending: PendingWrites,
+    clock: Rc<dyn Clock>,
+    retain_executor_references: Option<RetainReferences>,
+    retain_provider_references: Option<RetainReferences>,
+    store_id: String,
+    completions: TaskTracker,
+}
+
+impl WorkflowJournal {
+    pub async fn open(
+        workspace_dir: &Path,
+        options: WorkflowJournalOptions,
+    ) -> WorkflowResult<(Self, OpenedJournal)> {
+        let WorkflowJournalOptions {
+            clock,
+            retain_executor_references,
+            retain_provider_references,
+            store,
+        } = options;
+        let now = timestamp(clock.as_ref())?;
+        let publication = Rc::new(Publication {
+            references: RefCell::new(None),
+            revision: Cell::new(0),
+        });
+        let path = workspace_dir.to_owned();
+        let (failure, reason) = tokio::sync::oneshot::channel();
+        let (worker, opened) = Worker::open(
+            "garcon-workflows-db",
+            (NORMAL_CAPACITY, LIFECYCLE_CAPACITY),
+            move || {
+                let store = WorkflowStore::open(&path, store)
+                    .map_err(|error| {
+                        let _ = failure.send(error);
+                    })
+                    .ok()?;
+                let opened = store.opened(&now).ok()?;
+                let store_id = store.store_id().to_owned();
+                Some((store, (opened, store_id)))
+            },
+            WorkflowStore::available,
+            {
+                let publication = publication.clone();
+                move |commit| publication.publish(commit)
+            },
+        )
+        .await
+        .map_err(|_| WorkflowStoreError::unavailable())?;
+        let Some((opened, store_id)) = opened else {
+            worker.close().await;
+            return Err(reason
+                .await
+                .unwrap_or_else(|_| WorkflowStoreError::unavailable()));
+        };
+        publication.references.replace(Some(opened.references));
+        publication.revision.set(opened.journal.revision);
+        Ok((
+            Self {
+                worker,
+                publication,
+                pending: PendingWrites::default(),
+                clock,
+                retain_executor_references,
+                retain_provider_references,
+                store_id,
+                completions: TaskTracker::new(),
+            },
+            opened.journal,
+        ))
+    }
+
+    pub fn store_id(&self) -> &str {
+        &self.store_id
+    }
+
+    pub fn is_available(&self) -> bool {
+        !self.worker.is_sealed()
+    }
+
+    pub fn revision(&self) -> u64 {
+        self.publication.revision.get()
+    }
+
+    pub async fn close(&self) {
+        self.worker.close().await;
+        self.completions.close();
+        self.completions.wait().await;
+    }
+
+    pub fn close_blocking(&self) {
+        self.worker.close_blocking();
+        self.completions.close();
+    }
+
+    pub fn references_executor(&self, id: &str) -> bool {
+        self.worker.is_sealed()
+            || self.pending.executors.contains(id)
+            || self.publication.holds(|run| run.executors.contains(id))
+    }
+
+    pub fn references_api_provider(&self, id: &str) -> bool {
+        self.worker.is_sealed()
+            || self.pending.api_providers.contains(id)
+            || self.publication.holds(|run| run.api_providers.contains(id))
+    }
+
+    pub fn references_chat(&self, id: &str) -> bool {
+        self.worker.is_sealed()
+            || self.pending.chats.contains(id)
+            || self.publication.holds(|run| run.chats.contains(id))
+    }
+
+    pub async fn recorded<T: Receipted + Send + 'static>(
+        &self,
+        receipt: Receipt,
+    ) -> WorkflowResult<Option<T>> {
+        self.read(move |db| receipts::recorded(db, &receipt)).await
+    }
+
+    pub async fn bundle(&self, digest: String) -> WorkflowResult<Option<StoredBundle>> {
+        self.read(move |db| definitions::bundle(db, &digest)).await
+    }
+
+    pub async fn definitions(
+        &self,
+        cursor: Option<Cursor>,
+    ) -> WorkflowResult<Page<DefinitionSummary>> {
+        self.read(move |db| definitions::definitions(db, cursor))
+            .await
+    }
+
+    pub async fn revisions(
+        &self,
+        definition_id: String,
+        cursor: Option<Cursor>,
+    ) -> WorkflowResult<Page<PublishedRevision>> {
+        self.read(move |db| definitions::revisions(db, &definition_id, cursor))
+            .await
+    }
+
+    pub async fn published_revision(
+        &self,
+        definition_id: String,
+        revision: u32,
+    ) -> WorkflowResult<Option<PublishedRevision>> {
+        self.read(move |db| {
+            Ok(definitions::revision(db, &definition_id, revision)?.map(|(found, _)| found))
+        })
+        .await
+    }
+
+    pub async fn publish(&self, request: PublishRequest) -> WorkflowResult<PublishedRevision> {
+        self.write(Class::Normal, move |db, _, now| {
+            definitions::publish(db, &request, now)
+        })
+        .await
+    }
+
+    pub async fn delete_definition(
+        &self,
+        request: DeleteDefinitionRequest,
+    ) -> WorkflowResult<DeletedDefinition> {
+        self.write(Class::Normal, move |db, _, now| {
+            definitions::delete_definition(db, &request, now)
+        })
+        .await
+    }
+
+    pub async fn start_run(
+        &self,
+        request: StartRunRequest,
+    ) -> WorkflowResult<Acknowledged<StartedRun>> {
+        let leases = self.retain_run_targets(&request)?;
+        self.write_retaining(
+            Class::Normal,
+            leases,
+            acknowledged(
+                |started: &StartedRun| started.run_id.clone(),
+                move |db, changes, now| runs::start_run(db, changes, &request, now),
+            ),
+        )
+        .await
+    }
+
+    pub async fn recorded_triggered_start(
+        &self,
+        receipt: Receipt,
+        definition_id: String,
+        revision: u32,
+        origin: WorkflowRunOrigin,
+    ) -> WorkflowResult<Option<StartedRun>> {
+        self.read(move |db| {
+            triggered_starts::recorded_start(db, &receipt, &definition_id, revision, origin)
+        })
+        .await
+    }
+
+    pub async fn close_triggered_start(
+        &self,
+        receipt: Receipt,
+        definition_id: String,
+        revision: u32,
+        origin: WorkflowRunOrigin,
+    ) -> WorkflowResult<Option<StartedRun>> {
+        self.write(Class::Normal, move |db, _, _| {
+            triggered_starts::close_start(db, &receipt, &definition_id, revision, origin)
+        })
+        .await
+    }
+
+    pub async fn start_triggered_run(
+        &self,
+        request: StartRunRequest,
+        origin: WorkflowRunOrigin,
+        signal: &CancellationToken,
+    ) -> WorkflowResult<Acknowledged<StartedRun>> {
+        if let super::records::RunSource::Published {
+            definition_id,
+            revision,
+        } = &request.source
+            && let Some(result) = self
+                .recorded_triggered_start(
+                    request.receipt.clone(),
+                    definition_id.clone(),
+                    *revision,
+                    origin.clone(),
+                )
+                .await?
+        {
+            let run = self.run_summary(result.run_id.clone()).await?;
+            return Ok(Acknowledged { result, run });
+        }
+        let leases = self.retain_run_targets(&request)?;
+        let signal = signal.clone();
+        self.write_retaining(
+            Class::Normal,
+            leases,
+            acknowledged(
+                |started: &StartedRun| started.run_id.clone(),
+                move |db, changes, now| {
+                    triggered_starts::start(db, changes, &request, origin, signal, now)
+                },
+            ),
+        )
+        .await
+    }
+
+    fn retain_run_targets(&self, request: &StartRunRequest) -> WorkflowResult<Vec<ReferenceLease>> {
+        let targets = &request.snapshot.targets;
+        self.retain(Retained {
+            executors: targets
+                .executors
+                .iter()
+                .chain([&request.snapshot.target.executor_id])
+                .cloned()
+                .collect(),
+            api_providers: targets.api_providers.iter().cloned().collect(),
+            chats: Vec::new(),
+        })
+    }
+
+    pub async fn run_summary(&self, run_id: String) -> WorkflowResult<RunSummary> {
+        self.read(move |db| runs::run_summary(db, &run_id)).await
+    }
+
+    pub async fn has_outstanding_pr_turn(&self, run_id: String) -> WorkflowResult<bool> {
+        self.read(move |db| pr_reviews::outstanding(db, &run_id))
+            .await
+    }
+
+    pub async fn blocks_pr_trigger_claim(&self, run_id: String) -> WorkflowResult<bool> {
+        self.read(move |db| pr_reviews::blocks_trigger_claim(db, &run_id))
+            .await
+    }
+
+    pub async fn fail_pr_review_turn(
+        &self,
+        attempt: AttemptRef,
+        failure: pr_reviews::PrReviewFailure,
+    ) -> WorkflowResult<()> {
+        self.write(Class::Lifecycle, move |db, _, now| {
+            pr_reviews::fail_turn(db, &attempt, failure, now)
+        })
+        .await
+    }
+
+    pub async fn run(&self, run_id: String) -> WorkflowResult<Option<RunDetail>> {
+        self.read(move |db| runs::run_detail(db, &run_id)).await
+    }
+
+    pub async fn due_timers(
+        &self,
+        through_ms: i64,
+        after: Option<PendingTimer>,
+    ) -> WorkflowResult<TimerPage> {
+        self.read(move |db| timers::due(db, through_ms, after.as_ref()))
+            .await
+    }
+
+    pub async fn next_timer_due(&self) -> WorkflowResult<Option<i64>> {
+        self.read(timers::next_due).await
+    }
+
+    pub async fn fire_timer(
+        &self,
+        run_id: String,
+        operation_id: String,
+        expected_due_at_ms: i64,
+        now_ms: i64,
+    ) -> WorkflowResult<TimerFireOutcome> {
+        self.write(Class::Lifecycle, move |db, _, _| {
+            timers::fire(db, &run_id, &operation_id, expected_due_at_ms, now_ms)
+        })
+        .await
+    }
+
+    pub async fn runs(
+        &self,
+        filter: RunFilter,
+        cursor: Option<Cursor>,
+    ) -> WorkflowResult<Page<RunSummary>> {
+        self.runs_by_origin(filter, None, cursor).await
+    }
+
+    pub async fn runs_by_origin(
+        &self,
+        filter: RunFilter,
+        origin: Option<WorkflowRunOriginKind>,
+        cursor: Option<Cursor>,
+    ) -> WorkflowResult<Page<RunSummary>> {
+        self.read(move |db| runs::runs(db, filter, origin, cursor))
+            .await
+    }
+
+    pub async fn events(
+        &self,
+        run_id: String,
+        after: Option<Cursor>,
+    ) -> WorkflowResult<JournalPage> {
+        self.read(move |db| journal::events(db, &run_id, after))
+            .await
+    }
+
+    pub async fn operations(
+        &self,
+        run_id: String,
+        after: Option<Cursor>,
+    ) -> WorkflowResult<Page<OperationRecord>> {
+        self.read(move |db| journal::operations(db, &run_id, after))
+            .await
+    }
+
+    pub async fn attempts(
+        &self,
+        run_id: String,
+        after: Option<Cursor>,
+    ) -> WorkflowResult<Page<AttemptRecord>> {
+        self.read(move |db| journal::attempts(db, &run_id, after))
+            .await
+    }
+
+    pub async fn run_page(
+        &self,
+        run_id: String,
+        after: Option<Cursor>,
+    ) -> WorkflowResult<Option<RunPageRecord>> {
+        self.read(move |db| journal::run_page(db, &run_id, after))
+            .await
+    }
+
+    pub async fn operation(
+        &self,
+        run_id: String,
+        operation_id: String,
+    ) -> WorkflowResult<Option<LinkedOperation>> {
+        self.read(move |db| journal::operation(db, &run_id, &operation_id))
+            .await
+    }
+
+    pub async fn outstanding_unknown_attempts(
+        &self,
+        after: Option<Cursor>,
+    ) -> WorkflowResult<Page<AttemptRef>> {
+        self.read(move |db| journal::outstanding_unknown_attempts(db, after))
+            .await
+    }
+
+    pub async fn checkpoint(
+        &self,
+        run_id: String,
+        checkpoint_id: String,
+    ) -> WorkflowResult<Option<Checkpoint>> {
+        self.read(move |db| journal::checkpoint(db, &run_id, &checkpoint_id))
+            .await
+    }
+
+    pub async fn checkpoint_source(
+        &self,
+        run_id: String,
+        checkpoint_id: String,
+        expected_version: u64,
+    ) -> WorkflowResult<Option<CheckpointSource>> {
+        self.read(move |db| {
+            journal::checkpoint_source(db, &run_id, &checkpoint_id, expected_version)
+        })
+        .await
+    }
+
+    pub async fn commit(
+        &self,
+        run_id: String,
+        commit: JournalCommit,
+    ) -> WorkflowResult<CommitOutcome> {
+        self.write(Class::Lifecycle, move |db, _, now| {
+            journal::commit(db, &run_id, &commit, now)
+        })
+        .await
+    }
+
+    pub async fn claim(&self, request: ClaimRequest) -> WorkflowResult<ClaimOutcome> {
+        let leases = self.retain(Retained {
+            executors: vec![request.reservation.executor_id.clone()],
+            api_providers: Vec::new(),
+            chats: request.reservation.chat_id.iter().cloned().collect(),
+        })?;
+        self.write_retaining(Class::Lifecycle, leases, move |db, changes, now| {
+            journal::claim(db, changes, &request, now)
+        })
+        .await
+    }
+
+    pub async fn limit_if_exhausted(
+        &self,
+        run_id: String,
+        operation_id: String,
+    ) -> WorkflowResult<BudgetProbe> {
+        self.write(Class::Lifecycle, move |db, _, _| {
+            journal::limit_if_exhausted(db, &run_id, &operation_id)
+        })
+        .await
+    }
+
+    pub async fn confirm_link(&self, request: ConfirmLinkRequest) -> WorkflowResult<()> {
+        let leases = self.retain(Retained {
+            chats: vec![request.chat_id.clone()],
+            ..Retained::default()
+        })?;
+        self.write_retaining(Class::Lifecycle, leases, move |db, changes, _| {
+            journal::confirm_link(db, changes, &request)
+        })
+        .await
+    }
+
+    pub async fn claim_workspace(
+        &self,
+        run_id: String,
+        operation_id: String,
+        expected_action_id: &'static str,
+    ) -> WorkflowResult<WorkspaceClaimOutcome> {
+        self.write(Class::Lifecycle, move |db, _, now| {
+            journal::claim_workspace(db, run_id, operation_id, expected_action_id, now)
+        })
+        .await
+    }
+
+    pub async fn settle_workspace(
+        &self,
+        request: WorkspaceSettlementRequest,
+    ) -> WorkflowResult<SettleOutcome> {
+        let leases = self.retain(request.checkpoint.as_ref().map_or_else(
+            Retained::default,
+            |capture| Retained {
+                executors: vec![capture.executor_id.clone()],
+                chats: vec![capture.chat_id.clone()],
+                ..Retained::default()
+            },
+        ))?;
+        self.write_retaining(Class::Lifecycle, leases, move |db, changes, now| {
+            journal::settle_workspace(db, changes, &request, now)
+        })
+        .await
+    }
+
+    pub async fn settle(&self, request: SettleRequest) -> WorkflowResult<SettleOutcome> {
+        let settlement = match &request.outcome {
+            AttemptOutcome::Settled { settlement } => Some(settlement),
+            AttemptOutcome::Unknown { .. } => None,
+        };
+        let leases = self.retain(checkpoint_chats(settlement))?;
+        self.write_retaining(Class::Lifecycle, leases, move |db, changes, now| {
+            journal::settle(db, changes, &request, now)
+        })
+        .await
+    }
+
+    pub async fn reconcile(&self, request: ReconcileRequest) -> WorkflowResult<SettleOutcome> {
+        let leases = self.retain(checkpoint_chats(Some(&request.settlement)))?;
+        self.write_retaining(Class::Lifecycle, leases, move |db, changes, now| {
+            journal::reconcile(db, changes, &request, now)
+        })
+        .await
+    }
+
+    pub async fn record_signal(&self, request: SignalRequest) -> WorkflowResult<SignalOutcome> {
+        self.write(Class::Lifecycle, move |db, _, now| {
+            journal::record_signal(db, &request, now)
+        })
+        .await
+    }
+
+    pub async fn record_signal_batch(
+        &self,
+        request: SignalBatchRequest,
+    ) -> WorkflowResult<Vec<SignalOutcome>> {
+        self.write(Class::Lifecycle, move |db, _, now| {
+            journal::record_signal_batch(db, &request, now)
+        })
+        .await
+    }
+
+    pub async fn close_intake(&self, request: CloseIntakeRequest) -> WorkflowResult<IntakeClosed> {
+        self.write(Class::Lifecycle, move |db, _, now| {
+            journal::close_intake(db, &request, now)
+        })
+        .await
+    }
+
+    pub async fn decide(&self, request: DecideRequest) -> WorkflowResult<Acknowledged<Decided>> {
+        let run_id = request.run_id.clone();
+        self.write(
+            Class::Normal,
+            acknowledged(
+                move |_| run_id,
+                move |db, _, now| journal::decide(db, &request, now),
+            ),
+        )
+        .await
+    }
+
+    pub async fn add_item(
+        &self,
+        request: AddItemRequest,
+    ) -> WorkflowResult<Acknowledged<SignalOutcome>> {
+        let run_id = request.run_id.clone();
+        self.write(
+            Class::Normal,
+            acknowledged(
+                move |_| run_id,
+                move |db, _, now| journal::add_item(db, &request, now),
+            ),
+        )
+        .await
+    }
+
+    pub async fn add_operation(
+        &self,
+        request: AddOperationRequest,
+    ) -> WorkflowResult<Acknowledged<OperationAdded>> {
+        let run_id = request.run_id.clone();
+        self.write(
+            Class::Normal,
+            acknowledged(
+                move |_| run_id,
+                move |db, _, now| journal::add_operation(db, &request, now),
+            ),
+        )
+        .await
+    }
+
+    pub async fn retry(
+        &self,
+        request: RetryRequest,
+    ) -> WorkflowResult<Acknowledged<RetryAdmitted>> {
+        let run_id = request.run_id.clone();
+        self.write(
+            Class::Normal,
+            acknowledged(
+                move |_| run_id,
+                move |db, _, now| journal::retry(db, &request, now),
+            ),
+        )
+        .await
+    }
+
+    pub async fn stop(&self, request: StopRequest) -> WorkflowResult<Acknowledged<StoppedRun>> {
+        let run_id = request.run_id.clone();
+        self.write(
+            Class::Normal,
+            acknowledged(
+                move |_| run_id,
+                move |db, _, now| runs::stop(db, &request, now),
+            ),
+        )
+        .await
+    }
+
+    pub async fn abandon(
+        &self,
+        request: AbandonRequest,
+    ) -> WorkflowResult<Acknowledged<AbandonedRun>> {
+        let run_id = request.run_id.clone();
+        self.write(
+            Class::Normal,
+            acknowledged(
+                move |_| run_id,
+                move |db, _, now| runs::abandon(db, &request, now),
+            ),
+        )
+        .await
+    }
+
+    pub async fn archive(
+        &self,
+        request: ArchiveRequest,
+    ) -> WorkflowResult<Acknowledged<ArchivedRun>> {
+        let run_id = request.run_id.clone();
+        self.write(
+            Class::Normal,
+            acknowledged(
+                move |_| run_id,
+                move |db, changes, now| runs::archive(db, changes, &request, now),
+            ),
+        )
+        .await
+    }
+
+    pub async fn extend_budget(
+        &self,
+        request: ExtendBudgetRequest,
+    ) -> WorkflowResult<Acknowledged<BudgetExtended>> {
+        let run_id = request.run_id.clone();
+        self.write(
+            Class::Normal,
+            acknowledged(
+                move |_| run_id,
+                move |db, _, now| runs::extend_budget(db, &request, now),
+            ),
+        )
+        .await
+    }
+
+    fn retain(&self, retained: Retained) -> WorkflowResult<Vec<ReferenceLease>> {
+        let mut leases = Vec::new();
+        for (ids, external) in [
+            (&retained.executors, &self.retain_executor_references),
+            (&retained.api_providers, &self.retain_provider_references),
+        ] {
+            if let Some(retain) = external
+                && !ids.is_empty()
+            {
+                leases.push(retain(ids, &[]).map_err(|error| {
+                    WorkflowStoreError::new(WorkflowStoreErrorKind::Conflict, error.to_string())
+                })?);
+            }
+        }
+        for (ids, pending) in [
+            (retained.executors, &self.pending.executors),
+            (retained.api_providers, &self.pending.api_providers),
+            (retained.chats, &self.pending.chats),
+        ] {
+            if !ids.is_empty() {
+                leases.push(pending.retain(ids));
+            }
+        }
+        Ok(leases)
+    }
+
+    async fn read<T: Send + 'static>(
+        &self,
+        read: impl FnOnce(&Connection) -> FaultResult<T> + Send + 'static,
+    ) -> WorkflowResult<T> {
+        self.call(Class::Normal, Vec::new(), move |store, _| {
+            (store.read(read), None)
+        })
+        .await
+    }
+
+    async fn write<T: Send + 'static>(
+        &self,
+        class: Class,
+        write: impl FnOnce(&Connection, &mut Changes, &str) -> FaultResult<T> + Send + 'static,
+    ) -> WorkflowResult<T> {
+        self.write_retaining(class, Vec::new(), write).await
+    }
+
+    async fn write_retaining<T: Send + 'static>(
+        &self,
+        class: Class,
+        leases: Vec<ReferenceLease>,
+        write: impl FnOnce(&Connection, &mut Changes, &str) -> FaultResult<T> + Send + 'static,
+    ) -> WorkflowResult<T> {
+        self.call(class, leases, move |store, now| {
+            store.write(|db, changes| write(db, changes, now))
+        })
+        .await
+    }
+
+    async fn call<T: Send + 'static>(
+        &self,
+        class: Class,
+        leases: Vec<ReferenceLease>,
+        job: impl FnOnce(&WorkflowStore, &str) -> (WorkflowResult<T>, Option<WorkflowCommit>)
+        + Send
+        + 'static,
+    ) -> WorkflowResult<T> {
+        let now = timestamp(self.clock.as_ref())?;
+        let permit = self
+            .worker
+            .reserve(class, &CancellationToken::new())
+            .await
+            .map_err(|_| WorkflowStoreError::unavailable())?;
+        let reply = permit
+            .submit(move |store| job(store, &now), None::<()>)
+            .map_err(|_| WorkflowStoreError::unavailable())?;
+        let outcome = if leases.is_empty() {
+            reply.await
+        } else {
+            self.completions
+                .spawn_local(async move {
+                    let outcome = reply.await;
+                    drop(leases);
+                    outcome
+                })
+                .await
+                .map_err(|_| WorkflowStoreError::unavailable())?
+        };
+        outcome.map_err(|_| WorkflowStoreError::unavailable())?
+    }
+}
+
+fn checkpoint_chats(settlement: Option<&Settlement>) -> Retained {
+    let chats = match settlement {
+        Some(Settlement::Succeeded {
+            checkpoint: Some(checkpoint),
+            ..
+        }) => vec![checkpoint.chat_id.clone()],
+        _ => Vec::new(),
+    };
+    Retained {
+        chats,
+        ..Retained::default()
+    }
+}
+
+fn timestamp(clock: &dyn Clock) -> WorkflowResult<String> {
+    to_iso_string(clock.now_ms()).map_err(|_| {
+        WorkflowStoreError::new(
+            WorkflowStoreErrorKind::Invalid,
+            "The controller clock is out of range.",
+        )
+    })
+}
+
+fn acknowledged<T>(
+    run_of: impl FnOnce(&T) -> String + Send + 'static,
+    write: impl FnOnce(&Connection, &mut Changes, &str) -> FaultResult<T> + Send + 'static,
+) -> impl FnOnce(&Connection, &mut Changes, &str) -> FaultResult<Acknowledged<T>> + Send + 'static {
+    move |db, changes, now| {
+        let result = write(db, changes, now)?;
+        let run = runs::run_summary(db, &run_of(&result))?;
+        Ok(Acknowledged { result, run })
+    }
+}

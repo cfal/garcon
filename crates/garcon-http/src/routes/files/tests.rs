@@ -258,6 +258,7 @@ fn local_runtime() -> RuntimeFake {
             terminals: false,
             directory_creation: false,
             browser: false,
+            script_evaluation: false,
         },
     })
 }

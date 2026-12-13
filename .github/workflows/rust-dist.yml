@@ -40,6 +40,9 @@ jobs:
       - name: Install pinned scripted CLI fixtures
         run: bun install --cwd integration-tests --frozen-lockfile
 
+      - name: Build the packaged worker probe
+        run: bun scripts/packaged-worker-probe.js
+
       - name: Build the CLI IPC test probe
         run: cargo build --locked --profile dist -p garcon-cli --example ipc-restart-probe
 
@@ -176,18 +179,19 @@ jobs:
         run: |
           set -euo pipefail
           directory=dist/rust-static-executor
-          name=garcon-executor-linux-x86_64-musl
-          binary="$directory/$name"
-          (cd "$directory" && sha256sum --check --strict "$name.sha256")
-          file "$binary"
-          ldd "$binary" || true
-          headers=$(readelf -lW -dW "$binary")
-          printf '%s\n' "$headers"
-          if grep -Eq '^[[:space:]]*INTERP[[:space:]]|\(NEEDED\)' <<< "$headers"; then
-            echo "Static executor has an ELF interpreter or a shared library dependency" >&2
-            exit 1
-          fi
-          bun scripts/smoke-rust-processes.js target/dist --static-executor "$binary"
+          for name in garcon-executor-linux-x86_64-musl garcon-monty-worker-linux-x86_64-musl; do
+            binary="$directory/$name"
+            (cd "$directory" && sha256sum --check --strict "$name.sha256")
+            file "$binary"
+            ldd "$binary" || true
+            headers=$(readelf -lW -dW "$binary")
+            printf '%s\n' "$headers"
+            if grep -Eq '^[[:space:]]*INTERP[[:space:]]|\(NEEDED\)' <<< "$headers"; then
+              echo "Static executor has an ELF interpreter or a shared library dependency" >&2
+              exit 1
+            fi
+          done
+          bun scripts/smoke-rust-processes.js target/dist --static-executor "$directory/garcon-executor-linux-x86_64-musl"
 
       - name: Replay recordings against the native controller
         id: replay_native

@@ -59,6 +59,11 @@ jobs:
       - name: Install pinned scripted CLI fixtures
         run: bun install --cwd integration-tests --frozen-lockfile
 
+      - name: Stage the worker beside coverage test executables
+        env:
+          CARGO_TARGET_DIR: ${{ github.workspace }}/target/llvm-cov-target
+        run: bun scripts/stage-rust-test-worker.js dev
+
       # A failing test still leaves the coverage of the others to publish; the
       # last step fails the job afterwards.
       - name: Run the workspace tests with coverage

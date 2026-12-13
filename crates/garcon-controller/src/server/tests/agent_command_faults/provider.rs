@@ -1,5 +1,6 @@
 use std::{
     cell::{Cell, OnceCell, RefCell},
+    collections::VecDeque,
     rc::Rc,
 };
 
@@ -59,8 +60,9 @@ use garcon_interface::{
     },
     services::{
         AgentCatalog, AgentCatalogRequest, AgentCatalogSnapshot, AgentCompaction, AgentEndpoints,
-        AgentLifecycle, AgentSteerFailureOutcome, AgentSteerRequest, AgentSteerResult,
-        AgentSteerTarget, AgentSteerTargetKind, AgentSteerTargetRequest, AgentSteering,
+        AgentLifecycle, AgentLiteralExecution, AgentSteerFailureOutcome, AgentSteerRequest,
+        AgentSteerResult, AgentSteerTarget, AgentSteerTargetKind, AgentSteerTargetRequest,
+        AgentSteering,
     },
     terminals::ExecutionTerminalService,
     transcript::AgentNativeSessionRef,
@@ -81,6 +83,7 @@ pub(in crate::server::tests) struct Local {
     base: Option<String>,
     completed_disposals: Option<Cell<usize>>,
     project_delay: Rc<Cell<std::time::Duration>>,
+    project_resolutions: Rc<RefCell<VecDeque<String>>>,
     file_mention_failure: Rc<Cell<Option<&'static str>>>,
     project_inspect: Option<Rc<dyn Fn()>>,
     files: Option<Rc<dyn ExecutionFilesService>>,
@@ -98,6 +101,7 @@ impl Local {
             base: Some(base),
             completed_disposals: None,
             project_delay: provider.project_delay.clone(),
+            project_resolutions: provider.project_resolutions.clone(),
             file_mention_failure: provider.file_mention_failure.clone(),
             project_inspect: None,
             files: None,
@@ -177,7 +181,14 @@ impl Local {
                 },
                 configuration: vec![],
             },
-            literal_execution: None,
+            literal_execution: provider
+                .command_model
+                .get()
+                .map(|model| AgentLiteralExecution {
+                    selection_label: "Synthetic literal input".into(),
+                    input_format_by_model: json!({}).into(),
+                    command_models: vec![model.into()],
+                }),
             attachments: None,
             execution: provider.clone(),
             producers: provider.clone(),
@@ -274,6 +285,7 @@ impl ExecutionRuntimeApi for Local {
                 terminals: false,
                 directory_creation: false,
                 browser: false,
+                script_evaluation: false,
             },
         })
     }
@@ -297,6 +309,7 @@ impl ExecutionRuntimeApi for Local {
     ) -> ExecutorResult<Rc<dyn ExecutionProjectService>> {
         Ok(Rc::new(Project {
             delay: self.project_delay.take(),
+            project_resolutions: self.project_resolutions.clone(),
             file_mention_failure: self.file_mention_failure.clone(),
             before_inspect: self.project_inspect.clone(),
             ticket_default: self.ticket_default.borrow().clone(),
@@ -363,6 +376,7 @@ type TicketDefault =
 
 struct Project {
     delay: std::time::Duration,
+    project_resolutions: Rc<RefCell<VecDeque<String>>>,
     file_mention_failure: Rc<Cell<Option<&'static str>>>,
     before_inspect: Option<Rc<dyn Fn()>>,
     ticket_default: Option<Rc<TicketDefault>>,
@@ -394,7 +408,11 @@ impl ExecutionProjectService for Project {
         }
         Ok(ExecutionProjectInspectResponse {
             resolution: ProjectResolution::Available {
-                effective_project_key: request.project_path,
+                effective_project_key: self
+                    .project_resolutions
+                    .borrow_mut()
+                    .pop_front()
+                    .unwrap_or(request.project_path),
             },
             is_git_repository: Some(false),
         })
@@ -415,11 +433,13 @@ impl ExecutionProjectService for Project {
 #[derive(Default)]
 pub(in crate::server::tests) struct Provider {
     pub(super) supports_images: Cell<bool>,
+    pub(super) command_model: Cell<Option<&'static str>>,
     pub(super) endpoint_fixture: Cell<bool>,
     pub(super) persistent_effort: Cell<bool>,
     pub(super) validated_endpoints: RefCell<Vec<(AgentEndpointSelection, Option<f64>)>>,
     agent_id: OnceCell<String>,
     pub(super) project_delay: Rc<Cell<std::time::Duration>>,
+    pub(super) project_resolutions: Rc<RefCell<VecDeque<String>>>,
     pub(super) file_mention_failure: Rc<Cell<Option<&'static str>>>,
     pub(super) ticket_default: Rc<RefCell<Option<Rc<TicketDefault>>>>,
     pub(super) request_permission: Cell<bool>,

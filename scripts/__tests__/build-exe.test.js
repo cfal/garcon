@@ -45,6 +45,7 @@ function expectDistSteps(steps) {
     action(undefined, 'Swatinem/rust-cache', { key: 'dist-probe' }),
     run('Install dependencies', 'bun install --frozen-lockfile'),
     run('Install pinned scripted CLI fixtures', 'bun install --cwd integration-tests --frozen-lockfile'),
+    run('Build the packaged worker probe', 'bun scripts/packaged-worker-probe.js'),
     run('Build the CLI IPC test probe', `cargo build --locked --profile ${shippedRustProfile} -p garcon-cli --example ipc-restart-probe`),
     action('Download the same-run Linux x64 Rust bundle', 'actions/download-artifact',
       { name: 'garcon-v${{ inputs.artifact-version }}-linux-x86_64-glibc', path: 'dist-input/bundle' }),
@@ -154,18 +155,19 @@ grep -Fq '(pass) scripted Claude interrupt lifecycle > [TLV5-L07.03-CLAUDE-SCRIP
     }),
     run('Verify and smoke-test the static executor with the host controller', String.raw`set -euo pipefail
 directory=dist/rust-static-executor
-name=garcon-executor-linux-x86_64-musl
-binary="$directory/$name"
-(cd "$directory" && sha256sum --check --strict "$name.sha256")
-file "$binary"
-ldd "$binary" || true
-headers=$(readelf -lW -dW "$binary")
-printf '%s\n' "$headers"
-if grep -Eq '^[[:space:]]*INTERP[[:space:]]|\(NEEDED\)' <<< "$headers"; then
-  echo "Static executor has an ELF interpreter or a shared library dependency" >&2
-  exit 1
-fi
-bun scripts/smoke-rust-processes.js ${binaries} --static-executor "$binary"
+for name in garcon-executor-linux-x86_64-musl garcon-monty-worker-linux-x86_64-musl; do
+  binary="$directory/$name"
+  (cd "$directory" && sha256sum --check --strict "$name.sha256")
+  file "$binary"
+  ldd "$binary" || true
+  headers=$(readelf -lW -dW "$binary")
+  printf '%s\n' "$headers"
+  if grep -Eq '^[[:space:]]*INTERP[[:space:]]|\(NEEDED\)' <<< "$headers"; then
+    echo "Static executor has an ELF interpreter or a shared library dependency" >&2
+    exit 1
+  fi
+done
+bun scripts/smoke-rust-processes.js ${binaries} --static-executor "$directory/garcon-executor-linux-x86_64-musl"
 `),
     run('Replay recordings against the native controller',
       `bun parity/cli.ts replay --build ${binaries}/garcon-controller --report "$RUNNER_TEMP/replay-native.md" --reload-jsonl "$RUNNER_TEMP/replay-native-reloads.jsonl"`,
@@ -208,12 +210,13 @@ describe('Rust packaging', () => {
   const target = (name, kind) => ({ name, targets: [{ name, kind: [kind] }] });
   const packages = [
     target('garcon-executor', 'bin'),
+    target('garcon-monty-worker', 'bin'),
     target('garcon-controller', 'bin'),
     target('garcon-cli', 'lib'),
   ];
 
   test('the bundle requires all three executable targets', () => {
-    expect(rustBundleBinaries).toEqual(['garcon-controller', 'garcon-executor', 'garcon-cli']);
+    expect(rustBundleBinaries).toEqual(['garcon-controller', 'garcon-executor', 'garcon-cli', 'garcon-monty-worker']);
     const workspace = [...packages, target('garcon-cli', 'bin')];
     expect(requireRustBinaries(workspace, rustBundleBinaries)).toEqual(rustBundleBinaries);
     expect(() => requireRustBinaries(packages, rustBundleBinaries)).toThrow('This checkout has no garcon-cli binary target.');
@@ -236,7 +239,7 @@ describe('Rust packaging', () => {
     });
   });
 
-  test('every shipped binary selects mimalloc only on musl', async () => {
+  test('the worker limits allocation and the other shipped binaries select mimalloc only on musl', async () => {
     const musl = 'cfg(target_env = "musl")';
     for (const name of rustBundleBinaries) {
       const crate = path.join(repoRoot, 'crates', name);
@@ -245,12 +248,44 @@ describe('Rust packaging', () => {
       const allocatorDependencies = tables.flatMap(([target, table]) =>
         ['dependencies', 'build-dependencies', 'dev-dependencies'].flatMap(kind =>
           table[kind]?.mimalloc ? [[target, kind, table[kind].mimalloc]] : []));
-      expect(allocatorDependencies).toEqual([[musl, 'dependencies', { workspace: true }]]);
-
       const source = await Bun.file(path.join(crate, 'src/main.rs')).text();
       expect(source.match(/#\[\s*global_allocator\s*\]/g)).toHaveLength(1);
+      if (name === 'garcon-monty-worker') {
+        expect(allocatorDependencies).toEqual([]);
+        expect(source).toMatch(/#\[global_allocator\]\s+static \w+: monty_alloc::LimitedAllocator/);
+        continue;
+      }
+      expect(allocatorDependencies).toEqual([[musl, 'dependencies', { workspace: true }]]);
       expect(source).toContain(`#[${musl}]\n#[global_allocator]\nstatic ALLOCATOR: mimalloc::MiMalloc = mimalloc::MiMalloc;`);
     }
+  });
+
+  test.each([
+    ['rust-parity', 'rust-parity', 'ci-test'],
+    ['rust-windows', 'windows-smoke', 'dev'],
+    ['rust-macos', 'macos-smoke', 'dev'],
+    ['rust-property-exploration', 'explore', 'ci-test'],
+    ['storage-decision-gate', 'capture-storage-evidence', 'release'],
+    ['rust-coverage', 'rust-coverage', 'dev'],
+  ])('%s stages the profile-specific worker before Rust tests', async (workflow, job, profile) => {
+    const { steps } = (await readWorkflow(workflow)).jobs[job];
+    const stage = steps.findIndex(step => step.run === `bun scripts/stage-rust-test-worker.js ${profile}`);
+    expect(stage).toBeGreaterThanOrEqual(0);
+    expect(stage).toBeLessThan(steps.findIndex(step => /cargo (test|llvm-cov) /.test(step.run ?? '')));
+  });
+
+  test.each([
+    ['rust-macos', 'macos-smoke'],
+    ['rust-windows', 'windows-smoke'],
+  ])('%s runs native confinement and parent loss probes', async (workflow, job) => {
+    const { steps } = (await readWorkflow(workflow)).jobs[job];
+    const build = steps.findIndex(step => step.run === 'bun scripts/packaged-worker-probe.js');
+    expect(build).toBeGreaterThanOrEqual(0);
+    expect(build).toBeLessThan(steps.findIndex(step => step.run?.includes('scripts/smoke-rust-processes.js')));
+    expect(steps).toContainEqual({
+      name: 'Test worker confinement and cleanup on parent loss',
+      run: 'cargo test --locked -p garcon-eval-client --test supervision',
+    });
   });
 
   test('Rust Parity runs workspace tests on the overflow-checked CI profile without differential replay', async () => {
@@ -277,7 +312,7 @@ describe('Rust packaging', () => {
     expect(() => expectParityTestProfiles(planted)).toThrow();
   });
 
-  test('distribution validation uses only verified same-run inputs and builds just the test probe', async () => {
+  test('distribution validation uses only verified same-run inputs and builds only test probes', async () => {
     const build = await readWorkflow('build-exe');
     const parity = await readWorkflow('rust-parity');
     const dist = await readWorkflow('rust-dist');

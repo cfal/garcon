@@ -6,7 +6,7 @@ import { normalizeEffectiveGenerationSettingsResponse, type RemoteSettingsSnapsh
 import type { SettingsChangedMessage } from '../../../contract/ws-events.js';
 import type { PrimaryWsServerMessage } from '../../../contract/ws-protocol.js';
 import { Deferred, withTimeout } from '../../support/deferred.js';
-import { cliConfigDir } from '../../support/cli-fixture.js';
+import { cliConfigDir, setExecutorCliPolicy } from '../../support/cli-fixture.js';
 import { seedCurrentWorkspace } from '../../support/current-workspace.js';
 import { geminiText } from '../../support/fake-gemini-model.js';
 import { withIntegrationFixture } from '../../support/integration-fixture.js';
@@ -36,7 +36,7 @@ test('serves the effective generation projection only to the browser', async () 
     expect(parsed?.effective.commitMessage).toMatchObject(savedRemote);
     expect(payload.effective).not.toHaveProperty('promptRefinement');
 
-    await fixture.client.patch(`/api/v1/executors/${fixture.client.executorId}`, { allowControllerCli: true });
+    await setExecutorCliPolicy(fixture.client, fixture.client.executorId, { mode: 'full' });
     for (const role of ['controller', 'executor'] as const) {
       const configDir = cliConfigDir(fixture, role);
       const denied = await invokeCliProbe<{ status: number; body: unknown }>(

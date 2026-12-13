@@ -16,6 +16,7 @@ use garcon_contract::{
 };
 use garcon_interface::resources::ExecutorResult;
 use garcon_js::{Clock, InvalidTimeValue, OptionalNullable, json::Opaque};
+use garcon_stores::scheduled_prompts::store::WorkflowPromptGrant;
 use serde::Serialize;
 
 #[derive(Debug, Serialize)]
@@ -55,6 +56,8 @@ pub struct ScheduledExistingChatInput {
     pub expected_selection: Option<ScheduledPromptExecutionSelection>,
     pub client_request_id: String,
     pub client_message_id: String,
+    #[serde(skip)]
+    pub workflow_grant: Option<WorkflowPromptGrant>,
 }
 
 #[derive(Debug, Serialize)]
@@ -140,12 +143,24 @@ impl ScheduledPromptDispatcher {
         prompt: &ScheduledPrompt,
         scheduled_for: &str,
     ) -> ExecutorResult<ScheduledPromptDispatchOutcome> {
+        self.dispatch_with_grant(prompt, scheduled_for, None).await
+    }
+
+    pub(super) async fn dispatch_with_grant(
+        &self,
+        prompt: &ScheduledPrompt,
+        scheduled_for: &str,
+        workflow_grant: Option<WorkflowPromptGrant>,
+    ) -> ExecutorResult<ScheduledPromptDispatchOutcome> {
         let at = self.clock.now_ms();
         let client_request_id = format!("scheduled:{}:{scheduled_for}", prompt.id);
         let client_message_id = format!("scheduled-message:{}:{scheduled_for}", prompt.id);
         let chat_id = match &prompt.target {
             ScheduledPromptTarget::ExistingChat(target) => Some(target.chat_id.as_str()),
             ScheduledPromptTarget::NewChat(_) => None,
+            ScheduledPromptTarget::PublishedWorkflow(_) => {
+                return Err("A workflow schedule cannot dispatch a chat prompt.".into());
+            }
         };
         if !scheduled_prompt_fits_rendered_limit(&prompt.prompt, chat_id)? {
             return Err(
@@ -153,6 +168,9 @@ impl ScheduledPromptDispatcher {
             );
         }
         match &prompt.target {
+            ScheduledPromptTarget::PublishedWorkflow(_) => {
+                Err("A workflow schedule cannot dispatch a chat prompt.".into())
+            }
             ScheduledPromptTarget::ExistingChat(target) => {
                 let command =
                     render_command(prompt, &(self.template_values)(&target.chat_id, at)?)?;
@@ -160,12 +178,15 @@ impl ScheduledPromptDispatcher {
                     .commands
                     .submit_scheduled_existing_chat(ScheduledExistingChatInput {
                         chat_id: target.chat_id.clone(),
-                        transcript_view_id: None,
+                        transcript_view_id: workflow_grant
+                            .as_ref()
+                            .map(|grant| grant.view_id.clone()),
                         command,
                         busy_behavior: target.busy_behavior,
                         expected_selection: target.expected_selection.clone(),
                         client_request_id,
                         client_message_id,
+                        workflow_grant,
                     })
                     .await?;
                 let (outcome, chat_id, message) = match outcome {

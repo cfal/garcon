@@ -37,6 +37,7 @@ describe('inter-agent message presentation', () => {
 		['queue-full', 'control input queue full'],
 		['provider-rejected', 'target agent rejected the message'],
 		['delivery-unknown', 'delivery may have occurred; no retry was queued'],
+		['not-attempted', 'not attempted after an uncertain delivery'],
 		['server-shutting-down', 'server shutting down'],
 		['delivery-failed', 'delivery failed'],
 	] satisfies readonly (readonly [InterAgentMessageFailureReason, string])[])(

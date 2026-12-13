@@ -5,7 +5,10 @@ use garcon_cli::client::{
     GarconClient,
     discovery::{RuntimeDiscoveryOptions, discover_runtime},
 };
-use garcon_contract::cli_runtime_paths::RuntimeSelection;
+use garcon_contract::{
+    cli_runtime_paths::RuntimeSelection,
+    script_permissions::{CliDefaults, CliPermissions},
+};
 use garcon_link::{message_session::SessionError, rpc_lane::RpcLane, rpc_protocol::RpcMethod};
 use garcon_remote_client::{
     executor_manager_ports::BindReverseRequests,
@@ -49,12 +52,15 @@ fn bind(
             Box::pin(async move {
                 assert!(call.integration_id.is_empty());
                 let rpc = endpoint.upgrade().unwrap();
-                let access = CliDispatchAccess::from_rpc(
-                    &rpc,
-                    signal,
-                    Rc::new(|| Ok(())),
-                    Rc::new(|| Ok(())),
-                );
+                let access =
+                    CliDispatchAccess::from_rpc(
+                        &rpc,
+                        signal,
+                        Rc::new(|| {
+                            Ok(CliPermissions::from_legacy(true)
+                                .resolve(&CliDefaults::default(), true))
+                        }),
+                    );
                 if call.method == RpcMethod::ControllerCliDescribe {
                     let described = described.as_ref().expect("unexpected CLI context request");
                     assert_eq!(rpc.transport.lane, RpcLane::Primary);

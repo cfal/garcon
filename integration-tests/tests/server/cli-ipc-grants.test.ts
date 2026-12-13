@@ -11,7 +11,7 @@ import type { ExecutorsChangedMessage } from '../../../contract/ws-events.js';
 import type { TicketsInvalidatedMessage } from '../../../contract/ws-revision-invalidations.js';
 import { BoundedLog } from '../../support/bounded-log.js';
 import { cliEnvironment } from '../../support/cli-environment.js';
-import { spawnCli } from '../../support/cli-fixture.js';
+import { setExecutorCliPolicy, spawnCli } from '../../support/cli-fixture.js';
 import { withTimeout } from '../../support/deferred.js';
 import { ExecutorProcess, remoteBackendsForTrace } from '../../support/execution-backend.js';
 import { fixtureAuthToken, prepareFixtureAuth } from '../../support/fixture-auth.js';
@@ -25,7 +25,7 @@ const project = 'Synthetic CLI grants';
 const description = 'Synthetic ticket payload. '.repeat(64);
 type Peer = 'controller' | 'worker';
 
-function wireWitness(onLargeFrame: () => void) {
+function wireWitness(onFrame: (bytes: number) => void) {
   let header = true;
   let pending = Buffer.alloc(0);
   return (chunk: Buffer) => {
@@ -43,7 +43,7 @@ function wireWitness(onLargeFrame: () => void) {
       if (pending.length < frameHeader) return;
       const bytes = extended === 8 ? Number(pending.readBigUInt64BE(2)) : extended === 2 ? pending.readUInt16BE(2) : length;
       if (pending.length < frameHeader + bytes) return;
-      if ((pending[0]! & 0x0f) === 2 && bytes > 1024) onLargeFrame();
+      if ((pending[0]! & 0x0f) === 2) onFrame(bytes);
       pending = pending.subarray(frameHeader + bytes);
     }
   };
@@ -51,13 +51,17 @@ function wireWitness(onLargeFrame: () => void) {
 
 function relayDirection(source: Socket, target: Socket) {
   let large = 0;
+  let requestFrames = 0;
   let sentLarge = 0;
   let held = false;
   let pending: Buffer[] = [];
   let queued = 0;
   const changes = new EventEmitter();
-  const observe = wireWitness(() => { large += 1; changes.emit('frame'); });
-  const sent = wireWitness(() => { sentLarge += 1; });
+  const observe = wireWitness(bytes => {
+    if (bytes > 96) requestFrames += 1;
+    if (bytes > 1024) { large += 1; changes.emit('frame'); }
+  });
+  const sent = wireWitness(bytes => { if (bytes > 1024) sentLarge += 1; });
   const write = (bytes: Buffer) => {
     if (target.destroyed) return;
     if (!target.write(bytes)) {
@@ -78,6 +82,7 @@ function relayDirection(source: Socket, target: Socket) {
   source.on('close', () => changes.emit('frame'));
   return {
     get large() { return large; },
+    get requestFrames() { return requestFrames; },
     get sentLarge() { return sentLarge; },
     hold() { held = true; },
     release() {
@@ -266,8 +271,8 @@ for (const backend of remoteBackendsForTrace()) {
       const allRequests = () => wire!.links.reduce((sum, link) => sum + link.worker.large, 0);
       const executor = async () => (await client.get<{ executors: ExecutorSnapshot[] }>('/api/v1/executors')).executors.find(entry => entry.id === id);
       expect(await executor()).toMatchObject({ allowControllerCli: false, allowExecutorManagement: false });
-      const grants = (allowControllerCli: boolean) => client.patch(`/api/v1/executors/${id}`, { allowControllerCli });
-      const management = (allowExecutorManagement: boolean) => client.patch(`/api/v1/executors/${id}`, { allowExecutorManagement });
+      const grants = (enabled: boolean) => setExecutorCliPolicy(client, id, { mode: enabled ? 'full' : 'off' });
+      const management = (enabled: boolean) => setExecutorCliPolicy(client, id, { mode: 'full' }, enabled);
       const invoke = (args: string[], role: 'executor' | 'controller' = 'executor') => {
         const command = launchCli(role === 'executor' ? workerDirs : controllerDirs, role, args);
         commands.push(command);
@@ -291,13 +296,37 @@ for (const backend of remoteBackendsForTrace()) {
       expect((await invoke(['chats', '--json'], 'controller').result()).code).toBe(0);
 
       await grants(true);
+      const chatId = '1787000000000123';
+      const chat = await client.startChat({
+        chatId, executorId: id, agentId: 'shell', model: 'sh', projectPath: workerDirs.project,
+        permissionMode: 'default', thinkingMode: 'none',
+        agentSettings: { ownerId: 'shell', schemaVersion: 1, values: {} },
+        origin: 'interactive', clientRequestId: crypto.randomUUID(), clientMessageId: crypto.randomUUID(),
+        command: 'printf syntheticcliwitness',
+      });
+      await client.waitForTurnTerminal(chatId, chat.turnId);
+      await client.waitForProcessing(chatId, false);
+      const transcript = await client.getMessages(chatId);
+      const anchor = transcript.messages.find(row => row.message.type === 'user-message')!;
+      await client.updateSettings({ features: { transcriptSearch: { enabled: true } } });
+      await client.waitForSearchPhase(['ready'], { timeoutMs: 30_000 });
+      for (const [args, expected] of [
+        [['chats', '--filter', `id:${chatId}`, '--json'], { chats: [{ chatId }], page: { total: 1 } }],
+        [['search', 'syntheticcliwitness', '--filter', `id:${chatId}`, '--json'], { results: [{ chatId }], page: { total: 1 } }],
+        [['read', chatId, String(anchor.ordinal), '--json'], { chatId, anchorOrdinal: anchor.ordinal }],
+      ] as const) {
+        const frames = bulk.worker.requestFrames;
+        const result = await invoke([...args]).result();
+        expect(result, result.stderr).toMatchObject({ code: 0, stderr: '' });
+        expect(JSON.parse(result.stdout)).toMatchObject(expected);
+        expect(bulk.worker.requestFrames - frames, args[0]).toBe(1);
+      }
       const blockedManagement = await invoke(['executor', 'providers', '--json']).result();
       expect(blockedManagement).toMatchObject({ code: 3, stdout: '' });
       expect(blockedManagement.stderr).toContain('CLI_ACCESS_DENIED');
       await management(true);
       expect((await invoke(['executor', 'providers', '--json']).result()).code).toBe(0);
-      await management(false);
-      expect(await executor()).toMatchObject({ allowControllerCli: true, allowExecutorManagement: false });
+      expect(await management(false)).toMatchObject({ cliPermissions: { mode: 'full' }, allowExecutorManagement: false });
       const beforeAllowed = allRequests();
       const allowed = await invoke(create('Granted ticket')).result();
       expect(allowed.code, allowed.stderr).toBe(0);

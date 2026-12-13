@@ -30,9 +30,10 @@
 		onOpenChat: (chatId: string) => void;
 		onOpenInNewChat: (seed: NewChatDialogSeed) => void;
 		newChatRequestId: number;
+		focusPromptId?: string | null;
 	}
 
-	let { active, onOpenChat, onOpenInNewChat, newChatRequestId }: Props = $props();
+	let { active, onOpenChat, onOpenInNewChat, newChatRequestId, focusPromptId = null }: Props = $props();
 	const prompts = getScheduledPrompts();
 	const sessions = getChatSessions();
 	const executors = getExecutors();
@@ -85,6 +86,7 @@
 	let operationError = $state<string | null>(null);
 	const minuteClock = getMinuteClock();
 	const currentTime = $derived(minuteClock.currentTime);
+	const missingFocus = $derived(focusPromptId && prompts.hasLoaded && !prompts.prompts.some((prompt) => prompt.id === focusPromptId));
 	const lastRunByPromptId = $derived.by(() => {
 		const lastRuns = new Map<string, ScheduledPromptRunLogEntry>();
 		for (const entry of prompts.runLog) {
@@ -106,6 +108,7 @@
 	}
 
 	function openEdit(scheduledPrompt: ScheduledPrompt): void {
+		if (scheduledPrompt.target.type === 'published-workflow') return;
 		editingPrompt = scheduledPrompt;
 		operationError = null;
 		formOpen = true;
@@ -145,6 +148,7 @@
 
 	async function toggle(scheduledPrompt: ScheduledPrompt): Promise<void> {
 		if (togglingPromptId || movingPromptId) return;
+		if (scheduledPrompt.target.type === 'published-workflow' && scheduledPrompt.target.remainingFirings === 0) return;
 		togglingPromptId = scheduledPrompt.id;
 		operationError = null;
 		try {
@@ -199,6 +203,7 @@
 		{/if}
 	</div>
 
+	{#if missingFocus}<p role="status" class="text-sm text-muted-foreground">{m.workflow_schedule_not_listed()}</p>{/if}
 	{#if operationError}
 		<p role="alert" class="rounded-md bg-destructive/10 px-3 py-2 text-sm text-destructive">
 			{operationError}
@@ -246,6 +251,7 @@
 					{@const lastRun = lastRunByPromptId.get(scheduledPrompt.id)}
 					<ScheduledPromptRow
 						{scheduledPrompt}
+						focal={focusPromptId === scheduledPrompt.id}
 						{index}
 						{currentTime}
 						total={prompts.prompts.length}

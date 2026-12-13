@@ -3,7 +3,9 @@
 import assert from 'node:assert/strict';
 import { chmod, mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { delimiter, join, resolve } from 'node:path';
+import { smokePackagedWorker } from './packaged-worker-probe.js';
+import { linuxLibcs, staticExecutorName, staticWorkerName, verifyWorkerLicenses } from './rust-packaging.js';
+import { basename, delimiter, dirname, join, resolve } from 'node:path';
 import { BoundedLog } from '../integration-tests/support/bounded-log.js';
 import { GarconTestClient } from '../integration-tests/support/garcon-client.js';
 import { pumpLines } from '../integration-tests/support/garcon-process.js';
@@ -22,7 +24,7 @@ const root = await mkdtemp(join(tmpdir(), 'garcon-rust-smoke-'));
 const processes = [];
 
 async function start(executable, args, readiness, env = process.env) {
-  const child = Bun.spawn([executable, ...args], { env, stdout: 'pipe', stderr: 'pipe' });
+  const child = Bun.spawn([executable, ...args], { env, cwd: root, stdout: 'pipe', stderr: 'pipe' });
   const ready = Promise.withResolvers();
   const log = new BoundedLog(100);
   const output = [['stdout', child.stdout], ['stderr', child.stderr]].map(([name, stream]) =>
@@ -122,6 +124,15 @@ async function readTicketFromPty(origin, terminal, inventory, executorId, projec
 
 let failed = false;
 try {
+  let workerName = `garcon-monty-worker${extension}`;
+  if (staticExecutor) {
+    const libc = linuxLibcs.find(libc => basename(executor) === staticExecutorName(libc));
+    assert.ok(libc, 'Unexpected standalone executor name');
+    workerName = staticWorkerName(libc);
+  }
+  const workerBinary = join(dirname(executor), workerName);
+  await verifyWorkerLicenses(workerBinary, root);
+  await smokePackagedWorker(executor, workerBinary, root);
   const projectDirectory = join(root, 'project with spaces');
   await mkdir(projectDirectory);
   const project = await realpath(projectDirectory);
@@ -180,7 +191,10 @@ try {
   const deadline = performance.now() + 15_000;
   while (true) {
     const worker = (await api('executors')).executors.find(executor => executor.id === id);
-    if (worker?.availability === 'ready') break;
+    if (worker?.availability === 'ready') {
+      assert.equal(worker.executorServices.scriptEvaluation, true);
+      break;
+    }
     assert.ok(performance.now() < deadline, 'The controller did not connect to the worker');
     await Bun.sleep(50);
   }

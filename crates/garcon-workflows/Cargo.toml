@@ -1,0 +1,23 @@
+[package]
+name = "garcon-workflows"
+version.workspace = true
+description = "The isolated Python workflow evaluator, journal replay and simulation adapter."
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+garcon-contract.workspace = true
+garcon-script.workspace = true
+uuid.workspace = true
+garcon-eval-client.workspace = true
+garcon-eval-protocol.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+
+[dev-dependencies]
+garcon-cases.workspace = true

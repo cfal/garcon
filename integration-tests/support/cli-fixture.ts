@@ -1,9 +1,11 @@
 import { fileURLToPath } from 'node:url';
 import type { RuntimeKind } from '../../contract/cli-runtime-paths.js';
+import type { CliPermissions, ExecutorScriptPolicySnapshot } from '../../contract/script-permissions.js';
 import { cliEnvironment } from './cli-environment.js';
 import { withIntegrationFixture, type IntegrationFixture, type IntegrationFixtureOptions } from './integration-fixture.js';
 import { recordSuiteLaunchSync } from './suite-launch-evidence.js';
 import { requireRustTestBinary } from './rust-test-binary.js';
+import type { GarconTestClient } from './garcon-client.js';
 
 export type { IntegrationFixture, IntegrationFixtureOptions } from './integration-fixture.js';
 
@@ -89,6 +91,22 @@ export async function runCli(
   return { exitCode, stdout, stderr };
 }
 
+export async function setExecutorCliPolicy(
+  client: Pick<GarconTestClient, 'get' | 'put'>,
+  executorId: string,
+  cliPermissions: CliPermissions,
+  allowExecutorManagement?: boolean,
+): Promise<ExecutorScriptPolicySnapshot> {
+  const route = `/api/v1/script-permissions/executors/${encodeURIComponent(executorId)}`;
+  const previous = await client.get<ExecutorScriptPolicySnapshot>(route);
+  return client.put<ExecutorScriptPolicySnapshot>(route, {
+    policyRevision: previous.policyRevision,
+    scriptLimits: previous.scriptLimits,
+    cliPermissions,
+    allowExecutorManagement: allowExecutorManagement ?? previous.allowExecutorManagement,
+  });
+}
+
 export function withCliFixture<T>(
   testName: string,
   run: (fixture: IntegrationFixture) => Promise<T>,
@@ -96,7 +114,7 @@ export function withCliFixture<T>(
 ): Promise<T> {
   return withIntegrationFixture(testName, async fixture => {
     if (fixture.client.executorId !== 'local') {
-      await fixture.client.patch(`/api/v1/executors/${fixture.client.executorId}`, { allowControllerCli: true });
+      await setExecutorCliPolicy(fixture.client, fixture.client.executorId, { mode: 'full' });
     }
     return run(fixture);
   }, { projectRoots: 'separate', ...options });

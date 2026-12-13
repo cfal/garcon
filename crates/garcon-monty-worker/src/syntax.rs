@@ -1,0 +1,670 @@
+use super::*;
+use ruff_python_ast::{
+    Arguments, Expr, ExprContext, Parameter, Stmt,
+    visitor::{self, Visitor},
+};
+use ruff_text_size::Ranged;
+use std::collections::BTreeSet;
+const SCRIPT: &str = "chat_id start_agent resume_agent stop_agent send_message schedule children list_chats search_transcripts read_chat";
+const TICKETS: &str = "list read history create update claim release close reopen comment comment_edit comment_delete link unlink";
+const DECLARE: &str = "agent shell user_decision workflow bundled_text";
+const OPS: &str = "run fork ask start_agent resume_agent stop_agent checkpoint list_chats search_transcripts read_chat send_message schedule sleep_until parallel each each_signal collect_signals";
+const PURE: &str = "len range enumerate sorted sum min max abs all any zip reversed round int float bool list dict tuple";
+const METHODS: &str = "get keys values items copy update append extend insert pop remove reverse sort count index join split splitlines strip lstrip rstrip lower upper replace startswith endswith find isdigit isalpha";
+fn last_argument<'a>(args: &'a Arguments, parameters: &[&str]) -> Option<&'a Expr> {
+    let remaining = parameters.get(args.args.len()..)?;
+    if remaining.len() != args.keywords.len() {
+        return None;
+    }
+    if remaining.is_empty() {
+        return args.args.last();
+    }
+    let mut seen = BTreeSet::new();
+    let mut result = None;
+    for keyword in &*args.keywords {
+        let name = keyword.arg.as_ref()?.as_str();
+        if !remaining.contains(&name) || !seen.insert(name) {
+            return None;
+        }
+        if name == *remaining.last()? {
+            result = Some(&keyword.value)
+        }
+    }
+    result
+}
+fn has(set: &str, x: &str) -> bool {
+    set.split_whitespace().any(|s| s == x)
+}
+fn unsafe_name(x: &str) -> bool {
+    x.starts_with('_')
+        || has(
+            "type eval exec hash id repr str print format open getattr setattr globals locals asyncio object super vars dir input bytes set frozenset",
+            x,
+        )
+}
+fn pinned(x: &str) -> bool {
+    unsafe_name(x)
+        || has(PURE, x)
+        || has(SCRIPT, x)
+        || has(DECLARE, x)
+        || has("persist tickets emit_signal args", x)
+}
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Symbol {
+    Variable,
+    Receiver,
+    Function,
+    Coroutine(usize),
+    Module,
+    Imported,
+}
+#[derive(Default)]
+struct Scope {
+    symbols: BTreeMap<String, Symbol>,
+    receiver: Option<String>,
+}
+struct ColumnEdit {
+    line: u32,
+    generated_start: u32,
+    generated_end: u32,
+    original_start: u32,
+    original_end: u32,
+}
+
+#[derive(Default)]
+pub(super) struct Columns(Vec<ColumnEdit>);
+
+impl Columns {
+    pub(super) fn original(&self, line: u32, column: u32) -> u32 {
+        let end = self
+            .0
+            .partition_point(|edit| (edit.line, edit.generated_start) <= (line, column));
+        let Some(edit) = self.0[..end].last().filter(|edit| edit.line == line) else {
+            return column;
+        };
+        if column < edit.generated_end {
+            edit.original_start
+        } else {
+            edit.original_end + (column - edit.generated_end)
+        }
+    }
+}
+
+struct Gate<'a> {
+    source: &'a str,
+    lines: Vec<usize>,
+    profile: Profile,
+    helper: bool,
+    bundle: &'a Bundle,
+    scope: Scope,
+    outer: Vec<Scope>,
+    callback_sites: BTreeSet<usize>,
+    imports: BTreeSet<String>,
+    depth: usize,
+    awaited: Option<usize>,
+    edits: Vec<(usize, usize, String)>,
+    error: Option<usize>,
+    code: Code,
+    persist: bool,
+}
+impl Gate<'_> {
+    fn line(&self, pos: usize) -> usize {
+        self.lines.partition_point(|start| *start <= pos)
+    }
+    fn workflow(&self) -> bool {
+        matches!(self.profile, Profile::Workflow | Profile::Inspect)
+    }
+    fn fail(&mut self, node: &impl Ranged) {
+        self.error.get_or_insert(node.start().to_usize());
+    }
+    fn text(&self, node: &impl Ranged) -> &str {
+        &self.source[node.start().to_usize()..node.end().to_usize()]
+    }
+    fn symbol(&self, name: &str) -> Option<Symbol> {
+        std::iter::once(&self.scope)
+            .chain(self.outer.iter().rev())
+            .find_map(|scope| scope.symbols.get(name).copied())
+    }
+    fn bind(&mut self, name: &str, symbol: Symbol) -> bool {
+        if pinned(name)
+            || self
+                .symbol(name)
+                .is_some_and(|prior| prior != Symbol::Variable || symbol != Symbol::Variable)
+        {
+            return false;
+        }
+        self.scope.symbols.insert(name.to_owned(), symbol);
+        true
+    }
+    fn receiver(&self, x: &str) -> bool {
+        self.scope.receiver.as_deref() == Some(x)
+    }
+    fn callback(&mut self, expr: &Expr, arity: usize) -> bool {
+        matches!(expr,Expr::Name(n) if self.symbol(&n.id)==Some(Symbol::Coroutine(arity)))
+            && self.callback_sites.insert(expr.start().to_usize())
+    }
+    fn callbacks(&mut self, name: &str, args: &Arguments) -> bool {
+        if name == "workflow" {
+            return args
+                .keywords
+                .iter()
+                .find(|k| k.arg.as_ref().is_some_and(|x| x.as_str() == "run"))
+                .map(|k| &k.value)
+                .or_else(|| args.args.get(1))
+                .is_some_and(|e| self.callback(e, 2));
+        }
+        let Some((_, method)) = name.split_once('.') else {
+            return true;
+        };
+        let parameters: &[&str] = match method {
+            "parallel" => &["members"],
+            "each" => &["producer", "signal", "data", "subscribers"],
+            "each_signal" => &["producer", "signal", "data", "callback"],
+            _ => return true,
+        };
+        let Some(callback) = last_argument(args, parameters) else {
+            return false;
+        };
+        if method == "each_signal" {
+            return self.callback(callback, 2);
+        }
+        let Expr::Dict(d) = callback else {
+            return false;
+        };
+        let arity = if method == "parallel" { 1 } else { 2 };
+        let mut names = BTreeSet::new();
+        !d.items.is_empty()
+            && d.items.iter().all(|item| {
+                let Some(Expr::StringLiteral(k)) = &item.key else {
+                    return false;
+                };
+                names.insert(k.value.to_str()) && self.callback(&item.value, arity)
+            })
+    }
+    fn host(&mut self, c: &ruff_python_ast::ExprCall) -> bool {
+        let name = self.text(c.func.as_ref()).to_owned();
+        let start = c.func.start().to_usize();
+        let line = self.line(start);
+        let column = self.source[self.lines[line - 1]..start].chars().count() + 1;
+        if name == "str" && !self.helper {
+            self.edits
+                .push((start, c.func.end().to_usize(), "_g_str".into()));
+            return true;
+        }
+        let ticket = name
+            .strip_prefix("tickets.")
+            .is_some_and(|x| has(TICKETS, x));
+        let script = self.profile == Profile::Interactive && (has(SCRIPT, &name) || ticket);
+        let emit = self.profile == Profile::EmitOnly && name == "emit_signal";
+        if script || emit {
+            if !c.arguments.keywords.is_empty() {
+                self.fail(c)
+            }
+            let kind = if script { "script" } else { "emit" };
+            self.edits.push((
+                start,
+                c.func.end().to_usize(),
+                format!("_g_site({line},{column},'{kind}','{name}')"),
+            ));
+            return true;
+        }
+        if !self.workflow() || self.helper {
+            return false;
+        }
+        let declaration = has(DECLARE, &name) && self.outer.is_empty();
+        let op = name.split_once('.').is_some_and(|(r, m)| {
+            self.receiver(r)
+                && (has(OPS, m) || m.strip_prefix("tickets.").is_some_and(|x| has(TICKETS, x)))
+        }) && self.awaited == Some(c.start().to_usize());
+        if declaration || op {
+            if !self.callbacks(&name, &c.arguments) {
+                self.fail(c)
+            }
+            self.edits.push((
+                start,
+                c.func.end().to_usize(),
+                format!("_g_at({line},{column},{name})"),
+            ));
+            return true;
+        }
+        false
+    }
+    fn bind_module(&mut self, name: &str) -> bool {
+        for end in name
+            .match_indices('.')
+            .map(|(i, _)| i)
+            .chain(std::iter::once(name.len()))
+        {
+            let prefix = &name[..end];
+            if self.symbol(prefix) != Some(Symbol::Module) && !self.bind(prefix, Symbol::Module) {
+                return false;
+            }
+        }
+        true
+    }
+    fn import(&mut self, name: &str) -> bool {
+        if !self.workflow()
+            || name.split('.').any(pinned)
+            || monty_types::SANDBOX_MODULE_NAMES
+                .contains(&name.split('.').next().unwrap_or_default())
+            || !self
+                .bundle
+                .contains_key(&format!("{}.py", name.replace('.', "/")))
+        {
+            return false;
+        }
+        let base = name.replace('.', "/");
+        self.imports.insert(format!("{base}.py"));
+        for (end, _) in base.match_indices('/') {
+            let init = format!("{}/__init__.py", &base[..end]);
+            if self.bundle.contains_key(&init) {
+                self.imports.insert(init);
+            }
+        }
+        true
+    }
+}
+impl<'a> Visitor<'a> for Gate<'_> {
+    fn visit_parameter(&mut self, p: &'a Parameter) {
+        let binding = if self.receiver(&p.name) {
+            Symbol::Receiver
+        } else {
+            Symbol::Variable
+        };
+        if p.annotation.is_some()
+            || self.scope.symbols.contains_key(p.name.as_str())
+            || !self.bind(&p.name, binding)
+        {
+            self.fail(p)
+        }
+    }
+    fn visit_stmt(&mut self, s: &'a Stmt) {
+        if self.error.is_some() {
+            return;
+        }
+        match s {
+            Stmt::FunctionDef(f) => {
+                let args = &f.parameters;
+                let symbol = if f.is_async {
+                    Symbol::Coroutine(args.args.len())
+                } else {
+                    Symbol::Function
+                };
+                if !f.decorator_list.is_empty()
+                    || f.type_params.is_some()
+                    || f.returns.is_some()
+                    || self.outer.len() >= 32
+                    || !self.bind(&f.name, symbol)
+                {
+                    self.fail(s);
+                    return;
+                }
+                let mut local = Scope::default();
+                if f.is_async {
+                    let Some(first) = args.args.first() else {
+                        self.fail(s);
+                        return;
+                    };
+                    if !self.workflow()
+                        || self.helper
+                        || args.vararg.is_some()
+                        || args.kwarg.is_some()
+                        || !args.kwonlyargs.is_empty()
+                        || !args.posonlyargs.is_empty()
+                        || args.args.iter().any(|arg| arg.default.is_some())
+                    {
+                        self.fail(s);
+                        return;
+                    }
+                    local.receiver = Some(first.parameter.name.to_string());
+                }
+                self.outer.push(std::mem::replace(&mut self.scope, local));
+                visitor::walk_stmt(self, s);
+                if let Some(parent) = self.outer.pop() {
+                    self.scope = parent
+                }
+                return;
+            }
+            Stmt::Import(i) => {
+                for a in &i.names {
+                    if a.asname.is_some() || !self.import(&a.name) || !self.bind_module(&a.name) {
+                        self.fail(s)
+                    }
+                }
+                return;
+            }
+            Stmt::ImportFrom(i) => {
+                if i.level != 0 || !i.module.as_ref().is_some_and(|x| self.import(x)) {
+                    self.fail(s)
+                }
+                for a in &i.names {
+                    if a.asname.is_some()
+                        || a.name.as_str() == "*"
+                        || !self.bind(&a.name, Symbol::Imported)
+                    {
+                        self.fail(s)
+                    }
+                }
+                return;
+            }
+            Stmt::Return(r) => {
+                if self.outer.is_empty() {
+                    if self.workflow() {
+                        self.fail(s)
+                    } else if r.value.is_none() {
+                        let end = s.end().to_usize();
+                        self.edits.push((end, end, " _g_silent".into()))
+                    }
+                }
+            }
+            Stmt::Nonlocal(n)
+                if self.workflow()
+                    && n.names
+                        .iter()
+                        .all(|x| self.symbol(x) == Some(Symbol::Variable)) => {}
+            Stmt::Delete(d) if d.targets.iter().any(|x| self.text(x) == "persist") => {
+                self.code = Code::InvalidPersist;
+                self.fail(s)
+            }
+            Stmt::Assign(_) | Stmt::Expr(_) | Stmt::Pass(_) => {}
+            Stmt::AugAssign(a) if a.op == ruff_python_ast::Operator::Mod => self.fail(s),
+            Stmt::AugAssign(_)
+            | Stmt::For(_)
+            | Stmt::If(_)
+            | Stmt::While(_)
+            | Stmt::Break(_)
+            | Stmt::Continue(_)
+                if !self.workflow() || !self.outer.is_empty() => {}
+            _ => {
+                self.fail(s);
+                return;
+            }
+        }
+        visitor::walk_stmt(self, s)
+    }
+    fn visit_expr(&mut self, e: &'a Expr) {
+        if self.error.is_some() {
+            return;
+        }
+        if self.depth >= 64 {
+            self.fail(e);
+            return;
+        }
+        self.depth += 1;
+        match e {
+            Expr::Name(n) => {
+                let x = n.id.as_str();
+                if x == "persist" && n.ctx != ExprContext::Load {
+                    self.code = Code::InvalidPersist;
+                }
+                if unsafe_name(x)
+                    || self.symbol(x) == Some(Symbol::Receiver)
+                    || matches!(self.symbol(x), Some(Symbol::Coroutine(_)))
+                        && !self.callback_sites.remove(&e.start().to_usize())
+                    || n.ctx != ExprContext::Load && !self.bind(x, Symbol::Variable)
+                    || has(SCRIPT, x)
+                    || has(DECLARE, x)
+                    || has("tickets emit_signal", x)
+                    || x == "persist" && !self.persist
+                    || x == "args" && self.profile != Profile::Interactive
+                {
+                    self.fail(e)
+                }
+            }
+            Expr::Await(a)
+                if self.scope.receiver.is_some() && matches!(*a.value, Expr::Call(_)) =>
+            {
+                let old = self.awaited.replace(a.value.start().to_usize());
+                self.visit_expr(&a.value);
+                self.awaited = old
+            }
+            Expr::Call(c) => {
+                if c.arguments.keywords.iter().any(|k| k.arg.is_none()) {
+                    self.fail(e);
+                    return;
+                }
+                if matches!(
+                    self.symbol(self.text(c.func.as_ref())),
+                    Some(Symbol::Coroutine(_))
+                ) {
+                    if self.awaited != Some(c.start().to_usize())
+                        || !c
+                            .arguments
+                            .args
+                            .first()
+                            .is_some_and(|arg| self.receiver(self.text(arg)))
+                    {
+                        self.fail(e);
+                    }
+                    for arg in c.arguments.args.iter().skip(1) {
+                        self.visit_expr(arg)
+                    }
+                    for kw in &*c.arguments.keywords {
+                        self.visit_keyword(kw)
+                    }
+                    self.depth -= 1;
+                    return;
+                }
+                if !self.host(c) {
+                    match &*c.func {
+                        Expr::Name(n)
+                            if has(PURE, &n.id)
+                                || matches!(
+                                    self.symbol(&n.id),
+                                    Some(Symbol::Function | Symbol::Imported)
+                                ) => {}
+                        Expr::Attribute(a)
+                            if has(METHODS, &a.attr)
+                                || self.symbol(self.text(a.value.as_ref()))
+                                    == Some(Symbol::Module)
+                                    && !unsafe_name(&a.attr) =>
+                        {
+                            self.visit_expr(&a.value)
+                        }
+                        _ => self.fail(e),
+                    }
+                }
+                self.visit_arguments(&c.arguments)
+            }
+            Expr::Attribute(a) if a.ctx == ExprContext::Load => {
+                let t = self.text(e);
+                if t == "tickets.clear" && self.profile == Profile::Interactive
+                    || t.split_once('.').is_some_and(|(r, x)| {
+                        self.receiver(r) && matches!(x, "run_id" | "tickets.clear")
+                    })
+                {
+                    if t.ends_with(".clear") {
+                        self.edits.push((
+                            e.start().to_usize(),
+                            e.end().to_usize(),
+                            "_g_clear".into(),
+                        ))
+                    }
+                } else if self.symbol(self.text(a.value.as_ref())) != Some(Symbol::Module)
+                    || unsafe_name(&a.attr)
+                {
+                    self.fail(e)
+                }
+            }
+            Expr::BinOp(b) if b.op == ruff_python_ast::Operator::Mod => {
+                if self.helper {
+                    self.fail(e);
+                } else {
+                    let start = b.left.start().to_usize();
+                    let end = b.left.end().to_usize();
+                    self.edits.push((start, start, "_g_number(".into()));
+                    self.edits.push((end, end, ")".into()));
+                    visitor::walk_expr(self, e);
+                }
+            }
+            Expr::Dict(d) if d.items.iter().any(|item| item.key.is_none()) => self.fail(e),
+            Expr::BoolOp(_)
+            | Expr::BinOp(_)
+            | Expr::UnaryOp(_)
+            | Expr::If(_)
+            | Expr::Dict(_)
+            | Expr::ListComp(_)
+            | Expr::DictComp(_)
+            | Expr::Compare(_)
+            | Expr::StringLiteral(_)
+            | Expr::NumberLiteral(_)
+            | Expr::BooleanLiteral(_)
+            | Expr::NoneLiteral(_)
+            | Expr::Subscript(_)
+            | Expr::List(_)
+            | Expr::Tuple(_)
+            | Expr::Slice(_) => visitor::walk_expr(self, e),
+            _ => self.fail(e),
+        }
+        self.depth -= 1;
+    }
+}
+fn check<'a>(
+    source: &'a str,
+    profile: Profile,
+    persist: bool,
+    bundle: &'a Bundle,
+    position: &mut Position,
+    helper: bool,
+) -> Result<Gate<'a>, Code> {
+    let parsed = ruff_python_parser::parse_module(source).map_err(|e| {
+        position.locate(source, e.location.start().to_usize());
+        Code::Syntax
+    })?;
+    let mut gate = Gate {
+        source,
+        lines: std::iter::once(0)
+            .chain(source.match_indices('\n').map(|(i, _)| i + 1))
+            .collect(),
+        profile,
+        persist,
+        bundle,
+        helper,
+        scope: Scope::default(),
+        outer: vec![],
+        callback_sites: BTreeSet::new(),
+        imports: BTreeSet::new(),
+        depth: 0,
+        awaited: None,
+        edits: vec![],
+        error: None,
+        code: Code::Syntax,
+    };
+    for s in &parsed.syntax().body {
+        gate.visit_stmt(s)
+    }
+    if let Some(i) = gate.error {
+        position.locate(source, i);
+        return Err(gate.code);
+    }
+    if !gate.workflow() {
+        let mut tokens = parsed.tokens().iter().peekable();
+        for &pos in &gate.lines {
+            while tokens.peek().is_some_and(|t| t.end().to_usize() <= pos) {
+                tokens.next();
+            }
+            if !tokens.peek().is_some_and(|t| t.start().to_usize() < pos) {
+                gate.edits.push((pos, pos, "    ".into()))
+            }
+        }
+    }
+    Ok(gate)
+}
+impl Gate<'_> {
+    fn rewrite(mut self) -> Result<(String, Columns), Code> {
+        let mut code = String::with_capacity(self.source.len());
+        let mut columns = Columns(Vec::with_capacity(self.edits.len()));
+        self.edits.sort();
+        let mut cursor = 0;
+        for (start, end, replacement) in std::mem::take(&mut self.edits) {
+            let gap = self.source.get(cursor..start).ok_or(Code::Syntax)?;
+            code.push_str(gap);
+            let line = self.line(start) as u32;
+            let (original_start, generated_start) =
+                if let Some(previous) = columns.0.last().filter(|edit| edit.line == line) {
+                    let width = gap.chars().count() as u32;
+                    (
+                        previous.original_end + width,
+                        previous.generated_end + width,
+                    )
+                } else {
+                    let column = self.source[self.lines[line as usize - 1]..start]
+                        .chars()
+                        .count() as u32
+                        + 1;
+                    (column, column)
+                };
+            columns.0.push(ColumnEdit {
+                line,
+                generated_start,
+                generated_end: generated_start + replacement.chars().count() as u32,
+                original_start,
+                original_end: original_start + self.source[start..end].chars().count() as u32,
+            });
+            code.push_str(&replacement);
+            cursor = end;
+        }
+        code.push_str(&self.source[cursor..]);
+        Ok((code, columns))
+    }
+}
+pub fn compile(
+    source: &str,
+    p: Profile,
+    persist: bool,
+    bundle: &Bundle,
+    position: &mut Position,
+) -> Result<(String, u32, Columns), Code> {
+    let wf = matches!(p, Profile::Workflow | Profile::Inspect);
+    if !wf && source.len() > 65536 {
+        return Err(Code::DataLimit);
+    }
+    let mut graph = BTreeMap::new();
+    for (path, text) in bundle {
+        if path.ends_with(".py") {
+            let helper = check(text, p, false, bundle, position, true)
+                .inspect_err(|_| position.file = path.clone())?;
+            graph.insert(path.clone(), helper.imports);
+        }
+    }
+    while !graph.is_empty() {
+        let before = graph.len();
+        let ready = graph
+            .iter()
+            .filter(|(_, deps)| deps.is_empty())
+            .map(|(path, _)| path.clone())
+            .collect::<BTreeSet<_>>();
+        graph.retain(|path, deps| {
+            deps.retain(|dep| !ready.contains(dep));
+            !ready.contains(path)
+        });
+        if graph.len() == before {
+            if let Some((path, _)) = graph.first_key_value() {
+                position.file = path.clone();
+            }
+            return Err(Code::Syntax);
+        }
+    }
+    let (body, columns) = check(source, p, persist, bundle, position, false)?.rewrite()?;
+    let mut code = format!(
+        "_g_limit = {}\n_g_program = [{PROGRAM_LIMIT}]\n{}\n",
+        limit(p),
+        include_str!("common.py")
+    );
+    if wf {
+        code.push_str(include_str!("async.py"));
+        code.push_str(include_str!("workflow.py"));
+        code.push('\n')
+    } else {
+        code.push_str("def _g_entry():\n")
+    }
+    let offset = code.lines().count() as u32;
+    code.push_str(&body);
+    code.push_str(match p {
+        Profile::Inspect => "\nNone",
+        Profile::Workflow => "\n_g_finish(await _g_run(), None)",
+        _ if persist => "\n    return _g_silent\n_g_finish(_g_entry(), persist)",
+        _ => "\n    return _g_silent\n_g_finish(_g_entry(), None)",
+    });
+    Ok((code, offset, columns))
+}

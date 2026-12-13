@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test';
 import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
-import { cliConfigDir, spawnFixtureCli } from '../../support/cli-fixture.js';
+import { cliConfigDir, spawnFixtureCli, setExecutorCliPolicy } from '../../support/cli-fixture.js';
 import type { AgentRunCommandRequest, AgentTurnCommandResponse } from '../../../contract/chat-command-contracts.js';
 import type { PreamblesMutationResponse, PreamblesSnapshot } from '../../../contract/preambles.js';
 import type { PreambleSelectionPreviewResponse } from '../../../contract/chat-preamble-selection-contracts.js';
@@ -64,7 +64,7 @@ test('exact project paths survive validation, prompt context, folder changes and
     expect(await client.updateProjectPath({ chatId, projectPath: destination })).toMatchObject({ projectPath: destination });
     expect((await client.getChatSnapshot(chatId)).chat.projectPath).toBe(destination);
 
-    if (executorId !== 'local') await client.patch(`/api/v1/executors/${executorId}`, { allowControllerCli: true });
+    if (executorId !== 'local') await setExecutorCliPolicy(client, executorId, { mode: 'full' });
     const runtime = executorId === 'local' ? 'controller' : 'executor';
     const configDir = cliConfigDir(fixture, runtime);
     const before = await client.getChatSnapshot(chatId);

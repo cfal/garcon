@@ -1,6 +1,14 @@
 use std::{error::Error, path::Path, time::Duration};
 
 use garcon_cases::{CaseError, child_test::run_child_test, replay, unknown};
+use garcon_contract::{
+    chat_modes::PermissionMode,
+    scheduled_prompts::{
+        ExistingChatScheduledPromptTarget, PublishedWorkflowScheduledPromptTarget,
+        ScheduledPromptBusyBehavior, WorkflowScheduleConfig,
+    },
+    script_permissions::ScriptPermissions,
+};
 use garcon_js::clock::ManualClock;
 use serde::Deserialize;
 use tempfile::TempDir;
@@ -862,6 +870,270 @@ async fn mode(path: impl AsRef<std::path::Path>) -> u32 {
     fs::metadata(path).await.unwrap().permissions().mode() & 0o777
 }
 
+async fn assert_stored_consent_refused(workspace: &TempDir, case: &str, json: &Value) {
+    let row = normalize_scheduled_prompt(&json["prompts"][0]).expect(case);
+    let reopened = store(workspace);
+    let bytes = serde_json::to_vec_pretty(json).unwrap();
+    fs::write(&reopened.file_path, &bytes).await.unwrap();
+    assert_eq!(
+        reopened.init().await.expect_err(case).to_string(),
+        "Invalid stored workflow schedule consent.",
+        "{case}"
+    );
+    assert!(reopened.list().is_empty(), "{case}");
+    let claim = reopened
+        .claim_occurrence(&row.id, next_run_at(&row.schedule))
+        .await
+        .unwrap();
+    assert!(claim.is_none(), "{case}");
+    assert_eq!(
+        fs::read(&reopened.file_path).await.unwrap(),
+        bytes,
+        "{case}"
+    );
+}
+
+#[tokio::test]
+async fn rejects_mismatched_persisted_published_workflow_consent_without_claiming() {
+    const ID: &str = "workflow-schedule";
+    let workspace = tempfile::tempdir().unwrap();
+    let saved = store(&workspace);
+    saved.init().await.unwrap();
+    let config: WorkflowScheduleConfig = serde_json::from_value(json!({
+        "definitionId": "synthetic-definition",
+        "revision": 2,
+        "target": {"executorId": "local", "agentId": "shell", "projectPath": "/synthetic"},
+        "inputs": {"text": "approved"},
+        "budget": {"maxLaunches": 1},
+        "schedule": {"type": "recurring", "firstRunAtUtc": FIRST, "intervalMinutes": 60, "endAtUtc": null},
+        "maxFirings": 2,
+    }))
+    .unwrap();
+    let published = ScheduledPrompt {
+        target: ScheduledPromptTarget::PublishedWorkflow(Box::new(
+            PublishedWorkflowScheduledPromptTarget {
+                definition_id: config.definition_id.clone(),
+                revision: config.revision,
+                target: config.target.clone(),
+                inputs: config.inputs.clone(),
+                budget: config.budget.clone(),
+                remaining_firings: config.max_firings,
+            },
+        )),
+        ..recurring(ID, FIRST, 60)
+    };
+    let plan_digest = "synthetic-plan";
+    let grant = WorkflowScheduleGrant {
+        config_digest: WorkflowScheduleGrant::digest(&config, plan_digest),
+        plan_digest: plan_digest.into(),
+        actor: "browser:local".into(),
+        username: None,
+        credential_revision: None,
+        executors: [config.target.executor_id.clone()].into_iter().collect(),
+        providers: Default::default(),
+        pending_slot: None,
+        config,
+    };
+    saved
+        .create_workflow(published.clone(), 0, grant.clone(), || Ok(()))
+        .await
+        .unwrap();
+    let unclaimed = read_json(&saved.file_path).await;
+    let control = store(&workspace);
+    control.init().await.unwrap();
+    assert_eq!(control.get(ID), Some(published));
+    assert_eq!(control.workflow_grant(ID), Some(grant));
+    let claim = control.claim_occurrence(ID, FIRST).await.unwrap().unwrap();
+    let pending = read_json(&control.file_path).await;
+    let reopened = store(&workspace);
+    reopened.init().await.unwrap();
+    assert_eq!(reopened.workflow_grant(ID), claim.workflow_grant);
+    assert!(reopened.has_pending_workflow_start(ID));
+    assert_eq!(reopened.get(ID), claim.next_scheduled_prompt);
+
+    let mut missing = unclaimed.clone();
+    missing.as_object_mut().unwrap().remove("workflowGrants");
+    assert_stored_consent_refused(&workspace, "missing published grant", &missing).await;
+    for (case, original, path, value) in [
+        (
+            "changed inputs",
+            &unclaimed,
+            "/prompts/0/target/inputs/text",
+            json!("changed"),
+        ),
+        (
+            "extra firing",
+            &unclaimed,
+            "/prompts/0/target/remainingFirings",
+            json!(3),
+        ),
+        (
+            "off-cadence pending slot",
+            &pending,
+            "/workflowGrants/workflow-schedule/pendingSlot",
+            json!(SECOND),
+        ),
+        (
+            "pending slot without spent allowance",
+            &pending,
+            "/prompts/0/target/remainingFirings",
+            json!(2),
+        ),
+    ] {
+        let mut mismatched = original.clone();
+        *mismatched.pointer_mut(path).unwrap() = value;
+        assert_stored_consent_refused(&workspace, case, &mismatched).await;
+    }
+    let mut premature = pending;
+    premature["prompts"][0]["schedule"]["nextRunAt"] = json!(FIRST);
+    premature["workflowGrants"][ID]["pendingSlot"] = json!("2030-01-01T22:59:00.000Z");
+    assert_stored_consent_refused(
+        &workspace,
+        "pending slot before the approved first slot",
+        &premature,
+    )
+    .await;
+}
+
+fn workflow_chat_prompt(id: &str) -> (ScheduledPrompt, WorkflowPromptGrant) {
+    let grant = WorkflowPromptGrant {
+        run_id: "synthetic-run".into(),
+        operation_id: "synthetic-operation".into(),
+        attempt: 1,
+        approved_by: "browser:local".into(),
+        chat_id: "123".into(),
+        view_id: "synthetic-view".into(),
+        ownership_epoch: "synthetic-epoch".into(),
+        executor_id: "local".into(),
+        permission_mode: PermissionMode::Default,
+        script_permissions: ScriptPermissions::OFF,
+        policy_revision: "synthetic-policy".into(),
+        api_provider_id: None,
+    };
+    let chat_prompt = ScheduledPrompt {
+        target: ScheduledPromptTarget::ExistingChat(ExistingChatScheduledPromptTarget {
+            chat_id: grant.chat_id.clone(),
+            busy_behavior: ScheduledPromptBusyBehavior::Skip,
+            expected_selection: None,
+        }),
+        ..prompt(id, FIRST)
+    };
+    (chat_prompt, grant)
+}
+
+#[tokio::test]
+async fn rejects_mismatched_persisted_workflow_prompt_consent_without_claiming_as_ordinary() {
+    const ID: &str = "workflow-prompt";
+    let workspace = tempfile::tempdir().unwrap();
+    let saved = store(&workspace);
+    saved.init().await.unwrap();
+    let (chat_prompt, grant) = workflow_chat_prompt(ID);
+    saved
+        .create_workflow_prompt(chat_prompt.clone(), 0, grant.clone(), || Ok(()))
+        .await
+        .unwrap();
+    let valid = read_json(&saved.file_path).await;
+    let control = store(&workspace);
+    control.init().await.unwrap();
+    assert_eq!(control.get(ID), Some(chat_prompt));
+    let claim = control.claim_occurrence(ID, FIRST).await.unwrap().unwrap();
+    assert_eq!(claim.workflow_prompt, Some(grant));
+
+    for (case, path, value) in [
+        ("changed chat", "/prompts/0/target/chatId", json!("456")),
+        (
+            "manual bypass",
+            "/workflowPrompts/workflow-prompt/permissionMode",
+            json!("manualBypass"),
+        ),
+        (
+            "provider bypass",
+            "/workflowPrompts/workflow-prompt/permissionMode",
+            json!("bypassPermissions"),
+        ),
+        (
+            "scripts not off",
+            "/workflowPrompts/workflow-prompt/scriptPermissions/mode",
+            json!("global"),
+        ),
+    ] {
+        let mut mismatched = valid.clone();
+        *mismatched.pointer_mut(path).unwrap() = value;
+        assert_stored_consent_refused(&workspace, case, &mismatched).await;
+    }
+}
+
+#[tokio::test]
+async fn persisted_workflow_prompt_marker_requires_consent_and_stays_private() {
+    const ID: &str = "workflow-prompt";
+    let workspace = tempfile::tempdir().unwrap();
+    let saved = store(&workspace);
+    saved.init().await.unwrap();
+    let (workflow, grant) = workflow_chat_prompt(ID);
+    let ordinary = ScheduledPrompt {
+        id: "ordinary-prompt".into(),
+        ..workflow.clone()
+    };
+    saved
+        .create_workflow_prompt(workflow.clone(), 0, grant.clone(), || Ok(()))
+        .await
+        .unwrap();
+    saved.create(ordinary.clone(), 1).await.unwrap();
+
+    let marked = read_json(&saved.file_path).await;
+    let public_workflow = serde_json::to_value(&workflow).unwrap();
+    assert!(public_workflow.get("workflowCreated").is_none());
+    assert_eq!(marked["prompts"][0]["workflowCreated"], true);
+    assert_eq!(
+        marked["prompts"][1],
+        serde_json::to_value(&ordinary).unwrap()
+    );
+    assert_eq!(snapshot(&saved)["prompts"][0], public_workflow);
+    let control = store(&workspace);
+    control.init().await.unwrap();
+    assert_eq!(control.get(ID), Some(workflow));
+    let claim = control.claim_occurrence(ID, FIRST).await.unwrap().unwrap();
+    assert_eq!(claim.workflow_prompt, Some(grant.clone()));
+
+    let mut missing = marked.clone();
+    missing.as_object_mut().unwrap().remove("workflowPrompts");
+    assert_stored_consent_refused(&workspace, "marked row without grant", &missing).await;
+    let mut malformed = marked.clone();
+    malformed["prompts"][0]["workflowCreated"] = json!(false);
+    assert_stored_consent_refused(&workspace, "invalid workflow marker", &malformed).await;
+    let mut duplicate = marked.clone();
+    let row = duplicate["prompts"][0].clone();
+    duplicate["prompts"].as_array_mut().unwrap().push(row);
+    assert_stored_consent_refused(&workspace, "duplicate marked row", &duplicate).await;
+
+    let mut legacy = marked;
+    legacy["prompts"][0] = public_workflow;
+    let legacy = serde_json::to_vec_pretty(&legacy).unwrap();
+    let reopened = store(&workspace);
+    fs::write(&reopened.file_path, &legacy).await.unwrap();
+    reopened.init().await.unwrap();
+    assert_eq!(fs::read(&reopened.file_path).await.unwrap(), legacy);
+    assert!(reopened.has_workflow_prompt(ID));
+    let edited = ScheduledPrompt {
+        prompt: "Synthetic ordinary edit".into(),
+        ..ordinary
+    };
+    reopened
+        .replace(edited.clone(), reopened.revision())
+        .await
+        .unwrap();
+    let stamped = read_json(&reopened.file_path).await;
+    assert_eq!(stamped["prompts"][0]["workflowCreated"], true);
+    assert_eq!(
+        stamped["prompts"][1],
+        serde_json::to_value(&edited).unwrap()
+    );
+    let reloaded = store(&workspace);
+    reloaded.init().await.unwrap();
+    let claim = reloaded.claim_occurrence(ID, FIRST).await.unwrap().unwrap();
+    assert_eq!(claim.workflow_prompt, Some(grant));
+}
+
 #[tokio::test]
 async fn an_unreadable_prompts_file_fails_to_load_instead_of_starting_empty() {
     let workspace = tempfile::tempdir().unwrap();
@@ -1003,6 +1275,53 @@ async fn counts_missed_occurrences_exactly_when_the_downtime_is_a_whole_number_o
     );
     let next = store.get("repeat").unwrap();
     assert_eq!(next_run_at(&next.schedule), "2030-01-01T13:00:00.000Z");
+}
+
+#[tokio::test]
+async fn recurring_slot_claim_is_durable_and_is_not_claimed_again_after_restart() {
+    let workspace = tempfile::tempdir().unwrap();
+    let writer = store(&workspace);
+    writer.init().await.unwrap();
+    writer
+        .create(recurring("repeat", FIRST, 1), 0)
+        .await
+        .unwrap();
+    let claim = writer
+        .claim_occurrence("repeat", FIRST)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(next_run_at(&claim.scheduled_prompt.schedule), FIRST);
+    assert_eq!(
+        next_run_at(&claim.next_scheduled_prompt.unwrap().schedule),
+        SECOND
+    );
+    drop(writer);
+
+    let reopened = store(&workspace);
+    reopened.init().await.unwrap();
+    assert!(
+        reopened
+            .claim_occurrence("repeat", FIRST)
+            .await
+            .unwrap()
+            .is_none()
+    );
+    assert_eq!(reopened.revision(), 2);
+    let after = parse_iso_timestamp(SECOND).unwrap() + MINUTE_MS;
+    let missed = reopened.reconcile_missed(after, false).await.unwrap();
+    assert!(missed.changed);
+    assert!(
+        reopened
+            .claim_occurrence("repeat", SECOND)
+            .await
+            .unwrap()
+            .is_none()
+    );
+    assert_eq!(
+        next_run_at(&reopened.get("repeat").unwrap().schedule),
+        to_iso_string(after).unwrap()
+    );
 }
 
 #[tokio::test]

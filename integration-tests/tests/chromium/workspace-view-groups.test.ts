@@ -76,6 +76,7 @@ describe('Chromium view-group navigation', () => {
           'git-views',
           'singleton:files',
           'singleton:tickets',
+          'singleton:workflows',
           'singleton:usage',
           'chat-views',
           'github-views',
@@ -107,7 +108,7 @@ describe('Chromium view-group navigation', () => {
             }
           }
           await page.waitForFunction(
-            ({ id, expected }) => {
+            ({ id, expected, overflow }) => {
               const controls = document.querySelector(
                 `[data-workspace-window-add-controls="${id}"]`,
               )!;
@@ -118,10 +119,15 @@ describe('Chromium view-group navigation', () => {
                 inlineActions.length === expected.length &&
                 [...inlineActions].every(
                   (element, index) => element.dataset.workspaceWindowAddInline === expected[index],
-                )
+                ) &&
+                Boolean(controls.querySelector('[data-workspace-window-add-trigger]')) === overflow
               );
             },
-            { id: windowId, expected: actionIds.slice(0, expectedInlineCount) },
+            {
+              id: windowId,
+              expected: actionIds.slice(0, expectedInlineCount),
+              overflow: expectedInlineCount < actionIds.length,
+            },
           );
           const fits = await titlebar.evaluate((element) => {
             const tabs = element
@@ -153,8 +159,8 @@ describe('Chromium view-group navigation', () => {
           await setTitlebarWidth(width);
         }
         for (const group of [
-          { id: 'git-views', label: 'Git', inlineCount: 1 },
-          { id: 'chat-views', label: 'Chat Views', inlineCount: 5 },
+          { id: 'git-views', label: 'Git' },
+          { id: 'chat-views', label: 'Chat Views' },
         ]) {
           await setTitlebarWidth(220);
           await controls.getByRole('button', { name: 'Add to window', exact: true }).click();
@@ -166,7 +172,7 @@ describe('Chromium view-group navigation', () => {
           await page.keyboard.press('ArrowRight');
           const menu = page.locator(`[data-workspace-window-group-menu="${group.id}"]`);
           await menu.getByRole('menuitem').first().focus();
-          await setTitlebarWidth(widthForInlineActions(group.inlineCount) + 1);
+          await setTitlebarWidth(widthForInlineActions(actionIds.indexOf(group.id) + 1) + 1);
           await menu.waitFor({ state: 'detached' });
           const trigger = controls.getByRole('button', {
             name: group.label,
@@ -193,6 +199,14 @@ describe('Chromium view-group navigation', () => {
         });
         await controls.getByRole('button', { name: 'Add to window', exact: true }).click();
         await page.getByRole('menuitem', { name: 'Git', exact: true }).focus();
+        const overflowMenu = page.locator(
+          `[data-workspace-window-add-menu="${windowId}"]:not([data-workspace-window-group-menu])`,
+        );
+        expect(
+          await overflowMenu.locator('[data-workspace-window-add-action]').evaluateAll((items) =>
+            items.map((item) => item.getAttribute('data-workspace-window-add-action')),
+          ),
+        ).toEqual(actionIds);
         await page.keyboard.press('ArrowRight');
         const gitMenu = page.locator('[data-workspace-window-group-menu="git-views"]');
         await gitMenu.waitFor({ state: 'visible' });

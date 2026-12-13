@@ -149,6 +149,35 @@ async fn rejects_malformed_json_before_calling_workspace_domain_services() {
     assert!(!root.path().join("project-settings.json").exists());
 }
 
+#[tokio::test]
+async fn forwarded_settings_uses_only_the_cli_execution_projection() {
+    let fixture = Fixture::new().await;
+    let routes = create_app_settings_routes(fixture.store.clone(), Rc::new(Host::default()));
+    let path = "/api/v1/app/settings";
+    let url = Url::parse(&format!("http://localhost{path}")).unwrap();
+    let request = Request::get(url.as_str())
+        .body(RequestBody::buffered(Bytes::new(), Default::default()))
+        .unwrap();
+    let reply = invoke_raw_route(
+        &routes[path][&Method::GET],
+        request,
+        url,
+        HttpRouteContext::delegated("synthetic".into(), ([127, 0, 0, 1], 0).into(), || Ok(())),
+    )
+    .await
+    .unwrap();
+    let (parts, body) = reply.into_parts();
+    assert_eq!(parts.status, StatusCode::OK);
+    let RouteBody::Buffered(Some(body)) = body else {
+        panic!("expected settings JSON");
+    };
+    let result: Value = garcon_js::json::from_slice(&body).unwrap();
+    assert_eq!(
+        result,
+        json!({"executionDefaults": fixture.store.snapshot().execution_defaults})
+    );
+}
+
 async fn assert_invalid_session_name_request(body: Value) {
     let Fixture {
         root,

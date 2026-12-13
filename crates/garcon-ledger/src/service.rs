@@ -37,7 +37,10 @@ pub use permissions::{
 };
 pub(crate) use producer::LeaseWriter;
 use producer::ProducerState;
-pub use producer::{GarconCommandSink, TranscriptRunRef, TranscriptSessionCommitEvent};
+pub use producer::{
+    GarconCommandSink, ProviderRowsCommitEvent, ProviderRowsCommitListener, RunAbandonedListener,
+    TranscriptRunRef, TranscriptRunTerminal, TranscriptSessionCommitEvent,
+};
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum TranscriptCommitEvent {

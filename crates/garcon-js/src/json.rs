@@ -31,6 +31,10 @@ pub fn from_slice<T: DeserializeOwned>(bytes: &[u8]) -> Result<T, serde_json::Er
     deserialize_replacing_lone_surrogates(bytes, MAX_JSON_DEPTH)
 }
 
+pub fn from_strict_slice<T: DeserializeOwned>(bytes: &[u8]) -> Result<T, serde_json::Error> {
+    decode_document(serde_json::Deserializer::from_slice(bytes))
+}
+
 pub fn from_str_in_transcript_envelope<T: DeserializeOwned>(
     text: &str,
 ) -> Result<T, serde_json::Error> {
@@ -124,21 +128,21 @@ fn deserialize<'de, T: Deserialize<'de>>(
     bytes: &'de [u8],
     limit: usize,
 ) -> Result<T, serde_json::Error> {
-    let depth = nesting_depth(bytes, limit)?;
-    let read = || {
-        let mut decoder = serde_json::Deserializer::from_slice(bytes);
-        if depth >= SERDE_DEFAULT_DEPTH {
-            decoder.disable_recursion_limit();
-        }
-        let value = T::deserialize(&mut decoder)?;
-        decoder.end()?;
-        Ok(value)
-    };
-    if depth >= SERDE_DEFAULT_DEPTH {
-        stacker::grow(DEEP_JSON_STACK_BYTES, read)
+    let mut decoder = serde_json::Deserializer::from_slice(bytes);
+    if nesting_depth(bytes, limit)? >= SERDE_DEFAULT_DEPTH {
+        decoder.disable_recursion_limit();
+        stacker::grow(DEEP_JSON_STACK_BYTES, || decode_document(decoder))
     } else {
-        read()
+        decode_document(decoder)
     }
+}
+
+fn decode_document<'de, T: Deserialize<'de>>(
+    mut decoder: serde_json::Deserializer<serde_json::de::SliceRead<'de>>,
+) -> Result<T, serde_json::Error> {
+    let value = T::deserialize(&mut decoder)?;
+    decoder.end()?;
+    Ok(value)
 }
 
 pub fn check_depth(bytes: &[u8]) -> Result<(), serde_json::Error> {
@@ -671,6 +675,17 @@ mod tests {
 
     fn deep_document(depth: usize, opening: &str, closing: &str) -> String {
         format!("{}null{}", opening.repeat(depth), closing.repeat(depth))
+    }
+
+    #[test]
+    fn strict_documents_keep_integers_and_reject_invalid_or_deep_input() {
+        let exact: i64 = from_strict_slice(b"9223372036854775807").unwrap();
+        assert_eq!(exact, i64::MAX);
+        assert!(from_strict_slice::<String>(br#""\ud800""#).is_err());
+        assert!(from_strict_slice::<Value>(b"{} {}").is_err());
+        let deep = deep_document(SERDE_DEFAULT_DEPTH, "[", "]");
+        assert!(from_strict_slice::<Value>(deep.as_bytes()).is_err());
+        assert!(from_slice::<Value>(deep.as_bytes()).is_ok());
     }
 
     #[test]

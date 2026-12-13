@@ -108,6 +108,7 @@ impl Fixture {
                         terminals: false,
                         directory_creation: false,
                         browser: false,
+                        script_evaluation: false,
                     },
                 })
                 .with_project({

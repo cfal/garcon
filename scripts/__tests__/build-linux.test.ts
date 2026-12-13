@@ -48,12 +48,19 @@ if [ "$3" = "$DYNAMIC" ]; then echo " (NEEDED)"; fi
       expect(result.exitCode).toBe(0);
       const files = await bundleFiles(bundle);
       expect(files).not.toContain('web/build/.garcon-build-input-hash');
-      const [binary] = (await staticExecutorFiles(executor, libc)).sort();
-      expect(await readFile(join(executor, binary))).toEqual(await readFile(join(bundle, 'bin/garcon-executor')));
+      const standalone = await staticExecutorFiles(executor, libc);
+      for (const name of ['garcon-executor', 'garcon-monty-worker']) {
+        const binary = `${name}-linux-x86_64-${libc}`;
+        expect(standalone).toContain(binary);
+        expect(await readFile(join(executor, binary))).toEqual(await readFile(join(bundle, 'bin', name)));
+      }
     }
     const builds = await readFile(join(cwd, 'builds'), 'utf8');
     expect(builds.trim().split('\n')).toEqual(['gnu', 'musl'].map(target =>
-      `build --locked --profile dist --target x86_64-unknown-linux-${target} --bin garcon-executor --bin garcon-controller --bin garcon-cli`));
+      `build --locked --profile dist --target x86_64-unknown-linux-${target} --bin garcon-executor --bin garcon-monty-worker --bin garcon-controller --bin garcon-cli`));
+    const worker = run(['glibc', '--executor-only'], 'out/x86_64-unknown-linux-gnu/dist/garcon-monty-worker');
+    expect(worker.exitCode).not.toBe(0);
+    expect(worker.stderr.toString()).toContain('garcon-monty-worker has an ELF interpreter');
     const bad = run([], 'out/x86_64-unknown-linux-gnu/dist/garcon-cli');
     expect(bad.exitCode).not.toBe(0);
     expect(bad.stderr.toString()).toContain('garcon-cli has an ELF interpreter');

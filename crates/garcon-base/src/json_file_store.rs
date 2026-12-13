@@ -325,11 +325,30 @@ impl<C: Clock, G: Fn() -> Uuid> JsonFileStore<C, G> {
         mark: &impl Fn(AtomicWriteStage),
     ) -> Result<(), WriteFileError> {
         mark(AtomicWriteStage::CandidateSetup);
+        fs::create_dir_all(containing_dir(file_path)).await?;
+        self.write_existing(file_path, payload, access, mark).await
+    }
+    pub async fn write_file_atomic_in_existing_directory(
+        &self,
+        file_path: impl AsRef<Path>,
+        payload: &[u8],
+        access: FileAccess,
+    ) -> Result<(), WriteFileError> {
+        self.write_existing(file_path.as_ref(), payload, access, &|_| {})
+            .await
+    }
+    async fn write_existing(
+        &self,
+        file_path: &Path,
+        payload: &[u8],
+        access: FileAccess,
+        mark: &impl Fn(AtomicWriteStage),
+    ) -> Result<(), WriteFileError> {
         let dir = containing_dir(file_path);
         let base = file_name_text(file_path);
         let temporary_name = format!(".{base}.{}.{}.tmp", std::process::id(), (self.uuid)());
         let temporary_path = file_path.with_file_name(&temporary_name);
-        fs::create_dir_all(dir).await?;
+
         let result = write_candidate(
             &temporary_path,
             file_path,

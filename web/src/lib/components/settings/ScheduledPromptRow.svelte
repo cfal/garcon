@@ -38,6 +38,8 @@
 	import Trash2 from '@lucide/svelte/icons/trash-2';
 	import { cn } from '$lib/utils/cn.js';
 	import * as m from '$lib/paraglide/messages.js';
+	import { appPath } from '$lib/deployment/paths';
+	import { workflowRunHref } from '$lib/workflows/runs/workflow-run-link.js';
 
 	interface Props {
 		scheduledPrompt: ScheduledPrompt;
@@ -50,6 +52,7 @@
 		currentTime: Date;
 		disabled?: boolean;
 		toggling?: boolean;
+		focal?: boolean;
 		onToggle: () => void;
 		onEdit: () => void;
 		onRemove: () => void;
@@ -69,6 +72,7 @@
 		currentTime,
 		disabled = false,
 		toggling = false,
+		focal = false,
 		onToggle,
 		onEdit,
 		onRemove,
@@ -102,6 +106,12 @@
 	let newChatTarget = $derived(
 		scheduledPrompt.target.type === 'new-chat' ? scheduledPrompt.target : null,
 	);
+	const workflowTarget = $derived(scheduledPrompt.target.type === 'published-workflow' ? scheduledPrompt.target : null);
+	const exhausted = $derived(workflowTarget?.remainingFirings === 0);
+	let row = $state<HTMLElement | null>(null);
+	$effect(() => {
+		if (focal && row) row.scrollIntoView({ block: 'nearest' });
+	});
 	let projectName = $derived(
 		newChatTarget
 			? newChatTarget.projectPath.split(/[\\/]/).filter(Boolean).at(-1) || newChatTarget.projectPath
@@ -126,6 +136,9 @@
 </script>
 
 <article
+	bind:this={row}
+	class:ring-2={focal}
+	class:ring-ring={focal}
 	class="rounded-lg border border-border bg-card p-3 transition-colors sm:p-4"
 	data-enabled={enabled}
 	aria-labelledby={headingId}
@@ -153,7 +166,9 @@
 				{/if}
 			</span>
 			<span class="text-foreground" data-slot="scheduled-prompt-next-run">
-				{#if enabled}
+				{#if exhausted}
+					<span>{m.workflow_schedule_exhausted()}</span>
+				{:else if enabled}
 					{nextRunLabel}
 					<span class="whitespace-nowrap text-muted-foreground">· {relativeRunLabel}</span>
 				{:else}
@@ -171,8 +186,8 @@
 				aria-checked={enabled}
 				aria-label={m.scheduled_prompts_enabled_label({ title })}
 				aria-busy={toggling}
-				title={enabled ? m.scheduled_prompts_pause_hint() : m.scheduled_prompts_resume_hint()}
-				disabled={disabled || toggling}
+				title={exhausted ? m.workflow_schedule_exhausted() : enabled ? m.scheduled_prompts_pause_hint() : m.scheduled_prompts_resume_hint()}
+				disabled={disabled || toggling || exhausted}
 				onclick={onToggle}
 				class="group inline-flex min-h-11 min-w-11 items-center justify-center rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-wait disabled:opacity-60"
 			>
@@ -199,7 +214,7 @@
 					</span>
 				</span>
 			</button>
-			<Button
+			{#if !workflowTarget}<Button
 				variant="ghost"
 				size="icon-sm"
 				onclick={onEdit}
@@ -208,7 +223,7 @@
 				aria-label={m.scheduled_prompts_edit()}
 			>
 				<Pencil class="h-4 w-4" />
-			</Button>
+			</Button>{/if}
 			<DropdownMenu>
 				<DropdownMenuTrigger
 					class={cn(buttonVariants({ variant: 'ghost', size: 'icon-sm' }))}
@@ -294,6 +309,10 @@
 			<span class="truncate text-destructive" data-slot="scheduled-prompt-target">
 				{m.scheduled_prompts_missing_chat_target({ id: scheduledPrompt.target.chatId })}
 			</span>
+		{:else if workflowTarget}
+			<span class="truncate" data-slot="scheduled-prompt-target">
+				{m.workflow_schedule_target({ revision: workflowTarget.revision, count: workflowTarget.remainingFirings })}
+			</span>
 		{/if}
 	</div>
 
@@ -330,7 +349,9 @@
 		>
 			<ScheduledRunOutcomeIcon outcome={lastRun.outcome} class="mt-px h-3.5 w-3.5" />
 			<span class="min-w-0 break-words">{lastRunSummary}</span>
-			{#if lastRunChatId && onOpenChat}
+			{#if lastRun.workflowRunId}
+				<a class="ml-auto shrink-0 underline" href={appPath(workflowRunHref(lastRun.workflowRunId))} target="_blank" rel="noopener">{m.workflow_open_run()}</a>
+			{:else if lastRunChatId && onOpenChat}
 				<button
 					type="button"
 					class="ml-auto shrink-0 rounded-sm font-medium text-foreground underline-offset-2 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"

@@ -103,6 +103,54 @@ async fn installs_bundled_preambles_into_a_fresh_workspace_and_leaves_them_uncha
         .await;
 }
 
+#[tokio::test]
+async fn script_opt_in_seed_preserves_legacy_entries_and_does_not_restore_a_retired_marker() {
+    use crate::preambles::setup::install_opt_in_script_preamble;
+    LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let workspace = root.path().to_str().unwrap();
+            let clock = ManualClock::new(0);
+            let store = initialize_preamble_store(workspace, &clock, None)
+                .await
+                .unwrap();
+            let disabled = store.snapshot();
+            install_opt_in_script_preamble(&store, &clock, false, None)
+                .await
+                .unwrap();
+            assert_eq!(store.snapshot(), disabled);
+            install_opt_in_script_preamble(&store, &clock, true, None)
+                .await
+                .unwrap();
+            let enabled = store.snapshot();
+            assert_eq!(enabled.preambles.len(), disabled.preambles.len() + 1);
+            assert_eq!(
+                &enabled.preambles[..disabled.preambles.len()],
+                disabled.preambles.as_slice()
+            );
+            let entry = enabled.preambles.last().unwrap();
+            assert_eq!(entry.id, bundled::SCRIPT_PREAMBLE_ID);
+            assert!(!entry.definition.enabled);
+            let restarted = initialize_preamble_store(workspace, &clock, None)
+                .await
+                .unwrap();
+            install_opt_in_script_preamble(&restarted, &clock, true, None)
+                .await
+                .unwrap();
+            assert_eq!(restarted.snapshot(), enabled);
+            restarted
+                .remove(entry.id.clone(), enabled.revision, no_references())
+                .await
+                .unwrap();
+            let retired = restarted.snapshot();
+            install_opt_in_script_preamble(&restarted, &clock, true, None)
+                .await
+                .unwrap();
+            assert_eq!(restarted.snapshot(), retired);
+        })
+        .await;
+}
+
 const V1_SURROGATE_PATH: &str = r#"{"version":1,"revision":7,"preambles":[{"id":"d36d22a1-49e9-4de3-b7ab-80668e845559","enabled":true,"title":"Fixture","content":"Synthetic body","scope":{"type":"project-paths","rules":[{"projectPath":"/work/\ud800","includeNested":false}]},"createdAt":"2026-11-28T09:10:11.123Z","updatedAt":"2026-11-28T09:10:11.123Z"}]}"#;
 
 #[tokio::test]

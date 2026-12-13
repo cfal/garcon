@@ -82,7 +82,7 @@
 	let tabViewport: HTMLDivElement | null = $state(null);
 	let measurementRail: HTMLDivElement | null = $state(null);
 	let tabPresentation = $state.raw<WindowTabPresentation | null>(null);
-	let lastMeasure: WorkspaceWindowTabMeasure | null | undefined;
+	let lastMeasure = $state.raw<WorkspaceWindowTabMeasure | null>();
 	let lastVisibleIds: readonly string[] | undefined;
 	let closeFocusReturnTarget: HTMLElement | null = null;
 	let singleTabMenuOpen = $state(false);
@@ -128,6 +128,14 @@
 		tabs.activeId;
 		if (typeof ResizeObserver === 'undefined') return;
 		untrack(() => queueMicrotask(recomputeVisibleTabs));
+	});
+
+	$effect(() => {
+		const measure = lastMeasure;
+		const publish = onMeasureChange;
+		if (measure === undefined || !publish) return;
+		const frame = requestAnimationFrame(() => publish(measure));
+		return () => cancelAnimationFrame(frame);
 	});
 
 	$effect(() => {
@@ -244,7 +252,6 @@
 			measure?.viewportWidth !== lastMeasure?.viewportWidth
 		) {
 			lastMeasure = measure;
-			onMeasureChange?.(measure);
 		}
 		const nextPresentation = resolveWindowTabPresentation({
 			order: tabs.order,

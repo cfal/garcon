@@ -5,9 +5,13 @@ use serde::Serialize;
 use serde_json::Value;
 
 pub(crate) const GARCON_AGENT_PROMPT_MAX_BYTES: usize = 48 * 1024;
-pub(crate) static GARCON_AGENT_REF: LazyLock<Regex> = LazyLock::new(|| {
+static GARCON_AGENT_REF: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$").expect("valid agent reference pattern")
 });
+
+pub fn is_agent_reference(value: &str) -> bool {
+    GARCON_AGENT_REF.is_match(value)
+}
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct GarconAgentRequestOptions {
@@ -19,7 +23,7 @@ pub struct GarconAgentRequestOptions {
 
 pub fn parse_garcon_agent_request_options(attributes: &Value) -> Option<GarconAgentRequestOptions> {
     let reference = attributes.get("ref")?.as_str()?;
-    if !GARCON_AGENT_REF.is_match(reference) {
+    if !is_agent_reference(reference) {
         return None;
     }
     let asynchronous = match attributes.get("async") {

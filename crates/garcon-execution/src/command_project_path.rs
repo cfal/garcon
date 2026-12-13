@@ -1,16 +1,55 @@
 use std::future::Future;
 
+use async_trait::async_trait;
 use garcon_base::errors::{DiagnosticError, ErrorMetadata};
 use garcon_contract::{
     error_codes::ErrorCode,
     project_resolution::{ProjectResolution, ProjectUnavailableReason},
 };
+use garcon_interface::resources::ExecutorCallOptions;
 use garcon_js::trim;
+use garcon_remote_client::executor_manager::ExecutorManager;
 
 use crate::{
     command_support::validation, command_validation_error::CommandValidationError,
     types::ExecutionOperationResult,
 };
+
+#[async_trait(?Send)]
+pub trait ManagedProjectInspector {
+    async fn inspect(
+        &self,
+        executor_id: &str,
+        project_path: &str,
+        options: ExecutorCallOptions,
+    ) -> ExecutionOperationResult<ProjectResolution>;
+}
+
+#[async_trait(?Send)]
+impl ManagedProjectInspector for ExecutorManager {
+    async fn inspect(
+        &self,
+        executor_id: &str,
+        project_path: &str,
+        options: ExecutorCallOptions,
+    ) -> ExecutionOperationResult<ProjectResolution> {
+        self.inspect_project(project_path.into(), Some(executor_id), Some(options))
+            .await
+    }
+}
+
+pub(crate) async fn resolves_to_approved_project(
+    inspector: &dyn ManagedProjectInspector,
+    executor_id: &str,
+    requested: &str,
+    approved: &str,
+    options: ExecutorCallOptions,
+) -> ExecutionOperationResult<bool> {
+    Ok(
+        matches!(inspector.inspect(executor_id, requested, options).await?,
+        ProjectResolution::Available { effective_project_key } if effective_project_key == approved),
+    )
+}
 
 #[derive(Debug, thiserror::Error)]
 #[error("{validation}")]

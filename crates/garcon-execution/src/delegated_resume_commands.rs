@@ -43,18 +43,44 @@ impl AgentResumeCommands for SessionCommands {
         signal: &CancellationToken,
         deadline: f64,
     ) -> Result<String, AgentResumeFailure> {
+        let input = self.prepare_delegated_resume(input, signal).await?;
+        let result = self
+            .submit_direct_run_locked(input, deadline)
+            .await
+            .map_err(resume_failure)?;
+        Ok(result.accepted.turn_id)
+    }
+}
+
+impl SessionCommands {
+    async fn prepare_delegated_resume(
+        &self,
+        input: AgentResumeRequest<'_>,
+        signal: &CancellationToken,
+    ) -> Result<AgentRunCommandRequest, AgentResumeFailure> {
         let key = command_ledger_key("agent-run", input.chat_id, trim(&input.client_request_id));
         let receipt = self.ledger.get_record(&key).await;
-        let input = prepare_resume(&self.support, &self.transcripts, input, signal, |chat| {
+        prepare_resume(&self.support, &self.transcripts, input, signal, |chat| {
             if receipt.is_none() {
                 self.assert_execution_effort(chat, &Default::default())?;
             }
             Ok(())
         })
         .await
-        .map_err(resume_failure)?;
+        .map_err(resume_failure)
+    }
+
+    pub async fn submit_script_resume_locked(
+        &self,
+        input: AgentResumeRequest<'_>,
+        signal: &CancellationToken,
+        deadline: f64,
+        guard: crate::control_state::ScriptControlCheck,
+        before_dispatch: Box<dyn FnOnce(&str) + '_>,
+    ) -> Result<String, AgentResumeFailure> {
+        let input = self.prepare_delegated_resume(input, signal).await?;
         let result = self
-            .submit_direct_run_locked(input, deadline)
+            .submit_direct_script_run_locked(input, deadline, guard, before_dispatch)
             .await
             .map_err(resume_failure)?;
         Ok(result.accepted.turn_id)

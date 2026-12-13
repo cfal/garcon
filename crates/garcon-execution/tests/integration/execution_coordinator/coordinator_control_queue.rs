@@ -42,6 +42,7 @@ async fn admits_queued_schedules_under_the_current_execution_policy() {
                         entry_id: "schedule-entry".into(),
                     },
                     content: "printf scheduled".into(),
+                    script_profile: ScriptTurnProfile::Unattended,
                     images: Vec::new(),
                     client_message_id: "schedule-input".into(),
                     transcript_view_id: VIEW.into(),
@@ -67,6 +68,10 @@ async fn admits_queued_schedules_under_the_current_execution_policy() {
             released.unwrap();
             settled.unwrap();
             execution.wait_for_dispatches().await.unwrap();
+            assert_eq!(
+                ports.dispatched_script_profile.get(),
+                ScriptTurnProfile::Unattended
+            );
             assert!(matches!(
                 &ports.effects.borrow()[..],
                 [admitted, run] if admitted == &json!(["queued-admission"])

@@ -107,13 +107,13 @@ pub fn ticket_command_context(command: &Value) -> Result<Option<Opaque>, TicketV
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TicketResultReference {
     pub id: String,
     pub revision: u64,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TicketMutationReceipt {
     pub store_id: String,
