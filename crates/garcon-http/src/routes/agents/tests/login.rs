@@ -442,3 +442,68 @@ async fn refreshes_only_the_signed_in_executor_catalog_after_login_succeeds_not_
         assert!(Rc::ptr_eq(&local, &snapshot(LOCAL_EXECUTOR_ID).await.unwrap()));
     }).await;
 }
+
+struct LoginRefusal {
+    body: Value,
+    action: Login,
+    message: &'static str,
+    validated: Option<(&'static str, &'static str)>,
+}
+
+#[tokio::test]
+async fn login_refusals_keep_their_reply_bytes_status_headers_and_executor() {
+    let cases = [
+        LoginRefusal {
+            body: json!({}),
+            action: Login::Launch,
+            message: "agentId is required",
+            validated: None,
+        },
+        LoginRefusal {
+            body: json!({"agentId": "claude", "sessionId": SESSION, "code": "  "}),
+            action: Login::Complete,
+            message: "code is required",
+            validated: None,
+        },
+        LoginRefusal {
+            body: json!({"agentId": "claude", "code": "synthetic-code"}),
+            action: Login::Complete,
+            message: "sessionId is required",
+            validated: None,
+        },
+        LoginRefusal {
+            body: json!({"agentId": "synthetic", "executorId": WORKER}),
+            action: Login::Launch,
+            message: "Unknown agent: synthetic",
+            validated: Some(("synthetic", WORKER)),
+        },
+    ];
+    for case in cases {
+        let validated = RefCell::new(None);
+        let response = write_login_response(&case.body, case.action, |agent, executor| {
+            validated.replace(Some((agent.to_owned(), executor.to_owned())));
+            Ok(Err(format!("Unknown agent: {agent}")))
+        })
+        .await
+        .unwrap();
+        let body = String::from_utf8(response.body().as_deref().unwrap().to_vec()).unwrap();
+        assert_eq!(response.status(), StatusCode::BAD_REQUEST, "{body}");
+        assert_eq!(response.headers().len(), 1, "{:?}", response.headers());
+        assert_eq!(
+            response.headers()[http::header::CONTENT_TYPE],
+            "application/json;charset=utf-8"
+        );
+        assert_eq!(
+            body,
+            format!(
+                r#"{{"success":false,"error":"{}","errorCode":"VALIDATION_FAILED","retryable":false}}"#,
+                case.message
+            )
+        );
+        assert_eq!(
+            validated.into_inner(),
+            case.validated
+                .map(|(agent, executor)| (agent.to_owned(), executor.to_owned()))
+        );
+    }
+}
