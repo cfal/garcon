@@ -12,3 +12,6 @@ serde_json.workspace = true
 
 [build-dependencies]
 sha2.workspace = true
+
+[package.metadata.cargo-machete]
+ignored = ["sha2"]
