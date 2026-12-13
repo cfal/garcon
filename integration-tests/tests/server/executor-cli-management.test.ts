@@ -12,7 +12,7 @@ import type { ExecutorScriptPolicySnapshot } from '../../../contract/script-perm
 import { ExecutionBackendFixture } from '../../support/execution-backend.js';
 import type { IntegrationDirectories } from '../../support/integration-fixture.js';
 import { holdOperation, inspectCliContextAt, invokeCliProbe } from '../../support/ipc-cli-probe.js';
-import { throwingRejectionOf } from '../../support/promise-assertions.js';
+import { rejectionOf, throwingRejectionOf } from '../../support/promise-assertions.js';
 
 for (const executionBackend of ['local', 'remote-controller-dials', 'remote-executor-dials'] as const) {
   test(`executor administration and provider assignments work through the CLI (${executionBackend})`, async () => {
@@ -164,9 +164,8 @@ for (const executionBackend of ['remote-controller-dials', 'remote-executor-dial
       try {
         const role = 'executor';
         const context = () => inspectCliContextAt(worker.config, role);
-        const setGrant = (enabled: boolean) => setExecutorCliPolicy(client, backend.executorId, { mode: enabled ? 'full' : 'off' });
         expect(await throwingRejectionOf(context())).toThrow('HTTP 403');
-        await setGrant(true);
+        await setExecutorCliPolicy(client, backend.executorId, { mode: 'full' });
         expect((await context()).target).toBe(backend.executorId);
         const { storeId } = await invokeCliProbe<TicketBootstrap>(worker.config, role, 'ticket-bootstrap', null);
         const mutation = (title: string) => ({
@@ -191,11 +190,10 @@ for (const executionBackend of ['remote-controller-dials', 'remote-executor-dial
           title: 'Synthetic replacement \ufffd',
           createdBy: { kind: 'executor', executorId: backend.executorId },
         });
-        const management = await fetch(`${process.baseUrl}/api/v1/executors/${backend.executorId}`, {
-          method: 'PATCH', headers: { authorization: `Bearer ${process.authToken}`, 'content-type': 'application/json' },
-          body: JSON.stringify({ allowExecutorManagement: true }),
-        });
-        expect(management.status, await management.text()).toBe(200);
+        const legacy = client.patch(`/api/v1/executors/${backend.executorId}`, { allowExecutorManagement: true });
+        expect(await rejectionOf(legacy)).toMatchObject({ status: 409, body: { errorCode: 'SCRIPT_POLICY_CHANGED' } });
+        expect(await setExecutorCliPolicy(client, backend.executorId, { mode: 'full' }, true))
+          .toMatchObject({ allowExecutorManagement: true });
         const objectFormDirection = JSON.stringify({ label: 'Synthetic worker', direction: { 'executor-connects': null } });
         const forwardedRefusal = await invokeCliProbe<{ status: number; body: unknown }>(worker.config, role,
           'invalid-executor-create', { body: objectFormDirection });
@@ -205,7 +203,7 @@ for (const executionBackend of ['remote-controller-dials', 'remote-executor-dial
           body: objectFormDirection,
         });
         expect({ status: directRefusal.status, body: await directRefusal.json() }).toEqual(forwardedRefusal);
-        await setGrant(false);
+        await setExecutorCliPolicy(client, backend.executorId, { mode: 'off' });
         expect(await throwingRejectionOf(context())).toThrow('HTTP 403');
       } finally {
         try { await client.close(); }

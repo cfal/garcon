@@ -199,13 +199,11 @@ process.exit(await child.exited);
   };
 }
 
-async function waitForBulk(client: GarconTestClient, id: string) {
-  const mark = client.markEvents();
+async function waitForBulk(client: GarconTestClient, id: string, afterIndex: number) {
   const ready = (entry: ExecutorSnapshot) => entry.id === id && entry.bulk?.availability === 'ready';
-  const { executors } = await client.get<{ executors: ExecutorSnapshot[] }>('/api/v1/executors');
-  if (executors.some(ready)) return;
-  await client.waitForEvent((event): event is ExecutorsChangedMessage =>
-    event.type === 'executors-changed' && event.executors.some(ready), 'worker bulk activated', { afterIndex: mark, timeoutMs: 30_000 });
+  const event = await client.waitForEvent((event): event is ExecutorsChangedMessage =>
+    event.type === 'executors-changed' && event.executors.some(ready), 'worker bulk activated', { afterIndex, timeoutMs: 30_000 });
+  return event.executors.find(ready)!;
 }
 
 function launchCli(dirs: ReturnType<typeof directories>, role: 'executor' | 'controller', args: string[]) {
@@ -248,6 +246,7 @@ for (const backend of remoteBackendsForTrace()) {
       probe = await heldProjectProbe(workerDirs);
       const launch = (connection: Parameters<typeof ExecutorProcess.start>[0]['connection']) =>
         ExecutorProcess.start({ repoRoot: repo, directories: workerDirs, environment: { PATH: probe!.path }, connection });
+      const beforeConnect = client.markEvents();
       let id: string;
       if (dialer === 'controller') {
         worker = await launch({ kind: 'listen', port: 0, bindAddress: '127.0.0.1' });
@@ -265,12 +264,11 @@ for (const backend of remoteBackendsForTrace()) {
         worker = await launch({ kind: 'dial', url: wire.url });
       }
       await worker.connected();
-      await waitForBulk(client, id);
+      const executor = await waitForBulk(client, id, beforeConnect);
+      expect(executor).toMatchObject({ allowControllerCli: false, allowExecutorManagement: false });
       expect(wire.links).toHaveLength(2);
       const bulk = wire.links[1]!;
       const allRequests = () => wire!.links.reduce((sum, link) => sum + link.worker.large, 0);
-      const executor = async () => (await client.get<{ executors: ExecutorSnapshot[] }>('/api/v1/executors')).executors.find(entry => entry.id === id);
-      expect(await executor()).toMatchObject({ allowControllerCli: false, allowExecutorManagement: false });
       const grants = (enabled: boolean) => setExecutorCliPolicy(client, id, { mode: enabled ? 'full' : 'off' });
       const management = (enabled: boolean) => setExecutorCliPolicy(client, id, { mode: 'full' }, enabled);
       const invoke = (args: string[], role: 'executor' | 'controller' = 'executor') => {
@@ -382,6 +380,7 @@ for (const backend of remoteBackendsForTrace()) {
       const afterIndex = client.markEvents();
       bulk.controller.hold();
       const committed = invoke(create('Committed with lost reply'));
+      let beforeDisconnect: number;
       try {
         await client.waitForEvent((event): event is TicketsInvalidatedMessage => event.type === 'tickets-invalidated'
           && event.revision === admittedRevision + 1, 'durable ticket invalidation', { afterIndex });
@@ -391,12 +390,15 @@ for (const backend of remoteBackendsForTrace()) {
         await bulk.controller.waitForLarge(responseCount + 1);
         expect(bulk.controller.sentLarge).toBe(sentResponses);
         expect(committed.exited).toBe(false);
-      } finally { bulk.disconnect(); }
+      } finally {
+        beforeDisconnect = client.markEvents();
+        bulk.disconnect();
+      }
       const uncertain = await committed.result();
       expect(uncertain).toMatchObject({ code: 3, stdout: '' });
       expect(uncertain.stderr).toContain('Save not confirmed');
       expect(uncertain.stderr).not.toContain('CLI_ACCESS_DENIED');
-      await waitForBulk(client, id);
+      await waitForBulk(client, id, beforeDisconnect);
       expect((await invoke(['chats', '--json']).result()).code).toBe(0);
       expect(wire.links.length).toBeGreaterThan(2);
       expect(allRequests()).toBe(beforeLoss + 1);
