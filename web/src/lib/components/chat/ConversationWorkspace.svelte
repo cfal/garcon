@@ -362,16 +362,17 @@
 		},
 		scrollToBottom: scrollToBottomAndFill,
 	});
+	const { recovery } = controller;
 	const sessionTarget = $derived(
-		isVisible && ws.isConnected ? controller.recovery.target(chatState.transcriptViewId, executors) : null,
+		isVisible && ws.isConnected ? recovery.target(chatState.transcriptViewId, executors) : null,
 	);
-	$effect(() => controller.recovery.cancelIfIneligible());
+	$effect(() => recovery.cancelIfIneligible());
 	const sessionKey = $derived(sessionTarget && JSON.stringify(sessionTarget));
 	$effect(() => {
 		if (!sessionKey) return;
 		const target = untrack(() => sessionTarget);
 		if (!target) return;
-		const check = () => void controller.recovery.check(target.chatId, target.view);
+		const check = () => void recovery.check(target.chatId, target.view);
 		untrack(check);
 		const bulkReady = () => executors.get(target.executorId)?.bulk?.availability === 'ready';
 		let wasReady = untrack(bulkReady);
@@ -385,20 +386,19 @@
 		});
 		return () => {
 			unsubscribe();
-			controller.recovery.clear();
+			recovery.clear();
 		};
 	});
 	const missingSession = $derived.by(() => {
-		const target = sessionTarget;
 		const key = sessionKey;
-		if (!target || !controller.recovery.missing(target.chatId)) return;
+		const target = untrack(() => sessionTarget);
+		if (!target || !recovery.missing(target.chatId)) return;
 		return {
 			kind: 'session-missing' as const,
 			retry: () => {
-				if (sessionKey === key)
-					void controller.recovery.check(target.chatId, target.view);
+				if (sessionKey === key) void recovery.check(target.chatId, target.view);
 			},
-			recover: controller.recovery.inlineAction(target.chatId),
+			recover: recovery.inlineAction(target.chatId),
 		};
 	});
 	const directAdmissionPending = $derived(
@@ -718,7 +718,7 @@
 		onCancel={() => controller.clearHistory.cancel()}
 		onConfirm={() => void controller.clearHistory.confirm()}
 	/>
-	<FreshSessionDialog recovery={controller.recovery} />
+	<FreshSessionDialog {recovery} />
 	<HandoffForkDialog
 		open={controller.handoffForkConfirmation.isOpen}
 		onCancel={() => controller.handoffForkConfirmation.cancel()}

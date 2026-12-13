@@ -222,19 +222,20 @@ export async function nativeSessionStatus(chatId: string, signal: AbortSignal): 
 }
 
 export function handoffChat(params: AgentHandoffCommandRequest, options?: ApiFetchOptions): Promise<AgentHandoffCommandResponse> {
-	return submitSelection(params, options);
+	return submitSelection('/api/v1/chats/agent-handoff', params, options);
 }
 
 export function freshSession(params: FreshSessionRequest): Promise<AgentHandoffCommandResponse> {
-	return submitSelection(params);
+	return submitSelection('/api/v1/chats/fresh-session', params);
 }
 
 async function submitSelection(
+	path: string,
 	params: AgentHandoffCommandRequest | FreshSessionRequest,
 	options?: ApiFetchOptions,
 ): Promise<AgentHandoffCommandResponse> {
 	const response = await apiPost<AgentHandoffCommandResponse>(
-		'binding' in params ? '/api/v1/chats/fresh-session' : '/api/v1/chats/agent-handoff',
+		path,
 		params,
 		withDefaultTimeout(options, AGENT_HANDOFF_HTTP_TIMEOUT_MS),
 	);

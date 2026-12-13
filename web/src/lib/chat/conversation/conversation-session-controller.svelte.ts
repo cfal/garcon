@@ -12,8 +12,7 @@ import type { JsonValue } from '$shared/json';
 import type {
 	PermissionDecisionPayload,
 	QueueEntryPlacement,
-	AgentHandoffRequest,
-	NativeSessionBinding,
+	AgentHandoffCommandResponse,
 } from '$shared/chat-command-contracts';
 import type { QueueEntry } from '$shared/queue-state';
 import {
@@ -99,7 +98,10 @@ export class ConversationSessionController {
 		this.recovery = new NativeSessionRecovery(
 			deps,
 			(chatId) => this.isDirectAdmissionPending(chatId),
-			(chatId, binding) => this.#commitHandoff(chatId, binding),
+			(chatId, binding) =>
+				this.#commitHandoff(chatId, binding.agentOwnershipEpoch, (clientRequestId) =>
+					freshSession({ chatId, clientRequestId, binding }),
+				),
 		);
 		this.clearHistory = new ConversationClearController(deps);
 		this.executorHandoff = new ExecutorHandoffProjectState(
@@ -128,7 +130,10 @@ export class ConversationSessionController {
 			modelCatalogForExecutor: (executorId) => deps.modelCatalogForExecutor(executorId),
 			chooseDestination: (chatId, executorId, path, model) =>
 				this.executorHandoff.ask(chatId, executorId, path, model),
-			commitHandoff: (chatId, handoff) => this.#commitHandoff(chatId, handoff),
+			commitHandoff: (chatId, handoff) =>
+				this.#commitHandoff(chatId, handoff.expectedAgentOwnershipEpoch, (clientRequestId) =>
+					handoffChat({ chatId, clientRequestId, handoff }),
+				),
 			projectUnavailable: (chatId) => deps.isProjectUnavailable?.(chatId) ?? false,
 			getExecutionDefaults: deps.getExecutionDefaults,
 		});
@@ -212,19 +217,20 @@ export class ConversationSessionController {
 		agentState.setAgentSettings(selection.agentSettings);
 	}
 
-	async #commitHandoff(chatId: string, handoff: AgentHandoffRequest | NativeSessionBinding): Promise<void> {
+	async #commitHandoff(
+		chatId: string,
+		expectedEpoch: string,
+		submit: (clientRequestId: string) => Promise<AgentHandoffCommandResponse>,
+	): Promise<void> {
 		const admission = this.#claimDirectAdmission(chatId);
 		if (!admission) throw new Error(m.chat_notice_handoff_requires_idle());
-		const base = { chatId, clientRequestId: createClientCommandId() };
-		const epoch = 'target' in handoff ? handoff.expectedAgentOwnershipEpoch : handoff.agentOwnershipEpoch;
+		const clientRequestId = createClientCommandId();
 		try {
 			const pendingSettings = this.deps.sessions.settingsMutations.pendingFor(chatId);
 			if (pendingSettings && !(await pendingSettings)) return;
-			const response = 'target' in handoff
-				? await handoffChat({ ...base, handoff })
-				: await freshSession({ ...base, binding: handoff });
+			const response = await submit(clientRequestId);
 			const current = this.deps.sessions.byId[chatId];
-			if (current?.agentOwnershipEpoch === epoch) {
+			if (current?.agentOwnershipEpoch === expectedEpoch) {
 				this.deps.sessions.reconcileAcceptedHandoffProjection(response.chat);
 			} else {
 				await this.deps.sessions.quietRefreshChats();

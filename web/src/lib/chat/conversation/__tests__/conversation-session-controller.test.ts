@@ -60,7 +60,7 @@ import type {
 	ChatTransientFeedSnapshot,
 	TransientFeedRow,
 } from '$shared/chat-transient-feed';
-import type { CommandAcceptedResponse } from '$shared/chat-command-contracts';
+import type { AgentHandoffCommandResponse, CommandAcceptedResponse, NativeSessionStatus } from '$shared/chat-command-contracts';
 import type { ChatSnapshotResponse } from '$shared/chat-snapshot';
 import type { ResolvedModelSelection } from '$shared/start-selection';
 import type { LocalNoticeRow, LocalNoticeType } from '$lib/chat/transcript/local-notice.js';
@@ -123,6 +123,8 @@ const mockPauseChatQueue = vi.mocked(pauseChatQueue);
 const mockResumeChatQueue = vi.mocked(resumeChatQueue);
 const mockRunChat = vi.mocked(runChat);
 const mockHandoffChat = vi.mocked(handoffChat);
+const mockFreshSession = vi.mocked(freshSession);
+const mockNativeSessionStatus = vi.mocked(nativeSessionStatus);
 const mockSendPermissionDecision = vi.mocked(sendPermissionDecision);
 const mockStartChat = vi.mocked(startChat);
 const mockCreateQueuedInput = vi.mocked(createQueuedInput);
@@ -1110,11 +1112,17 @@ describe('ConversationSessionController', () => {
 		expect(deps.composerState.inputText).toBe('Other chat draft');
 		expect(controller.clearHistory.isOpen).toBe(false);
 	});
+
 	const binding = { agentOwnershipEpoch: 'epoch-1', transcriptViewId: 'view', sessionOrdinal: 7 };
 
+	function createRecoveryFixture(chat = createRunningChat()) {
+		const { deps } = createDeps(chat);
+		const controller = new ConversationSessionController(deps);
+		return { deps, controller, recovery: controller.recovery };
+	}
+
 	it('keeps the target stable across bulk changes and invalidates it on executor replacement', async () => {
-		const { deps } = createDeps(createRunningChat({ executorId: 'remote' }));
-		const { recovery } = new ConversationSessionController(deps);
+		const { deps, recovery } = createRecoveryFixture(createRunningChat({ executorId: 'remote' }));
 		const snapshot = new ExecutorsStore().get('local');
 		if (!snapshot) throw new Error('Missing local executor fixture');
 		const remote = { ...snapshot, id: 'remote', kind: 'remote' as const, instanceId: 'first' };
@@ -1128,7 +1136,7 @@ describe('ConversationSessionController', () => {
 		const first = recovery.target('view', { get });
 		expect(first).toMatchObject({ executorId: 'remote', instanceId: 'first' });
 		expect(get).toHaveBeenCalledWith('remote');
-		vi.mocked(nativeSessionStatus).mockResolvedValueOnce({ availability: 'unknown', binding });
+		mockNativeSessionStatus.mockResolvedValueOnce({ availability: 'unknown', binding });
 		await recovery.check('chat-1', 'view');
 		expect(recovery.menuAction('chat-1')).toBeDefined();
 		const ready = { ...remote, bulk: { availability: 'ready' as const, lastError: null } };
@@ -1140,9 +1148,8 @@ describe('ConversationSessionController', () => {
 	});
 
 	it('preserves confirmation across failed and matching rechecks, then cancels on a new ordinal', async () => {
-		const { deps } = createDeps();
-		const { recovery } = new ConversationSessionController(deps);
-		vi.mocked(nativeSessionStatus)
+		const { recovery } = createRecoveryFixture();
+		mockNativeSessionStatus
 			.mockResolvedValueOnce({ availability: 'missing', binding })
 			.mockRejectedValueOnce(new Error('Transient failure'))
 			.mockResolvedValueOnce({ availability: 'present', binding: { ...binding } })
@@ -1163,9 +1170,8 @@ describe('ConversationSessionController', () => {
 	});
 
 	it('keeps confirmed absence through unknown checks only for the same binding', async () => {
-		const { deps } = createDeps();
-		const { recovery } = new ConversationSessionController(deps);
-		vi.mocked(nativeSessionStatus)
+		const { recovery } = createRecoveryFixture();
+		mockNativeSessionStatus
 			.mockResolvedValueOnce({ availability: 'unknown', binding })
 			.mockResolvedValueOnce({ availability: 'missing', binding })
 			.mockResolvedValueOnce({ availability: 'unknown', binding: { ...binding } })
@@ -1190,9 +1196,8 @@ describe('ConversationSessionController', () => {
 	});
 
 	it('ignores a missing session immediately on selection or owner change', async () => {
-		const { deps } = createDeps();
-		const { recovery } = new ConversationSessionController(deps);
-		vi.mocked(nativeSessionStatus).mockResolvedValueOnce({ availability: 'missing', binding });
+		const { deps, recovery } = createRecoveryFixture();
+		mockNativeSessionStatus.mockResolvedValueOnce({ availability: 'missing', binding });
 		await recovery.check('chat-1', 'view');
 		expect(recovery.missing('chat-1')).toBe(true);
 		deps.sessions.selectedChatId = 'chat-2';
@@ -1203,9 +1208,8 @@ describe('ConversationSessionController', () => {
 	});
 
 	it('dismisses a confirmation permanently when a queued pause interrupts eligibility', async () => {
-		const { deps } = createDeps();
-		const { recovery } = new ConversationSessionController(deps);
-		vi.mocked(nativeSessionStatus).mockResolvedValueOnce({ availability: 'present', binding });
+		const { deps, recovery } = createRecoveryFixture();
+		mockNativeSessionStatus.mockResolvedValueOnce({ availability: 'present', binding });
 		await recovery.check('chat-1', 'view');
 		recovery.menuAction('chat-1')?.();
 		expect(recovery.confirming).toBe(true);
@@ -1220,19 +1224,18 @@ describe('ConversationSessionController', () => {
 	});
 
 	it('commits one inline recovery and reconciles the same chat without sending the draft', async () => {
-		const { deps } = createDeps();
-		const controller = new ConversationSessionController(deps);
-		const pending = deferred<Awaited<ReturnType<typeof freshSession>>>();
-		vi.mocked(nativeSessionStatus).mockResolvedValueOnce({ availability: 'missing', binding });
-		vi.mocked(freshSession).mockReturnValueOnce(pending.promise);
+		const { deps, recovery } = createRecoveryFixture();
+		const pending = deferred<AgentHandoffCommandResponse>();
+		mockNativeSessionStatus.mockResolvedValueOnce({ availability: 'missing', binding });
+		mockFreshSession.mockReturnValueOnce(pending.promise);
 		deps.composerState.inputText = 'Synthetic unsent draft';
 		const images = deps.composerState.images;
-		await controller.recovery.check('chat-1', 'view');
-		const recover = controller.recovery.inlineAction('chat-1');
+		await recovery.check('chat-1', 'view');
+		const recover = recovery.inlineAction('chat-1');
 		expect(recover).toBeDefined();
 		recover?.();
 		recover?.();
-		await controller.recovery.check('chat-1', 'view');
+		await recovery.check('chat-1', 'view');
 		expect(nativeSessionStatus).toHaveBeenCalledOnce();
 		expect(freshSession).toHaveBeenCalledOnce();
 		expect(freshSession).toHaveBeenCalledWith({
@@ -1243,22 +1246,20 @@ describe('ConversationSessionController', () => {
 		await vi.waitFor(() => expect(deps.sessions.reconcileAcceptedHandoffProjection).toHaveBeenCalledWith(chat));
 		expect(deps.sessions.byId['chat-1'].agentOwnershipEpoch).toBe('epoch-2');
 		expect(nativeSessionStatus).toHaveBeenCalledOnce();
-		expect(controller.recovery.missing('chat-1')).toBe(false);
+		expect(recovery.missing('chat-1')).toBe(false);
 		expect(deps.composerState.inputText).toBe('Synthetic unsent draft');
 		expect(deps.composerState.images).toBe(images);
 		expect(mockRunChat).not.toHaveBeenCalled();
 	});
 
 	it('defers checks after a remount until the original recovery admission settles', async () => {
-		const { deps } = createDeps();
-		const controller = new ConversationSessionController(deps);
-		const { recovery } = controller;
+		const { controller, recovery } = createRecoveryFixture();
 		const executors = new ExecutorsStore();
-		const pending = deferred<Awaited<ReturnType<typeof freshSession>>>();
-		vi.mocked(nativeSessionStatus)
+		const pending = deferred<AgentHandoffCommandResponse>();
+		mockNativeSessionStatus
 			.mockResolvedValueOnce({ availability: 'missing', binding })
 			.mockResolvedValueOnce({ availability: 'present', binding });
-		vi.mocked(freshSession).mockReturnValueOnce(pending.promise);
+		mockFreshSession.mockReturnValueOnce(pending.promise);
 		await recovery.check('chat-1', 'view');
 		recovery.inlineAction('chat-1')?.();
 		expect(controller.isDirectAdmissionPending('chat-1')).toBe(true);
@@ -1277,45 +1278,43 @@ describe('ConversationSessionController', () => {
 	});
 
 	it('requires confirmation for manual recovery and rejects stale confirmations', async () => {
-		const { deps } = createDeps();
-		const controller = new ConversationSessionController(deps);
-		vi.mocked(nativeSessionStatus).mockResolvedValueOnce({ availability: 'unknown', binding });
-		await controller.recovery.check('chat-1', 'view');
-		const choose = controller.recovery.menuAction('chat-1');
+		const { recovery } = createRecoveryFixture();
+		mockNativeSessionStatus.mockResolvedValueOnce({ availability: 'unknown', binding });
+		await recovery.check('chat-1', 'view');
+		const choose = recovery.menuAction('chat-1');
 		choose?.();
-		expect(controller.recovery.confirming).toBe(true);
-		controller.recovery.cancel();
-		controller.recovery.confirm();
+		expect(recovery.confirming).toBe(true);
+		recovery.cancel();
+		recovery.confirm();
 		expect(freshSession).not.toHaveBeenCalled();
 		choose?.();
-		controller.recovery.clear();
-		controller.recovery.confirm();
+		recovery.clear();
+		recovery.confirm();
 		expect(freshSession).not.toHaveBeenCalled();
 	});
 
 	it('refreshes an uncertain manual recovery without retrying the mutation', async () => {
-		const { deps } = createDeps();
-		const controller = new ConversationSessionController(deps);
-		const probe = deferred<Awaited<ReturnType<typeof nativeSessionStatus>>>();
-		const pending = deferred<Awaited<ReturnType<typeof freshSession>>>();
-		vi.mocked(nativeSessionStatus)
+		const { deps, recovery } = createRecoveryFixture();
+		const probe = deferred<NativeSessionStatus>();
+		const pending = deferred<AgentHandoffCommandResponse>();
+		mockNativeSessionStatus
 			.mockResolvedValueOnce({ availability: 'present', binding })
 			.mockReturnValueOnce(probe.promise)
 			.mockResolvedValueOnce({ availability: 'unknown', binding: null });
-		vi.mocked(freshSession).mockReturnValueOnce(pending.promise);
-		await controller.recovery.check('chat-1', 'view');
-		controller.recovery.menuAction('chat-1')?.();
-		const stale = controller.recovery.check('chat-1', 'view');
-		controller.recovery.confirm();
-		expect(vi.mocked(nativeSessionStatus).mock.calls[1][1].aborted).toBe(true);
+		mockFreshSession.mockReturnValueOnce(pending.promise);
+		await recovery.check('chat-1', 'view');
+		recovery.menuAction('chat-1')?.();
+		const stale = recovery.check('chat-1', 'view');
+		recovery.confirm();
+		expect(mockNativeSessionStatus.mock.calls[1][1].aborted).toBe(true);
 		probe.resolve({ availability: 'missing', binding });
 		await stale;
-		await controller.recovery.check('chat-1', 'view');
+		await recovery.check('chat-1', 'view');
 		expect(nativeSessionStatus).toHaveBeenCalledTimes(2);
-		expect(controller.recovery.missing('chat-1')).toBe(false);
+		expect(recovery.missing('chat-1')).toBe(false);
 		pending.reject(new Error('Synthetic connection failure'));
 		await vi.waitFor(() => expect(nativeSessionStatus).toHaveBeenCalledTimes(3));
-		expect(controller.recovery.menuAction('chat-1')).toBeUndefined();
+		expect(recovery.menuAction('chat-1')).toBeUndefined();
 		expect(deps.chatState.appendLocalNoticeForChat).toHaveBeenCalled();
 		expect(deps.sessions.quietRefreshChats).toHaveBeenCalledOnce();
 		expect(freshSession).toHaveBeenCalledOnce();
@@ -1323,19 +1322,18 @@ describe('ConversationSessionController', () => {
 	});
 
 	it('blocks ordinary and preferred sends until retry without changing the draft', async () => {
-		const { deps } = createDeps();
-		const controller = new ConversationSessionController(deps);
-		vi.mocked(nativeSessionStatus)
+		const { deps, controller, recovery } = createRecoveryFixture();
+		mockNativeSessionStatus
 			.mockResolvedValueOnce({ availability: 'missing', binding })
 			.mockResolvedValueOnce({ availability: 'present', binding });
 		deps.composerState.inputText = 'Synthetic pending input';
 		const images = deps.composerState.images;
-		await controller.recovery.check('chat-1', 'view');
-		expect(controller.recovery.missing('chat-1')).toBe(true);
+		await recovery.check('chat-1', 'view');
+		expect(recovery.missing('chat-1')).toBe(true);
 		expect(await controller.submitForChat('chat-1')).toBe('no-op');
 		expect(await controller.submitComposerWithSteerPreference('chat-1')).toBe('no-op');
-		await controller.recovery.check('chat-1', 'view');
-		expect(controller.recovery.missing('chat-1')).toBe(false);
+		await recovery.check('chat-1', 'view');
+		expect(recovery.missing('chat-1')).toBe(false);
 		expect(deps.composerState.inputText).toBe('Synthetic pending input');
 		expect(deps.composerState.images).toBe(images);
 		expect(mockRunChat).not.toHaveBeenCalled();
@@ -1343,18 +1341,15 @@ describe('ConversationSessionController', () => {
 	});
 
 	it('cancels and discards a late session result when leaving the chat', async () => {
-		const { deps } = createDeps();
-		const controller = new ConversationSessionController(deps);
-		const response = deferred<Awaited<ReturnType<typeof nativeSessionStatus>>>();
-		vi.mocked(nativeSessionStatus).mockReturnValueOnce(response.promise);
-		const pending = controller.recovery.check('chat-1', 'view');
-		controller.recovery.clear();
-		expect(vi.mocked(nativeSessionStatus).mock.calls.at(-1)?.[1].aborted).toBe(true);
-		response.resolve({ availability: 'missing', binding: {
-			agentOwnershipEpoch: 'epoch-1', transcriptViewId: 'view', sessionOrdinal: 7,
-		} });
+		const { recovery } = createRecoveryFixture();
+		const response = deferred<NativeSessionStatus>();
+		mockNativeSessionStatus.mockReturnValueOnce(response.promise);
+		const pending = recovery.check('chat-1', 'view');
+		recovery.clear();
+		expect(mockNativeSessionStatus.mock.calls.at(-1)?.[1].aborted).toBe(true);
+		response.resolve({ availability: 'missing', binding });
 		await pending;
-		expect(controller.recovery.missing('chat-1')).toBe(false);
+		expect(recovery.missing('chat-1')).toBe(false);
 	});
 
 	beforeEach(() => {
@@ -1369,8 +1364,8 @@ describe('ConversationSessionController', () => {
 		mockPauseChatQueue.mockReset();
 		mockResumeChatQueue.mockReset();
 		mockRunChat.mockReset();
-		vi.mocked(freshSession).mockReset();
-		vi.mocked(nativeSessionStatus).mockReset();
+		mockFreshSession.mockReset();
+		mockNativeSessionStatus.mockReset();
 		mockHandoffChat.mockReset().mockImplementation(async (input) => ({
 			success: true,
 			chatId: input.chatId,

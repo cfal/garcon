@@ -15,7 +15,7 @@ export class NativeSessionRecovery {
 	#probe: AbortController | null = null;
 	#recovering: CheckedSession | null = null;
 	#current = $state.raw<CheckedSession | null>(null);
-	#confirmation = $state.raw<CheckedSession | null>(null);
+	#confirmationOpen = $state(false);
 
 	constructor(
 		private readonly deps: SessionControllerDeps,
@@ -26,22 +26,28 @@ export class NativeSessionRecovery {
 	target(view: string | null, executors: Pick<ExecutorsStore, 'get'>) {
 		const { sessions } = this.deps;
 		const chat = sessions.selectedChat;
-		if (!view || !chat || chat.id !== sessions.selectedChatId || chat.status === 'draft' ||
-			isChatProcessing(chat) || this.pending(chat.id) || !chat.agentOwnershipEpoch) return null;
+		if (!view || !chat || chat.id !== sessions.selectedChatId || chat.status === 'draft') return null;
+		if (isChatProcessing(chat) || this.pending(chat.id) || !chat.agentOwnershipEpoch) return null;
 		const executorId = chat.executorId ?? 'local';
-		if (!this.deps.canSubmitToExecutor(executorId) ||
-			this.deps.modelCatalogForExecutor(executorId).getAgent(chat.agentId)?.executionPolicy !== 'conversation')
-			return null;
-		const executor = executors.get(executorId);
+		if (!this.deps.canSubmitToExecutor(executorId)) return null;
+		const agent = this.deps.modelCatalogForExecutor(executorId).getAgent(chat.agentId);
+		if (agent?.executionPolicy !== 'conversation') return null;
 		return {
-			chatId: chat.id, view, epoch: chat.agentOwnershipEpoch, executorId,
-			instanceId: executor?.instanceId,
+			chatId: chat.id,
+			view,
+			epoch: chat.agentOwnershipEpoch,
+			executorId,
+			instanceId: executors.get(executorId)?.instanceId,
 		};
 	}
 
-	clear(): void {
+	#abortProbe(): void {
 		this.#probe?.abort();
 		this.#probe = null;
+	}
+
+	clear(): void {
+		this.#abortProbe();
 		this.#recovering = null;
 		this.#current = null;
 		this.cancel();
@@ -50,36 +56,38 @@ export class NativeSessionRecovery {
 	async check(chatId: string, viewId: string): Promise<void> {
 		const { sessions } = this.deps;
 		if (this.#recovering || this.pending(chatId) || sessions.selectedChatId !== chatId) return;
-		this.#probe?.abort();
+		this.#abortProbe();
 		const probe = new AbortController();
 		this.#probe = probe;
 		const status = await nativeSessionStatus(chatId, probe.signal).catch(() => null);
 		if (probe.signal.aborted || sessions.selectedChatId !== chatId) return;
 		this.#probe = null;
 		if (!status) return;
-		const { binding } = status;
-		if (!binding || binding.agentOwnershipEpoch !== sessions.byId[chatId]?.agentOwnershipEpoch ||
-			binding.transcriptViewId !== viewId) {
+		const { binding, availability } = status;
+		if (
+			!binding ||
+			binding.agentOwnershipEpoch !== sessions.byId[chatId]?.agentOwnershipEpoch ||
+			binding.transcriptViewId !== viewId
+		) {
 			this.clear();
 			return;
 		}
-		const previous = this.#current;
-		const sameBinding = previous !== null && previous.chatId === chatId &&
-			previous.binding.agentOwnershipEpoch === binding.agentOwnershipEpoch &&
-			previous.binding.transcriptViewId === binding.transcriptViewId &&
+		const previous = this.#selected(chatId);
+		const sameBinding =
+			previous !== null &&
+			previous.binding.transcriptViewId === viewId &&
 			previous.binding.sessionOrdinal === binding.sessionOrdinal;
-		const missing = status.availability === 'missing' ||
-			(status.availability === 'unknown' && sameBinding && previous.missing);
+		if (!sameBinding) this.cancel();
+		const missing = availability === 'missing' || (availability === 'unknown' && sameBinding && previous.missing);
 		this.#current = { chatId, binding, missing };
-		if (this.#confirmation) this.#confirmation = sameBinding ? this.#current : null;
 	}
 
 	#selected(chatId: string): CheckedSession | null {
 		const { sessions } = this.deps;
 		const current = this.#current;
-		return current?.chatId === chatId && sessions.selectedChatId === chatId &&
-			sessions.byId[chatId]?.agentOwnershipEpoch === current.binding.agentOwnershipEpoch
-			? current : null;
+		if (current?.chatId !== chatId || sessions.selectedChatId !== chatId) return null;
+		if (sessions.byId[chatId]?.agentOwnershipEpoch !== current.binding.agentOwnershipEpoch) return null;
+		return current;
 	}
 
 	missing(chatId: string): boolean {
@@ -91,9 +99,9 @@ export class NativeSessionRecovery {
 		const { sessions, conversationUi } = this.deps;
 		const chat = sessions.byId[chatId];
 		const queue = conversationUi.getExecutionControl(chatId)?.queue;
-		if (!current || !chat || isChatProcessing(chat) || this.pending(chatId) || queue?.entries.length || queue?.pause ||
-			this.deps.isProjectUnavailable?.(chatId) ||
-			!this.deps.canSubmitToExecutor(chat.executorId ?? 'local')) return null;
+		if (!current || !chat || isChatProcessing(chat) || this.pending(chatId)) return null;
+		if (queue?.entries.length || queue?.pause || this.deps.isProjectUnavailable?.(chatId)) return null;
+		if (!this.deps.canSubmitToExecutor(chat.executorId ?? 'local')) return null;
 		return current;
 	}
 
@@ -101,7 +109,7 @@ export class NativeSessionRecovery {
 		const session = this.#eligible(chatId);
 		if (!session) return;
 		return () => {
-			if (this.#eligible(chatId) === session) this.#confirmation = session;
+			if (this.#eligible(chatId) === session) this.#confirmationOpen = true;
 		};
 	}
 
@@ -111,30 +119,28 @@ export class NativeSessionRecovery {
 	}
 
 	get confirming(): boolean {
-		const session = this.#confirmation;
-		return session !== null && this.#eligible(session.chatId) === session;
+		return this.#confirmationOpen && this.#current !== null && this.#eligible(this.#current.chatId) !== null;
 	}
 
 	cancelIfIneligible(): void {
-		if (this.#confirmation && !this.confirming) this.cancel();
+		if (this.#confirmationOpen && !this.confirming) this.cancel();
 	}
 
 	cancel(): void {
-		this.#confirmation = null;
+		this.#confirmationOpen = false;
 	}
 
 	confirm(): void {
-		const session = this.#confirmation;
+		if (!this.#confirmationOpen) return;
 		this.cancel();
-		if (session) void this.#recover(session);
+		if (this.#current) void this.#recover(this.#current);
 	}
 
 	async #recover(session: CheckedSession): Promise<void> {
 		const { chatId, binding } = session;
 		if (this.#recovering || this.#eligible(chatId) !== session) return;
 		this.#recovering = session;
-		this.#probe?.abort();
-		this.#probe = null;
+		this.#abortProbe();
 		try {
 			await this.commit(chatId, binding);
 		} catch (error) {
@@ -142,9 +148,11 @@ export class NativeSessionRecovery {
 		} finally {
 			if (this.#recovering === session) {
 				this.#recovering = null;
-				if (this.deps.sessions.byId[chatId]?.agentOwnershipEpoch !== binding.agentOwnershipEpoch)
+				if (this.deps.sessions.byId[chatId]?.agentOwnershipEpoch !== binding.agentOwnershipEpoch) {
 					this.clear();
-				else await this.check(chatId, binding.transcriptViewId);
+				} else {
+					await this.check(chatId, binding.transcriptViewId);
+				}
 			}
 		}
 	}
