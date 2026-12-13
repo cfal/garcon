@@ -254,7 +254,7 @@
 						<button
 							type="button"
 							{title}
-							class={`${styles.link} cursor-pointer text-start underline`}
+							class={`${styles.link} cursor-pointer text-start font-medium underline`}
 							onpointerdowncapture={stopParentContextTriggerGesture}
 							oncontextmenu={stopParentContextTriggerGesture}
 							onclick={() => activateFileLink(parseFileLink(path, parserOptions))}
