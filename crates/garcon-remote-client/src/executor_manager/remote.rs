@@ -439,12 +439,12 @@ async fn dispatch_cli(
         .current()
         .ok_or_else(|| shared_domain(cli_unavailable()))?;
     let lease = entry.cli_lease.borrow().clone();
-    let assert_current = {
+    let current_permissions = {
         let (captured, transport, lease) = (captured.clone(), rpc.transport.clone(), lease.clone());
         let has_integration = !call.integration_id.is_empty();
-        Rc::new(move || assert_cli_current(&captured, &transport, &lease, has_integration))
+        Rc::new(move || current_cli_permissions(&captured, &transport, &lease, has_integration))
     };
-    assert_current().map_err(shared_domain)?;
+    current_permissions().map_err(shared_domain)?;
     let dispatcher = manager.cli_dispatcher.borrow().clone().ok_or_else(|| {
         shared_domain(DomainError::new(
             ErrorCode::CLI_CONTROLLER_UNAVAILABLE,
@@ -453,39 +453,11 @@ async fn dispatch_cli(
             true,
         ))
     })?;
-    let assert_management = {
-        let captured = captured.clone();
-        let assert_current = assert_current.clone();
-        Rc::new(move || {
-            assert_current()?;
-            let (manager, entry) = captured.current().ok_or_else(cli_unavailable)?;
-            if effective_cli_permissions(&manager, &entry)?.allows_management {
-                return Ok(());
-            }
-            Err(DomainError::new(
-                ErrorCode::CLI_ACCESS_DENIED,
-                "Executor management is not enabled for this executor",
-                403,
-                false,
-            ))
-        })
-    };
-    let effective_permissions = {
-        let captured = captured.clone();
-        let assert_current = assert_current.clone();
-        Rc::new(move || {
-            assert_current()?;
-            let (manager, entry) = captured.current().ok_or_else(cli_unavailable)?;
-            effective_cli_permissions(&manager, &entry)
-        })
-    };
     let combined = lease.child_token();
     if signal.is_cancelled() {
         combined.cancel();
     }
-    let access =
-        CliDispatchAccess::from_rpc(rpc, combined.clone(), assert_current, assert_management)
-            .with_effective_permissions(effective_permissions);
+    let access = CliDispatchAccess::from_rpc(rpc, combined.clone(), current_permissions);
     if call.method == RpcMethod::ControllerCliDescribe {
         if !call.request.as_value().is_null() {
             return Err(shared_domain(DomainError::new(
@@ -511,12 +483,12 @@ async fn dispatch_cli(
     encode(reply).map(Some).map_err(SessionError::from)
 }
 
-fn assert_cli_current(
+fn current_cli_permissions(
     captured: &RemoteEntry,
     transport: &Rc<SessionTransport>,
     lease: &Rc<CancellationToken>,
     has_integration: bool,
-) -> Result<(), DomainError> {
+) -> Result<EffectiveCliPermissions, DomainError> {
     let (manager, entry) = captured.current().ok_or_else(cli_unavailable)?;
     let link = entry.link.borrow().clone().ok_or_else(cli_unavailable)?;
     let primary = link.current();
@@ -535,8 +507,7 @@ fn assert_cli_current(
     if has_integration || lease.is_cancelled() || !Rc::ptr_eq(&entry.cli_lease.borrow(), lease) {
         return Err(cli_access_denied());
     }
-    effective_cli_permissions(&manager, &entry)?;
-    Ok(())
+    effective_cli_permissions(&manager, &entry)
 }
 
 fn effective_cli_permissions(

@@ -15,7 +15,7 @@ use garcon_base::{
 use garcon_cases::{CaseError, replay, unknown};
 use garcon_contract::{
     error_codes::ErrorCode,
-    script_permissions::{CliDefaults, CliPermissions},
+    script_permissions::{CliDefaults, CliPermissions, CliTargetScope, EffectiveCliPermissions},
 };
 use garcon_link::{
     cli_protocol::{CLI_REPLY_BYTES, CLI_SMALL_REPLY_BYTES, CliHttpRequest},
@@ -89,9 +89,12 @@ fn access(endpoint: &ExecutorRpc) -> CliDispatchAccess {
     CliDispatchAccess::from_rpc(
         endpoint,
         CancellationToken::new(),
-        Rc::new(|| Ok(())),
-        Rc::new(|| Ok(())),
+        Rc::new(|| Ok(full_permissions(true))),
     )
+}
+
+fn full_permissions(management: bool) -> EffectiveCliPermissions {
+    CliPermissions::from_legacy(true).resolve(&CliDefaults::default(), management)
 }
 
 fn response(status: u16, body: &'static str, retry_after: Option<&str>) -> CliRouteResponse {
@@ -138,9 +141,11 @@ async fn forwarded_steer_queue_fallback_is_denied_before_the_route_is_invoked() 
                 "mode":"custom", "rules":{"control":"allow", "execution":"deny"}
             }))
             .unwrap();
-            let access = access(&bulk).with_effective_permissions(Rc::new(move || {
-                Ok(control.resolve(&CliDefaults::default(), false))
-            }));
+            let access = CliDispatchAccess::from_rpc(
+                &bulk,
+                CancellationToken::new(),
+                Rc::new(move || Ok(control.resolve(&CliDefaults::default(), false))),
+            );
             let steer = "POST /api/v1/chats/steer";
             let body = |policy: &str| {
                 json!({
@@ -358,51 +363,45 @@ async fn grants_and_target_validation_precede_dispatch_and_stale_reply_publicati
                 },
             ));
             let bulk = endpoint(RpcLane::Bulk, "bulk");
-            let prepare = |allowed: Rc<Cell<bool>>, manage: Rc<Cell<bool>>, signal| {
-                CliDispatchAccess::from_rpc(
-                    &bulk,
-                    signal,
-                    Rc::new(move || {
-                        if allowed.get() {
-                            Ok(())
-                        } else {
-                            Err(DomainError::new(
+            let allowed = Rc::new(Cell::new(false));
+            let manage = Rc::new(Cell::new(false));
+            let scope = Rc::new(Cell::new(CliTargetScope::AllExecutors));
+            let signal = CancellationToken::new();
+            let access = CliDispatchAccess::from_rpc(
+                &bulk,
+                signal.clone(),
+                Rc::new({
+                    let (allowed, manage, scope) = (allowed.clone(), manage.clone(), scope.clone());
+                    move || {
+                        if !allowed.get() {
+                            return Err(DomainError::new(
                                 ErrorCode::CLI_ACCESS_DENIED,
                                 "CLI grant revoked",
                                 403,
                                 false,
-                            ))
+                            ));
                         }
-                    }),
-                    Rc::new(move || {
-                        if manage.get() {
-                            Ok(())
-                        } else {
-                            Err(DomainError::new(
-                                ErrorCode::CLI_ACCESS_DENIED,
-                                "Management denied",
-                                403,
-                                false,
-                            ))
-                        }
-                    }),
-                )
-            };
-            let allowed = Rc::new(Cell::new(false));
-            let manage = Rc::new(Cell::new(false));
-            let signal = CancellationToken::new();
-            let access = prepare(allowed.clone(), manage.clone(), signal.clone());
+                        Ok(EffectiveCliPermissions {
+                            scope: scope.get(),
+                            ..full_permissions(manage.get())
+                        })
+                    }
+                }),
+            );
             let mut input = request("GET /api/v1/executors/:executorId/connection", Value::Null);
             input["http"]["executorId"] = json!(TARGET);
             let (guard, register) = record_guard();
-            for (allow, manage_allowed) in [(false, false), (true, false)] {
+            for (allow, message) in [
+                (false, "CLI grant revoked"),
+                (true, "Executor management is not enabled for this executor"),
+            ] {
                 allowed.set(allow);
-                manage.set(manage_allowed);
                 let denied = service
                     .request(&input, &access, &register)
                     .await
                     .unwrap_err();
                 assert_eq!(code(denied.as_ref()), ErrorCode::CLI_ACCESS_DENIED);
+                assert_eq!(denied.to_string(), message);
             }
             manage.set(true);
             let mut invalid = input.clone();
@@ -441,10 +440,19 @@ async fn grants_and_target_validation_precede_dispatch_and_stale_reply_publicati
                 200
             );
             let guard = guard.borrow_mut().take().unwrap();
-            manage.set(false);
+            scope.set(CliTargetScope::ThisExecutor);
+            let changed = guard(100).unwrap_err();
+            assert_eq!(code(changed.as_ref()), ErrorCode::CLI_ACCESS_DENIED);
             assert_eq!(
-                code(guard(100).unwrap_err().as_ref()),
-                ErrorCode::CLI_ACCESS_DENIED
+                changed.to_string(),
+                "CLI permissions changed during the request"
+            );
+            manage.set(false);
+            let denied = guard(100).unwrap_err();
+            assert_eq!(code(denied.as_ref()), ErrorCode::CLI_ACCESS_DENIED);
+            assert_eq!(
+                denied.to_string(),
+                "Executor management is not enabled for this executor"
             );
             manage.set(true);
             signal.cancel();
@@ -475,21 +483,9 @@ async fn dispatcher_requires_management_before_executor_and_provider_assignment_
             let access = CliDispatchAccess::from_rpc(
                 &endpoint(RpcLane::Bulk, "bulk"),
                 CancellationToken::new(),
-                Rc::new(|| Ok(())),
                 Rc::new({
                     let management = management.clone();
-                    move || {
-                        if management.get() {
-                            Ok(())
-                        } else {
-                            Err(DomainError::new(
-                                ErrorCode::CLI_ACCESS_DENIED,
-                                "Executor management grant denied",
-                                403,
-                                false,
-                            ))
-                        }
-                    }
+                    move || Ok(full_permissions(management.get()))
                 }),
             );
             for (index, (operation, executor, body)) in [
@@ -591,15 +587,7 @@ async fn schedule_snapshot_bounds_preserve_read_and_mutation_outcomes() {
             let bulk_access = CliDispatchAccess::from_rpc(
                 &bulk,
                 CancellationToken::new(),
-                Rc::new(|| Ok(())),
-                Rc::new(|| {
-                    Err(DomainError::new(
-                        ErrorCode::CLI_ACCESS_DENIED,
-                        "Management denied",
-                        403,
-                        false,
-                    ))
-                }),
+                Rc::new(|| Ok(full_permissions(false))),
             );
             for (input, expected) in [
                 (&reads, ErrorCode::CLI_RESULT_TOO_LARGE),
@@ -662,11 +650,10 @@ async fn revoked_schedule_reply_cannot_undo_a_committed_mutation() {
                                 false,
                             ))
                         } else {
-                            Ok(())
+                            Ok(full_permissions(true))
                         }
                     }
                 }),
-                Rc::new(|| Ok(())),
             );
             let input = request(
                 "PUT /api/v1/scheduled-prompts/enabled",
@@ -804,8 +791,7 @@ async fn cancelled_cli_waiters_do_not_release_unsettled_work_across_replacement(
             let original = CliDispatchAccess::from_rpc(
                 &old,
                 signal.clone(),
-                Rc::new(|| Ok(())),
-                Rc::new(|| Ok(())),
+                Rc::new(|| Ok(full_permissions(true))),
             );
             let input = request("POST /api/v1/chats/fork", json!({}));
             let mut tasks = Vec::new();
