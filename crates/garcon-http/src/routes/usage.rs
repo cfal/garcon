@@ -14,7 +14,8 @@ use url::Url;
 use crate::{
     compose_routes::RouteMap,
     http_route_types::{Route, RouteResponse, RouteResult},
-    json_route::{json_response, unknown_error_response},
+    json_route::json_response,
+    route_error::RouteError,
 };
 
 use super::executor_target::requested_executor;
@@ -44,7 +45,7 @@ pub fn create_usage_routes(usage: Rc<UsageService>, read_timeout_ms: u64) -> Rou
             let mut response = match result {
                 Ok(response) => response,
                 Err(_) if signal.is_cancelled() => Response::builder().status(499).body(None)?,
-                Err(error) => unknown_error_response(error.as_ref())?,
+                Err(error) => RouteError::reported(error).into_response()?,
             };
             no_store(&mut response);
             Ok(response)
@@ -100,7 +101,7 @@ mod tests {
     use crate::{
         http_route::invoke_raw_route,
         http_route_types::{HttpRouteContext, RouteBody},
-        listener::RequestBody,
+        listener::{RequestBody, panic_child},
     };
 
     use super::*;
@@ -108,6 +109,7 @@ mod tests {
     const PATH: &str = "/api/v1/usage";
     const REMOTE: &str = "22222222-2222-4222-8222-222222222222";
     const WINDOW: &str = "sinceDay=2026-09-28&untilDay=2026-10-27&timeZone=Europe%2FBerlin";
+    const SOURCE_FAILURE: &str = "synthetic usage source failure";
 
     #[derive(Default)]
     struct History(RefCell<Vec<UsageReadRequest>>);
@@ -126,11 +128,15 @@ mod tests {
         requested: RefCell<Vec<String>>,
         history: Option<Rc<History>>,
         offline: bool,
+        broken: bool,
     }
 
     impl UsageExecutors for Executors {
         fn sources_for(&self, executor_id: &str) -> ExecutionOperationResult<Vec<UsageSource>> {
             self.requested.borrow_mut().push(executor_id.into());
+            if self.broken {
+                return Err(SOURCE_FAILURE.into());
+            }
             if self.offline {
                 return Err(DomainError::new(
                     ErrorCode::EXECUTOR_UNAVAILABLE,
@@ -162,7 +168,7 @@ mod tests {
             .clone()
     }
 
-    async fn get(route: &Route, query: &str) -> (StatusCode, Value) {
+    async fn get_raw(route: &Route, query: &str) -> (StatusCode, http::HeaderMap, Vec<u8>) {
         let url = Url::parse(&format!("http://localhost{PATH}?{query}")).unwrap();
         let request = Request::get(url.as_str())
             .body(RequestBody::buffered(
@@ -178,14 +184,16 @@ mod tests {
         )
         .await
         .unwrap();
-        assert_eq!(response.headers()[CACHE_CONTROL], "no-store");
         let RouteBody::Buffered(Some(body)) = response.body() else {
             panic!("expected a JSON response");
         };
-        (
-            response.status(),
-            garcon_js::json::from_slice(body).unwrap(),
-        )
+        (response.status(), response.headers().clone(), body.to_vec())
+    }
+
+    async fn get(route: &Route, query: &str) -> (StatusCode, Value) {
+        let (status, headers, body) = get_raw(route, query).await;
+        assert_eq!(headers[CACHE_CONTROL], "no-store");
+        (status, garcon_js::json::from_slice(&body).unwrap())
     }
 
     #[tokio::test(start_paused = true)]
@@ -271,6 +279,77 @@ mod tests {
         assert_eq!(body["errorCode"], "EXECUTOR_UNAVAILABLE");
         assert_eq!(body["retryable"], true);
         assert_eq!(executors.requested.borrow().as_slice(), [REMOTE]);
+    }
+
+    #[tokio::test]
+    async fn usage_failures_keep_their_reply_bytes_status_headers_and_executor() {
+        let cases = [
+            (
+                Executors::default(),
+                "sinceDay=2026-09-28&untilDay=2026-10-27".to_owned(),
+                StatusCode::BAD_REQUEST,
+                r#"{"success":false,"error":"Invalid usage window","errorCode":"VALIDATION_FAILED","retryable":false}"#,
+                &[][..],
+            ),
+            (
+                Executors {
+                    offline: true,
+                    ..Default::default()
+                },
+                format!("{WINDOW}&executorId={REMOTE}"),
+                StatusCode::SERVICE_UNAVAILABLE,
+                r#"{"success":false,"error":"Executor is unavailable","errorCode":"EXECUTOR_UNAVAILABLE","retryable":true}"#,
+                &[REMOTE][..],
+            ),
+            (
+                Executors {
+                    broken: true,
+                    ..Default::default()
+                },
+                format!("{WINDOW}&executorId={REMOTE}"),
+                StatusCode::INTERNAL_SERVER_ERROR,
+                r#"{"success":false,"error":"Internal server error","errorCode":"INTERNAL_ERROR","retryable":true}"#,
+                &[REMOTE][..],
+            ),
+        ];
+        for (executors, query, status, body, requested) in cases {
+            let executors = Rc::new(executors);
+            let (actual, headers, bytes) = get_raw(&route(executors.clone()), &query).await;
+            assert_eq!(actual, status, "{query}");
+            assert_eq!(headers.len(), 2, "{headers:?}");
+            assert_eq!(
+                headers[http::header::CONTENT_TYPE],
+                "application/json;charset=utf-8"
+            );
+            assert_eq!(headers[CACHE_CONTROL], "no-store");
+            assert_eq!(String::from_utf8(bytes).unwrap(), body);
+            assert_eq!(executors.requested.borrow().as_slice(), requested);
+        }
+    }
+
+    #[test]
+    fn usage_reports_an_unexpected_failure_once() {
+        if let Some(stderr) =
+            panic_child::stderr_of("routes::usage::tests::usage_reports_an_unexpected_failure_once")
+        {
+            let expected = format!("[http:error] Unhandled route error: {SOURCE_FAILURE}");
+            assert_eq!(stderr.matches(&expected).count(), 1, "{stderr}");
+            assert_eq!(
+                stderr.matches("Unhandled route error").count(),
+                1,
+                "{stderr}"
+            );
+            return;
+        }
+        panic_child::run_local(async {
+            let executors = Rc::new(Executors {
+                broken: true,
+                ..Default::default()
+            });
+            let (status, _, _) =
+                get_raw(&route(executors), &format!("{WINDOW}&executorId={REMOTE}")).await;
+            assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
+        });
     }
 
     #[test]
