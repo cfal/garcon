@@ -32,14 +32,14 @@ use super::{
     receipts::with_receipt,
     records::{
         AddItemRequest, AddOperationRequest, AttemptOutcome, AttemptRecord, AttemptRef,
-        AttemptStatus, BudgetProbe, Checkpoint, CheckpointCapture, ClaimOutcome, ClaimRequest,
-        CloseIntakeRequest, CommitOutcome, ConfirmLinkRequest, Cursor, DecideRequest, Decided,
-        IntakeClosed, JournalCommit, JournalEvent, JournalEventKind, JournalPage, LinkedOperation,
-        NewDelivery, NewOperation, OperationAdded, OperationOrigin, OperationRecord, Page,
-        PendingDecision, ReconcileRequest, RetryAdmitted, RetryRequest, RunPageRecord, RunStatus,
-        RunTerminal, SettleOutcome, SettleRequest, Settlement, SignalBatchRequest, SignalOutcome,
-        SignalRequest, SignalSource, WorkspaceAttemptRef, WorkspaceClaimOutcome,
-        WorkspaceSettlementRequest,
+        AttemptStatus, BudgetProbe, Checkpoint, CheckpointCapture, CheckpointSource, ClaimOutcome,
+        ClaimRequest, CloseIntakeRequest, CommitOutcome, ConfirmLinkRequest, Cursor, DecideRequest,
+        Decided, IntakeClosed, JournalCommit, JournalEvent, JournalEventKind, JournalPage,
+        LinkedOperation, NewDelivery, NewOperation, OperationAdded, OperationOrigin,
+        OperationRecord, Page, PendingDecision, ReconcileRequest, RetryAdmitted, RetryRequest,
+        RunPageRecord, RunStatus, RunTerminal, SettleOutcome, SettleRequest, Settlement,
+        SignalBatchRequest, SignalOutcome, SignalRequest, SignalSource, WorkspaceAttemptRef,
+        WorkspaceClaimOutcome, WorkspaceSettlementRequest,
     },
     runs::{OUTSTANDING_UNKNOWN, TOTAL_SCOPE, fence_pending, run_state},
     store::{
@@ -2265,6 +2265,31 @@ pub(crate) fn checkpoint(
             })
         })
         .optional()?)
+}
+
+pub(crate) fn checkpoint_source(
+    db: &Connection,
+    run_id: &str,
+    id: &str,
+    expected_version: u64,
+) -> FaultResult<Option<CheckpointSource>> {
+    let state = run_state(db, run_id)?;
+    if state.journal_version != expected_version {
+        return Err(stale_version(expected_version, state.journal_version));
+    }
+    state.require_admitting()?;
+    let Some(checkpoint) = checkpoint(db, run_id, id)? else {
+        return Ok(None);
+    };
+    let attempt = db.prepare_cached(&format!(
+        "SELECT {ATTEMPT_COLUMNS} FROM workflow_attempts WHERE run_id = ? AND operation_id = ? AND number = ?"
+    ))?.query_row(params![run_id, checkpoint.operation_id, checkpoint.attempt], |row| {
+        Ok(attempt_record(row)?.1)
+    }).optional()?;
+    Ok(Some(CheckpointSource {
+        checkpoint,
+        attempt,
+    }))
 }
 
 pub(crate) fn outstanding_unknown_attempts(

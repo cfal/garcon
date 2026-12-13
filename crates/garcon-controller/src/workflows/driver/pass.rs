@@ -9,9 +9,12 @@ use garcon_contract::workflows::{
     WorkflowOperationStatus, WorkflowRunOrigin, WorkflowSemanticsVersion,
 };
 use garcon_execution::managed_operation::ManagedForkPermissionPolicy;
-use garcon_stores::workflows::records::{
-    AttemptRecord, AttemptStatus, Checkpoint, CloseIntakeRequest, CommitOutcome, NewOperation,
-    OperationRecord, RunSnapshot,
+use garcon_stores::workflows::{
+    errors::WorkflowStoreErrorKind,
+    records::{
+        AttemptStatus, Checkpoint, CheckpointSource, CloseIntakeRequest, CommitOutcome,
+        NewOperation, OperationRecord, RunSnapshot,
+    },
 };
 use garcon_workflows::Domain;
 use tokio::sync::SemaphorePermit;
@@ -35,7 +38,6 @@ pub(super) struct RunContext {
     pub(super) semantics: WorkflowSemanticsVersion,
     pub(super) fork_permissions: ManagedForkPermissionPolicy,
     pub(super) pr_review: bool,
-    attempts: Vec<AttemptRecord>,
 }
 
 impl RunContext {
@@ -126,7 +128,6 @@ impl WorkflowDriver {
             bundle,
             operations,
             events,
-            attempts,
         } = loaded;
         let version = detail.summary.journal_version;
         let remaining = detail
@@ -256,7 +257,6 @@ impl WorkflowDriver {
             semantics,
             fork_permissions: fork_permissions(semantics, &detail.summary.origin),
             pr_review: matches!(detail.summary.origin, WorkflowRunOrigin::PullRequest { .. }),
-            attempts,
         });
         let candidates: Vec<Candidate> = pending
             .into_iter()
@@ -361,10 +361,14 @@ impl WorkflowDriver {
                 let checkpoint = match self
                     .deps
                     .journal
-                    .checkpoint(run.run_id.clone(), reference.clone())
+                    .checkpoint_source(run.run_id.clone(), reference.clone(), run.version)
                     .await
                 {
                     Ok(checkpoint) => checkpoint,
+                    Err(error) if error.kind == WorkflowStoreErrorKind::StaleVersion => {
+                        self.wake(&run.run_id);
+                        return Ok(None);
+                    }
                     Err(error) => {
                         self.logger.warn(&format!(
                             "Workflow run {} could not read a fork checkpoint: {}",
@@ -419,13 +423,15 @@ pub(super) fn fork_permissions(
 
 fn confirmed_source(
     run: &RunContext,
-    checkpoint: Option<Checkpoint>,
+    source: Option<CheckpointSource>,
 ) -> Result<Checkpoint, WorkflowDiagnostic> {
-    let checkpoint =
-        checkpoint.ok_or_else(|| blocked("The fork checkpoint is not recorded in this run."))?;
+    let CheckpointSource {
+        checkpoint,
+        attempt,
+    } = source.ok_or_else(|| blocked("The fork checkpoint is not recorded in this run."))?;
     let capture = &checkpoint.capture;
     let confirmed = checkpoint.run_id == run.run_id
-        && run.attempts.iter().any(|attempt| {
+        && attempt.is_some_and(|attempt| {
             attempt.operation_id == checkpoint.operation_id
                 && attempt.number == checkpoint.attempt
                 && attempt.status == AttemptStatus::Succeeded

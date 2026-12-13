@@ -2,7 +2,7 @@ use garcon_contract::workflows::WorkflowBundle;
 use garcon_stores::workflows::{
     WorkflowJournal,
     errors::{WorkflowResult, WorkflowStoreError, WorkflowStoreErrorKind},
-    records::{AttemptRecord, JournalEvent, OperationRecord, RunDetail, RunStatus},
+    records::{JournalEvent, OperationRecord, RunDetail, RunStatus},
 };
 
 pub(super) struct LoadedRun {
@@ -10,7 +10,6 @@ pub(super) struct LoadedRun {
     pub(super) bundle: WorkflowBundle,
     pub(super) operations: Vec<OperationRecord>,
     pub(super) events: Vec<JournalEvent>,
-    pub(super) attempts: Vec<AttemptRecord>,
 }
 
 pub(super) enum Loaded {
@@ -60,16 +59,6 @@ pub(super) async fn load(journal: &WorkflowJournal, run_id: &str) -> WorkflowRes
             None => break,
         }
     }
-    let mut attempts = Vec::new();
-    let mut cursor = None;
-    loop {
-        let page = journal.attempts(run_id.to_owned(), cursor).await?;
-        attempts.extend(page.items);
-        match page.next_cursor {
-            Some(next) => cursor = Some(next),
-            None => break,
-        }
-    }
     let tail = journal
         .events(run_id.to_owned(), events.last().map(|event| event.sequence))
         .await?;
@@ -86,6 +75,5 @@ pub(super) async fn load(journal: &WorkflowJournal, run_id: &str) -> WorkflowRes
         bundle,
         operations,
         events,
-        attempts,
     })))
 }

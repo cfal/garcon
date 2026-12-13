@@ -706,7 +706,7 @@ fn restart_turns_claimed_attempts_unknown_and_reconciles_them_once() {
     };
     let SettleOutcome::Recorded {
         checkpoint_id: Some(checkpoint_id),
-        ..
+        version,
     } = reconcile().unwrap()
     else {
         panic!("expected a reconciled checkpoint");
@@ -730,6 +730,27 @@ fn restart_turns_claimed_attempts_unknown_and_reconciles_them_once() {
         .unwrap()
         .unwrap();
     assert_eq!(checkpoint.capture, capture("chat-a"));
+    let source = |id: &str, version| {
+        harness.block(
+            harness
+                .journal
+                .checkpoint_source(RUN.into(), id.into(), version),
+        )
+    };
+    let linked = source(&checkpoint_id, version).unwrap().unwrap();
+    assert_eq!(linked.checkpoint, checkpoint);
+    let attempt = linked.attempt.unwrap();
+    assert_eq!(attempt.operation_id, write.id);
+    assert_eq!(attempt.number, 1);
+    assert_eq!(attempt.status, AttemptStatus::Succeeded);
+    assert_eq!(attempt.reservation, Some(reservation("a")));
+    assert!(source("missing-checkpoint", version).unwrap().is_none());
+    for id in [checkpoint_id.as_str(), "missing-checkpoint"] {
+        assert_eq!(
+            kind(source(id, version - 1)),
+            WorkflowStoreErrorKind::StaleVersion
+        );
+    }
     let events = harness
         .block(harness.journal.events(RUN.into(), None))
         .unwrap();

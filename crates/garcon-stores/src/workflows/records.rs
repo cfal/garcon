@@ -584,6 +584,12 @@ pub struct Checkpoint {
     pub capture: CheckpointCapture,
 }
 
+#[derive(Debug)]
+pub struct CheckpointSource {
+    pub checkpoint: Checkpoint,
+    pub attempt: Option<AttemptRecord>,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(
     tag = "kind",

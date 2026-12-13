@@ -466,6 +466,116 @@ return workflow { name = "Copies", inputs = {}, run = function(wf)
 end }"#;
 
 #[test]
+fn checkpoint_lookup_restarts_a_stale_pass_without_a_new_wake() {
+    use garcon_stores::workflows::records::ExtendBudgetRequest;
+
+    on_local(async {
+        let harness = Harness::open().await;
+        harness.start(COPIES, 4).await;
+        harness.driver.wake(RUN);
+        harness.until_dispatched(1).await;
+        let write = harness.managed.dispatched(0).turn;
+        let held_call = harness.admission.calls.get() + 1;
+        let release = harness.admission.hold_call(held_call);
+        harness.managed.succeed(&write, "First draft");
+        until("first fork is preparing", || {
+            harness.admission.calls.get() == held_call
+        })
+        .await;
+        let run = harness.run().await;
+        harness
+            .journal
+            .extend_budget(ExtendBudgetRequest {
+                receipt: receipt("extend-during-fork-lookup"),
+                run_id: RUN.into(),
+                expected_version: run.summary.journal_version,
+                budget: RunBudget {
+                    launches: 5,
+                    per_action: BTreeMap::new(),
+                },
+                consent: run.snapshot.consent,
+            })
+            .await
+            .unwrap();
+        release.send(()).unwrap();
+        harness.until_dispatched(3).await;
+        assert_eq!(
+            harness
+                .admission
+                .checks
+                .borrow()
+                .iter()
+                .filter(|check| check.action_id == "fix")
+                .count(),
+            5
+        );
+        assert_eq!(harness.run().await.summary.status, RunStatus::Active);
+        for index in 1..=2 {
+            let fork = harness.managed.dispatched(index);
+            assert_eq!(fork.checkpoint, Some(checkpoint(&write)));
+            harness.managed.succeed(&fork.turn, "Revised draft");
+        }
+        harness.close().await;
+    });
+}
+
+#[test]
+fn a_fork_refuses_a_checkpoint_that_does_not_match_its_successful_attempt() {
+    use garcon_stores::workflows::records::{
+        AttemptOutcome, CheckpointCapture, SettleRequest, Settlement,
+    };
+
+    on_local(async {
+        let harness = Harness::open().await;
+        harness.start(COPIES, 4).await;
+        harness.driver.wake(RUN);
+        harness.until_dispatched(1).await;
+        let write = harness.managed.dispatched(0).turn;
+        let attempt = harness
+            .until_attempts("confirmed source", |attempts| attempts[0].chat_confirmed)
+            .await
+            .remove(0);
+        let point = checkpoint(&write);
+        harness
+            .journal
+            .settle(SettleRequest {
+                run_id: RUN.into(),
+                operation_id: attempt.operation_id,
+                attempt: attempt.number,
+                outcome: AttemptOutcome::Settled {
+                    settlement: Settlement::Succeeded {
+                        result: json!({"text":"First draft"}),
+                        checkpoint: Some(CheckpointCapture {
+                            executor_id: EXECUTOR.into(),
+                            chat_id: point.source.chat_id.to_string(),
+                            source_turn_id: "different-turn".into(),
+                            view_id: point.transcript_view_id,
+                            ordinal: point.ordinal,
+                            anchor_ordinal: point.anchor_ordinal,
+                            agent_ownership_epoch: point.agent_ownership_epoch,
+                        }),
+                    },
+                },
+            })
+            .await
+            .unwrap();
+        harness.driver.wake(RUN);
+        let run = harness
+            .until_run("mismatched checkpoint blocks the fork", |run| {
+                run.summary.status == RunStatus::Blocked
+            })
+            .await;
+        assert!(
+            matches!(run.terminal, Some(RunTerminal::Blocked { diagnostic })
+            if diagnostic.message == "The fork checkpoint is not linked to a confirmed successful turn of this run.")
+        );
+        assert_eq!(harness.managed.count(), 1);
+        assert_eq!(harness.attempts().await.len(), 1);
+        harness.close().await;
+    });
+}
+
+#[test]
 fn copy_only_fork_uncertainty_releases_its_watch_and_stays_unknown() {
     on_local(async {
         let harness = Harness::open().await;

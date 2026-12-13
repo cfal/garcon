@@ -21,8 +21,8 @@ use super::{
     records::{
         AbandonRequest, AbandonedRun, Acknowledged, AddItemRequest, AddOperationRequest,
         ArchiveRequest, ArchivedRun, AttemptOutcome, AttemptRecord, AttemptRef, BudgetExtended,
-        BudgetProbe, Checkpoint, ClaimOutcome, ClaimRequest, CloseIntakeRequest, CommitOutcome,
-        ConfirmLinkRequest, Cursor, DecideRequest, Decided, DefinitionSummary,
+        BudgetProbe, Checkpoint, CheckpointSource, ClaimOutcome, ClaimRequest, CloseIntakeRequest,
+        CommitOutcome, ConfirmLinkRequest, Cursor, DecideRequest, Decided, DefinitionSummary,
         DeleteDefinitionRequest, DeletedDefinition, ExtendBudgetRequest, IntakeClosed,
         JournalCommit, JournalPage, LinkedOperation, OpenedJournal, OperationAdded,
         OperationRecord, Page, PendingTimer, PublishRequest, PublishedRevision, Receipt, Receipted,
@@ -486,6 +486,18 @@ impl WorkflowJournal {
     ) -> WorkflowResult<Option<Checkpoint>> {
         self.read(move |db| journal::checkpoint(db, &run_id, &checkpoint_id))
             .await
+    }
+
+    pub async fn checkpoint_source(
+        &self,
+        run_id: String,
+        checkpoint_id: String,
+        expected_version: u64,
+    ) -> WorkflowResult<Option<CheckpointSource>> {
+        self.read(move |db| {
+            journal::checkpoint_source(db, &run_id, &checkpoint_id, expected_version)
+        })
+        .await
     }
 
     pub async fn commit(
