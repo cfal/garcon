@@ -542,7 +542,7 @@ impl Engine {
         }
     }
 
-    fn halt(&mut self, status: EvaluationStatus, diagnostic: WorkflowDiagnostic) {
+    pub(crate) fn halt(&mut self, status: EvaluationStatus, diagnostic: WorkflowDiagnostic) {
         if self.halted.is_none() {
             self.halted = Some(status);
             self.diagnostics.push(diagnostic);

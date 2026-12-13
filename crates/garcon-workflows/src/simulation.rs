@@ -92,24 +92,24 @@ fn evaluate_scenario(
         Ok(bundle) => match Engine::load(&bundle, Domain::Simulation, &limits, interrupt) {
             Err(halt) => halt.into_evaluation(bundle.digest()),
             Ok(mut engine) => {
-                if request.scenario.len() > limits.max_fixtures {
-                    let mut evaluation = engine.finish(0);
-                    evaluation.status = EvaluationStatus::Invalid;
-                    evaluation.operations.clear();
-                    evaluation.diagnostics.push(error(
-                        DiagnosticCode::FixtureLimit,
-                        format!(
-                            "The scenario has {} fixtures; at most {} are allowed.",
-                            request.scenario.len(),
-                            limits.max_fixtures
+                let applied = if request.scenario.len() > limits.max_fixtures {
+                    engine.halt(
+                        EvaluationStatus::Invalid,
+                        error(
+                            DiagnosticCode::FixtureLimit,
+                            format!(
+                                "The scenario has {} fixtures; at most {} are allowed.",
+                                request.scenario.len(),
+                                limits.max_fixtures
+                            ),
+                            None,
                         ),
-                        None,
-                    ));
-                    evaluation
+                    );
+                    0
                 } else {
-                    let applied = simulate_fixtures(&mut engine, request, journal, &mut unused);
-                    engine.finish(applied)
-                }
+                    simulate_fixtures(&mut engine, request, journal, &mut unused)
+                };
+                engine.finish(applied)
             }
         },
     };
