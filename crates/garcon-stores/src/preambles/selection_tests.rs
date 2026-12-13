@@ -106,7 +106,7 @@ fn script_marker_requires_explicit_selection_and_renders_only_current_guidance()
     let resolved = resolve_preamble_selection(&saved, &catalog, "/repo", None).eligible;
     assert_eq!(
         render_selected_script_preamble(resolved.clone(), || None),
-        [legacy.clone()]
+        std::slice::from_ref(&legacy)
     );
     let rendered =
         render_selected_script_preamble(resolved, || Some("Current script guidance".into()));

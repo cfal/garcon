@@ -518,7 +518,7 @@ fn companion_checkout_examples_and_results_match_the_contract() {
     let notice = format!("<garcon-script-result>\n{result}\n</garcon-script-result>");
     assert!(parse_script_result_notice(&notice).is_some());
     assert!(parse_script_result_notice(&format!("quoted {notice}")).is_none());
-    let parsed = serde_json::from_str::<ScriptResultEnvelope>(&result).unwrap();
+    let parsed = garcon_js::json::from_str::<ScriptResultEnvelope>(&result).unwrap();
     assert_eq!(parsed.status, ScriptResultStatus::Ok);
     assert_eq!(
         parsed.value,

@@ -323,7 +323,7 @@ async fn explicit_script_selection_renders_only_for_enabled_interactive_input() 
                     .unwrap()
                     .preamble_selection
                     .ordered_preamble_ids,
-                [marker.id.clone()],
+                std::slice::from_ref(&marker.id),
             );
         })
         .await;

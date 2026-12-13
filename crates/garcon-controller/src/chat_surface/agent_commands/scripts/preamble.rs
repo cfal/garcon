@@ -51,6 +51,47 @@ impl ChatScripts {
     }
 }
 
+struct Availability {
+    search: Option<TranscriptSearchPhase>,
+    tickets: bool,
+    ticket_writes: bool,
+}
+
+fn render_interactive(
+    policy: &EffectiveScriptPolicy,
+    profile: ScriptTurnProfile,
+    availability: Availability,
+) -> Option<String> {
+    use ScriptPermissionKey as Key;
+    use TranscriptSearchPhase as Search;
+
+    let supported = Key::ALL
+        .into_iter()
+        .filter(|key| match key {
+            Key::SearchTranscripts => matches!(
+                availability.search,
+                Some(Search::Ready | Search::Rebuilding | Search::Degraded)
+            ),
+            Key::ReadTickets => availability.tickets,
+            Key::WriteTickets => availability.tickets && availability.ticket_writes,
+            Key::ChatId
+            | Key::Persist
+            | Key::Children
+            | Key::StartAgent
+            | Key::ResumeAgent
+            | Key::StopAgent
+            | Key::CopyHistory
+            | Key::ChangeTarget
+            | Key::RemoveAgent
+            | Key::SendMessage
+            | Key::Schedule
+            | Key::ListChats
+            | Key::ReadChat => true,
+        })
+        .collect::<Vec<_>>();
+    render_script_preamble(policy, profile, &supported)
+}
+
 #[cfg(test)]
 mod tests {
     use garcon_contract::script_permissions::{
@@ -140,45 +181,4 @@ mod tests {
         assert!(!read_only_tickets.contains("return tickets.create"));
         assert!(render(true, &ScriptPermissions::OFF, available()).is_none());
     }
-}
-
-struct Availability {
-    search: Option<TranscriptSearchPhase>,
-    tickets: bool,
-    ticket_writes: bool,
-}
-
-fn render_interactive(
-    policy: &EffectiveScriptPolicy,
-    profile: ScriptTurnProfile,
-    availability: Availability,
-) -> Option<String> {
-    use ScriptPermissionKey as Key;
-    use TranscriptSearchPhase as Search;
-
-    let supported = Key::ALL
-        .into_iter()
-        .filter(|key| match key {
-            Key::SearchTranscripts => matches!(
-                availability.search,
-                Some(Search::Ready | Search::Rebuilding | Search::Degraded)
-            ),
-            Key::ReadTickets => availability.tickets,
-            Key::WriteTickets => availability.tickets && availability.ticket_writes,
-            Key::ChatId
-            | Key::Persist
-            | Key::Children
-            | Key::StartAgent
-            | Key::ResumeAgent
-            | Key::StopAgent
-            | Key::CopyHistory
-            | Key::ChangeTarget
-            | Key::RemoveAgent
-            | Key::SendMessage
-            | Key::Schedule
-            | Key::ListChats
-            | Key::ReadChat => true,
-        })
-        .collect::<Vec<_>>();
-    render_script_preamble(policy, profile, &supported)
 }
