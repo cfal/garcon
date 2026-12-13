@@ -79,7 +79,7 @@ fn chat_snapshot_original_cases_match() {
     let stats = replay(cases, |function, args| match function {
         "parseChatSnapshotResponse" => {
             let value = unknown(function, args.first())?;
-            let snapshot = chat_snapshot::parse_chat_snapshot_response(&value)
+            let snapshot = chat_snapshot::ChatSnapshotResponse::decode(&value)
                 .map_err(|error| CaseError::new(error.name(), error.to_string()))?;
             let mut encoded = to_value(&snapshot);
             if let chat_snapshot::ChatSnapshotTranscript::Available(page) = &snapshot.transcript {
@@ -237,7 +237,7 @@ fn transcript_page_cases_match() {
                     .map(wire)
                     .map_err(|error| CaseError::new(error.name(), error.to_string()))
             }
-            "parseChatSnapshotResponse" => chat_snapshot::parse_chat_snapshot_response(&first)
+            "parseChatSnapshotResponse" => chat_snapshot::ChatSnapshotResponse::decode(&first)
                 .map(wire)
                 .map_err(|error| CaseError::new(error.name(), error.to_string())),
             "parseTranscriptAnchorResponse" | "anchorWindow" | "anchorContinuation" => {

@@ -5,7 +5,7 @@ use garcon_contract::{
     },
     chat_handoff_artifact_contracts::ChatHandoffArtifactResponse,
     chat_list::{ChatListResponse, parse_chat_list_response},
-    chat_snapshot::{ChatSnapshotResponse, parse_chat_snapshot_response},
+    chat_snapshot::ChatSnapshotResponse,
     chat_view::{
         ChatHistoryResponse, ChatMessagesRequest, TranscriptReadPurpose,
         parse_chat_history_response,
@@ -44,7 +44,9 @@ impl GarconClient {
                 Some(REQUEST_TIMEOUT),
             )
             .await?;
-        let snapshot = parse_chat_snapshot_response(&value).map_err(|error| {
+        let decoded = ChatSnapshotResponse::decode(&value);
+        json::drop_value(value);
+        let snapshot = decoded.map_err(|error| {
             CliError::new(
                 phase,
                 "server returned an invalid chat snapshot",
