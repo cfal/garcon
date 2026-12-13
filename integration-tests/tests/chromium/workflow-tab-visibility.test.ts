@@ -3,11 +3,12 @@ import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { expect } from 'playwright/test';
 import type {
-  WorkflowBundle, WorkflowDefinition, WorkflowPreviewRequest, WorkflowPreviewResponse, WorkflowRunDetail,
-  WorkflowRunResponse, WorkflowStartRequest, WorkflowValidateRequest, WorkflowValidateResponse,
+  WorkflowBundle, WorkflowDefinition, WorkflowPreviewRequest, WorkflowRunDetail,
+  WorkflowValidateRequest, WorkflowValidateResponse,
 } from '../../../contract/workflow-types.js';
 import { withChromiumFixture } from '../../support/chromium-fixture.js';
 import { fullscreenDetachesAndRestoresSource, reloadRestoresVisibleSources } from '../../support/workflow-browser-scenarios.js';
+import { singleFileWorkflowBundle, startWorkflowWithoutBypass } from '../../support/workflow-runs.js';
 import {
   LIVE_RUN_ID,
   REVIEW_LOOP_NODES,
@@ -346,7 +347,7 @@ test('the real workflow service shows a waiting live decision that hides with it
     const chatSurface = await openWorkspace(page, integration);
     const base = '/api/v1/workflows';
     const definitionId = crypto.randomUUID();
-    const bundle: WorkflowBundle = { entry: 'main.lua', files: { 'main.lua': CHOICE_SOURCE } };
+    const bundle = singleFileWorkflowBundle(CHOICE_SOURCE);
     const published = await integration.client.post<WorkflowDefinition>(`${base}/definitions/publish`, {
       requestId: crypto.randomUUID(), definitionId, name: 'Synthetic live choice', bundle,
     });
@@ -354,10 +355,7 @@ test('the real workflow service shows a waiting live decision that hides with it
       source: { published: { definitionId, revision: published.revision } }, inputs: {}, budget: { maxLaunches: 2 },
       target: { executorId: integration.client.executorId, projectPath: integration.executionDirs.project, agentId: 'shell' },
     };
-    const preview = await integration.client.post<WorkflowPreviewResponse>(`${base}/preview`, intent);
-    const { run: started } = await integration.client.post<WorkflowRunResponse>(`${base}/runs`, {
-      ...intent, previewDigest: preview.previewDigest, confirmBypass: false, requestId: crypto.randomUUID(),
-    } satisfies WorkflowStartRequest);
+    const started = await startWorkflowWithoutBypass(integration.client, intent);
     const detail = (runId: string) => integration.client.get<WorkflowRunDetail>(`${base}/runs/detail?runId=${encodeURIComponent(runId)}`);
     await expect.poll(async () => (await detail(started.runId)).pending.length, { timeout: 30_000 }).toBe(1);
     const [pending] = (await detail(started.runId)).pending;

@@ -338,6 +338,11 @@ export async function openWorkspace(page: Page, integration: IntegrationFixture,
   return chatSurface;
 }
 
+export async function dismissWorkflowSetup(page: Page): Promise<void> {
+  const setup = page.getByRole('dialog', { name: 'Setup' });
+  if (await setup.isVisible()) await setup.getByRole('button', { name: 'Close', exact: true }).last().click();
+}
+
 export const LIVE_RUN_SOURCE_MARKER = 'Synthetic review';
 
 export function sourceContent(surface: Locator): Locator {

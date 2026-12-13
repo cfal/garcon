@@ -7,7 +7,7 @@ import type {
 } from '../../../contract/workflow-types.js';
 import { withChromiumFixture } from '../../support/chromium-fixture.js';
 import type { IntegrationFixture } from '../../support/integration-fixture.js';
-import { expectServedWebBuild, runSurface, sourceContent } from '../../support/workflow-browser.js';
+import { dismissWorkflowSetup, expectServedWebBuild, runSurface, sourceContent } from '../../support/workflow-browser.js';
 import { waitForRunDetail } from '../../support/workflow-runs.js';
 
 const BASE = '/api/v1/workflows';
@@ -126,8 +126,7 @@ test('the published picker launches revision 1 without replacing head or testing
     await expectServedWebBuild(integration.garcon.baseUrl);
     await page.setViewportSize({ width: 1800, height: 1000 });
     await page.goto(integration.garcon.baseUrl);
-    const setup = page.getByRole('dialog', { name: 'Setup' });
-    if (await setup.isVisible()) await setup.getByRole('button', { name: 'Close', exact: true }).last().click();
+    await dismissWorkflowSetup(page);
     const picker = await openRevisionOne(page, definitionId);
     await picker.locator('[data-workflow-start-published]').click();
     const launch = page.getByRole('dialog', { name: `Start ${NAME} revision 1`, exact: true });

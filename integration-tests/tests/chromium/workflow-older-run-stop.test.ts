@@ -5,7 +5,7 @@ import type {
 } from '../../../contract/workflow-types.js';
 import { withChromiumFixture } from '../../support/chromium-fixture.js';
 import { Deferred, withTimeout } from '../../support/deferred.js';
-import { expectServedWebBuild, runSurface } from '../../support/workflow-browser.js';
+import { dismissWorkflowSetup, expectServedWebBuild, runSurface } from '../../support/workflow-browser.js';
 import { waitForRunDetail } from '../../support/workflow-runs.js';
 
 const api = '/api/v1/workflows';
@@ -42,8 +42,7 @@ return workflow { name = "Earlier review", run = function() review:ask({}); retu
     await expectServedWebBuild(integration.garcon.baseUrl);
     await page.setViewportSize({ width: 1700, height: 900 });
     await page.goto(integration.garcon.baseUrl);
-    const setup = page.getByRole('dialog', { name: 'Setup' });
-    if (await setup.isVisible()) await setup.getByRole('button', { name: 'Close', exact: true }).last().click();
+    await dismissWorkflowSetup(page);
     const sidebar = page.locator('[data-workflow-sidebar]');
     await sidebar.getByRole('button', { name: 'Workflows', exact: true }).click();
     const links = sidebar.locator('[data-workflow-run-link]');

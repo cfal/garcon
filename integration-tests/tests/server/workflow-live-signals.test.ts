@@ -11,7 +11,7 @@ import { claudeText } from '../../support/fake-claude-model.js';
 import { withIntegrationFixture } from '../../support/integration-fixture.js';
 import { rejectionOf } from '../../support/promise-assertions.js';
 import { startScriptedClaudeTestEnvironment } from '../../support/scripted-claude.js';
-import { waitForRunDetail } from '../../support/workflow-runs.js';
+import { singleFileWorkflowBundle, startWorkflowWithoutBypass, waitForRunDetail } from '../../support/workflow-runs.js';
 
 const source = `
 local research=agent{id="research",prompt="Return findings.",signals={finding={claim="text"}}}
@@ -144,15 +144,11 @@ return workflow { name="Record sample ticket", run=function()
 end }`;
     const post = <T>(path: string, body: unknown) => fixture.client.post<T>('/api/v1/workflows' + path, body);
     const intent: WorkflowPreviewRequest = {
-      source: { draft: { bundle: {
-        entry: 'main.lua', files: { 'main.lua': data }, semanticsVersion: 'garcon-workflows/2 lua-5.4',
-      } } }, inputs: {}, budget: { maxLaunches: 1 },
+      source: { draft: { bundle: singleFileWorkflowBundle(data, 'garcon-workflows/2 lua-5.4') } },
+      inputs: {}, budget: { maxLaunches: 1 },
       target: { executorId: fixture.client.executorId, projectPath: fixture.executionDirs.project, agentId: 'claude' },
     };
-    const preview = await post<WorkflowPreviewResponse>('/preview', intent);
-    const { run } = await post<WorkflowRunResponse>('/runs', {
-      ...intent, previewDigest: preview.previewDigest, confirmBypass: false, requestId: crypto.randomUUID(),
-    });
+    const run = await startWorkflowWithoutBypass(fixture.client, intent);
     const paused = await waitForRunDetail(fixture, run.runId, detail => detail.pending.length === 1);
     const created = await fixture.client.get<TicketPage>('/api/v1/tickets?project=sample');
     expect(created.items).toHaveLength(1);
@@ -201,15 +197,11 @@ return workflow { name="Schedule sample", inputs={recipient="text"}, run=functio
 end }`;
     const post = <T>(path: string, body: unknown) => fixture.client.post<T>('/api/v1/workflows' + path, body);
     const intent: WorkflowPreviewRequest = {
-      source: { draft: { bundle: {
-        entry: 'main.lua', files: { 'main.lua': data }, semanticsVersion: 'garcon-workflows/2 lua-5.4',
-      } } }, inputs: { recipient: chatId }, budget: { maxLaunches: 1 },
+      source: { draft: { bundle: singleFileWorkflowBundle(data, 'garcon-workflows/2 lua-5.4') } },
+      inputs: { recipient: chatId }, budget: { maxLaunches: 1 },
       target: { executorId: client.executorId, projectPath: fixture.executionDirs.project, agentId: 'claude' },
     };
-    const preview = await post<WorkflowPreviewResponse>('/preview', intent);
-    const { run } = await post<WorkflowRunResponse>('/runs', {
-      ...intent, previewDigest: preview.previewDigest, confirmBypass: false, requestId: crypto.randomUUID(),
-    });
+    const run = await startWorkflowWithoutBypass(client, intent);
     const paused = await waitForRunDetail(fixture, run.runId, detail => detail.pending.length === 1 || detail.run.status === 'needs-attention');
     expect(paused.budget.launchesUsed).toBe(1);
     const operation = paused.trace.find(item => item.actionId === 'workspace:schedule');

@@ -9,7 +9,7 @@ import type {
 import { withChromiumFixture } from '../../support/chromium-fixture.js';
 import { withTimeout } from '../../support/deferred.js';
 import type { IntegrationFixture } from '../../support/integration-fixture.js';
-import { expectServedWebBuild, runSurface } from '../../support/workflow-browser.js';
+import { dismissWorkflowSetup, expectServedWebBuild, runSurface } from '../../support/workflow-browser.js';
 import { waitForRunDetail } from '../../support/workflow-runs.js';
 
 const BASE = '/api/v1/workflows';
@@ -35,8 +35,7 @@ async function setup(page: Page, fixture: IntegrationFixture): Promise<WorkflowD
   await expectServedWebBuild(fixture.garcon.baseUrl);
   await page.setViewportSize({ width: 1800, height: 1000 });
   await page.goto(fixture.garcon.baseUrl);
-  const setupDialog = page.getByRole('dialog', { name: 'Setup' });
-  if (await setupDialog.isVisible()) await setupDialog.getByRole('button', { name: 'Close', exact: true }).last().click();
+  await dismissWorkflowSetup(page);
   return definition;
 }
 

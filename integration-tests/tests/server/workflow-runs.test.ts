@@ -2,19 +2,18 @@ import { expect, test } from 'bun:test';
 import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type {
-  WorkflowBudgetPreviewRequest, WorkflowBundle, WorkflowDefinition, WorkflowExtendBudgetRequest, WorkflowFixture, WorkflowPreviewRequest, WorkflowPreviewResponse,
+  WorkflowBudgetPreviewRequest, WorkflowDefinition, WorkflowExtendBudgetRequest, WorkflowFixture, WorkflowPreviewRequest, WorkflowPreviewResponse,
   WorkflowRunResponse, WorkflowRunsResponse, WorkflowSimulateRequest,
   WorkflowSimulateResponse, WorkflowStartRequest, WorkflowValidateResponse,
 } from '../../../contract/workflow-types.js';
 import { withIntegrationFixture } from '../../support/integration-fixture.js';
 import { seedCurrentWorkspace } from '../../support/current-workspace.js';
-import { waitForRunDetail } from '../../support/workflow-runs.js';
+import { singleFileWorkflowBundle as bundle, waitForRunDetail } from '../../support/workflow-runs.js';
 import { rejectionOf } from '../../support/promise-assertions.js';
 import { claudeText } from '../../support/fake-claude-model.js';
 import { startScriptedClaudeTestEnvironment } from '../../support/scripted-claude.js';
 
 const base = '/api/v1/workflows';
-const bundle = (source: string): WorkflowBundle => ({ entry: 'main.lua', files: { 'main.lua': source } });
 const review = bundle(`
 local write = agent {id="write", prompt="Draft."}
 local fix = agent {id="fix", prompt="Revise.", fork_sources={"write","fix"}}

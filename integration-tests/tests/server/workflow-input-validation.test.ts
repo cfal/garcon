@@ -6,10 +6,9 @@ import type {
 } from '../../../contract/workflow-types.js';
 import { type IntegrationFixture, withIntegrationFixture } from '../../support/integration-fixture.js';
 import { rejectionOf } from '../../support/promise-assertions.js';
-import { waitForRunDetail } from '../../support/workflow-runs.js';
+import { singleFileWorkflowBundle as bundle, waitForRunDetail } from '../../support/workflow-runs.js';
 
 const api = '/api/v1/workflows';
-const bundle = (source: string): WorkflowBundle => ({ entry: 'main.lua', files: { 'main.lua': source } });
 
 function draft(fixture: IntegrationFixture, source: WorkflowBundle, inputs: WorkflowPreviewRequest['inputs']): WorkflowPreviewRequest {
   return {
