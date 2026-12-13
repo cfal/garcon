@@ -66,25 +66,22 @@ describe('LocalSettingsStore', () => {
 		}
 	});
 
-	it.each([undefined, null, 'false', 0])(
-		'defaults delegated trees to collapsed for %j',
-		(value) => {
-			localStorage.setItem(
-				LOCAL_STORAGE_KEYS.localSettings,
-				JSON.stringify({ collapseDelegatedChatsByDefault: value }),
-			);
-			const store = createLocalSettingsStore();
-			expect(store.collapseDelegatedChatsByDefault).toBe(true);
-			store.destroy();
-		},
-	);
-
-	it('remembers opting out of collapsed delegated trees', () => {
+	it.each([undefined, null, 'true', 1])('defaults delegated trees to expanded for %j', (value) => {
+		localStorage.setItem(
+			LOCAL_STORAGE_KEYS.localSettings,
+			JSON.stringify({ collapseDelegatedChatsByDefault: value }),
+		);
 		const store = createLocalSettingsStore();
-		expect(store.collapseDelegatedChatsByDefault).toBe(true);
+		expect(store.collapseDelegatedChatsByDefault).toBe(false);
+		store.destroy();
+	});
+
+	it('remembers opting into collapsed delegated trees', () => {
+		const store = createLocalSettingsStore();
+		expect(store.collapseDelegatedChatsByDefault).toBe(false);
 		store.toggle('collapseDelegatedChatsByDefault');
 		const restored = createLocalSettingsStore();
-		expect(restored.collapseDelegatedChatsByDefault).toBe(false);
+		expect(restored.collapseDelegatedChatsByDefault).toBe(true);
 		store.destroy();
 		restored.destroy();
 	});
@@ -98,7 +95,7 @@ describe('LocalSettingsStore', () => {
 		store.set('chatListDock', 'right');
 		store.setSidebarDisplay({
 			...draft,
-			sidebarSeparateArchivedBranches: true,
+			sidebarSeparateArchivedBranches: false,
 			sidebarHideIdleDelegatedChats: false,
 			sidebarIdleDelegateVisibility: 'never',
 			sidebarGroupingFields: [
@@ -114,7 +111,7 @@ describe('LocalSettingsStore', () => {
 		expect(restored.snapshot()).toMatchObject({
 			sidebarSortMode: 'manual',
 			sidebarNestDelegatedChats: false,
-			sidebarSeparateArchivedBranches: true,
+			sidebarSeparateArchivedBranches: false,
 			sidebarHideIdleDelegatedChats: false,
 			sidebarIdleDelegateVisibility: 'never',
 			chatListDock: 'right',
@@ -133,19 +130,23 @@ describe('LocalSettingsStore', () => {
 		restored.destroy();
 	});
 
-	it.each([undefined, null, 'true', 1, {}, false])(
-		'defaults archive separation off for %j',
-		(value) => {
-			localStorage.setItem(
-				LOCAL_STORAGE_KEYS.localSettings,
-				JSON.stringify({ sidebarSeparateArchivedBranches: value }),
-			);
-			const store = createLocalSettingsStore();
-			expect(store.sidebarSeparateArchivedBranches).toBe(false);
-			expect(DEFAULT_SIDEBAR_DISPLAY_OPTIONS.separateArchivedBranches).toBe(false);
-			store.destroy();
-		},
-	);
+	it.each([
+		[undefined, true],
+		[null, true],
+		['false', true],
+		[0, true],
+		[{}, true],
+		[false, false],
+	])('restores archive separation from %j as %s', (value, expected) => {
+		localStorage.setItem(
+			LOCAL_STORAGE_KEYS.localSettings,
+			JSON.stringify({ sidebarSeparateArchivedBranches: value }),
+		);
+		const store = createLocalSettingsStore();
+		expect(store.sidebarSeparateArchivedBranches).toBe(expected);
+		expect(DEFAULT_SIDEBAR_DISPLAY_OPTIONS.separateArchivedBranches).toBe(true);
+		store.destroy();
+	});
 
 	it.each([
 		[undefined, true],
