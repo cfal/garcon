@@ -149,9 +149,8 @@ fn reported_errors_with_a_status_answer_as_the_unknown_error_policy_does_with_th
         ),
         (
             || {
-                std::fs::read("/nonexistent-garcon-status-hint-fixture")
-                    .unwrap_err()
-                    .into()
+                let root = tempfile::tempdir().unwrap();
+                std::fs::read(root.path().join("missing")).unwrap_err().into()
             },
             StatusCode::BAD_REQUEST,
             StatusCode::BAD_REQUEST,
