@@ -38,7 +38,7 @@
 <Markdown
 	source={content}
 	fileLinkBasePath={fileLinkBasePath ?? undefined}
-	onLinkNavigate={handleLinkNavigate}
+	onLinkNavigate={onFileOpen ? handleLinkNavigate : undefined}
 	{resolveImageFile}
 	{resolveChatReference}
 	chatReferencePolicy="explicit"

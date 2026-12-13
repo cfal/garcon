@@ -13,35 +13,32 @@ const SCHEME_RE = /^[a-z][a-z0-9+-]*:/i;
 const PROTOCOL_RELATIVE_RE = /^\/\//;
 const ABSOLUTE_UNIX_RE = /^\//;
 const DRIVE_LETTER_RE = /^[A-Za-z]:[/\\]/;
+const HREF_PARTS_RE = /^([^?#]*)(\?[^#]*)?(#.*)?$/s;
+const LINE_ANCHOR_RE = /^#L(\d+)(?:-L\d+)?$/;
+const LINE_COLUMN_SUFFIX_RE = /(?::(?:\d|%3\d)+){1,2}$/;
 
-function extractLineInfo(path: string): { cleanPath: string; line?: number; col?: number } {
-	const hashMatch = path.match(/#L(\d+)(?:-L\d+)?$/);
-	if (hashMatch) {
-		return {
-			cleanPath: path.slice(0, path.indexOf('#')),
-			line: parseInt(hashMatch[1], 10),
-		};
-	}
-
-	const colonMatch = path.match(/:(\d+)(?::(\d+))?$/);
-	if (colonMatch) {
-		return {
-			cleanPath: path.slice(0, path.indexOf(colonMatch[0])),
-			line: parseInt(colonMatch[1], 10),
-			col: colonMatch[2] ? parseInt(colonMatch[2], 10) : undefined,
-		};
-	}
-
-	return { cleanPath: path };
+export function splitFileHref(href: string) {
+	const [, path, query = '', fragment = ''] = HREF_PARTS_RE.exec(href)!;
+	return { path, query, fragment };
 }
 
-function stripQueryAndHash(href: string): string {
-	const queryIdx = href.indexOf('?');
-	const hashIdx = href.indexOf('#');
-	let end = href.length;
-	if (queryIdx !== -1) end = Math.min(end, queryIdx);
-	if (hashIdx !== -1) end = Math.min(end, hashIdx);
-	return href.slice(0, end);
+function decodeFileHref(href: string): { path: string; line?: number; col?: number } {
+	const { path, query, fragment } = splitFileHref(href);
+	if (query || fragment) {
+		if (query) decodeURIComponent(query);
+		const anchor = LINE_ANCHOR_RE.exec(decodeURIComponent(fragment));
+		return { path: decodeURIComponent(path), line: anchor ? Number(anchor[1]) : undefined };
+	}
+
+	const position = LINE_COLUMN_SUFFIX_RE.exec(path);
+	if (!position) return { path: decodeURIComponent(path) };
+
+	const [, line, col] = decodeURIComponent(position[0]).split(':');
+	return {
+		path: decodeURIComponent(path.slice(0, position.index)),
+		line: Number(line),
+		col: col ? Number(col) : undefined,
+	};
 }
 
 function normalizePath(raw: string): string {
@@ -61,6 +58,7 @@ function normalizePath(raw: string): string {
 function stripBasePath(absolutePath: string, basePath: string): string | null {
 	const normalizedAbsolutePath = absolutePath.replace(/\\/g, '/');
 	let prefix = basePath.replace(/\\/g, '/');
+	if (DRIVE_LETTER_RE.test(prefix) && normalizedAbsolutePath.startsWith('/')) prefix = `/${prefix}`;
 	if (!prefix.endsWith('/')) prefix += '/';
 	if (normalizedAbsolutePath.startsWith(prefix)) {
 		return normalizedAbsolutePath.slice(prefix.length);
@@ -96,9 +94,9 @@ export function parseFileLink(
 
 	if (SCHEME_RE.test(href) && !DRIVE_LETTER_RE.test(href)) return ignored(href);
 
-	let decoded: string;
+	let decoded;
 	try {
-		decoded = decodeURIComponent(href);
+		decoded = decodeFileHref(href);
 	} catch {
 		if (PROTOCOL_RELATIVE_RE.test(href) && !matchesUncBasePath(href, options?.projectBasePath)) {
 			return ignored(href);
@@ -108,26 +106,20 @@ export function parseFileLink(
 		}
 		return ignored(href);
 	}
-	if (SCHEME_RE.test(decoded) && !DRIVE_LETTER_RE.test(decoded)) return ignored(href);
-	if (
-		PROTOCOL_RELATIVE_RE.test(decoded) &&
-		!matchesUncBasePath(decoded, options?.projectBasePath)
-	) {
+	const { path, line, col } = decoded;
+	if (SCHEME_RE.test(path) && !DRIVE_LETTER_RE.test(path)) return ignored(href);
+	if (PROTOCOL_RELATIVE_RE.test(path) && !matchesUncBasePath(path, options?.projectBasePath)) {
 		return ignored(href);
 	}
 
-	const { cleanPath: afterLineExtract, line, col } = extractLineInfo(decoded);
-
-	const pathOnly = stripQueryAndHash(afterLineExtract);
-
-	const isAbsolute = ABSOLUTE_UNIX_RE.test(pathOnly) || DRIVE_LETTER_RE.test(pathOnly);
-	let relativePath = pathOnly;
+	const isAbsolute = ABSOLUTE_UNIX_RE.test(path) || DRIVE_LETTER_RE.test(path);
+	let relativePath = path;
 
 	if (isAbsolute) {
 		const basePath = options?.projectBasePath;
 		if (!basePath) return { ...ignored(href), blockedReason: 'root-unavailable' };
 
-		const relative = stripBasePath(pathOnly, basePath);
+		const relative = stripBasePath(path, basePath);
 		if (relative === null) return { ...ignored(href), blockedReason: 'outside-root' };
 		relativePath = relative;
 	}
