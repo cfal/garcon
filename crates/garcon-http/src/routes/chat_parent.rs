@@ -8,7 +8,8 @@ use crate::{
     compose_routes::RouteMap,
     http_route::route_error,
     http_route_types::Route,
-    json_route::{InvalidRequestBody, json_response, read_json_request, unknown_error_response},
+    json_route::{InvalidRequestBody, json_response, read_json_request},
+    route_error::RouteError,
 };
 
 pub fn create_chat_parent_routes(service: Rc<ChatParentMutationService>) -> RouteMap<Route> {
@@ -40,7 +41,7 @@ pub fn create_chat_parent_routes(service: Rc<ChatParentMutationService>) -> Rout
                 .workspace_write(async move {
                     match service.set(input).await {
                         Ok(value) => Ok(json_response(StatusCode::OK, &value)?),
-                        Err(error) => unknown_error_response(error.as_ref()),
+                        Err(error) => RouteError::reported(error).into_response(),
                     }
                 })
                 .await
