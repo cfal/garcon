@@ -1,26 +1,34 @@
-use garcon_js::{is_safe_integer, trim};
-use serde::Serialize;
+use garcon_js::trim;
+use serde::{Deserialize, Deserializer, Serialize, de};
 use serde_json::Value;
 
 use crate::chat_id::ChatId;
 use crate::cli_presentation::{
-    CliBodyDisclosure, CliPresentation, CliRowFormat, is_cli_body_disclosure, is_cli_presentation,
-    is_cli_row_format,
+    CliBodyDisclosure, CliPresentation, CliRowFormat, deserialize_row_presentation,
+    is_cli_body_disclosure, is_cli_presentation, is_cli_row_format,
 };
 use crate::command_request_validation::{
     CommandRequestValidationError, request_record, required_chat_id,
     required_command_correlation_id, required_string,
 };
+use crate::js_safe_u64::JsSafeU64;
 
 pub const CHAT_ROW_CONTENT_MAX_BYTES: usize = 64 * 1024;
 pub const CHAT_ROW_TITLE_MAX_CODE_POINTS: usize = 120;
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ChatRowTargetResponse {
     pub success: bool,
     pub chat_id: String,
+    #[serde(deserialize_with = "nonempty_string")]
     pub transcript_view_id: String,
+}
+
+impl ChatRowTargetResponse {
+    pub fn is_confirmation(&self) -> bool {
+        self.success && !self.chat_id.is_empty()
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -38,7 +46,7 @@ pub struct AddChatRowRequest {
     pub content: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AddChatRowResponse {
     pub success: bool,
@@ -47,21 +55,34 @@ pub struct AddChatRowResponse {
     pub client_message_id: String,
     pub chat_id: String,
     pub transcript_view_id: String,
+    #[serde(deserialize_with = "positive_ordinal")]
     pub ordinal: u64,
+    #[serde(deserialize_with = "deserialize_row_presentation")]
     pub presentation: CliPresentation,
     pub format: CliRowFormat,
     pub disclosure: CliBodyDisclosure,
     pub status: AddChatRowStatus,
+    #[serde(deserialize_with = "nonempty_string")]
     pub timestamp: String,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+impl AddChatRowResponse {
+    pub fn is_confirmation(&self) -> bool {
+        self.success
+            && !self.client_request_id.is_empty()
+            && !self.client_message_id.is_empty()
+            && !self.chat_id.is_empty()
+            && !self.transcript_view_id.is_empty()
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum ChatRowCommandType {
     ChatRowAdd,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum AddChatRowStatus {
     Appended,
@@ -143,62 +164,20 @@ pub fn parse_add_chat_row_request(
     })
 }
 
-fn nonempty_string(value: &Value) -> Option<String> {
-    value
-        .as_str()
-        .filter(|value| !value.is_empty())
-        .map(str::to_owned)
+fn nonempty_string<'de, D: Deserializer<'de>>(deserializer: D) -> Result<String, D::Error> {
+    let text = String::deserialize(deserializer)?;
+    if text.is_empty() {
+        return Err(de::Error::custom("expected a nonempty string"));
+    }
+    Ok(text)
 }
 
-pub fn parse_chat_row_target_response(value: &Value) -> Option<ChatRowTargetResponse> {
-    let raw = value.as_object()?;
-    if raw.get("success")?.as_bool() != Some(true) {
-        return None;
+fn positive_ordinal<'de, D: Deserializer<'de>>(deserializer: D) -> Result<u64, D::Error> {
+    let value = JsSafeU64::deserialize(deserializer)?.get();
+    if value == 0 {
+        return Err(de::Error::custom("expected a positive ordinal"));
     }
-    Some(ChatRowTargetResponse {
-        success: true,
-        chat_id: nonempty_string(raw.get("chatId")?)?,
-        transcript_view_id: nonempty_string(raw.get("transcriptViewId")?)?,
-    })
-}
-
-pub fn parse_add_chat_row_response(value: &Value) -> Option<AddChatRowResponse> {
-    let raw = value.as_object()?;
-    if raw.get("success")?.as_bool() != Some(true)
-        || raw.get("commandType")?.as_str()? != "chat-row-add"
-    {
-        return None;
-    }
-    let client_request_id = nonempty_string(raw.get("clientRequestId")?)?;
-    let client_message_id = nonempty_string(raw.get("clientMessageId")?)?;
-    let chat_id = nonempty_string(raw.get("chatId")?)?;
-    let transcript_view_id = nonempty_string(raw.get("transcriptViewId")?)?;
-    let ordinal = raw.get("ordinal")?.as_f64()?;
-    if !is_safe_integer(ordinal) || ordinal < 1.0 {
-        return None;
-    }
-    let presentation = is_cli_presentation(raw.get("presentation")?)?;
-    let format = is_cli_row_format(raw.get("format")?)?;
-    let disclosure = is_cli_body_disclosure(raw.get("disclosure")?)?;
-    let status = match raw.get("status")?.as_str()? {
-        "appended" => AddChatRowStatus::Appended,
-        "duplicate" => AddChatRowStatus::Duplicate,
-        _ => return None,
-    };
-    Some(AddChatRowResponse {
-        success: true,
-        command_type: ChatRowCommandType::ChatRowAdd,
-        client_request_id,
-        client_message_id,
-        chat_id,
-        transcript_view_id,
-        ordinal: ordinal as u64,
-        presentation,
-        format,
-        disclosure,
-        status,
-        timestamp: nonempty_string(raw.get("timestamp")?)?,
-    })
+    Ok(value)
 }
 
 #[cfg(test)]
@@ -344,14 +323,16 @@ mod tests {
     fn parses_target_and_mutation_responses_strictly() {
         let mut target =
             json!({"success":true,"chatId":"1787000000000000","transcriptViewId":"view-1"});
-        assert_eq!(json!(parse_chat_row_target_response(&target)), target);
-        target["chatId"] = json!("");
-        assert_eq!(parse_chat_row_target_response(&target), None);
+        let decoded: ChatRowTargetResponse = serde_json::from_value(target.clone()).unwrap();
+        assert_eq!(json!(decoded), target);
+        target["transcriptViewId"] = json!("");
+        assert!(serde_json::from_value::<ChatRowTargetResponse>(target).is_err());
         let response = json!({"success":true,"commandType":"chat-row-add","clientRequestId":"request-1",
             "clientMessageId":"message-1","chatId":"1787000000000000","transcriptViewId":"view-1",
             "ordinal":7,"presentation":{"style":"info"},"format":"markdown","disclosure":"collapsed",
             "status":"duplicate","timestamp":"2026-08-18T00:00:00.000Z"});
-        assert_eq!(json!(parse_add_chat_row_response(&response)), response);
+        let decoded: AddChatRowResponse = serde_json::from_value(response.clone()).unwrap();
+        assert_eq!(json!(decoded), response);
         for (key, bad) in [
             ("ordinal", json!(0)),
             ("ordinal", json!(9_007_199_254_740_992_u64)),
@@ -360,7 +341,7 @@ mod tests {
         ] {
             let mut invalid = response.clone();
             invalid[key] = bad;
-            assert_eq!(parse_add_chat_row_response(&invalid), None);
+            assert!(serde_json::from_value::<AddChatRowResponse>(invalid).is_err());
         }
     }
 }

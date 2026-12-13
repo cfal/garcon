@@ -47,4 +47,5 @@ mod transcript_projection;
 mod transcript_seed_projection;
 mod transcript_seed_receipts;
 mod transcript_seed_rendering;
+mod typed_responses;
 mod usage;

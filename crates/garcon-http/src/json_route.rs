@@ -7,6 +7,7 @@ use garcon_base::{
     http_error::{json_error, json_error_from_unknown},
     log::{Logger, create_logger},
 };
+use garcon_contract::strict_json;
 use garcon_interface::resources::ExecutorResult;
 use garcon_js::json::drop_value;
 use http::header::{CONTENT_TYPE, HeaderValue};
@@ -19,10 +20,6 @@ use super::http_route::route_error;
 use super::http_route_types::{
     LoggedRouteFailure, RouteResponse, RouteResult, WorkspaceWriteFence,
 };
-use request_value::RequestValue;
-
-mod request_value;
-
 const DEEP_REQUEST_DEPTH: usize = 128;
 const DEEP_REQUEST_STACK_BYTES: usize = 16 * 1024 * 1024;
 
@@ -88,7 +85,7 @@ pub(crate) fn deserialize_request<T: DeserializeOwned>(
     body: &Value,
     code: &'static str,
 ) -> Result<T, InvalidRequestBody> {
-    let read = || T::deserialize(RequestValue::root(body));
+    let read = || strict_json::decode(body);
     let result = if nests_deeper_than(body, DEEP_REQUEST_DEPTH) {
         stacker::grow(DEEP_REQUEST_STACK_BYTES, read)
     } else {
@@ -978,7 +975,7 @@ mod tests {
             let body = response.body().as_ref().unwrap();
             let body: Value = garcon_js::json::from_slice(body).unwrap();
             assert_eq!(body["errorCode"], "INTERNAL_ERROR", "{text}");
-            let read = T::deserialize(RequestValue::root(&parsed)).unwrap_err();
+            let read = strict_json::decode::<T>(&parsed).unwrap_err();
             assert!(read.is_unsupported_shape(), "{text}");
             assert_eq!(read.path(), path, "{text}");
         }

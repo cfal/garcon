@@ -175,15 +175,24 @@ pub struct SetChatArchivedRequest {
     pub is_archived: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct SetChatOrderStateResponse {
     pub success: bool,
+    #[serde(deserialize_with = "deserialize_order_chat_id")]
     pub chat_id: String,
     pub order_group: PersistedChatOrderGroup,
     pub is_pinned: bool,
     pub is_archived: bool,
     pub changed: bool,
+}
+
+impl SetChatOrderStateResponse {
+    pub fn is_confirmation(&self) -> bool {
+        self.success
+            && self.is_pinned == (self.order_group == PersistedChatOrderGroup::Pinned)
+            && self.is_archived == (self.order_group == PersistedChatOrderGroup::Archived)
+    }
 }
 
 fn has_only_keys(value: &Value, keys: &[&str]) -> bool {
@@ -197,12 +206,11 @@ fn nonempty_string(value: &Value) -> Option<String> {
     (!string.is_empty()).then(|| string.to_owned())
 }
 
-fn order_group(value: &Value) -> Option<PersistedChatOrderGroup> {
-    let name = value.as_str()?;
-    PERSISTED_CHAT_ORDER_GROUPS
-        .iter()
-        .copied()
-        .find(|group| group.as_str() == name)
+fn deserialize_order_chat_id<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<String, D::Error> {
+    crate::trimmed_string::NonEmptyTrimmedString::deserialize(deserializer)
+        .map(crate::trimmed_string::NonEmptyTrimmedString::into_string)
 }
 
 pub fn parse_reorder_chat_request(value: &Value) -> Option<ReorderChatRequest> {
@@ -272,40 +280,5 @@ pub fn parse_set_chat_archived_request(value: &Value) -> Option<SetChatArchivedR
     Some(SetChatArchivedRequest {
         chat_id,
         is_archived,
-    })
-}
-
-pub fn parse_set_chat_order_state_response(value: &Value) -> Option<SetChatOrderStateResponse> {
-    if !has_only_keys(
-        value,
-        &[
-            "success",
-            "chatId",
-            "orderGroup",
-            "isPinned",
-            "isArchived",
-            "changed",
-        ],
-    ) || value["success"] != true
-    {
-        return None;
-    }
-    let is_pinned = value["isPinned"].as_bool()?;
-    let is_archived = value["isArchived"].as_bool()?;
-    let changed = value["changed"].as_bool()?;
-    let chat_id = nonempty_string(&value["chatId"])?;
-    let order_group = order_group(&value["orderGroup"])?;
-    if is_pinned != (order_group == PersistedChatOrderGroup::Pinned)
-        || is_archived != (order_group == PersistedChatOrderGroup::Archived)
-    {
-        return None;
-    }
-    Some(SetChatOrderStateResponse {
-        success: true,
-        chat_id,
-        order_group,
-        is_pinned,
-        is_archived,
-        changed,
     })
 }

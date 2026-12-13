@@ -1,4 +1,7 @@
 use garcon_cases::{CaseError, replay, unknown};
+use garcon_contract::strict_json;
+use serde::Serialize;
+use serde::de::DeserializeOwned;
 use serde_json::Value;
 
 pub(crate) type Dispatcher = fn(&str, &[Value]) -> Result<Value, CaseError>;
@@ -27,4 +30,24 @@ pub(crate) fn typed<T>(
 ) -> Result<T, CaseError> {
     let value = unknown(function, args.first())?;
     parse(&value).ok_or_else(|| CaseError::unhandled(function))
+}
+
+pub(crate) fn decode_response<T: DeserializeOwned>(
+    _function: &str,
+    value: &Value,
+) -> Result<T, CaseError> {
+    strict_json::decode(value)
+        .map_err(|_| CaseError::new("Error", "the typed response does not decode"))
+}
+
+pub(crate) fn confirmed_response<T: DeserializeOwned + Serialize>(
+    function: &str,
+    value: &Value,
+    is_confirmation: fn(&T) -> bool,
+) -> Result<Value, CaseError> {
+    Ok(plain(
+        decode_response::<T>(function, value)
+            .ok()
+            .filter(is_confirmation),
+    ))
 }

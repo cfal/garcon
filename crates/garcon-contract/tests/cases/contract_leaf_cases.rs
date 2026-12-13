@@ -8,6 +8,8 @@ use garcon_contract::{
 use serde::{Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
 
+use crate::helpers::{confirmed_response, decode_response, plain};
+
 fn json_value(result: impl Serialize) -> Value {
     garcon_js::json::from_str(&serde_json::to_string(&result).unwrap()).unwrap()
 }
@@ -89,9 +91,15 @@ fn chat_parent_cases_match() {
             "parseSetChatParentRequest" => {
                 json_value(chat_parent_contracts::parse_set_chat_parent_request(&value))
             }
-            "parseSetChatParentResponse" => json_value(
-                chat_parent_contracts::parse_set_chat_parent_response(&value),
-            ),
+            "parseSetChatParentResponse" => {
+                json_value(
+                    garcon_contract::strict_json::decode::<
+                        chat_parent_contracts::SetChatParentResponse,
+                    >(value.as_ref())
+                    .ok()
+                    .filter(chat_parent_contracts::SetChatParentResponse::is_confirmation),
+                )
+            }
             _ => return Err(CaseError::unhandled(function)),
         })
     });
@@ -101,12 +109,16 @@ fn chat_parent_cases_match() {
 fn chat_tags_cases_match() {
     run("chat-tags-contracts", |function, args| {
         let value = unknown(function, args.first())?;
-        Ok(match function {
+        match function {
             "parseSetChatTagsResponse" => {
-                json_value(chat_tags_contracts::parse_set_chat_tags_response(&value))
+                confirmed_response::<chat_tags_contracts::SetChatTagsResponse>(
+                    function,
+                    &value,
+                    chat_tags_contracts::SetChatTagsResponse::is_confirmation,
+                )
             }
-            _ => return Err(CaseError::unhandled(function)),
-        })
+            _ => Err(CaseError::unhandled(function)),
+        }
     });
 }
 
@@ -115,9 +127,8 @@ fn native_session_lookup_cases_match() {
     use native_session_lookup::*;
     run("native-session-lookup", |function, args| {
         let value = unknown(function, args.first())?;
-        let error = |error: NativeSessionLookupValidationError| match error {
-            NativeSessionLookupValidationError::ChatId(error) => invalid_chat_id(error),
-            _ => CaseError::new("NativeSessionLookupValidationError", error.to_string()),
+        let error = |error: NativeSessionLookupValidationError| {
+            CaseError::new("NativeSessionLookupValidationError", error.to_string())
         };
         match function {
             "parseNativeSessionId" => parse_native_session_id(&value)
@@ -126,9 +137,9 @@ fn native_session_lookup_cases_match() {
             "parseNativeSessionLookupRequest" => parse_native_session_lookup_request(&value)
                 .map(json_value)
                 .map_err(error),
-            "parseNativeSessionLookupResponse" => parse_native_session_lookup_response(&value)
-                .map(json_value)
-                .map_err(error),
+            "parseNativeSessionLookupResponse" => Ok(plain(
+                decode_response::<NativeSessionLookupResponse>(function, &value).ok(),
+            )),
             "new NativeSessionLookupValidationError" => {
                 let error =
                     NativeSessionLookupValidationError::new(required_text(function, args.first())?);

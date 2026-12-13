@@ -1,7 +1,7 @@
 use garcon_contract::{
     chat_filter_query::parse_chat_search,
     chat_order_sort::{ChatOrderSortKey, compare_chat_order_newest_first},
-    chat_search::{ChatSearchResult, parse_transcript_search_status_response},
+    chat_search::ChatSearchResult,
 };
 use http::Request;
 use tokio::{sync::Notify, time::timeout};
@@ -572,7 +572,8 @@ async fn returns_the_stable_disabled_snapshot_when_search_is_not_configured() {
         "queryStats":{"served":0,"timedOut":0,"rejectedBusy":0,"p50Ms":0,"p95Ms":0,"maxMs":0,
             "admissionP50Ms":0,"admissionP95Ms":0,"admissionMaxMs":0,"totalP50Ms":0,"totalP95Ms":0,"totalMaxMs":0}})
     );
-    parse_transcript_search_status_response(&body).unwrap();
+    let decoded: TranscriptSearchStatusResponse = serde_json::from_value(body).unwrap();
+    assert_eq!(decoded.status.phase, TranscriptSearchPhase::Disabled);
 }
 
 #[tokio::test]
