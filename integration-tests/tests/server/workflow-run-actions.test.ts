@@ -352,6 +352,66 @@ end }`);
   }, fixtureOptions);
 }, 120_000);
 
+test('run detail pages account for UTF-8 bytes without skipping or duplicating operations', async () => {
+  await withIntegrationFixture('workflow-run-detail-utf8', async fixture => {
+    const operator = new Operator(fixture);
+    const definition = await operator.publish('UTF-8 run detail', `
+local record = shell { id = "record", script = [[printf '%s\\n' "$GARCON_WORKFLOW_INPUT_JSON" >> effects.log; printf recorded]] }
+local gate = user_decision { id = "gate", prompt = "Finish?", choices = { { id = "finish" } } }
+return workflow { name = "UTF-8 run detail", run = function()
+  record:run({ label = "initial" })
+  gate:ask({})
+end }`);
+    const { runId } = await operator.launch(definition, {}, 1);
+    const initial = await operator.detail(runId, d => d.run.status === 'awaiting-decision' && d.pending.length === 1);
+    const [record] = only(initial, 'record');
+    expect(record.status).toBe('completed');
+
+    const additional = 36;
+    const payload = '\u754c'.repeat(80_000);
+    for (let index = 0; index < additional; index++) {
+      const { run } = await operator.post<WorkflowRunResponse>('/runs/operations', {
+        ...command(crypto.randomUUID(), runId), causeOperationId: record.id, actionId: 'record',
+        data: { index, payload },
+      } satisfies WorkflowAddOperationRequest);
+      expect(run.runId).toBe(runId);
+    }
+    const { run: stopped } = await operator.post<WorkflowRunResponse>('/runs/stop', command(crypto.randomUUID(), runId));
+    expect(stopped.status).toBe('stopped');
+
+    const seen = new Set<string>();
+    const trace: WorkflowTraceOperation[] = [];
+    const expectedCount = initial.trace.length + additional;
+    let cursor: string | undefined;
+    let pages = 0;
+    do {
+      expect(++pages).toBeLessThanOrEqual(expectedCount);
+      const query = new URLSearchParams({ runId });
+      if (cursor !== undefined) query.set('cursor', cursor);
+      const page = await fixture.client.get<WorkflowRunDetail>(`${base}/runs/detail?${query}`);
+      expect(page.run).toMatchObject({ runId, status: 'stopped', journalVersion: stopped.journalVersion });
+      expect(page.budget).toEqual({ maxLaunches: 1, launchesUsed: 1 });
+      expect(page.trace.length).toBeGreaterThan(0);
+      for (const operation of page.trace) {
+        expect(seen.has(operation.id)).toBe(false);
+        seen.add(operation.id);
+        trace.push(operation);
+      }
+      cursor = page.nextCursor;
+    } while (cursor !== undefined);
+
+    expect(pages).toBeGreaterThan(1);
+    expect(trace).toHaveLength(expectedCount);
+    expect(trace.slice(0, initial.trace.length).map(op => op.id)).toEqual(initial.trace.map(op => op.id));
+    for (const [index, operation] of trace.slice(initial.trace.length).entries()) {
+      expect(operation).toMatchObject({ actionId: 'record', kind: 'shell', attempts: [] });
+      expect(operation.data.index).toBe(index);
+      expect(operation.data.payload === payload).toBe(true);
+    }
+    expect(await operator.effects('effects.log')).toEqual([{ label: 'initial' }]);
+  }, fixtureOptions);
+}, 120_000);
+
 test('Stop at a pending decision fences further work and Archive moves only that run out of the default list', async () => {
   await withIntegrationFixture('workflow-run-stop-archive', async fixture => {
     const operator = new Operator(fixture);
