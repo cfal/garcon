@@ -7,7 +7,7 @@ import { checkScreen, chooseSimulator, findSimulatorApp, validateSimulatorApp } 
 const root = resolve(import.meta.dir, '..');
 const app = findSimulatorApp(root);
 await validateSimulatorApp(app, root);
-const identifier = 'com.garconcloud.app';
+const identifier = 'com.garconcloud.garcon';
 const artifacts = resolve(root, 'artifacts');
 await mkdir(artifacts, { recursive: true });
 const log = [];

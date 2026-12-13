@@ -1,3 +1,4 @@
+import { marketingIcon, syncIconCatalog } from './ios-app.js';
 import { PNG } from 'pngjs';
 import { tmpdir } from 'node:os';
 import { cp, mkdir, mkdtemp, readdir, rm } from 'node:fs/promises';
@@ -32,12 +33,11 @@ try {
   const render = Bun.spawn(['bun', 'run', 'tauri', 'icon', square, '--output', generated], { cwd: root });
   if (await render.exited !== 0) throw new Error('Carbon icon generation failed');
   const directory = resolve(generated, 'ios');
-  const files = await readdir(directory);
-  const marketing = 'AppIcon-512@2x.png';
-  if (!files.includes(marketing)) throw new Error('Missing marketing icon');
-  for (const name of files.filter(name => name.endsWith('.png'))) {
+  const files = (await readdir(directory)).filter(name => name.endsWith('.png'));
+  if (!files.includes(marketingIcon)) throw new Error('Missing marketing icon');
+  for (const name of files) {
     const pixels = PNG.sync.read(Buffer.from(await Bun.file(resolve(directory, name)).arrayBuffer()));
-    if (name === marketing && (pixels.width !== 1024 || pixels.height !== 1024 || pixels.data[0] > 50)) {
+    if (name === marketingIcon && (pixels.width !== 1024 || pixels.height !== 1024 || pixels.data[0] > 50)) {
       throw new Error('Expected full-bleed 1024px Carbon icon');
     }
     if (pixels.data.some((value, i) => i % 4 === 3 && value !== 255)) throw new Error('Transparent iOS icon');
@@ -45,6 +45,7 @@ try {
     if (rgb[25] !== 2) throw new Error('Expected RGB icon without alpha');
     await Bun.write(resolve(root, 'src-tauri/icons/ios', name), rgb);
   }
+  syncIconCatalog(root, files);
 } finally {
   await rm(temp, { recursive: true, force: true });
 }

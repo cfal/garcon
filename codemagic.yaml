@@ -7,7 +7,7 @@ workflows:
       xcode: '27.2'
       groups: [garcon_ios_signing]
       vars:
-        BUNDLE_ID: com.garconcloud.app
+        BUNDLE_ID: com.garconcloud.garcon
         CARGO_BUILD_JOBS: '1'
     scripts:
       - name: Verify approved checkout and release inputs

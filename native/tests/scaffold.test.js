@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { Window } from 'happy-dom';
 
 const read = path => readFileSync(new URL(path, import.meta.url), 'utf8');
@@ -32,7 +32,7 @@ test('Apple HTTP allowance is limited to WebView content', async () => {
 
 test('only the bundled launcher receives narrowly enumerated native permissions', () => {
   const capability = JSON.parse(read('../src-tauri/capabilities/launcher.json'));
-  expect(JSON.parse(read('../src-tauri/tauri.ios.conf.json'))).toEqual({ identifier: 'com.garconcloud.app' });
+  expect(existsSync(new URL('../src-tauri/tauri.ios.conf.json', import.meta.url))).toBe(false);
   expect(config.identifier).toBe('com.garconcloud.garcon');
   expect(config.version).toBe('../../package.json');
   expect(config.build.frontendDist).toBe('../dist');

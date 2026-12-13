@@ -13,7 +13,7 @@ test('only manual protected uploads with explicit absolute artifacts', () => {
   expect(workflow.instance_type).toBe('mac_mini_m2');
   expect(workflow.max_build_duration).toBe(60);
   expect(workflow.environment).toEqual({ xcode: '27.2', groups: ['garcon_ios_signing'], vars: {
-    BUNDLE_ID: 'com.garconcloud.app', CARGO_BUILD_JOBS: '1',
+    BUNDLE_ID: 'com.garconcloud.garcon', CARGO_BUILD_JOBS: '1',
   } });
   expect(workflow.artifacts).toEqual(['*.ipa', '*.dSYM.zip', 'receipt.json'].map(name => '$CM_BUILD_DIR/native/artifacts/ios-release/' + name));
   expect(workflow.publishing.app_store_connect.submit_to_testflight).toBe(false);
@@ -31,29 +31,43 @@ test('only manual protected uploads with explicit absolute artifacts', () => {
   for (const token of ['--strict-match-identifier', 'IOS_APP_STORE', 'manageAppVersionAndBuildNumber":false', '--archive-only --config', 'bundleVersion', 'xcodebuild -exportArchive', 'shopt -s nullglob']) expect(archive).toContain(token);
 });
 
+test('Bash guards explicitly abort on failed assertions', () => {
+  for (const script of ['ios-preflight.sh', 'ios-prepare.sh']) {
+    const checks = read('native/scripts/' + script).split('\n').filter(line => line.includes('[['));
+    expect(checks.length).toBeGreaterThan(0);
+    for (const line of checks) expect(line.trim()).toMatch(/^if \[\[|\]\] \|\| exit 1$/);
+  }
+});
+
 test.skipIf(process.platform === 'win32')('release preflight fails closed without exposing inputs', () => {
   const sha = Bun.spawnSync(['git', 'rev-parse', 'HEAD'], { cwd: root }).stdout.toString().trim();
   const keys = ['APPLE_DEVELOPMENT_TEAM', 'APP_STORE_CONNECT_PRIVATE_KEY', 'CERTIFICATE_PRIVATE_KEY', 'APP_STORE_CONNECT_KEY_IDENTIFIER', 'APP_STORE_CONNECT_ISSUER_ID'];
   const env = { PATH: process.env.PATH, CM_BRANCH: 'main', CM_COMMIT: sha, APPROVED_SHA: sha,
-    BUNDLE_ID: 'com.garconcloud.app', PROJECT_BUILD_NUMBER: '7', ...Object.fromEntries(keys.map(k => [k, 'synthetic'])) };
+    BUNDLE_ID: 'com.garconcloud.garcon', PROJECT_BUILD_NUMBER: '7', ...Object.fromEntries(keys.map(k => [k, 'synthetic'])) };
   const run = patch => {
-    const result = Bun.spawnSync(['bash', 'native/scripts/ios-preflight.sh'], { cwd: root, env: { ...env, ...patch } });
+    const inputs = { ...env, ...patch };
+    for (const key of Object.keys(inputs)) if (inputs[key] === undefined) delete inputs[key];
+    const result = Bun.spawnSync(['bash', 'native/scripts/ios-preflight.sh'], { cwd: root, env: inputs });
     expect(result.stdout.toString() + result.stderr.toString()).not.toContain('synthetic');
     return result.exitCode;
   };
   expect(run({})).toBe(0);
+  for (const key of Object.keys(env).filter(key => key !== 'PATH')) {
+    expect(run({ [key]: undefined })).toBe(1);
+    expect(run({ [key]: '' })).toBe(1);
+  }
   for (const patch of [{ CM_BRANCH: 'topic' }, { APPROVED_SHA: '0'.repeat(40) }, { CM_COMMIT: 'bad' }, { BUNDLE_ID: 'other' },
-    ...['0', '-1', 'nan', '1.5'].map(PROJECT_BUILD_NUMBER => ({ PROJECT_BUILD_NUMBER })), ...keys.map(k => ({ [k]: '' }))]) expect(run(patch)).not.toBe(0);
-});
+    ...['0', '-1', 'nan', '1.5'].map(PROJECT_BUILD_NUMBER => ({ PROJECT_BUILD_NUMBER }))]) expect(run(patch)).toBe(1);
+}, 30000);
 
 test('export and signed identity require an unexpired distribution profile', () => {
   const team = 'TEST';
-  const options = { method: 'app-store', teamID: team, manageAppVersionAndBuildNumber: false, provisioningProfiles: { 'com.garconcloud.app': 'fixture' } };
+  const options = { method: 'app-store', teamID: team, manageAppVersionAndBuildNumber: false, provisioningProfiles: { 'com.garconcloud.garcon': 'fixture' } };
   checkOptions(options, team);
   for (const patch of [{ destination: 'upload' }, { method: 'enterprise' }, { teamID: 'wrong' }, { testFlightInternalTestingOnly: true }, { manageAppVersionAndBuildNumber: true }]) {
     expect(() => checkOptions({ ...options, ...patch }, team)).toThrow();
   }
-  const signed = { 'application-identifier': 'TEST.com.garconcloud.app', 'com.apple.developer.team-identifier': team, 'beta-reports-active': true };
+  const signed = { 'application-identifier': 'TEST.com.garconcloud.garcon', 'com.apple.developer.team-identifier': team, 'beta-reports-active': true };
   const profile = { Entitlements: signed, TeamIdentifier: [team], ExpirationDate: '2099-01-01' };
   const identity = 'TeamIdentifier=TEST\nAuthority=Apple Distribution: Synthetic';
   checkSigning(team, signed, profile, identity);
@@ -85,7 +99,7 @@ test.skipIf(process.platform !== 'linux')('mock Mac gates reject old tools, stal
   const sha = '1'.repeat(40);
   const env = {
     PATH: cwd + ':/usr/bin:/bin', HOME: cwd, CM_BUILD_DIR: cwd, CM_BRANCH: 'main', CM_COMMIT: sha,
-    APPROVED_SHA: sha, BUNDLE_ID: 'com.garconcloud.app', PROJECT_BUILD_NUMBER: '9',
+    APPROVED_SHA: sha, BUNDLE_ID: 'com.garconcloud.garcon', PROJECT_BUILD_NUMBER: '9',
     APPLE_DEVELOPMENT_TEAM: 'TEST', APP_STORE_CONNECT_PRIVATE_KEY: 'synthetic',
     APP_STORE_CONNECT_KEY_IDENTIFIER: 'synthetic', APP_STORE_CONNECT_ISSUER_ID: 'synthetic',
     CERTIFICATE_PRIVATE_KEY: 'synthetic',
@@ -119,6 +133,8 @@ test.skipIf(process.platform !== 'linux')('mock Mac gates reject old tools, stal
 if [[ "$*" == *--archive-only* ]]; then mkdir -p native/src-tauri/gen/apple/build/test.xcarchive/Products/Applications/Garcon.app; fi`);
     expect(invoke(prepare, { XCODE: '26' })).not.toBe(0);
     expect(invoke(prepare, { SDK: '26.1' })).not.toBe(0);
+    expect(invoke(prepare, { SDK: 'invalid' })).toBe(1);
+    expect(invoke(prepare, { XCODE: 'unknown' })).toBe(1);
     expect(invoke(prepare, { RUST_VERSION: '1.99.0' })).not.toBe(0);
     expect(invoke(prepare)).toBe(0);
     expect(invoke(archive)).not.toBe(0);
@@ -129,11 +145,11 @@ if [[ "$*" == *--archive-only* ]]; then mkdir -p native/src-tauri/gen/apple/buil
     expect(invoke(verify)).not.toBe(0);
     mkdir(resolve(cwd, 'native/artifacts/ios-export'));
     writeFileSync(resolve(cwd, 'native/artifacts/ios-export/fixture.ipa'), 'fixture');
-    command('plutil', `echo '{"CFBundleIdentifier":"com.garconcloud.app","CFBundleExecutable":"Garcon","CFBundleVersion":"9","CFBundleShortVersionString":"${JSON.parse(read('package.json')).version}","UIDeviceFamily":[1,2],"MinimumOSVersion":"17.4","DTSDKName":"iphoneos27.2","CFBundleSupportedPlatforms":["iPhoneOS"]}'`);
+    command('plutil', `echo '{"CFBundleIdentifier":"com.garconcloud.garcon","CFBundleExecutable":"Garcon","CFBundleVersion":"9","CFBundleShortVersionString":"${JSON.parse(read('package.json')).version}","UIDeviceFamily":[1,2],"MinimumOSVersion":"17.4","DTSDKName":"iphoneos27.2","CFBundleSupportedPlatforms":["iPhoneOS"]}'`);
     command('lipo', 'echo arm64');
     command('dwarfdump', 'echo "UUID: 12345678-1234-1234-1234-123456789abc (arm64)"');
     command('ditto', 'if [[ "$1" == -x ]]; then mkdir -p "$4/Payload/Garcon.app"; else echo symbols > "$5"; fi');
-    const grants = { 'application-identifier': 'TEST.com.garconcloud.app', 'com.apple.developer.team-identifier': 'TEST', 'beta-reports-active': true };
+    const grants = { 'application-identifier': 'TEST.com.garconcloud.garcon', 'com.apple.developer.team-identifier': 'TEST', 'beta-reports-active': true };
     const dump = data => `python3 -c 'import json,plistlib,sys,datetime; p=json.loads(sys.argv[1]); p.update({"ExpirationDate":datetime.datetime(2099,1,1)} if "Entitlements" in p else {}); sys.stdout.buffer.write(plistlib.dumps(p))' '${JSON.stringify(data)}'`;
     command('security', dump({ Entitlements: grants, TeamIdentifier: ['TEST'] }));
     command('codesign', `case "$1" in

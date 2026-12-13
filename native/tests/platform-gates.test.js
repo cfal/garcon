@@ -119,7 +119,7 @@ test('APK manifests reject incomplete, rotated, or ambiguous signer identities',
 });
 
 test('iOS archive admission rejects device apps and stale versions', () => {
-  const valid = { CFBundleIdentifier: 'com.garconcloud.app', CFBundleShortVersionString: '0.3.4', CFBundleExecutable: 'Garcon', CFBundleSupportedPlatforms: ['iPhoneSimulator'] };
+  const valid = { CFBundleIdentifier: 'com.garconcloud.garcon', CFBundleShortVersionString: '0.3.4', CFBundleExecutable: 'Garcon', CFBundleSupportedPlatforms: ['iPhoneSimulator'] };
   validateSimulatorMetadata(valid, '0.3.4');
   for (const patch of [
     { CFBundleIdentifier: 'synthetic.other' }, { CFBundleShortVersionString: '0.0.0' },
@@ -226,11 +226,11 @@ test('mobile bridge preserves redirects and deep links and sends only fixed top-
 test('device gate requires matching arm64 iPhoneOS metadata and one fresh archive', async () => {
   const { validateDevice, sole } = await import('../scripts/ios-device.ts');
   const { version } = await Bun.file(resolve(root, '../package.json')).json();
-  const valid = { CFBundleIdentifier: 'com.garconcloud.app', CFBundleShortVersionString: version,
+  const valid = { CFBundleIdentifier: 'com.garconcloud.garcon', CFBundleShortVersionString: version,
     CFBundleExecutable: 'Garcon', CFBundleSupportedPlatforms: ['iPhoneOS'], MinimumOSVersion: '17.4',
     DTSDKName: 'iphoneos27.2', UIDeviceFamily: [1, 2] };
   validateDevice(valid, 'arm64', 'platform IOS');
-  for (const patch of [{ CFBundleIdentifier: 'com.garconcloud.garcon' }, { CFBundleShortVersionString: 'old' },
+  for (const patch of [{ CFBundleIdentifier: 'synthetic.other' }, { CFBundleShortVersionString: 'old' },
     { MinimumOSVersion: '17.3' }, { UIDeviceFamily: [1] }, { DTSDKName: 'iphoneos26.9' },
     { DTSDKName: 'iphonesimulator27.2' }, { CFBundleSupportedPlatforms: ['iPhoneSimulator'] }]) {
     expect(() => validateDevice({ ...valid, ...patch }, 'arm64', 'platform IOS')).toThrow();
@@ -245,22 +245,36 @@ test('device gate requires matching arm64 iPhoneOS metadata and one fresh archiv
   });
 });
 
-test('Apple asset catalog must reference the generated opaque marketing image', async () => {
-  const { checkIconCatalog } = await import('../scripts/ios-app.js');
+test('sync repairs a stale Apple icon catalog after Tauri regenerates web icons', async () => {
+  const { checkIconCatalog, marketingIcon, syncIconCatalog } = await import('../scripts/ios-app.js');
   const { PNG } = await import('pngjs');
   await temporary(async dir => {
     const source = resolve(dir, 'src-tauri/icons/ios');
     const catalog = resolve(dir, 'src-tauri/gen/apple/Assets.xcassets/AppIcon.appiconset');
     await mkdir(source, { recursive: true });
     await mkdir(catalog, { recursive: true });
-    const filename = 'AppIcon-512@2x.png';
+    const filename = 'Marketing.png';
+    const small = 'AppIcon-20x20@1x.png';
+    const names = [marketingIcon, small];
     const pixels = new PNG({ width: 1024, height: 1024 });
     const rgb = PNG.sync.write(pixels, { colorType: 2 });
-    await writeFile(resolve(source, filename), rgb);
-    await writeFile(resolve(catalog, 'Contents.json'), JSON.stringify({ images: [{ size: '1024x1024', filename }] }));
-    await writeFile(resolve(catalog, filename), rgb);
-    checkIconCatalog(dir);
-    await writeFile(resolve(catalog, filename), PNG.sync.write(pixels));
+    const other = PNG.sync.write(new PNG({ width: 20, height: 20 }), { colorType: 2 });
+    const transparent = PNG.sync.write(new PNG({ width: 512, height: 512 }));
+    await writeFile(resolve(source, marketingIcon), rgb);
+    await writeFile(resolve(source, small), other);
+    syncIconCatalog(dir, names);
+    const ignored = resolve(dir, 'src-tauri/gen/apple/build/Other.appiconset');
+    await mkdir(ignored, { recursive: true });
+    for (const folder of [catalog, ignored]) {
+      await writeFile(resolve(folder, 'Contents.json'), JSON.stringify({ images: [{ size: '1024x1024', filename }] }));
+      await writeFile(resolve(folder, filename), transparent);
+      await writeFile(resolve(folder, small), transparent);
+    }
     expect(() => checkIconCatalog(dir)).toThrow('Unexpected iOS marketing icon');
+    syncIconCatalog(dir, names);
+    checkIconCatalog(dir);
+    expect((await readFile(resolve(catalog, small))).equals(other)).toBe(true);
+    expect((await readFile(resolve(catalog, marketingIcon))).equals(rgb)).toBe(true);
+    expect((await readFile(resolve(ignored, filename))).equals(transparent)).toBe(true);
   });
 });

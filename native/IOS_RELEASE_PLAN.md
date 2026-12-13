@@ -2,7 +2,7 @@
 
 Proposed plan, 2026-12-13. Baseline: [Garcon 33bd55d7e6](https://github.com/cfal/garcon/tree/33bd55d7e6ac03bafca412d127531df10a6603ad/native).
 
-**First milestone:** an internal tester can install Garcon from TestFlight, connect to their own server, use a chat, recover from a failed connection and upgrade without losing the selected server. Use **`com.garconcloud.app`** for iOS only. Keep iPhone and iPad support and the iOS 17.4 deployment target.
+**First milestone:** an internal tester can install Garcon from TestFlight, connect to their own server, use a chat, recover from a failed connection and upgrade without losing the selected server. Use **`com.garconcloud.garcon`** across desktop, Android and iOS. Keep iPhone and iPad support and the iOS 17.4 deployment target.
 
 **GitHub Actions verifies; Codemagic signs and uploads; a human approves distribution.** One authorized start of `ios-testflight` runs the whole signed pipeline. No signing on pushes, PRs, canaries or GitHub release tags. No automatic external beta review, App Review submission or public release.
 
@@ -31,7 +31,7 @@ flowchart TD
 
 ### 1. Establish identity and fix the launcher
 
-Add `native/src-tauri/tauri.ios.conf.json` with `{"identifier":"com.garconcloud.app"}`. Leave [the shared config](src-tauri/tauri.conf.json) at `com.garconcloud.garcon` for desktop and Android. Use the override in [simulator validation](scripts/ios-app.js) and [launch](scripts/smoke-ios.js); independently assert the expected literal in tests. Regenerate the ignored Apple project from a clean checkout. The new ID is a distinct installation, not an upgrade from the old simulator ID.
+Keep `com.garconcloud.garcon` in [the shared config](src-tauri/tauri.conf.json) for desktop, Android and iOS. Do not add an iOS identifier override. Use the shared identifier in [simulator validation](scripts/ios-app.js), [launch](scripts/smoke-ios.js), device validation and signing. Assert the literal in tests and regenerate the ignored Apple project from a clean checkout.
 
 Apply the fixed window size only on desktop. Check [launcher CSS](src/launcher.css) and the loaded workspace separately. Generate an opaque 1024px iOS marketing icon from the [Carbon master](../docs/brand/garcon-fork-tail-carbon.svg), not the transparent 512px web export. Verify the generated asset catalog after the build hooks run. Keep customizations in tracked inputs or deterministic scripts, never hand-edited files under `src-tauri/gen/`.
 
@@ -71,7 +71,7 @@ GitHub device job only: `bun run --cwd native tauri ios build --ci --target aarc
 
 The release owner completes these steps before enabling a signed run. Nothing in the repository establishes that these accounts or resources are ready.
 
-1. Confirm paid Apple Developer membership, agreements and intended team. Register the explicit ID `com.garconcloud.app`, create its iOS App Store Connect record and record its numeric Apple ID. Configure **Internal Testers** with automatic distribution. Enable only implemented capabilities.
+1. Confirm paid Apple Developer membership, agreements and intended team. Register the explicit ID `com.garconcloud.garcon`, create its iOS App Store Connect record and record its numeric Apple ID. Configure **Internal Testers** with automatic distribution. Enable only implemented capabilities.
 2. Connect Garcon as its own Codemagic app using repository YAML. Restrict signed builds to trusted operators and reviewed `main` sources at the service level. A branch check inside mutable YAML alone is not a trust boundary. Keep untrusted PRs and forks away from signing inputs.
 3. Configure an app-scoped encrypted group `garcon_ios_signing`: `APP_STORE_CONNECT_PRIVATE_KEY`, `APP_STORE_CONNECT_KEY_IDENTIFIER`, `APP_STORE_CONNECT_ISSUER_ID`, `CERTIFICATE_PRIVATE_KEY`. The App Store Connect API key and persistent distribution signing key are different. Authorize and back them up separately. Set the verified `APPLE_DEVELOPMENT_TEAM` for Tauri. Do not copy another app's signing group, IDs, provisioning files or account access.
 
@@ -89,7 +89,7 @@ workflows:
       xcode: '27.2'
       groups: [garcon_ios_signing]
       vars:
-        BUNDLE_ID: com.garconcloud.app
+        BUNDLE_ID: com.garconcloud.garcon
         CARGO_BUILD_JOBS: '1'
     scripts:
       - name: Verify approved checkout and release inputs

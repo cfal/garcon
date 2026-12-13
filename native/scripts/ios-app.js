@@ -1,5 +1,5 @@
-import { readFileSync } from 'node:fs';
-import { dirname, resolve } from 'node:path';
+import { copyFileSync, existsSync, readFileSync } from 'node:fs';
+import { dirname, resolve, sep } from 'node:path';
 
 export function chooseSimulator(catalog, family = 'iPhone') {
   const runtimes = catalog.runtimes.filter(item => {
@@ -25,24 +25,49 @@ export function findSimulatorApp(root) {
 
 export function validateSimulatorMetadata(info, version) {
   const platforms = info.CFBundleSupportedPlatforms;
-  if (info.CFBundleIdentifier !== 'com.garconcloud.app' || info.CFBundleShortVersionString !== version
+  if (info.CFBundleIdentifier !== 'com.garconcloud.garcon' || info.CFBundleShortVersionString !== version
     || info.CFBundleExecutable !== 'Garcon' || !Array.isArray(platforms) || platforms.length !== 1
     || platforms[0] !== 'iPhoneSimulator') {
     throw new Error('Expected the matching Garcon simulator bundle, not an iPhone distribution app');
   }
 }
 
-export function checkIconCatalog(root) {
+export const marketingIcon = 'AppIcon-512@2x.png';
+
+function iconCatalog(root) {
   const directory = resolve(root, 'src-tauri/gen/apple');
+  if (!existsSync(directory)) return null;
   const catalogs = [...new Bun.Glob('**/*.appiconset/Contents.json').scanSync({ cwd: directory, absolute: true })]
-    .filter(path => !path.startsWith(resolve(directory, 'build') + '/'));
+    .filter(path => !path.startsWith(resolve(directory, 'build') + sep));
+  if (!catalogs.length) return null;
   if (catalogs.length !== 1) throw new Error('Expected one Apple icon catalog');
   const images = JSON.parse(readFileSync(catalogs[0], 'utf8')).images;
   const marketing = images.filter(image => image.size === '1024x1024' && image.filename);
   if (marketing.length !== 1) throw new Error('Missing unique iOS marketing icon');
-  const bytes = readFileSync(resolve(dirname(catalogs[0]), marketing[0].filename));
+  const filename = marketing[0].filename;
+  if (!/^[^/\\:]+\.png$/i.test(filename)) throw new Error('Invalid marketing icon filename');
+  return { directory: dirname(catalogs[0]), filename };
+}
+
+export function syncIconCatalog(root, names) {
+  const catalog = iconCatalog(root);
+  if (!catalog) return;
+  const source = resolve(root, 'src-tauri/icons/ios');
+  for (const name of names) {
+    copyFileSync(resolve(source, name), resolve(catalog.directory, name));
+  }
+  if (catalog.filename !== marketingIcon) {
+    copyFileSync(resolve(source, marketingIcon), resolve(catalog.directory, catalog.filename));
+  }
+  checkIconCatalog(root);
+}
+
+export function checkIconCatalog(root) {
+  const catalog = iconCatalog(root);
+  if (!catalog) throw new Error('Expected one Apple icon catalog');
+  const bytes = readFileSync(resolve(catalog.directory, catalog.filename));
   if (bytes[25] !== 2 || bytes.readUInt32BE(16) !== 1024 || bytes.readUInt32BE(20) !== 1024
-    || !bytes.equals(readFileSync(resolve(root, 'src-tauri/icons/ios/AppIcon-512@2x.png')))) {
+    || !bytes.equals(readFileSync(resolve(root, 'src-tauri/icons/ios', marketingIcon)))) {
     throw new Error('Unexpected iOS marketing icon');
   }
 }

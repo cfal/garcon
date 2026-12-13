@@ -5,7 +5,7 @@ import { version } from '../../package.json';
 import { apple, deviceApp, plist, root, run, sole, VerificationError } from './ios-device';
 
 type Fields = Record<string, unknown>;
-const bundle = 'com.garconcloud.app';
+const bundle = 'com.garconcloud.garcon';
 
 export function checkOptions(options: Fields, team: string) {
   if (!team || !['app-store', 'app-store-connect'].includes(String(options.method))

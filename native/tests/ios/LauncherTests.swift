@@ -4,7 +4,7 @@ final class LauncherTests: XCTestCase {
     @MainActor
     func testLauncher() {
         continueAfterFailure = false
-        let app = XCUIApplication(bundleIdentifier: "com.garconcloud.app")
+        let app = XCUIApplication(bundleIdentifier: "com.garconcloud.garcon")
         app.launch()
         let input = app.textFields.firstMatch
         let submit = app.buttons["Open server"]

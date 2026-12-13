@@ -25,7 +25,7 @@ export function plist(path: string) {
 
 export function validateDevice(info: Record<string, unknown>, architectures: string, build: string) {
   const family = info.UIDeviceFamily;
-  if (info.CFBundleIdentifier !== 'com.garconcloud.app' || info.CFBundleShortVersionString !== version
+  if (info.CFBundleIdentifier !== 'com.garconcloud.garcon' || info.CFBundleShortVersionString !== version
     || info.MinimumOSVersion !== '17.4' || info.CFBundleExecutable !== 'Garcon'
     || !Array.isArray(family) || !family.includes(1) || !family.includes(2)
     || JSON.stringify(info.CFBundleSupportedPlatforms) !== '["iPhoneOS"]'
