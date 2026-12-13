@@ -8,7 +8,7 @@ use bytes::Bytes;
 use garcon_base::{
     domain_error::{DomainError, as_domain_error},
     http_body::MalformedJsonError,
-    http_error::{json_error, status_code},
+    http_error::status_code,
     path_boundary::PROJECT_BOUNDARY_ERROR_CODE,
 };
 use garcon_chats::store::ChatRegistry;
@@ -39,8 +39,9 @@ use crate::{
     compose_routes::RouteMap,
     http_route::malformed_json_response,
     http_route_types::{Route, RouteResult},
-    json_route::{json_response, read_json_body, unknown_error_response},
+    json_route::{json_response, read_json_body},
     listener::HttpRequest,
+    route_error::RouteError,
 };
 
 use super::{
@@ -114,7 +115,7 @@ pub fn create_files_routes(
                         None if signal.is_cancelled() => {
                             Ok(Response::builder().status(499).body(None)?)
                         }
-                        None => unknown_error_response(error.as_ref()),
+                        None => RouteError::reported(error).into_response(),
                     },
                 }
             }
@@ -413,12 +414,11 @@ fn tree_error(error: Box<dyn Error>) -> RouteResult {
         ErrorCode::FILE_PERMISSION_DENIED => "FILE_TREE_PERMISSION_DENIED",
         _ => domain.code.as_str(),
     };
-    Ok(json_error(
-        &domain.message,
+    RouteError::envelope(
         status_code(domain.status),
-        Some(code),
-        Some(domain.retryable),
-        None,
+        code,
+        domain.message.as_str(),
+        domain.retryable,
     )
-    .map(Some))
+    .into_response()
 }
