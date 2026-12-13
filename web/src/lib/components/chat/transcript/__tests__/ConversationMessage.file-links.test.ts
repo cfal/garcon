@@ -147,6 +147,7 @@ describe('ConversationMessage file links', () => {
 		['FILE:///workspace/src/main.ts#L42', '/workspace', 'src/main.ts', 42],
 		['file:///workspace/report%23v1%3F.md#L7', '/workspace', 'report#v1?.md', 7],
 		['file:///workspace/report.md#L%37', '/workspace', 'report.md', 7],
+		['file:///workspace/report.md?ref=a%5Cb%2Fc#L7', '/workspace', 'report.md', 7],
 		['file:///workspace/log:12/report.md:12', '/workspace', 'log:12/report.md', 12],
 		['file:///C:/workspace/src/main.ts:12', 'C:/workspace', 'src/main.ts', 12],
 	] as const)('opens %s from the executor root', async (href, root, path, line) => {
