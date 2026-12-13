@@ -54,6 +54,7 @@ describe('Chromium view-group navigation', () => {
         );
         const windowId = await titlebar.getAttribute('data-workspace-window-titlebar');
         const controls = titlebar.locator('[data-workspace-window-add-controls]');
+        const addToWindow = controls.getByRole('button', { name: 'Add to window', exact: true });
         await controls.getByRole('button', { name: 'New Terminal', exact: true }).waitFor();
         const geometry = await titlebar.evaluate((element) => {
           const tabs = element.querySelector<HTMLElement>('[data-workspace-window-tabs]')!;
@@ -163,7 +164,7 @@ describe('Chromium view-group navigation', () => {
           { id: 'chat-views', label: 'Chat Views' },
         ]) {
           await setTitlebarWidth(220);
-          await controls.getByRole('button', { name: 'Add to window', exact: true }).click();
+          await addToWindow.click();
           const submenu = page.getByRole('menuitem', {
             name: group.label,
             exact: true,
@@ -181,23 +182,20 @@ describe('Chromium view-group navigation', () => {
           expect(await trigger.evaluate((element) => element === document.activeElement)).toBe(
             true,
           );
-          expect(
-            await controls.getByRole('button', { name: 'Add to window', exact: true }).count(),
-          ).toBe(1);
+          await addToWindow.waitFor({ state: 'visible' });
+          expect(await addToWindow.count()).toBe(1);
           await trigger.click();
           await menu.getByRole('menuitem').first().focus();
           await setTitlebarWidth(220);
           await menu.waitFor({ state: 'detached' });
-          expect(
-            await controls
-              .getByRole('button', { name: 'Add to window', exact: true })
-              .evaluate((element) => element === document.activeElement),
-          ).toBe(true);
+          expect(await addToWindow.evaluate((element) => element === document.activeElement)).toBe(
+            true,
+          );
         }
         await titlebar.evaluate((element) => {
           (element as HTMLElement).style.marginLeft = 'auto';
         });
-        await controls.getByRole('button', { name: 'Add to window', exact: true }).click();
+        await addToWindow.click();
         await page.getByRole('menuitem', { name: 'Git', exact: true }).focus();
         const overflowMenu = page.locator(
           `[data-workspace-window-add-menu="${windowId}"]:not([data-workspace-window-group-menu])`,
