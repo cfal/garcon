@@ -19,6 +19,7 @@ use crate::{
 
 use super::*;
 
+mod failures;
 mod workspace_generation;
 mod workspace_patch;
 
