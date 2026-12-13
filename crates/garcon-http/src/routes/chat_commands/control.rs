@@ -1,6 +1,6 @@
 use std::rc::Rc;
 
-use garcon_base::http_error::json_error;
+use garcon_base::{domain_error::DomainError, http_error::json_error};
 use garcon_chats::{
     agent_ownership_journal::AgentOwnershipJournal, chat_transient_feed::ChatTransientFeedStore,
     last_selected_chat_state::InMemoryLastSelectedChatState, store::ChatRegistry,
@@ -8,9 +8,9 @@ use garcon_chats::{
 use garcon_contract::{
     chat_command_contracts::{
         AgentInterruptAndSendCommandRequest, AgentStopCommandRequest, CompactCommandRequest,
-        PartialChatRelationships, PermissionDecisionCommandRequest,
-        parse_delete_chat_command_request,
+        DeleteChatCommandRequest, PartialChatRelationships, PermissionDecisionCommandRequest,
     },
+    chat_id::ChatId,
     command_request_validation::{CommandChatId, CommandCorrelationId},
     error_codes::ErrorCode,
 };
@@ -27,11 +27,11 @@ use serde::{Deserialize, Serialize};
 use crate::{
     compose_routes::RouteMap,
     http_route_types::Route,
-    json_route::{json_response, read_json_body, read_json_request},
+    json_route::{json_response, read_json_request},
     routes::executor_target::query_value,
 };
 
-use super::{command_error, relationships, validation};
+use super::{command_error, relationships};
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -184,6 +184,13 @@ pub fn create_chat_compact_routes(
     )])
 }
 
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct DeleteChatTarget {
+    #[serde(default)]
+    chat_id: Option<String>,
+}
+
 pub fn create_chat_delete_routes(
     commands: Rc<SessionCommands>,
     ownership: Rc<AgentOwnershipJournal>,
@@ -198,10 +205,12 @@ pub fn create_chat_delete_routes(
         let last_selected = last_selected.clone();
         let cancel_handoff = cancel_handoff.clone();
         async move {
-            let body = read_json_body(request).await?;
+            let target: Option<DeleteChatTarget> =
+                read_json_request(request, ErrorCode::VALIDATION_FAILED.as_str()).await?;
             let in_query = query_value(&url, "chatId");
-            let chat_id = body["chatId"]
-                .as_str()
+            let chat_id = target
+                .as_ref()
+                .and_then(|target| target.chat_id.as_deref())
                 .map(trim)
                 .filter(|chat| !chat.is_empty())
                 .or_else(|| in_query.as_deref().map(trim))
@@ -217,9 +226,13 @@ pub fn create_chat_delete_routes(
                 .map(Some));
             };
             let result = async {
-                let input =
-                    parse_delete_chat_command_request(&serde_json::json!({ "chatId": chat_id }))
-                        .map_err(validation)?;
+                let input = ChatId::parse_str(chat_id)
+                    .map(|chat_id| DeleteChatCommandRequest { chat_id })
+                    .map_err(|_| {
+                        DomainError::new_validation(
+                            "chatId must be a valid 16-digit Unix-microsecond timestamp".to_owned(),
+                        )
+                    })?;
                 context.assert_current()?;
                 context
                     .workspace_write(async move {
@@ -245,4 +258,33 @@ pub fn create_chat_delete_routes(
     })
     .workspace_mutation();
     RouteMap::from([("/api/v1/chats".into(), [(Method::DELETE, delete)].into())])
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::{Value, json};
+
+    use super::*;
+    use crate::json_route::deserialize_request;
+
+    #[test]
+    fn a_delete_body_is_null_or_an_object_whose_chat_id_is_a_string() {
+        let read = |body: &Value| {
+            deserialize_request::<Option<DeleteChatTarget>>(
+                body,
+                ErrorCode::VALIDATION_FAILED.as_str(),
+            )
+            .map(|target| target.and_then(|target| target.chat_id))
+        };
+        for absent in [Value::Null, json!({}), json!({"chatId":null})] {
+            assert!(matches!(read(&absent), Ok(None)), "{absent}");
+        }
+        assert_eq!(
+            read(&json!({"chatId":" chat "})).ok().flatten().as_deref(),
+            Some(" chat ")
+        );
+        for refused in [json!({"chatId":5}), json!([]), json!("chat")] {
+            assert!(read(&refused).is_err(), "{refused}");
+        }
+    }
 }

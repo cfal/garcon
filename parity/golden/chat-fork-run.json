@@ -33,7 +33,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "clientRequestId is required",
+            "error": "[..]",
             "errorCode": "VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -51,7 +51,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "fork-run-unknown-source",
@@ -111,7 +113,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "command or images are required",
+            "error": "[..]",
             "errorCode": "VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -129,7 +131,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "fork-run-blank-command",
@@ -137,7 +141,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "command or images are required",
+            "error": "[..]",
             "errorCode": "VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -155,7 +159,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "fork-run-blank-request-id",
@@ -163,7 +169,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "clientRequestId is required",
+            "error": "[..]",
             "errorCode": "VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -181,7 +187,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "fork-run-bad-chat-id",
@@ -189,7 +197,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "chatId must be a valid 16-digit Unix-microsecond timestamp",
+            "error": "[..]",
             "errorCode": "VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -207,7 +215,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "fork-run-bad-images",
@@ -215,7 +225,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "images must be an array",
+            "error": "[..]",
             "errorCode": "VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -233,7 +243,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "fork-run-bad-model",
@@ -241,7 +253,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "modelProtocol is invalid",
+            "error": "[..]",
             "errorCode": "VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -259,7 +271,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "fork-run",

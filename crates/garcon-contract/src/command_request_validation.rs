@@ -179,10 +179,10 @@ impl<'de> Deserialize<'de> for Present {
     }
 }
 
-pub(crate) fn present<'de, D: Deserializer<'de>>(
+pub(crate) fn present<'de, D: Deserializer<'de>, T: Deserialize<'de>>(
     deserializer: D,
-) -> Result<Option<Present>, D::Error> {
-    Present::deserialize(deserializer).map(Some)
+) -> Result<Option<T>, D::Error> {
+    T::deserialize(deserializer).map(Some)
 }
 
 pub fn request_record(value: &Value) -> Result<&Map<String, Value>, CommandRequestValidationError> {

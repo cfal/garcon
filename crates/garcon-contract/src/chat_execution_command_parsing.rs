@@ -4,28 +4,14 @@ use serde_json::{Map, Value};
 use crate::{
     agent_integration::{AgentSettingsEnvelope, parse_agent_settings_envelope},
     api_providers::ApiProtocol,
-    chat_command_contracts::{AgentHandoffCommandRequest, AgentHandoffRequest, AgentHandoffTarget},
+    chat_command_contracts::{AgentHandoffRequest, AgentHandoffTarget},
     chat_modes::{PermissionMode, ThinkingMode, is_permission_mode, is_thinking_mode},
     command_request_validation::{
         CommandRequestValidationError as ValidationError, optional_nullable_string,
-        optional_string, request_record, required_chat_id, required_command_correlation_id,
-        required_string,
+        optional_string, request_record, required_string,
     },
     executors::parse_executor_id,
 };
-
-pub fn parse_agent_handoff_command_request(
-    value: &Value,
-) -> Result<AgentHandoffCommandRequest, ValidationError> {
-    let body = request_record(value)?;
-    let handoff = optional_agent_handoff_request(body.get("handoff"))?
-        .ok_or_else(|| ValidationError::new("handoff is required"))?;
-    Ok(AgentHandoffCommandRequest {
-        chat_id: required_chat_id(body, "chatId")?,
-        client_request_id: required_command_correlation_id(body, "clientRequestId")?.to_owned(),
-        handoff,
-    })
-}
 
 pub fn optional_agent_handoff_request(
     value: Option<&Value>,

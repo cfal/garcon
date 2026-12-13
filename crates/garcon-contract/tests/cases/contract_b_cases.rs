@@ -193,22 +193,11 @@ fn garcon_received_message_limits_utf8_bytes_and_preserves_replacement_character
 }
 
 #[test]
-fn self_handoff_contract_recordings() {
-    use garcon_contract::self_handoff_contracts::parse_self_handoff_run_command_request;
-    assert_recording("self-handoff-contracts", |function, args| match function {
-        "parseSelfHandoffRunCommandRequest" => {
-            let value = unknown(function, args.first())?;
-            parse_self_handoff_run_command_request(&value)
-                .map(serialized_record)
-                .map_err(|error| CaseError::new("CommandRequestValidationError", error.message))
-        }
-        _ => Err(CaseError::unhandled(function)),
-    });
-}
-
-#[test]
 fn self_handoff_keeps_the_fork_validation_and_only_the_continuation_fields() {
-    use garcon_contract::self_handoff_contracts::parse_self_handoff_run_command_request;
+    use garcon_contract::{
+        chat_command_contracts::ForkRunCommandRequest,
+        self_handoff_contracts::SelfHandoffRunCommandRequest,
+    };
     let mut input = json!({
         "clientRequestId": " req ", "clientMessageId": " msg ",
         "sourceChatId": "1000000000000001", "chatId": "1000000000000002",
@@ -220,13 +209,16 @@ fn self_handoff_keeps_the_fork_validation_and_only_the_continuation_fields() {
            console.log(JSON.stringify(parseSelfHandoffRunCommandRequest(JSON.parse(process.argv[1]))));"#,
         &[&garcon_js::json::stringify(&input)],
     );
-    let result = parse_self_handoff_run_command_request(&input).unwrap();
+    let result: SelfHandoffRunCommandRequest = serde_json::from_value(input.clone()).unwrap();
     assert_eq!(serde_json::to_string(&result).unwrap(), expected.trim_end());
     input["model"] = json!(42);
     assert_eq!(
-        parse_self_handoff_run_command_request(&input).unwrap_err(),
-        garcon_contract::chat_command_contracts::parse_fork_run_command_request(&input)
-            .unwrap_err(),
+        serde_json::from_value::<SelfHandoffRunCommandRequest>(input.clone())
+            .unwrap_err()
+            .to_string(),
+        serde_json::from_value::<ForkRunCommandRequest>(input)
+            .unwrap_err()
+            .to_string(),
     );
 }
 

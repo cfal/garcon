@@ -1,7 +1,7 @@
 use std::path::Path;
 
 use garcon_cases::{CaseError, replay, round_tripped};
-use garcon_contract::chat_execution_command_parsing::parse_agent_handoff_command_request;
+use garcon_contract::chat_command_contracts::AgentHandoffCommandRequest;
 use garcon_execution::agent_handoff_command::{
     AgentHandoffReplayDisposition, agent_handoff_replay_disposition,
 };
@@ -10,7 +10,7 @@ use serde_json::{Value, json};
 #[test]
 fn replays_handoff_retry_disposition_against_the_current_agent_and_ownership_epoch() {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/cases/agent-handoff-command");
-    let fixture = parse_agent_handoff_command_request(&json!({
+    let fixture: AgentHandoffCommandRequest = serde_json::from_value(json!({
         "chatId":"1795810498301000",
         "clientRequestId":"fixture-request",
         "handoff": {
