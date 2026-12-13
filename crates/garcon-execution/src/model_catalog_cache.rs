@@ -115,6 +115,10 @@ impl CatalogSnapshotError {
     pub fn as_error(&self) -> &(dyn Error + 'static) {
         self.0.as_ref().as_ref()
     }
+
+    pub fn into_shared(self) -> Rc<Box<dyn Error>> {
+        self.0
+    }
 }
 
 impl fmt::Display for CatalogSnapshotError {
