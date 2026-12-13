@@ -2,11 +2,8 @@ use garcon_contract::{
     agent_turn_receipt::{AgentTurnReceipt, parse_agent_turn_receipt},
     chat_export_contracts::{
         TranscriptExportCategory, TranscriptExportFormat, TranscriptExportResponse,
-        parse_transcript_export_response,
     },
-    chat_handoff_artifact_contracts::{
-        ChatHandoffArtifactResponse, parse_chat_handoff_artifact_response,
-    },
+    chat_handoff_artifact_contracts::ChatHandoffArtifactResponse,
     chat_list::{ChatListResponse, parse_chat_list_response},
     chat_snapshot::{ChatSnapshotResponse, parse_chat_snapshot_response},
     chat_view::{
@@ -128,9 +125,13 @@ impl GarconClient {
             query.append_pair("exclude", export_category_name(*category));
         }
         let route = format!("/api/v1/chats/export?{}", query.finish());
-        let response = self
-            .request(
-                phase,
+        let response: TranscriptExportResponse = self
+            .request_json(
+                CliError::new(
+                    phase,
+                    "server returned an invalid transcript export",
+                    CliExitCode::ConnectionFailure,
+                ),
                 Method::GET,
                 &route,
                 None,
@@ -138,14 +139,6 @@ impl GarconClient {
                 Some(DOCUMENT_REQUEST_TIMEOUT),
             )
             .await?;
-        let response = parse_transcript_export_response(&response).map_err(|error| {
-            CliError::new(
-                phase,
-                "server returned an invalid transcript export",
-                CliExitCode::ConnectionFailure,
-            )
-            .with_cause(error)
-        })?;
         if response.chat_id.as_str() != chat_id
             || response.format != format
             || response.exclusions != exclusions
@@ -171,9 +164,13 @@ impl GarconClient {
             .append_pair("chatId", chat_id)
             .append_pair("contextWindowTokens", &context_window_tokens.to_string())
             .finish();
-        let response = self
-            .request(
-                phase,
+        let response: ChatHandoffArtifactResponse = self
+            .request_json(
+                CliError::new(
+                    phase,
+                    "server returned an invalid handoff artifact",
+                    CliExitCode::ConnectionFailure,
+                ),
                 Method::GET,
                 &format!("/api/v1/chats/handoff-artifact?{query}"),
                 None,
@@ -181,14 +178,6 @@ impl GarconClient {
                 Some(DOCUMENT_REQUEST_TIMEOUT),
             )
             .await?;
-        let response = parse_chat_handoff_artifact_response(&response).map_err(|error| {
-            CliError::new(
-                phase,
-                "server returned an invalid handoff artifact",
-                CliExitCode::ConnectionFailure,
-            )
-            .with_cause(error)
-        })?;
         if response.chat_id.as_str() != chat_id
             || response.context_window_tokens != context_window_tokens
         {
