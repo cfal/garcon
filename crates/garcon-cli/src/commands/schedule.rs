@@ -158,7 +158,9 @@ pub async fn run_schedule_command(
                             target.executor_id.as_deref().unwrap_or("local"),
                             target.project_path
                         )),
-                        ScheduledPromptTarget::PublishedWorkflow(target) => terminal_line(&format!("workflow:{}@{}", target.definition_id, target.revision)),
+                        ScheduledPromptTarget::PublishedWorkflow(target) => terminal_line(
+                            &format!("workflow:{}@{}", target.definition_id, target.revision),
+                        ),
                     };
                     vec![
                         prompt.id.clone(),

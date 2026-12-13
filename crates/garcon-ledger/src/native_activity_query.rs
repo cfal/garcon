@@ -66,10 +66,12 @@ pub fn read_provider_activity_watermark(
         )?
         .query_row(
             params![view_id.as_str(), bind_ordinal(content_start_ordinal)],
-            |row| Ok(NativeActivityProviderWatermark {
-                ordinal: non_negative_integer(row.get(0)?, 0)?,
-                at: row.get(1)?,
-            }),
+            |row| {
+                Ok(NativeActivityProviderWatermark {
+                    ordinal: non_negative_integer(row.get(0)?, 0)?,
+                    at: row.get(1)?,
+                })
+            },
         )
         .optional()
     })

@@ -78,7 +78,9 @@ async fn accepts_a_desired_set_without_weakening_patch_baseline_validation() {
         ),
     );
     assert_eq!(call(&replace, Method::PATCH, TAGS, input).await.0, 400);
-    let invalid_set = mutation_route(Mutation::Set, async |_, _| panic!("PUT accepted a baseline"));
+    let invalid_set = mutation_route(Mutation::Set, async |_, _| {
+        panic!("PUT accepted a baseline")
+    });
     assert_eq!(
         call(
             &invalid_set,
