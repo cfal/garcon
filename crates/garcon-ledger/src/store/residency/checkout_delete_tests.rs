@@ -26,10 +26,10 @@ async fn seed(store: &Rc<TranscriptLedgerStore>, key: &LedgerKey) -> TranscriptW
 }
 
 fn assert_retired(store: &TranscriptLedgerStore, key: &LedgerKey) {
-    assert_eq!(
-        store.pin_installed(key).err().unwrap().downcast_ref(),
-        Some(&Admission::Retired),
-    );
+    assert!(matches!(
+        store.pin_installed(key),
+        Err(PinInstalledError::Admission(Admission::Retired))
+    ));
     assert!(matches!(
         store.register_chat_key(key.chat_id()),
         Err(LedgerKeyError::Admission(Admission::Retired)),

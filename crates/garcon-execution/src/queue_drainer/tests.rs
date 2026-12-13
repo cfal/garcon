@@ -9,7 +9,10 @@ use garcon_ledger::{
     contracts::transcript_view_id,
     input_submission::input_detail,
     service::{AppendInput, TranscriptLedgerService},
-    store::{InitializeViewInput, LedgerAdmissionError, ManagedStagedView, StageViewInput},
+    store::{
+        InitializeViewInput, LedgerAdmissionError, ManagedStagedView, PinInstalledError,
+        StageViewInput,
+    },
 };
 use serde_json::json;
 use tokio::task::LocalSet;
@@ -74,13 +77,13 @@ impl QueueSelectionAdmission for Harness {
         operation: SelectionAdmissionOperation<'_>,
     ) -> ExecutionOperationResult<Option<DequeuedTurn>> {
         if self.replacement.borrow().is_none() {
-            assert_eq!(
-                self.store
-                    .pin_installed(&self.key)
-                    .err()
-                    .as_deref()
-                    .and_then(|e| e.downcast_ref()),
-                Some(&LedgerAdmissionError::NotInstalled),
+            assert!(
+                matches!(
+                    self.store.pin_installed(&self.key),
+                    Err(PinInstalledError::Admission(
+                        LedgerAdmissionError::NotInstalled
+                    ))
+                ),
                 "cold writer opened before selection admission"
             );
         }
