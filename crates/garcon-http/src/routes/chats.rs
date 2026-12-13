@@ -197,6 +197,30 @@ mod tests {
         }
     }
 
+    struct Groups {
+        pinned: Vec<String>,
+        normal: Vec<String>,
+        archived: Vec<String>,
+    }
+
+    impl ChatListSettings for Groups {
+        fn pinned_chat_ids(&self) -> Vec<String> {
+            self.pinned.clone()
+        }
+
+        fn normal_chat_ids(&self) -> Vec<String> {
+            self.normal.clone()
+        }
+
+        fn archived_chat_ids(&self) -> Vec<String> {
+            self.archived.clone()
+        }
+
+        fn chat_name(&self, _: &ChatId) -> Option<String> {
+            None
+        }
+    }
+
     struct StoredSettings(Rc<SettingsStore>);
 
     impl ChatListSettings for StoredSettings {
@@ -453,6 +477,43 @@ mod tests {
         );
         assert_eq!(body["sessions"][0]["orderGroup"], "pinned");
         assert_eq!(body["sessions"][1]["orderGroup"], "orphan");
+    }
+
+    #[tokio::test]
+    async fn every_order_group_the_route_emits_reads_back_through_the_chat_list_reader() {
+        use garcon_contract::chat_list::parse_chat_list_response;
+        let ids = |ids: &[&str]| ids.iter().map(|id| id.to_string()).collect::<Vec<_>>();
+        let mut read_groups = Vec::new();
+        for (pinned, normal, archived) in [
+            (ids(&[A]), ids(&[B]), ids(&[])),
+            (ids(&[]), ids(&[]), ids(&[C])),
+        ] {
+            let dir = tempfile::tempdir().unwrap();
+            let settings = Rc::new(Groups {
+                pinned,
+                normal,
+                archived,
+            });
+            let reply = request(configure(dir.path(), settings, &[]).await).await;
+            let read = parse_chat_list_response(&reply).unwrap();
+            let sessions = reply["sessions"].as_array().unwrap();
+            assert_eq!(read.sessions.len(), sessions.len());
+            for (entry, wire) in read.sessions.iter().zip(sessions) {
+                assert_eq!(
+                    serde_json::to_value(&entry.order_group).unwrap(),
+                    wire["orderGroup"]
+                );
+                read_groups.push(entry.order_group.clone());
+            }
+        }
+        for group in [
+            ChatOrderGroup::Pinned,
+            ChatOrderGroup::Orphan,
+            ChatOrderGroup::Normal,
+            ChatOrderGroup::Archived,
+        ] {
+            assert!(read_groups.contains(&group), "{group:?}");
+        }
     }
 
     #[tokio::test]
