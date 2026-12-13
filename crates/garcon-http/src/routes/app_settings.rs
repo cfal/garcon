@@ -14,7 +14,8 @@ use serde_json::{Map, Value};
 use crate::{
     compose_routes::RouteMap,
     http_route_types::{Route, RouteMetadata},
-    json_route::{json_response, read_json_body, unknown_error_response},
+    json_route::{json_response, read_json_body},
+    route_error::RouteError,
 };
 
 mod patch;
@@ -79,7 +80,9 @@ pub fn create_app_settings_routes(
                     )?)
                 }
                 .await
-                .or_else(|error: Box<dyn std::error::Error>| unknown_error_response(error.as_ref()))
+                .or_else(|error: Box<dyn std::error::Error>| {
+                    RouteError::reported(error).into_response()
+                })
             }
         }
     });
@@ -98,7 +101,7 @@ pub fn create_app_settings_routes(
                 async move {
                     match host.effective_generation_settings().await {
                         Ok(response) => Ok(json_response(StatusCode::OK, &response)?),
-                        Err(error) => unknown_error_response(error.as_ref()),
+                        Err(error) => RouteError::reported(error).into_response(),
                     }
                 }
             }
@@ -111,7 +114,7 @@ pub fn create_app_settings_routes(
             let raw = read_json_body(request).await?;
             patch::apply(settings, host, raw, disable_idle_timeout, &context)
                 .await
-                .or_else(|error| unknown_error_response(error.as_ref()))
+                .or_else(|error| RouteError::reported(error).into_response())
         }
     })
     .workspace_mutation();
