@@ -1538,8 +1538,8 @@ async fn prepare_private_dir(path: PathBuf) -> std::io::Result<()> {
 }
 
 fn prepare_private_dir_blocking(path: &Path) -> std::io::Result<()> {
-    use std::os::unix::fs::{DirBuilderExt, MetadataExt};
-    match std::fs::DirBuilder::new().mode(0o700).create(path) {
+    use std::os::unix::fs::MetadataExt;
+    match garcon_base::private_file::directory_builder().create(path) {
         Ok(()) => {}
         Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
         Err(error) => return Err(error),
@@ -2116,6 +2116,31 @@ impl BrowserRuntime {
 #[cfg(test)]
 pub(super) mod testing {
     use super::*;
+
+    #[test]
+    fn creates_an_owner_only_browser_base_directory() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let root = tempfile::tempdir().unwrap();
+        let base = root.path().join("browser");
+        prepare_private_dir_blocking(&base).unwrap();
+
+        let mode = std::fs::metadata(&base).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o700);
+    }
+
+    #[test]
+    fn refuses_a_symlinked_browser_base_directory() {
+        let root = tempfile::tempdir().unwrap();
+        let target = tempfile::tempdir().unwrap();
+        let base = root.path().join("browser");
+        std::os::unix::fs::symlink(target.path(), &base).unwrap();
+
+        let error = prepare_private_dir_blocking(&base).unwrap_err();
+        assert_eq!(error.kind(), std::io::ErrorKind::PermissionDenied);
+        assert!(base.symlink_metadata().unwrap().is_symlink());
+        assert_eq!(target.path().read_dir().unwrap().count(), 0);
+    }
 
     pub(in crate::browser) fn install_browser(
         runtime: &BrowserRuntime,
