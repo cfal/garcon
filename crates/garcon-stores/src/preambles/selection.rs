@@ -156,5 +156,4 @@ pub fn resolve_new_chat_preamble_selection(
 }
 
 #[cfg(test)]
-#[path = "selection_tests.rs"]
 mod tests;

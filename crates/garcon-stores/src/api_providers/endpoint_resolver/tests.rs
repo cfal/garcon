@@ -25,7 +25,7 @@ async fn fixture() -> Fixture {
     let directory = root.path().to_str().unwrap();
     fs::write(
         root.path().join("api-providers.json"),
-        include_bytes!("../../tests/fixtures/api-provider-endpoint-resolver.json"),
+        include_bytes!("../../../tests/fixtures/api-provider-endpoint-resolver.json"),
     )
     .await
     .unwrap();
