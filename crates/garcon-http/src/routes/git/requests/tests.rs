@@ -748,6 +748,20 @@ async fn git_body_routes_dispatch_typed_requests_and_refuse_through_the_family_e
                     "GIT_INVALID_INPUT",
                 ),
                 (
+                    "push",
+                    "",
+                    json!({"project":"/repo", "executorId":"bad"}),
+                    400,
+                    "VALIDATION_FAILED",
+                ),
+                (
+                    "push",
+                    "",
+                    json!({"project":"/repo", "executorId":"bad", "remote":[]}),
+                    400,
+                    "VALIDATION_FAILED",
+                ),
+                (
                     "checkout",
                     "",
                     json!({"project":"/repo", "ref":[]}),
