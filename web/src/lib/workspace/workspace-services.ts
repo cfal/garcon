@@ -472,6 +472,7 @@ export function createWorkspaceServices(deps: WorkspaceRootDependencies): Worksp
 		},
 		captureDirectoryOpen: (executorId) => {
 			const generation = ++linkGeneration;
+			const dialogId = layout.snapshot.dialogFileSurfaceId;
 			const pathContext = deps.executors.pathContextKey(executorId);
 			const isCurrent = () => {
 				if (generation !== linkGeneration) return false;
@@ -486,7 +487,14 @@ export function createWorkspaceServices(deps: WorkspaceRootDependencies): Worksp
 			return async (identity) => {
 				if (!isCurrent()) return;
 				await coordinator.openSingleton('files');
-				if (isCurrent()) singletonSurfaces.files().openDirectory(identity);
+				if (!isCurrent()) return;
+				singletonSurfaces.files().openDirectory(identity);
+				if (dialogId && !deps.appShell.isMobile && layout.snapshot.dialogFileSurfaceId === dialogId) {
+					deps.notifications.info(
+						m.file_session_opened_in_another_view({ fileName: m.workspace_surface_files() }),
+						{ key: 'file-opened-behind-dialog' },
+					);
+				}
 			};
 		},
 		onOpenError: (request, error) => {

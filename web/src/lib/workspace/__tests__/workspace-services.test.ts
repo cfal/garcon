@@ -15,7 +15,7 @@ import { createModelCatalogStore } from '$lib/agents/model-catalog-store.svelte.
 import { ExecutorsStore } from '$lib/executors/executors-store.svelte';
 import { localExecutor } from '$lib/executors/__tests__/fixtures';
 import { createNavigationStore } from '$lib/stores/navigation.js';
-import { createNotificationsStore } from '$lib/stores/notifications.svelte.js';
+import { createNotificationsStore, NotificationsStore } from '$lib/stores/notifications.svelte.js';
 import type { PrimaryWsConnectionPort } from '$lib/ws/connection.svelte.js';
 import type { ChatListEntry } from '$shared/chat-list';
 import type { ProjectTarget } from '$shared/project-resolution';
@@ -543,6 +543,30 @@ describe('createWorkspaceServices', () => {
 		expect(services.files.sessionCount).toBe(0);
 		expect(open).toHaveBeenCalledExactlyOnceWith('files');
 		expect(navigate).toHaveBeenCalledExactlyOnceWith(identity);
+	});
+
+	it('keeps the source dialog open and announces the Files view behind it', async () => {
+		const workspace = pollingWorkspace();
+		const dialog = await openPollingFile(workspace, 'report.md', { target: { type: 'dialog' } });
+		const info = vi.spyOn(NotificationsStore.prototype, 'info');
+		vi.spyOn(workspace.coordinator, 'openSingleton').mockResolvedValue();
+		vi.mocked(resolveFileIdentity).mockResolvedValueOnce({
+			success: true,
+			identity: {
+				type: 'directory',
+				executorId: 'local',
+				canonicalFileRootPath: '/workspace',
+				normalizedRelativePath: '',
+			},
+		});
+		await workspace.files.open({
+			executorId: 'local', fileRootPath: '/workspace', relativePath: '.',
+			mode: 'auto', origin: 'dialog', reason: 'link',
+		});
+		expect(workspace.layout.snapshot.dialogFileSurfaceId).toBe(fileSurfaceId(dialog.id));
+		expect(info).toHaveBeenCalledWith('Opened Files in another view. Close this dialog to see it.', {
+			key: 'file-opened-behind-dialog',
+		});
 	});
 
 	it('ignores older directory links and rejects a replaced executor while Files opens', async () => {
