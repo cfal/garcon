@@ -81,7 +81,7 @@ async fn returns_earlier_failures_after_running_later_drain_phases() {
             );
             assert!(!finished.get());
             assert_eq!(
-                local.0.get(),
+                local.disposal_count(),
                 1,
                 "Local was not disposed after the failed drain phase"
             );
