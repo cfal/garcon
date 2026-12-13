@@ -62,6 +62,28 @@ export const STORAGE_FENCE_TESTS: readonly FenceSuite[] = [
   },
 ];
 
+export function storageFenceManifestProblems(suites: readonly FenceSuite[]): string[] {
+  const expected = new Map([
+    ['garcon-controller', 32],
+    ['garcon-ledger', 10],
+  ]);
+  const problems: string[] = [];
+  for (const suite of suites) {
+    const count = expected.get(suite.package);
+    if (count === undefined) {
+      problems.push(`Unexpected or repeated storage fence suite: ${suite.package}`);
+      continue;
+    }
+    expected.delete(suite.package);
+    if (suite.tests.length !== count) {
+      problems.push(`Expected ${count} storage fence tests for ${suite.package}, found ${suite.tests.length}`);
+    }
+  }
+  for (const packageName of expected.keys()) {
+    problems.push(`Missing storage fence suite: ${packageName}`);
+  }
+  return problems;
+}
 
 export type TestStatus = 'ok' | 'FAILED' | 'ignored';
 
@@ -117,6 +139,11 @@ export function fenceProblems(
 if (import.meta.main) {
   const [log] = Bun.argv.slice(2);
   if (!log) throw new Error('usage: bun scripts/check-storage-fence-tests.ts <cargo test log>');
+  const manifestProblems = storageFenceManifestProblems(STORAGE_FENCE_TESTS);
+  if (manifestProblems.length > 0) {
+    console.error(manifestProblems.join('\n'));
+    process.exit(1);
+  }
   const problems = fenceProblems(libraryTestResults(await Bun.file(log).text()));
   const total = STORAGE_FENCE_TESTS.reduce((count, suite) => count + suite.tests.length, 0);
   if (problems.length > 0) {

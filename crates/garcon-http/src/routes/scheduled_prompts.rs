@@ -26,22 +26,23 @@ use serde_json::{Map, Value};
 use crate::{
     compose_routes::RouteMap,
     http_route_types::{Route, RouteResult},
-    json_route::{json_response, read_json_request, unknown_error_response},
+    json_route::{json_response, read_json_request},
     listener::HttpRequest,
+    route_error::RouteError,
 };
 
-fn scheduled_prompt_error(error: &(dyn Error + 'static)) -> RouteResult {
-    if let Some(error) = error.downcast_ref::<ScheduledPromptDomainError>() {
-        Ok(json_error(
-            &error.message,
-            status_code(error.status),
-            Some(&error.code),
-            Some(error.retryable),
-            None,
-        )
-        .map(Some))
-    } else {
-        unknown_error_response(error)
+fn route_failure(error: Box<dyn Error>) -> RouteError {
+    match error.downcast::<ScheduledPromptDomainError>() {
+        Ok(error) => {
+            let error = *error;
+            RouteError::envelope(
+                status_code(error.status),
+                error.code,
+                error.message,
+                error.retryable,
+            )
+        }
+        Err(error) => RouteError::reported(error),
     }
 }
 
@@ -76,7 +77,7 @@ pub(crate) fn create_scheduled_prompt_render_routes(clock: Rc<dyn Clock>) -> Rou
         let clock = Rc::clone(&clock);
         async move {
             let input = read_json_request(request, SCHEDULED_PROMPT_VALIDATION_FAILED).await?;
-            render_prompt(input, &*clock).or_else(|error| scheduled_prompt_error(error.as_ref()))
+            render_prompt(input, &*clock).or_else(|error| route_failure(error).into_response())
         }
     });
     RouteMap::from([(
@@ -108,7 +109,7 @@ pub fn create_scheduled_prompt_routes(
                     .spawn_tracked(async move {
                         match reconciling.snapshot_after_reconciliation().await {
                             Ok(snapshot) => Ok(json_response(StatusCode::OK, &snapshot)?),
-                            Err(error) => scheduled_prompt_error(error.as_ref()),
+                            Err(error) => route_failure(error).into_response(),
                         }
                     })
                     .await?
@@ -148,7 +149,7 @@ pub fn create_scheduled_prompt_routes(
                     .spawn_tracked(async move {
                         mutate(&writing, request)
                             .await
-                            .or_else(|error| scheduled_prompt_error(error.as_ref()))
+                            .or_else(|error| route_failure(error).into_response())
                     })
                     .await?
             }
