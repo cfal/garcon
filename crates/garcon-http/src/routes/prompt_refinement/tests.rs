@@ -111,7 +111,10 @@ async fn exchange(
     let url = Url::parse(&format!("http://localhost{PATH}")).unwrap();
     let request = Request::post(url.as_str())
         .header(http::header::CONTENT_TYPE, "application/json")
-        .body(RequestBody::buffered(body.into(), cancellation))
+        .body(RequestBody::new(
+            http_body_util::Full::new(body.into()),
+            cancellation,
+        ))
         .unwrap();
     let response = invoke_raw_route(
         route,

@@ -17,6 +17,7 @@ use crate::{
     http_route_types::{HttpRouteContext, RouteBody, WorkspaceWriteFence},
     json_route::deserialize_request,
     listener::{RequestBody, panic_child},
+    test_bodies::LateBody,
 };
 
 use super::*;
@@ -216,7 +217,10 @@ async fn validation_precedes_lookup_and_refusals_do_not_create_settings() {
             ] {
                 let (actual, reply) = f
                     .put(
-                        RequestBody::buffered(Bytes::from(body.to_string()), Default::default()),
+                        RequestBody::new(
+                            http_body_util::Full::new(Bytes::from(body.to_string())),
+                            Default::default(),
+                        ),
                         WorkspaceWriteFence::default(),
                     )
                     .await;
@@ -242,7 +246,10 @@ async fn workspace_fence_preserves_title_refusal_precedence() {
             closed.close();
             let (status, body) = f
                 .put(
-                    RequestBody::buffered(Bytes::from_static(b"{"), Default::default()),
+                    RequestBody::new(
+                        http_body_util::Full::new(Bytes::from_static(b"{")),
+                        Default::default(),
+                    ),
                     closed,
                 )
                 .await;
@@ -270,7 +277,10 @@ async fn workspace_fence_preserves_title_refusal_precedence() {
             ] {
                 let writes = WorkspaceWriteFence::default();
                 let mut reply = std::pin::pin!(f.put(
-                    RequestBody::deferred(Bytes::from_static(raw.as_bytes()), Default::default()),
+                    RequestBody::new(
+                        LateBody::new(Bytes::from_static(raw.as_bytes())),
+                        Default::default(),
+                    ),
                     writes.clone(),
                 ));
                 assert!(futures::poll!(&mut reply).is_pending());
@@ -308,8 +318,8 @@ async fn only_well_formed_json_enters_the_existing_write_owner() {
             ] {
                 let (actual, reply) = f
                     .put(
-                        RequestBody::buffered(
-                            Bytes::from_static(raw.as_bytes()),
+                        RequestBody::new(
+                            http_body_util::Full::new(Bytes::from_static(raw.as_bytes())),
                             Default::default(),
                         ),
                         writes.clone(),
@@ -330,8 +340,10 @@ async fn admitted_title_write_outlives_its_requester_and_the_closed_fence() {
             let f = Fixture::new().await;
             let writes = WorkspaceWriteFence::default();
             let mut rename = hold_rename(&f.settings_path(), 0);
-            let body = RequestBody::buffered(
-                Bytes::from(json!({"chatId":CHAT,"title":" Held title "}).to_string()),
+            let body = RequestBody::new(
+                http_body_util::Full::new(Bytes::from(
+                    json!({"chatId":CHAT,"title":" Held title "}).to_string(),
+                )),
                 Default::default(),
             );
             let mut request = Box::pin(f.put(body, writes.clone()));
@@ -358,8 +370,10 @@ const RENAME_FAILURE: &str = "synthetic session name rename failure";
 
 async fn failed_title_write(f: &Fixture) -> (StatusCode, http::HeaderMap, Bytes) {
     let mut rename = hold_rename(&f.settings_path(), 0);
-    let body = RequestBody::buffered(
-        Bytes::from(json!({"chatId":CHAT,"title":"Refused title"}).to_string()),
+    let body = RequestBody::new(
+        http_body_util::Full::new(Bytes::from(
+            json!({"chatId":CHAT,"title":"Refused title"}).to_string(),
+        )),
         Default::default(),
     );
     let mut request = Box::pin(f.exchange(body, WorkspaceWriteFence::default()));
@@ -428,8 +442,10 @@ const MISSING_SESSION: &str = r#"{"success":false,"error":"Session not found","e
 
 async fn missing_session_rename(f: &Fixture) -> (StatusCode, http::HeaderMap, Bytes) {
     f.exchange(
-        RequestBody::buffered(
-            Bytes::from(json!({"chatId":"not-a-registry-id","title":"Valid"}).to_string()),
+        RequestBody::new(
+            http_body_util::Full::new(Bytes::from(
+                json!({"chatId":"not-a-registry-id","title":"Valid"}).to_string(),
+            )),
             Default::default(),
         ),
         WorkspaceWriteFence::default(),

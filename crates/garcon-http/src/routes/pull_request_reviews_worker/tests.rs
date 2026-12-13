@@ -215,8 +215,8 @@ async fn review_failure(case: &ReviewFailure) -> ReviewReply {
         .method(case.method.clone())
         .uri(url.as_str())
         .header(CONTENT_TYPE, "application/json")
-        .body(RequestBody::buffered(
-            case.body.as_bytes().to_vec().into(),
+        .body(RequestBody::new(
+            http_body_util::Full::new(case.body.as_bytes().to_vec().into()),
             CancellationToken::new(),
         ))
         .unwrap();

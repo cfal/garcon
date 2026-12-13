@@ -81,8 +81,8 @@ async fn append_row(f: &Fixture, view: &TranscriptViewId) -> (u16, Value) {
         "disclosure": "collapsed",
         "content": "Synthetic competing row",
     });
-    let mut request = HttpRequest::new(RequestBody::buffered_for_test(
-        serde_json::to_vec(&body).unwrap().into(),
+    let mut request = HttpRequest::new(RequestBody::new(
+        serde_json::to_string(&body).unwrap(),
         CancellationToken::new(),
     ));
     *request.method_mut() = "POST".parse().unwrap();

@@ -576,8 +576,8 @@ async fn propagated_errors_answer_only_for_shutdown_malformed_and_invalid_bodies
     let request = || {
         Request::builder()
             .header(CONTENT_TYPE, "application/json")
-            .body(RequestBody::buffered(
-                Bytes::from_static(b"{}"),
+            .body(RequestBody::new(
+                http_body_util::Full::new(Bytes::from_static(b"{}")),
                 Default::default(),
             ))
             .unwrap()

@@ -23,8 +23,10 @@ fn fork_and_handoff_requests_preserve_the_http_reader_contract() {
                 _ => return Err(CaseError::unhandled(family)),
             };
             let value = unknown(family, args.first())?;
-            let mut body =
-                RequestBody::buffered(value.to_string().into_bytes().into(), Default::default());
+            let mut body = RequestBody::new(
+                http_body_util::Full::new(value.to_string().into_bytes().into()),
+                Default::default(),
+            );
             let request = Request::post(path)
                 .header(http::header::CONTENT_TYPE, "application/json")
                 .body(&mut body)

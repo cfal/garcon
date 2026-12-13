@@ -225,8 +225,8 @@ mod tests {
             .method(method)
             .uri(url.as_str())
             .header(CONTENT_TYPE, "application/json")
-            .body(RequestBody::buffered(
-                body.to_owned().into(),
+            .body(RequestBody::new(
+                http_body_util::Full::new(body.to_owned().into()),
                 Default::default(),
             ))
             .unwrap();

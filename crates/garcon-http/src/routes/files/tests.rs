@@ -318,8 +318,8 @@ impl Fixture {
             .method(method.clone())
             .uri(url.as_str())
             .header(CONTENT_TYPE, "application/json")
-            .body(RequestBody::buffered(
-                Bytes::from_static(payload.as_bytes()),
+            .body(RequestBody::new(
+                http_body_util::Full::new(Bytes::from_static(payload.as_bytes())),
                 CancellationToken::new(),
             ))
             .unwrap();
@@ -371,7 +371,10 @@ async fn cancels_project_inspection_before_dispatching_file_operations() {
                     .method(method.clone())
                     .uri(url.as_str())
                     .header(CONTENT_TYPE, "application/json")
-                    .body(RequestBody::buffered(payload, signal.clone()))
+                    .body(RequestBody::new(
+                        http_body_util::Full::new(payload),
+                        signal.clone(),
+                    ))
                     .unwrap();
                 f.probe.request_signal.set(Some(signal.clone()));
                 let reply = invoke_raw_route(

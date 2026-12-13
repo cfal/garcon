@@ -247,8 +247,8 @@ async fn details_reply(
     let path = "/api/v1/chats/details";
     let url = url::Url::parse(&format!("http://localhost{path}{query}")).unwrap();
     let request = http::Request::get(url.as_str())
-        .body(RequestBody::buffered(
-            Default::default(),
+        .body(RequestBody::new(
+            http_body_util::Full::new(Default::default()),
             Default::default(),
         ))
         .unwrap();
@@ -406,7 +406,7 @@ async fn returns_provider_neutral_chat_metadata_as_a_flat_response() {
             let details = async || {
                 let url = url::Url::parse(&format!("http://localhost{path}?chatId={A}&executorId=local")).unwrap();
                 let request = http::Request::get(url.as_str())
-                    .body(RequestBody::buffered(Default::default(), Default::default()))
+                    .body(RequestBody::new(http_body_util::Full::new(Default::default()), Default::default()))
                     .unwrap();
                 let reply = invoke_raw_route(&routes[path][&Method::GET], request, url,
                     HttpRouteContext::new(None, ([127, 0, 0, 1], 0).into())).await.unwrap();

@@ -711,8 +711,8 @@ async fn send(
             .method(Method::POST)
             .uri(url.as_str())
             .header(http::header::CONTENT_TYPE, "application/json")
-            .body(RequestBody::buffered(
-                serde_json::to_vec(&body).unwrap().into(),
+            .body(RequestBody::new(
+                http_body_util::Full::new(serde_json::to_vec(&body).unwrap().into()),
                 CancellationToken::new(),
             ))
             .unwrap(),
@@ -1157,8 +1157,8 @@ async fn refusal_reply(case: &GitRefusal) -> (StatusCode, HeaderMap, String, Vec
             .method(case.method.clone())
             .uri(url.as_str())
             .header(CONTENT_TYPE, "application/json")
-            .body(RequestBody::buffered(
-                serde_json::to_vec(&case.body).unwrap().into(),
+            .body(RequestBody::new(
+                http_body_util::Full::new(serde_json::to_vec(&case.body).unwrap().into()),
                 CancellationToken::new(),
             ))
             .unwrap(),

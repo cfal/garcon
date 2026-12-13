@@ -1095,8 +1095,10 @@ mod tests {
 
     #[tokio::test]
     async fn distinguishes_malformed_json_from_a_body_read_error() {
-        let body =
-            crate::listener::RequestBody::buffered(Bytes::from_static(b"{"), Default::default());
+        let body = crate::listener::RequestBody::new(
+            http_body_util::Full::new(Bytes::from_static(b"{")),
+            Default::default(),
+        );
         let malformed = read_json_body(json_request(body)).await.unwrap_err();
         assert!(malformed.is::<MalformedJsonError>());
 

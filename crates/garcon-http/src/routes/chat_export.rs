@@ -131,7 +131,10 @@ mod tests {
         let url = Url::parse(&format!("http://localhost{CHAT_EXPORT_PATH}?{query}")).unwrap();
         let request = Request::builder()
             .uri(url.as_str())
-            .body(RequestBody::buffered(Default::default(), signal))
+            .body(RequestBody::new(
+                http_body_util::Full::new(Default::default()),
+                signal,
+            ))
             .unwrap();
         let reply = invoke_raw_route(
             route,
