@@ -572,7 +572,8 @@ fn late_settlement_revokes_stale_abandon_for_the_exact_unknown_attempt() {
             .await
             .unwrap()
             .unwrap();
-        let before = run_page_view(&page);
+        let expected_version = page.detail.summary.journal_version;
+        let before = run_page_view(page);
         let trace = before
             .trace
             .iter()
@@ -585,7 +586,7 @@ fn late_settlement_revokes_stale_abandon_for_the_exact_unknown_attempt() {
             run_id: RUN.into(),
             operation_id: unknown.operation_id.clone(),
             attempt: unknown.number,
-            expected_version: page.detail.summary.journal_version,
+            expected_version,
         };
 
         harness
@@ -605,7 +606,7 @@ fn late_settlement_revokes_stale_abandon_for_the_exact_unknown_attempt() {
             .unwrap()
             .unwrap();
         assert_eq!(page.detail.summary.journal_version, stale.expected_version);
-        let view = run_page_view(&page);
+        let view = run_page_view(page);
         let trace = view
             .trace
             .iter()

@@ -809,7 +809,7 @@ impl WorkflowRuns for WorkflowRunService {
             .await
             .map_err(store_error)?
             .ok_or_else(|| not_found("The workflow run does not exist."))?;
-        Ok(run_page_view(&page))
+        Ok(run_page_view(page))
     }
 
     async fn decide(

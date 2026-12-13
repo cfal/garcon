@@ -17,11 +17,11 @@ use garcon_stores::workflows::{
     records::{
         AbandonRequest, AttemptOutcome, AttemptRecord, AttemptReservation, AttemptStatus,
         BudgetUsage, CheckpointCapture, ClaimOutcome, ClaimRequest, ConfirmLinkRequest,
-        DecideRequest, DefinitionSummary, JournalCommit, LinkedOperation, NewOperation,
-        OperationRecord, PendingDecision, PinnedBundle, PublishedRevision, Receipt, RetryRequest,
-        RunAttention, RunBudget, RunConsent, RunDetail, RunFilter, RunOutstanding, RunSnapshot,
-        RunSource, RunStatus, RunSummary, RunTargets, RunTerminal, SettleOutcome, SettleRequest,
-        Settlement, StartRunRequest,
+        DecideRequest, DefinitionSummary, JournalCommit, JournalEvent, JournalEventKind,
+        LinkedOperation, NewOperation, OperationRecord, PendingDecision, PinnedBundle,
+        PublishedRevision, Receipt, RetryRequest, RunAttention, RunBudget, RunConsent, RunDetail,
+        RunFilter, RunOutstanding, RunPageRecord, RunSnapshot, RunSource, RunStatus, RunSummary,
+        RunTargets, RunTerminal, SettleOutcome, SettleRequest, Settlement, StartRunRequest,
     },
     store::WorkflowStoreOptions,
 };
@@ -29,8 +29,8 @@ use serde_json::json;
 use tokio::{runtime::Runtime, task::LocalSet};
 
 use super::{
-    RunPage, budget_view, decode_cursor, definition_summary_view, definition_view, encode_cursor,
-    run_detail_view, run_page_view, run_view,
+    budget_view, decode_cursor, definition_summary_view, definition_view, encode_cursor,
+    run_page_view, run_view,
 };
 
 const RUN: &str = "run-1";
@@ -184,11 +184,11 @@ fn record(sequence: u32, action: &str, kind: WorkflowOperationKind) -> Operation
     }
 }
 
-fn empty_page(detail: &RunDetail, pending: &[PendingDecision]) -> super::WorkflowRunDetail {
-    run_detail_view(RunPage {
+fn empty_page(detail: RunDetail, pending: &[PendingDecision]) -> super::WorkflowRunDetail {
+    run_page_view(RunPageRecord {
         detail,
-        operations: &[],
-        pending_decisions: pending,
+        operations: Vec::new(),
+        pending_decisions: pending.to_vec(),
         pending_truncated: true,
         next_cursor: None,
     })
@@ -367,7 +367,7 @@ fn pending_decisions_are_offered_only_while_the_run_admits_them() {
         awaiting_decision: 1,
         ..RunAttention::default()
     };
-    let active = empty_page(&detail(summary(RunStatus::Active, attention)), &operations);
+    let active = empty_page(detail(summary(RunStatus::Active, attention)), &operations);
     assert_eq!(active.run.status, WorkflowRunStatus::AwaitingDecision);
     assert_eq!(active.pending.len(), 1);
     assert_eq!(active.pending[0].operation_id, decision.operation_id);
@@ -386,14 +386,14 @@ fn pending_decisions_are_offered_only_while_the_run_admits_them() {
         RunStatus::Abandoned,
         RunStatus::Completed,
     ] {
-        let view = empty_page(&detail(summary(status, attention)), &operations);
+        let view = empty_page(detail(summary(status, attention)), &operations);
         assert!(view.pending.is_empty());
         assert!(!view.pending_truncated);
         assert_eq!(view.additions, None);
     }
     let mut archived = summary(RunStatus::Active, attention);
     archived.archived_at = Some("2025-01-03T00:00:00.000Z".into());
-    let view = empty_page(&detail(archived), &operations);
+    let view = empty_page(detail(archived), &operations);
     assert!(view.pending.is_empty());
     assert!(!view.pending_truncated);
     assert_eq!(view.additions, None);
@@ -405,10 +405,10 @@ fn a_detail_page_carries_inputs_budget_cursor_and_terminal_result() {
     finished.terminal = Some(RunTerminal::Completed {
         result: json!({"text": "final"}),
     });
-    let view = run_detail_view(RunPage {
-        detail: &finished,
-        operations: &[],
-        pending_decisions: &[],
+    let view = run_page_view(RunPageRecord {
+        detail: finished.clone(),
+        operations: Vec::new(),
+        pending_decisions: Vec::new(),
         pending_truncated: false,
         next_cursor: Some(101),
     });
@@ -435,7 +435,7 @@ fn a_detail_page_carries_inputs_budget_cursor_and_terminal_result() {
     ] {
         let mut ended = detail(summary(RunStatus::Blocked, RunAttention::default()));
         ended.terminal = Some(terminal);
-        let view = empty_page(&ended, &[]);
+        let view = empty_page(ended, &[]);
         assert_eq!(view.diagnostic, Some(expected));
         assert_eq!(view.result, None);
     }
@@ -453,10 +453,10 @@ fn a_detail_page_carries_inputs_budget_cursor_and_terminal_result() {
         ),
         (2, 1, false, true)
     );
-    let last = run_detail_view(RunPage {
-        detail: &finished,
-        operations: &[],
-        pending_decisions: &[],
+    let last = run_page_view(RunPageRecord {
+        detail: finished,
+        operations: Vec::new(),
+        pending_decisions: Vec::new(),
         pending_truncated: false,
         next_cursor: None,
     });
@@ -476,34 +476,35 @@ fn a_detail_page_carries_inputs_budget_cursor_and_terminal_result() {
     failing.status = WorkflowOperationStatus::Failed;
     let mut producing = record(1, "probe", WorkflowOperationKind::Agent);
     producing.status = WorkflowOperationStatus::Running;
-    let attempts = [
+    let attempts = vec![
         attempt(&failing, 2, AttemptStatus::Failed),
         attempt(&failing, 1, AttemptStatus::Failed),
     ];
-    let view = run_detail_view(RunPage {
-        detail: &detail(summary(RunStatus::Active, RunAttention::default())),
-        operations: &[
+    let producing_id = producing.id.clone();
+    let view = run_page_view(RunPageRecord {
+        detail: detail(summary(RunStatus::Active, RunAttention::default())),
+        operations: vec![
             LinkedOperation {
-                record: failing.clone(),
-                attempts: attempts.to_vec(),
+                record: failing,
+                attempts,
                 result: None,
                 open_signals: Vec::new(),
             },
             LinkedOperation {
-                record: producing.clone(),
+                record: producing,
                 attempts: Vec::new(),
                 result: None,
                 open_signals: vec!["finding".into(), "question".into()],
             },
         ],
-        pending_decisions: &[],
+        pending_decisions: Vec::new(),
         pending_truncated: false,
         next_cursor: None,
     });
     assert_eq!(
         view.additions.unwrap().open_signals,
         BTreeMap::from([(
-            producing.id.clone(),
+            producing_id,
             vec!["finding".to_owned(), "question".to_owned()]
         )])
     );
@@ -525,6 +526,76 @@ fn a_detail_page_carries_inputs_budget_cursor_and_terminal_result() {
         [Some("reason 1".to_owned()), Some("reason 2".to_owned())]
     );
     assert_eq!(trace.result, Some(json!({"message": "reason 2"})));
+}
+
+#[test]
+fn completed_results_require_the_exact_event_sequence_and_operation() {
+    let linked = |number, kind, event_sequence, matches_id| {
+        let mut record = record(number, "synthetic-action", kind);
+        record.status = WorkflowOperationStatus::Completed;
+        record.result_sequence = Some(7);
+        let operation_id = if matches_id {
+            record.id.clone()
+        } else {
+            "another-operation".into()
+        };
+        let event = match kind {
+            WorkflowOperationKind::Timer => JournalEventKind::TimerFired {
+                operation_id,
+                due_at_ms: 123,
+            },
+            WorkflowOperationKind::UserDecision => JournalEventKind::Decided {
+                operation_id,
+                choice_id: "changes_requested".into(),
+                fields: BTreeMap::from([("feedback".into(), json!("synthetic feedback"))]),
+                actor: "synthetic-approver".into(),
+            },
+            _ => JournalEventKind::Succeeded {
+                operation_id,
+                attempt: 1,
+                result: json!({"text": "synthetic output"}),
+                checkpoint_id: None,
+                reconciled: false,
+            },
+        };
+        LinkedOperation {
+            record,
+            attempts: Vec::new(),
+            result: Some(JournalEvent {
+                sequence: event_sequence,
+                version: 1,
+                at: "2025-01-02T00:00:00.000Z".into(),
+                event,
+            }),
+            open_signals: Vec::new(),
+        }
+    };
+    let view = run_page_view(RunPageRecord {
+        detail: detail(summary(RunStatus::Active, RunAttention::default())),
+        operations: vec![
+            linked(0, WorkflowOperationKind::Agent, 8, true),
+            linked(1, WorkflowOperationKind::Agent, 7, false),
+            linked(2, WorkflowOperationKind::Agent, 7, true),
+            linked(3, WorkflowOperationKind::Timer, 7, true),
+            linked(4, WorkflowOperationKind::UserDecision, 7, true),
+        ],
+        pending_decisions: Vec::new(),
+        pending_truncated: false,
+        next_cursor: None,
+    });
+    assert_eq!(
+        view.trace
+            .into_iter()
+            .map(|entry| entry.result)
+            .collect::<Vec<_>>(),
+        [
+            None,
+            None,
+            Some(json!({"text": "synthetic output"})),
+            Some(json!({"dueAtMs": 123})),
+            Some(json!({"choice": "changes_requested", "feedback": "synthetic feedback"})),
+        ]
+    );
 }
 
 fn reservation(request: &str) -> AttemptReservation {
@@ -667,7 +738,7 @@ impl Live {
             .unwrap()
             .unwrap();
         assert_eq!(page.next_cursor, None);
-        run_page_view(&page)
+        run_page_view(page)
     }
 }
 
