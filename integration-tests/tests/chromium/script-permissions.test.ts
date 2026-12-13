@@ -165,19 +165,25 @@ test('migrating the default rules keeps legacy approvals reachable with Lua off'
     await expect(settings).toHaveCount(0);
     await expect(page.locator('[data-composer-control="script-permission"]:visible')).toBeVisible();
 
-    phase('denying a legacy schedule from the chat feed');
+    phase('waiting for the legacy schedule approval');
     const prompt = 'Synthetic legacy request';
     const held = fakeProviders.openAi.holdNext({ lastUserText: prompt });
     const turn = await client.runDirectChat({ chatId, content: prompt, agent: directAgents.openAi });
     if (!turn.turnId) throw new Error('Expected the legacy request turn');
     await held.received;
     expect(held.releaseText('<garcon-schedule in="60m">Synthetic future prompt.</garcon-schedule>')).toBe(true);
-    const deny = page.locator(`[data-conversation-panel-chat-id="${chatId}"] [data-chat-feed-content]`)
-      .getByRole('button', { name: 'Deny', exact: true });
+    await expect.poll(() => client.get<ChatScriptPolicySnapshot>(chatPolicyUrl(chatId))).toMatchObject({
+      effective: { schedule: { value: 'ask' } },
+      approval: { operation: { summary: 'Schedule a prompt in this chat' } },
+    });
+
+    phase('returning to the chat and denying the legacy schedule');
+    const panel = page.locator(`[data-conversation-panel-chat-id="${chatId}"]`);
+    const feed = panel.locator('[data-chat-feed-content]');
+    await feed.getByText(prompt, { exact: true }).click();
+    await expect(panel).toHaveAttribute('data-conversation-panel-command-owner', 'true');
+    const deny = feed.getByRole('button', { name: 'Deny', exact: true });
     await expect(deny).toBeEnabled();
-    const { approval, effective } = await client.get<ChatScriptPolicySnapshot>(chatPolicyUrl(chatId));
-    expect(effective.schedule.value).toBe('ask');
-    expect(approval?.operation.summary).toBe('Schedule a prompt in this chat');
     await deny.click();
     await expect(deny).toHaveCount(0);
     await expect.poll(async () => (await client.get<ChatScriptPolicySnapshot>(chatPolicyUrl(chatId))).approval).toBeNull();
