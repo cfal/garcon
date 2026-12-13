@@ -3,7 +3,9 @@ use std::rc::Rc;
 use async_trait::async_trait;
 use futures::FutureExt;
 use garcon_base::keyed_lock::LockAborted;
-use garcon_chats::agent_ownership_journal_format::AgentHandoffIntent;
+use garcon_chats::{
+    agent_ownership_journal_format::AgentHandoffIntent, registry_contracts::ChatRegistryEntry,
+};
 use garcon_contract::{
     chat_command_contracts::{
         AgentHandoffCommandRequest, AgentHandoffCommandResponse, AgentHandoffRequest,
@@ -25,7 +27,7 @@ use crate::{
     agent_handoff_service::{
         AgentHandoffService, DecideHandoffWork, HandoffDecisionGuard, HandoffPreparationInput,
     },
-    agent_handoff_target::{ResolveHandoffTarget, Selection},
+    agent_handoff_target::{HandoffKind, ResolveHandoffTarget},
     agent_run_command_input::{agent_run_command_payload, run_exclusions},
     attachment_admission::{
         AttachmentSupportInput, CatalogCapabilities, assert_attachments_supported,
@@ -60,9 +62,7 @@ enum SelectionRequest {
     Fresh(SessionBinding),
 }
 
-fn fresh_handoff(
-    source: &garcon_chats::registry_contracts::ChatRegistryEntry,
-) -> AgentHandoffRequest {
+fn fresh_handoff(source: &ChatRegistryEntry) -> AgentHandoffRequest {
     AgentHandoffRequest {
         expected_agent_ownership_epoch: source.agent_ownership_epoch.clone(),
         target: AgentHandoffTarget {
@@ -161,10 +161,11 @@ impl HandoffCommands {
             let source = self.session.support.chats.get_chat(chat).ok_or_else(|| {
                 validation(ErrorCode::SESSION_NOT_FOUND, "Session not found", 404)
             })?;
-            let (handoff, selection) = match request {
-                SelectionRequest::Switch(handoff) => (*handoff, Selection::Switch),
+            let (handoff, kind) = match request {
+                SelectionRequest::Switch(handoff) => (*handoff, HandoffKind::Switch),
                 SelectionRequest::Fresh(binding) => {
-                    if self.binding(chat)?.as_ref() != Some(&binding) {
+                    let snapshot = self.session.transcripts.native_activity_state(chat)?;
+                    if SessionBinding::from_snapshot(snapshot, &source) != Some(binding) {
                         return Err(validation(
                             ErrorCode::STALE_CHAT_OWNERSHIP,
                             "The session has changed.",
@@ -172,7 +173,7 @@ impl HandoffCommands {
                         )
                         .into());
                     }
-                    (fresh_handoff(&source), Selection::Fresh)
+                    (fresh_handoff(&source), HandoffKind::FreshSession)
                 }
             };
             let target = self
@@ -185,7 +186,7 @@ impl HandoffCommands {
                         deadline,
                         signal: Some(&signal),
                     },
-                    selection,
+                    kind,
                 )
                 .await?;
             let preparation = self.service.create_preparation(HandoffPreparationInput {

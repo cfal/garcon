@@ -41,9 +41,9 @@ pub(crate) type InspectHandoffProject =
         ExecutorCallOptions,
     ) -> LocalBoxFuture<'static, ExecutionOperationResult<ProjectResolution>>;
 
-pub(crate) enum Selection {
+pub(crate) enum HandoffKind {
     Switch,
-    Fresh,
+    FreshSession,
 }
 
 pub struct AgentHandoffTargetResolver {
@@ -80,13 +80,13 @@ impl AgentHandoffTargetResolver {
         &self,
         input: ResolveHandoffTarget<'_>,
     ) -> ExecutionOperationResult<ResolvedAgentHandoffTarget> {
-        self.resolve_selection(input, Selection::Switch).await
+        self.resolve_selection(input, HandoffKind::Switch).await
     }
 
     pub(crate) async fn resolve_selection(
         &self,
         input: ResolveHandoffTarget<'_>,
-        selection: Selection,
+        kind: HandoffKind,
     ) -> ExecutionOperationResult<ResolvedAgentHandoffTarget> {
         if input.handoff.expected_agent_ownership_epoch != input.chat.agent_ownership_epoch {
             return Err(domain(
@@ -95,7 +95,7 @@ impl AgentHandoffTargetResolver {
                 409,
             ));
         }
-        let fresh = matches!(selection, Selection::Fresh);
+        let fresh = matches!(kind, HandoffKind::FreshSession);
         let requested = &input.handoff.target;
         let executor_id = effective_executor_id(
             requested

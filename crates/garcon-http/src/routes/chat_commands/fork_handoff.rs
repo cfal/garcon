@@ -3,15 +3,16 @@ use std::{error::Error, rc::Rc};
 use garcon_chats::chat_list_projector::ProjectedChatListEntry;
 use garcon_contract::{
     chat_command_contracts::{
-        AgentHandoffCommandRequest, AgentTurnAcknowledgement, ForkChatCommandRequest,
-        ForkRunCommandRequest, ForkRunCommandResponse,
+        AgentHandoffCommandRequest, AgentHandoffCommandResponse, AgentTurnAcknowledgement,
+        ForkChatCommandRequest, ForkRunCommandRequest, ForkRunCommandResponse,
     },
     chat_id::ChatId,
     error_codes::ErrorCode,
     self_handoff_contracts::SelfHandoffRunCommandRequest,
 };
 use garcon_execution::{
-    fork_commands::ForkCommands, handoff_commands::HandoffCommands,
+    fork_commands::ForkCommands,
+    handoff_commands::{FreshSessionRequest, HandoffCommands},
     self_handoff_commands::SelfHandoffCommands,
 };
 use http::{Method, Request, StatusCode};
@@ -51,7 +52,7 @@ struct StatusRequest {
 
 enum Input {
     Status(StatusRequest),
-    Fresh(garcon_execution::handoff_commands::FreshSessionRequest),
+    Fresh(FreshSessionRequest),
     Fork(ForkChatCommandRequest),
     ForkRun(ForkRunCommandRequest),
     Continue(SelfHandoffRunCommandRequest),
@@ -129,28 +130,14 @@ pub fn create_fork_handoff_routes(commands: ForkHandoffRoutes) -> RouteMap<Route
                         Input::Fresh(input) => {
                             body.disable_idle_timeout();
                             context.assert_current()?;
-                            let result = commands.handoff.fresh_session(input, signal).await?;
-                            Ok(json_response(
-                                StatusCode::OK,
-                                &HandoffChat {
-                                    success: result.success,
-                                    chat_id: result.chat_id,
-                                    chat: ProjectedChatListEntry(result.chat),
-                                },
-                            )?)
+                            handoff_response(commands.handoff.fresh_session(input, signal).await?)
                         }
                         Input::Handoff(input) => {
                             body.disable_idle_timeout();
                             context.assert_current()?;
-                            let result = commands.handoff.submit_selection(input, signal).await?;
-                            Ok(json_response(
-                                StatusCode::OK,
-                                &HandoffChat {
-                                    success: result.success,
-                                    chat_id: result.chat_id,
-                                    chat: ProjectedChatListEntry(result.chat),
-                                },
-                            )?)
+                            handoff_response(
+                                commands.handoff.submit_selection(input, signal).await?,
+                            )
                         }
                     }
                 }
@@ -185,6 +172,17 @@ struct HandoffChat {
     success: bool,
     chat_id: ChatId,
     chat: ProjectedChatListEntry,
+}
+
+fn handoff_response(result: AgentHandoffCommandResponse) -> RouteResult {
+    Ok(json_response(
+        StatusCode::OK,
+        &HandoffChat {
+            success: result.success,
+            chat_id: result.chat_id,
+            chat: ProjectedChatListEntry(result.chat),
+        },
+    )?)
 }
 
 #[derive(Serialize)]

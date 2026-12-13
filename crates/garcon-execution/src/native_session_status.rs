@@ -1,11 +1,21 @@
-use crate::{handoff_commands::HandoffCommands, types::ExecutionOperationResult};
+use std::time::Duration;
+
+use garcon_chats::{
+    carryover::segments::carry_over_revision, registry_contracts::ChatRegistryEntry,
+};
 use garcon_contract::chat_id::ChatId;
 use garcon_interface::native_history::{AgentHistoryImportRequest, NativeSessionAvailability};
+use garcon_ledger::contracts::{LedgerRowData, TranscriptNativeActivityState};
 use tokio_util::sync::CancellationToken;
+
+use crate::{
+    handoff_commands::HandoffCommands, integration_chat_reference::to_agent_chat_reference,
+    types::ExecutionOperationResult,
+};
 
 #[derive(serde::Deserialize, serde::Serialize, PartialEq)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct SessionBinding {
+pub(crate) struct SessionBinding {
     agent_ownership_epoch: String,
     transcript_view_id: String,
     session_ordinal: u64,
@@ -17,31 +27,41 @@ pub struct SessionStatus {
     availability: NativeSessionAvailability,
 }
 
-impl HandoffCommands {
-    pub(crate) fn binding(
-        &self,
-        chat: &ChatId,
-    ) -> ExecutionOperationResult<Option<SessionBinding>> {
-        let snapshot = self.session.transcripts.native_activity_state(chat)?;
-        let Some(row) = snapshot.session else {
-            return Ok(None);
-        };
-        let garcon_ledger::contracts::LedgerRowData::Session { detail } = row.data else {
-            return Ok(None);
-        };
-        let Some(entry) = self.session.support.chats.get_chat(chat) else {
-            return Ok(None);
+impl SessionBinding {
+    pub(crate) fn from_snapshot(
+        snapshot: TranscriptNativeActivityState,
+        entry: &ChatRegistryEntry,
+    ) -> Option<Self> {
+        let row = snapshot.session?;
+        let LedgerRowData::Session { detail } = row.data else {
+            return None;
         };
         if entry.agent_session_id.as_ref() != Some(&detail.agent_session_id)
             || entry.native_session != detail.native_session
         {
-            return Ok(None);
+            return None;
         }
-        Ok(Some(SessionBinding {
-            agent_ownership_epoch: entry.agent_ownership_epoch,
+        Some(Self {
+            agent_ownership_epoch: entry.agent_ownership_epoch.clone(),
             transcript_view_id: snapshot.view_id.as_str().into(),
             session_ordinal: row.ordinal,
-        }))
+        })
+    }
+}
+
+impl HandoffCommands {
+    fn idle_session(
+        &self,
+        chat: &ChatId,
+    ) -> ExecutionOperationResult<Option<(SessionBinding, ChatRegistryEntry)>> {
+        if self.coordinator.owns_execution(chat) {
+            return Ok(None);
+        }
+        let snapshot = self.session.transcripts.native_activity_state(chat)?;
+        let Some(entry) = self.session.support.chats.get_chat(chat) else {
+            return Ok(None);
+        };
+        Ok(SessionBinding::from_snapshot(snapshot, &entry).map(|binding| (binding, entry)))
     }
 
     pub async fn session_status(
@@ -66,20 +86,14 @@ impl HandoffCommands {
             tokio::select! {
                 _ = signal.cancelled() => return Ok(unknown),
                 _ = idle.cancelled() => (),
-                _ = tokio::time::sleep(std::time::Duration::from_secs(1)) => (),
+                _ = tokio::time::sleep(Duration::from_secs(1)) => (),
             }
         }
         let key = self.session.transcripts.capture_chat_key(&chat)?;
         let Some(_pin) = self.session.transcripts.probe_existing_pinned(&key).await? else {
             return Ok(unknown);
         };
-        if self.coordinator.owns_execution(&chat) {
-            return Ok(unknown);
-        }
-        let Some(binding) = self.binding(&chat)? else {
-            return Ok(unknown);
-        };
-        let Some(entry) = self.session.support.chats.get_chat(&chat) else {
+        let Some((binding, entry)) = self.idle_session(&chat)? else {
             return Ok(unknown);
         };
         let integration = self
@@ -97,12 +111,12 @@ impl HandoffCommands {
         let check = async {
             let integration = integration?;
             let probe = integration.native_availability.as_ref()?;
-            let reference = crate::integration_chat_reference::to_agent_chat_reference(
+            let reference = to_agent_chat_reference(
                 &entry.agent_id,
                 integration.settings.as_ref(),
                 &chat,
                 &entry,
-                &garcon_chats::carryover::segments::carry_over_revision(
+                &carry_over_revision(
                     &entry.carry_over_segments,
                     entry.carry_over_migration_quarantine.as_ref(),
                 ),
@@ -118,19 +132,16 @@ impl HandoffCommands {
         };
         let availability = tokio::select! {
             _ = signal.cancelled() => return Ok(unknown),
-            value = tokio::time::timeout(std::time::Duration::from_secs(5), check) => value.ok().flatten().unwrap_or(NativeSessionAvailability::Unknown),
+            result = tokio::time::timeout(Duration::from_secs(5), check) => {
+                result.ok().flatten().unwrap_or(NativeSessionAvailability::Unknown)
+            }
         };
-        if self.coordinator.owns_execution(&chat)
-            || self.binding(&chat)?.as_ref() != Some(&binding)
-            || self
-                .session
-                .support
-                .chats
-                .get_chat(&chat)
-                .is_none_or(|current| {
-                    current.project_path != entry.project_path
-                        || current.native_session != entry.native_session
-                })
+        let Some((current_binding, current)) = self.idle_session(&chat)? else {
+            return Ok(unknown);
+        };
+        if current_binding != binding
+            || current.project_path != entry.project_path
+            || current.native_session != entry.native_session
         {
             return Ok(unknown);
         }
