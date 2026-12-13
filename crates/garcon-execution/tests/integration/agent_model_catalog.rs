@@ -9,7 +9,6 @@ use garcon_base::{
     detached_failures::DetachedFailures,
     domain_error::{DomainError, as_domain_error},
     errors::error_metadata,
-    executor_disconnect::ExecutorSessionLostError,
     log::{Logger, create_logger},
 };
 use garcon_cases::{CaseError, replay, text};
@@ -31,6 +30,7 @@ use garcon_execution::{
     },
     types::ExecutionOperationResult,
 };
+use garcon_interface::errors::executor_disconnect::ExecutorSessionLostError;
 use garcon_interface::{
     errors::{
         AgentCallError, AgentDeliveryOutcome, AgentIntegrationError, AgentIntegrationErrorCode,

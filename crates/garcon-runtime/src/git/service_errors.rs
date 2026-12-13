@@ -2,9 +2,9 @@ use std::error::Error;
 use std::sync::LazyLock;
 
 use garcon_base::errors::{ErrorInput, has_node_error_code};
-use garcon_base::executor_disconnect::as_agent_call_error;
 use garcon_base::path_boundary::is_project_boundary_error;
 use garcon_contract::git_error::{GitServiceError, GitServiceErrorCode, is_git_service_error_code};
+use garcon_interface::errors::executor_disconnect::as_agent_call_error;
 use garcon_js::utf16;
 use regex::Regex;
 use serde_json::Value;
@@ -132,9 +132,9 @@ fn service_error(error: Box<dyn Error>, domain: Domain) -> Box<dyn Error> {
 
 #[cfg(test)]
 mod tests {
-    use garcon_base::executor_disconnect::ExecutorSessionLostError;
     use garcon_contract::git::StashRefOptions;
     use garcon_interface::errors::AgentDeliveryOutcome;
+    use garcon_interface::errors::executor_disconnect::ExecutorSessionLostError;
     use garcon_interface::resources::ExecutorResult;
     use tokio::task::LocalSet;
 

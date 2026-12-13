@@ -3,7 +3,7 @@ use crate::{remote_fault_test, support::remote_faults};
 use std::{cell::RefCell, rc::Rc};
 
 use futures::poll;
-use garcon_base::executor_disconnect::as_agent_call_error;
+use garcon_interface::errors::executor_disconnect::as_agent_call_error;
 use garcon_interface::{
     errors::AgentDeliveryOutcome,
     resources::{AgentProducerBindingKind, AgentResourceRef},

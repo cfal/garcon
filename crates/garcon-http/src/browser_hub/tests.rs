@@ -242,7 +242,7 @@ impl ExecutionRuntimeApi for Runtime {
             let call = error
                 .cause
                 .as_deref()
-                .and_then(garcon_base::executor_disconnect::as_agent_call_error)
+                .and_then(garcon_interface::errors::executor_disconnect::as_agent_call_error)
                 .expect("delivery");
             assert_eq!(
                 call.outcome,

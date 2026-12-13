@@ -6,10 +6,7 @@ mod review;
 
 use std::{error::Error, rc::Rc};
 
-use garcon_base::{
-    domain_error::as_domain_error, executor_disconnect::as_agent_call_error,
-    http_error::status_code,
-};
+use garcon_base::{domain_error::as_domain_error, http_error::status_code};
 use garcon_contract::{
     git::{GIT_REF_RESULT_LIMITS, GitMethod, GitRequests},
     git_error::{GitServiceError, GitServiceErrorCode},
@@ -19,7 +16,9 @@ use garcon_contract::{
     git_refs::parse_git_ref_sort,
     git_request_validation::validate_git_request,
 };
-use garcon_interface::resources::ExecutorCallOptions;
+use garcon_interface::{
+    errors::executor_disconnect::as_agent_call_error, resources::ExecutorCallOptions,
+};
 use garcon_remote_client::executor_manager::ExecutorManager;
 use http::{Method, StatusCode};
 use serde::Serialize;

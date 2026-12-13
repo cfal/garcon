@@ -1,8 +1,9 @@
 use std::{cell::Cell, rc::Rc};
 
 use async_trait::async_trait;
-use garcon_base::{domain_error::DomainError, executor_disconnect::as_agent_call_error};
+use garcon_base::domain_error::DomainError;
 use garcon_contract::error_codes::ErrorCode;
+use garcon_interface::errors::executor_disconnect::as_agent_call_error;
 use garcon_interface::{
     errors::AgentDeliveryOutcome,
     services::{AgentSteerFailureOutcome, AgentSteerRejectionReason, AgentSteerResult},

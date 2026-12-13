@@ -8,12 +8,13 @@ use std::{
 use async_trait::async_trait;
 use futures::{StreamExt, poll, stream};
 use garcon_agents_common::execution::runtime_events::AgentRuntimeEvent;
-use garcon_base::{executor_disconnect::as_agent_call_error, subscription::Subscription};
+use garcon_base::subscription::Subscription;
 use garcon_contract::chat_types::ChatMessage;
 use garcon_execution::producer_bindings::{
     LaunchSettledEvent, ProducerBindingEvents, ProducerBindingTarget, ProducerBindings,
     TranscriptProducerLease,
 };
+use garcon_interface::errors::executor_disconnect::as_agent_call_error;
 use garcon_interface::{
     errors::{AgentDeliveryOutcome, AgentIntegrationErrorCode},
     execution_runtime::ExecutorAvailability,

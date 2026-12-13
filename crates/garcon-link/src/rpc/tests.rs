@@ -925,9 +925,9 @@ fn failure_frames_keep_domain_errors_and_hide_parse_payloads() {
 
 #[test]
 fn failure_replies_keep_their_exact_wire_bytes() {
-    use garcon_base::executor_disconnect::ExecutorSessionLostError;
     use garcon_contract::error_codes::ErrorCode;
     use garcon_interface::errors::AgentIntegrationError;
+    use garcon_interface::errors::executor_disconnect::ExecutorSessionLostError;
 
     let cases: [(SessionError, &str); 6] = [
         (

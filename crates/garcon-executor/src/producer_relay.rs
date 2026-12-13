@@ -6,7 +6,7 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use garcon_base::event_loop::spawn_started;
-use garcon_base::executor_disconnect::{
+use garcon_interface::errors::executor_disconnect::{
     EXECUTOR_DISCONNECTED_BEFORE_START, ExecutorSessionLostError,
 };
 use garcon_interface::errors::{AgentCallError, AgentDeliveryOutcome, AgentIntegrationError};

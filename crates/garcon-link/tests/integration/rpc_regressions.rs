@@ -2,9 +2,9 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::time::Duration;
 
-use garcon_base::executor_disconnect::as_agent_call_error;
 use garcon_contract::git::GitMethod;
 use garcon_contract::git_error::GitServiceError;
+use garcon_interface::errors::executor_disconnect::as_agent_call_error;
 use garcon_interface::errors::{
     AGENT_INTEGRATION_ERROR_CODES, AgentCallError, AgentDeliveryOutcome, AgentIntegrationError,
 };

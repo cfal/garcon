@@ -1,7 +1,7 @@
 use std::error::Error;
 
-use garcon_base::executor_disconnect::as_agent_call_error;
 use garcon_contract::error_codes::{ErrorCode, is_error_code};
+use garcon_interface::errors::executor_disconnect::as_agent_call_error;
 use garcon_interface::{
     errors::{AgentCallError, AgentDeliveryOutcome, AgentIntegrationError},
     producer::AgentRunFailureDetail,

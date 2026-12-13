@@ -13,13 +13,12 @@ use garcon_agents_common::execution::{
         AgentRuntimeStartRequest, ProviderRunOutcome,
     },
 };
-use garcon_base::{
-    executor_disconnect::as_agent_call_error, log::create_agent_logger, subscription::Subscription,
-};
+use garcon_base::{log::create_agent_logger, subscription::Subscription};
 use garcon_contract::{
     chat_modes::{PermissionMode, ThinkingMode},
     chat_types::ChatMessage,
 };
+use garcon_interface::errors::executor_disconnect::as_agent_call_error;
 use garcon_interface::{
     errors::AgentIntegrationErrorCode,
     execution::AgentRunningSession,

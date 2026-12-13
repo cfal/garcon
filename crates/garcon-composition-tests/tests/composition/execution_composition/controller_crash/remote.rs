@@ -390,7 +390,7 @@ async fn tlv5_replay_02_continues_the_captured_view_across_a_release_worker_rest
             assert_eq!(failed["errorCode"], "INTERNAL_ERROR", "{failed}");
             assert_eq!(
                 failed["error"],
-                garcon_base::executor_disconnect::EXECUTOR_DISCONNECTED_MID_TURN
+                garcon_interface::errors::executor_disconnect::EXECUTOR_DISCONNECTED_MID_TURN
             );
             let rows = workspace.ledger_rows(CHAT).await;
             let terminals: Vec<_> = rows

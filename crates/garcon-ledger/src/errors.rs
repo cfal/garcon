@@ -3,7 +3,6 @@ use std::{error::Error, fmt, io, sync::Arc};
 use garcon_base::{
     domain_error::as_domain_error,
     errors::{DiagnosticError, ErrorMetadata, error_metadata},
-    executor_disconnect::as_agent_call_error,
     stored_json::MalformedStoredJsonError,
 };
 use garcon_contract::{
@@ -11,6 +10,7 @@ use garcon_contract::{
     template_tokens::TemplateExpansionError,
 };
 use garcon_interface::errors::AgentIntegrationError;
+use garcon_interface::errors::executor_disconnect::as_agent_call_error;
 use serde::Serialize;
 
 use crate::{

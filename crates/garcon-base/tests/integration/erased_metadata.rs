@@ -6,7 +6,6 @@ use garcon_base::{
     errors::{
         NamedError, SharedDiagnosticError, abort_error, error_metadata, share_error, timeout_error,
     },
-    executor_disconnect::ExecutorSessionLostError,
     http_body::MalformedJsonError,
     json_file_store::{
         AtomicJsonWriteError, CorruptStateFileError, JsonFileStore, JsonWriteOptions,
@@ -32,6 +31,7 @@ use garcon_contract::{
     ticket_validation::TicketValidationError,
     tickets::TicketErrorCode,
 };
+use garcon_interface::errors::executor_disconnect::ExecutorSessionLostError;
 use garcon_interface::{
     errors::{
         AgentCallError, AgentDeliveryOutcome, AgentIntegrationError, AgentIntegrationErrorCode,

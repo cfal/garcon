@@ -1,9 +1,6 @@
 use std::{cell::Cell, error::Error};
 
-use garcon_base::{
-    domain_error::{DomainError, as_domain_error},
-    executor_disconnect::as_agent_integration_error,
-};
+use garcon_base::domain_error::{DomainError, as_domain_error};
 use garcon_chats::store::NewChatRegistryEntry;
 use garcon_contract::{error_codes::ErrorCode, preambles::ChatPreambleSelection};
 use garcon_execution::{
@@ -13,6 +10,7 @@ use garcon_execution::{
     session_types::ForkedAgentSessionOutcome,
     types::ExecutionOperationResult,
 };
+use garcon_interface::errors::executor_disconnect::as_agent_integration_error;
 use garcon_interface::{
     errors::{AgentIntegrationError, AgentIntegrationErrorCode},
     native_fork::{AgentNativeFork, AgentNativeForkOutcome, AgentNativeForkRequest},

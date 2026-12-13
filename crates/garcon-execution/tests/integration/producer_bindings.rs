@@ -8,7 +8,6 @@ use std::{
 };
 
 use async_trait::async_trait;
-use garcon_base::executor_disconnect::{ExecutorSessionLostError, as_agent_call_error};
 use garcon_base::performance_clock::performance_now_ms;
 use garcon_cases::{CaseError, replay, text};
 use garcon_contract::chat_types::{AssistantMessage, ChatMessage};
@@ -18,6 +17,9 @@ use garcon_execution::{
         ProducerBindings, TranscriptProducerLease,
     },
     turn_terminal_settlement::ProducerLeaseState,
+};
+use garcon_interface::errors::executor_disconnect::{
+    ExecutorSessionLostError, as_agent_call_error,
 };
 use garcon_interface::{
     errors::AgentDeliveryOutcome,

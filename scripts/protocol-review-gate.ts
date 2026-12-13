@@ -40,6 +40,7 @@ export const rustWireFiles = new Set([
     'host', 'integration', 'native_fork', 'native_history', 'producer', 'resources', 'services',
     'terminals', 'transcript', 'usage_history',
   ].map(module => `rust/garcon-interface/src/${module}.rs`),
+  'rust/garcon-interface/src/errors/executor_disconnect.rs',
 ]);
 
 export const reviewedAfterPublication: Readonly<Record<string, string>> = {

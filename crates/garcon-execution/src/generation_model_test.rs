@@ -3,7 +3,6 @@ use std::error::Error;
 use garcon_base::performance_clock::performance_now_ms;
 use garcon_base::{
     domain_error::{DomainError, as_domain_error},
-    executor_disconnect::{as_agent_call_error, as_agent_integration_error},
     log::{Logger, create_logger},
 };
 use garcon_chats::generation_limits::{
@@ -15,6 +14,9 @@ use garcon_contract::{
         GenerationModelTestRequest, GenerationModelTestResponse, GenerationTestTarget,
         generation_model_test_configuration_key,
     },
+};
+use garcon_interface::errors::executor_disconnect::{
+    as_agent_call_error, as_agent_integration_error,
 };
 use garcon_interface::errors::{
     AgentDeliveryOutcome, AgentIntegrationErrorCode, is_unsupported_single_query_thinking_mode,

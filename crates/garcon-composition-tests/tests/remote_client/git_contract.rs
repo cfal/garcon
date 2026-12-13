@@ -3,7 +3,6 @@ use crate::{remote_fault_test, support::remote_faults};
 use std::{cell::RefCell, rc::Rc, time::Duration};
 
 use futures::poll;
-use garcon_base::executor_disconnect::as_agent_call_error;
 use garcon_base::performance_clock::performance_now_ms;
 use garcon_contract::{
     gh::GetPullRequestRequest,
@@ -25,6 +24,7 @@ use garcon_contract::{
         GIT_MAX_RESULT_BYTES, GitReviewDocumentRef, GitSelectionProof,
     },
 };
+use garcon_interface::errors::executor_disconnect::as_agent_call_error;
 use garcon_interface::{
     errors::AgentDeliveryOutcome, execution_runtime::ExecutorAvailability,
     git::ExecutionGitService, resources::ExecutorCallOptions,
