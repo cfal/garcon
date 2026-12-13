@@ -128,7 +128,7 @@
 	const queue = $derived(conversationUi.getExecutionControl(chatId)?.queue ?? null);
 	const pendingPermissions = $derived(conversationUi.pendingPermissionsFor(chatId));
 	const scriptPolicyTarget = $derived(
-		isCommandOwner && chat.status === 'running' && chat.agentOwnershipEpoch &&
+		isVisible && chat.status === 'running' && chat.agentOwnershipEpoch &&
 		panel.transcript.transcriptViewId &&
 		usesScriptPolicy(remoteSettings.snapshot?.features.agentCommands, chat.scriptPermissionMode)
 			? { chatId, transcriptViewId: panel.transcript.transcriptViewId, agentOwnershipEpoch: chat.agentOwnershipEpoch }

@@ -177,14 +177,23 @@ test('migrating the default rules keeps legacy approvals reachable with Lua off'
       approval: { operation: { summary: 'Schedule a prompt in this chat' } },
     });
 
-    phase('returning to the chat and denying the legacy schedule');
+    phase('denying the legacy schedule directly from the visible non-owner chat');
     const panel = page.locator(`[data-conversation-panel-chat-id="${chatId}"]`);
     const feed = panel.locator('[data-chat-feed-content]');
-    await feed.getByText(prompt, { exact: true }).click();
-    await expect(panel).toHaveAttribute('data-conversation-panel-command-owner', 'true');
     const deny = feed.getByRole('button', { name: 'Deny', exact: true });
+    await expect(deny).toBeVisible();
     await expect(deny).toBeEnabled();
-    await deny.click();
+    await expect(panel).not.toHaveAttribute('data-conversation-panel-command-owner', 'true');
+    await expect(page.getByRole('button', { name: 'More actions', exact: true })).toBeFocused();
+    const originalPanel = await panel.elementHandle();
+    const [decision] = await Promise.all([
+      page.waitForResponse(response => response.request().method() === 'POST'
+        && new URL(response.url()).pathname === `${chatPolicyPath}/decision`),
+      deny.click(),
+    ]);
+    expect(decision.status()).toBe(200);
+    expect(decision.request().postDataJSON()).toMatchObject({ chatId, decision: 'deny' });
+    expect(await panel.evaluate((element, original) => element === original, originalPanel)).toBe(true);
     await expect(deny).toHaveCount(0);
     await expect.poll(async () => (await client.get<ChatScriptPolicySnapshot>(chatPolicyUrl(chatId))).approval).toBeNull();
     await client.waitForTurnTerminal(chatId, turn.turnId);
