@@ -1,7 +1,7 @@
 use std::{error::Error, future::Future, rc::Rc};
 
 use async_trait::async_trait;
-use garcon_base::{errors::is_abort_error, http_body::MalformedJsonError};
+use garcon_base::errors::is_abort_error;
 use garcon_contract::{
     error_codes::ErrorCode,
     workflows::{
@@ -31,7 +31,6 @@ use crate::{
         BodyBudget, ByteLimit, EncodeError, EncodedJson, JsonBody, JsonCodec, SendError,
         encode_json_bounded, json_bytes_response, read_bounded_body,
     },
-    json_route::{InvalidRequestBody, unknown_error_response},
     listener::HttpRequest,
 };
 
@@ -805,15 +804,7 @@ fn error_response(error: Box<dyn Error>) -> RouteResult {
     if is_abort_error(error.as_ref()) {
         return cancelled_response();
     }
-    if error.is::<InvalidRequestBody>()
-        || error.is::<MalformedJsonError>()
-        || error
-            .downcast_ref::<DomainError>()
-            .is_some_and(|error| error.code == ErrorCode::SERVER_SHUTTING_DOWN)
-    {
-        return Err(error);
-    }
-    unknown_error_response(error.as_ref())
+    super::browser_error_response(error)
 }
 
 fn cancelled_response() -> RouteResult {

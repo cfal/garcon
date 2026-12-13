@@ -59,10 +59,26 @@ pub mod workflow_approval;
 pub mod workflows;
 mod workspace_reads;
 
-use std::rc::Rc;
+use std::{error::Error, rc::Rc};
+
+use garcon_base::{domain_error::DomainError, http_body::MalformedJsonError};
+use garcon_contract::error_codes::ErrorCode;
 
 use super::compose_routes::{DuplicateRoute, RouteMap, compose_routes};
-use super::http_route_types::Route;
+use super::http_route_types::{Route, RouteResult};
+use super::json_route::{InvalidRequestBody, unknown_error_response};
+
+fn browser_error_response(error: Box<dyn Error>) -> RouteResult {
+    if error.is::<InvalidRequestBody>()
+        || error.is::<MalformedJsonError>()
+        || error
+            .downcast_ref::<DomainError>()
+            .is_some_and(|error| error.code == ErrorCode::SERVER_SHUTTING_DOWN)
+    {
+        return Err(error);
+    }
+    unknown_error_response(error.as_ref())
+}
 
 pub fn create_edge_routes(
     static_routes: r#static::StaticRoutes,

@@ -1,7 +1,6 @@
 use std::rc::Rc;
 
 use async_trait::async_trait;
-use garcon_base::http_body::MalformedJsonError;
 use garcon_contract::{
     chat_id::ChatId,
     error_codes::ErrorCode,
@@ -23,7 +22,7 @@ use tokio_util::sync::CancellationToken;
 use crate::{
     compose_routes::RouteMap,
     http_route_types::{Route, RouteMetadata, RouteResult},
-    json_route::{InvalidRequestBody, json_response, read_json_request, unknown_error_response},
+    json_route::{json_response, read_json_request},
     listener::HttpRequest,
 };
 
@@ -171,18 +170,7 @@ pub fn create_script_permission_routes(service: Rc<dyn ScriptPermissionRoutes>) 
                         Ok(reply)
                     }
                     .await;
-                    match response {
-                        Err(error)
-                            if !error.is::<MalformedJsonError>()
-                                && !error.is::<InvalidRequestBody>()
-                                && !error.downcast_ref::<DomainError>().is_some_and(|error| {
-                                    error.code == ErrorCode::SERVER_SHUTTING_DOWN
-                                }) =>
-                        {
-                            unknown_error_response(error.as_ref())
-                        }
-                        response => response,
-                    }
+                    response.or_else(super::browser_error_response)
                 }
             },
         );

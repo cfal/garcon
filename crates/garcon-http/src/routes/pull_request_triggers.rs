@@ -24,9 +24,7 @@ use crate::{
 };
 
 use super::{
-    pull_request_browser::{
-        bounded_id, pull_request_error_response, required_query, review_browser_route,
-    },
+    pull_request_browser::{bounded_id, required_query, review_browser_route},
     pull_request_reviews_worker::ReviewRequest,
 };
 
@@ -91,7 +89,7 @@ pub fn create_pull_request_trigger_routes(
         let route = review_browser_route(mutation, async move |request, url, access| {
             handle(service.as_ref(), &access, action, request, &url)
                 .await
-                .or_else(pull_request_error_response)
+                .or_else(super::browser_error_response)
         });
         routes
             .entry(format!("/api/v1/pull-requests/triggers{path}"))

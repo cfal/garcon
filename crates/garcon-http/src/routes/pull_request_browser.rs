@@ -1,7 +1,6 @@
-use std::{error::Error, rc::Rc};
+use std::rc::Rc;
 
 use async_trait::async_trait;
-use garcon_base::http_body::MalformedJsonError;
 use garcon_contract::{
     error_codes::ErrorCode,
     gh::PullRequestDetail,
@@ -12,7 +11,6 @@ use garcon_contract::{
         ScanPullRequestRepository,
     },
 };
-use garcon_interface::domain_error::DomainError;
 use garcon_interface::resources::ExecutorResult;
 use garcon_stores::pull_request_reviews::errors::review_invalid;
 use http::{Method, StatusCode};
@@ -23,7 +21,7 @@ use crate::{
     compose_routes::RouteMap,
     http_route::route_error,
     http_route_types::{Route, RouteMetadata, RouteResult},
-    json_route::{InvalidRequestBody, json_response, read_json_request, unknown_error_response},
+    json_route::{json_response, read_json_request},
     listener::HttpRequest,
 };
 
@@ -88,7 +86,7 @@ pub fn create_pull_request_browser_routes(
                     Err(error) if error.is::<GitServiceError>() => {
                         git::route_failure(error).into_response()
                     }
-                    result => result.or_else(pull_request_error_response),
+                    result => result.or_else(super::browser_error_response),
                 }
             });
         routes
@@ -124,18 +122,6 @@ pub(super) fn review_browser_route(
     } else {
         route
     }
-}
-
-pub(super) fn pull_request_error_response(error: Box<dyn Error>) -> RouteResult {
-    if error.is::<InvalidRequestBody>()
-        || error.is::<MalformedJsonError>()
-        || error
-            .downcast_ref::<DomainError>()
-            .is_some_and(|error| error.code == ErrorCode::SERVER_SHUTTING_DOWN)
-    {
-        return Err(error);
-    }
-    unknown_error_response(error.as_ref())
 }
 
 async fn handle(
