@@ -1,6 +1,5 @@
 use std::rc::Rc;
 
-use garcon_base::http_error::json_error;
 use garcon_contract::{
     agent_turn_receipt::{
         AgentTurnOutput, AgentTurnOutputCompleteness, AgentTurnReceipt, CompletedAgentTurnReceipt,
@@ -23,6 +22,7 @@ use crate::{
     compose_routes::RouteMap,
     http_route_types::{Route, RouteResult, ServerPrincipal},
     json_route::json_response,
+    route_error::RouteError,
 };
 
 pub fn create_agent_turn_receipt_routes(ledger: Rc<CommandLedger>) -> RouteMap<Route> {
@@ -60,8 +60,8 @@ async fn receipt(
     turn_id: &str,
     forwarded: bool,
 ) -> RouteResult {
-    let error = |message, status, code: ErrorCode| {
-        Ok(json_error(message, status, Some(code.as_str()), Some(false), None).map(Some))
+    let error = |message: &'static str, status, code: ErrorCode| {
+        RouteError::envelope(status, code.as_str(), message, false).into_response()
     };
     if chat_id.is_empty() || turn_id.is_empty() {
         return error(
@@ -180,7 +180,12 @@ mod tests {
         record.key.clone()
     }
 
-    async fn get(routes: &RouteMap<Route>, chat: &str, turn: &str) -> (StatusCode, Value) {
+    async fn exchange(
+        routes: &RouteMap<Route>,
+        chat: &str,
+        turn: &str,
+        principal: Option<ServerPrincipal>,
+    ) -> (StatusCode, Vec<String>, String) {
         use crate::{
             http_route::invoke_raw_route,
             http_route_types::{HttpRouteContext, RouteBody},
@@ -200,15 +205,33 @@ mod tests {
             &routes[PATH][&Method::GET],
             request,
             url,
-            HttpRouteContext::new(None, ([127, 0, 0, 1], 0).into()),
+            HttpRouteContext::new(principal, ([127, 0, 0, 1], 0).into()),
         )
         .await
         .unwrap();
-        assert_eq!(reply.headers()[CACHE_CONTROL], "no-store");
+        let mut headers: Vec<String> = reply
+            .headers()
+            .iter()
+            .map(|(name, value)| format!("{name}: {}", value.to_str().unwrap()))
+            .collect();
+        headers.sort();
         let RouteBody::Buffered(Some(body)) = reply.body() else {
             panic!("expected a JSON receipt");
         };
-        (reply.status(), garcon_js::json::from_slice(body).unwrap())
+        let body = String::from_utf8(body.to_vec()).unwrap();
+        (reply.status(), headers, body)
+    }
+
+    async fn get(routes: &RouteMap<Route>, chat: &str, turn: &str) -> (StatusCode, Value) {
+        let (status, headers, body) = exchange(routes, chat, turn, None).await;
+        assert!(
+            headers.contains(&"cache-control: no-store".to_owned()),
+            "{headers:?}"
+        );
+        (
+            status,
+            garcon_js::json::from_slice(body.as_bytes()).unwrap(),
+        )
     }
 
     #[tokio::test]
@@ -325,6 +348,74 @@ mod tests {
         assert_eq!(failed["state"], "failed");
         assert_eq!(failed["error"], "compaction failed");
         assert_eq!(failed["errorCode"], "CARRYOVER_COMPACTION_FAILED");
+    }
+
+    #[tokio::test]
+    async fn turn_receipt_refusals_keep_their_reply_bytes_status_and_headers() {
+        let ledger = fixture(CommandLedgerOptions {
+            turn_result_byte_limit: Some(10.0),
+            total_turn_result_byte_limit: Some(5.0),
+            ..Default::default()
+        });
+        let routes = create_agent_turn_receipt_routes(ledger.clone());
+        let key = accept(&ledger, "chat", "turn", "request").await;
+        let text = |text: &str| AgentFinalResponse::Text { text: text.into() };
+        ledger
+            .set_turn_result("chat", "turn", Some(&text("done")))
+            .await
+            .unwrap();
+        ledger
+            .settle_terminal(&key, CommandTerminalStatus::Finished, [])
+            .await
+            .unwrap();
+        ledger
+            .mark_public_terminal("chat", "turn", None)
+            .await
+            .unwrap();
+        accept(&ledger, "next-chat", "next-turn", "next-request").await;
+        ledger
+            .set_turn_result("next-chat", "next-turn", Some(&text("more")))
+            .await
+            .unwrap();
+        let forwarded = || ServerPrincipal::Executor {
+            key: "synthetic-origin".into(),
+            executor_id: "11111111-1111-4111-8111-111111111111".into(),
+        };
+        for principal in [None, Some(forwarded())] {
+            for (chat, turn, status, reply) in [
+                (
+                    "",
+                    "turn",
+                    StatusCode::BAD_REQUEST,
+                    r#"{"success":false,"error":"chatId and turnId are required","errorCode":"VALIDATION_FAILED","retryable":false}"#,
+                ),
+                (
+                    "chat",
+                    "missing",
+                    StatusCode::NOT_FOUND,
+                    r#"{"success":false,"error":"Turn receipt not found","errorCode":"TURN_RECEIPT_NOT_FOUND","retryable":false}"#,
+                ),
+                (
+                    "chat",
+                    "turn",
+                    StatusCode::GONE,
+                    r#"{"success":false,"error":"Turn result expired","errorCode":"TURN_RESULT_EXPIRED","retryable":false}"#,
+                ),
+            ] {
+                let (actual, headers, body) =
+                    exchange(&routes, chat, turn, principal.clone()).await;
+                assert_eq!(actual, status, "{body}");
+                assert_eq!(
+                    headers,
+                    [
+                        "cache-control: no-store",
+                        "content-type: application/json;charset=utf-8"
+                    ],
+                    "{body}"
+                );
+                assert_eq!(body, reply);
+            }
+        }
     }
 
     #[test]

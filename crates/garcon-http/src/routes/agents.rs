@@ -1,6 +1,6 @@
 use std::{error::Error, future::Future, rc::Rc};
 
-use garcon_base::{domain_error::DomainError, http_error::json_error};
+use garcon_base::domain_error::DomainError;
 use garcon_contract::{
     agent_auth::{AgentAuthLoginHttpStatus, AgentAuthLoginStatus, LOGIN_INSTANCE_QUERY},
     agents::AgentCatalog,
@@ -317,7 +317,13 @@ pub(super) async fn on_login_instance<T>(
 }
 
 fn bad_request(message: &str) -> RouteResult {
-    Ok(json_error(message, StatusCode::BAD_REQUEST, None, None, None).map(Some))
+    RouteError::envelope(
+        StatusCode::BAD_REQUEST,
+        ErrorCode::VALIDATION_FAILED.as_str(),
+        message,
+        false,
+    )
+    .into_response()
 }
 
 fn route_failure(error: Box<dyn Error>, action: Login) -> RouteError {
