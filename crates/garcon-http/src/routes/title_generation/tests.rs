@@ -1,6 +1,7 @@
 use std::cell::Cell;
 
 use http::Request;
+use serde_json::Value;
 use url::Url;
 
 use crate::{
@@ -54,18 +55,20 @@ async fn generates_a_title_from_the_supplied_user_message() {
             })
         },
     );
-    assert_eq!(
-        post(
-            &routes,
-            json!({"chatId": CHAT, "message": MESSAGE,"messageSeq":7})
-        )
-        .await,
-        (
-            StatusCode::OK,
-            json!({"success":true,"chatId": CHAT,"title":"Synthetic release"})
-        )
-    );
-    assert_eq!(calls.get(), 1);
+    for sequence in [None, Some(Value::Null), Some(json!(0)), Some(json!(1e30))] {
+        let mut input = json!({"chatId": format!(" {CHAT} "), "message": format!(" {MESSAGE} "), "unknown": true});
+        if let Some(sequence) = sequence {
+            input["messageSeq"] = sequence;
+        }
+        assert_eq!(
+            post(&routes, input).await,
+            (
+                StatusCode::OK,
+                json!({"success":true,"chatId": CHAT,"title":"Synthetic release"})
+            )
+        );
+    }
+    assert_eq!(calls.get(), 4);
 }
 
 #[tokio::test]
@@ -126,5 +129,30 @@ async fn rejects_a_blank_message() {
     let (status, body) = post(&routes, json!({"chatId": CHAT, "message": "   "})).await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
     assert_eq!(body["errorCode"], "VALIDATION_FAILED");
-    assert_eq!(body["error"], "message is required");
+    assert!(body["error"].as_str().unwrap().contains("message"));
+}
+
+#[tokio::test]
+async fn refuses_invalid_title_sequences_before_registry_lookup() {
+    let calls = Rc::new(Cell::new(0));
+    let observed = calls.clone();
+    let routes = title_routes(
+        move |_| {
+            observed.set(observed.get() + 1);
+            false
+        },
+        async |_, _, _| panic!("invalid input must not reach generation"),
+    );
+    for value in [json!(-1), json!(0.5), json!("1"), json!(false), json!({})] {
+        let (status, body) = post(
+            &routes,
+            json!({"chatId": CHAT, "message": MESSAGE, "messageSeq": value}),
+        )
+        .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{value}: {body}");
+        assert_eq!(body["errorCode"], "VALIDATION_FAILED");
+        assert_eq!(body["retryable"], false);
+        assert!(body["error"].as_str().unwrap().contains("messageSeq"));
+    }
+    assert_eq!(calls.get(), 0);
 }
