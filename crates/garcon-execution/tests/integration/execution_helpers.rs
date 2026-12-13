@@ -724,7 +724,7 @@ async fn projects_aggregate_retention_pressure_distinctly() {
 
 #[tokio::test]
 async fn every_projected_turn_receipt_reads_back_through_the_receipt_reader() {
-    use garcon_contract::agent_turn_receipt::parse_agent_turn_receipt;
+    use garcon_contract::{agent_turn_receipt::AgentTurnReceipt, strict_json};
     use garcon_execution::{
         agent_turn_receipt_projector::AgentTurnReceiptProjection,
         command_ledger::{
@@ -830,7 +830,11 @@ async fn every_projected_turn_receipt_reads_back_through_the_receipt_reader() {
         };
         let wire = serialized(&receipt);
         assert_eq!(wire["state"], state, "{wire}");
-        assert_eq!(parse_agent_turn_receipt(&wire).unwrap(), receipt, "{wire}");
+        assert_eq!(
+            strict_json::decode::<AgentTurnReceipt>(&wire).unwrap(),
+            receipt,
+            "{wire}"
+        );
     }
 }
 
