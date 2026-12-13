@@ -78,7 +78,7 @@ async fn reports_corrupt_provider_state_as_an_opaque_server_error_at_s() {
         "success": false, "error": "Internal server error",
         "errorCode": "INTERNAL_ERROR", "retryable": true,
     });
-    let profile_reply = provider_storage_error(&read_error().await).unwrap();
+    let profile_reply = provider_storage_error(Box::new(read_error().await)).unwrap();
     assert_eq!(profile_reply.status(), StatusCode::INTERNAL_SERVER_ERROR);
     let profile_body: Value =
         garcon_js::json::from_slice(profile_reply.body().as_deref().unwrap()).unwrap();

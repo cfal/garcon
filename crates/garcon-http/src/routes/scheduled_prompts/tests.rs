@@ -22,14 +22,14 @@ use garcon_js::OptionalNullable;
 use garcon_js::{clock::ManualClock, date_parse::date_parse};
 use garcon_stores::scheduled_prompts::store::ScheduledPromptStore;
 use http::{Request, Response};
-use serde_json::json;
+use serde_json::{Value, json};
 use tokio::{sync::Notify, task::LocalSet};
 use tokio_util::sync::CancellationToken;
 
 use crate::{
     http_request::request_url,
     http_route_types::{
-        FileRouteResult, HttpRouteContext, RouteBody, RouteFuture, ServerPrincipal,
+        FileRouteResult, HttpRouteContext, RouteBody, RouteFuture, RouteResponse, ServerPrincipal,
     },
     listener::RequestBody,
 };
@@ -41,6 +41,63 @@ impl Clock for CountingClock {
         self.1.set(self.1.get() + 1);
         self.0.now_ms()
     }
+}
+
+fn body(response: &RouteResponse) -> Value {
+    garcon_js::json::from_slice(response.body().as_ref().unwrap()).unwrap()
+}
+
+#[test]
+fn scheduled_prompt_errors_answer_with_their_status_code_and_own_retryability() {
+    for (code, status, retryable) in [
+        (
+            "SCHEDULED_PROMPT_VALIDATION_FAILED",
+            StatusCode::BAD_REQUEST,
+            false,
+        ),
+        (
+            "SCHEDULED_PROMPT_REVISION_CONFLICT",
+            StatusCode::CONFLICT,
+            true,
+        ),
+        (
+            "SCHEDULED_PROMPT_STORAGE_UNAVAILABLE",
+            StatusCode::SERVICE_UNAVAILABLE,
+            false,
+        ),
+    ] {
+        let mut domain =
+            ScheduledPromptDomainError::new(code, "Synthetic refusal", status.as_u16());
+        domain.retryable = retryable;
+        let response = route_failure(Box::new(domain)).into_response().unwrap();
+        assert_eq!(response.status(), status, "{code}");
+        assert_eq!(
+            body(&response),
+            json!({
+                "success": false,
+                "error": "Synthetic refusal",
+                "errorCode": code,
+                "retryable": retryable,
+            }),
+            "{code}"
+        );
+    }
+}
+
+#[test]
+fn other_scheduled_prompt_failures_stay_reported_and_answer_the_unhandled_error() {
+    let error = std::fs::read("/nonexistent-garcon-scheduled-route-fixture").unwrap_err();
+    let response = route_failure(Box::new(error)).into_response().unwrap();
+    assert_eq!(response.status(), StatusCode::INTERNAL_SERVER_ERROR);
+    assert_eq!(
+        body(&response),
+        json!({
+            "success": false,
+            "error": "Internal server error",
+            "errorCode": "INTERNAL_ERROR",
+            "retryable": true,
+        })
+    );
 }
 
 #[test]
