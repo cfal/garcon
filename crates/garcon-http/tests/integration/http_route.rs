@@ -784,7 +784,7 @@ async fn names_the_route_pattern_not_the_url_when_its_handler_holds_the_event_lo
                     move |stall| stalls.borrow_mut().push(stall)
                 },
                 EventLoopStallOptions {
-                    interval_ms: Some(20.0),
+                    interval: Some(Duration::from_millis(20)),
                     threshold_ms: Some(150.0),
                 },
             );
