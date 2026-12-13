@@ -590,6 +590,13 @@ impl ChatExecutionCoordinator {
         if self.is_drain_suppressed(chat_id) || self.turn_runner.is_chat_running(chat_id) {
             return Ok(None);
         }
+        if !self.options.host.can_dispatch(chat_id) {
+            let control = self.query_state.repository.load(chat_id);
+            if self.queue_drainer.handoff_head(chat_id, &control).is_none() {
+                self.ownership.consume_drain_request(chat_id);
+                return Ok(None);
+            }
+        }
         let ledger = self.options.host.capture_queue_drain(chat_id)?;
         self.ownership.consume_drain_request(chat_id);
         self.ownership.begin_drain(chat_id)?;
