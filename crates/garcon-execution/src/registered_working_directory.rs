@@ -8,7 +8,7 @@ use garcon_contract::{
 use garcon_interface::resources::ExecutorCallOptions;
 use garcon_ledger::{
     contracts::TranscriptViewId,
-    store::{LedgerAdmissionError, TranscriptLedgerStore},
+    store::{LedgerAdmissionError, LedgerKeyError, TranscriptLedgerStore},
 };
 
 use crate::{
@@ -39,8 +39,10 @@ impl WorkingDirectoryPorts for RegisteredWorkingDirectory {
         };
         let key = match self.ledger.capture_chat_key(chat_id) {
             Ok(key) => key,
-            Err(error) if gone(error.as_ref()) => return Ok(None),
-            Err(error) => return Err(error),
+            Err(LedgerKeyError::Admission(
+                LedgerAdmissionError::UnknownChat | LedgerAdmissionError::Retired,
+            )) => return Ok(None),
+            Err(error) => return Err(error.into()),
         };
         match self.ledger.probe_existing_writable_pinned(&key).await {
             Ok(pin) => Ok(pin.map(|pin| NoticeWriter(Some(pin)))),

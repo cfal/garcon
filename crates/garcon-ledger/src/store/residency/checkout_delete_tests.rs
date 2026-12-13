@@ -3,7 +3,7 @@ use std::time::Duration;
 use tokio::{task::LocalSet, time::timeout};
 
 use super::*;
-use crate::store::{InitializeViewInput, TranscriptWatermark};
+use crate::store::{InitializeViewInput, LedgerKeyError, TranscriptWatermark};
 
 const WAIT: Duration = Duration::from_secs(5);
 
@@ -30,13 +30,10 @@ fn assert_retired(store: &TranscriptLedgerStore, key: &LedgerKey) {
         store.pin_installed(key).err().unwrap().downcast_ref(),
         Some(&Admission::Retired),
     );
-    assert_eq!(
-        store
-            .register_chat_key(key.chat_id())
-            .unwrap_err()
-            .downcast_ref(),
-        Some(&Admission::Retired),
-    );
+    assert!(matches!(
+        store.register_chat_key(key.chat_id()),
+        Err(LedgerKeyError::Admission(Admission::Retired)),
+    ));
 }
 
 async fn assert_healthy_reset(store: &Rc<TranscriptLedgerStore>, a: &LedgerKey, b: &LedgerKey) {
@@ -194,10 +191,10 @@ async fn reset_localizes_a_known_lost_close_and_keeps_its_delete_tombstone() {
                 store.close_managed_for_shutdown().await.is_err(),
                 "unknown release cannot clear the terminal lease guard"
             );
-            assert_eq!(
-                store.capture_chat_key("b").unwrap_err().downcast_ref(),
-                Some(&Admission::Sealed)
-            );
+            assert!(matches!(
+                store.capture_chat_key("b"),
+                Err(LedgerKeyError::Admission(Admission::Sealed))
+            ));
         })
         .await;
 }
@@ -383,10 +380,10 @@ async fn delete_first_remains_a_transfer_during_rename_even_if_drain_begins() {
                 assert_eq!(receipt.kind, IoKind::TrashRename);
                 assert!(receipt.success);
                 if mode == DrainMode::Reset {
-                    assert_eq!(
-                        store.capture_chat_key("target").unwrap_err().downcast_ref(),
-                        Some(&Admission::UnknownChat)
-                    );
+                    assert!(matches!(
+                        store.capture_chat_key("target"),
+                        Err(LedgerKeyError::Admission(Admission::UnknownChat))
+                    ));
                     store.close_managed_for_shutdown().await.unwrap();
                 }
             }
