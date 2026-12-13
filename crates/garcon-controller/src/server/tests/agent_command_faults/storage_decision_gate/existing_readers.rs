@@ -4,7 +4,7 @@ mod ledger_outcomes;
 use garcon_chats::store::ChatRemovalReason;
 use garcon_ledger::{
     storage_gate::{InlineIoKind, IoKind},
-    store::LedgerAdmissionError,
+    store::{LedgerAdmissionError, LedgerKeyError},
 };
 
 use super::{
@@ -199,7 +199,7 @@ async fn check_retired_lookup(gate: &Gate<'_>, target: &TranscriptViewId) {
     );
     assert!(matches!(
         gate.store.capture_chat_key(TARGET),
-        Err(error) if matches!(error.downcast_ref(), Some(LedgerAdmissionError::Retired))
+        Err(LedgerKeyError::Admission(LedgerAdmissionError::Retired))
     ));
     let registry = gate.controller.chats().registry();
     assert!(

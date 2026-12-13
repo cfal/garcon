@@ -72,7 +72,9 @@ pub use close_fault::HeldWriterStatement;
 pub use legacy_upgrade::LegacyLedgerUpgrade;
 pub(crate) use legacy_upgrade::legacy_ledger_unavailable_for_chat;
 pub(crate) use migration_custody::MigrationCustodyEffect;
-pub use residency::{LedgerAdmissionError, LedgerKey, LedgerPin, ProbeFailure, ProspectiveLedger};
+pub use residency::{
+    LedgerAdmissionError, LedgerKey, LedgerKeyError, LedgerPin, ProbeFailure, ProspectiveLedger,
+};
 
 #[inline]
 pub fn in_ledger_callback<T>(work: impl FnOnce() -> T) -> T {
@@ -686,9 +688,11 @@ pub(crate) fn assert_current<'a>(
     Ok(current)
 }
 
-fn validate_chat_directory_name(chat_id: &str) -> LedgerResult<()> {
+fn validate_chat_directory_name(chat_id: &str) -> Result<(), LedgerCodecError> {
     if !is_chat_directory_name(chat_id) {
-        return Err(type_error("Chat ID is not a safe ledger directory name"));
+        return Err(LedgerCodecError::Type(
+            "Chat ID is not a safe ledger directory name".into(),
+        ));
     }
     Ok(())
 }

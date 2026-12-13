@@ -125,8 +125,10 @@ async fn exercise(refuse_close: bool) {
         assert_success(status, &body);
         observed_physical_close(&recorder, !refuse_close).await;
         assert!(
-            matches!(fenced_at_close, Err(ref error)
-            if error.downcast_ref() == Some(&LedgerAdmissionError::Retired)),
+            matches!(
+                fenced_at_close,
+                Err(LedgerKeyError::Admission(LedgerAdmissionError::Retired))
+            ),
             "IdleEvictThenHTTPDelete: HTTP 200 after registry flush left the old key live: {fenced_at_close:?}"
         );
         panic!("IdleEvictThenHTTPDelete: HTTP 200 arrived before the held idle close settled");

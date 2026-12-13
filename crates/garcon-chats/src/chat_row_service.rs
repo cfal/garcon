@@ -126,7 +126,7 @@ impl ChatRowService {
         let key = self
             .ledger
             .capture_chat_key(chat_id)
-            .map_err(|error| self.map_transcript_error(error))?;
+            .map_err(|error| self.map_transcript_error(error.into()))?;
         let read_signal = Some(TranscriptReadSignal::new(signal));
         let adopted = self.adoption.ensure(&key, read_signal).await;
         self.require_chat(chat_id)?;

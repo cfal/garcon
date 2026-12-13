@@ -15,7 +15,7 @@ use garcon_js::{ManualClock, optional_nullable::OptionalNullable};
 use garcon_ledger::{
     contracts::TranscriptViewStatus,
     service::TranscriptLedgerServiceOptions,
-    store::{InitializeViewInput, TranscriptLedgerStore},
+    store::{InitializeViewInput, LedgerKeyError, TranscriptLedgerStore},
 };
 use serde_json::json;
 use tokio::{sync::oneshot, task::LocalSet};
@@ -233,15 +233,16 @@ async fn managed_target_maps_retired_and_unknown_ledger_keys_to_not_found() {
             let signal = CancellationToken::new();
             let mut delete = pin!(store.delete_chat(&key));
             assert!(poll!(delete.as_mut()).is_pending());
-            let retired = store.capture_chat_key(CHAT).unwrap_err();
-            assert_eq!(retired.downcast_ref(), Some(&LedgerAdmissionError::Retired));
+            assert!(matches!(
+                store.capture_chat_key(CHAT),
+                Err(LedgerKeyError::Admission(LedgerAdmissionError::Retired))
+            ));
             let retired = service.target(CHAT, &signal).await.unwrap_err();
             delete.await.unwrap();
-            let unknown = store.capture_chat_key(CHAT).unwrap_err();
-            assert_eq!(
-                unknown.downcast_ref(),
-                Some(&LedgerAdmissionError::UnknownChat)
-            );
+            assert!(matches!(
+                store.capture_chat_key(CHAT),
+                Err(LedgerKeyError::Admission(LedgerAdmissionError::UnknownChat))
+            ));
             let unknown = service.target(CHAT, &signal).await.unwrap_err();
             assert!(service.registry.has_chat(CHAT));
             assert!(
@@ -455,11 +456,10 @@ async fn managed_row_waiting_on_mutation_refuses_deleted_or_retired_chat() {
                 assert_session_not_found(error.as_ref());
 
                 if !remove_registry_entry {
-                    let missing = store.capture_chat_key(CHAT).unwrap_err();
-                    assert_eq!(
-                        missing.downcast_ref(),
-                        Some(&LedgerAdmissionError::UnknownChat)
-                    );
+                    assert!(matches!(
+                        store.capture_chat_key(CHAT),
+                        Err(LedgerKeyError::Admission(LedgerAdmissionError::UnknownChat))
+                    ));
                     let unknown = service.add(row_input(), &signal).await.unwrap_err();
                     assert_session_not_found(unknown.as_ref());
                     assert!(!root.join(CHAT).exists());

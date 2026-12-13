@@ -257,6 +257,7 @@ async fn broadcasts_cli_rows_and_provider_errors_without_updating_the_preview() 
 async fn drains_registered_cli_row_on_both_sockets_before_closing_the_ledger() {
     use futures::poll;
     use garcon_ledger::service::{TranscriptCommitEvent, TranscriptCommitWork};
+    use garcon_ledger::store::{LedgerAdmissionError, LedgerKeyError};
 
     LocalSet::new()
         .run_until(async {
@@ -355,11 +356,10 @@ async fn drains_registered_cli_row_on_both_sockets_before_closing_the_ledger() {
                 assert_eq!(observed.get(), 1);
             }).await.unwrap();
             f.controller.shutdown().await.unwrap();
-            let error = f.store.capture_chat_key(CHAT).unwrap_err();
-            assert_eq!(
-                error.downcast_ref(),
-                Some(&garcon_ledger::store::LedgerAdmissionError::Sealed)
-            );
+            assert!(matches!(
+                f.store.capture_chat_key(CHAT),
+                Err(LedgerKeyError::Admission(LedgerAdmissionError::Sealed))
+            ));
         })
         .await;
 }

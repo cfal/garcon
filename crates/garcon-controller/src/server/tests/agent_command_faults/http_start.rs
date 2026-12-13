@@ -572,7 +572,7 @@ async fn managed_definite_start_rejection_retires_the_writer_before_same_id_reus
     use garcon_ledger::{
         service::TranscriptCommitEvent,
         storage_gate::{IoKind, Recorder},
-        store::LedgerAdmissionError,
+        store::{LedgerAdmissionError, LedgerKeyError},
     };
     use rusqlite::{Connection, OpenFlags};
 
@@ -671,7 +671,7 @@ async fn managed_definite_start_rejection_retires_the_writer_before_same_id_reus
             timeout(WAIT, async {
                 loop {
                     match f.store.capture_chat_key(CHILD) {
-                        Err(error) if matches!(error.downcast_ref(), Some(LedgerAdmissionError::Retired)) => break,
+                        Err(LedgerKeyError::Admission(LedgerAdmissionError::Retired)) => break,
                         Ok(found) => assert_eq!(found, key),
                         Err(error) => panic!("Unexpected key state before physical retirement: {error}"),
                     }
