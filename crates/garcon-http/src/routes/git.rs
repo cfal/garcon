@@ -2,6 +2,7 @@ mod generation;
 mod generation_selection;
 mod generation_text;
 mod request_fields;
+mod requests;
 mod review;
 
 use std::{error::Error, rc::Rc};
@@ -24,11 +25,13 @@ use http::{Method, StatusCode};
 use serde::Serialize;
 use serde_json::{Map, Value, json};
 use tokio_util::sync::CancellationToken;
+use url::Url;
 
 use crate::{
     compose_routes::RouteMap,
     http_route_types::{Route, RouteResult},
     json_route::json_response,
+    listener::HttpRequest,
     route_error::RouteError,
 };
 
@@ -111,12 +114,12 @@ fn create_git_routes_with(
             let dispatch = dispatch.clone();
             async move {
                 let signal = request.body().cancellation().clone();
-                let input = match read_input(method, query, request, &url).await {
-                    Ok(input) => input,
-                    Err(error) => return error.response(),
+                let input = match requests::typed_reader(method) {
+                    Some(read) => requests::read_typed_input(read, method, request, &url).await,
+                    None => read_legacy_input(method, query, request, &url).await,
                 };
-                match match_request(method, &input.fields) {
-                    Ok(call) => dispatch(&input.executor_id, &signal, call)
+                match input {
+                    Ok((executor_id, call)) => dispatch(&executor_id, &signal, call)
                         .await
                         .or_else(|error| route_failure(error).into_response()),
                     Err(error) => error.response(),
@@ -159,6 +162,16 @@ mod comparison_tests;
 mod route_failure_tests;
 #[cfg(test)]
 mod workbench_tests;
+
+async fn read_legacy_input(
+    method: GitMethod,
+    query: bool,
+    request: HttpRequest,
+    url: &Url,
+) -> Result<(String, ExecutionGitRequests), GitInputError> {
+    let input = read_input(method, query, request, url).await?;
+    Ok((input.executor_id, match_request(method, &input.fields)?))
+}
 
 fn match_request(
     method: GitMethod,
