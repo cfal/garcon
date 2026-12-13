@@ -224,15 +224,68 @@ async fn reset_reclaims_a_prospect_after_a_failed_release_is_physically_closed()
 }
 
 #[tokio::test]
+async fn a_prospect_whose_release_close_failed_refuses_reservation_with_its_close_fence() {
+    managed(async |_, store| {
+        let prospect = store.reserve_prospective_chat("target").await.unwrap();
+        let key = prospect.key().clone();
+        let pin = store.ensure_open_pinned(&key).await.unwrap();
+        let statement = crate::store::close_tests::hold_statement(&store, "target");
+        drop(pin);
+        drop(prospect);
+        tokio::time::timeout(std::time::Duration::from_secs(5), async {
+            tokio::task::yield_now().await;
+            while !store.lifecycle_tasks().is_empty() {
+                tokio::time::sleep(std::time::Duration::from_millis(1)).await;
+            }
+        })
+        .await
+        .expect("the prospect release did not settle");
+        let recorded = {
+            let state = store.state.borrow();
+            let residency = &state.connections.residency;
+            assert!(residency.slot(&key).unwrap().registration == Registration::ReleaseFailed);
+            residency.close_failure("target").unwrap().to_string()
+        };
+
+        let Err(error) = store.reserve_prospective_chat("target").await else {
+            panic!("a prospect whose release failed must stay fenced");
+        };
+        let ProspectReservationError::Fenced { chat_id, cause } = &error else {
+            panic!("a failed release must refuse with its close fence: {error}");
+        };
+        assert_eq!(chat_id, "target");
+        assert_eq!(cause.to_string(), recorded);
+        assert_eq!(
+            error.to_string(),
+            "Transcript ledger is fenced for chat target"
+        );
+        let erased: Box<dyn std::error::Error> = error.into();
+        let Some(LedgerError::Fenced { chat_id, cause }) = erased.downcast_ref() else {
+            panic!("a reservation fence erased to the wrong type: {erased:?}");
+        };
+        assert_eq!(chat_id, "target");
+        assert_eq!(cause.to_string(), recorded);
+
+        drop(statement);
+        let reset = store.begin_ledger_drain(DrainMode::Reset).unwrap();
+        store.wait_for_ledger_transfers(&reset).await.unwrap();
+        let retry = store.begin_drain_checkout(&reset, &key).unwrap();
+        take_and_close(&store, &key, &retry).await;
+        store.finish_ledger_drain(reset, Ok(())).unwrap();
+    })
+    .await;
+}
+
+#[tokio::test]
 async fn cancelling_a_delete_does_not_orphan_a_dropped_prospect() {
     managed(async |root, store| {
         let prospect = store.reserve_prospective_chat("target").await.unwrap();
         let key = prospect.key().clone();
         let ticket = store.begin_checkout(&key, CheckoutReason::Delete).unwrap();
-        assert_eq!(
-            error(store.reserve_prospective_chat("target").await).downcast_ref(),
-            Some(&Admission::Retired)
-        );
+        assert!(matches!(
+            store.reserve_prospective_chat("target").await,
+            Err(ProspectReservationError::Admission(Admission::Retired))
+        ));
         drop(prospect);
         store.cancel_checkout(ticket).unwrap();
         let next = store.reserve_prospective_chat("target").await.unwrap();
