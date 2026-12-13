@@ -102,7 +102,7 @@ pub(crate) fn deserialize_request<T: DeserializeOwned>(
     })
 }
 
-fn nests_deeper_than(value: &Value, limit: usize) -> bool {
+pub(crate) fn nests_deeper_than(value: &Value, limit: usize) -> bool {
     let mut pending = vec![(value, 1)];
     while let Some((value, depth)) = pending.pop() {
         match value {
@@ -117,7 +117,7 @@ fn nests_deeper_than(value: &Value, limit: usize) -> bool {
     false
 }
 
-fn body_result<T>(
+pub(crate) fn body_result<T>(
     result: Result<T, JsonBodyError<Box<dyn Error + Send + Sync>>>,
 ) -> ExecutorResult<T> {
     match result {

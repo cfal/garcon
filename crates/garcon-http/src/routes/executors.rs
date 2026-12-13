@@ -1,6 +1,6 @@
 use std::{error::Error, rc::Rc};
 
-use garcon_base::{domain_error::DomainError, http_body::fetch_header_value};
+use garcon_base::domain_error::DomainError;
 use garcon_contract::{
     error_codes::ErrorCode,
     executors::{
@@ -12,10 +12,7 @@ use garcon_stores::executors::{
     config_store::{ExecutorConfigStore, RemoteExecutorConnection},
     public_url::request_public_url,
 };
-use http::{
-    HeaderValue, Method, StatusCode,
-    header::{CACHE_CONTROL, HOST},
-};
+use http::{HeaderValue, Method, StatusCode, header::CACHE_CONTROL};
 use serde::{Serialize, de::DeserializeOwned};
 use serde_json::Value;
 use url::Url;
@@ -26,6 +23,7 @@ use crate::{
     json_route::{deserialize_request, json_response, read_json_body},
     listener::HttpRequest,
     route_error::RouteError,
+    route_request::public_host,
 };
 
 pub fn create_executor_management_routes(
@@ -309,13 +307,6 @@ fn export_connection(
         StatusCode::OK,
         &config.connection(id, public_base.as_ref().map(Url::as_str))?,
     )?)
-}
-
-fn public_host(request: &HttpRequest) -> Option<String> {
-    if request.uri().scheme().is_some() {
-        return None;
-    }
-    fetch_header_value(request.headers(), &HOST)
 }
 
 fn resolve_public_base(
