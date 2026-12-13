@@ -75,7 +75,7 @@ fn chat_messages_routes(deps: &Rc<ChatMessagesRoutes>, logger: Rc<dyn Logger>) -
                     StatusCode::from_u16(499)?,
                     None,
                 )),
-                Err(error) => unknown_error_response(error.as_ref()),
+                Err(error) => RouteError::reported(error).into_response(),
             }
         }
     })
