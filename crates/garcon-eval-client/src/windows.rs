@@ -26,6 +26,7 @@ pub fn terminated_by_supervisor(exit: ExitStatus) -> bool {
 pub struct Child {
     process: OwnedHandle,
     _job: OwnedHandle,
+    _profile: AppContainerProfile,
 }
 impl Child {
     pub fn try_wait(&mut self) -> io::Result<Option<ExitStatus>> {
@@ -114,6 +115,48 @@ fn wide(path: &Path) -> Vec<u16> {
     path.as_os_str().encode_wide().chain([0]).collect()
 }
 
+struct AppContainerProfile {
+    name: Vec<u16>,
+    sid: PSID,
+}
+
+impl AppContainerProfile {
+    fn create() -> io::Result<Self> {
+        let name = wide(Path::new(&format!(
+            "Garcon.Eval.{}",
+            uuid::Uuid::new_v4().simple()
+        )));
+        let mut sid = null_mut();
+        // SAFETY: The name is NUL terminated, no capabilities are requested and the SID outlives process creation.
+        let result = unsafe {
+            CreateAppContainerProfile(
+                name.as_ptr(),
+                name.as_ptr(),
+                name.as_ptr(),
+                null(),
+                0,
+                &mut sid,
+            )
+        };
+        if result < 0 {
+            return Err(io::Error::other(format!(
+                "CreateAppContainerProfile failed ({result:#x})"
+            )));
+        }
+        Ok(Self { name, sid })
+    }
+}
+
+impl Drop for AppContainerProfile {
+    fn drop(&mut self) {
+        // SAFETY: Only the successfully created profile owns this SID and its NUL-terminated name.
+        unsafe {
+            FreeSid(self.sid);
+            DeleteAppContainerProfile(self.name.as_ptr());
+        }
+    }
+}
+
 pub fn spawn(path: &Path, dir: &Path) -> io::Result<Process> {
     let (stdin, input) = pipe()?;
     let (output, stdout) = pipe()?;
@@ -143,10 +186,8 @@ pub fn spawn(path: &Path, dir: &Path) -> io::Result<Process> {
     ] = handles;
     let mut info = PROCESS_INFORMATION::default();
     let mut size = 0;
-    let name = wide(Path::new(&format!(
-        "Garcon.Eval.{}",
-        uuid::Uuid::new_v4().simple()
-    )));
+    let profile = AppContainerProfile::create()?;
+    caps.AppContainerSid = profile.sid;
     // SAFETY: All attribute buffers, the SID and inherited handles remain live until CreateProcessW returns. Each successful allocation transfers once.
     unsafe {
         for h in handles {
@@ -178,11 +219,6 @@ pub fn spawn(path: &Path, dir: &Path) -> io::Result<Process> {
         )?;
         startup.lpAttributeList = list;
         let result = (|| {
-            if DeriveAppContainerSidFromAppContainerName(name.as_ptr(), &mut caps.AppContainerSid)
-                < 0
-            {
-                return Err(io::ErrorKind::PermissionDenied.into());
-            }
             for (attr, value, len) in [
                 (
                     PROC_THREAD_ATTRIBUTE_HANDLE_LIST,
@@ -230,9 +266,6 @@ pub fn spawn(path: &Path, dir: &Path) -> io::Result<Process> {
             )
         })();
         DeleteProcThreadAttributeList(list);
-        if !caps.AppContainerSid.is_null() {
-            FreeSid(caps.AppContainerSid);
-        }
         result?;
         CloseHandle(info.hThread);
         Ok(Process {
@@ -241,6 +274,7 @@ pub fn spawn(path: &Path, dir: &Path) -> io::Result<Process> {
             child: Child {
                 process: OwnedHandle::from_raw_handle(info.hProcess),
                 _job: job,
+                _profile: profile,
             },
         })
     }
