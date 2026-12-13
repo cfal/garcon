@@ -5,6 +5,7 @@ mod primary;
 pub(crate) mod primary_delivery;
 mod server_sockets;
 mod terminal_output_queue;
+mod terminal_requests;
 mod terminal_stream;
 mod transport;
 mod upgrade;
