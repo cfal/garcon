@@ -1,9 +1,11 @@
+import { runInNewContext } from 'node:vm';
 import { describe, expect, it } from 'bun:test';
 import {
   SNIPPET_EXPANDED_MAX_LENGTH,
   snippetTemplateUsesChatId,
   snippetTemplateUsesProjectPath,
   normalizeExpandSnippetRequest,
+  normalizeSnippetsSnapshot,
 } from '../snippets.js';
 import {
   ScheduledSnippetBoundaryError,
@@ -12,6 +14,28 @@ import {
   expandSnippetTemplate,
 } from '../snippet-template.js';
 import { TEMPLATE_VALIDATION_VALUES } from '../template-tokens.js';
+
+it('accepts a snippets snapshot from another realm', () => {
+  const expected = {
+    revision: 1,
+    snippets: [
+      {
+        id: 'snippet-review',
+        shortName: 'review',
+        template: 'Review {{arguments}} in {{project_path}}',
+        defaultArguments: 'the API',
+        createdAt: '2029-01-01T00:00:00.000Z',
+        updatedAt: '2029-01-01T00:00:00.000Z',
+      },
+    ],
+  };
+  const snapshot = runInNewContext('JSON.parse(snapshotJson)', {
+    snapshotJson: JSON.stringify(expected),
+  });
+
+  expect(Object.getPrototypeOf(snapshot)).not.toBe(Object.prototype);
+  expect(normalizeSnippetsSnapshot(snapshot)).toEqual(expected);
+});
 
 describe('snippetTemplateUsesProjectPath', () => {
   it('detects an unescaped project path token', () => {
