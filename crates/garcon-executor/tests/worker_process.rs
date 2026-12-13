@@ -208,14 +208,20 @@ socket.on('close', () => process.exit());
 }
 
 #[tokio::test]
-async fn provider_and_executor_service_children_cannot_inherit_the_consumed_native_controller_credential()
- {
+async fn provider_and_service_children_find_the_bundled_cli_without_the_controller_credential() {
     timeout(
         DEADLINE,
         tokio::task::LocalSet::new().run_until(async {
             let temp = tempfile::tempdir().unwrap();
             let root = temp.path().canonicalize().unwrap();
             let capture = root.join("children.jsonl");
+            let bundle = root.join("bundle");
+            std::fs::create_dir(&bundle).unwrap();
+            let executor = bundle.join("garcon-executor");
+            std::fs::copy(env!("CARGO_BIN_EXE_garcon-executor"), &executor).unwrap();
+            let cli = bundle.join("garcon-cli");
+            write_executable(&cli, "#!/bin/sh\nexit 0\n", 0o700).unwrap();
+            write_executable(&root.join("garcon-cli"), "#!/bin/sh\nexit 1\n", 0o700).unwrap();
             let bun = garcon_agents_common::which::which("bun".as_ref()).unwrap();
             let source = include_str!("fixtures/worker-child-environment.ts");
             let path = std::env::join_paths(
@@ -237,7 +243,7 @@ async fn provider_and_executor_service_children_cannot_inherit_the_consumed_nati
             let mut url = Url::parse(&link.listen(0, "0.0.0.0", None).await.unwrap()).unwrap();
             url.set_host(Some("127.0.0.1")).unwrap();
             url.set_fragment(Some(&format!("secret={secret}")));
-            let mut worker = command(&root)
+            let mut worker = worker_command(&root, &executor)
                 .env("GARCON_CONTROLLER_URL", url.as_str())
                 .env("GARCON_CODEX_CLI", root.join("codex"))
                 .env("ENV_CAPTURE", &capture)
@@ -331,6 +337,7 @@ async fn provider_and_executor_service_children_cannot_inherit_the_consumed_nati
                     let command = record["command"].as_str().unwrap();
                     let key = format!("{}:{command}", record["tool"].as_str().unwrap());
                     assert_eq!(record["sentinel"], "preserved", "{key}");
+                    assert_eq!(record["cli"], json!(cli), "{key}");
                     assert_eq!(record["runtime"], "executor", "{key}");
                     assert_eq!(record["configDir"], json!(root), "{key}");
                     assert_eq!(
@@ -369,7 +376,11 @@ async fn provider_and_executor_service_children_cannot_inherit_the_consumed_nati
 }
 
 fn command(root: &Path) -> Command {
-    let mut child = Command::new(env!("CARGO_BIN_EXE_garcon-executor"));
+    worker_command(root, Path::new(env!("CARGO_BIN_EXE_garcon-executor")))
+}
+
+fn worker_command(root: &Path, executor: &Path) -> Command {
+    let mut child = Command::new(executor);
     child
         .env_clear()
         .env("PATH", std::env::var_os("PATH").unwrap())
