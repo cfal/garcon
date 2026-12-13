@@ -417,7 +417,11 @@ test('workflow source import and export round-trip exact bytes into a new local 
     const editorsBefore = await page.locator('[data-workflow-editor-surface]').count();
     for (const [name, text, message] of [
       ['not-json.json', '{', 'it is not valid JSON'],
-      ['extra.json', JSON.stringify({ ...IMPORTED_SOURCE, inputs: { topic: 'secret' } }), 'only entry and files'],
+      [
+        'extra.json',
+        JSON.stringify({ ...IMPORTED_SOURCE, inputs: { topic: 'secret' } }),
+        'it must be a JSON object with entry, files, and an optional supported semanticsVersion',
+      ],
       ['traversal.json', JSON.stringify({ entry: 'main.lua', files: { 'main.lua': '', '../escape.lua': '' } }), '../escape.lua is not a normalized relative path'],
       ['oversize.json', JSON.stringify({ entry: 'a.lua', files: { 'a.lua': 'x'.repeat(600_000), 'b.lua': 'y'.repeat(600_000) } }), 'exceed'],
     ] as const) {
