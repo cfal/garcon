@@ -59,10 +59,11 @@ pub struct ChatTagsMutationResponse {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct RecoverChatTagsResponse {
     pub success: bool,
     pub chat_id: String,
+    #[serde(deserialize_with = "crate::tags::deserialize_canonical_tags")]
     pub tags: Vec<String>,
 }
 
@@ -82,22 +83,6 @@ fn string_array(value: &Value) -> Option<Vec<String>> {
 
 fn has_only_keys(value: &Map<String, Value>, keys: &[&str]) -> bool {
     value.keys().all(|key| keys.contains(&key.as_str()))
-}
-
-pub fn normalize_recover_chat_tags_response(value: &Value) -> Option<RecoverChatTagsResponse> {
-    let raw = value.as_object()?;
-    if !has_only_keys(raw, &["success", "chatId", "tags"])
-        || raw.get("success")?.as_bool() != Some(true)
-    {
-        return None;
-    }
-    let chat_id = raw.get("chatId")?.as_str()?.into();
-    let tags = string_array(raw.get("tags")?)?;
-    Some(RecoverChatTagsResponse {
-        success: true,
-        chat_id,
-        tags,
-    })
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -209,16 +194,14 @@ mod tests {
     #[test]
     fn parses_a_canonical_recovery_response() {
         let recovery = json!({"success":true,"chatId":"chat-1","tags":["ready"]});
-        assert_eq!(
-            serde_json::to_value(normalize_recover_chat_tags_response(&recovery).unwrap()).unwrap(),
-            recovery
-        );
+        let decoded: RecoverChatTagsResponse = serde_json::from_value(recovery.clone()).unwrap();
+        assert_eq!(serde_json::to_value(decoded).unwrap(), recovery);
     }
 
     #[test]
     fn rejects_unknown_recovery_keys() {
         let recovery = json!({"success":true,"chatId":"chat-1","tags":[],"extra":true});
-        assert!(normalize_recover_chat_tags_response(&recovery).is_none());
+        assert!(serde_json::from_value::<RecoverChatTagsResponse>(recovery).is_err());
     }
 
     #[test]

@@ -1,23 +1,23 @@
 use std::fmt;
 
-use garcon_contract::request_json::REQUEST_JSON_TOKEN;
+use crate::request_json::REQUEST_JSON_TOKEN;
 use garcon_js::is_safe_integer;
 use serde::de::Error as _;
 use serde::de::{
-    self, DeserializeSeed, Deserializer, EnumAccess, Expected, MapAccess, SeqAccess, Unexpected,
-    VariantAccess, Visitor, value::BorrowedStrDeserializer,
+    self, DeserializeOwned, DeserializeSeed, Deserializer, EnumAccess, Expected, MapAccess,
+    SeqAccess, Unexpected, VariantAccess, Visitor, value::BorrowedStrDeserializer,
 };
 use serde::forward_to_deserialize_any;
 use serde_json::Value;
 
 #[derive(Debug)]
-pub(super) struct RequestError {
+pub struct StrictJsonError {
     message: String,
     path: Option<String>,
     unsupported_shape: bool,
 }
 
-impl RequestError {
+impl StrictJsonError {
     fn new(message: String) -> Self {
         Self {
             message,
@@ -33,7 +33,7 @@ impl RequestError {
         }
     }
 
-    pub(super) fn is_unsupported_shape(&self) -> bool {
+    pub fn is_unsupported_shape(&self) -> bool {
         self.unsupported_shape
     }
 
@@ -44,20 +44,20 @@ impl RequestError {
         self
     }
 
-    pub(super) fn path(&self) -> Option<&str> {
+    pub fn path(&self) -> Option<&str> {
         self.path.as_deref().filter(|path| !path.is_empty())
     }
 }
 
-impl fmt::Display for RequestError {
+impl fmt::Display for StrictJsonError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter.write_str(&self.message)
     }
 }
 
-impl std::error::Error for RequestError {}
+impl std::error::Error for StrictJsonError {}
 
-impl de::Error for RequestError {
+impl de::Error for StrictJsonError {
     fn custom<T: fmt::Display>(message: T) -> Self {
         Self::new(message.to_string())
     }
@@ -132,10 +132,14 @@ fn unexpected(value: &Value) -> Unexpected<'static> {
     }
 }
 
-type Error = RequestError;
+type Error = StrictJsonError;
+
+pub fn decode<T: DeserializeOwned>(value: &Value) -> Result<T, StrictJsonError> {
+    T::deserialize(RequestValue::root(value))
+}
 
 #[derive(Clone, Copy)]
-pub(super) enum Path<'a> {
+enum Path<'a> {
     Root,
     Field(&'a Path<'a>, &'a str),
     Index(&'a Path<'a>, usize),
@@ -167,13 +171,13 @@ impl fmt::Display for Path<'_> {
 }
 
 #[derive(Clone, Copy)]
-pub(super) struct RequestValue<'de, 'p> {
+struct RequestValue<'de, 'p> {
     value: &'de Value,
     path: &'p Path<'p>,
 }
 
 impl<'de> RequestValue<'de, 'static> {
-    pub(super) fn root(value: &'de Value) -> Self {
+    fn root(value: &'de Value) -> Self {
         Self {
             value,
             path: &Path::Root,

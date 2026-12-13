@@ -40,6 +40,8 @@ use garcon_contract::settings::{
     parse_executor_project_preferences_patch,
 };
 
+use crate::helpers::confirmed_response;
+
 fn assert_recording(
     module: &str,
     dispatcher: impl FnMut(&str, &[Value]) -> Result<Value, CaseError>,
@@ -1944,8 +1946,16 @@ fn chat_row_contracts_recordings() {
             "parseChatRowContent" => json!(parse_chat_row_content(&value).map_err(error)?),
             "parseChatRowTitle" => optional_record(parse_chat_row_title(&value).map_err(error)?),
             "parseAddChatRowRequest" => json!(parse_add_chat_row_request(&value).map_err(error)?),
-            "parseChatRowTargetResponse" => json!(parse_chat_row_target_response(&value)),
-            "parseAddChatRowResponse" => json!(parse_add_chat_row_response(&value)),
+            "parseChatRowTargetResponse" => confirmed_response::<ChatRowTargetResponse>(
+                function,
+                &value,
+                ChatRowTargetResponse::is_confirmation,
+            )?,
+            "parseAddChatRowResponse" => confirmed_response::<AddChatRowResponse>(
+                function,
+                &value,
+                AddChatRowResponse::is_confirmation,
+            )?,
             _ => return Err(CaseError::unhandled(function)),
         })
     });
@@ -2604,11 +2614,11 @@ fn chat_title_contracts_recordings() {
                     unknown(function, args.first())?.as_ref()
                 ))
             }
-            "parseUpdateChatTitleResponse" => {
-                json!(parse_update_chat_title_response(
-                    unknown(function, args.first())?.as_ref()
-                ))
-            }
+            "parseUpdateChatTitleResponse" => confirmed_response::<UpdateChatTitleResponse>(
+                function,
+                unknown(function, args.first())?.as_ref(),
+                UpdateChatTitleResponse::is_confirmation,
+            )?,
             _ => return Err(CaseError::unhandled(function)),
         })
     });
