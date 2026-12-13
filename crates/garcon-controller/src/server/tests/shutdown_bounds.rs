@@ -12,6 +12,7 @@ use garcon_base::{
     workspace_lease::{AcquireWorkspaceLeaseError, WorkspaceLeaseOptions, acquire_workspace_lease},
 };
 use garcon_contract::chat_id::ChatId;
+use garcon_ledger::store::InitializeViewInput;
 use tokio::{
     sync::{Notify, oneshot},
     task::LocalSet,
@@ -19,7 +20,8 @@ use tokio::{
 };
 
 use super::{
-    Controller, ControllerResources, SHUTDOWN_TIMEOUT, bind_listener, config, start_with_chats,
+    Controller, ControllerResources, SHUTDOWN_TIMEOUT, add_controller_chat, bind_listener, config,
+    hold_metadata_repair, start_with_chats,
 };
 
 #[tokio::test]
@@ -210,6 +212,96 @@ async fn metadata_final_snapshot_timeout_names_the_held_stage_and_keeps_the_leas
         "server: metadata drain timed out (writing the final snapshot)",
     )
     .await;
+}
+
+#[tokio::test]
+async fn elapsed_metadata_close_retains_the_final_snapshot_and_keeps_the_lease() {
+    const CHAT: &str = "1787000000000002";
+
+    LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let logger = Rc::new(SnapshotWarnings::default());
+            let controller = snapshot_controller(root.path(), logger.clone()).await;
+            add_controller_chat(&controller, CHAT);
+            {
+                let store = &controller.chats().execution.start_commands.transcript_store;
+                let key = store.capture_chat_key(CHAT).unwrap();
+                let _pin = store.ensure_open_pinned(&key).await.unwrap();
+                store
+                    .initialize_current_view(
+                        CHAT,
+                        InitializeViewInput {
+                            view_id: None,
+                            content_start_ordinal: 1,
+                            rows: &[],
+                        },
+                    )
+                    .unwrap();
+            }
+            controller.shutdown().await.unwrap();
+
+            let mut repair = hold_metadata_repair(root.path()).await;
+            let controller = snapshot_controller(root.path(), logger.clone())
+                .await
+                .with_test_shutdown_timeout(SHUTDOWN_TIMEOUT);
+            timeout(WAIT, repair.entered())
+                .await
+                .expect("startup metadata repair did not reach its gate");
+            let mut open = {
+                let store = &controller.chats().execution.start_commands.transcript_store;
+                store
+                    .evict_if_idle(&store.capture_chat_key(CHAT).unwrap())
+                    .await
+                    .unwrap();
+                store.hold_next_cold_open_for_test(CHAT).unwrap()
+            };
+            repair.release();
+            timeout(WAIT, open.entered())
+                .await
+                .expect("startup metadata repair did not reach the cold ledger open")
+                .unwrap();
+            let workspace = controller.lease.workspace_dir().to_owned();
+            let rename = hold_rename(&workspace.join("chat-metadata.json"), 0);
+            let closed = controller.closed();
+            let mut shutdown = tokio::task::spawn_local(controller.shutdown());
+            tokio::select! {
+                result = &mut shutdown => panic!("shutdown completed before the final metadata rename: {result:?}"),
+                entered = timeout(WAIT, rename.entered) => entered.unwrap().unwrap(),
+            }
+            {
+                let lines = logger.lines.borrow();
+                assert_eq!(lines.len(), 1);
+                let fields = lines[0]
+                    .strip_prefix("store=metadata phase=\"joining metadata close and repair\" ")
+                    .unwrap();
+                assert!(fields.contains(" retained=true close=elapsed "), "{fields}");
+                assert!(fields.ends_with(" flush_budget_ms=0"), "{fields}");
+            }
+
+            let options = || WorkspaceLeaseOptions { retries: Some(0), ..Default::default() };
+            open.release();
+            timeout(WAIT, async {
+                while !closed.borrow().contains(&"tickets") {
+                    tokio::task::yield_now().await;
+                }
+            })
+            .await
+            .expect("shutdown did not reach the phase before settling retained flushes");
+            assert!(
+                timeout(Duration::from_secs(1), &mut shutdown).await.is_err(),
+                "shutdown finished while the retained final snapshot was held"
+            );
+            assert!(matches!(
+                acquire_workspace_lease(&workspace, options()).await,
+                Err(AcquireWorkspaceLeaseError::InUse(_))
+            ));
+            rename.release.send(Ok(())).unwrap();
+            let error = timeout(WAIT, shutdown).await.unwrap().unwrap().unwrap_err();
+            assert_eq!(error.to_string(), "server: shutdown background phases timed out");
+            acquire_workspace_lease(&workspace, options()).await.unwrap().release().await.unwrap();
+        })
+        .await;
 }
 
 #[tokio::test]
