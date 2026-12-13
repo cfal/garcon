@@ -1,6 +1,6 @@
 use garcon_cases::{CaseError, javascript_number, markers, replay, round_tripped, text, unknown};
 use garcon_contract::{
-    agent_turn_receipt, chat_canvas, chat_clear, chat_details, chat_id, chat_input_command_parsing,
+    agent_turn_receipt, chat_canvas, chat_details, chat_id, chat_input_command_parsing,
     chat_parent_contracts, chat_tags_contracts, command_request_validation,
     generation_test_contracts, git_name, handoff_timeouts, native_session_lookup, run_or_steer,
     runtime_shell, share_types, workspace_layout,
@@ -68,24 +68,10 @@ fn canvas_cases_match() {
         match function {
             "parseCanvasContent" => parse_canvas_content(&value).map(json_value).map_err(error),
             "parseChatCanvas" => parse_chat_canvas(&value).map(json_value).map_err(error),
-            "parseCanvasList" => parse_canvas_list(&value).map(json_value).map_err(error),
             "canvasSummary" => Ok(json_value(canvas_summary(&typed(function, &value)?))),
             "isCanvasId" => Ok(json!(is_canvas_id(&value))),
             "isCanvasRevision" => Ok(json!(is_canvas_revision(&value).is_some())),
             "isCanvasSide" => Ok(json!(is_canvas_side(&value).is_some())),
-            _ => Err(CaseError::unhandled(function)),
-        }
-    });
-}
-
-#[test]
-fn chat_clear_cases_match() {
-    run("chat-clear", |function, args| {
-        let value = unknown(function, args.first())?;
-        match function {
-            "parseClearChatResponse" => chat_clear::parse_clear_chat_response(&value)
-                .map(json_value)
-                .map_err(|error| CaseError::new(error.name(), error.to_string())),
             _ => Err(CaseError::unhandled(function)),
         }
     });
@@ -243,41 +229,6 @@ fn contract_leaves_cases_match() {
         }
     });
 }
-mod clear_titles {
-    use garcon_contract::chat_clear::*;
-    use serde_json::{Value, json};
-
-    fn clear_response() -> Value {
-        json!({"success": true, "chatId": "1780000000000001", "transcriptViewId": "view-2"})
-    }
-
-    #[test]
-    fn validates_the_replacement_identity() {
-        let response = clear_response();
-        assert_eq!(
-            json!(parse_clear_chat_response(&response).unwrap()),
-            response
-        );
-    }
-
-    #[test]
-    fn rejects_malformed_replies() {
-        for response in [Value::Null, json!({})] {
-            assert!(parse_clear_chat_response(&response).is_err());
-        }
-        for (key, replacement) in [
-            ("success", json!(false)),
-            ("chatId", json!("bad")),
-            ("transcriptViewId", json!("")),
-            ("transcriptViewId", json!(" ")),
-        ] {
-            let mut response = clear_response();
-            response[key] = replacement;
-            assert!(parse_clear_chat_response(&response).is_err(), "{response}");
-        }
-    }
-}
-
 mod canvas_titles {
     use garcon_contract::chat_canvas::*;
     use serde_json::{Value, json};
@@ -292,37 +243,11 @@ mod canvas_titles {
     }
 
     #[test]
-    fn reports_unavailable_identities_and_rejects_malformed_or_overlapping_catalog_entries() {
-        let input = json!({"canvases": [], "unavailableIds": ["damaged"]});
-        assert_eq!(json!(parse_canvas_list(&input).unwrap()), input);
-        assert!(parse_canvas_list(&json!({"canvases": []})).is_err());
-        for ids in [
-            json!(["../outside"]),
-            json!(["duplicate", "duplicate"]),
-            json!(vec!["a"; 101]),
-        ] {
-            assert!(parse_canvas_list(&json!({"canvases": [], "unavailableIds": ids})).is_err());
-        }
-        assert!(
-            parse_canvas_list(
-                &json!({"canvases": [{"id": "a", "title": "Work", "revision": 1,
-            "updatedAt": "2026-09-07T00:00:00Z"}], "unavailableIds": ["a"]})
-            )
-            .is_err()
-        );
-    }
-
-    #[test]
     fn round_trips_references_order_coordinates_labels_and_document_revisions() {
         let at = "2026-09-07T00:00:00.000Z";
         let input = json!({"version": 1, "id": "canvas-a", "revision": 3, "updatedAt": at, "content": content()});
         let parsed = parse_chat_canvas(&input).unwrap();
         assert_eq!(super::json_value(parsed), input);
-        let list = parse_canvas_list(&json!({"unavailableIds": [], "canvases": [
-            {"id": "canvas-a", "title": "Work", "revision": 3, "updatedAt": at}
-        ]}))
-        .unwrap();
-        assert_eq!(list.canvases.len(), 1);
     }
 
     #[test]

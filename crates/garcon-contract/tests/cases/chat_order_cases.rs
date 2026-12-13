@@ -50,9 +50,7 @@ fn chat_order_contracts_cases_match() {
         let value = unknown(function, args.first())?;
         Ok(match function {
             "parseReorderChatRequest" => result(parse_reorder_chat_request(&value)),
-            "parseReorderChatResponse" => result(parse_reorder_chat_response(&value)),
             "parseSortChatOrderRequest" => result(parse_sort_chat_order_request(&value)),
-            "parseSortChatOrderResponse" => result(parse_sort_chat_order_response(&value)),
             "parseSetChatPinnedRequest" => result(parse_set_chat_pinned_request(&value)),
             "parseSetChatArchivedRequest" => result(parse_set_chat_archived_request(&value)),
             "parseSetChatOrderStateResponse" => result(parse_set_chat_order_state_response(&value)),

@@ -1,11 +1,9 @@
-use std::{cmp::Ordering, collections::HashSet, fmt, sync::LazyLock};
+use std::{cmp::Ordering, fmt, sync::LazyLock};
 
 use garcon_js::{
     OptionalNullable,
     clock::{parse_iso_timestamp, to_iso_string},
     collation::Collation,
-    is_safe_integer,
-    json::as_number,
     trim, utf16,
 };
 use regex::Regex;
@@ -297,43 +295,6 @@ pub fn sort_snippets_by_short_name(snippets: &[Snippet]) -> Vec<Snippet> {
     sorted
 }
 
-pub fn normalize_snippets_snapshot(value: &Value) -> Option<SnippetsSnapshot> {
-    let raw = value.as_object()?;
-    let revision = as_number(raw.get("revision")?)
-        .filter(|value| is_safe_integer(*value) && *value >= 0.0)? as u64;
-    let snippets = raw.get("snippets")?.as_array()?;
-    if snippets.len() > SNIPPET_MAX_COUNT {
-        return None;
-    }
-    let snippets: Vec<_> = snippets
-        .iter()
-        .map(normalize_snippet)
-        .collect::<Option<_>>()?;
-    let mut ids = HashSet::new();
-    let mut names = HashSet::new();
-    for snippet in &snippets {
-        if !ids.insert(&snippet.id) || !names.insert(&snippet.definition.short_name) {
-            return None;
-        }
-    }
-    Some(SnippetsSnapshot {
-        revision,
-        snippets: sort_snippets_by_short_name(&snippets),
-    })
-}
-
-pub fn normalize_snippets_mutation_response(value: &Value) -> Option<SnippetsMutationResponse> {
-    let raw = value.as_object()?;
-    if raw.get("success")?.as_bool() != Some(true) {
-        return None;
-    }
-    let snapshot = normalize_snippets_snapshot(raw.get("snapshot")?)?;
-    Some(SnippetsMutationResponse {
-        success: true,
-        snapshot,
-    })
-}
-
 pub fn normalize_snippet_arguments_input(value: &Value) -> Option<SnippetArgumentsInput> {
     let raw = value.as_object()?;
     match raw.get("type")?.as_str()? {
@@ -404,41 +365,6 @@ pub fn normalize_expand_snippet_request(value: &Value) -> Option<ExpandSnippetRe
         short_name,
         arguments,
         context,
-    })
-}
-
-pub fn normalize_expand_snippet_response(value: &Value) -> Option<ExpandSnippetResponse> {
-    let raw = value.as_object()?;
-    let source_id = required_string(raw.get("sourceId")?)?;
-    let source_updated_at = iso_timestamp(raw.get("sourceUpdatedAt")?)?;
-    let context_project_path = required_path(raw.get("contextProjectPath")?)?;
-    let context_executor_id =
-        parse_executor_id(raw.get("contextExecutorId").unwrap_or(&Value::Null))?;
-    if raw.get("success")?.as_bool() != Some(true) {
-        return None;
-    }
-    let source = match raw.get("source")?.as_str()? {
-        "snippet" => SnippetExpansionSource::Snippet,
-        "preamble" => SnippetExpansionSource::Preamble,
-        _ => return None,
-    };
-    let short_name = raw
-        .get("shortName")
-        .filter(|value| is_snippet_short_name(value))?
-        .as_str()?;
-    let expanded_text = raw.get("expandedText")?.as_str()?;
-    if utf16::len(expanded_text) > SNIPPET_EXPANDED_MAX_LENGTH {
-        return None;
-    }
-    Some(ExpandSnippetResponse {
-        success: true,
-        source,
-        source_id: source_id.to_owned(),
-        source_updated_at,
-        short_name: short_name.to_owned(),
-        context_project_path: context_project_path.to_owned(),
-        context_executor_id,
-        expanded_text: expanded_text.to_owned(),
     })
 }
 

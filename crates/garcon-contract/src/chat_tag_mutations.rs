@@ -84,28 +84,6 @@ fn has_only_keys(value: &Map<String, Value>, keys: &[&str]) -> bool {
     value.keys().all(|key| keys.contains(&key.as_str()))
 }
 
-pub fn normalize_chat_tags_mutation_response(value: &Value) -> Option<ChatTagsMutationResponse> {
-    let raw = value.as_object()?;
-    if !has_only_keys(
-        raw,
-        &["success", "chatId", "tags", "addedTags", "removedTags"],
-    ) || raw.get("success")?.as_bool() != Some(true)
-    {
-        return None;
-    }
-    let chat_id = raw.get("chatId")?.as_str()?.into();
-    let tags = string_array(raw.get("tags")?)?;
-    let added_tags = string_array(raw.get("addedTags")?)?;
-    let removed_tags = string_array(raw.get("removedTags")?)?;
-    Some(ChatTagsMutationResponse {
-        success: true,
-        chat_id,
-        tags,
-        added_tags,
-        removed_tags,
-    })
-}
-
 pub fn normalize_recover_chat_tags_response(value: &Value) -> Option<RecoverChatTagsResponse> {
     let raw = value.as_object()?;
     if !has_only_keys(raw, &["success", "chatId", "tags"])
@@ -136,31 +114,6 @@ pub struct ChatTagConflictResponse {
     pub error_code: ChatTagConflictCode,
     pub retryable: bool,
     pub current_tags: Vec<String>,
-}
-
-pub fn normalize_chat_tag_conflict_response(value: &Value) -> Option<ChatTagConflictResponse> {
-    let raw = value.as_object()?;
-    if !has_only_keys(
-        raw,
-        &["success", "error", "errorCode", "retryable", "currentTags"],
-    ) || raw.get("success")?.as_bool() != Some(false)
-    {
-        return None;
-    }
-    let error = raw.get("error")?.as_str()?.into();
-    if raw.get("errorCode")?.as_str() != Some(CHAT_TAG_ERROR_CODES.revision_conflict)
-        || raw.get("retryable")?.as_bool() != Some(true)
-    {
-        return None;
-    }
-    let current_tags = string_array(raw.get("currentTags")?)?;
-    Some(ChatTagConflictResponse {
-        success: false,
-        error,
-        error_code: ChatTagConflictCode::ChatTagRevisionConflict,
-        retryable: true,
-        current_tags,
-    })
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -254,13 +207,7 @@ mod tests {
     use serde_json::json;
 
     #[test]
-    fn parses_canonical_mutation_and_recovery_responses() {
-        let response = json!({"success":true,"chatId":"chat-1","tags":["ready","web"],"addedTags":["ready"],"removedTags":[]});
-        assert_eq!(
-            serde_json::to_value(normalize_chat_tags_mutation_response(&response).unwrap())
-                .unwrap(),
-            response
-        );
+    fn parses_a_canonical_recovery_response() {
         let recovery = json!({"success":true,"chatId":"chat-1","tags":["ready"]});
         assert_eq!(
             serde_json::to_value(normalize_recover_chat_tags_response(&recovery).unwrap()).unwrap(),
@@ -269,9 +216,7 @@ mod tests {
     }
 
     #[test]
-    fn rejects_unknown_keys_and_noncanonical_tag_arrays() {
-        let response = json!({"success":true,"chatId":"chat-1","tags":["Ready"],"addedTags":[],"removedTags":[]});
-        assert!(normalize_chat_tags_mutation_response(&response).is_none());
+    fn rejects_unknown_recovery_keys() {
         let recovery = json!({"success":true,"chatId":"chat-1","tags":[],"extra":true});
         assert!(normalize_recover_chat_tags_response(&recovery).is_none());
     }

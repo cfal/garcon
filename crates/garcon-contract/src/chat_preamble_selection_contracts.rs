@@ -7,16 +7,15 @@ use serde_json::{Map, Value};
 
 use crate::{
     agents::AgentId,
-    chat_id::{ChatId, parse_chat_id},
+    chat_id::ChatId,
     command_request_validation::{
-        CommandRequestValidationError, is_command_correlation_id_within_limit, request_record,
-        required_chat_id, required_command_correlation_id,
+        CommandRequestValidationError, request_record, required_chat_id,
+        required_command_correlation_id,
     },
     executors::{ExecutorId, LOCAL_EXECUTOR_ID, parse_executor_id},
     preambles::{
         ChatPreambleSelection, PREAMBLE_MAX_COUNT, PreambleId, PreambleSelectionProjection,
-        is_preamble_id, normalize_chat_preamble_selection, normalize_ordered_preamble_ids,
-        normalize_preamble_selection_projection,
+        is_preamble_id,
     },
     tags::normalize_tags,
 };
@@ -289,229 +288,6 @@ pub fn parse_preamble_selection_preview_request(
     })
 }
 
-fn projection_partitions_selection(
-    projection: &PreambleSelectionProjection,
-    ids: &[PreambleId],
-) -> bool {
-    let eligible: HashSet<_> = projection
-        .eligible_preambles
-        .iter()
-        .map(|entry| &entry.id)
-        .collect();
-    let unavailable: HashSet<_> = projection
-        .unavailable
-        .iter()
-        .map(|entry| &entry.id)
-        .collect();
-    if eligible.len() + unavailable.len() != ids.len() {
-        return false;
-    }
-    let mut expected_eligible = Vec::new();
-    let mut expected_unavailable = Vec::new();
-    for id in ids {
-        if eligible.contains(id) {
-            expected_eligible.push(id);
-        } else if unavailable.contains(id) {
-            expected_unavailable.push(id);
-        } else {
-            return false;
-        }
-    }
-    expected_eligible
-        .into_iter()
-        .eq(projection.eligible_preambles.iter().map(|entry| &entry.id))
-        && expected_unavailable
-            .into_iter()
-            .eq(projection.unavailable.iter().map(|entry| &entry.id))
-}
-
-pub fn parse_chat_preamble_selection_target_response(
-    value: &Value,
-) -> Option<ChatPreambleSelectionTargetResponse> {
-    let response = response_record(
-        value,
-        &[
-            "executorId",
-            "success",
-            "chatId",
-            "transcriptViewId",
-            "canonicalProjectPath",
-            "selection",
-            "projection",
-        ],
-    )?;
-    if response.get("success")?.as_bool() != Some(true) {
-        return None;
-    }
-    let executor_id = parse_optional_executor_id(response)?;
-    let selection = normalize_chat_preamble_selection(response.get("selection")?)?;
-    let projection = normalize_preamble_selection_projection(response.get("projection")?)?;
-    let chat_id = response_chat_id(response.get("chatId")?)?;
-    let transcript_view_id = transcript_view_id(response.get("transcriptViewId")?)?;
-    let canonical_project_path = non_empty_string(response.get("canonicalProjectPath")?)?;
-    if !projection_partitions_selection(&projection, &selection.ordered_preamble_ids) {
-        return None;
-    }
-    Some(ChatPreambleSelectionTargetResponse {
-        success: true,
-        chat_id: chat_id.to_owned(),
-        transcript_view_id: transcript_view_id.to_owned(),
-        canonical_project_path: canonical_project_path.to_owned(),
-        executor_id,
-        selection,
-        projection,
-    })
-}
-
-pub fn parse_update_chat_preamble_selection_response(
-    value: &Value,
-) -> Option<UpdateChatPreambleSelectionResponse> {
-    let response = response_record(
-        value,
-        &[
-            "success",
-            "commandType",
-            "clientRequestId",
-            "clientMessageId",
-            "chatId",
-            "transcriptViewId",
-            "status",
-            "mutationRevision",
-            "noticeOrdinal",
-            "selection",
-            "projection",
-        ],
-    )?;
-    if response.get("success")?.as_bool() != Some(true)
-        || response.get("commandType")?.as_str()? != "chat-preambles-update"
-    {
-        return None;
-    }
-    let client_request_id = response_correlation_id(response.get("clientRequestId")?)?;
-    let client_message_id = response_correlation_id(response.get("clientMessageId")?)?;
-    let chat_id = response_chat_id(response.get("chatId")?)?;
-    let transcript_view_id = transcript_view_id(response.get("transcriptViewId")?)?;
-    let notice = response.get("noticeOrdinal")?;
-    let status = match response.get("status")?.as_str()? {
-        "updated" if !notice.is_null() => PreambleSelectionUpdateStatus::Updated,
-        "unchanged" if notice.is_null() => PreambleSelectionUpdateStatus::Unchanged,
-        "duplicate" if !notice.is_null() => PreambleSelectionUpdateStatus::Duplicate,
-        _ => return None,
-    };
-    let mutation_revision = non_negative_safe_integer(response.get("mutationRevision")?)?;
-    let notice_ordinal = if notice.is_null() {
-        None
-    } else {
-        Some(non_negative_safe_integer(notice).filter(|&number| number >= 1)?)
-    };
-    let selection = normalize_chat_preamble_selection(response.get("selection")?)?;
-    let projection = normalize_preamble_selection_projection(response.get("projection")?)?;
-    if !projection_partitions_selection(&projection, &selection.ordered_preamble_ids) {
-        return None;
-    }
-    if if status == PreambleSelectionUpdateStatus::Duplicate {
-        selection.revision < mutation_revision
-    } else {
-        selection.revision != mutation_revision
-    } {
-        return None;
-    }
-    Some(UpdateChatPreambleSelectionResponse {
-        success: true,
-        command_type: PreambleSelectionCommandType::ChatPreamblesUpdate,
-        client_request_id: client_request_id.to_owned(),
-        client_message_id: client_message_id.to_owned(),
-        chat_id: chat_id.to_owned(),
-        transcript_view_id: transcript_view_id.to_owned(),
-        status,
-        mutation_revision,
-        notice_ordinal,
-        selection,
-        projection,
-    })
-}
-
-pub fn parse_preamble_selection_preview_response(
-    value: &Value,
-) -> Option<PreambleSelectionPreviewResponse> {
-    let response = response_record(
-        value,
-        &[
-            "executorId",
-            "success",
-            "canonicalProjectPath",
-            "orderedPreambleIds",
-            "projection",
-        ],
-    )?;
-    if response.get("success")?.as_bool() != Some(true) {
-        return None;
-    }
-    let executor_id = parse_optional_executor_id(response)?;
-    let projection = normalize_preamble_selection_projection(response.get("projection")?)?;
-    let canonical_project_path = non_empty_string(response.get("canonicalProjectPath")?)?;
-    let ordered_preamble_ids = normalize_ordered_preamble_ids(response.get("orderedPreambleIds")?)?;
-    if !projection_partitions_selection(&projection, &ordered_preamble_ids) {
-        return None;
-    }
-    Some(PreambleSelectionPreviewResponse {
-        success: true,
-        canonical_project_path: canonical_project_path.to_owned(),
-        executor_id,
-        ordered_preamble_ids,
-        projection,
-    })
-}
-
-pub fn parse_preamble_selection_partial_error(
-    value: &Value,
-) -> Option<PreambleSelectionPartialErrorBody> {
-    let response = response_record(
-        value,
-        &[
-            "success",
-            "errorCode",
-            "message",
-            "retryable",
-            "selectionCommitted",
-            "selection",
-        ],
-    )?;
-    if response.get("success")?.as_bool() != Some(false) {
-        return None;
-    }
-    let error_code = match response.get("errorCode")?.as_str()? {
-        "PREAMBLE_SELECTION_NOTICE_FAILED" => PreambleSelectionPartialErrorCode::NoticeFailed,
-        "PREAMBLE_SELECTION_SAVE_UNKNOWN" => PreambleSelectionPartialErrorCode::SaveUnknown,
-        _ => return None,
-    };
-    let message = non_empty_string(response.get("message")?)?;
-    if response.get("retryable")?.as_bool() != Some(false) {
-        return None;
-    }
-    let selection_committed =
-        PreambleSelectionCommittedState::try_from(response.get("selectionCommitted")?.clone())
-            .ok()?;
-    if (error_code == PreambleSelectionPartialErrorCode::NoticeFailed)
-        != (selection_committed == PreambleSelectionCommittedState::Committed)
-    {
-        return None;
-    }
-    let selection = match response.get("selection") {
-        Some(value) => Some(normalize_chat_preamble_selection(value)?),
-        None if error_code == PreambleSelectionPartialErrorCode::NoticeFailed => return None,
-        None => None,
-    };
-    Some(PreambleSelectionPartialErrorBody {
-        success: false,
-        error_code,
-        message: message.to_owned(),
-        retryable: false,
-        selection_committed,
-        selection,
-    })
-}
-
 fn strict_record<'a>(
     value: &'a Value,
     keys: &[&str],
@@ -545,33 +321,6 @@ fn required_transcript_view_id<'a>(
         )));
     }
     Ok(value)
-}
-
-fn response_record<'a>(value: &'a Value, keys: &[&str]) -> Option<&'a Map<String, Value>> {
-    let raw = value.as_object()?;
-    raw.keys()
-        .all(|key| keys.contains(&key.as_str()))
-        .then_some(raw)
-}
-
-fn response_chat_id(value: &Value) -> Option<&str> {
-    parse_chat_id(value).ok()?;
-    value.as_str()
-}
-
-fn transcript_view_id(value: &Value) -> Option<&str> {
-    value
-        .as_str()
-        .filter(|value| TRANSCRIPT_VIEW_ID.is_match(value))
-}
-
-fn response_correlation_id(value: &Value) -> Option<&str> {
-    non_empty_string(value)
-        .filter(|value| trim(value) == *value && is_command_correlation_id_within_limit(value))
-}
-
-fn non_empty_string(value: &Value) -> Option<&str> {
-    value.as_str().filter(|value| !value.is_empty())
 }
 
 fn non_negative_safe_integer(value: &Value) -> Option<u64> {
@@ -618,15 +367,5 @@ mod tests {
                 .message,
             "3 is not supported"
         );
-    }
-
-    #[test]
-    fn refuses_a_projection_that_reorders_the_selection() {
-        let one = "3502b645-222b-49d2-ac39-1c91f9fb1174";
-        let two = "80becfa6-c9c7-4b31-9190-fd23c0bedf9c";
-        let mut response = json!({"success":true,"canonicalProjectPath":"/work","orderedPreambleIds":[one,two],"projection":{"catalogRevision":1,"eligiblePreambles":[{"id":one,"title":"One"},{"id":two,"title":"Two"}],"unavailable":[]}});
-        assert!(parse_preamble_selection_preview_response(&response).is_some());
-        response["orderedPreambleIds"] = json!([two, one]);
-        assert!(parse_preamble_selection_preview_response(&response).is_none());
     }
 }

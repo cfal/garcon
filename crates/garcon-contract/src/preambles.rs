@@ -189,16 +189,6 @@ pub struct PreambleSelectionProjection {
     pub unavailable: Vec<UnavailablePreambleSelectionReference>,
 }
 
-pub fn is_preamble_selection_unavailable_reason(
-    value: &Value,
-) -> Option<PreambleSelectionUnavailableReason> {
-    Some(match value.as_str()? {
-        "missing" => PreambleSelectionUnavailableReason::Missing,
-        "out-of-scope" => PreambleSelectionUnavailableReason::OutOfScope,
-        _ => return None,
-    })
-}
-
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PreambleProjectPathRule {
@@ -261,19 +251,6 @@ pub struct PreamblesSnapshot {
 pub struct PreamblesMutationResponse {
     pub success: bool,
     pub snapshot: PreamblesSnapshot,
-}
-
-pub fn normalize_preambles_mutation_response(value: &Value) -> Option<PreamblesMutationResponse> {
-    let raw = value.as_object()?;
-    if !has_only_keys(raw, &["success", "snapshot"]) || raw.get("success")?.as_bool() != Some(true)
-    {
-        return None;
-    }
-    let snapshot = normalize_preambles_snapshot(raw.get("snapshot")?)?;
-    Some(PreamblesMutationResponse {
-        success: true,
-        snapshot,
-    })
 }
 
 pub(crate) const PREAMBLES_INVALIDATION_REASONS: &[&str] =
@@ -406,76 +383,6 @@ pub fn normalize_chat_preamble_selection(value: &Value) -> Option<ChatPreambleSe
     Some(ChatPreambleSelection {
         revision,
         ordered_preamble_ids,
-    })
-}
-
-pub fn normalize_preamble_selection_reference(value: &Value) -> Option<PreambleSelectionReference> {
-    let raw = value.as_object()?;
-    if !has_only_keys(raw, &["id", "title"]) {
-        return None;
-    }
-    let id = raw
-        .get("id")
-        .filter(|value| is_preamble_id(value))?
-        .as_str()?
-        .to_owned();
-    let title = normalize_preamble_title(raw.get("title")?)?;
-    Some(PreambleSelectionReference { id, title })
-}
-
-pub fn normalize_unavailable_preamble_selection_reference(
-    value: &Value,
-) -> Option<UnavailablePreambleSelectionReference> {
-    let raw = value.as_object()?;
-    if !has_only_keys(raw, &["id", "reason"]) {
-        return None;
-    }
-    let id = raw
-        .get("id")
-        .filter(|value| is_preamble_id(value))?
-        .as_str()?
-        .to_owned();
-    let reason = is_preamble_selection_unavailable_reason(raw.get("reason")?)?;
-    Some(UnavailablePreambleSelectionReference { id, reason })
-}
-
-pub fn normalize_preamble_selection_projection(
-    value: &Value,
-) -> Option<PreambleSelectionProjection> {
-    let raw = value.as_object()?;
-    if !has_only_keys(
-        raw,
-        &["catalogRevision", "eligiblePreambles", "unavailable"],
-    ) {
-        return None;
-    }
-    let catalog_revision = non_negative_safe_integer(raw.get("catalogRevision")?)?;
-    let eligible = raw.get("eligiblePreambles")?.as_array()?;
-    let missing = raw.get("unavailable")?.as_array()?;
-    if eligible.len() > PREAMBLE_MAX_COUNT || missing.len() > PREAMBLE_MAX_COUNT {
-        return None;
-    }
-    let mut eligible_preambles = Vec::with_capacity(eligible.len());
-    let mut unavailable = Vec::with_capacity(missing.len());
-    let mut ids = HashSet::new();
-    for item in eligible {
-        let reference = normalize_preamble_selection_reference(item)?;
-        if !ids.insert(reference.id.clone()) {
-            return None;
-        }
-        eligible_preambles.push(reference);
-    }
-    for item in missing {
-        let reference = normalize_unavailable_preamble_selection_reference(item)?;
-        if !ids.insert(reference.id.clone()) {
-            return None;
-        }
-        unavailable.push(reference);
-    }
-    Some(PreambleSelectionProjection {
-        catalog_revision,
-        eligible_preambles,
-        unavailable,
     })
 }
 
