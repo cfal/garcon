@@ -34,9 +34,7 @@ const SHUT_DOWN: &str = "The controller shut down before this attempt was dispat
 #[derive(Default)]
 pub(super) struct LiveAttempt {
     number: Cell<Option<u32>>,
-    turn: RefCell<Option<ManagedTurnKey>>,
-    dispatching: Cell<bool>,
-    cancelled: Cell<bool>,
+    dispatched_turn: RefCell<Option<ManagedTurnKey>>,
     fence: ManagedAttemptFence,
     pub(super) cancelling: CancellationToken,
 }
@@ -47,7 +45,6 @@ impl LiveAttempt {
     }
 
     pub(super) fn cancel(&self) {
-        self.cancelled.set(true);
         self.fence.close();
         self.cancelling.cancel();
     }
@@ -56,16 +53,8 @@ impl LiveAttempt {
         self.fence.close();
     }
 
-    pub(super) fn is_cancelled(&self) -> bool {
-        self.cancelled.get()
-    }
-
     pub(super) fn dispatched_turn(&self) -> Option<ManagedTurnKey> {
-        if self.dispatching.get() {
-            self.turn.borrow().clone()
-        } else {
-            None
-        }
+        self.dispatched_turn.borrow().clone()
     }
 }
 
@@ -164,7 +153,7 @@ impl WorkflowDriver {
     }
 
     async fn drive_attempt(&self, run: Rc<RunContext>, prepared: Prepared, live: &Rc<LiveAttempt>) {
-        if self.sealed.get() || live.cancelled.get() {
+        if self.sealed.get() || live.cancelling.is_cancelled() {
             return;
         }
         let chat_id = match (self.deps.allocate_chat_id)() {
@@ -183,8 +172,6 @@ impl WorkflowDriver {
             turn_id: (self.deps.new_id)(),
             client_message_id: (self.deps.new_id)(),
         };
-        let turn = reservation.turn();
-        live.turn.replace(Some(turn.clone()));
         let Some(attempt) = self
             .claim(
                 &run.run_id,
@@ -208,13 +195,13 @@ impl WorkflowDriver {
             number: attempt.number,
             executor_id: prepared.launch.executor_id.clone(),
             kind: prepared.kind,
-            turn,
+            turn: reservation.turn(),
             intake: prepared.signal.clone().map(|signal| SignalIntake {
                 run: run.clone(),
                 action_index: prepared.action_index,
                 signal,
             }),
-            live: Some(live.clone()),
+            live: live.clone(),
             semantics: run.semantics,
             script_executor: None,
             permissions: (run.pr_review
@@ -233,12 +220,11 @@ impl WorkflowDriver {
             return;
         }
         let Some((events, request)) = self
-            .ready_to_dispatch(&run, &prepared, &mut watched, &reservation, live)
+            .ready_to_dispatch(&run, &prepared, &mut watched, &reservation)
             .await
         else {
             return;
         };
-        live.dispatching.set(true);
         let dispatched = tokio::select! {
             biased;
             () = wait_for_expiry(watched.permissions.as_ref()) => {
@@ -247,7 +233,10 @@ impl WorkflowDriver {
                 }
                 return;
             }
-            result = self.dispatch(request) => result,
+            result = async {
+                watched.live.dispatched_turn.replace(Some(watched.turn.clone()));
+                self.dispatch(request).await
+            } => result,
             () = drain_deadline(&self.cancel) => return,
         };
         match dispatched {
@@ -289,7 +278,6 @@ impl WorkflowDriver {
         prepared: &Prepared,
         watched: &mut Watched,
         reservation: &Reservation,
-        live: &LiveAttempt,
     ) -> Option<(Option<Box<dyn TurnEvents>>, ManagedRequest)> {
         let Some(action) = run.action(prepared.action_index) else {
             return self
@@ -339,7 +327,7 @@ impl WorkflowDriver {
                 launch: &launch,
                 reservation,
                 source: prepared.source.as_ref(),
-                fence: &live.fence,
+                fence: &watched.live.fence,
                 fork_permissions: run.fork_permissions,
             }) {
                 Ok(request) => request,
@@ -384,9 +372,7 @@ impl WorkflowDriver {
     }
 
     pub(super) fn dispatch_barrier(&self, watched: &Watched) -> Option<&'static str> {
-        let Some(live) = &watched.live else {
-            return Some("The attempt is no longer driven by this controller.");
-        };
+        let live = &watched.live;
         let current = self
             .attempts
             .borrow()
@@ -395,7 +381,7 @@ impl WorkflowDriver {
             && live.number.get() == Some(watched.number);
         if self.sealed.get() {
             Some(SHUT_DOWN)
-        } else if live.cancelled.get() || live.fence.is_closed() {
+        } else if live.fence.is_closed() {
             Some("The run stopped before this attempt was dispatched.")
         } else if !current {
             Some("A newer attempt superseded this one before dispatch.")

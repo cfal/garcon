@@ -44,7 +44,7 @@ pub(super) struct Watched {
     pub(super) kind: WorkflowOperationKind,
     pub(super) turn: ManagedTurnKey,
     pub(super) intake: Option<SignalIntake>,
-    pub(super) live: Option<Rc<LiveAttempt>>,
+    pub(super) live: Rc<LiveAttempt>,
     pub(super) semantics: WorkflowSemanticsVersion,
     pub(super) script_executor: Option<Box<dyn SignalScriptExecutor>>,
     pub(super) permissions: Option<ManagedPermissionWatch>,
@@ -52,7 +52,7 @@ pub(super) struct Watched {
 
 impl Watched {
     pub(super) fn cancelled(&self) -> bool {
-        self.live.as_ref().is_some_and(|live| live.is_cancelled())
+        self.live.cancelling.is_cancelled()
     }
 }
 
@@ -114,17 +114,15 @@ impl WorkflowDriver {
         watched: &Watched,
         intake: &mut Intake,
     ) -> bool {
-        let admitted = match &watched.live {
-            Some(live) if self.dispatch_barrier(watched).is_none() => tokio::select! {
-                biased;
-                () = live.cancelling.cancelled() => false,
-                () = wait_for_expiry(watched.permissions.as_ref()) => false,
-                unfenced = self.wait_unfenced(&watched.run_id) => {
-                    unfenced && self.dispatch_barrier(watched).is_none()
-                }
-            },
-            _ => false,
-        };
+        let admitted = self.dispatch_barrier(watched).is_none()
+            && tokio::select! {
+                    biased;
+                    () = watched.live.cancelling.cancelled() => false,
+                    () = wait_for_expiry(watched.permissions.as_ref()) => false,
+                    unfenced = self.wait_unfenced(&watched.run_id) => {
+                        unfenced && self.dispatch_barrier(watched).is_none()
+                    }
+            };
         intake.gap |= !admitted;
         admitted
     }

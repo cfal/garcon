@@ -36,9 +36,7 @@ impl WorkflowDriver {
         if occurrence.turn != watched.turn || intake.invalid.is_some() || intake.gap {
             return;
         }
-        let (Some(executor), Some(spec), Some(live)) =
-            (&watched.script_executor, &watched.intake, &watched.live)
-        else {
+        let (Some(executor), Some(spec)) = (&watched.script_executor, &watched.intake) else {
             intake.gap = true;
             return;
         };
@@ -60,7 +58,7 @@ impl WorkflowDriver {
                 return;
             }
         };
-        let cancel = live.cancelling.child_token();
+        let cancel = watched.live.cancelling.child_token();
         let reply = tokio::select! {
             biased;
             () = self.cancel.cancelled() => None,
