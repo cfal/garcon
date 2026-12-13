@@ -75,6 +75,43 @@ impl From<LedgerKeyError> for Box<dyn Error> {
     }
 }
 
+#[derive(Debug)]
+pub enum PinInstalledError {
+    Admission(LedgerAdmissionError),
+    Fenced {
+        chat_id: String,
+        cause: Box<dyn Error>,
+    },
+}
+
+impl fmt::Display for PinInstalledError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Admission(error) => fmt::Display::fmt(error, formatter),
+            Self::Fenced { chat_id, .. } => {
+                write!(formatter, "Transcript ledger is fenced for chat {chat_id}")
+            }
+        }
+    }
+}
+
+impl From<LedgerAdmissionError> for PinInstalledError {
+    fn from(error: LedgerAdmissionError) -> Self {
+        Self::Admission(error)
+    }
+}
+
+impl From<PinInstalledError> for Box<dyn Error> {
+    fn from(error: PinInstalledError) -> Self {
+        match error {
+            PinInstalledError::Admission(error) => error.into(),
+            PinInstalledError::Fenced { chat_id, cause } => {
+                crate::errors::LedgerError::Fenced { chat_id, cause }.into()
+            }
+        }
+    }
+}
+
 pub(super) mod checkout;
 pub(in crate::store) use checkout::{CheckoutReason, DrainMode};
 mod prospect;
@@ -636,7 +673,7 @@ impl TranscriptLedgerStore {
         Ok(waiter)
     }
 
-    pub fn pin_installed(&self, key: &LedgerKey) -> LedgerResult<LedgerPin> {
+    pub fn pin_installed(&self, key: &LedgerKey) -> Result<LedgerPin, PinInstalledError> {
         let StoreState {
             connections: cache,
             fences,
@@ -647,10 +684,13 @@ impl TranscriptLedgerStore {
         let slot = residency.slot(key)?;
         slot.require_live()?;
         if let Some(failure) = fences
-            .read_failure(chat_id)
-            .or_else(|| cache.open_failure(chat_id))
+            .read_fence(chat_id)
+            .or_else(|| cache.open_fence(chat_id))
         {
-            return Err(failure);
+            return Err(PinInstalledError::Fenced {
+                chat_id: chat_id.into(),
+                cause: failure.boxed_cause(),
+            });
         }
         let pin = slot.pin()?;
         cache.touch(chat_id);

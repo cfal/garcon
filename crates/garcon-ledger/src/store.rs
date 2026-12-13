@@ -73,7 +73,8 @@ pub use legacy_upgrade::LegacyLedgerUpgrade;
 pub(crate) use legacy_upgrade::legacy_ledger_unavailable_for_chat;
 pub(crate) use migration_custody::MigrationCustodyEffect;
 pub use residency::{
-    LedgerAdmissionError, LedgerKey, LedgerKeyError, LedgerPin, ProbeFailure, ProspectiveLedger,
+    LedgerAdmissionError, LedgerKey, LedgerKeyError, LedgerPin, PinInstalledError, ProbeFailure,
+    ProspectiveLedger,
 };
 
 #[inline]
@@ -646,10 +647,14 @@ impl ConnectionCache {
     }
 
     fn open_failure(&self, chat_id: &str) -> Option<Box<dyn std::error::Error>> {
+        self.open_fence(chat_id)
+            .map(|failure| failure.fenced(chat_id))
+    }
+
+    fn open_fence(&self, chat_id: &str) -> Option<&SharedLedgerFailure> {
         self.residency
             .close_failure(chat_id)
             .or_else(|| self.open_failures.get(chat_id))
-            .map(|failure| failure.fenced(chat_id))
     }
 }
 

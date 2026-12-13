@@ -90,8 +90,12 @@ async fn exercise(refuse_close: bool) {
     let pressure = gate.store.capture_chat_key(PRESSURE).unwrap();
     let pressure_pin = gate.store.pin_installed(&pressure).unwrap();
     assert_eq!(gate.store.capture_chat_key(CHAT).unwrap(), key);
-    assert!(matches!(gate.store.pin_installed(&key), Err(error)
-        if error.downcast_ref() == Some(&LedgerAdmissionError::CheckoutBusy)));
+    assert!(matches!(
+        gate.store.pin_installed(&key),
+        Err(PinInstalledError::Admission(
+            LedgerAdmissionError::CheckoutBusy
+        ))
+    ));
 
     let client = gate.client.clone();
     let mut deleting = Box::pin(client.exchange("DELETE", "chats", json!({"chatId": CHAT})));

@@ -150,8 +150,10 @@ pub(in super::super) async fn explicit_last_close(
                 drop(close);
                 let mut reopen = Box::pin(gate.store.probe_existing_pinned(&key));
                 assert!(futures::poll!(&mut reopen).is_pending());
-                assert!(matches!(gate.store.pin_installed(&key), Err(error)
-                    if error.downcast_ref() == Some(&LedgerAdmissionError::CheckoutBusy)));
+                assert!(matches!(
+                    gate.store.pin_installed(&key),
+                    Err(PinInstalledError::Admission(LedgerAdmissionError::CheckoutBusy))
+                ));
                 let pin = reopen.await.unwrap().unwrap();
                 assert_eq!(gate.store.current_view_for_pin(&key, &pin).unwrap().unwrap().view_id, view);
             } else {

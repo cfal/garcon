@@ -173,27 +173,43 @@ async fn only_an_explicit_physical_close_clears_a_close_failure() {
     managed(async |_, store| {
         let key = store.register_chat_key("a").unwrap();
         drop(store.ensure_open_pinned(&key).await.unwrap());
-        store
-            .state
-            .borrow_mut()
-            .connections
-            .residency
-            .slot_mut(&key)
-            .unwrap()
-            .close_failure = Some(SharedLedgerFailure::new("synthetic close refusal".into()));
+        let close_failure = SharedLedgerFailure::new("synthetic close refusal".into());
+        {
+            let mut state = store.state.borrow_mut();
+            state
+                .connections
+                .residency
+                .slot_mut(&key)
+                .unwrap()
+                .close_failure = Some(close_failure.clone());
+            state.connections.open_failures.insert(
+                "a".into(),
+                SharedLedgerFailure::new("synthetic open failure".into()),
+            );
+        }
         let eviction = store.try_begin_idle_checkout(&key).unwrap().unwrap();
         close_ticket(&store, &eviction).await.unwrap();
-        assert!(
-            store.pin_installed(&key).err().unwrap().is::<LedgerError>(),
-            "idle eviction must preserve the close failure"
-        );
+        let assert_close_fence = || {
+            let error = store.pin_installed(&key).err().unwrap();
+            assert!(matches!(&error, PinInstalledError::Fenced { chat_id, .. } if chat_id == "a"));
+            let message = error.to_string();
+            let erased: Box<dyn std::error::Error> = error.into();
+            let Some(LedgerError::Fenced { chat_id, cause }) = erased.downcast_ref() else {
+                panic!("pin failure erased to the wrong type: {erased:?}");
+            };
+            assert_eq!(chat_id, "a");
+            assert_eq!(erased.to_string(), message);
+            let shared = cause.downcast_ref::<SharedLedgerFailure>().unwrap();
+            assert!(std::ptr::addr_eq(
+                std::error::Error::source(shared).unwrap(),
+                std::error::Error::source(&close_failure).unwrap(),
+            ));
+        };
+        assert_close_fence();
         let retry = store.begin_checkout(&key, CheckoutReason::Close).unwrap();
         assert!(store.take_entry(&retry).unwrap().is_none());
         store.finish_close(&retry, None).unwrap();
-        assert!(
-            store.pin_installed(&key).err().unwrap().is::<LedgerError>(),
-            "a no-handle close must preserve the close failure"
-        );
+        assert_close_fence();
     })
     .await;
 }
