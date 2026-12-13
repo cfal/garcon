@@ -2,19 +2,20 @@ use std::rc::Rc;
 
 use garcon_base::domain_error::DomainError;
 use garcon_chats::store::ChatRegistry;
-use garcon_contract::error_codes::ErrorCode;
+use garcon_contract::{error_codes::ErrorCode, trimmed_string::NonEmptyTrimmedString};
 use garcon_execution::title_generator::{
     GenerateChatTitleResult, TitleGenerationError, TitleGenerator,
 };
-use garcon_js::{is_integer, json::as_number, trim};
+use garcon_js::{is_integer, json::drop_value};
 use http::{Method, StatusCode};
-use serde_json::{Value, json};
+use serde::{Deserialize, Deserializer, de::Error as _};
+use serde_json::json;
 use tokio_util::sync::CancellationToken;
 
 use crate::{
     compose_routes::RouteMap,
     http_route_types::Route,
-    json_route::{json_response, read_json_body, unknown_error_response},
+    json_route::{deserialize_request, json_response, read_json_body, unknown_error_response},
 };
 
 pub fn create_title_generation_routes(
@@ -49,20 +50,17 @@ fn title_routes(
             let signal = request.body().cancellation().clone();
             let body = read_json_body(request).await?;
             let generate_and_save = async move {
-                if body.is_null() {
-                    return Err(DomainError::new_validation("Request body must not be null").into());
-                }
-                let chat = required(&body, "chatId")?;
-                let message = required(&body, "message")?;
-                let sequence = &body["messageSeq"];
-                if !sequence.is_null()
-                    && !as_number(sequence).is_some_and(|value| is_integer(value) && value >= 0.0)
-                {
-                    return Err(DomainError::new_validation(
-                        "messageSeq must be a non-negative integer",
-                    )
-                    .into());
-                }
+                let input = deserialize_request::<TitleGenerationRequest>(
+                    &body,
+                    ErrorCode::VALIDATION_FAILED.as_str(),
+                );
+                drop_value(body);
+                let input = match input {
+                    Ok(input) => input,
+                    Err(error) => return Ok(error.response()),
+                };
+                let chat = input.chat_id.as_str();
+                let message = input.message.as_str();
                 if !exists(chat) {
                     return Err(DomainError::new(
                         ErrorCode::SESSION_NOT_FOUND,
@@ -96,10 +94,23 @@ fn title_routes(
 #[cfg(test)]
 mod tests;
 
-fn required<'a>(body: &'a Value, field: &str) -> Result<&'a str, DomainError> {
-    body[field]
-        .as_str()
-        .map(trim)
-        .filter(|value| !value.is_empty())
-        .ok_or_else(|| DomainError::new_validation(format!("{field} is required")))
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct TitleGenerationRequest {
+    chat_id: NonEmptyTrimmedString,
+    message: NonEmptyTrimmedString,
+    #[serde(
+        default,
+        rename = "messageSeq",
+        deserialize_with = "validate_message_sequence"
+    )]
+    _message_seq: (),
+}
+
+fn validate_message_sequence<'de, D: Deserializer<'de>>(deserializer: D) -> Result<(), D::Error> {
+    let sequence = Option::<f64>::deserialize(deserializer)?;
+    if sequence.is_some_and(|value| !is_integer(value) || value < 0.0) {
+        return Err(D::Error::custom("expected a non-negative integer"));
+    }
+    Ok(())
 }
