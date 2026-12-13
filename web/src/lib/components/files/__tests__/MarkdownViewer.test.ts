@@ -321,14 +321,17 @@ describe('MarkdownViewer', () => {
 		);
 	});
 
-	it('opens absolute links inside the canonical root', async () => {
+	it.each([
+		['/workspace/project/README.md', 'link'],
+		['file:///workspace/project/README.md?view=1', 'button'],
+	])('opens %s inside the canonical root', async (href, role) => {
 		const onOpen = vi.fn<(request: FileOpenRequest) => void>();
 		render(MarkdownViewerTestHost, {
-			session: markdownSession('[Root](/workspace/project/README.md)'),
+			session: markdownSession(`[Root](${href})`),
 			onOpen,
 		});
 
-		await fireEvent.click(screen.getByRole('link', { name: 'Root' }));
+		await fireEvent.click(screen.getByRole(role, { name: 'Root' }));
 
 		expect(onOpen).toHaveBeenCalledWith(expect.objectContaining({ relativePath: 'README.md' }));
 	});

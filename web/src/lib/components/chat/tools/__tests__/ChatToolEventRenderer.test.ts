@@ -415,6 +415,24 @@ describe('ChatToolEventRenderer', () => {
 		expect(onFileOpen).toHaveBeenCalledWith('/workspace/other/README.md');
 	});
 
+	it('only activates file URLs in rich tool text when file opening is available', async () => {
+		const { rerender } = render(ChatToolEventRenderer, {
+			toolMessage: new ExitPlanModeToolUseMessage(
+				'',
+				'tool-file-url',
+				'[report](file:///workspace/report.md)',
+			),
+			mode: 'input',
+			projectBasePath: '/workspace',
+		});
+		expect(screen.getByText('report').closest('a[href], button')).toBeNull();
+
+		const onFileOpen = vi.fn();
+		await rerender({ onFileOpen });
+		await fireEvent.click(screen.getByRole('button', { name: 'report' }));
+		expect(onFileOpen).toHaveBeenCalledExactlyOnceWith('/workspace/report.md');
+	});
+
 	it('resolves explicit chat links without autolinking bare IDs in rich tool text', () => {
 		const chatId = '1788592720180699';
 		const { container } = render(ChatToolEventRenderer, {

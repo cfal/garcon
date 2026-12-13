@@ -277,6 +277,13 @@ describe('Markdown', () => {
 			expect(screen.getAllByRole('button')).toHaveLength(1);
 		});
 
+		it('keeps an angle URL inside a web link label as text', () => {
+			render(Markdown, { source: '[<https://example.com>](https://other.example)' });
+			const link = screen.getByRole('link');
+			expect(link.getAttribute('href')).toBe('https://other.example');
+			expect(link.textContent).toContain('https://example.com');
+		});
+
 		it('opens a standalone file autolink', async () => {
 			const onLinkNavigate = vi.fn();
 			render(Markdown, {
@@ -315,9 +322,13 @@ describe('Markdown', () => {
 			expect(resolveImageFile).not.toHaveBeenCalled();
 		});
 
-		it('leaves file URLs inert without file navigation', async () => {
-			const { container } = render(Markdown, { source: '[file](file:///workspace/report.md)' });
-			await fireEvent.click(screen.getByText('file'));
+		it('preserves the title on inert file URLs without file navigation', async () => {
+			const { container } = render(Markdown, {
+				source: '[file](file:///workspace/report.md "Report title")',
+			});
+			const label = screen.getByTitle('Report title');
+			expect(label.textContent).toBe('file');
+			await fireEvent.click(label);
 			expect(container.querySelector('a[href], button, [role="alert"]')).toBeNull();
 		});
 

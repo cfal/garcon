@@ -261,7 +261,7 @@
 							{@render children?.()}
 						</button>
 					{:else}
-						{@render children?.()}
+						<span {title}>{@render children?.()}</span>
 					{/if}
 				{:else if chatId}
 					<ChatReference
