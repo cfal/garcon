@@ -4,6 +4,7 @@ DELETE /api/v1/app/folders
 DELETE /api/v1/app/saved-searches
 DELETE /api/v1/app/telegram/recipient
 DELETE /api/v1/app/telegram/token
+DELETE /api/v1/browser/tabs
 DELETE /api/v1/chat-boards
 DELETE /api/v1/chat-canvases
 DELETE /api/v1/chats
@@ -30,6 +31,8 @@ GET /api/v1/app/saved-searches
 GET /api/v1/app/settings
 GET /api/v1/auth/status
 GET /api/v1/auth/user
+GET /api/v1/browser/policy
+GET /api/v1/browser/tabs
 GET /api/v1/chat-boards
 GET /api/v1/chat-canvases
 GET /api/v1/chats
@@ -128,6 +131,11 @@ POST /api/v1/app/telegram/token/test
 POST /api/v1/auth/login
 POST /api/v1/auth/logout
 POST /api/v1/auth/register
+POST /api/v1/browser/tabs
+POST /api/v1/browser/tabs/automate
+POST /api/v1/browser/tabs/control
+POST /api/v1/browser/tabs/dialog
+POST /api/v1/browser/tabs/navigate
 POST /api/v1/chat-boards
 POST /api/v1/chat-canvases
 POST /api/v1/chats/agent-handoff
@@ -220,6 +228,7 @@ PUT /api/v1/app/saved-searches/reorder
 PUT /api/v1/app/session-name
 PUT /api/v1/app/settings
 PUT /api/v1/app/telegram/token
+PUT /api/v1/browser/policy
 PUT /api/v1/chat-boards
 PUT /api/v1/chat-boards/order
 PUT /api/v1/chat-canvases

@@ -199,6 +199,7 @@ async fn shutdown_reaps_the_worker_before_it_releases_the_workspace_lease() {
                     "catalogs",
                     "boards",
                     "canvases",
+                    "browser_policy",
                     "workspace writes drain",
                     "features",
                     "tickets",

@@ -23,6 +23,7 @@ use tokio_util::task::TaskTracker;
 use uuid::Uuid;
 use yawc::OpCode;
 
+use crate::browser_hub::BrowserHub;
 use crate::listener::timer_deadline;
 use crate::terminal_controller::TerminalController;
 use crate::websocket_auth::{BrowserAuth, BrowserClose, BrowserPrincipal};
@@ -32,7 +33,8 @@ use super::primary_delivery::{PrimaryPeer, PrimarySocketDelivery};
 use super::terminal_stream::TerminalStreams;
 use super::transport::{BrowserRead, BrowserTransport, PrimaryTransport};
 use super::{
-    BroadcastTopic, CHAT_TOPIC, chat_session_state::BrowserChatServices, primary::PrimaryHandler,
+    BROWSER_TOPIC, BroadcastTopic, CHAT_TOPIC, chat_session_state::BrowserChatServices,
+    primary::PrimaryHandler,
 };
 
 const SHARED_MESSAGE_FLOOR: usize = 65_535;
@@ -124,6 +126,11 @@ pub struct BrowserSockets {
     server_logger: Rc<ScopedLogger>,
 }
 
+pub struct ExecutorStreamServices {
+    pub terminals: Rc<TerminalController>,
+    pub browser: Rc<BrowserHub>,
+}
+
 impl BrowserSockets {
     pub fn new_with_chat_services(
         options: BrowserSocketOptions,
@@ -131,19 +138,22 @@ impl BrowserSockets {
         instance_id: String,
         clock: Rc<dyn Clock>,
         chat: BrowserChatServices,
-        terminals: Rc<TerminalController>,
+        executor_streams: ExecutorStreamServices,
         activities: Rc<ActivityTracker>,
     ) -> Result<Rc<Self>, Box<dyn Error>> {
         Self::with_handler(
             options,
             auth,
-            Rc::new(PrimaryHandler::new(
-                instance_id,
-                clock.clone(),
-                chat,
-                TerminalStreams::new(terminals, clock),
-                activities,
-            )),
+            Rc::new(
+                PrimaryHandler::new(
+                    instance_id,
+                    clock.clone(),
+                    chat,
+                    TerminalStreams::new(executor_streams.terminals, clock),
+                    activities,
+                )
+                .with_browser_hub(executor_streams.browser),
+            ),
         )
     }
 
@@ -259,6 +269,7 @@ impl BrowserSockets {
         };
         let (close, failure) = if peer.is_open() {
             peer.subscribe(CHAT_TOPIC);
+            peer.subscribe(BROWSER_TOPIC);
             match contain_future("ws.primary.session", self.drive(&peer, &transport)).await {
                 Ok(close) => (close, None),
                 Err(report) => {

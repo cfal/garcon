@@ -1,5 +1,6 @@
 <script lang="ts">
 	import Menu from '@lucide/svelte/icons/menu';
+	import MobileBrowserMenu from './MobileBrowserMenu.svelte';
 	import { cn } from '$lib/utils/cn';
 	import * as m from '$lib/paraglide/messages.js';
 	import { MOBILE_WORKSPACE_TABS, type MobileWorkspaceTabId } from './mobile-workspace-tabs';
@@ -41,5 +42,6 @@
 				<span class="text-[10px] font-medium">{tab.label()}</span>
 			</button>
 		{/each}
+		<MobileBrowserMenu />
 	</div>
 </nav>

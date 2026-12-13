@@ -235,6 +235,60 @@ async fn live_primary_delivers_terminal_and_producer_frames_but_retired_rpc_cann
         .await;
 }
 
+#[tokio::test(start_paused = true)]
+async fn browser_frames_are_offered_only_on_bulk() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let frame = |seq| crate::browser_protocol::BrowserFrameNotification {
+                frame: garcon_contract::browser::BrowserFrame {
+                    runtime_id: "runtime".into(),
+                    tab_id: "tab".into(),
+                    seq,
+                    data_base64: "AA==".into(),
+                    width: 2,
+                    height: 1,
+                    viewport_width: 2.0,
+                    viewport_height: 1.0,
+                },
+            };
+            let (notify, mut heard) = tokio::sync::mpsc::unbounded_channel();
+            let (bulk_controller, bulk_worker) = pair(
+                "bulk-frames",
+                RpcLane::Bulk,
+                ExecutorRpcContinuity::default(),
+                ExecutorRpcContinuity::default(),
+            );
+            bulk_controller.set_browser_frame_handler(Rc::new(move |notification| {
+                notify.send(notification.frame.seq.to_string()).unwrap();
+                Ok(())
+            }));
+            assert!(bulk_worker.offer_browser_frame(&frame(1)));
+            assert_eq!(next_notification(&mut heard).await, "1");
+
+            let (primary_controller, primary_worker) = pair(
+                "primary-frames",
+                RpcLane::Primary,
+                ExecutorRpcContinuity::default(),
+                ExecutorRpcContinuity::default(),
+            );
+            assert!(!primary_worker.offer_browser_frame(&frame(2)));
+
+            bulk_worker.retire_unknown();
+            assert!(!bulk_worker.offer_browser_frame(&frame(3)));
+            tokio::task::yield_now().await;
+            assert!(heard.try_recv().is_err());
+            for rpc in [
+                bulk_controller,
+                bulk_worker,
+                primary_controller,
+                primary_worker,
+            ] {
+                rpc.transport.close(None);
+            }
+        })
+        .await;
+}
+
 async fn next_notification(heard: &mut tokio::sync::mpsc::UnboundedReceiver<String>) -> String {
     tokio::time::timeout(Duration::from_secs(1), heard.recv())
         .await

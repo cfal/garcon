@@ -1,3 +1,4 @@
+pub mod browser_protocol;
 pub mod bulk_connection;
 pub mod cli_admission;
 pub mod cli_protocol;

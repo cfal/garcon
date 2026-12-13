@@ -179,6 +179,12 @@ impl ExecutionRuntimeApi for ProjectFaultRuntime {
     ) -> ExecutorResult<Rc<dyn ExecutionTerminalService>> {
         self.inner.get_terminal_service(options).await
     }
+    async fn get_browser_service(
+        &self,
+        options: Option<ExecutorCallOptions>,
+    ) -> ExecutorResult<Rc<dyn garcon_interface::browser::ExecutionBrowserService>> {
+        self.inner.get_browser_service(options).await
+    }
 
     fn on_availability_changed(&self, listener: Rc<dyn Fn(ExecutorAvailability)>) -> Box<dyn Fn()> {
         self.inner.on_availability_changed(listener)

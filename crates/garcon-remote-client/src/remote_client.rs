@@ -2,6 +2,7 @@ pub mod cli_dispatcher;
 mod executor_client;
 mod producer_frontier;
 mod remote_agent_integration;
+mod remote_browser;
 mod remote_files;
 mod remote_git;
 mod remote_history;
@@ -12,7 +13,7 @@ pub(crate) mod wire;
 
 pub use executor_client::RemoteExecutorClientFactory;
 #[cfg(feature = "test-support")]
-pub use executor_client::test_client_with_grace;
+pub use executor_client::{browser_unsupported, test_client_with_grace};
 pub use remote_producers::{decode_remote_event, finished_launch};
 
 #[cfg(test)]

@@ -35,7 +35,7 @@
 			requestNavigateChatBelow: () => void;
 		};
 		onToggleCommandMenu?: () => void;
-		focusOwner?: 'chat-list' | 'chat' | 'file' | 'terminal';
+		focusOwner?: 'chat-list' | 'chat' | 'file' | 'terminal' | 'browser';
 		transientKind?: TransientLayerKind | null;
 		transientSurface?: boolean;
 		transientSurfaceId?: string;
@@ -139,6 +139,7 @@
 			let surfaceId: string = CANONICAL_CHAT_SURFACE_ID;
 			if (focusOwner === 'file') surfaceId = 'file:file-session';
 			else if (focusOwner === 'terminal') surfaceId = 'terminal:one';
+			else if (focusOwner === 'browser') surfaceId = 'browser:one';
 			return { kind: 'surface' as const, surfaceId };
 		},
 		layout: {
@@ -147,6 +148,14 @@
 					return { id: surfaceId, type: 'file', fileSessionId: 'file-session' };
 				if (surfaceId === 'terminal:one')
 					return { id: surfaceId, type: 'terminal', terminalId: 'one' };
+				if (surfaceId === 'browser:one')
+					return {
+						id: surfaceId,
+						type: 'browser',
+						executorId: 'local',
+						runtimeId: 'runtime-1',
+						tabId: 'one',
+					};
 				return { id: CANONICAL_CHAT_SURFACE_ID, type: 'chat', chatId: 'chat-1' };
 			},
 		},
@@ -245,6 +254,12 @@
 {#if focusOwner === 'terminal'}
 	<div data-workspace-surface-id="terminal:one">
 		<input aria-label="Terminal input" />
+	</div>
+{/if}
+
+{#if focusOwner === 'browser'}
+	<div data-workspace-surface-id="browser:one">
+		<textarea aria-label="Browser page input"></textarea>
 	</div>
 {/if}
 
