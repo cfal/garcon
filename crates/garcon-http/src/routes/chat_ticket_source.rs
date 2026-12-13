@@ -1,4 +1,4 @@
-use std::rc::Rc;
+use std::{error::Error, rc::Rc};
 
 use garcon_base::domain_error::DomainError;
 use garcon_chats::{chat_message_reader::TicketSourceReader, store::ChatRegistry};
@@ -14,7 +14,8 @@ use crate::{
     compose_routes::RouteMap,
     http_route::response,
     http_route_types::{Route, RouteMetadata, RouteResult},
-    json_route::{json_response, unknown_error_response},
+    json_route::json_response,
+    route_error::RouteError,
 };
 
 pub fn create_chat_ticket_source_routes(
@@ -45,7 +46,7 @@ fn ticket_source_routes(
                 } else {
                     match result {
                         Ok(reply) => reply,
-                        Err(error) => unknown_error_response(error.as_ref())?,
+                        Err(error) => route_failure(error).into_response()?,
                     }
                 };
                 reply
@@ -60,6 +61,10 @@ fn ticket_source_routes(
         "/api/v1/chats/ticket-source".into(),
         [(Method::GET, get)].into(),
     )])
+}
+
+fn route_failure(error: Box<dyn Error>) -> RouteError {
+    RouteError::reported(error)
 }
 
 async fn resolve(
@@ -154,6 +159,57 @@ mod tests {
                 },
             })
         }
+    }
+
+    #[tokio::test]
+    async fn reports_invalid_and_missing_sources_with_the_original_envelopes() {
+        let valid = "http://fixture/api/v1/chats/ticket-source?chatId=1000000000000001&transcriptViewId=11111111-1111-4111-8111-111111111111&ordinal=7";
+        let duplicate = Url::parse(&format!("{valid}&ordinal=8")).unwrap();
+        let exists = Cell::new(false);
+        let reader = Reader {
+            exists: &exists,
+            remove: false,
+            cancel: false,
+        };
+        let missing = resolve(
+            &Url::parse(valid).unwrap(),
+            &CancellationToken::new(),
+            |_| exists.get(),
+            &reader,
+        )
+        .await
+        .unwrap_err();
+        for (error, status, expected) in [
+            (
+                parse_source_query(&duplicate).unwrap_err().into(),
+                StatusCode::BAD_REQUEST,
+                r#"{"success":false,"error":"Duplicate source field","errorCode":"VALIDATION_FAILED","retryable":false}"#,
+            ),
+            (
+                missing,
+                StatusCode::NOT_FOUND,
+                r#"{"success":false,"error":"Session not found","errorCode":"SESSION_NOT_FOUND","retryable":false}"#,
+            ),
+        ] {
+            let reply = route_failure(error).into_response().unwrap();
+            assert_eq!(reply.status(), status);
+            assert_eq!(reply.body().as_deref(), Some(expected.as_bytes()));
+        }
+    }
+
+    #[test]
+    fn reports_unexpected_ticket_source_failures_as_internal_errors() {
+        let root = tempfile::tempdir().unwrap();
+        let error = std::fs::read(root.path().join("missing")).unwrap_err();
+        let reply = route_failure(error.into()).into_response().unwrap();
+        assert_eq!(reply.status(), StatusCode::INTERNAL_SERVER_ERROR);
+        assert_eq!(
+            reply.body().as_deref(),
+            Some(
+                r#"{"success":false,"error":"Internal server error","errorCode":"INTERNAL_ERROR","retryable":true}"#
+                    .as_bytes()
+            )
+        );
     }
 
     #[tokio::test]
