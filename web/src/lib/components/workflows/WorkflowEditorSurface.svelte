@@ -1,10 +1,7 @@
 <script lang="ts">
-	import { untrack } from 'svelte';
 	import X from '@lucide/svelte/icons/x';
 	import type { WorkflowSourceRef } from '$shared/workflow-types';
 	import { getWorkflowWorkspace, getWorkspaceCoordinator } from '$lib/context';
-	import { CompositeRendererProvider } from '$lib/workspace/composite-renderer-provider.js';
-	import { getSurfaceFrameBridge } from '$lib/workspace/surface-frame-context.js';
 	import type { WorkflowEditorPane } from '$lib/workflows/drafts/workflow-draft-storage.js';
 	import type { WorkspaceWindowId } from '$lib/workspace/surface-types.js';
 	import * as m from '$lib/paraglide/messages.js';
@@ -17,6 +14,7 @@
 	import WorkflowSourceTools from './WorkflowSourceTools.svelte';
 	import WorkflowPaneTabs from './WorkflowPaneTabs.svelte';
 	import { retainedLayoutWidth } from './workflow-layout-width.js';
+	import { createWorkflowRenderer } from './workflow-surface-renderer.svelte.js';
 	import './workflows.css';
 
 	const WIDE_EDITOR_PX = 900;
@@ -34,8 +32,7 @@
 	} = $props();
 	const workflows = getWorkflowWorkspace();
 	const workspace = getWorkspaceCoordinator();
-	const frame = getSurfaceFrameBridge();
-	const host = new CompositeRendererProvider();
+	const host = createWorkflowRenderer(() => visible);
 	const session = $derived(workflows.draft(draftId));
 	let width = $state(0);
 	let body = $state<HTMLElement | null>(null);
@@ -44,15 +41,6 @@
 	const problemsStale = $derived(
 		session ? !session.validation.isCurrent(session.bundle) && session.validation.result !== null : false,
 	);
-
-	$effect(() => untrack(() => frame.provideRenderer(host)));
-	$effect(() => {
-		const shown = visible;
-		untrack(() => {
-			if (!shown) frame.deactivate();
-			else if (!frame.active) void frame.activate(false).catch(() => undefined);
-		});
-	});
 
 	function showSourceRef(ref: WorkflowSourceRef): void {
 		session?.showSource(ref, presentation);

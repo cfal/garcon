@@ -104,47 +104,39 @@ export class WorkflowDefinitionBrowser {
 		}
 	}
 
-	async selectDefinition(definitionId: string): Promise<void> {
-		if (this.#disposed) return;
+	selectDefinition(definitionId: string): Promise<void> {
+		if (this.#disposed) return Promise.resolve();
 		const generation = ++this.#selectionGeneration;
 		this.#selectionController?.abort();
 		this.#cancelRevision();
-		const controller = new AbortController();
-		this.#selectionController = controller;
 		this.selectedDefinitionId = definitionId;
 		this.revisions = [];
 		this.revisionsCursor = null;
 		this.selectedRevision = null;
 		this.prepared = null;
 		this.error = null;
-		this.loadingRevisions = true;
-		try {
-			const page = await this.api.detail(definitionId, undefined, controller.signal);
-			if (generation !== this.#selectionGeneration) return;
-			this.revisions = page.revisions.length > 0 ? page.revisions : [page.definition];
-			this.revisionsCursor = page.nextCursor ?? null;
-		} catch (error) {
-			if (generation === this.#selectionGeneration && !isAbortError(error)) this.error = message(error);
-		} finally {
-			if (generation === this.#selectionGeneration) {
-				this.#selectionController = null;
-				this.loadingRevisions = false;
-			}
-		}
+		return this.#loadRevisions(definitionId, generation);
 	}
 
-	async loadMoreRevisions(): Promise<void> {
+	loadMoreRevisions(): Promise<void> {
 		const definitionId = this.selectedDefinitionId;
 		const cursor = this.revisionsCursor;
-		if (!definitionId || !cursor || this.loadingRevisions || this.#disposed) return;
-		const generation = this.#selectionGeneration;
+		if (!definitionId || !cursor || this.loadingRevisions || this.#disposed) return Promise.resolve();
+		return this.#loadRevisions(definitionId, this.#selectionGeneration, cursor);
+	}
+
+	async #loadRevisions(definitionId: string, generation: number, cursor?: string): Promise<void> {
 		const controller = new AbortController();
 		this.#selectionController = controller;
 		this.loadingRevisions = true;
 		try {
 			const page = await this.api.detail(definitionId, cursor, controller.signal);
 			if (generation !== this.#selectionGeneration) return;
-			this.revisions = mergeByKey(this.revisions, page.revisions, (revision) => String(revision.revision));
+			if (cursor) {
+				this.revisions = mergeByKey(this.revisions, page.revisions, (revision) => String(revision.revision));
+			} else {
+				this.revisions = page.revisions.length > 0 ? page.revisions : [page.definition];
+			}
 			this.revisionsCursor = page.nextCursor ?? null;
 		} catch (error) {
 			if (generation === this.#selectionGeneration && !isAbortError(error)) this.error = message(error);

@@ -1,5 +1,4 @@
 <script lang="ts">
-	import { untrack } from 'svelte';
 	import Archive from '@lucide/svelte/icons/archive';
 	import CircleStop from '@lucide/svelte/icons/circle-stop';
 	import RefreshCw from '@lucide/svelte/icons/refresh-cw';
@@ -9,8 +8,6 @@
 	import { appPath } from '$lib/deployment/paths';
 	import { workflowOriginHref } from '$lib/workflows/runs/workflow-origin-link.js';
 	import { startVisibilityPolling } from '$lib/components/shared/visibility-polling';
-	import { CompositeRendererProvider } from '$lib/workspace/composite-renderer-provider.js';
-	import { getSurfaceFrameBridge } from '$lib/workspace/surface-frame-context.js';
 	import type { WorkspaceWindowId } from '$lib/workspace/surface-types.js';
 	import {
 		WORKFLOW_RUN_POLL_INTERVAL_MS,
@@ -27,6 +24,7 @@
 	import WorkflowSourceEditor from './WorkflowSourceEditor.svelte';
 	import WorkflowTrace from './WorkflowTrace.svelte';
 	import { runActionErrorText, runOriginLabel, runStatusLabel, statusTone } from './workflow-labels.js';
+	import { createWorkflowRenderer } from './workflow-surface-renderer.svelte.js';
 	import './workflows.css';
 
 	let {
@@ -42,8 +40,7 @@
 	} = $props();
 	const workflows = getWorkflowWorkspace();
 	const workspace = getWorkspaceCoordinator();
-	const frame = getSurfaceFrameBridge();
-	const host = new CompositeRendererProvider();
+	const host = createWorkflowRenderer(() => visible);
 	const session = $derived(workflows.run(runId));
 	const detail = $derived(session?.detail ?? null);
 	const run = $derived(detail?.run ?? null);
@@ -54,15 +51,6 @@
 		| { kind: 'budget' }
 		| { kind: 'abandon'; operationId: string; attempt: number };
 	let dialog = $state<RunDialog | null>(null);
-
-	$effect(() => untrack(() => frame.provideRenderer(host)));
-	$effect(() => {
-		const shown = visible;
-		untrack(() => {
-			if (!shown) frame.deactivate();
-			else if (!frame.active) void frame.activate(false).catch(() => undefined);
-		});
-	});
 
 	$effect(() => {
 		const current = session;
