@@ -24,7 +24,7 @@ use serde::Serialize;
 use serde_json::{Value, json};
 
 use crate::{
-    http_route::response,
+    http_route::{lone_surrogate_refusal, response},
     http_route_types::{HttpRouteContext, RouteResult, ServerPrincipal},
     listener::HttpRequest,
 };
@@ -151,7 +151,7 @@ fn parse_ticket_body(bytes: &[u8]) -> Result<Value, Box<dyn Error>> {
     let text = text.strip_prefix('\u{feff}').unwrap_or(text);
     parse_request_json(text).map_err(|error| match error {
         MalformedJsonError::Syntax => invalid_json(),
-        MalformedJsonError::LoneSurrogate => MalformedJsonError::lone_surrogate_refusal().into(),
+        MalformedJsonError::LoneSurrogate => lone_surrogate_refusal().into(),
     })
 }
 
@@ -170,11 +170,12 @@ mod tests {
             let error = parse_ticket_body(body).unwrap_err();
             let error = as_domain_error(error.as_ref()).unwrap();
             assert_eq!(
-                (error.code, error.status, error.message.as_str()),
+                (error.code, error.status, error.message.as_str(), error.retryable),
                 (
                     ErrorCode::VALIDATION_FAILED,
                     400,
-                    "Request body is not well-formed Unicode."
+                    "Request body is not well-formed Unicode.",
+                    false,
                 )
             );
         }

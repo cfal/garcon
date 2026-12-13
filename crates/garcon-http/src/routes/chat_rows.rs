@@ -23,8 +23,9 @@ use tokio_util::sync::CancellationToken;
 use crate::{
     compose_routes::RouteMap,
     http_route_types::{Route, RouteResult},
-    json_route::{json_response, unknown_error_response},
+    json_route::json_response,
     listener::HttpRequest,
+    route_error::RouteError,
 };
 
 pub fn create_chat_row_routes(service: &Rc<ChatRowService>) -> RouteMap<Route> {
@@ -98,12 +99,16 @@ fn chat_row_routes(
 fn no_store(result: RouteResult) -> RouteResult {
     let mut reply = match result {
         Ok(reply) => reply,
-        Err(error) => unknown_error_response(error.as_ref())?,
+        Err(error) => route_failure(error).into_response()?,
     };
     reply
         .headers_mut()
         .insert(CACHE_CONTROL, HeaderValue::from_static("no-store"));
     Ok(reply)
+}
+
+fn route_failure(error: Box<dyn Error>) -> RouteError {
+    RouteError::reported(error)
 }
 
 async fn read_chat_row_request(request: HttpRequest) -> Result<AddChatRowRequest, Box<dyn Error>> {

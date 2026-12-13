@@ -13,9 +13,8 @@ use http::StatusCode;
 use tokio_util::sync::CancellationToken;
 
 use crate::{
-    http_route::response,
-    http_route_types::RouteResult,
-    json_route::{json_response, unknown_error_response},
+    http_route::response, http_route_types::RouteResult, json_route::json_response,
+    route_error::RouteError,
 };
 
 pub(super) fn stale_transcript_view() -> RouteResult {
@@ -30,7 +29,7 @@ pub(super) fn stale_transcript_view() -> RouteResult {
 }
 
 pub(super) fn transcript_history_error(
-    error: &(dyn Error + 'static),
+    error: Box<dyn Error>,
     chat_id: &str,
     signal: &CancellationToken,
 ) -> RouteResult {
@@ -38,7 +37,7 @@ pub(super) fn transcript_history_error(
 }
 
 pub(super) fn transcript_history_error_with_logger(
-    error: &(dyn Error + 'static),
+    error: Box<dyn Error>,
     chat_id: &str,
     signal: &CancellationToken,
     logger: &dyn Logger,
@@ -46,14 +45,10 @@ pub(super) fn transcript_history_error_with_logger(
     if signal.is_cancelled() {
         return Ok(response(StatusCode::from_u16(499)?, None));
     }
-    describe_history_error(error, chat_id, logger)
+    route_failure(error, chat_id, logger)
 }
 
-fn describe_history_error(
-    error: &(dyn Error + 'static),
-    chat_id: &str,
-    logger: &dyn Logger,
-) -> RouteResult {
+fn route_failure(error: Box<dyn Error>, chat_id: &str, logger: &dyn Logger) -> RouteResult {
     let unavailable = error.downcast_ref::<TranscriptHistoryUnavailableError>();
     if let Some(unavailable) = unavailable
         && matches!(
@@ -71,7 +66,7 @@ fn describe_history_error(
         }
         return history_unavailable(chat_id, unavailable.history_state.clone());
     }
-    let metadata = transcript_failure_metadata(error);
+    let metadata = transcript_failure_metadata(error.as_ref());
     logger.error(&format!(
         "sessions: error reading messages for {chat_id}: class={} code={}",
         metadata.name,
@@ -86,7 +81,7 @@ fn describe_history_error(
     if let Some(unavailable) = unavailable {
         return history_unavailable(chat_id, unavailable.history_state.clone());
     }
-    unknown_error_response(error)
+    RouteError::reported(error).into_response()
 }
 
 fn history_unavailable(chat_id: &str, history_state: ChatHistoryState) -> RouteResult {
@@ -133,7 +128,7 @@ mod tests {
             TranscriptHistoryUnavailableError::new("LEDGER_FENCED", false, Some(cause.into()));
         let logs = Logs::default();
         let logger = ScopedLogger::with_sink("routes:chats", LogLevel::Debug, &logs);
-        let reply = describe_history_error(&error, CHAT, &logger).unwrap();
+        let reply = route_failure(Box::new(error), CHAT, &logger).unwrap();
         assert_eq!(reply.status(), StatusCode::OK);
         let body: Value = garcon_js::json::from_slice(reply.body().as_deref().unwrap()).unwrap();
         assert_eq!(
@@ -162,16 +157,19 @@ mod tests {
         const PRIVATE: &str = "synthetic-private-generic-history-error";
         let logs = Logs::default();
         let logger = ScopedLogger::with_sink("routes:chats", LogLevel::Debug, &logs);
-        let reply =
-            describe_history_error(&std::io::Error::other(PRIVATE), "diagnostic-chat", &logger)
-                .unwrap();
+        let reply = route_failure(
+            std::io::Error::other(PRIVATE).into(),
+            "diagnostic-chat",
+            &logger,
+        )
+        .unwrap();
         assert_eq!(reply.status(), StatusCode::INTERNAL_SERVER_ERROR);
         let body: Value = garcon_js::json::from_slice(reply.body().as_deref().unwrap()).unwrap();
         assert_eq!(body["errorCode"], "INTERNAL_ERROR");
         assert!(!body.to_string().contains(PRIVATE));
 
         let typed = DomainError::new_validation(format!("cannot read {PRIVATE}"));
-        describe_history_error(&typed, "diagnostic-chat", &logger).unwrap();
+        route_failure(Box::new(typed), "diagnostic-chat", &logger).unwrap();
         let records = logs.0.borrow();
         let [(generic_level, generic), (typed_level, typed)] = records.as_slice() else {
             panic!("unexpected log events: {records:?}");
@@ -186,5 +184,49 @@ mod tests {
             typed,
             "[routes:chats] sessions: error reading messages for diagnostic-chat: class=ValidationDomainError code=VALIDATION_FAILED"
         );
+    }
+
+    #[test]
+    fn history_failure_replies_keep_their_original_bytes() {
+        const CHAT: &str = "1000000000000001";
+        let logs = Logs::default();
+        let logger = ScopedLogger::with_sink("routes:chats", LogLevel::Debug, &logs);
+        let root = tempfile::tempdir().unwrap();
+        let io = std::fs::read(root.path().join("missing")).unwrap_err();
+        let cases: [(Box<dyn Error>, StatusCode, &str); 4] = [
+            (
+                Box::new(LedgerError::StaleView {
+                    chat_id: CHAT.into(),
+                    requested_view_id: "old".into(),
+                    current_view_id: "new".into(),
+                }),
+                StatusCode::CONFLICT,
+                r#"{"success":false,"error":"Transcript view changed while paging","errorCode":"STALE_TRANSCRIPT_VIEW","retryable":false}"#,
+            ),
+            (
+                Box::new(TranscriptHistoryUnavailableError::new(
+                    "LEDGER_FENCED",
+                    false,
+                    None,
+                )),
+                StatusCode::OK,
+                r#"{"historyState":{"kind":"degraded","errorCode":"LEDGER_FENCED","retryable":false},"chatId":"1000000000000001","messages":[]}"#,
+            ),
+            (
+                Box::new(DomainError::new_validation("synthetic history refusal")),
+                StatusCode::BAD_REQUEST,
+                r#"{"success":false,"error":"synthetic history refusal","errorCode":"VALIDATION_FAILED","retryable":false}"#,
+            ),
+            (
+                Box::new(io),
+                StatusCode::INTERNAL_SERVER_ERROR,
+                r#"{"success":false,"error":"Internal server error","errorCode":"INTERNAL_ERROR","retryable":true}"#,
+            ),
+        ];
+        for (error, status, expected) in cases {
+            let reply = route_failure(error, CHAT, &logger).unwrap();
+            assert_eq!(reply.status(), status);
+            assert_eq!(reply.body().as_deref(), Some(expected.as_bytes()));
+        }
     }
 }

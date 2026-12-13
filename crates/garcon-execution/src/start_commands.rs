@@ -7,7 +7,7 @@ use std::{cell::Cell, rc::Rc};
 
 use async_trait::async_trait;
 use futures::future::LocalBoxFuture;
-use garcon_base::{domain_error::DomainError, interactive_deadline::read_before, log::Logger};
+use garcon_base::{domain_error::DomainError, log::Logger};
 use garcon_chats::{
     agent_ownership_journal::AgentOwnershipJournal,
     chat_list_projector::ProjectedChatListEntry,
@@ -59,6 +59,7 @@ use crate::{
         CommandSupport, accepted_record, assert_content, idempotency_conflict, validation,
     },
     command_validation_error::CommandValidationError,
+    interactive_read::read_before,
     preamble_selection::StoredPreambleSelection,
     runtime_router::RegisteredTurnRunner,
     session_settings_service::{AgentConfigurationInput, AgentSessionSettingsService},

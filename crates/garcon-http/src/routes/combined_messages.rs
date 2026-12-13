@@ -1,4 +1,4 @@
-use std::rc::Rc;
+use std::{error::Error, rc::Rc};
 
 use garcon_base::http_error::json_error;
 use garcon_chats::{
@@ -8,11 +8,13 @@ use garcon_chats::{
 };
 use garcon_contract::{
     chat_view::{ChatHistoryState, ResendCandidate},
+    error_codes::ErrorCode,
     transcript_anchor_page::{TranscriptAnchorDirection, parse_transcript_anchor_request},
 };
 use garcon_ledger::{errors::LedgerError, view_reader::TranscriptAnchorRead};
 use http::{Method, StatusCode};
 use serde::Serialize;
+use tokio_util::sync::CancellationToken;
 
 use crate::{
     compose_routes::RouteMap,
@@ -20,6 +22,7 @@ use crate::{
     http_route_types::{Route, RouteResult},
     json_route::read_json_body,
     listener::HttpRequest,
+    route_error::RouteError,
 };
 
 use super::{
@@ -56,14 +59,13 @@ async fn combined_messages(deps: &CombinedMessageRoutes, request: HttpRequest) -
     let input = match parse_transcript_anchor_request(&body) {
         Ok(input) => input,
         Err(error) => {
-            return Ok(json_error(
-                error.to_string(),
+            return RouteError::envelope(
                 StatusCode::BAD_REQUEST,
-                Some("VALIDATION_FAILED"),
-                Some(false),
-                None,
+                ErrorCode::VALIDATION_FAILED.as_str(),
+                error.to_string(),
+                false,
             )
-            .map(Some));
+            .into_response();
         }
     };
     let chat_id = &input.chat_id;
@@ -129,23 +131,26 @@ async fn combined_messages(deps: &CombinedMessageRoutes, request: HttpRequest) -
         Err(error) => error,
     };
     if signal.is_cancelled() {
-        return transcript_history_error(error.as_ref(), chat_id, &signal);
+        return transcript_history_error(error, chat_id, &signal);
     }
     if !deps.registry.has_chat(chat_id) {
         return missing();
     }
+    route_failure(error, chat_id, &signal)
+}
+
+fn route_failure(error: Box<dyn Error>, chat_id: &str, signal: &CancellationToken) -> RouteResult {
     if matches!(
         error.downcast_ref::<LedgerError>(),
         Some(LedgerError::BulkOperationAbandoned { .. })
     ) {
-        return Ok(json_error(
-            "Transcript read interrupted; retry.",
+        return RouteError::envelope(
             StatusCode::SERVICE_UNAVAILABLE,
-            Some("TRANSCRIPT_READ_INTERRUPTED"),
-            Some(true),
-            None,
+            ErrorCode::TRANSCRIPT_READ_INTERRUPTED.as_str(),
+            "Transcript read interrupted; retry.",
+            true,
         )
-        .map(Some));
+        .into_response();
     }
-    transcript_history_error(error.as_ref(), chat_id, &signal)
+    transcript_history_error(error, chat_id, signal)
 }

@@ -48,6 +48,7 @@ pub mod generation_selection;
 pub mod generation_services;
 pub mod handoff_commands;
 pub mod integration_chat_reference;
+pub mod interactive_read;
 pub mod listener_dispatch;
 pub mod model_catalog_cache;
 pub mod preamble_selection;
