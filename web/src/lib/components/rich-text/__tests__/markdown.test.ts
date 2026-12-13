@@ -262,20 +262,25 @@ describe('Markdown', () => {
 	});
 
 	describe('file link interception', () => {
-		it('treats an autolink in a file label as text, not a second action', async () => {
-			const onLinkNavigate = vi.fn();
-			render(Markdown, {
-				source: '[<file:///workspace/one.md>](file:///workspace/two.md)',
-				fileLinkBasePath: '/workspace',
-				onLinkNavigate,
-			});
-			await fireEvent.click(screen.getByText(/file:\/\/\/workspace\/one\.md/));
-			expect(onLinkNavigate).toHaveBeenCalledExactlyOnceWith({
-				kind: 'file',
-				rawHref: '/workspace/two.md',
-			});
-			expect(screen.getAllByRole('button')).toHaveLength(1);
-		});
+		it.each(['file:///workspace/one.md', 'https://example.com/$x$.md'])(
+			'keeps <%s> literal inside a file label without adding a second action',
+			async (url) => {
+				const onLinkNavigate = vi.fn();
+				render(Markdown, {
+					source: `[<${url}>](file:///workspace/two.md)`,
+					fileLinkBasePath: '/workspace',
+					onLinkNavigate,
+				});
+				const action = screen.getByRole('button');
+				expect(action.querySelector('a, .markdown-math')).toBeNull();
+				expect(action.textContent).toBe(`<${url}>`);
+				await fireEvent.click(action);
+				expect(onLinkNavigate).toHaveBeenCalledExactlyOnceWith({
+					kind: 'file',
+					rawHref: '/workspace/two.md',
+				});
+			},
+		);
 
 		it('keeps an angle URL inside a web link label as text', () => {
 			render(Markdown, { source: '[<https://example.com>](https://other.example)' });
