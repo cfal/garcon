@@ -288,5 +288,4 @@ fn validation_error() -> PreambleDomainError {
 }
 
 #[cfg(test)]
-#[path = "service_tests.rs"]
 mod tests;
