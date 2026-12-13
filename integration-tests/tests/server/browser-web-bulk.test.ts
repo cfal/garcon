@@ -58,7 +58,6 @@ test.skipIf(!browserExecutablePath)(`primary stays responsive during sustained w
         return { bulk, watchId, first };
       }));
 
-      // Start all consumers with credit withheld so the probe overlaps actual fan-out.
       const until = performance.now() + 1500;
       const consume = viewers.map(async ({ bulk, watchId, first }) => {
         let previous = first;

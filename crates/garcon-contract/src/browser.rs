@@ -1174,7 +1174,6 @@ fn frame_data<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<Strin
     Ok(data)
 }
 
-/// Retains the shared JSON body instead of a second copy of the JPEG.
 pub struct EncodedBrowserFrame {
     pub runtime_id: String,
     pub seq: u64,
@@ -1185,7 +1184,6 @@ impl EncodedBrowserFrame {
     pub fn encode(frame: &BrowserFrame) -> serde_json::Result<Self> {
         let mut body = Vec::with_capacity(frame.data_base64.len() + 256);
         serde_json::to_writer(&mut body, frame)?;
-        // BrowserFrame is a nonempty JSON object. The watch envelope supplies the opening brace.
         body[0] = b',';
         Ok(Self {
             runtime_id: frame.runtime_id.clone(),
