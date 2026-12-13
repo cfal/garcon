@@ -78,7 +78,7 @@ pub fn create_ticket_routes(tickets: &Rc<TicketRuntime>) -> RouteMap<Route> {
                 async move {
                     match handle(&tickets, action, request, &url, &context).await {
                         Ok(reply) => Ok(reply),
-                        Err(error) => ticket_error_response(error.as_ref()),
+                        Err(error) => ticket_error_response(error),
                     }
                 }
             },
