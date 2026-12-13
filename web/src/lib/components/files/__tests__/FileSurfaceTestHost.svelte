@@ -91,6 +91,7 @@
 		resolveFileIdentity: async ({ relativePath }) => ({
 			success: true,
 			identity: {
+				type: 'file' as const,
 				executorId: initial.executorId,
 				canonicalFileRootPath: '/workspace',
 				normalizedRelativePath: relativePath,

@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { undoDepth } from '@codemirror/commands';
 import { EditorView } from '@codemirror/view';
-import type { CanonicalFileIdentity, FileRevisionResponse } from '$shared/file-contracts';
+import type { FileIdentityResponse, FileRevisionResponse } from '$shared/file-contracts';
 import type { FileRendererMode } from '$lib/files/sessions/file-view-session.svelte.js';
 import { resolveFileLinkTarget } from '$lib/chat/file-links/file-link-resolver.js';
 import type { DesktopPlacement, PresentationHostId } from '$lib/workspace/surface-types';
@@ -33,8 +33,9 @@ import {
 const testEditorRuntime: FileEditorRuntimeModule =
 	await import('$lib/files/editor/code-editor-controller.svelte.js');
 
-function identity(path: string, executorId = 'local'): CanonicalFileIdentity {
+function identity(path: string, executorId = 'local'): FileIdentityResponse['identity'] {
 	return {
+		type: 'file',
 		executorId,
 		canonicalFileRootPath: '/workspace',
 		normalizedRelativePath: path,

@@ -9,7 +9,7 @@ export interface CanonicalFileIdentity {
 
 export interface FileIdentityResponse {
   success: true;
-  identity: CanonicalFileIdentity;
+  identity: CanonicalFileIdentity & { type: FileTreeEntryType };
 }
 
 export type FileRevision = string;
@@ -325,7 +325,8 @@ export function parseFileIdentityResponse(
     typeof fields.canonicalFileRootPath !== 'string' ||
     !fields.canonicalFileRootPath ||
     typeof fields.normalizedRelativePath !== 'string' ||
-    !fields.normalizedRelativePath
+    (fields.type !== 'file' && fields.type !== 'directory') ||
+    (fields.type === 'file' && !fields.normalizedRelativePath)
   )
     return null;
   return {
@@ -334,6 +335,7 @@ export function parseFileIdentityResponse(
       executorId,
       canonicalFileRootPath: fields.canonicalFileRootPath,
       normalizedRelativePath: fields.normalizedRelativePath,
+      type: fields.type,
     },
   };
 }

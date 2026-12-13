@@ -13,6 +13,7 @@ pub struct CanonicalFileIdentity {
     pub executor_id: ExecutorId,
     pub canonical_file_root_path: String,
     pub normalized_relative_path: String,
+    pub r#type: FileTreeEntryType,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -320,6 +321,14 @@ fn parse_file_tree_home_directory(value: &Value) -> Option<FileTreeHomeDirectory
     Some(FileTreeHomeDirectory { path, breadcrumbs })
 }
 
+fn parse_entry_type(value: &Value) -> Option<FileTreeEntryType> {
+    match value.as_str()? {
+        "file" => Some(FileTreeEntryType::File),
+        "directory" => Some(FileTreeEntryType::Directory),
+        _ => None,
+    }
+}
+
 fn parse_file_tree_entry(value: &Value) -> Option<FileTreeEntry> {
     let input = value.as_object()?;
     let name = input.get("name")?.as_str()?;
@@ -328,11 +337,7 @@ fn parse_file_tree_entry(value: &Value) -> Option<FileTreeEntry> {
     if name.is_empty() || path.is_empty() || relative_path.is_empty() {
         return None;
     }
-    let kind = match input.get("type")?.as_str()? {
-        "file" => FileTreeEntryType::File,
-        "directory" => FileTreeEntryType::Directory,
-        _ => return None,
-    };
+    let kind = parse_entry_type(input.get("type")?)?;
     let size = as_number(input.get("size")?)?;
     if !size.is_finite() || size < 0.0 {
         return None;
@@ -408,9 +413,10 @@ pub fn parse_file_identity_response(value: &Value) -> Option<FileIdentityRespons
     }
     let executor_id = parse_executor_id(identity.get("executorId").unwrap_or(&Value::Null))?;
     let canonical_file_root_path = identity.get("canonicalFileRootPath")?;
-    let normalized_relative_path = identity.get("normalizedRelativePath")?;
+    let normalized_relative_path = identity.get("normalizedRelativePath")?.as_str()?;
+    let kind = parse_entry_type(identity.get("type")?)?;
     if !is_non_empty_string(canonical_file_root_path)
-        || !is_non_empty_string(normalized_relative_path)
+        || (kind == FileTreeEntryType::File && normalized_relative_path.is_empty())
     {
         return None;
     }
@@ -419,7 +425,8 @@ pub fn parse_file_identity_response(value: &Value) -> Option<FileIdentityRespons
         identity: CanonicalFileIdentity {
             executor_id,
             canonical_file_root_path: canonical_file_root_path.as_str()?.to_owned(),
-            normalized_relative_path: normalized_relative_path.as_str()?.to_owned(),
+            normalized_relative_path: normalized_relative_path.to_owned(),
+            r#type: kind,
         },
     })
 }

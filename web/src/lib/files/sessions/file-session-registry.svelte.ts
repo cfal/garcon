@@ -274,6 +274,7 @@ export class FileSessionRegistry {
 			});
 			if (response.identity.executorId !== effectiveExecutorId(request.executorId))
 				throw new Error('File identity belongs to a different executor');
+			if (response.identity.type === 'directory') throw new Error('File path must identify a file');
 		} catch (error) {
 			this.deps.onOpenError?.(request, error);
 			return null;

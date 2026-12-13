@@ -63,7 +63,10 @@ for (const backend of ['remote-controller-dials', 'remote-executor-dials'] as co
         const listed = await client.get<Array<{ name: string }>>(`/api/v1/files/list?${query}`);
         expect(listed.some((file) => file.name === 'file.txt')).toBe(true);
       } finally { await chmod(privateDirectory, 0o700); }
-      expect(identity.identity).toMatchObject({ executorId, canonicalFileRootPath: projectPath, normalizedRelativePath: 'file.txt' });
+      expect(identity.identity).toEqual({ executorId, canonicalFileRootPath: projectPath, normalizedRelativePath: 'file.txt', type: 'file' });
+      const directoryQuery = new URLSearchParams({ executorId, projectPath, path: 'folder' });
+      const directory = await client.get<FileIdentityResponse>(`/api/v1/files/identity?${directoryQuery}`);
+      expect(directory.identity).toEqual({ executorId, canonicalFileRootPath: projectPath, normalizedRelativePath: 'folder', type: 'directory' });
       expect(await client.get<Array<{ name: string; path: string; type: string }>>(`/api/v1/files/browse?executorId=${executorId}&path=${encodeURIComponent(projectPath)}`)).toContainEqual({ name: 'folder', path: join(projectPath, 'folder'), type: 'directory' });
       const saved = await client.put<SaveTextResponse>(`/api/v1/files/text?${query}`, { content: `${content}saved`, expectedRevision: result.revision, conflictResolution: 'reject' });
       expect(saved.revision).not.toBe(result.revision);

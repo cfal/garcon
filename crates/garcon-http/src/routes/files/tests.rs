@@ -23,6 +23,7 @@ use garcon_remote_client::{
 };
 use garcon_stores::executors::config_store::ExecutorConfigStore;
 use http::Request;
+use serde_json::json;
 use tokio::{
     io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader},
     net::TcpStream,
