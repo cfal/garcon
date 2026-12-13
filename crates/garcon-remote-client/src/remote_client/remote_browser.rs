@@ -55,7 +55,7 @@ pub(super) struct RemoteBrowserService {
 }
 
 impl RemoteBrowserService {
-    pub fn new(sessions: Rc<RemoteSessions>) -> Self {
+    pub(super) fn new(sessions: Rc<RemoteSessions>) -> Self {
         Self {
             sessions,
             subscription: RefCell::default(),
@@ -64,7 +64,7 @@ impl RemoteBrowserService {
         }
     }
 
-    pub fn receive(&self, notification: BrowserNotification, rpc: &Rc<ExecutorRpc>) {
+    pub(super) fn receive(&self, notification: BrowserNotification, rpc: &Rc<ExecutorRpc>) {
         let sink = self
             .subscription
             .borrow()
@@ -92,7 +92,7 @@ impl RemoteBrowserService {
         }
     }
 
-    pub fn receive_frame(&self, notification: BrowserFrameNotification) {
+    pub(super) fn receive_frame(&self, notification: BrowserFrameNotification) {
         let frames = self
             .watches
             .borrow()
@@ -103,7 +103,7 @@ impl RemoteBrowserService {
         }
     }
 
-    pub fn bulk_ready(self: &Rc<Self>, bulk: Rc<ExecutorRpc>) {
+    pub(super) fn bulk_ready(self: &Rc<Self>, bulk: Rc<ExecutorRpc>) {
         let stale: Vec<String> = self
             .watches
             .borrow()
@@ -297,7 +297,7 @@ impl RemoteBrowserService {
         Ok(())
     }
 
-    pub fn disconnect(&self) {
+    pub(super) fn disconnect(&self) {
         self.stopping.borrow_mut().clear();
         self.subscription.borrow_mut().take();
         self.watches.borrow_mut().clear();
