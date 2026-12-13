@@ -1,6 +1,6 @@
 use std::cell::RefCell;
 
-use garcon_stores::chat_boards::store::ChatBoardStore;
+use garcon_stores::chat_boards::{errors::ChatBoardDomainError, store::ChatBoardStore};
 use http::Request;
 use serde_json::{Value, json};
 use tokio::task::LocalSet;
@@ -17,6 +17,39 @@ use super::*;
 const PATH: &str = "/api/v1/chat-boards";
 const BOARD: &str = "11111111-1111-4111-8111-111111111111";
 const COLUMN: &str = "22222222-2222-4222-8222-222222222222";
+
+#[test]
+fn board_errors_carry_the_envelope_and_the_catalog_when_there_is_one() {
+    let mut conflict =
+        ChatBoardDomainError::new("CHAT_BOARD_REVISION_CONFLICT", "Boards changed", 409, true);
+    conflict.catalog = Some(serde_json::from_value(json!({"revision": 1, "boards": []})).unwrap());
+    let response = route_failure(Box::new(conflict)).unwrap();
+    assert_eq!(response.status(), StatusCode::CONFLICT);
+    assert_eq!(
+        response.body().as_deref(),
+        Some(br#"{"success":false,"error":"Boards changed","errorCode":"CHAT_BOARD_REVISION_CONFLICT","retryable":true,"catalog":{"revision":1,"boards":[]}}"#.as_slice())
+    );
+
+    let missing = ChatBoardDomainError::new("CHAT_BOARD_NOT_FOUND", "Board missing", 404, false);
+    let response = route_failure(Box::new(missing)).unwrap();
+    assert_eq!(response.status(), StatusCode::NOT_FOUND);
+    assert_eq!(
+        response.body().as_deref(),
+        Some(br#"{"success":false,"error":"Board missing","errorCode":"CHAT_BOARD_NOT_FOUND","retryable":false}"#.as_slice())
+    );
+}
+
+#[test]
+fn other_board_failures_stay_reported_and_answer_the_unhandled_error() {
+    let root = tempfile::tempdir().unwrap();
+    let error = std::fs::read(root.path().join("missing")).unwrap_err();
+    let response = route_failure(Box::new(error)).unwrap();
+    assert_eq!(response.status(), StatusCode::INTERNAL_SERVER_ERROR);
+    assert_eq!(
+        response.body().as_deref(),
+        Some(br#"{"success":false,"error":"Internal server error","errorCode":"INTERNAL_ERROR","retryable":true}"#.as_slice())
+    );
+}
 
 async fn call(routes: &RouteMap<Route>, method: Method, body: Value) -> (StatusCode, Value) {
     call_at(routes, method, PATH, body).await
