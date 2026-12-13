@@ -1,6 +1,7 @@
 import { Lexer, type MarkedExtension, type TokenizerExtension } from 'marked';
 
 const INLINE_HTML_TAG = Lexer.rules.inline.gfm.tag;
+const ANGLE_AUTOLINK = Lexer.rules.inline.gfm.autolink;
 const HTML_COMMENT = /^ {0,3}<!--(?:-?>|[\s\S]*?-->)/;
 
 const literalHtmlTextTokenizer: TokenizerExtension = {
@@ -9,7 +10,8 @@ const literalHtmlTextTokenizer: TokenizerExtension = {
 	tokenizer(source) {
 		if (HTML_COMMENT.test(source)) return;
 
-		const match = INLINE_HTML_TAG.exec(source);
+		let match = INLINE_HTML_TAG.exec(source);
+		if (!match && this.lexer.state.inLink) match = ANGLE_AUTOLINK.exec(source);
 		if (!match) return;
 
 		return {

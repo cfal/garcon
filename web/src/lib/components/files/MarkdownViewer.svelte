@@ -143,6 +143,7 @@
 	:global(.markdown-viewer-content .markdown-body pre),
 	:global(.markdown-viewer-content .markdown-body blockquote),
 	:global(.markdown-viewer-content .markdown-body a),
+	:global(.markdown-viewer-content .markdown-body .markdown-file-link),
 	:global(.markdown-viewer-content .markdown-body table),
 	:global(.markdown-viewer-content .markdown-body th),
 	:global(.markdown-viewer-content .markdown-body td) {
