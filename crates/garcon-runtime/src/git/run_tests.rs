@@ -762,7 +762,7 @@ fn start_blob_probe(
         with_git_operation_with_environment(
             &cwd,
             None,
-            Some(BLOB_OPERATION_BUDGET.as_secs_f64() * 1000.0),
+            Some(BLOB_OPERATION_BUDGET),
             false,
             Some(environment),
             |_| read_git_blob_prefix(&cwd, ":synthetic", Some(signal)),
