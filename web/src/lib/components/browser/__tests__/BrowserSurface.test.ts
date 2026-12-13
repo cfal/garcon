@@ -11,7 +11,7 @@ import {
 } from '$lib/browser/tabs/__tests__/browser-test-fixtures.svelte.js';
 import type { WorkspaceCoordinator } from '$lib/workspace/workspace-coordinator.svelte.js';
 import { FakePrimaryConnection } from '$lib/ws/__tests__/fake-primary-connection.js';
-import type { BrowserTab } from '$shared/browser';
+import { BROWSER_MAX_TEXT_BYTES, type BrowserTab } from '$shared/browser';
 import BrowserSurface from '../BrowserSurface.svelte';
 import { BrowserSurfaceState } from '../browser-surface-state.svelte.js';
 
@@ -27,6 +27,7 @@ vi.mock('$lib/context', () => ({
 }));
 
 const ref: BrowserTabRef = { executorId: 'local', runtimeId: 'runtime-1', tabId: 'tab-1' };
+const busyNotice = 'The tab was busy. Check the page before retrying.';
 
 let registry: BrowserTabRegistry;
 let api: ReturnType<typeof fakeBrowserApi>;
@@ -48,6 +49,16 @@ async function mount(tab: BrowserTab | null, list = browserList({ tabs: tab ? [t
 	harness.registry = registry;
 	await registry.list('local');
 	render(BrowserSurface, { tab: ref, presentation: 'window-main', visible: true });
+}
+
+function rejectInput() {
+	connection.receive({
+		type: 'browser-error',
+		executorId: ref.executorId,
+		tabId: ref.tabId,
+		code: 'BROWSER_AGENT_IN_CONTROL',
+		message: 'An agent controls this browser tab. Take control to use it.',
+	});
 }
 
 beforeEach(() => {
@@ -171,9 +182,72 @@ describe('BrowserSurface', () => {
 		expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Take control' }));
 	});
 
+	it('asks for a manual retry when an agent close blocks input and later fails', async () => {
+		await mount(browserTab({ holder: 'user' }));
+		await fireEvent.click(screen.getByRole('button', { name: 'Let agent continue' }));
+		await waitFor(() => expect(registry.tab(ref)?.holder).toBe('none'));
+		const send = vi.spyOn(registry, 'sendInput');
+		const input = document.querySelector('textarea')!;
+		await fireEvent.paste(input, { clipboardData: { getData: () => 'first' } });
+		expect(send).toHaveBeenCalledWith(ref, { kind: 'text', text: 'first' });
+		rejectInput();
+		expect((await screen.findByRole('alert')).textContent).toContain(busyNotice);
+		api.list.mockResolvedValueOnce(browserList({ tabs: [browserTab({ holder: 'none' })] }));
+		await registry.list(ref.executorId);
+		expect(screen.getByRole('alert').textContent).toContain(busyNotice);
+		await fireEvent.click(screen.getByRole('button', { name: 'Dismiss error' }));
+		expect(screen.queryByRole('alert')).toBeNull();
+		expect(send).toHaveBeenCalledTimes(1);
+		await fireEvent.paste(input, { clipboardData: { getData: () => 'retry' } });
+		expect(send).toHaveBeenCalledTimes(2);
+		expect(send).toHaveBeenLastCalledWith(ref, { kind: 'text', text: 'retry' });
+	});
+
+	it('warns without replaying a paste when only its first chunk was accepted', async () => {
+		await mount(browserTab({ holder: 'none' }));
+		const send = vi.spyOn(registry, 'sendInput').mockReturnValue(true);
+		const first = 'a'.repeat(BROWSER_MAX_TEXT_BYTES);
+		await fireEvent.paste(document.querySelector('textarea')!, {
+			clipboardData: { getData: () => `${first}tail` },
+		});
+		expect(send.mock.calls).toEqual([
+			[ref, { kind: 'text', text: first }],
+			[ref, { kind: 'text', text: 'tail' }],
+		]);
+		connection.receive({
+			type: 'browser-tab-updated',
+			executorId: ref.executorId,
+			runtimeId: ref.runtimeId,
+			tab: browserTab({ holder: 'user' }),
+		});
+		rejectInput();
+		expect((await screen.findByRole('alert')).textContent).toContain(busyNotice);
+		expect(send).toHaveBeenCalledTimes(2);
+	});
+
+	it('shows the busy notice for a rejected resize without any user input', async () => {
+		await mount(browserTab({ holder: 'none' }));
+		const send = vi.spyOn(registry, 'sendInput');
+		const detach = registry.attachViewer(ref, vi.fn(), (result) => result?.resizeId === 'resize');
+		connection.receive({
+			...ref,
+			type: 'browser-resize-result',
+			resizeId: 'resize',
+			ok: false,
+			retryable: false,
+			code: 'BROWSER_AGENT_IN_CONTROL',
+			message: 'Resize failed',
+		});
+		detach();
+		expect((await screen.findByRole('alert')).textContent).toContain(busyNotice);
+		expect(send).not.toHaveBeenCalled();
+	});
+
 	it('moves viewer focus to Take control when an agent claims the tab', async () => {
 		await mount(browserTab({ holder: 'none' }));
 		document.querySelector('textarea')!.focus();
+		rejectInput();
+		await screen.findByRole('alert');
 		connection.receive({
 			type: 'browser-tab-updated',
 			executorId: ref.executorId,
@@ -181,6 +255,7 @@ describe('BrowserSurface', () => {
 			tab: browserTab({ holder: 'agent' }),
 		});
 		const take = await screen.findByRole('button', { name: 'Take control' });
+		expect(screen.queryByRole('alert')).toBeNull();
 		expect(document.activeElement).toBe(take);
 	});
 

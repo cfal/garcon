@@ -111,7 +111,9 @@ export class BrowserSurfaceState {
 
 	get streamError(): string | null {
 		const error = this.#options.tabs.tabError(this.#options.ref);
-		return error && error.code !== 'BROWSER_AGENT_IN_CONTROL' ? error.message : null;
+		if (error?.code === 'BROWSER_AGENT_IN_CONTROL')
+			return this.agentInControl ? null : m.browser_input_busy();
+		return error?.message ?? null;
 	}
 
 	ensureListed(): void {
