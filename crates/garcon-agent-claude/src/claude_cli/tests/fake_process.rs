@@ -18,7 +18,7 @@ use garcon_interface::{
     host::AgentLogger, producer::AgentFinalResponse, resources::ExecutorResult,
     services::AgentSteerResult,
 };
-use garcon_js::json::Opaque;
+use garcon_test_doubles::LogLevel;
 use indexmap::IndexMap;
 use serde_json::{Value, json};
 use tokio::{
@@ -909,72 +909,38 @@ pub(crate) fn quiet() -> AgentRuntimeOperation {
     runtime_operation(RUN_ID.into(), Rc::new(|_| {}))
 }
 
-struct Log {
-    level: &'static str,
-    message: String,
-    fields: Option<IndexMap<String, Opaque>>,
+pub(crate) type Recorder = garcon_test_doubles::RecordingLogger;
+
+pub(crate) trait RecorderAssertions {
+    fn at(&self, level: &str) -> Vec<(String, Value)>;
+    fn fields(&self, level: &str, message: &str) -> Option<Value>;
 }
 
-#[derive(Default)]
-pub(crate) struct Recorder(Rc<RefCell<Vec<Log>>>);
-
-impl AgentLogger for Recorder {
-    fn debug(&self, message: &str, fields: Option<&IndexMap<String, Opaque>>) {
-        self.record("debug", message, fields);
-    }
-    fn info(&self, message: &str, fields: Option<&IndexMap<String, Opaque>>) {
-        self.record("info", message, fields);
-    }
-    fn warn(&self, message: &str, fields: Option<&IndexMap<String, Opaque>>) {
-        self.record("warn", message, fields);
-    }
-    fn error(&self, message: &str, fields: Option<&IndexMap<String, Opaque>>) {
-        self.record("error", message, fields);
-    }
-}
-
-impl Recorder {
-    fn record(
-        &self,
-        level: &'static str,
-        message: &str,
-        fields: Option<&IndexMap<String, Opaque>>,
-    ) {
-        self.0.borrow_mut().push(Log {
-            level,
-            message: message.to_owned(),
-            fields: fields.cloned(),
-        });
-    }
-
-    pub(crate) fn at(&self, level: &str) -> Vec<(String, Value)> {
-        self.0
-            .borrow()
-            .iter()
-            .filter(|log| log.level == level)
-            .map(|log| {
-                (
-                    log.message.clone(),
-                    log.fields.as_ref().map_or(Value::Null, |fields| {
-                        garcon_js::json::from_slice(&serde_json::to_vec(fields).unwrap()).unwrap()
-                    }),
-                )
+impl RecorderAssertions for Recorder {
+    fn at(&self, level: &str) -> Vec<(String, Value)> {
+        let level = match level {
+            "debug" => LogLevel::Debug,
+            "info" => LogLevel::Info,
+            "warn" => LogLevel::Warn,
+            "error" => LogLevel::Error,
+            _ => panic!("unknown log level {level}"),
+        };
+        self.calls()
+            .into_iter()
+            .filter(|(logged, _, _)| *logged == level)
+            .map(|(_, message, fields)| {
+                let fields =
+                    garcon_js::json::from_str(&garcon_js::json::stringify(&fields)).unwrap();
+                (message, fields)
             })
             .collect()
     }
 
-    pub(crate) fn fields(&self, level: &str, message: &str) -> Option<Value> {
+    fn fields(&self, level: &str, message: &str) -> Option<Value> {
         self.at(level)
             .into_iter()
             .find(|(logged, _)| logged == message)
             .map(|(_, fields)| fields)
-    }
-
-    pub(crate) fn text(&self) -> String {
-        ["debug", "info", "warn", "error"]
-            .iter()
-            .map(|level| serde_json::to_string(&self.at(level)).unwrap())
-            .collect()
     }
 }
 

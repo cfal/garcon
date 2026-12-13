@@ -405,17 +405,10 @@ async fn retires_an_already_exited_process_after_the_callers_stack() {
 
 mod owned_grandchild {
     use garcon_agents_common::test_support::{GrandchildTerm, OwnedGrandchild};
-    use garcon_interface::host::AgentEnvironmentReader;
 
     use super::*;
 
-    struct PiBinary(String);
-
-    impl AgentEnvironmentReader for PiBinary {
-        fn get(&self, name: &str) -> ExecutorResult<Option<String>> {
-            Ok((name == "GARCON_PI_BINARY").then(|| self.0.clone()))
-        }
-    }
+    use garcon_test_doubles::TestEnvironment;
 
     #[tokio::test]
     async fn shutdown_sweeps_a_term_ignoring_grandchild_of_the_rpc_process() {
@@ -438,9 +431,10 @@ mod owned_grandchild {
                 )
                 .unwrap();
                 let host = conformance_host("pi", grandchild.directory()).unwrap();
-                let config = Rc::new(create_pi_config(Rc::new(PiBinary(
+                let config = Rc::new(create_pi_config(Rc::new(TestEnvironment::new([(
+                    "GARCON_PI_BINARY",
                     launcher.to_str().unwrap().to_owned(),
-                ))));
+                )]))));
                 let models = Rc::new(PiModelCatalogService::new(config.clone()));
                 let runtime = PiRpcRuntime::new(config, host.logger, models);
                 let started = runtime

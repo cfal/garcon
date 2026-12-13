@@ -6,25 +6,18 @@ use garcon_agent_pi::{
     config::create_pi_config, pi_auth::get_pi_auth_status, pi_cli::run_single_query,
     pi_models::PiModelCatalogService,
 };
-use garcon_interface::{host::AgentEnvironmentReader, resources::ExecutorResult};
 use serde_json::{Value, json};
 use tokio::task::LocalSet;
 
 const MISSING_NAME: &str = "garcon-pi-missing-7c2f4a";
 
-struct Environment(String);
-
-impl AgentEnvironmentReader for Environment {
-    fn get(&self, name: &str) -> ExecutorResult<Option<String>> {
-        Ok(match name {
-            "GARCON_PI_BINARY" => Some(self.0.clone()),
-            _ => None,
-        })
-    }
-}
+use garcon_test_doubles::TestEnvironment;
 
 async fn port(binary: &str, directory: &Path) -> Value {
-    let config = Rc::new(create_pi_config(Rc::new(Environment(binary.to_owned()))));
+    let config = Rc::new(create_pi_config(Rc::new(TestEnvironment::new([(
+        "GARCON_PI_BINARY",
+        binary.to_owned(),
+    )]))));
     let models = Rc::new(PiModelCatalogService::new(config.clone()));
     let status = get_pi_auth_status(&models, None).await.unwrap();
     let failure = run_single_query(

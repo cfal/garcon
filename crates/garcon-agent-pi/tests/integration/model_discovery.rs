@@ -20,8 +20,7 @@ use garcon_contract::{
     agents::AgentModelOption,
 };
 use garcon_interface::{
-    host::AgentEnvironmentReader, model_discovery_error::ModelDiscoveryUnavailableError,
-    resources::ExecutorResult,
+    model_discovery_error::ModelDiscoveryUnavailableError, resources::ExecutorResult,
 };
 use garcon_js::ManualClock;
 use tokio::{fs, process::Command, sync::oneshot, task::LocalSet, time::timeout};
@@ -225,16 +224,7 @@ async fn a_transient_retry_keeps_the_original_discovery_deadline() {
         .await;
 }
 
-struct FixtureEnvironment(String);
-
-impl AgentEnvironmentReader for FixtureEnvironment {
-    fn get(&self, name: &str) -> ExecutorResult<Option<String>> {
-        Ok(match name {
-            "GARCON_PI_BINARY" => Some(self.0.clone()),
-            _ => None,
-        })
-    }
-}
+use garcon_test_doubles::TestEnvironment;
 
 async fn auth_from_cli(script: &[u8]) -> AgentAuthStatus {
     LocalSet::new()
@@ -242,7 +232,10 @@ async fn auth_from_cli(script: &[u8]) -> AgentAuthStatus {
             let directory = tempfile::tempdir().unwrap();
             let binary = directory.path().join("pi");
             write_executable(&binary, script, 0o700).unwrap();
-            let env = Rc::new(FixtureEnvironment(binary.to_str().unwrap().into()));
+            let env = Rc::new(TestEnvironment::new([(
+                "GARCON_PI_BINARY",
+                binary.to_str().unwrap(),
+            )]));
             let catalog = PiModelCatalogService::new(Rc::new(create_pi_config(env)));
             let auth = get_pi_auth_status(&catalog, None).await.unwrap();
             catalog.stop().await;

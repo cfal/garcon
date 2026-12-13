@@ -396,28 +396,12 @@ mod tests {
     use garcon_js::ManualClock;
     use tokio::{fs, task::LocalSet};
 
-    use super::*;
+    use garcon_test_doubles::{LogLevel, RecordingLogger, SilentLogger};
 
-    struct Logger;
-    impl AgentLogger for Logger {
-        fn debug(&self, _: &str, _: Option<&IndexMap<String, Opaque>>) {}
-        fn info(&self, _: &str, _: Option<&IndexMap<String, Opaque>>) {}
-        fn warn(&self, _: &str, _: Option<&IndexMap<String, Opaque>>) {}
-        fn error(&self, _: &str, _: Option<&IndexMap<String, Opaque>>) {}
-    }
+    use super::*;
 
     #[tokio::test]
     async fn discovery_probe_panic_wakes_waiters_and_retries_same_path() {
-        struct Errors(RefCell<Vec<String>>);
-        impl AgentLogger for Errors {
-            fn debug(&self, _: &str, _: Option<&IndexMap<String, Opaque>>) {}
-            fn info(&self, _: &str, _: Option<&IndexMap<String, Opaque>>) {}
-            fn warn(&self, _: &str, _: Option<&IndexMap<String, Opaque>>) {}
-            fn error(&self, message: &str, _: Option<&IndexMap<String, Opaque>>) {
-                self.0.borrow_mut().push(message.to_owned());
-            }
-        }
-
         LocalSet::new()
             .run_until(async {
                 let root = tempfile::tempdir().unwrap();
@@ -435,7 +419,7 @@ mod tests {
                         }));
                     });
                 "#, 0o700).unwrap();
-                let errors = Rc::new(Errors(RefCell::default()));
+                let errors = Rc::new(RecordingLogger::default());
                 let clock = Rc::new(ManualClock::new(10));
                 let discovery = ClaudeSlashCommandDiscovery::with_clock_and_ids(
                     Rc::new(move || Ok(cli.clone().into_os_string())),
@@ -453,7 +437,7 @@ mod tests {
                     assert!(first.unwrap().is_empty());
                     assert!(second.unwrap().is_empty());
                 }
-                assert_eq!(*errors.0.borrow(), ["Claude slash-command probe rejected"]);
+                assert_eq!(errors.messages(LogLevel::Error), ["Claude slash-command probe rejected"]);
                 assert!(discovery.0.in_flight.borrow().is_empty());
                 assert!(discovery.discover(path).await.unwrap().is_empty());
                 assert_eq!(fs::read_to_string(&spawns).await.unwrap(), "x");
@@ -499,7 +483,7 @@ mod tests {
                 let discovery = ClaudeSlashCommandDiscovery::with_clock_and_ids(
                     Rc::new(move || Ok(cli.clone().into_os_string())),
                     Rc::new(|| Ok(IndexMap::new())),
-                    Rc::new(Logger),
+                    Rc::new(SilentLogger),
                     Rc::new(FaultClock(ManualClock::new(10))),
                     Rc::new(|| "synthetic-request".to_owned()),
                 );
@@ -560,7 +544,7 @@ mod tests {
                 let discovery = ClaudeSlashCommandDiscovery::new(
                     Rc::new(|| Ok("fake-claude".into())),
                     Rc::new(|| Ok(IndexMap::new())),
-                    Rc::new(Logger),
+                    Rc::new(SilentLogger),
                 );
                 let mut pending = Box::pin(discovery.discover("synthetic-project"));
                 assert!(futures::poll!(&mut pending).is_pending());
@@ -606,7 +590,7 @@ mod tests {
                     Err("synthetic environment read error".into())
                 }
             }),
-            Rc::new(Logger),
+            Rc::new(SilentLogger),
         );
         assert!(calls.borrow().is_empty());
         for _ in 0..2 {
@@ -636,7 +620,7 @@ mod tests {
             let discovery = ClaudeSlashCommandDiscovery::with_clock_and_ids(
                 Rc::new(move || Ok(cli.clone().into_os_string())),
                 Rc::new(|| Ok(IndexMap::from([(OsString::from("ANTHROPIC_BASE_URL"), OsString::from("https://synthetic.invalid"))]))),
-                Rc::new(Logger), clock.clone(), Rc::new(|| "synthetic-request".to_owned()),
+                Rc::new(SilentLogger), clock.clone(), Rc::new(|| "synthetic-request".to_owned()),
             );
             let project = root.path().to_str().unwrap();
             let (left, right) = tokio::join!(discovery.discover(project), discovery.discover(project));

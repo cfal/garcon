@@ -754,6 +754,7 @@ mod tests;
 
 #[cfg(test)]
 mod coverage_tests {
+    use garcon_test_doubles::{LogLevel, RecordingLogger};
     use std::time::Duration;
 
     use futures::channel::oneshot;
@@ -768,26 +769,14 @@ mod coverage_tests {
     use super::tests::{pair, pair_with_loggers};
     use super::*;
 
-    #[derive(Default)]
-    struct Warnings(RefCell<Vec<String>>);
-
-    impl Logger for Warnings {
-        fn debug(&self, _: &str) {}
-        fn info(&self, _: &str) {}
-        fn warn(&self, line: &str) {
-            self.0.borrow_mut().push(line.to_owned());
-        }
-        fn error(&self, _: &str) {}
-    }
-
     #[tokio::test]
     async fn provider_parse_failures_are_sanitized_and_logged_only_at_the_throwing_rpc() {
         tokio::task::LocalSet::new()
             .run_until(async {
                 for method in [RpcMethod::SingleQueryRun, RpcMethod::ExecutionStart] {
                     let journal = RpcReplyJournal::new(RpcReplyJournalOptions::default());
-                    let controller_log = Rc::new(Warnings::default());
-                    let worker_log = Rc::new(Warnings::default());
+                    let controller_log = Rc::new(RecordingLogger::default());
+                    let worker_log = Rc::new(RecordingLogger::default());
                     let (controller, worker) = pair_with_loggers(
                         "synthetic",
                         RpcLane::Primary,
@@ -825,8 +814,8 @@ mod coverage_tests {
                     let failure = error.downcast_ref::<AgentIntegrationError>().unwrap();
                     assert_eq!(failure.code, AgentIntegrationErrorCode::PROVIDER_FAILURE);
                     assert_eq!(failure.message, "Malformed data");
-                    assert!(controller_log.0.borrow().is_empty());
-                    let log = worker_log.0.borrow();
+                    assert!(controller_log.messages(LogLevel::Warn).is_empty());
+                    let log = worker_log.messages(LogLevel::Warn);
                     let [message] = log.as_slice() else {
                         panic!("expected one redacted RPC warning: {log:?}");
                     };

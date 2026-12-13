@@ -329,19 +329,16 @@ async fn reports_a_stalled_authentication_probe_as_a_retryable_single_query_time
         return;
     };
 
-    struct IsolatedEnvironment(String);
-
-    impl AgentEnvironmentReader for IsolatedEnvironment {
-        fn get(&self, name: &str) -> ExecutorResult<Option<String>> {
-            Ok((name == "CODEX_HOME").then(|| self.0.clone()))
-        }
-    }
+    use garcon_test_doubles::TestEnvironment;
 
     LocalSet::new()
         .run_until(async {
             let root = std::path::Path::new(&root);
             let mut host = conformance_host("codex", root).unwrap();
-            host.environment = Rc::new(IsolatedEnvironment(root.to_str().unwrap().to_owned()));
+            host.environment = Rc::new(TestEnvironment::new([(
+                "CODEX_HOME",
+                root.to_str().unwrap().to_owned(),
+            )]));
             let integration = CodexAgentIntegration.create(host);
             let error = integration
                 .single_query

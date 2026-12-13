@@ -1,21 +1,13 @@
 use std::{collections::BTreeMap, future::Future, path::Path, rc::Rc, time::Duration};
 
-use garcon_interface::{host::AgentEnvironmentReader, resources::ExecutorResult};
-
-pub(crate) struct Environment(pub BTreeMap<String, String>);
-
-impl AgentEnvironmentReader for Environment {
-    fn get(&self, name: &str) -> ExecutorResult<Option<String>> {
-        Ok(self.0.get(name).cloned())
-    }
-}
+use garcon_test_doubles::TestEnvironment;
 
 pub(crate) fn environment(
     binary: &Path,
     method: Option<&str>,
     api_key: Option<&str>,
-) -> Rc<Environment> {
-    let mut env = BTreeMap::from([(
+) -> Rc<TestEnvironment> {
+    let mut env: BTreeMap<String, String> = BTreeMap::from([(
         "GARCON_ANTIGRAVITY_BINARY".into(),
         binary.to_string_lossy().into_owned(),
     )]);
@@ -25,7 +17,7 @@ pub(crate) fn environment(
     if let Some(api_key) = api_key {
         env.insert("GEMINI_API_KEY".into(), api_key.into());
     }
-    Rc::new(Environment(env))
+    Rc::new(TestEnvironment::new(env))
 }
 
 pub(crate) fn executable(path: &Path, script: &str) {

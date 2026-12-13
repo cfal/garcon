@@ -6,6 +6,7 @@ use garcon_agents_common::execution::runtime_events::{
 use garcon_contract::chat_modes::{PermissionMode, ThinkingMode};
 use garcon_interface::services::{AgentSteerRejectionReason, AgentSteerResult};
 use garcon_js::ManualClock;
+use garcon_test_doubles::SilentLogger;
 use tokio::{
     io::{AsyncBufReadExt, AsyncReadExt, BufReader, DuplexStream},
     sync::{mpsc, oneshot},
@@ -19,14 +20,6 @@ use crate::cli_process_transport::ClaudeSubprocess;
 
 mod cli_runtime;
 mod fake_process;
-
-struct Logger;
-impl AgentLogger for Logger {
-    fn debug(&self, _: &str, _: Option<&IndexMap<String, Opaque>>) {}
-    fn info(&self, _: &str, _: Option<&IndexMap<String, Opaque>>) {}
-    fn warn(&self, _: &str, _: Option<&IndexMap<String, Opaque>>) {}
-    fn error(&self, _: &str, _: Option<&IndexMap<String, Opaque>>) {}
-}
 
 #[test]
 fn api_retry_logs_javascript_numbers_and_keeps_signed_zero_until_serialization() {
@@ -84,7 +77,7 @@ fn api_retry_logs_javascript_numbers_and_keeps_signed_zero_until_serialization()
 async fn an_interrupt_receipt_replaces_the_receipt_deadline_with_a_completion_deadline() {
     LocalSet::new()
         .run_until(async {
-            let runtime = ClaudeCli::new(Rc::new(|| "not-spawned".into()), Rc::new(Logger));
+            let runtime = ClaudeCli::new(Rc::new(|| "not-spawned".into()), Rc::new(SilentLogger));
             let session = Rc::new(ClaudeRunningSession::new(options(Path::new("."))));
             runtime.register_session(session.clone());
             let (publish, mut events) = mpsc::unbounded_channel();
@@ -121,7 +114,7 @@ async fn an_interrupt_receipt_replaces_the_receipt_deadline_with_a_completion_de
                         Ok(())
                     }),
                 },
-                logger: Rc::new(Logger),
+                logger: Rc::new(SilentLogger),
                 session_id: session.id.clone(),
                 on_message: Rc::new(|_| {}),
                 on_failure: Rc::new(|error| panic!("{error:?}")),
@@ -225,7 +218,7 @@ fn options(cwd: &Path) -> ClaudeSessionOptions {
 
 #[test]
 fn terminal_before_start_is_not_routed_as_steering_work() {
-    let runtime = ClaudeCli::new(Rc::new(|| "not-spawned".into()), Rc::new(Logger));
+    let runtime = ClaudeCli::new(Rc::new(|| "not-spawned".into()), Rc::new(SilentLogger));
     let session = Rc::new(ClaudeRunningSession::new(options(Path::new("."))));
     let (publish, mut events) = mpsc::unbounded_channel();
     let turn = runtime
@@ -274,7 +267,7 @@ async fn a_second_retirement_does_not_close_its_writer_until_the_first_exits() {
                 exited: Box::pin(async move { exited.await.map_err(|error| error.to_string()) }),
                 kill: Rc::new(|_| panic!("no signal expected before the test reports exit")),
             },
-            logger: Rc::new(Logger),
+            logger: Rc::new(SilentLogger),
             session_id: "synthetic-session".into(),
             on_message: Rc::new(|_| {}),
             on_failure: Rc::new(|_| {}),
@@ -293,7 +286,7 @@ async fn a_second_retirement_does_not_close_its_writer_until_the_first_exits() {
     }
     LocalSet::new()
         .run_until(async {
-            let runtime = ClaudeCli::new(Rc::new(|| "not-spawned".into()), Rc::new(Logger));
+            let runtime = ClaudeCli::new(Rc::new(|| "not-spawned".into()), Rc::new(SilentLogger));
             let session = Rc::new(ClaudeRunningSession::new(options(Path::new("."))));
             let (first, mut first_peer, first_exit) = process();
             session.attach_process(first);
@@ -421,7 +414,7 @@ async fn starts_and_resumes_one_native_process_only_after_execution_admission() 
                     let script = script.clone();
                     move || script.as_os_str().to_owned()
                 }),
-                Rc::new(Logger),
+                Rc::new(SilentLogger),
             );
             let (entered, pending_admission) = oneshot::channel();
             let (release, allowed) = oneshot::channel();
@@ -571,7 +564,7 @@ async fn a_refused_mark_started_sends_no_prompt_and_retires_the_initialized_cli(
             write_fake_session_cli(&script);
             let runtime = ClaudeCli::new(
                 Rc::new(move || script.as_os_str().to_owned()),
-                Rc::new(Logger),
+                Rc::new(SilentLogger),
             );
             let mut execution = execution_request(
                 directory.path(),
@@ -627,7 +620,7 @@ printf '%s\n' '{"type":"result","user_message_uuid":"stream-input","result":"vis
 printf '%s\n' '{"type":"system","subtype":"session_state_changed","state":"idle"}'
 read -r close || exit 2
 "#);
-        let runtime = ClaudeCli::new(Rc::new(move || script.as_os_str().to_owned()), Rc::new(Logger));
+        let runtime = ClaudeCli::new(Rc::new(move || script.as_os_str().to_owned()), Rc::new(SilentLogger));
         let options = options(directory.path());
         let session = Rc::new(ClaudeRunningSession::with_clock(options.clone(), Rc::new(ManualClock::new(1234))));
         runtime.register_session(session.clone());
@@ -696,7 +689,7 @@ read -r release || exit 3
 printf '%s\n' '{"type":"system","subtype":"session_state_changed","state":"idle"}'
 read -r close || exit 4
 "#);
-        let runtime = ClaudeCli::new(Rc::new(move || script.as_os_str().to_owned()), Rc::new(Logger));
+        let runtime = ClaudeCli::new(Rc::new(move || script.as_os_str().to_owned()), Rc::new(SilentLogger));
         let options = options(directory.path());
         let session = Rc::new(ClaudeRunningSession::with_clock(
             options.clone(), Rc::new(ManualClock::new(1234)),
@@ -731,7 +724,7 @@ read -r close || exit 4
 
 #[test]
 fn a_conversation_reset_supersedes_the_recorded_result_failure() {
-    let runtime = ClaudeCli::new(Rc::new(|| "not-spawned".into()), Rc::new(Logger));
+    let runtime = ClaudeCli::new(Rc::new(|| "not-spawned".into()), Rc::new(SilentLogger));
     let session = Rc::new(ClaudeRunningSession::new(options(Path::new("."))));
     let (publish, mut events) = mpsc::unbounded_channel();
     let turn = runtime
@@ -790,7 +783,7 @@ read -r input || exit 3
 printf '%s\n' "$input"
 read -r close || exit 3
 "#), 0o700).unwrap();
-        let runtime = ClaudeCli::new(Rc::new(move || script.as_os_str().to_owned()), Rc::new(Logger));
+        let runtime = ClaudeCli::new(Rc::new(move || script.as_os_str().to_owned()), Rc::new(SilentLogger));
         let options = options(directory.path());
         let session = Rc::new(ClaudeRunningSession::new(options.clone()));
         runtime.register_session(session.clone());
@@ -841,7 +834,7 @@ printf '%s\n' '{"type":"control_request","request_id":"cancel","request":{"subty
 printf '%s\n' '{"type":"control_cancel_request","request_id":"cancel"}'
 read -r close || exit 1
 "#);
-        let runtime = ClaudeCli::new(Rc::new(move || script.as_os_str().to_owned()), Rc::new(Logger));
+        let runtime = ClaudeCli::new(Rc::new(move || script.as_os_str().to_owned()), Rc::new(SilentLogger));
         let mut options = options(directory.path());
         options.permission_mode = PermissionMode::ManualBypass;
         let clock = Rc::new(ManualClock::new(1234));
@@ -920,7 +913,7 @@ async fn a_real_cli_exit_settles_the_active_turn_once_and_cancels_its_pending_pe
             "read -r second || exit 1\n",
             "exit 7\n",
         ));
-        let runtime = ClaudeCli::new(Rc::new(move || script.as_os_str().to_owned()), Rc::new(Logger));
+        let runtime = ClaudeCli::new(Rc::new(move || script.as_os_str().to_owned()), Rc::new(SilentLogger));
         let options = options(directory.path());
         let session = Rc::new(ClaudeRunningSession::new(options.clone()));
         runtime.register_session(session.clone());

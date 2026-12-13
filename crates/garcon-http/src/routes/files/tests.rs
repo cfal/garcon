@@ -4,24 +4,20 @@ use bytes::Bytes;
 use garcon_base::log::create_logger;
 use garcon_chats::store::NewChatRegistryEntry;
 use garcon_contract::{
-    api_providers::ApiProviderModelDiscoveryResponse, chat_id::parse_chat_id,
-    executors::LOCAL_EXECUTOR_ID, preambles::ChatPreambleSelection,
+    chat_id::parse_chat_id, executors::LOCAL_EXECUTOR_ID, preambles::ChatPreambleSelection,
 };
 use garcon_interface::{
     abort_signal::AbortSignal,
     execution_runtime::{
-        ApiProviderDiscoveryRequest, ExecutionProjectInspectResponse, ExecutionProjectService,
-        ExecutionRuntimeApi, ExecutorAvailability, ExecutorInfo, ExecutorServices,
+        ExecutionProjectInspectResponse, ExecutionProjectService, ExecutorInfo, ExecutorServices,
         ResolveFileMentionsRequest, TicketProjectDefaultRequest,
     },
-    git::{ExecutionGhService, ExecutionGitService},
-    integration::AgentIntegration,
-    terminals::ExecutionTerminalService,
 };
 use garcon_remote_client::{
     executor_manager::ExecutorManagerOptions, remote_client::RemoteExecutorClientFactory,
 };
 use garcon_stores::executors::config_store::ExecutorConfigStore;
+use garcon_test_doubles::RuntimeFake;
 use http::Request;
 use serde_json::json;
 use tokio::{
@@ -108,101 +104,6 @@ impl ExecutionProjectService for Probe {
     }
 }
 
-struct Local(Rc<Probe>);
-
-#[async_trait::async_trait(?Send)]
-impl ExecutionRuntimeApi for Local {
-    fn id(&self) -> &str {
-        LOCAL_EXECUTOR_ID
-    }
-
-    fn availability(&self) -> ExecutorAvailability {
-        ExecutorAvailability::Ready
-    }
-
-    async fn get_info(&self, _: Option<ExecutorCallOptions>) -> ExecutorResult<ExecutorInfo> {
-        Ok(ExecutorInfo {
-            executor_id: self.id().into(),
-            instance_id: "synthetic-files-runtime".into(),
-            project_base_path: "/project".into(),
-            integration_ids: Vec::new(),
-            services: ExecutorServices {
-                files: true,
-                git: false,
-                gh: false,
-                terminals: false,
-                directory_creation: false,
-                browser: false,
-            },
-        })
-    }
-
-    async fn get_agent_integration(
-        &self,
-        _: &str,
-        _: Option<ExecutorCallOptions>,
-    ) -> ExecutorResult<Rc<AgentIntegration>> {
-        panic!("unexpected agent lookup")
-    }
-
-    async fn get_project_service(
-        &self,
-        _: Option<ExecutorCallOptions>,
-    ) -> ExecutorResult<Rc<dyn ExecutionProjectService>> {
-        Ok(self.0.clone())
-    }
-
-    async fn discover_api_provider_models(
-        &self,
-        _: ApiProviderDiscoveryRequest,
-        _: Option<ExecutorCallOptions>,
-    ) -> ExecutorResult<ApiProviderModelDiscoveryResponse> {
-        panic!("unexpected model discovery")
-    }
-
-    async fn get_files_service(
-        &self,
-        _: Option<ExecutorCallOptions>,
-    ) -> ExecutorResult<Rc<dyn ExecutionFilesService>> {
-        panic!("file operation dispatched after cancellation or stale chat ownership")
-    }
-
-    async fn get_git_service(
-        &self,
-        _: Option<ExecutorCallOptions>,
-    ) -> ExecutorResult<Rc<dyn ExecutionGitService>> {
-        panic!("unexpected Git lookup")
-    }
-
-    async fn get_gh_service(
-        &self,
-        _: Option<ExecutorCallOptions>,
-    ) -> ExecutorResult<Rc<dyn ExecutionGhService>> {
-        panic!("unexpected GH lookup")
-    }
-
-    async fn get_terminal_service(
-        &self,
-        _: Option<ExecutorCallOptions>,
-    ) -> ExecutorResult<Rc<dyn ExecutionTerminalService>> {
-        panic!("unexpected terminal lookup")
-    }
-    async fn get_browser_service(
-        &self,
-        _: Option<ExecutorCallOptions>,
-    ) -> ExecutorResult<Rc<dyn garcon_interface::browser::ExecutionBrowserService>> {
-        Err("unexpected browser service request".into())
-    }
-
-    fn on_availability_changed(&self, _: Rc<dyn Fn(ExecutorAvailability)>) -> Box<dyn Fn()> {
-        Box::new(|| {})
-    }
-
-    async fn dispose(&self) -> ExecutorResult<()> {
-        Ok(())
-    }
-}
-
 struct Fixture {
     root: tempfile::TempDir,
     registry: Rc<ChatRegistry>,
@@ -225,7 +126,26 @@ impl Fixture {
                 resolve_credential: Rc::new(|_, _, _| Box::pin(async { Ok(None) })),
                 logger: Rc::new(create_logger("file-routes-test")),
             },
-            Rc::new(Local(probe.clone())),
+            Rc::new(
+                RuntimeFake::ready(ExecutorInfo {
+                    executor_id: LOCAL_EXECUTOR_ID.into(),
+                    instance_id: "synthetic-files-runtime".into(),
+                    project_base_path: "/project".into(),
+                    integration_ids: Vec::new(),
+                    services: ExecutorServices {
+                        files: true,
+                        git: false,
+                        gh: false,
+                        terminals: false,
+                        directory_creation: false,
+                        browser: false,
+                    },
+                })
+                .with_project({
+                    let probe = probe.clone();
+                    move || probe.clone()
+                }),
+            ),
         )
         .await
         .unwrap();

@@ -10,16 +10,9 @@ use garcon_agent_pi::{
     },
 };
 use garcon_contract::chat_modes::PermissionMode;
-use garcon_interface::{host::AgentEnvironmentReader, resources::ExecutorResult};
 use serde_json::json;
 
-struct Environment(String);
-
-impl AgentEnvironmentReader for Environment {
-    fn get(&self, name: &str) -> ExecutorResult<Option<String>> {
-        Ok((name == "GARCON_PI_BINARY").then(|| self.0.clone()))
-    }
-}
+use garcon_test_doubles::TestEnvironment;
 
 #[tokio::test]
 async fn echoes_stdin_and_preserves_the_real_exit_diagnostic_over_a_failed_write() {
@@ -31,7 +24,10 @@ async fn echoes_stdin_and_preserves_the_real_exit_diagnostic_over_a_failed_write
         0o700,
     )
     .unwrap();
-    let config = create_pi_config(Rc::new(Environment(binary.to_str().unwrap().to_owned())));
+    let config = create_pi_config(Rc::new(TestEnvironment::new([(
+        "GARCON_PI_BINARY",
+        binary.to_str().unwrap().to_owned(),
+    )])));
     let mut options = json!({
         "model": "synthetic/success",
         "thinkingMode": "high",
@@ -62,7 +58,10 @@ async fn forwards_supported_effort_clamps_larger_modes_and_maps_none_to_off() {
         0o700,
     )
     .unwrap();
-    let config = create_pi_config(Rc::new(Environment(binary.to_str().unwrap().into())));
+    let config = create_pi_config(Rc::new(TestEnvironment::new([(
+        "GARCON_PI_BINARY",
+        binary.to_str().unwrap(),
+    )])));
     for (mode, effort) in [("high", "high"), ("ultra", "xhigh"), ("none", "off")] {
         let output = run_single_query(
             "hello",
@@ -94,9 +93,10 @@ async fn forwards_supported_effort_clamps_larger_modes_and_maps_none_to_off() {
 async fn rejects_the_default_model_because_pi_requires_an_explicit_selection() {
     let directory = tempfile::tempdir().unwrap();
     let missing_binary = directory.path().join("missing");
-    let config = create_pi_config(Rc::new(Environment(
-        missing_binary.to_str().unwrap().into(),
-    )));
+    let config = create_pi_config(Rc::new(TestEnvironment::new([(
+        "GARCON_PI_BINARY",
+        missing_binary.to_str().unwrap(),
+    )])));
     for model in ["", "default"] {
         let model = json!(model);
         assert!(require_explicit_pi_model(&model).is_err());
@@ -120,7 +120,10 @@ async fn surfaces_single_query_failures_with_the_exit_code_and_stderr_details() 
         0o700,
     )
     .unwrap();
-    let config = create_pi_config(Rc::new(Environment(binary.to_str().unwrap().into())));
+    let config = create_pi_config(Rc::new(TestEnvironment::new([(
+        "GARCON_PI_BINARY",
+        binary.to_str().unwrap(),
+    )])));
     let error = run_single_query("hello", &json!({"model":"fixture/model"}), None, &config)
         .await
         .unwrap_err();
@@ -134,7 +137,10 @@ async fn surfaces_single_query_failures_with_the_exit_code_and_stderr_details() 
 async fn collects_output_before_input_and_preserves_process_failure_with_exit() {
     let directory = tempfile::tempdir().unwrap();
     let binary = directory.path().join("fake-pi");
-    let config = create_pi_config(Rc::new(Environment(binary.to_str().unwrap().into())));
+    let config = create_pi_config(Rc::new(TestEnvironment::new([(
+        "GARCON_PI_BINARY",
+        binary.to_str().unwrap(),
+    )])));
     for (script, expected) in [
         (
             b"#!/bin/sh\nexec 0<&-\ndd if=/dev/zero bs=65536 count=8 2>/dev/null\nexit 0\n".as_slice(),

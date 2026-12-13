@@ -1,11 +1,10 @@
 #![cfg(unix)]
 
-use std::{path::PathBuf, rc::Rc};
+use std::rc::Rc;
 
 use futures::TryStreamExt;
 use garcon_agent_amp::AmpAgentIntegration;
 use garcon_interface::{
-    host::AgentEnvironmentReader,
     integration::{AgentIntegration, AgentIntegrationClass},
     native_history::{AgentHistoryImport, AgentHistoryImportRequest, AgentImportedTranscriptRow},
     resources::ExecutorResult,
@@ -16,13 +15,7 @@ use garcon_test_doubles::conformance_host;
 use serde_json::{Value, json};
 use tokio::{fs, task::LocalSet};
 
-struct Environment(PathBuf);
-
-impl AgentEnvironmentReader for Environment {
-    fn get(&self, name: &str) -> ExecutorResult<Option<String>> {
-        Ok((name == "AMP_BINARY").then(|| self.0.to_str().unwrap().into()))
-    }
-}
+use garcon_test_doubles::TestEnvironment;
 
 struct Fixture {
     root: tempfile::TempDir,
@@ -33,7 +26,10 @@ impl Fixture {
     fn new() -> Self {
         let root = tempfile::tempdir().unwrap();
         let mut host = conformance_host("amp", root.path()).unwrap();
-        host.environment = Rc::new(Environment(root.path().join("amp")));
+        host.environment = Rc::new(TestEnvironment::new([(
+            "AMP_BINARY",
+            root.path().join("amp").to_str().unwrap(),
+        )]));
         Self {
             root,
             integration: AmpAgentIntegration.create(host),

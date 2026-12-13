@@ -347,19 +347,12 @@ mod auth_tests {
     use std::time::Duration;
 
     use garcon_base::errors::is_abort_error;
-    use garcon_interface::host::AgentEnvironmentReader;
     use tokio::{task::LocalSet, time::timeout};
 
     use super::*;
     use crate::config::create_amp_config;
 
-    struct Binary(String);
-
-    impl AgentEnvironmentReader for Binary {
-        fn get(&self, name: &str) -> ExecutorResult<Option<String>> {
-            Ok((name == "AMP_BINARY").then(|| self.0.clone()))
-        }
-    }
+    use garcon_test_doubles::TestEnvironment;
 
     #[tokio::test]
     async fn a_cancelled_status_read_ends_a_held_usage_probe() {
@@ -380,9 +373,9 @@ mod auth_tests {
                     0o700,
                 )
                 .unwrap();
-                let auth = AmpAuth(Rc::new(create_amp_config(Rc::new(Binary(
-                    binary.to_str().unwrap().to_owned(),
-                )))));
+                let auth = AmpAuth(Rc::new(create_amp_config(Rc::new(TestEnvironment::new([
+                    ("AMP_BINARY", binary.to_str().unwrap().to_owned()),
+                ])))));
                 let signal = CancellationToken::new();
                 let status = tokio::task::spawn_local({
                     let signal = signal.clone();
