@@ -1,15 +1,13 @@
 use std::{collections::HashSet, ops::Deref};
 
 use garcon_contract::{
-    api_providers::is_api_provider_id,
-    executors::{ExecutorSnapshot, is_executor_id, parse_executors},
+    executors::{ExecutorSnapshot, ExecutorSnapshots, is_executor_id_text},
+    safe_id::SafeId,
+    strict_json,
 };
-use garcon_js::{
-    is_safe_integer,
-    json::{Opaque, as_number},
-    trim,
-};
-use serde::{Serialize, Serializer};
+use garcon_js::{json::Opaque, trim};
+use indexmap::IndexMap;
+use serde::{Deserialize, Deserializer, Serialize, Serializer, de::Error as _};
 use serde_json::Value;
 
 use crate::errors::{CliError, CliErrorPhase, CliExitCode};
@@ -50,77 +48,111 @@ impl Serialize for ExecutorListingEntry {
     }
 }
 
-pub(crate) fn executor_snapshots(value: &Value) -> Result<Vec<ExecutorListingEntry>, CliError> {
-    let raw = &value["executors"];
-    let values = raw.as_array().ok_or_else(executor_response_error)?;
-    let snapshots = parse_executors(raw).ok_or_else(executor_response_error)?;
-    Ok(snapshots
+#[derive(Deserialize)]
+struct ExecutorListing {
+    executors: ExecutorSnapshots,
+}
+
+pub(crate) fn executor_listing(value: &Value) -> Result<Vec<ExecutorListingEntry>, CliError> {
+    let listing: ExecutorListing =
+        strict_json::decode(value).map_err(|error| executor_response_error().with_cause(error))?;
+    let originals = value["executors"].as_array().into_iter().flatten();
+    Ok(listing
+        .executors
+        .into_vec()
         .into_iter()
-        .zip(values)
-        .map(|(snapshot, value)| ExecutorListingEntry {
+        .zip(originals)
+        .map(|(snapshot, original)| ExecutorListingEntry {
             snapshot,
-            original: Opaque::from(value.clone()),
+            original: Opaque::from(original.clone()),
         })
         .collect())
 }
 
-pub(crate) fn executor_providers(value: &Value) -> Result<Vec<ExecutorProvider>, CliError> {
-    let providers = value
-        .get("providers")
-        .and_then(Value::as_array)
-        .ok_or_else(executor_response_error)?;
-    let assignments = &value["assignments"];
-    if !as_number(&assignments["revision"])
-        .is_some_and(|value| is_safe_integer(value) && value >= 0.0)
-    {
-        return Err(executor_response_error());
+#[derive(Deserialize)]
+#[serde(try_from = "ProviderAssignmentsBody")]
+pub(crate) struct ExecutorProviders(Vec<ExecutorProvider>);
+
+impl ExecutorProviders {
+    pub(crate) fn into_vec(self) -> Vec<ExecutorProvider> {
+        self.0
     }
-    let assignments = assignments["assignments"]
-        .as_object()
-        .ok_or_else(executor_response_error)?;
-    let mut parsed_assignments = Vec::new();
-    for (id, providers) in assignments {
-        if !is_executor_id(&Value::String(id.clone())) {
-            return Err(executor_response_error());
-        }
-        let providers = providers.as_array().ok_or_else(executor_response_error)?;
-        let mut seen = HashSet::new();
-        for provider in providers {
-            let id = provider
-                .as_str()
-                .filter(|_| is_api_provider_id(provider))
-                .ok_or_else(executor_response_error)?;
-            if !seen.insert(id) {
-                return Err(executor_response_error());
-            }
-        }
-        parsed_assignments.push((id, seen));
+}
+
+#[derive(Deserialize)]
+struct ProviderAssignmentsBody {
+    providers: Vec<AssignableProvider>,
+    assignments: AssignmentTable,
+}
+
+#[derive(Deserialize)]
+struct AssignableProvider {
+    id: SafeId,
+    #[serde(deserialize_with = "non_blank_text")]
+    label: String,
+}
+
+#[derive(Deserialize)]
+struct AssignmentTable {
+    #[expect(dead_code, reason = "the revision is validated but not printed")]
+    revision: u64,
+    assignments: IndexMap<String, Vec<SafeId>>,
+}
+
+fn non_blank_text<'de, D: Deserializer<'de>>(deserializer: D) -> Result<String, D::Error> {
+    let text = String::deserialize(deserializer)?;
+    if trim(&text).is_empty() {
+        return Err(D::Error::custom("expected non-blank text"));
     }
-    let mut seen = HashSet::new();
-    providers
-        .iter()
-        .map(|provider| {
-            let id = provider["id"]
-                .as_str()
-                .filter(|_| is_api_provider_id(&provider["id"]))
-                .ok_or_else(executor_response_error)?;
-            let label = provider["label"]
-                .as_str()
-                .filter(|label| !trim(label).is_empty())
-                .ok_or_else(executor_response_error)?;
-            if !seen.insert(id) {
-                return Err(executor_response_error());
+    Ok(text)
+}
+
+const UNKNOWN_ASSIGNED_EXECUTOR: &str = "an assignment is keyed by text that is not an executor ID";
+const REPEATED_ASSIGNMENT: &str = "an executor lists the same provider more than once";
+const REPEATED_PROVIDER: &str = "a provider is listed more than once";
+
+#[derive(Debug, thiserror::Error)]
+#[error("{0}")]
+struct InvalidProviderAssignments(&'static str);
+
+impl TryFrom<ProviderAssignmentsBody> for ExecutorProviders {
+    type Error = InvalidProviderAssignments;
+
+    fn try_from(body: ProviderAssignmentsBody) -> Result<Self, InvalidProviderAssignments> {
+        let mut assignments = Vec::with_capacity(body.assignments.assignments.len());
+        for (executor_id, providers) in body.assignments.assignments {
+            if !is_executor_id_text(&executor_id) {
+                return Err(InvalidProviderAssignments(UNKNOWN_ASSIGNED_EXECUTOR));
             }
-            let executor_ids = parsed_assignments
-                .iter()
-                .filter(|(_, providers)| providers.contains(id))
-                .map(|(id, _)| (*id).clone())
-                .collect();
-            Ok(ExecutorProvider {
-                id: id.into(),
-                label: label.into(),
-                executor_ids,
+            let mut assigned = HashSet::with_capacity(providers.len());
+            if !providers
+                .into_iter()
+                .all(|provider| assigned.insert(provider.into_string()))
+            {
+                return Err(InvalidProviderAssignments(REPEATED_ASSIGNMENT));
+            }
+            assignments.push((executor_id, assigned));
+        }
+        let mut listed = HashSet::with_capacity(body.providers.len());
+        body.providers
+            .into_iter()
+            .map(|provider| {
+                let id = provider.id.into_string();
+                if !listed.insert(id.clone()) {
+                    return Err(InvalidProviderAssignments(REPEATED_PROVIDER));
+                }
+                let executor_ids = assignments
+                    .iter()
+                    .filter(|(_, assigned)| assigned.contains(id.as_str()))
+                    .map(|(executor_id, _)| executor_id.clone())
+                    .collect();
+                Ok(ExecutorProvider {
+                    id,
+                    label: provider.label,
+                    executor_ids,
+                })
             })
-        })
-        .collect()
+            .collect::<Result<Vec<_>, _>>()
+            .map(Self)
+    }
 }
