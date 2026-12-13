@@ -392,6 +392,12 @@ Catalog-dependent ordinary runs need an optional expected ownership epoch. Inclu
 
 ## Process And Connection Lifetimes
 
+Managed Local and standalone workers prefer the executable CLI beside the
+running executor by prepending its directory to the inherited search path at
+startup. Keep the process and captured child environments consistent. Leave
+`PATH` alone for executor-only installs or when `GARCON_CLI_USE_PATH=1`.
+This selects a binary, not a runtime or a grant.
+
 Construct the gateway beside `TerminalRuntime` in the worker's process scope. Prepare it before launching provider and PTY children. Replace only the active session binding inside `link.onSession`; replacing the link does not stop the private listener or rotate its local generation.
 
 Inherit the config root and explicit role, not a captured endpoint or controller generation. A long-lived shell then discovers its role's current process each time it starts a new CLI. Clear inherited workspace variables before installing worker context. Verify inheritance through each provider's environment construction and the PTY spawn path; do not introduce provider imports into core.

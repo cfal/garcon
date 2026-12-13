@@ -1,6 +1,7 @@
 use std::collections::HashMap;
 use std::ffi::{OsStr, OsString};
 use std::net::Ipv6Addr;
+use std::path::Path;
 use std::process::ExitCode;
 
 use garcon_base::executor_connection_url::{
@@ -540,10 +541,48 @@ fn prepare(arguments: Vec<String>, mut environment: Environment) -> ExecutorResu
 
 pub struct WorkerStartup(Result<WorkerCommand, String>);
 
+fn bundled_cli_path(
+    executor: &Path,
+    inherited: Option<&OsStr>,
+    use_path: Option<&OsStr>,
+) -> Option<OsString> {
+    if use_path == Some(OsStr::new("1")) {
+        return None;
+    }
+    let directory = executor.parent()?;
+    let cli = directory.join(format!("garcon-cli{}", std::env::consts::EXE_SUFFIX));
+    let metadata = cli.metadata().ok()?;
+    if !metadata.is_file() {
+        return None;
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        if metadata.permissions().mode() & 0o111 == 0 {
+            return None;
+        }
+    }
+    let rest = inherited
+        .into_iter()
+        .flat_map(std::env::split_paths)
+        .filter(|entry| entry != directory);
+    std::env::join_paths(std::iter::once(directory.to_owned()).chain(rest)).ok()
+}
+
 /// # Safety
 /// Call once from main, before starting a runtime or any other threads.
 pub unsafe fn install_runtime_environment(arguments: Vec<String>) -> WorkerStartup {
     install_panic_hook();
+    if let Ok(executor) = std::env::current_exe()
+        && let Some(path) = bundled_cli_path(
+            &executor,
+            std::env::var_os("PATH").as_deref(),
+            std::env::var_os("GARCON_CLI_USE_PATH").as_deref(),
+        )
+    {
+        // SAFETY: the caller guarantees no other thread can access the process environment.
+        unsafe { std::env::set_var("PATH", path) };
+    }
     let environment = Environment(std::env::vars_os().collect());
     // SAFETY: the caller guarantees no other thread can access the process environment.
     unsafe { std::env::remove_var("GARCON_CONTROLLER_URL") };
@@ -1429,6 +1468,34 @@ Footer prose names --no-tls.
             let arguments = [full.clone(), vec![format!("{flag}={blank}")]].concat();
             assert_eq!(managed_local_error(&arguments), message);
         }
+    }
+
+    #[test]
+    fn bundled_cli_respects_path_override_and_executor_only_installs() {
+        let root = tempfile::tempdir().unwrap();
+        let executor = root.path().join("garcon-executor");
+        let inherited = OsStr::new("custom");
+        assert_eq!(bundled_cli_path(&executor, Some(inherited), None), None);
+        let cli = root
+            .path()
+            .join(format!("garcon-cli{}", std::env::consts::EXE_SUFFIX));
+        std::fs::write(&cli, []).unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(bundled_cli_path(&executor, Some(inherited), None), None);
+            std::fs::set_permissions(&cli, std::fs::Permissions::from_mode(0o700)).unwrap();
+        }
+        assert_eq!(
+            bundled_cli_path(&executor, Some(inherited), Some(OsStr::new("1"))),
+            None
+        );
+        let path = bundled_cli_path(&executor, Some(inherited), None).unwrap();
+        assert_eq!(
+            std::env::split_paths(&path).collect::<Vec<_>>(),
+            [root.path(), Path::new(inherited)]
+        );
+        assert_eq!(bundled_cli_path(&executor, Some(&path), None), Some(path));
     }
 
     #[test]
