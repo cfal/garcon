@@ -33,14 +33,14 @@ use super::{
     receipts::with_receipt,
     records::{
         AddItemRequest, AddOperationRequest, AttemptOutcome, AttemptRecord, AttemptRef,
-        AttemptStatus, BudgetProbe, Checkpoint, CheckpointCapture, CheckpointSource, ClaimOutcome,
-        ClaimRequest, CloseIntakeRequest, CommitOutcome, ConfirmLinkRequest, Cursor, DecideRequest,
-        Decided, IntakeClosed, JournalCommit, JournalEvent, JournalEventKind, JournalPage,
-        LinkedOperation, NewDelivery, NewOperation, OperationAdded, OperationOrigin,
-        OperationRecord, Page, PendingDecision, ReconcileRequest, RetryAdmitted, RetryRequest,
-        RunPageRecord, RunStatus, RunTerminal, SettleOutcome, SettleRequest, Settlement,
-        SignalBatchRequest, SignalOutcome, SignalRequest, SignalSource, WorkspaceAttemptRef,
-        WorkspaceClaimOutcome, WorkspaceSettlementRequest,
+        AttemptReservation, AttemptStatus, BudgetProbe, Checkpoint, CheckpointCapture,
+        CheckpointSource, ClaimOutcome, ClaimRequest, CloseIntakeRequest, CommitOutcome,
+        ConfirmLinkRequest, Cursor, DecideRequest, Decided, IntakeClosed, JournalCommit,
+        JournalEvent, JournalEventKind, JournalPage, LinkedOperation, NewDelivery, NewOperation,
+        OperationAdded, OperationOrigin, OperationRecord, Page, PendingDecision, ReconcileRequest,
+        RetryAdmitted, RetryRequest, RunPageRecord, RunStatus, RunTerminal, SettleOutcome,
+        SettleRequest, Settlement, SignalBatchRequest, SignalOutcome, SignalRequest, SignalSource,
+        WorkspaceAttemptRef, WorkspaceClaimOutcome, WorkspaceSettlementRequest,
     },
     runs::{OUTSTANDING_UNKNOWN, TOTAL_SCOPE, fence_pending, run_state},
     store::{
@@ -637,10 +637,6 @@ fn exhausted(scopes: &[(String, u32, u32)]) -> bool {
     scopes.iter().any(|(_, limit, used)| used >= limit)
 }
 
-fn is_launch(kind: WorkflowOperationKind) -> bool {
-    kind.launches()
-}
-
 fn is_workspace_launch(operation: &OperationState) -> bool {
     operation.kind == WorkflowOperationKind::Workspace
         && matches!(
@@ -670,7 +666,7 @@ pub(crate) fn limit_if_exhausted(
 ) -> FaultResult<BudgetProbe> {
     run_state(db, run_id)?.require_admitting()?;
     let operation = operation_state(db, run_id, operation_id)?;
-    if !is_launch(operation.kind) && !is_workspace_launch(&operation) {
+    if !operation.kind.launches() && !is_workspace_launch(&operation) {
         return Err(invalid("Only managed launches use the launch budget."));
     }
     if !matches!(
@@ -714,7 +710,7 @@ pub(crate) fn claim(
         validation::id("chatId", chat)?;
     }
     let operation = operation_state(db, &request.run_id, &request.operation_id)?;
-    if !is_launch(operation.kind) {
+    if !operation.kind.launches() {
         return Err(invalid("The operation does not dispatch a managed launch."));
     }
     if operation.status != WorkflowOperationStatus::Pending {
@@ -775,7 +771,10 @@ pub(crate) fn confirm_link(
     request: &ConfirmLinkRequest,
 ) -> FaultResult<()> {
     validation::id("chatId", &request.chat_id)?;
-    if !is_launch(operation_state(db, &request.run_id, &request.operation_id)?.kind) {
+    if !operation_state(db, &request.run_id, &request.operation_id)?
+        .kind
+        .launches()
+    {
         return Err(invalid("Only a managed launch can confirm a chat link."));
     }
     attempt_state(db, &request.run_id, &request.operation_id, request.attempt)?;
@@ -937,20 +936,26 @@ pub(crate) fn settle_workspace(
     record_settlement(db, changes, key, &settlement, false, now)
 }
 
+fn attempt_reservation(
+    db: &Connection,
+    (run_id, operation_id, number): (&str, &str, u32),
+) -> rusqlite::Result<(bool, AttemptReservation)> {
+    db.prepare_cached(&format!(
+        "SELECT chat_confirmed, {RESERVATION_COLUMNS} FROM workflow_attempts
+         WHERE run_id = ? AND operation_id = ? AND number = ?"
+    ))?
+    .query_row(params![run_id, operation_id, number], |row| {
+        Ok((row.get(0)?, reservation(row, 1)?))
+    })
+}
+
 fn agent_result(
     db: &Connection,
     key: (&str, &str, u32),
     result: &serde_json::Value,
     checkpoint: Option<&CheckpointCapture>,
 ) -> FaultResult<serde_json::Value> {
-    let (confirmed, reserved) = db
-        .prepare_cached(&format!(
-            "SELECT chat_confirmed, {RESERVATION_COLUMNS} FROM workflow_attempts
-                   WHERE run_id = ? AND operation_id = ? AND number = ?"
-        ))?
-        .query_row(params![key.0, key.1, key.2], |row| {
-            Ok((row.get::<_, bool>(0)?, reservation(row, 1)?))
-        })?;
+    let (confirmed, reserved) = attempt_reservation(db, key)?;
     let chat = reserved
         .chat_id
         .as_deref()
@@ -988,14 +993,7 @@ fn validate_start_agent_receipt(
     };
     let receipt: WorkflowAgentAdmission = serde_json::from_value(result.clone())
         .map_err(|_| invalid("Agent admission requires a typed chat and turn receipt."))?;
-    let (confirmed, reserved) = db
-        .prepare_cached(&format!(
-            "SELECT chat_confirmed, {RESERVATION_COLUMNS} FROM workflow_attempts
-                   WHERE run_id = ? AND operation_id = ? AND number = ?"
-        ))?
-        .query_row(params![key.0, key.1, key.2], |row| {
-            Ok((row.get::<_, bool>(0)?, reservation(row, 1)?))
-        })?;
+    let (confirmed, reserved) = attempt_reservation(db, key)?;
     if checkpoint.is_some()
         || !confirmed
         || reserved.chat_id.as_deref() != Some(receipt.chat_id.as_str())
@@ -1632,7 +1630,7 @@ fn live_signal_producer(
     run.require_admitting()?;
     let attempt_status = attempt_state(db, run_id, operation_id, attempt)?;
     let producer = operation_state(db, run_id, operation_id)?;
-    if !is_launch(producer.kind)
+    if !producer.kind.launches()
         || producer.status != WorkflowOperationStatus::Running
         || producer.attempts != attempt
         || attempt_status != AttemptStatus::Claimed

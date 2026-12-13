@@ -3,7 +3,8 @@ use garcon_contract::{
     workflow_workspace::{
         WORKFLOW_CAPTURE_CHECKPOINT_ACTION_ID, WORKFLOW_LIST_CHATS_ACTION_ID,
         WORKFLOW_RESUME_ACTION_ID, WORKFLOW_SCHEDULE_ACTION_ID, WORKFLOW_SEND_ACTION_ID,
-        WORKFLOW_TICKET_LIST_ACTION_ID, WorkflowPage, WorkflowWorkspaceResult,
+        WORKFLOW_STOP_ACTION_ID, WORKFLOW_TICKET_LIST_ACTION_ID, WorkflowPage,
+        WorkflowWorkspaceResult,
     },
 };
 use garcon_stores::workflows::records::{
@@ -18,6 +19,49 @@ fn host(sequence: u32, action: &str, data: serde_json::Value) -> NewOperation {
     let mut operation = operation(&[], sequence, action, WorkflowOperationKind::Workspace);
     operation.data = serde_json::from_value(data).unwrap();
     operation
+}
+
+#[test]
+fn a_failed_stop_cannot_retry_against_a_replacement_turn() {
+    let dir = tempfile::tempdir().unwrap();
+    let harness = Harness::open(dir.path());
+    harness.start(1);
+    let stop = host(
+        0,
+        WORKFLOW_STOP_ACTION_ID,
+        json!({"kind":"stopAgent", "chatId":CHAT}),
+    );
+    harness.commit(vec![stop.clone()]);
+    let claim = harness
+        .block(harness.journal.claim_workspace(
+            RUN.into(),
+            stop.id.clone(),
+            WORKFLOW_STOP_ACTION_ID,
+        ))
+        .unwrap();
+    assert!(matches!(claim, WorkspaceClaimOutcome::Claimed(attempt) if attempt.number == 1));
+    harness.settle(&stop.id, 1, failed());
+    assert_eq!(harness.status(&stop.id), WorkflowOperationStatus::Failed);
+
+    let version = harness.version();
+    let retry = harness.block(harness.journal.retry(RetryRequest {
+        receipt: receipt("retry"),
+        run_id: RUN.into(),
+        operation_id: stop.id.clone(),
+        attempt: 1,
+    }));
+    assert_eq!(kind(retry), WorkflowStoreErrorKind::Conflict);
+    assert_eq!(harness.version(), version);
+    assert_eq!(harness.status(&stop.id), WorkflowOperationStatus::Failed);
+    assert_eq!(
+        harness
+            .block(harness.journal.attempts(RUN.into(), None))
+            .unwrap()
+            .items
+            .len(),
+        1
+    );
+    harness.close();
 }
 
 #[test]

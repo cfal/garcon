@@ -168,6 +168,24 @@ impl Harness {
         .unwrap()
     }
 
+    fn abandon(&self, operation: &str, attempt: u32) {
+        self.block(self.journal.abandon(AbandonRequest {
+            receipt: receipt("abandon"),
+            run_id: RUN.into(),
+            operation_id: operation.into(),
+            attempt,
+            expected_version: self.version(),
+        }))
+        .unwrap();
+    }
+
+    fn first_page_event_count(&self) -> usize {
+        self.block(self.journal.events(RUN.into(), None))
+            .unwrap()
+            .events
+            .len()
+    }
+
     fn status(&self, operation: &str) -> WorkflowOperationStatus {
         self.block(self.journal.operations(RUN.into(), None))
             .unwrap()
@@ -338,6 +356,12 @@ fn succeeded(chat: &str) -> AttemptOutcome {
             result: json!({"text": "draft"}),
             checkpoint: Some(capture(chat)),
         },
+    }
+}
+
+fn disconnected() -> AttemptOutcome {
+    AttemptOutcome::Unknown {
+        reason: "The executor disconnected.".into(),
     }
 }
 
@@ -822,13 +846,7 @@ fn abandonment_is_bound_to_the_unknown_attempt_and_fences_late_outcomes() {
     let (write, later) = (agent(0, "write"), agent(1, "later"));
     harness.commit(vec![write.clone(), later.clone()]);
     harness.claim_confirmed(&write.id, "a");
-    harness.settle(
-        &write.id,
-        1,
-        AttemptOutcome::Unknown {
-            reason: "The executor disconnected.".into(),
-        },
-    );
+    harness.settle(&write.id, 1, disconnected());
     let version = harness.version();
     let abandon = |operation: &str, expected_version| {
         harness.block(harness.journal.abandon(AbandonRequest {
@@ -890,13 +908,7 @@ fn reconciliation_refuses_a_stale_abandonment() {
     let write = agent(0, "write");
     harness.commit(vec![write.clone()]);
     harness.claim(&write.id, "a");
-    harness.settle(
-        &write.id,
-        1,
-        AttemptOutcome::Unknown {
-            reason: "The executor disconnected.".into(),
-        },
-    );
+    harness.settle(&write.id, 1, disconnected());
     let observed = harness.version();
     harness
         .block(harness.journal.reconcile(ReconcileRequest {
@@ -2802,15 +2814,7 @@ fn a_stopped_run_with_unknown_attempts_must_be_abandoned_before_archive() {
         WorkflowStoreErrorKind::Conflict
     );
     assert!(harness.journal.references_chat("chat-a"));
-    harness
-        .block(harness.journal.abandon(AbandonRequest {
-            receipt: receipt("abandon"),
-            run_id: RUN.into(),
-            operation_id: write.id.clone(),
-            attempt: 1,
-            expected_version: harness.version(),
-        }))
-        .unwrap();
+    harness.abandon(&write.id, 1);
     archive("archive").unwrap();
     assert!(!harness.journal.references_chat("chat-a"));
     let attempts = harness
@@ -2835,35 +2839,14 @@ fn a_late_settlement_on_an_abandoned_run_records_no_evidence_but_clears_the_clai
     harness.commit(vec![lost.clone(), live.clone()]);
     harness.claim(&lost.id, "a");
     harness.claim_confirmed(&live.id, "b");
-    harness.settle(
-        &lost.id,
-        1,
-        AttemptOutcome::Unknown {
-            reason: "The executor disconnected.".into(),
-        },
-    );
-    harness
-        .block(harness.journal.abandon(AbandonRequest {
-            receipt: receipt("abandon"),
-            run_id: RUN.into(),
-            operation_id: lost.id.clone(),
-            attempt: 1,
-            expected_version: harness.version(),
-        }))
-        .unwrap();
-    let events = |harness: &Harness| {
-        harness
-            .block(harness.journal.events(RUN.into(), None))
-            .unwrap()
-            .events
-            .len()
-    };
-    let (before, version) = (events(&harness), harness.version());
+    harness.settle(&lost.id, 1, disconnected());
+    harness.abandon(&lost.id, 1);
+    let (before, version) = (harness.first_page_event_count(), harness.version());
     assert_eq!(
         harness.settle(&live.id, 1, succeeded("chat-b")),
         SettleOutcome::RecordedLate
     );
-    assert_eq!(events(&harness), before);
+    assert_eq!(harness.first_page_event_count(), before);
     assert_eq!(harness.version(), version);
     assert_eq!(
         harness
@@ -3032,13 +3015,7 @@ fn stop_and_recovery_enumerate_outstanding_unknown_reservations() {
     let many: Vec<_> = (2..103).map(|sequence| agent(sequence, "probe")).collect();
     harness.commit([vec![lost.clone(), live.clone()], many].concat());
     harness.claim(&lost.id, "a");
-    harness.settle(
-        &lost.id,
-        1,
-        AttemptOutcome::Unknown {
-            reason: "The executor disconnected.".into(),
-        },
-    );
+    harness.settle(&lost.id, 1, disconnected());
     harness.claim(&live.id, "b");
     let stopped = harness
         .block(harness.journal.stop(StopRequest {
@@ -3329,29 +3306,9 @@ fn a_limit_sized_late_settlement_still_clears_its_claim_after_abandonment() {
     harness.claim(&lost.id, "a");
     harness.claim_confirmed(&live.id, "b");
     harness.claim_confirmed(&other.id, "c");
-    harness.settle(
-        &lost.id,
-        1,
-        AttemptOutcome::Unknown {
-            reason: "The executor disconnected.".into(),
-        },
-    );
-    harness.settle(
-        &other.id,
-        1,
-        AttemptOutcome::Unknown {
-            reason: "The executor disconnected.".into(),
-        },
-    );
-    harness
-        .block(harness.journal.abandon(AbandonRequest {
-            receipt: receipt("abandon"),
-            run_id: RUN.into(),
-            operation_id: lost.id.clone(),
-            attempt: 1,
-            expected_version: harness.version(),
-        }))
-        .unwrap();
+    harness.settle(&lost.id, 1, disconnected());
+    harness.settle(&other.id, 1, disconnected());
+    harness.abandon(&lost.id, 1);
     let at_limit = || {
         let overhead = json!({"text": ""}).to_string().len();
         json!({"text": "x".repeat(MAX_PAYLOAD_BYTES - overhead)})
@@ -3454,30 +3411,9 @@ fn an_uncertain_late_settlement_leaves_room_for_the_exact_terminal() {
     });
     harness.claim(&lost.id, "a");
     harness.claim_confirmed(&producer.id, "b");
-    harness.settle(
-        &lost.id,
-        1,
-        AttemptOutcome::Unknown {
-            reason: "The executor disconnected.".into(),
-        },
-    );
-    harness
-        .block(harness.journal.abandon(AbandonRequest {
-            receipt: receipt("abandon"),
-            run_id: RUN.into(),
-            operation_id: lost.id.clone(),
-            attempt: 1,
-            expected_version: harness.version(),
-        }))
-        .unwrap();
-    let events = |harness: &Harness| {
-        harness
-            .block(harness.journal.events(RUN.into(), None))
-            .unwrap()
-            .events
-            .len()
-    };
-    let before = events(&harness);
+    harness.settle(&lost.id, 1, disconnected());
+    harness.abandon(&lost.id, 1);
+    let before = harness.first_page_event_count();
     assert_eq!(
         harness.settle(
             &producer.id,
@@ -3539,7 +3475,7 @@ fn an_uncertain_late_settlement_leaves_room_for_the_exact_terminal() {
             settlement: Settlement::Succeeded { .. }
         })
     ));
-    assert_eq!(events(&harness), before);
+    assert_eq!(harness.first_page_event_count(), before);
     assert_eq!(
         harness
             .block(
@@ -3934,13 +3870,7 @@ fn whole_run_outstanding_counts_match_archive_and_abandon_rules() {
     harness.claim_confirmed(&slow.id, "b");
     harness.claim(&late.id, "c");
     expect(&harness, 3, 0, false, false);
-    harness.settle(
-        &lost.id,
-        1,
-        AttemptOutcome::Unknown {
-            reason: "The executor disconnected.".into(),
-        },
-    );
+    harness.settle(&lost.id, 1, disconnected());
     expect(&harness, 2, 1, false, true);
     harness
         .block(harness.journal.stop(StopRequest {
@@ -3956,15 +3886,7 @@ fn whole_run_outstanding_counts_match_archive_and_abandon_rules() {
     );
     harness.settle(&slow.id, 1, succeeded("chat-b"));
     expect(&harness, 1, 1, false, true);
-    harness
-        .block(harness.journal.abandon(AbandonRequest {
-            receipt: receipt("abandon"),
-            run_id: RUN.into(),
-            operation_id: lost.id.clone(),
-            attempt: 1,
-            expected_version: harness.version(),
-        }))
-        .unwrap();
+    harness.abandon(&lost.id, 1);
     expect(&harness, 1, 1, false, false);
     assert!(blocks());
     assert_eq!(
@@ -3993,13 +3915,7 @@ fn a_stopped_run_becomes_archivable_once_unknown_work_is_reconciled() {
     let write = agent(0, "write");
     harness.commit(vec![write.clone()]);
     harness.claim(&write.id, "a");
-    harness.settle(
-        &write.id,
-        1,
-        AttemptOutcome::Unknown {
-            reason: "The executor disconnected.".into(),
-        },
-    );
+    harness.settle(&write.id, 1, disconnected());
     harness
         .block(harness.journal.stop(StopRequest {
             receipt: receipt("stop"),
@@ -4061,17 +3977,10 @@ fn an_invalid_decision_leaves_the_pending_decision_for_a_correction() {
                 fields: serde_json::from_value(fields).unwrap(),
             }))
         };
-    let events = |harness: &Harness| {
-        harness
-            .block(harness.journal.events(RUN.into(), None))
-            .unwrap()
-            .events
-            .len()
-    };
     let (version, revision, recorded) = (
         harness.version(),
         harness.journal.revision(),
-        events(&harness),
+        harness.first_page_event_count(),
     );
     let invalid = [
         ("unknown-choice", "skipped", json!({})),
@@ -4106,7 +4015,7 @@ fn an_invalid_decision_leaves_the_pending_decision_for_a_correction() {
         assert_eq!(harness.status(&review.id), WorkflowOperationStatus::Pending);
         assert_eq!(harness.version(), version);
         assert_eq!(harness.journal.revision(), revision);
-        assert_eq!(events(&harness), recorded);
+        assert_eq!(harness.first_page_event_count(), recorded);
         assert_eq!(
             harness
                 .block(
@@ -4131,7 +4040,7 @@ fn an_invalid_decision_leaves_the_pending_decision_for_a_correction() {
         harness.status(&review.id),
         WorkflowOperationStatus::Completed
     );
-    assert_eq!(events(&harness), recorded + 1);
+    assert_eq!(harness.first_page_event_count(), recorded + 1);
     assert_eq!(harness.version(), version + 1);
     assert_eq!(
         decide("corrected", &review, "rated", corrected).unwrap(),
