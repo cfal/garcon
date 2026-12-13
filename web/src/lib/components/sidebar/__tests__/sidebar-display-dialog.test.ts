@@ -13,6 +13,10 @@ function idleVisibility(name: string) {
 	return within(group).getByRole('radio', { name });
 }
 
+function previewSummary() {
+	return document.querySelector('[data-sidebar-display-preview] > .sr-only')?.textContent;
+}
+
 it('keeps display and onboarding radio selections independent when both are mounted', async () => {
 	const value = defaultSidebarDisplayPreferences();
 	const dialog = render(SidebarDisplayFields, { value, onChange: vi.fn() });
@@ -168,22 +172,21 @@ it('hides idle delegates in the preview by default and applies an opt-out', asyn
 	const nesting = screen.getByRole('checkbox', { name: 'Nest delegated chats' });
 	const preview = document.querySelector('[data-sidebar-display-preview]')!;
 	const rows = () => preview.querySelectorAll('[data-typography-chat-list]');
-	const summary = () => preview.querySelector(':scope > .sr-only')?.textContent;
 	expect(hideIdle).toHaveProperty('checked', true);
 	expect(rows()).toHaveLength(3);
 	expect(preview.textContent).not.toContain('Previous release audit');
-	expect(summary()).toContain('Showing 3 of 5 sample chats');
-	expect(summary()).toContain('Release audit, parent chat on Local');
-	expect(summary()).toContain(
+	expect(previewSummary()).toContain('Showing 3 of 5 sample chats');
+	expect(previewSummary()).toContain('Release audit, parent chat on Local');
+	expect(previewSummary()).toContain(
 		'Failed build (Unread, Chat error), delegate of Release audit on Local',
 	);
-	expect(summary()).toContain('Weekly notes, independent chat on Remote');
-	expect(summary()).not.toContain('Investigate failing tests');
+	expect(previewSummary()).toContain('Weekly notes, independent chat on Remote');
+	expect(previewSummary()).not.toContain('Investigate failing tests');
 	const separate = screen.getByRole('checkbox', { name: 'Separate archived branches' });
 	await fireEvent.click(separate);
 	expect(rows()).toHaveLength(4);
-	expect(summary()).toContain('Showing 4 of 5 sample chats');
-	expect(summary()).toContain(
+	expect(previewSummary()).toContain('Showing 4 of 5 sample chats');
+	expect(previewSummary()).toContain(
 		'Previous release audit (Archived), delegate of Release audit on Local',
 	);
 	await fireEvent.click(separate);
@@ -192,13 +195,13 @@ it('hides idle delegates in the preview by default and applies an opt-out', asyn
 	expect(hideIdle).toHaveProperty('checked', true);
 	expect(idleVisibility('Unread with errors')).toHaveProperty('disabled', true);
 	expect(rows()).toHaveLength(5);
-	expect(summary()).toContain('Showing 5 of 5 sample chats');
+	expect(previewSummary()).toContain('Showing 5 of 5 sample chats');
 	await fireEvent.click(nesting);
 	await fireEvent.click(hideIdle);
 	expect(idleVisibility('Unread with errors')).toHaveProperty('disabled', true);
 	expect(rows()).toHaveLength(5);
 	expect(preview.textContent).toContain('Previous release audit');
-	expect(summary()).toContain('Showing 5 of 5 sample chats');
+	expect(previewSummary()).toContain('Showing 5 of 5 sample chats');
 	expect(settings.sidebarHideIdleDelegatedChats).toBe(true);
 	await fireEvent.click(screen.getByRole('button', { name: 'Apply' }));
 	expect(settings.sidebarHideIdleDelegatedChats).toBe(false);
@@ -218,14 +221,13 @@ it('previews each idle delegate choice and keeps it when the master switch is of
 	expect(preview.querySelector('[data-status="error"]')).toBeTruthy();
 	await fireEvent.click(idleVisibility('Never'));
 	expect(preview.querySelector('[data-status="error"]')).toBeNull();
-	expect(preview.textContent).toContain('Showing 2 of 5 sample chats');
+	expect(previewSummary()).toContain('Showing 2 of 5 sample chats');
 	await fireEvent.click(unread);
 	expect(preview.textContent).toContain('Investigate failing tests');
-	const summary = preview.querySelector(':scope > .sr-only')?.textContent;
-	expect(summary).toContain('Investigate failing tests (Unread)');
-	expect(summary).toContain('Failed build (Unread, Chat error)');
+	expect(previewSummary()).toContain('Investigate failing tests (Unread)');
+	expect(previewSummary()).toContain('Failed build (Unread, Chat error)');
 	expect(preview.querySelector('[data-status="error"]')).toBeTruthy();
-	expect(preview.textContent).toContain('Showing 4 of 5 sample chats');
+	expect(previewSummary()).toContain('Showing 4 of 5 sample chats');
 	await fireEvent.click(hideIdle);
 	expect(unread).toHaveProperty('disabled', true);
 	expect(unread).toHaveProperty('checked', true);

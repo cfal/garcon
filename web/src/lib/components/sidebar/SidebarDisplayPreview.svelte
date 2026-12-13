@@ -13,7 +13,12 @@
 		sidebarDisplayRows,
 	} from '$lib/sidebar/display/sidebar-virtual-chat-list';
 	import type { SidebarDisplayOptions } from '$lib/sidebar/display/sidebar-display-options';
-	import { SIDEBAR_PREVIEW_CHATS, SIDEBAR_PREVIEW_NOW } from './sidebar-preview-chats';
+	import {
+		describePreviewChat,
+		PREVIEW_REMOTE_EXECUTOR_ID,
+		SIDEBAR_PREVIEW_CHATS,
+		SIDEBAR_PREVIEW_NOW,
+	} from './sidebar-preview-chats';
 	import * as m from '$lib/paraglide/messages.js';
 	let { options, width = 320 }: { options: SidebarDisplayOptions; width?: number } = $props();
 	const projection = $derived(
@@ -29,21 +34,7 @@
 	const summary = $derived.by(() => {
 		const titles: string[] = [];
 		for (const row of projection.rowModel.rows) {
-			if (row.type !== 'chat') continue;
-			const { title, parentChatId, executorId, isArchived, isUnread, activityStatus } = row.chat;
-			const statuses: string[] = [];
-			if (isUnread) statuses.push(m.sidebar_chat_unread());
-			if (activityStatus === 'error') statuses.push(m.sidebar_chat_status_error());
-			if (isArchived) statuses.push(m.sidebar_chat_archived_status());
-			const label = statuses.length ? `${title} (${statuses.join(', ')})` : title;
-			const parent = SIDEBAR_PREVIEW_CHATS.find((chat) => chat.id === parentChatId);
-			if (parent) {
-				titles.push(m.sidebar_display_preview_delegate({ title: label, parent: parent.title }));
-			} else if (executorId === 'preview-remote') {
-				titles.push(m.sidebar_display_preview_independent({ title: label }));
-			} else {
-				titles.push(m.sidebar_display_preview_parent({ title: label }));
-			}
+			if (row.type === 'chat') titles.push(describePreviewChat(row.chat));
 		}
 		return m.sidebar_display_preview_summary({
 			count: titles.length,
@@ -85,7 +76,8 @@
 								showTimestamp
 								showProjectPath={options.showProjectPath}
 								chatItemLayout={options.chatItemLayout}
-								executorLabel={!row.executorGrouped && row.chat.executorId === 'preview-remote'
+								executorLabel={!row.executorGrouped &&
+								row.chat.executorId === PREVIEW_REMOTE_EXECUTOR_ID
 									? 'Remote'
 									: undefined}
 							>
