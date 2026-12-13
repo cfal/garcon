@@ -38,8 +38,6 @@ pub(super) async fn read_request<T: DeserializeOwned>(request: HttpRequest) -> E
         },
     )
     .await?;
-    Ok(
-        decode_json_body(&body, ErrorCode::VALIDATION_FAILED.as_str())
-            .map_err(|error| -> Box<dyn std::error::Error> { error })?,
-    )
+    decode_json_body(&body, ErrorCode::VALIDATION_FAILED.as_str())
+        .map_err(|error| -> Box<dyn std::error::Error> { error })
 }

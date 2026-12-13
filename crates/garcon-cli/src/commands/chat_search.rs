@@ -294,77 +294,6 @@ pub(crate) async fn run_chat_search(
     Ok(())
 }
 
-#[cfg(test)]
-mod single_request_tests {
-    use garcon_contract::cli_runtime_paths::RuntimeSelection;
-    use serde_json::{Value, json};
-
-    use crate::client::fake_runtime::{FakeRuntime, INSTANCE_ID, Reply};
-
-    use super::*;
-
-    #[tokio::test]
-    async fn requests_one_filtered_search_page_after_discovery() {
-        let mut runtime = FakeRuntime::start().await;
-        let client = runtime.client().await;
-        let command = SearchCliCommand {
-            connection: CliConnectionOptions {
-                config_dir: "/synthetic".into(),
-                runtime: RuntimeSelection::Controller,
-            },
-            query: "fixture".into(),
-            filter: "agent:shell".into(),
-            sort: ChatSearchSort::Created,
-            offset: 0,
-            limit: 2,
-            snippet_limit: 1,
-            json: true,
-        };
-        let mut stdout = Vec::new();
-        let mut stderr = Vec::new();
-        let mut output = CliOutput::new(&mut stdout, &mut stderr, false);
-        let (result, requests) = runtime
-            .serve(
-                [Reply::ok(json!({
-                    "candidateChatCount":1, "metadata":[],
-                    "search":{
-                        "query":"fixture", "mode":"page", "snippetLimit":1, "results":[],
-                        "page":{"offset":0,"limit":2,"total":0,"hasMore":false,"nextOffset":null},
-                        "index":{
-                            "indexedChatCount":0,"pendingChatCount":1,"failedChatCount":0,
-                            "unindexedChatCount":0,"unsupportedChatCount":0,"resultsTruncated":false,
-                            "failedChats":[], "failedChatsOmittedCount":0,
-                        },
-                        "removedStaleResultCount":0,
-                    }
-                }))],
-                run_chat_search(&command, &client, &mut output, None),
-            )
-            .await;
-        result.unwrap();
-        let [request] = requests.as_slice() else {
-            panic!("expected one filtered search request")
-        };
-        assert_eq!(request.target, "/api/v1/chats/search-page");
-        assert_eq!(request.method, http::Method::POST);
-        assert_eq!(request.instance.as_deref(), Some(INSTANCE_ID));
-        assert_eq!(
-            request.body,
-            json!({
-                "filter":"agent:shell","query":"fixture","sort":"created","offset":0,"limit":2,"snippetLimit":1,
-            })
-        );
-        let report: Value = serde_json::from_slice(&stdout).unwrap();
-        assert_eq!(report["candidateChatCount"], 1);
-        assert_eq!(report["index"]["pendingChatCount"], 1);
-        assert!(
-            String::from_utf8(stderr)
-                .unwrap()
-                .contains("recent messages may be missing")
-        );
-    }
-}
-
 fn search_read_tokens(
     connection: &CliConnectionOptions,
     hit: &ChatSearchResult,
@@ -460,4 +389,75 @@ fn output_error(error: impl std::error::Error + 'static) -> CliError {
         CliExitCode::ConnectionFailure,
     )
     .with_cause(error)
+}
+
+#[cfg(test)]
+mod single_request_tests {
+    use garcon_contract::cli_runtime_paths::RuntimeSelection;
+    use serde_json::{Value, json};
+
+    use crate::client::fake_runtime::{FakeRuntime, INSTANCE_ID, Reply};
+
+    use super::*;
+
+    #[tokio::test]
+    async fn requests_one_filtered_search_page_after_discovery() {
+        let mut runtime = FakeRuntime::start().await;
+        let client = runtime.client().await;
+        let command = SearchCliCommand {
+            connection: CliConnectionOptions {
+                config_dir: "/synthetic".into(),
+                runtime: RuntimeSelection::Controller,
+            },
+            query: "fixture".into(),
+            filter: "agent:shell".into(),
+            sort: ChatSearchSort::Created,
+            offset: 0,
+            limit: 2,
+            snippet_limit: 1,
+            json: true,
+        };
+        let mut stdout = Vec::new();
+        let mut stderr = Vec::new();
+        let mut output = CliOutput::new(&mut stdout, &mut stderr, false);
+        let (result, requests) = runtime
+            .serve(
+                [Reply::ok(json!({
+                    "candidateChatCount":1, "metadata":[],
+                    "search":{
+                        "query":"fixture", "mode":"page", "snippetLimit":1, "results":[],
+                        "page":{"offset":0,"limit":2,"total":0,"hasMore":false,"nextOffset":null},
+                        "index":{
+                            "indexedChatCount":0,"pendingChatCount":1,"failedChatCount":0,
+                            "unindexedChatCount":0,"unsupportedChatCount":0,"resultsTruncated":false,
+                            "failedChats":[], "failedChatsOmittedCount":0,
+                        },
+                        "removedStaleResultCount":0,
+                    }
+                }))],
+                run_chat_search(&command, &client, &mut output, None),
+            )
+            .await;
+        result.unwrap();
+        let [request] = requests.as_slice() else {
+            panic!("expected one filtered search request")
+        };
+        assert_eq!(request.target, "/api/v1/chats/search-page");
+        assert_eq!(request.method, http::Method::POST);
+        assert_eq!(request.instance.as_deref(), Some(INSTANCE_ID));
+        assert_eq!(
+            request.body,
+            json!({
+                "filter":"agent:shell","query":"fixture","sort":"created","offset":0,"limit":2,"snippetLimit":1,
+            })
+        );
+        let report: Value = garcon_js::json::from_slice(&stdout).unwrap();
+        assert_eq!(report["candidateChatCount"], 1);
+        assert_eq!(report["index"]["pendingChatCount"], 1);
+        assert!(
+            String::from_utf8(stderr)
+                .unwrap()
+                .contains("recent messages may be missing")
+        );
+    }
 }

@@ -181,7 +181,7 @@ mod tests {
             request.body,
             json!({"filter":"agent:shell","limit":1,"offset":2})
         );
-        let page: Value = serde_json::from_slice(&stdout).unwrap();
+        let page: Value = garcon_js::json::from_slice(&stdout).unwrap();
         assert_eq!(page["page"]["nextOffset"], Value::Null);
         assert!(stderr.is_empty());
     }

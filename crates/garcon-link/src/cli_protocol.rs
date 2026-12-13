@@ -143,16 +143,15 @@ pub fn assert_cli_grants(
     if operation == "POST /api/v1/chats/start" && body["origin"] != "cli" {
         return Err(denied("Forwarded chat starts must have CLI origin"));
     }
-    if operation == "POST /api/v1/chats/run" {
-        if body["tagsToAdd"]
+    if operation == "POST /api/v1/chats/run"
+        && body["tagsToAdd"]
             .as_array()
             .is_some_and(|tags| !normalize_tags(tags).is_empty())
-            && !(permissions.allows(ChatMetadata) && permissions.allows(Maintenance))
-        {
-            return Err(denied(
-                "Changing chat tags requires chat metadata and maintenance grants",
-            ));
-        }
+        && !(permissions.allows(ChatMetadata) && permissions.allows(Maintenance))
+    {
+        return Err(denied(
+            "Changing chat tags requires chat metadata and maintenance grants",
+        ));
     }
     if matches!(
         operation,
