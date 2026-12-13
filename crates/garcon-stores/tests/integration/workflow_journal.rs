@@ -28,14 +28,14 @@ use garcon_stores::workflows::{
     records::{
         AbandonRequest, AddItemRequest, AddOperationRequest, ArchiveRequest, AttemptOutcome,
         AttemptReservation, AttemptStatus, BudgetExtended, BudgetProbe, CheckpointCapture,
-        ClaimOutcome, ClaimRequest, CloseIntakeRequest, CommitOutcome, DecideRequest, Decided,
-        DeleteDefinitionRequest, ExtendBudgetRequest, JournalCommit, JournalEventKind, NewDelivery,
-        NewOperation, NewSubscription, OpenedJournal, OperationOrigin, PinnedBundle,
-        PublishRequest, Receipt, ReconcileRequest, RetryRequest, RunAttention, RunBudget,
-        RunConsent, RunFilter, RunSnapshot, RunSource, RunStatus, RunTargets, RunTerminal,
-        SettleOutcome, SettleRequest, Settlement, SignalBatchItem, SignalBatchRequest,
-        SignalOutcome, SignalRequest, SignalSource, StartRunRequest, StartedRun, StopRequest,
-        TimerFireOutcome,
+        ClaimOutcome, ClaimRequest, CloseIntakeRequest, CommitOutcome, ConfirmLinkRequest,
+        DecideRequest, Decided, DeleteDefinitionRequest, ExtendBudgetRequest, JournalCommit,
+        JournalEventKind, NewDelivery, NewOperation, NewSubscription, OpenedJournal,
+        OperationOrigin, PinnedBundle, PublishRequest, Receipt, ReconcileRequest, RetryRequest,
+        RunAttention, RunBudget, RunConsent, RunFilter, RunSnapshot, RunSource, RunStatus,
+        RunTargets, RunTerminal, SettleOutcome, SettleRequest, Settlement, SignalBatchItem,
+        SignalBatchRequest, SignalOutcome, SignalRequest, SignalSource, StartRunRequest,
+        StartedRun, StopRequest, TimerFireOutcome,
     },
     store::{WORKFLOW_DATABASE_FILE, WorkflowStoreOptions},
 };
@@ -1150,6 +1150,64 @@ fn a_decision_is_recorded_exactly_once() {
 }
 
 #[test]
+fn confirming_a_chat_keeps_or_publishes_its_reference() {
+    let workspace = tempfile::tempdir().unwrap();
+    let harness = Harness::open(workspace.path());
+    harness.start(2);
+    let (reserved, unbound) = (agent(0, "write"), agent(1, "review"));
+    harness.commit(vec![reserved.clone(), unbound.clone()]);
+    harness.claim(&reserved.id, "a");
+    harness
+        .block(harness.journal.claim(ClaimRequest {
+            run_id: RUN.into(),
+            operation_id: unbound.id.clone(),
+            reservation: AttemptReservation {
+                chat_id: None,
+                ..reservation("b")
+            },
+        }))
+        .unwrap();
+    let confirm = |operation: &NewOperation, chat: &str| {
+        harness.block(harness.journal.confirm_link(ConfirmLinkRequest {
+            run_id: RUN.into(),
+            operation_id: operation.id.clone(),
+            attempt: 1,
+            chat_id: chat.into(),
+        }))
+    };
+    let revision = harness.journal.revision();
+    assert!(harness.journal.references_chat("chat-a"));
+    assert!(!harness.journal.references_chat("chat-b"));
+    assert_eq!(
+        kind(confirm(&reserved, "chat-b")),
+        WorkflowStoreErrorKind::Conflict
+    );
+    assert_eq!(harness.journal.revision(), revision);
+    confirm(&reserved, "chat-a").unwrap();
+    assert_eq!(harness.journal.revision(), revision + 1);
+    confirm(&unbound, "chat-b").unwrap();
+    assert_eq!(harness.journal.revision(), revision + 2);
+    for (operation, chat) in [(&reserved, "chat-a"), (&unbound, "chat-b")] {
+        assert!(harness.journal.references_chat(chat));
+        let linked = harness
+            .block(harness.journal.operation(RUN.into(), operation.id.clone()))
+            .unwrap()
+            .unwrap();
+        assert!(linked.attempts[0].chat_confirmed);
+        assert_eq!(
+            linked.attempts[0]
+                .reservation
+                .as_ref()
+                .unwrap()
+                .chat_id
+                .as_deref(),
+            Some(chat)
+        );
+    }
+    harness.close();
+}
+
+#[test]
 fn stop_fences_admission_and_archive_waits_for_settlement() {
     let workspace = tempfile::tempdir().unwrap();
     let harness = Harness::open(workspace.path());
@@ -1498,6 +1556,32 @@ fn signal_batches_are_atomic_with_pinned_schema_and_stable_order() {
         ]
     ));
     let version = harness.version();
+    let digest = workflow_data_digest(&first.data);
+    let events = harness
+        .block(harness.journal.events(RUN.into(), None))
+        .unwrap();
+    assert!(
+        matches!(&events.events[0].event, JournalEventKind::Signal { digest: recorded, .. } if recorded == &digest)
+    );
+    let single = |digest: String| {
+        harness.block(harness.journal.record_signal(SignalRequest {
+            run_id: RUN.into(),
+            producer_operation_id: producer.clone(),
+            attempt: 1,
+            signal_id: first.signal_id.clone(),
+            item_key: first.item_key.clone(),
+            data: first.data.clone(),
+            digest,
+        }))
+    };
+    assert_eq!(
+        kind(single(workflow_data_digest(&second.data))),
+        WorkflowStoreErrorKind::Invalid
+    );
+    assert!(matches!(
+        single(digest).unwrap(),
+        SignalOutcome::Duplicate { sequence: 1, .. }
+    ));
     assert!(
         batch(vec![first.clone(), second])
             .unwrap()

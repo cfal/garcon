@@ -804,7 +804,9 @@ pub(crate) fn confirm_link(
         request.operation_id,
         request.attempt
     ])?;
-    changes.references(db, &request.run_id)?;
+    if reserved.is_none() {
+        changes.references(db, &request.run_id)?;
+    }
     Ok(())
 }
 
@@ -1475,7 +1477,7 @@ struct Occurrence<'a> {
     signal_id: &'a str,
     item_key: &'a str,
     data: &'a garcon_contract::workflows::WorkflowData,
-    digest: &'a str,
+    supplied_digest: Option<&'a str>,
     source: SignalSource,
 }
 
@@ -1486,8 +1488,14 @@ fn accept_occurrence(
 ) -> FaultResult<SignalOutcome> {
     validation::id("signalId", occurrence.signal_id)?;
     validation::id("itemKey", occurrence.item_key)?;
-    validation::id("digest", occurrence.digest)?;
-    if workflow_data_digest(occurrence.data) != occurrence.digest {
+    if let Some(supplied) = occurrence.supplied_digest {
+        validation::id("digest", supplied)?;
+    }
+    let digest = workflow_data_digest(occurrence.data);
+    if occurrence
+        .supplied_digest
+        .is_some_and(|supplied| supplied != digest)
+    {
         return Err(invalid("The signal digest does not match its data."));
     }
     let identity = occurrence_id(
@@ -1525,7 +1533,7 @@ fn accept_occurrence(
         )
         .optional()?;
     match (closed, recorded) {
-        (_, Some((digest, sequence))) if digest == occurrence.digest => {
+        (_, Some((recorded_digest, sequence))) if recorded_digest == digest => {
             return Ok(SignalOutcome::Duplicate {
                 occurrence_id: identity,
                 sequence,
@@ -1562,7 +1570,7 @@ fn accept_occurrence(
             signal_id: occurrence.signal_id.to_owned(),
             item_key: occurrence.item_key.to_owned(),
             data: occurrence.data.clone(),
-            digest: occurrence.digest.to_owned(),
+            digest: digest.clone(),
             source: occurrence.source,
         },
         true,
@@ -1573,7 +1581,7 @@ fn accept_occurrence(
             occurrence.producer_operation_id,
             occurrence.signal_id,
             occurrence.item_key,
-            occurrence.digest,
+            digest,
             Int(sequence)
         ])?;
     Ok(SignalOutcome::Recorded {
@@ -1600,7 +1608,7 @@ pub(crate) fn record_signal(
         signal_id: &request.signal_id,
         item_key: &request.item_key,
         data: &request.data,
-        digest: &request.digest,
+        supplied_digest: Some(&request.digest),
         source: SignalSource::Attempt {
             number: request.attempt,
         },
@@ -1754,7 +1762,7 @@ pub(crate) fn record_signal_batch(
                     signal_id: &item.signal_id,
                     item_key: &item.item_key,
                     data: &item.data,
-                    digest: &workflow_data_digest(&item.data),
+                    supplied_digest: None,
                     source: SignalSource::Attempt {
                         number: request.attempt,
                     },
@@ -1795,7 +1803,7 @@ pub(crate) fn add_item(
                 signal_id: &request.signal_id,
                 item_key: &request.item_key,
                 data: &request.data,
-                digest: &request.digest,
+                supplied_digest: Some(&request.digest),
                 source: SignalSource::Manual {
                     actor: request.receipt.actor.clone(),
                     producer_attempt: producer.attempts,
