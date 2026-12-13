@@ -185,19 +185,7 @@ async fn invoke(
     signal: CancellationToken,
     writes: Option<WorkspaceWriteFence>,
 ) -> (u16, Vec<u8>) {
-    let url = Url::parse(&format!("http://localhost{PATH}")).unwrap();
-    let request = Request::post(url.as_str())
-        .header(http::header::CONTENT_TYPE, "application/json")
-        .body(RequestBody::buffered(body.into(), signal))
-        .unwrap();
-    let reply = invoke_raw_route(
-        &routes[PATH][&Method::POST],
-        request,
-        url,
-        HttpRouteContext::new(None, ([127, 0, 0, 1], 0).into()).with_workspace_writes(writes),
-    )
-    .await
-    .unwrap();
+    let reply = exchange(routes, body, signal, writes).await;
     let RouteBody::Buffered(body) = reply.body() else {
         panic!("expected buffered response");
     };
@@ -205,6 +193,27 @@ async fn invoke(
         reply.status().as_u16(),
         body.as_deref().unwrap_or_default().to_vec(),
     )
+}
+
+async fn exchange(
+    routes: &RouteMap<Route>,
+    body: Vec<u8>,
+    signal: CancellationToken,
+    writes: Option<WorkspaceWriteFence>,
+) -> http::Response<RouteBody> {
+    let url = Url::parse(&format!("http://localhost{PATH}")).unwrap();
+    let request = Request::post(url.as_str())
+        .header(http::header::CONTENT_TYPE, "application/json")
+        .body(RequestBody::buffered(body.into(), signal))
+        .unwrap();
+    invoke_raw_route(
+        &routes[PATH][&Method::POST],
+        request,
+        url,
+        HttpRouteContext::new(None, ([127, 0, 0, 1], 0).into()).with_workspace_writes(writes),
+    )
+    .await
+    .unwrap()
 }
 
 async fn call(routes: &RouteMap<Route>, input: Value) -> (u16, Value) {
@@ -816,6 +825,62 @@ async fn schedules_only_a_successful_initial_newest_activation_not_continuations
             assert!(readers.anchor_page(&request, &signal).await.is_err());
             tokio::task::yield_now().await;
             assert_eq!(probe.0.get(), 1);
+        })
+        .await;
+}
+
+const MISSING_CHAT: &str = r#"{"success":false,"error":"Session not found","errorCode":"SESSION_NOT_FOUND","retryable":false}"#;
+
+async fn missing_chat(routes: &RouteMap<Route>, input: Value) -> http::Response<RouteBody> {
+    exchange(
+        routes,
+        serde_json::to_vec(&input).unwrap(),
+        CancellationToken::new(),
+        None,
+    )
+    .await
+}
+
+#[tokio::test]
+async fn missing_chats_keep_their_reply_bytes_status_and_headers() {
+    LocalSet::new()
+        .run_until(async {
+            let absent = Fixture::new().await;
+            let refused =
+                absent.routes(async |_, _| panic!("an absent chat reached the history reader"));
+            let mut unknown = input();
+            unknown["chatId"] = json!("absent");
+            let mut replies = vec![missing_chat(&refused, unknown).await];
+            for read_fails in [false, true] {
+                let fixture = Fixture::new().await;
+                let registry = fixture.registry.clone();
+                let routes = fixture.routes(async move |request, _| {
+                    assert!(
+                        registry
+                            .remove_chat(CHAT, ChatRemovalReason::UserDeletion)
+                            .unwrap()
+                    );
+                    if read_fails {
+                        Err("synthetic read failure after deletion".into())
+                    } else {
+                        Ok(response_page(request.direction))
+                    }
+                });
+                replies.push(missing_chat(&routes, input()).await);
+                fixture.registry.flush().await.unwrap();
+            }
+            for reply in &replies {
+                assert_eq!(reply.status(), StatusCode::NOT_FOUND);
+                assert_eq!(reply.headers().len(), 1, "{:?}", reply.headers());
+                assert_eq!(
+                    reply.headers()[http::header::CONTENT_TYPE],
+                    "application/json;charset=utf-8"
+                );
+                let RouteBody::Buffered(Some(body)) = reply.body() else {
+                    panic!("expected JSON");
+                };
+                assert_eq!(std::str::from_utf8(body).unwrap(), MISSING_CHAT);
+            }
         })
         .await;
 }
