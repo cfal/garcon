@@ -9,9 +9,10 @@ use garcon_cases::{markers::expand_repeats, round_tripped};
 use garcon_contract::{
     api_providers::ApiProviderModelDiscoveryResponse,
     executors::{
-        LOCAL_EXECUTOR_ID, parse_create_executor_request, parse_executor_connection,
+        CreatedExecutor, LOCAL_EXECUTOR_ID, parse_create_executor_request,
         parse_update_executor_request,
     },
+    strict_json,
 };
 use garcon_interface::{
     execution_runtime::{
@@ -365,7 +366,13 @@ async fn inherited_connection_urls_enforce_the_complete_url_limit_before_saving_
             assert_eq!(status, StatusCode::OK, "{made}");
             let id = made["id"].as_str().unwrap();
             assert_eq!(connection(&made).len(), 4096);
-            assert!(parse_executor_connection(&made).is_some());
+            assert_eq!(
+                strict_json::decode::<CreatedExecutor>(&made)
+                    .ok()
+                    .map(|created| created.id)
+                    .as_deref(),
+                Some(id)
+            );
             assert!(matches!(
                 f.persisted(id).await,
                 RemoteExecutorConnection::ExecutorConnects {

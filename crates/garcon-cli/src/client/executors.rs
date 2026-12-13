@@ -1,6 +1,5 @@
 use garcon_contract::executors::{
-    CreateExecutorRequest, ExecutorConnection, UpdateExecutorRequest, is_remote_executor_id,
-    parse_executor_connection,
+    CreateExecutorRequest, CreatedExecutor, ExecutorConnection, UpdateExecutorRequest,
 };
 use garcon_js::{encode_uri_component, json};
 use http::Method;
@@ -8,8 +7,8 @@ use tokio_util::sync::CancellationToken;
 
 use crate::{
     client::executor_responses::{
-        ExecutorListingEntry, ExecutorProvider, executor_providers, executor_response_error,
-        executor_snapshots,
+        ExecutorListingEntry, ExecutorProvider, ExecutorProviders, executor_listing,
+        executor_response_error,
     },
     errors::CliErrorPhase,
 };
@@ -37,7 +36,7 @@ impl GarconClient {
                 Some(REQUEST_TIMEOUT),
             )
             .await?;
-        Ok(executor_snapshots(&value)?)
+        Ok(executor_listing(&value)?)
     }
 
     pub async fn create_executor(
@@ -46,9 +45,9 @@ impl GarconClient {
         signal: Option<&CancellationToken>,
     ) -> Result<String, GarconClientError> {
         let body = executor_request_body(request)?;
-        let value = self
-            .request(
-                CliErrorPhase::Executors,
+        let created: CreatedExecutor = self
+            .request_json(
+                executor_response_error(),
                 Method::POST,
                 "/api/v1/executors",
                 Some(&body),
@@ -56,14 +55,7 @@ impl GarconClient {
                 Some(REQUEST_TIMEOUT),
             )
             .await?;
-        if parse_executor_connection(&value).is_none() {
-            return Err(executor_response_error().into());
-        }
-        Ok(value["id"]
-            .as_str()
-            .filter(|_| is_remote_executor_id(&value["id"]))
-            .ok_or_else(executor_response_error)?
-            .into())
+        Ok(created.id)
     }
 
     pub async fn update_executor(
@@ -84,7 +76,7 @@ impl GarconClient {
                 Some(REQUEST_TIMEOUT),
             )
             .await?;
-        Ok(executor_snapshots(&value)?)
+        Ok(executor_listing(&value)?)
     }
 
     pub async fn delete_executor(
@@ -103,7 +95,7 @@ impl GarconClient {
                 Some(REQUEST_TIMEOUT),
             )
             .await?;
-        Ok(executor_snapshots(&value)?)
+        Ok(executor_listing(&value)?)
     }
 
     pub async fn get_executor_connection(
@@ -112,26 +104,24 @@ impl GarconClient {
         signal: Option<&CancellationToken>,
     ) -> Result<ExecutorConnection, GarconClientError> {
         let id = encode_uri_component(id);
-        let value = self
-            .request(
-                CliErrorPhase::Executors,
-                Method::GET,
-                &format!("/api/v1/executors/{id}/connection"),
-                None,
-                signal,
-                Some(REQUEST_TIMEOUT),
-            )
-            .await?;
-        Ok(parse_executor_connection(&value).ok_or_else(executor_response_error)?)
+        self.request_json(
+            executor_response_error(),
+            Method::GET,
+            &format!("/api/v1/executors/{id}/connection"),
+            None,
+            signal,
+            Some(REQUEST_TIMEOUT),
+        )
+        .await
     }
 
     pub async fn get_executor_providers(
         &self,
         signal: Option<&CancellationToken>,
     ) -> Result<Vec<ExecutorProvider>, GarconClientError> {
-        let value = self
-            .request(
-                CliErrorPhase::Executors,
+        let providers: ExecutorProviders = self
+            .request_json(
+                executor_response_error(),
                 Method::GET,
                 "/api/v1/api-provider-assignments",
                 None,
@@ -139,7 +129,7 @@ impl GarconClient {
                 Some(REQUEST_TIMEOUT),
             )
             .await?;
-        Ok(executor_providers(&value)?)
+        Ok(providers.into_vec())
     }
 
     pub async fn assign_executor_provider(
@@ -173,9 +163,9 @@ impl GarconClient {
             .append_pair("executorId", id)
             .append_pair("apiProviderId", provider_id)
             .finish();
-        let value = self
-            .request(
-                CliErrorPhase::Executors,
+        let providers: ExecutorProviders = self
+            .request_json(
+                executor_response_error(),
                 method,
                 &format!("/api/v1/api-provider-assignments?{query}"),
                 None,
@@ -183,6 +173,6 @@ impl GarconClient {
                 Some(REQUEST_TIMEOUT),
             )
             .await?;
-        Ok(executor_providers(&value)?)
+        Ok(providers.into_vec())
     }
 }
