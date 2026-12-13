@@ -56,6 +56,20 @@ impl RouteError {
         Self::from(Envelope::new(status, code, message, retryable))
     }
 
+    pub(crate) fn envelope_with_details(
+        status: StatusCode,
+        code: impl Into<Cow<'static, str>>,
+        message: impl Into<String>,
+        retryable: bool,
+        details: impl Into<String>,
+    ) -> Self {
+        let code: Cow<'static, str> = code.into();
+        Self::from(Envelope::fixed(
+            status,
+            HttpErrorResponse::new(message, code, retryable, Some(details.into())),
+        ))
+    }
+
     pub(crate) fn envelope_defaulting_retryable(
         status: StatusCode,
         code: impl Into<Cow<'static, str>>,
@@ -120,11 +134,17 @@ impl Envelope {
         message: impl Into<String>,
         retryable: bool,
     ) -> Self {
-        let message: String = message.into();
         let code: Cow<'static, str> = code.into();
+        Self::fixed(
+            status,
+            HttpErrorResponse::new(message, code, retryable, None),
+        )
+    }
+
+    fn fixed(status: StatusCode, base: HttpErrorResponse) -> Self {
         Self {
             status,
-            base: Base::Fixed(HttpErrorResponse::new(message, code, retryable, None)),
+            base: Base::Fixed(base),
             extra: IndexMap::new(),
         }
     }
@@ -151,7 +171,7 @@ impl Envelope {
                 self.status,
                 Some(base.error_code.as_str()),
                 Some(base.retryable),
-                None,
+                base.details,
             )
             .map(Some)),
             Base::Fixed(base) => Ok(json_response(
