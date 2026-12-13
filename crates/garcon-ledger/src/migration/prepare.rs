@@ -30,7 +30,7 @@ pub(crate) enum FinalName {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum PreparedSource {
+pub(crate) enum PreparedSource {
     Absent,
     DualFile,
     Ready {
@@ -39,7 +39,7 @@ pub enum PreparedSource {
     },
 }
 
-pub fn prepare_source(
+pub(crate) fn prepare_source(
     files: &ChatFiles,
     control: &BuildControl,
     sync_directory: &DirectorySync,

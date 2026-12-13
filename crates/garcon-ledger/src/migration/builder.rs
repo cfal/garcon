@@ -67,7 +67,7 @@ pub struct ReceiptRecord {
 #[derive(Debug, Clone)]
 pub struct BuiltLedger {
     pub receipt: MigrationReceipt,
-    pub facts: LookupFacts,
+    pub(crate) facts: LookupFacts,
     pub target_bytes: u64,
 }
 
