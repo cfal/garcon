@@ -309,6 +309,7 @@ fn fixture_integration(
         endpoints: None,
         single_query: None,
         native_history_import,
+        native_availability: None,
         native_activity: None,
         native_sessions,
         configuration_validation: None,

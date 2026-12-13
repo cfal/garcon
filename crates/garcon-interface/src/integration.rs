@@ -45,6 +45,7 @@ pub struct AgentIntegration {
     pub endpoints: Option<Rc<dyn AgentEndpoints>>,
     pub single_query: Option<Rc<dyn AgentSingleQuery>>,
     pub native_history_import: Option<Rc<dyn AgentHistoryImport>>,
+    pub native_availability: Option<Rc<dyn crate::native_history::NativeSessionProbe>>,
     pub native_activity: Option<Rc<dyn AgentNativeActivityProbe>>,
     pub native_sessions: Option<Rc<dyn AgentNativeSessionAccess>>,
     pub configuration_validation: Option<Rc<dyn AgentConfigurationValidation>>,

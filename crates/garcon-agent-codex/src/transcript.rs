@@ -90,6 +90,61 @@ impl AgentNativeEvidenceSource for CodexNativeEvidence {
 }
 
 #[async_trait(?Send)]
+impl garcon_interface::native_history::NativeSessionProbe for CodexNativeEvidence {
+    async fn availability(
+        &self,
+        request: garcon_interface::native_history::AgentHistoryImportRequest,
+    ) -> ExecutorResult<garcon_interface::native_history::NativeSessionAvailability> {
+        use garcon_interface::native_history::NativeSessionAvailability::{
+            Missing, Present, Unknown,
+        };
+        let native = self
+            .native_sessions
+            .decode(request.chat.native_session.as_ref())?;
+        let Some(id) = request
+            .chat
+            .agent_session_id
+            .as_deref()
+            .filter(|id| !id.is_empty())
+        else {
+            return Ok(Unknown);
+        };
+        if native.agent_session_id.as_deref() != Some(id) {
+            return Ok(Unknown);
+        }
+        if self.runtime.retains_thread(&request.chat.chat_id, id) {
+            return Ok(Present);
+        }
+        let Some(path) = native.path.as_deref().filter(|path| !path.is_empty()) else {
+            return Ok(Unknown);
+        };
+        check_aborted(&request.signal)?;
+        let discovered;
+        let path = match tokio::fs::metadata(path).await {
+            Ok(metadata) if metadata.is_file() => path,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                discovered = self.runtime.discover_session_path(id).await?;
+                check_aborted(&request.signal)?;
+                let Some(path) = discovered.as_deref() else {
+                    return Ok(Missing);
+                };
+                path
+            }
+            _ => return Ok(Unknown),
+        };
+        crate::history_profile::inspect_codex_session_identity(
+            crate::history_profile::CodexSessionIdentityInput {
+                native_path: path,
+                expected_thread_id: Some(id),
+                signal: &request.signal,
+            },
+        )
+        .await?;
+        Ok(Present)
+    }
+}
+
+#[async_trait(?Send)]
 impl AgentNativeSessionAccess for CodexNativeEvidence {
     async fn resolve_native_session(
         &self,

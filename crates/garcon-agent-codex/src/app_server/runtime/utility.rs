@@ -29,7 +29,12 @@ const THREAD_LIST_SITE: &str = "codex.utility.thread_list";
 const THREAD_LIST_SETTLE_SITE: &str = "codex.utility.thread_list_settle";
 
 type Threads = Rc<IndexMap<String, Opaque>>;
-type ThreadListTask = Shared<LocalBoxFuture<'static, Result<Threads, Rc<dyn Error>>>>;
+#[derive(Clone)]
+struct ThreadList {
+    threads: Threads,
+    complete: bool,
+}
+type ThreadListTask = Shared<LocalBoxFuture<'static, Result<ThreadList, Rc<dyn Error>>>>;
 
 struct UtilityState {
     client: Option<(u64, CodexAppServerClient)>,
@@ -81,11 +86,13 @@ impl CodexAppServerUtility {
         Ok(accessible_thread_path(path).await.map(str::to_owned))
     }
 
-    pub fn request_native_path_discovery_refresh(&self, agent_session_id: &str) {
+    pub fn request_native_path_discovery_refresh(&self, agent_session_id: &str) -> bool {
         let mut state = self.0.state.borrow_mut();
-        if state.refresh.accept(agent_session_id) {
-            state.thread_lists.shift_remove(&false);
+        if !state.refresh.accept(agent_session_id) {
+            return false;
         }
+        state.thread_lists.shift_remove(&false);
+        true
     }
 
     pub fn clear_thread_list_caches(&self) {
@@ -93,6 +100,35 @@ impl CodexAppServerUtility {
     }
 
     pub async fn get_thread_list_cache(&self, use_state_db_only: bool) -> ExecutorResult<Threads> {
+        Ok(self.thread_list(use_state_db_only).await?.threads)
+    }
+
+    pub(super) async fn session_path(&self, id: &str) -> ExecutorResult<Option<String>> {
+        let cached = self.0.state.borrow().thread_lists.contains_key(&false);
+        let fresh = self.request_native_path_discovery_refresh(id)
+            || !cached
+            || self.0.state.borrow().refresh.recently_refreshed(id);
+        let list = self.thread_list(false).await?;
+        let complete = fresh && list.complete;
+        let Some(thread) = list.threads.get(id) else {
+            if complete {
+                return Ok(None);
+            }
+            return Err(std::io::Error::other("Incomplete thread discovery").into());
+        };
+        let path = thread["path"]
+            .as_str()
+            .filter(|path| !path.is_empty())
+            .ok_or_else(|| std::io::Error::other("Missing rollout path"))?;
+        match tokio::fs::metadata(path).await {
+            Ok(metadata) if metadata.is_file() => Ok(Some(path.to_owned())),
+            Ok(_) => Err(std::io::Error::other("Invalid rollout path").into()),
+            Err(error) if complete && error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+            Err(error) => Err(error.into()),
+        }
+    }
+
+    async fn thread_list(&self, use_state_db_only: bool) -> ExecutorResult<ThreadList> {
         let task = {
             let mut state = self.0.state.borrow_mut();
             if state.closed {
@@ -274,9 +310,10 @@ impl CodexAppServerUtility {
         drop(removed);
     }
 
-    async fn load_thread_list_cache(&self, use_state_db_only: bool) -> ExecutorResult<Threads> {
+    async fn load_thread_list_cache(&self, use_state_db_only: bool) -> ExecutorResult<ThreadList> {
         test_fault::maybe_panic(THREAD_LIST_SITE);
         let mut threads = IndexMap::new();
+        let mut valid = true;
         let mut cursor = None;
         for _ in 0..20 {
             let parameters = Rc::new(ThreadListRequest {
@@ -301,9 +338,14 @@ impl CodexAppServerUtility {
                 for thread in page {
                     if let Some(id) = thread["id"].as_str() {
                         threads.insert(id.into(), Opaque::from_value(thread.clone()));
+                    } else {
+                        valid = false;
                     }
                 }
+            } else {
+                valid = false;
             }
+            valid &= response["nextCursor"].is_null() || response["nextCursor"].is_string();
             cursor = response["nextCursor"]
                 .as_str()
                 .filter(|cursor| !cursor.is_empty())
@@ -312,7 +354,10 @@ impl CodexAppServerUtility {
                 break;
             }
         }
-        Ok(Rc::new(threads))
+        Ok(ThreadList {
+            threads: Rc::new(threads),
+            complete: valid && cursor.is_none(),
+        })
     }
 }
 

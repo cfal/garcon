@@ -28,6 +28,35 @@ const TRANSCRIPT_UNAVAILABLE_MESSAGE: &str =
 pub struct DirectNativeSessions(pub DirectSessionStore);
 
 #[async_trait(?Send)]
+impl garcon_interface::native_history::NativeSessionProbe for DirectNativeSessions {
+    async fn availability(
+        &self,
+        request: garcon_interface::native_history::AgentHistoryImportRequest,
+    ) -> ExecutorResult<garcon_interface::native_history::NativeSessionAvailability> {
+        use garcon_interface::native_history::NativeSessionAvailability::{
+            Missing, Present, Unknown,
+        };
+        check_signal(Some(&request.signal))?;
+        let id = required_session_id(
+            &self.0,
+            request.chat.agent_session_id.as_deref(),
+            request.chat.native_session.as_ref(),
+        )?;
+        match self.0.inspect(id).await {
+            Ok(_) => Ok(Present),
+            Err(error)
+                if error
+                    .downcast_ref::<std::io::Error>()
+                    .is_some_and(|e| e.kind() == std::io::ErrorKind::NotFound) =>
+            {
+                Ok(Missing)
+            }
+            Err(_) => Ok(Unknown),
+        }
+    }
+}
+
+#[async_trait(?Send)]
 impl AgentNativeSessionAccess for DirectNativeSessions {
     async fn resolve_native_session(
         &self,

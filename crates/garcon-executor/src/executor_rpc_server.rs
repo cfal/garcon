@@ -369,6 +369,7 @@ impl ExecutorRpcServer {
             | RpcMethod::SteeringSteer
             | RpcMethod::EndpointsValidate
             | RpcMethod::SingleQueryRun
+            | RpcMethod::NativeAvailabilityCheck
             | RpcMethod::NativeActivityLastActivity
             | RpcMethod::NativeSessionsResolveNativeSession
             | RpcMethod::NativeSessionsDescribeSource
@@ -756,6 +757,15 @@ async fn handle_integration(
             let mut request: AgentSingleQueryRequest = integration_request(request)?;
             request.signal = AbortSignal::from_token(signal);
             reply(facet.run(request).await)
+        }
+        RpcMethod::NativeAvailabilityCheck => {
+            let mut request: AgentHistoryImportRequest = integration_request(request)?;
+            request.signal = signal;
+            reply(
+                capability(&integration.native_availability)?
+                    .availability(request)
+                    .await,
+            )
         }
         RpcMethod::NativeActivityLastActivity => reply(
             capability(&integration.native_activity)?

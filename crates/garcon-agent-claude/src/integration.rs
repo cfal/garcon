@@ -1,7 +1,7 @@
 use std::{ffi::OsString, rc::Rc, sync::Arc};
 
 use async_trait::async_trait;
-use futures::FutureExt;
+use futures::{FutureExt, TryStreamExt};
 use garcon_agents_common::{
     auth::cli_login_controller::{
         CliLoginCommand, CliLoginController, CliLoginControllerOptions, CliLoginMode,
@@ -14,6 +14,7 @@ use garcon_agents_common::{
         runtime_events::{RuntimeSteerRequest, RuntimeSteerTarget},
     },
     forking::jsonl_forking::{JsonlNativeForkingOptions, create_jsonl_native_forking},
+    jsonl::{JsonlLineResult, parse_first_jsonl_value},
     lifecycle::{
         integration_lifecycle::{IntegrationLifecycle, IntegrationLifecycleOptions},
         process_exit_fence::UnconfirmedProcessExit,
@@ -26,6 +27,7 @@ use garcon_agents_common::{
         native_history_import::create_native_history_import,
         path_native_session::{PathNativeSessionCodec, PathNativeSessionValue},
     },
+    shared::history_loader_utils::{JsonlLineReadOptions, read_jsonl_line_entries},
     shared::single_query_control::{single_query_runtime_options, with_single_query_directory},
     usage::{
         transcript_usage_history::create_transcript_usage_history,
@@ -292,6 +294,7 @@ impl AgentIntegrationClass for ClaudeAgentIntegration {
                 let evidence = evidence.clone();
                 async move |request| evidence.load(request).await
             }))),
+            native_availability: Some(evidence.clone()),
             native_activity: Some(Rc::new(activity)),
             native_sessions: Some(evidence),
             configuration_validation: Some(Rc::new(ClaudeConfigurationValidation)),
@@ -320,6 +323,7 @@ impl ClaudeNativeEvidence {
     async fn resolve_path(
         &self,
         request: &AgentNativeEvidenceRequest,
+        logger: Option<Rc<dyn AgentLogger>>,
     ) -> ExecutorResult<Option<String>> {
         check_signal(&request.signal)?;
         let native = self.reference(&request.chat)?;
@@ -334,12 +338,75 @@ impl ClaudeNativeEvidence {
             &ClaudeNativePathOptions {
                 home_dir: &home_dir,
                 config_home_dir: config_home_dir.as_deref(),
-                logger: Some(self.logger.clone()),
+                logger,
             },
         )
         .await?;
         check_signal(&request.signal)?;
         Ok(resolved)
+    }
+}
+
+#[async_trait(?Send)]
+impl garcon_interface::native_history::NativeSessionProbe for ClaudeNativeEvidence {
+    async fn availability(
+        &self,
+        request: garcon_interface::native_history::AgentHistoryImportRequest,
+    ) -> ExecutorResult<garcon_interface::native_history::NativeSessionAvailability> {
+        use garcon_interface::native_history::NativeSessionAvailability::{
+            Missing, Present, Unknown,
+        };
+        let native = self
+            .native_sessions
+            .decode(request.chat.native_session.as_ref())?;
+        let Some(id) = request
+            .chat
+            .agent_session_id
+            .as_deref()
+            .filter(|id| !id.is_empty())
+        else {
+            return Ok(Unknown);
+        };
+        if native.agent_session_id.as_deref() != Some(id)
+            || native.path.as_deref().is_none_or(str::is_empty)
+        {
+            return Ok(Unknown);
+        }
+        if self
+            .runtime
+            .session(id)
+            .is_some_and(|session| session.chat_id == request.chat.chat_id && session.has_process())
+        {
+            return Ok(Present);
+        }
+        let Some(path) = self.resolve_path(&request, None).await? else {
+            return Ok(Missing);
+        };
+        const HEADER_BYTES: u64 = 64 * 1024;
+        let mut lines = read_jsonl_line_entries(
+            &path,
+            JsonlLineReadOptions {
+                complete_lines_only: true,
+                max_read_bytes: Some(HEADER_BYTES),
+                max_line_bytes: Some(HEADER_BYTES),
+                signal: Some(request.signal),
+                ..Default::default()
+            },
+        );
+        while let Some(entry) = lines.try_next().await? {
+            let JsonlLineResult::Value {
+                value,
+                discarded_suffix: false,
+                ..
+            } = parse_first_jsonl_value(&entry.line)
+            else {
+                return Ok(Unknown);
+            };
+            if let Some(session) = value["sessionId"].as_str() {
+                return Ok(if session == id { Present } else { Unknown });
+            }
+        }
+        Ok(Unknown)
     }
 }
 
@@ -354,7 +421,9 @@ impl AgentNativeSessionAccess for ClaudeNativeEvidence {
         if native.agent_session_id.as_deref().is_none_or(str::is_empty) {
             return Ok(None);
         }
-        native.path = self.resolve_path(&request).await?;
+        native.path = self
+            .resolve_path(&request, Some(self.logger.clone()))
+            .await?;
         if native.path.is_none() && request.chat.native_session.is_some() {
             return Ok(request.chat.native_session);
         }
@@ -366,7 +435,7 @@ impl AgentNativeSessionAccess for ClaudeNativeEvidence {
         request: AgentNativeEvidenceRequest,
     ) -> ExecutorResult<Option<AgentTranscriptSourceLocation>> {
         Ok(self
-            .resolve_path(&request)
+            .resolve_path(&request, Some(self.logger.clone()))
             .await?
             .map(|value| AgentTranscriptSourceLocation::FilesystemPath { value }))
     }
@@ -387,14 +456,17 @@ impl AgentNativeEvidenceSource for ClaudeNativeEvidence {
         &self,
         request: AgentNativeEvidenceRequest,
     ) -> ExecutorResult<AgentNativeEvidenceSnapshot> {
-        let path = self.resolve_path(&request).await?.ok_or_else(|| {
-            AgentIntegrationError::new(
-                AgentIntegrationErrorCode::TRANSCRIPT_UNAVAILABLE,
-                "Claude native transcript is unavailable",
-                false,
-                json!({"reason":"source-missing"}).as_object().cloned(),
-            )
-        })?;
+        let path = self
+            .resolve_path(&request, Some(self.logger.clone()))
+            .await?
+            .ok_or_else(|| {
+                AgentIntegrationError::new(
+                    AgentIntegrationErrorCode::TRANSCRIPT_UNAVAILABLE,
+                    "Claude native transcript is unavailable",
+                    false,
+                    json!({"reason":"source-missing"}).as_object().cloned(),
+                )
+            })?;
         Ok(AgentNativeEvidenceSnapshot {
             messages: load_claude_chat_messages(Some(&path), Some(self.logger.as_ref()), true)
                 .await?,

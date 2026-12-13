@@ -159,6 +159,7 @@ pub fn create_direct_integration<R: DirectCompatibleRuntime + 'static>(
             missing_endpoint_message: options.missing_endpoint_message,
         })),
         native_history_import: Some(native.clone()),
+        native_availability: Some(native.clone()),
         native_activity: None,
         native_sessions: Some(native),
         configuration_validation: None,
