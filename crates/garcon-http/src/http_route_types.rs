@@ -454,8 +454,8 @@ mod tests {
             let url = Url::parse("http://localhost/api/v1/synthetic").unwrap();
             let request = http::Request::post(url.as_str())
                 .header(http::header::CONTENT_TYPE, "application/json")
-                .body(crate::listener::RequestBody::deferred(
-                    Bytes::from_static(b"{}"),
+                .body(crate::listener::RequestBody::new(
+                    crate::test_bodies::LateBody::new(Bytes::from_static(b"{}")),
                     Default::default(),
                 ))
                 .unwrap();

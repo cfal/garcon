@@ -112,8 +112,8 @@ async fn reply(f: &Fixture, failure: Failure, method: Method, path: &str, body: 
         .uri(path)
         .header(HOST, "localhost")
         .header(CONTENT_TYPE, "application/json")
-        .body(RequestBody::buffered(
-            Bytes::copy_from_slice(body.as_bytes()),
+        .body(RequestBody::new(
+            http_body_util::Full::new(Bytes::copy_from_slice(body.as_bytes())),
             Default::default(),
         ))
         .unwrap();

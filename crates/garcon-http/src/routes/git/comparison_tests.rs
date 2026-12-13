@@ -25,8 +25,8 @@ async fn post(
         .method(Method::POST)
         .uri(url.as_str())
         .header(http::header::CONTENT_TYPE, "application/json")
-        .body(RequestBody::buffered(
-            serde_json::to_vec(&body).unwrap().into(),
+        .body(RequestBody::new(
+            http_body_util::Full::new(serde_json::to_vec(&body).unwrap().into()),
             signal,
         ))
         .unwrap();
@@ -107,8 +107,8 @@ async fn dispatches_repository_query_to_the_named_executor() {
     ))
     .unwrap();
     let request = Request::get(url.as_str())
-        .body(RequestBody::buffered(
-            Default::default(),
+        .body(RequestBody::new(
+            http_body_util::Full::new(Default::default()),
             Default::default(),
         ))
         .unwrap();

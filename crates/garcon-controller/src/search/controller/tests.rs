@@ -612,13 +612,12 @@ async fn search_http_keeps_healthy_hits_when_managed_ledger_views_are_unavailabl
                 }));
                 let search = async |chats: &[&str]| {
                     let url = Url::parse(&format!("http://localhost{SEARCH}")).unwrap();
-                    let bytes =
-                        serde_json::to_vec(&json!({"query": "syntheticmarker", "chatIds": chats}))
-                            .unwrap();
-                    let mut request = HttpRequest::new(RequestBody::buffered_for_test(
-                        bytes.into(),
-                        CancellationToken::new(),
-                    ));
+                    let body = serde_json::to_string(
+                        &json!({"query": "syntheticmarker", "chatIds": chats}),
+                    )
+                    .unwrap();
+                    let mut request =
+                        HttpRequest::new(RequestBody::new(body, CancellationToken::new()));
                     *request.method_mut() = "POST".parse().unwrap();
                     *request.uri_mut() = url.as_str().parse().unwrap();
                     request

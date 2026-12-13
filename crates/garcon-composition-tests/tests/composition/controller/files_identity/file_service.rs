@@ -90,7 +90,7 @@ async fn returns_a_quiet_client_closed_response_for_cancelled_local_file_request
                 cancellation.cancel();
                 let request = Request::get(url.as_str())
                     .header(hyper::header::HOST, "localhost")
-                    .body(RequestBody::empty_for_test(cancellation))
+                    .body(RequestBody::new(String::new(), cancellation))
                     .unwrap();
                 let reply = router.handle(request, ([127, 0, 0, 1], 0).into()).await;
                 assert_eq!(reply.status().as_u16(), 499, "{endpoint}");

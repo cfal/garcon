@@ -219,13 +219,15 @@ mod tests {
         let url = url::Url::parse("http://local/api/v1/chats/queue/entries/steer").unwrap();
         let request = http::Request::post(url.as_str())
             .header(http::header::CONTENT_TYPE, "application/json")
-            .body(RequestBody::buffered(
-                serde_json::to_vec(&json!({"chatId":CHAT,"entryId":ENTRY,
-                    "transcriptViewId":"view-current","clientRequestId":"request-finalization",
-                    "expectedRevision":3,"expectedReorderRevision":7,
-                }))
-                .unwrap()
-                .into(),
+            .body(RequestBody::new(
+                http_body_util::Full::new(
+                    serde_json::to_vec(&json!({"chatId":CHAT,"entryId":ENTRY,
+                        "transcriptViewId":"view-current","clientRequestId":"request-finalization",
+                        "expectedRevision":3,"expectedReorderRevision":7,
+                    }))
+                    .unwrap()
+                    .into(),
+                ),
                 Default::default(),
             ))
             .unwrap();
@@ -314,13 +316,13 @@ mod tests {
             let url = url::Url::parse("http://local/api/v1/chats/queue/entries/steer").unwrap();
             let request = http::Request::post(url.as_str())
                 .header(http::header::CONTENT_TYPE, "application/json")
-                .body(RequestBody::buffered(
+                .body(RequestBody::new(http_body_util::Full::new(
                     serde_json::to_vec(&json!({"chatId":CHAT,"entryId":"entry-head",
                         "transcriptViewId":"view-current","clientRequestId":"request-finalization",
                         "expectedRevision":3,"expectedReorderRevision":7,
                     }))
                     .unwrap()
-                    .into(),
+                    .into()),
                     Default::default(),
                 ))
                 .unwrap();
@@ -380,8 +382,8 @@ mod tests {
             let url = url::Url::parse("http://local/api/v1/chats/queue/entries/steer").unwrap();
             let request = http::Request::post(url.as_str())
                 .header(http::header::CONTENT_TYPE, "application/json")
-                .body(RequestBody::buffered(
-                    serde_json::to_vec(&body).unwrap().into(),
+                .body(RequestBody::new(
+                    http_body_util::Full::new(serde_json::to_vec(&body).unwrap().into()),
                     Default::default(),
                 ))
                 .unwrap();

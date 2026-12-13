@@ -21,8 +21,8 @@ async fn post(routes: &RouteMap<Route>, path: &str, executor: &str) -> (StatusCo
     let url = Url::parse(&format!("http://localhost{path}?executorId={executor}")).unwrap();
     let request = Request::post(url.as_str())
         .header(http::header::CONTENT_TYPE, "application/json")
-        .body(RequestBody::buffered(
-            bytes::Bytes::from_static(br#"{"synthetic":true}"#),
+        .body(RequestBody::new(
+            http_body_util::Full::new(bytes::Bytes::from_static(br#"{"synthetic":true}"#)),
             Default::default(),
         ))
         .unwrap();

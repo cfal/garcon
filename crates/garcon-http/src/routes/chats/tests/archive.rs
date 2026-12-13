@@ -98,7 +98,10 @@ impl Fixture {
             .method(&method)
             .uri(url.as_str())
             .header(http::header::CONTENT_TYPE, "application/json")
-            .body(RequestBody::buffered(body.into(), Default::default()))
+            .body(RequestBody::new(
+                http_body_util::Full::new(body.into()),
+                Default::default(),
+            ))
             .unwrap();
         let reply = invoke_raw_route(
             &self.routes[path][&method],

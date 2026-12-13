@@ -340,8 +340,8 @@ mod tests {
         let path = "/api/v1/chats";
         let url = url::Url::parse(&format!("http://localhost{path}")).unwrap();
         let request = http::Request::get(url.as_str())
-            .body(RequestBody::buffered(
-                Default::default(),
+            .body(RequestBody::new(
+                http_body_util::Full::new(Default::default()),
                 Default::default(),
             ))
             .unwrap();

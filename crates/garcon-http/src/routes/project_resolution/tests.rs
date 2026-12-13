@@ -73,7 +73,10 @@ async fn exchange(route: &Route, query: &str, signal: CancellationToken) -> Resp
     let request = Request::builder()
         .method(Method::GET)
         .uri(url.as_str())
-        .body(RequestBody::buffered(Default::default(), signal))
+        .body(RequestBody::new(
+            http_body_util::Full::new(Default::default()),
+            signal,
+        ))
         .unwrap();
     invoke_raw_route(
         route,

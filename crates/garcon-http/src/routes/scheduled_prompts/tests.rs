@@ -331,7 +331,10 @@ async fn exchange(
         None => Bytes::new(),
     };
     let request = builder
-        .body(RequestBody::buffered(bytes, CancellationToken::new()))
+        .body(RequestBody::new(
+            http_body_util::Full::new(bytes),
+            CancellationToken::new(),
+        ))
         .unwrap();
     let url = request_url(&request).unwrap();
     crate::http_route::invoke_raw_route(
@@ -484,8 +487,10 @@ async fn refuses_schedule_in_bodies_that_are_not_objects_before_the_scheduler() 
     for body in [Value::Null, json!(["10m"]), json!(7)] {
         let request = Request::post("/api/v1/scheduled-prompts/in")
             .header("content-type", "application/json")
-            .body(RequestBody::buffered(
-                Bytes::from(garcon_js::json::stringify(&body).into_bytes()),
+            .body(RequestBody::new(
+                http_body_util::Full::new(Bytes::from(
+                    garcon_js::json::stringify(&body).into_bytes(),
+                )),
                 CancellationToken::new(),
             ))
             .unwrap();
@@ -637,8 +642,8 @@ fn create_request(routes: &RouteMap<Route>, body: &Value) -> RouteFuture<'static
         .uri("/api/v1/scheduled-prompts")
         .header("host", "localhost")
         .header("content-type", "application/json")
-        .body(RequestBody::buffered(
-            Bytes::from(garcon_js::json::stringify(body).into_bytes()),
+        .body(RequestBody::new(
+            http_body_util::Full::new(Bytes::from(garcon_js::json::stringify(body).into_bytes())),
             CancellationToken::new(),
         ))
         .unwrap();

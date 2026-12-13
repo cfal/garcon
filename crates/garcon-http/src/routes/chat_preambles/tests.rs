@@ -126,7 +126,10 @@ fn buffered(body: Vec<u8>) -> HttpRequest {
     http::Request::builder()
         .method("PUT")
         .uri("/api/v1/chats/preambles")
-        .body(RequestBody::buffered(body.into(), CancellationToken::new()))
+        .body(RequestBody::new(
+            http_body_util::Full::new(body.into()),
+            CancellationToken::new(),
+        ))
         .unwrap()
 }
 

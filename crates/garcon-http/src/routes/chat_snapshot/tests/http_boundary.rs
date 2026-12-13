@@ -207,8 +207,8 @@ impl Fixture {
     async fn get(&self, query: &str) -> (StatusCode, Value) {
         let url = Url::parse(&format!("http://localhost{PATH}?{query}")).unwrap();
         let request = Request::get(url.as_str())
-            .body(RequestBody::buffered(
-                Default::default(),
+            .body(RequestBody::new(
+                http_body_util::Full::new(Default::default()),
                 CancellationToken::new(),
             ))
             .unwrap();

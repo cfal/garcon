@@ -297,8 +297,8 @@ async fn exchange(
         request = request.header("content-type", "application/json");
     }
     let request = request
-        .body(RequestBody::buffered(
-            Bytes::from(body),
+        .body(RequestBody::new(
+            http_body_util::Full::new(Bytes::from(body)),
             CancellationToken::new(),
         ))
         .unwrap();

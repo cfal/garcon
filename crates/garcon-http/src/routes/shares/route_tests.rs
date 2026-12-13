@@ -201,7 +201,10 @@ impl Fixture {
             .method(method)
             .header(CONTENT_TYPE, "application/json")
             .header("accept", "text/html")
-            .body(RequestBody::buffered(body.into(), Default::default()))
+            .body(RequestBody::new(
+                http_body_util::Full::new(body.into()),
+                Default::default(),
+            ))
             .unwrap();
         (request, url)
     }
@@ -338,7 +341,9 @@ async fn rejects_a_null_body_as_nonretryable_validation() {
         .run_until(async {
             let f = Fixture::start(AdoptionMode::Current).await;
             let (request, url) = Fixture::build_request(SHARE_PATH, Method::POST);
-            let request = request.map(|_| RequestBody::buffered("null".into(), Default::default()));
+            let request = request.map(|_| {
+                RequestBody::new(http_body_util::Full::new("null".into()), Default::default())
+            });
             let response = invoke_raw_route(
                 &f.routes[SHARE_PATH][&Method::POST],
                 request,
@@ -380,8 +385,8 @@ async fn shared_html_uses_the_request_origin_without_a_public_url() {
                 let request = Request::get(target.as_str())
                     .header(http::header::HOST, "header.example")
                     .header(http::header::ACCEPT, "text/html")
-                    .body(RequestBody::buffered(
-                        Default::default(),
+                    .body(RequestBody::new(
+                        http_body_util::Full::new(Default::default()),
                         Default::default(),
                     ))
                     .unwrap();
