@@ -9,7 +9,6 @@ use garcon_base::reference_retention::{ReferenceLease, ReferenceWrites, RetainRe
 use garcon_contract::workflows::{WorkflowRunOrigin, WorkflowRunOriginKind};
 use garcon_js::{Clock, clock::to_iso_string};
 use rusqlite::Connection;
-use tokio::sync::oneshot;
 use tokio_util::{sync::CancellationToken, task::TaskTracker};
 
 use crate::private_sqlite::worker::{Class, Worker};
@@ -747,9 +746,15 @@ impl WorkflowJournal {
                 })?);
             }
         }
-        leases.push(self.pending.executors.retain(retained.executors));
-        leases.push(self.pending.api_providers.retain(retained.api_providers));
-        leases.push(self.pending.chats.retain(retained.chats));
+        for (ids, pending) in [
+            (retained.executors, &self.pending.executors),
+            (retained.api_providers, &self.pending.api_providers),
+            (retained.chats, &self.pending.chats),
+        ] {
+            if !ids.is_empty() {
+                leases.push(pending.retain(ids));
+            }
+        }
         Ok(leases)
     }
 
@@ -800,16 +805,19 @@ impl WorkflowJournal {
         let reply = permit
             .submit(move |store| job(store, &now), None::<()>)
             .map_err(|_| WorkflowStoreError::unavailable())?;
-        let (deliver, delivered) = oneshot::channel();
-        self.completions.spawn_local(async move {
-            let outcome = reply.await;
-            drop(leases);
-            let _ = deliver.send(outcome);
-        });
-        delivered
-            .await
-            .map_err(|_| WorkflowStoreError::unavailable())?
-            .map_err(|_| WorkflowStoreError::unavailable())?
+        let outcome = if leases.is_empty() {
+            reply.await
+        } else {
+            self.completions
+                .spawn_local(async move {
+                    let outcome = reply.await;
+                    drop(leases);
+                    outcome
+                })
+                .await
+                .map_err(|_| WorkflowStoreError::unavailable())?
+        };
+        outcome.map_err(|_| WorkflowStoreError::unavailable())?
     }
 }
 

@@ -2079,6 +2079,65 @@ fn a_refused_external_reference_does_not_start_the_run() {
 }
 
 #[test]
+fn a_dropped_publish_caller_still_commits_and_invalidates_before_close() {
+    let workspace = tempfile::tempdir().unwrap();
+    let (release, gate) = mpsc::channel::<()>();
+    let gate = Mutex::new(gate);
+    let (signal_entered, entered) = tokio::sync::oneshot::channel();
+    let signal_entered = Mutex::new(Some(signal_entered));
+    let harness = Harness::try_open(
+        workspace.path(),
+        WorkflowStoreOptions {
+            before_commit: Some(Box::new(move || {
+                let signal = signal_entered.lock().unwrap().take().unwrap();
+                signal.send(()).unwrap();
+                gate.lock()
+                    .unwrap()
+                    .recv_timeout(Duration::from_secs(30))
+                    .unwrap();
+                Ok(())
+            })),
+            ..WorkflowStoreOptions::default()
+        },
+        None,
+    )
+    .unwrap();
+    let next_revision = harness.journal.revision() + 1;
+    let invalidated = Rc::new(Cell::new(None));
+    assert!(harness.journal.bind_invalidation(Rc::new({
+        let invalidated = invalidated.clone();
+        move |revision| invalidated.set(Some(revision))
+    })));
+    harness.block(async {
+        let publish = harness.journal.publish(PublishRequest {
+            receipt: receipt("publish"),
+            definition_id: "review".into(),
+            name: "Synthetic".into(),
+            expected_head: None,
+            bundle: bundle("return 1"),
+        });
+        tokio::pin!(publish);
+        tokio::select! {
+            biased;
+            _ = &mut publish => panic!("the commit is gated"),
+            reached = tokio::time::timeout(Duration::from_secs(30), entered) => {
+                reached.unwrap().unwrap();
+            }
+        }
+    });
+    assert_eq!(invalidated.get(), None);
+    release.send(()).unwrap();
+    harness.close();
+    assert_eq!(invalidated.get(), Some(next_revision));
+
+    let reopened = Harness::open(workspace.path());
+    let definitions = reopened.block(reopened.journal.definitions(None)).unwrap();
+    assert_eq!(definitions.items.len(), 1);
+    assert_eq!(definitions.items[0].head_revision, 1);
+    reopened.close();
+}
+
+#[test]
 fn a_dropped_caller_keeps_reference_holds_until_the_commit_is_published() {
     let workspace = tempfile::tempdir().unwrap();
     let armed = Arc::new(AtomicBool::new(false));
