@@ -20,6 +20,7 @@ use crate::{
     asset_cache::CachedAsset,
     file_response::FileResponseBody,
     listener::{HttpRequest, log_route_panic},
+    route_request::{ForwardedCall, RouteRequest},
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -209,8 +210,16 @@ pub type RouteResponse = Response<Option<Bytes>>;
 pub type RouteResult = Result<RouteResponse, Box<dyn Error>>;
 pub type FileRouteResult = Result<Response<RouteBody>, Box<dyn Error>>;
 pub type RouteFuture<'a, Output> = Pin<Box<dyn Future<Output = Output> + 'a>>;
-pub type RouteHandler =
+type HttpRouteHandler =
     Rc<dyn Fn(HttpRequest, Url, HttpRouteContext) -> RouteFuture<'static, FileRouteResult>>;
+type SharedRouteHandler =
+    Rc<dyn Fn(RouteRequest, HttpRouteContext) -> RouteFuture<'static, RouteResult>>;
+
+#[derive(Clone)]
+enum RouteHandler {
+    Http(HttpRouteHandler),
+    Shared(SharedRouteHandler),
+}
 
 pub enum RouteBody {
     Buffered(Option<Bytes>),
@@ -229,23 +238,83 @@ pub struct RouteMetadata {
 #[derive(Clone)]
 pub struct Route {
     pub metadata: RouteMetadata,
-    pub handler: RouteHandler,
+    handler: RouteHandler,
+}
+
+pub(crate) enum ForwardedDispatch {
+    Shared(RouteFuture<'static, RouteResult>),
+    Http(ForwardedCall, Box<HttpRouteContext>),
 }
 
 impl Route {
+    pub fn handle(
+        &self,
+        request: HttpRequest,
+        url: Url,
+        context: HttpRouteContext,
+    ) -> RouteFuture<'static, FileRouteResult> {
+        match &self.handler {
+            RouteHandler::Http(handler) => handler(request, url, context),
+            RouteHandler::Shared(handler) => {
+                let reply = handler(RouteRequest::http(request, url), context);
+                Box::pin(async move { reply.await.map(|reply| reply.map(RouteBody::Buffered)) })
+            }
+        }
+    }
+
+    pub(crate) fn handle_forwarded(
+        &self,
+        call: ForwardedCall,
+        context: HttpRouteContext,
+    ) -> ForwardedDispatch {
+        match &self.handler {
+            RouteHandler::Shared(handler) => {
+                ForwardedDispatch::Shared(handler(RouteRequest::forwarded(call), context))
+            }
+            RouteHandler::Http(_) => ForwardedDispatch::Http(call, Box::new(context)),
+        }
+    }
+
     pub fn workspace_mutation(mut self) -> Self {
         self.metadata.workspace_mutation = true;
-        let handler = self.handler;
-        self.handler = Rc::new(move |mut request, url, context| {
-            if let Some(fence) = &context.workspace_writes {
-                if let Err(error) = fence.check() {
-                    return Box::pin(async move { Err(error.into()) });
-                }
-                request.extensions_mut().insert(fence.clone());
+        self.handler = match self.handler {
+            RouteHandler::Http(handler) => {
+                RouteHandler::Http(Rc::new(move |mut request, url, context| {
+                    match admitted_writes(&context) {
+                        Err(error) => return Box::pin(async move { Err(error.into()) }),
+                        Ok(Some(fence)) => {
+                            request.extensions_mut().insert(fence);
+                        }
+                        Ok(None) => {}
+                    }
+                    handler(request, url, context)
+                }))
             }
-            handler(request, url, context)
-        });
+            RouteHandler::Shared(handler) => {
+                RouteHandler::Shared(Rc::new(move |request, context| {
+                    let request = match admitted_writes(&context) {
+                        Err(error) => return Box::pin(async move { Err(error.into()) }),
+                        Ok(Some(fence)) => request.with_workspace_writes(fence),
+                        Ok(None) => request,
+                    };
+                    handler(request, context)
+                }))
+            }
+        };
         self
+    }
+
+    pub fn shared<F, R>(metadata: RouteMetadata, handler: F) -> Self
+    where
+        F: Fn(RouteRequest, HttpRouteContext) -> R + 'static,
+        R: Future<Output = RouteResult> + 'static,
+    {
+        Self {
+            metadata,
+            handler: RouteHandler::Shared(Rc::new(move |request, context| {
+                Box::pin(handler(request, context))
+            })),
+        }
     }
 
     pub fn new<F, R>(metadata: RouteMetadata, handler: F) -> Self
@@ -266,9 +335,19 @@ impl Route {
     {
         Self {
             metadata,
-            handler: Rc::new(move |request, url, context| Box::pin(handler(request, url, context))),
+            handler: RouteHandler::Http(Rc::new(move |request, url, context| {
+                Box::pin(handler(request, url, context))
+            })),
         }
     }
+}
+
+fn admitted_writes(context: &HttpRouteContext) -> Result<Option<WorkspaceWriteFence>, DomainError> {
+    context
+        .workspace_writes
+        .as_ref()
+        .map(|fence| fence.check().map(|()| fence.clone()))
+        .transpose()
 }
 
 pub trait AuthenticateHttpRequest {
@@ -459,7 +538,7 @@ mod tests {
                     Default::default(),
                 ))
                 .unwrap();
-            let mut reply = (route.handler)(
+            let mut reply = route.handle(
                 request,
                 url,
                 context.with_workspace_writes(Some(writes.clone())),
@@ -472,6 +551,104 @@ mod tests {
                 ErrorCode::SERVER_SHUTTING_DOWN,
             );
             assert!(!mutated.get());
+        }
+        let writes = WorkspaceWriteFence::default();
+        let mutated = Rc::new(Cell::new(false));
+        let route = shared_body_mutation(Rc::default(), mutated.clone());
+        let ForwardedDispatch::Shared(mut reply) = route.handle_forwarded(
+            forwarded_call(),
+            HttpRouteContext::delegated("executor-fixture".into(), peer, || Ok(()))
+                .with_workspace_writes(Some(writes.clone())),
+        ) else {
+            panic!("a shared route answers forwarded calls itself");
+        };
+        assert!(futures::poll!(&mut reply).is_pending());
+        writes.close();
+        let error = reply
+            .await
+            .expect_err("late forwarded write must be refused");
+        assert_eq!(
+            error.downcast_ref::<DomainError>().unwrap().code,
+            ErrorCode::SERVER_SHUTTING_DOWN,
+        );
+        assert!(!mutated.get());
+    }
+
+    fn forwarded_call() -> ForwardedCall {
+        ForwardedCall {
+            path: "/api/v1/synthetic".into(),
+            query: Vec::new(),
+            body: garcon_js::json::Opaque::from_value(serde_json::json!({})),
+            signal: Default::default(),
+        }
+    }
+
+    fn shared_body_mutation(started: Rc<Cell<bool>>, mutated: Rc<Cell<bool>>) -> Route {
+        Route::shared(Default::default(), move |mut request, _| {
+            let (started, mutated) = (started.clone(), mutated.clone());
+            async move {
+                started.set(true);
+                request.read_json_body().await?;
+                mutated.set(true);
+                Ok(Response::new(None))
+            }
+        })
+        .workspace_mutation()
+    }
+
+    #[tokio::test]
+    async fn shared_workspace_mutations_check_the_fence_before_the_handler_and_after_the_read() {
+        let peer = SocketAddr::from(([127, 0, 0, 1], 0));
+        let url = Url::parse("http://localhost/api/v1/synthetic").unwrap();
+        for closed_before_dispatch in [true, false] {
+            for forwarded in [false, true] {
+                let leg = format!("forwarded {forwarded}, closed early {closed_before_dispatch}");
+                let writes = WorkspaceWriteFence::default();
+                let started = Rc::new(Cell::new(false));
+                let mutated = Rc::new(Cell::new(false));
+                let route = shared_body_mutation(started.clone(), mutated.clone());
+                if closed_before_dispatch {
+                    writes.close();
+                }
+                let mut reply: RouteFuture<'static, Result<(), Box<dyn Error>>> = if forwarded {
+                    let context =
+                        HttpRouteContext::delegated("executor-fixture".into(), peer, || Ok(()))
+                            .with_workspace_writes(Some(writes.clone()));
+                    let ForwardedDispatch::Shared(reply) =
+                        route.handle_forwarded(forwarded_call(), context)
+                    else {
+                        panic!("a shared route answers forwarded calls itself");
+                    };
+                    Box::pin(async move { reply.await.map(|_| ()) })
+                } else {
+                    let request = http::Request::post(url.as_str())
+                        .header(http::header::CONTENT_TYPE, "application/json")
+                        .body(crate::listener::RequestBody::new(
+                            crate::test_bodies::LateBody::new(Bytes::from_static(b"{}")),
+                            Default::default(),
+                        ))
+                        .unwrap();
+                    let context = HttpRouteContext::new(Some(ServerPrincipal::Local), peer)
+                        .with_workspace_writes(Some(writes.clone()));
+                    let reply = route.handle(request, url.clone(), context);
+                    Box::pin(async move { reply.await.map(|_| ()) })
+                };
+                if !closed_before_dispatch {
+                    assert!(futures::poll!(&mut reply).is_pending(), "{leg}");
+                    assert!(started.get(), "{leg}");
+                    writes.close();
+                }
+                let error = reply
+                    .await
+                    .expect_err("a closed fence must refuse the write");
+                assert_eq!(
+                    error.downcast_ref::<DomainError>().unwrap().code,
+                    ErrorCode::SERVER_SHUTTING_DOWN,
+                    "{leg}"
+                );
+                assert_eq!(started.get(), !closed_before_dispatch, "{leg}");
+                assert!(!mutated.get(), "{leg}");
+            }
         }
     }
 

@@ -24,7 +24,8 @@ use super::file_response::buffered_body;
 use super::http_request::{InvalidRequestUrl, request_url};
 use super::http_route_types::{
     AuthenticateHttpRequest, FileRouteResult, HttpRouteContext, LoggedRouteFailure, Route,
-    RouteBody, RouteMetadata, RouteResponse, RouteResult, ServerPrincipal, WorkspaceWriteFence,
+    RouteBody, RouteFuture, RouteMetadata, RouteResponse, RouteResult, ServerPrincipal,
+    WorkspaceWriteFence,
 };
 use super::listener::{HttpRequest, HttpResponse};
 use super::route_error::{
@@ -324,10 +325,17 @@ pub(crate) async fn invoke_raw_route(
     url: Url,
     context: HttpRouteContext,
 ) -> FileRouteResult {
-    match (route.handler)(request, url, context).await {
+    match route.handle(request, url, context).await {
         Err(error) => RouteError::from(error)
             .into_response()
             .map(|response| response.map(RouteBody::Buffered)),
+        reply => reply,
+    }
+}
+
+pub(crate) async fn invoke_shared_route(reply: RouteFuture<'static, RouteResult>) -> RouteResult {
+    match reply.await {
+        Err(error) => RouteError::from(error).into_response(),
         reply => reply,
     }
 }
@@ -395,12 +403,82 @@ mod wrapper_tests;
 #[cfg(test)]
 mod tests {
     use garcon_base::event_loop_stalls::EventLoopStallOptions;
+    use garcon_execution::execution_errors::server_shutting_down_error;
     use http::Request;
     use tokio::sync::oneshot;
     use tokio_util::sync::CancellationToken;
 
     use super::*;
-    use crate::{http_route_types::RouteFuture, listener::RequestBody};
+    use crate::{
+        http_route_types::ForwardedDispatch, json_route::deserialize_request,
+        listener::RequestBody, route_request::ForwardedCall,
+    };
+
+    fn route_errors() -> [fn() -> Box<dyn Error>; 5] {
+        [
+            || server_shutting_down_error().into(),
+            || MalformedJsonError::Syntax.into(),
+            || MalformedJsonError::LoneSurrogate.into(),
+            || {
+                deserialize_request::<u8>(
+                    &serde_json::json!("fixture"),
+                    ErrorCode::VALIDATION_FAILED.as_str(),
+                )
+                .unwrap_err()
+                .into()
+            },
+            || std::io::Error::other("unmapped fixture failure").into(),
+        ]
+    }
+
+    #[tokio::test]
+    async fn invoke_shared_route_maps_errors_like_invoke_raw_route() {
+        let peer = SocketAddr::from(([127, 0, 0, 1], 0));
+        for error in route_errors() {
+            let http = Route::new(RouteMetadata::default(), move |_, _, _| async move {
+                Err::<RouteResponse, _>(error())
+            });
+            let shared = Route::shared(RouteMetadata::default(), move |_, _| async move {
+                Err::<RouteResponse, _>(error())
+            });
+            let mut direct = Vec::new();
+            for route in [&http, &shared] {
+                let url = Url::parse("http://localhost/api/v1/synthetic").unwrap();
+                let request = Request::post(url.as_str())
+                    .body(RequestBody::new(
+                        http_body_util::Full::new(Bytes::new()),
+                        CancellationToken::new(),
+                    ))
+                    .unwrap();
+                let reply =
+                    invoke_raw_route(route, request, url, HttpRouteContext::new(None, peer))
+                        .await
+                        .map(|reply| match reply.into_parts() {
+                            (parts, RouteBody::Buffered(body)) => (parts.status, body),
+                            _ => panic!("an error reply is buffered"),
+                        })
+                        .map_err(|error| error.to_string());
+                direct.push(reply);
+            }
+            let ForwardedDispatch::Shared(reply) = shared.handle_forwarded(
+                ForwardedCall {
+                    path: "/api/v1/synthetic".into(),
+                    query: Vec::new(),
+                    body: garcon_js::json::Opaque::default(),
+                    signal: CancellationToken::new(),
+                },
+                HttpRouteContext::delegated("executor-fixture".into(), peer, || Ok(())),
+            ) else {
+                panic!("a shared route answers forwarded calls itself");
+            };
+            let forwarded = invoke_shared_route(reply)
+                .await
+                .map(|reply| (reply.status(), reply.into_body()))
+                .map_err(|error| error.to_string());
+            assert_eq!(direct[0], direct[1], "{forwarded:?}");
+            assert_eq!(direct[0], forwarded);
+        }
+    }
 
     struct NoAuthentication;
 

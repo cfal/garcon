@@ -224,7 +224,7 @@ async fn forwarded_receipts_fit_escaped_output_without_losing_success() {
         turns.push((format!("{PATH}?chatId={CHAT}&turnId={turn}"), text));
     }
     let routes = create_agent_turn_receipt_routes(ledger);
-    let direct = &routes[PATH][&Method::GET].handler;
+    let direct = &routes[PATH][&Method::GET];
     let adapter = HttpControllerCliRoutes::new(&routes);
     remote_faults::in_both_directions_with_reverse_requests(
         bind_dispatcher(Rc::new(adapter)),
@@ -244,7 +244,7 @@ async fn forwarded_receipts_fit_escaped_output_without_losing_success() {
                 let url = url::Url::parse(&format!("http://localhost{path}")).unwrap();
                 let request = Request::get(url.as_str())
                     .body(RequestBody::new(String::new(), Default::default())).unwrap();
-                let direct = direct(
+                let direct = direct.handle(
                     request, url,
                     HttpRouteContext::new(None, ([127, 0, 0, 1], 0).into()),
                 ).await.unwrap();

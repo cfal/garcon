@@ -907,7 +907,7 @@ async fn serve_request(
     if url.path() == "/health" {
         return Ok(response(200, "ok"));
     }
-    let Some(Route { handler, .. }) = routes
+    let Some(route) = routes
         .get(url.path())
         .and_then(|methods| {
             methods
@@ -919,7 +919,8 @@ async fn serve_request(
         return Ok(response(404, "missing"));
     };
     let context = HttpRouteContext::new(Some(ServerPrincipal::Local), peer);
-    Ok(handler(request, url, context)
+    Ok(route
+        .handle(request, url, context)
         .await?
         .map(|body| match body {
             RouteBody::Buffered(bytes) => buffered_body(bytes.unwrap_or_default()),

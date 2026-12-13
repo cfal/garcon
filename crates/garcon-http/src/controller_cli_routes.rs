@@ -33,10 +33,13 @@ use url::Url;
 
 use crate::{
     compose_routes::RouteMap,
-    http_route::{into_http, invoke_raw_route, unhandled_route_error},
-    http_route_types::{HttpRouteContext, Route, RouteBody, RouteResponse, WorkspaceWriteFence},
+    http_route::{into_http, invoke_raw_route, invoke_shared_route, unhandled_route_error},
+    http_route_types::{
+        ForwardedDispatch, HttpRouteContext, Route, RouteBody, RouteResponse, WorkspaceWriteFence,
+    },
     listener::{HttpRequest, HttpResponse, RequestBody},
     route_error::internal_server_error,
+    route_request::ForwardedCall,
 };
 
 pub struct HttpControllerCliRoutes {
@@ -120,27 +123,47 @@ impl HttpControllerCliRoutes {
         else {
             return Ok(None);
         };
+        let path = match &request.executor_id {
+            Some(id) => template.replace(":executorId", id),
+            None => template.to_owned(),
+        };
+        let call = ForwardedCall {
+            path,
+            query: request.query,
+            body: request.body,
+            signal,
+        };
+        match route.handle_forwarded(call, context) {
+            ForwardedDispatch::Shared(reply) => invoke_shared_route(reply).await.map(Some),
+            ForwardedDispatch::Http(call, context) => {
+                Self::dispatch_synthetic(route, method, call, *context).await
+            }
+        }
+    }
+
+    async fn dispatch_synthetic(
+        route: &Route,
+        method: Method,
+        call: ForwardedCall,
+        context: HttpRouteContext,
+    ) -> Result<Option<RouteResponse>, Box<dyn Error>> {
         let mut url = Url::parse("http://controller.invalid")?;
-        if let Some(id) = &request.executor_id {
-            url.set_path(&template.replace(":executorId", id));
-        } else {
-            url.set_path(template);
-        }
-        if !request.query.is_empty() {
+        url.set_path(&call.path);
+        if !call.query.is_empty() {
             url.query_pairs_mut()
-                .extend_pairs(request.query.iter().map(|[name, value]| (name, value)));
+                .extend_pairs(call.query.iter().map(|[name, value]| (name, value)));
         }
-        let body = if request.body.is_null() {
+        let body = if call.body.is_null() {
             Bytes::new()
         } else {
-            Bytes::from(garcon_js::json::to_vec(&request.body)?)
+            Bytes::from(garcon_js::json::to_vec(&call.body)?)
         };
         let http = Request::builder()
             .method(method)
             .uri(url.as_str())
             .header(ACCEPT, "application/json")
             .header(CONTENT_TYPE, "application/json")
-            .body(RequestBody::new(DeferredBody::new(body), signal))?;
+            .body(RequestBody::new(DeferredBody::new(body), call.signal))?;
         let (parts, body) = invoke_raw_route(route, http, url, context)
             .await?
             .into_parts();
@@ -233,7 +256,10 @@ impl ControllerCliRoutes for HttpControllerCliRoutes {
 mod tests {
     use super::*;
 
-    use std::{cell::Cell, rc::Rc};
+    use std::{
+        cell::{Cell, RefCell},
+        rc::Rc,
+    };
 
     use garcon_base::http_body::MalformedJsonError;
     use garcon_js::{SystemClock, json};
@@ -241,14 +267,14 @@ mod tests {
     use garcon_stores::tickets::{service::TicketServiceOptions, setup::initialize_tickets};
     use http::{
         StatusCode,
-        header::{AUTHORIZATION, HOST},
+        header::{AUTHORIZATION, HOST, IF_NONE_MATCH},
     };
     use serde_json::{Value, json};
 
     use crate::{
         http_route_types::{RouteMetadata, ServerPrincipal},
         json_route::read_json_body,
-        routes::tickets::create_ticket_routes,
+        routes::{session_name::create_session_name_routes, tickets::create_ticket_routes},
     };
 
     const ORIGIN: &str = "11111111-1111-4111-8111-111111111111";
@@ -454,6 +480,65 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn forwarded_bodies_nested_beyond_the_json_depth_limit_are_refused_like_direct_ones() {
+        tokio::task::LocalSet::new()
+            .run_until(async {
+                const PATH: &str = "/api/v1/app/session-name";
+                let root = tempfile::tempdir().unwrap();
+                let registry = garcon_chats::store::ChatRegistry::open(root.path())
+                    .await
+                    .unwrap();
+                let settings = garcon_stores::settings::SettingsStore::open(
+                    root.path().to_str().unwrap(),
+                    Default::default(),
+                )
+                .await
+                .unwrap();
+                let routes = create_session_name_routes(&settings, registry);
+                let router = HttpControllerCliRoutes::new(&routes);
+                for depth in [json::MAX_JSON_DEPTH, json::MAX_JSON_DEPTH + 1] {
+                    let title = format!("{}{}", "[".repeat(depth - 1), "]".repeat(depth - 1));
+                    let body = format!(r#"{{"chatId":"1785337200123456","title":{title}}}"#);
+                    let frame = format!(
+                        r#"{{"type":"request","id":"call-1","seq":1,"integrationId":"","method":"controllerCli.request","request":{{"expectedServerInstanceId":"fixture","http":{{"operation":"PUT {PATH}","query":[],"body":{body}}}}}}}"#
+                    );
+                    let frame: json::Opaque = json::from_str_in_transcript_envelope(&frame).unwrap();
+                    let forwarded = parse_controller_cli_request(&frame["request"]).unwrap().http;
+                    let forwarded = router
+                        .dispatch(forwarded, context(), CancellationToken::new())
+                        .await
+                        .unwrap()
+                        .unwrap();
+                    let url = Url::parse(&format!("http://localhost{PATH}")).unwrap();
+                    let direct = Request::put(url.as_str())
+                        .header(CONTENT_TYPE, "application/json")
+                        .body(RequestBody::new(Full::new(Bytes::from(body)), Default::default()))
+                        .unwrap();
+                    let context = HttpRouteContext::new(None, SocketAddr::from(([127, 0, 0, 1], 0)));
+                    let (parts, RouteBody::Buffered(direct_body)) =
+                        invoke_raw_route(&routes[PATH][&Method::PUT], direct, url, context)
+                            .await
+                            .unwrap()
+                            .into_parts()
+                    else {
+                        panic!("expected a buffered direct reply");
+                    };
+                    assert_eq!(forwarded.status(), StatusCode::BAD_REQUEST, "depth {depth}");
+                    assert_eq!(forwarded.status(), parts.status, "depth {depth}");
+                    assert_eq!(forwarded.body(), &direct_body, "depth {depth}");
+                    let refusal: Value =
+                        json::from_slice(forwarded.body().as_deref().unwrap()).unwrap();
+                    assert_eq!(
+                        refusal["error"] == "Malformed JSON",
+                        depth > json::MAX_JSON_DEPTH,
+                        "depth {depth}: {refusal}"
+                    );
+                }
+            })
+            .await;
+    }
+
+    #[tokio::test]
     async fn delegated_body_is_read_in_a_later_microtask() {
         let reads = Rc::new(Cell::new(0));
         let route = Route::new(RouteMetadata::default(), {
@@ -490,5 +575,193 @@ mod tests {
         );
         assert!(dispatch.await.unwrap().is_some());
         assert_eq!(reads.get(), 1);
+    }
+
+    #[tokio::test]
+    async fn forwarded_body_reads_yield_once_like_the_deferred_body() {
+        let reads = Rc::new(Cell::new(0));
+        let synthetic = Route::new(RouteMetadata::default(), {
+            let reads = reads.clone();
+            move |request, _, _| {
+                let reads = reads.clone();
+                async move {
+                    let body = read_json_body(request).await?;
+                    assert_eq!(body["a"], "one");
+                    reads.set(reads.get() + 1);
+                    Ok::<_, Box<dyn Error>>(http::Response::new(Some(Bytes::from_static(b"{}"))))
+                }
+            }
+        });
+        let shared = Route::shared(RouteMetadata::default(), {
+            let reads = reads.clone();
+            move |mut request, _| {
+                let reads = reads.clone();
+                async move {
+                    let body = request.read_json_body().await?;
+                    assert_eq!(body["a"], "one");
+                    reads.set(reads.get() + 1);
+                    Ok(http::Response::new(Some(Bytes::from_static(b"{}"))))
+                }
+            }
+        });
+        let mut yields = Vec::new();
+        for route in [synthetic, shared] {
+            let router = HttpControllerCliRoutes::new(&RouteMap::from([(
+                "/api/v1/chats/rows".into(),
+                [(Method::POST, route)].into(),
+            )]));
+            let before = reads.get();
+            let mut dispatch = std::pin::pin!(router.dispatch(
+                request(
+                    "POST /api/v1/chats/rows",
+                    json!([]),
+                    json!({"a": "one"}),
+                    None
+                ),
+                context(),
+                CancellationToken::new(),
+            ));
+            let mut pending = 0;
+            let response = loop {
+                match futures::poll!(dispatch.as_mut()) {
+                    Poll::Pending => {
+                        assert_eq!(reads.get(), before, "the handler read the body inline");
+                        pending += 1;
+                    }
+                    Poll::Ready(response) => break response,
+                }
+            };
+            assert!(response.unwrap().is_some());
+            assert_eq!(reads.get(), before + 1);
+            yields.push(pending);
+        }
+        assert_eq!(yields, [1, 1]);
+    }
+
+    #[derive(Debug, PartialEq)]
+    struct RouteInputs {
+        path: String,
+        addressed_path: String,
+        pairs: Vec<(String, String)>,
+        body: Value,
+        cancelled: bool,
+    }
+
+    type ObservedRequest = (
+        RouteInputs,
+        Option<String>,
+        Option<(String, Option<String>)>,
+    );
+
+    #[tokio::test]
+    async fn forwarded_and_http_requests_expose_the_same_route_inputs() {
+        let seen = Rc::new(RefCell::new(Vec::<ObservedRequest>::new()));
+        let probe = || {
+            Route::shared(RouteMetadata::default(), {
+                let seen = seen.clone();
+                move |mut request, _| {
+                    let seen = seen.clone();
+                    async move {
+                        let body = request.read_json_body().await?;
+                        let inputs = RouteInputs {
+                            path: request.path().into(),
+                            addressed_path: request.addressed_path().into(),
+                            pairs: request
+                                .query_pairs()
+                                .map(|(name, value)| (name.into_owned(), value.into_owned()))
+                                .collect(),
+                            body,
+                            cancelled: request.cancellation().is_cancelled(),
+                        };
+                        let origin = request
+                            .public_origin()
+                            .map(|(url, host)| (url.as_str().to_owned(), host));
+                        seen.borrow_mut()
+                            .push((inputs, request.if_none_match(), origin));
+                        Ok(http::Response::new(Some(Bytes::from_static(b"{}"))))
+                    }
+                }
+            })
+        };
+        let router = HttpControllerCliRoutes::new(&RouteMap::from([
+            (
+                "/api/v1/executors/:executorId".into(),
+                [(Method::PATCH, probe())].into(),
+            ),
+            (
+                "/api/v1/executors/:executorId/connection".into(),
+                [(Method::GET, probe())].into(),
+            ),
+            ("/api/v1/chats".into(), [(Method::GET, probe())].into()),
+        ]));
+        let web_origin = Url::parse("http://127.0.0.1:4100").unwrap();
+        let activities = Rc::new(ActivityTracker::new(|| 0.0));
+        let cases = [
+            (
+                "PATCH /api/v1/executors/:executorId",
+                format!("/api/v1/executors/{TARGET}"),
+                json!([]),
+                json!({"label": "fixture", "ratio": 0.1, "nested": {"z": [1, "two", null]}}),
+            ),
+            (
+                "GET /api/v1/executors/:executorId/connection",
+                format!("/api/v1/executors/{TARGET}/connection"),
+                json!([]),
+                Value::Null,
+            ),
+            (
+                "GET /api/v1/chats",
+                "/api/v1/chats?tag=a+b&tag=%2B&q=x%26y%3Dz".into(),
+                json!([["tag", "a b"], ["tag", "+"], ["q", "x&y=z"]]),
+                Value::Null,
+            ),
+        ];
+        for (operation, uri, query, body) in cases {
+            let target = operation.contains(":executorId").then_some(TARGET);
+            let signal = CancellationToken::new();
+            signal.cancel();
+            let forwarded = router
+                .dispatch(
+                    request(operation, query, body.clone(), target),
+                    context(),
+                    signal.clone(),
+                )
+                .await
+                .unwrap()
+                .unwrap();
+            assert_eq!(forwarded.status(), StatusCode::OK, "{operation}");
+            let (method, _) = operation.split_once(' ').unwrap();
+            let bytes = if body.is_null() {
+                Bytes::new()
+            } else {
+                Bytes::from(json::to_vec(&body).unwrap())
+            };
+            let direct = Request::builder()
+                .method(method)
+                .uri(uri.as_str())
+                .header(HOST, "127.0.0.1:4100")
+                .header(IF_NONE_MATCH, "\"probe\"")
+                .header(CONTENT_TYPE, "application/json")
+                .body(RequestBody::new(Full::new(bytes), signal))
+                .unwrap();
+            let route = router.local_route(&direct).unwrap();
+            let direct = router
+                .invoke_local(route, direct, &web_origin, &activities)
+                .await;
+            assert_eq!(direct.status(), StatusCode::OK, "{operation}");
+            let [
+                (forwarded, forwarded_etag, forwarded_origin),
+                (direct, direct_etag, direct_origin),
+            ] = <[_; 2]>::try_from(seen.take()).unwrap();
+            assert_eq!(forwarded, direct, "{operation}");
+            assert_eq!(forwarded_etag, None, "{operation}");
+            assert_eq!(forwarded_origin, None, "{operation}");
+            assert_eq!(direct_etag.as_deref(), Some("\"probe\""), "{operation}");
+            assert_eq!(
+                direct_origin,
+                Some((format!("http://127.0.0.1:4100{uri}"), None)),
+                "{operation}"
+            );
+        }
     }
 }

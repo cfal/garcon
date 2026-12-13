@@ -64,7 +64,7 @@ async fn request(
         .headers_mut()
         .insert("content-type", "application/json".parse().unwrap());
     let route = &routes[path][request.method()];
-    let response = (route.handler)(request, url, context).await.unwrap();
+    let response = route.handle(request, url, context).await.unwrap();
     let status = response.status().as_u16();
     let body = match response.into_body() {
         RouteBody::Buffered(Some(body)) => garcon_js::json::from_slice(&body).unwrap(),
