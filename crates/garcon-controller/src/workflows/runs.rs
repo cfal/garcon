@@ -72,11 +72,7 @@ enum LaunchMode {
 }
 
 pub(crate) struct TriggeredWorkflowStart {
-    pub(crate) definition_id: String,
-    pub(crate) revision: u32,
-    pub(crate) target: WorkflowTarget,
-    pub(crate) inputs: WorkflowData,
-    pub(crate) budget: WorkflowBudget,
+    pub(crate) launch: TriggeredWorkflowPreview,
     pub(crate) preview_digest: String,
     pub(crate) actor: String,
     pub(crate) actor_username: Option<String>,
@@ -369,8 +365,8 @@ impl WorkflowRunService {
             .journal
             .recorded_triggered_start(
                 request.receipt.clone(),
-                request.definition_id.clone(),
-                request.revision,
+                request.launch.definition_id.clone(),
+                request.launch.revision,
                 request.origin.clone(),
             )
             .await
@@ -381,33 +377,19 @@ impl WorkflowRunService {
         if signal.is_cancelled() {
             return Err(conflict("Workflow trigger admission was cancelled.").into());
         }
-        let prepared = self
-            .prepare_start(
-                WorkflowLaunchSource::Published {
-                    definition_id: request.definition_id.clone(),
-                    revision: request.revision,
-                },
-                &request.target,
-                &request.inputs,
-                &workflow_data_digest(&request.inputs),
-                &request.budget,
-                signal,
-            )
-            .await?;
-        self.check_automatic(&prepared, signal)?;
-        if prepared.plan.trigger_preview_digest(
-            &request.definition_id,
-            request.revision,
-            &prepared.bundle_digest,
-            &request.target,
-            &request.budget,
-        )? != request.preview_digest
-        {
+        let (prepared, digest) = self.prepare_automatic(&request.launch, signal).await?;
+        if digest != request.preview_digest {
             return Err(preview_changed().into());
         }
+        let TriggeredWorkflowPreview {
+            target,
+            inputs,
+            budget,
+            ..
+        } = request.launch;
         let ticket_store_id = self.ticket_store_id(prepared.semantics);
         let consent = RunConsent {
-            preview_digest: prepared.plan.preview_digest(&request.budget),
+            preview_digest: prepared.plan.preview_digest(&budget),
             bypass_confirmed: false,
             confirmed_by: request.actor,
             confirmed_username: request.actor_username,
@@ -418,9 +400,9 @@ impl WorkflowRunService {
             .start_triggered_run(
                 prepared.request(
                     request.receipt,
-                    request.target,
-                    request.inputs,
-                    request.budget,
+                    target,
+                    inputs,
+                    budget,
                     consent,
                     ticket_store_id,
                 ),
@@ -453,6 +435,17 @@ impl WorkflowRunService {
         request: TriggeredWorkflowPreview,
         signal: &CancellationToken,
     ) -> ExecutorResult<WorkflowPreviewResponse> {
+        let (prepared, digest) = self.prepare_automatic(&request, signal).await?;
+        Ok(prepared
+            .plan
+            .response(digest, &prepared.bundle_digest, &request.budget))
+    }
+
+    async fn prepare_automatic(
+        &self,
+        request: &TriggeredWorkflowPreview,
+        signal: &CancellationToken,
+    ) -> ExecutorResult<(PreparedStart, String)> {
         let prepared = self
             .prepare_start(
                 WorkflowLaunchSource::Published {
@@ -474,9 +467,7 @@ impl WorkflowRunService {
             &request.target,
             &request.budget,
         )?;
-        Ok(prepared
-            .plan
-            .response(digest, &prepared.bundle_digest, &request.budget))
+        Ok((prepared, digest))
     }
 
     async fn published_revision(

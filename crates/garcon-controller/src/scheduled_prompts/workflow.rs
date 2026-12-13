@@ -124,11 +124,13 @@ impl ScheduledWorkflowDispatch for WorkflowDispatch {
                 TriggeredWorkflowStart {
                     actor: grant.actor,
                     actor_username: grant.username,
-                    definition_id: config.definition_id,
-                    revision: config.revision,
-                    target: config.target,
-                    inputs: config.inputs,
-                    budget: config.budget,
+                    launch: TriggeredWorkflowPreview {
+                        definition_id: config.definition_id,
+                        revision: config.revision,
+                        target: config.target,
+                        inputs: config.inputs,
+                        budget: config.budget,
+                    },
                     preview_digest: grant.plan_digest,
                     origin,
                     receipt,

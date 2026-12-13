@@ -632,11 +632,13 @@ impl ObservePullRequestScan for PullRequestTriggers {
         let start = FiringIdentity::new(&claim, &grant);
         let inputs = pull_request_trigger_inputs(&grant.config, &connection, &claim.event);
         let request = TriggeredWorkflowStart {
-            definition_id: grant.config.definition_id.clone(),
-            revision: grant.config.revision,
-            target: grant.config.target.clone(),
-            inputs,
-            budget: grant.config.budget.clone(),
+            launch: TriggeredWorkflowPreview {
+                definition_id: grant.config.definition_id.clone(),
+                revision: grant.config.revision,
+                target: grant.config.target.clone(),
+                inputs,
+                budget: grant.config.budget.clone(),
+            },
             preview_digest: grant.plan_digest.clone(),
             actor: grant.actor.clone(),
             actor_username: grant.username.clone(),

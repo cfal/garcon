@@ -293,11 +293,10 @@ async fn automatic_v2_is_separately_opted_in_and_receipts_survive_disabling_it()
                 .await
                 .unwrap();
             let start = || TriggeredWorkflowStart {
-                definition_id: "definition-a".into(),
-                revision: 1,
-                target: target(),
-                inputs: inputs("captured sample"),
-                budget: WorkflowBudget { max_launches: 1 },
+                launch: TriggeredWorkflowPreview {
+                    inputs: inputs("captured sample"),
+                    ..preview()
+                },
                 preview_digest: approved.preview_digest.clone(),
                 actor: "browser:local".into(),
                 actor_username: None,
@@ -871,24 +870,21 @@ async fn a_trigger_pins_the_launch_plan_but_journals_the_actual_captured_inputs(
                 )
                 .await
                 .unwrap();
-            let approved = prepared
-                .plan
-                .trigger_preview_digest(
-                    "definition-a",
-                    1,
-                    &prepared.bundle_digest,
-                    &target,
-                    &budget,
-                )
-                .unwrap();
-            let captured = inputs("synthetic captured event");
-            let new = || TriggeredWorkflowStart {
+            let preview = |inputs| TriggeredWorkflowPreview {
                 definition_id: "definition-a".into(),
                 revision: 1,
                 target: target.clone(),
-                inputs: captured.clone(),
+                inputs,
                 budget: budget.clone(),
-                preview_digest: approved.clone(),
+            };
+            let approved = service
+                .preview_triggered(preview(sample), &signal)
+                .await
+                .unwrap();
+            let captured = inputs("synthetic captured event");
+            let new = || TriggeredWorkflowStart {
+                launch: preview(captured.clone()),
+                preview_digest: approved.preview_digest.clone(),
                 actor: "account:synthetic".into(),
                 actor_username: Some("synthetic-user".into()),
                 origin: WorkflowRunOrigin::PullRequest {
@@ -908,9 +904,35 @@ async fn a_trigger_pins_the_launch_plan_but_journals_the_actual_captured_inputs(
             unapproved.actor = "scanner".into();
             unapproved.receipt.actor = unapproved.actor.clone();
             assert!(service.start_triggered(unapproved, &signal).await.is_err());
+
+            let cancelled = CancellationToken::new();
+            cancelled.cancel();
+            let lookups = harness.launch.folder_lookups.borrow().len();
+            let error = service
+                .start_triggered(new(), &cancelled)
+                .await
+                .unwrap_err();
+            assert_eq!(code(error.as_ref()), ErrorCode::WORKFLOW_CONFLICT);
+            assert_eq!(harness.launch.folder_lookups.borrow().len(), lookups);
+
+            let folder = (target.executor_id.clone(), target.project_path.clone());
+            harness
+                .launch
+                .folders
+                .borrow_mut()
+                .insert(folder.clone(), Ok("/projects/replaced".into()));
+            let error = service.start_triggered(new(), &signal).await.unwrap_err();
+            assert_eq!(code(error.as_ref()), ErrorCode::WORKFLOW_PREVIEW_CHANGED);
+            assert_eq!(run_count(service).await, 0);
+            harness.launch.folders.borrow_mut().remove(&folder);
+
             let run = service.start_triggered(new(), &signal).await.unwrap();
             let detail = service.run_detail_record(&run.run_id).await.unwrap();
             assert_eq!(detail.snapshot.inputs, captured);
+            assert_eq!(
+                detail.snapshot.inputs_digest,
+                workflow_data_digest(&captured)
+            );
             assert_eq!(detail.snapshot.consent.confirmed_by, "account:synthetic");
             assert_eq!(
                 detail.snapshot.consent.confirmed_username.as_deref(),
@@ -920,11 +942,17 @@ async fn a_trigger_pins_the_launch_plan_but_journals_the_actual_captured_inputs(
                 detail.snapshot.consent.preview_digest,
                 prepared.plan.preview_digest(&budget)
             );
+            assert_ne!(
+                detail.snapshot.consent.preview_digest,
+                approved.preview_digest
+            );
             assert_eq!(run.origin, new().origin);
 
             signal.cancel();
+            let lookups = harness.launch.folder_lookups.borrow().len();
             let replayed = service.start_triggered(new(), &signal).await.unwrap();
             assert_eq!(replayed.run_id, run.run_id);
+            assert_eq!(harness.launch.folder_lookups.borrow().len(), lookups);
             let mut changed = new();
             changed.actor = "account:other".into();
             assert!(service.start_triggered(changed, &signal).await.is_err());
