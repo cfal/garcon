@@ -165,6 +165,9 @@ impl TranscriptSearchController {
         chat_id: &str,
         key: &LedgerKey,
     ) -> ExecutorResult<Option<TranscriptWatermark>> {
+        let Some(signal) = self.enabled_token() else {
+            return Ok(None);
+        };
         let view = self
             .pace("ledger open", async {
                 let Some(_pin) = self.deps.store.probe_existing_pinned(key).await? else {
@@ -179,15 +182,13 @@ impl TranscriptSearchController {
         let view = match view {
             Some(view) => view,
             None => {
+                if signal.is_cancelled() {
+                    return Ok(None);
+                }
                 self.admissions.borrow_mut().adopting.insert(chat_id.into());
-                let signal = self
-                    .enable_abort
-                    .borrow()
-                    .clone()
-                    .unwrap_or_else(|| self.lifecycle_abort.clone());
                 let adopted = self
                     .pace("adoption", async {
-                        if !self.key_is_current(chat_id, key) {
+                        if !self.key_is_current(chat_id, key) || signal.is_cancelled() {
                             return Ok(None);
                         }
                         self.deps.adoption.ensure(key, &signal).await.map(Some)
