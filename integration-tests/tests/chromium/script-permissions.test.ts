@@ -1,24 +1,25 @@
 import { test } from 'bun:test';
 import { expect } from 'playwright/test';
 import { withChromiumFixture } from '../../support/chromium-fixture.js';
+import { startOpenAiAndObserveStartupPreferences } from '../../support/startup-preferences-barrier.js';
 import type { ChatScriptPolicySnapshot, WorkspaceScriptPolicySnapshot } from '../../../contract/script-permissions.js';
 
+const workspacePolicyPath = '/api/v1/script-permissions/workspace';
+const chatPolicyPath = '/api/v1/chats/script-permissions';
+const chatPolicyUrl = (chatId: string) => `${chatPolicyPath}?${new URLSearchParams({ chatId })}`;
+
 test('script permissions preview without saving and persist only on their owning chat', async () => {
-  await withChromiumFixture('script-permissions', async ({ page, integration, assertNoBrowserErrors }, phase) => {
-    const policyPath = '/api/v1/script-permissions/workspace';
-    const { masterEnabled, scriptPolicyConfigured, ...policy } = await integration.client.get<WorkspaceScriptPolicySnapshot>(policyPath);
-    expect(masterEnabled).toBe(true);
-    expect(scriptPolicyConfigured).toBe(false);
-    expect(policy.scriptsEnabled).toBe(false);
+  await withChromiumFixture('script-permissions', async ({ page, integration, assertNoBrowserErrors, withExpectedConsoleErrors }, phase) => {
+    const { client } = integration;
     const ids = [integration.newChatId(), integration.newChatId()];
     for (const chatId of ids) {
-      const turn = await integration.client.startDirectChat({
+      const turn = await startOpenAiAndObserveStartupPreferences(integration, {
         chatId,
         content: 'Synthetic permission settings conversation',
         projectPath: integration.executionDirs.project,
         agent: integration.directAgents.openAi,
       });
-      await integration.client.waitForTurnTerminal(chatId, turn.turnId);
+      await client.waitForTurnTerminal(chatId, turn.turnId);
     }
 
     await page.setViewportSize({ width: 1680, height: 900 });
@@ -32,7 +33,13 @@ test('script permissions preview without saving and persist only on their owning
 
     await expect(toolbar.getByRole('button', { name: 'Send message', exact: true })).toBeVisible();
     await expect(script).toHaveCount(0);
-    await integration.client.put(policyPath, { ...policy, scriptsEnabled: true });
+    const { masterEnabled, scriptPolicyConfigured, ...policy } =
+      await client.get<WorkspaceScriptPolicySnapshot>(workspacePolicyPath);
+    expect(masterEnabled).toBe(true);
+    expect(scriptPolicyConfigured).toBe(false);
+    expect(policy.scriptsEnabled).toBe(false);
+    const enabled = await client.put<WorkspaceScriptPolicySnapshot>(workspacePolicyPath, { ...policy, scriptsEnabled: true });
+    expect(enabled).toMatchObject({ scriptPolicyConfigured: true, scriptsEnabled: true });
 
     phase('previewing presets with keyboard dismissal');
     await expect(script).toHaveAccessibleName('Script permissions: Global');
@@ -47,24 +54,36 @@ test('script permissions preview without saving and persist only on their owning
     await expect(dialog).toHaveCount(0);
     await expect(script).toBeFocused();
     await expect(script).toHaveAccessibleName('Script permissions: Global');
+    const savedPermissions = async (chatId: string) =>
+      (await client.get<ChatScriptPolicySnapshot>(chatPolicyUrl(chatId))).scriptPermissions;
+    expect(await savedPermissions(ids[0])).toEqual({ mode: 'global' });
 
     phase('saving only the owning chat');
     await script.click();
     await mode.selectOption('off');
-    await page.route('**/api/v1/chats/script-permissions', async (route) => {
-      if (route.request().method() !== 'PUT') return route.fallback();
+    const saveRoute = `**${chatPolicyPath}`;
+    let failedSave = false;
+    await page.route(saveRoute, async (route) => {
+      if (route.request().method() !== 'PUT' || failedSave) return route.fallback();
+      failedSave = true;
       await route.fulfill({
         status: 503,
         json: { success: false, error: 'Synthetic save failure', errorCode: 'SAVE_FAILED', retryable: true },
       });
-    }, { times: 1 });
-    await save.click();
-    await expect(dialog.getByRole('alert')).toContainText('Synthetic save failure');
+    });
+    await withExpectedConsoleErrors(['Failed to load resource: the server responded with a status of 503 (Service Unavailable)'], async () => {
+      await save.click();
+      await expect(dialog.getByRole('alert')).toContainText('Synthetic save failure');
+    });
+    await page.unroute(saveRoute);
     await expect(mode).toHaveValue('off');
-    await expect(script).toHaveAccessibleName('Script permissions: Global');
+    await expect(script).toHaveAttribute('aria-label', 'Script permissions: Global');
+    expect(await savedPermissions(ids[0])).toEqual({ mode: 'global' });
     await save.click();
     await expect(dialog).toHaveCount(0);
     await expect(script).toHaveAccessibleName('Script permissions: Off');
+    expect(await savedPermissions(ids[0])).toEqual({ mode: 'off' });
+    expect(await savedPermissions(ids[1])).toEqual({ mode: 'global' });
     const editor = page.getByPlaceholder('Reply...', { exact: true });
     const originalEditor = await editor.elementHandle();
     await editor.fill('Synthetic unsent draft');
@@ -75,6 +94,7 @@ test('script permissions preview without saving and persist only on their owning
     await script.click();
     await mode.selectOption('custom');
     await page.goBack();
+    await page.waitForURL(`**/chat/${ids[0]}`);
     await expect(dialog).toHaveCount(0);
     await expect(script).toHaveAccessibleName('Script permissions: Off');
     for (const id of [ids[1], ids[0], ids[1], ids[0]]) {
@@ -106,7 +126,7 @@ test('migrating the default rules keeps legacy approvals reachable with Lua off'
   await withChromiumFixture('legacy-approval', async ({ page, integration, assertNoBrowserErrors }, phase) => {
     const { client, directAgents, executionDirs, fakeProviders } = integration;
     const chatId = integration.newChatId();
-    const started = await client.startDirectChat({
+    const started = await startOpenAiAndObserveStartupPreferences(integration, {
       chatId, content: 'Synthetic command migration', projectPath: executionDirs.project, agent: directAgents.openAi,
     });
     await client.waitForTurnTerminal(chatId, started.turnId);
@@ -115,20 +135,32 @@ test('migrating the default rules keeps legacy approvals reachable with Lua off'
     await page.getByRole('button', { name: 'More actions', exact: true }).click();
     await page.getByRole('menuitem', { name: 'Settings', exact: true }).click();
     const settings = page.getByRole('dialog', { name: 'Settings', exact: true });
-    await settings.getByRole('button', { name: 'General', exact: true }).click();
+    await settings.getByRole('tab', { name: 'General', exact: true }).click();
+    const general = settings.getByRole('tabpanel', { name: 'General', exact: true });
     phase('applying unchanged rules without enabling Lua');
-    await expect(settings.locator('#schedule-enabled')).toBeVisible();
-    const summary = settings.getByText('Script defaults', { exact: true });
+    const legacySchedule = general.locator('#schedule-enabled');
+    await expect(legacySchedule).toBeVisible();
+    await expect(legacySchedule).toBeChecked();
+    const before = await client.get<WorkspaceScriptPolicySnapshot>(workspacePolicyPath);
+    expect(before).toMatchObject({ scriptPolicyConfigured: false, scriptsEnabled: false });
+    const summary = general.getByText('Script defaults', { exact: true });
     await summary.click();
-    await expect(settings.getByRole('switch', { name: 'Enable scripts' })).not.toBeChecked();
-    const apply = settings.getByRole('button', { name: 'Apply command rules' });
-    await apply.click();
-    await expect(apply).toHaveCount(0);
+    const lua = general.getByRole('switch', { name: 'Enable scripts', exact: true });
+    await expect(lua).not.toBeChecked();
+    const [applied] = await Promise.all([
+      page.waitForResponse(response => response.request().method() === 'PUT'
+        && new URL(response.url()).pathname === workspacePolicyPath),
+      general.getByRole('button', { name: 'Apply command rules', exact: true }).click(),
+    ]);
+    expect(applied.status()).toBe(200);
+    await expect(general.getByRole('button', { name: 'Save', exact: true })).toBeDisabled();
+    await expect(lua).not.toBeChecked();
     await summary.click();
-    await expect(settings.locator('#schedule-enabled')).toHaveCount(0);
-    const policy = await client.get<WorkspaceScriptPolicySnapshot>('/api/v1/script-permissions/workspace');
-    expect(policy.scriptPolicyConfigured).toBe(true);
-    expect(policy.scriptsEnabled).toBe(false);
+    await expect(legacySchedule).toHaveCount(0);
+    const policy = await client.get<WorkspaceScriptPolicySnapshot>(workspacePolicyPath);
+    expect(policy).toMatchObject({ scriptPolicyConfigured: true, scriptsEnabled: false });
+    expect(policy.scriptDefaults).toEqual(before.scriptDefaults);
+    expect(policy.policyRevision).not.toBe(before.policyRevision);
     await page.keyboard.press('Escape');
     await expect(settings).toHaveCount(0);
     await expect(page.locator('[data-composer-control="script-permission"]:visible')).toBeVisible();
@@ -140,13 +172,16 @@ test('migrating the default rules keeps legacy approvals reachable with Lua off'
     if (!turn.turnId) throw new Error('Expected the legacy request turn');
     await held.received;
     expect(held.releaseText('<garcon-schedule in="60m">Synthetic future prompt.</garcon-schedule>')).toBe(true);
-    await client.waitForTurnTerminal(chatId, turn.turnId);
-    const deny = page.locator('[data-chat-feed-content]').getByRole('button', { name: 'Deny', exact: true });
+    const deny = page.locator(`[data-conversation-panel-chat-id="${chatId}"] [data-chat-feed-content]`)
+      .getByRole('button', { name: 'Deny', exact: true });
+    await expect(deny).toBeEnabled();
+    const { approval, effective } = await client.get<ChatScriptPolicySnapshot>(chatPolicyUrl(chatId));
+    expect(effective.schedule.value).toBe('ask');
+    expect(approval?.operation.summary).toBe('Schedule a prompt in this chat');
     await deny.click();
     await expect(deny).toHaveCount(0);
-    await expect.poll(async () => (await client.get<ChatScriptPolicySnapshot>(
-      `/api/v1/chats/script-permissions?chatId=${chatId}`,
-    )).approval).toBeNull();
+    await expect.poll(async () => (await client.get<ChatScriptPolicySnapshot>(chatPolicyUrl(chatId))).approval).toBeNull();
+    await client.waitForTurnTerminal(chatId, turn.turnId);
     expect((await client.getScheduledPrompts()).prompts).toHaveLength(0);
     assertNoBrowserErrors();
   }, undefined, { executionBackend: 'local' });
