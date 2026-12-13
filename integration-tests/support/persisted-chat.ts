@@ -50,39 +50,51 @@ export interface ChatRegistrySnapshot {
   sessions: Record<string, ChatRegistryEntry>;
 }
 
+export type SeededChatEntry = Pick<ChatRegistryEntry, 'agentId' | 'model'> & Partial<ChatRegistryEntry>;
+
 export async function restartWithSeededChat(
   fixture: IntegrationFixture,
   chatId: string,
-  entry: Pick<ChatRegistryEntry, 'agentId' | 'model'> & Partial<ChatRegistryEntry>,
+  entry: SeededChatEntry,
+): Promise<void> {
+  await restartWithSeededChats(fixture, { [chatId]: entry });
+}
+
+export async function restartWithSeededChats(
+  fixture: IntegrationFixture,
+  entries: Readonly<Record<string, SeededChatEntry>>,
 ): Promise<void> {
   if (!fixture.hasRestartedController) await captureFixtureSettingsBeforeRestart(fixture.client);
+  const executorId = fixture.client.executorId;
   await fixture.restartGarcon({ beforeStart: async () => {
     const registryPath = join(fixture.dirs.workspace, 'chats.json');
     const file = Bun.file(registryPath);
     const registry: ChatRegistrySnapshot = await file.exists() ? await file.json() : { version: CHAT_REGISTRY_VERSION, sessions: {} };
-    registry.sessions[chatId] = {
-      executorId: fixture.client.executorId,
-      projectPath: fixture.executionDirs.project,
-      nativeSession: null,
-      agentSessionId: null,
-      agentOwnershipEpoch: crypto.randomUUID(),
-      agentSettingsById: {},
-      tags: [],
-      apiProviderId: null,
-      modelEndpointId: null,
-      modelProtocol: null,
-      lastReadAt: null,
-      permissionMode: 'default',
-      thinkingMode: 'none',
-      carryOverSegments: [],
-      nativeSeedReceipt: null,
-      carryOverMigrationQuarantine: null,
-      pendingPreambleBoundary: null,
-      preambleSelection: { revision: 0, orderedPreambleIds: [] },
-      parentChatId: null,
-      lineage: null,
-      ...entry,
-    };
+    for (const [chatId, entry] of Object.entries(entries)) {
+      registry.sessions[chatId] = {
+        executorId,
+        projectPath: fixture.executionDirs.project,
+        nativeSession: null,
+        agentSessionId: null,
+        agentOwnershipEpoch: crypto.randomUUID(),
+        agentSettingsById: {},
+        tags: [],
+        apiProviderId: null,
+        modelEndpointId: null,
+        modelProtocol: null,
+        lastReadAt: null,
+        permissionMode: 'default',
+        thinkingMode: 'none',
+        carryOverSegments: [],
+        nativeSeedReceipt: null,
+        carryOverMigrationQuarantine: null,
+        pendingPreambleBoundary: null,
+        preambleSelection: { revision: 0, orderedPreambleIds: [] },
+        parentChatId: null,
+        lineage: null,
+        ...entry,
+      };
+    }
     await writeFile(registryPath, JSON.stringify(registry));
   } });
 }
