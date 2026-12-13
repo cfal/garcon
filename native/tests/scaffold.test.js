@@ -32,6 +32,7 @@ test('Apple HTTP allowance is limited to WebView content', async () => {
 
 test('only the bundled launcher receives narrowly enumerated native permissions', () => {
   const capability = JSON.parse(read('../src-tauri/capabilities/launcher.json'));
+  expect(JSON.parse(read('../src-tauri/tauri.ios.conf.json'))).toEqual({ identifier: 'com.garconcloud.app' });
   expect(config.identifier).toBe('com.garconcloud.garcon');
   expect(config.version).toBe('../../package.json');
   expect(config.build.frontendDist).toBe('../dist');
@@ -85,6 +86,8 @@ test('CI builds all five platform families without distribution secrets', () => 
   for (const trigger of [workflow.on.push, workflow.on.pull_request]) {
     expect(trigger.paths).toContain('contract/ws-auth.ts');
     expect(trigger.paths).toContain('bunfig.toml');
+    expect(trigger.paths).toContain('codemagic.yaml');
+    expect(trigger.paths).toContain('docs/brand/garcon-fork-tail-carbon.svg');
   }
   const android = workflow.jobs.android.steps.find(step => step.name === 'Build Android APK');
   const androidSetup = workflow.jobs.android.steps.find(step => step.uses === 'android-actions/setup-android@v3');
@@ -97,7 +100,13 @@ test('CI builds all five platform families without distribution secrets', () => 
   expect(ios.run).toContain('aarch64-sim');
   expect(ios.run).toContain('--no-sign');
   expect(read('../../.github/workflows/native-app.yml')).not.toContain('secrets.');
-  for (const job of Object.values(workflow.jobs)) {
+  const device = workflow.jobs['ios-device'];
+  expect(device['runs-on']).toBe('xcode-27');
+  expect(device.env.DEVELOPER_DIR).toBe('/Applications/Xcode_27.2.app/Contents/Developer');
+  expect(device.steps.at(-1).run).toBe('bun native/scripts/ios-device.ts');
+  expect(JSON.stringify(device)).not.toMatch(/upload-artifact|signing|secrets\./);
+  expect(device.steps.some(step => step.run?.includes('--target aarch64 --no-sign --archive-only'))).toBe(true);
+  for (const job of Object.values(workflow.jobs).filter(job => job !== device)) {
     expect(job['continue-on-error']).toBeUndefined();
     const upload = job.steps.find(step => step.uses === 'actions/upload-artifact@v4');
     expect(upload.with['if-no-files-found']).toBe('error');
