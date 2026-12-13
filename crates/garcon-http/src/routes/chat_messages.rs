@@ -25,7 +25,8 @@ use url::Url;
 use crate::{
     compose_routes::RouteMap,
     http_route_types::{Route, RouteResponse, RouteResult},
-    json_route::{json_response, unknown_error_response},
+    json_route::json_response,
+    route_error::RouteError,
 };
 
 use super::transcript_history_error::{
@@ -67,21 +68,23 @@ async fn get_messages(
         .find_map(|(key, id)| (key == "chatId").then_some(id))
         .filter(|id| !id.is_empty())
     else {
-        return invalid(DomainError::new_validation(
+        return route_failure(DomainError::new_validation(
             "chatId query parameter is required",
-        ));
+        ))
+        .into_response();
     };
     if !deps.registry.has_chat(&chat_id) {
-        return invalid(DomainError::new(
+        return route_failure(DomainError::new(
             ErrorCode::SESSION_NOT_FOUND,
             "Session not found",
             404,
             false,
-        ));
+        ))
+        .into_response();
     }
     let args = match raw_messages_query(url) {
         Ok(args) => args,
-        Err(error) => return invalid(error),
+        Err(error) => return route_failure(error).into_response(),
     };
     let work = async {
         let read_resend = (deps.resend_candidates)(&chat_id)?;
@@ -129,9 +132,7 @@ async fn get_messages(
     };
     match work.await {
         Ok(reply) => Ok(reply),
-        Err(error) => {
-            transcript_history_error_with_logger(error.as_ref(), &chat_id, signal, logger)
-        }
+        Err(error) => transcript_history_error_with_logger(error, &chat_id, signal, logger),
     }
 }
 
@@ -141,8 +142,8 @@ pub(super) async fn transcript_json_response(
     Ok(tokio::task::spawn_blocking(move || json_response(StatusCode::OK, &reply)).await??)
 }
 
-fn invalid(error: DomainError) -> RouteResult {
-    unknown_error_response(&error)
+fn route_failure(error: DomainError) -> RouteError {
+    RouteError::reported(Box::new(error))
 }
 
 #[derive(Debug, PartialEq, Eq)]

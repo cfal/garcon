@@ -198,6 +198,31 @@ async fn call(routes: &RouteMap<Route>, input: Value) -> (u16, Value) {
     (status, garcon_js::json::from_slice(&body).unwrap())
 }
 
+#[test]
+fn combined_read_failures_keep_their_original_envelopes() {
+    let root = tempfile::tempdir().unwrap();
+    let io = std::fs::read(root.path().join("missing")).unwrap_err();
+    let cases: [(Box<dyn Error>, StatusCode, &str); 2] = [
+        (
+            Box::new(LedgerError::BulkOperationAbandoned {
+                chat_id: CHAT.into(),
+            }),
+            StatusCode::SERVICE_UNAVAILABLE,
+            r#"{"success":false,"error":"Transcript read interrupted; retry.","errorCode":"TRANSCRIPT_READ_INTERRUPTED","retryable":true}"#,
+        ),
+        (
+            Box::new(io),
+            StatusCode::INTERNAL_SERVER_ERROR,
+            r#"{"success":false,"error":"Internal server error","errorCode":"INTERNAL_ERROR","retryable":true}"#,
+        ),
+    ];
+    for (error, status, expected) in cases {
+        let reply = route_failure(error, CHAT, &CancellationToken::new()).unwrap();
+        assert_eq!(reply.status(), status);
+        assert_eq!(reply.body().as_deref(), Some(expected.as_bytes()));
+    }
+}
+
 #[tokio::test]
 async fn serializes_a_complete_interval_wider_than_the_former_row_and_payload_limits() {
     let fixture = Fixture::new().await;
