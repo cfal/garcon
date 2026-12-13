@@ -423,3 +423,56 @@ fn update_failures_report_only_the_unexpected_one() {
         assert_eq!(update_failure_replies().await.len(), 4);
     });
 }
+
+#[tokio::test]
+async fn update_admission_defaults_only_absent_or_null_targets_and_trims_the_agent() {
+    let executors = Rc::new(Executors::default());
+    for body in [
+        json!({"agentId": " codex ", "extra": true}),
+        json!({"agentId": "\u{feff}codex\u{3000}", "executorId": null}),
+        json!({"agentId": "codex", "executorId": LOCAL_EXECUTOR_ID}),
+        json!({"agentId": "\tcodex\n", "executorId": REMOTE}),
+    ] {
+        let (status, reply) = request(executors.clone(), Method::POST, "", body).await;
+        assert_eq!(status, StatusCode::OK, "{reply}");
+    }
+    assert_eq!(
+        executors.requests.borrow().as_slice(),
+        [
+            LOCAL_EXECUTOR_ID,
+            LOCAL_EXECUTOR_ID,
+            LOCAL_EXECUTOR_ID,
+            REMOTE
+        ]
+    );
+    assert_eq!(executors.codex.starts.get(), 4);
+}
+
+#[tokio::test]
+async fn update_refusals_validate_executor_before_agent_without_dispatch() {
+    let executors = Rc::new(Executors::default());
+    let invalid = "Invalid executor ID";
+    let missing = "agentId is required";
+    for (body, message) in [
+        (json!({"agentId": "codex", "executorId": ""}), invalid),
+        (json!({"agentId": "codex", "executorId": false}), invalid),
+        (json!({"agentId": null, "executorId": "bad"}), invalid),
+        (json!({"executorId": []}), invalid),
+        (
+            json!({"agentId": "\u{feff}  ", "executorId": REMOTE}),
+            missing,
+        ),
+        (json!({"agentId": 42}), missing),
+        (json!({"agentId": null}), missing),
+        (json!([REMOTE, "codex"]), missing),
+        (Value::Null, missing),
+    ] {
+        let (status, reply) = request(executors.clone(), Method::POST, "", body).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        assert_eq!(
+            reply,
+            json!({"success":false, "error":message, "errorCode":"VALIDATION_FAILED", "retryable":false})
+        );
+    }
+    assert!(executors.requests.borrow().is_empty());
+}
