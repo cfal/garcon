@@ -177,23 +177,25 @@ fn driver() {
         thread::sleep(Duration::from_millis(100));
         token.store(true, Ordering::Release);
     });
-    assert!(matches!(
+    assert_eq!(
         open(
             Profile::Inspect,
             Instant::now() + Duration::from_secs(3),
             cancelled
-        ),
-        Err(PassFailure::Cancelled)
-    ));
+        )
+        .err(),
+        Some(PassFailure::Cancelled)
+    );
     cancel.join().unwrap();
-    assert!(matches!(
+    assert_eq!(
         open(
             Profile::Inspect,
             Instant::now() + Duration::from_millis(500),
             Arc::new(AtomicBool::new(false))
-        ),
-        Err(PassFailure::DeadlineExceeded)
-    ));
+        )
+        .err(),
+        Some(PassFailure::DeadlineExceeded)
+    );
     assert!(!probe_with_cancel(Arc::new(AtomicBool::new(true))));
     assert!(probe());
     for length in [256, 257, 512, 513] {
