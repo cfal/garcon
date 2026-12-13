@@ -2,8 +2,13 @@ import { untrack } from 'svelte';
 import type { ComposerInputMode } from '$lib/chat/composer/markdown-input.js';
 import {
 	defaultSidebarDisplayPreferences,
+	pickSidebarDisplayPreferences,
 	type SidebarDisplayPreferences,
 } from '$lib/sidebar/display/sidebar-display-options';
+import {
+	parseIdleDelegateVisibility,
+	type IdleDelegateVisibility,
+} from '$lib/sidebar/display/sidebar-idle-delegated-chats';
 import {
 	defaultSidebarGroupingFields,
 	normalizeSidebarGroupingFields,
@@ -164,7 +169,8 @@ export const HIDEABLE_TOOL_GROUPS = [
 ] as const;
 export type HideableToolType = (typeof HIDEABLE_TOOL_GROUPS)[number]['toolTypes'][number];
 
-export interface LocalSettingsSnapshot extends TypographyPreferences, ComposerStatusBarPreferences {
+export interface LocalSettingsSnapshot
+	extends TypographyPreferences, ComposerStatusBarPreferences, SidebarDisplayPreferences {
 	themePreference: ThemePreference;
 	terminalAppearance: boolean;
 	overlayBackdropEffects: boolean;
@@ -194,14 +200,6 @@ export interface LocalSettingsSnapshot extends TypographyPreferences, ComposerSt
 	chatListDock: ChatListDock;
 	sidebarVisible: boolean;
 	sidebarWidth: number;
-	sidebarGroupingFields: SidebarGroupingSelection[];
-	sidebarNestDelegatedChats: boolean;
-	sidebarSeparateArchivedBranches: boolean;
-	sidebarHideIdleDelegatedChats: boolean;
-	sidebarInactivityDuration: SidebarInactivityDuration;
-	sidebarGroupNestedProjectPaths: boolean;
-	sidebarChatItemLayout: ChatItemLayout;
-	sidebarShowProjectPath: boolean;
 	selectedChatBoardId: string | null;
 	chatBoardItemLayout: ChatItemLayout | null;
 	chatBoardActiveColumnByBoardId: Record<string, string>;
@@ -440,6 +438,7 @@ const parsers: SettingParsers = {
 	sidebarWidth: parseSidebarWidth,
 	sidebarGroupingFields: normalizeSidebarGroupingFields,
 	sidebarInactivityDuration: parseSidebarInactivityDuration,
+	sidebarIdleDelegateVisibility: parseIdleDelegateVisibility,
 	sidebarChatItemLayout: parseSidebarChatItemLayout,
 	selectedChatBoardId: (value) => (isChatBoardId(value) ? value : null),
 	chatBoardItemLayout: parseStoredChatItemLayout,
@@ -604,6 +603,9 @@ export class LocalSettingsStore implements LocalSettingsSnapshot {
 	sidebarNestDelegatedChats = $state(DEFAULTS.sidebarNestDelegatedChats);
 	sidebarSeparateArchivedBranches = $state(DEFAULTS.sidebarSeparateArchivedBranches);
 	sidebarHideIdleDelegatedChats = $state(DEFAULTS.sidebarHideIdleDelegatedChats);
+	sidebarIdleDelegateVisibility = $state<IdleDelegateVisibility>(
+		DEFAULTS.sidebarIdleDelegateVisibility,
+	);
 	sidebarInactivityDuration = $state<SidebarInactivityDuration>(DEFAULTS.sidebarInactivityDuration);
 	sidebarGroupNestedProjectPaths = $state(DEFAULTS.sidebarGroupNestedProjectPaths);
 	sidebarChatItemLayout = $state<ChatItemLayout>(DEFAULTS.sidebarChatItemLayout);
@@ -672,29 +674,16 @@ export class LocalSettingsStore implements LocalSettingsSnapshot {
 		if (changedFont || changedSize) this.save();
 	}
 
-	setSidebarDisplay({
-		sidebarGroupingFields,
-		sidebarNestDelegatedChats,
-		sidebarSeparateArchivedBranches,
-		sidebarHideIdleDelegatedChats,
-		sidebarInactivityDuration,
-		sidebarGroupNestedProjectPaths,
-		sidebarChatItemLayout,
-		sidebarShowProjectPath,
-	}: SidebarDisplayPreferences): void {
-		if (
-			this.#apply({
-				sidebarGroupingFields: normalizeSidebarGroupingFields(sidebarGroupingFields),
-				sidebarNestDelegatedChats: Boolean(sidebarNestDelegatedChats),
-				sidebarSeparateArchivedBranches: Boolean(sidebarSeparateArchivedBranches),
-				sidebarHideIdleDelegatedChats: Boolean(sidebarHideIdleDelegatedChats),
-				sidebarInactivityDuration,
-				sidebarGroupNestedProjectPaths,
-				sidebarChatItemLayout,
-				sidebarShowProjectPath,
-			})
-		)
-			this.save();
+	setSidebarDisplay(preferences: SidebarDisplayPreferences): void {
+		const next = pickSidebarDisplayPreferences(preferences);
+		next.sidebarGroupingFields = normalizeSidebarGroupingFields(next.sidebarGroupingFields);
+		next.sidebarNestDelegatedChats = Boolean(next.sidebarNestDelegatedChats);
+		next.sidebarSeparateArchivedBranches = Boolean(next.sidebarSeparateArchivedBranches);
+		next.sidebarHideIdleDelegatedChats = Boolean(next.sidebarHideIdleDelegatedChats);
+		next.sidebarIdleDelegateVisibility = parseIdleDelegateVisibility(
+			next.sidebarIdleDelegateVisibility,
+		);
+		if (this.#apply(next)) this.save();
 	}
 
 	toggle(key: BooleanLocalSettingKey): void {

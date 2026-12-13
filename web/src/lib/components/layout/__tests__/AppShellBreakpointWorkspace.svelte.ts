@@ -1,5 +1,9 @@
 import { type SidebarGroupingSelection } from '$lib/sidebar/display/sidebar-preferences';
 import {
+	DEFAULT_IDLE_DELEGATE_VISIBILITY,
+	type IdleDelegateVisibility,
+} from '$lib/sidebar/display/sidebar-idle-delegated-chats';
+import {
 	WorkspaceLayoutStore,
 	reduceWorkspaceLayout,
 } from '$lib/workspace/workspace-layout.svelte';
@@ -33,6 +37,7 @@ export class AppShellLocalSettingsState implements Pick<
 	| 'sidebarNestDelegatedChats'
 	| 'sidebarSeparateArchivedBranches'
 	| 'sidebarHideIdleDelegatedChats'
+	| 'sidebarIdleDelegateVisibility'
 	| 'sidebarSortMode'
 	| 'set'
 > {
@@ -47,6 +52,7 @@ export class AppShellLocalSettingsState implements Pick<
 	sidebarNestDelegatedChats = $state(false);
 	sidebarSeparateArchivedBranches = $state(false);
 	sidebarHideIdleDelegatedChats = $state(false);
+	sidebarIdleDelegateVisibility = $state<IdleDelegateVisibility>(DEFAULT_IDLE_DELEGATE_VISIBILITY);
 	sidebarSortMode = $state<SidebarSortMode>('manual');
 
 	set(): void {}

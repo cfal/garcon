@@ -13,7 +13,12 @@
 		sidebarDisplayRows,
 	} from '$lib/sidebar/display/sidebar-virtual-chat-list';
 	import type { SidebarDisplayOptions } from '$lib/sidebar/display/sidebar-display-options';
-	import { SIDEBAR_PREVIEW_CHATS, SIDEBAR_PREVIEW_NOW } from './sidebar-preview-chats';
+	import {
+		describePreviewChat,
+		PREVIEW_REMOTE_EXECUTOR_ID,
+		SIDEBAR_PREVIEW_CHATS,
+		SIDEBAR_PREVIEW_NOW,
+	} from './sidebar-preview-chats';
 	import * as m from '$lib/paraglide/messages.js';
 	let { options, width = 320 }: { options: SidebarDisplayOptions; width?: number } = $props();
 	const projection = $derived(
@@ -26,11 +31,17 @@
 	const displayRows = $derived(
 		sidebarDisplayRows(projection.rowModel.rows, options.chatItemLayout),
 	);
-	const summary = $derived(
-		projection.rowModel.visibleChatIds.length < SIDEBAR_PREVIEW_CHATS.length
-			? m.sidebar_display_preview_summary_idle_hidden()
-			: m.sidebar_display_preview_summary(),
-	);
+	const summary = $derived.by(() => {
+		const titles: string[] = [];
+		for (const row of projection.rowModel.rows) {
+			if (row.type === 'chat') titles.push(describePreviewChat(row.chat));
+		}
+		return m.sidebar_display_preview_summary({
+			count: titles.length,
+			total: SIDEBAR_PREVIEW_CHATS.length,
+			titles: titles.join('; '),
+		});
+	});
 </script>
 
 <div class="min-w-0" data-sidebar-display-preview>
@@ -65,7 +76,8 @@
 								showTimestamp
 								showProjectPath={options.showProjectPath}
 								chatItemLayout={options.chatItemLayout}
-								executorLabel={!row.executorGrouped && row.chat.executorId === 'preview-remote'
+								executorLabel={!row.executorGrouped &&
+								row.chat.executorId === PREVIEW_REMOTE_EXECUTOR_ID
 									? 'Remote'
 									: undefined}
 							>

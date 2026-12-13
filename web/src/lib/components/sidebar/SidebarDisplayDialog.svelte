@@ -7,6 +7,7 @@
 	import SidebarDisplayPreview from './SidebarDisplayPreview.svelte';
 	import {
 		defaultSidebarDisplayPreferences,
+		pickSidebarDisplayPreferences,
 		sidebarDisplayOptions,
 	} from '$lib/sidebar/display/sidebar-display-options';
 	import { typographyScale } from '$lib/theme/typography';
@@ -18,16 +19,7 @@
 	}
 	const settings = getLocalSettings();
 	const remote = getRemoteSettings();
-	let draft = $state({
-		sidebarGroupingFields: settings.sidebarGroupingFields.map((field) => ({ ...field })),
-		sidebarNestDelegatedChats: settings.sidebarNestDelegatedChats,
-		sidebarSeparateArchivedBranches: settings.sidebarSeparateArchivedBranches,
-		sidebarHideIdleDelegatedChats: settings.sidebarHideIdleDelegatedChats,
-		sidebarInactivityDuration: settings.sidebarInactivityDuration,
-		sidebarGroupNestedProjectPaths: settings.sidebarGroupNestedProjectPaths,
-		sidebarChatItemLayout: settings.sidebarChatItemLayout,
-		sidebarShowProjectPath: settings.sidebarShowProjectPath,
-	});
+	let draft = $state($state.snapshot(pickSidebarDisplayPreferences(settings)));
 	const preview = $derived(
 		sidebarDisplayOptions(draft, {
 			sortMode: settings.sidebarSortMode,

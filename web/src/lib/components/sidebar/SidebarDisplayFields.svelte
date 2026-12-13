@@ -6,6 +6,11 @@
 	import { SIDEBAR_INACTIVITY_DURATION_VALUES } from '$lib/stores/local-settings.svelte';
 	import type { SidebarGroupingField } from '$lib/sidebar/display/sidebar-preferences';
 	import type { SidebarDisplayPreferences } from '$lib/sidebar/display/sidebar-display-options';
+	import {
+		hidesIdleDelegatedChats,
+		IDLE_DELEGATE_VISIBILITY_OPTIONS,
+	} from '$lib/sidebar/display/sidebar-idle-delegated-chats';
+	import { idleDelegateLabels } from './sidebar-idle-delegate-labels';
 	import * as m from '$lib/paraglide/messages.js';
 
 	let {
@@ -15,6 +20,13 @@
 		value: SidebarDisplayPreferences;
 		onChange: (value: SidebarDisplayPreferences) => void;
 	} = $props();
+	const fieldsId = $props.id();
+	const canChooseIdleDelegateVisibility = $derived(
+		hidesIdleDelegatedChats({
+			nestDelegatedChats: value.sidebarNestDelegatedChats,
+			hideIdleDelegatedChats: value.sidebarHideIdleDelegatedChats,
+		}),
+	);
 	let announcement = $state('');
 	const labels: Record<SidebarGroupingField, () => string> = {
 		executor: m.sidebar_group_executor,
@@ -56,38 +68,57 @@
 </script>
 
 <div class="min-w-0 space-y-5">
-	<label class="flex min-h-11 items-center gap-3 text-sm">
-		<input
-			type="checkbox"
-			class="size-4"
-			checked={value.sidebarNestDelegatedChats}
-			onchange={(event) =>
-				onChange({ ...value, sidebarNestDelegatedChats: event.currentTarget.checked })}
-		/>
-		{m.sidebar_nest_delegated_chats()}
-	</label>
-	<label class="flex min-h-11 items-center gap-3 pl-7 text-sm">
-		<input
-			type="checkbox"
-			class="size-4"
-			disabled={!value.sidebarNestDelegatedChats}
-			checked={value.sidebarSeparateArchivedBranches}
-			onchange={(event) =>
-				onChange({ ...value, sidebarSeparateArchivedBranches: event.currentTarget.checked })}
-		/>
-		{m.sidebar_separate_archived_branches()}
-	</label>
-	<label class="flex min-h-11 items-center gap-3 pl-7 text-sm">
-		<input
-			type="checkbox"
-			class="size-4"
-			disabled={!value.sidebarNestDelegatedChats}
-			checked={value.sidebarHideIdleDelegatedChats}
-			onchange={(event) =>
-				onChange({ ...value, sidebarHideIdleDelegatedChats: event.currentTarget.checked })}
-		/>
-		{m.sidebar_hide_idle_delegated_chats()}
-	</label>
+	<div>
+		<label class="flex min-h-11 items-center gap-3 text-sm">
+			<input
+				type="checkbox"
+				class="size-4"
+				checked={value.sidebarNestDelegatedChats}
+				onchange={(event) =>
+					onChange({ ...value, sidebarNestDelegatedChats: event.currentTarget.checked })}
+			/>
+			{m.sidebar_nest_delegated_chats()}
+		</label>
+		<label class="flex min-h-11 items-center gap-3 pl-7 text-sm">
+			<input
+				type="checkbox"
+				class="size-4"
+				disabled={!value.sidebarNestDelegatedChats}
+				checked={value.sidebarSeparateArchivedBranches}
+				onchange={(event) =>
+					onChange({ ...value, sidebarSeparateArchivedBranches: event.currentTarget.checked })}
+			/>
+			{m.sidebar_separate_archived_branches()}
+		</label>
+		<label class="flex min-h-11 items-center gap-3 pl-7 text-sm">
+			<input
+				type="checkbox"
+				class="size-4"
+				disabled={!value.sidebarNestDelegatedChats}
+				checked={value.sidebarHideIdleDelegatedChats}
+				onchange={(event) =>
+					onChange({ ...value, sidebarHideIdleDelegatedChats: event.currentTarget.checked })}
+			/>
+			{m.sidebar_hide_idle_delegated_chats()}
+		</label>
+		<fieldset class="mt-2 min-w-0 pl-7 text-sm">
+			<legend class="font-medium">{m.sidebar_idle_delegate_visibility()}</legend>
+			{#each IDLE_DELEGATE_VISIBILITY_OPTIONS as mode (mode)}
+				<label class="flex min-h-10 items-center gap-3">
+					<input
+						type="radio"
+						class="size-4 shrink-0"
+						name={`${fieldsId}-idle-delegate-visibility`}
+						value={mode}
+						disabled={!canChooseIdleDelegateVisibility}
+						checked={value.sidebarIdleDelegateVisibility === mode}
+						onchange={() => onChange({ ...value, sidebarIdleDelegateVisibility: mode })}
+					/>
+					{idleDelegateLabels[mode]()}
+				</label>
+			{/each}
+		</fieldset>
+	</div>
 	<fieldset>
 		<legend class="mb-2 text-sm font-medium">{m.sidebar_group_heading()}</legend>
 		{#each value.sidebarGroupingFields as entry, index (entry.field)}
@@ -180,7 +211,7 @@
 					<input
 						type="radio"
 						class="absolute inset-0 h-full w-full cursor-pointer opacity-0"
-						name="sidebar-display-layout"
+						name={`${fieldsId}-sidebar-display-layout`}
 						checked={value.sidebarChatItemLayout === layout.value}
 						onchange={() => onChange({ ...value, sidebarChatItemLayout: layout.value })}
 					/>{layout.label()}

@@ -105,20 +105,13 @@
 
 	setWorkspaceWindowDndTestContext();
 	const projectionInput = $derived({
+		...displayOptions,
 		allChats: chats,
 		matchingChatIds: searchFilter.trim()
 			? new Set(filteredChats.map((chat) => chat.id))
 			: undefined,
-		groupingFields: displayOptions.groupingFields,
-		nestDelegatedChats: displayOptions.nestDelegatedChats,
-		separateArchivedBranches: displayOptions.separateArchivedBranches,
-		hideIdleDelegatedChats: displayOptions.hideIdleDelegatedChats,
 		selectedChatId,
 		currentTime: new Date('2025-01-01T03:00:00.000Z'),
-		inactivityDuration: displayOptions.inactivityDuration,
-		sortMode: displayOptions.sortMode,
-		pinnedInsertPosition: displayOptions.pinnedInsertPosition,
-		groupNestedProjectPaths: displayOptions.groupNestedProjectPaths,
 		collapsedProjectKeys: effectiveCollapsedKeys,
 		executorOrder: executorStore.executors.map((executor) => executor.id),
 	});

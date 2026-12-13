@@ -1,9 +1,6 @@
 <script lang="ts">
 	import { sidebarOrderErrorMessage } from '../sidebar-order-notifications';
-	import {
-		normalizeSidebarGroupingFields,
-		type SidebarGroupingSelection,
-	} from '$lib/sidebar/display/sidebar-preferences';
+	import { normalizeSidebarGroupingFields } from '$lib/sidebar/display/sidebar-preferences';
 
 	import { setExecutorsTestContext } from '$lib/executors/__tests__/executors-test-context';
 	import { localExecutor } from '$lib/executors/__tests__/fixtures';
@@ -12,6 +9,10 @@
 	import { onDestroy, untrack } from 'svelte';
 	import { LOCAL_STORAGE_KEYS } from '$lib/utils/local-persistence';
 	import Sidebar from '../Sidebar.svelte';
+	import {
+		DEFAULT_IDLE_DELEGATE_VISIBILITY,
+		parseIdleDelegateVisibility,
+	} from '$lib/sidebar/display/sidebar-idle-delegated-chats';
 	import SidebarDisplayDialog from '../SidebarDisplayDialog.svelte';
 	import { SidebarOrderController } from '$lib/sidebar/display/sidebar-order-controller.svelte';
 	import type { SidebarDisplayPreferences } from '$lib/sidebar/display/sidebar-display-options';
@@ -37,16 +38,12 @@
 	import type { ChatSessionRecord } from '$lib/chat/sessions/chat-session-types';
 	import type { ChatSessionsStore } from '$lib/chat/sessions/chat-sessions.svelte.js';
 	import { SidebarProjectCollapseStore } from '$lib/sidebar/projects/sidebar-project-collapse.svelte';
-	import type {
-		SidebarInactivityDuration,
-		SidebarSortMode,
-	} from '$lib/stores/local-settings.svelte';
-	import type { ChatItemLayout } from '$lib/layout/chat-item-layout.js';
+	import type { SidebarSortMode } from '$lib/stores/local-settings.svelte';
 	import type { ChatSearchSort } from '$shared/chat-search';
 	import { setWorkspaceWindowDndTestContext } from './workspace-window-dnd-test-context.js';
 	import { workspaceSplitAdmissions } from '$lib/workspace/__tests__/workspace-geometry-test-fixtures.js';
 
-	interface SidebarHostProps {
+	interface SidebarHostProps extends Partial<SidebarDisplayPreferences> {
 		executors?: readonly ExecutorSnapshot[];
 		chats?: ChatSessionRecord[];
 		chatSessions?: ChatSessionsStore;
@@ -56,14 +53,6 @@
 		selectedChatId?: string | null;
 		sidebarSearch?: SidebarSearchStore;
 		autoLoadSavedSearches?: boolean;
-		sidebarGroupingFields?: SidebarGroupingSelection[];
-		sidebarNestDelegatedChats?: boolean;
-		sidebarSeparateArchivedBranches?: boolean;
-		sidebarHideIdleDelegatedChats?: boolean;
-		sidebarInactivityDuration?: SidebarInactivityDuration;
-		sidebarGroupNestedProjectPaths?: boolean;
-		sidebarChatItemLayout?: ChatItemLayout;
-		sidebarShowProjectPath?: boolean;
 		reduceMotion?: boolean;
 		collapseDelegatedChatsByDefault?: boolean;
 		sidebarSortMode?: SidebarSortMode;
@@ -90,6 +79,7 @@
 		sidebarNestDelegatedChats = false,
 		sidebarSeparateArchivedBranches = false,
 		sidebarHideIdleDelegatedChats = false,
+		sidebarIdleDelegateVisibility = DEFAULT_IDLE_DELEGATE_VISIBILITY,
 		sidebarInactivityDuration = '3-days',
 		sidebarGroupNestedProjectPaths = false,
 		sidebarChatItemLayout = 'detailed',
@@ -169,11 +159,15 @@
 		get sidebarHideIdleDelegatedChats() {
 			return sidebarHideIdleDelegatedChats;
 		},
+		get sidebarIdleDelegateVisibility() {
+			return sidebarIdleDelegateVisibility;
+		},
 		setSidebarDisplay(value: SidebarDisplayPreferences) {
 			sidebarGroupingFields = value.sidebarGroupingFields;
 			sidebarNestDelegatedChats = value.sidebarNestDelegatedChats;
 			sidebarSeparateArchivedBranches = value.sidebarSeparateArchivedBranches;
 			sidebarHideIdleDelegatedChats = value.sidebarHideIdleDelegatedChats;
+			sidebarIdleDelegateVisibility = value.sidebarIdleDelegateVisibility;
 			sidebarInactivityDuration = value.sidebarInactivityDuration;
 			sidebarGroupNestedProjectPaths = value.sidebarGroupNestedProjectPaths;
 			sidebarChatItemLayout = value.sidebarChatItemLayout;
@@ -204,11 +198,19 @@
 			return reduceMotion;
 		},
 		set(
-			key: 'sidebarSortMode' | 'sidebarSearchResultSort' | 'sidebarHideIdleDelegatedChats',
+			key:
+				| 'sidebarSortMode'
+				| 'sidebarSearchResultSort'
+				| 'sidebarHideIdleDelegatedChats'
+				| 'sidebarIdleDelegateVisibility',
 			value: string | boolean,
 		) {
 			if (key === 'sidebarHideIdleDelegatedChats') {
 				sidebarHideIdleDelegatedChats = value === true;
+				return;
+			}
+			if (key === 'sidebarIdleDelegateVisibility') {
+				sidebarIdleDelegateVisibility = parseIdleDelegateVisibility(value);
 				return;
 			}
 			if (key === 'sidebarSortMode') {
@@ -291,6 +293,7 @@
 		nestDelegatedChats: sidebarNestDelegatedChats,
 		separateArchivedBranches: sidebarSeparateArchivedBranches,
 		hideIdleDelegatedChats: sidebarHideIdleDelegatedChats,
+		idleDelegateVisibility: sidebarIdleDelegateVisibility,
 		selectedChatId,
 		currentTime: new Date('2025-01-02T00:00:00.000Z'),
 		inactivityDuration: sidebarInactivityDuration,

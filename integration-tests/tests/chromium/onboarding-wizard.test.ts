@@ -6,6 +6,17 @@ import { withChromiumFixture } from '../../support/chromium-fixture.js';
 import type { Page } from 'playwright';
 import type { RemoteSettingsSnapshot } from '../../../contract/settings.js';
 
+function radioTextFits(input: Element): boolean {
+  const label = input.closest('label')!;
+  const text = [...label.childNodes].find(node => node.nodeType === Node.TEXT_NODE && node.textContent?.trim())!;
+  const range = document.createRange();
+  range.selectNodeContents(text);
+  const bounds = label.getBoundingClientRect();
+  return [...range.getClientRects()].every(rect =>
+    rect.top >= bounds.top && rect.bottom <= bounds.bottom
+    && rect.left >= bounds.left && rect.right <= bounds.right);
+}
+
 async function expectUsableWorkspace(page: Page): Promise<void> {
   await page.getByRole('button', { name: 'More actions', exact: true }).click();
   await browserExpect(page.getByRole('menuitem', { name: 'Settings', exact: true })).toBeVisible();
@@ -88,7 +99,7 @@ test('fresh-browser setup persists choices, fits small screens, and stays dismis
           return bounds.y >= 0 && bounds.y + bounds.height <= 256;
         }).toBe(true);
         await wizard.hover();
-        await page.mouse.wheel(0, 1000);
+        await page.mouse.wheel(0, await wizard.evaluate(element => element.scrollHeight));
         await browserExpect(nextButton).toBeInViewport({ ratio: 1 });
         expect(await body.evaluate(element => element.scrollWidth <= element.clientWidth + 1)).toBe(true);
         if (isDonePage) {
@@ -101,6 +112,9 @@ test('fresh-browser setup persists choices, fits small screens, and stays dismis
 
         if (title === 'Arrange your sidebar') {
           await browserExpect(wizard.getByRole('checkbox', { name: 'Nest delegated chats', exact: true })).toBeChecked();
+          const visibility = wizard.getByRole('group', { name: 'Show idle delegated chats when' });
+          const errors = visibility.getByRole('radio', { name: 'Unread with errors' });
+          await browserExpect(errors).toBeChecked();
           const grouping = wizard.getByRole('checkbox', { name: 'Project path', exact: true });
           await browserExpect(grouping).not.toBeChecked();
           await grouping.check();
@@ -113,19 +127,22 @@ test('fresh-browser setup persists choices, fits small screens, and stays dismis
               await page.evaluate(size => {
                 document.documentElement.style.setProperty('--interface-font-scale', String(size / 14));
               }, fontSize);
-              for (const name of ['Single-line', 'Compact', 'Detailed']) {
-                expect(await wizard.getByRole('radio', { name, exact: true }).evaluate(input => {
-                  const label = input.closest('label')!;
-                  const text = [...label.childNodes].find(node => node.nodeType === Node.TEXT_NODE && node.textContent?.trim())!;
-                  const range = document.createRange();
-                  range.selectNodeContents(text);
-                  const bounds = label.getBoundingClientRect();
-                  return [...range.getClientRects()].every(rect =>
-                    rect.top >= bounds.top && rect.bottom <= bounds.bottom
-                    && rect.left >= bounds.left && rect.right <= bounds.right);
-                })).toBe(true);
+              for (const name of ['Single-line', 'Compact', 'Detailed', 'Never', 'Unread with errors', 'Unread']) {
+                expect(await wizard.getByRole('radio', { name, exact: true }).evaluate(radioTextFits)).toBe(true);
               }
             }
+            await visibility.evaluate(async element => {
+              element.style.fontFamily = 'var(--font-choice-jetbrains-mono)';
+              await document.fonts.load('20px "JetBrains Mono"');
+            });
+            expect(await errors.evaluate(radioTextFits)).toBe(true);
+            expect(await visibility.evaluate(element => {
+              const bounds = element.getBoundingClientRect();
+              const dialog = element.closest('[role="dialog"]')!.getBoundingClientRect();
+              return bounds.left >= dialog.left && bounds.right <= dialog.right
+                && element.scrollWidth <= element.clientWidth + 1;
+            })).toBe(true);
+            await visibility.evaluate(element => element.style.removeProperty('font-family'));
           }
           await page.evaluate(() => document.documentElement.style.setProperty('--interface-font-scale', '1'));
           await page.setViewportSize({ width: 320, height: 568 });

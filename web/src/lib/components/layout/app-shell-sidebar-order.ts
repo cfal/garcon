@@ -45,6 +45,7 @@ export function createAppShellSidebarOrder(): SidebarOrderController {
 				nestDelegatedChats,
 				separateArchivedBranches: localSettings.sidebarSeparateArchivedBranches,
 				hideIdleDelegatedChats,
+				idleDelegateVisibility: localSettings.sidebarIdleDelegateVisibility,
 				selectedChatId: keepsSelectedChatListed ? sessions.selectedChatId : null,
 				currentTime: groupByActivity
 					? minuteClock.currentTime
