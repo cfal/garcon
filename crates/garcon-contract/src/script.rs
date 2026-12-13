@@ -30,6 +30,81 @@ pub struct ScriptStepRequest {
     pub answers: Vec<ScriptAnswer>,
 }
 
+impl ScriptStepRequest {
+    const ENCODED_LIMIT: (ScriptErrorCode, &'static str) = (
+        ScriptErrorCode::InvalidArgument,
+        "Script request exceeds the encoded size limit.",
+    );
+
+    pub fn validate(&self) -> Result<(), (ScriptErrorCode, &'static str)> {
+        self.validate_fields()?;
+        if !script_fits_encoded(self, SCRIPT_MAX_STEP_BYTES) {
+            return Err(Self::ENCODED_LIMIT);
+        }
+        Ok(())
+    }
+
+    pub fn validate_fields(&self) -> Result<(), (ScriptErrorCode, &'static str)> {
+        if self.version != SCRIPT_VERSION {
+            return Err((
+                ScriptErrorCode::UnsupportedVersion,
+                "Unknown script semantics version.",
+            ));
+        }
+        if self.source.len() > SCRIPT_MAX_SOURCE_BYTES || self.answers.len() > SCRIPT_MAX_CALLS {
+            return Err((
+                ScriptErrorCode::InvalidArgument,
+                "Script source or answer count exceeds the limit.",
+            ));
+        }
+        match &self.profile {
+            ScriptProfile::Interactive { persist, args } => {
+                for object in persist.iter().chain(args) {
+                    if !object_depth_is_valid(object)
+                        || !script_fits_encoded(object, SCRIPT_MAX_VALUE_BYTES)
+                    {
+                        return Err((
+                            ScriptErrorCode::InvalidArgument,
+                            "Script state or arguments exceed the data limits.",
+                        ));
+                    }
+                }
+            }
+            ScriptProfile::EmitOnly if !self.answers.is_empty() => {
+                return Err((
+                    ScriptErrorCode::InvalidArgument,
+                    "Emit-only scripts cannot replay host answers.",
+                ));
+            }
+            ScriptProfile::EmitOnly => {}
+        }
+        for (index, answer) in self.answers.iter().enumerate() {
+            if usize::try_from(answer.index).ok() != Some(index)
+                || answer.call_digest.len() != 64
+                || !answer
+                    .call_digest
+                    .bytes()
+                    .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+            {
+                return Err((
+                    ScriptErrorCode::HistoryMismatch,
+                    "Script answer prefix has an invalid index or digest.",
+                ));
+            }
+            if !script_fits_encoded(&answer.outcome, SCRIPT_MAX_VALUE_BYTES) {
+                return Err((
+                    ScriptErrorCode::InvalidArgument,
+                    "Script answer exceeds the size limit.",
+                ));
+            }
+        }
+        if !script_fits_encoded(&self.answers, SCRIPT_MAX_PREFIX_BYTES) {
+            return Err(Self::ENCODED_LIMIT);
+        }
+        Ok(())
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
 pub enum ScriptProfile {

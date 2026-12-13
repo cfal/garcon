@@ -4,11 +4,10 @@ use garcon_contract::garcon_workflow_signal::{
     is_signal_name,
 };
 use garcon_contract::script::{
-    SCRIPT_MAX_CALLS, SCRIPT_MAX_EMITTED_BYTES, SCRIPT_MAX_PREFIX_BYTES, SCRIPT_MAX_SOURCE_BYTES,
-    SCRIPT_MAX_STEP_BYTES, SCRIPT_MAX_VALUE_BYTES, SCRIPT_VERSION, ScriptAnswer, ScriptCall,
-    ScriptCallResult, ScriptErrorCode as Code, ScriptFunction, ScriptObject, ScriptOutcome,
-    ScriptProfile, ScriptReturn, ScriptSignal, ScriptStepReply, ScriptStepRequest,
-    object_depth_is_valid, script_encoded_len, script_fits_encoded,
+    SCRIPT_MAX_CALLS, SCRIPT_MAX_EMITTED_BYTES, SCRIPT_MAX_STEP_BYTES, SCRIPT_MAX_VALUE_BYTES,
+    ScriptAnswer, ScriptCall, ScriptCallResult, ScriptErrorCode as Code, ScriptFunction,
+    ScriptObject, ScriptOutcome, ScriptProfile, ScriptReturn, ScriptSignal, ScriptStepReply,
+    ScriptStepRequest, object_depth_is_valid, script_encoded_len, script_fits_encoded,
 };
 use garcon_eval_protocol::{
     Argument, Command, DiagnosticCode, EvaluatorPass, Event, HostValue, Method, PassFailure,
@@ -36,71 +35,6 @@ impl Failure {
         self.line = line;
         self
     }
-}
-
-fn validate_request(request: &ScriptStepRequest) -> Result<(), Failure> {
-    if request.version != SCRIPT_VERSION {
-        return Err(Failure::new(
-            Code::UnsupportedVersion,
-            "Unknown script semantics version.",
-        ));
-    }
-    if request.source.len() > SCRIPT_MAX_SOURCE_BYTES || request.answers.len() > SCRIPT_MAX_CALLS {
-        return Err(Failure::new(
-            Code::InvalidArgument,
-            "Script source or answer count exceeds the limit.",
-        ));
-    }
-    match &request.profile {
-        ScriptProfile::Interactive { persist, args } => {
-            for object in persist.iter().chain(args) {
-                if !object_depth_is_valid(object)
-                    || !script_fits_encoded(object, SCRIPT_MAX_VALUE_BYTES)
-                {
-                    return Err(Failure::new(
-                        Code::InvalidArgument,
-                        "Script state or arguments exceed the data limits.",
-                    ));
-                }
-            }
-        }
-        ScriptProfile::EmitOnly if !request.answers.is_empty() => {
-            return Err(Failure::new(
-                Code::InvalidArgument,
-                "Emit-only scripts cannot replay host answers.",
-            ));
-        }
-        ScriptProfile::EmitOnly => {}
-    }
-    for (index, answer) in request.answers.iter().enumerate() {
-        if usize::try_from(answer.index).ok() != Some(index)
-            || answer.call_digest.len() != 64
-            || !answer
-                .call_digest
-                .bytes()
-                .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
-        {
-            return Err(Failure::new(
-                Code::HistoryMismatch,
-                "Script answer prefix has an invalid index or digest.",
-            ));
-        }
-        if !script_fits_encoded(&answer.outcome, SCRIPT_MAX_VALUE_BYTES) {
-            return Err(Failure::new(
-                Code::InvalidArgument,
-                "Script answer exceeds the size limit.",
-            ));
-        }
-    }
-    if !script_fits_encoded(&request.answers, SCRIPT_MAX_PREFIX_BYTES)
-        || !script_fits_encoded(request, SCRIPT_MAX_STEP_BYTES)
-    {
-        return Err(Failure::new(
-            Code::InvalidArgument,
-            "Script request exceeds the encoded size limit.",
-        ));
-    }
-    Ok(())
 }
 
 fn stage_signal(
@@ -256,7 +190,9 @@ fn run_pass(
     interrupt: &Interrupt,
     open: impl FnOnce(Profile) -> Result<Box<dyn EvaluatorPass>, PassFailure>,
 ) -> Result<ScriptStepReply, Fault> {
-    validate_request(request)?;
+    request
+        .validate()
+        .map_err(|(code, message)| Failure::new(code, message))?;
     if interrupt.is_cancelled() {
         return Err(PassFailure::Cancelled.into());
     }
@@ -457,6 +393,7 @@ fn finish(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use garcon_contract::script::SCRIPT_VERSION;
     use garcon_eval_protocol::ProposedCall;
     use std::collections::VecDeque;
 
@@ -607,33 +544,43 @@ mod tests {
             answers: vec![],
             source: "return chat_id()".into(),
         };
-        let run = |request: &ScriptStepRequest| {
-            step_with(request, &Interrupt::new(), |_| {
+        let reject = |request: &ScriptStepRequest, code, message: &str| {
+            let reply = step_with(request, &Interrupt::new(), |_| {
                 panic!("unexpected admission")
-            })
+            });
+            assert_eq!(
+                reply,
+                Ok(ScriptStepReply::Failed {
+                    code,
+                    line: None,
+                    message: message.into()
+                })
+            );
         };
-        assert!(matches!(
-            run(&request),
-            Ok(ScriptStepReply::Failed {
-                code: Code::UnsupportedVersion,
-                ..
-            })
-        ));
-        request.version = SCRIPT_VERSION;
         request.answers.push(ScriptAnswer {
             index: 1,
             call_digest: ScriptCall::ChatId.digest().unwrap(),
             outcome: ScriptOutcome::Unknown {
-                message: "synthetic".into(),
+                message: "x".repeat(SCRIPT_MAX_VALUE_BYTES),
             },
         });
-        assert!(matches!(
-            run(&request),
-            Ok(ScriptStepReply::Failed {
-                code: Code::HistoryMismatch,
-                ..
-            })
-        ));
+        reject(
+            &request,
+            Code::UnsupportedVersion,
+            "Unknown script semantics version.",
+        );
+        request.version = SCRIPT_VERSION;
+        reject(
+            &request,
+            Code::HistoryMismatch,
+            "Script answer prefix has an invalid index or digest.",
+        );
+        request.profile = ScriptProfile::EmitOnly;
+        reject(
+            &request,
+            Code::InvalidArgument,
+            "Emit-only scripts cannot replay host answers.",
+        );
     }
 
     #[test]

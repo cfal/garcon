@@ -4,8 +4,7 @@ use garcon_contract::{
         is_signal_name,
     },
     script::{
-        SCRIPT_MAX_CALLS, SCRIPT_MAX_EMITTED_BYTES, SCRIPT_MAX_PREFIX_BYTES,
-        SCRIPT_MAX_SOURCE_BYTES, SCRIPT_MAX_STEP_BYTES, SCRIPT_MAX_VALUE_BYTES, SCRIPT_VERSION,
+        SCRIPT_MAX_CALLS, SCRIPT_MAX_EMITTED_BYTES, SCRIPT_MAX_STEP_BYTES, SCRIPT_MAX_VALUE_BYTES,
         ScriptProfile, ScriptReturn, ScriptStepReply, ScriptStepRequest, object_depth_is_valid,
         script_encode_json, script_fits_encoded,
     },
@@ -46,49 +45,14 @@ fn decode<T: DeserializeOwned>(payload: &Opaque) -> Result<T, InvalidScriptStep>
 }
 
 pub fn encode_request(request: &ScriptStepRequest) -> Result<Opaque, InvalidScriptStep> {
-    validate_request(request)?;
+    request.validate_fields().map_err(|_| InvalidScriptStep)?;
     encode(request)
 }
 
 pub fn decode_request(payload: &Opaque) -> Result<ScriptStepRequest, InvalidScriptStep> {
-    let request = decode(payload)?;
-    validate_request(&request)?;
+    let request: ScriptStepRequest = decode(payload)?;
+    request.validate_fields().map_err(|_| InvalidScriptStep)?;
     Ok(request)
-}
-
-fn validate_request(request: &ScriptStepRequest) -> Result<(), InvalidScriptStep> {
-    if request.version != SCRIPT_VERSION
-        || request.source.len() > SCRIPT_MAX_SOURCE_BYTES
-        || request.answers.len() > SCRIPT_MAX_CALLS
-        || !script_fits_encoded(&request.answers, SCRIPT_MAX_PREFIX_BYTES)
-    {
-        return Err(InvalidScriptStep);
-    }
-    match &request.profile {
-        ScriptProfile::EmitOnly if !request.answers.is_empty() => return Err(InvalidScriptStep),
-        ScriptProfile::Interactive { persist, args } => {
-            if persist.iter().chain(args).any(|object| {
-                !object_depth_is_valid(object)
-                    || !script_fits_encoded(object, SCRIPT_MAX_VALUE_BYTES)
-            }) {
-                return Err(InvalidScriptStep);
-            }
-        }
-        ScriptProfile::EmitOnly => {}
-    }
-    for (index, answer) in request.answers.iter().enumerate() {
-        if answer.index as usize != index
-            || answer.call_digest.len() != 64
-            || !answer
-                .call_digest
-                .bytes()
-                .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
-            || !script_fits_encoded(&answer.outcome, SCRIPT_MAX_VALUE_BYTES)
-        {
-            return Err(InvalidScriptStep);
-        }
-    }
-    Ok(())
 }
 
 pub fn encode_reply(reply: &ScriptStepReply) -> Result<Opaque, InvalidScriptStep> {
@@ -178,7 +142,8 @@ impl ScriptReplyShape {
 mod tests {
     use super::*;
     use garcon_contract::script::{
-        ScriptAnswer, ScriptCall, ScriptObject, ScriptOutcome, ScriptValue,
+        SCRIPT_MAX_SOURCE_BYTES, SCRIPT_VERSION, ScriptAnswer, ScriptCall, ScriptObject,
+        ScriptOutcome, ScriptValue,
     };
     use serde_json::json;
 
@@ -243,6 +208,34 @@ mod tests {
         assert_eq!(over.len(), SCRIPT_MAX_STEP_BYTES + 1);
         assert!(encode(&request).is_err());
         assert!(decode::<ScriptStepRequest>(&Opaque::from_value(Value::String(over))).is_err());
+    }
+
+    #[test]
+    fn valid_fields_still_require_a_bounded_request_frame() {
+        use garcon_contract::script::ScriptErrorCode;
+
+        let mut request = interactive();
+        request.source = "\0".repeat(SCRIPT_MAX_SOURCE_BYTES);
+        request.answers = (0..3)
+            .map(|index| ScriptAnswer {
+                index,
+                call_digest: "a".repeat(64),
+                outcome: ScriptOutcome::Refused {
+                    message: "x".repeat(50 << 10),
+                },
+            })
+            .collect();
+        assert_eq!(request.validate_fields(), Ok(()));
+        assert_eq!(
+            request.validate(),
+            Err((
+                ScriptErrorCode::InvalidArgument,
+                "Script request exceeds the encoded size limit."
+            ))
+        );
+        assert!(encode_request(&request).is_err());
+        let payload = Opaque::from_value(Value::String(serde_json::to_string(&request).unwrap()));
+        assert!(decode_request(&payload).is_err());
     }
 
     #[test]
