@@ -68,3 +68,10 @@ test('macOS smoke requires the Unix endpoint cases, exact-count account check, a
   expect(controller.run).toBe('bun crates/garcon-cli/tests/oracles/ipc-controller-smoke.ts target/debug/garcon-controller target/debug/garcon-cli');
   for (const step of [endpoint, client, controller]) expect(step.env.TMPDIR).toBe('/tmp');
 });
+
+test('macOS smoke runs the scheduled-prompt backup lookup order case by exact name and count', () => {
+  expect(stepNamed('Test the scheduled-prompt backup lookup order').run?.trimEnd()).toBe(String.raw`log="$RUNNER_TEMP/scheduled-backup-lookup.log"
+cargo test --locked -p garcon-stores --features test-support --lib scheduled_prompts::store::tests::backup_lookup_ | tee "$log"
+grep -Fx 'test scheduled_prompts::store::tests::backup_lookup_prefers_utf16_order_over_utf8_byte_order ... ok' "$log"
+grep -q '^test result: ok\. 1 passed; 0 failed; 0 ignored;' "$log"`);
+});
