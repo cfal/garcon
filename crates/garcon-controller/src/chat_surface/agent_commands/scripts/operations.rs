@@ -20,7 +20,6 @@ use garcon_contract::{
         ScriptEffect, ScriptEffectStatus, ScriptErrorPhase, ScriptMessageEffect,
         ScriptMessageEffectStatus, ScriptResultError,
     },
-    ticket_commands::{TicketMutationPayload, TicketReadPayload},
     transcript_notice_details::InterAgentMessageResult,
 };
 use garcon_interface::resources::ExecutorResult;
@@ -479,36 +478,7 @@ fn message_operation(
 }
 
 fn function_name(call: &ScriptCall) -> &'static str {
-    match call {
-        ScriptCall::ChatId => "chat_id",
-        ScriptCall::SendMessage(_) => "send_message",
-        ScriptCall::StartAgent(_) => "start_agent",
-        ScriptCall::ResumeAgent(_) => "resume_agent",
-        ScriptCall::StopAgent(_) => "stop_agent",
-        ScriptCall::Schedule(_) => "schedule",
-        ScriptCall::Children { .. } => "children",
-        ScriptCall::ListChats(_) => "list_chats",
-        ScriptCall::SearchTranscripts(_) => "search_transcripts",
-        ScriptCall::ReadChat(_) => "read_chat",
-        ScriptCall::TicketRead { payload, .. } => match payload {
-            TicketReadPayload::List { .. } => "tickets.list",
-            TicketReadPayload::Read { .. } => "tickets.read",
-            TicketReadPayload::History { .. } => "tickets.history",
-        },
-        ScriptCall::TicketWrite { payload, .. } => match payload {
-            TicketMutationPayload::Create { .. } => "tickets.create",
-            TicketMutationPayload::Update(_) => "tickets.update",
-            TicketMutationPayload::Claim(_) => "tickets.claim",
-            TicketMutationPayload::Release(_) => "tickets.release",
-            TicketMutationPayload::Reopen(_) => "tickets.reopen",
-            TicketMutationPayload::Close { .. } => "tickets.close",
-            TicketMutationPayload::Comment { .. } => "tickets.comment",
-            TicketMutationPayload::CommentEdit { .. } => "tickets.comment_edit",
-            TicketMutationPayload::CommentDelete { .. } => "tickets.comment_delete",
-            TicketMutationPayload::Link(_) => "tickets.link",
-            TicketMutationPayload::Unlink(_) => "tickets.unlink",
-        },
-    }
+    call.function().qualified_lua_name()
 }
 
 fn refused(index: u32) -> ScriptResultError {

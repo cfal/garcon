@@ -713,9 +713,6 @@ impl ScriptInvocations {
                         return Err(invalid_reply());
                     }
                     let digest = call.digest().map_err(|_| invalid_reply())?;
-                    if !script_fits_encoded(&call, SCRIPT_MAX_VALUE_BYTES) {
-                        return Err(invalid_reply());
-                    }
                     let answer = match call {
                         ScriptCall::ChatId if self.ports.allows_chat_id(origin) => {
                             self.usage.operation(
