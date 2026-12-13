@@ -60,12 +60,14 @@ use crate::{
 #[cfg(test)]
 mod tests;
 
+type NativeCheckpointLookup = Rc<dyn Fn(&str) -> Option<NativeCheckpointProof>>;
+
 pub struct ForkCommands {
     pub session: Rc<SessionCommands>,
     pub fork: Rc<ForkChatService>,
     pub projector: Rc<CommandChatProjection>,
     pub project_inspector: Rc<dyn ManagedProjectInspector>,
-    pub current_native_point: Rc<dyn Fn(&str) -> Option<NativeCheckpointProof>>,
+    pub current_native_point: NativeCheckpointLookup,
     pub checkpoint_chats: Rc<ReferenceWrites>,
     pub retain_executor_references: RetainReferences,
 }
