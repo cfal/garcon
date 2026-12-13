@@ -299,9 +299,11 @@ test('canary names pin an eight-digit hash and each role has only its own files'
   const bundle = ['bin/garcon-controller', 'bin/garcon-executor', 'bin/garcon-cli', 'SHA256SUMS',
     'web/build/index.html', 'web/build/_app/build.js', 'orphan'];
   expect(() => canaryRoleFiles('server', bundle)).toThrow('Unknown canary role: server');
-  expect(canaryRoleFiles('controller', bundle)).toEqual(['LICENSE', 'bin/garcon-cli', 'bin/garcon-controller',
+  expect(canaryRoleFiles('controller', bundle)).toEqual(['LICENSE', 'bin/garcon-cli',
+    'bin/garcon-cli-only/garcon-cli', 'bin/garcon-controller',
     'bin/garcon-executor', 'canary-manifest.json', 'web/build/_app/build.js', 'web/build/index.html']);
-  expect(canaryRoleFiles('executor', bundle)).toEqual(['LICENSE', 'bin/garcon-cli', 'bin/garcon-executor',
+  expect(canaryRoleFiles('executor', bundle)).toEqual(['LICENSE', 'bin/garcon-cli',
+    'bin/garcon-cli-only/garcon-cli', 'bin/garcon-executor',
     'canary-manifest.json', 'garcon-executor.sha256']);
 });
 

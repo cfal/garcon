@@ -165,7 +165,7 @@ impl TranscriptArtifactRoutes {
         self.rendering.close();
     }
 
-    pub(super) fn persistence(&self) -> garcon_base::persistence::Persistence {
+    pub(super) fn persistence(&self) -> garcon_stores::persistence::Persistence {
         self.shares.persistence()
     }
 

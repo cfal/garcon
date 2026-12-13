@@ -78,6 +78,11 @@ export function storageFenceManifestProblems(suites: readonly FenceSuite[]): str
     if (suite.tests.length !== count) {
       problems.push(`Expected ${count} storage fence tests for ${suite.package}, found ${suite.tests.length}`);
     }
+    const seen = new Set<string>();
+    for (const test of suite.tests) {
+      if (seen.has(test)) problems.push(`Repeated storage fence test for ${suite.package}: ${test}`);
+      seen.add(test);
+    }
   }
   for (const packageName of expected.keys()) {
     problems.push(`Missing storage fence suite: ${packageName}`);

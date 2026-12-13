@@ -59,7 +59,8 @@ Packaging stages artifacts under `dist/`.
 The draft contains exactly 11 assets:
 
 - `garcon-v<version>-linux-x64.tar.gz`: the native Linux x64 server bundle,
-  with `bin/garcon-controller`, `bin/garcon-executor`, `bin/garcon-cli`, the
+  with `bin/garcon-controller`, `bin/garcon-executor`, `bin/garcon-cli`,
+  `bin/garcon-cli-only/garcon-cli`, the
   web app in `web/build/`, a `SHA256SUMS` covering every bundle file, and
   LICENSE. Run `bin/garcon-controller` from the extracted folder; it runs the
   bundled `garcon-executor` as its Local executor and needs no Bun or Node. The bundle is smoke-tested with Bun absent from PATH.
@@ -132,7 +133,8 @@ publishes two role archives built from main at most once a day. It is
 unsigned and unstable, and is never GitHub's latest release. All canary
 binaries are statically linked for Linux x86-64 with musl and use mimalloc.
 Their performance can differ from glibc builds. Each archive includes
-`LICENSE`, `canary-manifest.json`, and `bin/garcon-cli`.
+`LICENSE`, `canary-manifest.json`, `bin/garcon-cli`, and
+`bin/garcon-cli-only/garcon-cli`.
 
 - `garcon-controller-linux_x86_64-<hash8>-musl.tar.gz`: `bin/garcon-controller`,
   `bin/garcon-executor` for its managed Local executor, and `web/build/`. Start

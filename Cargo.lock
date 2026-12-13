@@ -1833,6 +1833,7 @@ dependencies = [
  "async-trait",
  "base64 0.23.1",
  "bcrypt",
+ "futures",
  "garcon-base",
  "garcon-cases",
  "garcon-contract",

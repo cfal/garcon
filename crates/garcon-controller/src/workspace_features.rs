@@ -64,7 +64,7 @@ pub(crate) struct WorkspaceFeatures {
     reviews: Rc<PullRequestReviewsRuntime>,
     telegram_requests: TrackedTasks,
     telegram_writes: tokio_util::task::TaskTracker,
-    telegram_persistence: garcon_base::persistence::Persistence,
+    telegram_persistence: garcon_stores::persistence::Persistence,
     observers: Observers,
     routes: RouteMap<Route>,
 }
@@ -281,7 +281,7 @@ impl WorkspaceFeatures {
         self.telegram_writes.wait().await;
     }
 
-    pub(crate) fn telegram_persistence(&self) -> garcon_base::persistence::Persistence {
+    pub(crate) fn telegram_persistence(&self) -> garcon_stores::persistence::Persistence {
         self.telegram_persistence.clone()
     }
 

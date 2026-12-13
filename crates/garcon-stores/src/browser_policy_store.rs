@@ -5,10 +5,11 @@ use std::path::{Path, PathBuf};
 use garcon_base::domain_error::DomainError;
 use garcon_base::json_file_store::{FileAccess, JsonFileStore, JsonWriteOptions};
 use garcon_base::keyed_lock::KeyedLock;
-use garcon_base::persistence::Persistence;
 use garcon_contract::browser::BrowserAgentPolicy;
 use garcon_js::json::Opaque;
 use serde::{Deserialize, Serialize};
+
+use crate::persistence::Persistence;
 
 type BoxError = Box<dyn Error>;
 const FILE_NAME: &str = "browser-policy.json";

@@ -32,10 +32,14 @@ web assets and native binaries:
 ```sh
 bun install --frozen-lockfile
 bun run build
-cargo build --locked --release \
-  -p garcon-controller -p garcon-executor -p garcon-cli
+bun run rust:build
 bin="${CARGO_TARGET_DIR:-target}/release"
 ```
+
+The build also creates or refreshes `garcon-cli-only/garcon-cli` (with
+`.exe` on Windows) beside the binaries for executor PATH discovery.
+Raw `cargo build --locked --release` does not stage this copy. Run
+`bun run rust:build` after Cargo builds to avoid a missing or stale bundled CLI.
 
 If you configure `CARGO_TARGET_DIR` for the build, use an absolute path so
 both the build and subsequent commands resolve it the same way.
@@ -197,6 +201,7 @@ source of truth, and this table must change in the same commit as they do.
 | Windows | `garcon-base` | `--lib private_file::windows_tests::` | 5 passed |
 | Windows | `garcon-base` | `--lib json_file_store::tests::path_operations_match_the_javascript_path_helpers_for_joined_state_files --exact` | 1 passed |
 | Windows | `garcon-stores` | `--test integration state_file_paths::resolved_state_directories_join_state_files_like_the_javascript_path_helpers --exact` | 1 passed |
+| Windows | `garcon-stores` | `--lib scheduled_prompts::store::tests::backup_lookup_` with `test-support`, two named `backup_lookup_` cases | 2 passed |
 | Windows | `garcon-ledger`, `garcon-stores`, `garcon-search` | `--lib read_only_windows` | 5 ledger, 1 store, 1 search |
 | Windows | `garcon-agent-direct` | `--lib append_repairs_a_read_only_windows_session` | 1 passed |
 | Windows | `garcon-base` | `--test integration errors_fs_interop::maps_win32_codes_to_buns_diagnostic_names --exact` | 1 passed |
@@ -208,13 +213,14 @@ source of truth, and this table must change in the same commit as they do.
 | macOS ([rust-macos.yml](../../.github/workflows/rust-macos.yml)) | `garcon-ipc` | `--lib` | two named `unix::tests` cases pass |
 | macOS | `garcon-ipc` | `--lib unix::tests::accounts::real_accounts_and_namespace --exact --ignored`, through `scripts/test-unix-ipc-accounts.sh` | 1 passed |
 | macOS | `garcon-contract` | `--lib` | |
+| macOS | `garcon-stores` | `--lib scheduled_prompts::store::tests::backup_lookup_` with `test-support`, the UTF-16 order case | 1 passed |
 | Windows and macOS ([native-app.yml](../../.github/workflows/native-app.yml), only when `native/` or its listed inputs change) | `garcon-native` (`native/src-tauri`, outside the workspace) | all targets | |
 
 Every other crate has no test run on that platform: on Windows, all workspace
 crates except `garcon-agent-codex`, `garcon-agent-direct`, `garcon-base`, `garcon-cli`,
 `garcon-controller`, `garcon-executor`, `garcon-ipc`, `garcon-ledger`,
 `garcon-pull-request-reviews`, `garcon-runtime`, `garcon-search` and
-`garcon-stores`; on macOS, all except `garcon-contract` and `garcon-ipc`. Both smoke workflows also build the
+`garcon-stores`; on macOS, all except `garcon-contract`, `garcon-ipc` and `garcon-stores`. Both smoke workflows also build the
 controller, executor and CLI for Bun process smokes, and Rust Lint type-checks
 every target for `x86_64-pc-windows-gnu` without running it.
 

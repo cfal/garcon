@@ -1,9 +1,9 @@
 use std::path::Path;
 use std::{error::Error, rc::Rc};
 
+use crate::persistence::{Persistence, WriteGuard};
 use garcon_base::{
     json_file_store::{AtomicBytesWriter, JsonFileStore},
-    persistence::{Persistence, WriteGuard},
     stored_json::parse_stored_json,
 };
 use garcon_contract::chat_boards::{

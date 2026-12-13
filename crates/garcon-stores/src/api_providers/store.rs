@@ -6,7 +6,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
-use garcon_base::persistence::{DetachedWrites, Persistence};
+use crate::persistence::{DetachedWrites, Persistence};
 use garcon_base::{
     domain_error::DomainError,
     errors::NamedError,

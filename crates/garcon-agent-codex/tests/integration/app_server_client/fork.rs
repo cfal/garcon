@@ -41,7 +41,7 @@ async fn paginated_point_forks_through_the_named_turn_or_refuses_an_unsettled_po
                 })
             };
             let runtime = CodexAppServerRuntime::new(CodexAppServerRuntimeOptions::new(
-                Rc::new({ let make_client = make_client.clone(); move |_, _, _| make_client() }),
+                Rc::new(move |_, _, _| make_client()),
                 Rc::new(|| "synthetic-occurrence".into()),
             ));
             let codec = Rc::new(PathNativeSessionCodec::new("codex"));
@@ -50,7 +50,7 @@ async fn paginated_point_forks_through_the_named_turn_or_refuses_an_unsettled_po
             });
             let evidence = Rc::new(CodexNativeEvidence {
                 runtime: runtime.clone(),
-                history: Rc::new(CodexHistoryService { create_client: make_client, logger: Rc::new(NoopLogger) }),
+                history: Rc::new(CodexHistoryService { logger: Rc::new(NoopLogger) }),
                 native_sessions: codec.clone(),
                 logger: Rc::new(NoopLogger),
             });

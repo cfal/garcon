@@ -30,6 +30,7 @@ async function verifyChecksums() {
   const files = entries.filter((entry) => entry.isFile()).map(path).filter((file) => file !== 'SHA256SUMS');
   assert.deepEqual([...listed.keys()].sort(), files.sort(), 'SHA256SUMS must list every bundle file');
   for (const [file, digest] of listed) assert.equal(await sha256File(join(bundle, file)), digest, `${file} checksum`);
+  assert.equal(listed.get(`bin/garcon-cli-only/garcon-cli${extension}`), listed.get(`bin/garcon-cli${extension}`));
   for (const name of rustBundleBinaries) assert.ok(listed.has(`bin/${name}${extension}`), `bundle lacks ${name}`);
   assert.ok(listed.has('web/build/index.html'), 'bundle lacks its web build');
 }
