@@ -6,6 +6,7 @@ use garcon_chats::{
     store::ChatRegistry,
 };
 use garcon_contract::chat_tags_contracts::SetChatTagsResponse;
+use garcon_stores::chat_boards::errors::ChatBoardDomainError;
 use http::Request;
 use serde_json::{Value, json};
 use tokio::task::LocalSet;
@@ -26,6 +27,41 @@ const BOARD: &str = "11111111-1111-4111-8111-111111111111";
 const SOURCE: &str = "22222222-2222-4222-8222-222222222222";
 const TARGET: &str = "33333333-3333-4333-8333-333333333333";
 const CHAT: &str = "1000000000000001";
+
+#[test]
+fn tag_errors_carry_the_envelope_and_only_the_extras_that_exist() {
+    let mut conflict =
+        ChatBoardDomainError::new("CHAT_TAG_REVISION_CONFLICT", "Tags changed", 409, true);
+    conflict.current_tags = Some(vec!["review".into(), "release".into()]);
+    conflict.catalog = Some(serde_json::from_value(json!({"revision": 1, "boards": []})).unwrap());
+    let response = route_failure(Box::new(conflict)).unwrap();
+    assert_eq!(response.status(), StatusCode::CONFLICT);
+    assert_eq!(
+        response.body().as_deref(),
+        Some(br#"{"success":false,"error":"Tags changed","errorCode":"CHAT_TAG_REVISION_CONFLICT","retryable":true,"currentTags":["review","release"],"catalog":{"revision":1,"boards":[]}}"#.as_slice())
+    );
+
+    let unknown =
+        ChatBoardDomainError::new("CHAT_TAG_SAVE_UNKNOWN", "Save unconfirmed", 503, false);
+    let response = route_failure(Box::new(unknown)).unwrap();
+    assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(
+        response.body().as_deref(),
+        Some(br#"{"success":false,"error":"Save unconfirmed","errorCode":"CHAT_TAG_SAVE_UNKNOWN","retryable":false,"recoveryRequired":true}"#.as_slice())
+    );
+}
+
+#[test]
+fn other_tag_failures_stay_reported_and_answer_the_unhandled_error() {
+    let root = tempfile::tempdir().unwrap();
+    let error = std::fs::read(root.path().join("missing")).unwrap_err();
+    let response = route_failure(Box::new(error)).unwrap();
+    assert_eq!(response.status(), StatusCode::INTERNAL_SERVER_ERROR);
+    assert_eq!(
+        response.body().as_deref(),
+        Some(br#"{"success":false,"error":"Internal server error","errorCode":"INTERNAL_ERROR","retryable":true}"#.as_slice())
+    );
+}
 
 async fn call(route: &Route, method: Method, path: &str, body: Value) -> (StatusCode, Value) {
     let url = Url::parse(&format!("http://localhost{path}")).unwrap();
