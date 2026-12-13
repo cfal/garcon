@@ -3,6 +3,7 @@ use std::error::Error;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
+use std::time::Duration;
 
 use crate::error::{StoreError, StoreResult};
 use crate::persistence::Persistence;
@@ -19,7 +20,7 @@ use serde_json::Value;
 
 type BoxError = Box<dyn Error>;
 type ChangeListener = dyn Fn() -> Result<(), BoxError>;
-const LINK_TTL_MS: i64 = 10 * 60 * 1000;
+const LINK_TTL: Duration = Duration::from_secs(10 * 60);
 const WRITE_LOCK: &str = "telegram-settings";
 
 #[derive(Default, Serialize)]
@@ -260,7 +261,7 @@ impl TelegramSettingsStore {
     fn has_active_pending_link(&self, telegram: &TelegramSecrets) -> bool {
         !telegram.pending_link_code.is_empty()
             && parse_iso_timestamp(&telegram.pending_link_created_at).is_some_and(|created_at| {
-                self.clock.now_ms().saturating_sub(created_at) <= LINK_TTL_MS
+                self.clock.now_ms().saturating_sub(created_at) <= LINK_TTL.as_millis() as i64
             })
     }
 
