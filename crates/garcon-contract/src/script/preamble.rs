@@ -30,12 +30,7 @@ pub fn render_script_preamble(
     let mut examples = String::new();
     for function in Call::all().filter(|function| available(function.permission())) {
         let example = example(function);
-        let name = function.lua_name();
-        let prefix = if matches!(function, Call::Ticket(_)) {
-            "tickets."
-        } else {
-            ""
-        };
+        let name = function.qualified_lua_name();
         let qualifier = if policy
             .get(&function.permission())
             .is_some_and(|rule| rule.value == ScriptPermissionValue::Ask)
@@ -47,7 +42,7 @@ pub fn render_script_preamble(
         writeln!(&mut examples, "{}{qualifier}\n", example.meaning).ok()?;
         writeln!(
             &mut examples,
-            "~~~lua\nreturn {prefix}{name}{}\n~~~\n",
+            "~~~lua\nreturn {name}{}\n~~~\n",
             example.arguments
         )
         .ok()?;

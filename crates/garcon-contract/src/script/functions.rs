@@ -42,24 +42,12 @@ impl ScriptFunction {
         )
     }
 
-    pub const fn lua_name(self) -> &'static str {
-        self.name(false)
+    pub fn lua_name(self) -> &'static str {
+        let name = self.qualified_lua_name();
+        name.strip_prefix("tickets.").unwrap_or(name)
     }
 
     pub const fn qualified_lua_name(self) -> &'static str {
-        self.name(true)
-    }
-
-    const fn name(self, qualify_ticket: bool) -> &'static str {
-        macro_rules! ticket_name {
-            ($name:literal) => {
-                if qualify_ticket {
-                    concat!("tickets.", $name)
-                } else {
-                    $name
-                }
-            };
-        }
         use TicketAction as Ticket;
         match self {
             Self::ChatId => "chat_id",
@@ -72,20 +60,20 @@ impl ScriptFunction {
             Self::ListChats => "list_chats",
             Self::SearchTranscripts => "search_transcripts",
             Self::ReadChat => "read_chat",
-            Self::Ticket(Ticket::Create) => ticket_name!("create"),
-            Self::Ticket(Ticket::Update) => ticket_name!("update"),
-            Self::Ticket(Ticket::Claim) => ticket_name!("claim"),
-            Self::Ticket(Ticket::Release) => ticket_name!("release"),
-            Self::Ticket(Ticket::Reopen) => ticket_name!("reopen"),
-            Self::Ticket(Ticket::Close) => ticket_name!("close"),
-            Self::Ticket(Ticket::Comment) => ticket_name!("comment"),
-            Self::Ticket(Ticket::CommentEdit) => ticket_name!("comment_edit"),
-            Self::Ticket(Ticket::CommentDelete) => ticket_name!("comment_delete"),
-            Self::Ticket(Ticket::Link) => ticket_name!("link"),
-            Self::Ticket(Ticket::Unlink) => ticket_name!("unlink"),
-            Self::Ticket(Ticket::List) => ticket_name!("list"),
-            Self::Ticket(Ticket::Read) => ticket_name!("read"),
-            Self::Ticket(Ticket::History) => ticket_name!("history"),
+            Self::Ticket(Ticket::Create) => "tickets.create",
+            Self::Ticket(Ticket::Update) => "tickets.update",
+            Self::Ticket(Ticket::Claim) => "tickets.claim",
+            Self::Ticket(Ticket::Release) => "tickets.release",
+            Self::Ticket(Ticket::Reopen) => "tickets.reopen",
+            Self::Ticket(Ticket::Close) => "tickets.close",
+            Self::Ticket(Ticket::Comment) => "tickets.comment",
+            Self::Ticket(Ticket::CommentEdit) => "tickets.comment_edit",
+            Self::Ticket(Ticket::CommentDelete) => "tickets.comment_delete",
+            Self::Ticket(Ticket::Link) => "tickets.link",
+            Self::Ticket(Ticket::Unlink) => "tickets.unlink",
+            Self::Ticket(Ticket::List) => "tickets.list",
+            Self::Ticket(Ticket::Read) => "tickets.read",
+            Self::Ticket(Ticket::History) => "tickets.history",
         }
     }
 
