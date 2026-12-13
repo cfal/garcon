@@ -1,12 +1,12 @@
 use std::{
-    collections::{BTreeMap, HashMap, HashSet},
+    collections::{BTreeMap, HashSet},
     rc::Rc,
 };
 
 use garcon_base::log::Logger;
 use garcon_contract::workflows::{
-    WorkflowAction, WorkflowData, WorkflowDiagnostic, WorkflowOperationKind,
-    WorkflowOperationStatus, WorkflowRunOrigin, WorkflowSemanticsVersion,
+    WorkflowAction, WorkflowData, WorkflowDiagnostic, WorkflowOperationKind, WorkflowRunOrigin,
+    WorkflowSemanticsVersion,
 };
 use garcon_execution::managed_operation::ManagedForkPermissionPolicy;
 use garcon_stores::workflows::{
@@ -23,7 +23,7 @@ use super::{
     PassEnd, WorkflowDriver,
     attempt::Prepared,
     blocked, diagnostic,
-    evaluation::{Frontier, LiveJob, LiveReply},
+    evaluation::{ClosableIntake, Frontier, LiveJob, LiveReply},
     ports::LaunchCheck,
     snapshot::{Loaded, LoadedRun, load},
 };
@@ -135,19 +135,6 @@ impl WorkflowDriver {
             .budget
             .launch_limit
             .saturating_sub(detail.summary.budget.launches_used);
-        let pending: Vec<OperationRecord> = operations
-            .iter()
-            .filter(|operation| {
-                operation.status == WorkflowOperationStatus::Pending
-                    && (operation.kind.launches()
-                        || operation.kind == WorkflowOperationKind::Workspace)
-            })
-            .cloned()
-            .collect();
-        let attempt_counts: HashMap<String, u32> = operations
-            .iter()
-            .map(|operation| (operation.id.clone(), operation.attempts))
-            .collect();
         let job = LiveJob {
             domain: live_domain(run_id, &detail.snapshot),
             evaluator_version: detail.snapshot.evaluator_version.clone(),
@@ -161,7 +148,12 @@ impl WorkflowDriver {
         };
         let reply = self.worker.run(job, &self.cancel).await;
         drop(permit);
-        let mut frontier = match reply {
+        let Frontier {
+            commit,
+            pending,
+            signals,
+            closable,
+        } = match reply {
             Ok(LiveReply::Frontier(frontier)) => frontier,
             Ok(LiveReply::Blocked(diagnostic)) => {
                 return self.block(run_id, version, diagnostic).await;
@@ -194,7 +186,7 @@ impl WorkflowDriver {
         };
         let mut version = version;
         let mut admitted = Vec::new();
-        if let Some(commit) = frontier.commit.take() {
+        if let Some(commit) = commit {
             let proposed = commit.operations.clone();
             match self.deps.journal.commit(run_id.to_owned(), commit).await {
                 Ok(CommitOutcome::Committed {
@@ -223,7 +215,7 @@ impl WorkflowDriver {
                 Err(error) => return self.commit_refused(run_id, version, &error).await,
             }
         }
-        if self.close_intakes(run_id, &frontier, &attempt_counts).await {
+        if self.close_intakes(run_id, closable).await {
             return PassEnd::Again;
         }
         if self.sealed.get() {
@@ -276,23 +268,17 @@ impl WorkflowDriver {
                 .await;
         }
         let limit = MAX_PREPARED_PER_PASS.min(usize::try_from(remaining).unwrap_or(usize::MAX));
-        self.admit(run, candidates, limit, &frontier.signals).await
+        self.admit(run, candidates, limit, &signals).await
     }
 
-    async fn close_intakes(
-        &self,
-        run_id: &str,
-        frontier: &Frontier,
-        attempt_counts: &HashMap<String, u32>,
-    ) -> bool {
+    async fn close_intakes(&self, run_id: &str, closable: Vec<ClosableIntake>) -> bool {
         let mut closed = false;
-        for producer in &frontier.closable {
-            let (Some(attempt), Some(signal)) = (
-                attempt_counts.get(producer).copied(),
-                frontier.signals.get(producer).cloned(),
-            ) else {
-                continue;
-            };
+        for ClosableIntake {
+            producer,
+            attempt,
+            signal,
+        } in closable
+        {
             match self
                 .deps
                 .journal

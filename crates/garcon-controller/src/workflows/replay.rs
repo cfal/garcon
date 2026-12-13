@@ -24,6 +24,12 @@ pub(super) struct History<'a> {
     fenced: bool,
 }
 
+impl History<'_> {
+    pub(super) fn recorded_attempts(&self, key: &OperationKey) -> Option<u32> {
+        self.recorded.get(key).map(|operation| operation.attempts)
+    }
+}
+
 fn mismatch(reason: &str) -> WorkflowDiagnostic {
     WorkflowDiagnostic {
         severity: WorkflowSeverity::Error,

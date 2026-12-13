@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 
 use garcon_contract::workflows::{
     WorkflowBundle, WorkflowData, WorkflowDiagnostic, WorkflowObservationKind,
-    WorkflowOperationStatus, WorkflowSemanticsVersion, WorkflowSeverity,
+    WorkflowOperationKind, WorkflowOperationStatus, WorkflowSemanticsVersion, WorkflowSeverity,
 };
 use garcon_stores::workflows::records::{JournalCommit, JournalEvent, OperationRecord};
 use garcon_workflows::{Bundle, Domain, EvaluationRequest, EvaluationStatus, Interrupt, Limits};
@@ -24,8 +24,16 @@ pub(super) struct LiveJob {
 #[derive(Debug, Default, PartialEq)]
 pub(super) struct Frontier {
     pub(super) commit: Option<JournalCommit>,
+    pub(super) pending: Vec<OperationRecord>,
     pub(super) signals: BTreeMap<String, String>,
-    pub(super) closable: Vec<String>,
+    pub(super) closable: Vec<ClosableIntake>,
+}
+
+#[derive(Debug, PartialEq)]
+pub(super) struct ClosableIntake {
+    pub(super) producer: String,
+    pub(super) attempt: u32,
+    pub(super) signal: String,
 }
 
 #[derive(Debug, PartialEq)]
@@ -93,11 +101,24 @@ pub(super) fn evaluate_live(job: LiveJob, interrupt: &Interrupt) -> LiveReply {
         let id = job.domain.operation_id(&operation.key);
         if operation.trace.status == WorkflowOperationStatus::Completed
             && operation.accepts.contains(&WorkflowObservationKind::Close)
+            && let Some(attempt) = history.recorded_attempts(&operation.key)
         {
-            frontier.closable.push(id.clone());
+            frontier.closable.push(ClosableIntake {
+                producer: id.clone(),
+                attempt,
+                signal: subscription.signal_id.clone(),
+            });
         }
         frontier.signals.insert(id, subscription.signal_id.clone());
     }
+    frontier.pending = job
+        .operations
+        .into_iter()
+        .filter(|operation| {
+            operation.status == WorkflowOperationStatus::Pending
+                && (operation.kind.launches() || operation.kind == WorkflowOperationKind::Workspace)
+        })
+        .collect();
     LiveReply::Frontier(frontier)
 }
 

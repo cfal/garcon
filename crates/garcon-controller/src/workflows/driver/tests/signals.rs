@@ -76,9 +76,26 @@ fn a_final_signal_script_commits_one_batch_before_producer_close() {
         assert!(
             matches!(&evidence[1].event, JournalEventKind::Signal { item_key, .. } if item_key == "B")
         );
-        assert!(
-            matches!(&evidence[2].event, JournalEventKind::Succeeded { result, .. } if result["chat_id"] == producer.chat_id.as_str())
-        );
+        let JournalEventKind::Succeeded {
+            operation_id,
+            result,
+            ..
+        } = &evidence[2].event
+        else {
+            panic!("expected the producer's successful settlement");
+        };
+        assert_eq!(result["chat_id"], producer.chat_id.as_str());
+        let mut closures = evidence.iter().filter_map(|entry| match &entry.event {
+            JournalEventKind::IntakeClosed {
+                producer_operation_id,
+                attempt,
+                signal_id,
+                items,
+            } => Some((producer_operation_id, *attempt, signal_id.as_str(), *items)),
+            _ => None,
+        });
+        assert_eq!(closures.next(), Some((operation_id, 1, "finding", 2)));
+        assert_eq!(closures.next(), None);
         assert_eq!(steps.calls.borrow().len(), 1);
         assert_eq!(
             steps.calls.borrow()[0].profile,
