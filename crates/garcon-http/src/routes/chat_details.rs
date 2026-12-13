@@ -23,7 +23,8 @@ use url::Url;
 use crate::{
     compose_routes::RouteMap,
     http_route_types::{Route, RouteResult},
-    json_route::{json_response, unknown_error_response},
+    json_route::json_response,
+    route_error::RouteError,
 };
 
 #[async_trait(?Send)]
@@ -54,7 +55,7 @@ pub fn create_chat_details_routes(deps: &Rc<ChatDetailsRoutes>) -> RouteMap<Rout
         async move {
             match deps.details(&url).await {
                 Ok(response) => Ok(response),
-                Err(error) => unknown_error_response(error.as_ref()),
+                Err(error) => RouteError::reported(error).into_response(),
             }
         }
     })
