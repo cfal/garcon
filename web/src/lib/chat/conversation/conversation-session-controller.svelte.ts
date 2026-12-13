@@ -1,4 +1,4 @@
-import { getChatSnapshot, handoffChat, interruptAndSendChat, stopChat } from '$lib/api/chats.js';
+import { freshSession, getChatSnapshot, handoffChat, interruptAndSendChat, stopChat } from '$lib/api/chats.js';
 import { literalInputFormat } from '$shared/input-format';
 import { isStopSatisfied, type ChatImage } from '$shared/chat-types';
 import { createClientCommandId } from '$lib/chat/conversation/client-command-id.js';
@@ -13,6 +13,7 @@ import type {
 	PermissionDecisionPayload,
 	QueueEntryPlacement,
 	AgentHandoffRequest,
+	NativeSessionBinding,
 } from '$shared/chat-command-contracts';
 import type { QueueEntry } from '$shared/queue-state';
 import {
@@ -26,6 +27,7 @@ import {
 import { ConversationQueueController } from '$lib/chat/conversation/conversation-queue-controller.svelte.js';
 import { ConversationSettingsController } from '$lib/chat/conversation/conversation-settings-controller.svelte.js';
 import { HandoffForkConfirmationState } from './handoff-fork-confirmation.svelte.js';
+import { NativeSessionRecovery } from './native-session-recovery.svelte.js';
 import { ConversationClearController } from './conversation-clear-controller.svelte.js';
 import { ExecutorHandoffProjectState } from './executor-handoff-project.svelte.js';
 import { ConversationPermissionService } from './conversation-permission-service.js';
@@ -90,9 +92,15 @@ export class ConversationSessionController {
 	#observedExecutionProjection: ConversationExecutionProjection | undefined;
 	readonly #handoffForkConfirmation = new HandoffForkConfirmationState();
 	readonly executorHandoff: ExecutorHandoffProjectState;
+	readonly recovery: NativeSessionRecovery;
 	readonly clearHistory: ConversationClearController;
 
 	constructor(private deps: SessionControllerDeps) {
+		this.recovery = new NativeSessionRecovery(
+			deps,
+			(chatId) => this.isDirectAdmissionPending(chatId),
+			(chatId, binding) => this.#commitHandoff(chatId, binding),
+		);
 		this.clearHistory = new ConversationClearController(deps);
 		this.executorHandoff = new ExecutorHandoffProjectState(
 			(executorId, selection) => {
@@ -204,16 +212,19 @@ export class ConversationSessionController {
 		agentState.setAgentSettings(selection.agentSettings);
 	}
 
-	async #commitHandoff(chatId: string, handoff: AgentHandoffRequest): Promise<void> {
+	async #commitHandoff(chatId: string, handoff: AgentHandoffRequest | NativeSessionBinding): Promise<void> {
 		const admission = this.#claimDirectAdmission(chatId);
 		if (!admission) throw new Error(m.chat_notice_handoff_requires_idle());
-		const request = { chatId, handoff, clientRequestId: createClientCommandId() };
+		const base = { chatId, clientRequestId: createClientCommandId() };
+		const epoch = 'target' in handoff ? handoff.expectedAgentOwnershipEpoch : handoff.agentOwnershipEpoch;
 		try {
 			const pendingSettings = this.deps.sessions.settingsMutations.pendingFor(chatId);
 			if (pendingSettings && !(await pendingSettings)) return;
-			const response = await handoffChat(request);
+			const response = 'target' in handoff
+				? await handoffChat({ ...base, handoff })
+				: await freshSession({ ...base, binding: handoff });
 			const current = this.deps.sessions.byId[chatId];
-			if (current?.agentOwnershipEpoch === handoff.expectedAgentOwnershipEpoch) {
+			if (current?.agentOwnershipEpoch === epoch) {
 				this.deps.sessions.reconcileAcceptedHandoffProjection(response.chat);
 			} else {
 				await this.deps.sessions.quietRefreshChats();
@@ -569,7 +580,7 @@ export class ConversationSessionController {
 		if (!literal) text = text.trim();
 		if (
 			(isDraft || !isControllerSlashCommand(text, agent.executionPolicy)) &&
-			(!deps.canSubmitToExecutor(executorId) ||
+			(this.recovery.missing(chatId) || !deps.canSubmitToExecutor(executorId) ||
 				!isCustomProviderSelectionAvailable(deps.modelCatalogForExecutor(executorId), selection))
 		) {
 			return selected.status === 'draft' && source === 'automatic-start'
@@ -725,7 +736,7 @@ export class ConversationSessionController {
 		if (selected.status === 'running' && isControllerSlashCommand(text, agent.executionPolicy))
 			return this.submitForChat(chatId);
 		if (
-			!deps.canSubmitToExecutor(deps.agentState.executorId) ||
+			this.recovery.missing(chatId) || !deps.canSubmitToExecutor(deps.agentState.executorId) ||
 			!isCustomProviderSelectionAvailable(
 				deps.modelCatalogForExecutor(deps.agentState.executorId),
 				deps.agentState,

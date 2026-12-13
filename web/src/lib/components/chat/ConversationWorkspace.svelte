@@ -4,6 +4,7 @@
 	import type { ComposerAvailabilityNoticePresentation } from '$lib/chat/composer/composer-availability.js';
 	import PromptComposer from './composer/PromptComposer.svelte';
 	import QueuedInputEditorDialog from './queue/QueuedInputEditorDialog.svelte';
+	import FreshSessionDialog from './FreshSessionDialog.svelte';
 	import HandoffForkDialog from './HandoffForkDialog.svelte';
 	import ClearChatDialog from './ClearChatDialog.svelte';
 	import ExecutorHandoffDialog from './ExecutorHandoffDialog.svelte';
@@ -361,6 +362,45 @@
 		},
 		scrollToBottom: scrollToBottomAndFill,
 	});
+	const sessionTarget = $derived(
+		isVisible && ws.isConnected ? controller.recovery.target(chatState.transcriptViewId, executors) : null,
+	);
+	$effect(() => controller.recovery.cancelIfIneligible());
+	const sessionKey = $derived(sessionTarget && JSON.stringify(sessionTarget));
+	$effect(() => {
+		if (!sessionKey) return;
+		const target = untrack(() => sessionTarget);
+		if (!target) return;
+		const check = () => void controller.recovery.check(target.chatId, target.view);
+		untrack(check);
+		const bulkReady = () => executors.get(target.executorId)?.bulk?.availability === 'ready';
+		let wasReady = untrack(bulkReady);
+		$effect(() => {
+			const ready = bulkReady();
+			if (ready && !wasReady) untrack(check);
+			wasReady = ready;
+		});
+		const unsubscribe = ws.onMessageType('agent-run-failed', ({ chatId }) => {
+			if (chatId === target.chatId) check();
+		});
+		return () => {
+			unsubscribe();
+			controller.recovery.clear();
+		};
+	});
+	const missingSession = $derived.by(() => {
+		const target = sessionTarget;
+		const key = sessionKey;
+		if (!target || !controller.recovery.missing(target.chatId)) return;
+		return {
+			kind: 'session-missing' as const,
+			retry: () => {
+				if (sessionKey === key)
+					void controller.recovery.check(target.chatId, target.view);
+			},
+			recover: controller.recovery.inlineAction(target.chatId),
+		};
+	});
 	const directAdmissionPending = $derived(
 		controller.isDirectAdmissionPending(sessions.selectedChatId),
 	);
@@ -600,6 +640,7 @@
 		<PromptComposer
 			{isVisible}
 			{isPresented}
+			{missingSession}
 			{directAdmissionPending}
 			requiresQueuedSubmission={composerRequiresQueuedSubmission}
 			{composerEditorOpenRequestId}
@@ -677,6 +718,7 @@
 		onCancel={() => controller.clearHistory.cancel()}
 		onConfirm={() => void controller.clearHistory.confirm()}
 	/>
+	<FreshSessionDialog recovery={controller.recovery} />
 	<HandoffForkDialog
 		open={controller.handoffForkConfirmation.isOpen}
 		onCancel={() => controller.handoffForkConfirmation.cancel()}

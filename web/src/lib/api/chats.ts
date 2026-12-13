@@ -45,6 +45,7 @@ import type {
 	SetLastSelectedChatRequest,
 	SetLastSelectedChatResponse,
 } from '$shared/chat-list';
+import { parseNativeSessionStatus } from '$shared/chat-command-contracts';
 import { parseChatListResponse } from '$shared/chat-list';
 import type {
 	AgentInterruptAndSendCommandRequest,
@@ -81,6 +82,8 @@ import type {
 	QueuePauseRequest,
 	QueueResumeRequest,
 	StartChatCommandResponse,
+	FreshSessionRequest,
+	NativeSessionStatus,
 	AgentHandoffCommandRequest,
 	AgentHandoffCommandResponse,
 } from '$shared/chat-command-contracts';
@@ -214,12 +217,24 @@ export async function runChat(params: AgentRunCommandRequest, options?: ApiFetch
 	return response;
 }
 
-export async function handoffChat(
-	params: AgentHandoffCommandRequest,
+export async function nativeSessionStatus(chatId: string, signal: AbortSignal): Promise<NativeSessionStatus> {
+	return parseNativeSessionStatus(await apiPost<unknown>('/api/v1/chats/native-session-status', { chatId }, { signal }));
+}
+
+export function handoffChat(params: AgentHandoffCommandRequest, options?: ApiFetchOptions): Promise<AgentHandoffCommandResponse> {
+	return submitSelection(params, options);
+}
+
+export function freshSession(params: FreshSessionRequest): Promise<AgentHandoffCommandResponse> {
+	return submitSelection(params);
+}
+
+async function submitSelection(
+	params: AgentHandoffCommandRequest | FreshSessionRequest,
 	options?: ApiFetchOptions,
 ): Promise<AgentHandoffCommandResponse> {
 	const response = await apiPost<AgentHandoffCommandResponse>(
-		'/api/v1/chats/agent-handoff',
+		'binding' in params ? '/api/v1/chats/fresh-session' : '/api/v1/chats/agent-handoff',
 		params,
 		withDefaultTimeout(options, AGENT_HANDOFF_HTTP_TIMEOUT_MS),
 	);

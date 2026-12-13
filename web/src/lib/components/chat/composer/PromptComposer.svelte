@@ -89,6 +89,7 @@
 		recallPrompts = [],
 		recallIdentity = null,
 		onExcludeResendCandidate,
+		missingSession,
 		directAdmissionPending = false,
 		requiresQueuedSubmission = false,
 		isVisible = true,
@@ -259,7 +260,7 @@
 			projectResolution: selectedProjectResolution,
 			catalog: modelCatalog,
 			providerAvailable,
-		}),
+		}) ?? missingSession,
 	);
 	const showProjectNotice = $derived(availabilityNotice?.kind === 'project-unavailable');
 	const fileMenuVisible = $derived(isVisible && conversationInput && filesAvailable && ui.showFileMenu && !showProjectNotice);
@@ -617,7 +618,7 @@
 				directAdmissionPending ||
 				promptTransformPending ||
 				(!controllerCommand &&
-					(!executors.isReady(agentState.executorId) ||
+					(missingSession !== undefined || !executors.isReady(agentState.executorId) ||
 						!modelCatalog.isValidated ||
 						!providerAvailable)),
 			composerState.inputText,
