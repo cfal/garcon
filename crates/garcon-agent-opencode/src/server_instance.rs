@@ -19,6 +19,7 @@ use garcon_base::errors::SharedDiagnosticError as SharedError;
 #[cfg(unix)]
 use garcon_base::log::{Logger, create_logger};
 use garcon_base::panic_containment::{contain_future, test_fault};
+use garcon_contract::provider_proxy::ProviderProxyPolicy;
 use garcon_interface::abort_signal::AbortSignal;
 use garcon_interface::resources::ExecutorResult;
 use garcon_js::OptionalNullable;
@@ -212,7 +213,7 @@ fn process_platform() -> &'static str {
 fn server_command(
     executable: &OsStr,
     environment: &ServerEnvironment,
-    applied_proxy: &garcon_contract::provider_proxy::ProviderProxyPolicy,
+    applied_proxy: &ProviderProxyPolicy,
 ) -> Command {
     let mut command = Command::new(executable);
     command
@@ -233,7 +234,7 @@ fn server_command(
 
 pub(super) async fn create_open_code_instance(
     signal: AbortSignal,
-    applied_proxy: garcon_contract::provider_proxy::ProviderProxyPolicy,
+    applied_proxy: ProviderProxyPolicy,
     processes: TaskTracker,
     plugin: SessionIdentityPlugin,
 ) -> ExecutorResult<Rc<OpenCodeInstance>> {
@@ -250,7 +251,7 @@ pub(super) async fn create_open_code_instance(
 async fn create_open_code_instance_at(
     executable: &OsStr,
     signal: AbortSignal,
-    applied_proxy: garcon_contract::provider_proxy::ProviderProxyPolicy,
+    applied_proxy: ProviderProxyPolicy,
     processes: &TaskTracker,
     plugin: SessionIdentityPlugin,
 ) -> ExecutorResult<Rc<OpenCodeInstance>> {
@@ -573,20 +574,10 @@ exec /bin/sleep 60\n";
 
     #[tokio::test]
     async fn child_receives_proxy_after_server_environment_merge() {
-        use garcon_contract::provider_proxy::ProviderProxyPolicy;
+        use garcon_agents_common::execution::provider_proxy::PROXY_ENV_VARS;
         let (_directory, path) = fake_cli("exec /usr/bin/env");
-        let keys = [
-            "HTTP_PROXY",
-            "http_proxy",
-            "HTTPS_PROXY",
-            "https_proxy",
-            "NO_PROXY",
-            "no_proxy",
-            "ALL_PROXY",
-            "all_proxy",
-        ];
         let mut base = ServerEnvironment::new();
-        for key in keys {
+        for key in PROXY_ENV_VARS {
             base.insert(key.into(), OptionalNullable::some(format!("old-{key}")));
         }
         base.insert("SENTINEL".into(), OptionalNullable::some("keep".into()));
@@ -608,7 +599,7 @@ exec /bin/sleep 60\n";
             assert!(output.status.success());
             let stdout = String::from_utf8(output.stdout).unwrap();
             assert!(stdout.lines().any(|line| line == "SENTINEL=keep"));
-            for key in keys {
+            for key in PROXY_ENV_VARS {
                 let original = format!("old-{key}");
                 let expected = match &policy {
                     ProviderProxyPolicy::Inherit => Some(original.as_str()),

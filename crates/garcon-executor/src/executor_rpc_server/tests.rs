@@ -26,7 +26,7 @@ async fn dispatches_every_declared_method() {
                 integrations: Some(ExecutorIntegrationOptions {
                     workspace_dir: path.into(),
                     resolve_proxy: Rc::new(|_, _| Box::pin(async { Ok(Default::default()) })),
-resolve_credential: Rc::new(|_| Box::pin(async { Ok(None) })),
+                    resolve_credential: Rc::new(|_| Box::pin(async { Ok(None) })),
                 }),
             })
             .await

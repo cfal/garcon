@@ -9,8 +9,8 @@ use garcon_agent_pi::{
         run_single_query,
     },
 };
+use garcon_agents_common::execution::provider_proxy::testing::TestProxy;
 use garcon_contract::chat_modes::PermissionMode;
-use garcon_contract::provider_proxy::ProviderProxyPolicy;
 use garcon_interface::{host::AgentEnvironmentReader, resources::ExecutorResult};
 use serde_json::json;
 
@@ -22,21 +22,6 @@ impl AgentEnvironmentReader for Environment {
     }
 }
 
-struct LaunchProxy;
-
-#[async_trait::async_trait(?Send)]
-impl garcon_interface::host::AgentProxyReader for LaunchProxy {
-    async fn resolve(
-        &self,
-        _: tokio_util::sync::CancellationToken,
-    ) -> ExecutorResult<ProviderProxyPolicy> {
-        Ok(ProviderProxyPolicy::Custom {
-            http_proxy: None,
-            https_proxy: Some("http://proxy.example:3128".into()),
-            no_proxy: String::new(),
-        })
-    }
-}
 #[tokio::test]
 async fn echoes_stdin_and_preserves_the_real_exit_diagnostic_over_a_failed_write() {
     let directory = tempfile::tempdir().unwrap();
@@ -48,7 +33,7 @@ async fn echoes_stdin_and_preserves_the_real_exit_diagnostic_over_a_failed_write
     )
     .unwrap();
     let config = create_pi_config(Rc::new(Environment(binary.to_str().unwrap().to_owned())))
-        .with_proxy(Rc::new(LaunchProxy));
+        .with_proxy(Rc::new(TestProxy::https_only()));
     let mut options = json!({
         "model": "synthetic/success",
         "thinkingMode": "high",
@@ -223,22 +208,10 @@ fn prefixes_plan_mode_prompts_and_leaves_other_modes_untouched() {
     );
 }
 
-struct UnavailableProxy;
-
-#[async_trait::async_trait(?Send)]
-impl garcon_interface::host::AgentProxyReader for UnavailableProxy {
-    async fn resolve(
-        &self,
-        _: tokio_util::sync::CancellationToken,
-    ) -> ExecutorResult<ProviderProxyPolicy> {
-        Err("proxy unavailable".into())
-    }
-}
-
 #[tokio::test]
 async fn proxy_failure_prevents_one_shot_launch() {
     let config = create_pi_config(Rc::new(Environment("garcon-missing-pi".into())))
-        .with_proxy(Rc::new(UnavailableProxy));
+        .with_proxy(Rc::new(TestProxy::unavailable()));
     let error = run_single_query("hello", &json!({"model":"fixture/model"}), None, &config)
         .await
         .unwrap_err();

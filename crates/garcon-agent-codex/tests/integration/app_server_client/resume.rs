@@ -1,4 +1,5 @@
 use super::*;
+use garcon_agents_common::execution::provider_proxy::testing::TestProxy;
 use garcon_contract::provider_proxy::ProviderProxyPolicy;
 
 use garcon_agent_codex::runtime_types::{CodexProviderConfig, CodexResumeRequest};
@@ -11,21 +12,13 @@ use tokio::{
 
 use crate::admission::{Admission, assert_matches_receipt, cancellation_cases};
 
-#[derive(Default)]
-struct NativeProxy(Cell<usize>);
-
-#[async_trait::async_trait(?Send)]
-impl garcon_interface::host::AgentProxyReader for NativeProxy {
-    async fn resolve(
-        &self,
-        _: tokio_util::sync::CancellationToken,
-    ) -> garcon_interface::resources::ExecutorResult<ProviderProxyPolicy> {
-        self.0.set(self.0.get() + 1);
-        if self.0.get() > 1 {
+fn single_lookup_proxy() -> Rc<TestProxy> {
+    Rc::new(TestProxy::new(|call| {
+        if call > 1 {
             return Err("unexpected proxy lookup".into());
         }
         Ok(ProviderProxyPolicy::Direct)
-    }
+    }))
 }
 
 #[tokio::test]
@@ -34,7 +27,7 @@ async fn custom_inherit_bypasses_native_lookup_and_native_failure_prevents_creat
 
     LocalSet::new()
         .run_until(async {
-            let reader = Rc::new(NativeProxy(Cell::new(1)));
+            let reader = Rc::new(TestProxy::new(|_| Err("unexpected proxy lookup".into())));
             let mut options = CodexAppServerRuntimeOptions::new(
                 Rc::new(|_, _, proxy| {
                     assert_eq!(proxy, ProviderProxyPolicy::Inherit);
@@ -58,8 +51,8 @@ async fn custom_inherit_bypasses_native_lookup_and_native_failure_prevents_creat
                 proxy: ProviderProxyPolicy::Inherit,
             };
             for (endpoint, expected, calls) in [
-                (Some(endpoint), "custom client reached", 1),
-                (None, "unexpected proxy lookup", 2),
+                (Some(endpoint), "custom client reached", 0),
+                (None, "unexpected proxy lookup", 1),
             ] {
                 let (mut execution, _events) = request(std::path::Path::new("/synthetic"), "start");
                 execution.endpoint = endpoint;
@@ -71,7 +64,7 @@ async fn custom_inherit_bypasses_native_lookup_and_native_failure_prevents_creat
                     .await
                     .unwrap_err();
                 assert_eq!(error.to_string(), expected);
-                assert_eq!(reader.0.get(), calls);
+                assert_eq!(reader.calls(), calls);
             }
             runtime.shutdown().await.unwrap();
         })
@@ -521,7 +514,7 @@ async fn resume_reconciles_a_missing_path_and_reuses_the_writer_for_compaction()
         };
         let clock = Rc::new(ManualClock::new(0));
         let mut options = CodexAppServerRuntimeOptions::new(factory, Rc::new(|| "synthetic-occurrence".into()));
-        let reader = Rc::new(NativeProxy::default());
+        let reader = single_lookup_proxy();
         options.proxy = reader.clone();
         options.clock = clock.clone();
         options.retained_source_idle_ms = 10;
@@ -540,7 +533,7 @@ async fn resume_reconciles_a_missing_path_and_reuses_the_writer_for_compaction()
         let messages = completed(&mut events, "compaction").await;
         assert!(matches!(messages.as_slice(), [ChatMessage::Compaction(message)] if message.trigger == CompactionTrigger::Manual), "compaction must carry the manual trigger");
         assert_eq!(runtime.source_endpoint_id("thread"), Some(None));
-        assert_eq!(reader.0.get(), 1);
+        assert_eq!(reader.calls(), 1);
         clock.set(10);
         runtime.start_purge_timer();
         tokio::time::timeout(Duration::from_secs(3), async {
@@ -785,7 +778,7 @@ async fn retained_resume_waits_for_the_reserved_settings_reply_and_delivers_once
                 ),
             )
             .unwrap();
-            let reader = Rc::new(NativeProxy::default());
+            let reader = single_lookup_proxy();
             let mut options = CodexAppServerRuntimeOptions::new(
                 factory,
                 Rc::new(|| "synthetic-occurrence".into()),
@@ -845,7 +838,7 @@ async fn retained_resume_waits_for_the_reserved_settings_reply_and_delivers_once
                 .unwrap()
                 .unwrap();
             completed(&mut events, "next").await;
-            assert_eq!(reader.0.get(), 1);
+            assert_eq!(reader.calls(), 1);
             runtime.shutdown().await.unwrap();
             let frames = fixture.frames();
             assert_eq!(

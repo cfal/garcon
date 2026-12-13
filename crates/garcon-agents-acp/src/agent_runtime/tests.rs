@@ -1,6 +1,7 @@
 use std::ffi::OsStr;
 use std::time::Duration;
 
+use garcon_agents_common::execution::provider_proxy::testing::TestProxy;
 use garcon_contract::chat_command_contracts::PermissionDecisionPayload;
 use garcon_contract::chat_modes::ThinkingMode;
 use garcon_contract::chat_types::{AssistantMessage, ChatMessage};
@@ -88,41 +89,15 @@ fn setup(
         strategy,
         session_reply,
         Rc::new(Converter::default()),
-        Rc::default(),
+        Rc::new(TestProxy::direct()),
     )
-}
-
-#[derive(Default)]
-struct ProxyReads(Cell<usize>);
-
-#[async_trait::async_trait(?Send)]
-impl garcon_interface::host::AgentProxyReader for ProxyReads {
-    async fn resolve(
-        &self,
-        _: CancellationToken,
-    ) -> ExecutorResult<garcon_contract::provider_proxy::ProviderProxyPolicy> {
-        self.0.set(self.0.get() + 1);
-        Ok(garcon_contract::provider_proxy::ProviderProxyPolicy::Direct)
-    }
 }
 
 #[tokio::test]
 async fn failed_proxy_lookup_prevents_session_spawn() {
-    struct Unavailable;
-
-    #[async_trait::async_trait(?Send)]
-    impl garcon_interface::host::AgentProxyReader for Unavailable {
-        async fn resolve(
-            &self,
-            _: CancellationToken,
-        ) -> ExecutorResult<garcon_contract::provider_proxy::ProviderProxyPolicy> {
-            Err("proxy unavailable".into())
-        }
-    }
-
     bounded(async {
         let mut policy = AcpAgentPolicy::new("synthetic", "synthetic-agent");
-        policy.proxy = Rc::new(Unavailable);
+        policy.proxy = Rc::new(TestProxy::unavailable());
         let (runtime, _, spawns) = held_runtime(policy);
         let (events, _received) = unbounded_channel();
         let result = runtime
@@ -142,7 +117,7 @@ fn setup_with_converter(
     strategy: AcpAbortStrategy,
     session_reply: Option<&str>,
     converter: Rc<Converter>,
-    proxy: Rc<ProxyReads>,
+    proxy: Rc<TestProxy>,
 ) -> (
     AcpAgentRuntime,
     UnboundedSender<AgentRuntimeEvent>,
@@ -692,7 +667,7 @@ async fn resumes_the_exact_session_and_replaces_only_the_restart_policy_process(
             (AcpAbortStrategy::Cancel, 2),
             (AcpAbortStrategy::ProcessRestart, 1),
         ] {
-            let reads = Rc::new(ProxyReads::default());
+            let reads = Rc::new(TestProxy::direct());
             let (runtime, sender, mut events) =
                 setup_with_converter(strategy, None, Rc::default(), reads.clone());
             let session = runtime
@@ -730,7 +705,7 @@ async fn resumes_the_exact_session_and_replaces_only_the_restart_policy_process(
                 panic!("expected the resumed turn to finish");
             };
             assert_eq!(text, format!("answer:{prompts}"));
-            assert_eq!(reads.0.get(), if prompts == 2 { 1 } else { 2 });
+            assert_eq!(reads.calls(), if prompts == 2 { 1 } else { 2 });
             assert!(!runtime.is_running(&id));
             runtime.shutdown().await.unwrap();
         }
@@ -1010,7 +985,7 @@ async fn a_converter_release_panic_during_abandoned_turn_cleanup_closes_its_proc
             AcpAbortStrategy::Cancel,
             None,
             converter.clone(),
-            Rc::default(),
+            Rc::new(TestProxy::direct()),
         );
         let session = runtime
             .start_session(AcpStartRequest {

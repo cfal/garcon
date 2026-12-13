@@ -2,7 +2,6 @@ import { expect, test } from 'bun:test';
 import { expect as browserExpect } from 'playwright/test';
 import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
-import { NATIVE_AGENT_IDS, OTHER_AGENT_IDS } from '../../../contract/provider-proxy.js';
 import type { ProviderEditorSnapshot } from '../../../contract/api-providers.js';
 import { withChromiumFixture } from '../../support/chromium-fixture.js';
 
@@ -14,11 +13,6 @@ test.each(['remote-controller-dials', 'remote-executor-dials'] as const)('provid
     await client.patch(`/api/v1/executors/${client.executorId}`, { label: workerLabel });
     const offline = await client.post<{ id: string }>('/api/v1/executors', { label: 'Offline worker', direction: 'executor-connects' });
     const savedAccess = async () => (await client.get<ProviderEditorSnapshot>('/api/v1/api-providers')).assignments.assignments;
-    for (const agentId of [...NATIVE_AGENT_IDS, ...OTHER_AGENT_IDS]) {
-      await client.put('/api/v1/agent-proxies?executorId=local', {
-        agentId, expected: { mode: 'inherit' }, proxy: { mode: 'inherit' },
-      });
-    }
     let saves = 0;
     page.on('request', (request) => {
       if (new URL(request.url()).pathname === '/api/v1/api-providers' && ['POST', 'PUT'].includes(request.method())) saves++;

@@ -162,7 +162,8 @@ impl OpenCodeRuntime {
                     .await;
                 reply
             },
-Some(signal.clone()), Acquisition::Query(signal),
+            Some(signal.clone()),
+            Acquisition::Query(signal),
         )
         .await
     }

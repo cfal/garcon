@@ -4,6 +4,7 @@ use garcon_agent_pi::{
     lazy_runtime::PiRuntime,
     runtime_types::{PiExecutionRequest, PiResumeRequest, PiStartRequest},
 };
+use garcon_agents_common::execution::provider_proxy::{PROXY_ENV_VARS, testing::TestProxy};
 use garcon_contract::{
     agent_execution::{AgentAttachment, AgentAttachmentKind},
     chat_modes::ThinkingMode,
@@ -289,7 +290,7 @@ async fn kills_a_process_whose_readiness_handshake_is_still_pending_during_shutd
 async fn reuses_a_warm_session_for_matching_turns_and_respawns_on_model_drift() {
     LocalSet::new()
         .run_until(async {
-            let proxy = Rc::new(DirectProxy::default());
+            let proxy = Rc::new(TestProxy::direct());
             let harness = Harness::with_proxy(None, proxy.clone()).await;
             let runtime = harness.runtime();
             harness.write_session_file(SESSION_ID, "").await;
@@ -301,20 +302,11 @@ async fn reuses_a_warm_session_for_matching_turns_and_respawns_on_model_drift() 
                     .count()
             };
             let options = ExecutionOptions {
-                env: [
-                    "HTTP_PROXY",
-                    "HTTPS_PROXY",
-                    "NO_PROXY",
-                    "ALL_PROXY",
-                    "http_proxy",
-                    "https_proxy",
-                    "no_proxy",
-                    "all_proxy",
-                ]
-                .into_iter()
-                .map(|name| (name, "http://synthetic.invalid:8080".to_owned()))
-                .chain([("PI_PROXY_CHECK", "yes".to_owned())])
-                .collect(),
+                env: PROXY_ENV_VARS
+                    .into_iter()
+                    .map(|name| (name, "http://synthetic.invalid:8080".to_owned()))
+                    .chain([("PI_PROXY_CHECK", "yes".to_owned())])
+                    .collect(),
                 ..Default::default()
             };
             let (request, _first) = harness.resume(options, SESSION_ID, None);
@@ -336,7 +328,7 @@ async fn reuses_a_warm_session_for_matching_turns_and_respawns_on_model_drift() 
             fake.push_event(settled()).await;
             joined(second_turn).await.unwrap();
             assert_eq!(harness.spawn_count(), 1);
-            assert_eq!(proxy.0.get(), 1);
+            assert_eq!(proxy.calls(), 1);
             assert_eq!(steering_modes(&fake), 1);
 
             fs::create_dir_all(harness.root().join("moved-project"))
@@ -829,19 +821,4 @@ async fn fails_the_turn_when_the_resumed_identity_does_not_match_the_registry() 
             runtime.shutdown().await.unwrap();
         })
         .await;
-}
-
-#[derive(Default)]
-struct DirectProxy(std::cell::Cell<usize>);
-#[async_trait::async_trait(?Send)]
-impl garcon_interface::host::AgentProxyReader for DirectProxy {
-    async fn resolve(
-        &self,
-        _: tokio_util::sync::CancellationToken,
-    ) -> garcon_interface::resources::ExecutorResult<
-        garcon_contract::provider_proxy::ProviderProxyPolicy,
-    > {
-        self.0.set(self.0.get() + 1);
-        Ok(garcon_contract::provider_proxy::ProviderProxyPolicy::Direct)
-    }
 }

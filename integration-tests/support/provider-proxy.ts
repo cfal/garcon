@@ -1,10 +1,10 @@
 import { once } from 'node:events';
 import { connect, createServer, type Socket } from 'node:net';
-import type { ApiProviderManagement } from '../../contract/api-providers.js';
+import type { ProviderEditorSnapshot } from '../../contract/api-providers.js';
 import type { IntegrationFixture } from './integration-fixture.js';
 
 export async function profileRevision({ client }: IntegrationFixture, id: string) {
-  const { providers } = await client.get<ApiProviderManagement>('/api/v1/api-providers');
+  const { providers } = await client.get<ProviderEditorSnapshot>('/api/v1/api-providers');
   return providers.find(provider => provider.id === id)!.revision;
 }
 

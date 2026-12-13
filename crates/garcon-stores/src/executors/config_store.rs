@@ -125,7 +125,7 @@ pub struct ExecutorConfigUpgradeError {
 }
 
 type AgentProxies = BTreeMap<String, BTreeMap<String, ProviderProxyPolicy>>;
-pub const PROXY_AGENT_IDS: &[&str] = &[
+const PROXY_AGENT_IDS: &[&str] = &[
     "claude",
     "codex",
     "antigravity",

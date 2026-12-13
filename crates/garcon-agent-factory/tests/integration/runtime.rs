@@ -15,6 +15,7 @@ use garcon_agent_factory::{
     factory_models::FactoryModelCatalogService,
     history_loader::load_factory_chat_messages,
 };
+use garcon_agents_common::execution::provider_proxy::testing::{TestProxy, https_proxy_wrapper};
 use garcon_agents_common::{
     cli_turn::request::{CliExecutionRequest, CliResumeRequest, CliStartRequest},
     execution::runtime_events::{
@@ -22,7 +23,6 @@ use garcon_agents_common::{
     },
 };
 use garcon_base::errors::{ErrorInput, error_metadata, has_node_error_code};
-use garcon_contract::provider_proxy::ProviderProxyPolicy;
 use garcon_contract::{
     chat_modes::{PermissionMode, ThinkingMode},
     chat_types::{ChatMessage, ToolUseChatMessage},
@@ -121,38 +121,19 @@ fn configured_runtime(
     factory_cli_runtime(config, logger, models, clock, Default::default())
 }
 
-struct LaunchProxy;
-
-#[async_trait::async_trait(?Send)]
-impl garcon_interface::host::AgentProxyReader for LaunchProxy {
-    async fn resolve(
-        &self,
-        _: tokio_util::sync::CancellationToken,
-    ) -> ExecutorResult<ProviderProxyPolicy> {
-        Ok(ProviderProxyPolicy::Custom {
-            http_proxy: None,
-            https_proxy: Some("http://proxy.example:3128".into()),
-            no_proxy: String::new(),
-        })
-    }
-}
 fn proxied_factory(root: &Path) -> Rc<garcon_agent_factory::config::FactoryConfig> {
     let mut env = install_fixture(root);
     let binary = root.join("proxy-droid");
     garcon_cases::fixtures::write_executable(
         &binary,
-        br#"#!/bin/sh
-[ "$HTTPS_PROXY" = http://proxy.example:3128 ] && [ "$https_proxy" = "$HTTPS_PROXY" ] || exit 81
-[ "${HTTP_PROXY+x}${http_proxy+x}${ALL_PROXY+x}${all_proxy+x}" = "" ] || exit 82
-[ "${NO_PROXY-unset}:${no_proxy-unset}" = : ] || exit 83
-exec "${0%/*}/droid.ts" "$@"
-"#,
+        https_proxy_wrapper("droid.ts").as_bytes(),
         0o700,
     )
     .unwrap();
     env.binary = binary.to_str().unwrap().to_owned();
-    Rc::new(create_factory_config(Rc::new(env)).with_proxy(Rc::new(LaunchProxy)))
+    Rc::new(create_factory_config(Rc::new(env)).with_proxy(Rc::new(TestProxy::https_only())))
 }
+
 #[tokio::test]
 async fn starts_only_with_a_native_transcript_and_resumes_after_the_process_exits() {
     LocalSet::new().run_until(async {

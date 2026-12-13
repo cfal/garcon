@@ -165,7 +165,7 @@ async fn custom_client(policy: &ProviderProxyPolicy) -> ExecutorResult<Client> {
     if let Some(client) = reuse_custom(&mut cache(), policy) {
         return Ok(client);
     }
-    let client = build_client(policy).await?;
+    let client = build_client(policy.clone(), redirect_policy()).await?;
     let mut clients = cache();
     if let Some(existing) = reuse_custom(&mut clients, policy) {
         return Ok(existing);
@@ -177,11 +177,13 @@ async fn custom_client(policy: &ProviderProxyPolicy) -> ExecutorResult<Client> {
     Ok(client)
 }
 
-async fn build_client(policy: &ProviderProxyPolicy) -> ExecutorResult<Client> {
-    let policy = policy.clone();
+async fn build_client(
+    policy: ProviderProxyPolicy,
+    redirects: reqwest::redirect::Policy,
+) -> ExecutorResult<Client> {
     tokio::task::spawn_blocking(move || {
         let proxy = ProviderProxy::from_policy(&policy);
-        create_client(redirect_policy(), move |url| proxy.for_url(url))
+        create_client(redirects, move |url| proxy.for_url(url))
     })
     .await?
     .map_err(|error| -> Box<dyn Error> { error })
@@ -193,7 +195,10 @@ async fn provider_client_for(policy: &ProviderProxyPolicy) -> ExecutorResult<Cli
         ProviderProxyPolicy::Direct => &DIRECT_CLIENT,
         ProviderProxyPolicy::Custom { .. } => return custom_client(policy).await,
     };
-    Ok(cell.get_or_try_init(|| build_client(policy)).await?.clone())
+    Ok(cell
+        .get_or_try_init(|| build_client(policy.clone(), redirect_policy()))
+        .await?
+        .clone())
 }
 
 pub async fn send(
@@ -243,15 +248,11 @@ pub async fn get_public_metadata(
     timeout: Duration,
 ) -> ExecutorResult<Response> {
     let client = PUBLIC_CLIENT
-        .get_or_try_init(|| async {
-            tokio::task::spawn_blocking(|| {
-                let proxy = ProviderProxy::from_policy(&ProviderProxyPolicy::Inherit);
-                create_client(reqwest::redirect::Policy::limited(20), move |url| {
-                    proxy.for_url(url)
-                })
-            })
-            .await?
-            .map_err(|error| -> Box<dyn Error> { error })
+        .get_or_try_init(|| {
+            build_client(
+                ProviderProxyPolicy::Inherit,
+                reqwest::redirect::Policy::limited(20),
+            )
         })
         .await?;
     let mut request = client.get(url).timeout(timeout);

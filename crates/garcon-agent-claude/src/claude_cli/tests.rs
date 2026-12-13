@@ -396,27 +396,8 @@ fn execution_request(
 async fn starts_and_resumes_one_native_process_only_after_execution_admission() {
     use garcon_interface::execution::AgentExecutionAdmission;
 
-    struct Proxy(Cell<usize>);
-
-    #[async_trait::async_trait(?Send)]
-    impl garcon_interface::host::AgentProxyReader for Proxy {
-        async fn resolve(
-            &self,
-            _: CancellationToken,
-        ) -> ExecutorResult<garcon_contract::provider_proxy::ProviderProxyPolicy> {
-            self.0.set(self.0.get() + 1);
-            if self.0.get() > 1 {
-                return Err("synthetic proxy lookup failure".into());
-            }
-            Ok(
-                garcon_contract::provider_proxy::ProviderProxyPolicy::Custom {
-                    http_proxy: Some("http://synthetic.invalid:8080".into()),
-                    https_proxy: None,
-                    no_proxy: "localhost".into(),
-                },
-            )
-        }
-    }
+    use garcon_agents_common::execution::provider_proxy::testing::TestProxy;
+    use garcon_contract::provider_proxy::ProviderProxyPolicy;
 
     struct Admission {
         signal: CancellationToken,
@@ -461,7 +442,16 @@ async fn starts_and_resumes_one_native_process_only_after_execution_admission() 
                     move |event| publish.send(event).unwrap()
                 }),
             );
-            let proxy = Rc::new(Proxy(Cell::new(0)));
+            let proxy = Rc::new(TestProxy::new(|call| {
+                if call > 1 {
+                    return Err("synthetic proxy lookup failure".into());
+                }
+                Ok(ProviderProxyPolicy::Custom {
+                    http_proxy: Some("http://synthetic.invalid:8080".into()),
+                    https_proxy: None,
+                    no_proxy: "localhost".into(),
+                })
+            }));
             first.proxy.native = proxy.clone();
             first.execution_admission = Some(Rc::new(Admission {
                 signal: CancellationToken::new(),
@@ -480,7 +470,7 @@ async fn starts_and_resumes_one_native_process_only_after_execution_admission() 
                             execution: first,
                             agent_session_id: id.into(),
                             on_session_activated: Some(Rc::new(move || {
-                                assert_eq!(proxy.0.get(), 1);
+                                assert_eq!(proxy.calls(), 1);
                                 activated.set(true);
                             })),
                         })
@@ -532,7 +522,7 @@ async fn starts_and_resumes_one_native_process_only_after_execution_admission() 
                 })
                 .await
                 .unwrap();
-            assert_eq!(proxy.0.get(), 1);
+            assert_eq!(proxy.calls(), 1);
             assert!(directory.path().join("proxy-applied").exists());
             assert_eq!(session.process_id(), Some(pid));
             assert!(runtime.running_sessions().is_empty());
@@ -578,7 +568,7 @@ async fn starts_and_resumes_one_native_process_only_after_execution_admission() 
                 agent_session_id: id.into(),
             }).await.unwrap_err();
             assert_eq!(failure.to_string(), "synthetic proxy lookup failure");
-            assert_eq!(proxy.0.get(), 2);
+            assert_eq!(proxy.calls(), 2);
             runtime.release_session(&session.chat_id, Some(id)).await.unwrap();
 
             for frame in &mut frames {

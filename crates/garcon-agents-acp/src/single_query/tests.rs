@@ -211,12 +211,8 @@ async fn one_shot_child_observes_proxy_after_environment_overrides() {
             ] {
                 let mut query = options(&bun, "proxy", &dir.path().join("requests.jsonl"));
                 query.spawn.proxy = proxy;
-                for name in ["HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY"] {
+                for name in garcon_agents_common::execution::provider_proxy::PROXY_ENV_VARS {
                     query.spawn.env.insert(name.into(), Some("old".into()));
-                    query
-                        .spawn
-                        .env
-                        .insert(name.to_ascii_lowercase(), Some("old".into()));
                 }
                 query
                     .spawn

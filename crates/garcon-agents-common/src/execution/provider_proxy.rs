@@ -36,14 +36,23 @@ pub async fn launch_proxy_for_admission(
     Ok(policy)
 }
 
+pub const PROXY_ENV_VARS: [&str; 8] = [
+    "HTTP_PROXY",
+    "http_proxy",
+    "HTTPS_PROXY",
+    "https_proxy",
+    "NO_PROXY",
+    "no_proxy",
+    "ALL_PROXY",
+    "all_proxy",
+];
+
 pub fn apply_proxy(command: &mut Command, policy: &ProviderProxyPolicy) {
     if matches!(policy, ProviderProxyPolicy::Inherit) {
         return;
     }
-    for name in ["HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY", "ALL_PROXY"] {
-        command
-            .env_remove(name)
-            .env_remove(name.to_ascii_lowercase());
+    for name in PROXY_ENV_VARS {
+        command.env_remove(name);
     }
     if let ProviderProxyPolicy::Custom {
         http_proxy,
@@ -62,6 +71,69 @@ pub fn apply_proxy(command: &mut Command, policy: &ProviderProxyPolicy) {
                     .env(name.to_ascii_lowercase(), value);
             }
         }
+    }
+}
+
+#[cfg(feature = "test-support")]
+pub mod testing {
+    use super::*;
+    use std::cell::Cell;
+
+    pub struct TestProxy {
+        calls: Cell<usize>,
+        reply: fn(usize) -> ExecutorResult<ProviderProxyPolicy>,
+    }
+
+    impl TestProxy {
+        pub fn new(reply: fn(usize) -> ExecutorResult<ProviderProxyPolicy>) -> Self {
+            Self {
+                calls: Cell::new(0),
+                reply,
+            }
+        }
+
+        pub fn direct() -> Self {
+            Self::new(|_| Ok(ProviderProxyPolicy::Direct))
+        }
+
+        pub fn https_only() -> Self {
+            Self::new(|_| {
+                Ok(ProviderProxyPolicy::Custom {
+                    http_proxy: None,
+                    https_proxy: Some("http://proxy.example:3128".into()),
+                    no_proxy: String::new(),
+                })
+            })
+        }
+
+        pub fn unavailable() -> Self {
+            Self::new(|_| Err("proxy unavailable".into()))
+        }
+
+        pub fn calls(&self) -> usize {
+            self.calls.get()
+        }
+    }
+
+    #[async_trait::async_trait(?Send)]
+    impl AgentProxyReader for TestProxy {
+        async fn resolve(&self, _: CancellationToken) -> ExecutorResult<ProviderProxyPolicy> {
+            let call = self.calls.get() + 1;
+            self.calls.set(call);
+            (self.reply)(call)
+        }
+    }
+
+    pub fn https_proxy_wrapper(script: &str) -> String {
+        let checks = r#"#!/bin/sh
+[ "$HTTPS_PROXY" = http://proxy.example:3128 ] && [ "$https_proxy" = "$HTTPS_PROXY" ] || exit 81
+[ "${HTTP_PROXY+x}${http_proxy+x}${ALL_PROXY+x}${all_proxy+x}" = "" ] || exit 82
+[ "${NO_PROXY-unset}:${no_proxy-unset}" = : ] || exit 83
+"#;
+        format!(
+            r#"{checks}exec "${{0%/*}}/{script}" "$@"
+"#
+        )
     }
 }
 

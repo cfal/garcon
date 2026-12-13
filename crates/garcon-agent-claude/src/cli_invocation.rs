@@ -316,6 +316,7 @@ mod tests {
     #[cfg(unix)]
     #[tokio::test]
     async fn single_query_matches_the_original_binary_arguments_environment_and_output() {
+        use garcon_agents_common::execution::provider_proxy::PROXY_ENV_VARS;
         use garcon_cases::fixtures::write_executable;
         use garcon_test_doubles::conformance_host;
         use tokio::task::LocalSet;
@@ -344,8 +345,11 @@ printf ' synthetic answer \n'
                     model: Some("haiku".into()),
                     cwd: Some(root.path().to_owned()),
                     thinking_mode: Some(ThinkingMode::High),
-                    env_overrides: ["HTTP_PROXY","http_proxy","HTTPS_PROXY","https_proxy","ALL_PROXY","all_proxy","NO_PROXY","no_proxy","GARCON_SYNTHETIC_QUERY"]
-                        .into_iter().map(|name| (name.into(), "expected".into())).collect(),
+                    env_overrides: PROXY_ENV_VARS
+                        .into_iter()
+                        .chain(["GARCON_SYNTHETIC_QUERY"])
+                        .map(|name| (name.into(), "expected".into()))
+                        .collect(),
                     timeout_ms: Some(&json!(3_000)),
                     ..Default::default()
                 },

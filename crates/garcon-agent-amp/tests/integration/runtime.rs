@@ -17,6 +17,7 @@ use garcon_agent_amp::{
     config::{AmpConfig, create_amp_config},
     history_loader::load_amp_chat_messages,
 };
+use garcon_agents_common::execution::provider_proxy::testing::{TestProxy, https_proxy_wrapper};
 use garcon_agents_common::{
     cli_turn::request::{CliExecutionRequest, CliResumeRequest, CliStartRequest},
     execution::runtime_events::{
@@ -27,7 +28,6 @@ use garcon_agents_common::{
     test_support::assert_cli_probe_skipped,
 };
 use garcon_base::errors::{ErrorInput, NamedError, error_metadata, has_node_error_code};
-use garcon_contract::provider_proxy::ProviderProxyPolicy;
 use garcon_contract::{
     chat_modes::{PermissionMode, ThinkingMode},
     chat_types::ChatMessage,
@@ -102,40 +102,13 @@ fn request(
     }
 }
 
-#[derive(Default)]
-struct LaunchProxy(std::cell::Cell<usize>);
-
-#[async_trait::async_trait(?Send)]
-impl garcon_interface::host::AgentProxyReader for LaunchProxy {
-    async fn resolve(
-        &self,
-        _: tokio_util::sync::CancellationToken,
-    ) -> ExecutorResult<ProviderProxyPolicy> {
-        self.0.set(self.0.get() + 1);
-        Ok(ProviderProxyPolicy::Custom {
-            http_proxy: None,
-            https_proxy: Some("http://proxy.example:3128".into()),
-            no_proxy: String::new(),
-        })
-    }
-}
-fn proxied_amp(root: &Path, proxy: Rc<LaunchProxy>) -> Rc<AmpConfig> {
+fn proxied_amp(root: &Path, proxy: Rc<TestProxy>) -> Rc<AmpConfig> {
     if !root.join("amp.ts").exists() {
         install_fixture(root);
     }
-    Rc::new(
-        scripted_amp(
-            root,
-            r#"#!/bin/sh
-[ "$HTTPS_PROXY" = http://proxy.example:3128 ] && [ "$https_proxy" = "$HTTPS_PROXY" ] || exit 81
-[ "${HTTP_PROXY+x}${http_proxy+x}${ALL_PROXY+x}${all_proxy+x}" = "" ] || exit 82
-[ "${NO_PROXY-unset}:${no_proxy-unset}" = : ] || exit 83
-exec "${0%/*}/amp.ts" "$@"
-"#,
-        )
-        .with_proxy(proxy),
-    )
+    Rc::new(scripted_amp(root, &https_proxy_wrapper("amp.ts")).with_proxy(proxy))
 }
+
 #[tokio::test]
 async fn starts_steer_preparation_before_the_caller_can_continue() {
     LocalSet::new()
@@ -450,7 +423,7 @@ async fn resolves_startsession_on_thread_init_before_the_turn_finishes() {
             timeout(Duration::from_secs(5), async {
                 let root = tempfile::tempdir().unwrap();
                 let host = conformance_host("amp", root.path()).unwrap();
-                let proxy = Rc::new(LaunchProxy::default());
+                let proxy = Rc::new(TestProxy::https_only());
                 let runtime = Rc::new(AmpCliRuntime::new(
                     AmpProtocol::new(proxied_amp(root.path(), proxy.clone())),
                     host.logger,
@@ -469,7 +442,7 @@ async fn resolves_startsession_on_thread_init_before_the_turn_finishes() {
                     publish(event);
                 });
                 let session = runtime.start_session(start).await.unwrap();
-                assert_eq!(proxy.0.get(), 1);
+                assert_eq!(proxy.calls(), 1);
                 assert_eq!(session.agent_session_id, ID);
                 assert_eq!(
                     session.native_path.as_deref(),
@@ -543,7 +516,7 @@ async fn replays_the_export_and_preserves_one_shot_exit_diagnostics() {
         "Amp thread export is not valid JSON"
     );
 
-    let config = proxied_amp(root.path(), Rc::new(LaunchProxy::default()));
+    let config = proxied_amp(root.path(), Rc::new(TestProxy::https_only()));
     let options = json!({ "cwd": cwd, "timeoutMs": 5000, "model": "low" });
     assert_eq!(
         run_single_query("synthetic", &options, None, &config, host.logger.as_ref())
