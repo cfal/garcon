@@ -6,10 +6,8 @@ use std::{
 
 use async_trait::async_trait;
 use garcon_base::{
-    detached_failures::DetachedFailures,
-    domain_error::DomainError,
-    interactive_deadline::{interactive_deadline, read_before},
-    keyed_lock::KeyedLock,
+    detached_failures::DetachedFailures, domain_error::DomainError,
+    interactive_deadline::interactive_deadline, keyed_lock::KeyedLock,
 };
 use garcon_chats::{
     registry_contracts::ChatRegistryEntry,
@@ -43,6 +41,7 @@ use crate::{
     chat_execution_coordinator::ChatExecutionCoordinator,
     control_state::{StoredChatExecutionControlState, has_pending_turn_input},
     execution_planning::to_agent_endpoint_selection,
+    interactive_read::read_before,
     session_types::AgentSessionSettingsPatch,
     types::{
         ChatExecutionCommands, ExecutionOperationResult, LocalExecutionFuture,
