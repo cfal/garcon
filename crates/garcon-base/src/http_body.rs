@@ -1,11 +1,9 @@
-use garcon_contract::error_codes::ErrorCode;
 use garcon_js::json::{self, WellFormedJsonError};
 use http::{HeaderMap, HeaderName, Request};
 use http_body::Body;
 use http_body_util::BodyExt;
 use serde_json::Value;
 
-use crate::domain_error::DomainError;
 use crate::errors::{DiagnosticError, ErrorMetadata};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -20,15 +18,6 @@ impl MalformedJsonError {
             Self::Syntax => "Malformed JSON",
             Self::LoneSurrogate => "Request body is not well-formed Unicode.",
         }
-    }
-
-    pub fn lone_surrogate_refusal() -> DomainError {
-        DomainError::new(
-            ErrorCode::VALIDATION_FAILED,
-            Self::LoneSurrogate.message(),
-            400,
-            false,
-        )
     }
 }
 

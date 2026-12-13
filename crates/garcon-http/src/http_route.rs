@@ -4,12 +4,14 @@ use std::net::SocketAddr;
 use std::rc::Rc;
 
 use bytes::Bytes;
+use garcon_base::domain_error::DomainError;
 use garcon_base::event_loop_stalls::ActivityTracker;
 use garcon_base::http_body::{MalformedJsonError, fetch_header_value};
 use garcon_base::http_error::json_error;
 use garcon_base::log::{Logger, ScopedLogger, create_logger};
 use garcon_base::panic_containment::contain_future;
 use garcon_contract::base_path::strip_base_path;
+use garcon_contract::error_codes::ErrorCode;
 use garcon_contract::server_runtime::CLI_SERVER_INSTANCE_HEADER;
 use http::header::{
     CACHE_CONTROL, CONTENT_LENGTH, CONTENT_TYPE, HeaderName, HeaderValue, LOCATION,
@@ -386,6 +388,15 @@ pub fn shutting_down() -> RouteResponse {
 
 pub fn malformed_json_response(error: MalformedJsonError) -> RouteResponse {
     route_error(error.message(), StatusCode::BAD_REQUEST, None, None)
+}
+
+pub(crate) fn lone_surrogate_refusal() -> DomainError {
+    DomainError::new(
+        ErrorCode::VALIDATION_FAILED,
+        MalformedJsonError::LoneSurrogate.message(),
+        400,
+        false,
+    )
 }
 
 pub(crate) fn route_error(
