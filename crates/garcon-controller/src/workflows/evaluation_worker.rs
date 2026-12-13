@@ -64,14 +64,6 @@ impl Drop for CompletionOnDrop {
     }
 }
 
-struct InterruptOnDrop(Interrupt);
-
-impl Drop for InterruptOnDrop {
-    fn drop(&mut self) {
-        self.0.cancel();
-    }
-}
-
 pub(crate) struct EvaluationWorker<J, O> {
     worker: TaskWorker<EvaluationJob<J>, (), O>,
     admission: Semaphore,
@@ -161,12 +153,13 @@ impl<J: Send + 'static, O: Send + 'static> EvaluationWorker<J, O> {
             Err(TryAcquireError::Closed) => return Err(unavailable().into()),
         };
         let (started, running) = oneshot::channel();
-        let interrupt = InterruptOnDrop(Interrupt::new());
+        let interrupt = Interrupt::new();
+        let _cancel = interrupt.cancel_on_drop();
         let state = Arc::new(AtomicU8::new(QUEUED));
         let run = self.worker.run_with_abort_reason(
             EvaluationJob {
                 job,
-                interrupt: interrupt.0.clone(),
+                interrupt: interrupt.clone(),
                 state: state.clone(),
                 started,
             },
@@ -192,7 +185,7 @@ impl<J: Send + 'static, O: Send + 'static> EvaluationWorker<J, O> {
                 match within_deadline {
                     Some(result) => result,
                     None => {
-                        interrupt.0.cancel();
+                        interrupt.cancel();
                         match tokio::time::timeout(self.budget.grace, &mut run).await {
                             Ok(result) => result,
                             Err(_) => {

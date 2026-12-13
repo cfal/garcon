@@ -11,14 +11,6 @@ use garcon_interface::{
 };
 use garcon_script::{Interrupt, PassFailure, step};
 
-struct InterruptOnDrop(Interrupt);
-
-impl Drop for InterruptOnDrop {
-    fn drop(&mut self) {
-        self.0.cancel();
-    }
-}
-
 type Evaluation = Result<ScriptStepReply, PassFailure>;
 
 pub struct ScriptWorker(TaskWorker<(ScriptStepRequest, Interrupt), (), Evaluation>);
@@ -80,9 +72,10 @@ impl ScriptWorker {
             )
             .into());
         }
-        let interrupt = InterruptOnDrop(Interrupt::new());
+        let interrupt = Interrupt::new();
+        let _cancel = interrupt.cancel_on_drop();
         let work = self.0.run_with_abort_reason(
-            (request, interrupt.0.clone()),
+            (request, interrupt.clone()),
             Vec::new(),
             options.signal.as_ref(),
             abort_error,
