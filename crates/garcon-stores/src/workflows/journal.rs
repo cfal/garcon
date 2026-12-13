@@ -812,7 +812,7 @@ pub(crate) fn claim_workspace(
     db: &Connection,
     run_id: String,
     operation_id: String,
-    launch: bool,
+    expected_action_id: &str,
     now: &str,
 ) -> FaultResult<WorkspaceClaimOutcome> {
     run_state(db, &run_id)?.require_admitting()?;
@@ -820,9 +820,9 @@ pub(crate) fn claim_workspace(
     if operation.kind != WorkflowOperationKind::Workspace {
         return Err(invalid("The operation is not a controller workspace call."));
     }
-    if launch != is_workspace_launch(&operation) {
+    if operation.action_id != expected_action_id {
         return Err(invalid(
-            "The workspace claim does not match its launch charge.",
+            "The workspace claim does not match the recorded action.",
         ));
     }
     if operation.status != WorkflowOperationStatus::Pending {
@@ -833,7 +833,7 @@ pub(crate) fn claim_workspace(
             "An operation is limited to {MAX_ATTEMPTS_PER_OPERATION} attempts."
         )));
     }
-    if launch && !charge(db, &run_id, &operation.action_id)? {
+    if is_workspace_launch(&operation) && !charge(db, &run_id, &operation.action_id)? {
         set_operation_status(
             db,
             &run_id,

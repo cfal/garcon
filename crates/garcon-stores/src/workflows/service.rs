@@ -29,7 +29,7 @@ use super::{
         ReconcileRequest, RetryAdmitted, RetryRequest, RunDetail, RunFilter, RunPageRecord,
         RunReferences, RunSummary, SettleOutcome, SettleRequest, Settlement, SignalBatchRequest,
         SignalOutcome, SignalRequest, StartRunRequest, StartedRun, StopRequest, StoppedRun,
-        StoredBundle, TimerFireOutcome, TimerPage, WorkspaceAttemptRef, WorkspaceClaimOutcome,
+        StoredBundle, TimerFireOutcome, TimerPage, WorkspaceClaimOutcome,
         WorkspaceSettlementRequest,
     },
     runs,
@@ -549,27 +549,10 @@ impl WorkflowJournal {
         &self,
         run_id: String,
         operation_id: String,
-    ) -> WorkflowResult<WorkspaceAttemptRef> {
-        self.write(
-            Class::Lifecycle,
-            move |db, _, now| match journal::claim_workspace(db, run_id, operation_id, false, now)?
-            {
-                WorkspaceClaimOutcome::Claimed(attempt) => Ok(attempt),
-                WorkspaceClaimOutcome::BudgetLimited => Err(super::errors::invalid(
-                    "A read cannot consume launch credit.",
-                )),
-            },
-        )
-        .await
-    }
-
-    pub async fn claim_workspace_launch(
-        &self,
-        run_id: String,
-        operation_id: String,
+        expected_action_id: &'static str,
     ) -> WorkflowResult<WorkspaceClaimOutcome> {
         self.write(Class::Lifecycle, move |db, _, now| {
-            journal::claim_workspace(db, run_id, operation_id, true, now)
+            journal::claim_workspace(db, run_id, operation_id, expected_action_id, now)
         })
         .await
     }

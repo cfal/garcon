@@ -296,10 +296,6 @@ impl<Id: PartialEq> WorkflowWorkspaceCall<Id> {
         )
     }
 
-    pub fn uses_launch_credit(&self) -> bool {
-        matches!(self, Self::ResumeAgent { .. } | Self::SchedulePrompt { .. })
-    }
-
     pub fn is_valid(&self) -> bool {
         match self {
             Self::ListChats { limit, filter, .. } => {

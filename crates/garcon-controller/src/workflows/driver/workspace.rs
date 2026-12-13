@@ -188,18 +188,11 @@ impl WorkflowDriver {
         snapshot: &RunSnapshot,
         cancel: &Rc<CancellationToken>,
     ) -> PassEnd {
-        let claimed = if call.uses_launch_credit() {
-            self.deps
-                .journal
-                .claim_workspace_launch(run_id.into(), operation_id.into())
-                .await
-        } else {
-            self.deps
-                .journal
-                .claim_workspace(run_id.into(), operation_id.into())
-                .await
-                .map(WorkspaceClaimOutcome::Claimed)
-        };
+        let claimed = self
+            .deps
+            .journal
+            .claim_workspace(run_id.into(), operation_id.into(), call.action_id())
+            .await;
         let attempt = match claimed {
             Ok(WorkspaceClaimOutcome::Claimed(attempt)) => attempt,
             Ok(WorkspaceClaimOutcome::BudgetLimited) => return PassEnd::Again,
