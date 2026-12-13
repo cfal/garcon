@@ -16,7 +16,7 @@ use crate::{
     http_route::{invoke_raw_route, unhandled_route_error},
     http_route_types::{HttpRouteContext, RouteBody, WorkspaceWriteFence},
     json_route::deserialize_request,
-    listener::RequestBody,
+    listener::{RequestBody, panic_child},
 };
 
 use super::*;
@@ -147,7 +147,11 @@ impl Fixture {
         }
     }
 
-    async fn put(&self, body: RequestBody, writes: WorkspaceWriteFence) -> (StatusCode, Value) {
+    async fn exchange(
+        &self,
+        body: RequestBody,
+        writes: WorkspaceWriteFence,
+    ) -> (StatusCode, http::HeaderMap, Bytes) {
         let url = Url::parse(&format!("http://localhost{PATH}")).unwrap();
         let request = Request::put(url.as_str())
             .header(http::header::CONTENT_TYPE, "application/json")
@@ -172,10 +176,12 @@ impl Fixture {
                     .into_parts()
                 }
             };
-        (
-            parts.status,
-            garcon_js::json::from_slice(&body.unwrap()).unwrap(),
-        )
+        (parts.status, parts.headers, body.unwrap())
+    }
+
+    async fn put(&self, body: RequestBody, writes: WorkspaceWriteFence) -> (StatusCode, Value) {
+        let (status, _, body) = self.exchange(body, writes).await;
+        (status, garcon_js::json::from_slice(&body).unwrap())
     }
 
     fn settings_path(&self) -> std::path::PathBuf {
@@ -346,4 +352,74 @@ async fn admitted_title_write_outlives_its_requester_and_the_closed_fence() {
             assert_eq!(f.settings.chat_name(CHAT).as_deref(), Some("Held title"));
         })
         .await;
+}
+
+const RENAME_FAILURE: &str = "synthetic session name rename failure";
+
+async fn failed_title_write(f: &Fixture) -> (StatusCode, http::HeaderMap, Bytes) {
+    let mut rename = hold_rename(&f.settings_path(), 0);
+    let body = RequestBody::buffered(
+        Bytes::from(json!({"chatId":CHAT,"title":"Refused title"}).to_string()),
+        Default::default(),
+    );
+    let mut request = Box::pin(f.exchange(body, WorkspaceWriteFence::default()));
+    tokio::select! {
+        reached = timeout(WAIT, &mut rename.entered) => reached.unwrap().unwrap(),
+        reply = &mut request => panic!("response before held rename: {reply:?}"),
+    }
+    rename
+        .release
+        .send(Err(std::io::Error::other(RENAME_FAILURE)))
+        .unwrap();
+    timeout(WAIT, request).await.unwrap()
+}
+
+#[tokio::test]
+async fn failed_title_write_keeps_its_reply_bytes_status_and_headers() {
+    LocalSet::new()
+        .run_until(async {
+            let f = Fixture::new().await;
+            let (status, headers, body) = failed_title_write(&f).await;
+            let body = String::from_utf8(body.to_vec()).unwrap();
+            assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR, "{body}");
+            assert_eq!(headers.len(), 1, "{headers:?}");
+            assert_eq!(
+                headers[http::header::CONTENT_TYPE],
+                "application/json;charset=utf-8"
+            );
+            assert_eq!(
+                body,
+                r#"{"success":false,"error":"Internal server error","errorCode":"INTERNAL_ERROR","retryable":true}"#
+            );
+        })
+        .await;
+}
+
+#[test]
+fn failed_title_write_is_reported_once() {
+    if let Some(stderr) =
+        panic_child::stderr_of("routes::session_name::tests::failed_title_write_is_reported_once")
+    {
+        let reported = stderr
+            .lines()
+            .filter(|line| {
+                line.contains("[http:error] Unhandled route error: ")
+                    && line.contains(RENAME_FAILURE)
+            })
+            .count();
+        assert_eq!(reported, 1, "{stderr}");
+        assert_eq!(
+            stderr.matches("Unhandled route error").count(),
+            1,
+            "{stderr}"
+        );
+        return;
+    }
+    panic_child::run_local(async {
+        let f = Fixture::new().await;
+        assert_eq!(
+            failed_title_write(&f).await.0,
+            StatusCode::INTERNAL_SERVER_ERROR
+        );
+    });
 }

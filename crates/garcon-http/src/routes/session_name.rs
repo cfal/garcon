@@ -12,7 +12,8 @@ use crate::{
     compose_routes::RouteMap,
     http_route::route_error,
     http_route_types::{Route, RouteResult},
-    json_route::{InvalidRequestBody, json_response, read_json_request, unknown_error_response},
+    json_route::{InvalidRequestBody, json_response, read_json_request},
+    route_error::RouteError,
 };
 
 pub fn create_session_name_routes(
@@ -36,7 +37,7 @@ pub fn create_session_name_routes(
                 .workspace_write(async move {
                     match rename(&settings, &registry, parsed?).await {
                         Ok(response) => Ok(response),
-                        Err(error) => unknown_error_response(error.as_ref()),
+                        Err(error) => RouteError::reported(error).into_response(),
                     }
                 })
                 .await
