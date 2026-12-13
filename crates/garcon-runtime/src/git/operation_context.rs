@@ -20,6 +20,9 @@ use crate::gh::gh_types::GhProcessError;
 use super::git_domain_error::GitDomainError;
 use super::types::{GitCommandOptions, GitProcessError};
 
+const MIN_OPERATION_TIMEOUT: Duration = Duration::from_millis(1);
+const MAX_OPERATION_TIMEOUT: Duration = Duration::from_secs(1_000_000_000);
+
 struct GitOperation {
     signal: CancellationToken,
     caller: Option<AbortSignal>,
@@ -91,23 +94,31 @@ fn scoped_option(
     Ok(())
 }
 
+pub(super) fn git_operation_timeout_from_ms(milliseconds: f64) -> Duration {
+    if !milliseconds.is_finite() {
+        return MIN_OPERATION_TIMEOUT;
+    }
+    let seconds = (milliseconds / 1_000.0).clamp(0.0, MAX_OPERATION_TIMEOUT.as_secs_f64());
+    Duration::try_from_secs_f64(seconds).unwrap_or(MIN_OPERATION_TIMEOUT)
+}
+
 pub async fn with_git_operation<T, Fut>(
     root: &str,
     caller: Option<&AbortSignal>,
-    timeout_ms: Option<f64>,
+    timeout: Option<Duration>,
     mutation: bool,
     operation: impl FnOnce(CancellationToken) -> Fut,
 ) -> ExecutorResult<T>
 where
     Fut: Future<Output = ExecutorResult<T>>,
 {
-    with_git_operation_with_environment(root, caller, timeout_ms, mutation, None, operation).await
+    with_git_operation_with_environment(root, caller, timeout, mutation, None, operation).await
 }
 
 pub async fn with_git_operation_with_environment<T, Fut>(
     root: &str,
     caller: Option<&AbortSignal>,
-    timeout_ms: Option<f64>,
+    timeout: Option<Duration>,
     mutation: bool,
     child_environment: Option<ChildEnvironment>,
     operation: impl FnOnce(CancellationToken) -> Fut,
@@ -115,14 +126,9 @@ pub async fn with_git_operation_with_environment<T, Fut>(
 where
     Fut: Future<Output = ExecutorResult<T>>,
 {
-    let minimum = Duration::from_millis(1);
-    let timeout = match timeout_ms {
-        Some(ms) if ms.is_finite() => Duration::try_from_secs_f64((ms / 1000.0).clamp(0.0, 1e9))
-            .unwrap_or(minimum)
-            .max(minimum),
-        Some(_) => minimum,
-        None => Duration::from_millis(GIT_OPERATION_TIMEOUT_MS),
-    };
+    let timeout = timeout
+        .unwrap_or(Duration::from_millis(GIT_OPERATION_TIMEOUT_MS))
+        .clamp(MIN_OPERATION_TIMEOUT, MAX_OPERATION_TIMEOUT);
     let deadline = Instant::now() + timeout;
     let signal = caller.map_or_else(CancellationToken::new, |caller| {
         caller.token().child_token()
@@ -324,22 +330,55 @@ mod tests {
 
     #[tokio::test(start_paused = true)]
     async fn huge_finite_timeouts_have_a_bounded_deadline() {
-        LocalSet::new()
-            .run_until(with_git_operation(
-                "/project",
-                None,
-                Some(1e22),
-                false,
-                |_| async {
-                    assert_eq!(
-                        git_operation_deadline().unwrap() - Instant::now(),
-                        Duration::from_secs(1_000_000_000)
-                    );
-                    Ok(())
-                },
-            ))
-            .await
-            .unwrap();
+        for timeout in [git_operation_timeout_from_ms(1e22), Duration::MAX] {
+            LocalSet::new()
+                .run_until(with_git_operation(
+                    "/project",
+                    None,
+                    Some(timeout),
+                    false,
+                    |_| async {
+                        assert_eq!(
+                            git_operation_deadline().unwrap() - Instant::now(),
+                            Duration::from_secs(1_000_000_000)
+                        );
+                        Ok(())
+                    },
+                ))
+                .await
+                .unwrap();
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn relative_budgets_keep_the_default_floor_and_fractional_precision() {
+        let minimum = Duration::from_millis(1);
+        for (input, expected) in [
+            (None, Duration::from_secs(30)),
+            (Some(0.0), minimum),
+            (Some(-0.0), minimum),
+            (Some(-5.0), minimum),
+            (Some(0.5), minimum),
+            (Some(1.25), Duration::from_micros(1_250)),
+            (Some(1.000_001), Duration::from_nanos(1_000_001)),
+            (Some(f64::NAN), minimum),
+            (Some(f64::INFINITY), minimum),
+            (Some(f64::NEG_INFINITY), minimum),
+        ] {
+            LocalSet::new()
+                .run_until(with_git_operation(
+                    "/project",
+                    None,
+                    input.map(git_operation_timeout_from_ms),
+                    false,
+                    |_| async {
+                        assert_eq!(git_operation_deadline().unwrap() - Instant::now(), expected);
+                        Ok(())
+                    },
+                ))
+                .await
+                .unwrap();
+        }
     }
 
     #[test]
@@ -549,7 +588,7 @@ mod tests {
             .run_until(with_git_operation(
                 "/project",
                 Some(caller),
-                Some(1.0),
+                Some(Duration::from_millis(1)),
                 false,
                 |signal| async move {
                     signal.cancelled().await;
