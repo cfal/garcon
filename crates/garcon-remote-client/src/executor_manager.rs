@@ -693,7 +693,8 @@ impl ExecutorManager {
                 .filter_map(|entry| entry.executor.borrow().clone())
                 .collect();
             join_all(remotes.iter().map(|executor| executor.dispose())).await;
-            manager.remotes.borrow_mut().clear();
+            let entries = std::mem::take(&mut *manager.remotes.borrow_mut());
+            drop(entries);
             manager.local.clear_subscriptions();
             if let Some(local) = manager.local.runtime() {
                 local.dispose().await?;
