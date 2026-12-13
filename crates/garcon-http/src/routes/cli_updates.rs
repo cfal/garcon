@@ -9,7 +9,8 @@ use http::{Method, Response, StatusCode};
 use crate::{
     compose_routes::RouteMap,
     http_route_types::{Route, RouteResult},
-    json_route::{json_response, read_json_body, unknown_error_response},
+    json_route::{json_response, read_json_body},
+    route_error::RouteError,
 };
 
 use super::{
@@ -89,7 +90,7 @@ pub fn create_cli_update_routes(updates: Rc<AgentCliUpdateService>) -> RouteMap<
 fn uncached(result: RouteResult) -> RouteResult {
     let mut response = match result {
         Ok(response) => response,
-        Err(error) => unknown_error_response(error.as_ref())?,
+        Err(error) => RouteError::reported(error).into_response()?,
     };
     no_store(&mut response);
     Ok(response)
