@@ -19,7 +19,7 @@ use garcon_contract::{
     error_codes::ErrorCode,
     self_handoff_contracts::SelfHandoffRunCommandRequest,
 };
-use garcon_js::OptionalNullable;
+use garcon_js::{OptionalNullable, json::Opaque};
 use garcon_ledger::store::{TranscriptLedgerStore, TranscriptReadSignal, TranscriptWatermark};
 use garcon_stores::settings::SettingsStore;
 use serde_json::json;
@@ -34,7 +34,9 @@ use crate::{
     command_ledger::{
         CommandLedgerStatus, LedgerAcceptInput, PRE_SCHEDULE_FAILURE_ERROR_CODE, command_ledger_key,
     },
-    command_support::{assert_content, require_message_id, require_request_id, validation},
+    command_support::{
+        assert_content, assert_receipt_payload, require_message_id, require_request_id, validation,
+    },
     fork_chat::inherit_chat_presentation,
     fork_commands::{assert_agent_available, normalize_source_thinking, source_chat},
     session_commands::{ScheduleAcceptedHttpRun, SessionCommands},
@@ -119,10 +121,30 @@ impl SelfHandoffCommands {
             )
             .into());
         }
+        let mut payload = json!({
+            "sourceChatId": input.source_chat_id, "chatId": chat,
+            "command": input.command, "clientMessageId": client_message,
+        });
+        if let Some(images) = &input.images {
+            payload["images"] = serde_json::to_value(images)?;
+        }
+        let payload = Opaque::from_value(payload);
+        if let Some(record) = &prior
+            && record.status == CommandLedgerStatus::Accepted
+        {
+            assert_receipt_payload(record, &payload)?;
+        }
         let seed = if target_exists {
+            if prior
+                .as_ref()
+                .is_some_and(|record| record.status == CommandLedgerStatus::Accepted)
+                && let Some(target) = session.support.chats.get_chat(chat)
+            {
+                session.assert_execution_effort(&target, &RunAgentTurnOptions::default())?;
+            }
             None
         } else {
-            let source = source_chat(session, &input.source_chat_id)?;
+            let mut source = source_chat(session, &input.source_chat_id)?;
             if session.queue.owns_execution(&input.source_chat_id) {
                 return Err(
                     crate::command_validation_error::CommandValidationError::new(
@@ -135,6 +157,14 @@ impl SelfHandoffCommands {
                 );
             }
             assert_agent_available(&session.directory, &source)?;
+            if retrying_failure
+                || prior
+                    .as_ref()
+                    .is_none_or(|record| record.status == CommandLedgerStatus::Accepted)
+            {
+                normalize_source_thinking(&session.directory, &mut source)?;
+                session.assert_execution_effort(&source, &RunAgentTurnOptions::default())?;
+            }
             assert_attachments_supported(
                 &CatalogCapabilities::new(session.directory.clone(), session.catalog.clone()),
                 AttachmentSupportInput::from_chat(
@@ -169,20 +199,13 @@ impl SelfHandoffCommands {
             new_ownership_epoch: self.new_ownership_epoch.clone(),
             registered: Cell::new(false),
         });
-        let mut payload = json!({
-            "sourceChatId": input.source_chat_id, "chatId": chat,
-            "command": input.command, "clientMessageId": client_message,
-        });
-        if let Some(images) = &input.images {
-            payload["images"] = serde_json::to_value(images)?;
-        }
         let record = session
             .ledger
             .accept(&LedgerAcceptInput {
                 command_type: "fork-run".into(),
                 chat_id: chat.to_string(),
                 client_request_id: client_request.into(),
-                payload: payload.into(),
+                payload,
                 turn_id: Some(turn),
                 entry_id: None,
             })

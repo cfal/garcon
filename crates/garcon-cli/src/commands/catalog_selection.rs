@@ -106,6 +106,15 @@ pub fn resolve_handoff_selection(
             )
         })?;
     validate_explicit_modes(catalog, agent_id, modes)?;
+    let resolved = resolve_model_selection(
+        catalog,
+        agent_id,
+        &RequestedModelSelection {
+            model: model.into(),
+            provider_id,
+            endpoint_id,
+        },
+    )?;
     let defaults = execution_defaults_for_agent(Some(&settings.execution_defaults), agent_id);
     let supported = agent["supportedThinkingModes"]
         .as_array()
@@ -118,7 +127,10 @@ pub fn resolve_handoff_selection(
         .as_deref()
         .and_then(|mode| is_thinking_mode(&json!(mode)))
         .unwrap_or_else(|| {
-            normalize_supported_thinking_mode(&json!(defaults.thinking_mode), &supported)
+            resolved.compatible_inherited_effort(normalize_supported_thinking_mode(
+                &json!(defaults.thinking_mode),
+                &supported,
+            ))
         });
     let default_settings =
         parse_agent_settings_envelope(&agent["defaultSettings"]).ok_or_else(|| {
@@ -132,15 +144,6 @@ pub fn resolve_handoff_selection(
         defaults.agent_settings_by_id.get(agent_id),
         &default_settings,
     );
-    let resolved = resolve_model_selection(
-        catalog,
-        agent_id,
-        &RequestedModelSelection {
-            model: model.into(),
-            provider_id,
-            endpoint_id,
-        },
-    )?;
     Ok(AgentHandoffTarget {
         executor_id: None,
         project_path: None,

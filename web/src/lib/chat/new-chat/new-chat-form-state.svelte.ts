@@ -163,7 +163,7 @@ export class NewChatFormState {
 		const executorId = effectiveExecutorId(value);
 		this.#executorSelectionExplicit = true;
 		if (executorId === this.executorId) return;
-		this.#executorModelCandidate ??= this.resolvedModelSelection;
+		this.#executorModelCandidate ??= this.resolvedModelSelection ?? this.modelSelectionTarget;
 		this.executorId = executorId;
 		this.#catalogRefreshCompleted = false;
 		this.#startupSelectionAutomatic = false;
@@ -362,12 +362,14 @@ export class NewChatFormState {
 
 	setThinkingMode(mode: ThinkingMode): void {
 		this.#startupSelectionAutomatic = false;
+		this.#executorModelCandidate = null;
 		this.thinkingMode = normalizeSupportedThinkingMode(mode, this.thinkingModes);
 		this.#thinkingModeTouched = true;
 	}
 
 	restoreExecutionModes(permissionMode: PermissionMode, thinkingMode: ThinkingMode): void {
 		this.#startupSelectionAutomatic = false;
+		this.#executorModelCandidate = null;
 		this.#permissionModeTouched = true;
 		this.#thinkingModeTouched = true;
 		this.permissionMode = permissionMode;
@@ -415,7 +417,7 @@ export class NewChatFormState {
 		if (!this.#modelCatalog.isValidated) return;
 		if (this.settingsLoaded && this.#startupSelectionPending) this.#reconcileStartupSelection();
 		const candidate = this.#executorModelCandidate;
-		this.#executorModelCandidate = null;
+		if (candidate && !this.executorReady) return;
 		if (
 			candidate &&
 			this.#modelCatalog.getModelForSelection(
@@ -428,6 +430,10 @@ export class NewChatFormState {
 		}
 		for (const agentId of this.#selectableAgentIds) {
 			this.validateModelAgainstLive(agentId);
+		}
+		if (this.#executorModelCandidate && this.selectedModelsByAgent[this.agentId]) {
+			this.thinkingMode = normalizeSupportedThinkingMode(this.thinkingMode, this.thinkingModes);
+			this.#executorModelCandidate = null;
 		}
 	}
 

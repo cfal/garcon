@@ -99,6 +99,7 @@ pub(crate) fn compose_workspace_features(
             executors: execution.runtime.manager.clone(),
             host: Rc::new(WorkspaceReviewHost {
                 directory: execution.runtime.directory.clone(),
+                endpoints: execution.runtime.endpoints.clone(),
                 chats: registry.clone(),
                 providers: Some(providers),
             }),
@@ -162,6 +163,7 @@ pub(crate) fn compose_workspace_features(
             catalog: execution.runtime.catalog.clone(),
         }),
         directory: execution.runtime.directory.clone(),
+        endpoints: execution.runtime.endpoints.clone(),
         search: search_settings,
     });
     let settings_broadcast = SettingsBroadcast::attach(

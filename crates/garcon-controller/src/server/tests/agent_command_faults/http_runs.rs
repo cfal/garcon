@@ -13,6 +13,285 @@ const REQUEST: &str = "run-request";
 const MESSAGE: &str = "run-message";
 
 #[tokio::test]
+async fn persistent_run_preserves_owner_and_agent_mode_errors_before_adoption() {
+    use garcon_execution::command_ledger::command_ledger_key;
+
+    LocalSet::new()
+        .run_until(async {
+            let f = Fixture::open(true).await;
+            f.remove_fixture_view(CHAT).await;
+            let ledger = &f.controller.chats().execution.runtime.command_ledger;
+            for (epoch, agent, status, code, message) in [
+                (
+                    "stale-epoch",
+                    "codex",
+                    409,
+                    "STALE_CHAT_OWNERSHIP",
+                    "Chat ownership changed while selecting execution settings",
+                ),
+                (
+                    "synthetic-epoch",
+                    "codex",
+                    409,
+                    "EXPECTED_AGENT_MISMATCH",
+                    "Expected agent codex, but chat uses test",
+                ),
+                (
+                    "synthetic-epoch",
+                    AGENT,
+                    422,
+                    "VALIDATION_FAILED",
+                    "Thinking mode persistent is not supported by test",
+                ),
+            ] {
+                let mut input = f.direct_input(REQUEST, MESSAGE);
+                input["thinkingMode"] = json!("persistent");
+                input["expectedAgentOwnershipEpoch"] = json!(epoch);
+                input["expectedAgentId"] = json!(agent);
+                let (actual, _, body) = f.http("POST", "run", input).await;
+                assert_eq!(actual, status, "{body}");
+                assert_eq!(body["errorCode"], code);
+                assert_eq!(body["error"], message);
+                assert!(
+                    ledger
+                        .get_record(&command_ledger_key("agent-run", CHAT, REQUEST))
+                        .await
+                        .is_none()
+                );
+                f.assert_no_view(CHAT);
+            }
+            assert!(f.provider.resumed.borrow().is_empty());
+            f.close().await;
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn delegated_resume_checks_accepted_payload_before_persistent_effort() {
+    use garcon_chats::agent_resume_controller::{
+        AgentResumeCommands, AgentResumeFailureKind, AgentResumeRequest,
+    };
+    use garcon_contract::{
+        chat_command_contracts::AgentRunCommandRequest, chat_modes::ThinkingMode,
+        error_codes::ErrorCode,
+    };
+    use garcon_execution::{
+        agent_run_command_input::agent_run_command_payload,
+        command_ledger::{LedgerAcceptInput, LedgerAcceptResult},
+    };
+
+    LocalSet::new()
+        .run_until(async {
+            const CHILD: &str = "1111111111111112";
+            let f = Fixture::open_using(true, http_settings::persistent_provider()).await;
+            let commands = &f.controller.chats().execution.session_commands;
+            let mut child = NewChatRegistryEntry::new(
+                ChatId::parse_str(CHILD).unwrap(), AGENT.into(), MODEL.into(),
+                f._root.path().to_str().unwrap().into(),
+                ChatPreambleSelection { revision: 0, ordered_preamble_ids: vec![] },
+            );
+            child.entry.parent_chat_id = Some(ChatId::parse_str(CHAT).unwrap());
+            child.entry.thinking_mode = ThinkingMode::Persistent;
+            child.entry.agent_settings_by_id.insert(AGENT.into(), settings());
+            commands.support.chats.add_chat(child).unwrap();
+            let key = f.store.register_chat_key(CHILD).unwrap();
+            let view = commands.support.adoption.ensure(&key, None).await.unwrap();
+            let before = f.rows(CHILD).unwrap();
+            let original: AgentRunCommandRequest = serde_json::from_value(json!({
+                "chatId":CHILD,"transcriptViewId":view.view_id,"command":PROMPT,"images":[],
+                "clientRequestId":REQUEST,"clientMessageId":MESSAGE,
+            })).unwrap();
+            let LedgerAcceptResult::Accepted { record } = commands.ledger.accept(&LedgerAcceptInput {
+                command_type: "agent-run".into(), chat_id: CHILD.into(), client_request_id: REQUEST.into(),
+                payload: agent_run_command_payload(&original, MESSAGE).unwrap(),
+                turn_id: Some("unscheduled-turn".into()), entry_id: None,
+            }).await.unwrap() else {
+                panic!("expected unscheduled acceptance");
+            };
+
+            for (command, expected) in [
+                ("Different synthetic prompt", ErrorCode::IDEMPOTENCY_CONFLICT),
+                (PROMPT, ErrorCode::VALIDATION_FAILED),
+            ] {
+                let signal = CancellationToken::new();
+                let result = commands.support.chat_mutation_lock.run_exclusive_many(
+                    &[&format!("chat:{CHAT}"), &format!("chat:{CHILD}")],
+                    || commands.submit_agent_command_resume_locked(AgentResumeRequest {
+                        source_chat_id: CHAT, source_view_id: &f.view, chat_id: CHILD, command,
+                        client_request_id: REQUEST.into(), client_message_id: MESSAGE.into(),
+                    }, &signal, garcon_base::interactive_deadline::interactive_deadline()),
+                ).await;
+                let Err(failure) = result else { panic!("retry must be refused") };
+                assert!(matches!(failure.kind, AgentResumeFailureKind::DomainOrValidation(code) if code == expected), "{}", failure.cause);
+                assert_eq!(commands.ledger.get_record(&record.key).await.as_ref(), Some(&record));
+                assert_eq!(f.rows(CHILD).unwrap(), before);
+            }
+            assert_eq!(f.provider.start_count.get(), 0);
+            assert!(f.provider.resumed.borrow().is_empty());
+            f.close().await;
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn resume_rejects_persistent_for_a_literal_routed_model_before_adoption() {
+    use garcon_execution::command_ledger::command_ledger_key;
+
+    LocalSet::new()
+        .run_until(async {
+            let f = Fixture::open_using(true, http_settings::persistent_provider()).await;
+            let mut input = f.direct_input(REQUEST, MESSAGE);
+            input["thinkingMode"] = json!("persistent");
+            input["model"] = json!(http_settings::LITERAL_ASTRA);
+            input["apiProviderId"] = json!(http_settings::PROFILE);
+            input["modelEndpointId"] = json!(http_settings::ENDPOINT);
+            let before = f.rows(CHAT).unwrap();
+            for has_view in [true, false] {
+                if !has_view {
+                    f.remove_fixture_view(CHAT).await;
+                }
+                let (status, _, body) = f.http("POST", "run", input.clone()).await;
+                assert_eq!(status, 422, "{body}");
+                assert_eq!(body["errorCode"], "VALIDATION_FAILED");
+                assert!(
+                    body["error"]
+                        .as_str()
+                        .unwrap()
+                        .contains("Persistent reasoning requires")
+                );
+                let ledger = &f.controller.chats().execution.runtime.command_ledger;
+                assert!(
+                    ledger
+                        .get_record(&command_ledger_key("agent-run", CHAT, REQUEST))
+                        .await
+                        .is_none()
+                );
+                if has_view {
+                    assert_eq!(f.rows(CHAT).unwrap(), before);
+                } else {
+                    f.assert_no_view(CHAT);
+                }
+            }
+            assert!(f.provider.resumed.borrow().is_empty());
+            assert!(f.provider.validated_endpoints.borrow().is_empty());
+            f.close().await;
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn persistent_resume_keeps_endpoint_resolution_errors_typed() {
+    use garcon_execution::command_ledger::command_ledger_key;
+
+    LocalSet::new()
+        .run_until(async {
+            let f = Fixture::open_using(true, http_settings::persistent_provider()).await;
+            let mut input = f.direct_input(REQUEST, MESSAGE);
+            input["thinkingMode"] = json!("persistent");
+            input["model"] = json!("unexposed-model");
+            input["modelEndpointId"] = json!(http_settings::ENDPOINT);
+            let before = f.rows(CHAT).unwrap();
+            for (provider, status, code, error) in [
+                (
+                    http_settings::PROFILE,
+                    422,
+                    "VALIDATION_FAILED",
+                    "Model is not exposed by endpoint fixture_endpoint: unexposed-model",
+                ),
+                (
+                    "unassigned-profile",
+                    409,
+                    "API_PROVIDER_UNAVAILABLE",
+                    "This provider is unavailable on the selected executor.",
+                ),
+            ] {
+                input["apiProviderId"] = json!(provider);
+                let (actual, _, body) = f.http("POST", "run", input.clone()).await;
+                assert_eq!(actual, status, "{body}");
+                assert_eq!(body["errorCode"], code);
+                assert_eq!(body["error"], error);
+                assert_eq!(body["retryable"], false);
+            }
+            let ledger = &f.controller.chats().execution.runtime.command_ledger;
+            assert!(
+                ledger
+                    .get_record(&command_ledger_key("agent-run", CHAT, REQUEST))
+                    .await
+                    .is_none()
+            );
+            assert_eq!(f.rows(CHAT).unwrap(), before);
+            assert!(f.provider.resumed.borrow().is_empty());
+            f.close().await;
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn terminal_run_replay_does_not_revalidate_changed_persistent_selection() {
+    use garcon_chats::store::ChatRegistryPatch;
+    use garcon_contract::chat_modes::ThinkingMode;
+
+    LocalSet::new()
+        .run_until(async {
+            let f = Fixture::open_using(true, http_settings::persistent_provider()).await;
+            let registry = f.controller.chats().registry();
+            registry
+                .update_chat(
+                    CHAT,
+                    ChatRegistryPatch {
+                        model: Some(http_settings::ASTRA.into()),
+                        thinking_mode: Some(ThinkingMode::Persistent),
+                        ..Default::default()
+                    },
+                )
+                .unwrap();
+            let input = f.direct_input(REQUEST, MESSAGE);
+            let (status, _, body) = f.http("POST", "run", input.clone()).await;
+            let turn = check_acknowledgement(status, &body);
+            let ledger = &f.controller.chats().execution.runtime.command_ledger;
+            let record = timeout(
+                WAIT,
+                ledger.wait_for_turn_terminal(
+                    CHAT,
+                    turn,
+                    &CancellationToken::new(),
+                    || "terminal wait canceled",
+                ),
+            )
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap();
+            assert_eq!(record.status, CommandLedgerStatus::Finished);
+            assert!(record.public_terminal_at().is_some());
+            let rows = f.rows(CHAT).unwrap();
+            registry
+                .update_chat(
+                    CHAT,
+                    ChatRegistryPatch {
+                        model: Some("gpt-6.2-sol".into()),
+                        ..Default::default()
+                    },
+                )
+                .unwrap();
+            let (status, _, replay) = f.http("POST", "run", input.clone()).await;
+            assert_eq!(status, 202, "{replay}");
+            assert_eq!(replay["status"], "duplicate");
+            assert_eq!(replay["turnId"], turn);
+
+            let mut conflict = input;
+            conflict["command"] = json!("Different synthetic prompt");
+            let (status, _, body) = f.http("POST", "run", conflict).await;
+            assert_eq!(status, 409, "{body}");
+            assert_eq!(body["errorCode"], "IDEMPOTENCY_CONFLICT");
+            assert_eq!(f.rows(CHAT).unwrap(), rows);
+            assert_eq!(f.provider.resumed.borrow().len(), 1);
+            f.close().await;
+        })
+        .await;
+}
+
+#[tokio::test]
 async fn publishes_session_creation_before_resume_releases_its_reservation() {
     assert_launch_session_precedes_release("run").await;
 }
@@ -153,6 +432,22 @@ pub(super) async fn request_response_at(
     timeout(WAIT, exchange_at(controller, method, path, body))
         .await
         .unwrap()
+}
+
+pub(super) async fn request_json_at(
+    controller: &Controller,
+    method: &str,
+    path: &str,
+    body: &Value,
+) -> (u16, Value) {
+    let body = if body.is_null() {
+        String::new()
+    } else {
+        body.to_string()
+    };
+    let (status, _, reply) =
+        request_response_at(controller, method, &format!("/fixture/api/v1{path}"), &body).await;
+    (status, garcon_js::json::from_str(&reply).unwrap())
 }
 
 async fn exchange_at(

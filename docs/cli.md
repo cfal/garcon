@@ -587,6 +587,12 @@ schedule new turns or restart interrupted work. Choose **Default**
 (`--reasoning-effort none`) or another effort before switching an existing
 chat to a different model.
 
+For `start`, `start-async`, and `resume` that hands off to another agent,
+omitting `--reasoning-effort` keeps the saved effort if it is compatible with
+the selected model. A saved Persistent effort falls back to `none` on models
+other than GPT-6.3-Astra. An explicitly requested incompatible effort is
+rejected, not replaced.
+
 Interrupting the terminal detaches the CLI without stopping work in Garcon.
 
 ## Fork Chats

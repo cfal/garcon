@@ -751,3 +751,94 @@ async fn refuses_a_missing_source_and_a_self_targeting_request() {
     })
     .await;
 }
+
+#[tokio::test]
+async fn persistent_fork_and_continuation_retries_report_accepted_payload_conflicts_before_adoption()
+ {
+    LocalSet::new()
+        .run_until(async {
+            for route in ["fork-run", "handoff-run"] {
+                let provider = http_settings::persistent_provider();
+                provider.forking_enabled.set(true);
+                let f = Fixture::open_using(true, provider).await;
+                let mut payload = input();
+                payload
+                    .as_object_mut()
+                    .unwrap()
+                    .shift_remove("clientRequestId");
+                let ledger = &f.controller.chats().execution.session_commands.ledger;
+                let LedgerAcceptResult::Accepted { record: original } = ledger
+                    .accept(&LedgerAcceptInput {
+                        command_type: "fork-run".into(),
+                        chat_id: TARGET.into(),
+                        client_request_id: REQUEST.into(),
+                        payload: Opaque::from_value(payload),
+                        turn_id: Some("unscheduled-turn".into()),
+                        entry_id: None,
+                    })
+                    .await
+                    .unwrap()
+                else {
+                    panic!("expected unscheduled acceptance");
+                };
+                f.controller
+                    .chats()
+                    .registry()
+                    .update_chat(
+                        CHAT,
+                        ChatRegistryPatch {
+                            thinking_mode: Some(ThinkingMode::Persistent),
+                            ..Default::default()
+                        },
+                    )
+                    .unwrap();
+                f.remove_fixture_view(CHAT).await;
+                let mut conflict = input();
+                conflict["command"] = json!("Different synthetic prompt");
+                for (request, expected, code) in [
+                    (conflict, 409, "IDEMPOTENCY_CONFLICT"),
+                    (input(), 422, "VALIDATION_FAILED"),
+                ] {
+                    let (status, _, body) = f.http("POST", route, request).await;
+                    assert_eq!(status, expected, "{route}: {body}");
+                    assert_eq!(body["errorCode"], code);
+                    assert_eq!(record(&f).await.as_ref(), Some(&original));
+                    assert_no_continuation(&f);
+                    f.assert_no_view(CHAT);
+                    assert!(f.provider.forks.borrow().is_empty());
+                }
+                f.close().await;
+            }
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn continuation_refuses_inherited_persistent_for_a_literal_routed_model() {
+    LocalSet::new()
+        .run_until(async {
+            let f = Fixture::open_using(true, http_settings::persistent_provider()).await;
+            f.controller
+                .chats()
+                .registry()
+                .update_chat(
+                    CHAT,
+                    ChatRegistryPatch {
+                        model: Some(http_settings::LITERAL_ASTRA.into()),
+                        thinking_mode: Some(ThinkingMode::Persistent),
+                        api_provider_id: Some(Some(http_settings::PROFILE.into())),
+                        model_endpoint_id: Some(Some(http_settings::ENDPOINT.into())),
+                        model_protocol: Some(Some(ApiProtocol::OpenAiCompatible)),
+                        ..Default::default()
+                    },
+                )
+                .unwrap();
+            f.remove_fixture_view(CHAT).await;
+            refuses(&f, input(), 422, "VALIDATION_FAILED").await;
+            assert_no_continuation(&f);
+            assert!(record(&f).await.is_none());
+            f.assert_no_view(CHAT);
+            f.close().await;
+        })
+        .await;
+}

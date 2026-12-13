@@ -3,8 +3,11 @@ use garcon_interface::errors::{AgentIntegrationError, AgentIntegrationErrorCode}
 
 use super::*;
 
-const PROFILE: &str = "fixture_profile";
-const ENDPOINT: &str = "fixture_endpoint";
+pub(super) const PROFILE: &str = "fixture_profile";
+pub(super) const ENDPOINT: &str = "fixture_endpoint";
+pub(super) const ASTRA: &str = "gpt-6.3-astra";
+pub(super) const LITERAL_ASTRA: &str = "fixture_endpoint:gpt-6.3-astra";
+pub(super) const ASTRA_ALIAS: &str = "fixture_endpoint:astra-alias";
 const ENDPOINT_MODEL: &str = "endpoint-model";
 
 pub(super) fn seed_endpoint(config: &std::path::Path, workspace: &std::path::Path) {
@@ -21,7 +24,12 @@ pub(super) fn seed_endpoint(config: &std::path::Path, workspace: &std::path::Pat
             "createdAt":AT,"updatedAt":AT,"endpoints":[{
                 "id":ENDPOINT,"protocol":"openai-compatible","baseUrl":"https://fixture.example.invalid/v1",
                 "apiKey":"synthetic-credential","defaultModel":ENDPOINT_MODEL,
-                "models":[{"value":ENDPOINT_MODEL,"label":"Synthetic endpoint model"}],"modelDiscovery":"none",
+                "models":[
+                    {"value":ENDPOINT_MODEL,"label":"Synthetic endpoint model"},
+                    {"value":LITERAL_ASTRA,"label":"Synthetic literal model"},
+                    {"value":ASTRA,"label":"Synthetic Astra"},
+                    {"value":ASTRA_ALIAS,"rawModel":ASTRA,"label":"Synthetic Astra alias"}
+                ],"modelDiscovery":"none",
                 "capabilities":{"chatCompletions":true,"responses":false},
             }],
         }],
@@ -34,6 +42,49 @@ pub(super) fn seed_endpoint(config: &std::path::Path, workspace: &std::path::Pat
         .to_string(),
     )
     .unwrap();
+}
+
+pub(super) fn persistent_provider() -> Rc<Provider> {
+    let provider = Rc::new(Provider::default());
+    provider.endpoint_fixture.set(true);
+    provider.persistent_effort.set(true);
+    provider
+}
+
+#[tokio::test]
+async fn generation_settings_reject_a_literal_routed_model_with_persistent_effort() {
+    use super::http_runs::request_json_at;
+
+    LocalSet::new()
+        .run_until(async {
+            let f = Fixture::open_using(false, persistent_provider()).await;
+            let route = "/app/settings";
+            let mut selection = json!({
+                "agentId":AGENT,"model":ASTRA,"apiProviderId":PROFILE,
+                "modelEndpointId":ENDPOINT,"modelProtocol":"openai-compatible",
+                "thinkingMode":"persistent","enabled":false,
+            });
+            let patch = |selection: &Value| json!({"ui":{"chatTitle":selection}});
+            let (status, saved) =
+                request_json_at(&f.controller, "PUT", route, &patch(&selection)).await;
+            assert_eq!(status, 200, "{saved}");
+            let file = f._root.path().join("workspace/project-settings.json");
+            let before = tokio::fs::read(&file).await.unwrap();
+            selection["model"] = json!(LITERAL_ASTRA);
+            let (status, rejected) =
+                request_json_at(&f.controller, "PUT", route, &patch(&selection)).await;
+            assert_eq!(status, 422, "{rejected}");
+            assert_eq!(rejected["errorCode"], "VALIDATION_FAILED");
+            assert!(
+                rejected["error"]
+                    .as_str()
+                    .unwrap()
+                    .contains("Persistent reasoning requires")
+            );
+            assert_eq!(tokio::fs::read(file).await.unwrap(), before);
+            f.close().await;
+        })
+        .await;
 }
 
 async fn with_native_chat(check: impl AsyncFnOnce(&Fixture)) {
