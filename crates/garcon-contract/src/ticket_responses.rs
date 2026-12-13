@@ -263,14 +263,5 @@ pub fn parse_ticket_detail(value: &Value) -> Result<TicketDetail, TicketValidati
 pub fn parse_ticket_project_default(
     value: &Value,
 ) -> Result<TicketProjectDefault, TicketValidationError> {
-    ticket_record(value, &["project", "kind"])?;
-    let kind = match value["kind"].as_str() {
-        Some("repository") => TicketProjectKind::Repository,
-        Some("folder") => TicketProjectKind::Folder,
-        _ => return ticket_invalid("Invalid project provenance."),
-    };
-    Ok(TicketProjectDefault {
-        project: ticket_project(&value["project"])?.into(),
-        kind,
-    })
+    crate::strict_json::decode(value).map_err(|error| TicketValidationError::new(error.to_string()))
 }
