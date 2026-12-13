@@ -43,22 +43,14 @@ function decodeFileHref(href: string): { path: string; line?: number; col?: numb
 
 function normalizePath(raw: string): string {
 	const parts = raw.replace(/\\/g, '/').split('/');
-	const result: string[] = [];
-	for (const part of parts) {
-		if (part === '.' || part === '') continue;
-		if (part === '..') {
-			result.push('..');
-		} else {
-			result.push(part);
-		}
-	}
-	return result.join('/');
+	return parts.filter((part) => part && part !== '.').join('/') || '.';
 }
 
 function stripBasePath(absolutePath: string, basePath: string): string | null {
 	const normalizedAbsolutePath = absolutePath.replace(/\\/g, '/');
 	let prefix = basePath.replace(/\\/g, '/');
 	if (DRIVE_LETTER_RE.test(prefix) && normalizedAbsolutePath.startsWith('/')) prefix = `/${prefix}`;
+	if (normalizedAbsolutePath === prefix || normalizedAbsolutePath + '/' === prefix) return '.';
 	if (!prefix.endsWith('/')) prefix += '/';
 	if (normalizedAbsolutePath.startsWith(prefix)) {
 		return normalizedAbsolutePath.slice(prefix.length);
@@ -107,6 +99,7 @@ export function parseFileLink(
 		return ignored(href);
 	}
 	const { path, line, col } = decoded;
+	if (!path) return ignored(href);
 	if (SCHEME_RE.test(path) && !DRIVE_LETTER_RE.test(path)) return ignored(href);
 	if (PROTOCOL_RELATIVE_RE.test(path) && !matchesUncBasePath(path, options?.projectBasePath)) {
 		return ignored(href);
@@ -124,13 +117,9 @@ export function parseFileLink(
 		relativePath = relative;
 	}
 
-	const normalized = normalizePath(relativePath);
-	if (!normalized) {
-		return isAbsolute ? { ...ignored(href), blockedReason: 'invalid-path' } : ignored(href);
-	}
 	return {
 		kind: 'file',
-		relativePath: normalized,
+		relativePath: normalizePath(relativePath),
 		rawHref: href,
 		line,
 		col,

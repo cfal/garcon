@@ -101,12 +101,9 @@ export function resolveFileLinkTarget(
 	const targetPath = normalizeAbsolutePath(joinUnderRoot(basePath, parsed.relativePath));
 	if (!targetPath || !isWithinRoot(targetPath, fileRootPath)) return null;
 
-	const relativePath = relativeFromRoot(targetPath, fileRootPath);
-	if (!relativePath) return null;
-
 	return {
 		fileRootPath,
-		relativePath,
+		relativePath: relativeFromRoot(targetPath, fileRootPath) || '.',
 		line: parsed.line,
 		col: parsed.col,
 	};

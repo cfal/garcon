@@ -117,7 +117,7 @@ describe('MarkdownViewer', () => {
 			fileRootPath: '/workspace',
 			relativePath: 'docs/images/capture.png',
 			mode: 'auto',
-			reason: 'user-open',
+			reason: 'link',
 		}));
 	});
 
@@ -300,7 +300,7 @@ describe('MarkdownViewer', () => {
 				relativePath: 'docs/guides/sibling.md',
 				mode: 'auto',
 				origin: presentation,
-				reason: 'user-open',
+				reason: 'link',
 				line: undefined,
 				col: undefined,
 			});
@@ -334,6 +334,18 @@ describe('MarkdownViewer', () => {
 		await fireEvent.click(screen.getByRole(role, { name: 'Root' }));
 
 		expect(onOpen).toHaveBeenCalledWith(expect.objectContaining({ relativePath: 'README.md' }));
+	});
+
+	it('opens a relative directory from the containing document on its own executor', async () => {
+		const onOpen = vi.fn();
+		render(MarkdownViewerTestHost, {
+			session: markdownSession('[Up](../)'),
+			onOpen,
+		});
+		await fireEvent.click(screen.getByRole('link', { name: 'Up' }));
+		expect(onOpen).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+			executorId: 'local', fileRootPath: '/workspace/project', relativePath: 'docs', reason: 'link',
+		}));
 	});
 
 	it('emits the current file target for registry-level identity deduplication', async () => {

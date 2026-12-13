@@ -79,7 +79,7 @@ export function createChatMarkdownNavigation(options: ChatMarkdownNavigationOpti
 			relativePath: resolved.relativePath,
 			mode: 'auto',
 			origin: appShell.isMobile ? 'mobile' : workspace.currentWindowId,
-			reason: 'user-open',
+			reason: 'link',
 			line: resolved.line,
 			col: resolved.col,
 		});
