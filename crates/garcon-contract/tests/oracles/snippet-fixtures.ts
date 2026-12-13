@@ -1,5 +1,4 @@
-import { runInNewContext } from 'node:vm';
-import { matchSnippetTemplateTokens, normalizeSnippetDefinitionInput, normalizeSnippetsSnapshot } from '../../../../contract/snippets.ts';
+import { matchSnippetTemplateTokens, normalizeSnippetDefinitionInput } from '../../../../contract/snippets.ts';
 
 
 const templates = [
@@ -11,13 +10,7 @@ const templates = [
 const inherited = Object.assign(Object.create({ shortName: 'review_api' }), {
   template: 'Synthetic {{arguments}}', defaultArguments: '',
 });
-const realmSnapshot = runInNewContext(`({
-  revision: 1,
-  snippets: [{ id: 'snippet-a', shortName: 'review_api', template: 'Synthetic {{arguments}}',
-    defaultArguments: '', createdAt: '2026-01-01T00:00:00.000Z', updatedAt: '2026-01-01T00:00:00.000Z' }],
-})`);
 console.log(JSON.stringify({
   tokens: templates.map(template => [template, [...matchSnippetTemplateTokens(template)]]),
   inherited: [inherited, normalizeSnippetDefinitionInput(inherited)],
-  crossRealm: [realmSnapshot, normalizeSnippetsSnapshot(realmSnapshot)],
 }));

@@ -21,27 +21,12 @@ fn preambles_cases_match() {
                 "normalizePreambleSelectionChoice" => {
                     Ok(plain(normalize_preamble_selection_choice(&value)))
                 }
-                "isPreambleSelectionUnavailableReason" => Ok(json!(
-                    is_preamble_selection_unavailable_reason(&value).is_some()
-                )),
-                "normalizePreamblesMutationResponse" => {
-                    Ok(plain(normalize_preambles_mutation_response(&value)))
-                }
                 "isPreambleBoundaryKind" => Ok(json!(is_preamble_boundary_kind(&value).is_some())),
                 "normalizePendingPreambleBoundary" => {
                     Ok(plain(normalize_pending_preamble_boundary(&value)))
                 }
                 "normalizeChatPreambleSelection" => {
                     Ok(plain(normalize_chat_preamble_selection(&value)))
-                }
-                "normalizePreambleSelectionReference" => {
-                    Ok(plain(normalize_preamble_selection_reference(&value)))
-                }
-                "normalizeUnavailablePreambleSelectionReference" => Ok(plain(
-                    normalize_unavailable_preamble_selection_reference(&value),
-                )),
-                "normalizePreambleSelectionProjection" => {
-                    Ok(plain(normalize_preamble_selection_projection(&value)))
                 }
                 "isPreamblesInvalidationReason" => {
                     Ok(json!(is_preambles_invalidation_reason(&value)))

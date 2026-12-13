@@ -32,7 +32,6 @@ mod prompt_refinement;
 mod pull_request_reviews;
 mod recorded_cases;
 mod schedule_duration;
-mod scheduled_prompt_render;
 mod scheduled_prompts;
 mod snippet_template;
 mod snippets;

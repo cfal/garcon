@@ -39,8 +39,7 @@ use garcon_contract::input_format::{
 };
 use garcon_contract::json::{is_record, stable_json_stringify};
 use garcon_contract::project_resolution::{
-    ProjectTarget, is_project_unavailable_reason, parse_project_resolution_response,
-    project_target_key,
+    ProjectTarget, is_project_unavailable_reason, project_target_key,
 };
 use garcon_contract::{
     base_path, chat_plan, chat_stop, cli_presentation, cli_runtime_paths, client_chat_id,
@@ -720,10 +719,6 @@ fn dispatch_project_resolution(function: &str, args: &[Value]) -> Result<Value, 
         "isProjectUnavailableReason" => {
             let value = unknown(function, args.first())?;
             Ok(json!(is_project_unavailable_reason(&value).is_some()))
-        }
-        "parseProjectResolutionResponse" => {
-            let value = unknown(function, args.first())?;
-            Ok(parse_project_resolution_response(&value).map_or(Value::Null, as_json_value))
         }
         _ => Err(CaseError::unhandled(function)),
     }

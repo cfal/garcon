@@ -1,11 +1,7 @@
 use garcon_js::{trim, utf16};
 use serde::{Deserialize, Deserializer, Serialize, de::Error as _};
-use serde_json::Value;
 
-use crate::{
-    chat_id::{ChatId, parse_chat_id},
-    scheduled_prompts::SCHEDULED_PROMPT_MAX_LENGTH,
-};
+use crate::{chat_id::ChatId, scheduled_prompts::SCHEDULED_PROMPT_MAX_LENGTH};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -36,26 +32,6 @@ fn scheduled_prompt_text<'de, D: Deserializer<'de>>(deserializer: D) -> Result<S
 
 fn is_valid_prompt(text: &str) -> bool {
     !trim(text).is_empty() && utf16::len(text) <= SCHEDULED_PROMPT_MAX_LENGTH
-}
-
-fn valid_prompt(value: &Value) -> Option<&str> {
-    value.as_str().filter(|text| is_valid_prompt(text))
-}
-
-pub fn parse_render_scheduled_prompt_response(
-    value: &Value,
-) -> Option<RenderScheduledPromptResponse> {
-    let raw = value.as_object()?;
-    if raw.get("success")?.as_bool() != Some(true) {
-        return None;
-    }
-    let expanded_text = valid_prompt(raw.get("expandedText")?)?.to_owned();
-    let chat_id = parse_chat_id(raw.get("chatId")?).ok()?;
-    Some(RenderScheduledPromptResponse {
-        success: true,
-        chat_id,
-        expanded_text,
-    })
 }
 
 #[cfg(test)]
