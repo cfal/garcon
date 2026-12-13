@@ -410,41 +410,17 @@ impl Ports {
             )
             .inspect_err(|_| suppress(ScriptFollowUpSuppression::Unavailable))?;
         drop(pin);
-        if expects_reply {
-            if !origin.reply_chain.reserve_follow_up() {
-                suppress(ScriptFollowUpSuppression::Limit);
-                return Ok(());
-            }
-            let guard = ScriptControlCheck::for_reply(
-                origin.profile,
-                origin.managed,
-                origin.reply_chain.clone(),
-                {
-                    let scope = self.scope.clone();
-                    let origin = origin.clone();
-                    move || scope.is_current(&origin) && proof.as_ref().is_none_or(|proof| proof())
-                },
-            );
-            self.coordinator
-                .deliver_script_control_input(
-                    chat,
-                    &origin.run_id,
-                    ServerControlInput {
-                        content,
-                        transcript_view_id: origin.view_id.to_string(),
-                        created_at: invocation.at.clone(),
-                        receipt: None,
-                    },
-                    guard,
-                    ControlInputSignal {
-                        token: signal,
-                        reason: &|| LockAborted.into(),
-                    },
-                )
-                .await
-                .inspect_err(|_| suppress(ScriptFollowUpSuppression::Unavailable))?;
+        if !expects_reply {
+            return Ok(());
         }
-        Ok(())
+        self.deliver_follow_up(
+            invocation,
+            signal,
+            ScriptUsageKind::Legacy,
+            content,
+            move || proof.as_ref().is_none_or(|proof| proof()),
+        )
+        .await
     }
 }
 

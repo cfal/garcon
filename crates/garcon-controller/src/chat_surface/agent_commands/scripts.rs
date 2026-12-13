@@ -239,6 +239,51 @@ impl Ports {
                 })
             })
     }
+
+    async fn deliver_follow_up(
+        &self,
+        invocation: &ScriptInvocation,
+        signal: &CancellationToken,
+        kind: ScriptUsageKind,
+        content: String,
+        disclosure_current: impl Fn() -> bool + 'static,
+    ) -> ExecutorResult<()> {
+        let origin = &invocation.origin;
+        let suppress = |reason| self.operations.usage.suppressed(kind, reason);
+        if !origin.reply_chain.reserve_follow_up() {
+            suppress(ScriptFollowUpSuppression::Limit);
+            return Ok(());
+        }
+        let guard = ScriptControlCheck::for_reply(
+            origin.profile,
+            origin.managed,
+            origin.reply_chain.clone(),
+            {
+                let scope = self.scope.clone();
+                let origin = origin.clone();
+                move || scope.is_current(&origin) && disclosure_current()
+            },
+        );
+        self.coordinator
+            .deliver_script_control_input(
+                origin.ledger_key.chat_id(),
+                &origin.run_id,
+                ServerControlInput {
+                    content,
+                    transcript_view_id: origin.view_id.to_string(),
+                    created_at: invocation.at.clone(),
+                    receipt: None,
+                },
+                guard,
+                ControlInputSignal {
+                    token: signal,
+                    reason: &|| LockAborted.into(),
+                },
+            )
+            .await
+            .inspect_err(|_| suppress(ScriptFollowUpSuppression::Unavailable))?;
+        Ok(())
+    }
 }
 
 enum CommittedOperation<'a> {
@@ -365,39 +410,10 @@ impl ScriptInvocationPorts for Ports {
             suppress(ScriptFollowUpSuppression::Unavailable);
             return Ok(());
         };
-        if !origin.reply_chain.reserve_follow_up() {
-            suppress(ScriptFollowUpSuppression::Limit);
-            return Ok(());
-        }
-        let guard = ScriptControlCheck::for_reply(
-            origin.profile,
-            origin.managed,
-            origin.reply_chain.clone(),
-            {
-                let scope = self.scope.clone();
-                let origin = origin.clone();
-                move || scope.is_current(&origin) && disclosures.iter().all(|guard| guard())
-            },
-        );
-        self.coordinator
-            .deliver_script_control_input(
-                chat,
-                &origin.run_id,
-                ServerControlInput {
-                    content,
-                    transcript_view_id: origin.view_id.to_string(),
-                    created_at: invocation.at.clone(),
-                    receipt: None,
-                },
-                guard,
-                ControlInputSignal {
-                    token: signal,
-                    reason: &|| LockAborted.into(),
-                },
-            )
-            .await
-            .inspect_err(|_| suppress(ScriptFollowUpSuppression::Unavailable))?;
-        Ok(())
+        self.deliver_follow_up(invocation, signal, kind, content, move || {
+            disclosures.iter().all(|guard| guard())
+        })
+        .await
     }
 }
 
