@@ -772,7 +772,7 @@ impl ScheduledPromptScheduler {
         self.with_schedule_lock(|| async {
             check()?;
             let id = trim(&request.id);
-            if self.deps.store.workflow_grant(id).is_none() {
+            if !self.is_published_workflow_schedule(id) {
                 self.reconcile_missed_checked(self.deps.clock.now_ms(), false, &check)
                     .await?;
             }

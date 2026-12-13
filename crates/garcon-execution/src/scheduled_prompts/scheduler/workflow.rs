@@ -172,7 +172,7 @@ impl Workflows {
 
 impl ScheduledPromptScheduler {
     pub fn is_published_workflow_schedule(&self, id: &str) -> bool {
-        self.deps.store.workflow_grant(id).is_some()
+        self.deps.store.has_workflow_grant(id)
     }
     pub fn revoke_workflow_admissions(&self) {
         self.workflows.cancel_all();
@@ -202,16 +202,6 @@ impl ScheduledPromptScheduler {
             config_digest,
             preview,
         })
-    }
-
-    pub async fn create_workflow_schedule(
-        self: &Rc<Self>,
-        request: CreateWorkflowScheduleRequest,
-        approver: WorkflowScheduleApprover,
-        signal: &CancellationToken,
-    ) -> ExecutorResult<ScheduledPromptCreationResult> {
-        self.create_workflow_schedule_checked(request, approver, signal, || Ok(()))
-            .await
     }
 
     pub async fn create_workflow_schedule_checked(

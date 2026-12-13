@@ -119,6 +119,19 @@ fn approver() -> WorkflowScheduleApprover {
     }
 }
 
+impl Fixture {
+    async fn create_workflow_schedule(
+        &self,
+        request: CreateWorkflowScheduleRequest,
+        approver: WorkflowScheduleApprover,
+        signal: &CancellationToken,
+    ) -> ExecutorResult<ScheduledPromptCreationResult> {
+        self.scheduler
+            .create_workflow_schedule_checked(request, approver, signal, || Ok(()))
+            .await
+    }
+}
+
 async fn try_enroll(
     f: &Fixture,
     max_firings: u32,
@@ -129,17 +142,16 @@ async fn try_enroll(
         .scheduler
         .preview_workflow_schedule(config.clone(), &signal)
         .await?;
-    f.scheduler
-        .create_workflow_schedule(
-            CreateWorkflowScheduleRequest {
-                config,
-                config_digest: preview.config_digest,
-                expected_revision: JsSafeU64::new(f.store.revision()).unwrap(),
-            },
-            approver(),
-            &signal,
-        )
-        .await
+    f.create_workflow_schedule(
+        CreateWorkflowScheduleRequest {
+            config,
+            config_digest: preview.config_digest,
+            expected_revision: JsSafeU64::new(f.store.revision()).unwrap(),
+        },
+        approver(),
+        &signal,
+    )
+    .await
 }
 
 async fn enroll(f: &Fixture, max_firings: u32) -> String {
@@ -341,6 +353,11 @@ async fn an_uncertain_claim_cannot_dispatch_or_release_references_and_is_fenced_
     assert_eq!(remaining(&f, &id), 2);
     assert!(f.store.references_workflow_executor(REMOTE));
     assert!(f.store.references_api_provider(PROVIDER));
+    let log = f.scheduler.snapshot().run_log.pop().unwrap();
+    assert_eq!(log.outcome, ScheduledPromptRunOutcome::Failed);
+    assert_eq!(log.scheduled_prompt_id.as_deref(), Some(id.as_str()));
+    assert_eq!(log.prompt_label.as_deref(), Some("Published workflow"));
+    assert!(log.message.starts_with("Prompt scheduler failure:"));
     f.scheduler.stop();
     let Fixture {
         workspace, clock, ..
@@ -547,27 +564,10 @@ async fn preview_binds_the_exact_config_and_resume_needs_browser_revalidation() 
         },
     ] {
         assert!(
-            f.scheduler
-                .create_workflow_schedule(
-                    CreateWorkflowScheduleRequest {
-                        config: altered,
-                        config_digest: preview.config_digest.clone(),
-                        expected_revision: JsSafeU64::ZERO,
-                    },
-                    approver(),
-                    &signal
-                )
-                .await
-                .is_err()
-        );
-    }
-    dispatch.plan.set(1);
-    assert!(
-        f.scheduler
-            .create_workflow_schedule(
+            f.create_workflow_schedule(
                 CreateWorkflowScheduleRequest {
-                    config: original,
-                    config_digest: preview.config_digest,
+                    config: altered,
+                    config_digest: preview.config_digest.clone(),
                     expected_revision: JsSafeU64::ZERO,
                 },
                 approver(),
@@ -575,6 +575,21 @@ async fn preview_binds_the_exact_config_and_resume_needs_browser_revalidation() 
             )
             .await
             .is_err()
+        );
+    }
+    dispatch.plan.set(1);
+    assert!(
+        f.create_workflow_schedule(
+            CreateWorkflowScheduleRequest {
+                config: original,
+                config_digest: preview.config_digest,
+                expected_revision: JsSafeU64::ZERO,
+            },
+            approver(),
+            &signal
+        )
+        .await
+        .is_err()
     );
     assert_eq!(f.store.revision(), 0);
 

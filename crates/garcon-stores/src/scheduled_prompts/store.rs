@@ -620,6 +620,18 @@ impl ScheduledPromptStore {
         self.file.borrow().workflow_grants.get(id).cloned()
     }
 
+    pub fn has_workflow_grant(&self, id: &str) -> bool {
+        self.file.borrow().workflow_grants.contains_key(id)
+    }
+
+    pub fn has_pending_workflow_start(&self, id: &str) -> bool {
+        self.file
+            .borrow()
+            .workflow_grants
+            .get(id)
+            .is_some_and(|grant| grant.pending_slot.is_some())
+    }
+
     pub fn has_workflow_prompt(&self, id: &str) -> bool {
         self.file.borrow().workflow_prompts.contains_key(id)
     }

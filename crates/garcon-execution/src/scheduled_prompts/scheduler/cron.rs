@@ -113,11 +113,7 @@ impl ScheduledPromptScheduler {
     pub(super) fn register(self: &Rc<Self>, prompt: &ScheduledPrompt) -> ExecutorResult<()> {
         if self.stopped.get()
             || !prompt.enabled
-            || self
-                .deps
-                .store
-                .workflow_grant(&prompt.id)
-                .is_some_and(|grant| grant.pending_slot.is_some())
+            || self.deps.store.has_pending_workflow_start(&prompt.id)
         {
             return Ok(());
         }
@@ -127,28 +123,34 @@ impl ScheduledPromptScheduler {
         let id = Rc::new(());
         let callback_id = Rc::clone(&id);
         let scheduler = Rc::downgrade(self);
-        let scheduled = prompt.clone();
+        let ScheduledPromptRunSource {
+            scheduled_prompt_id,
+            prompt_label,
+        } = run_source(prompt);
         let tasks = self.tasks.clone();
         let job = self.deps.cron.schedule(
             CronSchedule::UtcInstant(expected_ms),
             Rc::new(move || {
                 let scheduler = scheduler.upgrade();
-                let scheduled = scheduled.clone();
+                let scheduled_prompt_id = scheduled_prompt_id.clone();
+                let prompt_label = prompt_label.clone();
                 let id = Rc::clone(&callback_id);
                 let expected_at = expected_at.clone();
                 Box::pin(tasks.track_future(async move {
                     if let Some(scheduler) = scheduler
                         && let Err(error) = scheduler
-                            .fire(&scheduled.id, &id, &expected_at, expected_ms)
+                            .fire(&scheduled_prompt_id, &id, &expected_at, expected_ms)
                             .await
                     {
                         create_logger("scheduled-prompts").error(&format!(
-                            "callback failed for prompt {}: {error}",
-                            scheduled.id
+                            "callback failed for prompt {scheduled_prompt_id}: {error}"
                         ));
                         let _ = scheduler.append_log(
                             ScheduledPromptRunRecord {
-                                source: Some(run_source(&scheduled)),
+                                source: Some(ScheduledPromptRunSource {
+                                    scheduled_prompt_id,
+                                    prompt_label,
+                                }),
                                 outcome: ScheduledPromptRunOutcome::Failed,
                                 chat_id: None,
                                 workflow_run_id: None,
