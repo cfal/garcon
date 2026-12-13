@@ -3,6 +3,8 @@ use indexmap::IndexMap;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use crate::trimmed_string::NonEmptyTrimmedString;
+
 macro_rules! cli_values {
     ($name:ident, $values:ident, $parser:ident, $($variant:ident => $value:literal),+ $(,)?) => {
         #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -66,6 +68,14 @@ pub struct AgentCliUpdateStatus {
 pub struct AgentCliUpdatesResponse {
     pub statuses: IndexMap<String, AgentCliUpdateStatus>,
     pub failures: IndexMap<String, String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AgentCliUpdateRequest {
+    pub agent_id: NonEmptyTrimmedString,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub executor_id: Option<String>,
 }
 
 pub const IDLE_AGENT_CLI_UPDATE_RUN: AgentCliUpdateRun = AgentCliUpdateRun {
