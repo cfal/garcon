@@ -302,7 +302,8 @@ fn read_snapshot(path: &Path) -> Result<ScriptStateSnapshot, ScriptStateError> {
     if bytes.len() > MAX_FILE_BYTES {
         return Err(Corrupt);
     }
-    let snapshot: ScriptStateSnapshot = serde_json::from_slice(&bytes).map_err(|_| Corrupt)?;
+    let snapshot: ScriptStateSnapshot =
+        garcon_js::json::from_strict_slice(&bytes).map_err(|_| Corrupt)?;
     if snapshot.version != VERSION
         || snapshot.revision == 0
         || !script_fits_encoded(&snapshot.data, SCRIPT_MAX_VALUE_BYTES)

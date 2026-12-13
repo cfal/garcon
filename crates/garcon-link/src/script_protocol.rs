@@ -33,7 +33,7 @@ fn json_text(payload: &Opaque) -> Result<&str, InvalidScriptStep> {
 
 fn decode<T: DeserializeOwned>(payload: &Opaque) -> Result<T, InvalidScriptStep> {
     let json = json_text(payload)?;
-    serde_json::from_str(json).map_err(|_| InvalidScriptStep)
+    garcon_js::json::from_strict_slice(json.as_bytes()).map_err(|_| InvalidScriptStep)
 }
 
 pub fn encode_request(request: &ScriptStepRequest) -> Result<Opaque, InvalidScriptStep> {
@@ -152,6 +152,11 @@ mod tests {
         let request = interactive();
         let payload = from_wire(encode_request(&request).unwrap());
         assert_eq!(decode_request(&payload).unwrap(), request);
+        let malformed = payload
+            .as_str()
+            .unwrap()
+            .replace(&request.source, r"\ud800");
+        assert!(decode_request(&Opaque::from_value(Value::String(malformed))).is_err());
         let reply = ScriptStepReply::Done {
             result: ScriptReturn::Value(ScriptValue::Number(i64::MAX.into())),
             persist: None,

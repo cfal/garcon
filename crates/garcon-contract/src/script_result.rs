@@ -283,15 +283,24 @@ fn encode_frame(open: &str, close: &str, value: &impl Serialize, max: usize) -> 
     (text.len() <= max).then_some(text)
 }
 
-pub fn parse_script_result_notice(text: &str) -> Option<(String, TranscriptNoticeDetail)> {
-    if text.len() > MAX_ENVELOPE_BYTES {
+fn decode_frame<T: serde::de::DeserializeOwned>(
+    text: &str,
+    open: &str,
+    close: &str,
+    max: usize,
+) -> Option<T> {
+    if text.len() > max {
         return None;
     }
-    let body = text.strip_prefix(OPEN)?.strip_suffix(CLOSE)?;
+    let body = text.strip_prefix(open)?.strip_suffix(close)?;
     if body.contains(['<', '>', '&']) {
         return None;
     }
-    let result: ScriptResultEnvelope = serde_json::from_str(body).ok()?;
+    garcon_js::json::from_strict_slice(body.as_bytes()).ok()
+}
+
+pub fn parse_script_result_notice(text: &str) -> Option<(String, TranscriptNoticeDetail)> {
+    let result: ScriptResultEnvelope = decode_frame(text, OPEN, CLOSE, MAX_ENVELOPE_BYTES)?;
     if !result.is_valid() || (result.status == ScriptResultStatus::Ok && is_silent(&result.value)) {
         return None;
     }

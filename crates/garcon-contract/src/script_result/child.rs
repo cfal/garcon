@@ -11,7 +11,7 @@ use crate::{
     transcript_notice_details::{ScriptNoticeStatus, TranscriptNoticeDetail},
 };
 
-use super::{MAX_SAFE_ORDINAL, encode_frame};
+use super::{MAX_SAFE_ORDINAL, decode_frame, encode_frame};
 
 const OPEN: &str = "<garcon-child-result>";
 const CLOSE: &str = "</garcon-child-result>";
@@ -47,14 +47,7 @@ impl ScriptChildResult {
 }
 
 pub fn parse_script_child_result_notice(text: &str) -> Option<(String, TranscriptNoticeDetail)> {
-    if text.len() > MAX_BYTES {
-        return None;
-    }
-    let body = text.strip_prefix(OPEN)?.strip_suffix(CLOSE)?;
-    if body.contains(['<', '>', '&']) {
-        return None;
-    }
-    let ScriptValue::Object(fields) = serde_json::from_str(body).ok()? else {
+    let ScriptValue::Object(fields) = decode_frame(text, OPEN, CLOSE, MAX_BYTES)? else {
         return None;
     };
     let mut raw = fields

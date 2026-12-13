@@ -124,6 +124,7 @@ async fn corrupt_or_oversized_state_never_becomes_an_empty_dictionary() {
                 r#"{"version":2,"revision":1,"data":{}}"#,
                 r#"{"version":1,"revision":1,"data":{"x":1,"x":2}}"#,
                 r#"{"version":1,"revision":1,"data":{"x":null}}"#,
+                r#"{"version":1,"revision":1,"data":{"x":"\ud800"}}"#,
                 r#"{"version":1,"revision":1,"data":[]}"#,
                 "{",
                 &" ".repeat(MAX_FILE_BYTES + 1),
