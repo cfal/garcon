@@ -4,7 +4,7 @@ mod route_tests;
 
 pub use page::{SharedPageOptions, create_shared_page_routes};
 
-use std::{borrow::Cow, rc::Rc};
+use std::{borrow::Cow, error::Error, rc::Rc};
 
 use garcon_base::{
     domain_error::{DomainError, as_domain_error},
@@ -44,8 +44,9 @@ use crate::{
     compose_routes::RouteMap,
     http_route::{response, route_error},
     http_route_types::{Route, RouteMetadata, RouteResponse, RouteResult, own_detached_route},
-    json_route::{json_response, read_json_body, unknown_error_response},
+    json_route::{json_response, read_json_body},
     rate_limit::{RateLimiter, RateLimits},
+    route_error::RouteError,
 };
 
 pub const SHARE_PATH: &str = "/api/v1/chats/share";
@@ -112,7 +113,7 @@ pub fn create_share_api_routes(deps: &Rc<ShareApiRoutes>) -> RouteMap<Route> {
                     let write = own_detached_route("http.share.write", async move {
                         post_share(&deps, &body, &signal)
                             .await
-                            .or_else(|error| unknown_error_response(error.as_ref()))
+                            .or_else(|error| route_failure(error).into_response())
                     });
                     spawn_started(writes.track_future(write)).await?
                 })
@@ -130,7 +131,7 @@ pub fn create_share_api_routes(deps: &Rc<ShareApiRoutes>) -> RouteMap<Route> {
                     let write = own_detached_route("http.share.write", async move {
                         delete_share(&deps, &url)
                             .await
-                            .or_else(|error| unknown_error_response(error.as_ref()))
+                            .or_else(|error| route_failure(error).into_response())
                     });
                     spawn_started(writes.track_future(write)).await?
                 })
@@ -372,10 +373,14 @@ fn snapshot_bytes(
     Ok(bytes)
 }
 
+fn route_failure(error: Box<dyn Error>) -> RouteError {
+    RouteError::reported(error)
+}
+
 fn share_storage_errors(result: RouteResult) -> RouteResult {
     match result {
         Err(error) if as_domain_error(error.as_ref()).is_some() => {
-            unknown_error_response(error.as_ref()).map(no_store)
+            route_failure(error).into_response().map(no_store)
         }
         other => other,
     }
