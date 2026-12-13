@@ -3800,7 +3800,7 @@
           "kind": "empty"
         },
         "headers": {
-          "content-length": "589",
+          "content-length": "616",
           "content-type": "application/json;charset=utf-8"
         },
         "request": {
@@ -3871,6 +3871,9 @@
                 ],
                 "id": "seeded_openai",
                 "label": "Renamed OpenAI",
+                "proxy": {
+                  "mode": "inherit"
+                },
                 "revision": 17,
                 "templateId": "custom",
                 "updatedAt": "{{timestamp}}"
@@ -3971,6 +3974,9 @@
                 ],
                 "id": "seeded_openai",
                 "label": "Renamed OpenAI",
+                "proxy": {
+                  "mode": "inherit"
+                },
                 "revision": 17,
                 "templateId": "custom",
                 "updatedAt": "{{timestamp}}"
@@ -8710,7 +8716,7 @@
           "kind": "empty"
         },
         "headers": {
-          "content-length": "589",
+          "content-length": "616",
           "content-type": "application/json;charset=utf-8"
         },
         "request": {
@@ -8781,6 +8787,9 @@
                 ],
                 "id": "seeded_openai",
                 "label": "Renamed OpenAI",
+                "proxy": {
+                  "mode": "inherit"
+                },
                 "revision": 17,
                 "templateId": "custom",
                 "updatedAt": "{{timestamp}}"
@@ -8881,6 +8890,9 @@
                 ],
                 "id": "seeded_openai",
                 "label": "Renamed OpenAI",
+                "proxy": {
+                  "mode": "inherit"
+                },
                 "revision": 17,
                 "templateId": "custom",
                 "updatedAt": "{{timestamp}}"
@@ -12037,7 +12049,7 @@
           "kind": "empty"
         },
         "headers": {
-          "content-length": "589",
+          "content-length": "616",
           "content-type": "application/json;charset=utf-8"
         },
         "request": {
@@ -12108,6 +12120,9 @@
                 ],
                 "id": "seeded_openai",
                 "label": "Renamed OpenAI",
+                "proxy": {
+                  "mode": "inherit"
+                },
                 "revision": 17,
                 "templateId": "custom",
                 "updatedAt": "{{timestamp}}"
@@ -12208,6 +12223,9 @@
                 ],
                 "id": "seeded_openai",
                 "label": "Renamed OpenAI",
+                "proxy": {
+                  "mode": "inherit"
+                },
                 "revision": 17,
                 "templateId": "custom",
                 "updatedAt": "{{timestamp}}"
