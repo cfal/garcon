@@ -98,17 +98,18 @@ describe('sidebar idle delegated chat filtering', () => {
 	});
 
 	it('keeps an unread error under a context parent until reviewed and deselected', () => {
+		const failed = delegated('failed', 'finished', { isUnread: true, activityStatus: 'error' });
 		const chats = [
 			chat('root'),
 			delegated('finished', 'root', { isUnread: true, activityStatus: 'complete' }),
-			delegated('failed', 'finished', { isUnread: true, activityStatus: 'error' }),
+			failed,
 		];
 		const input = projectionInput(chats, hidingIdle);
 		const initial = buildSidebarRowModel(input);
 		expect(initial.visibleChatIds).toEqual(['root', 'finished', 'failed']);
 		expect(initial.actionableChatIds).toEqual(['root', 'failed']);
-		chats[2].isUnread = false;
-		const selected = buildSidebarRowModel({ ...input, selectedChatId: 'failed' });
+		failed.isUnread = false;
+		const selected = buildSidebarRowModel({ ...input, selectedChatId: failed.id });
 		expect(selected.visibleChatIds).toEqual(initial.visibleChatIds);
 		expect(buildSidebarRowModel(input).visibleChatIds).toEqual(['root']);
 	});

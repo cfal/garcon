@@ -6,7 +6,10 @@
 	import { SIDEBAR_INACTIVITY_DURATION_VALUES } from '$lib/stores/local-settings.svelte';
 	import type { SidebarGroupingField } from '$lib/sidebar/display/sidebar-preferences';
 	import type { SidebarDisplayPreferences } from '$lib/sidebar/display/sidebar-display-options';
-	import { IDLE_DELEGATE_VISIBILITY_OPTIONS } from '$lib/sidebar/display/sidebar-idle-delegated-chats';
+	import {
+		hidesIdleDelegatedChats,
+		IDLE_DELEGATE_VISIBILITY_OPTIONS,
+	} from '$lib/sidebar/display/sidebar-idle-delegated-chats';
 	import { idleDelegateLabels } from './sidebar-idle-delegate-labels';
 	import * as m from '$lib/paraglide/messages.js';
 
@@ -18,6 +21,12 @@
 		onChange: (value: SidebarDisplayPreferences) => void;
 	} = $props();
 	const fieldsId = $props.id();
+	const canChooseIdleDelegateVisibility = $derived(
+		hidesIdleDelegatedChats({
+			nestDelegatedChats: value.sidebarNestDelegatedChats,
+			hideIdleDelegatedChats: value.sidebarHideIdleDelegatedChats,
+		}),
+	);
 	let announcement = $state('');
 	const labels: Record<SidebarGroupingField, () => string> = {
 		executor: m.sidebar_group_executor,
@@ -101,7 +110,7 @@
 						class="size-4 shrink-0"
 						name={`${fieldsId}-idle-delegate-visibility`}
 						value={mode}
-						disabled={!value.sidebarNestDelegatedChats || !value.sidebarHideIdleDelegatedChats}
+						disabled={!canChooseIdleDelegateVisibility}
 						checked={value.sidebarIdleDelegateVisibility === mode}
 						onchange={() => onChange({ ...value, sidebarIdleDelegateVisibility: mode })}
 					/>

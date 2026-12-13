@@ -47,10 +47,12 @@
 		onMarkAllRead?: () => void;
 		onTileWorkingChats?: () => void;
 		onSetSortMode?: (mode: SidebarSortMode) => void;
-		hideIdleDelegatedChats?: boolean;
-		onSetHideIdleDelegatedChats?: (hidden: boolean) => void;
-		idleDelegateVisibility?: IdleDelegateVisibility;
-		onSetIdleDelegateVisibility?: (visibility: IdleDelegateVisibility) => void;
+		idleDelegateMenu?: {
+			hideIdle: boolean;
+			visibility: IdleDelegateVisibility;
+			onHideIdleChange: (hidden: boolean) => void;
+			onVisibilityChange: (mode: IdleDelegateVisibility) => void;
+		};
 		onApplySidebarMenuSearch?: (query: string) => void;
 		onShowScheduledPrompts: () => void;
 		onShowPreambles: () => void;
@@ -72,10 +74,7 @@
 		onMarkAllRead,
 		onTileWorkingChats,
 		onSetSortMode,
-		hideIdleDelegatedChats = false,
-		onSetHideIdleDelegatedChats,
-		idleDelegateVisibility,
-		onSetIdleDelegateVisibility,
+		idleDelegateMenu,
 		onApplySidebarMenuSearch,
 		onShowScheduledPrompts,
 		onShowPreambles,
@@ -200,32 +199,30 @@
 						</DropdownMenuRadioItem>
 					</DropdownMenuRadioGroup>
 				</DropdownMenuGroup>
-				{#if onSetHideIdleDelegatedChats}
+				{#if idleDelegateMenu}
 					<DropdownMenuSeparator />
 					<DropdownMenuCheckboxItem
-						checked={hideIdleDelegatedChats}
-						onCheckedChange={onSetHideIdleDelegatedChats}
+						checked={idleDelegateMenu.hideIdle}
+						onCheckedChange={idleDelegateMenu.onHideIdleChange}
 					>
 						{m.sidebar_hide_idle_delegated_chats()}
 					</DropdownMenuCheckboxItem>
-					{#if onSetIdleDelegateVisibility}
-						<DropdownMenuGroup>
-							<DropdownMenuGroupHeading>
-								{m.sidebar_idle_delegate_visibility()}
-							</DropdownMenuGroupHeading>
-							<DropdownMenuRadioGroup
-								value={idleDelegateVisibility}
-								onValueChange={(value) =>
-									onSetIdleDelegateVisibility?.(parseIdleDelegateVisibility(value))}
-							>
-								{#each IDLE_DELEGATE_VISIBILITY_OPTIONS as mode (mode)}
-									<DropdownMenuRadioItem value={mode} disabled={!hideIdleDelegatedChats}>
-										{idleDelegateLabels[mode]()}
-									</DropdownMenuRadioItem>
-								{/each}
-							</DropdownMenuRadioGroup>
-						</DropdownMenuGroup>
-					{/if}
+					<DropdownMenuGroup>
+						<DropdownMenuGroupHeading>
+							{m.sidebar_idle_delegate_visibility()}
+						</DropdownMenuGroupHeading>
+						<DropdownMenuRadioGroup
+							value={idleDelegateMenu.visibility}
+							onValueChange={(value) =>
+								idleDelegateMenu?.onVisibilityChange(parseIdleDelegateVisibility(value))}
+						>
+							{#each IDLE_DELEGATE_VISIBILITY_OPTIONS as mode (mode)}
+								<DropdownMenuRadioItem value={mode} disabled={!idleDelegateMenu.hideIdle}>
+									{idleDelegateLabels[mode]()}
+								</DropdownMenuRadioItem>
+							{/each}
+						</DropdownMenuRadioGroup>
+					</DropdownMenuGroup>
 				{/if}
 				<DropdownMenuSeparator />
 				<DropdownMenuItem onclick={onShowScheduledPrompts}>

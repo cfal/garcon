@@ -26,19 +26,35 @@ export function sidebarCollapsesDelegatedChatsByDefault(
 	return Boolean(options.collapseDelegatedChatsByDefault) && !hidesIdleDelegatedChats(options);
 }
 
+type SidebarChatActivity = Pick<
+	ChatSessionRecord,
+	'id' | 'isProcessing' | 'isUnread' | 'activityStatus'
+>;
+
+function shouldShowIdleDelegate(
+	chat: SidebarChatActivity,
+	visibility: IdleDelegateVisibility,
+): boolean {
+	switch (visibility) {
+		case 'never':
+			return false;
+		case 'unread-errors':
+			return chat.isUnread && chat.activityStatus === 'error';
+		case 'unread':
+			return chat.isUnread;
+	}
+}
+
 export function sidebarChatIdsWithoutIdleDelegates(
-	chats: readonly Pick<ChatSessionRecord, 'id' | 'isProcessing' | 'isUnread' | 'activityStatus'>[],
+	chats: readonly SidebarChatActivity[],
 	isTopLevel: (chatId: string) => boolean,
 	selectedChatId: string | null | undefined,
 	visibility: IdleDelegateVisibility = DEFAULT_IDLE_DELEGATE_VISIBILITY,
 ): Set<string> {
 	const ids = new Set<string>();
 	for (const chat of chats) {
-		const showUnread =
-			chat.isUnread &&
-			(visibility === 'unread' ||
-				(visibility === 'unread-errors' && chat.activityStatus === 'error'));
-		if (isTopLevel(chat.id) || chat.isProcessing || chat.id === selectedChatId || showUnread) {
+		const alwaysListed = isTopLevel(chat.id) || chat.isProcessing || chat.id === selectedChatId;
+		if (alwaysListed || shouldShowIdleDelegate(chat, visibility)) {
 			ids.add(chat.id);
 		}
 	}

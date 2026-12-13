@@ -26,7 +26,10 @@
 	import { addTagToQuery } from '$shared/chat-filter-query';
 	import type { SidebarChatListProjection } from '../../sidebar/display/sidebar-row-model';
 	import { sidebarDisplayOptions } from '$lib/sidebar/display/sidebar-display-options';
-	import { sidebarCollapsesDelegatedChatsByDefault } from '$lib/sidebar/display/sidebar-idle-delegated-chats';
+	import {
+		sidebarCollapsesDelegatedChatsByDefault,
+		type IdleDelegateVisibility,
+	} from '$lib/sidebar/display/sidebar-idle-delegated-chats';
 	import type { SidebarSortMode } from '$lib/stores/local-settings.svelte';
 	import * as Dialog from '$lib/components/ui/dialog';
 	import { Button } from '$lib/components/ui/button';
@@ -167,6 +170,17 @@
 			pinnedInsertPosition: remoteSettings.snapshot?.ui?.pinnedInsertPosition ?? 'top',
 		}),
 	);
+	const idleDelegateMenu = $derived.by(() => {
+		if (!displayOptions.nestDelegatedChats) return undefined;
+		return {
+			hideIdle: displayOptions.hideIdleDelegatedChats,
+			visibility: displayOptions.idleDelegateVisibility,
+			onHideIdleChange: (hidden: boolean) =>
+				localSettings.set('sidebarHideIdleDelegatedChats', hidden),
+			onVisibilityChange: (mode: IdleDelegateVisibility) =>
+				localSettings.set('sidebarIdleDelegateVisibility', mode),
+		};
+	});
 	let collapseDelegatedChatsByDefault = $derived(
 		sidebarCollapsesDelegatedChatsByDefault({
 			...displayOptions,
@@ -367,10 +381,6 @@
 		localSettings.set('sidebarSortMode', sortMode);
 	}
 
-	function handleSetHideIdleDelegatedChats(hidden: boolean): void {
-		localSettings.set('sidebarHideIdleDelegatedChats', hidden);
-	}
-
 	function handleApplySidebarMenuSearch(query: string) {
 		sidebarSearch.applyQuery(query);
 	}
@@ -413,13 +423,7 @@
 				void handleMarkAllRead();
 			}}
 			onSetSortMode={handleSetSortMode}
-			hideIdleDelegatedChats={displayOptions.hideIdleDelegatedChats}
-			idleDelegateVisibility={displayOptions.idleDelegateVisibility}
-			onSetIdleDelegateVisibility={(mode) =>
-				localSettings.set('sidebarIdleDelegateVisibility', mode)}
-			onSetHideIdleDelegatedChats={displayOptions.nestDelegatedChats
-				? handleSetHideIdleDelegatedChats
-				: undefined}
+			{idleDelegateMenu}
 			onApplySidebarMenuSearch={handleApplySidebarMenuSearch}
 			onApplyPillSearch={handleApplySidebarPillSearch}
 			onClearActiveQuery={handleClearActiveQuery}
