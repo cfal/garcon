@@ -72,7 +72,7 @@ fn fences_agent_actions_synchronously_and_stops_handoff_recovery_before_shutdown
 }
 
 const RELEASED_WITHOUT_DROP: [(&str, &str); 5] = [
-    ("garcon-base", "WriteGuard"),
+    ("garcon-stores", "WriteGuard"),
     ("garcon-stores", "CatalogRevisionLease"),
     ("garcon-controller", "BoardLease"),
     ("garcon-controller", "ControllerLease"),

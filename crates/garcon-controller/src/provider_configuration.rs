@@ -123,7 +123,7 @@ impl ProviderConfiguration {
         self.access.assignments.drain().await;
     }
 
-    pub(crate) fn persistence(&self) -> [garcon_base::persistence::Persistence; 2] {
+    pub(crate) fn persistence(&self) -> [garcon_stores::persistence::Persistence; 2] {
         [
             self.access.store.persistence(),
             self.access.assignments.persistence(),
