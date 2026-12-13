@@ -2,10 +2,16 @@ use crate::{
     http_request::request_url, http_route::invoke_raw_route, http_route_types::RouteBody,
     listener::RequestBody,
 };
+use std::{borrow::Cow, fmt::Debug, path::Path};
+
 use garcon_base::{executor_connection_url::executor_connection_url, log::create_logger};
+use garcon_cases::{markers::expand_repeats, round_tripped};
 use garcon_contract::{
     api_providers::ApiProviderModelDiscoveryResponse,
-    executors::{LOCAL_EXECUTOR_ID, parse_executor_connection},
+    executors::{
+        LOCAL_EXECUTOR_ID, parse_create_executor_request, parse_executor_connection,
+        parse_update_executor_request,
+    },
 };
 use garcon_interface::{
     execution_runtime::{
@@ -526,6 +532,404 @@ async fn public_url_resolution_preserves_the_cli_admission_fence_before_creation
                 .await;
             assert_eq!(status, StatusCode::FORBIDDEN);
             assert_eq!(refusal["errorCode"], "CLI_ACCESS_DENIED");
+            assert!(f.manager.config.list().is_empty());
+            f.dispose().await;
+        })
+        .await;
+}
+
+const REMOTE: &str = "22222222-2222-4222-8222-222222222222";
+const URL: &str = "wss://worker.test/executor#secret=synthetic";
+
+fn corpus_bodies(function: &str) -> Vec<Value> {
+    let corpus = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../garcon-contract/tests/cases/common/executors/cases.jsonl");
+    std::fs::read_to_string(corpus)
+        .unwrap()
+        .lines()
+        .map(|line| garcon_js::json::from_str::<Value>(line).unwrap())
+        .filter(|case| case["fn"] == function)
+        .map(|mut case| {
+            let mut args = case["args"].take();
+            expand_repeats([&mut args]).unwrap();
+            round_tripped(function, args.get(0))
+                .unwrap()
+                .map_or(Value::Null, Cow::into_owned)
+        })
+        .collect()
+}
+
+fn palette() -> Vec<Option<Value>> {
+    [
+        Value::Null,
+        json!(true),
+        json!(false),
+        json!(0),
+        json!(-0.0),
+        json!(1),
+        json!(""),
+        json!(" "),
+        json!("Worker"),
+        json!(" Worker "),
+        json!("executor-connects"),
+        json!("controller-connects"),
+        json!(URL),
+        json!("L".repeat(100)),
+        json!("L".repeat(101)),
+        json!("u".repeat(4097)),
+        json!([]),
+        json!([true]),
+        json!({}),
+        json!({ "executor-connects": null }),
+        json!({ "direction": "controller-connects", "noTls": true }),
+        json!({ "direction": "executor-connects", "noTls": false, "allowUnverifiedTls": true }),
+    ]
+    .into_iter()
+    .map(Some)
+    .chain([None])
+    .collect()
+}
+
+fn pair_palette() -> Vec<Option<Value>> {
+    [
+        Value::Null,
+        json!(true),
+        json!(""),
+        json!(URL),
+        json!("executor-connects"),
+        json!("controller-connects"),
+        json!({}),
+    ]
+    .into_iter()
+    .map(Some)
+    .chain([None])
+    .collect()
+}
+
+fn assigned(base: &Value, assignments: &[(&str, &Option<Value>)]) -> Value {
+    let mut body = base.clone();
+    let entries = body.as_object_mut().unwrap();
+    for (key, value) in assignments {
+        match value {
+            Some(value) => entries.insert((*key).to_owned(), value.clone()),
+            None => entries.shift_remove(*key),
+        };
+    }
+    body
+}
+
+fn permutations(bases: &[Value], keys: &[&str]) -> Vec<Value> {
+    let mut bodies = Vec::new();
+    for base in bases {
+        for key in keys {
+            for value in &palette() {
+                bodies.push(assigned(base, &[(key, value)]));
+            }
+        }
+        for (index, first) in keys.iter().enumerate() {
+            for second in &keys[index + 1..] {
+                for first_value in &pair_palette() {
+                    for second_value in &pair_palette() {
+                        bodies.push(assigned(
+                            base,
+                            &[(first, first_value), (second, second_value)],
+                        ));
+                    }
+                }
+            }
+        }
+    }
+    bodies
+}
+
+fn non_objects() -> [Value; 6] {
+    [
+        Value::Null,
+        json!(true),
+        json!(0),
+        json!("body"),
+        json!([]),
+        json!([{}]),
+    ]
+}
+
+#[derive(Debug, Default, PartialEq)]
+struct Agreement {
+    accepted: usize,
+    refused: usize,
+}
+
+fn agreement<T: DeserializeOwned + PartialEq + Debug>(
+    bodies: impl IntoIterator<Item = Value>,
+    stored_configuration_parser: fn(&Value) -> Option<T>,
+) -> Agreement {
+    let mut agreement = Agreement::default();
+    for body in bodies {
+        let read = deserialize_request::<T>(&body, ErrorCode::VALIDATION_FAILED.as_str());
+        match (stored_configuration_parser(&body), read) {
+            (Some(parsed), Ok(read)) => {
+                assert_eq!(read, parsed, "{body}");
+                agreement.accepted += 1;
+            }
+            (None, Err(refused)) => {
+                assert!(!refused.is_unsupported_shape(), "{body}: {refused}");
+                agreement.refused += 1;
+            }
+            (parsed, read) => panic!("{body}: parsed {parsed:?}, read {read:?}"),
+        }
+    }
+    agreement
+}
+
+#[test]
+fn the_request_reader_accepts_exactly_the_executor_creations_the_stored_configuration_parser_accepts()
+ {
+    let recorded = corpus_bodies("parseCreateExecutorRequest");
+    assert_eq!(recorded.len(), 97);
+    let recorded = agreement(recorded, parse_create_executor_request);
+    assert!(
+        recorded.accepted > 0 && recorded.refused > 0,
+        "{recorded:?}"
+    );
+    let bases = [
+        json!({ "label": "Worker", "direction": "executor-connects" }),
+        json!({
+            "label": "Worker", "direction": "executor-connects", "advertisedUrl": URL, "noTls": true,
+            "allowUnverifiedTls": false, "allowControllerCli": true, "allowExecutorManagement": false,
+        }),
+        json!({ "label": "Worker", "direction": "controller-connects", "connectionUrl": URL }),
+        json!({
+            "label": "Worker", "direction": "controller-connects", "connectionUrl": URL, "noTls": false,
+            "allowUnverifiedTls": true, "allowControllerCli": false, "allowExecutorManagement": true,
+        }),
+    ];
+    let generated = agreement(
+        permutations(
+            &bases,
+            &[
+                "label",
+                "direction",
+                "advertisedUrl",
+                "connectionUrl",
+                "noTls",
+                "allowUnverifiedTls",
+                "allowControllerCli",
+                "allowExecutorManagement",
+                "enabled",
+                "secret",
+            ],
+        )
+        .into_iter()
+        .chain(non_objects()),
+        parse_create_executor_request,
+    );
+    assert_eq!(
+        generated,
+        Agreement {
+            accepted: 692,
+            refused: 11_754
+        }
+    );
+}
+
+#[test]
+fn the_request_reader_accepts_exactly_the_executor_updates_the_stored_configuration_parser_accepts()
+{
+    let recorded = corpus_bodies("parseUpdateExecutorRequest");
+    assert_eq!(recorded.len(), 97);
+    let recorded = agreement(recorded, parse_update_executor_request);
+    assert!(
+        recorded.accepted > 0 && recorded.refused > 0,
+        "{recorded:?}"
+    );
+    let populated_connection = json!({
+        "direction": "controller-connects", "connectionUrl": URL, "noTls": false, "allowUnverifiedTls": true,
+    });
+    let bases = [
+        json!({}),
+        json!({ "label": "Worker" }),
+        json!({
+            "label": " Worker ", "enabled": true, "allowControllerCli": false, "allowExecutorManagement": true,
+            "connection": populated_connection,
+        }),
+    ];
+    let connections = [
+        json!({ "direction": "executor-connects", "noTls": true }),
+        populated_connection,
+    ];
+    let generated = agreement(
+        permutations(
+            &bases,
+            &[
+                "label",
+                "enabled",
+                "connection",
+                "allowControllerCli",
+                "allowExecutorManagement",
+                "direction",
+                "secret",
+            ],
+        )
+        .into_iter()
+        .chain(
+            permutations(
+                &connections,
+                &[
+                    "direction",
+                    "connectionUrl",
+                    "noTls",
+                    "allowUnverifiedTls",
+                    "label",
+                    "secret",
+                ],
+            )
+            .into_iter()
+            .map(|connection| json!({ "connection": connection })),
+        )
+        .chain(non_objects())
+        .chain(non_objects().map(|connection| json!({ "connection": connection }))),
+        parse_update_executor_request,
+    );
+    assert_eq!(
+        generated,
+        Agreement {
+            accepted: 344,
+            refused: 6_379
+        }
+    );
+}
+
+fn reply(result: RouteResult) -> (StatusCode, Value) {
+    let reply = no_store(result).unwrap();
+    (
+        reply.status(),
+        garcon_js::json::from_slice(reply.body().as_deref().unwrap()).unwrap(),
+    )
+}
+
+fn refusal<T: DeserializeOwned + Debug>(body: &Value) -> (StatusCode, Value) {
+    reply(Err(executor_request::<T>(body).unwrap_err()))
+}
+
+fn without_message(mut envelope: Value) -> Value {
+    envelope.as_object_mut().unwrap().shift_remove("error");
+    envelope
+}
+
+#[test]
+fn executor_request_refusals_keep_the_status_and_envelope_of_the_hand_written_parsers() {
+    let (legacy_status, legacy) = reply(Err(DomainError::new_validation(
+        "Invalid executor configuration",
+    )
+    .into()));
+    assert_eq!(legacy_status, StatusCode::BAD_REQUEST);
+    assert_eq!(legacy["errorCode"], "VALIDATION_FAILED");
+    for body in [
+        json!({ "label": "Worker", "direction": "executor-connects", "secret": "hidden" }),
+        json!({ "label": "Worker", "direction": "executor-connects", "allowUnverifiedTls": true }),
+        json!({ "label": " ", "direction": "executor-connects" }),
+        json!(null),
+    ] {
+        let (status, envelope) = refusal::<CreateExecutorRequest>(&body);
+        assert_eq!(status, legacy_status, "{body}");
+        assert_eq!(
+            without_message(envelope),
+            without_message(legacy.clone()),
+            "{body}"
+        );
+    }
+    for body in [
+        json!({}),
+        json!({ "enabled": null }),
+        json!({ "connection": { "direction": "executor-connects", "noTls": true, "allowUnverifiedTls": true } }),
+    ] {
+        let (status, envelope) = refusal::<UpdateExecutorRequest>(&body);
+        assert_eq!(status, legacy_status, "{body}");
+        assert_eq!(
+            without_message(envelope),
+            without_message(legacy.clone()),
+            "{body}"
+        );
+    }
+}
+
+#[test]
+fn executor_request_directions_refuse_the_object_form_of_their_variant() {
+    let create = json!({ "label": "Worker", "direction": "executor-connects" });
+    executor_request::<CreateExecutorRequest>(&create).unwrap();
+    let mut object_form = create;
+    object_form["direction"] = json!({ "executor-connects": null });
+    let (status, envelope) = refusal::<CreateExecutorRequest>(&object_form);
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(envelope["errorCode"], "VALIDATION_FAILED");
+    let update = json!({ "connection": { "direction": "controller-connects", "noTls": true } });
+    executor_request::<UpdateExecutorRequest>(&update).unwrap();
+    let mut object_form = update;
+    object_form["connection"]["direction"] = json!({ "controller-connects": null });
+    let (status, envelope) = refusal::<UpdateExecutorRequest>(&object_form);
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(envelope["errorCode"], "VALIDATION_FAILED");
+}
+
+#[test]
+fn fully_populated_executor_requests_are_read_without_self_describing_shapes() {
+    for body in [
+        json!({
+            "label": "Worker", "direction": "executor-connects", "advertisedUrl": URL, "noTls": true,
+            "allowUnverifiedTls": false, "allowControllerCli": true, "allowExecutorManagement": true,
+        }),
+        json!({
+            "label": "Worker", "direction": "controller-connects", "connectionUrl": URL, "noTls": false,
+            "allowUnverifiedTls": true, "allowControllerCli": false, "allowExecutorManagement": false,
+        }),
+    ] {
+        executor_request::<CreateExecutorRequest>(&body).unwrap();
+    }
+    executor_request::<UpdateExecutorRequest>(&json!({
+        "label": "Worker", "enabled": true, "allowControllerCli": true, "allowExecutorManagement": false,
+        "connection": { "direction": "controller-connects", "connectionUrl": URL, "noTls": true, "allowUnverifiedTls": true },
+    }))
+    .unwrap();
+}
+
+#[tokio::test]
+async fn executor_routes_read_creations_and_updates_through_the_request_reader() {
+    LocalSet::new()
+        .run_until(async {
+            let f = Fixture::open().await;
+            let invalid_direction =
+                json!({ "label": "Worker", "direction": { "executor-connects": null } });
+            let (status, refusal) = f
+                .create(None, CONTROLLER, context(false), invalid_direction)
+                .await;
+            assert_eq!(status, StatusCode::BAD_REQUEST);
+            assert_eq!(refusal["errorCode"], "VALIDATION_FAILED");
+            assert!(
+                refusal["error"].as_str().unwrap().contains("direction"),
+                "{refusal}"
+            );
+            let routes = ExecutorManagementRoutes::new(f.manager.clone(), None, String::new());
+            let url = Url::parse(&format!("{CONTROLLER}{ROUTE}/{REMOTE}")).unwrap();
+            let reply = routes
+                .handle(
+                    ExecutorManagementOperation::Update,
+                    json!({ "enabled": null }),
+                    &url,
+                    None,
+                    context(false),
+                )
+                .await
+                .unwrap();
+            let (status, refusal): (StatusCode, Value) = (
+                reply.status(),
+                garcon_js::json::from_slice(reply.body().as_deref().unwrap()).unwrap(),
+            );
+            assert_eq!(status, StatusCode::BAD_REQUEST);
+            assert_eq!(refusal["errorCode"], "VALIDATION_FAILED");
+            assert!(
+                refusal["error"].as_str().unwrap().contains("enabled"),
+                "{refusal}"
+            );
             assert!(f.manager.config.list().is_empty());
             f.dispose().await;
         })

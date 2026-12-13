@@ -34,6 +34,7 @@ pub(super) async fn invoke(
     let raw_operation = match operation {
         "stale-schedule-delete" => Some((Method::DELETE, "/api/v1/scheduled-prompts")),
         "malformed-ticket" => Some((Method::POST, "/api/v1/tickets/mutate")),
+        "invalid-executor-create" => Some((Method::POST, "/api/v1/executors")),
         "unlisted-password-change" => Some((Method::PATCH, "/api/v1/auth/password")),
         "unlisted-effective-generation" => Some((Method::GET, "/api/v1/app/generation/effective")),
         _ => None,

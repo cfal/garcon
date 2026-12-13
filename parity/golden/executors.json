@@ -54,7 +54,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Invalid executor configuration",
+            "error": "[..]",
             "errorCode": "VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -73,7 +73,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "create-array-body",
@@ -81,7 +83,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Invalid executor configuration",
+            "error": "[..]",
             "errorCode": "VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -100,7 +102,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "create-null-body",
@@ -108,7 +112,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Invalid executor configuration",
+            "error": "[..]",
             "errorCode": "VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -127,7 +131,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "create-label-missing",
@@ -135,7 +141,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Invalid executor configuration",
+            "error": "[..]",
             "errorCode": "VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -154,7 +160,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "create-label-blank",
@@ -162,7 +170,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Invalid executor configuration",
+            "error": "[..]",
             "errorCode": "VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -181,7 +189,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "create-label-101-characters",
@@ -189,7 +199,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Invalid executor configuration",
+            "error": "[..]",
             "errorCode": "VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -208,7 +218,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "create-label-not-string",
@@ -216,7 +228,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Invalid executor configuration",
+            "error": "[..]",
             "errorCode": "VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -235,7 +247,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "create-direction-missing",
@@ -243,7 +257,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Invalid executor configuration",
+            "error": "[..]",
             "errorCode": "VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -262,7 +276,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "create-direction-unknown",
@@ -270,7 +286,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Invalid executor configuration",
+            "error": "[..]",
             "errorCode": "VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -289,7 +305,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "create-unknown-key",
@@ -297,7 +315,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Invalid executor configuration",
+            "error": "[..]",
             "errorCode": "VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -316,7 +334,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "create-flags-not-boolean",
@@ -324,7 +344,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Invalid executor configuration",
+            "error": "[..]",
             "errorCode": "VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -343,7 +363,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "create-management-flag-not-boolean",
@@ -351,7 +373,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Invalid executor configuration",
+            "error": "[..]",
             "errorCode": "VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -370,7 +392,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "create-no-tls-not-boolean",
@@ -378,7 +402,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Invalid executor configuration",
+            "error": "[..]",
             "errorCode": "VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -397,7 +421,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "create-label-reserved",
@@ -459,7 +485,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Invalid executor configuration",
+            "error": "[..]",
             "errorCode": "VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -478,7 +504,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "create-advertised-url-not-a-url",
@@ -675,7 +703,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Invalid executor configuration",
+            "error": "[..]",
             "errorCode": "VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -694,7 +722,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "create-advertised-url-empty",
@@ -702,7 +732,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Invalid executor configuration",
+            "error": "[..]",
             "errorCode": "VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -721,7 +751,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "create-without-advertised-url-and-reserved-host",
@@ -855,7 +887,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Invalid executor configuration",
+            "error": "[..]",
             "errorCode": "VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -874,7 +906,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "create-controller-connects-without-url",
@@ -882,7 +916,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Invalid executor configuration",
+            "error": "[..]",
             "errorCode": "VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -901,7 +935,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "create-controller-connects-url-not-websocket",
@@ -1071,7 +1107,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Invalid executor configuration",
+            "error": "[..]",
             "errorCode": "VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -1090,7 +1126,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "patch-local",
@@ -1206,7 +1244,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Invalid executor update",
+            "error": "[..]",
             "errorCode": "VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -1225,7 +1263,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "patch-unknown-key",
@@ -1233,7 +1273,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Invalid executor update",
+            "error": "[..]",
             "errorCode": "VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -1252,7 +1292,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "patch-label-blank",
@@ -1260,7 +1302,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Invalid executor update",
+            "error": "[..]",
             "errorCode": "VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -1279,7 +1321,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "patch-enabled-not-boolean",
@@ -1287,7 +1331,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Invalid executor update",
+            "error": "[..]",
             "errorCode": "VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -1306,7 +1350,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "patch-connection-without-no-tls",
@@ -1314,7 +1360,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Invalid executor update",
+            "error": "[..]",
             "errorCode": "VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -1333,7 +1379,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "patch-connection-direction-unknown",
@@ -1341,7 +1389,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Invalid executor update",
+            "error": "[..]",
             "errorCode": "VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -1360,7 +1408,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "patch-connection-executor-connects-with-bypass",
@@ -1368,7 +1418,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Invalid executor update",
+            "error": "[..]",
             "errorCode": "VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -1387,7 +1437,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "patch-connection-scalar",
@@ -1395,7 +1447,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Invalid executor update",
+            "error": "[..]",
             "errorCode": "VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -1414,7 +1466,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "patch-connection-without-direction",
@@ -1422,7 +1476,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Invalid executor update",
+            "error": "[..]",
             "errorCode": "VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -1441,7 +1495,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "patch-connection-unknown-key",
@@ -1449,7 +1505,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Invalid executor update",
+            "error": "[..]",
             "errorCode": "VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -1468,7 +1524,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "patch-connection-allow-unverified-tls-not-boolean",
@@ -1476,7 +1534,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Invalid executor update",
+            "error": "[..]",
             "errorCode": "VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -1495,7 +1553,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "patch-connection-url-empty",
@@ -1503,7 +1563,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Invalid executor update",
+            "error": "[..]",
             "errorCode": "VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -1522,7 +1582,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "patch-connection-url-too-long",
@@ -1530,7 +1592,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Invalid executor update",
+            "error": "[..]",
             "errorCode": "VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -1549,7 +1611,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "patch-label-101-characters",
@@ -1557,7 +1621,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Invalid executor update",
+            "error": "[..]",
             "errorCode": "VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -1576,7 +1640,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "patch-unknown-executor-connection-url-not-a-url",
@@ -2117,7 +2183,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Invalid executor update",
+            "error": "[..]",
             "errorCode": "VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -2136,7 +2202,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "patch-created-duplicate-label",
@@ -2225,7 +2293,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Invalid executor update",
+            "error": "[..]",
             "errorCode": "VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -2244,7 +2312,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "patch-created-credential-checked-before-address",
@@ -4971,7 +5041,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Invalid executor configuration",
+            "error": "[..]",
             "errorCode": "VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -4990,7 +5060,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "create-array-body~unauthenticated",
@@ -5076,7 +5148,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Invalid executor configuration",
+            "error": "[..]",
             "errorCode": "VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -5095,7 +5167,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "create-null-body~unauthenticated",
@@ -5181,7 +5255,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Invalid executor configuration",
+            "error": "[..]",
             "errorCode": "VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -5200,7 +5274,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "create-label-missing~unauthenticated",
@@ -5286,7 +5362,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Invalid executor configuration",
+            "error": "[..]",
             "errorCode": "VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -5305,7 +5381,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "create-label-blank~unauthenticated",
@@ -5391,7 +5469,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Invalid executor configuration",
+            "error": "[..]",
             "errorCode": "VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -5410,7 +5488,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "create-label-101-characters~unauthenticated",
@@ -5496,7 +5576,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Invalid executor configuration",
+            "error": "[..]",
             "errorCode": "VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -5515,7 +5595,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "create-label-not-string~unauthenticated",
@@ -5601,7 +5683,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Invalid executor configuration",
+            "error": "[..]",
             "errorCode": "VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -5620,7 +5702,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "create-direction-missing~unauthenticated",
@@ -5706,7 +5790,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Invalid executor configuration",
+            "error": "[..]",
             "errorCode": "VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -5725,7 +5809,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "create-direction-unknown~unauthenticated",
@@ -5811,7 +5897,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Invalid executor configuration",
+            "error": "[..]",
             "errorCode": "VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -5830,7 +5916,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "create-unknown-key~unauthenticated",
@@ -5916,7 +6004,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Invalid executor configuration",
+            "error": "[..]",
             "errorCode": "VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -5935,7 +6023,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "create-flags-not-boolean~unauthenticated",
@@ -6021,7 +6111,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Invalid executor configuration",
+            "error": "[..]",
             "errorCode": "VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -6040,7 +6130,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "create-management-flag-not-boolean~unauthenticated",
@@ -6126,7 +6218,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Invalid executor configuration",
+            "error": "[..]",
             "errorCode": "VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -6145,7 +6237,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "create-no-tls-not-boolean~unauthenticated",
@@ -6231,7 +6325,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Invalid executor configuration",
+            "error": "[..]",
             "errorCode": "VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -6250,7 +6344,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "create-label-reserved~unauthenticated",
@@ -6336,7 +6432,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Invalid executor configuration",
+            "error": "[..]",
             "errorCode": "VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -6355,7 +6451,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "create-label-reserved-upper-case~unauthenticated",
@@ -6441,7 +6539,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Invalid executor configuration",
+            "error": "[..]",
             "errorCode": "VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -6460,7 +6558,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "create-advertised-url-too-long~unauthenticated",
@@ -6546,7 +6646,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Invalid executor configuration",
+            "error": "[..]",
             "errorCode": "VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -6565,7 +6665,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "create-advertised-url-not-a-url~unauthenticated",
@@ -6651,7 +6753,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Invalid executor configuration",
+            "error": "[..]",
             "errorCode": "VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -6670,7 +6772,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "create-advertised-url-without-tls~unauthenticated",
@@ -6756,7 +6860,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Invalid executor configuration",
+            "error": "[..]",
             "errorCode": "VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -6775,7 +6879,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "create-advertised-url-not-websocket~unauthenticated",
@@ -6861,7 +6967,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Invalid executor configuration",
+            "error": "[..]",
             "errorCode": "VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -6880,7 +6986,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "create-advertised-url-unspecified-address~unauthenticated",
@@ -6966,7 +7074,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Invalid executor configuration",
+            "error": "[..]",
             "errorCode": "VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -6985,7 +7093,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "create-advertised-url-unspecified-ipv6-address~unauthenticated",
@@ -7071,7 +7181,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Invalid executor configuration",
+            "error": "[..]",
             "errorCode": "VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -7090,7 +7200,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "create-advertised-url-with-fragment~unauthenticated",
@@ -7176,7 +7288,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Invalid executor configuration",
+            "error": "[..]",
             "errorCode": "VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -7195,7 +7307,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "create-advertised-url-with-credentials~unauthenticated",
@@ -7281,7 +7395,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Invalid executor configuration",
+            "error": "[..]",
             "errorCode": "VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -7300,7 +7414,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "create-advertised-url-with-allow-unverified-tls~unauthenticated",
@@ -7386,7 +7502,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Invalid executor configuration",
+            "error": "[..]",
             "errorCode": "VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -7405,7 +7521,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "create-advertised-url-empty~unauthenticated",
@@ -7491,7 +7609,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Invalid executor configuration",
+            "error": "[..]",
             "errorCode": "VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -7510,7 +7628,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "create-without-advertised-url-and-reserved-host~unauthenticated",
@@ -7596,7 +7716,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Invalid executor configuration",
+            "error": "[..]",
             "errorCode": "VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -7615,7 +7735,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "create-without-advertised-url-and-unspecified-host~unauthenticated",
@@ -7701,7 +7823,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Invalid executor configuration",
+            "error": "[..]",
             "errorCode": "VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -7720,7 +7842,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "create-without-advertised-url-and-host-with-a-space~unauthenticated",
@@ -8094,7 +8218,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Invalid executor configuration",
+            "error": "[..]",
             "errorCode": "VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -8113,7 +8237,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "create-controller-connects-without-url~unauthenticated",
@@ -8199,7 +8325,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Invalid executor configuration",
+            "error": "[..]",
             "errorCode": "VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -8218,7 +8344,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "create-controller-connects-url-not-websocket~unauthenticated",
@@ -8304,7 +8432,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Invalid executor configuration",
+            "error": "[..]",
             "errorCode": "VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -8323,7 +8451,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "create-controller-connects-url-with-credentials~unauthenticated",
@@ -8409,7 +8539,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Invalid executor configuration",
+            "error": "[..]",
             "errorCode": "VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -8428,7 +8558,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "create-controller-connects-without-secret~unauthenticated",
@@ -8514,7 +8646,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Invalid executor configuration",
+            "error": "[..]",
             "errorCode": "VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -8533,7 +8665,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "create-controller-connects-secret-too-short~unauthenticated",
@@ -8619,7 +8753,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Invalid executor configuration",
+            "error": "[..]",
             "errorCode": "VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -8638,7 +8772,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "create-controller-connects-secret-with-invalid-base64~unauthenticated",
@@ -8724,7 +8860,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Invalid executor configuration",
+            "error": "[..]",
             "errorCode": "VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -8743,7 +8879,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "create-controller-connects-extra-fragment-key~unauthenticated",
@@ -8829,7 +8967,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Invalid executor configuration",
+            "error": "[..]",
             "errorCode": "VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -8848,7 +8986,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "create-controller-connects-url-too-long~unauthenticated",
@@ -8934,7 +9074,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Invalid executor configuration",
+            "error": "[..]",
             "errorCode": "VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -8953,7 +9093,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "patch-local~unauthenticated",
@@ -9039,7 +9181,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Invalid executor update",
+            "error": "[..]",
             "errorCode": "VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -9058,7 +9200,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "delete-local~unauthenticated",
@@ -9196,7 +9340,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Invalid executor update",
+            "error": "[..]",
             "errorCode": "VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -9215,7 +9359,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "delete-identifier-not-a-uuid~unauthenticated",
@@ -9353,7 +9499,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Invalid executor update",
+            "error": "[..]",
             "errorCode": "VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -9372,7 +9518,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "patch-unknown-key~unauthenticated",
@@ -9458,7 +9606,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Invalid executor update",
+            "error": "[..]",
             "errorCode": "VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -9477,7 +9625,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "patch-label-blank~unauthenticated",
@@ -9563,7 +9713,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Invalid executor update",
+            "error": "[..]",
             "errorCode": "VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -9582,7 +9732,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "patch-enabled-not-boolean~unauthenticated",
@@ -9668,7 +9820,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Invalid executor update",
+            "error": "[..]",
             "errorCode": "VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -9687,7 +9839,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "patch-connection-without-no-tls~unauthenticated",
@@ -9773,7 +9927,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Invalid executor update",
+            "error": "[..]",
             "errorCode": "VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -9792,7 +9946,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "patch-connection-direction-unknown~unauthenticated",
@@ -9878,7 +10034,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Invalid executor update",
+            "error": "[..]",
             "errorCode": "VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -9897,7 +10053,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "patch-connection-executor-connects-with-bypass~unauthenticated",
@@ -9983,7 +10141,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Invalid executor update",
+            "error": "[..]",
             "errorCode": "VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -10002,7 +10160,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "patch-connection-scalar~unauthenticated",
@@ -10088,7 +10248,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Invalid executor update",
+            "error": "[..]",
             "errorCode": "VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -10107,7 +10267,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "patch-connection-without-direction~unauthenticated",
@@ -10193,7 +10355,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Invalid executor update",
+            "error": "[..]",
             "errorCode": "VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -10212,7 +10374,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "patch-connection-unknown-key~unauthenticated",
@@ -10298,7 +10462,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Invalid executor update",
+            "error": "[..]",
             "errorCode": "VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -10317,7 +10481,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "patch-connection-allow-unverified-tls-not-boolean~unauthenticated",
@@ -10403,7 +10569,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Invalid executor update",
+            "error": "[..]",
             "errorCode": "VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -10422,7 +10588,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "patch-connection-url-empty~unauthenticated",
@@ -10508,7 +10676,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Invalid executor update",
+            "error": "[..]",
             "errorCode": "VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -10527,7 +10695,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "patch-connection-url-too-long~unauthenticated",
@@ -10613,7 +10783,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Invalid executor update",
+            "error": "[..]",
             "errorCode": "VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -10632,7 +10802,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "patch-label-101-characters~unauthenticated",
@@ -10718,7 +10890,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Invalid executor update",
+            "error": "[..]",
             "errorCode": "VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -10737,7 +10909,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "patch-unknown-executor-connection-url-not-a-url~unauthenticated",
@@ -10823,7 +10997,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Invalid executor update",
+            "error": "[..]",
             "errorCode": "VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -10842,7 +11016,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "patch-unknown-executor-connection-url-without-tls~unauthenticated",
@@ -10928,7 +11104,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Invalid executor update",
+            "error": "[..]",
             "errorCode": "VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -10947,7 +11123,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "patch-unknown-executor~unauthenticated",
@@ -11033,7 +11211,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Invalid executor update",
+            "error": "[..]",
             "errorCode": "VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -11052,7 +11230,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "patch-unknown-executor-connection~unauthenticated",
@@ -11138,7 +11318,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Invalid executor update",
+            "error": "[..]",
             "errorCode": "VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -11157,7 +11337,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "delete-unknown-executor~unauthenticated",
@@ -12039,7 +12221,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Invalid executor configuration",
+            "error": "[..]",
             "errorCode": "VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -12058,7 +12240,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "create-duplicate-label~unauthenticated",
@@ -12144,7 +12328,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Invalid executor configuration",
+            "error": "[..]",
             "errorCode": "VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -12163,7 +12347,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "create-executor-connects-without-tls~unauthenticated",
@@ -12249,7 +12435,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Invalid executor configuration",
+            "error": "[..]",
             "errorCode": "VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -12268,7 +12454,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "create-executor-connects-without-advertised-url~unauthenticated",
@@ -12354,7 +12542,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Invalid executor configuration",
+            "error": "[..]",
             "errorCode": "VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -12373,7 +12561,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "create-executor-connects-ipv6-address~unauthenticated",
@@ -12459,7 +12649,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Invalid executor configuration",
+            "error": "[..]",
             "errorCode": "VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -12478,7 +12668,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "executors-after-create~unauthenticated",
@@ -13090,7 +13282,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Invalid executor update",
+            "error": "[..]",
             "errorCode": "VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -13109,7 +13301,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "patch-created-duplicate-label~unauthenticated",
@@ -13195,7 +13389,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Invalid executor update",
+            "error": "[..]",
             "errorCode": "VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -13214,7 +13408,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "patch-created-reserved-label~unauthenticated",
@@ -13300,7 +13496,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Invalid executor update",
+            "error": "[..]",
             "errorCode": "VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -13319,7 +13515,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "patch-created-direction-change-without-url~unauthenticated",
@@ -13405,7 +13603,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Invalid executor update",
+            "error": "[..]",
             "errorCode": "VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -13424,7 +13622,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "patch-created-address-with-tls-bypass~unauthenticated",
@@ -13510,7 +13710,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Invalid executor update",
+            "error": "[..]",
             "errorCode": "VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -13529,7 +13729,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "patch-created-credential-checked-before-address~unauthenticated",
@@ -13615,7 +13817,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Invalid executor update",
+            "error": "[..]",
             "errorCode": "VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -13634,7 +13836,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "patch-created-connection-url-not-a-url~unauthenticated",
@@ -13720,7 +13924,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Invalid executor update",
+            "error": "[..]",
             "errorCode": "VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -13739,7 +13943,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "patch-created-same-label~unauthenticated",
@@ -13825,7 +14031,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Invalid executor update",
+            "error": "[..]",
             "errorCode": "VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -13844,7 +14050,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "patch-created-rename~unauthenticated",
@@ -13930,7 +14138,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Invalid executor update",
+            "error": "[..]",
             "errorCode": "VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -13949,7 +14157,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "patch-created-flags~unauthenticated",
@@ -14035,7 +14245,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Invalid executor update",
+            "error": "[..]",
             "errorCode": "VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -14054,7 +14264,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "patch-created-address~unauthenticated",
@@ -14140,7 +14352,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Invalid executor update",
+            "error": "[..]",
             "errorCode": "VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -14159,7 +14371,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "connection-created~unauthenticated",
@@ -15661,7 +15875,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Invalid executor update",
+            "error": "[..]",
             "errorCode": "VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -15680,7 +15894,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "executors-after-disable~unauthenticated",
@@ -17294,7 +17510,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Invalid executor update",
+            "error": "[..]",
             "errorCode": "VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -17313,7 +17529,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "delete-second-created~unauthenticated",
@@ -17977,7 +18195,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Invalid executor configuration",
+            "error": "[..]",
             "errorCode": "VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -17996,7 +18214,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "create-advertised-url-expanding-to-4097-characters~unauthenticated",
@@ -18082,7 +18302,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Invalid executor configuration",
+            "error": "[..]",
             "errorCode": "VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -18101,7 +18321,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "create-without-advertised-url-from-upper-case-host~unauthenticated",
@@ -18187,7 +18409,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Invalid executor configuration",
+            "error": "[..]",
             "errorCode": "VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -18206,7 +18428,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "create-without-advertised-url-from-ipv6-host~unauthenticated",
@@ -18292,7 +18516,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Invalid executor configuration",
+            "error": "[..]",
             "errorCode": "VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -18311,7 +18535,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "create-without-advertised-url-from-host-with-trailing-dot~unauthenticated",
@@ -18397,7 +18623,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Invalid executor configuration",
+            "error": "[..]",
             "errorCode": "VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -18416,7 +18642,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "executors-after-creates-from-host~unauthenticated",

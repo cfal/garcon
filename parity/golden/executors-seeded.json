@@ -156,7 +156,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Invalid executor update",
+            "error": "[..]",
             "errorCode": "VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -175,7 +175,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "patch-unknown-executor-address",
@@ -1890,7 +1892,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Invalid executor update",
+            "error": "[..]",
             "errorCode": "VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -1909,7 +1911,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "patch-address-without-tls",
@@ -3322,7 +3326,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Invalid executor update",
+            "error": "[..]",
             "errorCode": "VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -3341,7 +3345,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "patch-unknown-executor-empty-body~unauthenticated",
@@ -3427,7 +3433,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Invalid executor update",
+            "error": "[..]",
             "errorCode": "VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -3446,7 +3452,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "patch-unknown-executor-address~unauthenticated",
@@ -3532,7 +3540,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Invalid executor update",
+            "error": "[..]",
             "errorCode": "VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -3551,7 +3559,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "remove-unknown-executor~unauthenticated",
@@ -3875,7 +3885,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Invalid executor update",
+            "error": "[..]",
             "errorCode": "VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -3894,7 +3904,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "patch-duplicate-label-of-disabled-executor~unauthenticated",
@@ -3980,7 +3992,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Invalid executor update",
+            "error": "[..]",
             "errorCode": "VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -3999,7 +4011,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "patch-reserved-label~unauthenticated",
@@ -4085,7 +4099,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Invalid executor update",
+            "error": "[..]",
             "errorCode": "VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -4104,7 +4118,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "patch-same-label~unauthenticated",
@@ -4190,7 +4206,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Invalid executor update",
+            "error": "[..]",
             "errorCode": "VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -4209,7 +4225,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "patch-rename~unauthenticated",
@@ -4295,7 +4313,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Invalid executor update",
+            "error": "[..]",
             "errorCode": "VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -4314,7 +4332,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "executors-after-rename~unauthenticated",
@@ -4676,7 +4696,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Invalid executor update",
+            "error": "[..]",
             "errorCode": "VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -4695,7 +4715,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "patch-flags~unauthenticated",
@@ -4781,7 +4803,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Invalid executor update",
+            "error": "[..]",
             "errorCode": "VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -4800,7 +4822,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "patch-enable-enabled-executor~unauthenticated",
@@ -4886,7 +4910,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Invalid executor update",
+            "error": "[..]",
             "errorCode": "VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -4905,7 +4929,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "patch-disable~unauthenticated",
@@ -4991,7 +5017,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Invalid executor update",
+            "error": "[..]",
             "errorCode": "VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -5010,7 +5036,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "executors-after-disable~unauthenticated",
@@ -5372,7 +5400,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Invalid executor update",
+            "error": "[..]",
             "errorCode": "VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -5391,7 +5419,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "patch-enable-disabled-executor~unauthenticated",
@@ -5477,7 +5507,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Invalid executor update",
+            "error": "[..]",
             "errorCode": "VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -5496,7 +5526,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "executors-after-enable~unauthenticated",
@@ -5858,7 +5890,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Invalid executor update",
+            "error": "[..]",
             "errorCode": "VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -5877,7 +5909,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "patch-address-without-secret~unauthenticated",
@@ -5963,7 +5997,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Invalid executor update",
+            "error": "[..]",
             "errorCode": "VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -5982,7 +6016,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "patch-address-with-secret-of-another-executor~unauthenticated",
@@ -6068,7 +6104,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Invalid executor update",
+            "error": "[..]",
             "errorCode": "VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -6087,7 +6123,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "patch-address-with-secret-of-this-executor~unauthenticated",
@@ -6173,7 +6211,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Invalid executor update",
+            "error": "[..]",
             "errorCode": "VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -6192,7 +6230,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "patch-address-with-tls-bypass~unauthenticated",
@@ -6278,7 +6318,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Invalid executor update",
+            "error": "[..]",
             "errorCode": "VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -6297,7 +6337,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "patch-address-without-tls~unauthenticated",
@@ -6383,7 +6425,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Invalid executor update",
+            "error": "[..]",
             "errorCode": "VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -6402,7 +6444,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "patch-address-unspecified~unauthenticated",
@@ -6488,7 +6532,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Invalid executor update",
+            "error": "[..]",
             "errorCode": "VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -6507,7 +6551,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "patch-address-not-a-url~unauthenticated",
@@ -6593,7 +6639,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Invalid executor update",
+            "error": "[..]",
             "errorCode": "VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -6612,7 +6658,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "patch-address-secret-not-canonical~unauthenticated",
@@ -6698,7 +6746,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Invalid executor update",
+            "error": "[..]",
             "errorCode": "VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -6717,7 +6765,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "patch-address~unauthenticated",
@@ -6803,7 +6853,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Invalid executor update",
+            "error": "[..]",
             "errorCode": "VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -6822,7 +6872,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "executors-after-address-change~unauthenticated",
@@ -7926,7 +7978,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Invalid executor update",
+            "error": "[..]",
             "errorCode": "VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -7945,7 +7997,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "connection-after-advertising-an-address~unauthenticated",
@@ -8783,7 +8837,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Invalid executor update",
+            "error": "[..]",
             "errorCode": "VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -8802,7 +8856,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "remove-local~unauthenticated",
