@@ -328,5 +328,4 @@ fn name_conflict(short_name: &str) -> SnippetDomainError {
 }
 
 #[cfg(test)]
-#[path = "store_tests.rs"]
 mod tests;
