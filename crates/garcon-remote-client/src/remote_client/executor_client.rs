@@ -859,7 +859,7 @@ fn check_cancelled(options: Option<ExecutorCallOptions>) -> ExecutorResult<()> {
     }
 }
 
-pub fn browser_unsupported() -> garcon_base::domain_error::DomainError {
+pub(crate) fn browser_unsupported() -> garcon_base::domain_error::DomainError {
     let message = "Executor browser service is unavailable";
     garcon_base::domain_error::DomainError::new(
         garcon_contract::error_codes::ErrorCode::BROWSER_UNSUPPORTED,

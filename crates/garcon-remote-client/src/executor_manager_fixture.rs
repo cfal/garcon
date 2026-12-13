@@ -39,6 +39,10 @@ use crate::{
     },
 };
 
+pub fn browser_unsupported() -> garcon_base::domain_error::DomainError {
+    crate::remote_client::executor_client::browser_unsupported()
+}
+
 pub const ID: &str = "11111111-1111-4111-8111-111111111111";
 pub const SECRET: &str = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
 type AvailabilityListener = Rc<dyn Fn(ExecutorAvailability)>;
