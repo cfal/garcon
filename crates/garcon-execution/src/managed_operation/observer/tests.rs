@@ -35,6 +35,20 @@ const AT: &str = "2026-12-01T09:00:00.000Z";
 const VIEW: &str = "managed-view";
 const SIGNAL: &str = r#"<garcon-workflow-signal signal="finding" key="F-7">{"claim":"Synthetic"}</garcon-workflow-signal>"#;
 
+impl ManagedTurnObserver {
+    fn watch(self: &Rc<Self>, key: ManagedTurnKey) -> Result<ManagedTurnWatch, ManagedWatchError> {
+        self.watch_with_intake(key, ManagedSignalIntake::Legacy)
+    }
+
+    fn watch_with_intake(
+        self: &Rc<Self>,
+        key: ManagedTurnKey,
+        intake: ManagedSignalIntake,
+    ) -> Result<ManagedTurnWatch, ManagedWatchError> {
+        self.watch_turn(key, intake, None)
+    }
+}
+
 #[derive(Default)]
 struct FakeDispatch(RefCell<Option<Rc<DirectDispatchFailureListener>>>);
 

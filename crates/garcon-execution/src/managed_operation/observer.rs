@@ -229,21 +229,6 @@ impl ManagedTurnObserver {
         }
     }
 
-    pub fn watch(
-        self: &Rc<Self>,
-        key: ManagedTurnKey,
-    ) -> Result<ManagedTurnWatch, ManagedWatchError> {
-        self.watch_with_intake(key, ManagedSignalIntake::Legacy)
-    }
-
-    pub fn watch_with_intake(
-        self: &Rc<Self>,
-        key: ManagedTurnKey,
-        intake: ManagedSignalIntake,
-    ) -> Result<ManagedTurnWatch, ManagedWatchError> {
-        self.watch_turn(key, intake, None)
-    }
-
     pub fn watch_turn(
         self: &Rc<Self>,
         key: ManagedTurnKey,

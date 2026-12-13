@@ -38,8 +38,8 @@ use garcon_execution::{
     fork_native_history_reader::ForkNativeHistoryInput,
     managed_operation::{
         ManagedAttemptFence, ManagedAttemptFenced, ManagedCheckpoint, ManagedDispatchError,
-        ManagedForkSettings, ManagedPointFork, ManagedStopOutcome, ManagedTurnEvent,
-        ManagedTurnEvidence, ManagedTurnKey,
+        ManagedForkSettings, ManagedPointFork, ManagedSignalIntake, ManagedStopOutcome,
+        ManagedTurnEvent, ManagedTurnEvidence, ManagedTurnKey,
         dispatch::{classify_dispatch_failure, classify_point_fork_failure},
         observer::ManagedTurnObserver,
     },
@@ -1068,10 +1068,14 @@ async fn a_first_child_turn_that_fails_before_starting_settles_its_watch_and_kee
             let harness = harness(root.path(), "literal-admission-failed").await;
             let mut watch = harness
                 .observer
-                .watch(ManagedTurnKey {
-                    chat_id: id(CHILD),
-                    turn_id: TURN.into(),
-                })
+                .watch_turn(
+                    ManagedTurnKey {
+                        chat_id: id(CHILD),
+                        turn_id: TURN.into(),
+                    },
+                    ManagedSignalIntake::Legacy,
+                    None,
+                )
                 .unwrap();
             let fence = ManagedAttemptFence::new();
             let accepted = harness
