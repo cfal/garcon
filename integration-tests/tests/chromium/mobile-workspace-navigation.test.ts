@@ -95,9 +95,8 @@ test('keeps primary mobile tabs compact and opens secondary views from the chat 
     await page.goto(`${integration.garcon.baseUrl}/chat/${chatId}`, { waitUntil: 'domcontentloaded' });
     const navigation = page.getByRole('navigation', { name: 'Workspace navigation' });
     await navigation.getByRole('button', { name: 'Chat', exact: true }).waitFor();
-    expect((await navigation.getByRole('button').allTextContents()).map((label) => label.trim())).toEqual([
-      'Menu', 'Chat', 'Git', 'Files', 'Terminal',
-    ]);
+    const expectedTabs = ['Menu', 'Chat', 'Git', 'Files', 'Terminal', 'Workflows'];
+    expect((await navigation.getByRole('button').allTextContents()).map((label) => label.trim())).toEqual(expectedTabs);
 
     for (const width of [320, 390]) {
       markPhase(`checking navigation containment at ${width}px`);
@@ -139,7 +138,7 @@ test('keeps primary mobile tabs compact and opens secondary views from the chat 
           expect(bounds!.x + bounds!.width).toBeLessThanOrEqual(width);
           await panel.getByRole('button', { name: exit, exact: true }).click();
           await navigation.waitFor({ state: 'visible' });
-          expect(await navigation.getByRole('button').count()).toBe(5);
+          expect(await navigation.getByRole('button').count()).toBe(expectedTabs.length);
           if (exit === 'Close view') expect(await panel.count()).toBe(0);
         }
       }
