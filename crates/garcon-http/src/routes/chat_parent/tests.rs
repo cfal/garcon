@@ -80,7 +80,7 @@ async fn fixture(root: &Path, writer: Rc<Writer>) -> Rc<ChatParentMutationServic
     ))
 }
 
-async fn put(routes: &RouteMap<Route>, body: Value) -> (u16, Value) {
+async fn exchange(routes: &RouteMap<Route>, body: Value) -> http::Response<RouteBody> {
     let url = Url::parse(&format!("http://localhost{PATH}")).unwrap();
     let request = Request::put(url.as_str())
         .header(http::header::CONTENT_TYPE, "application/json")
@@ -89,14 +89,18 @@ async fn put(routes: &RouteMap<Route>, body: Value) -> (u16, Value) {
             Default::default(),
         ))
         .unwrap();
-    let reply = invoke_raw_route(
+    invoke_raw_route(
         &routes[PATH][&Method::PUT],
         request,
         url,
         HttpRouteContext::new(None, ([127, 0, 0, 1], 0).into()),
     )
     .await
-    .unwrap();
+    .unwrap()
+}
+
+async fn put(routes: &RouteMap<Route>, body: Value) -> (u16, Value) {
+    let reply = exchange(routes, body).await;
     let RouteBody::Buffered(Some(body)) = reply.body() else {
         panic!("expected JSON");
     };
@@ -219,4 +223,114 @@ async fn preserves_s_errors() {
             }
         })
         .await;
+}
+
+const PARENT_REFUSALS: [(StatusCode, &str); 5] = [
+    (
+        StatusCode::NOT_FOUND,
+        r#"{"success":false,"error":"Session not found","errorCode":"SESSION_NOT_FOUND","retryable":false}"#,
+    ),
+    (
+        StatusCode::NOT_FOUND,
+        r#"{"success":false,"error":"Parent chat not found","errorCode":"PARENT_CHAT_NOT_FOUND","retryable":false}"#,
+    ),
+    (
+        StatusCode::CONFLICT,
+        r#"{"success":false,"error":"The parent relationship would contain a cycle","errorCode":"CHAT_PARENT_CYCLE","retryable":false}"#,
+    ),
+    (
+        StatusCode::SERVICE_UNAVAILABLE,
+        r#"{"success":false,"error":"Chat parent could not be saved","errorCode":"CHAT_PARENT_SAVE_FAILED","retryable":true}"#,
+    ),
+    (
+        StatusCode::SERVICE_UNAVAILABLE,
+        r#"{"success":false,"error":"The parent save may have completed. Inspect the chat before explicitly trying again.","errorCode":"CHAT_PARENT_SAVE_UNKNOWN","retryable":false}"#,
+    ),
+];
+
+struct ParentRefusal {
+    status: StatusCode,
+    headers: http::HeaderMap,
+    body: String,
+}
+
+async fn parent_refusal(
+    routes: &RouteMap<Route>,
+    child: &str,
+    parent: Option<&str>,
+) -> ParentRefusal {
+    let reply = exchange(routes, json!({"chatId":child,"parentChatId":parent})).await;
+    let RouteBody::Buffered(Some(body)) = reply.body() else {
+        panic!("expected JSON");
+    };
+    ParentRefusal {
+        status: reply.status(),
+        headers: reply.headers().clone(),
+        body: String::from_utf8(body.to_vec()).unwrap(),
+    }
+}
+
+async fn parent_refusals(root: &Path) -> Vec<ParentRefusal> {
+    let writer = |refuse| {
+        Rc::new(Writer {
+            writes: Cell::new(0),
+            refuse,
+        })
+    };
+    let service = fixture(root, writer(false)).await;
+    let routes = create_chat_parent_routes(service.clone());
+    let mut refusals = vec![
+        parent_refusal(&routes, OTHER, Some(PARENT)).await,
+        parent_refusal(&routes, CHILD, Some(OTHER)).await,
+        parent_refusal(&routes, PARENT, Some(CHILD)).await,
+    ];
+    service.drain().await;
+    for refuse in [true, false] {
+        let service = fixture(root, writer(refuse)).await;
+        let routes = create_chat_parent_routes(service.clone());
+        let failure = (!refuse).then(|| fail_directory_sync(root));
+        refusals.push(parent_refusal(&routes, CHILD, None).await);
+        drop(failure);
+        service.drain().await;
+    }
+    refusals
+}
+
+#[tokio::test]
+async fn parent_refusals_keep_their_reply_bytes_status_and_headers() {
+    LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let refusals = parent_refusals(root.path()).await;
+            assert_eq!(refusals.len(), PARENT_REFUSALS.len());
+            for (actual, (status, reply)) in refusals.iter().zip(PARENT_REFUSALS) {
+                let body = &actual.body;
+                assert_eq!(actual.status, status, "{body}");
+                assert_eq!(actual.headers.len(), 1, "{:?}", actual.headers);
+                assert_eq!(
+                    actual.headers[http::header::CONTENT_TYPE],
+                    "application/json;charset=utf-8"
+                );
+                assert_eq!(*body, reply);
+            }
+        })
+        .await;
+}
+
+#[test]
+fn parent_refusals_are_never_reported_as_unhandled() {
+    if let Some(stderr) = crate::listener::panic_child::stderr_of(
+        "routes::chat_parent::tests::parent_refusals_are_never_reported_as_unhandled",
+    ) {
+        assert_eq!(
+            stderr.matches("Unhandled route error").count(),
+            0,
+            "{stderr}"
+        );
+        return;
+    }
+    crate::listener::panic_child::run_local(async {
+        let root = tempfile::tempdir().unwrap();
+        assert_eq!(parent_refusals(root.path()).await.len(), 5);
+    });
 }
