@@ -11,7 +11,7 @@ use garcon_ledger::{
     fault_points,
     sqlite_operations::LedgerResult,
     storage_gate::{IoKind, LoopIoCounts, StorageIoHold},
-    store::{LedgerAdmissionError, LedgerKey},
+    store::{LedgerAdmissionError, LedgerKey, LedgerKeyError},
 };
 use rusqlite::{Connection, OpenFlags};
 use std::{
@@ -233,7 +233,7 @@ pub(super) async fn fail_delete_at_trash_rename(gate: &Gate<'_>, id: &str) {
     assert!(gate.controller.chats().ownership.has_pending(id));
     assert!(matches!(
         gate.store.capture_chat_key(id),
-        Err(error) if matches!(error.downcast_ref(), Some(LedgerAdmissionError::Retired))
+        Err(LedgerKeyError::Admission(LedgerAdmissionError::Retired))
     ));
 }
 

@@ -1,4 +1,4 @@
-use std::{cell::Cell, rc::Rc};
+use std::{cell::Cell, error::Error, fmt, rc::Rc};
 
 use indexmap::IndexMap;
 use tokio::sync::Notify;
@@ -12,6 +12,7 @@ use crate::{
     connection_setup::LedgerSynchronous,
     contracts::TranscriptView,
     directories::LedgerFormat,
+    errors::LedgerCodecError,
     failure_fences::SharedLedgerFailure,
     sqlite_operations::LedgerResult,
     staging_views::StagingViews,
@@ -43,6 +44,36 @@ pub enum LedgerAdmissionError {
 }
 
 use LedgerAdmissionError as Admission;
+
+#[derive(Debug)]
+pub enum LedgerKeyError {
+    InvalidDirectoryName(LedgerCodecError),
+    Admission(LedgerAdmissionError),
+}
+
+impl fmt::Display for LedgerKeyError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::InvalidDirectoryName(error) => fmt::Display::fmt(error, formatter),
+            Self::Admission(error) => fmt::Display::fmt(error, formatter),
+        }
+    }
+}
+
+impl From<LedgerAdmissionError> for LedgerKeyError {
+    fn from(error: LedgerAdmissionError) -> Self {
+        Self::Admission(error)
+    }
+}
+
+impl From<LedgerKeyError> for Box<dyn Error> {
+    fn from(error: LedgerKeyError) -> Self {
+        match error {
+            LedgerKeyError::InvalidDirectoryName(error) => error.into(),
+            LedgerKeyError::Admission(error) => error.into(),
+        }
+    }
+}
 
 pub(super) mod checkout;
 pub(in crate::store) use checkout::{CheckoutReason, DrainMode};
@@ -421,8 +452,8 @@ impl TranscriptLedgerStore {
 }
 
 impl TranscriptLedgerStore {
-    pub fn register_chat_key(&self, chat_id: &str) -> LedgerResult<LedgerKey> {
-        validate_chat_directory_name(chat_id)?;
+    pub fn register_chat_key(&self, chat_id: &str) -> Result<LedgerKey, LedgerKeyError> {
+        validate_chat_directory_name(chat_id).map_err(LedgerKeyError::InvalidDirectoryName)?;
         let mut state = self.state.borrow_mut();
         let residency = &mut state.connections.residency;
         residency.require_admitting()?;
@@ -434,8 +465,8 @@ impl TranscriptLedgerStore {
         Ok(residency.insert(chat_id, Registration::Registered))
     }
 
-    pub fn capture_chat_key(&self, chat_id: &str) -> LedgerResult<LedgerKey> {
-        validate_chat_directory_name(chat_id)?;
+    pub fn capture_chat_key(&self, chat_id: &str) -> Result<LedgerKey, LedgerKeyError> {
+        validate_chat_directory_name(chat_id).map_err(LedgerKeyError::InvalidDirectoryName)?;
         let state = self.state.borrow();
         let residency = &state.connections.residency;
         residency.require_admitting()?;

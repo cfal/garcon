@@ -28,7 +28,7 @@ use crate::{
     garcon_command_request::notice,
     producer_lease::{ProducerLease, ProducerWrite, WriterReadiness},
     sqlite_operations::LedgerResult,
-    store::{LedgerAdmissionError, LedgerKey, LedgerPin, in_ledger_callback},
+    store::{LedgerAdmissionError, LedgerKey, LedgerKeyError, LedgerPin, in_ledger_callback},
 };
 
 use super::{
@@ -177,7 +177,7 @@ impl TerminalFact {
 }
 
 impl TranscriptLedgerService {
-    pub fn capture_chat_key(&self, chat: &str) -> LedgerResult<LedgerKey> {
+    pub fn capture_chat_key(&self, chat: &str) -> Result<LedgerKey, LedgerKeyError> {
         self.store.capture_chat_key(chat)
     }
 

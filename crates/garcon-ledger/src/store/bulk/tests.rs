@@ -8,6 +8,7 @@ use crate::{
     contracts::{LedgerRowData, transcript_view_id},
     errors::safe_fence_diagnostic,
     sqlite_operations::get_transaction_rollback_failure,
+    store::LedgerKeyError,
 };
 
 fn managed_row(id: usize) -> LedgerRowDraft {
@@ -230,9 +231,11 @@ async fn cancelled_replacement_batch_joins_delete_before_same_id_reuse() {
 async fn wait_for_removed(store: &TranscriptLedgerStore, chat: &str, timeout: std::time::Duration) {
     tokio::time::timeout(timeout, async {
         loop {
-            match store.capture_chat_key(chat).unwrap_err().downcast_ref() {
-                Some(LedgerAdmissionError::UnknownChat) => break,
-                Some(LedgerAdmissionError::Retired) => tokio::task::yield_now().await,
+            match store.capture_chat_key(chat).unwrap_err() {
+                LedgerKeyError::Admission(LedgerAdmissionError::UnknownChat) => break,
+                LedgerKeyError::Admission(LedgerAdmissionError::Retired) => {
+                    tokio::task::yield_now().await
+                }
                 other => panic!("lost deletion fence waiting for removal: {other:?}"),
             }
         }
@@ -330,10 +333,10 @@ async fn lost_stage_return_cannot_rename_reopen_or_report_a_clean_shutdown() {
         );
         assert!(store.reserve_prospective_chat("ledger").await.is_err());
         assert!(store.close_managed_for_shutdown().await.is_err());
-        assert_eq!(
-            store.capture_chat_key("ledger").unwrap_err().downcast_ref(),
-            Some(&LedgerAdmissionError::Sealed),
-        );
+        assert!(matches!(
+            store.capture_chat_key("ledger"),
+            Err(LedgerKeyError::Admission(LedgerAdmissionError::Sealed)),
+        ));
     }).await;
 }
 
