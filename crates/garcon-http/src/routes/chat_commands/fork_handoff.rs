@@ -120,9 +120,7 @@ pub fn create_fork_handoff_routes(commands: ForkHandoffRoutes) -> RouteMap<Route
                     }
                 }
                 .await;
-                result.or_else(|error: Box<dyn Error>| {
-                    command_error_response(command, error.as_ref())
-                })
+                result.or_else(|error| command_error_response(command, error))
             }
         })
         .workspace_mutation();
@@ -131,7 +129,7 @@ pub fn create_fork_handoff_routes(commands: ForkHandoffRoutes) -> RouteMap<Route
     .collect()
 }
 
-fn command_error_response(command: Command, error: &(dyn Error + 'static)) -> RouteResult {
+fn command_error_response(command: Command, error: Box<dyn Error>) -> RouteResult {
     match command {
         Command::Handoff => command_error_with_control(error),
         _ => command_error(error),
@@ -253,7 +251,7 @@ mod tests {
         }
     }
 
-    fn envelope(error: &(dyn Error + 'static)) -> (u16, Value) {
+    fn envelope(error: Box<dyn Error>) -> (u16, Value) {
         let response = command_error_response(Command::ForkRun, error).unwrap();
         let body = garcon_js::json::from_slice(response.body().as_ref().unwrap()).unwrap();
         (response.status().as_u16(), body)
@@ -275,7 +273,7 @@ mod tests {
         ));
         for error in [validation, domain] {
             assert_eq!(
-                envelope(error.as_ref()),
+                envelope(error),
                 (
                     409,
                     json!({
@@ -350,7 +348,7 @@ mod tests {
         for (error, status, fields) in cases {
             let mut expected = fields;
             expected["success"] = json!(false);
-            assert_eq!(envelope(error.as_ref()), (status, expected));
+            assert_eq!(envelope(error), (status, expected));
         }
     }
 
@@ -384,7 +382,7 @@ mod tests {
                     validation: CommandValidationError::new(code, message, 409, true),
                     control: Box::new(empty_stored_chat_execution_control("fixture-instance")),
                 });
-                let response = command_error_response(command, error.as_ref()).unwrap();
+                let response = command_error_response(command, error).unwrap();
                 let body: Value =
                     garcon_js::json::from_slice(response.body().as_ref().unwrap()).unwrap();
                 Ok(json!({ "status": response.status().as_u16(), "body": body }))

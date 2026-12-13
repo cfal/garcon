@@ -61,7 +61,7 @@ pub fn create_chat_steer_routes(
             let chat_id = input.chat_id.clone();
             let response = match commands.submit(input).await {
                 Ok(response) => response,
-                Err(error) => return inline_steer_error(error.as_ref()),
+                Err(error) => return inline_steer_error(error),
             };
             let relationships = relationships(&registry, chat_id.as_str());
             Ok(match response {
@@ -118,7 +118,7 @@ fn queue_entry_steer_route(
                 Ok(response) => Ok(json_response(StatusCode::ACCEPTED, &response)?),
                 Err(error) => {
                     let Some(error) = error.downcast_ref::<QueueEntrySteerError>() else {
-                        return command_error(error.as_ref());
+                        return command_error(error);
                     };
                     let server_instance_id = match &error.control {
                         Some(control) => control.server_instance_id.clone(),
@@ -146,10 +146,10 @@ fn queue_entry_steer_route(
     .workspace_mutation()
 }
 
-fn inline_steer_error(error: &(dyn Error + 'static)) -> RouteResult {
-    match error.downcast_ref::<SteerDeliveryError>() {
-        Some(error) => command_error(&error.domain),
-        None => command_error(error),
+fn inline_steer_error(error: Box<dyn Error>) -> RouteResult {
+    match error.downcast::<SteerDeliveryError>() {
+        Ok(error) => command_error(Box::new(error.domain)),
+        Err(error) => command_error(error),
     }
 }
 
@@ -333,7 +333,7 @@ mod tests {
             ),
         ] {
             let error = SteerDeliveryError::new(std::io::Error::other(cause).into(), outcome);
-            let response = inline_steer_error(&error).unwrap();
+            let response = inline_steer_error(Box::new(error)).unwrap();
             assert_eq!(response.status(), StatusCode::INTERNAL_SERVER_ERROR);
             assert_eq!(
                 garcon_js::json::from_slice::<Value>(response.body().as_ref().unwrap()).unwrap(),

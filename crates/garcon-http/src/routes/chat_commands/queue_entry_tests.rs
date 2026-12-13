@@ -134,7 +134,7 @@ fn a_move_refuses_the_object_form_of_its_placement_before_dispatch() {
     for placement in [json!({"before": null}), json!({"after": null})] {
         body["placement"] = placement.clone();
         let error = typed::<QueueEntryMoveCommandRequest>(&body).unwrap_err();
-        let reply = queue_error(error.as_ref()).unwrap();
+        let reply = queue_error(error).unwrap();
         assert_eq!(reply.status(), StatusCode::BAD_REQUEST, "{placement}");
         let reply: Value = garcon_js::json::from_slice(reply.body().as_ref().unwrap()).unwrap();
         assert_eq!(reply["errorCode"], "VALIDATION_FAILED", "{placement}");
@@ -161,7 +161,7 @@ fn typed_reports_an_unsupported_request_shape_as_a_server_error() {
             "VALIDATION_FAILED",
         ),
     ] {
-        let reply = command_error(error.as_ref()).unwrap();
+        let reply = command_error(error).unwrap();
         assert_eq!(reply.status(), status);
         let reply: Value = garcon_js::json::from_slice(reply.body().as_ref().unwrap()).unwrap();
         assert_eq!(reply["errorCode"], code);
