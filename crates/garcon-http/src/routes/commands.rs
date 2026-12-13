@@ -16,7 +16,8 @@ use crate::{
     compose_routes::RouteMap,
     http_route::route_error,
     http_route_types::{Route, RouteResult},
-    json_route::{json_response, unknown_error_response},
+    json_route::json_response,
+    route_error::RouteError,
 };
 
 use super::{
@@ -105,7 +106,7 @@ fn commands_routes(
                 Err(_) if signal.is_cancelled() => {
                     Ok(Response::builder().status(499).body(None)?)
                 }
-                Err(error) => unknown_error_response(error.as_ref()),
+                Err(error) => RouteError::reported(error).into_response(),
             }
         }
     });
