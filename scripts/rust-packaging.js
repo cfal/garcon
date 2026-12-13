@@ -86,6 +86,10 @@ async function stageBundle({ withWebBuild }) {
     for (const executable of executables.values()) {
       await fs.copyFile(executable, path.join(bin, path.basename(executable)));
     }
+    const cli = executables.get('garcon-cli');
+    const isolated = path.join(bin, 'garcon-cli-only');
+    await fs.mkdir(isolated);
+    await fs.copyFile(cli, path.join(isolated, path.basename(cli)));
     if (withWebBuild) {
       await fs.cp(webBuildDir, path.join(staging, 'web', 'build'),
         { recursive: true, filter: (source) => source !== webBuildMarker });

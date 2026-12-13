@@ -40,7 +40,6 @@ hyper-util.workspace = true
 indexmap.workspace = true
 serde.workspace = true
 serde_json.workspace = true
-tempfile.workspace = true
 tokio.workspace = true
 tokio-util = { workspace = true, features = ["rt"] }
 url.workspace = true
@@ -59,4 +58,5 @@ garcon-runtime = { workspace = true, features = ["test-support"] }
 garcon-link = { workspace = true, features = ["test-support"] }
 garcon-interface = { workspace = true, features = ["test-support"] }
 garcon-cases.workspace = true
+tempfile.workspace = true
 tokio = { workspace = true, features = ["test-util"] }

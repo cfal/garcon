@@ -392,11 +392,13 @@ Catalog-dependent ordinary runs need an optional expected ownership epoch. Inclu
 
 ## Process And Connection Lifetimes
 
-Managed Local and standalone workers prefer the executable CLI beside the
-running executor by prepending a private temporary directory containing only
-a CLI symlink (a copy on Windows) before capturing the child environment.
-Other tools retain their original search order. The worker removes the
-directory on normal shutdown. Leave `PATH` alone for executor-only installs,
+Managed Local and standalone workers prepend the packaged `garcon-cli-only`
+directory beside the running executor before capturing the child environment.
+It must contain only a regular executable identical to the adjacent public
+`garcon-cli` (`garcon-cli.exe` on Windows). Install both in the same trusted
+package tree; workers never stage executables in temporary storage.
+Git and other tools retain their search order. Leave `PATH` alone for incomplete
+or stale bundles, extra directory entries, executor-only installs,
 non-UTF-8 bundle directories, setup failures, or when `GARCON_CLI_USE_PATH=1`.
 On Unix, prepending uses `/bin:/usr/bin` when `PATH` is unset, but preserves
 an explicitly empty path. This selects a binary, not a runtime or a grant.

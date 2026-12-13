@@ -27,6 +27,7 @@ async function writeBundleSums(root, files) {
 
 const bundleFiles = {
   ...Object.fromEntries(rustBundleBinaries.map(name => [`bin/${name}`, `synthetic ${name}`])),
+  'bin/garcon-cli-only/garcon-cli': 'synthetic garcon-cli',
   'web/build/index.html': '<!doctype html>',
   'web/build/_app/app.js': 'synthetic asset',
 };
@@ -191,6 +192,10 @@ test.each([
   ['a blank checksum line', 'Malformed Rust bundle SHA256SUMS', async folder => {
     const sums = await readFile(join(folder, 'SHA256SUMS'), 'utf8');
     await writeFile(join(folder, 'SHA256SUMS'), sums.replace('\n', '\n\n'));
+  }],
+  ['a stale isolated CLI', 'Mismatched bundled CLI', async folder => {
+    await writeFile(join(folder, 'bin/garcon-cli-only/garcon-cli'), 'old');
+    await writeBundleSums(folder, Object.keys(bundleFiles));
   }],
   ['a modified binary', 'checksum mismatch: bin/garcon-controller', async folder => writeFile(join(folder, 'bin/garcon-controller'), 'changed')],
   ['a missing binary', 'Invalid Rust bundle layout', async folder => {

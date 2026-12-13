@@ -17,7 +17,8 @@ export function canaryRoleFiles(role, bundle) {
 }
 
 export function canaryRoleBinaries(role) {
-  return [`bin/garcon-${role}`, ...(role === 'controller' ? ['bin/garcon-executor'] : []), 'bin/garcon-cli'];
+  return [`bin/garcon-${role}`, ...(role === 'controller' ? ['bin/garcon-executor'] : []),
+    'bin/garcon-cli', 'bin/garcon-cli-only/garcon-cli'];
 }
 
 export async function canaryChecksums(directory, archives) {

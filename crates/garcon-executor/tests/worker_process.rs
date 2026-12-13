@@ -219,8 +219,13 @@ async fn provider_and_service_children_find_the_bundled_cli_without_the_controll
             std::fs::create_dir(&bundle).unwrap();
             let executor = bundle.join("garcon-executor");
             std::fs::copy(env!("CARGO_BIN_EXE_garcon-executor"), &executor).unwrap();
+            let scratch = root.join("scratch");
+            std::fs::create_dir(&scratch).unwrap();
+            let isolated = bundle.join("garcon-cli-only");
+            std::fs::create_dir(&isolated).unwrap();
             let cli = bundle.join("garcon-cli");
             write_executable(&cli, "#!/bin/sh\nexit 0\n", 0o700).unwrap();
+            std::fs::copy(&cli, isolated.join("garcon-cli")).unwrap();
             write_executable(&root.join("garcon-cli"), "#!/bin/sh\nexit 1\n", 0o700).unwrap();
             write_executable(&root.join("git"), "#!/bin/sh\nexit 42\n", 0o700).unwrap();
             write_executable(&bundle.join("git"), "#!/bin/sh\nexit 43\n", 0o700).unwrap();
@@ -248,6 +253,7 @@ async fn provider_and_service_children_find_the_bundled_cli_without_the_controll
             let mut worker = worker_command(&root, &executor)
                 .env("GARCON_CONTROLLER_URL", url.as_str())
                 .env("GARCON_CODEX_CLI", root.join("codex"))
+                .env("TMPDIR", &scratch)
                 .env("ENV_CAPTURE", &capture)
                 .env("ENV_SENTINEL", "preserved")
                 .env("PATH", path)
@@ -255,6 +261,8 @@ async fn provider_and_service_children_find_the_bundled_cli_without_the_controll
                 .spawn()
                 .unwrap();
             let (_, text, stdout) = first_frame(&mut worker).await;
+            std::fs::remove_dir_all(&scratch).unwrap();
+            std::fs::create_dir(&scratch).unwrap();
             let rpc = connected(&mut receive).await;
             let description = call(&rpc.primary, "", RpcMethod::ExecutorDescribe, json!({}))
                 .await
