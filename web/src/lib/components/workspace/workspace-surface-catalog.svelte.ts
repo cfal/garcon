@@ -1,12 +1,14 @@
 import {
 	getChatSessions,
 	getFileSessions,
+	getBrowserTabs,
 	getModelCatalog,
 	getTerminalRegistry,
 	getWorkspaceCoordinator,
 } from '$lib/context';
 import type { ChatSessionRecord } from '$lib/chat/sessions/chat-session-types.js';
 import * as m from '$lib/paraglide/messages.js';
+import { browserTabLabel } from '$lib/browser/tabs/browser-tab-display.js';
 
 export function createWorkspaceSurfaceCatalog(
 	requestProjectFolder: (chat: ChatSessionRecord) => void,
@@ -16,6 +18,7 @@ export function createWorkspaceSurfaceCatalog(
 	const workspace = getWorkspaceCoordinator();
 	const terminals = getTerminalRegistry();
 	const fileSessions = getFileSessions();
+	const browserTabs = getBrowserTabs();
 
 	const singletonLabels = $derived({
 		git: m.workspace_surface_git(),
@@ -48,6 +51,10 @@ export function createWorkspaceSurfaceCatalog(
 			return session
 				? `${session.fileName}${session.dirty ? ' *' : ''}`
 				: m.workspace_surface_file();
+		}
+		if (surface.type === 'browser') {
+			const tab = browserTabs.tab(surface);
+			return tab ? browserTabLabel(tab) : m.workspace_surface_browser();
 		}
 		if (surface.type === 'terminal-launcher') return m.workspace_surface_terminal();
 		return singletonLabels[surface.kind];

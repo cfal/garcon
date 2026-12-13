@@ -1,4 +1,8 @@
-import type { WorkspaceFiles, WorkspaceSingletons } from './workspace-resource-ports.js';
+import type {
+	WorkspaceBrowserTabs,
+	WorkspaceFiles,
+	WorkspaceSingletons,
+} from './workspace-resource-ports.js';
 import type { GitMutationCoordinator } from '$lib/git/surface/git-mutations.svelte.js';
 import {
 	disposeClosedSurface,
@@ -36,6 +40,7 @@ interface WorkspaceWindowDestructionServiceDeps {
 	clearAttachmentError(surfaceId: string): void;
 	afterTerminalReleased(terminalId: string): Promise<void>;
 	onTerminalLauncherDismissed?(): void;
+	browserTabs?: Pick<WorkspaceBrowserTabs, 'release'>;
 	present(surfaceId: string): void;
 }
 

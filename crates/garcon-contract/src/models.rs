@@ -1,5 +1,7 @@
 use serde::Serialize;
 
+use crate::chat_modes::ThinkingMode;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SharedModelOption {
@@ -46,6 +48,15 @@ pub const GPT_6_1_SOL_MODEL: &str = "gpt-6.1-sol";
 pub const GPT_6_1_TERRA_MODEL: &str = "gpt-6.1-terra";
 pub const GPT_6_SOL_MODEL: &str = "gpt-6-sol";
 pub const GPT_6_LUNA_MODEL: &str = "gpt-6-luna";
+
+pub fn validate_model_effort(model: &str, mode: ThinkingMode) -> Result<(), &'static str> {
+    if mode == ThinkingMode::Persistent && model != GPT_6_3_ASTRA_MODEL {
+        return Err(
+            "Persistent reasoning requires GPT-6.3-Astra. Select another effort before switching models.",
+        );
+    }
+    Ok(())
+}
 
 pub fn is_codex_sol_model(model: Option<&str>) -> bool {
     matches!(

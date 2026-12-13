@@ -13,13 +13,13 @@ use garcon_stores::{
     snippets::{short_name_coordinator::SnippetShortNameCoordinator, store::SnippetStore},
 };
 use http::Request;
-use serde_json::json;
+use serde_json::{Value, json};
 use tokio::task::LocalSet;
 use url::Url;
 
 use crate::{
     http_route::invoke_raw_route,
-    http_route_types::{HttpRouteContext, RouteBody},
+    http_route_types::{HttpRouteContext, RouteBody, RouteResponse},
     listener::RequestBody,
 };
 
@@ -28,6 +28,63 @@ use super::*;
 const PATH: &str = "/api/v1/preambles";
 const REORDER: &str = "/api/v1/preambles/reorder";
 const ID: &str = "11111111-1111-4111-8111-111111111111";
+
+fn body(response: &RouteResponse) -> Value {
+    garcon_js::json::from_slice(response.body().as_ref().unwrap()).unwrap()
+}
+
+#[test]
+fn preamble_errors_answer_with_their_status_code_and_own_retryability() {
+    for (code, status, retryable) in [
+        (
+            PreambleErrorCode::VALIDATION_FAILED,
+            StatusCode::BAD_REQUEST,
+            false,
+        ),
+        (PreambleErrorCode::NOT_FOUND, StatusCode::NOT_FOUND, false),
+        (
+            PreambleErrorCode::REVISION_CONFLICT,
+            StatusCode::CONFLICT,
+            true,
+        ),
+        (
+            PreambleErrorCode::CATALOG_SAVE_UNKNOWN,
+            StatusCode::SERVICE_UNAVAILABLE,
+            false,
+        ),
+    ] {
+        let mut domain = PreambleDomainError::new(code, "Synthetic refusal", status.as_u16());
+        domain.retryable = retryable;
+        let response = route_failure(Box::new(domain)).into_response().unwrap();
+        assert_eq!(response.status(), status, "{code:?}");
+        assert_eq!(
+            body(&response),
+            json!({
+                "success": false,
+                "error": "Synthetic refusal",
+                "errorCode": code.as_str(),
+                "retryable": retryable,
+            }),
+            "{code:?}"
+        );
+    }
+}
+
+#[test]
+fn other_preamble_failures_stay_reported_and_answer_the_unhandled_error() {
+    let error = std::fs::read("/nonexistent-garcon-preamble-route-fixture").unwrap_err();
+    let response = route_failure(Box::new(error)).into_response().unwrap();
+    assert_eq!(response.status(), StatusCode::INTERNAL_SERVER_ERROR);
+    assert_eq!(
+        body(&response),
+        json!({
+            "success": false,
+            "error": "Internal server error",
+            "errorCode": "INTERNAL_ERROR",
+            "retryable": true,
+        })
+    );
+}
 
 struct UnexpectedInspection;
 

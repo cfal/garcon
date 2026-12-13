@@ -9,6 +9,7 @@ import { DISK_SNAPSHOT, assertScenario } from '../scenario.js';
 import { diskSnapshot } from '../snapshot.js';
 import type { ParityDirectories } from '../environment.js';
 import type { Json } from '../wildcard.js';
+import { V4_LEDGER_FILE, createV4Ledger, insertV4Row, rowId } from '../../../integration-tests/support/ledger-v4.js';
 
 const identity = (value: Json): Json => value;
 const roots: string[] = [];
@@ -97,6 +98,72 @@ describe('diskSnapshot', () => {
       comments: [[earlier, 'Written second'], [later, 'Written first']],
     });
     db.close();
+  });
+
+  test('sealing preserves the logical snapshot and requires the tail to follow the block', async () => {
+    const dirs = await directories();
+    const path = join(dirs.workspaceDir, V4_LEDGER_FILE);
+    const db = new Database(path);
+    createV4Ledger(db);
+    db.run("INSERT INTO transcript_views (view_id, status, created_at, content_start_ordinal) VALUES ('view', 'current', 'at', 1)");
+    const payloads = ['First sealed row', 'Second sealed row \u03b1', 'Tail row'].map(message =>
+      JSON.stringify({ providerMeta: null, value: { detail: {}, message } }));
+    for (const [index, payload] of payloads.entries()) {
+      insertV4Row(db, 'view', index + 1, { kind: 'notice', at: 'at', clientMessageId: null, value: {} }, payload);
+    }
+    db.close();
+    const before = await diskSnapshot(dirs, identity);
+    expect(before).toMatchObject({
+      files: {
+        [`workspace/${V4_LEDGER_FILE}`]: {
+          tables: { transcript_rows: payloads.map((payload, index) => ['view', index + 1, 'notice', 'at', null, payload]) },
+        },
+      },
+    });
+    const packed = new Database(path);
+    const text = (value: string) => {
+      const bytes = Buffer.from(value);
+      const length = Buffer.alloc(4);
+      length.writeUInt32LE(bytes.length);
+      return [length, bytes];
+    };
+    const sealed = payloads.slice(0, 2);
+    const raw = Buffer.concat([
+      Buffer.from([1, 2, 0, 0, 0]),
+      ...sealed.flatMap(payload => [...text('notice'), ...text('at'), Buffer.from([0]), ...text(payload)]),
+    ]);
+    packed.run('DELETE FROM transcript_rows WHERE id BETWEEN ? AND ?', [rowId(1, 1), rowId(1, 2)]);
+    packed.run('INSERT INTO transcript_blocks (id, end_ordinal, raw_bytes, max_row_bytes, payload_zstd) VALUES (?, 2, ?, ?, ?)',
+      [rowId(1, 1), raw.length, Math.max(...sealed.map(payload => Buffer.byteLength(payload))), Bun.zstdCompressSync(raw)]);
+    packed.close();
+    expect(await diskSnapshot(dirs, identity)).toEqual(before);
+    for (const ordinal of [2, 4]) {
+      const damaged = new Database(path);
+      damaged.run('UPDATE transcript_rows SET id = ?', [rowId(1, ordinal)]);
+      damaged.close();
+      await expect(diskSnapshot(dirs, identity)).rejects.toThrow('Noncontiguous transcript tail');
+    }
+  });
+
+  test('reads a v4 ledger logically and refuses rows or blocks left behind by a deleted view', async () => {
+    const dirs = await directories();
+    const path = join(dirs.workspaceDir, V4_LEDGER_FILE);
+    const db = new Database(path);
+    createV4Ledger(db);
+    db.run("INSERT INTO transcript_views (view_id, status, created_at, content_start_ordinal) VALUES ('view', 'current', 'at', 1)");
+    insertV4Row(db, 'view', 1, { kind: 'notice', at: 'at', clientMessageId: null, value: {} }, '{"value":{}}');
+    db.close();
+    const snapshot = await diskSnapshot(dirs, identity) as { files: Record<string, { tables: Record<string, Json[]> }> };
+    expect(snapshot.files[`workspace/${V4_LEDGER_FILE}`]!.tables.transcript_rows).toEqual([
+      ['view', 1, 'notice', 'at', null, '{"value":{}}'],
+    ]);
+    expect(snapshot.files[`workspace/${V4_LEDGER_FILE}`]!.tables.transcript_blocks).toBeUndefined();
+
+    const leak = new Database(path);
+    leak.run('INSERT INTO transcript_blocks (id, end_ordinal, raw_bytes, max_row_bytes, payload_zstd) VALUES (?, 1, 1, 1, x\'00\')',
+      [rowId(99, 1)]);
+    leak.close();
+    await expect(diskSnapshot(dirs, identity)).rejects.toThrow('missing view sequence 99');
   });
 
   test('reads a database with its write-ahead log from a copy, and leaves both as they were', async () => {

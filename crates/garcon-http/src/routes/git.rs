@@ -4,8 +4,12 @@ mod generation_text;
 mod request_fields;
 mod review;
 
-use std::rc::Rc;
+use std::{error::Error, rc::Rc};
 
+use garcon_base::{
+    domain_error::as_domain_error, executor_disconnect::as_agent_call_error,
+    http_error::status_code,
+};
 use garcon_contract::{
     git::{GIT_REF_RESULT_LIMITS, GitMethod, GitRequests},
     git_error::{GitServiceError, GitServiceErrorCode},
@@ -115,7 +119,7 @@ fn create_git_routes_with(
                 match match_request(method, &input.fields) {
                     Ok(call) => dispatch(&input.executor_id, &signal, call)
                         .await
-                        .or_else(|error| RouteError::git(error).into_response()),
+                        .or_else(|error| route_failure(error).into_response()),
                     Err(error) => error.response(),
                 }
             }
@@ -130,8 +134,30 @@ fn create_git_routes_with(
     .collect()
 }
 
+pub(super) fn route_failure(error: Box<dyn Error>) -> RouteError {
+    if let Some(error) = error.downcast_ref::<GitServiceError>() {
+        return RouteError::envelope(
+            status_code(error.status),
+            error.code.as_str(),
+            error.message.clone(),
+            false,
+        );
+    }
+    if as_agent_call_error(error.as_ref()).is_some() || as_domain_error(error.as_ref()).is_some() {
+        return RouteError::reported(error);
+    }
+    RouteError::envelope(
+        StatusCode::INTERNAL_SERVER_ERROR,
+        "INTERNAL_ERROR",
+        "Internal server error",
+        false,
+    )
+}
+
 #[cfg(test)]
 mod comparison_tests;
+#[cfg(test)]
+mod route_failure_tests;
 #[cfg(test)]
 mod workbench_tests;
 

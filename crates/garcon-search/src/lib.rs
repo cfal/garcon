@@ -1,3 +1,4 @@
+pub mod fault_points;
 pub mod indexer;
 pub mod message_projector;
 pub mod query;

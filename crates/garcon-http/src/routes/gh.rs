@@ -23,10 +23,12 @@ use crate::{
     compose_routes::RouteMap,
     http_route_types::{Route, RouteResult},
     json_route::json_response,
-    route_error::RouteError,
 };
 
-use super::executor_target::{query_value, requested_executor};
+use super::{
+    executor_target::{query_value, requested_executor},
+    git::route_failure,
+};
 
 #[derive(Clone, Copy)]
 enum BrowserRead {
@@ -106,7 +108,7 @@ fn route(
                 budget_ms,
             )
             .await
-            .or_else(|error| RouteError::git(error).into_response())
+            .or_else(|error| route_failure(error).into_response())
         }
     })
 }

@@ -226,6 +226,18 @@ describe('ConversationSettingsController', () => {
 		);
 	}
 
+	it('clears an unsupported draft effort in the composer and startup settings', () => {
+		const { controller, sessions, agentState } = createHarness();
+		sessions.isDraft.mockReturnValue(true);
+		agentState.thinkingMode = 'persistent';
+		controller.handleModelChange('sonnet');
+		expect(agentState.thinkingMode).toBe('none');
+		expect(sessions.selectedChat.thinkingMode).toBe('none');
+		expect(sessions.patchDraftStartup).toHaveBeenCalledWith('chat-1', expect.objectContaining({
+			model: 'sonnet', thinkingMode: 'none',
+		}));
+	});
+
 	it('reconciles a committed model whose reply was lost without replaying the write', async () => {
 		const { controller, sessions, agentState } = createHarness();
 		vi.mocked(updateChatModel).mockRejectedValueOnce(new TypeError('Synthetic lost reply'));

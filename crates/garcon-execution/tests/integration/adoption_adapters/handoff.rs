@@ -815,7 +815,7 @@ async fn closes_checkpoints_decides_and_rolls_ownership_forward_in_order() {
             let producer = f.ledger.open_producer(CHAT, "test").unwrap();
             let old_sink = producer.sink();
             let events = Rc::new(RefCell::new(Vec::new()));
-            let database = root.path().join("ledger").join(CHAT).join("ledger.sqlite");
+            let database = root.path().join("ledger").join(CHAT).join("ledger-v4.sqlite");
             let immutable = format!("{}?immutable=1", url::Url::from_file_path(database).unwrap());
             let durable_rows = move || {
                 rusqlite::Connection::open_with_flags(
@@ -937,7 +937,11 @@ async fn tlv5_handoff_01_a_blocked_checkpoint_cannot_reach_the_decision_and_retr
             let f = Fixture::new(root.path(), "compacted").await;
             let first_checkpoint = f.store.checkpoint_for_test(CHAT).await.unwrap();
             let producer = f.ledger.open_producer(CHAT, "test").unwrap();
-            let database = root.path().join("ledger").join(CHAT).join("ledger.sqlite");
+            let database = root
+                .path()
+                .join("ledger")
+                .join(CHAT)
+                .join("ledger-v4.sqlite");
             let reader = rusqlite::Connection::open(&database).unwrap();
             reader.execute_batch("BEGIN").unwrap();
             let read_count = || {
@@ -1061,7 +1065,7 @@ async fn does_not_persist_an_ownership_decision_when_the_ledger_is_write_fenced(
             let root = tempfile::tempdir().unwrap();
             let f = Fixture::new(root.path(), "fail").await;
             let producer = f.ledger.open_producer(CHAT, "test").unwrap();
-            let db = rusqlite::Connection::open(root.path().join("ledger").join(CHAT).join("ledger.sqlite")).unwrap();
+            let db = rusqlite::Connection::open(root.path().join("ledger").join(CHAT).join("ledger-v4.sqlite")).unwrap();
             db.execute_batch("CREATE TRIGGER fail_append BEFORE INSERT ON transcript_rows BEGIN SELECT RAISE(FAIL, 'fixture write failed'); END;").unwrap();
             let rows = [LedgerRowDraft {
                 at: AT.into(),
@@ -1297,6 +1301,118 @@ async fn commits_promptless_switches_and_a_switch_back_without_planning_or_cachi
                     .len(),
                 3
             );
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn refuses_a_legacy_only_ledger_before_closing_the_producer_or_deciding() {
+    const LEGACY_CHAT: &str = "1783725900000201";
+    LocalSet::new()
+        .run_until(async {
+            tokio::time::timeout(Duration::from_secs(30), async {
+                let root = tempfile::tempdir().unwrap();
+                let f = Fixture::new(root.path(), "fail").await;
+                let mut source = NewChatRegistryEntry::new(
+                    parse_chat_id(&json!(LEGACY_CHAT)).unwrap(),
+                    "test".into(),
+                    "source-model".into(),
+                    "/source".into(),
+                    ChatPreambleSelection {
+                        revision: 1,
+                        ordered_preamble_ids: vec![],
+                    },
+                );
+                source.entry.agent_ownership_epoch = "source".into();
+                source.entry.agent_session_id = Some("old-session".into());
+                f.chats.add_chat(source).unwrap();
+                f.chats.flush().await.unwrap();
+                let directory = root.path().join("ledger").join(LEGACY_CHAT);
+                std::fs::create_dir_all(&directory).unwrap();
+                let legacy = rusqlite::Connection::open(directory.join("ledger.sqlite")).unwrap();
+                garcon_ledger::connection_setup::create_legacy_schema(&legacy).unwrap();
+                legacy
+                    .execute(
+                        "INSERT INTO transcript_views(view_id, status, created_at, content_start_ordinal)
+                         VALUES (?, 'current', ?, 1)",
+                        rusqlite::params![VIEW, AT],
+                    )
+                    .unwrap();
+                legacy
+                    .execute(
+                        "INSERT INTO transcript_rows(view_id, ordinal, kind, at, client_message_id, payload_json)
+                         VALUES (?, 1, 'provider-row', ?, NULL, ?)",
+                        rusqlite::params![
+                            VIEW,
+                            AT,
+                            json!({"providerMeta": null, "value": {
+                                "type": "assistant-message", "timestamp": AT, "content": "Fixture result"
+                            }})
+                            .to_string()
+                        ],
+                    )
+                    .unwrap();
+                legacy.close().unwrap();
+                let before = std::fs::read(directory.join("ledger.sqlite")).unwrap();
+                let key = f.store.register_chat_key(LEGACY_CHAT).unwrap();
+                let pin = f.store.probe_existing_pinned(&key).await.unwrap().unwrap();
+                let producer = f.ledger.open_producer(LEGACY_CHAT, "test").unwrap();
+                drop(pin);
+
+                let agent_settings = f.target.integration.borrow().settings.defaults().unwrap();
+                let mut handoff = f.handoff("test", REMOTE, None);
+                handoff.expected_agent_ownership_epoch = "source".into();
+                let error = f
+                    .service
+                    .create_preparation(HandoffPreparationInput {
+                        chat_id: LEGACY_CHAT.into(),
+                        client_request_id: "legacy".into(),
+                        handoff,
+                        source: f.chats.get_chat(LEGACY_CHAT).unwrap(),
+                        target: ResolvedAgentHandoffTarget {
+                            executor_id: OptionalNullable::some(REMOTE.into()),
+                            project_path: Some("/canonical".into()),
+                            agent_id: "test".into(),
+                            model: "target-model".into(),
+                            api_provider_id: None,
+                            model_endpoint_id: None,
+                            model_protocol: None,
+                            permission_mode: PermissionMode::Default,
+                            thinking_mode: ThinkingMode::None,
+                            agent_settings,
+                        },
+                        command: None,
+                        guard_decision: None,
+                    })
+                    .unwrap()
+                    .prepare(DirectInputPreparationContext {
+                        signal: &CancellationToken::new(),
+                        assert_admission_active: &|| Ok(()),
+                    })
+                    .await
+                    .unwrap_err();
+                let domain = as_domain_error(error.as_ref()).unwrap();
+                assert_eq!(domain.code, ErrorCode::TRANSCRIPT_UNAVAILABLE);
+                assert_eq!((domain.status, domain.retryable), (422, false));
+                assert!(
+                    std::iter::successors(Some(error.as_ref()), |error| error.source()).any(
+                        |error| matches!(
+                            error.downcast_ref::<LedgerError>(),
+                            Some(LedgerError::LegacyLedgerReadOnly { .. })
+                        )
+                    ),
+                    "{error}"
+                );
+                assert!(!producer.closed());
+                assert!(f.runtime.effects.borrow().is_empty());
+                assert!(f.ownership.pending_handoffs().is_empty());
+                let unchanged = f.chats.get_chat(LEGACY_CHAT).unwrap();
+                assert_eq!(unchanged.agent_ownership_epoch, "source");
+                assert_eq!(unchanged.agent_session_id.as_deref(), Some("old-session"));
+                assert_eq!(std::fs::read(directory.join("ledger.sqlite")).unwrap(), before);
+            })
+            .await
+            .expect("the legacy handoff refusal did not settle");
         })
         .await;
 }

@@ -17,7 +17,7 @@ use tokio_util::task::TaskTracker;
 use crate::{
     connection_entry::{ConnectionCloseAttempt, ConnectionEntry},
     connection_setup::{CloseStaging, LedgerSynchronous},
-    directories::ensure_ledger_root_directory,
+    directories::{ensure_ledger_root_directory, is_chat_directory_name},
     fault_points,
 };
 
@@ -58,6 +58,10 @@ pub(crate) enum OpenMode {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) struct OpenTicket(u64);
 
+#[expect(
+    clippy::large_enum_variant,
+    reason = "moved once per open or close and never stored, so boxing would only add an allocation"
+)]
 pub(crate) enum OpenOutcome {
     Opened(ConnectionEntry),
     Missing,
@@ -366,11 +370,7 @@ impl LedgerOpener {
         let outcome = if wanted {
             test_fault::reach_blocking(fault_points::OPEN_SUBMITTED, &request.root_directory);
             let inline = test_fault::reach_blocking_with(fault_points::COLD_OPEN_INLINE, || {
-                garcon_js::path::native::join(&[
-                    &request.root_directory,
-                    &request.chat_id,
-                    "ledger.sqlite",
-                ])
+                garcon_js::path::native::join(&[&request.root_directory, &request.chat_id])
             }) == Reached::Fail;
             if inline {
                 request.run()
@@ -503,11 +503,4 @@ impl CloseOutcome {
             Self::Lost(failure) => Err(failure),
         }
     }
-}
-
-fn is_chat_directory_name(name: &str) -> bool {
-    !name.is_empty()
-        && name
-            .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-'))
 }

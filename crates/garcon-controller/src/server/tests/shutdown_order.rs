@@ -108,6 +108,7 @@ async fn shutdown_closes_every_resource_in_one_recorded_order() {
                     "catalogs",
                     "boards",
                     "canvases",
+                    "browser_policy",
                     "workspace writes drain",
                     "features",
                     "tickets",

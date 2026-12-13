@@ -614,6 +614,33 @@ async fn producer_acknowledgements_travel_on_a_live_primary_session_only() {
                 SessionTransportOptions::default(),
             );
             bulk_worker.connection.receive(
+                json!({"type":"browser","event":{"event":"tab-closed","runtimeId":"r","tabId":"t","reason":"idle"}}).to_string(),
+            );
+            assert_eq!(
+                bulk_worker.failure().await,
+                "Primary notification on the bulk lane"
+            );
+            let (_, primary_worker) = joined(
+                RpcLane::Primary,
+                ExecutorRpcContinuity::default(),
+                ExecutorRpcContinuity::default(),
+                SessionTransportOptions::default(),
+            );
+            primary_worker
+                .connection
+                .receive(json!({"type":"browser-frame","frame":{}}).to_string());
+            assert_eq!(
+                primary_worker.failure().await,
+                "Bulk notification on the primary lane"
+            );
+
+            let (_, bulk_worker) = joined(
+                RpcLane::Bulk,
+                ExecutorRpcContinuity::default(),
+                ExecutorRpcContinuity::default(),
+                SessionTransportOptions::default(),
+            );
+            bulk_worker.connection.receive(
                 json!({"type":"producer-ack","acknowledgements":[]}).to_string(),
             );
             assert_eq!(

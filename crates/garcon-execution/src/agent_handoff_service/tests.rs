@@ -1036,11 +1036,11 @@ async fn handoff_tail_refuses_corruption_after_a_matching_marker_in_an_earlier_p
                 })
                 .await
                 .unwrap();
-            let db = rusqlite::Connection::open(dir.path().join("ledger/healthy/ledger.sqlite"))
+            let db = rusqlite::Connection::open(dir.path().join("ledger/healthy/ledger-v4.sqlite"))
                 .unwrap();
             assert_eq!(
                 db.query_row(
-                    "SELECT kind FROM transcript_rows WHERE ordinal = 1",
+                    "SELECT kind FROM transcript_rows WHERE (id & 4294967295) = 1",
                     [],
                     |row| row.get::<_, String>(0)
                 )
@@ -1048,11 +1048,14 @@ async fn handoff_tail_refuses_corruption_after_a_matching_marker_in_an_earlier_p
                 "notice"
             );
             let db = rusqlite::Connection::open(
-                dir.path().join("ledger").join(CHAT).join("ledger.sqlite"),
+                dir.path()
+                    .join("ledger")
+                    .join(CHAT)
+                    .join("ledger-v4.sqlite"),
             )
             .unwrap();
             db.execute(
-                "UPDATE transcript_rows SET payload_json = ? WHERE ordinal = 1002",
+                "UPDATE transcript_rows SET payload_json = ? WHERE (id & 4294967295) = 1002",
                 [r#"{"providerMeta":null,"value":{}}"#],
             )
             .unwrap();

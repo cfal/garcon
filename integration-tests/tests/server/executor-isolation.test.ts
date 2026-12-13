@@ -1,11 +1,11 @@
 import { expect, test } from 'bun:test';
 import { Database } from 'bun:sqlite';
-import { join } from 'node:path';
 import { parseExecutors } from '../../../contract/executors.js';
 import { assistantContents } from '../../support/chat-assertions.js';
 import { remoteBackendsForTrace } from '../../support/execution-backend.js';
 import { withIntegrationFixture } from '../../support/integration-fixture.js';
 import { rejectionOf } from '../../support/promise-assertions.js';
+import { workspaceLedgerFile } from '../../support/ledger-v4.js';
 
 for (const backend of remoteBackendsForTrace()) {
   test(`oversized provider output fails its chat without disconnecting another (${backend})`, async () => {
@@ -56,7 +56,7 @@ for (const backend of remoteBackendsForTrace()) {
         projectPath: fixture.dirs.project, agent: directAgents.openAi,
       });
       await healthyOutput.received;
-      const db = new Database(join(fixture.dirs.workspace, 'transcript-ledgers', fencedChat, 'ledger.sqlite'));
+      const db = new Database(workspaceLedgerFile(fixture.dirs.workspace, fencedChat));
       try {
         db.exec(`
           CREATE TRIGGER inject_producer_write_failure

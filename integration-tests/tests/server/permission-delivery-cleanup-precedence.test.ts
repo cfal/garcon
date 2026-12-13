@@ -8,6 +8,7 @@ import { claudeToolUse } from '../../support/fake-claude-model.js';
 import { withIntegrationFixture } from '../../support/integration-fixture.js';
 import { liveClaudeStartRequest } from '../../support/live-claude.js';
 import { startScriptedClaudeTestEnvironment } from '../../support/scripted-claude.js';
+import { workspaceLedgerFile, updateTailPayload, readStoredRows } from '../../support/ledger-v4.js';
 
 test('reports a definitely undelivered permission when its claim cannot be restored', async () => {
   const environment = await startScriptedClaudeTestEnvironment();
@@ -36,13 +37,13 @@ test('reports a definitely undelivered permission when its claim cannot be resto
       const decide = () => client.fetch('/api/v1/chats/permissions/decision', {
         method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(decision),
       });
-      const dbPath = join(dirs.workspace, 'transcript-ledgers', chatId, 'ledger.sqlite');
+      const dbPath = workspaceLedgerFile(dirs.workspace, chatId);
       const readPermissionRows = () => {
         const db = new Database(dbPath, { readonly: true, create: false });
         try {
-          return db.query<{ kind: string; ordinal: number; payload_json: string }, [string]>(
-            "SELECT ordinal, kind, payload_json FROM transcript_rows WHERE view_id = ? AND kind LIKE 'permission-%' ORDER BY ordinal",
-          ).all(snapshot.transientFeed.transcriptViewId);
+          return readStoredRows(db, snapshot.transientFeed.transcriptViewId)
+            .filter(row => row.kind.startsWith('permission-'))
+            .map(({ ordinal, kind, payload_json }) => ({ ordinal, kind, payload_json }));
         } finally {
           db.close();
         }
@@ -74,14 +75,9 @@ test('reports a definitely undelivered permission when its claim cannot be resto
         const view = snapshot.transientFeed.transcriptViewId;
         let first: Response;
         try {
-          const original = db.query<{ ordinal: number; payload_json: string }, [string]>(
-            "SELECT ordinal, payload_json FROM transcript_rows WHERE view_id = ? AND kind = 'user-input' ORDER BY ordinal LIMIT 1",
-          ).get(view);
+          const original = readStoredRows(db, view).find(row => row.kind === 'user-input');
           if (!original) throw new Error('The live permission has no committed input to corrupt');
-          const replace = db.prepare(
-            "UPDATE transcript_rows SET payload_json = ? WHERE view_id = ? AND ordinal = ? AND kind = 'user-input'",
-          );
-          expect(replace.run('invalid synthetic JSON', view, original.ordinal).changes).toBe(1);
+          expect(updateTailPayload(db, view, original.ordinal, 'invalid synthetic JSON', 'user-input')).toBe(1);
           try {
             const query = new URLSearchParams({ chatId, transcriptViewId: view, limit: '100' });
             expect(await client.get(`/api/v1/chats/messages?${query}`)).toMatchObject({
@@ -91,7 +87,7 @@ test('reports a definitely undelivered permission when its claim cannot be resto
             first = await pending;
             expect(readPermissionRows()).toEqual(expectedRows);
           } finally {
-            expect(replace.run(original.payload_json, view, original.ordinal).changes).toBe(1);
+            expect(updateTailPayload(db, view, original.ordinal, original.payload_json, 'user-input')).toBe(1);
           }
         } finally {
           db.close();

@@ -80,6 +80,7 @@ describe('Chromium view-group navigation', () => {
           'chat-views',
           'github-views',
           'new-terminal',
+          'new-browser-tab',
         ];
         const widthForInlineActions = (count: number) =>
           Math.ceil(

@@ -300,6 +300,28 @@ describe('ModelCatalogStore', () => {
 		expect(replaced.forExecutor(remoteExecutor.id).isStale()).toBe(true);
 	});
 
+	it('offers Persistent only for a supported model on a capable executor', async () => {
+		vi.mocked(clientApi.apiFetch).mockResolvedValue(mockResponse(catalogBody([
+			agentEntry('codex', {
+				supportedThinkingModes: ['none', 'high', 'persistent'],
+				models: [{
+					value: 'endpoint:gpt-6.3-astra', label: 'Routed Astra', rawModel: 'gpt-6.3-astra',
+					endpointId: 'endpoint', apiProviderId: 'provider', protocol: 'openai-compatible',
+				}],
+			}),
+			agentEntry('other', { supportedThinkingModes: ['none', 'high'] }),
+		])));
+		const store = createModelCatalogStore();
+		await store.forceRefresh();
+		for (const model of ['gpt-6.3-astra', 'endpoint:gpt-6.3-astra']) {
+			expect(store.getThinkingModes('codex', model)).toEqual(['none', 'high', 'persistent']);
+			expect(store.getThinkingModes('other', model)).toEqual(['none', 'high']);
+		}
+		expect(store.getThinkingModes('codex', 'gpt-6.2-astra')).toEqual(['none', 'high']);
+		expect(store.getThinkingModes('codex', 'other:gpt-6.3-astra')).toEqual(['none', 'high']);
+		expect(store.getThinkingModes('codex')).toEqual(['none', 'high']);
+	});
+
 	it('hydrates models, capabilities, modes, and settings from storage', () => {
 		localStorage.setItem(
 			STORAGE_KEY,

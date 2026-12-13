@@ -1,4 +1,5 @@
 pub mod abort_signal;
+pub mod browser;
 pub mod cli_updates;
 pub mod diagnostics;
 pub mod errors;

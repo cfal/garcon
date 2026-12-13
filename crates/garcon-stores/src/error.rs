@@ -1,7 +1,6 @@
 use std::{error::Error, fmt, io};
 
 use garcon_base::{
-    chat_board_error::ChatBoardDomainError,
     domain_error::DomainError,
     errors::NamedError,
     executor_connection_url::InvalidUrl,
@@ -20,7 +19,10 @@ use tokio::task::JoinError;
 use crate::{
     api_providers::endpoint_resolver::ModelSelectionError,
     auth::store::AuthSnapshotChangedError,
-    chat_boards::{errors::ChatBoardCatalogCommittedUnknownError, store::LoadChatBoardsError},
+    chat_boards::{
+        errors::{ChatBoardCatalogCommittedUnknownError, ChatBoardDomainError},
+        store::LoadChatBoardsError,
+    },
     chat_canvas::store::CanvasError,
     executors::config_store::ExecutorConfigUpgradeError,
     preambles::{errors::PreambleDomainError, store::PreambleCatalogCommittedUnknownError},
@@ -578,7 +580,13 @@ mod tests {
             let erased: Box<dyn Error> = error.into();
             assert!(is_original(erased.as_ref()), "{variant}");
             assert_eq!(erased.to_string(), message, "{variant}");
-            let metadata = error_metadata(erased.as_ref());
+            let metadata = if erased.is::<ChatBoardDomainError>() {
+                crate::diagnostics::store_diagnostic(erased.as_ref())
+                    .unwrap()
+                    .diagnostic_metadata()
+            } else {
+                error_metadata(erased.as_ref())
+            };
             let resolved = (metadata.name, metadata.code, status(erased.as_ref()));
             assert_eq!(resolved, expected, "{variant}");
         }

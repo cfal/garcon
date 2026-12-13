@@ -250,6 +250,17 @@ impl ErrorCode {
         ErrorCode("PULL_REQUEST_REVIEW_LIMIT_REACHED");
     pub const PULL_REQUEST_REVIEW_STORAGE_UNAVAILABLE: ErrorCode =
         ErrorCode("PULL_REQUEST_REVIEW_STORAGE_UNAVAILABLE");
+    pub const BROWSER_UNSUPPORTED: ErrorCode = ErrorCode("BROWSER_UNSUPPORTED");
+    pub const BROWSER_UNAVAILABLE: ErrorCode = ErrorCode("BROWSER_UNAVAILABLE");
+    pub const BROWSER_TAB_NOT_FOUND: ErrorCode = ErrorCode("BROWSER_TAB_NOT_FOUND");
+    pub const BROWSER_TAB_LIMIT: ErrorCode = ErrorCode("BROWSER_TAB_LIMIT");
+    pub const BROWSER_RUNTIME_CHANGED: ErrorCode = ErrorCode("BROWSER_RUNTIME_CHANGED");
+    pub const BROWSER_USER_IN_CONTROL: ErrorCode = ErrorCode("BROWSER_USER_IN_CONTROL");
+    pub const BROWSER_AGENT_IN_CONTROL: ErrorCode = ErrorCode("BROWSER_AGENT_IN_CONTROL");
+    pub const BROWSER_SITE_DENIED: ErrorCode = ErrorCode("BROWSER_SITE_DENIED");
+    pub const BROWSER_STALE_REF: ErrorCode = ErrorCode("BROWSER_STALE_REF");
+    pub const BROWSER_ACTION_FAILED: ErrorCode = ErrorCode("BROWSER_ACTION_FAILED");
+    pub const BROWSER_TIMEOUT: ErrorCode = ErrorCode("BROWSER_TIMEOUT");
 }
 
 impl ErrorCode {
@@ -469,6 +480,17 @@ pub const ERROR_CODES: &[ErrorCode] = &[
     ErrorCode::PULL_REQUEST_REVIEW_CONFLICT,
     ErrorCode::PULL_REQUEST_REVIEW_LIMIT_REACHED,
     ErrorCode::PULL_REQUEST_REVIEW_STORAGE_UNAVAILABLE,
+    ErrorCode::BROWSER_UNSUPPORTED,
+    ErrorCode::BROWSER_UNAVAILABLE,
+    ErrorCode::BROWSER_TAB_NOT_FOUND,
+    ErrorCode::BROWSER_TAB_LIMIT,
+    ErrorCode::BROWSER_RUNTIME_CHANGED,
+    ErrorCode::BROWSER_USER_IN_CONTROL,
+    ErrorCode::BROWSER_AGENT_IN_CONTROL,
+    ErrorCode::BROWSER_SITE_DENIED,
+    ErrorCode::BROWSER_STALE_REF,
+    ErrorCode::BROWSER_ACTION_FAILED,
+    ErrorCode::BROWSER_TIMEOUT,
 ];
 
 pub fn is_error_code(value: &Value) -> Option<ErrorCode> {

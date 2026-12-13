@@ -2,6 +2,8 @@ use std::ffi::OsString;
 use std::rc::Rc;
 
 pub mod agents;
+#[cfg(unix)]
+pub mod browser;
 mod cancellation;
 mod command_spawn;
 mod diagnostics;

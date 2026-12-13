@@ -100,10 +100,15 @@ impl TranscriptViewReader {
     }
 
     pub async fn probe_existing_pinned(&self, key: &LedgerKey) -> LedgerResult<Option<LedgerPin>> {
-        self.store
+        let pin = self
+            .store
             .probe_existing_pinned(key)
             .await
-            .map_err(translate_read_fence)
+            .map_err(translate_read_fence)?;
+        if let Some(pin) = &pin {
+            self.store.prioritize_legacy_read(key, pin);
+        }
+        Ok(pin)
     }
 
     pub async fn pin_current_view(

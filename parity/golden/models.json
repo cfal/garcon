@@ -253,7 +253,8 @@
                     "high",
                     "xhigh",
                     "max",
-                    "ultra"
+                    "ultra",
+                    "persistent"
                   ],
                   "supportsCompact": true,
                   "supportsFork": true,
@@ -864,7 +865,7 @@
           "cache-control": "private, no-cache",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
-          "etag": "W/\"model-catalog:LxxhkTn8aHwnVY4f03VLWgf8s6NApFBW4wUdj4KFhaQ\"",
+          "etag": "W/\"model-catalog:nI9LgaOGqhQhNj53DS0lFIahniPSYYUnU5sAI761-p0\"",
           "vary": "Accept-Encoding",
           "x-garcon-executor-instance": "{{uuid1}}"
         },
@@ -1129,7 +1130,8 @@
                     "high",
                     "xhigh",
                     "max",
-                    "ultra"
+                    "ultra",
+                    "persistent"
                   ],
                   "supportsCompact": true,
                   "supportsFork": true,
@@ -1740,7 +1742,7 @@
           "cache-control": "private, no-cache",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
-          "etag": "W/\"model-catalog:LxxhkTn8aHwnVY4f03VLWgf8s6NApFBW4wUdj4KFhaQ\"",
+          "etag": "W/\"model-catalog:nI9LgaOGqhQhNj53DS0lFIahniPSYYUnU5sAI761-p0\"",
           "vary": "Accept-Encoding",
           "x-garcon-executor-instance": "{{uuid1}}"
         },
@@ -2137,7 +2139,8 @@
                     "high",
                     "xhigh",
                     "max",
-                    "ultra"
+                    "ultra",
+                    "persistent"
                   ],
                   "supportsCompact": true,
                   "supportsFork": true,
@@ -2779,7 +2782,8 @@
                     "high",
                     "xhigh",
                     "max",
-                    "ultra"
+                    "ultra",
+                    "persistent"
                   ],
                   "supportsCompact": true,
                   "supportsFork": true,
@@ -3390,7 +3394,7 @@
           "cache-control": "private, no-cache",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
-          "etag": "W/\"model-catalog:LxxhkTn8aHwnVY4f03VLWgf8s6NApFBW4wUdj4KFhaQ\"",
+          "etag": "W/\"model-catalog:nI9LgaOGqhQhNj53DS0lFIahniPSYYUnU5sAI761-p0\"",
           "vary": "Accept-Encoding",
           "x-garcon-executor-instance": "{{uuid1}}"
         },
@@ -3542,7 +3546,7 @@
         },
         "headers": {
           "cache-control": "private, no-cache",
-          "etag": "W/\"model-catalog:LxxhkTn8aHwnVY4f03VLWgf8s6NApFBW4wUdj4KFhaQ\"",
+          "etag": "W/\"model-catalog:nI9LgaOGqhQhNj53DS0lFIahniPSYYUnU5sAI761-p0\"",
           "x-garcon-executor-instance": "{{uuid1}}"
         },
         "request": {
@@ -3806,7 +3810,8 @@
                     "high",
                     "xhigh",
                     "max",
-                    "ultra"
+                    "ultra",
+                    "persistent"
                   ],
                   "supportsCompact": true,
                   "supportsFork": true,
@@ -4417,7 +4422,7 @@
           "cache-control": "private, no-cache",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
-          "etag": "W/\"model-catalog:LxxhkTn8aHwnVY4f03VLWgf8s6NApFBW4wUdj4KFhaQ\"",
+          "etag": "W/\"model-catalog:nI9LgaOGqhQhNj53DS0lFIahniPSYYUnU5sAI761-p0\"",
           "vary": "Accept-Encoding",
           "x-garcon-executor-instance": "{{uuid1}}"
         },
@@ -4648,6 +4653,7 @@
                 "direction": null,
                 "enabled": true,
                 "executorServices": {
+                  "browser": true,
                   "directoryCreation": true,
                   "files": true,
                   "gh": true,
@@ -4931,7 +4937,8 @@
                     "high",
                     "xhigh",
                     "max",
-                    "ultra"
+                    "ultra",
+                    "persistent"
                   ],
                   "supportsCompact": true,
                   "supportsFork": true,
@@ -5807,7 +5814,8 @@
                     "high",
                     "xhigh",
                     "max",
-                    "ultra"
+                    "ultra",
+                    "persistent"
                   ],
                   "supportsCompact": true,
                   "supportsFork": true,
@@ -6711,7 +6719,8 @@
                     "high",
                     "xhigh",
                     "max",
-                    "ultra"
+                    "ultra",
+                    "persistent"
                   ],
                   "supportsCompact": true,
                   "supportsFork": true,
@@ -7659,7 +7668,8 @@
                     "high",
                     "xhigh",
                     "max",
-                    "ultra"
+                    "ultra",
+                    "persistent"
                   ],
                   "supportsCompact": true,
                   "supportsFork": true,
@@ -8323,7 +8333,7 @@
           "cache-control": "private, no-cache",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
-          "etag": "W/\"model-catalog:R2_TYlE_uypQRRTTEGiccellxhWuKdggo6AxuSTEJDk\"",
+          "etag": "W/\"model-catalog:gNEAtEbTxaJPJg0tUBZPz7R7klyK_mgOwcGrutnEY8E\"",
           "vary": "Accept-Encoding",
           "x-garcon-executor-instance": "{{list-executors.body.executors[0].instanceId}}"
         },
@@ -8721,7 +8731,8 @@
                   "high",
                   "xhigh",
                   "max",
-                  "ultra"
+                  "ultra",
+                  "persistent"
                 ],
                 "supportsCompact": true,
                 "supportsFork": true,
@@ -9800,7 +9811,8 @@
                     "high",
                     "xhigh",
                     "max",
-                    "ultra"
+                    "ultra",
+                    "persistent"
                   ],
                   "supportsCompact": true,
                   "supportsFork": true,
@@ -10675,7 +10687,8 @@
                   "high",
                   "xhigh",
                   "max",
-                  "ultra"
+                  "ultra",
+                  "persistent"
                 ],
                 "supportsCompact": true,
                 "supportsFork": true,
@@ -11375,7 +11388,7 @@
         },
         "headers": {
           "cache-control": "private, no-cache",
-          "content-length": "13879",
+          "content-length": "13892",
           "content-type": "application/json;charset=utf-8",
           "etag": "{{catalog-empty-provider-list.headers.etag}}",
           "x-garcon-executor-instance": "{{list-executors.body.executors[0].instanceId}}"
@@ -11661,7 +11674,8 @@
                     "high",
                     "xhigh",
                     "max",
-                    "ultra"
+                    "ultra",
+                    "persistent"
                   ],
                   "supportsCompact": true,
                   "supportsFork": true,
@@ -12577,7 +12591,8 @@
                     "high",
                     "xhigh",
                     "max",
-                    "ultra"
+                    "ultra",
+                    "persistent"
                   ],
                   "supportsCompact": true,
                   "supportsFork": true,
@@ -13261,7 +13276,7 @@
         },
         "headers": {
           "cache-control": "private, no-cache",
-          "content-length": "13879",
+          "content-length": "13892",
           "content-type": "application/json;charset=utf-8",
           "etag": "{{catalog-empty-provider-list.headers.etag}}",
           "x-garcon-executor-instance": "{{list-executors.body.executors[0].instanceId}}"
@@ -13631,7 +13646,8 @@
                     "high",
                     "xhigh",
                     "max",
-                    "ultra"
+                    "ultra",
+                    "persistent"
                   ],
                   "supportsCompact": true,
                   "supportsFork": true,
@@ -15417,7 +15433,7 @@
           "kind": "empty"
         },
         "headers": {
-          "content-length": "2320",
+          "content-length": "2333",
           "content-type": "application/json;charset=utf-8",
           "x-garcon-executor-instance": "{{list-executors.body.executors[0].instanceId}}"
         },
@@ -15675,7 +15691,8 @@
                     "high",
                     "xhigh",
                     "max",
-                    "ultra"
+                    "ultra",
+                    "persistent"
                   ],
                   "supportsCompact": true,
                   "supportsFork": true,
@@ -16965,7 +16982,7 @@
         },
         "headers": {
           "cache-control": "private, no-cache",
-          "content-length": "13879",
+          "content-length": "13892",
           "content-type": "application/json;charset=utf-8",
           "etag": "{{catalog-empty-provider-list.headers.etag}}",
           "x-garcon-executor-instance": "{{list-executors.body.executors[0].instanceId}}"
@@ -17327,7 +17344,8 @@
                     "high",
                     "xhigh",
                     "max",
-                    "ultra"
+                    "ultra",
+                    "persistent"
                   ],
                   "supportsCompact": true,
                   "supportsFork": true,
@@ -18910,7 +18928,7 @@
         },
         "headers": {
           "cache-control": "private, no-cache",
-          "content-length": "13879",
+          "content-length": "13892",
           "content-type": "application/json;charset=utf-8",
           "etag": "{{catalog-empty-provider-list.headers.etag}}",
           "x-garcon-executor-instance": "{{list-executors.body.executors[0].instanceId}}"
@@ -19196,7 +19214,8 @@
                     "high",
                     "xhigh",
                     "max",
-                    "ultra"
+                    "ultra",
+                    "persistent"
                   ],
                   "supportsCompact": true,
                   "supportsFork": true,
@@ -20112,7 +20131,8 @@
                     "high",
                     "xhigh",
                     "max",
-                    "ultra"
+                    "ultra",
+                    "persistent"
                   ],
                   "supportsCompact": true,
                   "supportsFork": true,
@@ -21669,7 +21689,7 @@
         },
         "headers": {
           "cache-control": "no-store",
-          "content-length": "405",
+          "content-length": "420",
           "content-type": "application/json;charset=utf-8"
         },
         "request": {
@@ -21716,6 +21736,7 @@
                 "direction": null,
                 "enabled": true,
                 "executorServices": {
+                  "browser": true,
                   "directoryCreation": true,
                   "files": true,
                   "gh": true,
@@ -21802,6 +21823,7 @@
                 "direction": null,
                 "enabled": true,
                 "executorServices": {
+                  "browser": true,
                   "directoryCreation": true,
                   "files": true,
                   "gh": true,
@@ -21893,7 +21915,7 @@
         },
         "headers": {
           "cache-control": "private, no-cache",
-          "content-length": "13879",
+          "content-length": "13892",
           "content-type": "application/json;charset=utf-8",
           "etag": "{{catalog-empty-provider-list.headers.etag}}",
           "x-garcon-executor-instance": "{{list-executors.body.executors[0].instanceId}}"
@@ -22263,7 +22285,8 @@
                     "high",
                     "xhigh",
                     "max",
-                    "ultra"
+                    "ultra",
+                    "persistent"
                   ],
                   "supportsCompact": true,
                   "supportsFork": true,
@@ -22947,7 +22970,7 @@
         },
         "headers": {
           "cache-control": "private, no-cache",
-          "content-length": "13879",
+          "content-length": "13892",
           "content-type": "application/json;charset=utf-8",
           "etag": "{{catalog-empty-provider-list.headers.etag}}",
           "x-garcon-executor-instance": "{{list-executors.body.executors[0].instanceId}}"
@@ -23213,7 +23236,8 @@
                     "high",
                     "xhigh",
                     "max",
-                    "ultra"
+                    "ultra",
+                    "persistent"
                   ],
                   "supportsCompact": true,
                   "supportsFork": true,
@@ -24089,7 +24113,8 @@
                     "high",
                     "xhigh",
                     "max",
-                    "ultra"
+                    "ultra",
+                    "persistent"
                   ],
                   "supportsCompact": true,
                   "supportsFork": true,
@@ -24965,7 +24990,8 @@
                     "high",
                     "xhigh",
                     "max",
-                    "ultra"
+                    "ultra",
+                    "persistent"
                   ],
                   "supportsCompact": true,
                   "supportsFork": true,
@@ -25841,7 +25867,8 @@
                     "high",
                     "xhigh",
                     "max",
-                    "ultra"
+                    "ultra",
+                    "persistent"
                   ],
                   "supportsCompact": true,
                   "supportsFork": true,
@@ -26717,7 +26744,8 @@
                     "high",
                     "xhigh",
                     "max",
-                    "ultra"
+                    "ultra",
+                    "persistent"
                   ],
                   "supportsCompact": true,
                   "supportsFork": true,
@@ -27604,7 +27632,7 @@
         },
         "headers": {
           "cache-control": "private, no-cache",
-          "content-length": "13879",
+          "content-length": "13892",
           "content-type": "application/json;charset=utf-8",
           "etag": "{{catalog-empty-provider-list.headers.etag}}",
           "x-garcon-executor-instance": "{{list-executors.body.executors[0].instanceId}}"
@@ -27890,7 +27918,8 @@
                     "high",
                     "xhigh",
                     "max",
-                    "ultra"
+                    "ultra",
+                    "persistent"
                   ],
                   "supportsCompact": true,
                   "supportsFork": true,
@@ -28806,7 +28835,8 @@
                     "high",
                     "xhigh",
                     "max",
-                    "ultra"
+                    "ultra",
+                    "persistent"
                   ],
                   "supportsCompact": true,
                   "supportsFork": true,
@@ -29542,7 +29572,7 @@
         },
         "headers": {
           "cache-control": "private, no-cache",
-          "content-length": "13879",
+          "content-length": "13892",
           "content-type": "application/json;charset=utf-8",
           "etag": "{{catalog-empty-provider-list.headers.etag}}",
           "x-garcon-executor-instance": "{{list-executors.body.executors[0].instanceId}}"
@@ -29828,7 +29858,8 @@
                     "high",
                     "xhigh",
                     "max",
-                    "ultra"
+                    "ultra",
+                    "persistent"
                   ],
                   "supportsCompact": true,
                   "supportsFork": true,
@@ -30744,7 +30775,8 @@
                     "high",
                     "xhigh",
                     "max",
-                    "ultra"
+                    "ultra",
+                    "persistent"
                   ],
                   "supportsCompact": true,
                   "supportsFork": true,
@@ -31677,7 +31709,7 @@
           "kind": "empty"
         },
         "headers": {
-          "content-length": "13867",
+          "content-length": "13880",
           "content-type": "application/json;charset=utf-8"
         },
         "request": {
@@ -31960,7 +31992,8 @@
                   "high",
                   "xhigh",
                   "max",
-                  "ultra"
+                  "ultra",
+                  "persistent"
                 ],
                 "supportsCompact": true,
                 "supportsFork": true,
@@ -32871,7 +32904,8 @@
                   "high",
                   "xhigh",
                   "max",
-                  "ultra"
+                  "ultra",
+                  "persistent"
                 ],
                 "supportsCompact": true,
                 "supportsFork": true,
@@ -33922,7 +33956,7 @@
         },
         "headers": {
           "cache-control": "private, no-cache",
-          "content-length": "13879",
+          "content-length": "13892",
           "content-type": "application/json;charset=utf-8",
           "etag": "{{catalog-empty-provider-list.headers.etag}}",
           "x-garcon-executor-instance": "{{list-executors.body.executors[0].instanceId}}"
@@ -34208,7 +34242,8 @@
                     "high",
                     "xhigh",
                     "max",
-                    "ultra"
+                    "ultra",
+                    "persistent"
                   ],
                   "supportsCompact": true,
                   "supportsFork": true,
@@ -35124,7 +35159,8 @@
                     "high",
                     "xhigh",
                     "max",
-                    "ultra"
+                    "ultra",
+                    "persistent"
                   ],
                   "supportsCompact": true,
                   "supportsFork": true,
@@ -35807,7 +35843,7 @@
           "kind": "empty"
         },
         "headers": {
-          "content-length": "13867",
+          "content-length": "13880",
           "content-type": "application/json;charset=utf-8"
         },
         "request": {
@@ -36090,7 +36126,8 @@
                   "high",
                   "xhigh",
                   "max",
-                  "ultra"
+                  "ultra",
+                  "persistent"
                 ],
                 "supportsCompact": true,
                 "supportsFork": true,
@@ -37001,7 +37038,8 @@
                   "high",
                   "xhigh",
                   "max",
-                  "ultra"
+                  "ultra",
+                  "persistent"
                 ],
                 "supportsCompact": true,
                 "supportsFork": true,

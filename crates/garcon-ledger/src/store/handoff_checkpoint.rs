@@ -12,14 +12,15 @@ use crate::{
     connection_setup::{OFF_LOOP_BUSY_TIMEOUT, restore_checked_out_writer},
     contracts::LedgerCheckpoint,
     errors::LedgerError,
-    failure_fences::{ReadFence, StagedWriteError},
+    failure_fences::StagedWriteError,
     fault_points,
+    ledger_v4::queries::CURRENT_VIEW_HEAD_SQL,
     sqlite_operations::{LedgerResult, non_negative_integer, run_query},
 };
 
 use super::{
     LOGGER, LedgerKey, TranscriptLedgerStore, TranscriptWatermark, require_current,
-    residency::CheckoutReason,
+    require_writable_ledger, residency::CheckoutReason,
 };
 
 impl TranscriptLedgerStore {
@@ -38,6 +39,7 @@ impl TranscriptLedgerStore {
         expected: TranscriptWatermark,
         read_head: impl FnOnce(&ConnectionEntry) -> rusqlite::Result<CheckpointRead> + Send + 'static,
     ) -> LedgerResult<LedgerCheckpoint> {
+        self.require_writable_installed(key)?;
         let ticket = self.begin_checkout(key, CheckoutReason::HandoffFull)?;
         let (store, key) = (self.clone(), key.clone());
         self.lifecycle_tasks()
@@ -46,13 +48,15 @@ impl TranscriptLedgerStore {
                 let _readers = store.retire_activity_readers(key.chat_id()).await;
                 let (ticket, entry) = store.take_reserved_writer(ticket).await?;
                 let entry = entry.ok_or("Handoff checkpoint did not take a ledger writer")?;
-                if let Err(error) = require_current(&entry) {
+                if let Err(error) =
+                    require_writable_ledger(&entry).and_then(|()| require_current(&entry))
+                {
                     return store.finish_return(ticket, entry, Err(error));
                 }
-                let inline = test_fault::reach_blocking(
-                    fault_points::FULL_CHECKPOINT_INLINE,
-                    entry.db.path().unwrap_or_default(),
-                ) == Reached::Fail;
+                let inline =
+                    test_fault::reach_blocking_with(fault_points::FULL_CHECKPOINT_INLINE, || {
+                        entry.db.path().unwrap_or_default()
+                    }) == Reached::Fail;
                 let checkpoint = move || {
                     let read = match contain_sync("ledger.handoff.full", || {
                         run_query(&entry.db, |db| {
@@ -82,10 +86,7 @@ impl TranscriptLedgerStore {
                 };
                 let (entry, read) = match returned {
                     Ok(owned) => owned,
-                    Err(join) => {
-                        store.finish_return_lost(ticket, join)?;
-                        return Err("Ledger checkpoint writer did not return".into());
-                    }
+                    Err(join) => return store.finish_return_lost(ticket, join),
                 };
                 match read {
                     Ok((frames, head)) => {
@@ -93,19 +94,23 @@ impl TranscriptLedgerStore {
                             checkpoint_at_expected_head(key.chat_id(), expected, frames, head);
                         store.finish_return(ticket, entry, result)
                     }
-                    Err(cause) => {
-                        store.finish_fenced_return(ticket, entry, Err(checkpoint_fault(cause)))
-                    }
+                    Err(cause) => store.finish_fenced_return(
+                        ticket,
+                        entry,
+                        Err(StagedWriteError::same_cause(cause)),
+                    ),
                 }
             })
             .await?
     }
 }
 
-fn checkpoint_fault(cause: OpenFailure) -> StagedWriteError {
-    StagedWriteError::Storage {
-        cause,
-        read: ReadFence::SameCause,
+impl TranscriptLedgerStore {
+    fn require_writable_installed(&self, key: &LedgerKey) -> LedgerResult<()> {
+        match self.state.borrow().connections.entries.get(key.chat_id()) {
+            Some(entry) => require_writable_ledger(entry),
+            None => Ok(()),
+        }
     }
 }
 
@@ -135,12 +140,9 @@ fn checkpoint_and_read_head(entry: &ConnectionEntry) -> rusqlite::Result<Checkpo
     }
     let head = entry
         .db
-        .query_row(
-            "SELECT v.view_id, COALESCE((SELECT MAX(r.ordinal) FROM transcript_rows r \
-             WHERE r.view_id = v.view_id), 0) FROM transcript_views v WHERE v.status = 'current'",
-            [],
-            |row| Ok((row.get(0)?, non_negative_integer(row.get(1)?, 1)?)),
-        )
+        .query_row(CURRENT_VIEW_HEAD_SQL, [], |row| {
+            Ok((row.get(0)?, non_negative_integer(row.get(2)?, 2)?))
+        })
         .optional()?;
     Ok((frames, head))
 }

@@ -83,9 +83,11 @@ it('keeps direct Local creation when no remote is available but never redirects 
 		defaultExecutorId: 'remote',
 	});
 	const button = screen.getByRole('button', { name: 'New Terminal' });
-	expect(button.getAttribute('aria-disabled')).toBe('true');
 	await fireEvent.click(button);
 	expect(oncreate).not.toHaveBeenCalled();
+	await fireEvent.click(screen.getByRole('menuitem', { name: 'Local' }));
+	expect(oncreate).toHaveBeenCalledWith('local');
+	oncreate.mockClear();
 	await view.rerender({ defaultExecutorId: 'local' });
 	await fireEvent.click(button);
 	expect(oncreate).toHaveBeenCalledOnce();

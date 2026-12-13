@@ -341,9 +341,7 @@ async fn durable_boundary(gate: &Gate<'_>, chat: &str) -> (ScanBoundary, u64) {
     tokio::task::spawn_blocking(move || {
         let db = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
         db.query_row(
-            "SELECT view_id, content_start_ordinal,
-                (SELECT coalesce(max(ordinal), 0) FROM transcript_rows WHERE view_id = v.view_id)
-         FROM transcript_views AS v WHERE status = 'current'",
+            garcon_ledger::ledger_v4::queries::CURRENT_VIEW_HEAD_SQL,
             [],
             |row| {
                 Ok((
@@ -414,11 +412,12 @@ async fn rejected_tail(gate: &Gate<'_>, chat: &str, stale: bool) -> ScanRejectio
         assert_eq!(
             db.execute(
                 "UPDATE transcript_rows SET payload_json = ?
-             WHERE view_id = ? AND ordinal = ? AND kind = 'notice'",
+             WHERE id = (SELECT (view_seq << 32) | ? FROM transcript_views WHERE view_id = ?)
+               AND kind = 'notice'",
                 params![
                     r#"{"providerMeta":null,"value":{}}"#,
-                    tail.view.as_str(),
-                    tail.head as i64
+                    tail.head as i64,
+                    tail.view.as_str()
                 ],
             )
             .unwrap(),
@@ -460,7 +459,6 @@ async fn rejected_tail(gate: &Gate<'_>, chat: &str, stale: bool) -> ScanRejectio
 }
 
 #[tokio::test]
-#[ignore = "opt-in storage lifecycle fixture"]
 async fn activity_leaf_retires_before_the_driver_releases_the_reader() {
     LocalSet::new()
         .run_until(async {
@@ -508,7 +506,6 @@ async fn activity_leaf_retires_before_the_driver_releases_the_reader() {
 }
 
 #[tokio::test]
-#[ignore = "opt-in storage lifecycle fixture"]
 async fn unlocked_tail_requires_the_real_page_bound_and_yield() {
     LocalSet::new()
         .run_until(async {
@@ -553,7 +550,6 @@ async fn unlocked_tail_requires_the_real_page_bound_and_yield() {
 }
 
 #[tokio::test]
-#[ignore = "opt-in storage lifecycle fixture"]
 async fn tail_rejections_keep_the_actual_durable_boundary() {
     LocalSet::new()
         .run_until(async {

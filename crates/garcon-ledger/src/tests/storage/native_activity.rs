@@ -11,10 +11,12 @@ use crate::{
     store::{InitializeViewInput, LedgerPin, StageViewInput, TranscriptLedgerStore},
 };
 use garcon_js::{Number, json::from_slice};
-use rusqlite::Connection;
 use serde_json::{Value, json};
 
-use super::bulk_views::store;
+use super::{
+    bulk_views::store,
+    legacy_fixture::{probe_pin, write_legacy_ledger},
+};
 
 const AT: &str = "2026-11-28T09:00:00.000Z";
 const LATER: &str = "2026-11-28T10:00:00.000Z";
@@ -183,13 +185,18 @@ async fn staged_evidence_is_invisible_and_malformed_relevant_payload_fences_only
                     .provider_watermark
                     .is_none()
             );
-            let db = Connection::open(root.path().join("chat/ledger.sqlite")).unwrap();
-            db.execute(
-                "UPDATE transcript_rows SET payload_json = 'not-json' WHERE view_id = ?",
-                [VIEW],
-            )
-            .unwrap();
-            let failure = ledger.native_activity_state("chat").unwrap_err();
+            let legacy = write_legacy_ledger(
+                root.path(),
+                "legacy",
+                VIEW,
+                std::slice::from_ref(core_run_end),
+            );
+            legacy
+                .execute("UPDATE transcript_rows SET payload_json = 'not-json'", [])
+                .unwrap();
+            legacy.close().unwrap();
+            let _legacy_pin = probe_pin(&store, "legacy").await;
+            let failure = ledger.native_activity_state("legacy").unwrap_err();
             assert!(matches!(
                 failure.downcast_ref(),
                 Some(LedgerError::Fenced { .. })
@@ -198,7 +205,13 @@ async fn staged_evidence_is_invisible_and_malformed_relevant_payload_fences_only
                 safe_fence_diagnostic(failure.as_ref()).cause_code,
                 "SQLITE_ERROR"
             );
-            assert!(store.current_view("chat").unwrap_err().is::<LedgerError>());
+            assert!(
+                store
+                    .current_view("legacy")
+                    .unwrap_err()
+                    .is::<LedgerError>()
+            );
+            assert!(store.current_view("chat").unwrap().is_some());
             let _unrelated = initialize(&store, "unrelated", &drafts[..1], 1).await;
             assert_eq!(
                 ledger

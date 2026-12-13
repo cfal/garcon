@@ -23,7 +23,7 @@ use url::Url;
 
 use crate::{
     http_route::malformed_json_response, http_route_types::RouteResult, json_route::read_json_body,
-    listener::HttpRequest, route_error::RouteError,
+    listener::HttpRequest,
 };
 
 pub(super) struct GitInput {
@@ -53,7 +53,7 @@ impl GitInputError {
                     None => Err(error),
                 };
             }
-            Self::Failure(error) => return RouteError::git(error).into_response(),
+            Self::Failure(error) => return super::route_failure(error).into_response(),
             Self::Validation(message) => message.to_owned(),
             Self::Message(message) => message,
         };

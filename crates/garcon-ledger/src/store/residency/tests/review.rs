@@ -74,7 +74,7 @@ async fn an_abandoned_open_waits_for_close_and_reopens_the_same_incarnation() {
         take_and_close(&store, &key, &ticket).await;
         drop(acquire.await.unwrap());
         assert_eq!(store.capture_chat_key("target").unwrap(), key);
-        assert!(root.join("target/ledger.sqlite").exists());
+        assert!(root.join("target/ledger-v4.sqlite").exists());
     })
     .await;
 }
@@ -151,7 +151,7 @@ async fn reset_reclaims_a_prospect_after_a_failed_release_is_physically_closed()
         let next = store.reserve_prospective_chat("target").await.unwrap();
         assert_ne!(next.key(), &key);
         assert!(
-            root.join("target/ledger.sqlite").exists(),
+            root.join("target/ledger-v4.sqlite").exists(),
             "retiring a prospect is not deleting it"
         );
     })
@@ -238,7 +238,7 @@ async fn managed_cold_reads_do_not_open_and_prospects_join_physical_close_before
         hold.release();
         let next = next.await.unwrap();
         assert_ne!(next.key(), &key);
-        assert!(root.join("collision/ledger.sqlite").exists());
+        assert!(root.join("collision/ledger-v4.sqlite").exists());
         assert_eq!(
             recorder.loop_io().lifecycle_sqlite_on_loop,
             before.lifecycle_sqlite_on_loop

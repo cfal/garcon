@@ -110,7 +110,7 @@ async fn native_snapshot(store: &TranscriptLedgerStore, root: &Path) -> Value {
         .await
         .unwrap();
     let batch = {
-        let db = Connection::open(root.join("ledger/ledger.sqlite")).unwrap();
+        let db = Connection::open(root.join("ledger/ledger-v4.sqlite")).unwrap();
         let inputs = AnchorScanInput {
             direction: Forward,
             cursor_ordinal: 0,
@@ -119,7 +119,10 @@ async fn native_snapshot(store: &TranscriptLedgerStore, root: &Path) -> Value {
         };
         let start = Instant::now();
         let result = read_anchor_batch(
-            &db,
+            crate::connection_entry::LedgerDatabase {
+                db: &db,
+                format: crate::directories::LedgerFormat::V4,
+            },
             view_id,
             &inputs,
             AnchorScanProgress {
@@ -350,9 +353,9 @@ async fn a_corrupt_row_decoded_by_a_stored_rows_consumer_fences_only_its_current
             };
             let _pin = initialize(&store, "ledger", "initial", &[terminal]).await;
             let watermark = store.high_watermark("ledger").unwrap();
-            let db = Connection::open(root.path().join("ledger/ledger.sqlite")).unwrap();
+            let db = Connection::open(root.path().join("ledger/ledger-v4.sqlite")).unwrap();
             db.execute_batch(
-                "UPDATE transcript_rows SET payload_json = 'invalid' WHERE ordinal = 1",
+                "UPDATE transcript_rows SET payload_json = 'invalid' WHERE id & 4294967295 = 1",
             )
             .unwrap();
             let error = store

@@ -2,7 +2,6 @@ use std::error::Error;
 use std::path::Path;
 
 use garcon_base::{
-    chat_board_error::ChatBoardDomainError,
     domain_error::{DomainError, TranscriptHistoryUnavailableError},
     errors::{
         NamedError, SharedDiagnosticError, abort_error, error_metadata, share_error, timeout_error,
@@ -132,17 +131,6 @@ fn constructed() -> Vec<Case> {
             )),
             "DomainError",
             Some("TRANSCRIPT_UNAVAILABLE"),
-        ),
-        (
-            "ChatBoardDomainError",
-            Box::new(ChatBoardDomainError::new(
-                "CHAT_BOARD_NOT_FOUND",
-                "Missing",
-                404,
-                false,
-            )),
-            "ChatBoardDomainError",
-            Some("CHAT_BOARD_NOT_FOUND"),
         ),
         (
             "ExecutorSessionLostError",

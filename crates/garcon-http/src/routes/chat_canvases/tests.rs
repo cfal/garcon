@@ -5,15 +5,65 @@ use serde_json::{Value, json};
 use tokio::{fs, task::LocalSet};
 use url::Url;
 
+use garcon_stores::{chat_canvas::store::CanvasError, error::StoreError};
+
 use crate::{
     http_route::invoke_raw_route,
-    http_route_types::{HttpRouteContext, RouteBody},
+    http_route_types::{HttpRouteContext, RouteBody, RouteResponse},
     listener::RequestBody,
 };
 
 use super::*;
 
 const PATH: &str = "/api/v1/chat-canvases";
+
+fn body(response: &RouteResponse) -> Value {
+    garcon_js::json::from_slice(response.body().as_ref().unwrap()).unwrap()
+}
+
+#[test]
+fn canvas_errors_keep_their_envelopes_in_typed_and_erased_form() {
+    for (status, code, message, retryable) in [
+        (
+            StatusCode::NOT_FOUND,
+            "CANVAS_NOT_FOUND",
+            "Canvas not found",
+            false,
+        ),
+        (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "CANVAS_CORRUPT",
+            "Canvas data could not be read. Restore it from a backup.",
+            true,
+        ),
+    ] {
+        let canvas = || CanvasError::new(code, message, status.as_u16());
+        for error in [canvas().into(), StoreError::Erased(Box::new(canvas()))] {
+            let response = route_failure(error).into_response().unwrap();
+            assert_eq!(response.status(), status);
+            assert_eq!(
+                body(&response),
+                json!({"success": false, "error": message, "errorCode": code, "retryable": retryable})
+            );
+        }
+    }
+}
+
+#[test]
+fn canvas_routes_use_the_reported_policy_for_other_errors() {
+    let error = std::io::Error::from(std::io::ErrorKind::PermissionDenied);
+    let response = route_failure(error.into()).into_response().unwrap();
+    assert_eq!(response.status(), StatusCode::INTERNAL_SERVER_ERROR);
+    assert_eq!(
+        body(&response),
+        json!({
+            "success": false,
+            "error": "Internal server error",
+            "errorCode": "INTERNAL_ERROR",
+            "retryable": true,
+        })
+    );
+}
 
 async fn request(
     routes: &RouteMap<Route>,
@@ -56,12 +106,7 @@ async fn retries_keep_reporting_unconfirmed_directory_durability(method: Method)
             let workspace = tempfile::tempdir().unwrap();
             let directory = workspace.path().join("chat-canvases");
             let path = directory.join("board.json");
-            let open_store = || {
-                CanvasStore::new(
-                    &workspace.path().to_string_lossy(),
-                    Rc::new(ManualClock::new(0)),
-                )
-            };
+            let open_store = || CanvasStore::new(workspace.path(), Rc::new(ManualClock::new(0)));
             let store = open_store();
             let routes = create_canvas_routes(&store);
             let seed = json!({"title":"Synthetic board","nodes":[],"connections":[]});
@@ -139,10 +184,7 @@ async fn with_routes(test: impl AsyncFnOnce(&RouteMap<Route>)) {
     LocalSet::new()
         .run_until(async {
             let workspace = tempfile::tempdir().unwrap();
-            let store = CanvasStore::new(
-                &workspace.path().to_string_lossy(),
-                Rc::new(ManualClock::new(0)),
-            );
+            let store = CanvasStore::new(workspace.path(), Rc::new(ManualClock::new(0)));
             test(&create_canvas_routes(&store)).await;
             store.drain().await;
         })

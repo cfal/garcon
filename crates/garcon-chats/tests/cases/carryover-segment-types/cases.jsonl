@@ -8,6 +8,7 @@
 {"id":"isCarryOverSegmentId#10","fn":"isCarryOverSegmentId","args":[" "],"result":false,"origin":"trap:nbsp@$.args[0]"}
 {"id":"isCarryOverSegmentId#11","fn":"isCarryOverSegmentId","args":[{"$":"repeat","value":[["x",10000]]}],"result":false,"origin":"trap:long@$.args[0]"}
 {"id":"isCarryOverSegmentId#12","fn":"isCarryOverSegmentId","args":["__proto__"],"result":false,"origin":"trap:object-proto@$.args[0]"}
+{"id":"isCarryOverSegmentId#16","fn":"isCarryOverSegmentId","args":["1Ünïcödé2345678-1234-4123-8123-123456789abc"],"result":false,"origin":"trap:accented+after-first@$.args[0]"}
 {"id":"isCarryOverSegmentId#23","fn":"isCarryOverSegmentId","args":["12345678-1234-4123-8123-123456789abc😀"],"result":false,"origin":"trap:astral+append@$.args[0]"}
 {"id":"isCarryOverSegmentId#41","fn":"isCarryOverSegmentId","args":["12345678-1234-4123-8123-123456789abcK"],"result":false,"origin":"trap:kelvin+append@$.args[0]"}
 {"id":"isCarryOverSegmentId#47","fn":"isCarryOverSegmentId","args":["12345678-1234-4123-8123-123456789abc "],"result":false,"origin":"trap:nbsp+append@$.args[0]"}

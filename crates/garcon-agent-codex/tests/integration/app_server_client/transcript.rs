@@ -77,7 +77,7 @@ async fn native_evidence_keeps_pathless_identity_but_fails_closed_for_explicit_l
                 AgentIntegrationErrorCode::TRANSCRIPT_UNAVAILABLE
             );
             assert_eq!(error.details.as_ref().unwrap()["reason"], "not-found");
-            runtime.shutdown().await;
+            runtime.shutdown().await.unwrap();
         })
         .await;
 }

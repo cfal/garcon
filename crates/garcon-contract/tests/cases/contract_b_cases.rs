@@ -244,6 +244,7 @@ fn ws_protocol_recordings() {
                     result.map_or(Value::Null, |message| match message {
                         PrimaryWsClientMessage::Client(value) => client_ws_message_record(value),
                         PrimaryWsClientMessage::Terminal(value) => serialized_record(value),
+                        PrimaryWsClientMessage::Browser(value) => serialized_record(value),
                     })
                 })
                 .map_err(|error| CaseError::new("TypeError", error.to_string())),
@@ -252,6 +253,7 @@ fn ws_protocol_recordings() {
                     result.map_or(Value::Null, |message| match message {
                         PrimaryWsServerMessage::Server(value) => server_ws_record(value),
                         PrimaryWsServerMessage::Terminal(value) => serialized_record(value),
+                        PrimaryWsServerMessage::Browser(value) => serialized_record(value),
                     })
                 })
                 .map_err(server_ws_case_error),

@@ -430,7 +430,7 @@ async fn retires_permission_controls_after_their_committed_request_and_before_an
                 .sink()
                 .publish(permission(OCCURRENCE, OCCURRENCE))
                 .unwrap();
-            let db = Connection::open(root.path().join(CHAT).join("ledger.sqlite")).unwrap();
+            let db = Connection::open(root.path().join(CHAT).join("ledger-v4.sqlite")).unwrap();
             db.execute_batch(
                 "CREATE TRIGGER abort_terminal BEFORE INSERT ON transcript_rows
                  WHEN NEW.kind = 'run-ended' BEGIN

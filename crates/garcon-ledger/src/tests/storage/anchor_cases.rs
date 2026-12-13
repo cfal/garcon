@@ -2,9 +2,11 @@ use crate::{
     anchor_page::{
         AnchorScanInput, AnchorScanProgress, read_anchor_batch, read_anchor_page_in_steps,
     },
-    connection_setup::create_schema,
+    connection_entry::LedgerDatabase,
     contracts::{LedgerRowData, LedgerRowDraft, RunOrigin, RunOutcome, transcript_view_id},
+    directories::LedgerFormat,
     errors::{LedgerCodecError, LedgerError},
+    ledger_v4::schema::create_schema,
     sqlite_operations::bind_ordinal,
     staging_views::{encode_drafts, insert_encoded_rows},
 };
@@ -86,10 +88,15 @@ fn dispatch(function: &str, args: &[Value]) -> Result<Value, CaseError> {
     let db = Connection::open_in_memory().unwrap();
     create_schema(&db).unwrap();
     db.execute(
-        "INSERT INTO transcript_views VALUES (?, ?, ?, ?)",
+        "INSERT INTO transcript_views(view_id, status, created_at, content_start_ordinal)
+         VALUES (?, ?, ?, ?)",
         params![VIEW, "current", AT, 1],
     )
     .unwrap();
+    let database = LedgerDatabase {
+        db: &db,
+        format: LedgerFormat::V4,
+    };
     let view = transcript_view_id(VIEW).unwrap();
     let drafts: Vec<_> = fixture
         .layout
@@ -97,11 +104,11 @@ fn dispatch(function: &str, args: &[Value]) -> Result<Value, CaseError> {
         .enumerate()
         .map(|(index, letter)| draft(index, letter))
         .collect();
-    insert_encoded_rows(&db, &view, &encode_drafts(&drafts).unwrap(), 1).unwrap();
+    insert_encoded_rows(database, &view, &encode_drafts(&drafts).unwrap(), 1).unwrap();
     if let Some(gap) = fixture.gap_ordinal {
         db.execute(
-            "DELETE FROM transcript_rows WHERE view_id = ? AND ordinal = ?",
-            params![VIEW, bind_ordinal(gap)],
+            "DELETE FROM transcript_rows WHERE id & 4294967295 = ?",
+            params![bind_ordinal(gap)],
         )
         .unwrap();
     }
@@ -119,7 +126,7 @@ fn dispatch(function: &str, args: &[Value]) -> Result<Value, CaseError> {
         "anchorBatchFixture" => {
             let mut checked = 0;
             let batch = read_anchor_batch(
-                &db,
+                database,
                 &view,
                 &input,
                 AnchorScanProgress {
@@ -143,7 +150,7 @@ fn dispatch(function: &str, args: &[Value]) -> Result<Value, CaseError> {
                 .block_on(async {
                     read_anchor_page_in_steps(
                         &input,
-                        |progress, due| read_anchor_batch(&db, &view, &input, progress, due),
+                        |progress, due| read_anchor_batch(database, &view, &input, progress, due),
                         || Ok(()),
                         EventLoopSteps::new("ledger anchor page"),
                     )

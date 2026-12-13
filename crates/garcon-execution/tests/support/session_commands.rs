@@ -32,6 +32,10 @@ use garcon_execution::{
 use garcon_js::{clock::ManualClock, json::Opaque};
 use garcon_ledger::store::TranscriptLedgerStore;
 use garcon_remote_client::directory::AgentDirectory;
+use garcon_stores::api_providers::{
+    access::ApiProviderAccess, assignments::ApiProviderAssignmentStore,
+    endpoint_resolver::ApiProviderEndpointResolver, store::ApiProviderStore,
+};
 use serde_json::json;
 use tokio::task::LocalSet;
 
@@ -85,6 +89,20 @@ pub(super) async fn commands(
         TranscriptLedgerStore::new_managed(root.to_str().unwrap(), Default::default()).unwrap(),
     );
     transcripts.register_chat_key(CHAT).unwrap();
+    let path = root.to_str().unwrap();
+    ApiProviderAssignmentStore::initialize_fresh_workspace(root)
+        .await
+        .unwrap();
+    let endpoints = Rc::new(ApiProviderEndpointResolver::new(
+        ApiProviderAccess::new(
+            ApiProviderStore::open(path, Rc::new(ManualClock::new(60_123)))
+                .await
+                .unwrap(),
+            ApiProviderAssignmentStore::open(path).await.unwrap(),
+            Rc::new(|id| id == "local"),
+        ),
+        Rc::new(|_, _| vec![]),
+    ));
     Rc::new(SessionCommands {
         support: CommandSupport {
             chats: chats.clone(),
@@ -99,6 +117,7 @@ pub(super) async fn commands(
             CommandLedger::new(Default::default(), Rc::new(ManualClock::new(60_123))).unwrap(),
         ),
         catalog: Rc::new(AgentCatalogService::new(directory.clone(), Rc::new(Unused))),
+        endpoints,
         directory,
         tags: ChatTagMutationService::new(chats, lock, Rc::new(Unused), Rc::new(Unused)),
         transcripts,

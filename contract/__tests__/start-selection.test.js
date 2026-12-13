@@ -1,4 +1,5 @@
 import { describe, expect, test } from 'bun:test';
+import { GPT_6_2_SOL_MODEL, GPT_6_3_ASTRA_MODEL } from '../models.js';
 import {
   StartSelectionError,
   resolveModelSelection,
@@ -192,6 +193,54 @@ describe('shared start selection', () => {
       thinkingMode: 'high',
       agentSettings: { ownerId: 'codex', schemaVersion: 1, values: { source: 'saved' } },
     });
+  });
+
+  test('inherits Persistent only for the resolved Astra model and leaves explicit effort intact', () => {
+    const route = { apiProviderId: 'acme', endpointId: 'west', protocol: 'openai-compatible' };
+    const routedAstra = `west:${GPT_6_3_ASTRA_MODEL}`;
+    const routedLiteral = `west:${routedAstra}`;
+    const models = catalog(agent({
+      supportedThinkingModes: ['none', 'high', 'persistent'],
+      models: [
+        { value: GPT_6_2_SOL_MODEL, label: 'Sol' },
+        { value: GPT_6_3_ASTRA_MODEL, label: 'Astra' },
+        { ...route, value: routedLiteral, rawModel: routedAstra, label: 'Literal model' },
+        { ...route, value: routedAstra, rawModel: GPT_6_3_ASTRA_MODEL, label: 'Routed Astra' },
+      ],
+    }));
+    const saved = {
+      executionDefaults: {
+        ...settings().executionDefaults,
+        byAgent: { codex: { thinkingMode: 'persistent' } },
+      },
+    };
+    for (const [value, model, apiProviderId, thinkingMode] of [
+      [GPT_6_2_SOL_MODEL, GPT_6_2_SOL_MODEL, null, 'none'],
+      [GPT_6_3_ASTRA_MODEL, GPT_6_3_ASTRA_MODEL, null, 'persistent'],
+      [routedAstra, GPT_6_3_ASTRA_MODEL, 'acme', 'persistent'],
+      [routedLiteral, routedAstra, 'acme', 'none'],
+    ]) {
+      const request = { agentId: 'codex', model: value, providerId: apiProviderId };
+      expect(resolveStartSelection(models, saved, request)).toMatchObject({
+        model, apiProviderId, thinkingMode,
+      });
+      expect(resolveStartSelection(models, settings(), request).thinkingMode).toBe('high');
+      expect(resolveStartSelection(models, saved, { ...request, thinkingMode: 'none' }).thinkingMode).toBe('none');
+      expect(resolveStartSelection(models, saved, { ...request, thinkingMode: 'persistent' }).thinkingMode)
+        .toBe('persistent');
+    }
+  });
+
+  test('reports permission errors, then explicit effort errors, before model lookup errors', () => {
+    const request = { agentId: 'codex', model: 'missing', thinkingMode: 'ultra' };
+    for (const [defaults, overrides, code] of [
+      [settings(), { permissionMode: 'manualBypass' }, 'UNSUPPORTED_PERMISSION_MODE'],
+      [settings('bypassPermissions'), {}, 'PERMISSION_OVERRIDE_REQUIRED'],
+      [settings(), {}, 'UNSUPPORTED_REASONING_EFFORT'],
+      [settings(), { thinkingMode: 'none' }, 'UNKNOWN_MODEL'],
+    ]) {
+      expectCode(() => resolveStartSelection(catalog(), defaults, { ...request, ...overrides }), code);
+    }
   });
 
   test('allows undiscovered native models only for non-strict agents', () => {

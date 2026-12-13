@@ -146,7 +146,7 @@ async fn rejects_unauthorized_or_stale_resume_before_adoption() {
             let root = tempfile::tempdir().unwrap();
             let (support, transcripts, adoption, _, _pin) = fixture(root.path(), delegated, Adoption::Current).await;
             let stale = transcript_view_id(CHILD_VIEW).unwrap();
-            let result = prepare_resume(&support, &transcripts, request(&stale), &CancellationToken::new()).await;
+            let result = prepare_resume(&support, &transcripts, request(&stale), &CancellationToken::new(), |_| panic!("unauthorized preflight")).await;
             let failure = resume_failure(result.unwrap_err());
             assert!(matches!(failure.kind, AgentResumeFailureKind::DomainOrValidation(code) if code == expected));
             assert_eq!(adoption.calls.get(), 0);
@@ -160,7 +160,7 @@ async fn resumes_with_only_the_childs_adopted_view_and_exact_direct_input() {
     LocalSet::new().run_until(async {
         let root = tempfile::tempdir().unwrap();
         let (support, transcripts, adoption, view, _pin) = fixture(root.path(), true, Adoption::Current).await;
-        let prepared = prepare_resume(&support, &transcripts, request(&view), &CancellationToken::new()).await.unwrap();
+        let prepared = prepare_resume(&support, &transcripts, request(&view), &CancellationToken::new(), |_| Ok(())).await.unwrap();
         assert_eq!(serde_json::to_value(prepared).unwrap(), json!({
             "chatId": CHILD, "transcriptViewId": CHILD_VIEW, "command": "Fixture follow-up.", "images": [],
             "clientRequestId": "fixture-request", "clientMessageId": "fixture-message",
@@ -170,11 +170,52 @@ async fn resumes_with_only_the_childs_adopted_view_and_exact_direct_input() {
 }
 
 #[tokio::test]
+async fn a_resume_preflight_refusal_does_not_adopt_the_child() {
+    LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let (support, transcripts, adoption, view, _pin) =
+                fixture(root.path(), true, Adoption::Current).await;
+            let error = prepare_resume(
+                &support,
+                &transcripts,
+                request(&view),
+                &CancellationToken::new(),
+                |child| {
+                    assert_eq!(child.model, "fixture-model");
+                    Err(DomainError::new(
+                        ErrorCode::VALIDATION_FAILED,
+                        "fixture incompatible effort",
+                        422,
+                        false,
+                    )
+                    .into())
+                },
+            )
+            .await
+            .unwrap_err();
+            assert!(matches!(
+                resume_failure(error).kind,
+                AgentResumeFailureKind::DomainOrValidation(ErrorCode::VALIDATION_FAILED)
+            ));
+            assert_eq!(adoption.calls.get(), 0);
+            assert!(
+                transcripts
+                    .probe_current_view_for_test(CHILD)
+                    .await
+                    .unwrap()
+                    .is_none()
+            );
+        })
+        .await;
+}
+
+#[tokio::test]
 async fn distinguishes_failed_and_cancelled_adoption_from_shared_admission_errors() {
     LocalSet::new().run_until(async {
         let root = tempfile::tempdir().unwrap();
         let (support, transcripts, _, view, _pin) = fixture(root.path(), true, Adoption::Unavailable).await;
-        let error = prepare_resume(&support, &transcripts, request(&view), &CancellationToken::new()).await.unwrap_err();
+        let error = prepare_resume(&support, &transcripts, request(&view), &CancellationToken::new(), |_| Ok(())).await.unwrap_err();
         let failure = resume_failure(error);
         assert!(matches!(failure.kind, AgentResumeFailureKind::Preparation));
         assert_eq!(failure.cause.to_string(), "Delegated child transcript could not be prepared before admission");
@@ -187,7 +228,7 @@ async fn distinguishes_failed_and_cancelled_adoption_from_shared_admission_error
         let keys = [parent_key.as_str(), child_key.as_str()];
         let signal = CancellationToken::new();
         timeout(Duration::from_secs(5), async {
-            let work = support.chat_mutation_lock.run_exclusive_many(&keys, || prepare_resume(&support, &transcripts, request(&view), &signal));
+            let work = support.chat_mutation_lock.run_exclusive_many(&keys, || prepare_resume(&support, &transcripts, request(&view), &signal, |_| Ok(())));
             let stop = async { adoption.entered.notified().await; signal.cancel(); };
             let (result, ()) = tokio::join!(work, stop);
             assert!(result.unwrap_err().is::<LockAborted>());

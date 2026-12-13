@@ -915,7 +915,7 @@ async fn does_not_invoke_either_action_when_the_atomic_append_fails() {
                     Ok(())
                 }));
             }).await;
-            let db = rusqlite::Connection::open(fixture.root.path().join(CHAT).join("ledger.sqlite")).unwrap();
+            let db = rusqlite::Connection::open(fixture.root.path().join(CHAT).join("ledger-v4.sqlite")).unwrap();
             db.execute_batch("CREATE TRIGGER fail_command_write BEFORE INSERT ON transcript_rows
                 WHEN NEW.ordinal = 2 BEGIN SELECT RAISE(FAIL, 'synthetic command append failure'); END").unwrap();
             db.close().unwrap();
@@ -1405,8 +1405,8 @@ async fn assert_abandons_only_the_affected_run_after_a_write_failure(operation: 
                 ));
                 TranscriptCommitWork::Complete(Ok(()))
             }));
-            let db =
-                rusqlite::Connection::open(root.path().join(FAILED).join("ledger.sqlite")).unwrap();
+            let db = rusqlite::Connection::open(root.path().join(FAILED).join("ledger-v4.sqlite"))
+                .unwrap();
             db.execute_batch(
                 "CREATE TRIGGER fail_write BEFORE INSERT ON transcript_rows BEGIN
              SELECT RAISE(FAIL, 'synthetic write failure');

@@ -225,7 +225,6 @@ async fn check_retired_lookup(gate: &Gate<'_>, target: &TranscriptViewId) {
 }
 
 #[tokio::test]
-#[ignore = "opt-in managed ledger reader gate"]
 async fn held_existing_ticket_lookup_serves_other_chats_and_cannot_follow_recreation() {
     let root = tempfile::tempdir().unwrap();
     LocalSet::new()
@@ -295,7 +294,7 @@ async fn open_managed_reply_fixture() -> Fixture {
     let db = PathBuf::from(&config(root.path()).workspace_dir)
         .join("transcript-ledgers")
         .join(CHAT)
-        .join("ledger.sqlite");
+        .join("ledger-v4.sqlite");
     let provider = Rc::new(Provider::default());
     let controller = start_managed_test_controller(root.path(), &provider).await;
     let surface = controller.chats();
@@ -341,7 +340,6 @@ async fn open_managed_reply_fixture() -> Fixture {
 }
 
 #[tokio::test]
-#[ignore = "opt-in managed ledger reader gate"]
 async fn delayed_ticket_reply_and_its_fanout_survive_source_eviction_after_finished() {
     use futures::FutureExt;
     use garcon_contract::tickets::{TicketProjectDefault, TicketProjectKind};

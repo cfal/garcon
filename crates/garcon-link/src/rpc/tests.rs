@@ -13,7 +13,7 @@ use crate::message_session::{MessageSessionAttachment, SessionSocket};
 use crate::rpc_journal::RpcReplyJournalOptions;
 use crate::session_transport::SessionTransportOptions;
 
-use super::codec::{decode_failure, encode_failure};
+use super::codec::{decode_failure, encode_failure, frame_reply, serialize};
 use super::outgoing::REPLY_ACK_DELAY_MS;
 use super::*;
 
@@ -231,6 +231,60 @@ async fn live_primary_delivers_terminal_and_producer_frames_but_retired_rpc_cann
             assert!(heard.try_recv().is_err());
             controller.transport.close(None);
             worker.transport.close(None);
+        })
+        .await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn browser_frames_are_offered_only_on_bulk() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let frame = |seq| crate::browser_protocol::BrowserFrameNotification {
+                frame: garcon_contract::browser::BrowserFrame {
+                    runtime_id: "runtime".into(),
+                    tab_id: "tab".into(),
+                    seq,
+                    data_base64: "AA==".into(),
+                    width: 2,
+                    height: 1,
+                    viewport_width: 2.0,
+                    viewport_height: 1.0,
+                },
+            };
+            let (notify, mut heard) = tokio::sync::mpsc::unbounded_channel();
+            let (bulk_controller, bulk_worker) = pair(
+                "bulk-frames",
+                RpcLane::Bulk,
+                ExecutorRpcContinuity::default(),
+                ExecutorRpcContinuity::default(),
+            );
+            bulk_controller.set_browser_frame_handler(Rc::new(move |notification| {
+                notify.send(notification.frame.seq.to_string()).unwrap();
+                Ok(())
+            }));
+            assert!(bulk_worker.offer_browser_frame(&frame(1)));
+            assert_eq!(next_notification(&mut heard).await, "1");
+
+            let (primary_controller, primary_worker) = pair(
+                "primary-frames",
+                RpcLane::Primary,
+                ExecutorRpcContinuity::default(),
+                ExecutorRpcContinuity::default(),
+            );
+            assert!(!primary_worker.offer_browser_frame(&frame(2)));
+
+            bulk_worker.retire_unknown();
+            assert!(!bulk_worker.offer_browser_frame(&frame(3)));
+            tokio::task::yield_now().await;
+            assert!(heard.try_recv().is_err());
+            for rpc in [
+                bulk_controller,
+                bulk_worker,
+                primary_controller,
+                primary_worker,
+            ] {
+                rpc.transport.close(None);
+            }
         })
         .await;
 }
@@ -867,4 +921,60 @@ fn failure_frames_keep_domain_errors_and_hide_parse_payloads() {
         }))
         .is_err()
     );
+}
+
+#[test]
+fn failure_replies_keep_their_exact_wire_bytes() {
+    use garcon_base::executor_disconnect::ExecutorSessionLostError;
+    use garcon_contract::error_codes::ErrorCode;
+    use garcon_interface::errors::AgentIntegrationError;
+
+    let cases: [(SessionError, &str); 6] = [
+        (
+            Rc::new(DomainError::new(
+                ErrorCode::EXECUTOR_NOT_FOUND,
+                "Synthetic executor",
+                404,
+                false,
+            )),
+            r#"{"type":"error","id":"fixture","error":{"domain":"executor","code":"EXECUTOR_NOT_FOUND","message":"Synthetic executor","status":404,"retryable":false}}"#,
+        ),
+        (
+            Rc::new(AgentIntegrationError::new(
+                AgentIntegrationErrorCode::RATE_LIMITED,
+                "Synthetic limit",
+                true,
+                Some([("window".into(), json!(1))].into_iter().collect()),
+            )),
+            r#"{"type":"error","id":"fixture","error":{"code":"RATE_LIMITED","message":"Synthetic limit","retryable":true,"details":{"window":1}}}"#,
+        ),
+        (
+            Rc::new(AgentCallError::new(
+                AgentDeliveryOutcome::NotDispatched,
+                "Synthetic refusal",
+            )),
+            r#"{"type":"error","id":"fixture","error":{"code":"UNAVAILABLE","message":"Synthetic refusal","retryable":false,"outcome":"not-dispatched"}}"#,
+        ),
+        (
+            Rc::new(ExecutorSessionLostError::new(
+                AgentDeliveryOutcome::Unknown,
+                "Synthetic disconnect",
+            )),
+            r#"{"type":"error","id":"fixture","error":{"code":"OUTCOME_UNKNOWN","message":"Synthetic disconnect","retryable":false,"outcome":"unknown"}}"#,
+        ),
+        (
+            Rc::new(std::io::Error::other("Synthetic fallback")),
+            r#"{"type":"error","id":"fixture","error":{"code":"PROVIDER_FAILURE","message":"Synthetic fallback","retryable":false}}"#,
+        ),
+        (
+            Rc::new(parse("SYNTHETIC_SECRET").unwrap_err()),
+            r#"{"type":"error","id":"fixture","error":{"code":"PROVIDER_FAILURE","message":"Malformed data","retryable":false}}"#,
+        ),
+    ];
+    for (error, expected) in cases {
+        assert_eq!(
+            serialize(frame_reply("fixture", Err(error))).unwrap(),
+            expected
+        );
+    }
 }

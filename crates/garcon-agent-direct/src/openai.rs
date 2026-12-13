@@ -10,7 +10,7 @@ use garcon_contract::{
     },
     api_providers::ApiProtocol,
     attachments::TEXT_FILE_ATTACHMENT_MIME_TYPES,
-    chat_modes::{PERMISSION_MODE_VALUES, PermissionMode, THINKING_MODE_VALUES},
+    chat_modes::{PERMISSION_MODE_VALUES, PermissionMode, standard_thinking_modes},
 };
 use garcon_interface::{
     host::AgentHost,
@@ -42,7 +42,7 @@ impl AgentIntegrationClass for DirectOpenAiCompatibleIntegration {
                         .copied()
                         .filter(|mode| *mode != PermissionMode::Plan)
                         .collect(),
-                    supported_thinking_modes: THINKING_MODE_VALUES.to_vec(),
+                    supported_thinking_modes: standard_thinking_modes(),
                     supports_images: true,
                     supports_project_path_update: true,
                     requires_native_path_for_project_path_update: false,

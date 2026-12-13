@@ -38,13 +38,11 @@ impl AgentNativeSessionAccess for Releases {
 }
 
 #[tokio::test]
-#[ignore = "shares the physical storage recorder with the lifecycle gate"]
 async fn idle_evict_then_http_delete_joins_close_and_renames_once() {
     LocalSet::new().run_until(exercise(false)).await;
 }
 
 #[tokio::test]
-#[ignore = "shares the physical storage recorder with the lifecycle gate"]
 async fn idle_evict_then_http_delete_preserves_the_refused_close_and_provider_reference() {
     LocalSet::new().run_until(exercise(true)).await;
 }

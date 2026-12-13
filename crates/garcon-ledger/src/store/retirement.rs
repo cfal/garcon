@@ -1,7 +1,7 @@
 use std::{error::Error, rc::Rc};
 
 use futures::future::{FutureExt, LocalBoxFuture, Shared};
-use garcon_base::log::Logger;
+use garcon_base::{event_loop::yield_to_event_loop, log::Logger};
 
 use crate::{
     blocking_store::{DrainOutcome, LedgerOpener},
@@ -13,6 +13,7 @@ use crate::{
 
 use super::{
     LOGGER, LedgerKey, TranscriptLedgerStore,
+    maintenance::MaintenanceWake,
     residency::{
         CheckoutReason, DrainMode,
         checkout::{CheckoutTakeFailure, CheckoutTicket, DrainTicket},
@@ -37,15 +38,45 @@ impl WriterDrainFailure {
 impl TranscriptLedgerStore {
     pub(crate) async fn trim_idle_writers(self: &Rc<Self>) {
         loop {
-            self.wait_for_idle_trim().await;
-            while let Some(candidate) = self.idle_eviction_candidate() {
-                if let Err(error) = self.evict_if_idle(&candidate).await {
-                    LOGGER.warn(&format!(
-                        "Failed to retire idle ledger writer for {}: {error}",
-                        candidate.chat_id(),
-                    ));
-                    break;
+            match self.next_maintenance() {
+                MaintenanceWake::Now(_) => {}
+                MaintenanceWake::At(at) => {
+                    tokio::select! {
+                        () = self.wait_for_idle_trim() => {}
+                        () = tokio::time::sleep_until(at) => {}
+                    }
                 }
+                MaintenanceWake::Idle => self.wait_for_idle_trim().await,
+            }
+            loop {
+                self.evict_idle_writers().await;
+                let MaintenanceWake::Now(candidate) = self.next_maintenance() else {
+                    break;
+                };
+                match self.maintain_if_idle(&candidate).await {
+                    Ok(true) => {}
+                    Ok(false) => self.suspend_maintenance(&candidate),
+                    Err(error) => {
+                        LOGGER.warn(&format!(
+                            "Ledger maintenance failed for {}: {error}",
+                            candidate.chat_id(),
+                        ));
+                        self.suspend_maintenance(&candidate);
+                    }
+                }
+                yield_to_event_loop().await;
+            }
+        }
+    }
+
+    async fn evict_idle_writers(self: &Rc<Self>) {
+        while let Some(candidate) = self.idle_eviction_candidate() {
+            if let Err(error) = self.evict_if_idle(&candidate).await {
+                LOGGER.warn(&format!(
+                    "Failed to retire idle ledger writer for {}: {error}",
+                    candidate.chat_id(),
+                ));
+                break;
             }
         }
     }
@@ -55,7 +86,7 @@ impl TranscriptLedgerStore {
         let Some(ticket) = self.try_begin_idle_checkout(key)? else {
             return Ok(());
         };
-        self.retire_writer(opener, key.clone(), ticket, CloseStaging::Preserve)
+        self.retire_writer(opener, key.clone(), ticket, CloseStaging::EvictIdle)
             .await
     }
 
@@ -304,7 +335,7 @@ mod tests {
         tokio::task::LocalSet::new()
             .run_until(async {
                 let (root, store, key, pin) = pinned_shutdown_writer().await;
-                let wal = root.path().join("shutdown/ledger.sqlite-wal");
+                let wal = root.path().join("shutdown/ledger-v4.sqlite-wal");
                 assert!(wal.is_file());
                 let ticket = store
                     .reserve_staging_checkout(&key, &pin)
@@ -504,7 +535,7 @@ mod tests {
                         .unwrap()
                         .unwrap();
                     let db = rusqlite::Connection::open_with_flags(
-                        root.path().join(chat).join("ledger.sqlite"),
+                        root.path().join(chat).join("ledger-v4.sqlite"),
                         rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
                     )
                     .unwrap();
@@ -518,6 +549,100 @@ mod tests {
                         .unwrap();
                     assert_eq!(counts, (1, 1), "retirement left the abandoned view or rows");
                 }
+            })
+            .await;
+    }
+
+    #[tokio::test]
+    async fn idle_eviction_truncates_the_wal_without_waiting_for_a_held_reader() {
+        use crate::contracts::{LedgerNoticeDetail, LedgerRowData, LedgerRowDraft};
+        tokio::task::LocalSet::new()
+            .run_until(async {
+                let root = tempfile::tempdir().unwrap();
+                let store = Rc::new(
+                    TranscriptLedgerStore::new_managed(
+                        root.path().to_str().unwrap(),
+                        Default::default(),
+                    )
+                    .unwrap(),
+                );
+                let chat = "idle";
+                let database = root.path().join(chat).join("ledger-v4.sqlite");
+                let wal = database.with_file_name("ledger-v4.sqlite-wal");
+                let wal_bytes = || std::fs::metadata(&wal).map_or(0, |file| file.len());
+                let rows = |db: &rusqlite::Connection| -> i64 {
+                    db.query_row("SELECT count(*) FROM transcript_rows", [], |row| row.get(0))
+                        .unwrap()
+                };
+                let row = LedgerRowDraft {
+                    at: "2026-01-01T00:00:00.000Z".into(),
+                    provider_meta: None,
+                    data: LedgerRowData::Notice {
+                        message: "Synthetic idle fixture".into(),
+                        detail: LedgerNoticeDetail::Other(serde_json::json!({}).into()),
+                    },
+                };
+                let key = store.register_chat_key(chat).unwrap();
+                let pin = store.ensure_open_pinned(&key).await.unwrap();
+                let view = store
+                    .initialize_current_view(
+                        chat,
+                        InitializeViewInput {
+                            view_id: None,
+                            content_start_ordinal: 1,
+                            rows: std::slice::from_ref(&row),
+                        },
+                    )
+                    .unwrap();
+                let observer = rusqlite::Connection::open(&database).unwrap();
+                assert_eq!(rows(&observer), 1);
+                drop(pin);
+                assert!(wal_bytes() > 0);
+                tokio::time::timeout(WAIT, store.evict_if_idle(&key))
+                    .await
+                    .unwrap()
+                    .unwrap();
+                assert!(store.state.borrow().connections.entries.is_empty());
+                assert!(wal.is_file());
+                assert_eq!(wal_bytes(), 0);
+
+                let pin = store.probe_existing_pinned(&key).await.unwrap().unwrap();
+                store.append(chat, &view.view_id, &[row]).unwrap();
+                let reader = rusqlite::Connection::open(&database).unwrap();
+                reader
+                    .execute_batch("BEGIN; SELECT id FROM transcript_rows")
+                    .unwrap();
+                drop(pin);
+                let held = wal_bytes();
+                assert!(held > 0);
+                tokio::time::timeout(Duration::from_secs(2), store.evict_if_idle(&key))
+                    .await
+                    .unwrap()
+                    .unwrap();
+                assert!(store.state.borrow().connections.entries.is_empty());
+                assert_eq!(wal_bytes(), held);
+                drop(reader);
+
+                let pin = store.probe_existing_pinned(&key).await.unwrap().unwrap();
+                let pragmas = store
+                    .read(chat, |entry| {
+                        let get = |name| {
+                            entry
+                                .db
+                                .pragma_query_value(None, name, |row| row.get::<_, i64>(0))
+                        };
+                        Ok((
+                            get("busy_timeout")?,
+                            get("wal_autocheckpoint")?,
+                            get("journal_size_limit")?,
+                        ))
+                    })
+                    .unwrap();
+                assert_eq!(pragmas, (0, 0, -1));
+                assert_eq!(rows(&observer), 2);
+                drop(pin);
+                drop(observer);
+                store.close_managed_for_shutdown().await.unwrap();
             })
             .await;
     }

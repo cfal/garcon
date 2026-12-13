@@ -5,7 +5,6 @@ use garcon_ledger::{contracts::RunOrigin, fault_points};
 use super::{super::physical_lifecycle::seed_writer, *};
 
 #[tokio::test]
-#[ignore = "opt-in managed ledger outcome repair gate"]
 async fn managed_metadata_restores_a_terminal_after_restart_but_not_on_its_successor() {
     LocalSet::new()
         .run_until(async {

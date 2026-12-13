@@ -136,6 +136,15 @@ test('native Linux and Windows CI require the three workspace-write shutdown top
   }
 });
 
+test('native Windows CI runs the Codex app-server reaper witness', () => {
+  const { jobs } = Bun.YAML.parse(readFileSync(resolve(root, '.github/workflows/rust-windows.yml'), 'utf8'));
+  const commands = String.raw`set -o pipefail
+cargo test --locked -p garcon-agent-codex --lib app_server::client::tests::reaper_observes_a_real_exit_or_reports_loss_on_a_live_child -- --exact | tee "$RUNNER_TEMP/codex-app-server-reaper.log"
+grep -q '^test result: ok\. 1 passed; 0 failed; 0 ignored;' "$RUNNER_TEMP/codex-app-server-reaper.log"`;
+  expect(jobs['windows-smoke'].steps.filter(step => step.if === undefined
+    && step.shell === 'bash' && step.run?.trimEnd() === commands)).toHaveLength(1);
+});
+
 test('inventory matching catches unsupported extensions, nesting and overlapping lanes', () => {
   for (const file of ['contract/__tests__/new.test.ts', 'scripts/__tests__/nested/new.test.ts',
     'web/src/new.test.js', 'integration-tests/tests/unknown/new.test.ts']) {

@@ -13,6 +13,7 @@ use garcon_ledger::{
     contracts::{
         LedgerNoticeDetail, LedgerRowData, LedgerRowDraft, RunOrigin, RunOutcome, TranscriptViewId,
     },
+    directories::V4_LEDGER_FILENAME,
     fault_points,
     store::InitializeViewInput,
 };
@@ -84,10 +85,7 @@ async fn cancelled_reader(name: &str) {
                 store.last_run_outcome(CHAT, &ledger.view).await
             };
 
-            let mut page_hold = test_fault::hold(
-                fault_points::ACTIVITY_BETWEEN_PAGES,
-                &store.ledger_directory_for_test(CHAT),
-            );
+            let mut page_hold = test_fault::hold(fault_points::ACTIVITY_BETWEEN_PAGES, &ledger.file);
             let mut read = Box::pin(read_outcome());
             timeout(WAIT, async {
                 tokio::select! {
@@ -245,7 +243,7 @@ async fn refused_close(name: &str) {
             let file = workspace
                 .join("transcript-ledgers")
                 .join(CHAT)
-                .join("ledger.sqlite");
+                .join(V4_LEDGER_FILENAME);
             let held = ledger_descriptors(child.id().unwrap(), &file);
             let refused = matches!(
                 acquire_workspace_lease(&workspace, without_retries()).await,
@@ -306,7 +304,7 @@ impl Ledger {
         let file = workspace
             .join("transcript-ledgers")
             .join(CHAT)
-            .join("ledger.sqlite");
+            .join(V4_LEDGER_FILENAME);
         assert!(
             ledger_descriptors(std::process::id(), &file) > 0,
             "the seeded writer is open"

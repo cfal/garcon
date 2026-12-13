@@ -13,6 +13,285 @@ const REQUEST: &str = "run-request";
 const MESSAGE: &str = "run-message";
 
 #[tokio::test]
+async fn persistent_run_preserves_owner_and_agent_mode_errors_before_adoption() {
+    use garcon_execution::command_ledger::command_ledger_key;
+
+    LocalSet::new()
+        .run_until(async {
+            let f = Fixture::open(true).await;
+            f.remove_fixture_view(CHAT).await;
+            let ledger = &f.controller.chats().execution.runtime.command_ledger;
+            for (epoch, agent, status, code, message) in [
+                (
+                    "stale-epoch",
+                    "codex",
+                    409,
+                    "STALE_CHAT_OWNERSHIP",
+                    "Chat ownership changed while selecting execution settings",
+                ),
+                (
+                    "synthetic-epoch",
+                    "codex",
+                    409,
+                    "EXPECTED_AGENT_MISMATCH",
+                    "Expected agent codex, but chat uses test",
+                ),
+                (
+                    "synthetic-epoch",
+                    AGENT,
+                    422,
+                    "VALIDATION_FAILED",
+                    "Thinking mode persistent is not supported by test",
+                ),
+            ] {
+                let mut input = f.direct_input(REQUEST, MESSAGE);
+                input["thinkingMode"] = json!("persistent");
+                input["expectedAgentOwnershipEpoch"] = json!(epoch);
+                input["expectedAgentId"] = json!(agent);
+                let (actual, _, body) = f.http("POST", "run", input).await;
+                assert_eq!(actual, status, "{body}");
+                assert_eq!(body["errorCode"], code);
+                assert_eq!(body["error"], message);
+                assert!(
+                    ledger
+                        .get_record(&command_ledger_key("agent-run", CHAT, REQUEST))
+                        .await
+                        .is_none()
+                );
+                f.assert_no_view(CHAT);
+            }
+            assert!(f.provider.resumed.borrow().is_empty());
+            f.close().await;
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn delegated_resume_checks_accepted_payload_before_persistent_effort() {
+    use garcon_chats::agent_resume_controller::{
+        AgentResumeCommands, AgentResumeFailureKind, AgentResumeRequest,
+    };
+    use garcon_contract::{
+        chat_command_contracts::AgentRunCommandRequest, chat_modes::ThinkingMode,
+        error_codes::ErrorCode,
+    };
+    use garcon_execution::{
+        agent_run_command_input::agent_run_command_payload,
+        command_ledger::{LedgerAcceptInput, LedgerAcceptResult},
+    };
+
+    LocalSet::new()
+        .run_until(async {
+            const CHILD: &str = "1111111111111112";
+            let f = Fixture::open_using(true, http_settings::persistent_provider()).await;
+            let commands = &f.controller.chats().execution.session_commands;
+            let mut child = NewChatRegistryEntry::new(
+                ChatId::parse_str(CHILD).unwrap(), AGENT.into(), MODEL.into(),
+                f._root.path().to_str().unwrap().into(),
+                ChatPreambleSelection { revision: 0, ordered_preamble_ids: vec![] },
+            );
+            child.entry.parent_chat_id = Some(ChatId::parse_str(CHAT).unwrap());
+            child.entry.thinking_mode = ThinkingMode::Persistent;
+            child.entry.agent_settings_by_id.insert(AGENT.into(), settings());
+            commands.support.chats.add_chat(child).unwrap();
+            let key = f.store.register_chat_key(CHILD).unwrap();
+            let view = commands.support.adoption.ensure(&key, None).await.unwrap();
+            let before = f.rows(CHILD).unwrap();
+            let original: AgentRunCommandRequest = serde_json::from_value(json!({
+                "chatId":CHILD,"transcriptViewId":view.view_id,"command":PROMPT,"images":[],
+                "clientRequestId":REQUEST,"clientMessageId":MESSAGE,
+            })).unwrap();
+            let LedgerAcceptResult::Accepted { record } = commands.ledger.accept(&LedgerAcceptInput {
+                command_type: "agent-run".into(), chat_id: CHILD.into(), client_request_id: REQUEST.into(),
+                payload: agent_run_command_payload(&original, MESSAGE).unwrap(),
+                turn_id: Some("unscheduled-turn".into()), entry_id: None,
+            }).await.unwrap() else {
+                panic!("expected unscheduled acceptance");
+            };
+
+            for (command, expected) in [
+                ("Different synthetic prompt", ErrorCode::IDEMPOTENCY_CONFLICT),
+                (PROMPT, ErrorCode::VALIDATION_FAILED),
+            ] {
+                let signal = CancellationToken::new();
+                let result = commands.support.chat_mutation_lock.run_exclusive_many(
+                    &[&format!("chat:{CHAT}"), &format!("chat:{CHILD}")],
+                    || commands.submit_agent_command_resume_locked(AgentResumeRequest {
+                        source_chat_id: CHAT, source_view_id: &f.view, chat_id: CHILD, command,
+                        client_request_id: REQUEST.into(), client_message_id: MESSAGE.into(),
+                    }, &signal, garcon_base::interactive_deadline::interactive_deadline()),
+                ).await;
+                let Err(failure) = result else { panic!("retry must be refused") };
+                assert!(matches!(failure.kind, AgentResumeFailureKind::DomainOrValidation(code) if code == expected), "{}", failure.cause);
+                assert_eq!(commands.ledger.get_record(&record.key).await.as_ref(), Some(&record));
+                assert_eq!(f.rows(CHILD).unwrap(), before);
+            }
+            assert_eq!(f.provider.start_count.get(), 0);
+            assert!(f.provider.resumed.borrow().is_empty());
+            f.close().await;
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn resume_rejects_persistent_for_a_literal_routed_model_before_adoption() {
+    use garcon_execution::command_ledger::command_ledger_key;
+
+    LocalSet::new()
+        .run_until(async {
+            let f = Fixture::open_using(true, http_settings::persistent_provider()).await;
+            let mut input = f.direct_input(REQUEST, MESSAGE);
+            input["thinkingMode"] = json!("persistent");
+            input["model"] = json!(http_settings::LITERAL_ASTRA);
+            input["apiProviderId"] = json!(http_settings::PROFILE);
+            input["modelEndpointId"] = json!(http_settings::ENDPOINT);
+            let before = f.rows(CHAT).unwrap();
+            for has_view in [true, false] {
+                if !has_view {
+                    f.remove_fixture_view(CHAT).await;
+                }
+                let (status, _, body) = f.http("POST", "run", input.clone()).await;
+                assert_eq!(status, 422, "{body}");
+                assert_eq!(body["errorCode"], "VALIDATION_FAILED");
+                assert!(
+                    body["error"]
+                        .as_str()
+                        .unwrap()
+                        .contains("Persistent reasoning requires")
+                );
+                let ledger = &f.controller.chats().execution.runtime.command_ledger;
+                assert!(
+                    ledger
+                        .get_record(&command_ledger_key("agent-run", CHAT, REQUEST))
+                        .await
+                        .is_none()
+                );
+                if has_view {
+                    assert_eq!(f.rows(CHAT).unwrap(), before);
+                } else {
+                    f.assert_no_view(CHAT);
+                }
+            }
+            assert!(f.provider.resumed.borrow().is_empty());
+            assert!(f.provider.validated_endpoints.borrow().is_empty());
+            f.close().await;
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn persistent_resume_keeps_endpoint_resolution_errors_typed() {
+    use garcon_execution::command_ledger::command_ledger_key;
+
+    LocalSet::new()
+        .run_until(async {
+            let f = Fixture::open_using(true, http_settings::persistent_provider()).await;
+            let mut input = f.direct_input(REQUEST, MESSAGE);
+            input["thinkingMode"] = json!("persistent");
+            input["model"] = json!("unexposed-model");
+            input["modelEndpointId"] = json!(http_settings::ENDPOINT);
+            let before = f.rows(CHAT).unwrap();
+            for (provider, status, code, error) in [
+                (
+                    http_settings::PROFILE,
+                    422,
+                    "VALIDATION_FAILED",
+                    "Model is not exposed by endpoint fixture_endpoint: unexposed-model",
+                ),
+                (
+                    "unassigned-profile",
+                    409,
+                    "API_PROVIDER_UNAVAILABLE",
+                    "This provider is unavailable on the selected executor.",
+                ),
+            ] {
+                input["apiProviderId"] = json!(provider);
+                let (actual, _, body) = f.http("POST", "run", input.clone()).await;
+                assert_eq!(actual, status, "{body}");
+                assert_eq!(body["errorCode"], code);
+                assert_eq!(body["error"], error);
+                assert_eq!(body["retryable"], false);
+            }
+            let ledger = &f.controller.chats().execution.runtime.command_ledger;
+            assert!(
+                ledger
+                    .get_record(&command_ledger_key("agent-run", CHAT, REQUEST))
+                    .await
+                    .is_none()
+            );
+            assert_eq!(f.rows(CHAT).unwrap(), before);
+            assert!(f.provider.resumed.borrow().is_empty());
+            f.close().await;
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn terminal_run_replay_does_not_revalidate_changed_persistent_selection() {
+    use garcon_chats::store::ChatRegistryPatch;
+    use garcon_contract::chat_modes::ThinkingMode;
+
+    LocalSet::new()
+        .run_until(async {
+            let f = Fixture::open_using(true, http_settings::persistent_provider()).await;
+            let registry = f.controller.chats().registry();
+            registry
+                .update_chat(
+                    CHAT,
+                    ChatRegistryPatch {
+                        model: Some(http_settings::ASTRA.into()),
+                        thinking_mode: Some(ThinkingMode::Persistent),
+                        ..Default::default()
+                    },
+                )
+                .unwrap();
+            let input = f.direct_input(REQUEST, MESSAGE);
+            let (status, _, body) = f.http("POST", "run", input.clone()).await;
+            let turn = check_acknowledgement(status, &body);
+            let ledger = &f.controller.chats().execution.runtime.command_ledger;
+            let record = timeout(
+                WAIT,
+                ledger.wait_for_turn_terminal(
+                    CHAT,
+                    turn,
+                    &CancellationToken::new(),
+                    || "terminal wait canceled",
+                ),
+            )
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap();
+            assert_eq!(record.status, CommandLedgerStatus::Finished);
+            assert!(record.public_terminal_at().is_some());
+            let rows = f.rows(CHAT).unwrap();
+            registry
+                .update_chat(
+                    CHAT,
+                    ChatRegistryPatch {
+                        model: Some("gpt-6.2-sol".into()),
+                        ..Default::default()
+                    },
+                )
+                .unwrap();
+            let (status, _, replay) = f.http("POST", "run", input.clone()).await;
+            assert_eq!(status, 202, "{replay}");
+            assert_eq!(replay["status"], "duplicate");
+            assert_eq!(replay["turnId"], turn);
+
+            let mut conflict = input;
+            conflict["command"] = json!("Different synthetic prompt");
+            let (status, _, body) = f.http("POST", "run", conflict).await;
+            assert_eq!(status, 409, "{body}");
+            assert_eq!(body["errorCode"], "IDEMPOTENCY_CONFLICT");
+            assert_eq!(f.rows(CHAT).unwrap(), rows);
+            assert_eq!(f.provider.resumed.borrow().len(), 1);
+            f.close().await;
+        })
+        .await;
+}
+
+#[tokio::test]
 async fn publishes_session_creation_before_resume_releases_its_reservation() {
     assert_launch_session_precedes_release("run").await;
 }
@@ -153,6 +432,22 @@ pub(super) async fn request_response_at(
     timeout(WAIT, exchange_at(controller, method, path, body))
         .await
         .unwrap()
+}
+
+pub(super) async fn request_json_at(
+    controller: &Controller,
+    method: &str,
+    path: &str,
+    body: &Value,
+) -> (u16, Value) {
+    let body = if body.is_null() {
+        String::new()
+    } else {
+        body.to_string()
+    };
+    let (status, _, reply) =
+        request_response_at(controller, method, &format!("/fixture/api/v1{path}"), &body).await;
+    (status, garcon_js::json::from_str(&reply).unwrap())
 }
 
 async fn exchange_at(
@@ -1005,6 +1300,205 @@ async fn post_run_returns_current_execution_control_when_direct_admission_is_bus
             release.send(()).unwrap();
             timeout(WAIT, drained).await.unwrap().unwrap();
             fixture.close().await;
+        })
+        .await;
+}
+
+const LEGACY_CHAT: &str = "2222222222222222";
+
+async fn add_legacy_only_chat(f: &Fixture) -> std::path::PathBuf {
+    let directory = f.db.parent().unwrap().parent().unwrap().join(LEGACY_CHAT);
+    std::fs::create_dir_all(&directory).unwrap();
+    let db = rusqlite::Connection::open(directory.join("ledger.sqlite")).unwrap();
+    garcon_ledger::connection_setup::create_legacy_schema(&db).unwrap();
+    db.execute(
+        "INSERT INTO transcript_views(view_id, status, created_at, content_start_ordinal)
+         VALUES ('legacy-view', 'current', ?1, 1)",
+        [AT],
+    )
+    .unwrap();
+    let notice = [LedgerRowDraft {
+        at: AT.into(),
+        provider_meta: None,
+        data: LedgerRowData::Notice {
+            message: "Synthetic legacy notice".into(),
+            detail: garcon_ledger::contracts::LedgerNoticeDetail::Other(json!({}).into()),
+        },
+    }];
+    let encoded = garcon_ledger::staging_views::encode_drafts(&notice).unwrap();
+    db.execute(
+        "INSERT INTO transcript_rows(view_id, ordinal, kind, at, client_message_id, payload_json)
+         VALUES ('legacy-view', 1, ?1, ?2, NULL, ?3)",
+        rusqlite::params![
+            encoded[0].draft.data.kind(),
+            encoded[0].draft.at,
+            encoded[0].encoded.payload_json
+        ],
+    )
+    .unwrap();
+    db.close().unwrap();
+    let mut entry = NewChatRegistryEntry::new(
+        ChatId::parse_str(LEGACY_CHAT).unwrap(),
+        AGENT.into(),
+        MODEL.into(),
+        f._root.path().to_str().unwrap().to_owned(),
+        ChatPreambleSelection {
+            revision: 0,
+            ordered_preamble_ids: vec![],
+        },
+    );
+    entry
+        .entry
+        .agent_settings_by_id
+        .insert(AGENT.into(), settings());
+    entry.entry.agent_ownership_epoch = "synthetic-epoch".into();
+    let registry = f.controller.chats().registry();
+    registry.add_chat(entry).unwrap();
+    registry.flush().await.unwrap();
+    f.store.register_chat_key(LEGACY_CHAT).unwrap();
+    directory
+}
+
+async fn hand_off_legacy_chat(f: &Fixture) -> (u16, Value) {
+    let (status, _, reply) = f
+        .http(
+            "POST",
+            "agent-handoff",
+            json!({
+                "chatId": LEGACY_CHAT,
+                "clientRequestId": "legacy-handoff",
+                "handoff": handoff_target(),
+            }),
+        )
+        .await;
+    (status, reply)
+}
+
+#[tokio::test]
+async fn a_handoff_on_a_legacy_only_chat_migrates_it_first_and_then_proceeds() {
+    LocalSet::new()
+        .run_until(async {
+            let target = Rc::new(Provider::default());
+            let f = Fixture::open_fixture(
+                false,
+                Rc::new(Provider::default()),
+                Some((&target, "codex")),
+            )
+            .await;
+            let directory = add_legacy_only_chat(&f).await;
+
+            let (status, reply) = hand_off_legacy_chat(&f).await;
+            assert_eq!(status, 200, "{reply}");
+            assert_eq!(reply["success"], true);
+            assert_eq!(reply["chat"]["agentId"], "codex");
+            assert!(directory.join("ledger-v4.sqlite").is_file());
+            assert!(!directory.join("ledger.sqlite").exists());
+            let rows = f.rows(LEGACY_CHAT).unwrap();
+            assert!(matches!(
+                &rows[0].data,
+                LedgerRowData::Notice { message, .. } if message == "Synthetic legacy notice"
+            ));
+            assert!(
+                rows.iter()
+                    .any(|row| matches!(row.data, LedgerRowData::AgentSwitch { .. }))
+            );
+            let chat = f
+                .controller
+                .chats()
+                .registry()
+                .get_chat(LEGACY_CHAT)
+                .unwrap();
+            assert_eq!(chat.agent_id, "codex");
+            assert_ne!(chat.agent_ownership_epoch, "synthetic-epoch");
+            f.close().await;
+        })
+        .await;
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_handoff_on_a_legacy_only_chat_that_cannot_migrate_keeps_reads_and_decides_nothing() {
+    LocalSet::new()
+        .run_until(async {
+            let target = Rc::new(Provider::default());
+            let f = Fixture::open_fixture(
+                false,
+                Rc::new(Provider::default()),
+                Some((&target, "codex")),
+            )
+            .await;
+            let directory = add_legacy_only_chat(&f).await;
+            let legacy = directory.join("ledger.sqlite");
+            let before = std::fs::read(&legacy).unwrap();
+            let stray = directory.join("ledger-v4.sqlite-wal");
+            std::fs::write(&stray, b"synthetic orphaned WAL").unwrap();
+
+            let (status, reply) = hand_off_legacy_chat(&f).await;
+            let pin = probe_fixture_writer(&f.store, LEGACY_CHAT).await;
+            let rows = f.store.current_rows(LEGACY_CHAT);
+            drop(pin);
+            assert_transcript_unavailable(status, &reply, false);
+            assert_eq!(rows.unwrap().len(), 1);
+            assert!(!f.controller.chats().ownership.has_pending(LEGACY_CHAT));
+            let chat = f
+                .controller
+                .chats()
+                .registry()
+                .get_chat(LEGACY_CHAT)
+                .unwrap();
+            assert_eq!(chat.agent_id, AGENT);
+            assert_eq!(chat.agent_ownership_epoch, "synthetic-epoch");
+            assert_eq!(std::fs::read(&legacy).unwrap(), before);
+            assert_eq!(std::fs::read(&stray).unwrap(), b"synthetic orphaned WAL");
+            assert!(!directory.join("ledger-v4.sqlite").exists());
+            f.close().await;
+        })
+        .await;
+}
+
+#[cfg(unix)]
+fn assert_transcript_unavailable(status: u16, reply: &Value, retryable: bool) {
+    assert_eq!(status, if retryable { 503 } else { 422 }, "{reply}");
+    assert_eq!(reply["success"], false, "{reply}");
+    assert_eq!(reply["errorCode"], "TRANSCRIPT_UNAVAILABLE", "{reply}");
+    assert_eq!(reply["retryable"], retryable, "{reply}");
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_send_to_a_legacy_only_chat_that_cannot_migrate_reports_the_transcript_unavailable() {
+    use std::os::unix::fs::PermissionsExt;
+    LocalSet::new()
+        .run_until(async {
+            let f = Fixture::open(true).await;
+            let directory = add_legacy_only_chat(&f).await;
+            let legacy = directory.join("ledger.sqlite");
+            let before = std::fs::read(&legacy).unwrap();
+            std::fs::set_permissions(&directory, std::fs::Permissions::from_mode(0o500)).unwrap();
+
+            let (status, _, reply) = f
+                .http(
+                    "POST",
+                    "run",
+                    json!({
+                        "chatId": LEGACY_CHAT, "transcriptViewId": "legacy-view",
+                        "command": PROMPT, "clientRequestId": REQUEST,
+                        "clientMessageId": MESSAGE,
+                    }),
+                )
+                .await;
+            let pin = probe_fixture_writer(&f.store, LEGACY_CHAT).await;
+            let rows = f.store.current_rows(LEGACY_CHAT);
+            drop(pin);
+            std::fs::set_permissions(&directory, std::fs::Permissions::from_mode(0o700)).unwrap();
+
+            assert_transcript_unavailable(status, &reply, true);
+            assert_eq!(rows.unwrap().len(), 1);
+            assert_eq!(std::fs::read(&legacy).unwrap(), before);
+            assert!(!directory.join("ledger-v4.sqlite").exists());
+            assert_eq!(f.provider.start_count.get(), 0);
+            assert!(f.provider.resumed.borrow().is_empty());
+            f.close().await;
         })
         .await;
 }

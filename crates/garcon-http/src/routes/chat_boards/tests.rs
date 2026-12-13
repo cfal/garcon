@@ -171,10 +171,16 @@ async fn preserves_typed_conflicts_and_authoritative_catalogs() {
             )
             .await;
             assert_eq!(status, StatusCode::CONFLICT);
-            assert_eq!(result["success"], false);
-            assert_eq!(result["errorCode"], "CHAT_BOARD_REVISION_CONFLICT");
-            assert_eq!(result["retryable"], true);
-            assert_eq!(result["catalog"], json!({"revision":2,"boards":[updated]}));
+            assert_eq!(
+                result,
+                json!({
+                    "success":false,
+                    "error":"Chat boards changed in another client; review the latest catalog",
+                    "errorCode":"CHAT_BOARD_REVISION_CONFLICT",
+                    "retryable":true,
+                    "catalog":{"revision":2,"boards":[updated]},
+                })
+            );
             assert_eq!(tokio::fs::read(fixture.path()).await.unwrap(), bytes);
             assert_eq!(fixture.events.borrow().len(), 2);
         })

@@ -806,6 +806,7 @@ pub fn transition_error(
 
 #[cfg(test)]
 mod diagnostic_tests {
+    use garcon_base::errors::error_metadata;
     use garcon_contract::{
         chat_command_contracts::CommandErrorCode, project_resolution::ProjectUnavailableReason,
     };
@@ -813,6 +814,7 @@ mod diagnostic_tests {
     use garcon_stores::api_providers::endpoint_resolver::{
         ModelSelectionError, ModelSelectionErrorCode,
     };
+    use garcon_stores::chat_boards::errors::ChatBoardDomainError;
 
     use super::*;
     use crate::{
@@ -1022,5 +1024,22 @@ mod diagnostic_tests {
             execution_error_input(missing_file().as_ref()),
             ErrorInput::Error(_)
         ));
+    }
+
+    #[test]
+    fn execution_error_input_preserves_erased_board_diagnostics() {
+        let error: Box<dyn Error> = Box::new(ChatBoardDomainError::new(
+            "CHAT_BOARD_REVISION_CONFLICT",
+            "Board changed",
+            409,
+            true,
+        ));
+        let metadata = match execution_error_input(error.as_ref()) {
+            ErrorInput::Diagnostic(error) => error.diagnostic_metadata(),
+            ErrorInput::Error(error) => error_metadata(error),
+            _ => panic!("expected an erased error"),
+        };
+        assert_eq!(metadata.name, "ChatBoardDomainError");
+        assert_eq!(metadata.code, Some("CHAT_BOARD_REVISION_CONFLICT"));
     }
 }

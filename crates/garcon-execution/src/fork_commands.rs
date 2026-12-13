@@ -8,7 +8,6 @@ use garcon_contract::{
         ForkChatCommandRequest, ForkChatResponse, ForkRunCommandRequest, ForkRunCommandResponse,
     },
     chat_id::ChatId,
-    chat_modes::ThinkingMode,
     error_codes::ErrorCode,
     execution_defaults::{is_thinking_mode_supported, normalize_supported_thinking_mode},
 };
@@ -28,7 +27,8 @@ use crate::{
         PRE_SCHEDULE_FAILURE_ERROR_CODE, command_ledger_key,
     },
     command_support::{
-        accepted_record, assert_content, require_message_id, require_request_id, validation,
+        accepted_record, assert_content, assert_receipt_payload, require_message_id,
+        require_request_id, validation,
     },
     fork_chat::{
         ForkChatInput, ForkChatService, ForkCleanupErrors, ForkCreationCleanupError, ForkedChat,
@@ -188,6 +188,18 @@ impl ForkCommands {
                         .error_code()
                         .is_some_and(|code| code == PRE_SCHEDULE_FAILURE_ERROR_CODE))
         });
+        let options = RunAgentTurnOptions {
+            images: input.images,
+            permission_mode: input.permission_mode,
+            thinking_mode: input.thinking_mode,
+            agent_settings: input.agent_settings,
+            model: input.model,
+            api_provider_id: input.routing.api_provider_id,
+            model_endpoint_id: input.routing.model_endpoint_id,
+            model_protocol: input.routing.model_protocol,
+            command_type: Some(TurnCommandType::ForkRun),
+            ..Default::default()
+        };
         let mut preparation: Option<Rc<dyn DirectInputPreparation>> = None;
         if !terminal_retry {
             let prepared = previous
@@ -197,6 +209,11 @@ impl ForkCommands {
                 prepared.is_some() && session.support.chats.has_chat(&input.chat_id);
             if !already_created && self.fork.ownership.has_pending(&input.chat_id) {
                 return Err(DomainError::new_ownership_transfer_pending().into());
+            }
+            if let Some(record) = &previous
+                && record.status == CommandLedgerStatus::Accepted
+            {
+                assert_receipt_payload(record, &ledger_input.payload)?;
             }
             let selection = self
                 .validate_fork(
@@ -209,27 +226,28 @@ impl ForkCommands {
                         client_request_id: None,
                     },
                     already_created,
-                    input.thinking_mode,
+                    Some(&options),
                     None,
                 )
                 .await?;
             assert_agent_available(&session.directory, &selection.source)?;
-            let mut attachments = AttachmentSupportInput::from_chat(
-                &selection.source,
-                input.images.as_deref().unwrap_or_default(),
-            );
-            if let Some(model) = input.model.as_deref() {
-                attachments.model = Some(model);
-            }
-            if !input.routing.api_provider_id.is_absent() {
-                attachments.api_provider_id = input.routing.api_provider_id.as_deref();
-            }
-            if !input.routing.model_endpoint_id.is_absent() {
-                attachments.model_endpoint_id = input.routing.model_endpoint_id.as_deref();
-            }
+            let target = already_created
+                .then(|| session.support.chats.get_chat(&input.chat_id))
+                .flatten();
+            let chat = target.as_ref().unwrap_or(&selection.source);
+            session.assert_execution_effort(chat, &options)?;
+            let model = options.model_selection(chat);
             assert_attachments_supported(
                 &CatalogCapabilities::new(session.directory.clone(), session.catalog.clone()),
-                attachments,
+                AttachmentSupportInput {
+                    model: Some(model.model),
+                    api_provider_id: model.api_provider_id,
+                    model_endpoint_id: model.model_endpoint_id,
+                    ..AttachmentSupportInput::from_chat(
+                        chat,
+                        options.images.as_deref().unwrap_or_default(),
+                    )
+                },
             )?;
             preparation = Some(Rc::new(ForkRunPreparation {
                 fork: self.fork.clone(),
@@ -249,18 +267,6 @@ impl ForkCommands {
         {
             session.support.throw_recorded_execution_failure(record)?;
         }
-        let options = RunAgentTurnOptions {
-            images: input.images,
-            permission_mode: input.permission_mode,
-            thinking_mode: input.thinking_mode,
-            agent_settings: input.agent_settings,
-            model: input.model,
-            api_provider_id: input.routing.api_provider_id,
-            model_endpoint_id: input.routing.model_endpoint_id,
-            model_protocol: input.routing.model_protocol,
-            command_type: Some(TurnCommandType::ForkRun),
-            ..Default::default()
-        };
         let accepted = session
             .schedule_accepted_http_run_locked(
                 accepted,
@@ -286,12 +292,12 @@ impl ForkCommands {
         &self,
         input: &ForkChatCommandRequest,
         allow_existing: bool,
-        thinking: Option<ThinkingMode>,
+        turn: Option<&RunAgentTurnOptions>,
         signal: Option<TranscriptReadSignal<'_>>,
     ) -> ExecutionOperationResult<ForkSelection> {
         validate_fork_point(input)?;
         let session = &self.session;
-        let source = source_chat(session, &input.source_chat_id)?;
+        let mut source = source_chat(session, &input.source_chat_id)?;
         let Some(integration) = session
             .directory
             .get(&source.agent_id, source.executor_id.as_deref())
@@ -303,7 +309,7 @@ impl ForkCommands {
             )
             .into());
         };
-        if let Some(thinking) = thinking
+        if let Some(thinking) = turn.and_then(|turn| turn.thinking_mode)
             && !is_thinking_mode_supported(
                 thinking,
                 &integration.descriptor.supported_thinking_modes,
@@ -328,6 +334,13 @@ impl ForkCommands {
                 409,
             )
             .into());
+        }
+        if let Some(turn) = turn {
+            normalize_source_thinking(&session.directory, &mut source)?;
+            let target = allow_existing
+                .then(|| session.support.chats.get_chat(&input.chat_id))
+                .flatten();
+            session.assert_execution_effort(target.as_ref().unwrap_or(&source), turn)?;
         }
         let key = session
             .transcripts

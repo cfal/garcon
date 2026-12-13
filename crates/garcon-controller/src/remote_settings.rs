@@ -27,6 +27,7 @@ use garcon_http::routes::app_settings::{
 use garcon_interface::resources::ExecutorResult;
 use garcon_remote_client::directory::AgentDirectory;
 use garcon_stores::{
+    api_providers::endpoint_resolver::{ApiProviderEndpointResolver, ModelSelectionInput},
     settings::{SettingsFeaturePatch, SettingsStore, sorted_pinned_project_paths},
     telegram_settings_store::TelegramSettingsStore,
 };
@@ -45,6 +46,7 @@ pub(crate) struct WorkspaceSettings {
     pub project_base_path: String,
     pub discovery: Rc<AgentGenerationSource>,
     pub directory: Rc<AgentDirectory>,
+    pub endpoints: Rc<ApiProviderEndpointResolver>,
     pub search: Rc<TranscriptSearchSettingsCoordinator>,
 }
 
@@ -155,6 +157,9 @@ impl AppSettingsHost for WorkspaceSettings {
                 let previous = &saved[key];
                 let unchanged = selection["agentId"].as_str().is_some()
                     && selection["agentId"] == previous["agentId"]
+                    && ["model", "apiProviderId", "modelEndpointId", "modelProtocol"]
+                        .iter()
+                        .all(|key| selection[*key] == previous[*key])
                     && parse_executor_id(&selection["executorId"])
                         == parse_executor_id(&previous["executorId"])
                     && mode == previous.get("thinkingMode").unwrap_or(&json!("none"));
@@ -199,6 +204,17 @@ impl AppSettingsHost for WorkspaceSettings {
                 )
                 .into());
             }
+            garcon_execution::session_settings_service::validate_selection_effort(
+                &self.endpoints,
+                ModelSelectionInput {
+                    executor_id: Some(&resolved.executor_id),
+                    agent_id: Some(agent_id),
+                    model: &resolved.model,
+                    api_provider_id: resolved.api_provider_id.as_deref(),
+                    model_endpoint_id: resolved.model_endpoint_id.as_deref(),
+                },
+                resolved.thinking_mode,
+            )?;
         }
         Ok(())
     }

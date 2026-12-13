@@ -324,34 +324,34 @@ pub async fn repair_private_permissions(
 
 async fn newest_quarantine_path(file_path: &Path) -> io::Result<Option<PathBuf>> {
     let dir = containing_dir(file_path);
-    let prefix = format!("{}{QUARANTINE_INFIX}", file_name_text(file_path));
+    let mut prefix = file_path.file_name().unwrap_or_default().to_os_string();
+    prefix.push(QUARANTINE_INFIX);
+    let prefix = prefix.as_encoded_bytes();
     let mut entries = match fs::read_dir(dir).await {
         Ok(entries) => entries,
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
         Err(error) => return Err(error),
     };
-    let mut newest: Option<String> = None;
+    let mut newest = None;
     while let Some(entry) = entries.next_entry().await? {
-        let entry = entry.file_name().to_string_lossy().into_owned();
-        if entry.starts_with(&prefix)
-            && newest
-                .as_ref()
-                .is_none_or(|prev| prev.encode_utf16().lt(entry.encode_utf16()))
+        let name = entry.file_name();
+        if name.as_encoded_bytes().starts_with(prefix)
+            && newest.as_ref().is_none_or(|prev| prev < &name)
         {
-            newest = Some(entry);
+            newest = Some(name);
         }
     }
     Ok(newest.map(|entry| file_path.with_file_name(entry)))
 }
 
-fn containing_dir(file_path: &Path) -> &Path {
+pub fn containing_dir(file_path: &Path) -> &Path {
     file_path
         .parent()
         .filter(|parent| !parent.as_os_str().is_empty())
         .unwrap_or(Path::new("."))
 }
 
-fn file_name_text(file_path: &Path) -> String {
+pub fn file_name_text(file_path: &Path) -> String {
     file_path
         .file_name()
         .map(|name| name.to_string_lossy().into_owned())

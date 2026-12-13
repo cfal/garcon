@@ -280,6 +280,26 @@ describe('ModelSelectorPopover', () => {
 		expect(screen.getByText('Codex Model 0')).toBeTruthy();
 	});
 
+	it('keeps Persistent when browsing sources without choosing a different model', async () => {
+		const onChange = vi.fn();
+		render(ModelSelectorPopoverHost, {
+			value: { agentId: 'claude', model: 'model-0', thinkingMode: 'persistent' },
+			mode: { agent: 'select', source: 'select', surface: 'settings', effort: 'select' },
+			includeEndpointModel: true,
+			onChange,
+		});
+		const open = () => fireEvent.click(screen.getByRole('button', { description: /Model 0 .* Persistent/ }));
+		await open();
+		await fireEvent.click(await screen.findByRole('button', { name: 'Acme' }));
+		await fireEvent.click(await screen.findByRole('button', { name: 'Claude OAuth' }));
+		await closePopoverByOutsideClick();
+		expect(onChange).not.toHaveBeenCalled();
+		await open();
+		await fireEvent.click(await screen.findByText('Model 1'));
+		await closePopoverByOutsideClick();
+		expect(onChange).toHaveBeenCalledWith(expect.objectContaining({ model: 'model-1', thinkingMode: 'none' }));
+	});
+
 	it('stages a desktop generation model until an effort is selected', async () => {
 		const onChange = vi.fn();
 

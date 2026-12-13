@@ -520,7 +520,8 @@ async fn stop_on_wire(
 fn disk_rows(gate: &Gate<'_>, chat: &str, view: &TranscriptViewId) -> Vec<LedgerRow> {
     let db =
         Connection::open_with_flags(gate.database(chat), OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
-    let mut stmt = db.prepare("SELECT ordinal, kind, at, client_message_id, payload_json FROM transcript_rows WHERE view_id = ? ORDER BY ordinal").unwrap();
+    garcon_ledger::ledger_inspection::attach_tail_rows(&db).unwrap();
+    let mut stmt = db.prepare("SELECT ordinal, kind, at, client_message_id, payload_json FROM ledger_rows WHERE view_id = ? ORDER BY ordinal").unwrap();
     let rows: Vec<_> = stmt
         .query_map([view.as_str()], |row| {
             Ok(StoredLedgerRow {
@@ -566,7 +567,7 @@ fn check_stopped_row(rows: &[LedgerRow], wire_ordinal: u64) {
 }
 
 #[tokio::test]
-#[ignore = "requires the matching callback worker test executable and exclusive recorder"]
+#[ignore = "requires the matching callback worker test executable"]
 async fn held_remote_callbacks_keep_the_two_bound_terminals_in_both_directions() {
     let executable =
         std::env::var_os(PEER_EXE).expect("set the Cargo-selected callback peer executable");

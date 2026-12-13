@@ -20,7 +20,6 @@ use garcon_js::{InvalidTimeValue, json::to_js_string};
 use serde_json::Value;
 
 use crate::{
-    chat_board_error::ChatBoardDomainError,
     domain_error::{DomainError, TranscriptHistoryUnavailableError},
     executor_disconnect::ExecutorSessionLostError,
     http_body::MalformedJsonError,
@@ -136,7 +135,6 @@ pub fn error_metadata<'a>(error: &'a (dyn Error + 'static)) -> ErrorMetadata<'a>
         DomainError,
         TicketDomainError,
         TranscriptHistoryUnavailableError,
-        ChatBoardDomainError,
         ExecutorSessionLostError,
         LockHeldError,
         WorkspaceInUseError,
@@ -353,6 +351,39 @@ mod tests {
         assert_eq!(error_metadata(&forwarded).code, Some("FIXTURE_CODE"));
         assert_eq!(forwarded.to_string(), "fixture failure");
         assert!(forwarded.source().unwrap().is::<NamedError>());
+    }
+
+    #[test]
+    fn sharing_and_re_sharing_keep_typed_call_and_discovery_diagnostics() {
+        use garcon_interface::errors::AgentDeliveryOutcome;
+
+        let call = AgentCallError::new(AgentDeliveryOutcome::Unknown, "Synthetic call failure");
+        let discovery = ModelDiscoveryUnavailableError::new("Synthetic discovery timeout", vec![])
+            .with_diagnostic("TimeoutError", "DISCOVERY_TIMEOUT");
+        let cases: [(Box<dyn Error>, &str, &str, bool); 2] = [
+            (Box::new(call), "AgentCallError", "OUTCOME_UNKNOWN", false),
+            (
+                Box::new(discovery),
+                "TimeoutError",
+                "DISCOVERY_TIMEOUT",
+                true,
+            ),
+        ];
+        for (error, name, code, timed_out) in cases {
+            let message = error.to_string();
+            let is_call = error.as_ref().is::<AgentCallError>();
+            let shared = share_error(error);
+            let forwarded = share_error(Box::new(shared.clone()));
+            for wrapped in [&shared, &forwarded] {
+                let metadata = error_metadata(wrapped);
+                assert_eq!((metadata.name, metadata.code), (name, Some(code)));
+                assert_eq!(wrapped.to_string(), message);
+                assert_eq!(is_timeout_error(wrapped), timed_out);
+                let source = wrapped.source().unwrap();
+                assert_eq!(source.is::<AgentCallError>(), is_call);
+                assert_eq!(source.is::<ModelDiscoveryUnavailableError>(), !is_call);
+            }
+        }
     }
 
     #[test]

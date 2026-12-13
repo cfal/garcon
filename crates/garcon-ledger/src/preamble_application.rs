@@ -4,13 +4,17 @@ use garcon_contract::{
     template_tokens::runtime_template_values,
 };
 use garcon_js::{InvalidTimeValue, parse_iso_timestamp};
-use rusqlite::{Connection, OptionalExtension, params};
+use rusqlite::{OptionalExtension, params};
 
 use crate::{
+    codec::decode_stored_ledger_row,
+    connection_entry::LedgerDatabase,
     contracts::{
         LedgerNoticeDetail, LedgerRowData, LedgerRowDraft, LedgerUserInputDetail, TranscriptViewId,
     },
+    directories::LedgerFormat,
     errors::LedgerCodecError,
+    ledger_v4::{corrupt_storage, lookup_row, preamble_boundary_key, preamble_boundary_ordinal},
     sqlite_operations::{LedgerResult, as_error, bind_ordinal},
 };
 
@@ -22,26 +26,34 @@ pub(crate) struct PreparedPreambleInput {
 }
 
 pub(crate) fn has_preamble_boundary_proof(
-    db: &Connection,
+    database: LedgerDatabase<'_>,
     view_id: &TranscriptViewId,
     boundary: &PendingPreambleBoundary,
 ) -> LedgerResult<bool> {
-    let (kind, epoch) = match boundary {
-        PendingPreambleBoundary::NewChat { ownership_epoch } => ("new-chat", ownership_epoch),
-        PendingPreambleBoundary::Fork { ownership_epoch } => ("fork", ownership_epoch),
-        PendingPreambleBoundary::Continuation { ownership_epoch } => {
-            ("continuation", ownership_epoch)
-        }
-        PendingPreambleBoundary::AgentSwitch { ownership_epoch } => {
-            ("agent-switch", ownership_epoch)
-        }
-        PendingPreambleBoundary::SelectionChange {
-            ownership_epoch,
-            selection_revision,
-        } => {
-            let found = db
-                .prepare_cached(
-                    "
+    let db = database.db;
+    let key = preamble_boundary_key(boundary);
+    if database.format == LedgerFormat::V4 {
+        let Some(row) = lookup_row(db, view_id.as_str(), |seq| {
+            preamble_boundary_ordinal(db, seq, key)
+        })?
+        else {
+            return Ok(false);
+        };
+        return match decode_stored_ledger_row(&row)?.data {
+            LedgerRowData::UserInput { detail }
+                if detail.preamble_boundary.as_ref() == Some(boundary) =>
+            {
+                Ok(true)
+            }
+            _ => Err(corrupt_storage(
+                "Transcript preamble proof does not match its input",
+            )),
+        };
+    }
+    if let Some(selection_revision) = key.selection_revision {
+        let found = db
+            .prepare_cached(
+                "
       SELECT 1 AS found
       FROM transcript_rows
       WHERE view_id = ? AND kind = 'user-input'
@@ -50,22 +62,21 @@ pub(crate) fn has_preamble_boundary_proof(
         AND json_extract(payload_json, '$.value.preambleBoundary.selectionRevision') = ?
       LIMIT 1
     ",
-                )
-                .map_err(as_error)?
-                .query_row(
-                    params![
-                        view_id.as_str(),
-                        "selection-change",
-                        ownership_epoch,
-                        bind_ordinal(*selection_revision)
-                    ],
-                    |row| row.get::<_, i64>(0),
-                )
-                .optional()
-                .map_err(as_error)?;
-            return Ok(found.is_some());
-        }
-    };
+            )
+            .map_err(as_error)?
+            .query_row(
+                params![
+                    view_id.as_str(),
+                    key.kind,
+                    key.ownership_epoch,
+                    bind_ordinal(selection_revision)
+                ],
+                |row| row.get::<_, i64>(0),
+            )
+            .optional()
+            .map_err(as_error)?;
+        return Ok(found.is_some());
+    }
     let found = db
         .prepare_cached(
             "
@@ -78,9 +89,10 @@ pub(crate) fn has_preamble_boundary_proof(
   ",
         )
         .map_err(as_error)?
-        .query_row(params![view_id.as_str(), kind, epoch], |row| {
-            row.get::<_, i64>(0)
-        })
+        .query_row(
+            params![view_id.as_str(), key.kind, key.ownership_epoch],
+            |row| row.get::<_, i64>(0),
+        )
         .optional()
         .map_err(as_error)?;
     Ok(found.is_some())

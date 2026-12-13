@@ -1,3 +1,4 @@
+pub mod browser;
 pub mod connection_options;
 pub mod executor;
 pub mod executor_path;
@@ -40,6 +41,10 @@ use serde_json::json;
 
 use crate::{
     args::{
+        browser::{
+            BROWSER_BOOLEAN_OPTIONS, BROWSER_STRING_OPTIONS, BrowserCliCommand,
+            parse_browser_cli_command,
+        },
         connection_options::CliConnectionOptions,
         executor::{EXECUTOR_STRING_OPTIONS, ExecutorCliCommand, parse_executor_cli_command},
         parse_options::{OptionSpec, OptionToken, OptionType, ParsedOptions, parse_options},
@@ -77,6 +82,7 @@ pub enum Command {
     Version,
     Schedule(ScheduleCliCommand),
     Executor(ExecutorCliCommand),
+    Browser(BrowserCliCommand),
     Ticket(TicketCliCommand),
     List(ListCliCommand),
     Chats(ChatsCliCommand),
@@ -170,11 +176,13 @@ fn specs() -> Vec<OptionSpec> {
             STRINGS
                 .iter()
                 .chain(EXECUTOR_STRING_OPTIONS)
+                .chain(BROWSER_STRING_OPTIONS)
                 .map(|&name| OptionSpec::new(name, OptionType::String)),
         )
         .chain(
             BOOLEANS
                 .iter()
+                .chain(BROWSER_BOOLEAN_OPTIONS)
                 .map(|&name| OptionSpec::new(name, OptionType::Boolean)),
         )
         .chain(
@@ -275,6 +283,7 @@ pub fn parse_cli_args(
             cwd,
         )?),
         "ticket" => Command::Ticket(parse_ticket_cli_command(&parsed, connection.clone(), cwd)?),
+        "browser" => Command::Browser(parse_browser_cli_command(&parsed, connection.clone(), cwd)?),
         "list" => parse_list(
             &parsed,
             connection.clone(),

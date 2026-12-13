@@ -978,7 +978,7 @@ struct FaultingWriter(Cell<Option<WriteFault>>);
 impl ScheduledPromptWriter for FaultingWriter {
     async fn write(
         &self,
-        path: &str,
+        path: &std::path::Path,
         file: &ScheduledPromptsFile,
     ) -> std::result::Result<(), ScheduledPromptWriteError> {
         let fault = self.0.get();

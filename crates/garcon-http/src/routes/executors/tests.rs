@@ -108,6 +108,12 @@ impl ExecutionRuntimeApi for OfflineLocal {
     ) -> ExecutorResult<Rc<dyn ExecutionTerminalService>> {
         panic!("executor management does not use terminals")
     }
+    async fn get_browser_service(
+        &self,
+        _: Option<ExecutorCallOptions>,
+    ) -> ExecutorResult<Rc<dyn garcon_interface::browser::ExecutionBrowserService>> {
+        Err("unexpected browser service request".into())
+    }
 
     fn on_availability_changed(&self, _: Rc<dyn Fn(ExecutorAvailability)>) -> Box<dyn Fn()> {
         Box::new(|| {})

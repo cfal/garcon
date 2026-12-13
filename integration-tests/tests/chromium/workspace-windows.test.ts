@@ -1322,10 +1322,11 @@ describe('Chromium workspace windows', () => {
         );
       }, windowId);
       await addControls.locator('[data-workspace-window-add-trigger]').click();
-      const retainedActionId = 'new-terminal';
-      const retainedMenuAction = menu.locator(
-        `[data-workspace-window-add-action="${retainedActionId}"]`,
+      const retainedMenuAction = menu.locator('[role="menuitem"]:not([data-disabled])').last();
+      const retainedActionId = await retainedMenuAction.getAttribute(
+        'data-workspace-window-add-action',
       );
+      if (!retainedActionId) throw new Error('Overflow action has no stable identity.');
       await retainedMenuAction.hover({ position: { x: 2, y: 10 } });
       await menu.press('End');
       expect(

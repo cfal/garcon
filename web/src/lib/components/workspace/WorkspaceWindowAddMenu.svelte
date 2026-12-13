@@ -3,6 +3,7 @@
 	import GitHubIcon from '$lib/components/icons/GitHubIcon.svelte';
 	import GitGraph from '@lucide/svelte/icons/git-graph';
 	import type { Component } from 'svelte';
+	import { shouldChooseServiceHost } from '$lib/executors/executor-service-hosts.js';
 	import Plus from '@lucide/svelte/icons/plus';
 	import {
 		DropdownMenu,
@@ -15,9 +16,16 @@
 		DropdownMenuSubContent,
 		DropdownMenuSubTrigger,
 	} from '$lib/components/ui/dropdown-menu';
-	import { getNotifications, getTerminalRegistry, getWorkspaceCoordinator } from '$lib/context';
+	import Globe from '@lucide/svelte/icons/globe';
+	import {
+		getBrowserTabs,
+		getNotifications,
+		getTerminalRegistry,
+		getWorkspaceCoordinator,
+	} from '$lib/context';
 	import {
 		PORTABLE_SINGLETON_KINDS,
+		browserSurfaceId,
 		singletonSurfaceId,
 		terminalSurfaceId,
 		type PortableSingletonKind,
@@ -34,6 +42,9 @@
 	} from './workspace-window-chrome.js';
 	import * as m from '$lib/paraglide/messages.js';
 	import TerminalCreateAction from '$lib/components/terminal/TerminalCreateAction.svelte';
+	import ExecutorHostCreateAction from '$lib/components/executors/ExecutorHostCreateAction.svelte';
+	import BrowserTabMenuItems from './BrowserTabMenuItems.svelte';
+	import type { BrowserTabRef } from '$lib/browser/tabs/browser-tab-reference.js';
 
 	let {
 		windowId,
@@ -54,6 +65,7 @@
 		readonly onclick: () => void;
 	}
 	type TerminalAddAction = { readonly id: 'new-terminal'; readonly kind: 'terminal' };
+	type BrowserAddAction = { readonly id: 'new-browser-tab'; readonly kind: 'browser' };
 	type ViewGroupId = 'git-views' | 'chat-views' | 'github-views';
 	interface ViewGroup {
 		readonly id: ViewGroupId;
@@ -68,7 +80,8 @@
 		readonly icon: Component<{ size?: number }>;
 		readonly actions: readonly WorkspaceWindowAddCommand[];
 	}
-	type WorkspaceWindowAddAction = WorkspaceWindowAddCommand | TerminalAddAction | ViewGroupAction;
+	type WorkspaceWindowAddAction =
+		WorkspaceWindowAddCommand | TerminalAddAction | BrowserAddAction | ViewGroupAction;
 	const ADD_VIEWS: readonly (PortableSingletonKind | ViewGroup)[] = [
 		{
 			id: 'git-views',
@@ -98,9 +111,25 @@
 
 	const workspace = getWorkspaceCoordinator();
 	const terminals = getTerminalRegistry();
+	const browserTabs = getBrowserTabs();
 	const notifications = getNotifications();
 	let creatingTerminal = $state(false);
 	let menuChoosesTerminalHost = $state(false);
+	let creatingBrowserTab = $state(false);
+	let menuChoosesBrowserHost = $state(false);
+	const browserCreationExecutorId = $derived(workspace.browserCreationExecutorId);
+	const browserCreateLabels = $derived({
+		create: m.browser_new_tab(),
+		creating: m.browser_creating_tab(),
+		limitReached: m.browser_tab_limit_reached(),
+		unavailable: m.browser_host_unavailable_short(),
+	});
+	const unplacedBrowserTabs = $derived(
+		browserTabs.orderedTabs.filter(
+			(entry) => !workspace.layout.surface(browserSurfaceId(entry.ref)),
+		),
+	);
+	const hasUnplacedBrowserTabs = $derived(unplacedBrowserTabs.length > 0);
 	const creationExecutorId = $derived(workspace.terminalCreationExecutorIdFor(windowId));
 	const unplacedTerminalSessions = $derived(
 		terminals.orderedSessions.filter(
@@ -143,6 +172,7 @@
 			});
 		}
 		actions.push({ id: 'new-terminal', kind: 'terminal' });
+		if (browserTabs.hosts.length > 0) actions.push({ id: 'new-browser-tab', kind: 'browser' });
 		return actions;
 	});
 	const hasUnplacedTerminalSessions = $derived(unplacedTerminalSessions.length > 0);
@@ -156,8 +186,8 @@
 		get actionIds() {
 			return eligibleActions.map((action) => action.id);
 		},
-		get hasUnplacedTerminalSessions() {
-			return hasUnplacedTerminalSessions;
+		get hasUnplacedResources() {
+			return hasUnplacedTerminalSessions || hasUnplacedBrowserTabs;
 		},
 		get controlWidthPx() {
 			return titlebarMetrics.controlSizePx;
@@ -208,12 +238,53 @@
 	}
 
 	function captureTerminalMenu(open: boolean): void {
-		if (open) menuChoosesTerminalHost = terminals.hasRemoteHosts;
+		if (open) menuChoosesTerminalHost = shouldChooseServiceHost(terminals, creationExecutorId);
+	}
+
+	function captureBrowserMenu(open: boolean): void {
+		if (open)
+			menuChoosesBrowserHost = shouldChooseServiceHost(browserTabs, browserCreationExecutorId);
+	}
+
+	function captureOverflowMenu(open: boolean): void {
+		captureTerminalMenu(open);
+		captureBrowserMenu(open);
+	}
+
+	async function createBrowserTab(executorId?: string): Promise<void> {
+		if (creatingBrowserTab) return;
+		creatingBrowserTab = true;
+		try {
+			await workspace.createBrowserTab(executorId ?? browserCreationExecutorId, windowId);
+		} catch (error) {
+			notifications.error(error instanceof Error ? error.message : m.browser_open_failed());
+		} finally {
+			creatingBrowserTab = false;
+		}
+	}
+
+	function openBrowserTab(tab: BrowserTabRef): void {
+		void workspace.openBrowserTab(tab, windowId).catch(notifyFailure);
 	}
 </script>
 
-{#snippet addActionMenuItem(action: WorkspaceWindowAddCommand | TerminalAddAction, group?: string)}
-	{#if action.kind === 'terminal'}
+{#snippet addActionMenuItem(
+	action: WorkspaceWindowAddCommand | TerminalAddAction | BrowserAddAction,
+	group?: string,
+)}
+	{#if action.kind === 'browser'}
+		<ExecutorHostCreateAction
+			choices={browserTabs}
+			labels={browserCreateLabels}
+			actionId={action.id}
+			hostIcon={Globe}
+			mode="menu"
+			menuChoosesHost={menuChoosesBrowserHost}
+			busy={creatingBrowserTab}
+			defaultExecutorId={browserCreationExecutorId}
+			oncreate={(executorId) => void createBrowserTab(executorId)}
+		/>
+	{:else if action.kind === 'terminal'}
 		<TerminalCreateAction
 			{terminals}
 			mode="menu"
@@ -250,6 +321,10 @@
 			{terminals.displayName(session.metadata)}
 		</DropdownMenuItem>
 	{/each}
+{/snippet}
+
+{#snippet unplacedBrowserMenuItems()}
+	<BrowserTabMenuItems entries={unplacedBrowserTabs} onopen={openBrowserTab} />
 {/snippet}
 
 <div
@@ -311,6 +386,46 @@
 					{@render unplacedTerminalMenuItems()}
 				</DropdownMenuContent>
 			</WorkspaceWindowMenuRoot>
+		{:else if action.kind === 'browser' && hasUnplacedBrowserTabs}
+			<WorkspaceWindowMenuRoot root={DropdownMenu} onOpenChange={captureBrowserMenu}>
+				{#snippet trigger()}
+					<DropdownMenuTrigger
+						class={ADD_ACTION_CONTROL_CLASS}
+						style={addControlStyle()}
+						aria-label={m.browser_tab_actions()}
+						title={m.browser_tab_actions()}
+						data-workspace-window-add-action={action.id}
+						data-workspace-window-add-browser-trigger={windowId}
+					>
+						<WorkspaceSurfaceIcon kind="browser" size={titlebarMetrics.iconSizePx} />
+					</DropdownMenuTrigger>
+				{/snippet}
+				<DropdownMenuContent
+					align="end"
+					class="w-72"
+					data-workspace-window-add-menu={windowId}
+					data-workspace-window-add-browser-menu={windowId}
+					getFocusReturnTarget={() => menuState.focusReturnTarget(action.id)}
+					onCloseAutoFocus={(event) => menuState.handleCloseAutoFocus(event)}
+				>
+					{@render addActionMenuItem(action)}
+					<DropdownMenuSeparator />
+					{@render unplacedBrowserMenuItems()}
+				</DropdownMenuContent>
+			</WorkspaceWindowMenuRoot>
+		{:else if action.kind === 'browser'}
+			<ExecutorHostCreateAction
+				choices={browserTabs}
+				labels={browserCreateLabels}
+				actionId={action.id}
+				hostIcon={Globe}
+				{windowId}
+				busy={creatingBrowserTab}
+				defaultExecutorId={browserCreationExecutorId}
+				controlClass={ADD_ACTION_CONTROL_CLASS}
+				controlStyle={addControlStyle()}
+				oncreate={(executorId) => void createBrowserTab(executorId)}
+			/>
 		{:else if action.kind === 'terminal'}
 			<TerminalCreateAction
 				{terminals}
@@ -340,7 +455,7 @@
 		<WorkspaceWindowMenuRoot
 			root={DropdownMenu}
 			bind:open={menuState.overflowMenuOpen}
-			onOpenChange={captureTerminalMenu}
+			onOpenChange={captureOverflowMenu}
 		>
 			{#snippet trigger()}
 				<DropdownMenuTrigger
@@ -384,6 +499,10 @@
 				{#if hasUnplacedTerminalSessions}
 					<DropdownMenuSeparator />
 					{@render unplacedTerminalMenuItems()}
+				{/if}
+				{#if hasUnplacedBrowserTabs}
+					<DropdownMenuSeparator />
+					{@render unplacedBrowserMenuItems()}
 				{/if}
 			</DropdownMenuContent>
 		</WorkspaceWindowMenuRoot>

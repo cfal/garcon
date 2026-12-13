@@ -6,11 +6,14 @@ use rusqlite::{Connection, Row, ffi};
 
 use crate::{
     codec::StoredLedgerRow,
+    connection_entry::LedgerDatabase,
+    directories::LedgerFormat,
+    ledger_v4::ViewRows,
     write_timings::{LedgerWriteTimings, WritePhase},
 };
 
 mod result_code_names;
-use result_code_names::sqlite_code_name;
+pub(crate) use result_code_names::sqlite_code_name;
 
 pub type LedgerResult<T> = Result<T, Box<dyn Error>>;
 
@@ -23,8 +26,17 @@ pub fn bind_ordinal(ordinal: u64) -> rusqlite::types::Value {
     }
 }
 
-pub fn next_ordinal(db: &Connection, view_id: &str) -> LedgerResult<u64> {
-    run_query(db, |db| {
+pub fn next_ordinal(database: LedgerDatabase<'_>, view_id: &str) -> LedgerResult<u64> {
+    if database.format == LedgerFormat::V4 {
+        let last = run_query(database.db, |db| -> LedgerResult<u64> {
+            match ViewRows::open(db, view_id)? {
+                Some(rows) => rows.last_ordinal(),
+                None => Ok(0),
+            }
+        })?;
+        return Ok(last + 1);
+    }
+    run_query(database.db, |db| {
         db.prepare_cached(
             "
       SELECT max(ordinal) AS maximum FROM transcript_rows WHERE view_id = ?
@@ -180,12 +192,25 @@ pub fn as_error(error: impl Into<Box<dyn Error>>) -> Box<dyn Error> {
     }
 }
 
+pub(crate) fn is_structural_sqlite_error(error: &rusqlite::Error) -> bool {
+    matches!(
+        error.sqlite_error_code(),
+        Some(rusqlite::ErrorCode::DatabaseCorrupt | rusqlite::ErrorCode::NotADatabase)
+    )
+}
+
 #[derive(Debug, Clone)]
 pub struct SqliteError(Rc<rusqlite::Error>);
 
 impl SqliteError {
     pub fn new(error: rusqlite::Error) -> Self {
         Self(Rc::new(error))
+    }
+
+    pub(crate) fn needs_rollback(&self) -> bool {
+        self.0
+            .sqlite_error()
+            .is_some_and(|error| error.extended_code == ffi::SQLITE_READONLY_ROLLBACK)
     }
 }
 
@@ -212,18 +237,21 @@ impl Error for SqliteError {
 
 impl DiagnosticError for SqliteError {
     fn diagnostic_metadata(&self) -> ErrorMetadata<'_> {
-        let code = match self.0.as_ref() {
-            rusqlite::Error::SqlInputError { error, .. }
-            | rusqlite::Error::SqliteFailure(error, _) => Some(error.extended_code),
-            _ => None,
-        };
-        ErrorMetadata {
-            name: if code.is_some() {
-                "SQLiteError"
-            } else {
-                "Error"
-            },
-            code: code.and_then(sqlite_code_name),
+        sqlite_error_metadata(&self.0)
+    }
+}
+
+pub(crate) fn sqlite_error_metadata(error: &rusqlite::Error) -> ErrorMetadata<'static> {
+    match error {
+        rusqlite::Error::SqlInputError { error, .. } | rusqlite::Error::SqliteFailure(error, _) => {
+            ErrorMetadata {
+                name: "SQLiteError",
+                code: sqlite_code_name(error.extended_code),
+            }
         }
+        _ => ErrorMetadata {
+            name: "Error",
+            code: None,
+        },
     }
 }

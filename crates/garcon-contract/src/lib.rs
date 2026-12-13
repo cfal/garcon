@@ -13,6 +13,7 @@ pub mod async_user_questions;
 pub mod attachments;
 pub mod auth;
 pub mod base_path;
+pub mod browser;
 pub mod chat_activity;
 pub mod chat_boards;
 pub mod chat_canvas;

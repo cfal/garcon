@@ -14,7 +14,8 @@ export type ComposerModeIconId =
 	| 'thinking-high'
 	| 'thinking-xhigh'
 	| 'thinking-max'
-	| 'thinking-ultra';
+	| 'thinking-ultra'
+	| 'thinking-persistent';
 
 export interface ComposerMenuOption<T extends string = string> {
 	value: T;
@@ -102,6 +103,10 @@ const THINKING_ICON_METADATA: Record<
 	ultra: {
 		iconId: 'thinking-ultra',
 		toneClass: 'bg-destructive/40 text-foreground border-destructive/60 hover:bg-destructive/50',
+	},
+	persistent: {
+		iconId: 'thinking-persistent',
+		toneClass: 'bg-status-warning text-status-warning-foreground border-status-warning-border hover:bg-status-warning/90',
 	},
 };
 

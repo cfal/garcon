@@ -20,7 +20,10 @@ use tokio::{
 };
 
 use super::*;
-use crate::connection_setup::{OpenObserver, ShippingObserver};
+use crate::{
+    connection_setup::{OpenObserver, ShippingObserver},
+    errors::transcript_failure_metadata,
+};
 
 const CHAT: &str = "synthetic-chat";
 const WAIT: Duration = Duration::from_secs(10);
@@ -64,7 +67,7 @@ impl Probes {
 }
 
 impl OpenObserver for OpenProbes {
-    fn around_journal_mode(
+    fn around_open_io(
         &mut self,
         db: &rusqlite::Connection,
         run: impl FnOnce() -> rusqlite::Result<()>,
@@ -72,7 +75,7 @@ impl OpenObserver for OpenProbes {
         if let Some(gate) = self.gate.take() {
             gate.hold();
         }
-        self.shipping.around_journal_mode(db, run)
+        self.shipping.around_open_io(db, run)
     }
 
     fn slow_open(&mut self, line: &str) {
@@ -377,7 +380,7 @@ async fn assert_drains_retained_again(opener: &LedgerOpener, first: &[RetainedCo
 }
 
 fn ledger_path(root: &Path, chat_id: &str) -> PathBuf {
-    root.join(chat_id).join("ledger.sqlite")
+    root.join(chat_id).join("ledger-v4.sqlite")
 }
 
 #[cfg(target_os = "linux")]
@@ -601,6 +604,12 @@ fn a_transient_stat_failure_is_a_typed_probe_failure_that_creates_nothing() {
             ),
             "{result:?}"
         );
+        if let FlightResult::ProbeFailed(failure) = &result {
+            let source = std::error::Error::source(failure).unwrap();
+            let expected = garcon_base::errors::error_metadata(source);
+            let actual = transcript_failure_metadata(failure);
+            assert_eq!((actual.name, actual.code), (expected.name, expected.code));
+        }
         assert_eq!(installer.kinds().len(), 1);
         assert!(root.path().join(CHAT).is_file());
 
@@ -1074,7 +1083,6 @@ fn a_close_settles_only_after_the_ledger_files_are_released() {
 
 #[cfg(feature = "test-support")]
 #[test]
-#[ignore = "runs alone with the shared serving recorder"]
 fn cold_open_inverse_selects_only_the_armed_ledger() {
     use crate::{
         storage_gate::{InlineIoKind, IoKind},
@@ -1163,7 +1171,6 @@ fn cold_open_inverse_selects_only_the_armed_ledger() {
 
 #[cfg(feature = "test-support")]
 #[test]
-#[ignore = "runs alone with the shared serving recorder"]
 fn physical_close_only_plant_leaves_passive_off_loop() {
     use crate::storage_gate::{InlineIoKind, IoKind, hold_io_for_test, hold_io_on_loop_for_test};
     use rusqlite::hooks::{AuthAction, AuthContext, Authorization};

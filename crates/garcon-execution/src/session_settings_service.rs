@@ -21,6 +21,7 @@ use garcon_contract::{
     chat_modes::{PermissionMode, ThinkingMode},
     error_codes::ErrorCode,
     execution_defaults::{is_thinking_mode_supported, normalize_supported_thinking_mode},
+    models::validate_model_effort,
 };
 use garcon_interface::{
     execution::{
@@ -31,8 +32,8 @@ use garcon_interface::{
     services::{AgentEndpoints, AgentSettings},
 };
 use garcon_stores::api_providers::endpoint_resolver::{
-    ApiProviderEndpointResolver, ModelSelectionInput, PreviousModelSelectionInput,
-    ResolvedModelSelection, assert_same_api_provider_boundary,
+    ApiProviderEndpointResolver, ModelSelectionError, ModelSelectionInput,
+    PreviousModelSelectionInput, ResolvedModelSelection, assert_same_api_provider_boundary,
 };
 use serde_json::Value;
 use tokio::sync::oneshot;
@@ -60,6 +61,28 @@ pub struct AgentConfigurationInput {
     pub permission_mode: PermissionMode,
     pub thinking_mode: ThinkingMode,
     pub agent_settings: AgentSettingsEnvelope,
+}
+
+pub fn validate_selection_effort(
+    resolver: &ApiProviderEndpointResolver,
+    input: ModelSelectionInput<'_>,
+    mode: ThinkingMode,
+) -> ExecutionOperationResult<()> {
+    if mode != ThinkingMode::Persistent {
+        return Ok(());
+    }
+    let invalid = |message: String| -> Box<dyn Error> {
+        DomainError::new(ErrorCode::VALIDATION_FAILED, message, 422, false).into()
+    };
+    let selection = resolver.resolve_selection(input).map_err(|error| {
+        let error: Box<dyn Error> = error.into();
+        if error.is::<ModelSelectionError>() {
+            invalid(error.to_string())
+        } else {
+            error
+        }
+    })?;
+    validate_model_effort(&selection.model, mode).map_err(|message| invalid(message.into()))
 }
 
 pub trait SettingsEndpointResolver {

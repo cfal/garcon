@@ -12,7 +12,7 @@ use garcon_contract::{
     error_codes::ErrorCode,
     ws_requests::AgentCommandImage,
 };
-use garcon_js::trim;
+use garcon_js::{json::Opaque, trim};
 use garcon_ledger::{
     contracts::{LedgerRow, LedgerRowData, TranscriptView, TranscriptViewId},
     store::TranscriptLedgerStore,
@@ -21,7 +21,9 @@ use garcon_ledger::{
 use tokio_util::task::TaskTracker;
 
 use crate::{
-    command_ledger::{CommandLedgerRecord, CommandLedgerStatus, LedgerAcceptResult},
+    command_ledger::{
+        CommandLedgerRecord, CommandLedgerStatus, LedgerAcceptResult, command_payload_hash,
+    },
     command_validation_error::CommandValidationError,
     types::ExecutionOperationResult,
 };
@@ -332,6 +334,16 @@ pub(crate) fn idempotency_conflict() -> CommandValidationError {
         "clientRequestId was reused with different payload",
         409,
     )
+}
+
+pub(crate) fn assert_receipt_payload(
+    record: &CommandLedgerRecord,
+    payload: &Opaque,
+) -> Result<(), CommandValidationError> {
+    if record.payload_hash != command_payload_hash(payload) {
+        return Err(idempotency_conflict());
+    }
+    Ok(())
 }
 
 pub(crate) fn accepted_record(

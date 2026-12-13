@@ -8,6 +8,9 @@
 		() => import('$lib/components/terminal/TerminalLauncherSurface.svelte'),
 	);
 	const fileRenderer = lazyRenderer(() => import('$lib/components/files/FileSurface.svelte'));
+	const browserRenderer = lazyRenderer(
+		() => import('$lib/components/browser/BrowserSurface.svelte'),
+	);
 	const filesRenderer = lazyRenderer(() => import('$lib/components/files/FilesPanel.svelte'));
 	const gitWorkbenchRenderer = lazyRenderer(
 		() => import('$lib/components/git/GitWorkbenchPanel.svelte'),
@@ -126,6 +129,14 @@
 				</div>
 			</div>
 		{/if}
+	{:else if surface.type === 'browser'}
+		{#await browserRenderer()}
+			{#if visible}<div class="grid h-full place-items-center text-sm text-muted-foreground">
+					{m.browser_loading_view()}
+				</div>{/if}
+		{:then BrowserSurface}
+			<BrowserSurface tab={surface} {presentation} {visible} />
+		{/await}
 	{:else if surface.type === 'singleton' && surface.kind === 'files'}
 		{#await filesRenderer()}
 			{@const controller = singletonSurfaces.files()}

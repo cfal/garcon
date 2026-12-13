@@ -15,6 +15,7 @@ use garcon_chats::{registry_contracts::ChatRegistryEntry, store::ChatRegistryPat
 use garcon_contract::{
     agent_execution::AgentEndpointSelection,
     agent_integration::{AgentSettingDescriptor, AgentSettingsEnvelope},
+    api_providers::ApiProtocol,
     chat_modes::{PermissionMode, ThinkingMode},
     error_codes::ErrorCode,
     preambles::ChatPreambleSelection,
@@ -29,6 +30,7 @@ use garcon_execution::{
         AgentConfigurationInput, AgentSessionSettingsService, AgentSessionSettingsServiceOptions,
         SettingsChatRegistry, SettingsControlOperation, SettingsEndpointResolver,
         SettingsExecutionPort, SettingsIntegration, SettingsIntegrationDirectory,
+        validate_selection_effort,
     },
     session_types::AgentSessionSettingsPatch,
     types::{ExecutionOperationResult, LocalExecutionFuture, TranscriptSnapshotReservation},
@@ -41,9 +43,15 @@ use garcon_interface::{
     resources::{ExecutorCallOptions, ExecutorResult},
     services::AgentSettings,
 };
-use garcon_js::{OptionalNullable, json::Opaque};
-use garcon_stores::api_providers::endpoint_resolver::{
-    ModelSelectionInput, PreviousModelSelectionInput, ResolvedModelSelection,
+use garcon_js::{OptionalNullable, SystemClock, json::Opaque};
+use garcon_stores::api_providers::{
+    access::ApiProviderAccess,
+    assignments::ApiProviderAssignmentStore,
+    endpoint_resolver::{
+        ApiProviderEndpointResolver, ModelSelectionInput, PreviousModelSelectionInput,
+        ResolvedModelSelection,
+    },
+    store::ApiProviderStore,
 };
 use indexmap::IndexMap;
 use serde_json::{Value, json};
@@ -258,6 +266,64 @@ impl SettingsIntegrationDirectory for Directory {
                 .then(|| host.clone() as Rc<dyn AgentSessionConfigurationUpdates>),
             settings: Rc::new(Settings),
         })
+    }
+}
+
+#[tokio::test]
+async fn persistent_requires_an_exact_model_after_resolving_the_selected_endpoint() {
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().to_str().unwrap();
+    tokio::fs::write(root.path().join("api-providers.json"), json!({
+        "version":2,"legacyProviderIds":[],"apiProviders":[{
+            "id":"profile","revision":1,"label":"Synthetic provider","endpoints":[{
+                "id":"route","protocol":"openai-compatible","baseUrl":"https://provider.example.invalid/v1",
+                "defaultModel":"gpt-6.3-astra","models":[
+                    {"value":"gpt-6.3-astra","label":"Astra"},
+                    {"value":"other:gpt-6.3-astra","label":"Literal model"}
+                ],
+            }],
+        }],
+    }).to_string()).await.unwrap();
+    tokio::fs::write(
+        root.path().join("api-provider-assignments.json"),
+        r#"{"version":1,"revision":1,"assignments":{"local":["profile"]}}"#,
+    )
+    .await
+    .unwrap();
+    let resolver = ApiProviderEndpointResolver::new(
+        ApiProviderAccess::new(
+            ApiProviderStore::open(path, Rc::new(SystemClock))
+                .await
+                .unwrap(),
+            ApiProviderAssignmentStore::open(path).await.unwrap(),
+            Rc::new(|executor| executor == "local"),
+        ),
+        Rc::new(|_, _| vec![ApiProtocol::OpenAiCompatible]),
+    );
+    for (model, endpoint, allowed) in [
+        ("gpt-6.3-astra", None, true),
+        ("route:gpt-6.3-astra", Some("route"), true),
+        ("other:gpt-6.3-astra", None, false),
+        ("other:gpt-6.3-astra", Some("route"), false),
+        ("route:other:gpt-6.3-astra", Some("route"), false),
+    ] {
+        let result = validate_selection_effort(
+            &resolver,
+            ModelSelectionInput {
+                executor_id: None,
+                agent_id: Some("codex"),
+                model,
+                api_provider_id: endpoint.map(|_| "profile"),
+                model_endpoint_id: endpoint,
+            },
+            ThinkingMode::Persistent,
+        );
+        assert_eq!(result.is_ok(), allowed, "{model} {endpoint:?}");
+        if let Err(error) = result {
+            let domain = as_domain_error(error.as_ref()).unwrap();
+            assert_eq!(domain.code, ErrorCode::VALIDATION_FAILED);
+            assert!(domain.message.contains("Persistent reasoning requires"));
+        }
     }
 }
 

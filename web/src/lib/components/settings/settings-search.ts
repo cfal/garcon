@@ -154,6 +154,19 @@ export function settingsSearchEntries(): SettingsSearchEntry[] {
 			label,
 			section: m.settings_tab_executors(),
 		})),
+		...[
+			m.settings_tab_browser(),
+			m.settings_browser_policy_title(),
+			m.settings_browser_defaults(),
+			m.settings_browser_access(),
+			m.settings_browser_downloads(),
+			m.settings_browser_uploads(),
+			m.settings_browser_sites(),
+		].map((label) => ({
+			tab: 'browser' as const,
+			label,
+			section: m.settings_tab_browser(),
+		})),
 	];
 }
 

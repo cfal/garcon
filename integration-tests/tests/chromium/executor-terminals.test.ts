@@ -300,8 +300,10 @@ test('remote terminals keep their renderer and job through host reconnect and re
     page.on('websocket', socket => socket.on('framereceived', frame => {
       try { events.push(JSON.parse(String(frame.payload))); } catch { }
     }));
+    const models = page.waitForResponse(`**/api/v1/models?executorId=${client.executorId}`);
     await page.goto(`${integration.garcon.baseUrl}/chat/${chatId}`);
     await browserExpect(page.locator('[data-composer]').getByRole('button', { name: 'Executor: Integration worker', exact: true })).toBeVisible();
+    await models;
     await clickWorkspaceWindowAddAction(page, 'New Terminal');
     await page.getByRole('menuitem', { name: 'Integration worker', exact: true }).click();
     const input = page.locator('.xterm-helper-textarea');
@@ -375,11 +377,14 @@ test('remote terminals keep their renderer and job through host reconnect and re
     await browserExpect(page.getByRole('menuitem', { name: /Integration worker/ })).toHaveAttribute('aria-disabled', 'true');
     await page.keyboard.press('Escape');
     await browserExpect(create).toBeFocused();
-    await browserExpect(create).toHaveAttribute('aria-disabled', 'true');
-    await client.patch(`/api/v1/executors/${client.executorId}`, { enabled: true });
-    await browserExpect(create).not.toHaveAttribute('aria-disabled', 'true');
-    expect((await client.get<TerminalListResponse>(`/api/v1/terminals?executorId=${client.executorId}`)).terminals).toHaveLength(1);
+    await browserExpect(create).toBeEnabled();
     await create.click();
+    await browserExpect(page.getByRole('menuitem', { name: /Integration worker/ })).toHaveAttribute('aria-disabled', 'true');
+    await browserExpect(page.getByRole('menuitem', { name: 'Local', exact: true })).toBeEnabled();
+    expect((await client.get<TerminalListResponse>('/api/v1/terminals?executorId=local')).terminals).toHaveLength(0);
+    await client.patch(`/api/v1/executors/${client.executorId}`, { enabled: true });
+    await browserExpect(page.getByRole('menuitem', { name: 'Integration worker', exact: true })).toBeEnabled({ timeout: 15_000 });
+    expect((await client.get<TerminalListResponse>(`/api/v1/terminals?executorId=${client.executorId}`)).terminals).toHaveLength(1);
     await page.getByRole('menuitem', { name: 'Local', exact: true }).click();
     await browserExpect(page.locator('.mobile-shell select[aria-label="Terminal session"]')).toContainText('Local 1');
     const local = await client.get<TerminalListResponse>('/api/v1/terminals?executorId=local');

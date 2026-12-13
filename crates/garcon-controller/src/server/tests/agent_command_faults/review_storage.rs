@@ -21,8 +21,11 @@ use tokio::{
 };
 
 use super::{
-    super::ticket_exchange, http_runs::request_response_at, provider::HeldRun,
-    transcript_publication::Browser, *,
+    super::ticket_exchange,
+    http_runs::{request_json_at as review_http, request_response_at},
+    provider::HeldRun,
+    transcript_publication::Browser,
+    *,
 };
 
 const REVIEW_ROOT: &str = "/pull-request-reviews";
@@ -205,20 +208,79 @@ async fn launch_review(
     (response["run"]["id"].as_str().unwrap().to_owned(), run)
 }
 
-async fn review_http(
-    controller: &Controller,
-    method: &str,
-    path: &str,
-    body: &Value,
-) -> (u16, Value) {
-    let body = if body.is_null() {
-        String::new()
-    } else {
-        body.to_string()
-    };
-    let (status, _, reply) =
-        request_response_at(controller, method, &format!("/fixture/api/v1{path}"), &body).await;
-    (status, garcon_js::json::from_str(&reply).unwrap())
+#[tokio::test]
+async fn review_connect_and_target_update_reject_invalid_persistent_without_saving() {
+    LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let project = root.path().to_str().unwrap().to_owned();
+            let mut options = config(root.path());
+            options.auth_disabled = true;
+            options.project_base_path.clone_from(&project);
+            let workspace = PathBuf::from(&options.workspace_dir);
+            http_settings::seed_endpoint(&options.config_dir, &workspace);
+            seed_two_review_repositories(&workspace, &project);
+            let local = Rc::new(Local::new(project, &http_settings::persistent_provider()));
+            let controller = Controller::start_with_test_local(options, local)
+                .await
+                .unwrap();
+            let boot = wait_for_boot_scan(&controller).await;
+            let repo = &boot["repositories"][0];
+            let mut target = repo["target"].clone();
+            target["model"] = json!("gpt-6.2-astra");
+            target["thinkingMode"] = json!("persistent");
+            let route = "/pull-request-reviews/repositories";
+            let read = || {
+                PullRequestReviewStore::open(&workspace)
+                    .unwrap()
+                    .list_repositories()
+                    .unwrap()
+                    .into_iter()
+                    .map(StoredRepository::from_repository)
+                    .collect::<Vec<_>>()
+            };
+            let before = read();
+            let connect = json!({"target":target,"settings":repo["settings"]});
+            let (status, reply) = review_http(&controller, "POST", route, &connect).await;
+            assert_eq!(status, 422, "{reply}");
+            assert_eq!(reply["errorCode"], "VALIDATION_FAILED");
+            assert!(
+                reply["error"]
+                    .as_str()
+                    .unwrap()
+                    .contains("Persistent reasoning requires")
+            );
+            assert_eq!(read(), before);
+
+            target["apiProviderId"] = json!(http_settings::PROFILE);
+            target["modelEndpointId"] = json!(http_settings::ENDPOINT);
+            target["modelProtocol"] = json!("openai-compatible");
+            target["model"] = json!(http_settings::LITERAL_ASTRA);
+            let update = |target: &Value| {
+                json!({
+                    "id":REPOSITORY,"repository":{"target":target,"settings":repo["settings"]},
+                })
+            };
+            let (status, reply) = review_http(&controller, "PUT", route, &update(&target)).await;
+            assert_eq!(status, 422, "{reply}");
+            assert_eq!(reply["errorCode"], "VALIDATION_FAILED");
+            assert!(
+                reply["error"]
+                    .as_str()
+                    .unwrap()
+                    .contains("Persistent reasoning requires")
+            );
+            assert_eq!(read(), before);
+
+            target["model"] = json!(http_settings::ASTRA);
+            let (status, reply) = review_http(&controller, "PUT", route, &update(&target)).await;
+            assert_eq!(status, 200, "{reply}");
+            let store = PullRequestReviewStore::open(&workspace).unwrap();
+            let saved = store.require_repository(REPOSITORY).unwrap();
+            assert_eq!(serde_json::to_value(saved.input.target).unwrap(), target);
+            controller.shutdown().await.unwrap();
+        })
+        .await;
 }
 
 #[tokio::test]

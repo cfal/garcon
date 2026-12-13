@@ -6,7 +6,10 @@ use garcon_chats::{
 };
 use garcon_contract::chat_modes::{PermissionMode, ThinkingMode};
 use garcon_js::OptionalNullable;
-use garcon_ledger::storage_gate::{IoKind, hold_io_for_test};
+use garcon_ledger::{
+    directories::V4_LEDGER_FILENAME,
+    storage_gate::{IoKind, hold_io_for_test},
+};
 use garcon_search::query::SEARCH_QUERY_MATCH_ROW_LIMIT;
 
 use super::{
@@ -155,7 +158,7 @@ async fn tlv5_search_09_serves_the_committed_prefix_while_a_rebuild_adopts_anoth
                     f.db.parent().unwrap().parent().unwrap().to_str().unwrap(),
                 )
                 .unwrap();
-                let peer_database = PathBuf::from(ledgers).join(PEER).join("ledger.sqlite");
+                let peer_database = PathBuf::from(ledgers).join(PEER).join(V4_LEDGER_FILENAME);
                 let mut adopting = hold_io_for_test(IoKind::BulkStage, peer_database).unwrap();
                 let (status, _, rebuild) = f.http("POST", "search/rebuild", Value::Null).await;
                 assert_eq!(status, 200, "{rebuild}");
@@ -413,11 +416,11 @@ async fn tlv5_l11_03_a_corrupt_replay_does_not_block_a_peer_provider_or_its_sock
                         .parent()
                         .unwrap()
                         .join(DAMAGED)
-                        .join("ledger.sqlite"),
+                        .join("ledger-v4.sqlite"),
                 )
                 .unwrap();
                 db.execute_batch(
-                    "UPDATE transcript_rows SET payload_json = 'invalid' WHERE ordinal = 1",
+                    "UPDATE transcript_rows SET payload_json = 'invalid' WHERE (id & 4294967295) = 1",
                 )
                 .unwrap();
                 db.close().unwrap();

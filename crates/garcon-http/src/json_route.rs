@@ -181,7 +181,6 @@ mod tests {
         use std::path::Path;
 
         use garcon_base::{
-            chat_board_error::ChatBoardDomainError,
             domain_error::{DomainError, TranscriptHistoryUnavailableError},
             errors::{NamedError, SharedDiagnosticError, abort_error, share_error, timeout_error},
             executor_disconnect::ExecutorSessionLostError,
@@ -218,6 +217,7 @@ mod tests {
             model_discovery_error::ModelDiscoveryUnavailableError,
         };
         use garcon_js::{InvalidTimeValue, json::from_slice};
+        use garcon_stores::chat_boards::errors::ChatBoardDomainError;
         use serde_json::{Value, json};
         use tokio::task::LocalSet;
 
@@ -583,6 +583,24 @@ mod tests {
                     "{label}"
                 );
             }
+        }
+
+        #[test]
+        fn generic_error_response_does_not_publish_board_conflict_details() {
+            let mut error =
+                ChatBoardDomainError::new("CHAT_TAG_REVISION_CONFLICT", "Tags changed", 409, true);
+            error.current_tags = Some(vec!["ready".into()]);
+            let error: Box<dyn Error> = Box::new(error);
+            let response = unknown_error_response(error.as_ref()).unwrap();
+            let body: Value = from_slice(response.body().as_ref().unwrap()).unwrap();
+            assert_eq!(response.status(), StatusCode::INTERNAL_SERVER_ERROR);
+            assert_eq!(
+                body,
+                json!({
+                    "success":false,"error":"Internal server error",
+                    "errorCode":"INTERNAL_ERROR","retryable":true,
+                })
+            );
         }
     }
 

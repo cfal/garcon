@@ -1,5 +1,4 @@
-import { Database } from 'bun:sqlite';
-import { chmod, mkdir, readFile, writeFile } from 'node:fs/promises';
+import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { parseChatId } from '../../contract/chat-id.js';
 import { AssistantMessage } from '../../contract/chat-types.js';
@@ -11,19 +10,7 @@ const at = '2026-01-03T12:00:00.000Z';
 
 async function seedLedger(workspace: string, chatId: string, viewId: string, rows: readonly LedgerRowDraft[] = []): Promise<void> {
   const root = join(workspace, 'transcript-ledgers');
-  const directory = join(root, parseChatId(chatId));
-  const path = join(directory, 'ledger.sqlite');
-  const schema = await readFile(new URL('../fixtures/ledger-v3.sql', import.meta.url), 'utf8');
-  await mkdir(directory, { recursive: true, mode: 0o700 });
-  await writeFile(path, '', { flag: 'wx', mode: 0o600 });
-  const db = new Database(path);
-  try {
-    db.transaction(() => db.exec(schema))();
-  } finally {
-    db.close();
-  }
-  await chmod(path, 0o600);
-
+  await mkdir(join(root, parseChatId(chatId)), { recursive: true, mode: 0o700 });
   const fixture = new LedgerFixture(root);
   try {
     fixture.initializeCurrentView(chatId, { viewId, createdAt: at, contentStartOrdinal: 1 });

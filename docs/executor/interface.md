@@ -335,7 +335,7 @@ The [native provider roster](../../crates/garcon-executor/src/default_agent_inte
 | Coverage | Evidence |
 | --- | --- |
 | Shipped integration contracts through Local and both remote dial modes | [Provider conformance](../../crates/garcon-composition-tests/tests/remote_client/worker_process/provider_conformance.rs) |
-| Bounded send queues, backpressure, connection loss, consumer failure | [Message-session cases](../../crates/garcon-link/src/message_session.rs), [RPC admission cases](../../crates/garcon-composition-tests/tests/remote_client/rpc_admission.rs) |
+| Bounded send queues, backpressure, connection loss, consumer failure | [Message-session cases](../../crates/garcon-link/src/message_session/tests.rs), [RPC admission cases](../../crates/garcon-composition-tests/tests/remote_client/rpc_admission.rs) |
 | Real WebSocket authentication, fresh-session replacement, no mutation retry | [WebSocket link tests](../../crates/garcon-link/src/websocket_link/tests.rs), [rpc_disconnect.rs](../../crates/garcon-composition-tests/tests/remote_client/rpc_disconnect.rs) |
 | Async offline rejection and provider query deadlines after setup | [deadlines.rs](../../crates/garcon-composition-tests/tests/remote_client/deadlines.rs) |
 | Stable facades, stale replies/events, independent restart, bounded cleanup | [session_replacement.rs](../../crates/garcon-composition-tests/tests/remote_client/session_replacement.rs), [executor-restart.test.ts](../../integration-tests/tests/server/executor-restart.test.ts) |

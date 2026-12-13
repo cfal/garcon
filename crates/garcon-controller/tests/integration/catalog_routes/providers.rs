@@ -45,6 +45,7 @@ impl ExecutionRuntimeApi for Local {
                 gh: false,
                 terminals: false,
                 directory_creation: false,
+                browser: false,
             },
         })
     }
@@ -104,6 +105,12 @@ impl ExecutionRuntimeApi for Local {
         _: Option<ExecutorCallOptions>,
     ) -> ExecutorResult<Rc<dyn ExecutionTerminalService>> {
         Err("No fixture service".into())
+    }
+    async fn get_browser_service(
+        &self,
+        _: Option<ExecutorCallOptions>,
+    ) -> ExecutorResult<Rc<dyn garcon_interface::browser::ExecutionBrowserService>> {
+        Err("unexpected browser service request".into())
     }
     fn on_availability_changed(&self, _: Rc<dyn Fn(ExecutorAvailability)>) -> Box<dyn Fn()> {
         Box::new(|| {})

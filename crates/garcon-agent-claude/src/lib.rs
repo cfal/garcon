@@ -52,7 +52,7 @@ use garcon_contract::{
     },
     agents::AgentModelOption,
     api_providers::ApiProtocol,
-    chat_modes::{PERMISSION_MODE_VALUES, THINKING_MODE_VALUES},
+    chat_modes::{PERMISSION_MODE_VALUES, standard_thinking_modes},
     models::CLAUDE_MODELS,
 };
 use garcon_interface::versioned_settings::VersionedSettings;
@@ -66,7 +66,7 @@ pub fn claude_descriptor() -> AgentDescriptor {
         label: "Claude".into(),
         icon: None,
         supported_permission_modes: PERMISSION_MODE_VALUES.to_vec(),
-        supported_thinking_modes: THINKING_MODE_VALUES.to_vec(),
+        supported_thinking_modes: standard_thinking_modes(),
         supports_images: true,
         supports_project_path_update: true,
         requires_native_path_for_project_path_update: false,

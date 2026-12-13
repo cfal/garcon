@@ -1,6 +1,5 @@
 use std::{error::Error, rc::Rc};
 
-use garcon_base::chat_board_error::as_chat_board_error;
 use garcon_chats::chat_tag_mutation_service::ChatTagMutationService;
 use garcon_contract::{
     chat_boards::{ChatBoardCatalog, ChatBoardColumnId, ChatBoardId, ChatBoardUuid},
@@ -14,6 +13,7 @@ use garcon_contract::{
     trimmed_string::NonEmptyTrimmedString,
 };
 use garcon_js::{OptionalNullable, trim};
+use garcon_stores::chat_boards::errors::as_chat_board_error;
 use http::{Method, StatusCode};
 use serde::{Deserialize, Serialize};
 

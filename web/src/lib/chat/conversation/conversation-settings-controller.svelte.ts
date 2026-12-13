@@ -97,7 +97,7 @@ export class ConversationSettingsController {
 		if ('thinkingMode' in patch)
 			agentState.thinkingMode = normalizeSupportedThinkingMode(
 				patch.thinkingMode,
-				modelCatalog.getThinkingModes(agentState.agentId),
+				modelCatalog.getThinkingModes(agentState.agentId, agentState.model),
 			);
 		if (patch.agentSettings) agentState.setAgentSettings(patch.agentSettings);
 	}
@@ -132,18 +132,14 @@ export class ConversationSettingsController {
 				modelEndpointId: selection.modelEndpointId,
 				modelProtocol: selection.modelProtocol,
 			});
-			sessions.patchDraftStartup(chatId, {
-				model: selection.model,
-				apiProviderId: selection.apiProviderId,
-				modelEndpointId: selection.modelEndpointId,
-				modelProtocol: selection.modelProtocol,
-			});
-			sessions.patchChat(chatId, {
-				model: selection.model,
-				apiProviderId: selection.apiProviderId,
-				modelEndpointId: selection.modelEndpointId,
-				modelProtocol: selection.modelProtocol,
-			});
+			const thinkingMode = normalizeSupportedThinkingMode(
+				agentState.thinkingMode,
+				modelCatalog.getThinkingModes(agentId, model),
+			);
+			agentState.thinkingMode = thinkingMode;
+			const patch = { ...selection, thinkingMode };
+			sessions.patchDraftStartup(chatId, patch);
+			sessions.patchChat(chatId, patch);
 			return;
 		}
 

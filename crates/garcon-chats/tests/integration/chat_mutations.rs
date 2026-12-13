@@ -19,8 +19,7 @@ use garcon_base::{
 use garcon_chats::{
     chat_parent_mutation_service::ChatParentMutationService,
     chat_tag_mutation_service::{
-        ChatBoardDomainError, ChatTagMutationService, TagArchiveState, TagBoardCatalog,
-        TagCatalogLease,
+        ChatTagMutationService, TagArchiveState, TagBoardCatalog, TagCatalogLease,
     },
     registry_contracts::ChatRegistrySnapshot,
     store::{
@@ -45,6 +44,7 @@ use garcon_contract::{
     project_resolution::ProjectUnavailableReason,
     tickets::TicketErrorCode,
 };
+use garcon_stores::chat_boards::errors::ChatBoardDomainError;
 use serde_json::json;
 use tokio::{
     sync::{Mutex, MutexGuard, oneshot},

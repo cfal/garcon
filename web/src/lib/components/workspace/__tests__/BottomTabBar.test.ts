@@ -2,10 +2,45 @@ import { cleanup, fireEvent, render, screen } from '@testing-library/svelte';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import * as m from '$lib/paraglide/messages.js';
 import BottomTabBar from '../BottomTabBar.svelte';
+import { browserTab } from '$lib/browser/tabs/__tests__/browser-test-fixtures.svelte.js';
+
+const ref = { executorId: 'remote', runtimeId: 'runtime', tabId: 'agent-tab' };
+const workspace = {
+	browserCreationExecutorId: 'local',
+	openBrowserTab: vi.fn(async () => undefined),
+	createBrowserTab: vi.fn(async () => ref),
+};
+
+vi.mock('$lib/context', async (original) => ({
+	...(await original<typeof import('$lib/context')>()),
+	getWorkspaceCoordinator: () => workspace,
+	getNotifications: () => ({ error: vi.fn() }),
+	getBrowserTabs: () => ({
+		hosts: [{ id: 'remote', label: 'Build host', available: true, full: false }],
+		hasRemoteHosts: true,
+		canCreate: (id: string) => id === 'remote',
+		executorLabel: () => 'Build host',
+		orderedTabs: [
+			{ ref, tab: browserTab({ tabId: ref.tabId, title: 'Preview', holder: 'agent', openedBy: 'agent' }) },
+		],
+	}),
+}));
 
 afterEach(cleanup);
 
 describe('BottomTabBar', () => {
+	it('opens agent tabs and creates browser tabs on the chosen executor', async () => {
+		render(BottomTabBar, { activeItem: 'chat', onTabChange: vi.fn(), onMenuClick: vi.fn() });
+		const trigger = screen.getByRole('button', { name: m.browser_tab_actions() });
+		await fireEvent.click(trigger);
+		await fireEvent.click(await screen.findByRole('menuitem', { name: /Preview/ }));
+		expect(workspace.openBrowserTab).toHaveBeenCalledWith(ref);
+		await fireEvent.click(trigger);
+		await fireEvent.click(await screen.findByText(m.browser_new_tab()));
+		await fireEvent.click(await screen.findByRole('menuitem', { name: 'Build host' }));
+		expect(workspace.createBrowserTab).toHaveBeenCalledWith('remote');
+	});
+
 	it('keeps only the primary mobile destinations and routes their actions', async () => {
 		const onTabChange = vi.fn();
 		const onMenuClick = vi.fn();
@@ -21,6 +56,7 @@ describe('BottomTabBar', () => {
 			m.sidebar_navigation_git(),
 			m.sidebar_navigation_files(),
 			m.sidebar_navigation_terminal(),
+			m.workspace_surface_browser(),
 		]);
 		expect(
 			screen.getByRole('button', { name: m.sidebar_navigation_git() }).getAttribute('aria-current'),

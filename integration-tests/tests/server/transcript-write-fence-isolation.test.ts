@@ -1,11 +1,11 @@
 import { describe, expect, test } from 'bun:test';
 import { Database } from 'bun:sqlite';
 import type { AgentRunFailedMessage } from '../../../contract/ws-events.js';
-import { join } from 'node:path';
 import { userContents } from '../../support/chat-assertions.js';
 import { withIntegrationFixture } from '../../support/integration-fixture.js';
 import { rejectionOf, throwingRejectionOf } from '../../support/promise-assertions.js';
 import { startAndObserveStartupPreferences } from '../../support/startup-preferences-barrier.js';
+import { workspaceLedgerFile } from '../../support/ledger-v4.js';
 
 describe('transcript write-fence isolation', () => {
   test('pauses a queued turn after terminal storage fails and preserves its successor', async () => {
@@ -24,7 +24,7 @@ describe('transcript write-fence isolation', () => {
       await fixture.client.waitForTurnTerminal(chatId, accepted.turnId);
       await queued.received;
 
-      const db = new Database(join(fixture.dirs.workspace, 'transcript-ledgers', chatId, 'ledger.sqlite'));
+      const db = new Database(workspaceLedgerFile(fixture.dirs.workspace, chatId));
       db.exec(`
         CREATE TRIGGER fail_queued_terminal BEFORE INSERT ON transcript_rows
         WHEN NEW.kind = 'run-ended'
@@ -56,7 +56,7 @@ describe('transcript write-fence isolation', () => {
         agent: fixture.directAgents.openAi,
       });
       await held.received;
-      const ledgerPath = join(fixture.dirs.workspace, 'transcript-ledgers', chatId, 'ledger.sqlite');
+      const ledgerPath = workspaceLedgerFile(fixture.dirs.workspace, chatId);
       const db = new Database(ledgerPath);
       db.exec(`
         CREATE TRIGGER inject_active_turn_write_failure
@@ -117,12 +117,7 @@ describe('transcript write-fence isolation', () => {
         'durable-before-write-failure',
       ]);
 
-      const ledgerPath = join(
-        fixture.dirs.workspace,
-        'transcript-ledgers',
-        chatId,
-        'ledger.sqlite',
-      );
+      const ledgerPath = workspaceLedgerFile(fixture.dirs.workspace, chatId);
       const db = new Database(ledgerPath);
       db.exec(`
         CREATE TRIGGER inject_transcript_write_failure

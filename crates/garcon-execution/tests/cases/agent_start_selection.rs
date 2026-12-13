@@ -288,6 +288,48 @@ fn does_not_resolve_a_removed_inherited_provider_id_through_another_provider_nam
 }
 
 #[test]
+fn delegated_start_inherits_persistent_only_on_a_compatible_resolved_model() {
+    use garcon_contract::chat_modes::ThinkingMode;
+
+    let mut f = fixture();
+    let mut parent = parent(&f["parent"]);
+    parent.model = "gpt-6.3-astra".into();
+    parent.thinking_mode = ThinkingMode::Persistent;
+    let agent = &mut f["catalog"]["catalog"]["agents"][0];
+    agent["supportedThinkingModes"] = json!(["none", "high", "persistent"]);
+    agent["models"] = json!([
+        {"value":"west:gpt-6.3-astra","label":"Astra","rawModel":"gpt-6.3-astra",
+         "apiProviderId":"provider","endpointId":"west","protocol":"openai-compatible"},
+        {"value":"west:gpt-6.2-sol","label":"Sol","rawModel":"gpt-6.2-sol",
+         "apiProviderId":"provider","endpointId":"west","protocol":"openai-compatible"},
+    ]);
+    let defaults = serde_json::from_value(f["defaults"].clone()).unwrap();
+    for (attributes, model, effort) in [
+        ("", "gpt-6.3-astra", ThinkingMode::Persistent),
+        (r#"model="gpt-6.2-sol""#, "gpt-6.2-sol", ThinkingMode::None),
+        (
+            r#"model="gpt-6.2-sol" reasoning-effort="persistent""#,
+            "gpt-6.2-sol",
+            ThinkingMode::Persistent,
+        ),
+    ] {
+        let resolved =
+            resolve_agent_start_selection(&f["catalog"], &command(attributes), &defaults, &parent)
+                .unwrap();
+        assert_eq!(resolved.selection.model_selection.model, model);
+        assert_eq!(
+            resolved
+                .selection
+                .model_selection
+                .model_endpoint_id
+                .as_deref(),
+            Some("west")
+        );
+        assert_eq!(resolved.selection.thinking_mode, effort, "{attributes}");
+    }
+}
+
+#[test]
 fn inherits_active_settings_with_integration_fallback_and_honors_reasoning_overrides() {
     use garcon_contract::chat_modes::ThinkingMode;
 

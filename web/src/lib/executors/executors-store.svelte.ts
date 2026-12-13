@@ -18,7 +18,7 @@ const localFallback: readonly ExecutorSnapshot[] = [
 		instanceId: null,
 		projectBasePath: null,
 		lastError: null,
-		executorServices: { files: true, git: true, gh: true, terminals: true, directoryCreation: false },
+		executorServices: { files: true, git: true, gh: true, terminals: true, directoryCreation: false, browser: false },
 	},
 ];
 

@@ -9,7 +9,7 @@ interface WorkspaceWindowAddMenuOptions {
 	readonly windowId: string;
 	readonly measure: WorkspaceWindowTabMeasure | null;
 	readonly actionIds: readonly string[];
-	readonly hasUnplacedTerminalSessions: boolean;
+	readonly hasUnplacedResources: boolean;
 	readonly controlWidthPx: number;
 }
 
@@ -23,10 +23,10 @@ export class WorkspaceWindowAddMenuState {
 
 	constructor(private readonly options: WorkspaceWindowAddMenuOptions) {
 		let previousActionIds: readonly string[] = [];
-		let previouslyHadUnplacedTerminals = false;
+		let previouslyHadUnplacedResources = false;
 		$effect.pre(() => {
 			const { actionIds, measure, controlWidthPx } = this.options;
-			const hasUnplacedTerminals = this.options.hasUnplacedTerminalSessions;
+			const hasUnplacedResources = this.options.hasUnplacedResources;
 			const currentInlineCount = Math.min(
 				actionIds.length,
 				Math.max(
@@ -43,9 +43,9 @@ export class WorkspaceWindowAddMenuState {
 			const layoutChanged =
 				nextInlineCount !== currentInlineCount ||
 				!sameVisibleTabs(previousActionIds, actionIds) ||
-				previouslyHadUnplacedTerminals !== hasUnplacedTerminals;
+				previouslyHadUnplacedResources !== hasUnplacedResources;
 			previousActionIds = actionIds;
-			previouslyHadUnplacedTerminals = hasUnplacedTerminals;
+			previouslyHadUnplacedResources = hasUnplacedResources;
 			if (!layoutChanged) return;
 			const focusedElement = this.#focusedControl();
 			const focusedActionId = focusedElement ? this.#actionId(focusedElement) : undefined;
@@ -116,7 +116,7 @@ export class WorkspaceWindowAddMenuState {
 		return (
 			controls.querySelector<HTMLElement>('[data-workspace-window-add-trigger]') ??
 			controls.querySelector<HTMLElement>(
-				'[data-workspace-window-add-inline]:not(:disabled), [data-workspace-window-add-terminal-trigger]',
+				'[data-workspace-window-add-inline]:not(:disabled), [data-workspace-window-add-terminal-trigger], [data-workspace-window-add-browser-trigger]',
 			)
 		);
 	}

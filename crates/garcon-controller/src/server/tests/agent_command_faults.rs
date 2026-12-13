@@ -226,7 +226,7 @@ impl Fixture {
         let db = PathBuf::from(&config.workspace_dir)
             .join("transcript-ledgers")
             .join(CHAT)
-            .join("ledger.sqlite");
+            .join("ledger-v4.sqlite");
         let mut local = Local::new(base.clone(), &provider);
         if let Some((target, id)) = target {
             local = local.with_agent(target, id);
@@ -352,7 +352,7 @@ impl Fixture {
             .path()
             .join("workspace/transcript-ledgers")
             .join(chat)
-            .join("ledger.sqlite");
+            .join("ledger-v4.sqlite");
         if path.try_exists().unwrap() {
             let connection = rusqlite::Connection::open_with_flags(
                 path,

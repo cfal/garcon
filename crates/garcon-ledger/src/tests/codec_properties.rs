@@ -18,6 +18,9 @@ use garcon_js::json::{self, Opaque};
 use proptest::prelude::*;
 use serde_json::{Map, Value, json};
 
+use crate::blocks::{
+    BLOCK_MAX_PAYLOAD_BYTES, BLOCK_MAX_ROWS, BlockEncoder, BlockRowRef, open_block,
+};
 use crate::codec::{
     EncodedLedgerDraft, StoredLedgerRow, decode_cloned_stored_rows, decode_ledger_row,
     encode_draft_for_staging, encode_ledger_draft, materialize_staged_row,
@@ -309,6 +312,63 @@ fn user_input() -> BoxedStrategy<LedgerRowData> {
     user_input_detail()
         .prop_map(|detail| LedgerRowData::UserInput { detail })
         .boxed()
+}
+
+fn image_attachments(message: &UserMessage) -> Vec<AgentAttachment> {
+    message
+        .images
+        .iter()
+        .flatten()
+        .map(|image| AgentAttachment {
+            kind: AgentAttachmentKind::Image,
+            data: image.data.clone(),
+            name: (!image.name.is_empty()).then(|| image.name.clone()),
+            mime_type: image
+                .mime_type
+                .clone()
+                .unwrap_or_else(|| "application/octet-stream".into()),
+        })
+        .collect()
+}
+
+fn image_attachment_input() -> BoxedStrategy<LedgerRowData> {
+    (user_input_detail(), 0..6_u8)
+        .prop_map(|(mut detail, variation)| {
+            let mut attachments = image_attachments(&detail.message);
+            match variation {
+                1 => drop(attachments.pop()),
+                2 => attachments.reverse(),
+                3 => {
+                    if let Some(first) = attachments.first_mut() {
+                        first.name = Some("renamed attachment".into());
+                    }
+                }
+                4 => {
+                    if let Some(first) = attachments.first_mut() {
+                        first.mime_type.push_str("+other");
+                    }
+                }
+                5 => attachments.append(&mut detail.attachments),
+                _ => {}
+            }
+            detail.attachments = attachments;
+            LedgerRowData::UserInput { detail }
+        })
+        .boxed()
+}
+
+fn inline_attachment_encoding(draft: &LedgerRowDraft) -> String {
+    let LedgerRowData::UserInput { detail } = &draft.data else {
+        panic!("expected a user-input draft");
+    };
+    let provider_meta = draft
+        .provider_meta
+        .as_ref()
+        .map_or(Value::Null, |meta| json::clone_value(meta.as_value()));
+    json::stable_stringify(&json!({
+        "providerMeta": provider_meta,
+        "value": serde_json::to_value(detail).unwrap(),
+    }))
 }
 
 fn bash_tool_use(timestamp: String, tool_id: String, command: String) -> ChatMessage {
@@ -808,6 +868,47 @@ fn round_trips(draft: &LedgerRowDraft, ordinal: u64) -> Result<(), TestCaseError
     Ok(())
 }
 
+fn sealed_rows_round_trip(drafts: &[LedgerRowDraft], start: u64) -> Result<(), TestCaseError> {
+    let stored: Vec<_> = drafts
+        .iter()
+        .enumerate()
+        .map(|(index, draft)| {
+            let encoded = encode_ledger_draft(draft).unwrap();
+            stored_row(draft, &encoded, (start + index as u64) as f64)
+        })
+        .collect();
+    let rows: Vec<_> = stored
+        .iter()
+        .map(|row| BlockRowRef {
+            kind: &row.kind,
+            at: &row.at,
+            client_message_id: row.client_message_id.as_deref(),
+            payload_json: &row.payload_json,
+        })
+        .collect();
+    let payload_bytes: usize = rows.iter().map(|row| row.payload_json.len()).sum();
+    prop_assume!(rows.len() == 1 || payload_bytes <= BLOCK_MAX_PAYLOAD_BYTES);
+    let block = BlockEncoder::new().unwrap().seal(start, &rows).unwrap();
+    let reopened = open_block(block.extent, &block.payload_zstd).unwrap();
+    prop_assert_eq!(reopened.len(), stored.len());
+    for (index, (row, original)) in reopened.into_iter().zip(&stored).enumerate() {
+        let rebuilt = StoredLedgerRow {
+            view_id: VIEW_ID.into(),
+            ordinal: Number((start + index as u64) as f64),
+            kind: row.kind,
+            at: row.at,
+            client_message_id: row.client_message_id,
+            payload_json: row.payload_json,
+        };
+        prop_assert_eq!(&rebuilt, original);
+        prop_assert_eq!(
+            decode_ledger_row(&rebuilt).unwrap(),
+            decode_ledger_row(original).unwrap()
+        );
+    }
+    Ok(())
+}
+
 fn refused_draft() -> BoxedStrategy<LedgerRowDraft> {
     let unsafe_revision =
         (text(), preamble_selection_notice()).prop_map(|(message, mut detail)| {
@@ -930,6 +1031,31 @@ proptest! {
     }
 
     #[test]
+    fn image_attachments_are_stored_once_and_decode_as_their_inline_encoding(
+        draft in draft_of(image_attachment_input()),
+        ordinal in safe_integer(1),
+    ) {
+        let LedgerRowData::UserInput { detail } = &draft.data else {
+            panic!("expected a user-input draft");
+        };
+        let restated = !detail.attachments.is_empty()
+            && detail.attachments == image_attachments(&detail.message);
+        let encoded = encode_ledger_draft(&draft).unwrap();
+        let payload = json::parse(&encoded.payload_json).unwrap();
+        prop_assert_eq!(payload["value"].get("attachments").is_none(), restated);
+        let stored = stored_row(&draft, &encoded, ordinal as f64);
+        let inline = StoredLedgerRow {
+            payload_json: inline_attachment_encoding(&draft),
+            ..stored.clone()
+        };
+        prop_assert_eq!(
+            decode_ledger_row(&stored).map_err(|error| error.to_string()),
+            decode_ledger_row(&inline).map_err(|error| error.to_string())
+        );
+        round_trips(&draft, ordinal)?;
+    }
+
+    #[test]
     fn provider_rows_round_trip(draft in draft_of(provider_row()), ordinal in safe_integer(1)) {
         round_trips(&draft, ordinal)?;
     }
@@ -960,6 +1086,14 @@ proptest! {
         ordinal in safe_integer(1),
     ) {
         round_trips(&draft, ordinal)?;
+    }
+
+    #[test]
+    fn rows_of_every_kind_round_trip_through_a_sealed_block(
+        drafts in prop::collection::vec(any_draft(), 1..=BLOCK_MAX_ROWS),
+        start in 1..=4_000_000_000_u64,
+    ) {
+        sealed_rows_round_trip(&drafts, start)?;
     }
 
     #[test]

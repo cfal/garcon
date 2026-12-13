@@ -7,8 +7,11 @@ use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 
 use crate::{
-    query::{SearchError, SearchIndexOptions, search_transcript_index_v1},
-    schema::{SearchSchemaError, open_search_read_database},
+    query::{SearchError, SearchIndexOptions, search_transcript_index_with},
+    schema::{
+        ChunkBodyDecoder, ChunkBodyError, SEARCH_INDEX_CORRUPT, SEARCH_SCHEMA_INVALID,
+        SearchSchemaError, open_search_read_database,
+    },
     worker_protocol::{
         ReaderEvent, ReaderFrame, ReaderRequest, ReaderSearch, WorkerFailure, valid_reader_event,
         valid_reader_request,
@@ -48,6 +51,7 @@ struct PendingSearch {
 #[derive(Default)]
 struct Reader {
     db: Option<Connection>,
+    decoder: ChunkBodyDecoder,
     searches: HashMap<u64, PendingSearch>,
 }
 
@@ -121,7 +125,7 @@ impl Reader {
                 self.db = Some(
                     open_search_read_database(&path).map_err(|error| match error {
                         SearchSchemaError::InvalidSchema => {
-                            WorkerFailure::new("SEARCH_SCHEMA_INVALID", false)
+                            WorkerFailure::new(SEARCH_SCHEMA_INVALID, false)
                         }
                         _ => WorkerFailure::new("READER_INTERNAL", true),
                     })?,
@@ -165,7 +169,7 @@ impl Reader {
                     .remove(&request_id)
                     .expect("checked search request");
                 let options = search.options;
-                let result = search_transcript_index_v1(
+                let result = search_transcript_index_with(
                     connection,
                     SearchIndexOptions {
                         query: &options.query,
@@ -176,9 +180,13 @@ impl Reader {
                         limit: Some(Number(options.limit as f64)),
                         snippet_limit: Some(Number(options.snippet_limit as f64)),
                     },
+                    &mut self.decoder,
                 )
                 .map_err(|error| match error {
-                    SearchError::Sql(_) | SearchError::Json(_) => {
+                    SearchError::ChunkBody(ChunkBodyError::Invalid(_)) => {
+                        WorkerFailure::new(SEARCH_INDEX_CORRUPT, false)
+                    }
+                    SearchError::Sql(_) | SearchError::Json(_) | SearchError::ChunkBody(_) => {
                         WorkerFailure::new("READER_INTERNAL", true)
                     }
                     _ => WorkerFailure::new("INVALID_SEARCH_REQUEST", false),

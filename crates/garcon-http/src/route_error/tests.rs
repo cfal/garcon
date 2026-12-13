@@ -1,13 +1,12 @@
 use bytes::Bytes;
-use garcon_contract::git_error::GIT_ERROR_STATUS;
-use garcon_interface::errors::{AgentCallError, AgentDeliveryOutcome, AgentIntegrationErrorCode};
-use garcon_stores::chat_canvas::store::CanvasError;
-use http::{Request, header::CONTENT_TYPE};
+use http::{Request, StatusCode, header::CONTENT_TYPE};
 use serde_json::{Value, json};
 
 use super::*;
 use crate::{
-    http_route_types::RouteResponse, json_route::read_json_request, listener::RequestBody,
+    http_route_types::{LoggedRouteFailure, RouteResponse},
+    json_route::read_json_request,
+    listener::RequestBody,
 };
 
 fn body(response: &RouteResponse) -> Value {
@@ -15,18 +14,43 @@ fn body(response: &RouteResponse) -> Value {
 }
 
 #[test]
-fn git_errors_answer_with_the_status_and_code_of_their_row() {
-    for (code, status) in GIT_ERROR_STATUS {
-        let error = GitServiceError::new(*code, "Synthetic failure");
-        let response = RouteError::git(Box::new(error)).into_response().unwrap();
-        assert_eq!(response.status().as_u16(), *status, "{code}");
+fn envelopes_answer_with_the_status_code_message_and_retryability_they_were_given() {
+    for (status, code, message, retryable) in [
+        (
+            StatusCode::BAD_REQUEST,
+            Cow::Borrowed("SYNTHETIC_REFUSAL"),
+            "Refused",
+            false,
+        ),
+        (
+            StatusCode::CONFLICT,
+            Cow::Owned(String::from("SYNTHETIC_CONFLICT")),
+            "Conflicted",
+            true,
+        ),
+        (
+            StatusCode::SERVICE_UNAVAILABLE,
+            Cow::Borrowed("SYNTHETIC_UNCONFIRMED"),
+            "Unconfirmed",
+            false,
+        ),
+    ] {
+        let response = RouteError::envelope(status, code.clone(), message, retryable)
+            .into_response()
+            .unwrap();
+        assert_eq!(response.status(), status, "{code}");
+        assert_eq!(
+            response.headers()[CONTENT_TYPE],
+            "application/json;charset=utf-8",
+            "{code}"
+        );
         assert_eq!(
             body(&response),
             json!({
                 "success": false,
-                "error": "Synthetic failure",
-                "errorCode": code.as_str(),
-                "retryable": false,
+                "error": message,
+                "errorCode": code,
+                "retryable": retryable,
             }),
             "{code}"
         );
@@ -34,9 +58,40 @@ fn git_errors_answer_with_the_status_and_code_of_their_row() {
 }
 
 #[test]
-fn git_routes_report_domain_and_agent_call_errors_and_hide_anything_else() {
+fn envelopes_default_retryability_from_their_status() {
+    for (status, retryable) in [
+        (StatusCode::BAD_REQUEST, false),
+        (StatusCode::NOT_FOUND, false),
+        (StatusCode::CONFLICT, false),
+        (StatusCode::INTERNAL_SERVER_ERROR, true),
+        (StatusCode::SERVICE_UNAVAILABLE, true),
+    ] {
+        let response = RouteError::envelope_defaulting_retryable(
+            status,
+            "SYNTHETIC_CODE",
+            "Synthetic failure",
+        )
+        .into_response()
+        .unwrap();
+        assert_eq!(response.status(), status);
+        assert_eq!(
+            body(&response),
+            json!({
+                "success": false,
+                "error": "Synthetic failure",
+                "errorCode": "SYNTHETIC_CODE",
+                "retryable": retryable,
+            })
+        );
+    }
+}
+
+#[test]
+fn reported_errors_answer_through_the_unknown_error_policy() {
     let domain = DomainError::new(ErrorCode::VALIDATION_FAILED, "Invalid branch", 400, false);
-    let response = RouteError::git(Box::new(domain)).into_response().unwrap();
+    let response = RouteError::reported(Box::new(domain))
+        .into_response()
+        .unwrap();
     assert_eq!(response.status(), StatusCode::BAD_REQUEST);
     assert_eq!(
         body(&response),
@@ -47,71 +102,10 @@ fn git_routes_report_domain_and_agent_call_errors_and_hide_anything_else() {
             "retryable": false,
         })
     );
-    let agent_call = AgentCallError::with_code(
-        AgentDeliveryOutcome::NotDispatched,
-        "Executor busy",
-        AgentIntegrationErrorCode::EXECUTOR_BUSY,
-    );
-    let response = RouteError::git(Box::new(agent_call))
+    let error = std::fs::read("/nonexistent-garcon-reported-route-fixture").unwrap_err();
+    let response = RouteError::reported(Box::new(error))
         .into_response()
         .unwrap();
-    assert_eq!(response.status(), StatusCode::TOO_MANY_REQUESTS);
-    assert_eq!(
-        body(&response),
-        json!({
-            "success": false,
-            "error": "Executor busy",
-            "errorCode": "EXECUTOR_BUSY",
-            "retryable": true,
-        })
-    );
-    let response = RouteError::git("disk on fire".into())
-        .into_response()
-        .unwrap();
-    assert_eq!(response.status(), StatusCode::INTERNAL_SERVER_ERROR);
-    assert_eq!(
-        body(&response),
-        json!({
-            "success": false,
-            "error": "Internal server error",
-            "errorCode": "INTERNAL_ERROR",
-            "retryable": false,
-        })
-    );
-}
-
-#[test]
-fn canvas_errors_keep_their_envelopes_in_typed_and_erased_form() {
-    for (status, code, message, retryable) in [
-        (
-            StatusCode::NOT_FOUND,
-            "CANVAS_NOT_FOUND",
-            "Canvas not found",
-            false,
-        ),
-        (
-            StatusCode::INTERNAL_SERVER_ERROR,
-            "CANVAS_CORRUPT",
-            "Canvas data could not be read. Restore it from a backup.",
-            true,
-        ),
-    ] {
-        let canvas = || CanvasError::new(code, message, status.as_u16());
-        for error in [canvas().into(), StoreError::Erased(Box::new(canvas()))] {
-            let response = RouteError::canvas(error).into_response().unwrap();
-            assert_eq!(response.status(), status);
-            assert_eq!(
-                body(&response),
-                json!({"success": false, "error": message, "errorCode": code, "retryable": retryable})
-            );
-        }
-    }
-}
-
-#[test]
-fn canvas_routes_use_the_reported_policy_for_other_errors() {
-    let error = std::io::Error::from(std::io::ErrorKind::PermissionDenied);
-    let response = RouteError::canvas(error.into()).into_response().unwrap();
     assert_eq!(response.status(), StatusCode::INTERNAL_SERVER_ERROR);
     assert_eq!(
         body(&response),
@@ -208,4 +202,7 @@ async fn propagated_errors_answer_only_for_shutdown_malformed_and_invalid_bodies
         let returned = RouteError::from(error).into_response().unwrap_err();
         assert_eq!(returned.to_string(), message);
     }
+    let sentinel: Box<dyn Error> = Box::new(LoggedRouteFailure);
+    let logged = RouteError::from(sentinel).into_response().unwrap_err();
+    assert!(logged.is::<LoggedRouteFailure>());
 }

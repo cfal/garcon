@@ -23,7 +23,7 @@ pub struct TailScanObservation {
     pub continued: oneshot::Receiver<TailScanContinuation>,
 }
 
-pub struct TailScanObserver {
+pub(crate) struct TailScanObserver {
     pub(super) chat_id: String,
     state: Weak<State>,
     entered: Option<oneshot::Sender<TailScanEntry>>,

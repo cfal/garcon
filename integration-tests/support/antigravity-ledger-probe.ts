@@ -1,4 +1,3 @@
-import { Database } from 'bun:sqlite';
 import { once } from 'node:events';
 import { appendFileSync, existsSync, readFileSync, readSync } from 'node:fs';
 import { readFile, writeFile } from 'node:fs/promises';
@@ -9,41 +8,24 @@ import type { IntegrationDirectories, IntegrationFixture, IntegrationFixtureOpti
 import { completeJsonLines } from './json-lines.js';
 import type { ScriptedAntigravityTestEnvironment } from './scripted-antigravity.js';
 import { superviseProbePipeline } from './supervised-probe-pipeline.js';
+import { readStoredProbeRows as readScriptedLedgerRows, transcriptLedgerPath,
+  type StoredProbeRow } from './transcript-ledger-probe.js';
 
-interface StoredRow {
-  ordinal: number;
-  kind: string;
-  clientMessageId: string | null;
-  payloadJson: string;
-}
+export { readScriptedLedgerRows };
+export { storedProbeValue as storedValue } from './transcript-ledger-probe.js';
 
 interface Observation {
   method: 'source-start' | 'initialize' | 'session/new' | 'session/resume' | 'session/prompt' | 'prompt-writing' | 'cancel-suppressed';
   source: string;
   texts: string[];
-  rows: StoredRow[];
+  rows: StoredProbeRow[];
 }
 
 export interface AcpFrame {
   kind: 'update' | 'reply';
   update?: string;
   stopReason?: string;
-  rows: StoredRow[];
-}
-
-export function readScriptedLedgerRows(path: string): StoredRow[] {
-  const db = new Database(path, { readonly: true });
-  try {
-    return db.query<StoredRow, []>(`
-      SELECT r.ordinal, r.kind, r.client_message_id AS clientMessageId, r.payload_json AS payloadJson
-      FROM transcript_rows AS r JOIN transcript_views AS v ON r.view_id = v.view_id
-      WHERE v.status = 'current' ORDER BY r.ordinal
-    `).all();
-  } finally { db.close(); }
-}
-
-export function storedValue(row: StoredRow): Record<string, unknown> {
-  return (JSON.parse(row.payloadJson) as { value: Record<string, unknown> }).value;
+  rows: StoredProbeRow[];
 }
 
 export function antigravityLedgerProbeOptions(
@@ -81,7 +63,7 @@ export async function writeAntigravityLedgerProbe(home: string): Promise<string>
 }
 
 export function scriptedLedgerPath(fixture: IntegrationFixture, chatId: string): string {
-  return join(fixture.dirs.workspace, 'transcript-ledgers', chatId, 'ledger.sqlite');
+  return transcriptLedgerPath(fixture.dirs.workspace, chatId);
 }
 
 export async function watchAntigravityLedger(fixture: IntegrationFixture, chatId: string): Promise<string> {
@@ -124,7 +106,7 @@ export async function antigravityAcpFrames(
 
 export const HELD_PROMPT_BYTES = 32_000;
 
-function committedRows(address: string): StoredRow[] {
+function committedRows(address: string): StoredProbeRow[] {
   return existsSync(address) ? readScriptedLedgerRows(address) : [];
 }
 

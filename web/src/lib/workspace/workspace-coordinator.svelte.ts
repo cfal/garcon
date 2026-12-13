@@ -39,9 +39,12 @@ import type {
 	FilePlacementResult,
 } from '$lib/files/sessions/file-session-registry.svelte.js';
 import type { GitMutationCoordinator } from '$lib/git/surface/git-mutations.svelte.js';
+import type { BrowserTabRef } from '$lib/browser/tabs/browser-tab-reference.js';
+import type { WorkspaceBrowserTabs } from './workspace-resource-ports.js';
 import type { SurfaceFrameRegistry } from './surface-frame-registry.js';
 import { FileDialogCoordinator } from './file-dialog-coordinator.js';
 import { TerminalPlacementService } from './terminal-placement-service.js';
+import { BrowserPlacementService } from './browser-placement-service.js';
 import type { WorkspaceCommitOptions } from './workspace-commit.js';
 import type { ChatSurfaceTransferPort } from './chat-surface-transfer.js';
 import { WorkspacePresentationController } from './workspace-presentation-controller.svelte.js';
@@ -76,6 +79,7 @@ export interface WorkspaceCoordinatorDeps {
 	files: WorkspaceFiles;
 	singletons: WorkspaceSingletons;
 	gitMutations?: Pick<GitMutationCoordinator, 'pendingCount'>;
+	browserTabs?: WorkspaceBrowserTabs;
 	surfaceFrames?: SurfaceFrameRegistry;
 	resolveSplitAdmission: WorkspaceSplitAdmissionResolver;
 	windowsFitHost: WorkspaceWindowsFitResolver;
@@ -93,6 +97,7 @@ export class WorkspaceCoordinator implements FilePlacementPort {
 	readonly #presentation: WorkspacePresentationController;
 	readonly #fileDialog: FileDialogCoordinator;
 	readonly #terminalPlacement: TerminalPlacementService;
+	readonly #browserPlacement: BrowserPlacementService;
 	readonly #tabMovement: WorkspaceTabMovementService;
 	readonly #windowDestruction: WorkspaceWindowDestructionService;
 	readonly #chatPlacement: WorkspaceChatPlacementService;
@@ -192,6 +197,21 @@ export class WorkspaceCoordinator implements FilePlacementPort {
 			clearAttachmentError: (surfaceId) => this.#presentation.clearAttachmentError(surfaceId),
 			resolveSplitAdmission: deps.resolveSplitAdmission,
 		});
+		this.#browserPlacement = new BrowserPlacementService({
+			layout: deps.arbiter.layout,
+			browserTabs: deps.browserTabs,
+			reservations: this.#reservedSurfaceIds,
+			isWindowReserved: (windowId) => this.#reservedWindowIds.has(windowId),
+			isMobile: () => this.isMobile,
+			cancelWorkspaceDrag: () => deps.workspaceInteractionGate.cancelBeforeInertTransition(),
+			commit,
+			resolveWindowId: (snapshot, preferred) => this.#resolveWindowId(snapshot, preferred),
+			returnStackForTransient: (surfaceId) =>
+				this.#presentation.returnStackForTransient(surfaceId),
+			focusSurface: (surfaceId) => this.focusSurface(surfaceId),
+			closeSurface: (surfaceId) => this.closeSurface(surfaceId),
+			present: (surfaceId) => this.#presentation.presentSurface(surfaceId),
+		});
 		this.#windowDestruction = new WorkspaceWindowDestructionService({
 			layout: deps.arbiter.layout,
 			files: deps.files,
@@ -206,6 +226,7 @@ export class WorkspaceCoordinator implements FilePlacementPort {
 			afterTerminalReleased: (terminalId) =>
 				this.#terminalPlacement.afterPlacementReleased(terminalId),
 			onTerminalLauncherDismissed: deps.onTerminalLauncherDismissed,
+			browserTabs: deps.browserTabs,
 			present: (surfaceId) => this.#presentation.presentSurface(surfaceId),
 		});
 	}
@@ -547,6 +568,18 @@ export class WorkspaceCoordinator implements FilePlacementPort {
 		}
 	}
 
+	openBrowserTab(tab: BrowserTabRef, windowId = this.currentWindowId): Promise<void> {
+		return this.#browserPlacement.open(tab, windowId);
+	}
+
+	createBrowserTab(executorId: string, windowId = this.currentWindowId): Promise<BrowserTabRef> {
+		return this.#browserPlacement.create(executorId, windowId);
+	}
+
+	closeBrowserTab(tab: BrowserTabRef): Promise<void> {
+		return this.#browserPlacement.close(tab);
+	}
+
 	moveTabToWindow(
 		surfaceId: string,
 		destinationWindowId: WorkspaceWindowId,
@@ -586,6 +619,7 @@ export class WorkspaceCoordinator implements FilePlacementPort {
 				this.#confirmClose(request),
 			clearAttachmentError: (id: string) => this.#presentation.clearAttachmentError(id),
 			onTerminalLauncherDismissed: this.#deps.onTerminalLauncherDismissed,
+			browserTabs: this.#deps.browserTabs,
 		};
 		let releaseClose: (() => void) | null = null;
 		try {
@@ -820,6 +854,10 @@ export class WorkspaceCoordinator implements FilePlacementPort {
 	terminalCreationExecutorIdFor(windowId: WorkspaceWindowId): string {
 		const terminalExecutor = this.#terminalPlacement.creationExecutorId(windowId);
 		if (terminalExecutor) return terminalExecutor;
+		return this.#deps.workspaceContext.currentTarget?.executorId ?? 'local';
+	}
+
+	get browserCreationExecutorId(): string {
 		return this.#deps.workspaceContext.currentTarget?.executorId ?? 'local';
 	}
 

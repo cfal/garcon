@@ -209,7 +209,7 @@ async fn preamble_boundary_batches() {
         let store = store(root.path());
         let _pin = initialize(&store, CHAT, VIEW, &[]).await;
         let service = TranscriptLedgerService::new(store.clone(), Default::default());
-        let db = Connection::open(root.path().join(CHAT).join("ledger.sqlite")).unwrap();
+        let db = Connection::open(root.path().join(CHAT).join("ledger-v4.sqlite")).unwrap();
         if refuse {
             db.execute_batch(
                 "CREATE TRIGGER reject_boundary_input BEFORE INSERT ON transcript_rows

@@ -264,6 +264,7 @@ impl<'a> ProjectSteering<'a> {
             ledger: Rc::new(CommandLedger::new(Default::default(), clock).unwrap()),
             directory: source.directory.clone(),
             catalog: source.catalog.clone(),
+            endpoints: source.endpoints.clone(),
             transcripts: source.transcripts.clone(),
             tags: source.tags.clone(),
             new_id: source.new_id.clone(),

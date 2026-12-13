@@ -174,7 +174,7 @@ pub(in super::super) async fn run_cell<'a>(
 }
 
 async fn drain_managed_fixture(store: Rc<TranscriptLedgerStore>, root: &Path, chat: &str) {
-    let wal = root.join(chat).join("ledger.sqlite-wal");
+    let wal = root.join(chat).join("ledger-v4.sqlite-wal");
     assert!(wal.try_exists().unwrap(), "fixture writer was not open");
     let ledger = TranscriptLedgerService::new(store, Default::default());
     timeout(WAIT, ledger.drain_managed_for_shutdown())
@@ -268,7 +268,6 @@ fn sqlite_hold_receipt(
 }
 
 #[tokio::test]
-#[ignore = "runs alone with the shared storage recorder"]
 async fn live_activity_reader_receipt_covers_physical_join() {
     use garcon_base::panic_containment::test_fault;
     use garcon_ledger::{contracts::LedgerNoticeDetail, fault_points};
@@ -378,6 +377,7 @@ async fn measure(
     let mut subscriber = client.subscribe(HEALTHY_CHAT, &view, ordinal).await;
     let (read, write) = client.socket().await.into_stream().into_split();
     let db = Connection::open_with_flags(db, OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
+    garcon_ledger::ledger_inspection::attach_tail_rows(&db).unwrap();
     ready.send(()).unwrap();
     let EnteredHold { at, release } = timeout(WAIT, entered)
         .await

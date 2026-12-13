@@ -143,7 +143,7 @@ impl ExecutorConfigStore {
         self.persistence.clone()
     }
 
-    pub async fn open(workspace: &str) -> Result<Rc<Self>> {
+    pub async fn open(workspace: impl AsRef<Path>) -> Result<Rc<Self>> {
         Self::open_with(
             workspace,
             Rc::new(JsonFileStore::default()),
@@ -154,12 +154,12 @@ impl ExecutorConfigStore {
     }
 
     async fn open_with(
-        workspace: &str,
+        workspace: impl AsRef<Path>,
         writer: Rc<dyn for<'a> AtomicJsonWriter<StoredConfig<'a>>>,
         executor_id: fn() -> String,
         executor_secret: fn() -> io::Result<String>,
     ) -> Result<Rc<Self>> {
-        let path = Path::new(workspace).join("executors.json");
+        let path = workspace.as_ref().join("executors.json");
         assert_private_file(&path).await?;
         let executors = JsonFileStore::default()
             .read_json_state_file(&path, Vec::new, |value| {

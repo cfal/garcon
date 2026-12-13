@@ -26,12 +26,26 @@ if (role === 'member' || role === 'detached') {
   }
   for await (const line of createInterface({ input: process.stdin })) {
     if (mode === 'failed') process.exit(9);
-    if (mode === 'rejected') {
+    if (mode === 'rejected' || mode === 'active' || mode === 'other' || mode === 'incompatible') {
       const { id, method } = JSON.parse(line) as { id?: number; method: string };
       if (method === 'initialize') {
-        console.log(JSON.stringify({ id, result: { userAgent: 'codex/0.177.1' } }));
+        const userAgent = mode === 'incompatible' ? 'codex/0.1.0' : 'codex/0.177.1';
+        console.log(JSON.stringify({ id, result: { userAgent } }));
       } else if (method === 'thread/start') {
-        console.log(JSON.stringify({ id, error: { code: -32602, message: 'invalid synthetic configuration' } }));
+        if (mode === 'rejected') {
+          console.log(JSON.stringify({ id, error: { code: -32602, message: 'invalid synthetic configuration' } }));
+        } else {
+          const thread = mode === 'other'
+            ? { id: 'unrelated-thread', path: process.env.SYNTHETIC_NATIVE_PATH }
+            : { id: 'synthetic-thread' };
+          console.log(JSON.stringify({ id, result: { thread } }));
+        }
+      } else if (mode === 'other' && method === 'turn/start') {
+        console.log(JSON.stringify({ id, result: { turn: { id: 'synthetic-turn' } } }));
+      } else if (method === 'thread/list') {
+        console.log(JSON.stringify({ id, result: { data: [], nextCursor: null } }));
+      } else if (method === 'skills/list') {
+        console.log(JSON.stringify({ id, result: { data: [] } }));
       }
     }
   }

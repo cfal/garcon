@@ -1,6 +1,7 @@
 use std::{
     collections::HashSet,
     panic::{AssertUnwindSafe, catch_unwind},
+    path::Path,
     sync::LazyLock,
     time::Instant,
 };
@@ -8,20 +9,25 @@ use std::{
 use garcon_base::{
     event_loop_stalls::STALL_REPORT_THRESHOLD_MS,
     log::{Logger, ScopedLogger, create_logger},
-    private_file::{self, OwnerOnly},
+    private_file,
 };
-use garcon_js::path::native;
 use indexmap::IndexMap;
-use rusqlite::{Connection, OptionalExtension, Row, params};
+use rusqlite::{Connection, OpenFlags, OptionalExtension, Row, config::DbConfig, params};
 use serde::Serialize;
 
 use crate::{
-    connection_entry::{ConnectionCloseAttempt, ConnectionEntry, ViewRecord},
+    connection_entry::{
+        ConnectionCloseAttempt, ConnectionEntry, ConnectionMemory, LedgerDatabase, ViewRecord,
+    },
     contracts::{TranscriptView, TranscriptViewId, TranscriptViewStatus, transcript_view_id},
-    directories::ensure_ledger_chat_directory,
+    directories::{
+        LedgerFormat, SQLITE_SIDECAR_SUFFIXES, ensure_ledger_chat_directory,
+        existing_ledger_chat_directory, prepare_v4_file, repair_sqlite_sidecars,
+        resolve_ledger_file,
+    },
     errors::LedgerError,
-    file_stat::stat_size_if_exists,
     input_composition::ResendCache,
+    ledger_v4,
     session_query::SESSION_INDEX_SQL,
     sqlite_operations::{
         LedgerResult, SqliteError, as_error, next_ordinal, non_negative_integer, run_query,
@@ -30,7 +36,7 @@ use crate::{
     ticket_outcome_query::TICKET_OUTCOME_INDEX_SQL,
 };
 
-const LEDGER_SCHEMA_VERSION: i64 = 3;
+pub(crate) const LEGACY_LEDGER_SCHEMA_VERSION: i64 = 3;
 static LOGGER: LazyLock<ScopedLogger> = LazyLock::new(|| create_logger("ledger:open"));
 
 const CREATE_SCHEMA_SQL: &str = "
@@ -85,7 +91,7 @@ pub fn open_connection(
 }
 
 pub(crate) trait OpenObserver {
-    fn around_journal_mode(
+    fn around_open_io(
         &mut self,
         db: &Connection,
         run: impl FnOnce() -> rusqlite::Result<()>,
@@ -100,7 +106,7 @@ pub(crate) struct ShippingObserver {
 }
 
 impl OpenObserver for ShippingObserver {
-    fn around_journal_mode(
+    fn around_open_io(
         &mut self,
         db: &Connection,
         run: impl FnOnce() -> rusqlite::Result<()>,
@@ -164,7 +170,7 @@ fn open_connection_with_resend(
         if managed
             && let Some(view) = &entry.current
             && let Ok(cache) = timings.measure("resendTail", || {
-                ResendCache::load(&entry.db, &view.view_id, entry.next_ordinal - 1)
+                ResendCache::load(entry.database(), &view.view_id, entry.next_ordinal - 1)
             })
         {
             *entry.memory.resend.get_mut() = cache;
@@ -186,63 +192,151 @@ fn open_connection_timed(
     observer: &mut impl OpenObserver,
     timings: &mut OpenTimings<'_>,
 ) -> LedgerResult<ConnectionEntry> {
-    let (directory, database_path, existed) = timings.measure("directoryAndMetadata", || {
-        let directory = ensure_ledger_chat_directory(root_directory, chat_id)?;
-        let database_path = native::join(&[&directory, "ledger.sqlite"]);
-        for suffix in ["", "-wal", "-shm"] {
-            private_file::repair_read_only(format!("{database_path}{suffix}"))?;
-        }
-        let existed = stat_size_if_exists(&database_path)?.unwrap_or(0) > 0;
-        Ok::<_, Box<dyn std::error::Error>>((directory, database_path, existed))
-    })?;
-    let db = timings
-        .measure("sqliteOpen", || {
-            #[cfg(feature = "test-support")]
-            {
-                crate::storage_gate::sqlite_open_started();
-                crate::storage_gate::sqlite_entry("open", std::path::Path::new(&database_path));
+    let (directory, file) = timings.measure("directoryAndMetadata", || {
+        if let Some(directory) = existing_ledger_chat_directory(root_directory, chat_id)? {
+            let file = resolve_ledger_file(&directory)?;
+            if file.format == LedgerFormat::Legacy {
+                return Ok((directory, file));
             }
-            Connection::open(&database_path)
-        })
-        .map_err(as_error)?;
-    #[cfg(feature = "test-support")]
-    let db = {
-        let mut db = db;
-        crate::storage_gate::track_handle(&mut db);
-        db
-    };
-    configure_connection(&db, synchronous, observer, timings)?;
-    if existed {
-        let version = timings.measure("schema", || check_schema(&db))?;
-        if version < LEDGER_SCHEMA_VERSION {
-            timings.measure("indexMigration", || migrate_schema(&db, version))?;
         }
+        let directory = ensure_ledger_chat_directory(root_directory, chat_id)?;
+        let file = resolve_ledger_file(&directory)?;
+        Ok::<_, Box<dyn std::error::Error>>((directory, file))
+    })?;
+    let file = if file.format == LedgerFormat::V4 {
+        timings.measure("permissions", || {
+            prepare_v4_file(std::path::Path::new(&file.path), !file.existed)?;
+            resolve_ledger_file(&directory)
+        })?
     } else {
-        timings.measure("schema", || create_schema(&db))?;
+        file
+    };
+    let database_path = Path::new(&file.path);
+    let flags = match file.format {
+        LedgerFormat::Legacy => OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+        LedgerFormat::V4 => OpenFlags::default(),
+    };
+    let mut db = timings.measure("sqliteOpen", || open_tracked_database(database_path, flags))?;
+    match (file.format, file.existed) {
+        (LedgerFormat::Legacy, _) => {
+            timings
+                .measure("busyTimeout", || {
+                    observer.around_open_io(&db, || configure_preserving_wal(&db))
+                })
+                .map_err(as_error)?;
+            let needs_writer = match timings.measure("schema", || check_legacy_schema(&db)) {
+                Ok(version) => version < LEGACY_LEDGER_SCHEMA_VERSION,
+                Err(error)
+                    if error
+                        .downcast_ref::<SqliteError>()
+                        .is_some_and(SqliteError::needs_rollback) =>
+                {
+                    true
+                }
+                Err(error) => return Err(error),
+            };
+            if needs_writer {
+                timings.measure("legacyProbeClose", || {
+                    close_tracked_database(db).map_err(|failure| as_error(failure.1))
+                })?;
+                timings.measure("indexMigration", || {
+                    recover_and_upgrade_legacy(database_path)
+                })?;
+                db = timings
+                    .measure("sqliteOpen", || open_tracked_database(database_path, flags))?;
+                timings
+                    .measure("busyTimeout", || configure_preserving_wal(&db))
+                    .map_err(as_error)?;
+                if timings.measure("schema", || check_legacy_schema(&db))?
+                    != LEGACY_LEDGER_SCHEMA_VERSION
+                {
+                    return Err(LedgerError::Schema(
+                        "Legacy transcript ledger index upgrade did not persist".into(),
+                    )
+                    .into());
+                }
+            }
+        }
+        (LedgerFormat::V4, true) => {
+            configure_connection(&db, synchronous, observer, timings)?;
+            timings.measure("schema", || ledger_v4::schema::check_schema(&db))?;
+        }
+        (LedgerFormat::V4, false) => {
+            timings
+                .measure("autoVacuum", || ledger_v4::schema::prepare_new_file(&db))
+                .map_err(as_error)?;
+            configure_connection(&db, synchronous, observer, timings)?;
+            timings.measure("schema", || ledger_v4::schema::create_schema(&db))?;
+        }
     }
     let (views, current) = timings.measure("currentView", || {
         let views = load_views(&db)?;
         let current = validated_current_view(&views)?;
         Ok::<_, Box<dyn std::error::Error>>((views, current))
     })?;
-    timings.measure("stagingCleanup", || {
-        clean_staging_views(&db, views, retained_staging_views)
-    })?;
-    timings.measure("permissions", || OwnerOnly::File.restrict(&database_path))?;
+    let database = LedgerDatabase {
+        db: &db,
+        format: file.format,
+    };
+    let mut memory = Box::<ConnectionMemory>::default();
     let ordinal = match &current {
-        Some(view) => {
-            timings.measure("nextOrdinal", || next_ordinal(&db, view.view_id.as_str()))?
-        }
+        Some(view) => timings.measure("nextOrdinal", || match file.format {
+            LedgerFormat::V4 => run_query(&db, |db| -> LedgerResult<u64> {
+                let layout = ledger_v4::ViewRows::open(db, view.view_id.as_str())?
+                    .ok_or_else(|| LedgerError::Schema("Transcript view is missing".into()))?
+                    .validated_layout()?;
+                memory.maintenance.tail_rows = layout.tail_rows;
+                memory.maintenance.tail_bytes = layout.tail_bytes;
+                Ok(layout.head + 1)
+            }),
+            LedgerFormat::Legacy => next_ordinal(database, view.view_id.as_str()),
+        })?,
         None => 1,
     };
+    if file.format == LedgerFormat::V4 {
+        crate::migration::validate_pending_migration(
+            &db,
+            Path::new(&directory),
+            current.as_ref(),
+            ordinal - 1,
+        )?;
+        timings.measure("stagingCleanup", || {
+            clean_staging_views(&db, views, retained_staging_views)
+        })?;
+        memory.maintenance.freelist_pages = timings.measure("maintenance", || {
+            if !ledger_v4::reclaims_free_pages(&db)? {
+                LOGGER.warn(&format!(
+                    "Transcript ledger for {chat_id} is not in incremental auto-vacuum mode; idle maintenance cannot reclaim its free pages"
+                ));
+            }
+            ledger_v4::freelist_pages(&db)
+        })?;
+    }
     Ok(ConnectionEntry {
         chat_id: chat_id.into(),
         directory,
         db,
+        format: file.format,
         current,
         next_ordinal: ordinal,
-        memory: Default::default(),
+        memory,
     })
+}
+
+fn open_tracked_database(path: &Path, flags: OpenFlags) -> LedgerResult<Connection> {
+    #[cfg(feature = "test-support")]
+    {
+        crate::storage_gate::sqlite_open_started();
+        crate::storage_gate::sqlite_entry("open", path);
+    }
+    let db = Connection::open_with_flags(path, flags).map_err(as_error)?;
+    #[cfg(feature = "test-support")]
+    let db = {
+        let mut db = db;
+        crate::storage_gate::track_handle(&mut db);
+        db
+    };
+    Ok(db)
 }
 
 pub(crate) const OFF_LOOP_BUSY_TIMEOUT: std::time::Duration =
@@ -283,7 +377,7 @@ fn configure_connection(
         .map_err(as_error)?;
     timings
         .measure("journalMode", || {
-            observer.around_journal_mode(db, || db.execute_batch("PRAGMA journal_mode = WAL"))
+            observer.around_open_io(db, || db.execute_batch("PRAGMA journal_mode = WAL"))
         })
         .map_err(as_error)?;
     timings
@@ -301,7 +395,7 @@ fn configure_connection(
         .map_err(as_error)
 }
 
-pub fn create_schema(db: &Connection) -> LedgerResult<()> {
+pub fn create_legacy_schema(db: &Connection) -> LedgerResult<()> {
     run_transaction(db, || {
         db.execute_batch(CREATE_SCHEMA_SQL).map_err(as_error)?;
         db.execute_batch(TICKET_OUTCOME_INDEX_SQL)
@@ -312,27 +406,35 @@ pub fn create_schema(db: &Connection) -> LedgerResult<()> {
     })
 }
 
-fn check_schema(db: &Connection) -> LedgerResult<i64> {
+pub(crate) fn check_legacy_schema(db: &Connection) -> LedgerResult<i64> {
+    check_schema_tables(
+        db,
+        1..=LEGACY_LEDGER_SCHEMA_VERSION,
+        ["transcript_views", "transcript_rows"],
+        "SELECT name FROM sqlite_master
+         WHERE type = 'table' AND name IN ('transcript_views', 'transcript_rows')",
+    )
+}
+
+pub(crate) fn check_schema_tables<const N: usize>(
+    db: &Connection,
+    supported: std::ops::RangeInclusive<i64>,
+    tables: [&str; N],
+    sql: &str,
+) -> LedgerResult<i64> {
     let version = db
         .query_row("PRAGMA user_version", [], |row| row.get::<_, i64>(0))
         .optional()
         .map_err(as_error)?
         .unwrap_or(0);
-    if !(1..=LEDGER_SCHEMA_VERSION).contains(&version) {
+    if !supported.contains(&version) {
         return Err(LedgerError::Schema(format!(
             "Unsupported transcript ledger schema version {version}"
         ))
         .into());
     }
-    let mut required = HashSet::from(["transcript_views", "transcript_rows"]);
-    let mut statement = db
-        .prepare_cached(
-            "
-    SELECT name FROM sqlite_master
-    WHERE type = 'table' AND name IN ('transcript_views', 'transcript_rows')
-  ",
-        )
-        .map_err(as_error)?;
+    let mut required = HashSet::from(tables);
+    let mut statement = db.prepare_cached(sql).map_err(as_error)?;
     let names = statement
         .query_map([], |row| row.get::<_, String>(0))
         .map_err(as_error)?;
@@ -345,7 +447,49 @@ fn check_schema(db: &Connection) -> LedgerResult<i64> {
     Ok(version)
 }
 
-fn migrate_schema(db: &Connection, version: i64) -> LedgerResult<()> {
+pub(crate) fn open_read_only(path: &std::path::Path) -> LedgerResult<Connection> {
+    let db = Connection::open_with_flags(
+        path,
+        OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+    )
+    .map_err(as_error)?;
+    if let Err(error) = configure_preserving_wal(&db) {
+        let _ = db.close();
+        return Err(as_error(error));
+    }
+    Ok(db)
+}
+
+fn configure_preserving_wal(db: &Connection) -> rusqlite::Result<()> {
+    db.busy_timeout(OFF_LOOP_BUSY_TIMEOUT)?;
+    db.set_db_config(DbConfig::SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE, true)
+        .map(|_| ())
+}
+
+pub(crate) fn open_legacy_writer(path: &Path) -> LedgerResult<Connection> {
+    private_file::repair_read_only(path)?;
+    repair_sqlite_sidecars(path, &SQLITE_SIDECAR_SUFFIXES)?;
+    open_tracked_database(
+        path,
+        OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+    )
+}
+
+fn recover_and_upgrade_legacy(path: &Path) -> LedgerResult<()> {
+    let db = open_legacy_writer(path)?;
+    let upgraded = (|| {
+        configure_preserving_wal(&db).map_err(as_error)?;
+        let version = check_legacy_schema(&db)?;
+        if version < LEGACY_LEDGER_SCHEMA_VERSION {
+            migrate_schema(&db, version)?;
+        }
+        Ok(())
+    })();
+    let closed = close_tracked_database(db).map_err(|failure| as_error(failure.1));
+    upgraded.and(closed)
+}
+
+pub(crate) fn migrate_schema(db: &Connection, version: i64) -> LedgerResult<()> {
     run_transaction(db, || {
         if version < 2 {
             db.execute_batch(TICKET_OUTCOME_INDEX_SQL)
@@ -366,6 +510,8 @@ fn clean_staging_views(
         if view.status != "staging" || retained_staging_views.contains(&view.view_id) {
             continue;
         }
+        let seq = ledger_v4::require_view_seq(db, &view.view_id)?;
+        while !run_transaction(db, || ledger_v4::delete_view_storage_batch(db, seq))? {}
         db.prepare_cached("DELETE FROM transcript_views WHERE status = 'staging' AND view_id = ?")
             .and_then(|mut statement| statement.execute([view.view_id]))
             .map_err(as_error)?;
@@ -383,7 +529,7 @@ impl OpenTimings<'_> {
         let started = (self.now)();
         let result = work();
         let elapsed = (self.now)() - started;
-        self.phases_ms.insert(phase, elapsed.as_secs_f64() * 1000.0);
+        *self.phases_ms.entry(phase).or_default() += elapsed.as_secs_f64() * 1000.0;
         result
     }
 }
@@ -453,7 +599,7 @@ pub fn validated_current_view(views: &[ViewRecord]) -> LedgerResult<Option<Trans
 pub fn rehydrate_connection(entry: &mut ConnectionEntry) -> LedgerResult<()> {
     let current = validated_current_view(&load_views(&entry.db)?)?;
     let ordinal = match &current {
-        Some(view) => next_ordinal(&entry.db, view.view_id.as_str())?,
+        Some(view) => next_ordinal(entry.database(), view.view_id.as_str())?,
         None => 1,
     };
     if entry.next_ordinal != ordinal
@@ -475,7 +621,8 @@ pub(crate) fn rehydrate_checked_out_connection(entry: &mut ConnectionEntry) -> L
             .resend
             .get_mut()
             .covers_tip(&view.view_id, entry.next_ordinal - 1)
-        && let Ok(resend) = ResendCache::load(&entry.db, &view.view_id, entry.next_ordinal - 1)
+        && let Ok(resend) =
+            ResendCache::load(entry.database(), &view.view_id, entry.next_ordinal - 1)
     {
         *entry.memory.resend.get_mut() = resend;
     }
@@ -531,6 +678,7 @@ pub fn to_view(record: &ViewRecord) -> LedgerResult<TranscriptView> {
 pub(crate) enum CloseStaging {
     Preserve,
     DiscardAbandoned,
+    EvictIdle,
 }
 
 impl CloseStaging {
@@ -551,9 +699,9 @@ pub(crate) fn close_connection_with_staging(
     entry: ConnectionEntry,
     staging: CloseStaging,
 ) -> ConnectionCloseAttempt {
-    #[cfg(feature = "test-support")]
-    crate::storage_gate::sqlite_close_started();
-    if matches!(staging, CloseStaging::DiscardAbandoned)
+    let writable = entry.format == LedgerFormat::V4;
+    if writable
+        && matches!(staging, CloseStaging::DiscardAbandoned)
         && let Err(error) = load_views(&entry.db)
             .and_then(|views| clean_staging_views(&entry.db, views, &HashSet::new()))
     {
@@ -561,22 +709,56 @@ pub(crate) fn close_connection_with_staging(
             "Abandoned transcript view cleanup before close failed: {error}"
         ));
     }
-    #[cfg(feature = "test-support")]
-    crate::storage_gate::sqlite_db_entry("passiveCheckpoint", &entry.db);
-    let checkpoint_failure = entry
-        .db
-        .execute_batch("PRAGMA wal_checkpoint(PASSIVE)")
-        .err()
-        .map(as_error);
-    #[cfg(feature = "test-support")]
-    let closed = crate::storage_gate::close_handle(entry.db).map_err(|failure| *failure);
-    #[cfg(not(feature = "test-support"))]
-    let closed = entry.db.close();
-    match closed {
+    let checkpoint_failure = if writable {
+        match staging {
+            CloseStaging::EvictIdle => try_truncate_wal(&entry.db).err(),
+            CloseStaging::Preserve | CloseStaging::DiscardAbandoned => {
+                #[cfg(feature = "test-support")]
+                crate::storage_gate::sqlite_db_entry("passiveCheckpoint", &entry.db);
+                entry
+                    .db
+                    .execute_batch("PRAGMA wal_checkpoint(PASSIVE)")
+                    .err()
+            }
+        }
+    } else {
+        None
+    }
+    .map(as_error);
+    match close_tracked_database(entry.db).map_err(|failure| *failure) {
         Ok(()) => ConnectionCloseAttempt::Closed { checkpoint_failure },
         Err((db, failure)) => ConnectionCloseAttempt::Failed {
             entry: Box::new(ConnectionEntry { db, ..entry }),
             failure: SqliteError::new(failure),
         },
     }
+}
+
+pub(crate) fn truncate_checkpoint_frames(db: &Connection) -> LedgerResult<(i64, i64, i64)> {
+    db.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |row| {
+        Ok((row.get(0)?, row.get(1)?, row.get(2)?))
+    })
+    .map_err(as_error)
+}
+
+pub(crate) fn try_truncate_wal(db: &Connection) -> rusqlite::Result<bool> {
+    db.busy_timeout(std::time::Duration::ZERO)?;
+    #[cfg(feature = "test-support")]
+    crate::storage_gate::sqlite_db_entry("truncateCheckpoint", db);
+    db.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |row| {
+        row.get::<_, i64>(0)
+    })
+    .map(|busy| busy == 0)
+}
+
+pub(crate) fn close_tracked_database(
+    db: Connection,
+) -> Result<(), Box<(Connection, rusqlite::Error)>> {
+    #[cfg(feature = "test-support")]
+    {
+        crate::storage_gate::sqlite_close_started();
+        crate::storage_gate::close_handle(db)
+    }
+    #[cfg(not(feature = "test-support"))]
+    db.close().map_err(Box::new)
 }

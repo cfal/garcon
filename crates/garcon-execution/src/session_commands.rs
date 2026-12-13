@@ -15,8 +15,7 @@ use garcon_base::{
     errors::{DiagnosticError, ErrorMetadata},
 };
 use garcon_chats::{
-    chat_tag_mutation_service::{ChatBoardDomainError, ChatTagMutationService},
-    registry_contracts::ChatRegistryEntry,
+    chat_tag_mutation_service::ChatTagMutationService, registry_contracts::ChatRegistryEntry,
 };
 use garcon_contract::{
     chat_command_contracts::{
@@ -24,7 +23,7 @@ use garcon_contract::{
         PermissionFallbackPolicy,
     },
     chat_id::ChatId,
-    chat_modes::PermissionMode,
+    chat_modes::{PermissionMode, ThinkingMode},
     chat_tag_mutations::{
         ApplyChatTagDeltaRequest, CHAT_TAG_ERROR_CODES, ChatTagSaveFailedCode,
         ChatTagSaveUnknownCode, CommandTagMutationOutcome,
@@ -35,6 +34,10 @@ use garcon_contract::{
 };
 use garcon_js::{OptionalNullable, json::Opaque};
 use garcon_ledger::store::TranscriptLedgerStore;
+use garcon_stores::{
+    api_providers::endpoint_resolver::ApiProviderEndpointResolver,
+    chat_boards::errors::ChatBoardDomainError,
+};
 
 use crate::{
     agent_run_command_input::{agent_run_command_payload, run_exclusions, run_options_for_command},
@@ -49,7 +52,7 @@ use crate::{
     },
     command_support::{
         CommandSupport, QuestionReplyInput, accepted_record, assert_content, assert_question_reply,
-        idempotency_conflict, require_message_id, require_request_id, validation,
+        assert_receipt_payload, require_message_id, require_request_id, validation,
     },
     command_validation_error::CommandValidationError,
     control_state::StoredChatExecutionControlState,
@@ -99,6 +102,7 @@ pub struct SessionCommands {
     pub ledger: Rc<CommandLedger>,
     pub directory: Rc<AgentDirectory>,
     pub catalog: Rc<crate::catalog_service::AgentCatalogService>,
+    pub endpoints: Rc<ApiProviderEndpointResolver>,
     pub transcripts: Rc<TranscriptLedgerStore>,
     pub tags: Rc<ChatTagMutationService>,
     pub new_id: Rc<dyn Fn() -> String>,
@@ -129,6 +133,23 @@ impl SessionCommands {
             return Err(RunRequiresHandoff.into());
         }
         let chat_id = input.chat_id.as_str();
+        let persistent = if let Some(chat) = self.persistent_run_chat(&input) {
+            let (request, message, payload) = run_payload(&input)?;
+            let existing = self
+                .ledger
+                .get_record(&command_ledger_key("agent-run", chat_id, request))
+                .await;
+            if needs_effort_preflight(existing.as_ref(), &payload)
+                && existing
+                    .as_ref()
+                    .is_none_or(|record| record.public_terminal_at().is_none())
+            {
+                self.assert_run_selection(&chat, &input, &run_options_for_command(&input))?;
+            }
+            Some((request, message, payload))
+        } else {
+            None
+        };
         self.support
             .assert_current_transcript_view(chat_id, &input.transcript_view_id)
             .await?;
@@ -145,24 +166,31 @@ impl SessionCommands {
             },
         )
         .await?;
-        let request = require_request_id(&input.client_request_id)?;
-        let message = require_message_id(&input.client_message_id)?;
-        let payload = agent_run_command_payload(&input, message)?;
+        let (request, message, payload) = match persistent {
+            Some(prepared) => prepared,
+            None => run_payload(&input)?,
+        };
         let existing = self
             .ledger
             .get_record(&command_ledger_key("agent-run", chat_id, request))
             .await;
+        let run = direct_http_run(&input, message, Some(deadline));
         let accepted = if let Some(record) = replay_direct(&self.support, existing, &payload)? {
+            if record.status == CommandLedgerStatus::Accepted
+                && let Some(chat) = self.persistent_run_chat(&input)
+            {
+                self.assert_run_selection(&chat, &input, &run.options)?;
+            }
             LedgerAcceptResult::Duplicate { record }
         } else {
-            self.assert_run_selection(&input)?;
+            let chat = self.support.chats.get_chat(chat_id).ok_or_else(|| {
+                validation(ErrorCode::SESSION_NOT_FOUND, "Session not found", 404)
+            })?;
+            self.assert_run_selection(&chat, &input, &run.options)?;
             self.accept_http_run(&input, request, payload).await?
         };
         let accepted = self
-            .schedule_accepted_http_run_locked(
-                accepted,
-                direct_http_run(&input, message, Some(deadline)),
-            )
+            .schedule_accepted_http_run_locked(accepted, run)
             .await?;
         let response = AgentTurnCommandResponse {
             accepted,
@@ -180,15 +208,38 @@ impl SessionCommands {
         if input.handoff.is_some() {
             return Err(RunRequiresHandoff.into());
         }
-        let request = require_request_id(&input.client_request_id)?;
-        let message = require_message_id(&input.client_message_id)?;
-        let payload = agent_run_command_payload(input, message)?;
+        let (request, message, payload) = run_payload(input)?;
+        let run = direct_http_run(input, message, admission_deadline);
+        if let Some(chat) = self.persistent_run_chat(input) {
+            let existing = self
+                .ledger
+                .get_record(&command_ledger_key(
+                    "agent-run",
+                    input.chat_id.as_str(),
+                    request,
+                ))
+                .await;
+            if needs_effort_preflight(existing.as_ref(), &payload) {
+                self.assert_execution_effort(&chat, &run.options)?;
+            }
+        }
         let accepted = self.accept_http_run(input, request, payload).await?;
-        self.schedule_accepted_http_run_locked(
-            accepted,
-            direct_http_run(input, message, admission_deadline),
-        )
-        .await
+        self.schedule_accepted_http_run_locked(accepted, run).await
+    }
+
+    fn persistent_run_chat(&self, input: &AgentRunCommandRequest) -> Option<ChatRegistryEntry> {
+        if input
+            .thinking_mode
+            .is_some_and(|mode| mode != ThinkingMode::Persistent)
+        {
+            return None;
+        }
+        self.support
+            .chats
+            .get_chat(input.chat_id.as_str())
+            .filter(|chat| {
+                input.thinking_mode.unwrap_or(chat.thinking_mode) == ThinkingMode::Persistent
+            })
     }
 
     async fn accept_http_run(
@@ -278,12 +329,12 @@ impl SessionCommands {
         })
     }
 
-    fn assert_run_selection(&self, input: &AgentRunCommandRequest) -> ExecutionOperationResult<()> {
-        let chat = self
-            .support
-            .chats
-            .get_chat(input.chat_id.as_str())
-            .ok_or_else(|| validation(ErrorCode::SESSION_NOT_FOUND, "Session not found", 404))?;
+    fn assert_run_selection(
+        &self,
+        chat: &ChatRegistryEntry,
+        input: &AgentRunCommandRequest,
+        options: &RunAgentTurnOptions,
+    ) -> ExecutionOperationResult<()> {
         assert_content(&input.command, input.images.as_deref())?;
         if input
             .expected_agent_ownership_epoch
@@ -307,7 +358,7 @@ impl SessionCommands {
             )
             .into());
         }
-        let effective_model = input.model.as_deref().unwrap_or(&chat.model);
+        let selection = options.model_selection(chat);
         if input.model.as_deref().is_none_or(str::is_empty) && chat.model.is_empty() {
             return Err(validation(
                 ErrorCode::INCOMPLETE_EXECUTION_CONFIG,
@@ -319,17 +370,11 @@ impl SessionCommands {
         assert_attachments_supported(
             &CatalogCapabilities::new(self.directory.clone(), self.catalog.clone()),
             AttachmentSupportInput {
-                model: Some(effective_model),
-                api_provider_id: requested(
-                    &input.routing.api_provider_id,
-                    chat.api_provider_id.as_deref(),
-                ),
-                model_endpoint_id: requested(
-                    &input.routing.model_endpoint_id,
-                    chat.model_endpoint_id.as_deref(),
-                ),
+                model: Some(selection.model),
+                api_provider_id: selection.api_provider_id,
+                model_endpoint_id: selection.model_endpoint_id,
                 ..AttachmentSupportInput::from_chat(
-                    &chat,
+                    chat,
                     input.images.as_deref().unwrap_or_default(),
                 )
             },
@@ -376,7 +421,20 @@ impl SessionCommands {
             )
             .into());
         }
-        self.assert_execution_modes(&chat, input)
+        self.assert_execution_modes(chat, input)?;
+        self.assert_execution_effort(chat, options)
+    }
+
+    pub(crate) fn assert_execution_effort(
+        &self,
+        chat: &ChatRegistryEntry,
+        options: &RunAgentTurnOptions,
+    ) -> ExecutionOperationResult<()> {
+        crate::session_settings_service::validate_selection_effort(
+            &self.endpoints,
+            options.model_selection(chat),
+            options.thinking_mode.unwrap_or(chat.thinking_mode),
+        )
     }
 
     fn assert_execution_modes(
@@ -470,6 +528,12 @@ impl SessionCommands {
     }
 }
 
+fn run_payload(input: &AgentRunCommandRequest) -> ExecutionOperationResult<(&str, &str, Opaque)> {
+    let request = require_request_id(&input.client_request_id)?;
+    let message = require_message_id(&input.client_message_id)?;
+    Ok((request, message, agent_run_command_payload(input, message)?))
+}
+
 fn direct_http_run(
     input: &AgentRunCommandRequest,
     message: &str,
@@ -492,12 +556,18 @@ fn direct_http_run(
     }
 }
 
-fn requested<'a>(input: &'a OptionalNullable<String>, stored: Option<&'a str>) -> Option<&'a str> {
-    if input.is_absent() {
-        stored
-    } else {
-        input.as_deref()
-    }
+fn is_pre_schedule_failure(record: &CommandLedgerRecord) -> bool {
+    record.status == CommandLedgerStatus::Failed
+        && record
+            .error_code()
+            .is_some_and(|code| code == PRE_SCHEDULE_FAILURE_ERROR_CODE)
+}
+
+fn needs_effort_preflight(record: Option<&CommandLedgerRecord>, payload: &Opaque) -> bool {
+    record.is_none_or(|record| {
+        (record.status == CommandLedgerStatus::Accepted || is_pre_schedule_failure(record))
+            && record.payload_hash == command_payload_hash(payload)
+    })
 }
 
 fn replay_direct(
@@ -508,15 +578,9 @@ fn replay_direct(
     let Some(record) = existing else {
         return Ok(None);
     };
-    if record.payload_hash != command_payload_hash(payload) {
-        return Err(idempotency_conflict().into());
-    }
+    assert_receipt_payload(&record, payload)?;
     if record.public_terminal_at().is_none() {
-        if record.status == CommandLedgerStatus::Failed
-            && record
-                .error_code()
-                .is_some_and(|code| code == PRE_SCHEDULE_FAILURE_ERROR_CODE)
-        {
+        if is_pre_schedule_failure(&record) {
             return Ok(None);
         }
         support.throw_recorded_execution_failure(&record)?;

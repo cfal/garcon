@@ -1,6 +1,5 @@
 use std::{error::Error, rc::Rc};
 
-use garcon_base::chat_board_error::as_chat_board_error;
 use garcon_contract::{
     chat_boards::{
         CHAT_BOARD_ERROR_CODES, ChatBoard, ChatBoardCatalog, ChatBoardId,
@@ -12,7 +11,7 @@ use garcon_contract::{
     request_json::RequestJson,
 };
 use garcon_js::json::drop_value;
-use garcon_stores::chat_boards::service::ChatBoardService;
+use garcon_stores::chat_boards::{errors::as_chat_board_error, service::ChatBoardService};
 use http::{Method, StatusCode};
 use serde::{Deserialize, Deserializer, Serialize, de::Error as _};
 

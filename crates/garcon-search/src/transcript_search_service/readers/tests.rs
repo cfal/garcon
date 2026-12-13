@@ -81,7 +81,7 @@ async fn two_readers_and_four_waiters_bound_admission_and_cancellation_is_lane_l
             assert!(service.readers.waiters.borrow().is_empty());
             drop(last);
             drop(second);
-            service.close().await;
+            service.close().await.unwrap();
         })
         .await;
 }

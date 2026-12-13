@@ -1,13 +1,9 @@
-use std::error::Error;
+use std::{borrow::Cow, error::Error};
 
 use garcon_base::{
-    domain_error::{DomainError, as_domain_error},
-    executor_disconnect::as_agent_call_error,
-    http_body::MalformedJsonError,
-    http_error::{json_error, status_code},
+    domain_error::DomainError, http_body::MalformedJsonError, http_error::json_error,
 };
-use garcon_contract::{error_codes::ErrorCode, git_error::GitServiceError};
-use garcon_stores::error::StoreError;
+use garcon_contract::error_codes::ErrorCode;
 use http::StatusCode;
 
 use crate::{
@@ -25,44 +21,40 @@ pub(crate) enum RouteError {
 pub(crate) struct Envelope {
     message: String,
     status: StatusCode,
-    code: &'static str,
+    code: Cow<'static, str>,
     retryable: Option<bool>,
 }
 
 impl RouteError {
-    pub(crate) fn git(error: Box<dyn Error>) -> Self {
-        if let Some(error) = error.downcast_ref::<GitServiceError>() {
-            return Self::Envelope(Envelope {
-                message: error.message.clone(),
-                status: status_code(error.status),
-                code: error.code.as_str(),
-                retryable: Some(false),
-            });
-        }
-        if as_agent_call_error(error.as_ref()).is_some()
-            || as_domain_error(error.as_ref()).is_some()
-        {
-            return Self::Reported(error);
-        }
+    pub(crate) fn envelope(
+        status: StatusCode,
+        code: impl Into<Cow<'static, str>>,
+        message: impl Into<String>,
+        retryable: bool,
+    ) -> Self {
         Self::Envelope(Envelope {
-            message: "Internal server error".into(),
-            status: StatusCode::INTERNAL_SERVER_ERROR,
-            code: "INTERNAL_ERROR",
-            retryable: Some(false),
+            message: message.into(),
+            status,
+            code: code.into(),
+            retryable: Some(retryable),
         })
     }
 
-    pub(crate) fn canvas(error: StoreError) -> Self {
-        let Some(canvas) = error.canvas_error() else {
-            return Self::Reported(error.into());
-        };
-        let status = status_code(canvas.status);
+    pub(crate) fn envelope_defaulting_retryable(
+        status: StatusCode,
+        code: impl Into<Cow<'static, str>>,
+        message: impl Into<String>,
+    ) -> Self {
         Self::Envelope(Envelope {
-            message: canvas.message.clone(),
+            message: message.into(),
             status,
-            code: canvas.code,
+            code: code.into(),
             retryable: None,
         })
+    }
+
+    pub(crate) fn reported(error: Box<dyn Error>) -> Self {
+        Self::Reported(error)
     }
 
     pub(crate) fn into_response(self) -> RouteResult {
@@ -70,7 +62,7 @@ impl RouteError {
             Self::Envelope(envelope) => Ok(json_error(
                 envelope.message,
                 envelope.status,
-                Some(envelope.code),
+                Some(envelope.code.as_ref()),
                 envelope.retryable,
                 None,
             )

@@ -1,15 +1,24 @@
 use std::{path::Path, rc::Rc, time::Instant};
 
 use crate::{
+    connection_setup::LedgerSynchronous,
     contracts::{
         AppendChatRowRequest, AppendInputRequest, LedgerCliRowNoticeDetail, LedgerNoticeDetail,
         LedgerRowData, LedgerRowDraft, LedgerUserInputDetail, RunOrigin, RunOutcome,
         TranscriptView, transcript_view_id,
     },
+    directories::{LEGACY_LEDGER_FILENAME, V4_LEDGER_FILENAME},
     errors::{LedgerError, safe_fence_diagnostic},
     input_submission::input_detail,
-    store::{InitializeViewInput, LedgerPin, TranscriptLedgerStore, TranscriptLedgerStoreOptions},
+    ledger_v4::LedgerV4BulkWriter,
+    legacy_reader::LegacyLedgerReader,
+    sqlite_operations::LedgerResult,
+    store::{
+        InitializeViewInput, LedgerKey, LedgerPin, LegacyLedgerUpgrade, TranscriptLedgerStore,
+        TranscriptLedgerStoreOptions,
+    },
 };
+use futures::future::LocalBoxFuture;
 use garcon_contract::{
     chat_types::{AssistantMessage, ChatMessage, UserMessage},
     cli_presentation::{CliBodyDisclosure, CliRowFormat},
@@ -84,7 +93,7 @@ fn run_ended(outcome: RunOutcome) -> LedgerRowDraft {
     }
 }
 
-fn input(id: &str, content: &str) -> LedgerUserInputDetail {
+pub(super) fn input(id: &str, content: &str) -> LedgerUserInputDetail {
     input_detail(
         UserMessage {
             timestamp: AT.into(),
@@ -99,7 +108,7 @@ fn input(id: &str, content: &str) -> LedgerUserInputDetail {
     )
 }
 
-fn request<'a>(
+pub(super) fn request<'a>(
     view: &'a TranscriptView,
     detail: &'a LedgerUserInputDetail,
 ) -> AppendInputRequest<'a> {
@@ -642,27 +651,62 @@ async fn in_flight_provider_output_after_a_steer_stops_the_next_resend_scan() {
 }
 
 #[tokio::test]
-async fn native_store_can_append_to_a_bun_created_view_and_bun_reads_the_result() {
+async fn a_bun_created_legacy_ledger_stays_read_only_until_an_upgrade_rewrites_it() {
     tokio::task::LocalSet::new()
         .run_until(async {
             let temp = tempfile::tempdir().unwrap();
             let dir = temp.path().join("synthetic-chat");
             std::fs::create_dir(&dir).unwrap();
-            let db = rusqlite::Connection::open(dir.join("ledger.sqlite")).unwrap();
+            let legacy = dir.join(LEGACY_LEDGER_FILENAME);
+            let db = rusqlite::Connection::open(&legacy).unwrap();
             db.execute_batch(include_str!(concat!(
                 env!("CARGO_MANIFEST_DIR"),
                 "/tests/fixtures/permission-rows-v3.sql"
             )))
             .unwrap();
+            db.execute_batch("PRAGMA journal_mode = WAL").unwrap();
             db.close().unwrap();
+            let legacy_bytes = std::fs::read(&legacy).unwrap();
             let before: Value = garcon_js::json::from_str(include_str!(concat!(
                 env!("CARGO_MANIFEST_DIR"),
                 "/tests/fixtures/codec_store_oracle-write.json"
             )))
             .unwrap();
             let rust = store(temp.path());
-            let pin = rust.pin_chat_for_test("synthetic-chat").await.unwrap();
+            let key = rust.register_chat_key("synthetic-chat").unwrap();
+            let pin = rust.probe_existing_pinned(&key).await.unwrap().unwrap();
             let view = rust.current_view("synthetic-chat").unwrap().unwrap();
+            let page = rust
+                .page("synthetic-chat", &view.view_id, 10, None)
+                .unwrap();
+            assert_eq!(
+                from_slice::<Value>(&serde_json::to_vec(&page.rows).unwrap()).unwrap(),
+                before
+            );
+            let refused = rust
+                .append("synthetic-chat", &view.view_id, &[assistant("Rust append")])
+                .unwrap_err();
+            assert!(matches!(
+                refused.downcast_ref::<LedgerError>(),
+                Some(LedgerError::LegacyLedgerReadOnly { .. })
+            ));
+            assert_eq!(
+                rust.current_view("synthetic-chat").unwrap(),
+                Some(view.clone())
+            );
+            drop(pin);
+            let refused = rust.ensure_open_pinned(&key).await.err().unwrap();
+            super::legacy_fixture::assert_legacy_ledger_unavailable(refused.as_ref());
+            assert!(!dir.join(V4_LEDGER_FILENAME).exists());
+            rust.close_for_test().await.unwrap();
+            assert_eq!(std::fs::read(&legacy).unwrap(), legacy_bytes);
+
+            let rust = store(temp.path());
+            rust.install_legacy_upgrade(Rc::new(RewriteAsV4));
+            let key = rust.register_chat_key("synthetic-chat").unwrap();
+            let pin = rust.ensure_open_pinned(&key).await.unwrap();
+            assert!(dir.join(V4_LEDGER_FILENAME).is_file());
+            assert!(!legacy.exists());
             let page = rust
                 .page("synthetic-chat", &view.view_id, 10, None)
                 .unwrap();
@@ -692,6 +736,35 @@ async fn native_store_can_append_to_a_bun_created_view_and_bun_reads_the_result(
             );
         })
         .await;
+}
+
+struct RewriteAsV4;
+
+impl LegacyLedgerUpgrade for RewriteAsV4 {
+    fn upgrade<'a>(
+        &'a self,
+        store: &'a Rc<TranscriptLedgerStore>,
+        key: &'a LedgerKey,
+    ) -> LocalBoxFuture<'a, LedgerResult<()>> {
+        Box::pin(async move {
+            store.close_managed_chat(key).await?;
+            let directory = store.ledger_directory_for_test(key.chat_id());
+            let legacy = directory.join(LEGACY_LEDGER_FILENAME);
+            let mut reader = LegacyLedgerReader::open(&legacy)?.unwrap();
+            let target = directory.join("ledger-v4.sqlite.tmp");
+            let mut writer = LedgerV4BulkWriter::create(&target, LedgerSynchronous::Normal)?;
+            writer.begin_view(reader.view())?;
+            while let Some(rows) = reader.next_page()? {
+                writer.append(&rows)?;
+            }
+            assert_eq!(writer.last_ordinal(), reader.last_ordinal());
+            reader.close()?;
+            writer.finish()?;
+            std::fs::rename(&target, directory.join(V4_LEDGER_FILENAME))?;
+            std::fs::remove_file(&legacy)?;
+            Ok(())
+        })
+    }
 }
 
 #[tokio::test]

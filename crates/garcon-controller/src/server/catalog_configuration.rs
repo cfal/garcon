@@ -1,4 +1,4 @@
-use std::{error::Error, rc::Rc};
+use std::{error::Error, path::Path, rc::Rc};
 
 use garcon_base::log::{Logger, create_logger};
 use garcon_contract::{
@@ -38,7 +38,7 @@ pub(super) struct CatalogConfiguration {
 
 impl CatalogConfiguration {
     pub(crate) async fn open(
-        workspace_dir: &str,
+        workspace_dir: &Path,
         clock: &dyn Clock,
     ) -> Result<Self, Box<dyn Error>> {
         let stores = initialize_snippet_and_preamble_stores(workspace_dir, clock, None).await?;

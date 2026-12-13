@@ -1,6 +1,7 @@
 use std::error::Error;
 
 use garcon_base::errors::{DiagnosticError, ErrorInput};
+use garcon_stores::{chat_boards::errors::ChatBoardDomainError, diagnostics::store_diagnostic};
 
 use crate::{chat_transient_feed::TransientControlActionError, store::RegistryError};
 
@@ -19,7 +20,12 @@ pub(crate) fn chat_diagnostic<'a>(
 }
 
 pub(crate) fn chat_error_input<'a>(error: &'a (dyn Error + 'static)) -> ErrorInput<'a> {
-    match chat_diagnostic(error) {
+    let diagnostic = if error.is::<ChatBoardDomainError>() {
+        store_diagnostic(error)
+    } else {
+        chat_diagnostic(error)
+    };
+    match diagnostic {
         Some(diagnostic) => ErrorInput::Diagnostic(diagnostic),
         None => ErrorInput::Error(error),
     }
@@ -27,10 +33,16 @@ pub(crate) fn chat_error_input<'a>(error: &'a (dyn Error + 'static)) -> ErrorInp
 
 #[cfg(test)]
 mod tests {
-    use garcon_base::{domain_error::DomainError, errors::diagnostic_error_code};
+    use garcon_base::{
+        domain_error::DomainError,
+        errors::{diagnostic_error_code, error_metadata},
+    };
     use garcon_contract::{
         chat_id::{ChatId, InvalidChatIdError, InvalidChatIdValue},
         error_codes::ErrorCode,
+    };
+    use garcon_stores::api_providers::endpoint_resolver::{
+        ModelSelectionError, ModelSelectionErrorCode,
     };
 
     use super::*;
@@ -107,6 +119,32 @@ mod tests {
         let unknown: Box<dyn Error> = "unknown".into();
         assert_eq!(
             diagnostic_error_code(chat_error_input(unknown.as_ref())),
+            "Error"
+        );
+    }
+
+    #[test]
+    fn chat_error_input_preserves_erased_board_diagnostics() {
+        let error: Box<dyn Error> = Box::new(ChatBoardDomainError::new(
+            "CHAT_BOARD_REVISION_CONFLICT",
+            "Board changed",
+            409,
+            true,
+        ));
+        let input = chat_error_input(error.as_ref());
+        let metadata = match input {
+            ErrorInput::Diagnostic(error) => error.diagnostic_metadata(),
+            ErrorInput::Error(error) => error_metadata(error),
+            _ => panic!("expected an erased error"),
+        };
+        assert_eq!(metadata.name, "ChatBoardDomainError");
+        assert_eq!(diagnostic_error_code(input), "CHAT_BOARD_REVISION_CONFLICT");
+        let unrelated: Box<dyn Error> = Box::new(ModelSelectionError::new(
+            "No model",
+            ModelSelectionErrorCode::ModelNotFound,
+        ));
+        assert_eq!(
+            diagnostic_error_code(chat_error_input(unrelated.as_ref())),
             "Error"
         );
     }

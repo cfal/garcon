@@ -14,7 +14,10 @@ use garcon_contract::{
 use rusqlite::{Connection, params};
 use serde_json::{Value, json};
 
-use super::bulk_views::{initialize, store};
+use super::{
+    bulk_views::{initialize, store},
+    legacy_fixture::{probe_pin, write_legacy_ledger},
+};
 
 const AT: &str = "2026-11-28T09:00:00.000Z";
 const VIEW: &str = "activity-view";
@@ -72,7 +75,7 @@ async fn deletion_reports_a_rename_failure_without_losing_the_ledger() {
                 .find_map(|error| error.downcast_ref::<std::io::Error>())
                 .unwrap();
             assert_ne!(io.kind(), std::io::ErrorKind::NotFound);
-            assert!(root.path().join(&chat).join("ledger.sqlite").is_file());
+            assert!(root.path().join(&chat).join("ledger-v4.sqlite").is_file());
             let retired = store.probe_current_view_for_test(&chat).await.unwrap_err();
             assert!(
                 matches!(retired.downcast_ref(), Some(LedgerAdmissionError::Retired)),
@@ -124,10 +127,10 @@ async fn native(root: &Path, write: bool) -> Value {
             pins.push(initialize(&store, id, VIEW, &rows).await);
         }
         pins.push(initialize(&store, "broken", VIEW, &[terminal(RunOutcome::Failed)]).await);
-        let db = Connection::open(root.join("broken/ledger.sqlite")).unwrap();
-        db.execute(
-            "UPDATE transcript_rows SET payload_json = ?",
-            [r#"{"value":?}"#],
+        let db = Connection::open(root.join("broken/ledger-v4.sqlite")).unwrap();
+        db.execute_batch(
+            "PRAGMA ignore_check_constraints = ON;
+             UPDATE transcript_activity_markers SET outcome = 'unknown';",
         )
         .unwrap();
     }
@@ -239,13 +242,13 @@ async fn check_deep_activity_payloads() {
     let temp = tempfile::tempdir().unwrap();
     let store = store(temp.path());
     let view = transcript_view_id(VIEW).unwrap();
-    let set_payload = |chat_id: &str, raw: &str| {
-        let db = Connection::open(temp.path().join(chat_id).join("ledger.sqlite")).unwrap();
+    let set_payload = |db: Connection, raw: &str| {
         db.execute(
             "UPDATE transcript_rows SET payload_json = ? WHERE ordinal = 2",
             [raw],
         )
         .unwrap();
+        db.close().unwrap();
     };
     let deep = format!("{}\"leaf\"{}", "[".repeat(1100), "]".repeat(1100));
     let mut pins = Vec::new();
@@ -269,27 +272,23 @@ async fn check_deep_activity_payloads() {
             Some(ChatRunOutcome::Finished),
         ),
     ] {
-        pins.push(initialize(&store, id, VIEW, &[terminal(RunOutcome::Failed), row]).await);
-        set_payload(id, &format!(r#"{{"providerMeta":{deep},"value":{value}}}"#));
+        let db = write_legacy_ledger(temp.path(), id, VIEW, &[terminal(RunOutcome::Failed), row]);
+        set_payload(db, &format!(r#"{{"providerMeta":{deep},"value":{value}}}"#));
+        pins.push(probe_pin(&store, id).await);
         assert_eq!(
             store.last_run_outcome(id, &view).await.unwrap(),
             expected,
             "{id}"
         );
     }
-    pins.push(
-        initialize(
-            &store,
-            "broken",
-            VIEW,
-            &[terminal(RunOutcome::Finished), provider(synthetic_user())],
-        )
-        .await,
-    );
-    set_payload(
+    let db = write_legacy_ledger(
+        temp.path(),
         "broken",
-        r#"{"providerMeta":?,"value":{"type":"user-message"}}"#,
+        VIEW,
+        &[terminal(RunOutcome::Finished), provider(synthetic_user())],
     );
+    set_payload(db, r#"{"providerMeta":?,"value":{"type":"user-message"}}"#);
+    pins.push(probe_pin(&store, "broken").await);
     let error = store.last_run_outcome("broken", &view).await.unwrap_err();
     assert_eq!(
         safe_fence_diagnostic(error.as_ref()).cause_code,
@@ -331,9 +330,9 @@ async fn check_secondary_schema_failure() {
     ));
     assert!(!temp.path().join("missing").exists());
     let _pin = initialize(&store, "chat", VIEW, &[terminal(RunOutcome::Finished)]).await;
-    let db = Connection::open(temp.path().join("chat/ledger.sqlite")).unwrap();
+    let db = Connection::open(temp.path().join("chat/ledger-v4.sqlite")).unwrap();
     db.execute(
-        "ALTER TABLE transcript_rows RENAME TO renamed_rows",
+        "ALTER TABLE transcript_activity_markers RENAME TO renamed_markers",
         params![],
     )
     .unwrap();
@@ -345,7 +344,7 @@ async fn check_secondary_schema_failure() {
     assert_eq!(error.code.as_deref(), Some("SQLITE_ERROR"));
     assert_eq!(store.current_view("chat").unwrap().unwrap().view_id, view);
     db.execute(
-        "ALTER TABLE renamed_rows RENAME TO transcript_rows",
+        "ALTER TABLE renamed_markers RENAME TO transcript_activity_markers",
         params![],
     )
     .unwrap();

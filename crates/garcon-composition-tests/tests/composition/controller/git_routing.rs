@@ -6,7 +6,6 @@ use tokio::{fs, process::Command};
 use super::*;
 use crate::managed_local::executor_with_environment;
 
-#[path = "git_route_inputs.rs"]
 mod git_route_inputs;
 
 const GIT_PROBE: &str = r#"#!/bin/sh

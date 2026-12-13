@@ -1,0 +1,596 @@
+use super::*;
+use http_body_util::BodyExt;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::TcpSocket;
+use tokio::task::LocalSet;
+
+async fn exchange(addr: SocketAddr, request: impl AsRef<[u8]>) -> String {
+    let mut stream = TcpStream::connect(addr).await.unwrap();
+    stream.write_all(request.as_ref()).await.unwrap();
+    let mut response = String::new();
+    tokio::time::timeout(Duration::from_secs(3), stream.read_to_string(&mut response))
+        .await
+        .expect("the server closes the connection")
+        .unwrap();
+    response
+}
+
+async fn server() -> (SocketAddr, Rc<Cell<usize>>, CancellationToken) {
+    let listener = Listener::bind("127.0.0.1", 0, 64, Duration::ZERO)
+        .await
+        .unwrap();
+    let addr = listener.local_addr().unwrap();
+    let shutdown = CancellationToken::new();
+    let calls = Rc::new(Cell::new(0));
+    let calls_for_handler = Rc::clone(&calls);
+    tokio::task::spawn_local(listener.serve(
+        move |request, _| {
+            calls_for_handler.set(calls_for_handler.get() + 1);
+            async move {
+                let _ = request.into_body().collect().await;
+                Response::new(buffered_body(Bytes::from_static(b"accepted")))
+            }
+        },
+        shutdown.clone(),
+    ));
+    (addr, calls, shutdown)
+}
+
+#[tokio::test]
+async fn validates_host_before_dispatch() {
+    LocalSet::new()
+        .run_until(async {
+            let (addr, calls, shutdown) = server().await;
+            for (version, host, status) in [
+                ("1.1", "", 400),
+                ("1.1", "Host:\r\n", 400),
+                ("1.1", "Host: a b\r\n", 400),
+                ("1.1", "Host: a\r\nHost: b\r\n", 400),
+                ("1.1", "Host: UPPERCASE.example\r\n", 200),
+                ("1.0", "Host: a b\r\n", 400),
+                ("1.0", "", 200),
+            ] {
+                let response = exchange(
+                    addr,
+                    format!("GET / HTTP/{version}\r\n{host}Connection: close\r\n\r\n"),
+                )
+                .await;
+                assert_eq!(
+                    response.split_ascii_whitespace().nth(1),
+                    Some(status.to_string().as_str()),
+                    "{response}"
+                );
+            }
+            assert_eq!(calls.get(), 2);
+            shutdown.cancel();
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn cancelling_a_connection_signals_the_request_after_its_body_is_consumed() {
+    LocalSet::new()
+        .run_until(async {
+            let listener = Listener::bind("0.0.0.0", 0, 64, Duration::ZERO)
+                .await
+                .unwrap();
+            let addr = SocketAddr::from(([127, 0, 0, 1], listener.local_addr().unwrap().port()));
+            let shutdown = CancellationToken::new();
+            let started = Rc::new(Cell::new(None));
+            let (send, receive) = tokio::sync::oneshot::channel();
+            started.set(Some(send));
+            let task = tokio::task::spawn_local(listener.serve(
+                move |request, _| {
+                    let started = started.take().unwrap();
+                    async move {
+                        let cancellation = request.body().cancellation().clone();
+                        let body = request.into_body().collect().await.unwrap().to_bytes();
+                        assert_eq!(body, "{}");
+                        started.send(cancellation).unwrap();
+                        std::future::pending::<HttpResponse>().await
+                    }
+                },
+                shutdown.clone(),
+            ));
+            let mut stream = TcpStream::connect(addr).await.unwrap();
+            stream
+                .write_all(b"POST / HTTP/1.1\r\nHost: localhost\r\nContent-Length: 2\r\n\r\n{}")
+                .await
+                .unwrap();
+            let cancellation = tokio::time::timeout(Duration::from_secs(3), receive)
+                .await
+                .unwrap()
+                .unwrap();
+            assert!(!cancellation.is_cancelled());
+            drop(stream);
+            tokio::time::timeout(Duration::from_secs(3), cancellation.cancelled())
+                .await
+                .unwrap();
+            shutdown.cancel();
+            task.await.unwrap();
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn rejection_replies_before_consuming_the_upload() {
+    LocalSet::new().run_until(async {
+        let listener = Listener::bind("0.0.0.0", 0, 2 * 1024 * 1024, Duration::from_secs(4)).await.unwrap();
+        let addr = SocketAddr::from(([127, 0, 0, 1], listener.local_addr().unwrap().port()));
+        let shutdown = CancellationToken::new();
+        let server = tokio::task::spawn_local(listener.serve(
+            |_, _| async {
+                Response::builder()
+                    .status(StatusCode::UNAUTHORIZED)
+                    .header("content-type", "application/json")
+                    .body(buffered_body(Bytes::from_static(br#"{"success":false,"error":"Invalid token","errorCode":"AUTH_SESSION_INVALID","retryable":false}"#)))
+                    .unwrap()
+            },
+            shutdown.clone(),
+        ));
+        let result = tokio::process::Command::new("bun")
+            .arg(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/oracles/rejected-upload.ts"))
+            .arg(format!("http://{addr}/upload"))
+            .output()
+            .await
+            .unwrap();
+        shutdown.cancel();
+        server.await.unwrap();
+        assert!(result.status.success(), "{}", String::from_utf8_lossy(&result.stderr));
+    }).await;
+}
+
+#[tokio::test]
+async fn discard_after_rejection_stops_at_the_body_limit() {
+    LocalSet::new()
+        .run_until(async {
+            let listener = Listener::bind("0.0.0.0", 0, 64, Duration::ZERO)
+                .await
+                .unwrap();
+            let addr = SocketAddr::from(([127, 0, 0, 1], listener.local_addr().unwrap().port()));
+            let shutdown = CancellationToken::new();
+            let server = tokio::task::spawn_local(listener.serve(
+                |_, _| async {
+                    let mut response = Response::new(buffered_body(Bytes::from_static(b"Denied")));
+                    *response.status_mut() = StatusCode::UNAUTHORIZED;
+                    response
+                },
+                shutdown.clone(),
+            ));
+            let mut stream = TcpStream::connect(addr).await.unwrap();
+            stream
+                .write_all(
+                    b"POST / HTTP/1.1\r\nHost: localhost\r\nTransfer-Encoding: chunked\r\n\r\n",
+                )
+                .await
+                .unwrap();
+            let mut response = Vec::new();
+            tokio::time::timeout(Duration::from_secs(3), async {
+                while !response.ends_with(b"\r\n\r\nDenied") {
+                    response.push(stream.read_u8().await.unwrap());
+                }
+            })
+            .await
+            .unwrap();
+            assert!(response.starts_with(b"HTTP/1.1 401 "));
+            stream
+                .write_all(format!("41\r\n{}\r\n", "x".repeat(65)).as_bytes())
+                .await
+                .unwrap();
+            let mut tail = Vec::new();
+            tokio::time::timeout(Duration::from_secs(3), stream.read_to_end(&mut tail))
+                .await
+                .unwrap()
+                .unwrap();
+            assert!(tail.is_empty());
+            shutdown.cancel();
+            server.await.unwrap();
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn listener_uses_the_configured_idle_timeout() {
+    let listener = Listener::bind("0.0.0.0", 0, 1024, Duration::from_secs(5))
+        .await
+        .unwrap();
+    assert_eq!(listener.idle_timeout, Duration::from_secs(5));
+}
+
+#[test]
+fn a_deadline_within_a_millisecond_of_the_clock_range_is_never_reached() {
+    let now = Instant::now();
+    let (mut low, mut high) = (Duration::ZERO, Duration::MAX);
+    while high - low > Duration::from_nanos(1) {
+        let middle = low + (high - low) / 2;
+        if now.checked_add(middle).is_some() {
+            low = middle;
+        } else {
+            high = middle;
+        }
+    }
+    assert_eq!(timer_deadline(now, low), None);
+    assert_eq!(
+        timer_deadline(now, low - Duration::from_nanos(999_999)),
+        None
+    );
+    assert!(timer_deadline(now, low - Duration::from_millis(1)).is_some());
+}
+
+#[tokio::test]
+async fn a_sub_millisecond_idle_timeout_still_arms_a_deadline() {
+    let idle = ConnectionIdle {
+        timeout: Duration::from_nanos(1),
+        start: Instant::now(),
+        deadline_millis: AtomicU64::new(0),
+    };
+    idle.reset();
+    assert_ne!(idle.deadline_millis.load(Ordering::Relaxed), 0);
+    assert!(idle.deadline().is_some());
+}
+
+#[tokio::test]
+async fn an_unbounded_idle_timeout_sets_no_reachable_deadline() {
+    let idle = ConnectionIdle {
+        timeout: Duration::MAX,
+        start: Instant::now(),
+        deadline_millis: AtomicU64::new(0),
+    };
+    let unreachable = |idle: &ConnectionIdle| {
+        idle.deadline()
+            .is_none_or(|deadline| deadline > Instant::now() + Duration::from_secs(1 << 40))
+    };
+    idle.reset();
+    assert_eq!(idle.deadline_millis.load(Ordering::Relaxed), u64::MAX);
+    assert!(unreachable(&idle));
+    idle.activity();
+    assert!(unreachable(&idle));
+}
+
+#[tokio::test(start_paused = true)]
+async fn vectored_writes_refresh_idle_only_on_progress_and_preserve_backpressure() {
+    let listener = TcpSocket::new_v4().unwrap();
+    listener.set_recv_buffer_size(4096).unwrap();
+    listener.bind(([127, 0, 0, 1], 0).into()).unwrap();
+    let listener = listener.listen(1).unwrap();
+    let sender = TcpSocket::new_v4().unwrap();
+    sender.set_send_buffer_size(4096).unwrap();
+    let socket = sender
+        .connect(listener.local_addr().unwrap())
+        .await
+        .unwrap();
+    let (mut peer, _) = listener.accept().await.unwrap();
+    let idle = Arc::new(ConnectionIdle {
+        timeout: Duration::from_secs(1),
+        start: Instant::now(),
+        deadline_millis: AtomicU64::new(0),
+    });
+    idle.reset();
+    let mut stream = ActivitySocket {
+        socket,
+        idle: Arc::clone(&idle),
+    };
+    assert!(stream.is_write_vectored());
+
+    let start_deadline = idle.deadline();
+    tokio::time::advance(Duration::from_millis(10)).await;
+    let bufs = [IoSlice::new(b"head"), IoSlice::new(b"body")];
+    assert_eq!(stream.write_vectored(&bufs).await.unwrap(), 8);
+    assert!(idle.deadline() > start_deadline);
+    let mut received = [0; 8];
+    peer.read_exact(&mut received).await.unwrap();
+    assert_eq!(&received, b"headbody");
+
+    let deadline = idle.deadline_millis.load(Ordering::Relaxed);
+    tokio::time::advance(Duration::from_millis(10)).await;
+    assert_eq!(
+        stream.write_vectored(&[IoSlice::new(b"")]).await.unwrap(),
+        0
+    );
+    assert_eq!(idle.deadline_millis.load(Ordering::Relaxed), deadline);
+
+    let batch = [0; 4096];
+    let bufs = [IoSlice::new(&batch), IoSlice::new(&batch)];
+    poll_fn(|cx| {
+        for _ in 0..64 {
+            idle.deadline_millis.store(deadline, Ordering::Relaxed);
+            match Pin::new(&mut stream).poll_write_vectored(cx, &bufs) {
+                Poll::Ready(Ok(written)) => {
+                    assert!(written > 0);
+                    assert!(idle.deadline_millis.load(Ordering::Relaxed) > deadline);
+                }
+                Poll::Ready(Err(error)) => panic!("vectored write failed: {error}"),
+                Poll::Pending => {
+                    assert_eq!(idle.deadline_millis.load(Ordering::Relaxed), deadline);
+                    return Poll::Ready(());
+                }
+            }
+        }
+        panic!("vectored writes did not observe backpressure");
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn the_idle_clock_starts_at_dispatch_and_can_be_disabled_by_a_handler() {
+    LocalSet::new()
+        .run_until(async {
+            let mut listener = Listener::bind("0.0.0.0", 0, 64, Duration::from_secs(1))
+                .await
+                .unwrap();
+            let addr = SocketAddr::from(([127, 0, 0, 1], listener.local_addr().unwrap().port()));
+            listener.idle_timeout = Duration::from_millis(160);
+            let shutdown = CancellationToken::new();
+            tokio::task::spawn_local(listener.serve(
+                |request, _| async move {
+                    let path = request.uri().path();
+                    if path == "/disable" {
+                        request.body().disable_idle_timeout();
+                    }
+                    if path == "/wait" || path == "/disable" {
+                        tokio::time::sleep(Duration::from_millis(260)).await;
+                    }
+                    Response::new(buffered_body(Bytes::from_static(b"ok")))
+                },
+                shutdown.clone(),
+            ));
+            let mut stream = TcpStream::connect(addr).await.unwrap();
+            stream.write_all(b"GET /").await.unwrap();
+            tokio::time::sleep(Duration::from_millis(260)).await;
+            stream
+                .write_all(b" HTTP/1.1\r\nHost: localhost\r\n\r\n")
+                .await
+                .unwrap();
+            let mut response = String::new();
+            tokio::time::timeout(Duration::from_secs(3), stream.read_to_string(&mut response))
+                .await
+                .unwrap()
+                .unwrap();
+            assert!(response.starts_with("HTTP/1.1 200 "), "{response}");
+            let response = exchange(addr, "GET /wait HTTP/1.1\r\nHost: localhost\r\n\r\n").await;
+            assert!(response.is_empty(), "{response}");
+            let response = exchange(addr, "GET /disable HTTP/1.1\r\nHost: localhost\r\n\r\n").await;
+            assert!(response.starts_with("HTTP/1.1 200 "), "{response}");
+            shutdown.cancel();
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn uses_buns_wire_framing_for_range_responses() {
+    LocalSet::new()
+        .run_until(async {
+            let listener = Listener::bind("0.0.0.0", 0, 64, Duration::ZERO).await.unwrap();
+            let addr = SocketAddr::from(([127, 0, 0, 1], listener.local_addr().unwrap().port()));
+            let shutdown = CancellationToken::new();
+            tokio::task::spawn_local(listener.serve(
+                |request, _| async move {
+                    let response = Response::builder()
+                        .header("content-length", "4096")
+                        .body(Some(Bytes::from(vec![b'a'; 4096])))
+                        .unwrap();
+                    crate::compression::finish_response(request.method(), request.headers(), response, true)
+                        .await
+                        .unwrap()
+                        .map(|body| buffered_body(body.unwrap_or_default()))
+                },
+                shutdown.clone(),
+            ));
+            for (method, range, status, length) in [
+                ("GET", "bytes=0-254", "206", Some("255")),
+                ("GET", "bytes=0-255", "206", None),
+                ("GET", "bytes=9-2", "200", None),
+                ("HEAD", "bytes=0-254", "200", None),
+                ("GET", "bytes=4096-", "416", Some("0")),
+            ] {
+                let response = exchange(
+                    addr,
+                    format!("{method} / HTTP/1.1\r\nHost: localhost\r\nRange: {range}\r\nConnection: close\r\n\r\n"),
+                )
+                .await;
+                let head = response.split("\r\n\r\n").next().unwrap();
+                assert_eq!(head.split_ascii_whitespace().nth(1), Some(status), "{head}");
+                assert_eq!(
+                    head.split("\r\n").find_map(|line| line.strip_prefix("content-length: ")),
+                    length,
+                    "{method} {range}: {head}"
+                );
+            }
+            shutdown.cancel();
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn rejects_an_oversized_request_head_before_dispatching() {
+    LocalSet::new()
+        .run_until(async {
+            let (addr, calls, shutdown) = server().await;
+            for (prefix, suffix) in [
+                (
+                    "GET / HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\nX-Long: ",
+                    "\r\n\r\n",
+                ),
+                (
+                    "GET /",
+                    " HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n",
+                ),
+            ] {
+                for (head_bytes, status) in [(16_384, 200), (16_385, 431), (32_768, 431)] {
+                    let request = format!(
+                        "{prefix}{}{suffix}",
+                        "a".repeat(head_bytes - prefix.len() - suffix.len())
+                    );
+                    let response = exchange(addr, request).await;
+                    assert!(
+                        response.starts_with(&format!("HTTP/1.1 {status} ")),
+                        "{head_bytes} bytes: {response}"
+                    );
+                    if status == 431 {
+                        assert!(response.ends_with("\r\n\r\n"), "{response}");
+                        let headers = response.to_ascii_lowercase();
+                        assert!(headers.contains("\r\nconnection: close\r\n"), "{response}");
+                        assert!(headers.contains("\r\ncontent-length: 0\r\n"), "{response}");
+                    }
+                }
+            }
+            assert_eq!(calls.get(), 2);
+            shutdown.cancel();
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn counts_header_fields_including_host_and_connection() {
+    LocalSet::new()
+        .run_until(async {
+            let (addr, calls, shutdown) = server().await;
+            for (extra_headers, status) in [(196, 200), (197, 431)] {
+                let mut request =
+                    "GET / HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n".to_owned();
+                for index in 0..extra_headers {
+                    request.push_str(&format!("X-Test-{index}: present\r\n"));
+                }
+                request.push_str("\r\n");
+                let response = exchange(addr, request).await;
+                assert!(
+                    response.starts_with(&format!("HTTP/1.1 {status} ")),
+                    "{response}"
+                );
+                if status == 431 {
+                    let headers = response.to_ascii_lowercase();
+                    assert!(headers.contains("\r\nconnection: close\r\n"), "{response}");
+                    assert!(headers.contains("\r\ncontent-length: 0\r\n"), "{response}");
+                }
+            }
+            assert_eq!(calls.get(), 1);
+            shutdown.cancel();
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn limits_fixed_length_and_chunked_request_bodies() {
+    LocalSet::new().run_until(async {
+        let (addr, calls, shutdown) = server().await;
+        for (size, status) in [(64, 200), (65, 413)] {
+            let body = "x".repeat(size);
+            let request = format!("POST / HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\nContent-Length: {size}\r\n\r\n{body}");
+            let response = exchange(addr, request).await;
+            assert!(response.starts_with(&format!("HTTP/1.1 {status} ")), "{response}");
+        }
+        assert_eq!(calls.get(), 1, "the declared oversized body is rejected before dispatch");
+        for (size, status) in [(64, 200), (65, 413)] {
+            let body = "x".repeat(size);
+            let request = format!(
+                "POST / HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\nTransfer-Encoding: chunked\r\n\r\n40\r\n{}\r\n{}0\r\n\r\n",
+                &body[..64],
+                if size > 64 { "1\r\nx\r\n" } else { "" },
+            );
+            let response = exchange(addr, request).await;
+            assert!(response.starts_with(&format!("HTTP/1.1 {status} ")), "{response}");
+        }
+        assert_eq!(calls.get(), 3, "the handler encounters the oversized chunked body during its read");
+        shutdown.cancel();
+    }).await;
+}
+
+async fn exchange_on(stream: &mut TcpStream, path: &str) -> (String, Vec<u8>) {
+    stream
+        .write_all(format!("GET {path} HTTP/1.1\r\nHost: localhost\r\n\r\n").as_bytes())
+        .await
+        .unwrap();
+    tokio::time::timeout(Duration::from_secs(3), async {
+        let mut head = Vec::new();
+        while !head.ends_with(b"\r\n\r\n") {
+            head.push(stream.read_u8().await.unwrap());
+        }
+        let head = String::from_utf8(head).unwrap();
+        let length = head
+            .lines()
+            .find_map(|line| line.strip_prefix("content-length: "))
+            .map_or(0, |length| length.parse().unwrap());
+        let mut body = vec![0; length];
+        stream.read_exact(&mut body).await.unwrap();
+        (head, body)
+    })
+    .await
+    .expect("the server answers on the open connection")
+}
+
+#[test]
+fn route_panics_answer_500_on_the_same_connection_and_keep_serving() {
+    const PANICS: [&str; 3] = [
+        "panic before the route future",
+        "panic on the first poll",
+        "panic after suspension",
+    ];
+    if let Some(stderr) = panic_child::stderr_of(
+        "listener::tests::route_panics_answer_500_on_the_same_connection_and_keep_serving",
+    ) {
+        for panic in PANICS {
+            let logged = panic_child::report(
+                "[lib:http-route] Unhandled route error",
+                &format!("http.request panicked: {panic}"),
+            );
+            assert_eq!(stderr.matches(&logged).count(), 1, "{stderr}");
+        }
+        assert_eq!(
+            stderr.matches("Unhandled route error").count(),
+            3,
+            "{stderr}"
+        );
+        assert_eq!(panic_child::backtraces(&stderr), 3, "{stderr}");
+        assert!(!stderr.contains("[panic]"), "{stderr}");
+        return;
+    }
+    panic_child::run_local(async {
+        let listener = Listener::bind("0.0.0.0", 0, 64, Duration::ZERO)
+            .await
+            .unwrap();
+        let addr = SocketAddr::from(([127, 0, 0, 1], listener.local_addr().unwrap().port()));
+        let shutdown = CancellationToken::new();
+        let server = tokio::task::spawn_local(listener.serve(
+            |request, _| {
+                let path = request.uri().path().to_owned();
+                if path == "/call" {
+                    panic!("{}", PANICS[0]);
+                }
+                async move {
+                    match path.as_str() {
+                        "/poll" => panic!("{}", PANICS[1]),
+                        "/suspended" => {
+                            tokio::task::yield_now().await;
+                            panic!("{}", PANICS[2]);
+                        }
+                        _ => Response::new(buffered_body(Bytes::from_static(b"accepted"))),
+                    }
+                }
+            },
+            shutdown.clone(),
+        ));
+        let mut connection = TcpStream::connect(addr).await.unwrap();
+        for path in ["/call", "/poll", "/suspended"] {
+            let (head, body) = exchange_on(&mut connection, path).await;
+            assert!(head.starts_with("HTTP/1.1 500 "), "{head}");
+            assert!(!head.contains("connection: close"), "{head}");
+            assert_eq!(
+                garcon_js::json::from_slice::<serde_json::Value>(&body).unwrap(),
+                serde_json::json!({
+                    "success": false,
+                    "error": "Internal server error",
+                    "errorCode": "INTERNAL_ERROR",
+                    "retryable": true,
+                }),
+            );
+            let (head, body) = exchange_on(&mut connection, "/after").await;
+            assert!(head.starts_with("HTTP/1.1 200 "), "{head}");
+            assert_eq!(body, b"accepted");
+        }
+        let mut fresh = TcpStream::connect(addr).await.unwrap();
+        let (head, _) = exchange_on(&mut fresh, "/fresh").await;
+        assert!(head.starts_with("HTTP/1.1 200 "), "{head}");
+        shutdown.cancel();
+        server.await.unwrap();
+    });
+}

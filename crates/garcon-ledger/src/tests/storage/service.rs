@@ -436,7 +436,7 @@ async fn a_failing_listener_does_not_block_commit_delivery_or_pending_work() {
 #[cfg(feature = "test-support")]
 #[tokio::test]
 async fn a_measured_row_is_stamped_at_sql_commit_before_an_after_commit_hold_releases() {
-    use crate::{fault_points, storage_gate};
+    use crate::{directories::V4_LEDGER_FILENAME, fault_points, storage_gate};
     use garcon_base::panic_containment::test_fault;
     use std::time::Instant;
 
@@ -449,11 +449,21 @@ async fn a_measured_row_is_stamped_at_sql_commit_before_an_after_commit_hold_rel
             let chat = "measured";
             let view = transcript_view_id(ROW_VIEW).unwrap();
             let _pin = initialize(&store, chat, ROW_VIEW, &[]).await;
-            let database = store.ledger_directory_for_test(chat).join("ledger.sqlite");
+            let database = store
+                .ledger_directory_for_test(chat)
+                .join(V4_LEDGER_FILENAME);
             let service = TranscriptLedgerService::new(store, Default::default());
             let mut hold = test_fault::hold(fault_points::AFTER_COMMIT, &database);
             let releaser = std::thread::spawn(move || {
-                hold.entered_blocking();
+                let clock = tokio::runtime::Builder::new_current_thread()
+                    .enable_time()
+                    .build()
+                    .unwrap();
+                clock.block_on(async {
+                    tokio::time::timeout(Duration::from_secs(5), hold.entered())
+                        .await
+                        .expect("the v4 append did not reach its after-commit hold");
+                });
                 std::thread::sleep(Duration::from_millis(20));
                 let released = Instant::now();
                 hold.release();

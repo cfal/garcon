@@ -15,6 +15,7 @@
 {"id":"isValidShareToken#16","fn":"isValidShareToken","args":["hasOwnProperty"],"result":true,"origin":"trap:object-own-property@$.args[0]"}
 {"id":"isValidShareToken#20","fn":"isValidShareToken","args":["../synthetic日本語雪"],"result":false,"origin":"trap:cjk+append@$.args[0]"}
 {"id":"isValidShareToken#24","fn":"isValidShareToken","args":["../synthetic😀"],"result":false,"origin":"trap:astral+append@$.args[0]"}
+{"id":"isValidShareToken#27","fn":"isValidShareToken","args":["fÜnïcödéixture-ABC_123"],"result":false,"origin":"trap:accented+after-first@$.args[0]"}
 {"id":"isValidShareToken#32","fn":"isValidShareToken","args":["__proto__😀"],"result":false,"origin":"trap:astral+append@$.args[0]"}
 {"id":"isValidShareToken#42","fn":"isValidShareToken","args":["fixture-ABC_123😀"],"result":false,"origin":"trap:astral+append@$.args[0]"}
 {"id":"isValidShareToken#53","fn":"isValidShareToken","args":["f😀ixture\n"],"result":false,"origin":"trap:astral+after-first@$.args[0]"}

@@ -274,7 +274,7 @@ impl TagArchiveState for UnusedTransitionPorts {
 }
 
 #[tokio::test]
-async fn rejects_empty_deltas_and_preserves_unknown_durability_recovery_metadata() {
+async fn rejects_empty_deltas_and_preserves_tag_conflict_and_recovery_envelopes() {
     let invalid = mutation_route(Mutation::Delta, async |_| {
         panic!("empty delta reached the writer")
     });
@@ -302,14 +302,28 @@ async fn rejects_empty_deltas_and_preserves_unknown_durability_recovery_metadata
         let ports = Rc::new(UnusedTransitionPorts);
         let service = ChatTagMutationService::new(registry, Rc::new(KeyedLock::new()), ports.clone(), ports);
         let routes = create_chat_tag_routes(&service);
+        let (status, body) = call(&routes[TAGS][&Method::PATCH], Method::PATCH, TAGS,
+            json!({"chatId":CHAT,"expectedTags":[],"tags":["review"]})).await;
+        assert_eq!(status, StatusCode::CONFLICT);
+        assert_eq!(body, json!({
+            "success":false,
+            "error":"Chat tags changed in another client; review the latest tags",
+            "errorCode":"CHAT_TAG_REVISION_CONFLICT",
+            "retryable":true,
+            "currentTags":["ready"],
+        }));
         let failure = fail_directory_sync(root.path());
         let (status, body) = call(&routes[TAGS][&Method::PATCH], Method::PATCH, TAGS,
             json!({"chatId":CHAT,"expectedTags":["ready"],"tags":["review"]})).await;
         drop(failure);
-        assert_eq!(status, 503, "{body}");
-        assert_eq!(body["errorCode"], "CHAT_TAG_SAVE_UNKNOWN");
-        assert_eq!(body["retryable"], false);
-        assert_eq!(body["recoveryRequired"], true);
+        assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+        assert_eq!(body, json!({
+            "success":false,
+            "error":"The tag save may have completed and must be confirmed before another change",
+            "errorCode":"CHAT_TAG_SAVE_UNKNOWN",
+            "retryable":false,
+            "recoveryRequired":true,
+        }));
         let disk: Value = garcon_js::json::from_slice(&tokio::fs::read(file).await.unwrap()).unwrap();
         assert_eq!(disk["sessions"][CHAT]["tags"], json!(["review"]));
         service.drain().await;

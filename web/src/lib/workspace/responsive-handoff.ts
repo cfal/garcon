@@ -56,6 +56,10 @@ export function planDesktopReturnMutations(
 			}
 			continue;
 		}
+		if (surface.type === 'browser') {
+			mutations.push({ type: 'assign-to-window', surfaceId, destinationWindowId });
+			continue;
+		}
 		if (surface.type !== 'singleton') continue;
 		if (isTransientMobileSingletonKind(surface.kind)) {
 			mutations.push({ type: 'remove-surface', surfaceId });

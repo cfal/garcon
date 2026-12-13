@@ -1,15 +1,25 @@
-use rusqlite::{Connection, OptionalExtension, params};
+use rusqlite::{OptionalExtension, params};
 
 use crate::{
+    connection_entry::LedgerDatabase,
     contracts::{NativeActivityProviderWatermark, TranscriptViewId},
+    directories::LedgerFormat,
+    ledger_v4::{provider_activity_watermark, view_seq},
     sqlite_operations::{LedgerResult, bind_ordinal, non_negative_integer, run_query},
 };
 
 pub(crate) fn read_provider_activity_watermark(
-    db: &Connection,
+    database: LedgerDatabase<'_>,
     view_id: &TranscriptViewId,
     content_start_ordinal: u64,
 ) -> LedgerResult<Option<NativeActivityProviderWatermark>> {
+    let db = database.db;
+    if database.format == LedgerFormat::V4 {
+        return match view_seq(db, view_id.as_str())? {
+            Some(seq) => provider_activity_watermark(db, seq, content_start_ordinal),
+            None => Ok(None),
+        };
+    }
     run_query(db, |db| {
         db.prepare_cached(
             "

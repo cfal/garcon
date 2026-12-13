@@ -4,10 +4,7 @@ use std::{
     rc::Rc,
 };
 
-use garcon_base::{
-    chat_board_error::as_chat_board_error,
-    json_file_store::{AtomicBytesWriter, AtomicWriteFailure, JsonFileStore},
-};
+use garcon_base::json_file_store::{AtomicBytesWriter, AtomicWriteFailure, JsonFileStore};
 use garcon_contract::chat_boards::{
     ChatBoardCatalog, ChatBoardId, ChatBoardInvalidationReason, CreateChatBoardRequest,
     DeleteChatBoardRequest, ReorderChatBoardsRequest, UpdateChatBoardRequest, normalize_chat_board,
@@ -16,7 +13,9 @@ use serde_json::{Value, json};
 use tokio::{fs, task::LocalSet};
 
 use super::{
-    errors::ChatBoardCatalogCommittedUnknownError, service::ChatBoardService, store::ChatBoardStore,
+    errors::{ChatBoardCatalogCommittedUnknownError, as_chat_board_error},
+    service::ChatBoardService,
+    store::ChatBoardStore,
 };
 
 const BUN_ID: &str = "ad055ad1-84b9-44ae-83e6-8670941b7d8d";

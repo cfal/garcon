@@ -532,6 +532,7 @@ describe('Settings', () => {
 				'Notifications',
 				'GitHub',
 				'Executors',
+				'Browser',
 			]);
 			expect(screen.getByRole('tab', { name: 'Providers' })).toBeTruthy();
 			expect(screen.getByRole('tab', { name: 'Other Agents' })).toBeTruthy();

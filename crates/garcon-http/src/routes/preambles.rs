@@ -1,6 +1,6 @@
 use std::{error::Error, rc::Rc};
 
-use garcon_base::http_error::{json_error, status_code};
+use garcon_base::http_error::status_code;
 use garcon_contract::{
     js_safe_u64::JsSafeU64,
     preambles::{PreambleErrorCode, PreambleUuid, PreamblesMutationResponse},
@@ -16,8 +16,9 @@ use serde_json::Value;
 use crate::{
     compose_routes::RouteMap,
     http_route_types::{Route, RouteMetadata, RouteResult},
-    json_route::{json_response, read_json_request, unknown_error_response},
+    json_route::{json_response, read_json_request},
     listener::HttpRequest,
+    route_error::RouteError,
 };
 
 pub fn create_preamble_routes(store: &Rc<PreambleStore>) -> RouteMap<Route> {
@@ -36,10 +37,9 @@ pub fn create_preamble_mutation_routes(preambles: &Rc<PreambleService>) -> Route
             let preambles = preambles.clone();
             async move {
                 let request = PreambleRequest::read(mutation, request).await?;
-                match mutate(&preambles, request).await {
-                    Ok(response) => Ok(response),
-                    Err(error) => response_for_error(error.as_ref()),
-                }
+                mutate(&preambles, request)
+                    .await
+                    .or_else(|error| route_failure(error).into_response())
             }
         })
         .workspace_mutation()
@@ -167,19 +167,16 @@ async fn mutate(preambles: &Rc<PreambleService>, request: PreambleRequest) -> Ro
     )?)
 }
 
-fn response_for_error(error: &(dyn Error + 'static)) -> RouteResult {
-    if let Some(domain) = error.downcast_ref::<PreambleDomainError>() {
-        Ok(json_error(
-            &domain.message,
-            status_code(domain.status),
-            Some(domain.code.as_str()),
-            Some(domain.retryable),
-            None,
-        )
-        .map(Some))
-    } else {
-        unknown_error_response(error)
-    }
+fn route_failure(error: Box<dyn Error>) -> RouteError {
+    let Some(domain) = error.downcast_ref::<PreambleDomainError>() else {
+        return RouteError::reported(error);
+    };
+    RouteError::envelope(
+        status_code(domain.status),
+        domain.code.as_str(),
+        domain.message.clone(),
+        domain.retryable,
+    )
 }
 
 #[cfg(test)]

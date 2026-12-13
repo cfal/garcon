@@ -71,7 +71,7 @@ impl Gate<'_> {
             .join("workspace")
             .join("transcript-ledgers")
             .join(chat)
-            .join("ledger.sqlite")
+            .join("ledger-v4.sqlite")
     }
 
     async fn seed(&self, chat: &str) -> TranscriptViewId {

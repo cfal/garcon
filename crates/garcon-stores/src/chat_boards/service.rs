@@ -1,9 +1,6 @@
 use std::{collections::HashSet, error::Error, future::Future, rc::Rc};
 
-use garcon_base::{
-    chat_board_error::ChatBoardDomainError,
-    log::{Logger, ScopedLogger, create_logger},
-};
+use garcon_base::log::{Logger, ScopedLogger, create_logger};
 use garcon_contract::{
     chat_boards::{
         CHAT_BOARD_ERROR_CODES as CODE, ChatBoardCatalog, ChatBoardId, ChatBoardInvalidationReason,
@@ -18,6 +15,7 @@ use uuid::Uuid;
 
 use super::{
     Result,
+    errors::ChatBoardDomainError,
     store::{CatalogRevisionLease, ChatBoardMutationCommit, ChatBoardStore, validation_error},
 };
 

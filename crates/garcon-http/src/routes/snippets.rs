@@ -1,7 +1,7 @@
-use std::rc::Rc;
+use std::{error::Error, rc::Rc};
 
 use garcon_base::{
-    http_error::{json_error, status_code},
+    http_error::status_code,
     log::{Logger, create_logger},
 };
 use garcon_contract::{
@@ -20,8 +20,9 @@ use serde_json::{Map, Value};
 use crate::{
     compose_routes::RouteMap,
     http_route_types::{Route, RouteMetadata, RouteResult},
-    json_route::{json_response, read_json_request, unknown_error_response},
+    json_route::{json_response, read_json_request},
     listener::HttpRequest,
+    route_error::RouteError,
 };
 
 pub fn create_snippet_routes(store: &Rc<SnippetStore>) -> RouteMap<Route> {
@@ -40,24 +41,9 @@ pub fn create_snippet_mutation_routes(snippets: &Rc<SnippetService>) -> RouteMap
             let snippets = snippets.clone();
             async move {
                 let request = SnippetRequest::read(action, request).await?;
-                match mutate(&snippets, request).await {
-                    Ok(response) => Ok(response),
-                    Err(error) => {
-                        if let Some(domain) = error.downcast_ref::<SnippetDomainError>() {
-                            return Ok(json_error(
-                                &domain.message,
-                                status_code(domain.status),
-                                Some(domain.code.as_str()),
-                                Some(domain.retryable),
-                                None,
-                            )
-                            .map(Some));
-                        }
-                        create_logger("routes:snippets")
-                            .error(&format!("Unexpected snippets request failure: {error}"));
-                        unknown_error_response(error.as_ref())
-                    }
-                }
+                mutate(&snippets, request)
+                    .await
+                    .or_else(|error| route_failure(error).into_response())
             }
         });
         if matches!(action, Mutation::Expand) {
@@ -81,6 +67,20 @@ pub fn create_snippet_mutation_routes(snippets: &Rc<SnippetService>) -> RouteMap
             [(Method::POST, route(Mutation::Expand))].into(),
         ),
     ])
+}
+
+fn route_failure(error: Box<dyn Error>) -> RouteError {
+    if let Some(domain) = error.downcast_ref::<SnippetDomainError>() {
+        return RouteError::envelope(
+            status_code(domain.status),
+            domain.code.as_str(),
+            domain.message.clone(),
+            domain.retryable,
+        );
+    }
+    create_logger("routes:snippets")
+        .error(&format!("Unexpected snippets request failure: {error}"));
+    RouteError::reported(error)
 }
 
 #[derive(Clone, Copy)]
