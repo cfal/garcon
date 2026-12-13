@@ -48,7 +48,10 @@ use garcon_interface::{
     execution::{AgentConfigurationValidation, AgentSessionConfiguration},
     host::{AgentApiProviderReader, AgentHost, AgentLogger},
     integration::{AGENT_INTEGRATION_API_VERSION, AgentIntegration, AgentIntegrationClass},
-    native_history::{AgentNativeSessionAccess, AgentNativeSessionReleaseRequest},
+    native_history::{
+        AgentNativeSessionAccess, AgentNativeSessionReleaseRequest, NativeSessionAvailability,
+        NativeSessionProbe,
+    },
     resources::{ExecutorCallOptions, ExecutorResult},
     services::{
         AgentAttachments, AgentAuth, AgentAuthCompleteLogin, AgentAuthLaunchLogin,
@@ -323,10 +326,20 @@ impl ClaudeNativeEvidence {
     async fn resolve_path(
         &self,
         request: &AgentNativeEvidenceRequest,
-        logger: Option<Rc<dyn AgentLogger>>,
     ) -> ExecutorResult<Option<String>> {
         check_signal(&request.signal)?;
         let native = self.reference(&request.chat)?;
+        self.resolve_reference(request, &native, Some(self.logger.clone()))
+            .await
+    }
+
+    async fn resolve_reference(
+        &self,
+        request: &AgentNativeEvidenceRequest,
+        native: &PathNativeSessionValue,
+        logger: Option<Rc<dyn AgentLogger>>,
+    ) -> ExecutorResult<Option<String>> {
+        check_signal(&request.signal)?;
         let home_dir = system_home_dir();
         let config_home_dir = self.config.config_home_dir()?;
         let resolved = resolve_claude_native_path(
@@ -348,28 +361,20 @@ impl ClaudeNativeEvidence {
 }
 
 #[async_trait(?Send)]
-impl garcon_interface::native_history::NativeSessionProbe for ClaudeNativeEvidence {
+impl NativeSessionProbe for ClaudeNativeEvidence {
     async fn availability(
         &self,
-        request: garcon_interface::native_history::AgentHistoryImportRequest,
-    ) -> ExecutorResult<garcon_interface::native_history::NativeSessionAvailability> {
-        use garcon_interface::native_history::NativeSessionAvailability::{
-            Missing, Present, Unknown,
-        };
+        request: AgentNativeEvidenceRequest,
+    ) -> ExecutorResult<NativeSessionAvailability> {
+        use NativeSessionAvailability::{Missing, Present, Unknown};
+
         let native = self
             .native_sessions
             .decode(request.chat.native_session.as_ref())?;
-        let Some(id) = request
-            .chat
-            .agent_session_id
-            .as_deref()
-            .filter(|id| !id.is_empty())
-        else {
+        let Some(id) = native.agent_session_id.as_deref() else {
             return Ok(Unknown);
         };
-        if native.agent_session_id.as_deref() != Some(id)
-            || native.path.as_deref().is_none_or(str::is_empty)
-        {
+        if request.chat.agent_session_id.as_deref() != Some(id) || native.path.is_none() {
             return Ok(Unknown);
         }
         if self
@@ -379,7 +384,7 @@ impl garcon_interface::native_history::NativeSessionProbe for ClaudeNativeEviden
         {
             return Ok(Present);
         }
-        let Some(path) = self.resolve_path(&request, None).await? else {
+        let Some(path) = self.resolve_reference(&request, &native, None).await? else {
             return Ok(Missing);
         };
         const HEADER_BYTES: u64 = 64 * 1024;
@@ -422,7 +427,7 @@ impl AgentNativeSessionAccess for ClaudeNativeEvidence {
             return Ok(None);
         }
         native.path = self
-            .resolve_path(&request, Some(self.logger.clone()))
+            .resolve_reference(&request, &native, Some(self.logger.clone()))
             .await?;
         if native.path.is_none() && request.chat.native_session.is_some() {
             return Ok(request.chat.native_session);
@@ -435,7 +440,7 @@ impl AgentNativeSessionAccess for ClaudeNativeEvidence {
         request: AgentNativeEvidenceRequest,
     ) -> ExecutorResult<Option<AgentTranscriptSourceLocation>> {
         Ok(self
-            .resolve_path(&request, Some(self.logger.clone()))
+            .resolve_path(&request)
             .await?
             .map(|value| AgentTranscriptSourceLocation::FilesystemPath { value }))
     }
@@ -456,17 +461,14 @@ impl AgentNativeEvidenceSource for ClaudeNativeEvidence {
         &self,
         request: AgentNativeEvidenceRequest,
     ) -> ExecutorResult<AgentNativeEvidenceSnapshot> {
-        let path = self
-            .resolve_path(&request, Some(self.logger.clone()))
-            .await?
-            .ok_or_else(|| {
-                AgentIntegrationError::new(
-                    AgentIntegrationErrorCode::TRANSCRIPT_UNAVAILABLE,
-                    "Claude native transcript is unavailable",
-                    false,
-                    json!({"reason":"source-missing"}).as_object().cloned(),
-                )
-            })?;
+        let path = self.resolve_path(&request).await?.ok_or_else(|| {
+            AgentIntegrationError::new(
+                AgentIntegrationErrorCode::TRANSCRIPT_UNAVAILABLE,
+                "Claude native transcript is unavailable",
+                false,
+                json!({"reason":"source-missing"}).as_object().cloned(),
+            )
+        })?;
         Ok(AgentNativeEvidenceSnapshot {
             messages: load_claude_chat_messages(Some(&path), Some(self.logger.as_ref()), true)
                 .await?,

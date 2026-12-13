@@ -10,7 +10,10 @@ use garcon_agents_common::native_session::{
 use garcon_interface::{
     errors::{AgentIntegrationError, AgentIntegrationErrorCode as Code},
     host::AgentLogger,
-    native_history::{AgentNativeSessionAccess, AgentNativeSessionReleaseRequest},
+    native_history::{
+        AgentNativeSessionAccess, AgentNativeSessionReleaseRequest, NativeSessionAvailability,
+        NativeSessionProbe,
+    },
     resources::ExecutorResult,
     transcript::{AgentChatReference, AgentNativeSessionRef, AgentTranscriptSourceLocation},
 };
@@ -18,8 +21,10 @@ use serde_json::{Map, json};
 use tokio_util::sync::CancellationToken;
 
 use crate::{
-    app_server::runtime::managed::CodexAppServerRuntime, history_profile::check_aborted,
-    history_source::CodexHistoryService, native_path::resolve_codex_native_path,
+    app_server::runtime::managed::CodexAppServerRuntime,
+    history_profile::{CodexSessionIdentityInput, check_aborted, inspect_codex_session_identity},
+    history_source::CodexHistoryService,
+    native_path::resolve_codex_native_path,
 };
 
 pub struct CodexNativeEvidence {
@@ -90,55 +95,46 @@ impl AgentNativeEvidenceSource for CodexNativeEvidence {
 }
 
 #[async_trait(?Send)]
-impl garcon_interface::native_history::NativeSessionProbe for CodexNativeEvidence {
+impl NativeSessionProbe for CodexNativeEvidence {
     async fn availability(
         &self,
-        request: garcon_interface::native_history::AgentHistoryImportRequest,
-    ) -> ExecutorResult<garcon_interface::native_history::NativeSessionAvailability> {
-        use garcon_interface::native_history::NativeSessionAvailability::{
-            Missing, Present, Unknown,
-        };
+        request: AgentNativeEvidenceRequest,
+    ) -> ExecutorResult<NativeSessionAvailability> {
+        use NativeSessionAvailability::{Missing, Present, Unknown};
+
         let native = self
             .native_sessions
             .decode(request.chat.native_session.as_ref())?;
-        let Some(id) = request
-            .chat
-            .agent_session_id
-            .as_deref()
-            .filter(|id| !id.is_empty())
-        else {
+        let Some(id) = native.agent_session_id.as_deref() else {
             return Ok(Unknown);
         };
-        if native.agent_session_id.as_deref() != Some(id) {
+        if request.chat.agent_session_id.as_deref() != Some(id) {
             return Ok(Unknown);
         }
         if self.runtime.retains_thread(&request.chat.chat_id, id) {
             return Ok(Present);
         }
-        let Some(path) = native.path.as_deref().filter(|path| !path.is_empty()) else {
+        let Some(path) = native.path else {
             return Ok(Unknown);
         };
         check_aborted(&request.signal)?;
-        let discovered;
-        let path = match tokio::fs::metadata(path).await {
+        let path = match tokio::fs::metadata(&path).await {
             Ok(metadata) if metadata.is_file() => path,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-                discovered = self.runtime.discover_session_path(id).await?;
+                let discovered = self.runtime.discover_session_path(id).await?;
                 check_aborted(&request.signal)?;
-                let Some(path) = discovered.as_deref() else {
+                let Some(path) = discovered else {
                     return Ok(Missing);
                 };
                 path
             }
             _ => return Ok(Unknown),
         };
-        crate::history_profile::inspect_codex_session_identity(
-            crate::history_profile::CodexSessionIdentityInput {
-                native_path: path,
-                expected_thread_id: Some(id),
-                signal: &request.signal,
-            },
-        )
+        inspect_codex_session_identity(CodexSessionIdentityInput {
+            native_path: &path,
+            expected_thread_id: Some(id),
+            signal: &request.signal,
+        })
         .await?;
         Ok(Present)
     }

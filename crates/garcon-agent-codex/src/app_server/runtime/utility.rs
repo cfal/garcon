@@ -29,11 +29,13 @@ const THREAD_LIST_SITE: &str = "codex.utility.thread_list";
 const THREAD_LIST_SETTLE_SITE: &str = "codex.utility.thread_list_settle";
 
 type Threads = Rc<IndexMap<String, Opaque>>;
+
 #[derive(Clone)]
 struct ThreadList {
     threads: Threads,
     complete: bool,
 }
+
 type ThreadListTask = Shared<LocalBoxFuture<'static, Result<ThreadList, Rc<dyn Error>>>>;
 
 struct UtilityState {
@@ -86,13 +88,11 @@ impl CodexAppServerUtility {
         Ok(accessible_thread_path(path).await.map(str::to_owned))
     }
 
-    pub fn request_native_path_discovery_refresh(&self, agent_session_id: &str) -> bool {
+    pub fn request_native_path_discovery_refresh(&self, agent_session_id: &str) {
         let mut state = self.0.state.borrow_mut();
-        if !state.refresh.accept(agent_session_id) {
-            return false;
+        if state.refresh.accept(agent_session_id) {
+            state.thread_lists.shift_remove(&false);
         }
-        state.thread_lists.shift_remove(&false);
-        true
     }
 
     pub fn clear_thread_list_caches(&self) {
@@ -104,10 +104,11 @@ impl CodexAppServerUtility {
     }
 
     pub(super) async fn session_path(&self, id: &str) -> ExecutorResult<Option<String>> {
-        let cached = self.0.state.borrow().thread_lists.contains_key(&false);
-        let fresh = self.request_native_path_discovery_refresh(id)
-            || !cached
-            || self.0.state.borrow().refresh.recently_refreshed(id);
+        self.request_native_path_discovery_refresh(id);
+        let fresh = {
+            let state = self.0.state.borrow();
+            !state.thread_lists.contains_key(&false) || state.refresh.recently_refreshed(id)
+        };
         let list = self.thread_list(false).await?;
         let complete = fresh && list.complete;
         let Some(thread) = list.threads.get(id) else {

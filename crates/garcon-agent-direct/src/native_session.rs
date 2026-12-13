@@ -1,5 +1,4 @@
-use std::error::Error;
-use std::future::Future;
+use std::{error::Error, future::Future, io};
 
 use async_trait::async_trait;
 use futures::{StreamExt, TryStreamExt, stream};
@@ -10,7 +9,8 @@ use garcon_contract::file_mention_context::strip_resolved_file_mention_context;
 use garcon_interface::errors::{AgentIntegrationError, AgentIntegrationErrorCode};
 use garcon_interface::native_history::{
     AgentHistoryImport, AgentHistoryImportRequest, AgentHistoryStream, AgentImportedTranscriptRow,
-    AgentNativeSessionAccess, AgentNativeSessionReleaseRequest,
+    AgentNativeSessionAccess, AgentNativeSessionReleaseRequest, NativeSessionAvailability,
+    NativeSessionProbe,
 };
 use garcon_interface::resources::{AgentInstanceCallOptions, ExecutorResult};
 use garcon_interface::transcript::{AgentNativeSessionRef, AgentTranscriptSourceLocation};
@@ -28,31 +28,26 @@ const TRANSCRIPT_UNAVAILABLE_MESSAGE: &str =
 pub struct DirectNativeSessions(pub DirectSessionStore);
 
 #[async_trait(?Send)]
-impl garcon_interface::native_history::NativeSessionProbe for DirectNativeSessions {
+impl NativeSessionProbe for DirectNativeSessions {
     async fn availability(
         &self,
-        request: garcon_interface::native_history::AgentHistoryImportRequest,
-    ) -> ExecutorResult<garcon_interface::native_history::NativeSessionAvailability> {
-        use garcon_interface::native_history::NativeSessionAvailability::{
-            Missing, Present, Unknown,
-        };
+        request: AgentHistoryImportRequest,
+    ) -> ExecutorResult<NativeSessionAvailability> {
+        use NativeSessionAvailability::{Missing, Present, Unknown};
+
         check_signal(Some(&request.signal))?;
         let id = required_session_id(
             &self.0,
             request.chat.agent_session_id.as_deref(),
             request.chat.native_session.as_ref(),
         )?;
-        match self.0.inspect(id).await {
-            Ok(_) => Ok(Present),
-            Err(error)
-                if error
-                    .downcast_ref::<std::io::Error>()
-                    .is_some_and(|e| e.kind() == std::io::ErrorKind::NotFound) =>
-            {
-                Ok(Missing)
-            }
-            Err(_) => Ok(Unknown),
-        }
+        let Err(error) = self.0.inspect(id).await else {
+            return Ok(Present);
+        };
+        let missing = error
+            .downcast_ref::<io::Error>()
+            .is_some_and(|error| error.kind() == io::ErrorKind::NotFound);
+        Ok(if missing { Missing } else { Unknown })
     }
 }
 
