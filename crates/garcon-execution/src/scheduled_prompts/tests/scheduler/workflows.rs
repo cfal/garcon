@@ -119,14 +119,16 @@ fn approver() -> WorkflowScheduleApprover {
     }
 }
 
-async fn enroll(f: &Fixture, max_firings: u32) -> String {
+async fn try_enroll(
+    f: &Fixture,
+    max_firings: u32,
+) -> ExecutorResult<ScheduledPromptCreationResult> {
     let config = config(max_firings);
     let signal = CancellationToken::new();
     let preview = f
         .scheduler
         .preview_workflow_schedule(config.clone(), &signal)
-        .await
-        .unwrap();
+        .await?;
     f.scheduler
         .create_workflow_schedule(
             CreateWorkflowScheduleRequest {
@@ -137,6 +139,11 @@ async fn enroll(f: &Fixture, max_firings: u32) -> String {
             approver(),
             &signal,
         )
+        .await
+}
+
+async fn enroll(f: &Fixture, max_firings: u32) -> String {
+    try_enroll(f, max_firings)
         .await
         .unwrap()
         .scheduled_prompt
@@ -162,6 +169,10 @@ async fn skips_missed_workflow_slots_without_consuming_the_grant_and_dispatches_
     let f = Fixture::new().await;
     let dispatch = bind(&f);
     let id = enroll(&f, 2).await;
+    assert_eq!(
+        *f.invalidations.borrow(),
+        [ScheduledPromptsInvalidationReason::Created]
+    );
     let missed = f.cron.at(FIRST);
     f.time(SECOND);
     (missed.callback)().await;
@@ -269,6 +280,47 @@ async fn an_unknown_start_survives_restart_and_neither_enable_nor_next_slot_can_
         .await
         .unwrap_err();
     assert!(error.to_string().contains("unconfirmed"));
+}
+
+#[tokio::test]
+async fn published_workflow_creation_reports_uncertainty_and_rolls_back_registration_failure() {
+    let now = date_parse("2030-01-01T08:00:00.000Z").unwrap();
+    for fault in [
+        Some(WriteFault::AfterRename),
+        Some(WriteFault::BeforeRenameAfter(1)),
+        None,
+    ] {
+        let writer = Rc::new(FaultingWriter::default());
+        let (f, _) = uncertain_fixture(now, writer.clone());
+        f.scheduler.start(now).await.unwrap();
+        let dispatch = bind(&f);
+        let jobs = f.cron.jobs.borrow().len();
+        let renamed_write = matches!(fault, Some(WriteFault::AfterRename));
+        writer.0.set(fault);
+        f.cron.fail.set(!renamed_write);
+
+        let error = try_enroll(&f, 2).await.unwrap_err();
+        if fault.is_some() {
+            let unknown = error
+                .downcast::<ScheduledPromptCreationOutcomeUnknownError>()
+                .unwrap();
+            assert_eq!(stored_prompt_ids(&f), [unknown.schedule_id]);
+            assert_eq!(f.store.revision(), u64::from(!renamed_write));
+            assert!(f.store.references_workflow_executor(REMOTE));
+            assert!(f.store.references_api_provider(PROVIDER));
+        } else {
+            assert_eq!(error.to_string(), "Synthetic cron registration failure");
+            assert!(stored_prompt_ids(&f).is_empty());
+            assert!(f.store.list().is_empty());
+            assert_eq!(f.store.revision(), 2);
+            assert!(!f.store.references_workflow_executor(REMOTE));
+            assert!(!f.store.references_api_provider(PROVIDER));
+        }
+        assert_eq!(f.cron.jobs.borrow().len(), jobs);
+        assert!(f.invalidations.borrow().is_empty());
+        assert!(dispatch.calls.borrow().is_empty());
+        f.scheduler.stop();
+    }
 }
 
 #[tokio::test]

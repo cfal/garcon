@@ -18,17 +18,14 @@ use garcon_contract::{
 };
 use garcon_interface::resources::ExecutorResult;
 use garcon_js::clock::parse_iso_timestamp;
-use garcon_stores::scheduled_prompts::store::{
-    ScheduledPromptStore, ScheduledPromptWriteError, WorkflowScheduleGrant,
-};
+use garcon_stores::scheduled_prompts::store::{ScheduledPromptStore, WorkflowScheduleGrant};
 use serde_json::json;
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
 use super::{
-    ScheduledPromptCreationOutcomeUnknownError, ScheduledPromptCreationResult,
-    ScheduledPromptScheduler, ScheduledPromptsInvalidationReason, next_minute,
-    prompt_from_definition, validation_error,
+    ScheduledPromptCreationResult, ScheduledPromptScheduler, next_minute, prompt_from_definition,
+    validation_error,
 };
 
 pub struct WorkflowScheduleApprover {
@@ -284,7 +281,7 @@ impl ScheduledPromptScheduler {
             )?;
             let actor = grant.actor.clone();
             let credential_revision = grant.credential_revision;
-            if let Err(error) = self
+            let persisted = self
                 .deps
                 .store
                 .create_workflow(
@@ -307,41 +304,8 @@ impl ScheduledPromptScheduler {
                         check().map_err(Into::into)
                     },
                 )
-                .await
-            {
-                let error: Box<dyn std::error::Error> = error.into();
-                if error
-                    .downcast_ref::<ScheduledPromptWriteError>()
-                    .is_some_and(|failure| failure.renamed)
-                {
-                    return Err(ScheduledPromptCreationOutcomeUnknownError {
-                        schedule_id: prompt.id,
-                        cause: error,
-                    }
-                    .into());
-                }
-                return Err(error);
-            }
-            if let Err(error) = self.register(&prompt) {
-                if let Err(cause) = self
-                    .deps
-                    .store
-                    .remove(&prompt.id, self.deps.store.revision())
-                    .await
-                {
-                    return Err(ScheduledPromptCreationOutcomeUnknownError {
-                        schedule_id: prompt.id,
-                        cause: cause.into(),
-                    }
-                    .into());
-                }
-                return Err(error);
-            }
-            self.emit_invalidated(ScheduledPromptsInvalidationReason::Created);
-            Ok(ScheduledPromptCreationResult {
-                scheduled_prompt: prompt,
-                snapshot: self.snapshot(),
-            })
+                .await;
+            self.finish_creation(prompt, persisted).await
         })
         .await
     }

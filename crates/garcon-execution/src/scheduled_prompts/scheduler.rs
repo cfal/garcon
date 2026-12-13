@@ -42,9 +42,12 @@ use garcon_js::{
     clock::{InvalidTimeValue, parse_iso_timestamp, to_iso_string},
     is_safe_integer, trim,
 };
-use garcon_stores::scheduled_prompts::store::{
-    ScheduledPromptDomainError, ScheduledPromptStore, ScheduledPromptWriteError,
-    WorkflowPromptGrant, next_run_at,
+use garcon_stores::{
+    error::StoreResult,
+    scheduled_prompts::store::{
+        ScheduledPromptDomainError, ScheduledPromptStore, ScheduledPromptWriteError,
+        WorkflowPromptGrant, next_run_at,
+    },
 };
 use indexmap::IndexMap;
 use serde::Serialize;
@@ -688,6 +691,14 @@ impl ScheduledPromptScheduler {
                     .await
             }
         };
+        self.finish_creation(prompt, persisted).await
+    }
+
+    async fn finish_creation(
+        self: &Rc<Self>,
+        prompt: ScheduledPrompt,
+        persisted: StoreResult<()>,
+    ) -> ExecutorResult<ScheduledPromptCreationResult> {
         if let Err(error) = persisted {
             let error: Box<dyn std::error::Error> = error.into();
             if error
