@@ -35,6 +35,16 @@ async function chooseMenuOption(page: Page, name: string): Promise<void> {
   await dialog.getByRole('button', { name: 'Apply', exact: true }).click();
 }
 
+async function setArchiveSeparation(page: Page, enabled: boolean): Promise<void> {
+  await page.getByRole('button', { name: 'More actions', exact: true }).click();
+  await page.getByRole('menuitem', { name: 'Sidebar display', exact: true }).click();
+  const dialog = page.getByRole('dialog', { name: 'Sidebar display', exact: true });
+  await dialog
+    .getByRole('checkbox', { name: 'Separate archived branches', exact: true })
+    .setChecked(enabled);
+  await dialog.getByRole('button', { name: 'Apply', exact: true }).click();
+}
+
 async function setProjectPathVisibility(page: Page, enabled: boolean): Promise<void> {
   await page.getByRole('button', { name: 'More actions', exact: true }).click();
   await page.getByRole('menuitem', { name: 'Sidebar display', exact: true }).click();
@@ -156,7 +166,7 @@ test('inherited groups omit headers while differing groups retain full internal 
       await route.fulfill({ json: parseChatListResponse({ ...snapshot, sessions, total: sessions.length }) });
     });
     await page.addInitScript(seedLocalSettings, {
-      sidebarSortMode: 'manual', sidebarNestDelegatedChats: true,
+      sidebarSortMode: 'manual', sidebarNestDelegatedChats: true, sidebarSeparateArchivedBranches: false,
       collapseDelegatedChatsByDefault: false, sidebarHideIdleDelegatedChats: false,
       sidebarGroupingFields: ['executor', 'project', 'activity', 'status'].map(field => ({ field, enabled: true })),
     });
@@ -211,10 +221,13 @@ test('archive separation preserves archived subtrees through dialog apply and re
     });
     await page.goto(`${integration.garcon.baseUrl}/chat/${a}`);
     const rowButton = (id: string) => page.locator(`[data-sidebar-virtual-row="${id}"] .chat-item-root button`).first();
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await openSidebar(page);
+    await browserExpect(rowButton(a1)).toHaveCSS('padding-left', '12px');
     for (const width of [1440, 390]) {
       await page.setViewportSize({ width, height: 900 });
       await openSidebar(page);
-      for (const separate of [false, true]) {
+      for (const separate of [true, false]) {
         await page.getByRole('button', { name: 'More actions', exact: true }).click();
         await page.getByRole('menuitem', { name: 'Sidebar display', exact: true }).click();
         const dialog = page.getByRole('dialog', { name: 'Sidebar display', exact: true });
@@ -238,11 +251,13 @@ test('archive separation preserves archived subtrees through dialog apply and re
     }
     await page.reload();
     await openSidebar(page);
-    await browserExpect(rowButton(a1)).toHaveCSS('padding-left', '12px');
+    await browserExpect(rowButton(a1)).toHaveCSS('padding-left', '24px');
     await browserExpect(rowButton(b1)).toHaveCSS('padding-left', '24px');
     const after = await integration.client.listChats();
     const identities = (snapshot: typeof before) => snapshot.sessions.map(({ id, parentChatId, lineage, orderGroup }) => ({ id, parentChatId, lineage, orderGroup }));
     expect(identities(after)).toEqual(identities(before));
+    await setArchiveSeparation(page, true);
+    await browserExpect(rowButton(a1)).toHaveCSS('padding-left', '12px');
     await integration.client.toggleArchive(a);
     await browserExpect(rowButton(a1)).toHaveCSS('padding-left', '24px');
     await browserExpect(rowButton(a2)).toHaveCSS('padding-left', '24px');
