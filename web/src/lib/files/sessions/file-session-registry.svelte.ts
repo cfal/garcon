@@ -269,26 +269,27 @@ export class FileSessionRegistry {
 			request.reason === 'link' ? this.deps.captureDirectoryOpen?.(executorId) : undefined;
 		await this.#initialization;
 		if (this.#destroyed) return null;
-		let response: FileIdentityResponse;
+		let identity: FileIdentityResponse['identity'];
 		try {
-			response = await (this.deps.resolveFileIdentity ?? resolveFileIdentity)({
+			const response = await (this.deps.resolveFileIdentity ?? resolveFileIdentity)({
 				executorId,
 				projectPath: request.fileRootPath,
 				relativePath: request.relativePath,
 			});
 			if (this.#destroyed) return null;
-			if (response.identity.executorId !== executorId)
+			identity = response.identity;
+			if (identity.executorId !== executorId) {
 				throw new Error('File identity belongs to a different executor');
-			if (response.identity.type === 'directory') {
+			}
+			if (identity.type === 'directory') {
 				if (!openDirectory) throw new Error('File path must identify a file');
-				await openDirectory(response.identity);
+				await openDirectory(identity);
 				return null;
 			}
 		} catch (error) {
 			this.deps.onOpenError?.(request, error);
 			return null;
 		}
-		const identity = response.identity;
 		const key = fileIdentityKey(
 			identity.canonicalFileRootPath,
 			identity.normalizedRelativePath,

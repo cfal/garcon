@@ -8,6 +8,7 @@ import type { DesktopPlacement, PresentationHostId } from '$lib/workspace/surfac
 import type {
 	FileOpenRequest,
 	FilePlacementPort,
+	FileSessionsDeps,
 } from '$lib/files/sessions/file-session-registry.svelte.js';
 import {
 	FILE_SESSION_SOFT_LIMIT,
@@ -90,7 +91,8 @@ function createHarness(
 		isMobile?: boolean;
 		placements?: Partial<Record<FileRendererMode, DesktopPlacement>>;
 		onOpenError?: (request: FileOpenRequest, error: unknown) => void;
-		onRecoveryError?: import('$lib/files/sessions/file-session-registry.svelte.js').FileSessionsDeps['onRecoveryError'];
+		onRecoveryError?: FileSessionsDeps['onRecoveryError'];
+		captureDirectoryOpen?: FileSessionsDeps['captureDirectoryOpen'];
 		onPublish?: (registry: FileSessionRegistry) => void | Promise<void>;
 		loadEditorRuntime?: () => Promise<FileEditorRuntimeModule>;
 		reloadApplication?: () => void;
@@ -149,6 +151,7 @@ function createHarness(
 	const onOpenError = options.onOpenError ?? vi.fn();
 	const registry = new FileSessionRegistry({
 		isExecutorAvailable: options.isExecutorAvailable,
+		captureDirectoryOpen: options.captureDirectoryOpen,
 		getIsMobile: () => options.isMobile ?? false,
 		getDefaultPlacement,
 		getEditorSettings: () => ({
@@ -741,7 +744,8 @@ describe('FileSessionRegistry', () => {
 	});
 
 	it('keeps directory responses out of ordinary document opens and session restores', async () => {
-		const harness = createHarness();
+		const captureDirectoryOpen = vi.fn(() => async () => {});
+		const harness = createHarness({ captureDirectoryOpen });
 		for (const reason of ['user-open', 'responsive-restore'] as const) {
 			harness.resolveFileIdentity.mockResolvedValueOnce({
 				success: true,
@@ -749,6 +753,7 @@ describe('FileSessionRegistry', () => {
 			});
 			await expect(harness.registry.open({ ...request('replaced.ts'), reason })).resolves.toBeNull();
 		}
+		expect(captureDirectoryOpen).not.toHaveBeenCalled();
 		expect(harness.onOpenError).toHaveBeenCalledTimes(2);
 		expect(harness.registry.sessionCount).toBe(0);
 		expect(harness.readText).not.toHaveBeenCalled();

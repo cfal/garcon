@@ -1,7 +1,7 @@
 import { untrack } from 'svelte';
+import { effectiveExecutorId } from '$shared/executors';
 import type { CanonicalFileIdentity } from '$shared/file-contracts';
 import type { FileTreeDirectoryTarget } from '$lib/files/tree/file-tree-navigation.js';
-import { effectiveExecutorId } from '$shared/executors';
 import { FileTreeStore } from '$lib/files/tree/file-tree.svelte.js';
 import { filePathRelativeToTreeRoot } from '$lib/files/tree/file-tree-path.js';
 import type { WorkspaceProjectState } from '$lib/workspace/workspace-context.svelte.js';
@@ -107,12 +107,14 @@ export class FilesSurfaceController implements PortableSingletonController {
 			breadcrumbs: [],
 			reason: 'directory-link',
 		};
-		if (this.tree.executorId !== executorId || (!this.browsingExecutor && !this.canGoToChatProject)) {
-			this.#selectedExecutorId = executorId;
-			this.tree.browseExecutor(executorId, target);
+		const canNavigateInPlace =
+			this.tree.executorId === executorId && (this.browsingExecutor || this.canGoToChatProject);
+		if (canNavigateInPlace) {
+			void this.tree.navigateTo(target);
 			return;
 		}
-		void this.tree.navigateTo(target);
+		this.#selectedExecutorId = executorId;
+		this.tree.browseExecutor(executorId, target);
 	}
 
 	revealFile(fileRootPath: string, relativePath: string, executorId?: string | null): void {
