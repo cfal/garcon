@@ -7,8 +7,7 @@ use crate::{
 };
 use futures::future::join_all;
 use garcon_agent_antigravity::{
-    antigravity_acp_event_converter::AntigravityAcpEventConverter,
-    antigravity_acp_policy::create_antigravity_acp_policy,
+    acp_event_converter::AntigravityAcpEventConverter, acp_policy::create_antigravity_acp_policy,
 };
 use garcon_agents_acp::{
     agent_runtime::{AcpAgentRuntime, AcpAgentRuntimeOptions},

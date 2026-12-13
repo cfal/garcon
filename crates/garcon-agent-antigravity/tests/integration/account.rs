@@ -1,12 +1,10 @@
 use std::{path::Path, rc::Rc, time::Duration};
 
 use garcon_agent_antigravity::{
-    antigravity_account::AntigravityAccount,
-    antigravity_auth::antigravity_login_environment,
-    antigravity_models::{
-        AntigravityCliResult, create_antigravity_catalog, run_antigravity_models,
-    },
+    account::AntigravityAccount,
+    auth::antigravity_login_environment,
     config::{AntigravityConfig, child_environment},
+    models::{AntigravityCliResult, create_antigravity_catalog, run_antigravity_models},
 };
 use garcon_base::errors::error_metadata;
 #[cfg(target_os = "linux")]
