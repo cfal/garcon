@@ -9,8 +9,8 @@ use serde_json::{Value, json};
 
 use crate::{
     client::fake_runtime::{
-        CHAT_ID, FakeRuntime, INSTANCE_ID, Reply, TIMESTAMP, available_transcript, chat_entry,
-        failure, snapshot,
+        CHAT_ID, FakeRuntime, INSTANCE_ID, Reply, TIMESTAMP, amended, available_transcript,
+        chat_entry, failure, snapshot,
     },
     errors::{CliErrorPhase, CliExitCode},
 };
@@ -220,6 +220,44 @@ async fn requests_an_export_with_each_exclusion_and_checks_its_correlation() {
     );
 }
 
+#[tokio::test]
+async fn refuses_an_export_that_breaks_its_shape_or_count_rules() {
+    let valid = export("markdown", json!(["tool-calls", "tool-results"]));
+    let exclusions = [
+        TranscriptExportCategory::ToolCalls,
+        TranscriptExportCategory::ToolResults,
+    ];
+    for reply in [
+        amended(&valid, "/lastOrdinal", Some(json!(-1))),
+        amended(&valid, "/document", None),
+        amended(&valid, "/success", Some(json!(false))),
+        amended(&valid, "/entryCount", Some(json!(13))),
+        amended(&valid, "/document", Some(json!("# Transcript"))),
+    ] {
+        let mut runtime = FakeRuntime::start().await;
+        let client = runtime.client().await;
+        let (result, _) = runtime
+            .serve(
+                [Reply::ok(reply)],
+                client.get_transcript_export(
+                    CHAT_ID,
+                    TranscriptExportFormat::Markdown,
+                    &exclusions,
+                    None,
+                ),
+            )
+            .await;
+        assert_eq!(
+            failure(result),
+            (
+                CliErrorPhase::Export,
+                "server returned an invalid transcript export".into(),
+                CliExitCode::ConnectionFailure
+            )
+        );
+    }
+}
+
 fn handoff_artifact(context_window_tokens: u32, usable_token_budget: u32) -> Value {
     json!({
         "success": true,
@@ -278,6 +316,39 @@ async fn requests_a_handoff_artifact_for_the_window_and_checks_its_correlation()
             CliExitCode::ConnectionFailure
         )
     );
+}
+
+#[tokio::test]
+async fn refuses_a_handoff_artifact_that_breaks_its_shape_or_count_rules() {
+    let valid = handoff_artifact(131_072, 98_304);
+    for reply in [
+        amended(&valid, "/fold", None),
+        amended(
+            &valid,
+            "/excludedEntryCounts/0/category",
+            Some(json!("tool-output")),
+        ),
+        handoff_artifact(131_072, 98_303),
+        amended(&valid, "/excludedEntryCounts/0/count", Some(json!(0))),
+        amended(&valid, "/documentCodeUnits", Some(json!(8))),
+    ] {
+        let mut runtime = FakeRuntime::start().await;
+        let client = runtime.client().await;
+        let (result, _) = runtime
+            .serve(
+                [Reply::ok(reply)],
+                client.get_chat_handoff_artifact(CHAT_ID, 131_072, None),
+            )
+            .await;
+        assert_eq!(
+            failure(result),
+            (
+                CliErrorPhase::HandoffArtifact,
+                "server returned an invalid handoff artifact".into(),
+                CliExitCode::ConnectionFailure
+            )
+        );
+    }
 }
 
 #[tokio::test]

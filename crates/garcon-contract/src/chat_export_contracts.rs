@@ -1,12 +1,8 @@
-use garcon_js::{
-    clock::{parse_iso_timestamp, to_iso_string},
-    is_safe_integer,
-    json::as_number,
-};
+use garcon_js::clock::{parse_iso_timestamp, to_iso_string};
 use serde::{Deserialize, Serialize};
-use serde_json::{Map, Value};
+use serde_json::Value;
 
-use crate::chat_id::{ChatId, parse_chat_id};
+use crate::chat_id::ChatId;
 pub use crate::transcript_entry_categories::TRANSCRIPT_ENTRY_CATEGORY_ALIASES as TRANSCRIPT_EXPORT_CATEGORY_ALIASES;
 pub use crate::transcript_entry_categories::TRANSCRIPT_ENTRY_OPTIONAL_CATEGORIES as TRANSCRIPT_EXPORT_CATEGORIES;
 use crate::transcript_entry_categories::{
@@ -27,14 +23,14 @@ pub const TRANSCRIPT_EXPORT_FORMATS: &[TranscriptExportFormat] = &[
 ];
 pub type TranscriptExportCategory = TranscriptEntryOptionalCategory;
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TranscriptExportOmittedCount {
     pub category: TranscriptExportCategory,
     pub count: u64,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", try_from = "TranscriptExportResponseBody")]
 pub struct TranscriptExportResponse {
     pub success: bool,
     pub chat_id: ChatId,
@@ -79,130 +75,82 @@ pub fn canonical_transcript_export_categories(
     canonical_transcript_entry_optional_categories(categories)
 }
 
-pub fn parse_transcript_export_response(
-    value: &Value,
-) -> Result<TranscriptExportResponse, TranscriptExportContractError> {
-    use TranscriptExportContractError as Error;
-    record(value, "transcript export response")?;
-    if value["success"] != true {
-        return Err(Error::new("success must be true"));
-    }
-    let chat_id = parse_chat_id(&value["chatId"]).map_err(|_| Error::new("chatId is invalid"))?;
-    let format = is_transcript_export_format(&value["format"])
-        .ok_or_else(|| Error::new("format is invalid"))?;
-    let transcript_view_id = nonempty_string(&value["transcriptViewId"], "transcriptViewId")?;
-    let last_ordinal = nonnegative_integer(&value["lastOrdinal"], "lastOrdinal")?;
-    let generated_at = canonical_timestamp(&value["generatedAt"], "generatedAt")?;
-    let entry_count = nonnegative_integer(&value["entryCount"], "entryCount")?;
-    let total_entry_count = nonnegative_integer(&value["totalEntryCount"], "totalEntryCount")?;
-    if entry_count > total_entry_count {
-        return Err(Error::new("entryCount exceeds totalEntryCount"));
-    }
-    let exclusions = category_array(&value["exclusions"], "exclusions")?;
-    let raw_omitted = array(&value["omitted"], "omitted")?;
-    let mut omitted = Vec::with_capacity(raw_omitted.len());
-    for (index, entry) in raw_omitted.iter().enumerate() {
-        let field = format!("omitted[{index}]");
-        record(entry, &field)?;
-        let category = is_transcript_export_category(&entry["category"])
-            .ok_or_else(|| Error::new(format!("{field}.category is invalid")))?;
-        let count = nonnegative_integer(&entry["count"], &format!("{field}.count"))?;
-        omitted.push(TranscriptExportOmittedCount { category, count });
-    }
-    if !omitted
-        .iter()
-        .map(|entry| entry.category)
-        .eq(exclusions.iter().copied())
-        || omitted.iter().map(|entry| entry.count).sum::<u64>() != total_entry_count - entry_count
-    {
-        return Err(Error::new(
-            "omitted counts are inconsistent with exclusions and entry counts",
-        ));
-    }
-    let document = value["document"]
-        .as_str()
-        .filter(|text| text.ends_with('\n'))
-        .ok_or_else(|| Error::new("document must be a string ending in a newline"))?;
-    Ok(TranscriptExportResponse {
-        success: true,
-        chat_id,
-        format,
-        transcript_view_id: transcript_view_id.to_owned(),
-        last_ordinal,
-        generated_at: generated_at.to_owned(),
-        entry_count,
-        total_entry_count,
-        exclusions,
-        omitted,
-        document: document.to_owned(),
-    })
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct TranscriptExportResponseBody {
+    success: bool,
+    chat_id: ChatId,
+    format: TranscriptExportFormat,
+    transcript_view_id: String,
+    last_ordinal: u64,
+    generated_at: String,
+    entry_count: u64,
+    total_entry_count: u64,
+    exclusions: Vec<TranscriptExportCategory>,
+    omitted: Vec<TranscriptExportOmittedCount>,
+    document: String,
 }
 
-fn category_array(
-    value: &Value,
-    field: &str,
-) -> Result<Vec<TranscriptExportCategory>, TranscriptExportContractError> {
-    let categories = array(value, field)?
-        .iter()
-        .map(is_transcript_export_category)
-        .collect::<Option<Vec<_>>>()
-        .ok_or_else(|| TranscriptExportContractError::new(format!("{field} is invalid")))?;
-    if canonical_transcript_export_categories(categories.iter().copied()) != categories {
-        return Err(TranscriptExportContractError::new(format!(
-            "{field} must be unique and in canonical order"
-        )));
-    }
-    Ok(categories)
-}
+impl TryFrom<TranscriptExportResponseBody> for TranscriptExportResponse {
+    type Error = TranscriptExportContractError;
 
-fn nonnegative_integer(value: &Value, field: &str) -> Result<u64, TranscriptExportContractError> {
-    as_number(value)
-        .filter(|&number| is_safe_integer(number) && number >= 0.0)
-        .map(|number| number as u64)
-        .ok_or_else(|| {
-            TranscriptExportContractError::new(format!("{field} must be a non-negative integer"))
+    fn try_from(body: TranscriptExportResponseBody) -> Result<Self, Self::Error> {
+        use TranscriptExportContractError as Error;
+        if !body.success {
+            return Err(Error::new("success must be true"));
+        }
+        if body.transcript_view_id.is_empty() {
+            return Err(Error::new("transcriptViewId is invalid"));
+        }
+        if !is_canonical_timestamp(&body.generated_at) {
+            return Err(Error::new("generatedAt is invalid"));
+        }
+        if body.entry_count > body.total_entry_count {
+            return Err(Error::new("entryCount exceeds totalEntryCount"));
+        }
+        if canonical_transcript_export_categories(body.exclusions.iter().copied())
+            != body.exclusions
+        {
+            return Err(Error::new(
+                "exclusions must be unique and in canonical order",
+            ));
+        }
+        if !body
+            .omitted
+            .iter()
+            .map(|entry| entry.category)
+            .eq(body.exclusions.iter().copied())
+            || body.omitted.iter().map(|entry| entry.count).sum::<u64>()
+                != body.total_entry_count - body.entry_count
+        {
+            return Err(Error::new(
+                "omitted counts are inconsistent with exclusions and entry counts",
+            ));
+        }
+        if !body.document.ends_with('\n') {
+            return Err(Error::new("document must be a string ending in a newline"));
+        }
+        Ok(Self {
+            success: true,
+            chat_id: body.chat_id,
+            format: body.format,
+            transcript_view_id: body.transcript_view_id,
+            last_ordinal: body.last_ordinal,
+            generated_at: body.generated_at,
+            entry_count: body.entry_count,
+            total_entry_count: body.total_entry_count,
+            exclusions: body.exclusions,
+            omitted: body.omitted,
+            document: body.document,
         })
+    }
 }
 
-fn nonempty_string<'a>(
-    value: &'a Value,
-    field: &str,
-) -> Result<&'a str, TranscriptExportContractError> {
-    value
-        .as_str()
-        .filter(|s| !s.is_empty())
-        .ok_or_else(|| TranscriptExportContractError::new(format!("{field} is invalid")))
-}
-
-fn canonical_timestamp<'a>(
-    value: &'a Value,
-    field: &str,
-) -> Result<&'a str, TranscriptExportContractError> {
-    value
-        .as_str()
-        .filter(|s| {
-            parse_iso_timestamp(s)
-                .and_then(|epoch| to_iso_string(epoch).ok())
-                .as_deref()
-                == Some(*s)
-        })
-        .ok_or_else(|| TranscriptExportContractError::new(format!("{field} is invalid")))
-}
-
-fn array<'a>(value: &'a Value, field: &str) -> Result<&'a [Value], TranscriptExportContractError> {
-    value
-        .as_array()
-        .map(Vec::as_slice)
-        .ok_or_else(|| TranscriptExportContractError::new(format!("{field} must be an array")))
-}
-
-fn record<'a>(
-    value: &'a Value,
-    field: &str,
-) -> Result<&'a Map<String, Value>, TranscriptExportContractError> {
-    value
-        .as_object()
-        .ok_or_else(|| TranscriptExportContractError::new(format!("{field} must be an object")))
+pub(crate) fn is_canonical_timestamp(text: &str) -> bool {
+    parse_iso_timestamp(text)
+        .and_then(|epoch| to_iso_string(epoch).ok())
+        .as_deref()
+        == Some(text)
 }
 
 #[cfg(test)]
