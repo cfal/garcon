@@ -161,7 +161,7 @@ pub fn request(
         (Profile::Workflow, "branchDone") => Method::BranchDone {},
         _ => return Err(bad),
     };
-    let declaration = matches!(&method,Method::Declaration{name} if name!="bundled_text");
+    let declaration = matches!(&method, Method::Declaration { name } if name != "bundled_text");
     let cap = if declaration { *program_left } else { limit(p) };
     let mut args = vec![];
     for item in a.arg(3).and_then(|v| v.items()).ok_or(bad)? {
@@ -183,37 +183,11 @@ pub fn request(
             _ => return Err(bad),
         });
     }
-    let valid = match &method {
-        Method::Script { name } => {
-            receiver.is_none()
-                && match name.as_str() {
-                    "chat_id" => args.is_empty(),
-                    "start_agent" | "schedule" => args.len() == 1,
-                    "resume_agent" | "send_message" => (2..=3).contains(&args.len()),
-                    "stop_agent" | "search_transcripts" | "read_chat" => {
-                        (1..=2).contains(&args.len())
-                    }
-                    "children" | "list_chats" => args.len() <= 1,
-                    _ => name.starts_with("tickets.") && args.len() == 1,
-                }
-        }
-        Method::Emit {} => receiver.is_none() && args.len() == 3,
-        Method::Declaration { .. } => receiver.is_none() && args.len() == 1,
-        Method::Group { name } => match name.as_str() {
-            "root" => receiver.is_none() && args.is_empty(),
-            "parallel" => receiver.is_some() && args.len() == 1,
-            "each" => receiver.is_some() && args.len() == 4,
-            _ => false,
-        },
-        Method::Operation { .. } => receiver.is_some() && (1..=3).contains(&args.len()),
-        Method::Delivery {} | Method::BranchDone {} => receiver.is_some() && args.is_empty(),
-    };
-    if !valid
-        || matches!(method, Method::Operation { .. } | Method::Delivery {})
-            != (c.function_name == "_g_wait")
+    if !valid_call(&method, receiver.is_some(), args.len())
+        || method.can_park() != (c.function_name == "_g_wait")
         || args
             .iter()
-            .any(|a| matches!(a,Argument::Data{value} if value.is_null()))
+            .any(|arg| matches!(arg, Argument::Data { value: J::Null }))
     {
         return Err(bad);
     }
@@ -231,4 +205,31 @@ pub fn request(
         method,
         args,
     })
+}
+
+fn valid_call(method: &Method, has_receiver: bool, arity: usize) -> bool {
+    match method {
+        Method::Script { name } => !has_receiver && valid_script_arity(name, arity),
+        Method::Emit {} => !has_receiver && arity == 3,
+        Method::Declaration { .. } => !has_receiver && arity == 1,
+        Method::Group { name } => match name.as_str() {
+            "root" => !has_receiver && arity == 0,
+            "parallel" => has_receiver && arity == 1,
+            "each" => has_receiver && arity == 4,
+            _ => false,
+        },
+        Method::Operation { .. } => has_receiver && (1..=3).contains(&arity),
+        Method::Delivery {} | Method::BranchDone {} => has_receiver && arity == 0,
+    }
+}
+
+fn valid_script_arity(name: &str, arity: usize) -> bool {
+    match name {
+        "chat_id" => arity == 0,
+        "start_agent" | "schedule" => arity == 1,
+        "resume_agent" | "send_message" => (2..=3).contains(&arity),
+        "stop_agent" | "search_transcripts" | "read_chat" => (1..=2).contains(&arity),
+        "children" | "list_chats" => arity <= 1,
+        _ => name.starts_with("tickets.") && arity == 1,
+    }
 }

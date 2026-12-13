@@ -47,6 +47,7 @@ impl Position {
         self.column = coordinate(offset + 1)?;
         Ok(())
     }
+
     fn locate(&mut self, source: &str, offset: usize) {
         let prefix = &source[..offset];
         self.line = prefix.bytes().filter(|b| *b == b'\n').count() as u32 + 1;
@@ -75,42 +76,45 @@ struct Engine {
 }
 impl Engine {
     fn begin(&mut self, input: PassInput) -> Result<Step, Code> {
-        let p = self.profile;
-        let (source, vars) = match (p, input) {
-            (
-                Profile::Interactive,
-                PassInput::Interactive {
-                    source,
-                    args,
-                    persist,
-                },
-            ) => {
+        let profile = self.profile;
+        if input.profile() != profile {
+            return Err(Code::InvalidArgument);
+        }
+        let has_persist = matches!(
+            &input,
+            PassInput::Interactive {
+                persist: Some(_),
+                ..
+            }
+        );
+        let (source, vars) = match input {
+            PassInput::Interactive {
+                source,
+                args,
+                persist,
+            } => {
                 let mut vars = vec![("args", value::input(args)?)];
-                if let Some(x) = persist {
-                    vars.push(("persist", value::initial_persist(x)?))
+                if let Some(saved) = persist {
+                    vars.push(("persist", value::initial_persist(saved)?));
                 }
                 (source, vars)
             }
-            (Profile::EmitOnly, PassInput::EmitOnly { source }) => (source, vec![]),
-            (Profile::Inspect, PassInput::Inspect { entry, bundle }) => {
+            PassInput::EmitOnly { source } => (source, vec![]),
+            PassInput::Inspect { entry, bundle } => {
                 self.workflow(entry, bundle, serde_json::Value::Null, String::new())?
             }
-            (
-                Profile::Workflow,
-                PassInput::Workflow {
-                    entry,
-                    bundle,
-                    inputs,
-                    run_id,
-                },
-            ) => self.workflow(entry, bundle, inputs, run_id)?,
-            _ => return Err(Code::InvalidArgument),
+            PassInput::Workflow {
+                entry,
+                bundle,
+                inputs,
+                run_id,
+            } => self.workflow(entry, bundle, inputs, run_id)?,
         };
         self.user_lines = source.lines().count() as u32;
         let (code, offset, columns) = syntax::compile(
             &source,
-            p,
-            vars.len() == 2 && p == Profile::Interactive,
+            profile,
+            has_persist,
             &self.bundle,
             &mut self.position,
         )?;
@@ -128,18 +132,20 @@ impl Engine {
                 random_start: monty_types::RandomStart::CallHost,
                 ..Default::default()
             });
+        let feed_seconds = if profile == Profile::EmitOnly { 3 } else { 10 };
+        let recursion_depth = match profile {
+            Profile::Interactive | Profile::EmitOnly => 256,
+            Profile::Inspect | Profile::Workflow => 512,
+        };
         let limits = ResourceLimits::default()
-            .max_memory(memory(p))
-            .max_feed_duration(std::time::Duration::from_secs(if p == Profile::EmitOnly {
-                3
-            } else {
-                10
-            }))
-            .max_recursion_depth(if memory(p) > 16 << 20 { 512 } else { 256 })
-            .max_suspensions(p.event_limit());
+            .max_memory(memory(profile))
+            .max_feed_duration(std::time::Duration::from_secs(feed_seconds))
+            .max_recursion_depth(recursion_depth)
+            .max_suspensions(profile.event_limit());
         run.start(values, ResourceTracker::new(limits), Out)
             .map_err(|e| self.error(e))
     }
+
     fn workflow(
         &mut self,
         entry: String,
@@ -161,6 +167,7 @@ impl Engine {
             ],
         ))
     }
+
     fn map_traceback(&mut self, e: &monty_types::MontyException) {
         if let Some(frame) = e.traceback().iter().rev().find(|f| {
             self.modules.contains_key(&f.filename)
@@ -180,6 +187,7 @@ impl Engine {
             }
         }
     }
+
     fn error(&mut self, e: monty_types::MontyException) -> Code {
         self.map_traceback(&e);
         match e.exc_type() {
@@ -188,10 +196,11 @@ impl Engine {
             _ => Code::Runtime,
         }
     }
-    fn advance(&mut self, cmd: Command) -> Result<Event, Code> {
+
+    fn resume(&mut self, command: Command) -> Result<Step, Code> {
         let bad = Code::InvalidArgument;
-        let mut s = match (self.step.take(), cmd) {
-            (None, Command::Begin { input }) => self.begin(*input)?,
+        match (self.step.take(), command) {
+            (None, Command::Begin { input }) => self.begin(*input),
             (Some(Step::FunctionCall(c)), Command::Reply { call, value }) if call == self.calls => {
                 if c.args.arg(1).and_then(|v| v.as_str()) == Some("bundled_text") {
                     let HostValue::Data {
@@ -205,133 +214,135 @@ impl Engine {
                     }
                 }
                 c.resume(value::answer(value)?, Out)
-                    .map_err(|e| self.error(e))?
+                    .map_err(|e| self.error(e))
             }
             (Some(Step::FunctionCall(c)), Command::Park { call })
                 if call == self.calls && c.function_name == "_g_wait" =>
             {
                 self.pending.insert(call, c.call_id);
-                c.resume_pending(Out).map_err(|e| self.error(e))?
+                c.resume_pending(Out).map_err(|e| self.error(e))
             }
             (Some(Step::ResolveFutures(w)), Command::Resolve { call, value }) => {
                 let id = self.pending.remove(&call).ok_or(bad)?;
                 w.resume(vec![(id, value::answer(value)?.into())], Out)
-                    .map_err(|e| self.error(e))?
+                    .map_err(|e| self.error(e))
             }
-            _ => return Err(bad),
+            _ => Err(bad),
+        }
+    }
+
+    fn import_module(&mut self, module: &str) -> Result<ModuleFile, Code> {
+        let base = module.replace('.', "/");
+        let file = format!("{base}.py");
+        let index = self.modules.len();
+        let (original, path, source) = if let Some(source) = self.bundle.get(&file) {
+            (file, format!("module{index}.py"), source.clone())
+        } else {
+            let prefix = format!("{base}/");
+            if !self
+                .bundle
+                .keys()
+                .any(|name| name.starts_with(&prefix) && name.ends_with(".py"))
+            {
+                return Err(Code::InvalidArgument);
+            }
+            let init = format!("{prefix}__init__.py");
+            let source = self.bundle.get(&init).cloned().unwrap_or_default();
+            (init, format!("module{index}/__init__.py"), source)
         };
+        self.modules.insert(path.clone(), original);
+        Ok(ModuleFile { path, source })
+    }
+
+    fn propose(&mut self, call: &monty::FunctionCall) -> Result<Event, Code> {
+        self.position.locate_call(call)?;
+        if call.function_name == "_g_error" {
+            return Err(match call.args.arg(0).and_then(|arg| arg.as_str()) {
+                Some("limit") => Code::DataLimit,
+                Some("persist") => Code::InvalidPersist,
+                _ => Code::InvalidArgument,
+            });
+        }
+        self.calls += 1;
+        match self.profile {
+            Profile::Interactive if self.calls > 16 => return Err(Code::InvalidArgument),
+            Profile::EmitOnly if self.calls > 64 => return Err(Code::DataLimit),
+            _ => {}
+        }
+        let request = value::request(
+            call,
+            self.profile,
+            self.calls,
+            &self.position,
+            &mut self.program_left,
+        )?;
+        Ok(Event::Call {
+            request: Box::new(request),
+        })
+    }
+
+    fn advance(&mut self, command: Command) -> Result<Event, Code> {
+        let mut step = self.resume(command)?;
         loop {
-            if !matches!(s, Step::Complete(_)) {
+            if !matches!(step, Step::Complete(_)) {
                 self.events += 1;
                 if self.events > self.profile.event_limit() {
                     return Err(Code::DataLimit);
                 }
             }
-            let event = match &s {
-                Step::NameLookup(_) => {
-                    let n = s.into_name_lookup().ok_or(bad)?;
-                    if n.object_id().is_some() {
-                        return Err(bad);
-                    }
-                    let v = match n.name.as_str() {
-                        "_g_export" | "_g_error" => V::function(n.name.clone(), None),
-                        "_g_wait" => V::async_function(n.name.clone(), None),
-                        _ => return Err(Code::Runtime),
-                    };
-                    s = n
-                        .resume(NameLookupResult::Value(v), Out)
-                        .map_err(|e| self.error(e))?;
-                    continue;
-                }
-                Step::OsCall(_) => {
-                    let c = s.into_os_call().ok_or(bad)?;
-                    let OsFunctionCall::Import(i) = &c.function_call else {
-                        return Err(bad);
-                    };
-                    let base = i.module.replace('.', "/");
-                    let path = format!("{base}.py");
-                    let (path, source) = if let Some(source) = self.bundle.get(&path) {
-                        let alias = format!("module{}.py", self.modules.len());
-                        self.modules.insert(alias.clone(), path);
-                        (alias, source.clone())
-                    } else {
-                        let prefix = format!("{base}/");
-                        if !self
-                            .bundle
-                            .keys()
-                            .any(|name| name.starts_with(&prefix) && name.ends_with(".py"))
-                        {
-                            return Err(bad);
-                        }
-                        let init = format!("{prefix}__init__.py");
-                        let alias = format!("module{}/__init__.py", self.modules.len());
-                        self.modules.insert(alias.clone(), init.clone());
-                        (alias, self.bundle.get(&init).cloned().unwrap_or_default())
-                    };
-                    s = c
-                        .resume(
-                            ExtFunctionResult::ModuleFile(ModuleFile { path, source }),
-                            Out,
-                        )
-                        .map_err(|e| self.error(e))?;
-                    continue;
-                }
-                Step::FunctionCall(c) => {
-                    self.position.locate_call(c)?;
-                    if c.function_name == "_g_error" {
-                        return Err(match c.args.arg(0).and_then(|x| x.as_str()) {
-                            Some("limit") => Code::DataLimit,
-                            Some("persist") => Code::InvalidPersist,
-                            _ => bad,
-                        });
-                    }
-                    self.calls += 1;
-                    if self.profile == Profile::Interactive && self.calls > 16 {
+            let event = match step {
+                Step::NameLookup(lookup) => {
+                    if lookup.object_id().is_some() {
                         return Err(Code::InvalidArgument);
                     }
-                    if self.profile == Profile::EmitOnly && self.calls > 64 {
-                        return Err(Code::DataLimit);
-                    }
-                    let req = value::request(
-                        c,
-                        self.profile,
-                        self.calls,
-                        &self.position,
-                        &mut self.program_left,
-                    )?;
-                    Event::Call {
-                        request: Box::new(req),
-                    }
+                    let function = match lookup.name.as_str() {
+                        "_g_export" | "_g_error" => V::function(lookup.name.clone(), None),
+                        "_g_wait" => V::async_function(lookup.name.clone(), None),
+                        _ => return Err(Code::Runtime),
+                    };
+                    step = lookup
+                        .resume(NameLookupResult::Value(function), Out)
+                        .map_err(|e| self.error(e))?;
+                    continue;
                 }
-                Step::ResolveFutures(w) => {
-                    let ids = w.pending_call_ids();
+                Step::OsCall(call) => {
+                    let OsFunctionCall::Import(import) = &call.function_call else {
+                        return Err(Code::InvalidArgument);
+                    };
+                    let module = self.import_module(&import.module)?;
+                    step = call
+                        .resume(ExtFunctionResult::ModuleFile(module), Out)
+                        .map_err(|e| self.error(e))?;
+                    continue;
+                }
+                Step::FunctionCall(ref call) => self.propose(call)?,
+                Step::ResolveFutures(ref waiting) => {
+                    let ids = waiting.pending_call_ids();
                     if ids.is_empty()
                         || ids.len() != self.pending.len()
                         || !self.pending.values().all(|id| ids.contains(id))
                     {
-                        return Err(bad);
+                        return Err(Code::InvalidArgument);
                     }
                     Event::Waiting {
                         pending: self.pending.keys().copied().collect(),
                     }
                 }
-                Step::Complete(_) => {
+                Step::Complete(value) => {
                     if !self.pending.is_empty() {
-                        return Err(bad);
+                        return Err(Code::InvalidArgument);
                     }
                     return Ok(Event::Finished {
-                        output: Box::new(value::output(
-                            s.into_complete().ok_or(bad)?,
-                            self.profile,
-                        )?),
+                        output: Box::new(value::output(value, self.profile)?),
                     });
                 }
             };
-            self.step = Some(s);
+            self.step = Some(step);
             return Ok(event);
         }
     }
 }
+
 fn memory(p: Profile) -> usize {
     if matches!(p, Profile::Interactive | Profile::EmitOnly) {
         16 << 20

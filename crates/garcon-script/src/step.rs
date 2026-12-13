@@ -16,6 +16,7 @@ use garcon_eval_protocol::{
 };
 use serde_json::{Value as Json, json};
 use std::time::{Duration, Instant};
+
 struct Failure {
     code: Code,
     line: Option<u32>,
@@ -36,6 +37,7 @@ impl Failure {
         self
     }
 }
+
 fn validate_request(request: &ScriptStepRequest) -> Result<(), Failure> {
     if request.version != SCRIPT_VERSION {
         return Err(Failure::new(
@@ -225,38 +227,7 @@ fn step_with(
     interrupt: &Interrupt,
     open: impl FnOnce(Profile) -> Result<Box<dyn EvaluatorPass>, PassFailure>,
 ) -> Result<ScriptStepReply, PassFailure> {
-    let run = || {
-        validate_request(request)?;
-        if interrupt.is_cancelled() {
-            return Err(PassFailure::Cancelled.into());
-        }
-        let (profile, input) = match &request.profile {
-            ScriptProfile::Interactive { args, persist } => (
-                Profile::Interactive,
-                PassInput::Interactive {
-                    source: request.source.clone(),
-                    args: args.as_ref().map_or_else(|| json!({}), |v| json!(v)),
-                    persist: persist.as_ref().map(|v| json!(v)),
-                },
-            ),
-            ScriptProfile::EmitOnly => (
-                Profile::EmitOnly,
-                PassInput::EmitOnly {
-                    source: request.source.clone(),
-                },
-            ),
-        };
-        let mut pass = open(profile)?;
-        let result = evaluate(request, interrupt, pass.as_mut(), input);
-        if !matches!(result, Err(Fault::Service(_))) {
-            pass.close()?;
-        }
-        if interrupt.is_cancelled() {
-            return Err(PassFailure::Cancelled.into());
-        }
-        result
-    };
-    let failure = match run() {
+    let failure = match run_pass(request, interrupt, open) {
         Ok(reply) if script_fits_encoded(&reply, SCRIPT_MAX_STEP_BYTES) => return Ok(reply),
         Ok(_) => Failure::new(
             Code::ResultTooLarge,
@@ -278,6 +249,36 @@ fn step_with(
         line: failure.line,
         message: failure.message,
     })
+}
+
+fn run_pass(
+    request: &ScriptStepRequest,
+    interrupt: &Interrupt,
+    open: impl FnOnce(Profile) -> Result<Box<dyn EvaluatorPass>, PassFailure>,
+) -> Result<ScriptStepReply, Fault> {
+    validate_request(request)?;
+    if interrupt.is_cancelled() {
+        return Err(PassFailure::Cancelled.into());
+    }
+    let input = match &request.profile {
+        ScriptProfile::Interactive { args, persist } => PassInput::Interactive {
+            source: request.source.clone(),
+            args: args.as_ref().map_or_else(|| json!({}), |v| json!(v)),
+            persist: persist.as_ref().map(|v| json!(v)),
+        },
+        ScriptProfile::EmitOnly => PassInput::EmitOnly {
+            source: request.source.clone(),
+        },
+    };
+    let mut pass = open(input.profile())?;
+    let result = evaluate(request, interrupt, pass.as_mut(), input);
+    if !matches!(result, Err(Fault::Service(_))) {
+        pass.close()?;
+    }
+    if interrupt.is_cancelled() {
+        return Err(PassFailure::Cancelled.into());
+    }
+    result
 }
 
 fn arguments(args: Vec<Argument>, update: bool) -> Option<std::collections::VecDeque<Json>> {

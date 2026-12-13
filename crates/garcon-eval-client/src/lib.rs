@@ -246,14 +246,7 @@ impl Pass {
     fn command(&mut self, cmd: &Command) -> Result<(), PassFailure> {
         match (&self.phase, cmd) {
             (_, Command::End {}) => (),
-            (Phase::Initial, Command::Begin { input })
-                if matches!(
-                    (self.profile, input.as_ref()),
-                    (Profile::Interactive, PassInput::Interactive { .. })
-                        | (Profile::EmitOnly, PassInput::EmitOnly { .. })
-                        | (Profile::Inspect, PassInput::Inspect { .. })
-                        | (Profile::Workflow, PassInput::Workflow { .. })
-                ) => {}
+            (Phase::Initial, Command::Begin { input }) if input.profile() == self.profile => (),
             (Phase::Call(_), Command::Reply { call, .. }) if *call == self.last => (),
             (Phase::Call(true), Command::Park { call }) if *call == self.last => {
                 self.pending.insert(*call);
@@ -285,10 +278,7 @@ impl Pass {
                     return Err(Protocol);
                 }
                 self.last = request.call;
-                Phase::Call(matches!(
-                    request.method,
-                    Method::Operation { .. } | Method::Delivery {}
-                ))
+                Phase::Call(request.method.can_park())
             }
             Event::Waiting { pending }
                 if !pending.is_empty()

@@ -85,6 +85,18 @@ pub enum PassInput {
         run_id: String,
     },
 }
+
+impl PassInput {
+    pub fn profile(&self) -> Profile {
+        match self {
+            Self::Interactive { .. } => Profile::Interactive,
+            Self::EmitOnly { .. } => Profile::EmitOnly,
+            Self::Inspect { .. } => Profile::Inspect,
+            Self::Workflow { .. } => Profile::Workflow,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields, tag = "kind")]
 pub enum PassOutput {
@@ -130,6 +142,13 @@ pub enum Method {
     Delivery {},
     BranchDone {},
 }
+
+impl Method {
+    pub fn can_park(&self) -> bool {
+        matches!(self, Self::Operation { .. } | Self::Delivery {})
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields, tag = "kind")]
 pub enum Argument {
