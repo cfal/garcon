@@ -4,7 +4,7 @@ mod ledger_outcomes;
 use garcon_chats::store::ChatRemovalReason;
 use garcon_ledger::{
     storage_gate::{InlineIoKind, IoKind},
-    store::{LedgerAdmissionError, LedgerKeyError},
+    store::{LedgerAdmissionError, LedgerKeyError, PinInstalledError},
 };
 
 use super::{
@@ -117,8 +117,12 @@ async fn cold_lookup_trials(
         &[],
         async |trial| {
             gate.store.evict_if_idle(&key).await.unwrap();
-            assert!(matches!(gate.store.pin_installed(&key), Err(error)
-                if matches!(error.downcast_ref(), Some(LedgerAdmissionError::NotInstalled))));
+            assert!(matches!(
+                gate.store.pin_installed(&key),
+                Err(PinInstalledError::Admission(
+                    LedgerAdmissionError::NotInstalled
+                ))
+            ));
             assert_eq!(
                 gate.store
                     .existing_current_view(chat)
@@ -393,7 +397,7 @@ async fn delayed_ticket_reply_and_its_fanout_survive_source_eviction_after_finis
                 fixture.store.evict_if_idle(&key).await.unwrap();
                 assert!(matches!(
                     fixture.store.pin_installed(&key),
-                    Err(error) if matches!(error.downcast_ref(), Some(LedgerAdmissionError::NotInstalled))
+                    Err(PinInstalledError::Admission(LedgerAdmissionError::NotInstalled))
                 ), "The source must be physically evicted before releasing the reply.");
                 release.send(TicketProjectDefault {
                     project: "Synthetic fixture project".into(),

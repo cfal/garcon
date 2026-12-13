@@ -13,7 +13,10 @@ use garcon_interface::{
     resources::ExecutorResult,
 };
 use garcon_ledger::contracts::{LedgerNoticeDetail, LedgerRowData, RunOrigin, RunOutcome};
-use garcon_ledger::{storage_gate::Recorder, store::LedgerAdmissionError};
+use garcon_ledger::{
+    storage_gate::Recorder,
+    store::{LedgerAdmissionError, PinInstalledError},
+};
 use serde_json::json;
 
 use crate::{
@@ -139,10 +142,10 @@ async fn tlv5_remote_02_overflow_commits_one_gap_before_retained_rows_and_preser
         hold.release();
         let _pressure = opener.await.unwrap();
         store.evict_if_idle(&source).await.unwrap();
-        assert_eq!(
-            store.pin_installed(&source).err().unwrap().downcast_ref(),
-            Some(&LedgerAdmissionError::NotInstalled)
-        );
+        assert!(matches!(
+            store.pin_installed(&source),
+            Err(PinInstalledError::Admission(LedgerAdmissionError::NotInstalled))
+        ));
 
         let rows = turns.rows().await;
         assert!(rows.starts_with(&prefix));

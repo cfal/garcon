@@ -204,7 +204,10 @@ async fn cancelled_replacement_batch_joins_delete_before_same_id_reuse() {
         let mut closing = store.hold_next_physical_close_for_test("ledger").unwrap();
         hold.release();
         tokio::time::timeout(wait, closing.entered()).await.unwrap().unwrap();
-        assert_eq!(store.pin_installed(&key).err().unwrap().downcast_ref(), Some(&LedgerAdmissionError::Retired));
+        assert!(matches!(
+            store.pin_installed(&key),
+            Err(crate::store::PinInstalledError::Admission(LedgerAdmissionError::Retired))
+        ));
         assert!(store.register_chat_key("ledger").is_err());
         let db = Connection::open(root.path().join("ledger/ledger-v4.sqlite")).unwrap();
         let visible: String = db.query_row(

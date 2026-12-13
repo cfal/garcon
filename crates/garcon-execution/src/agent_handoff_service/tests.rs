@@ -28,7 +28,7 @@ use garcon_ledger::{
     errors::TranscriptSinkClosedError,
     producer_lease::ProducerLease,
     service::TranscriptLedgerServiceOptions,
-    store::TranscriptLedgerStoreOptions,
+    store::{PinInstalledError, TranscriptLedgerStoreOptions},
 };
 use garcon_stores::api_providers::{
     access::ApiProviderAccess, assignments::ApiProviderAssignmentStore,
@@ -469,10 +469,12 @@ async fn evict_source(service: &AgentHandoffService) -> LedgerKey {
     let store = &service.deps.store;
     let key = store.capture_chat_key(CHAT).unwrap();
     store.evict_if_idle(&key).await.unwrap();
-    assert_eq!(
-        store.pin_installed(&key).err().unwrap().downcast_ref(),
-        Some(&LedgerAdmissionError::NotInstalled)
-    );
+    assert!(matches!(
+        store.pin_installed(&key),
+        Err(PinInstalledError::Admission(
+            LedgerAdmissionError::NotInstalled
+        ))
+    ));
     key
 }
 
