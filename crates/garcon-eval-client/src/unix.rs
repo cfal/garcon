@@ -218,11 +218,10 @@ fn restrict(_: i32) -> io::Result<()> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
 
-    #[test]
-    fn missing_either_pipe_reaps_the_child_before_returning() {
+    pub(crate) fn assert_missing_either_pipe_reaps_the_child_before_returning() {
         for (input, output) in [
             (Stdio::null(), Stdio::piped()),
             (Stdio::piped(), Stdio::null()),

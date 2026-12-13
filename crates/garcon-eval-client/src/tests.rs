@@ -17,6 +17,8 @@ fn native_worker_startup() {
         writeln!(output, "worker confined").unwrap();
         process::exit(0);
     }
+    #[cfg(unix)]
+    platform::tests::assert_missing_either_pipe_reaps_the_child_before_returning();
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join(worker);
     fs::copy(&executable, &path).unwrap();
