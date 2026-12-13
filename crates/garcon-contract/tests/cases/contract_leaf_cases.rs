@@ -99,9 +99,9 @@ fn chat_parent_cases_match() {
     run("chat-parent-contracts", |function, args| {
         let value = unknown(function, args.first())?;
         Ok(match function {
-            "parseSetChatParentRequest" => {
-                json_value(chat_parent_contracts::parse_set_chat_parent_request(&value))
-            }
+            "parseSetChatParentRequest" => json_value(
+                typed::<chat_parent_contracts::SetChatParentRequest>(function, &value).ok(),
+            ),
             "parseSetChatParentResponse" => {
                 json_value(
                     garcon_contract::strict_json::decode::<
