@@ -245,18 +245,6 @@ pub(crate) fn locate(bundle: &Bundle, message: &str) -> (Option<WorkflowSourceRe
     (None, message.to_owned())
 }
 
-fn kind_name(kind: WorkflowOperationKind) -> &'static str {
-    match kind {
-        WorkflowOperationKind::Agent => "agent",
-        WorkflowOperationKind::StartAgent => "start-agent",
-        WorkflowOperationKind::Shell => "shell",
-        WorkflowOperationKind::UserDecision => "user_decision",
-        WorkflowOperationKind::Fork => "fork",
-        WorkflowOperationKind::Timer => "timer",
-        WorkflowOperationKind::Workspace => "workspace",
-    }
-}
-
 fn observation_kind(observation: &WorkflowObservation) -> WorkflowObservationKind {
     match observation {
         WorkflowObservation::Agent { .. } => WorkflowObservationKind::Agent,
@@ -339,18 +327,6 @@ pub(crate) fn observation_kind_name(kind: WorkflowObservationKind) -> &'static s
     }
 }
 
-fn status_name(status: WorkflowOperationStatus) -> &'static str {
-    match status {
-        WorkflowOperationStatus::Pending => "pending",
-        WorkflowOperationStatus::Running => "running",
-        WorkflowOperationStatus::Completed => "completed",
-        WorkflowOperationStatus::Failed => "failed",
-        WorkflowOperationStatus::Unknown => "unknown",
-        WorkflowOperationStatus::Stopped => "stopped",
-        WorkflowOperationStatus::BudgetLimited => "budget-limited",
-    }
-}
-
 fn checkpoint_value(checkpoint: &Checkpoint) -> Value {
     let origin = match &checkpoint.origin {
         CheckpointOrigin::Simulated => json!("simulated"),
@@ -385,7 +361,7 @@ fn intent_digest(
     IntentDigest(digest_of(&json!({
         "semantics": semantics,
         "domain": domain,
-        "kind": kind_name(request.kind),
+        "kind": request.kind.as_str(),
         "action": request.action_id,
         "declaration": declaration,
         "data": record_value(&request.data),
@@ -1271,9 +1247,9 @@ impl Engine {
                 DiagnosticCode::ObservationRejected,
                 format!(
                     "Operation {id} ({}) does not accept {} observations while {}.",
-                    kind_name(self.ops[index].request.kind),
+                    self.ops[index].request.kind.as_str(),
                     observation_kind_name(kind),
-                    status_name(self.ops[index].status)
+                    self.ops[index].status.as_str()
                 ),
             ));
         }

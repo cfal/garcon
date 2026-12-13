@@ -18,8 +18,8 @@ use rusqlite::{Connection, OptionalExtension, params};
 
 use super::{
     codes::{
-        attempt_status, operation_kind, operation_origin, operation_status, read_attempt_status,
-        read_operation_kind, read_operation_origin, read_operation_status, run_status,
+        attempt_status, operation_origin, read_attempt_status, read_operation_kind,
+        read_operation_origin, read_operation_status, run_status,
     },
     definitions::{lower, page},
     errors::{FaultResult, conflict, invalid, limit_reached, not_found, stale_version},
@@ -83,7 +83,7 @@ fn set_operation_status(
     status: WorkflowOperationStatus,
 ) -> FaultResult<()> {
     db.prepare_cached("UPDATE workflow_operations SET status = ? WHERE run_id = ? AND id = ?")?
-        .execute(params![operation_status(status), run_id, operation_id])?;
+        .execute(params![status.as_str(), run_id, operation_id])?;
     Ok(())
 }
 
@@ -145,7 +145,7 @@ fn recorded_operation(
             if id == operation.id
                 && action == operation.action_id
                 && occurrence == operation.occurrence
-                && kind == operation_kind(operation.kind)
+                && kind == operation.kind.as_str()
                 && digest == operation.intent_digest
                 && data.as_deref().is_none_or(|data| data == encoded.data) =>
         {
@@ -492,7 +492,7 @@ fn insert_operation(
         operation.sequence,
         operation.action_id,
         operation.occurrence,
-        operation_kind(operation.kind),
+        operation.kind.as_str(),
         operation_origin(origin),
         operation.intent_digest,
         encoded.data,

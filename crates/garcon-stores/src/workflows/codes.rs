@@ -14,30 +14,6 @@ pub(crate) fn run_status(status: RunStatus) -> &'static str {
     }
 }
 
-pub(crate) fn operation_status(status: WorkflowOperationStatus) -> &'static str {
-    match status {
-        WorkflowOperationStatus::Pending => "pending",
-        WorkflowOperationStatus::Running => "running",
-        WorkflowOperationStatus::Completed => "completed",
-        WorkflowOperationStatus::Failed => "failed",
-        WorkflowOperationStatus::Unknown => "unknown",
-        WorkflowOperationStatus::Stopped => "stopped",
-        WorkflowOperationStatus::BudgetLimited => "budget-limited",
-    }
-}
-
-pub(crate) fn operation_kind(kind: WorkflowOperationKind) -> &'static str {
-    match kind {
-        WorkflowOperationKind::Agent => "agent",
-        WorkflowOperationKind::StartAgent => "start-agent",
-        WorkflowOperationKind::Shell => "shell",
-        WorkflowOperationKind::UserDecision => "user_decision",
-        WorkflowOperationKind::Fork => "fork",
-        WorkflowOperationKind::Timer => "timer",
-        WorkflowOperationKind::Workspace => "workspace",
-    }
-}
-
 pub(crate) fn operation_origin(origin: OperationOrigin) -> &'static str {
     match origin {
         OperationOrigin::Program => "program",
@@ -106,7 +82,7 @@ pub(crate) fn read_operation_status(
             WorkflowOperationStatus::Stopped,
             WorkflowOperationStatus::BudgetLimited,
         ],
-        operation_status,
+        WorkflowOperationStatus::as_str,
     )
 }
 
@@ -126,7 +102,7 @@ pub(crate) fn read_operation_kind(
             WorkflowOperationKind::Timer,
             WorkflowOperationKind::Workspace,
         ],
-        operation_kind,
+        WorkflowOperationKind::as_str,
     )
 }
 

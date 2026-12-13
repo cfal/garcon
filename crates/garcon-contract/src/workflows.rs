@@ -260,6 +260,18 @@ pub enum WorkflowOperationKind {
 }
 
 impl WorkflowOperationKind {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Agent => "agent",
+            Self::StartAgent => "start-agent",
+            Self::Shell => "shell",
+            Self::UserDecision => "user_decision",
+            Self::Fork => "fork",
+            Self::Timer => "timer",
+            Self::Workspace => "workspace",
+        }
+    }
+
     pub fn launches(self) -> bool {
         matches!(
             self,
@@ -450,6 +462,20 @@ pub enum WorkflowOperationStatus {
     Unknown,
     Stopped,
     BudgetLimited,
+}
+
+impl WorkflowOperationStatus {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Pending => "pending",
+            Self::Running => "running",
+            Self::Completed => "completed",
+            Self::Failed => "failed",
+            Self::Unknown => "unknown",
+            Self::Stopped => "stopped",
+            Self::BudgetLimited => "budget-limited",
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -939,6 +965,42 @@ mod tests {
     use serde_json::json;
 
     use super::*;
+
+    #[test]
+    fn workflow_operation_codes_match_serde_and_keep_their_spellings() {
+        use WorkflowOperationKind as Kind;
+        use WorkflowOperationStatus as Status;
+
+        for (kind, code) in [
+            (Kind::Agent, "agent"),
+            (Kind::StartAgent, "start-agent"),
+            (Kind::Shell, "shell"),
+            (Kind::UserDecision, "user_decision"),
+            (Kind::Fork, "fork"),
+            (Kind::Timer, "timer"),
+            (Kind::Workspace, "workspace"),
+        ] {
+            assert_eq!(kind.as_str(), code);
+            assert_eq!(serde_json::to_value(kind).unwrap(), json!(code));
+            assert_eq!(serde_json::from_value::<Kind>(json!(code)).unwrap(), kind);
+        }
+        for (status, code) in [
+            (Status::Pending, "pending"),
+            (Status::Running, "running"),
+            (Status::Completed, "completed"),
+            (Status::Failed, "failed"),
+            (Status::Unknown, "unknown"),
+            (Status::Stopped, "stopped"),
+            (Status::BudgetLimited, "budget-limited"),
+        ] {
+            assert_eq!(status.as_str(), code);
+            assert_eq!(serde_json::to_value(status).unwrap(), json!(code));
+            assert_eq!(
+                serde_json::from_value::<Status>(json!(code)).unwrap(),
+                status
+            );
+        }
+    }
 
     #[test]
     fn workflow_run_ids_keep_the_receipt_hash_and_are_not_uuids() {
