@@ -13,6 +13,15 @@ for (const executionBackend of ['local', 'remote-controller-dials', 'remote-exec
       const project = fixture.executionDirs.project;
       const target = { executorId: client.executorId, project };
       await initializeFixtureRepository(project);
+      const tracked = join(project, 'example.txt');
+      await writeFile(tracked, 'synthetic pending edit\n');
+      expect(await rejectionOf(client.post('/api/v1/git/stash/create', { ...target, message: [], includeUntracked: false })))
+        .toMatchObject({ status: 400, body: { errorCode: 'GIT_INVALID_INPUT' } });
+      expect(await readFile(tracked, 'utf8')).toBe('synthetic pending edit\n');
+      expect(await runFixtureGit(project, 'stash', 'list')).toBe('');
+      expect(await client.post('/api/v1/git/stash/create', { ...target, message: '', includeUntracked: false })).toMatchObject({ success: true });
+      expect(await readFile(tracked, 'utf8')).toBe('initial\n');
+      expect(await runFixtureGit(project, 'stash', 'list')).toContain('stash@{0}');
       const files = Array.from({ length: 6000 }, (_, index) => `file-${index.toString().padStart(6, '0')}-${'x'.repeat(29)}.txt`);
       for (let offset = 0; offset < files.length; offset += 32) {
         await Promise.all(files.slice(offset, offset + 32).map(file => writeFile(join(project, file), 'synthetic\n')));

@@ -182,16 +182,10 @@ fn match_request(
     let text = |key| field(key).as_str().filter(|text| !text.is_empty());
     let required = |key, message| text(key).ok_or(GitInputError::Validation(message));
     let project_message = match method {
-        Commit => "Missing required parameters: project, message, and files.",
-        Checkout => "Missing required parameters: project and ref.",
-        CreateBranch => "Missing required parameters: project and branch.",
-        Discard | DeleteUntracked | GetConflictDetails | MarkConflictResolved | GetFileHistory
-        | GetBlame => "Missing required parameters: project and file.",
-        AcceptConflictSide => "Missing or invalid parameters: project, file, and side.",
-        ApplyStash | PopStash | DropStash => {
-            "Missing required parameters: project, stashRef, and expectedHash."
+        GetConflictDetails | GetFileHistory | GetBlame => {
+            "Missing required parameters: project and file."
         }
-        RevertCommit | GetCommitSnapshot => "Missing required parameters: project and commit.",
+        GetCommitSnapshot => "Missing required parameters: project and commit.",
         CreateWorktree | RemoveWorktree => "Missing required parameters: project and worktreePath.",
         CommitIndex => "Missing required parameters: project and message.",
         StagePaths => "Missing required parameters: project, paths, and mode.",
@@ -233,45 +227,8 @@ fn match_request(
             put("limit", json!(limit));
             put("sort", json!(sort));
         }
-        Commit => {
-            let message = required("message", project_message)?;
-            let files = field("files")
-                .as_array()
-                .filter(|files| {
-                    !files.is_empty()
-                        && files
-                            .iter()
-                            .all(|file| file.as_str().is_some_and(|s| !s.is_empty()))
-                })
-                .ok_or(GitInputError::Validation(project_message))?;
-            put("message", json!(message));
-            put("files", json!(files));
-        }
-        Checkout => {
-            let reference = text("ref")
-                .or_else(|| text("branch"))
-                .ok_or(GitInputError::Validation(project_message))?;
-            put("ref", json!(reference));
-            if let Some(kind) = fields.get("refKind") {
-                put("refKind", kind.clone());
-            }
-        }
-        CreateBranch => {
-            put("branch", json!(required("branch", project_message)?));
-            if let Some(base) = text("baseRef") {
-                put("baseRef", json!(base));
-            }
-        }
-        Discard | DeleteUntracked | GetConflictDetails | MarkConflictResolved
-        | AcceptConflictSide | GetFileHistory | GetBlame => {
+        GetConflictDetails | GetFileHistory | GetBlame => {
             put("file", json!(required("file", project_message)?));
-            if method == AcceptConflictSide {
-                let side = field("side")
-                    .as_str()
-                    .filter(|s| matches!(*s, "ours" | "theirs"))
-                    .ok_or(GitInputError::Validation(project_message))?;
-                put("side", json!(side));
-            }
             if matches!(method, GetFileHistory | GetBlame) {
                 let (default, max) = if method == GetBlame {
                     (2000, 2000)
@@ -285,31 +242,6 @@ fn match_request(
             }
         }
         GetGraph => put("limit", json!(read_limit(field("limit"), 200, 500)?)),
-        CreateStash => {
-            if let Some(message) = field("message").as_str() {
-                put("message", json!(message));
-            }
-            put(
-                "includeUntracked",
-                json!(field("includeUntracked").as_bool() == Some(true)),
-            );
-        }
-        ApplyStash | PopStash | DropStash => {
-            put("stashRef", json!(required("stashRef", project_message)?));
-            put(
-                "expectedHash",
-                json!(required("expectedHash", project_message)?),
-            );
-        }
-        RevertCommit => put("commit", json!(required("commit", project_message)?)),
-        Push => {
-            for (key, value) in fields
-                .iter()
-                .filter(|(key, _)| !matches!(key.as_str(), "project" | "executorId"))
-            {
-                put(key, value.clone());
-            }
-        }
         CreateWorktree | RemoveWorktree | CommitIndex | StagePaths => {
             request_fields::worktree_mutation(method, fields, &mut put)?
         }
