@@ -81,22 +81,22 @@ for (const driverFactory of sacsScriptedDriverFactories) {
           try {
             const { chatId } = await completedChat(fixture, activeDriver, 'SESSION_STATUS');
             const source = await nativeHistoryImport.prepare(fixture, chatId);
-            const status = () => fixture.client.post<unknown>('/api/v1/chats/native-session-status', { chatId }).then(parseNativeSessionStatus);
-            expect((await status()).availability).toBe('present');
+            const availability = () => sessionAvailability(fixture, chatId);
+            expect(await availability()).toBe('present');
             const page = await fixture.client.getMessages(chatId);
             const row = readRows(fixture, chatId, page.transcriptViewId).findLast((entry) => entry.kind === 'session');
             const path = row?.detail.nativeSession?.value.path;
             if (typeof path !== 'string') throw new Error('Expected a native transcript path');
             const original = await readFile(path);
             await source.remove();
-            expect((await status()).availability).toBe('present');
+            expect(await availability()).toBe('present');
             await fixture.restartGarcon({ beforeStart: () => source.remove() });
             await fixture.client.getMessages(chatId, { purpose: 'activation' });
             for (let attempt = 0; attempt < 3; attempt++) {
-              expect((await status()).availability).toBe('missing');
+              expect(await availability()).toBe('missing');
             }
             await writeFile(path, original);
-            expect((await status()).availability).toBe('present');
+            expect(await availability()).toBe('present');
             activeDriver.assertSettled(fixture);
           } finally {
             activeDriver.reset();
@@ -182,10 +182,7 @@ for (const driverFactory of sacsScriptedDriverFactories) {
             expect(fixture.garcon.logs.join('\n')).not.toContain('native session reconciliation');
             const childId = fixture.newChatId();
             await fixture.client.forkChat({ sourceChatId: planted.chatId, chatId: childId });
-            const rediscovered = await fixture.client.post<unknown>('/api/v1/chats/native-session-status', {
-              chatId: planted.chatId,
-            }).then(parseNativeSessionStatus);
-            expect(rediscovered.availability).toBe('present');
+            expect(await sessionAvailability(fixture, planted.chatId)).toBe('present');
             const childBinding = await readRegistrySessionBinding(fixture, childId);
             expect(childBinding.agentSessionId).not.toBe(binding.agentSessionId);
             expect(childBinding.nativeSession).not.toBeNull();
@@ -324,6 +321,11 @@ for (const driverFactory of sacsScriptedDriverFactories.filter((candidate) => (
 interface PlantedChat {
   readonly chatId: string;
   readonly contents: string[];
+}
+
+async function sessionAvailability(fixture: IntegrationFixture, chatId: string) {
+  const status = await fixture.client.post<unknown>('/api/v1/chats/native-session-status', { chatId });
+  return parseNativeSessionStatus(status).availability;
 }
 
 async function completedChat(

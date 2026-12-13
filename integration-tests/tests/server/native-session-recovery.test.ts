@@ -4,6 +4,7 @@ import { type AgentHandoffCommandResponse, parseNativeSessionStatus } from '../.
 import type { ChatDetailsResponse } from '../../../contract/chat-details.js';
 import { withIntegrationFixture } from '../../support/integration-fixture.js';
 import { expectedCarriedInput } from '../../support/carried-context.js';
+import { throwingRejectionOf } from '../../support/promise-assertions.js';
 import { probeTranscriptLedger, transcriptLedgerPath } from '../../support/transcript-ledger-probe.js';
 
 for (const backend of ['local', 'remote-controller-dials', 'remote-executor-dials'] as const) {
@@ -11,7 +12,9 @@ for (const backend of ['local', 'remote-controller-dials', 'remote-executor-dial
     await withIntegrationFixture(`fresh-session-${backend}`, async (fixture) => {
       const chatId = fixture.newChatId();
       const agent = fixture.directAgents.openAi;
-      const status = () => fixture.client.post<unknown>('/api/v1/chats/native-session-status', { chatId }).then(parseNativeSessionStatus);
+      const status = async () => parseNativeSessionStatus(
+        await fixture.client.post<unknown>('/api/v1/chats/native-session-status', { chatId }),
+      );
       const details = () => fixture.client.get<ChatDetailsResponse>(`/api/v1/chats/details?chatId=${chatId}`);
       const ledger = transcriptLedgerPath(fixture.dirs.workspace, chatId);
       const start = await fixture.client.startDirectChat({
@@ -37,16 +40,20 @@ for (const backend of ['local', 'remote-controller-dials', 'remote-executor-dial
       await rm(file);
       expect((await status()).availability).toBe('missing');
       const count = fixture.fakeProviders.openAi.requests().length;
-      const recover = (extra = {}) => fixture.client.post<AgentHandoffCommandResponse>(
+      const recover = (extra: Record<string, unknown> = {}) => fixture.client.post<AgentHandoffCommandResponse>(
         '/api/v1/chats/fresh-session', { chatId, clientRequestId: crypto.randomUUID(), binding, ...extra },
       );
+      const expectRecoveryRejected = async (extra?: Record<string, unknown>) => {
+        expect(await throwingRejectionOf(recover(extra))).toThrow();
+      };
       for (const change of [
-        { agentOwnershipEpoch: 'stale' }, { transcriptViewId: 'wrong' },
+        { agentOwnershipEpoch: 'stale' },
+        { transcriptViewId: 'wrong' },
         { sessionOrdinal: binding.sessionOrdinal + 1 },
       ]) {
-        await expect(recover({ binding: { ...binding, ...change } })).rejects.toThrow();
+        await expectRecoveryRejected({ binding: { ...binding, ...change } });
       }
-      await expect(fixture.client.post('/api/v1/chats/agent-handoff', {
+      expect(await throwingRejectionOf(fixture.client.post('/api/v1/chats/agent-handoff', {
         chatId, clientRequestId: crypto.randomUUID(),
         handoff: {
           expectedAgentOwnershipEpoch: binding.agentOwnershipEpoch,
@@ -56,9 +63,9 @@ for (const backend of ['local', 'remote-controller-dials', 'remote-executor-dial
             modelProtocol: agent.provider.protocol, agentSettings: agent.agentSettings,
           },
         },
-      })).rejects.toThrow();
-      await expect(recover({ handoff: {} })).rejects.toThrow();
-      await expect(recover({ command: 'forbidden' })).rejects.toThrow();
+      }))).toThrow();
+      await expectRecoveryRejected({ handoff: {} });
+      await expectRecoveryRejected({ command: 'forbidden' });
       const { chat } = await recover();
       expect(chat.agentOwnershipEpoch).not.toBe(before.agentOwnershipEpoch);
       for (const field of [
@@ -67,7 +74,7 @@ for (const backend of ['local', 'remote-controller-dials', 'remote-executor-dial
       ] as const) expect(chat[field]).toEqual(before[field]);
       expect((await details()).agentSessionId).toBeNull();
       expect((await status()).binding).toBeNull();
-      await expect(recover()).rejects.toThrow();
+      await expectRecoveryRejected();
       expect(fixture.fakeProviders.openAi.requests()).toHaveLength(count);
       await fixture.restartGarcon();
       expect((await fixture.client.getMessages(chatId)).transcriptViewId).toBe(page.transcriptViewId);
@@ -80,7 +87,7 @@ for (const backend of ['local', 'remote-controller-dials', 'remote-executor-dial
       expect((await details()).agentSessionId).not.toBe(previous.agentSessionId);
       expect(fixture.fakeProviders.openAi.requests().at(-1)?.body.messages.map(({ content }) => content))
         .toEqual([expectedCarriedInput(['prior input', 'echo:prior input'], 'new input')]);
-      await expect(recover()).rejects.toThrow();
+      await expectRecoveryRejected();
       const current = await status();
       expect(current.availability).toBe('present');
       const held = fixture.fakeProviders.openAi.holdNext({ lastUserText: 'active input' });
@@ -88,7 +95,7 @@ for (const backend of ['local', 'remote-controller-dials', 'remote-executor-dial
       await held.received;
       let entryId: string;
       try {
-        await expect(recover({ binding: current.binding })).rejects.toThrow();
+        await expectRecoveryRejected({ binding: current.binding });
         const queued = await fixture.client.enqueue({ chatId, clientRequestId: crypto.randomUUID(), content: 'queued' });
         entryId = queued.entryId;
         expect((await fixture.client.pauseQueue(chatId)).control.queue.pause).not.toBeNull();
@@ -98,7 +105,7 @@ for (const backend of ['local', 'remote-controller-dials', 'remote-executor-dial
       expect((await fixture.client.waitForTurnTerminal(chatId, active.turnId)).type).toBe('agent-run-finished');
       const paused = await status();
       expect(paused.binding).not.toBeNull();
-      await expect(recover({ binding: paused.binding })).rejects.toThrow();
+      await expectRecoveryRejected({ binding: paused.binding });
       await fixture.client.deleteQueued({ chatId, clientRequestId: crypto.randomUUID(), entryId });
       const healthy = await status();
       expect(healthy.availability).toBe('present');
