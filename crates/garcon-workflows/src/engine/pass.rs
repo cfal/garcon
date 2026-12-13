@@ -85,10 +85,7 @@ pub(super) fn load(
     input: PassInput,
     open: Factory,
 ) -> Result<Loaded, Halt> {
-    let profile = match input {
-        PassInput::Inspect { .. } => Profile::Inspect,
-        _ => Profile::Workflow,
-    };
+    let profile = input.profile();
     let deadline = Instant::now() + limits.wall_clock;
     let halt = |diagnostic: WorkflowDiagnostic| {
         let diagnostic = if interrupt.is_cancelled() {
@@ -333,7 +330,7 @@ impl Engine {
             self.branches[branch].phase = Phase::Waiting(call);
             return Ok(Command::Park { call });
         }
-        self.branches[branch].phase = Phase::Joining(index);
+        self.branches[branch].phase = Phase::Joining;
         let g = &self.groups[index];
         if let Some(each) = &g.each {
             return reply(HostValue::Ref {
@@ -344,7 +341,7 @@ impl Engine {
             keys: g
                 .members
                 .iter()
-                .map(|m| self.branches[m.branch].key.clone())
+                .map(|&member| self.branches[member].key.clone())
                 .collect(),
         })
     }

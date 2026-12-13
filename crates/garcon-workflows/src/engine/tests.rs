@@ -175,6 +175,21 @@ fn loaded_engine() -> Engine {
     assert_eq!(OPENED.get(), 1);
     engine
 }
+
+#[test]
+fn trace_budget_counts_encoded_bytes_and_accepts_the_exact_limit() {
+    let mut engine = loaded_engine();
+    let data = WorkflowData::from([("résumé".into(), json!(["a\nb", "\"", "火"]))]);
+    let cause = WorkflowCause::Entry;
+    let limit = record_value(&data).to_string().len() + serde_json::to_vec(&cause).unwrap().len();
+    engine.limits.max_trace_bytes = limit;
+
+    assert!(engine.charge_trace(&data, engine.trace_size(&cause)));
+    assert_eq!(engine.trace_bytes, limit);
+    assert!(!engine.charge_bytes(1));
+    assert_eq!(engine.diagnostics[0].code, "trace-limit");
+}
+
 #[test]
 fn changed_approval_closes_before_the_root_receiver_is_released() {
     let mut engine = loaded_engine();

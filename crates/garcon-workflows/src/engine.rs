@@ -2,18 +2,15 @@ use std::collections::BTreeMap;
 use std::rc::Rc;
 
 use garcon_contract::garcon_workflow_signal::{WORKFLOW_SIGNAL_KEY_MAX_BYTES, is_item_key};
-use garcon_contract::script::script_fits_encoded;
-use garcon_contract::workflow_workspace::{
-    MAX_WORKFLOW_WORKSPACE_RESULT_BYTES, SimulatedChatId, WORKFLOW_CAPTURE_CHECKPOINT_ACTION_ID,
-    WorkflowChatAddress, WorkflowScheduleOutcome, WorkflowTicketReadResult, WorkflowWorkspaceCall,
-    WorkflowWorkspaceResult,
-};
+use garcon_contract::script::{script_encoded_len, script_fits_encoded};
+use garcon_contract::workflow_workspace::SimulatedChatId;
 use garcon_contract::workflows::{
     WORKFLOW_TIMER_ACTION_ID, WorkflowActionKind, WorkflowCause, WorkflowData, WorkflowDiagnostic,
     WorkflowObservation, WorkflowObservationKind, WorkflowOperationKind, WorkflowOperationStatus,
     WorkflowProgram, WorkflowSourceRef, WorkflowTraceAttempt, WorkflowTraceOperation,
     check_workflow_record, workflow_decision_choice, workflow_json_digest,
 };
+use serde::Serialize;
 use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
 
@@ -40,12 +37,15 @@ use garcon_eval_protocol::{
 use std::time::Instant;
 mod pass;
 mod source;
+mod workspace;
+
 use source::SourceIndex;
+
 #[derive(PartialEq, Eq, Copy, Clone)]
 enum Phase {
     Ready,
     Waiting(u32),
-    Joining(usize),
+    Joining,
     Done,
 }
 pub(crate) fn check_signal_item(
@@ -118,6 +118,10 @@ pub(crate) struct Rejection {
 }
 
 impl Rejection {
+    fn observation(message: impl Into<String>) -> Self {
+        Self::new(DiagnosticCode::ObservationRejected, message)
+    }
+
     fn new(code: DiagnosticCode, message: impl Into<String>) -> Rejection {
         Rejection {
             code,
@@ -134,14 +138,9 @@ struct Branch {
     sequence: u32,
     cause: Rc<WorkflowCause>,
     tail: Vec<String>,
-
-    membership: Option<(usize, usize)>,
+    parent_group: Option<usize>,
     delivery: Option<usize>,
     pending_delivery: Option<usize>,
-}
-
-struct Member {
-    branch: usize,
 }
 
 struct EachGroup {
@@ -156,7 +155,7 @@ struct Group {
     id: String,
     parent: usize,
     sequence: u32,
-    members: Vec<Member>,
+    members: Vec<usize>,
     each: Option<EachGroup>,
     joined: bool,
 }
@@ -233,43 +232,8 @@ fn simulated_chat(operation_id: &str, attempt: u32) -> Result<SimulatedChatId, R
             Sha256::digest(operation_id.as_bytes())
         )
     };
-    SimulatedChatId::parse(&address).ok_or_else(|| {
-        Rejection::new(
-            DiagnosticCode::ObservationRejected,
-            "Invalid simulated chat identity.",
-        )
-    })
-}
-
-fn workspace_list_value(
-    items: &[garcon_contract::workflow_workspace::WorkflowChatSummary],
-    page: &garcon_contract::workflow_workspace::WorkflowPage,
-) -> Value {
-    let items: Vec<_> = items
-        .iter()
-        .map(|item| {
-            let mut value = json!({
-                "chat_id": item.chat_id,
-                "executor_id": item.executor_id,
-                "title": item.title,
-                "agent_id": item.agent_id,
-            });
-            if let Some(phase) = item.processing_phase {
-                value["processing_phase"] = json!(phase);
-            }
-            value
-        })
-        .collect();
-    let mut pagination = json!({
-        "offset": page.offset,
-        "limit": page.limit,
-        "total": page.total,
-        "has_more": page.has_more,
-    });
-    if let Some(next) = page.next_offset {
-        pagination["next_offset"] = json!(next);
-    }
-    json!({ "items": items, "page": pagination })
+    SimulatedChatId::parse(&address)
+        .ok_or_else(|| Rejection::observation("Invalid simulated chat identity."))
 }
 
 pub(crate) fn observation_kind_name(kind: WorkflowObservationKind) -> &'static str {
@@ -454,8 +418,7 @@ impl Engine {
             return;
         }
 
-        if let Some(root) = self.spawn(Vec::new(), Rc::new(WorkflowCause::Entry), Vec::new(), None)
-        {
+        if let Some(root) = self.spawn(Vec::new(), Rc::new(WorkflowCause::Entry), None) {
             self.command = Some(Command::Reply {
                 call: self.last_call,
                 value: HostValue::Ref {
@@ -464,8 +427,13 @@ impl Engine {
             });
         }
     }
-    fn charge_trace(&mut self, value: &Value, overhead: usize) -> bool {
-        self.charge_bytes(value.to_string().len().saturating_add(overhead))
+
+    fn trace_size(&self, value: &impl Serialize) -> usize {
+        script_encoded_len(value, self.limits.max_trace_bytes).unwrap_or(usize::MAX)
+    }
+
+    fn charge_trace(&mut self, value: &impl Serialize, overhead: usize) -> bool {
+        self.charge_bytes(self.trace_size(value).saturating_add(overhead))
     }
 
     fn charge_bytes(&mut self, bytes: usize) -> bool {
@@ -525,8 +493,7 @@ impl Engine {
         &mut self,
         path: Vec<String>,
         cause: Rc<WorkflowCause>,
-        tail: Vec<String>,
-        membership: Option<(usize, usize)>,
+        parent_group: Option<usize>,
     ) -> Option<usize> {
         if self.branches.len() >= self.limits.max_branches {
             self.halt(
@@ -549,13 +516,15 @@ impl Engine {
             phase: Phase::Ready,
             sequence: 0,
             cause,
-            tail,
-
-            membership,
+            tail: Vec::new(),
+            parent_group,
             delivery: None,
             pending_delivery: None,
         });
 
+        if let Some(group) = parent_group {
+            self.groups[group].members.push(index);
+        }
         Some(index)
     }
 
@@ -631,21 +600,15 @@ impl Engine {
                     joined: false,
                 });
                 let cause = self.branches[branch].cause.clone();
-                let tail: Vec<String> = Vec::new();
                 for name in members {
                     let mut child_path = path.clone();
                     child_path.push(parallel_segment(sequence, &name));
-                    let member = self.groups[group].members.len();
-
-                    let Some(child) = self.spawn(
-                        child_path,
-                        Rc::clone(&cause),
-                        tail.clone(),
-                        Some((group, member)),
-                    ) else {
+                    if self
+                        .spawn(child_path, Rc::clone(&cause), Some(group))
+                        .is_none()
+                    {
                         return;
-                    };
-                    self.groups[group].members.push(Member { branch: child });
+                    }
                 }
             }
             Request::Each {
@@ -784,10 +747,9 @@ impl Engine {
             request.action_id.clone()
         };
         let id = self.domain.operation_id(&key);
-        let cause_bytes = serde_json::to_string(&*self.branches[branch].cause)
-            .map_or(usize::MAX, |encoded| encoded.len());
+        let cause_bytes = self.trace_size(self.branches[branch].cause.as_ref());
         if !self.charge_trace(
-            &record_value(&request.data),
+            &request.data,
             TRACE_OPERATION_OVERHEAD
                 .saturating_add(id.len())
                 .saturating_add(cause_bytes),
@@ -867,43 +829,37 @@ impl Engine {
         }
 
         self.branches[index].phase = Phase::Done;
-        if let Some((group, _)) = self.branches[index].membership {
-            self.try_join(group)
+        if let Some(group) = self.branches[index].parent_group {
+            self.try_join(group);
         }
     }
+
     fn try_join(&mut self, group: usize) {
-        if let Some(each) = &mut self.groups[group].each {
+        let current = &mut self.groups[group];
+        if let Some(each) = &mut current.each {
             let producer = &self.ops[each.producer];
-            if producer.status == WorkflowOperationStatus::Completed
-                && producer.closed
-                && let Some(call) = each.wait.take()
-            {
+            if producer.status != WorkflowOperationStatus::Completed || !producer.closed {
+                return;
+            }
+            if let Some(call) = each.wait.take() {
                 self.command = Some(Command::Resolve {
                     call,
                     value: HostValue::Ack {},
                 });
             }
         }
-        let ready = {
-            let current = &self.groups[group];
-            !current.joined
-                && current
-                    .members
-                    .iter()
-                    .all(|member| self.branches[member.branch].phase == Phase::Done)
-                && current.each.as_ref().is_none_or(|each| {
-                    let producer = &self.ops[each.producer];
-                    producer.status == WorkflowOperationStatus::Completed && producer.closed
-                })
-        };
-        if !ready {
+        if current.joined
+            || current
+                .members
+                .iter()
+                .any(|&member| self.branches[member].phase != Phase::Done)
+        {
             return;
         }
-        let current = &mut self.groups[group];
         current.joined = true;
         let mut member_refs: Vec<String> = Vec::new();
-        for member in &current.members {
-            for reference in &self.branches[member.branch].tail {
+        for &member in &current.members {
+            for reference in &self.branches[member].tail {
                 if !member_refs.contains(reference) {
                     member_refs.push(reference.clone());
                 }
@@ -920,6 +876,7 @@ impl Engine {
         branch.cause = Rc::new(cause);
         branch.tail = member_refs;
     }
+
     fn accepts(op: &Op) -> Vec<WorkflowObservationKind> {
         let success = match op.request.kind {
             WorkflowOperationKind::Agent | WorkflowOperationKind::Fork => {
@@ -1054,25 +1011,19 @@ impl Engine {
         }
         let kind = observation_kind(&entry.observation);
         if !Self::accepts(op).contains(&kind) {
-            return Err(Rejection::new(
-                DiagnosticCode::ObservationRejected,
-                format!(
-                    "Operation {id} ({}) does not accept {} observations while {}.",
-                    op.request.kind.as_str(),
-                    observation_kind_name(kind),
-                    op.status.as_str()
-                ),
-            ));
+            return Err(Rejection::observation(format!(
+                "Operation {id} ({}) does not accept {} observations while {}.",
+                op.request.kind.as_str(),
+                observation_kind_name(kind),
+                op.status.as_str()
+            )));
         }
         let attempt = Self::next_attempt(op);
         if entry.attempt != attempt {
-            return Err(Rejection::new(
-                DiagnosticCode::ObservationRejected,
-                format!(
-                    "Operation {id} expects attempt {attempt}, not attempt {}.",
-                    entry.attempt
-                ),
-            ));
+            return Err(Rejection::observation(format!(
+                "Operation {id} expects attempt {attempt}, not attempt {}.",
+                entry.attempt
+            )));
         }
         match &entry.observation {
             WorkflowObservation::TimerFired { due_at_ms } => {
@@ -1083,250 +1034,13 @@ impl Engine {
                     .and_then(Value::as_i64)
                     != Some(*due_at_ms)
                 {
-                    return Err(Rejection::new(
-                        DiagnosticCode::ObservationRejected,
-                        format!("The timer evidence for {id} names a different deadline."),
-                    ));
+                    return Err(Rejection::observation(format!(
+                        "The timer evidence for {id} names a different deadline."
+                    )));
                 }
                 self.complete_host_operation(index, attempt, Value::Null)
             }
-            WorkflowObservation::Workspace { result } => {
-                let call: WorkflowWorkspaceCall<WorkflowChatAddress> = serde_json::from_value(
-                    record_value(&self.ops[index].request.data),
-                )
-                .map_err(|_| {
-                    Rejection::new(
-                        DiagnosticCode::ObservationRejected,
-                        format!("The workspace intent for {id} is invalid."),
-                    )
-                })?;
-                if !call.accepts(result)
-                    || !script_fits_encoded(result, MAX_WORKFLOW_WORKSPACE_RESULT_BYTES)
-                {
-                    return Err(Rejection::new(
-                        DiagnosticCode::ObservationRejected,
-                        format!(
-                            "The workspace result for {id} is out of bounds or does not match the call."
-                        ),
-                    ));
-                }
-                if result.has_uncertain_effect() {
-                    if entry.checkpoint.is_some() {
-                        return Err(Rejection::new(
-                            DiagnosticCode::ObservationRejected,
-                            "An uncertain workspace result cannot carry a checkpoint.",
-                        ));
-                    }
-                    self.settle_problem(
-                        index,
-                        attempt,
-                        WorkflowOperationStatus::Unknown,
-                        "The workspace effect is uncertain.",
-                    );
-                    return Ok(());
-                }
-                match result {
-                    WorkflowWorkspaceResult::ListChats { items, page } => {
-                        if entry.checkpoint.is_some() {
-                            return Err(Rejection::new(
-                                DiagnosticCode::ObservationRejected,
-                                "A listing cannot carry a checkpoint.",
-                            ));
-                        }
-                        self.complete_host_operation(
-                            index,
-                            attempt,
-                            workspace_list_value(items, page),
-                        )
-                    }
-                    WorkflowWorkspaceResult::ReadChat { .. }
-                    | WorkflowWorkspaceResult::SearchTranscripts { .. } => {
-                        if entry.checkpoint.is_some() {
-                            return Err(Rejection::new(
-                                DiagnosticCode::ObservationRejected,
-                                "A workspace read cannot carry a checkpoint.",
-                            ));
-                        }
-                        let value = match (&call, result) {
-                            (_, WorkflowWorkspaceResult::ReadChat { window }) => {
-                                garcon_script::read_window_data(window)
-                            }
-                            (
-                                WorkflowWorkspaceCall::SearchTranscripts { request },
-                                WorkflowWorkspaceResult::SearchTranscripts { page },
-                            ) => garcon_script::search_page_data(request, page),
-                            _ => {
-                                return Err(Rejection::new(
-                                    DiagnosticCode::ObservationRejected,
-                                    "Unexpected workspace read result.",
-                                ));
-                            }
-                        }
-                        .map_err(|_| {
-                            Rejection::new(
-                                DiagnosticCode::ObservationRejected,
-                                "The workspace read cannot be represented as workflow data.",
-                            )
-                        })?;
-                        self.complete_host_operation(index, attempt, value)
-                    }
-                    WorkflowWorkspaceResult::SendMessage { recipients } => {
-                        if entry.checkpoint.is_some() {
-                            return Err(Rejection::new(
-                                DiagnosticCode::ObservationRejected,
-                                "A workspace send cannot carry a checkpoint.",
-                            ));
-                        }
-                        let recipients =
-                            garcon_script::message_receipt_data(recipients).map_err(|_| {
-                                Rejection::new(
-                                    DiagnosticCode::ObservationRejected,
-                                    "Could not encode the message delivery receipts.",
-                                )
-                            })?;
-                        self.complete_host_operation(
-                            index,
-                            attempt,
-                            json!({"recipients": recipients}),
-                        )
-                    }
-                    WorkflowWorkspaceResult::ResumeAgent {
-                        chat_id, turn_id, ..
-                    } => {
-                        if entry.checkpoint.is_some() {
-                            return Err(Rejection::new(
-                                DiagnosticCode::ObservationRejected,
-                                "A resumed turn cannot carry a checkpoint.",
-                            ));
-                        }
-                        if let WorkflowChatAddress::Simulated(id) = chat_id {
-                            self.host.issue_simulated_chat(id.clone(), turn_id.clone());
-                        }
-                        self.complete_host_operation(
-                            index,
-                            attempt,
-                            json!({"chat_id": chat_id, "turn_id": turn_id}),
-                        )
-                    }
-                    WorkflowWorkspaceResult::StopAgent {
-                        chat_id,
-                        turn_id,
-                        outcome,
-                    } => {
-                        if entry.checkpoint.is_some() {
-                            return Err(Rejection::new(
-                                DiagnosticCode::ObservationRejected,
-                                "A stopped turn cannot carry a checkpoint.",
-                            ));
-                        }
-                        let mut result = json!({"chat_id": chat_id, "outcome": outcome});
-                        if let Some(turn_id) = turn_id {
-                            result["turn_id"] = json!(turn_id);
-                        }
-                        self.complete_host_operation(index, attempt, result)
-                    }
-                    WorkflowWorkspaceResult::TicketRead { reply } => {
-                        if entry.checkpoint.is_some() {
-                            return Err(Rejection::new(
-                                DiagnosticCode::ObservationRejected,
-                                "A ticket query cannot carry a checkpoint.",
-                            ));
-                        }
-                        use garcon_contract::garcon_ticket_result::TicketResultData;
-                        let data = match reply {
-                            WorkflowTicketReadResult::List(page) => {
-                                TicketResultData::List(page.clone())
-                            }
-                            WorkflowTicketReadResult::Read(detail) => {
-                                TicketResultData::Read(detail.clone())
-                            }
-                            WorkflowTicketReadResult::History(page) => {
-                                TicketResultData::History(page.clone())
-                            }
-                        };
-                        let value = garcon_script::ticket_result_data(&data).map_err(|_| {
-                            Rejection::new(
-                                DiagnosticCode::ObservationRejected,
-                                "Could not project the ticket query result.",
-                            )
-                        })?;
-                        self.complete_host_operation(index, attempt, value)
-                    }
-                    WorkflowWorkspaceResult::TicketWrite { receipt } => {
-                        if entry.checkpoint.is_some() {
-                            return Err(Rejection::new(
-                                DiagnosticCode::ObservationRejected,
-                                "A ticket receipt cannot carry a checkpoint.",
-                            ));
-                        }
-                        let value = garcon_script::ticket_mutation_data(receipt).map_err(|_| {
-                            Rejection::new(
-                                DiagnosticCode::ObservationRejected,
-                                "Could not project the ticket mutation receipt.",
-                            )
-                        })?;
-                        self.complete_host_operation(index, attempt, value)
-                    }
-                    WorkflowWorkspaceResult::SchedulePrompt { outcome, .. } => {
-                        let WorkflowScheduleOutcome::Scheduled { receipt } = outcome else {
-                            return Err(Rejection::new(
-                                DiagnosticCode::ObservationRejected,
-                                "A known schedule result needs a receipt.",
-                            ));
-                        };
-                        if entry.checkpoint.is_some() {
-                            return Err(Rejection::new(
-                                DiagnosticCode::ObservationRejected,
-                                "A schedule receipt cannot carry a checkpoint.",
-                            ));
-                        }
-                        let value = json!({"schedule_id": receipt.schedule_id,
-                            "next_run_at": receipt.next_run_at, "busy": receipt.busy});
-                        self.complete_host_operation(index, attempt, value)
-                    }
-                    WorkflowWorkspaceResult::CaptureCheckpoint {
-                        chat_id,
-                        checkpoint_id,
-                    } => {
-                        let origin = match (&self.domain, &entry.checkpoint) {
-                            (Domain::Simulation, None) => CheckpointOrigin::Simulated,
-                            (Domain::Live { run_id, .. }, Some(reference))
-                                if reference == checkpoint_id =>
-                            {
-                                CheckpointOrigin::Live {
-                                    run_id: run_id.clone(),
-                                    reference: reference.clone(),
-                                }
-                            }
-                            _ => {
-                                return Err(Rejection::new(
-                                    DiagnosticCode::ObservationRejected,
-                                    "The workspace checkpoint has no matching capture.",
-                                ));
-                            }
-                        };
-                        let checkpoint = Checkpoint {
-                            operation: self.ops[index].key.clone(),
-                            action_id: WORKFLOW_CAPTURE_CHECKPOINT_ACTION_ID.into(),
-                            attempt,
-                            origin,
-                        };
-                        self.settle_attempt(
-                            index,
-                            attempt,
-                            WorkflowOperationStatus::Completed,
-                            None,
-                        );
-                        self.ops[index].checkpoint = Some(checkpoint.clone());
-                        self.complete(
-                            index,
-                            json!({"chat_id": chat_id}),
-                            Some(checkpoint),
-                            WorkflowCause::Completion { operation_id: id },
-                        )
-                    }
-                }
-            }
+            WorkflowObservation::Workspace { result } => self.apply_workspace(index, entry, result),
             WorkflowObservation::AgentStarted {} => {
                 let mut simulated = None;
                 let names = match (&self.domain, &entry.agent_chat_id, &entry.admitted_turn_id) {
@@ -1343,15 +1057,13 @@ impl Engine {
                         names
                     }
                     _ => {
-                        return Err(Rejection::new(
-                            DiagnosticCode::ObservationRejected,
+                        return Err(Rejection::observation(
                             "The agent admission has no exact chat and turn receipt.",
                         ));
                     }
                 };
                 if entry.checkpoint.is_some() {
-                    return Err(Rejection::new(
-                        DiagnosticCode::ObservationRejected,
+                    return Err(Rejection::observation(
                         "An admitted turn cannot supply a settled checkpoint.",
                     ));
                 }
@@ -1376,12 +1088,9 @@ impl Engine {
                         chat_id: simulated.insert(simulated_chat(&id, attempt)?).as_str(),
                     },
                     _ => {
-                        return Err(Rejection::new(
-                            DiagnosticCode::ObservationRejected,
-                            format!(
-                                "The chat identity for {id} does not match its workflow semantics or domain."
-                            ),
-                        ));
+                        return Err(Rejection::observation(format!(
+                            "The chat identity for {id} does not match its workflow semantics or domain."
+                        )));
                     }
                 };
                 match output.bounded_result(self.limits.max_value_bytes) {
@@ -1455,15 +1164,10 @@ impl Engine {
                     .and_then(|action| workflow_decision_choice(action, choice))
                     .cloned()
                     .ok_or_else(|| {
-                        Rejection::new(
-                            DiagnosticCode::ObservationRejected,
-                            format!("{choice:?} is not a choice of {id}."),
-                        )
+                        Rejection::observation(format!("{choice:?} is not a choice of {id}."))
                     })?;
                 check_workflow_record(&declared.fields, fields, &format!("The {choice} answer"))
-                    .map_err(|reason| {
-                        Rejection::new(DiagnosticCode::ObservationRejected, reason)
-                    })?;
+                    .map_err(Rejection::observation)?;
                 let mut result = Map::new();
                 result.insert("choice".to_owned(), Value::String(choice.clone()));
                 for (name, value) in fields {
@@ -1487,20 +1191,18 @@ impl Engine {
             } => self.apply_signal(index, attempt, signal_id, key, data, entry),
             WorkflowObservation::Close { signal_id } => {
                 let Some(group) = self.ops[index].group else {
-                    return Err(Rejection::new(
-                        DiagnosticCode::ObservationRejected,
-                        format!("{id} has no intake to close."),
-                    ));
+                    return Err(Rejection::observation(format!(
+                        "{id} has no intake to close."
+                    )));
                 };
                 if self.groups[group]
                     .each
                     .as_ref()
                     .is_none_or(|each| &each.signal != signal_id)
                 {
-                    return Err(Rejection::new(
-                        DiagnosticCode::ObservationRejected,
-                        format!("{id} has no subscription to signal {signal_id:?}."),
-                    ));
+                    return Err(Rejection::observation(format!(
+                        "{id} has no subscription to signal {signal_id:?}."
+                    )));
                 }
                 self.ops[index].closed = true;
                 self.try_join(group);
@@ -1528,7 +1230,7 @@ impl Engine {
         result: Value,
         entry: &JournalEntry,
     ) -> Result<(), Rejection> {
-        let id = self.ops[index].id.clone();
+        let id = &self.ops[index].id;
         let origin = match (&self.domain, &entry.checkpoint) {
             (Domain::Simulation, None) => CheckpointOrigin::Simulated,
             (Domain::Live { run_id, .. }, Some(reference)) => CheckpointOrigin::Live {
@@ -1536,21 +1238,36 @@ impl Engine {
                 reference: reference.clone(),
             },
             (Domain::Simulation, Some(_)) => {
-                return Err(Rejection::new(
-                    DiagnosticCode::ObservationRejected,
+                return Err(Rejection::observation(
                     "A simulated result cannot carry a live checkpoint.",
                 ));
             }
             (Domain::Live { .. }, None) => {
-                return Err(Rejection::new(
-                    DiagnosticCode::ObservationRejected,
-                    format!("The live result for {id} needs its checkpoint reference."),
-                ));
+                return Err(Rejection::observation(format!(
+                    "The live result for {id} needs its checkpoint reference."
+                )));
             }
         };
+        self.complete_with_checkpoint(
+            index,
+            attempt,
+            result,
+            self.ops[index].request.action_id.clone(),
+            origin,
+        )
+    }
+
+    fn complete_with_checkpoint(
+        &mut self,
+        index: usize,
+        attempt: u32,
+        result: Value,
+        action_id: String,
+        origin: CheckpointOrigin,
+    ) -> Result<(), Rejection> {
         let checkpoint = Checkpoint {
             operation: self.ops[index].key.clone(),
-            action_id: self.ops[index].request.action_id.clone(),
+            action_id,
             attempt,
             origin,
         };
@@ -1560,7 +1277,9 @@ impl Engine {
             index,
             result,
             Some(checkpoint),
-            WorkflowCause::Completion { operation_id: id },
+            WorkflowCause::Completion {
+                operation_id: self.ops[index].id.clone(),
+            },
         )
     }
 
@@ -1637,26 +1356,18 @@ impl Engine {
         entry: &JournalEntry,
     ) -> Result<(), Rejection> {
         let id = self.ops[index].id.clone();
-        let Some(group) = self.ops[index].group else {
-            return Err(Rejection::new(
-                DiagnosticCode::ObservationRejected,
-                format!("{id} has no signal subscription."),
-            ));
-        };
-        let (signal, subscribers) = match &self.groups[group].each {
-            Some(each) => (each.signal.clone(), each.subscribers.clone()),
-            None => {
-                return Err(Rejection::new(
-                    DiagnosticCode::ObservationRejected,
-                    format!("{id} has no signal subscription."),
-                ));
-            }
-        };
-        if signal != signal_id {
-            return Err(Rejection::new(
-                DiagnosticCode::ObservationRejected,
-                format!("{id} is subscribed to {signal:?}, not {signal_id:?}."),
-            ));
+        let missing_subscription =
+            || Rejection::observation(format!("{id} has no signal subscription."));
+        let group = self.ops[index].group.ok_or_else(missing_subscription)?;
+        let subscription = self.groups[group]
+            .each
+            .as_ref()
+            .ok_or_else(missing_subscription)?;
+        if subscription.signal != signal_id {
+            return Err(Rejection::observation(format!(
+                "{id} is subscribed to {:?}, not {signal_id:?}.",
+                subscription.signal
+            )));
         }
         check_signal_item(
             &self.program,
@@ -1666,7 +1377,7 @@ impl Engine {
             data,
             self.limits.max_value_bytes,
         )
-        .map_err(|reason| Rejection::new(DiagnosticCode::ObservationRejected, reason))?;
+        .map_err(Rejection::observation)?;
         if let Some(existing) = self.ops[index].items.get(key) {
             if existing == data {
                 self.diagnose(warning(
@@ -1694,22 +1405,21 @@ impl Engine {
             (Domain::Simulation, None) => format!("{id}/{}/{}", escape(signal_id), escape(key)),
             (Domain::Live { .. }, Some(occurrence)) => occurrence.clone(),
             (Domain::Simulation, Some(_)) => {
-                return Err(Rejection::new(
-                    DiagnosticCode::ObservationRejected,
+                return Err(Rejection::observation(
                     "A simulated signal cannot carry a live occurrence.",
                 ));
             }
             (Domain::Live { .. }, None) => {
-                return Err(Rejection::new(
-                    DiagnosticCode::ObservationRejected,
-                    format!("The live signal for {id} needs its occurrence id."),
-                ));
+                return Err(Rejection::observation(format!(
+                    "The live signal for {id} needs its occurrence id."
+                )));
             }
         };
+        let subscribers = subscription.subscribers.clone();
         if self.ops[index].status != WorkflowOperationStatus::Completed {
             self.settle_attempt(index, attempt, WorkflowOperationStatus::Running, None);
         }
-        if !self.charge_trace(&record_value(data), key.len() + occurrence_id.len()) {
+        if !self.charge_trace(data, key.len() + occurrence_id.len()) {
             return Ok(());
         }
         self.ops[index].items.insert(key.to_owned(), data.clone());
@@ -1737,17 +1447,13 @@ impl Engine {
                 branch_path: path.clone(),
                 settled: false,
             });
-            let member = self.groups[group].members.len();
-            let Some(child) =
-                self.spawn(path, Rc::clone(&cause), Vec::new(), Some((group, member)))
-            else {
+            let Some(child) = self.spawn(path, Rc::clone(&cause), Some(group)) else {
                 return Ok(());
             };
             self.branches[child].delivery = Some(delivery);
             self.branches[child].pending_delivery = Some(delivery);
 
             keys.push(self.branches[child].key.clone());
-            self.groups[group].members.push(Member { branch: child });
         }
         let call = self.groups[group]
             .each
