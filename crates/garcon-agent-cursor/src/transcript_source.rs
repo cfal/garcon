@@ -4,10 +4,10 @@ use serde_json::Value;
 use tokio_util::sync::CancellationToken;
 
 use crate::{
-    cursor_native_path::get_cursor_agent_session_id_from_native_path,
     history_loader::{
         cursor_store_db_path_async, load_importable_cursor_chat_messages_by_session_id,
     },
+    native_path::get_cursor_agent_session_id_from_native_path,
 };
 
 pub(crate) struct CursorTranscriptReference {
