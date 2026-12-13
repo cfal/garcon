@@ -20,6 +20,7 @@ use garcon_contract::{
 };
 use garcon_interface::{
     abort_signal::AbortSignal,
+    errors::{AgentCallError, AgentDeliveryOutcome},
     execution::{
         AgentConfigurationValidation, AgentPrepareProjectPathUpdateRequest,
         AgentPreparedProjectPathUpdate, AgentProjectPathUpdates, AgentRunningSession,
@@ -77,7 +78,8 @@ const INSTANCE: &str = "command-fixture";
 
 pub(in crate::server::tests) struct Local {
     integrations: Vec<Rc<AgentIntegration>>,
-    base: String,
+    base: Option<String>,
+    completed_disposals: Option<Cell<usize>>,
     project_delay: Rc<Cell<std::time::Duration>>,
     file_mention_failure: Rc<Cell<Option<&'static str>>>,
     project_inspect: Option<Rc<dyn Fn()>>,
@@ -93,13 +95,31 @@ impl Local {
     pub(super) fn for_agent(base: String, provider: &Rc<Provider>, agent: &str) -> Self {
         Self {
             integrations: vec![Self::integration_for(provider, agent)],
-            base,
+            base: Some(base),
+            completed_disposals: None,
             project_delay: provider.project_delay.clone(),
             file_mention_failure: provider.file_mention_failure.clone(),
             project_inspect: None,
             files: None,
             ticket_default: provider.ticket_default.clone(),
         }
+    }
+
+    pub(in crate::server::tests) fn without_agents(project_base_path: Option<&str>) -> Self {
+        Self {
+            integrations: vec![],
+            base: project_base_path.map(str::to_owned),
+            completed_disposals: Some(Cell::default()),
+            project_delay: Rc::default(),
+            file_mention_failure: Rc::default(),
+            project_inspect: None,
+            files: None,
+            ticket_default: Rc::default(),
+        }
+    }
+
+    pub(in crate::server::tests) fn disposal_count(&self) -> usize {
+        self.completed_disposals.as_ref().map_or(0, Cell::get)
     }
 
     pub(super) fn with_agent(mut self, provider: &Rc<Provider>, agent: &str) -> Self {
@@ -223,14 +243,24 @@ impl ExecutionRuntimeApi for Local {
     }
 
     fn availability(&self) -> ExecutorAvailability {
-        ExecutorAvailability::Ready
+        if self.base.is_some() {
+            ExecutorAvailability::Ready
+        } else {
+            ExecutorAvailability::Offline
+        }
     }
 
     async fn get_info(&self, _: Option<ExecutorCallOptions>) -> ExecutorResult<ExecutorInfo> {
+        let project_base_path = self.base.clone().ok_or_else(|| {
+            AgentCallError::new(
+                AgentDeliveryOutcome::NotDispatched,
+                "Local executor is unavailable",
+            )
+        })?;
         Ok(ExecutorInfo {
             executor_id: self.id().into(),
             instance_id: INSTANCE.into(),
-            project_base_path: self.base.clone(),
+            project_base_path,
             integration_ids: self
                 .integrations
                 .iter()
@@ -316,6 +346,10 @@ impl ExecutionRuntimeApi for Local {
         Box::new(|| {})
     }
     async fn dispose(&self) -> ExecutorResult<()> {
+        if let Some(completed) = &self.completed_disposals {
+            tokio::task::yield_now().await;
+            completed.set(completed.get() + 1);
+        }
         Ok(())
     }
 }

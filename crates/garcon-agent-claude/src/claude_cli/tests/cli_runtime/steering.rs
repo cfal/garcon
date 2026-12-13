@@ -63,7 +63,7 @@ async fn captures_only_a_started_input_and_prepares_before_one_next_priority_wri
         assert_eq!(uuid.len(), 36);
         assert_ne!(uuid, "00000000-0000-4000-8000-000000000002");
         assert_ne!(Some(uuid), original["uuid"].as_str());
-        assert!(!fixture.logger.text().contains("Check cafe"));
+        assert!(!fixture.logger.diagnostics().contains("Check cafe"));
 
         let request = steer_request(Some(target), prepared());
         assert!(matches(

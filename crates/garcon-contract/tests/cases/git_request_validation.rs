@@ -1,11 +1,11 @@
-use garcon_cases::{CaseError, markers, unknown};
+use garcon_cases::{CaseError, markers, replay_with_expected_wildcards, unknown};
 use garcon_contract::git_error::GitServiceError;
 use garcon_contract::git_request_validation::{
     is_gh_method, is_git_document_ref, is_git_method, validate_gh_request, validate_git_request,
 };
 use serde_json::{Value, json};
 
-use super::helpers::{self, typed};
+use super::helpers::typed;
 
 fn asserted(result: Result<(), GitServiceError>) -> Result<Value, CaseError> {
     match result {
@@ -50,12 +50,13 @@ fn dispatch_git_request_validation(function: &str, args: &[Value]) -> Result<Val
 
 #[test]
 fn git_request_validation_cases_match() {
-    helpers::recorded_cases(
+    let stats = replay_with_expected_wildcards(
         concat!(
             env!("CARGO_MANIFEST_DIR"),
             "/tests/cases/common/git-request-validation"
         ),
-        "contract/git-request-validation.ts",
+        462,
         dispatch_git_request_validation,
     );
+    assert_eq!(stats.passed, stats.total);
 }

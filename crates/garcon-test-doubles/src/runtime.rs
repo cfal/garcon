@@ -1,13 +1,11 @@
-use std::{cell::Cell, error::Error, rc::Rc};
+use std::rc::Rc;
 
-use garcon_contract::{
-    api_providers::ApiProviderModelDiscoveryResponse, executors::LOCAL_EXECUTOR_ID,
-};
+use garcon_contract::api_providers::ApiProviderModelDiscoveryResponse;
 use garcon_interface::{
-    errors::{AgentCallError, AgentDeliveryOutcome},
+    browser::ExecutionBrowserService,
     execution_runtime::{
         ApiProviderDiscoveryRequest, ExecutionProjectService, ExecutionRuntimeApi,
-        ExecutorAvailability, ExecutorInfo, ExecutorServices,
+        ExecutorAvailability, ExecutorInfo,
     },
     files::ExecutionFilesService,
     git::{ExecutionGhService, ExecutionGitService},
@@ -16,107 +14,129 @@ use garcon_interface::{
     terminals::ExecutionTerminalService,
 };
 
-fn unavailable() -> Box<dyn Error> {
-    Box::new(AgentCallError::new(
-        AgentDeliveryOutcome::NotDispatched,
-        "Local executor is unavailable",
-    ))
+enum RuntimeState {
+    Ready(ExecutorInfo),
+    Offline { id: String, reason: &'static str },
 }
 
-#[derive(Default)]
-pub(in crate::server) struct DisposeProbe(pub Cell<usize>, Option<String>);
+pub struct RuntimeFake {
+    state: RuntimeState,
+    project: Option<Box<dyn Fn() -> Rc<dyn ExecutionProjectService>>>,
+}
 
-impl DisposeProbe {
-    pub(in crate::server) fn with_project_base_path(path: &str) -> Self {
-        Self(Cell::new(0), Some(path.to_owned()))
+impl RuntimeFake {
+    pub fn ready(info: ExecutorInfo) -> Self {
+        Self {
+            state: RuntimeState::Ready(info),
+            project: None,
+        }
+    }
+
+    pub fn offline(id: impl Into<String>, reason: &'static str) -> Self {
+        Self {
+            state: RuntimeState::Offline {
+                id: id.into(),
+                reason,
+            },
+            project: None,
+        }
+    }
+
+    pub fn with_project(
+        mut self,
+        project: impl Fn() -> Rc<dyn ExecutionProjectService> + 'static,
+    ) -> Self {
+        self.project = Some(Box::new(project));
+        self
     }
 }
 
 #[async_trait::async_trait(?Send)]
-impl ExecutionRuntimeApi for DisposeProbe {
+impl ExecutionRuntimeApi for RuntimeFake {
     fn id(&self) -> &str {
-        LOCAL_EXECUTOR_ID
-    }
-    fn availability(&self) -> ExecutorAvailability {
-        if self.1.is_some() {
-            ExecutorAvailability::Ready
-        } else {
-            ExecutorAvailability::Offline
+        match &self.state {
+            RuntimeState::Ready(info) => &info.executor_id,
+            RuntimeState::Offline { id, .. } => id,
         }
     }
-    async fn get_info(&self, _: Option<ExecutorCallOptions>) -> ExecutorResult<ExecutorInfo> {
-        let project_base_path = self.1.clone().ok_or_else(unavailable)?;
-        Ok(ExecutorInfo {
-            executor_id: LOCAL_EXECUTOR_ID.into(),
-            instance_id: "fixture-local".into(),
-            project_base_path,
-            integration_ids: vec![],
-            services: ExecutorServices {
-                files: false,
-                git: false,
-                gh: false,
-                terminals: false,
-                directory_creation: false,
-                browser: false,
-            },
-        })
+
+    fn availability(&self) -> ExecutorAvailability {
+        match self.state {
+            RuntimeState::Ready(_) => ExecutorAvailability::Ready,
+            RuntimeState::Offline { .. } => ExecutorAvailability::Offline,
+        }
     }
+
+    async fn get_info(&self, _: Option<ExecutorCallOptions>) -> ExecutorResult<ExecutorInfo> {
+        match &self.state {
+            RuntimeState::Ready(info) => Ok(info.clone()),
+            RuntimeState::Offline { reason, .. } => Err((*reason).into()),
+        }
+    }
+
     async fn get_agent_integration(
         &self,
         _: &str,
         _: Option<ExecutorCallOptions>,
     ) -> ExecutorResult<Rc<AgentIntegration>> {
-        Err(unavailable())
+        panic!("unexpected agent lookup")
     }
+
     async fn get_project_service(
         &self,
         _: Option<ExecutorCallOptions>,
     ) -> ExecutorResult<Rc<dyn ExecutionProjectService>> {
-        Err(unavailable())
+        Ok(self.project.as_ref().expect("unexpected project lookup")())
     }
+
     async fn discover_api_provider_models(
         &self,
         _: ApiProviderDiscoveryRequest,
         _: Option<ExecutorCallOptions>,
     ) -> ExecutorResult<ApiProviderModelDiscoveryResponse> {
-        Err(unavailable())
+        panic!("unexpected model discovery")
     }
+
     async fn get_files_service(
         &self,
         _: Option<ExecutorCallOptions>,
     ) -> ExecutorResult<Rc<dyn ExecutionFilesService>> {
-        Err(unavailable())
+        panic!("unexpected Files lookup")
     }
+
     async fn get_git_service(
         &self,
         _: Option<ExecutorCallOptions>,
     ) -> ExecutorResult<Rc<dyn ExecutionGitService>> {
-        Err(unavailable())
+        panic!("unexpected Git lookup")
     }
+
     async fn get_gh_service(
         &self,
         _: Option<ExecutorCallOptions>,
     ) -> ExecutorResult<Rc<dyn ExecutionGhService>> {
-        Err(unavailable())
+        panic!("unexpected GH lookup")
     }
+
     async fn get_terminal_service(
         &self,
         _: Option<ExecutorCallOptions>,
     ) -> ExecutorResult<Rc<dyn ExecutionTerminalService>> {
-        Err(unavailable())
+        panic!("unexpected terminal lookup")
     }
+
     async fn get_browser_service(
         &self,
         _: Option<ExecutorCallOptions>,
-    ) -> ExecutorResult<Rc<dyn garcon_interface::browser::ExecutionBrowserService>> {
+    ) -> ExecutorResult<Rc<dyn ExecutionBrowserService>> {
         Err("unexpected browser service request".into())
     }
+
     fn on_availability_changed(&self, _: Rc<dyn Fn(ExecutorAvailability)>) -> Box<dyn Fn()> {
         Box::new(|| {})
     }
+
     async fn dispose(&self) -> ExecutorResult<()> {
-        tokio::task::yield_now().await;
-        self.0.set(self.0.get() + 1);
         Ok(())
     }
 }

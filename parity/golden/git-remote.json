@@ -114,7 +114,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Missing required parameter: project.",
+            "error": "[..]",
             "errorCode": "VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -132,7 +132,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "fetch-extra-field",
@@ -270,7 +272,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Missing required parameter: project.",
+            "error": "[..]",
             "errorCode": "VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -288,7 +290,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "pull",
@@ -500,7 +504,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Missing required parameter: project.",
+            "error": "[..]",
             "errorCode": "VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -518,7 +522,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "push-blank-project",

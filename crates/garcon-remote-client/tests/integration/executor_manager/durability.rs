@@ -9,13 +9,13 @@ use garcon_base::{
         WriteFileError,
         testing::{fail_directory_sync, hold_rename},
     },
-    log::Logger,
     subscription::Subscription,
 };
 use garcon_link::{
     noise_ws::{NoiseClientOptions, NoiseConnection, NoiseMessage, connect_noise_web_socket},
     websocket_link::{EXECUTOR_NOISE_CONTEXT, LinkFailure},
 };
+use garcon_test_doubles::{LogLevel, RecordingLogger};
 use tempfile::TempDir;
 use tokio::{
     sync::{Notify, mpsc},
@@ -65,18 +65,6 @@ fn failures(link: &WebSocketLink) -> (Subscription, mpsc::UnboundedReceiver<Link
     )
 }
 
-#[derive(Default)]
-struct Warnings(RefCell<Vec<String>>);
-
-impl Logger for Warnings {
-    fn debug(&self, _: &str) {}
-    fn info(&self, _: &str) {}
-    fn warn(&self, message: &str) {
-        self.0.borrow_mut().push(message.into());
-    }
-    fn error(&self, _: &str) {}
-}
-
 fn snapshot_error(manager: &ExecutorManager, id: &str) -> Option<String> {
     manager
         .list()
@@ -94,7 +82,7 @@ fn snapshot_error(manager: &ExecutorManager, id: &str) -> Option<String> {
 async fn failed_connection_snapshots_deduplicate_and_publish_the_latest_at_most_once_a_second() {
     LocalSet::new()
         .run_until(timeout(Duration::from_secs(30), async {
-            let warnings = Rc::new(Warnings::default());
+            let warnings = Rc::new(RecordingLogger::default());
             let (_root, manager, _) = fixture_with_logger(
                 Rc::new(Runtime::new("local", ExecutorAvailability::Ready)),
                 warnings.clone(),
@@ -155,8 +143,7 @@ async fn failed_connection_snapshots_deduplicate_and_publish_the_latest_at_most_
                 }
             }
             let warnings = warnings
-                .0
-                .borrow()
+                .messages(LogLevel::Warn)
                 .iter()
                 .filter(|line| line.starts_with("Executor link failed:"))
                 .cloned()
@@ -187,7 +174,7 @@ async fn failed_connection_snapshots_deduplicate_and_publish_the_latest_at_most_
 async fn logs_failed_connections_alongside_a_ready_executor_without_changing_its_snapshot() {
     LocalSet::new()
         .run_until(timeout(Duration::from_secs(30), async {
-            let warnings = Rc::new(Warnings::default());
+            let warnings = Rc::new(RecordingLogger::default());
             let (_root, manager, _) = fixture_with_logger(
                 Rc::new(Runtime::new("local", ExecutorAvailability::Ready)),
                 warnings.clone(),
@@ -231,8 +218,7 @@ async fn logs_failed_connections_alongside_a_ready_executor_without_changing_its
             }
             assert_eq!(
                 warnings
-                    .0
-                    .borrow()
+                    .messages(LogLevel::Warn)
                     .iter()
                     .filter(|line| line.starts_with("Executor link failed:"))
                     .count(),

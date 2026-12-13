@@ -1,29 +1,11 @@
-use std::cell::RefCell;
-
 use garcon_base::errors::{NamedError, SharedDiagnosticError};
 use garcon_interface::{
     model_discovery_error::ModelDiscoveryUnavailableError, services::RequireNativeDiscovery,
 };
-use garcon_js::json::Opaque;
+use garcon_test_doubles::RecordingLogger;
 use tokio_util::sync::CancellationToken;
 
 use super::*;
-
-type Warning = (String, IndexMap<String, Opaque>);
-
-#[derive(Default)]
-struct Warnings(RefCell<Vec<Warning>>);
-
-impl AgentLogger for Warnings {
-    fn debug(&self, _: &str, _: Option<&IndexMap<String, Opaque>>) {}
-    fn info(&self, _: &str, _: Option<&IndexMap<String, Opaque>>) {}
-    fn warn(&self, message: &str, fields: Option<&IndexMap<String, Opaque>>) {
-        self.0
-            .borrow_mut()
-            .push((message.into(), fields.cloned().unwrap_or_default()));
-    }
-    fn error(&self, _: &str, _: Option<&IndexMap<String, Opaque>>) {}
-}
 
 fn model(value: &str, label: &str) -> AgentModelOption {
     AgentModelOption {
@@ -49,7 +31,7 @@ fn request(strict: bool) -> AgentCatalogRequest {
     }
 }
 
-fn catalog(warnings: Rc<Warnings>, discover: DiscoverModels) -> ModelCatalog {
+fn catalog(warnings: Rc<RecordingLogger>, discover: DiscoverModels) -> ModelCatalog {
     ModelCatalog {
         logger: warnings,
         default_model: "static".into(),
@@ -62,7 +44,7 @@ fn catalog(warnings: Rc<Warnings>, discover: DiscoverModels) -> ModelCatalog {
 
 #[tokio::test]
 async fn preserves_static_models_when_non_strict_discovery_fails() {
-    let warnings = Rc::new(Warnings::default());
+    let warnings = Rc::new(RecordingLogger::default());
     let catalog = catalog(
         warnings.clone(),
         Box::new(|_| Box::pin(async { Err("synthetic provider payload".into()) })),
@@ -72,20 +54,17 @@ async fn preserves_static_models_when_non_strict_discovery_fails() {
         catalog.fallback_models
     );
     assert_eq!(
-        *warnings.0.borrow(),
+        warnings.warnings(),
         [(
             "Dynamic model discovery failed; using static models.".into(),
-            IndexMap::from([(
-                "code".into(),
-                serde_json::Value::from("MODEL_DISCOVERY_FAILED").into()
-            )])
+            serde_json::json!({"code": "MODEL_DISCOVERY_FAILED"})
         )]
     );
 }
 
 #[tokio::test]
 async fn keeps_strict_discovery_failures_visible() {
-    let warnings = Rc::new(Warnings::default());
+    let warnings = Rc::new(RecordingLogger::default());
     let mut catalog = catalog(
         warnings.clone(),
         Box::new(|_| Box::pin(async { Err("discovery failed".into()) })),
@@ -99,12 +78,12 @@ async fn keeps_strict_discovery_failures_visible() {
             "discovery failed"
         );
     }
-    assert!(warnings.0.borrow().is_empty());
+    assert!(warnings.warnings().is_empty());
 }
 
 #[tokio::test]
 async fn discovered_models_win_without_reordering_and_cancellation_never_falls_back() {
-    let warnings = Rc::new(Warnings::default());
+    let warnings = Rc::new(RecordingLogger::default());
     let mut catalog = catalog(
         warnings.clone(),
         Box::new(|_| {
@@ -137,13 +116,13 @@ async fn discovered_models_win_without_reordering_and_cancellation_never_falls_b
         error.downcast_ref::<NamedError>().unwrap().name,
         "AbortError"
     );
-    assert!(warnings.0.borrow().is_empty());
+    assert!(warnings.warnings().is_empty());
 }
 
 #[tokio::test]
 async fn wrapped_abort_name_propagates_but_message_and_code_do_not_cancel() {
     for name in ["AbortError", "Error"] {
-        let warnings = Rc::new(Warnings::default());
+        let warnings = Rc::new(RecordingLogger::default());
         let catalog = catalog(
             warnings.clone(),
             Box::new(move |_| {
@@ -165,17 +144,17 @@ async fn wrapped_abort_name_propagates_but_message_and_code_do_not_cancel() {
             let error = outcome.unwrap_err();
             assert!(error.is::<SharedDiagnosticError>());
             assert_eq!(error.to_string(), "AbortError");
-            assert!(warnings.0.borrow().is_empty());
+            assert!(warnings.warnings().is_empty());
         } else {
             assert_eq!(outcome.unwrap().models, catalog.fallback_models);
-            assert_eq!(warnings.0.borrow().len(), 1);
+            assert_eq!(warnings.warnings().len(), 1);
         }
     }
 }
 
 #[tokio::test]
 async fn preserves_discovery_abort_diagnostic_without_a_cancelled_signal() {
-    let warnings = Rc::new(Warnings::default());
+    let warnings = Rc::new(RecordingLogger::default());
     let original = ModelDiscoveryUnavailableError::new("Synthetic discovery failure", vec![])
         .with_diagnostic("AbortError", "DISCOVERY_CANCELLED");
     let catalog = catalog(
@@ -193,5 +172,5 @@ async fn preserves_discovery_abort_diagnostic_without_a_cancelled_signal() {
     let error = catalog.snapshot(request).await.unwrap_err();
     assert_eq!(error.downcast_ref(), Some(&original));
     assert!(!signal.is_cancelled());
-    assert!(warnings.0.borrow().is_empty());
+    assert!(warnings.warnings().is_empty());
 }

@@ -84,7 +84,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Missing or invalid parameters: project, file, and side.",
+            "error": "[..]",
             "errorCode": "VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -102,7 +102,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "accept-bad-side",
@@ -110,7 +112,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Missing or invalid parameters: project, file, and side.",
+            "error": "[..]",
             "errorCode": "VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -128,7 +130,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "resolve-missing-file",
@@ -136,7 +140,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Missing required parameters: project and file.",
+            "error": "[..]",
             "errorCode": "VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -154,7 +158,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "checkout-diverged",

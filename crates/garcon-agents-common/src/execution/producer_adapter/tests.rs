@@ -7,6 +7,8 @@ use garcon_interface::{
     native_message_source::NativeSourced,
     services::{AgentSteerRequest, AgentSteerResult, AgentSteerTargetRequest},
 };
+use garcon_js::json::Opaque;
+use garcon_test_doubles::RecordingLogger;
 use serde_json::json;
 use tokio::{sync::oneshot, task::LocalSet, time::timeout};
 
@@ -28,7 +30,6 @@ type Resume = dyn Fn(
     AgentRuntimePublisher,
 ) -> LocalBoxFuture<'static, ExecutorResult<()>>;
 type Abort = dyn Fn(String) -> LocalBoxFuture<'static, ExecutorResult<bool>>;
-type Fields = IndexMap<String, Opaque>;
 
 struct Runtime {
     start: RefCell<Rc<Start>>,
@@ -63,24 +64,10 @@ impl AgentRuntimeExecution for Runtime {
     }
 }
 
-#[derive(Default)]
-struct Logger(RefCell<Vec<(String, Fields)>>);
-
-impl AgentLogger for Logger {
-    fn debug(&self, _: &str, _: Option<&Fields>) {}
-    fn info(&self, _: &str, _: Option<&Fields>) {}
-    fn error(&self, _: &str, _: Option<&Fields>) {}
-    fn warn(&self, message: &str, fields: Option<&Fields>) {
-        self.0
-            .borrow_mut()
-            .push((message.into(), fields.cloned().unwrap_or_default()));
-    }
-}
-
 pub(in crate::execution) struct Fixture {
     pub(in crate::execution) adapter: Rc<AgentProducerAdapter>,
     runtime: Rc<Runtime>,
-    logger: Rc<Logger>,
+    logger: Rc<RecordingLogger>,
     pub(in crate::execution) source: AgentStartRequestV5,
     events: Rc<RefCell<Vec<AgentProducerNotification>>>,
     abortions: Rc<RefCell<Vec<String>>>,
@@ -109,7 +96,7 @@ impl Fixture {
                 }
             })),
         });
-        let logger = Rc::new(Logger::default());
+        let logger = Rc::new(RecordingLogger::default());
         let adapter = create_agent_producer_adapter(
             runtime.clone(),
             logger.clone(),
@@ -440,10 +427,10 @@ async fn caps_each_chat_independently_and_reuses_an_answered_slot() {
             "content": "A permission or question request was automatically denied because this chat already has 16 pending requests. Resolve any remaining pending requests or continue once the turn settles.",
         })]);
         {
-            let warnings = fixture.logger.0.borrow();
+            let warnings = fixture.logger.warnings();
             assert_eq!(warnings.len(), 2);
             for (index, id) in ["overflow", "again"].into_iter().enumerate() {
-                assert_eq!(wire(&warnings[index].1), json!({
+                assert_eq!(wire(&Opaque::from_ref(&warnings[index].1)), json!({
                     "chatId": "chat-1", "runId": "run-1", "permissionOccurrenceId": id, "limit": "16"
                 }));
             }
@@ -495,7 +482,7 @@ async fn reuses_admitted_slots_after_cancellation_and_expiry() {
                 assert_eq!(decision.calls.borrow().len(), 1);
                 assert!(decision.calls.borrow()[0].allow);
             }
-            assert!(fixture.logger.0.borrow().is_empty());
+            assert!(fixture.logger.warnings().is_empty());
         })
         .await;
 }
@@ -510,7 +497,7 @@ async fn retiring_before_denial_poll_skips_respond_and_leaves_the_binding_reusab
             let (event, denied) = permission("run-1", "overflow", "pwd");
             denied.fail.set(true);
             publish(event);
-            let warnings_before_end = fixture.logger.0.borrow().len();
+            let warnings_before_end = fixture.logger.warnings().len();
             publish(ended("run-1"));
 
             wait_for_denials(&fixture).await;
@@ -518,7 +505,7 @@ async fn retiring_before_denial_poll_skips_respond_and_leaves_the_binding_reusab
                 denied.calls.borrow().is_empty(),
                 "respond ran after retirement"
             );
-            assert_eq!(fixture.logger.0.borrow().len(), warnings_before_end);
+            assert_eq!(fixture.logger.warnings().len(), warnings_before_end);
 
             let mut next = fixture.source.clone();
             next.context.run_id = "run-2".into();
@@ -599,11 +586,11 @@ async fn a_denial_that_retires_its_operation_does_not_log_its_error() {
                 async move { publish(ended("run-1")) }
             })));
             publish(event);
-            let warnings_before_end = fixture.logger.0.borrow().len();
+            let warnings_before_end = fixture.logger.warnings().len();
             wait_for_denials(&fixture).await;
             assert_denied(&denied);
             assert_eq!(fixture.wire_events().last().unwrap()["type"], "run-ended");
-            assert_eq!(fixture.logger.0.borrow().len(), warnings_before_end);
+            assert_eq!(fixture.logger.warnings().len(), warnings_before_end);
         })
         .await;
 }
@@ -637,14 +624,14 @@ async fn suppresses_a_cancel_after_an_automatic_denial_fails() {
             wait_for_denials(&fixture).await;
             assert_denied(&denied);
             {
-                let warnings = fixture.logger.0.borrow();
+                let warnings = fixture.logger.warnings();
                 assert_eq!(warnings.len(), 2);
                 assert_eq!(
                     warnings[1].0,
                     "Failed to deny permission at the pending limit"
                 );
                 assert_eq!(
-                    warnings[1].1["reason"].as_value(),
+                    &warnings[1].1["reason"],
                     &json!("provider rejected the reply")
                 );
             }
@@ -677,9 +664,9 @@ async fn denies_at_the_integration_budget_without_claiming_the_chat_is_full() {
             "type": "notice", "runId": "run-1", "title": "Integration permission limit reached",
             "content": "A permission or question request was automatically denied because this integration has reached its limit of 4,096 pending requests. Resolve an existing request and try again.",
         })]);
-        let warnings = fixture.logger.0.borrow();
+        let warnings = fixture.logger.warnings();
         assert_eq!(warnings.len(), 1);
-        assert_eq!(wire(&warnings[0].1), json!({
+        assert_eq!(wire(&Opaque::from_ref(&warnings[0].1)), json!({
             "chatId": "chat-1", "runId": "run-1",
             "permissionOccurrenceId": "integration-overflow", "limit": "4096",
         }));
@@ -717,7 +704,7 @@ async fn forwards_gaps_in_order_and_ignores_gaps_after_binding_teardown() {
         }
         publish(AgentRuntimeEvent::PublicationGap);
         assert_eq!(fixture.events.borrow().len(), before + 4);
-        assert!(fixture.logger.0.borrow().is_empty());
+        assert!(fixture.logger.warnings().is_empty());
     }
 }
 
@@ -792,7 +779,7 @@ async fn publishes_sessions_rows_and_terminal_events_without_spending_completed_
         fixture.wire_events().last().unwrap()["rows"][0]["message"]["content"],
         "late first-chat output"
     );
-    assert!(fixture.logger.0.borrow().is_empty());
+    assert!(fixture.logger.warnings().is_empty());
     fixture.close().await;
     assert!(fixture.abortions.borrow().is_empty());
     late.borrow().as_ref().unwrap()(row("retired first binding"));
@@ -937,11 +924,11 @@ async fn preserves_each_permission_occurrence_and_drops_unnamed_events_without_c
     );
     assert!(permissions[0].calls.borrow().is_empty());
     assert_eq!(permissions[1].calls.borrow().len(), 1);
-    let warning = fixture.logger.0.borrow();
+    let warning = fixture.logger.warnings();
     assert_eq!(warning.len(), 1);
     assert_eq!(warning[0].0, "Dropped an unnamed provider permission event");
     assert_eq!(
-        wire(&warning[0].1),
+        wire(&Opaque::from_ref(&warning[0].1)),
         json!({"chatId":"chat-1", "eventType":"permission", "reason":"missing operation run ID"})
     );
     let published = serde_json::to_string(&events).unwrap();
@@ -972,7 +959,7 @@ async fn unavailable_sink_drops_events_but_still_retires_run_ended() {
     assert_eq!(events.len(), 1);
     assert_eq!(events[0]["type"], "session");
     {
-        let warnings = fixture.logger.0.borrow();
+        let warnings = fixture.logger.warnings();
         assert_eq!(warnings.len(), 2);
         assert_eq!(
             warnings[0].0,
@@ -1012,7 +999,7 @@ async fn a_panicking_listener_drops_run_ended_but_still_retires_the_operation() 
     let handle = fixture.start().await.unwrap();
     drop(fault);
     {
-        let warnings = fixture.logger.0.borrow();
+        let warnings = fixture.logger.warnings();
         assert_eq!(warnings.len(), 1);
         assert_eq!(
             warnings[0].0,
@@ -1421,7 +1408,7 @@ async fn failed_abort_keeps_the_binding_closed() {
         fixture.adapter.abort(handle, None).await,
         AgentIntegrationErrorCode::STALE_RESOURCE,
     );
-    let warnings = fixture.logger.0.borrow();
+    let warnings = fixture.logger.warnings();
     assert_eq!(
         warnings[0].0,
         "Failed to abort execution for a closed producer binding"
@@ -1466,7 +1453,7 @@ async fn releases_execution_slots_when_native_dispatch_fails() {
         );
     }
     assert!(fixture.events.borrow().is_empty());
-    assert!(fixture.logger.0.borrow().is_empty());
+    assert!(fixture.logger.warnings().is_empty());
 }
 
 #[tokio::test]
@@ -1502,7 +1489,7 @@ async fn a_late_permission_fact_cannot_restore_authority_or_steering() {
         fixture.adapter.respond(request, None).await,
         AgentIntegrationErrorCode::STALE_RESOURCE,
     );
-    assert!(fixture.logger.0.borrow().is_empty());
+    assert!(fixture.logger.warnings().is_empty());
 }
 
 #[tokio::test]
@@ -1697,7 +1684,7 @@ async fn run_existing_and_a_replacement_keep_their_exact_publishers() {
     publisher.borrow().as_ref().unwrap()(row("from the replaced generation"));
     assert_eq!(fixture.events.borrow().len(), count);
     assert_eq!(
-        fixture.logger.0.borrow()[0].0,
+        fixture.logger.warnings()[0].0,
         "Dropped a provider event for an unavailable transcript sink"
     );
 }

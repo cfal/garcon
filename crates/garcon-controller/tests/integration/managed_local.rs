@@ -417,7 +417,7 @@ async fn the_with_flag_overrides_a_disabled_environment_and_conflicts_fail_start
 }
 
 #[tokio::test]
-async fn warns_about_the_retired_executor_config_and_refuses_unknown_options() {
+async fn ignores_the_retired_executor_config_and_refuses_unknown_options() {
     let paths = Paths::new();
     let mut command = paths.command(SYSTEM_PATH);
     command.env("GARCON_AGENT_EXECUTOR_CONFIG", "retired-config");
@@ -426,10 +426,7 @@ async fn warns_about_the_retired_executor_config_and_refuses_unknown_options() {
     controller.signal(libc::SIGTERM);
     let (status, logs) = controller.exit().await;
     assert!(status.success(), "{logs}");
-    assert!(
-        logs.contains("GARCON_AGENT_EXECUTOR_CONFIG is ignored; configure executors in the app."),
-        "{logs}"
-    );
+    assert!(!logs.contains("GARCON_AGENT_EXECUTOR_CONFIG"), "{logs}");
 
     let mut command = paths.command(SYSTEM_PATH);
     command.arg("--rollback-carryover-migration");

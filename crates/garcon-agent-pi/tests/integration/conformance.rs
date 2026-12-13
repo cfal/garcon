@@ -41,25 +41,22 @@ async fn pi_conforms_to_the_agent_integration_contract() {
         .await;
 }
 
-struct ExecutableOverride(&'static str, &'static str);
-
-impl AgentEnvironmentReader for ExecutableOverride {
-    fn get(&self, name: &str) -> ExecutorResult<Option<String>> {
-        Ok((name == self.0).then(|| self.1.into()))
-    }
-}
+use garcon_test_doubles::TestEnvironment;
 
 #[test]
 fn keeps_relative_executable_overrides_anchored_to_the_executor_across_child_working_directories() {
     let cwd = std::env::current_dir().unwrap();
     for key in ["GARCON_PI_BINARY", "PI_BINARY"] {
-        let config = create_pi_config(Rc::new(ExecutableOverride(key, "./tools/selected pi")));
+        let config = create_pi_config(Rc::new(TestEnvironment::new([(
+            key,
+            "./tools/selected pi",
+        )])));
         assert_eq!(
             config.binary().unwrap(),
             cwd.join("tools").join("selected pi").to_str().unwrap()
         );
     }
-    let config = create_pi_config(Rc::new(ExecutableOverride("PI_BINARY", "pi-preview")));
+    let config = create_pi_config(Rc::new(TestEnvironment::new([("PI_BINARY", "pi-preview")])));
     assert_eq!(config.binary().unwrap(), "pi-preview");
 }
 

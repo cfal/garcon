@@ -76,7 +76,7 @@ pub fn create_chat_stop_routes(
                 let input: AgentStopCommandRequest =
                     read_json_request(request, ErrorCode::VALIDATION_FAILED.as_str()).await?;
                 if let Err(error) = context.assert_current() {
-                    return command_error(&error);
+                    return command_error(Box::new(error));
                 }
                 let chat = input.chat_id.clone();
                 match commands.submit_stop(input, cancel_handoff.as_ref()).await {
@@ -87,7 +87,7 @@ pub fn create_chat_stop_routes(
                             relationships: relationships(&registry, chat.as_str()),
                         },
                     )?),
-                    Err(error) => command_error(error.as_ref()),
+                    Err(error) => command_error(error),
                 }
             }
         })
@@ -100,14 +100,14 @@ pub fn create_chat_stop_routes(
             let input: AgentInterruptAndSendCommandRequest =
                 read_json_request(request, ErrorCode::VALIDATION_FAILED.as_str()).await?;
             if let Err(error) = context.assert_current() {
-                return command_error(&error);
+                return command_error(Box::new(error));
             }
             match commands
                 .submit_interrupt_and_send(input, cancel_handoff.as_ref())
                 .await
             {
                 Ok(result) => Ok(json_response(StatusCode::OK, &result)?),
-                Err(error) => command_error(error.as_ref()),
+                Err(error) => command_error(error),
             }
         }
     })
@@ -134,14 +134,14 @@ pub fn create_chat_permission_routes(
             let input: PermissionDecisionCommandRequest =
                 read_json_request(request, ErrorCode::VALIDATION_FAILED.as_str()).await?;
             if let Err(error) = context.assert_current() {
-                return command_error(&error);
+                return command_error(Box::new(error));
             }
             match commands
                 .submit_permission_decision(input, agents, transient)
                 .await
             {
                 Ok(result) => Ok(json_response(StatusCode::OK, &result)?),
-                Err(error) => command_error(error.as_ref()),
+                Err(error) => command_error(error),
             }
         }
     })
@@ -173,7 +173,7 @@ pub fn create_chat_compact_routes(
             .await;
             match result {
                 Ok(result) => Ok(json_response(StatusCode::ACCEPTED, &result)?),
-                Err(error) => command_error(error.as_ref()),
+                Err(error) => command_error(error),
             }
         }
     })
@@ -252,7 +252,7 @@ pub fn create_chat_delete_routes(
                     }
                     Ok(json_response(StatusCode::OK, &Deleted { success: true })?)
                 }
-                Err(error) => command_error(error.as_ref()),
+                Err(error) => command_error(error),
             }
         }
     })

@@ -30,9 +30,9 @@ use garcon_contract::executor_path::{
     parent_executor_path, to_executor_path, to_native_path,
 };
 use garcon_contract::executors::{
-    effective_executor_id, is_executor_id, is_executor_secret, is_remote_executor_id,
-    parse_create_executor_request, parse_executor_connection, parse_executor_id,
-    parse_executor_snapshot, parse_executors, parse_update_executor_request,
+    ExecutorConnection, ExecutorSnapshot, effective_executor_id, is_executor_id,
+    is_executor_secret, is_remote_executor_id, parse_create_executor_request, parse_executor_id,
+    parse_executors, parse_update_executor_request,
 };
 use garcon_contract::input_format::{
     is_input_format_by_model, is_plain_text_input, literal_input_format,
@@ -43,7 +43,7 @@ use garcon_contract::project_resolution::{
 };
 use garcon_contract::{
     base_path, chat_plan, chat_stop, cli_presentation, cli_runtime_paths, client_chat_id,
-    config_dir, server_runtime, tool_schedule,
+    config_dir, server_runtime, strict_json, tool_schedule,
 };
 use garcon_js::OptionalNullable;
 use serde_json::{Map, Value, json};
@@ -447,7 +447,8 @@ fn dispatch_executors(function: &str, args: &[Value]) -> Result<Value, CaseError
         "parseExecutorSnapshot" => {
             let value = round_tripped(function, args.first())?;
             Ok(
-                parse_executor_snapshot(value.as_deref().unwrap_or(&Value::Null))
+                strict_json::decode::<ExecutorSnapshot>(value.as_deref().unwrap_or(&Value::Null))
+                    .ok()
                     .map_or(Value::Null, as_json_value),
             )
         }
@@ -459,7 +460,8 @@ fn dispatch_executors(function: &str, args: &[Value]) -> Result<Value, CaseError
         "parseExecutorConnection" => {
             let value = round_tripped(function, args.first())?;
             Ok(
-                parse_executor_connection(value.as_deref().unwrap_or(&Value::Null))
+                strict_json::decode::<ExecutorConnection>(value.as_deref().unwrap_or(&Value::Null))
+                    .ok()
                     .map_or(Value::Null, as_json_value),
             )
         }

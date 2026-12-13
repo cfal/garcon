@@ -1,6 +1,6 @@
 use garcon_interface::resources::ExecutorResult;
 
-use crate::{config::FactoryConfig, factory_paths::get_factory_auth_paths};
+use crate::{config::FactoryConfig, paths::get_factory_auth_paths};
 
 pub async fn is_factory_authenticated(config: &FactoryConfig) -> ExecutorResult<bool> {
     if config.api_key()?.is_some() {

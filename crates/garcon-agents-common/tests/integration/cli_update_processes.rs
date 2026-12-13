@@ -1,4 +1,5 @@
 #![cfg(unix)]
+use garcon_test_doubles::SilentLogger;
 
 use std::{
     cell::{Cell, RefCell},
@@ -397,14 +398,6 @@ fn executable_lookup_uses_bun_path_precedence_and_absolute_spelling() {
     );
     fs::set_permissions(&executable, fs::Permissions::from_mode(0o010)).unwrap();
     assert_eq!(find_executable("synthetic-cli", &env), None);
-}
-
-struct SilentLogger;
-impl AgentLogger for SilentLogger {
-    fn debug(&self, _message: &str, _fields: Option<&IndexMap<String, Opaque>>) {}
-    fn info(&self, _message: &str, _fields: Option<&IndexMap<String, Opaque>>) {}
-    fn warn(&self, _message: &str, _fields: Option<&IndexMap<String, Opaque>>) {}
-    fn error(&self, _message: &str, _fields: Option<&IndexMap<String, Opaque>>) {}
 }
 
 async fn status(service: &CliUpdateService, refresh: bool) -> AgentCliUpdateStatus {

@@ -1102,7 +1102,7 @@ async fn load_every_record_without_holding_the_event_loop_for_the_whole_file() {
 
     const RUNS: usize = 40_000;
     const LABEL: &str = "direct-session-parse";
-    const SAMPLE_MS: f64 = 1.0;
+    const SAMPLE_PERIOD: Duration = Duration::from_millis(1);
     LocalSet::new()
         .run_until(async {
             let fixture = Fixture::new();
@@ -1153,19 +1153,19 @@ async fn load_every_record_without_holding_the_event_loop_for_the_whole_file() {
                     let longest_gap = longest_gap.clone();
                     move |sample| {
                         if sample.activities.iter().any(|label| label == LABEL) {
-                            longest_gap.set(longest_gap.get().max(sample.stall_ms + SAMPLE_MS));
+                            let sample_ms = SAMPLE_PERIOD.as_secs_f64() * 1_000.0;
+                            longest_gap.set(longest_gap.get().max(sample.stall_ms + sample_ms));
                         }
                         sampled.send_replace(());
                     }
                 },
                 EventLoopStallOptions {
-                    interval_ms: Some(SAMPLE_MS),
+                    interval: Some(SAMPLE_PERIOD),
                     threshold_ms: Some(0.0),
                 },
             );
             samples.changed().await.unwrap();
-            let control =
-                TimerGapControl::start(Duration::from_secs_f64(SAMPLE_MS / 1_000.0)).await;
+            let control = TimerGapControl::start(SAMPLE_PERIOD).await;
             let mut longest_poll = Duration::ZERO;
             let loaded = tracker
                 .with_activity(LABEL, async {

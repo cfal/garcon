@@ -1,6 +1,7 @@
 use std::cell::Cell;
 
 use super::*;
+use garcon_test_doubles::RecordingLogger;
 
 use garcon_cases::{CaseError, replay, text};
 use tokio::io::{AsyncBufReadExt, BufReader, DuplexStream};
@@ -21,37 +22,13 @@ fn reads_device_codes_on_any_ecmascript_line() {
     assert_eq!(parse_device_auth("https://a.b\nWXYZ-0000\n"), None);
 }
 
-#[derive(Default)]
-struct Logger(RefCell<Vec<String>>);
-impl Logger {
-    fn record(&self, message: &str, fields: Option<&IndexMap<String, Opaque>>) {
-        self.0
-            .borrow_mut()
-            .push(serde_json::to_string(&(message, fields)).unwrap());
-    }
-}
-impl AgentLogger for Logger {
-    fn debug(&self, message: &str, fields: Option<&IndexMap<String, Opaque>>) {
-        self.record(message, fields);
-    }
-    fn info(&self, message: &str, fields: Option<&IndexMap<String, Opaque>>) {
-        self.record(message, fields);
-    }
-    fn warn(&self, message: &str, fields: Option<&IndexMap<String, Opaque>>) {
-        self.record(message, fields);
-    }
-    fn error(&self, message: &str, fields: Option<&IndexMap<String, Opaque>>) {
-        self.record(message, fields);
-    }
-}
-
 fn sync_command(
     command: impl Fn() -> ExecutorResult<CliLoginCommand> + 'static,
 ) -> Rc<ResolveLoginCommand> {
     Rc::new(move || Box::pin(std::future::ready(command())))
 }
 
-fn options(logger: Rc<Logger>) -> CliLoginControllerOptions {
+fn options(logger: Rc<RecordingLogger>) -> CliLoginControllerOptions {
     let mut opts = CliLoginControllerOptions::new(
         || {
             Ok(CliLoginCommand {
@@ -129,7 +106,7 @@ async fn dropping_launch_during_command_resolution_releases_the_login_slot() {
         .run_until(async {
             let (mut fixture, process) = fixture();
             let first = Cell::new(true);
-            let mut opts = options(Rc::new(Logger::default()));
+            let mut opts = options(Rc::new(RecordingLogger::default()));
             opts.command = Rc::new(move || {
                 let held = first.replace(false);
                 Box::pin(async move {
@@ -175,7 +152,7 @@ async fn dropping_launch_after_spawn_terminates_the_login_process() {
     LocalSet::new()
         .run_until(async {
             let (fixture, process) = fixture();
-            let controller = fake_controller(process, options(Rc::new(Logger::default())));
+            let controller = fake_controller(process, options(Rc::new(RecordingLogger::default())));
             let mut launching = Box::pin(controller.launch());
             assert!(futures::poll!(&mut launching).is_pending());
             assert_eq!(fixture.kills.get(), 0);
@@ -255,7 +232,7 @@ async fn propagates_lazy_command_and_environment_read_failures_in_both_login_mod
                         calls: RefCell::default(),
                         fail,
                     });
-                    let mut opts = options(Rc::new(Logger::default()));
+                    let mut opts = options(Rc::new(RecordingLogger::default()));
                     opts.mode = mode;
                     opts.command = sync_command({
                         let reader = reader.clone();
@@ -330,7 +307,7 @@ async fn owns_one_session_per_controller_and_keeps_stdin_open_while_rejecting_du
             let (mut fixture, process) = fixture();
             let (succeeded, settled) = oneshot::channel();
             let succeeded = RefCell::new(Some(succeeded));
-            let mut opts = options(Rc::new(Logger::default()));
+            let mut opts = options(Rc::new(RecordingLogger::default()));
             opts.on_succeeded = Some(Rc::new(move || {
                 let _ = succeeded.take().unwrap().send(());
             }));
@@ -377,7 +354,7 @@ async fn owns_one_session_per_controller_and_keeps_stdin_open_while_rejecting_du
 async fn validates_codes_before_writing_and_retains_a_safe_retry_error() {
     LocalSet::new().run_until(async {
         let (mut fixture, process) = fixture();
-        let log = Rc::new(Logger::default());
+        let log = Rc::new(RecordingLogger::default());
         let mut opts = options(log.clone());
         opts.validate_code = Some(Rc::new(|code| (!code.contains('#')).then(|| "Full code required.".to_owned())));
         let controller = fake_controller(process, opts);
@@ -428,7 +405,7 @@ async fn retires_uncertain_writes_instead_of_reusing_possibly_submitted_input() 
     LocalSet::new().run_until(async {
         for broken_pipe in [true, false] {
             let (fixture, mut process) = fixture();
-            let log = Rc::new(Logger::default());
+            let log = Rc::new(RecordingLogger::default());
             if !broken_pipe {
                 process.stdin = Some(Box::pin(UncertainWrite));
             }
@@ -440,7 +417,7 @@ async fn retires_uncertain_writes_instead_of_reusing_possibly_submitted_input() 
             assert_eq!(controller.complete(&id, "full#code").await.unwrap_err().to_string(), SESSION_FAILED_ERROR);
             assert!(matches!(controller.status(Some(&id)), AgentAuthLoginStatus::Failed { error, .. } if error == SESSION_FAILED_ERROR));
             assert_eq!(kills.get(), 1);
-            assert!(!log.0.borrow().iter().any(|line| line.contains("synthetic-secret")));
+            assert!(!log.diagnostics().contains("synthetic-secret"));
         }
     }).await;
 }
@@ -449,7 +426,7 @@ async fn retires_uncertain_writes_instead_of_reusing_possibly_submitted_input() 
 async fn continues_draining_separate_stdout_stderr_and_accepts_a_retry_after_a_chunked_rejection() {
     LocalSet::new().run_until(tokio::time::timeout(Duration::from_secs(10), async {
         let (mut fixture, process) = fixture();
-        let mut opts = options(Rc::new(Logger::default()));
+        let mut opts = options(Rc::new(RecordingLogger::default()));
         let rejected = Rc::new(Notify::new());
         let succeeded = Rc::new(Notify::new());
         opts.parse_output_error = Some(Rc::new({
@@ -502,7 +479,7 @@ async fn drains_real_process_pipes_after_the_url_and_retries_without_closing_std
         let rejected = RefCell::new(Some(rejected));
         let (succeeded, wait_succeeded) = oneshot::channel();
         let succeeded = RefCell::new(Some(succeeded));
-        let mut opts = options(Rc::new(Logger::default()));
+        let mut opts = options(Rc::new(RecordingLogger::default()));
         opts.command = sync_command(|| Ok(CliLoginCommand { executable: "bun".into(), args: vec!["-e".into(), r#"
             const { createInterface } = require('node:readline');
             process.stdout.write('Open https://auth.example/');
@@ -538,7 +515,7 @@ async fn drains_real_process_pipes_after_the_url_and_retries_without_closing_std
 async fn expires_and_kills_a_pending_process_preserving_timeout_despite_its_later_exit() {
     LocalSet::new().run_until(async {
         let (mut fixture, process) = fixture();
-        let mut opts = options(Rc::new(Logger::default()));
+        let mut opts = options(Rc::new(RecordingLogger::default()));
         opts.session_timeout = Duration::from_secs(1);
         opts.terminal_status_ttl = Duration::from_secs(1);
         let controller = fake_controller(process, opts);
@@ -563,7 +540,7 @@ async fn expires_and_kills_a_pending_process_preserving_timeout_despite_its_late
 async fn parses_device_codes_and_kills_active_processes_during_stop() {
     LocalSet::new()
         .run_until(async {
-            let mut opts = options(Rc::new(Logger::default()));
+            let mut opts = options(Rc::new(RecordingLogger::default()));
             opts.mode = CliLoginMode::DeviceCode;
             let (events, receive) = mpsc::unbounded_channel();
             events
@@ -613,7 +590,7 @@ async fn parses_device_codes_and_kills_active_processes_during_stop() {
 async fn stop_drains_a_pty_spawn_already_in_progress() {
     LocalSet::new()
         .run_until(async {
-            let mut opts = options(Rc::new(Logger::default()));
+            let mut opts = options(Rc::new(RecordingLogger::default()));
             opts.mode = CliLoginMode::DeviceCode;
             let (spawn, pending) = oneshot::channel();
             let (exit, exited) = oneshot::channel();
@@ -662,7 +639,7 @@ async fn stop_reports_lost_browser_login_exit_after_draining_the_other_process()
     LocalSet::new()
         .run_until(async {
             let (mut fixture, process) = fixture();
-            let controller = fake_controller(process, options(Rc::new(Logger::default())));
+            let controller = fake_controller(process, options(Rc::new(RecordingLogger::default())));
             fixture.stdout.write_all(URL_LINE).await.unwrap();
             let launched = controller.launch().await.unwrap();
             let (reap_peer, peer) = oneshot::channel();
@@ -711,7 +688,7 @@ async fn stop_kills_and_reaps_a_browser_login_that_ignores_term() {
     LocalSet::new()
         .run_until(async {
             let root = tempfile::tempdir().unwrap();
-            let mut opts = options(Rc::new(Logger::default()));
+            let mut opts = options(Rc::new(RecordingLogger::default()));
             opts.cwd = Some(root.path().to_path_buf());
             opts.command = sync_command(|| {
                 Ok(CliLoginCommand {
@@ -763,7 +740,7 @@ fn utf8_buffer_only_retains_a_trailing_incomplete_sequence() {
 async fn classifies_terminal_failures_after_draining_diagnostics_without_exposing_raw_output() {
     LocalSet::new().run_until(async {
         let (mut fixture, process) = fixture();
-        let log = Rc::new(Logger::default());
+        let log = Rc::new(RecordingLogger::default());
         let mut opts = options(log.clone());
         opts.parse_output_error = Some(Rc::new(|line| line.starts_with("Failure:").then(|| CliLoginOutputError {
             retryable: false,
@@ -785,7 +762,7 @@ async fn classifies_terminal_failures_after_draining_diagnostics_without_exposin
             }
         }).await.unwrap();
         assert!(matches!(terminal, AgentAuthLoginStatus::Failed { error, .. } if error == "Provider sign-in failed. Start again."));
-        assert!(!log.0.borrow().iter().any(|line| line.contains("synthetic-secret-token")));
+        assert!(!log.diagnostics().contains("synthetic-secret-token"));
     }).await;
 }
 
@@ -795,7 +772,7 @@ async fn ignores_stale_output_and_exit_callbacks_after_a_stopped_session_is_repl
         .run_until(async {
             let (mut old, old_process) = fixture();
             let (mut next, new_process) = fixture();
-            let mut opts = options(Rc::new(Logger::default()));
+            let mut opts = options(Rc::new(RecordingLogger::default()));
             let children = RefCell::new(vec![new_process, old_process]);
             opts.spawn_process = Some(Rc::new(move |_, _| {
                 children
@@ -852,7 +829,7 @@ async fn does_not_publish_a_url_after_stop_interrupts_its_discovery() {
     LocalSet::new()
         .run_until(async {
             let (mut fixture, process) = fixture();
-            let controller = fake_controller(process, options(Rc::new(Logger::default())));
+            let controller = fake_controller(process, options(Rc::new(RecordingLogger::default())));
             let launching = controller.clone();
             let launch = tokio::task::spawn_local(async move { launching.launch().await });
             while matches!(controller.status(None), AgentAuthLoginStatus::Idle { .. }) {

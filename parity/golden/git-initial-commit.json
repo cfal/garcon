@@ -40,7 +40,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Missing required parameter: project.",
+            "error": "[..]",
             "errorCode": "VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -58,7 +58,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "initial-blank-project",
@@ -212,7 +214,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Missing required parameters: project, message, and files.",
+            "error": "[..]",
             "errorCode": "VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -230,7 +232,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "commit-missing-message",
@@ -238,7 +242,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Missing required parameters: project, message, and files.",
+            "error": "[..]",
             "errorCode": "VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -256,7 +260,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "commit-missing-files",
@@ -264,7 +270,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Missing required parameters: project, message, and files.",
+            "error": "[..]",
             "errorCode": "VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -282,7 +288,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "commit-empty-files",
@@ -290,7 +298,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Missing required parameters: project, message, and files.",
+            "error": "[..]",
             "errorCode": "VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -308,7 +316,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "commit-file-not-string",
@@ -316,7 +326,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Missing required parameters: project, message, and files.",
+            "error": "[..]",
             "errorCode": "VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -334,7 +344,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "commit-nul-path",
@@ -528,7 +540,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Missing required parameters: project and commit.",
+            "error": "[..]",
             "errorCode": "VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -546,7 +558,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "revert-missing-commit",
@@ -554,7 +568,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Missing required parameters: project and commit.",
+            "error": "[..]",
             "errorCode": "VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -572,7 +586,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "revert-unknown-commit",

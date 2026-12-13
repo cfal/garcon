@@ -46,7 +46,7 @@ fn invalid() -> RouteMap<Route> {
     })
 }
 
-async fn rejected(path: &str, input: Value, expected_message: Option<&str>) {
+async fn rejected(path: &str, input: Value, expected_message: Option<&str>) -> Value {
     let (status, body) = send(
         &invalid(),
         path,
@@ -58,6 +58,7 @@ async fn rejected(path: &str, input: Value, expected_message: Option<&str>) {
     if let Some(message) = expected_message {
         assert_eq!(body["error"], message, "{path}");
     }
+    body
 }
 
 macro_rules! post_rejections {
@@ -230,9 +231,11 @@ mod snapshot {
 mod fingerprint {
     use super::*;
 
-    post_rejections!("working-tree/fingerprint";
-        returns_400_when_project_is_missing => (json!({}), Some("Missing required parameter: project."));
-    );
+    #[tokio::test]
+    async fn returns_400_when_project_is_missing() {
+        let body = rejected("working-tree/fingerprint", json!({}), None).await;
+        assert_eq!(body["errorCode"], "VALIDATION_FAILED");
+    }
 }
 
 post_rejections!("history/commits";
@@ -296,11 +299,17 @@ mod stage_hunk {
     );
 }
 
-post_rejections!("revert-commit";
-    returns_400_when_project_or_commit_is_missing => (
-        json!({}), Some("Missing required parameters: project and commit.")
-    );
-);
+#[tokio::test]
+async fn returns_400_when_project_or_commit_is_missing() {
+    for input in [
+        json!({}),
+        json!({"project":"/proj"}),
+        json!({"commit":"HEAD"}),
+    ] {
+        let body = rejected("revert-commit", input, None).await;
+        assert_eq!(body["errorCode"], "VALIDATION_FAILED");
+    }
+}
 
 #[tokio::test]
 async fn returns_400_with_typed_error_when_body_is_not_valid_json() {

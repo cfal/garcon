@@ -14,6 +14,7 @@ use garcon_ledger::{
     fault_points::BLOCK_BLOB_READ,
     store::{InitializeViewInput, TranscriptLedgerStoreOptions},
 };
+use garcon_test_doubles::RecordingLogger;
 use serde::Deserialize;
 use std::path::{Path, PathBuf};
 use tokio::{sync::Notify, task::LocalSet};
@@ -199,28 +200,11 @@ impl Fixture {
     }
 }
 
-#[derive(Default)]
-struct IndexWarnings(RefCell<Vec<String>>);
-
-impl AgentLogger for IndexWarnings {
-    fn debug(&self, _: &str, _: Option<&indexmap::IndexMap<String, Opaque>>) {}
-    fn info(&self, _: &str, _: Option<&indexmap::IndexMap<String, Opaque>>) {}
-    fn warn(&self, message: &str, fields: Option<&indexmap::IndexMap<String, Opaque>>) {
-        if message == "Transcript search indexing job failed"
-            && let Some(code) = fields.and_then(|fields| fields.get("code"))
-            && let Some(code) = code.as_value().as_str()
-        {
-            self.0.borrow_mut().push(code.into());
-        }
-    }
-    fn error(&self, _: &str, _: Option<&indexmap::IndexMap<String, Opaque>>) {}
-}
-
 #[tokio::test]
 async fn a_transient_ledger_probe_logs_the_sqlite_code_without_fencing_search() {
     LocalSet::new()
         .run_until(async {
-            let logger = Rc::new(IndexWarnings::default());
+            let logger = Rc::new(RecordingLogger::default());
             let chat = "1111111111111123";
             let f = Fixture::with_logger(tempfile::tempdir().unwrap(), &[chat], logger.clone());
             seed(
@@ -243,7 +227,13 @@ async fn a_transient_ledger_probe_logs_the_sqlite_code_without_fencing_search() 
             tokio::time::timeout(CLOSE_TIMEOUT, resync.wait())
                 .await
                 .unwrap();
-            assert_eq!(logger.0.borrow().as_slice(), ["SQLITE_IOERR_READ"]);
+            let warnings = logger.warnings();
+            let codes: Vec<_> = warnings
+                .iter()
+                .filter(|(message, _)| message == "Transcript search indexing job failed")
+                .filter_map(|(_, fields)| fields["code"].as_str())
+                .collect();
+            assert_eq!(codes, ["SQLITE_IOERR_READ"]);
             assert!(!f.controller.admissions.borrow().fenced.contains_key(chat));
             f.controller.close(CLOSE_TIMEOUT).await.unwrap();
             f.store.close_for_test().await.unwrap();

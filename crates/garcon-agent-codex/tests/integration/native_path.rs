@@ -1,4 +1,4 @@
-use std::{cell::RefCell, future, path::Path};
+use std::{future, path::Path};
 
 use garcon_agent_codex::{
     app_server::runtime_support::NoopLogger, native_path::resolve_codex_native_path,
@@ -6,11 +6,9 @@ use garcon_agent_codex::{
 use garcon_base::errors::NamedError;
 use garcon_interface::{
     errors::{AgentIntegrationError, AgentIntegrationErrorCode as Code},
-    host::AgentLogger,
     resources::ExecutorResult,
 };
-use garcon_js::json::Opaque;
-use indexmap::IndexMap;
+use garcon_test_doubles::RecordingLogger;
 use serde_json::json;
 use tokio_util::sync::CancellationToken;
 
@@ -120,27 +118,13 @@ async fn propagates_non_missing_stored_path_failures_without_attempting_discover
     assert_eq!(details["reason"], "path-read-error");
 }
 
-#[derive(Default)]
-struct Warnings(RefCell<Vec<IndexMap<String, Opaque>>>);
-
-impl AgentLogger for Warnings {
-    fn debug(&self, _: &str, _: Option<&IndexMap<String, Opaque>>) {}
-    fn info(&self, _: &str, _: Option<&IndexMap<String, Opaque>>) {}
-    fn error(&self, _: &str, _: Option<&IndexMap<String, Opaque>>) {}
-    fn warn(&self, _: &str, fields: Option<&IndexMap<String, Opaque>>) {
-        if let Some(fields) = fields {
-            self.0.borrow_mut().push(fields.clone());
-        }
-    }
-}
-
 #[tokio::test]
 async fn rejects_mismatched_stored_and_discovered_transcripts() {
     let root = tempfile::tempdir().unwrap();
     let stored = write_rollout(root.path(), "other-thread").await;
     let discovered = write_rollout(root.path(), "another-thread").await;
     for (stored, source) in [(Some(stored.as_str()), "stored"), (None, "app-server")] {
-        let warnings = Warnings::default();
+        let warnings = RecordingLogger::default();
         let error = resolve_codex_native_path(
             Some(THREAD),
             stored,
@@ -152,7 +136,7 @@ async fn rejects_mismatched_stored_and_discovered_transcripts() {
         .unwrap_err();
         let error = error.downcast_ref::<AgentIntegrationError>().unwrap();
         assert_eq!(error.code, Code::TRANSCRIPT_UNAVAILABLE);
-        assert!(warnings.0.borrow().iter().any(|fields| {
+        assert!(warnings.warnings().iter().any(|(_, fields)| {
             fields.get("reason").and_then(|value| value.as_str()) == Some("thread-mismatch")
                 && fields
                     .get("resolutionSource")

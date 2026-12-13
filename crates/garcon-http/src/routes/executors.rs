@@ -4,7 +4,7 @@ use garcon_base::{domain_error::DomainError, http_body::fetch_header_value};
 use garcon_contract::{
     error_codes::ErrorCode,
     executors::{
-        CreateExecutorRequest, ExecutorConnection, ExecutorConnectionTarget, UpdateExecutorRequest,
+        CreateExecutorRequest, CreatedExecutor, ExecutorConnectionTarget, UpdateExecutorRequest,
     },
 };
 use garcon_remote_client::executor_manager::{ExecutorManager, ExecutorSnapshotWire};
@@ -82,13 +82,6 @@ pub struct ExecutorManagementRoutes {
 #[derive(Serialize)]
 struct ExecutorList {
     executors: Vec<ExecutorSnapshotWire>,
-}
-
-#[derive(Serialize)]
-struct CreatedExecutor {
-    id: String,
-    #[serde(flatten)]
-    connection: ExecutorConnection,
 }
 
 impl ExecutorManagementRoutes {

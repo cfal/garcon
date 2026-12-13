@@ -3,22 +3,11 @@ use std::{cell::RefCell, time::Duration};
 use futures::FutureExt;
 use garcon_chats::metadata_store::{MetadataIndexOptions, MetadataSnapshot, MetadataWriter};
 use garcon_ledger::store::TranscriptLedgerStore;
+use garcon_test_doubles::{LogLevel, RecordingLogger};
 use tokio::{sync::oneshot, task::LocalSet, time};
 
 use super::shutdown::flush_metadata_on_shutdown;
 use super::*;
-
-#[derive(Default)]
-struct Warnings(RefCell<Vec<String>>);
-
-impl Logger for Warnings {
-    fn debug(&self, _: &str) {}
-    fn info(&self, _: &str) {}
-    fn warn(&self, message: &str) {
-        self.0.borrow_mut().push(message.into());
-    }
-    fn error(&self, _: &str) {}
-}
 
 #[tokio::test]
 async fn awaits_each_disposal_and_continues_after_synchronous_and_asynchronous_failures() {
@@ -27,7 +16,7 @@ async fn awaits_each_disposal_and_continues_after_synchronous_and_asynchronous_f
     }
 
     let order = RefCell::new(Vec::new());
-    let logger = Warnings::default();
+    let logger = RecordingLogger::default();
     let mut error = None;
     let (release, ready) = oneshot::channel();
 
@@ -64,7 +53,7 @@ async fn awaits_each_disposal_and_continues_after_synchronous_and_asynchronous_f
     assert_eq!(*order.borrow(), ["search", "ledger", "registry"]);
     assert_eq!(error.unwrap().to_string(), "search close refused");
     assert_eq!(
-        *logger.0.borrow(),
+        logger.messages(LogLevel::Warn),
         [
             "server: shutdown cleanup error: search close refused",
             "server: shutdown cleanup error: ledger close refused",
@@ -75,7 +64,7 @@ async fn awaits_each_disposal_and_continues_after_synchronous_and_asynchronous_f
 #[tokio::test]
 async fn starts_recovery_draining_only_after_command_producers_settle() {
     let order = RefCell::new(Vec::new());
-    let logger = Warnings::default();
+    let logger = RecordingLogger::default();
     let mut error = None;
     let (release, ready) = oneshot::channel();
     {
@@ -161,7 +150,7 @@ async fn assert_metadata_close_budget(close_release_at: Option<Duration>) {
             let progress = Rc::new(ShutdownFlushProgress::new(
                 ShutdownFlushPhase::JoiningMetadataClose,
             ));
-            let logger = Warnings::default();
+            let logger = RecordingLogger::default();
             let mut flushes = Vec::new();
             let mut close_release = Some(close_release);
             let budget = Duration::from_secs(4);
@@ -204,7 +193,7 @@ async fn assert_metadata_close_budget(close_release_at: Option<Duration>) {
             write_release.send(()).unwrap();
             flushes.pop().unwrap().await.unwrap().unwrap();
 
-            let warnings = logger.0.borrow();
+            let warnings = logger.messages(LogLevel::Warn);
             assert_eq!(warnings.len(), 1);
             assert!(warnings[0].contains("store=metadata"));
             assert!(warnings[0].contains(&format!("phase=\"{phase}\"")));

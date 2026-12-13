@@ -62,11 +62,11 @@ use tokio_util::{sync::CancellationToken, task::TaskTracker};
 
 use crate::{
     config::FactoryConfig,
-    factory_env::build_factory_cli_env,
-    factory_model_id::{infer_factory_model_supports_images, is_factory_custom_model},
-    factory_models::FactoryModelCatalogService,
-    factory_text::{convert_factory_assistant_text, visible_factory_assistant_text},
+    env::build_factory_cli_env,
     history_loader::{find_factory_session_file_by_session_id, to_timestamp},
+    model_id::{infer_factory_model_supports_images, is_factory_custom_model},
+    models::FactoryModelCatalogService,
+    text::{convert_factory_assistant_text, visible_factory_assistant_text},
     tool_use_converter::convert_factory_tool_use,
 };
 

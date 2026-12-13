@@ -1,10 +1,7 @@
 use std::{cell::RefCell, rc::Rc};
 
 use async_trait::async_trait;
-use garcon_base::{
-    detached_failures::DetachedFailures,
-    log::{Logger, create_logger},
-};
+use garcon_base::{detached_failures::DetachedFailures, log::create_logger};
 use garcon_cases::{CaseError, replay, text};
 use garcon_chats::{
     registry_entry_codec::normalize_chat_registry_entry,
@@ -51,6 +48,7 @@ use garcon_interface::{
 use garcon_js::json::Opaque;
 use garcon_ledger::adoption::{TranscriptAdoptionRegistry, TranscriptSessionCache};
 use garcon_remote_client::directory::{AgentDirectory, ExecutionIntegrationDirectory};
+use garcon_test_doubles::{LogLevel, RecordingLogger};
 use serde_json::{Value, json};
 
 mod handoff;
@@ -436,18 +434,6 @@ impl RuntimeRouterLedger for IdleFacets {
     }
 }
 
-#[derive(Default)]
-struct Log(RefCell<Vec<String>>);
-
-impl Logger for Log {
-    fn debug(&self, _: &str) {}
-    fn info(&self, _: &str) {}
-    fn warn(&self, message: &str) {
-        self.0.borrow_mut().push(message.into());
-    }
-    fn error(&self, _: &str) {}
-}
-
 async fn describe_source_trace(scenario: &str) -> Value {
     let effects = Effects::default();
     let access = (scenario != "unsupported").then(|| {
@@ -460,7 +446,7 @@ async fn describe_source_trace(scenario: &str) -> Value {
         integration: (scenario != "missing").then(|| fixture_integration(None, access)),
         effects: effects.clone(),
     })));
-    let log = Rc::new(Log::default());
+    let log = Rc::new(RecordingLogger::default());
     let agent_registry = AgentRegistry::new(AgentRegistryOptions {
         runtime: AgentRuntimeRouterOptions {
             registry: Rc::new(IdleFacets),
@@ -494,7 +480,7 @@ async fn describe_source_trace(scenario: &str) -> Value {
     let source = agent_registry
         .describe_transcript_source(&session, "chat-1")
         .await;
-    let warnings = log.0.borrow();
+    let warnings = log.messages(LogLevel::Warn);
     for warning in warnings.iter() {
         assert!(warning.contains("TRANSCRIPT_SOURCE_DESCRIPTION_FAILED"));
         assert!(!warning.contains("synthetic source failure"));
