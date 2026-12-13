@@ -556,12 +556,9 @@ fn bundled_cli_path(
         return None;
     }
     #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        if metadata.permissions().mode() & 0o111 == 0 {
-            return None;
-        }
-    }
+    rustix::fs::access(&cli, rustix::fs::Access::EXEC_OK).ok()?;
+    #[cfg(unix)]
+    let inherited = inherited.or(Some(OsStr::new("/bin:/usr/bin")));
     let rest = inherited
         .into_iter()
         .flat_map(std::env::split_paths)
@@ -1484,7 +1481,20 @@ Footer prose names --no-tls.
         {
             use std::os::unix::fs::PermissionsExt;
             assert_eq!(bundled_cli_path(&executor, Some(inherited), None), None);
+            if !rustix::process::getuid().is_root() {
+                std::fs::set_permissions(&cli, std::fs::Permissions::from_mode(0o601)).unwrap();
+                assert_eq!(bundled_cli_path(&executor, Some(inherited), None), None);
+            }
             std::fs::set_permissions(&cli, std::fs::Permissions::from_mode(0o700)).unwrap();
+            assert_eq!(
+                bundled_cli_path(&executor, None, None).unwrap(),
+                std::env::join_paths([root.path(), Path::new("/bin"), Path::new("/usr/bin")])
+                    .unwrap()
+            );
+            assert_eq!(
+                bundled_cli_path(&executor, Some(OsStr::new("")), None).unwrap(),
+                std::env::join_paths([root.path(), Path::new("")]).unwrap()
+            );
         }
         assert_eq!(
             bundled_cli_path(&executor, Some(inherited), Some(OsStr::new("1"))),

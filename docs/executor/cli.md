@@ -396,7 +396,8 @@ Managed Local and standalone workers prefer the executable CLI beside the
 running executor by prepending its directory to the inherited search path at
 startup. Keep the process and captured child environments consistent. Leave
 `PATH` alone for executor-only installs or when `GARCON_CLI_USE_PATH=1`.
-This selects a binary, not a runtime or a grant.
+On Unix, prepending uses `/bin:/usr/bin` when `PATH` is unset, but preserves
+an explicitly empty path. This selects a binary, not a runtime or a grant.
 
 Construct the gateway beside `TerminalRuntime` in the worker's process scope. Prepare it before launching provider and PTY children. Replace only the active session binding inside `link.onSession`; replacing the link does not stop the private listener or rotate its local generation.
 
