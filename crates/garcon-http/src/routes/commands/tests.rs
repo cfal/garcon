@@ -2,7 +2,10 @@ use std::cell::RefCell;
 
 use garcon_base::{domain_error::DomainError, errors::abort_error};
 use garcon_chats::store::{ChatRegistryPatch, NewChatRegistryEntry};
-use garcon_contract::{chat_id::ChatId, error_codes::ErrorCode, preambles::ChatPreambleSelection};
+use garcon_contract::{
+    chat_id::ChatId, error_codes::ErrorCode, preambles::ChatPreambleSelection,
+    project_resolution::ProjectUnavailableReason,
+};
 use garcon_interface::errors::{
     AgentCallError, AgentDeliveryOutcome, executor_disconnect::ExecutorSessionLostError,
 };
@@ -266,7 +269,11 @@ async fn command_failure(registry: &Rc<ChatRegistry>, case: &CommandFailure) -> 
             }
         },
     );
-    let response = request(&routes, &format!("chatId={CHAT}"), CancellationToken::new()).await;
+    command_reply(&routes, &executors).await
+}
+
+async fn command_reply(routes: &RouteMap<Route>, executors: &RefCell<Vec<String>>) -> CommandReply {
+    let response = request(routes, &format!("chatId={CHAT}"), CancellationToken::new()).await;
     let RouteBody::Buffered(Some(body)) = response.body() else {
         panic!("expected JSON");
     };
@@ -323,4 +330,71 @@ fn command_failures_report_only_the_unexpected_one() {
         }
         registry.drain().await;
     });
+}
+
+struct UnavailableProjectCase {
+    reason: ProjectUnavailableReason,
+    status: StatusCode,
+    reply: &'static str,
+}
+
+fn unavailable_projects() -> [UnavailableProjectCase; 4] {
+    [
+        UnavailableProjectCase {
+            reason: ProjectUnavailableReason::NotFound,
+            status: StatusCode::NOT_FOUND,
+            reply: r#"{"success":false,"error":"Project path not found: /workspace/project","errorCode":"VALIDATION_FAILED","retryable":false}"#,
+        },
+        UnavailableProjectCase {
+            reason: ProjectUnavailableReason::OutsideBase,
+            status: StatusCode::FORBIDDEN,
+            reply: r#"{"success":false,"error":"Path is outside the allowed base directory","errorCode":"outside_project_base","retryable":false}"#,
+        },
+        UnavailableProjectCase {
+            reason: ProjectUnavailableReason::NotADirectory,
+            status: StatusCode::BAD_REQUEST,
+            reply: r#"{"success":false,"error":"Project path is not a directory: /workspace/project","errorCode":"PROJECT_PATH_NOT_DIRECTORY","retryable":false}"#,
+        },
+        UnavailableProjectCase {
+            reason: ProjectUnavailableReason::PermissionDenied,
+            status: StatusCode::FORBIDDEN,
+            reply: r#"{"success":false,"error":"Project folder cannot be accessed: /workspace/project","errorCode":"VALIDATION_FAILED","retryable":false}"#,
+        },
+    ]
+}
+
+#[tokio::test]
+async fn unavailable_projects_keep_their_reply_bytes_status_headers_and_executor() {
+    LocalSet::new()
+        .run_until(async {
+            let workspace = tempfile::tempdir().unwrap();
+            let registry = registry(workspace.path(), Some(REMOTE)).await;
+            for case in unavailable_projects() {
+                let executors = Rc::new(RefCell::new(Vec::new()));
+                let inspected = executors.clone();
+                let reason = case.reason;
+                let routes = commands_routes(
+                    registry.clone(),
+                    async move |_, executor, _| {
+                        inspected.borrow_mut().push(executor.to_owned());
+                        Ok(ProjectResolution::Unavailable { reason })
+                    },
+                    async |_, _, _| {
+                        panic!("command discovery must not run for an unavailable project")
+                    },
+                );
+                let reply = command_reply(&routes, &executors).await;
+                let body = &reply.body;
+                assert_eq!(reply.status, case.status, "{body}");
+                assert_eq!(reply.headers.len(), 1, "{:?}", reply.headers);
+                assert_eq!(
+                    reply.headers[http::header::CONTENT_TYPE],
+                    "application/json;charset=utf-8"
+                );
+                assert_eq!(*body, case.reply);
+                assert_eq!(reply.executors, [REMOTE]);
+            }
+            registry.drain().await;
+        })
+        .await;
 }
