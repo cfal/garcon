@@ -147,6 +147,7 @@ async fn explicit_retry_clears_only_its_failed_physical_close_fence() {
                     store
                         .ensure_open_pinned(&key)
                         .await
+                        .map_err(Box::<dyn std::error::Error>::from)
                         .err()
                         .expect("explicit close must preserve the read fence")
                         .is::<LedgerError>()
@@ -209,13 +210,14 @@ async fn a_partial_reset_rekeys_only_the_writers_proven_closed() {
             .unwrap_err();
         assert!(reported.is::<SqliteError>());
         assert_eq!(reported.to_string(), message);
-        assert_eq!(
-            stale_b
-                .await
-                .err()
-                .expect("the proven-closed healthy key must be retired")
-                .downcast_ref(),
-            Some(&Admission::Retired)
+        assert!(
+            matches!(
+                stale_b.await,
+                Err(WritablePinError::Acquire(PinAcquireError::Admission(
+                    Admission::Retired
+                )))
+            ),
+            "the proven-closed healthy key must be retired"
         );
         let fresh_b = store.capture_chat_key("b").unwrap();
         assert_ne!(fresh_b, b);
@@ -242,9 +244,10 @@ async fn a_partial_reset_rekeys_only_the_writers_proven_closed() {
         assert_eq!(store.current_rows("b").unwrap(), result);
         drop(pin);
         assert_eq!(store.capture_chat_key("a").unwrap(), a);
+        let fenced: Box<dyn std::error::Error> =
+            store.ensure_open_pinned(&a).await.err().unwrap().into();
         assert_eq!(
-            safe_fence_diagnostic(store.ensure_open_pinned(&a).await.err().unwrap().as_ref())
-                .cause_code,
+            safe_fence_diagnostic(fenced.as_ref()).cause_code,
             "SQLITE_BUSY"
         );
 
@@ -253,14 +256,14 @@ async fn a_partial_reset_rekeys_only_the_writers_proven_closed() {
         let entry = store.take_entry(&retry).unwrap().unwrap();
         let outcome = opener.close_off_loop(a.clone(), entry).outcome().await;
         store.finish_close(&retry, Some(outcome)).unwrap();
-        assert_eq!(
-            store
-                .ensure_open_pinned(&a)
-                .await
-                .err()
-                .expect("the failed key must be retired after the physical retry")
-                .downcast_ref(),
-            Some(&Admission::Retired)
+        assert!(
+            matches!(
+                store.ensure_open_pinned(&a).await,
+                Err(WritablePinError::Acquire(PinAcquireError::Admission(
+                    Admission::Retired
+                )))
+            ),
+            "the failed key must be retired after the physical retry"
         );
         let fresh_a = store.capture_chat_key("a").unwrap();
         assert_ne!(fresh_a, a);
@@ -278,15 +281,12 @@ async fn an_unlocalized_reset_failure_keeps_admission_sealed() {
             .finish_ledger_drain(reset, Err("global reset failure".into()))
             .unwrap_err();
         assert_eq!(error.to_string(), "global reset failure");
-        assert_eq!(
-            store
-                .ensure_open_pinned(&key)
-                .await
-                .err()
-                .unwrap()
-                .downcast_ref(),
-            Some(&Admission::CheckoutBusy)
-        );
+        assert!(matches!(
+            store.ensure_open_pinned(&key).await,
+            Err(WritablePinError::Acquire(PinAcquireError::Admission(
+                Admission::CheckoutBusy
+            )))
+        ));
     })
     .await;
 }
@@ -427,6 +427,7 @@ async fn a_lost_physical_close_neither_reopens_nor_allows_a_clean_store_drain() 
                 store
                     .ensure_open_pinned(&key)
                     .await
+                    .map_err(Box::<dyn std::error::Error>::from)
                     .err()
                     .unwrap()
                     .is::<LedgerError>()

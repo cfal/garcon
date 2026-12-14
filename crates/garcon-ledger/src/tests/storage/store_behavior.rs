@@ -15,7 +15,7 @@ use crate::{
     sqlite_operations::LedgerResult,
     store::{
         InitializeViewInput, LedgerKey, LedgerPin, LegacyLedgerUpgrade, TranscriptLedgerStore,
-        TranscriptLedgerStoreOptions,
+        TranscriptLedgerStoreOptions, WritablePinError,
     },
 };
 use futures::future::LocalBoxFuture;
@@ -695,7 +695,10 @@ async fn a_bun_created_legacy_ledger_stays_read_only_until_an_upgrade_rewrites_i
                 Some(view.clone())
             );
             drop(pin);
-            let refused = rust.ensure_open_pinned(&key).await.err().unwrap();
+            let Err(WritablePinError::LegacyUpgrade(refused)) = rust.ensure_open_pinned(&key).await
+            else {
+                panic!("a legacy ledger without an upgrade must refuse a writer as unupgraded");
+            };
             super::legacy_fixture::assert_legacy_ledger_unavailable(refused.as_ref());
             assert!(!dir.join(V4_LEDGER_FILENAME).exists());
             rust.close_for_test().await.unwrap();
