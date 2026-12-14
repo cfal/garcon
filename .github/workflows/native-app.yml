@@ -5,6 +5,8 @@ on:
     branches: [main]
     paths:
       - 'native/**'
+      - 'codemagic.yaml'
+      - 'docs/brand/garcon-fork-tail-carbon.svg'
       - 'rust-toolchain.toml'
       - 'web/static/icons/**'
       - 'web/src/lib/utils/clipboard.ts'
@@ -16,6 +18,8 @@ on:
   pull_request:
     paths:
       - 'native/**'
+      - 'codemagic.yaml'
+      - 'docs/brand/garcon-fork-tail-carbon.svg'
       - 'rust-toolchain.toml'
       - 'web/static/icons/**'
       - 'web/src/lib/utils/clipboard.ts'
@@ -272,3 +276,19 @@ jobs:
             native/artifacts/ios-*.png
             native/artifacts/ios-launch.log
           if-no-files-found: ignore
+
+  ios-device:
+    runs-on: xcode-27
+    timeout-minutes: 60
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.3
+      - uses: dtolnay/rust-toolchain@1.99.1
+      - run: bash native/scripts/ios-prepare.sh
+      - run: bun run --cwd native tauri ios build --ci --target aarch64 --no-sign --archive-only
+      - run: bun native/scripts/ios-app.js
+      - run: bun native/scripts/ios-device.ts
