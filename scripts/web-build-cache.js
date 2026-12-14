@@ -12,6 +12,8 @@ export const repoRoot = path.resolve(scriptsDir, '..');
 export const webBuildDir = path.join(repoRoot, 'web', 'build');
 export const webBuildMarker = path.join(webBuildDir, '.garcon-build-input-hash');
 const webBuildMarkerVersion = 2;
+const tarBlockBytes = 512;
+const tarEndBytes = 2 * tarBlockBytes;
 const webBuildEnvironmentPrefixes = ['PUBLIC_', 'VITE_'];
 const webBuildIgnoredInputPaths = new Set([
   path.join(repoRoot, 'web', 'src', 'lib', 'paraglide'),
@@ -109,15 +111,21 @@ export async function computeWebBuildHash(
   return hash.digest('hex');
 }
 
-async function collectBuildAssets(directory, buildDir, markerPath, assets, hardLinks) {
-  const entries = await fs.readdir(directory, { withFileTypes: true });
-  for (const entry of entries) {
-    const absolutePath = path.join(directory, entry.name);
-    if (entry.isDirectory()) {
-      await collectBuildAssets(absolutePath, buildDir, markerPath, assets, hardLinks);
-    } else if (!entry.isFile()) {
-      throw new Error(`Unsupported web asset: ${absolutePath}`);
-    } else if (absolutePath !== markerPath) {
+async function listBuildAssets(buildDir, markerPath) {
+  const assets = [];
+  const hardLinks = new Set();
+
+  async function collect(directory) {
+    const entries = await fs.readdir(directory, { withFileTypes: true });
+    for (const entry of entries) {
+      const absolutePath = path.join(directory, entry.name);
+      if (entry.isDirectory()) {
+        await collect(absolutePath);
+        continue;
+      }
+      if (!entry.isFile()) throw new Error(`Unsupported web asset: ${absolutePath}`);
+      if (absolutePath === markerPath) continue;
+
       const assetPath = path.relative(buildDir, absolutePath).split(path.sep).join('/');
       if (!isSafeAssetPath(assetPath)) throw new Error(`Unsafe web asset path: ${assetPath}`);
       const stat = await fs.stat(absolutePath, { bigint: true });
@@ -129,11 +137,8 @@ async function collectBuildAssets(directory, buildDir, markerPath, assets, hardL
       assets.push({ path: assetPath, size: Number(stat.size) });
     }
   }
-}
 
-async function listBuildAssets(buildDir, markerPath) {
-  const assets = [];
-  await collectBuildAssets(buildDir, buildDir, markerPath, assets, new Set());
+  await collect(buildDir);
   return assets.sort((left, right) => Buffer.compare(Buffer.from(left.path), Buffer.from(right.path)));
 }
 
@@ -141,7 +146,6 @@ function isSafeAssetPath(assetPath) {
   return typeof assetPath === 'string'
     && !assetPath.includes(':')
     && !assetPath.includes('\\')
-    && !path.posix.isAbsolute(assetPath)
     && assetPath.split('/').every((part) => part !== '' && part !== '.' && part !== '..');
 }
 
@@ -188,15 +192,28 @@ async function archiveHash(file) {
   return hash.digest('hex');
 }
 
+async function validateTarLayout(file, assets) {
+  let minimumSize = tarEndBytes;
+  for (const { size } of assets) {
+    const dataBlocks = Math.ceil(size / tarBlockBytes);
+    minimumSize += (1 + dataBlocks) * tarBlockBytes;
+  }
+  if (file.size < minimumSize || file.size % tarBlockBytes !== 0
+    || (await file.slice(file.size - tarEndBytes).bytes()).some((byte) => byte !== 0)) {
+    throw new Error('Incomplete web archive');
+  }
+}
+
 async function packWebAssets(buildDir, assets, temporary, tarCommand) {
-  const names = assets.map((asset) => asset.path);
-  const sizes = new Map(assets.map((asset) => [asset.path, asset.size]));
+  const sizes = new Map(assets.map(({ path, size }) => [path, size]));
+  const names = assets.map(({ path }) => path);
   for (const [name, limit] of [
     ['index.html', 1024 * 1024],
     ['site.webmanifest', 256 * 1024],
     ['service-worker.js', Infinity],
   ]) {
-    if (!sizes.get(name) || sizes.get(name) > limit) throw new Error(`Invalid web asset size: ${name}`);
+    const size = sizes.get(name);
+    if (!size || size > limit) throw new Error(`Invalid web asset size: ${name}`);
   }
   const output = path.relative(buildDir, temporary);
   const options = { cwd: buildDir, env: { ...process.env, TAR_OPTIONS: '', COPYFILE_DISABLE: '1' } };
@@ -204,20 +221,17 @@ async function packWebAssets(buildDir, assets, temporary, tarCommand) {
     ...options,
     input: Buffer.from(names.join('\0') + '\0'),
   });
-  const file = Bun.file(temporary);
-  const minimumSize = assets.reduce((size, asset) => size + 512 + Math.ceil(asset.size / 512) * 512, 1024);
-  if (file.size < minimumSize || file.size % 512 !== 0
-    || (await file.slice(file.size - 1024).bytes()).some((byte) => byte !== 0)) {
-    throw new Error('Incomplete web archive');
-  }
+  await validateTarLayout(Bun.file(temporary), assets);
   const listing = execFileSync(tarCommand, ['-tf', output], { ...options, encoding: 'utf8' });
   if (listing.replaceAll('\r\n', '\n') !== names.join('\n') + '\n') throw new Error('Unexpected web archive contents');
+
   const readText = (name) => {
+    const size = sizes.get(name);
     const bytes = execFileSync(tarCommand, ['-xOf', output, name], {
       ...options,
-      maxBuffer: sizes.get(name) + 1,
+      maxBuffer: size + 1,
     });
-    if (bytes.length !== sizes.get(name)) throw new Error(`Unexpected archived size: ${name}`);
+    if (bytes.length !== size) throw new Error(`Unexpected archived size: ${name}`);
     return new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes);
   };
   validateRuntimeShell(readText('index.html'), sizes);
@@ -249,7 +263,8 @@ export async function isWebBuildCurrent({
   const archive = webArchivePath(buildDir);
   if (!sourceStat) {
     const stat = await fs.stat(archive).catch(() => null);
-    return Boolean(stat?.isFile() && stat.size >= 1536 && stat.size % 512 === 0);
+    if (!stat?.isFile()) return false;
+    return stat.size >= tarBlockBytes + tarEndBytes && stat.size % tarBlockBytes === 0;
   }
   const marker = parseBuildMarker(markerContents);
   if (!marker || !await hasRecordedBuildAssets(buildDir, marker.assets)) return false;

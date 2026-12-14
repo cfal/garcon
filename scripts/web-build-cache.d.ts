@@ -1,18 +1,17 @@
-export interface WebBuildCheckOptions {
+interface WebBuildOptions {
   buildDir?: string;
   environment?: Record<string, string | undefined>;
   inputs?: readonly string[];
   markerPath?: string;
+}
+
+export interface WebBuildCheckOptions extends WebBuildOptions {
   sourcePath?: string;
 }
 
-export interface WebBuildPublishOptions {
-  buildDir?: string;
-  environment?: Record<string, string | undefined>;
+export interface WebBuildPublishOptions extends WebBuildOptions {
   hash?: string;
   tarCommand?: string;
-  inputs?: readonly string[];
-  markerPath?: string;
 }
 
 export const repoRoot: string;

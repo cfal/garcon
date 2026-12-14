@@ -44,7 +44,16 @@ async function createFixture() {
   await fs.writeFile(path.join(buildDir, '_app', 'app.js'), 'compiled');
   await fs.writeFile(path.join(buildDir, 'site.webmanifest'), '{}');
   await fs.writeFile(path.join(buildDir, 'service-worker.js'), 'worker');
-  return { root, archive: path.join(root, 'garcon-web.tar'), input, buildDir, lockfile, markerPath, patches };
+  return {
+    root, input, buildDir, lockfile, markerPath, patches,
+    archive: path.join(root, 'garcon-web.tar'),
+    inputs: [input],
+    sourcePath: input,
+  };
+}
+
+async function readPublication({ archive, markerPath }) {
+  return { archive: await fs.readFile(archive), marker: await fs.readFile(markerPath) };
 }
 
 describe('web build cache', () => {
@@ -54,7 +63,7 @@ describe('web build cache', () => {
       const { archive, buildDir, markerPath } = fixture;
       await fs.writeFile(markerPath, 'old');
       await fs.writeFile(path.join(buildDir, 'icon file.png'), Buffer.from([0, 255]));
-      await publishWebBuild({ ...fixture, inputs: [fixture.input], tarCommand });
+      await publishWebBuild({ ...fixture, tarCommand });
       const names = ['_app/app.js', 'icon file.png', 'index.html', 'service-worker.js', 'site.webmanifest'];
       const listing = execFileSync(tarCommand, ['-tf', archive], { encoding: 'utf8' });
       expect(listing.replaceAll('\r\n', '\n')).toBe(names.join('\n') + '\n');
@@ -66,29 +75,22 @@ describe('web build cache', () => {
 
   it('accepts a BOM and 3072 nested objects and preserves publication at 3073', async () => {
     const fixture = await createFixture();
-    const options = { ...fixture, inputs: [fixture.input], sourcePath: fixture.input };
     const file = path.join(fixture.buildDir, 'site.webmanifest');
     const manifest = (depth) => '\uFEFF' + '{"child":'.repeat(depth) + '0' + '}'.repeat(depth);
     await fs.writeFile(file, manifest(3072));
-    await publishWebBuild(options);
-    expect(await isWebBuildCurrent(options)).toBe(true);
-    const { archive } = fixture;
-    const previous = await fs.readFile(archive);
-    const marker = await fs.readFile(fixture.markerPath);
+    await publishWebBuild(fixture);
+    expect(await isWebBuildCurrent(fixture)).toBe(true);
+    const previous = await readPublication(fixture);
 
     await fs.writeFile(file, manifest(3073));
-    await expect(publishWebBuild(options)).rejects.toThrow('JSON recursion limit exceeded');
-    expect(await fs.readFile(archive)).toEqual(previous);
-    expect(await fs.readFile(fixture.markerPath)).toEqual(marker);
+    await expect(publishWebBuild(fixture)).rejects.toThrow('JSON recursion limit exceeded');
+    expect(await readPublication(fixture)).toEqual(previous);
   });
 
   it('preserves the published tar and marker when runtime assets are invalid', async () => {
     const fixture = await createFixture();
-    const options = { ...fixture, inputs: [fixture.input] };
-    await publishWebBuild(options);
-    const { archive } = fixture;
-    const previous = await fs.readFile(archive);
-    const marker = await fs.readFile(fixture.markerPath);
+    await publishWebBuild(fixture);
+    const previous = await readPublication(fixture);
     for (const [name, contents, error] of [
       ['index.html', '', 'Invalid web asset size'],
       ['index.html', shell.padEnd(1024 * 1024 + 1), 'Invalid web asset size'],
@@ -106,23 +108,20 @@ describe('web build cache', () => {
       const file = path.join(fixture.buildDir, name);
       const original = await fs.readFile(file);
       await fs.writeFile(file, contents);
-      await expect(publishWebBuild(options)).rejects.toThrow(error);
-      expect(await fs.readFile(archive)).toEqual(previous);
-      expect(await fs.readFile(fixture.markerPath)).toEqual(marker);
+      await expect(publishWebBuild(fixture)).rejects.toThrow(error);
+      expect(await readPublication(fixture)).toEqual(previous);
       await fs.writeFile(file, original);
     }
   });
 
   it.skipIf(process.platform === 'win32')('preserves publication for unsafe paths and duplicate hard links', async () => {
     const fixture = await createFixture();
-    const options = { ...fixture, inputs: [fixture.input] };
-    const { root, buildDir, archive, markerPath } = fixture;
+    const { root, buildDir } = fixture;
     const empty = path.join(root, 'empty');
     await fs.writeFile(empty, '');
     await fs.link(empty, path.join(buildDir, 'empty'));
-    await publishWebBuild(options);
-    const previous = await fs.readFile(archive);
-    const marker = await fs.readFile(markerPath);
+    await publishWebBuild(fixture);
+    const previous = await readPublication(fixture);
     for (const [name, error] of [
       ['bad:name', 'Unsafe web asset path'],
       ['bad\\name', 'Unsafe web asset path'],
@@ -131,9 +130,8 @@ describe('web build cache', () => {
       const file = path.join(buildDir, '_app', name);
       if (name === 'duplicate') await fs.link(empty, file);
       else await fs.writeFile(file, 'asset');
-      await expect(publishWebBuild(options)).rejects.toThrow(error);
-      expect(await fs.readFile(archive)).toEqual(previous);
-      expect(await fs.readFile(markerPath)).toEqual(marker);
+      await expect(publishWebBuild(fixture)).rejects.toThrow(error);
+      expect(await readPublication(fixture)).toEqual(previous);
       await fs.rm(file);
     }
   });
@@ -141,43 +139,38 @@ describe('web build cache', () => {
   it('removes the marker if the archive cannot be renamed', async () => {
     const fixture = await createFixture();
     await fs.mkdir(fixture.archive);
-    await expect(publishWebBuild({ ...fixture, inputs: [fixture.input] })).rejects.toThrow();
+    await expect(publishWebBuild(fixture)).rejects.toThrow();
     expect(await Bun.file(fixture.markerPath).exists()).toBe(false);
   });
 
   it('invalidates missing, truncated and same-size modified archives', async () => {
     const fixture = await createFixture();
-    const options = { ...fixture, inputs: [fixture.input], sourcePath: fixture.input };
-    await publishWebBuild(options);
+    await publishWebBuild(fixture);
     const { archive } = fixture;
     const bytes = await fs.readFile(archive);
     bytes[512] ^= 1;
     await fs.writeFile(archive, bytes);
-    expect(await isWebBuildCurrent(options)).toBe(false);
+    expect(await isWebBuildCurrent(fixture)).toBe(false);
     await fs.truncate(archive, 512);
-    expect(await isWebBuildCurrent(options)).toBe(false);
+    expect(await isWebBuildCurrent(fixture)).toBe(false);
     await fs.rm(archive);
-    expect(await isWebBuildCurrent(options)).toBe(false);
+    expect(await isWebBuildCurrent(fixture)).toBe(false);
   });
 
   it.skipIf(process.platform === 'win32')('preserves publication on failed or partial tar output and marker failure', async () => {
     const fixture = await createFixture();
-    const options = { ...fixture, inputs: [fixture.input] };
     const { root } = fixture;
     const tarCommand = path.join(root, 'partial-tar');
-    await publishWebBuild(options);
-    const { archive } = fixture;
-    const previous = await fs.readFile(archive);
-    const marker = await fs.readFile(fixture.markerPath);
+    await publishWebBuild(fixture);
+    const previous = await readPublication(fixture);
     await fs.writeFile(path.join(fixture.buildDir, 'index.html'), `${shell}<main>replacement</main>`);
     for (const status of [1, 0]) {
       await fs.writeFile(tarCommand, `#!/bin/sh\ncat > "$2"\nexit ${status}\n`, { mode: 0o755 });
-      await expect(publishWebBuild({ ...options, tarCommand })).rejects.toThrow();
-      expect(await fs.readFile(archive)).toEqual(previous);
-      expect(await fs.readFile(fixture.markerPath)).toEqual(marker);
+      await expect(publishWebBuild({ ...fixture, tarCommand })).rejects.toThrow();
+      expect(await readPublication(fixture)).toEqual(previous);
     }
-    await expect(publishWebBuild({ ...options, markerPath: fixture.patches })).rejects.toThrow();
-    expect(await fs.readFile(archive)).toEqual(previous);
+    await expect(publishWebBuild({ ...fixture, markerPath: fixture.patches })).rejects.toThrow();
+    expect(await fs.readFile(fixture.archive)).toEqual(previous.archive);
     expect((await fs.readdir(root)).filter((name) => name.endsWith('.tmp'))).toEqual([]);
   });
 
@@ -243,12 +236,7 @@ describe('web build cache', () => {
       PUBLIC_APP_NAME: 'Garcon',
     });
 
-    const options = {
-      ...fixture,
-      environment: production,
-      inputs: [fixture.input],
-      sourcePath: fixture.input,
-    };
+    const options = { ...fixture, environment: production };
     await publishWebBuild(options);
 
     expect(await isWebBuildCurrent(options)).toBe(true);
@@ -257,7 +245,7 @@ describe('web build cache', () => {
   it('invalidates when the root lockfile or a package patch changes', async () => {
     const fixture = await createFixture();
     const inputs = [fixture.input, fixture.lockfile, fixture.patches];
-    const options = { ...fixture, inputs, sourcePath: fixture.input };
+    const options = { ...fixture, inputs };
     await publishWebBuild(options);
 
     await fs.writeFile(fixture.lockfile, 'changed lockfile');
@@ -283,58 +271,54 @@ describe('web build cache', () => {
 
   it('invalidates the marker when an input changes or output is missing', async () => {
     const fixture = await createFixture();
-    const options = { ...fixture, inputs: [fixture.input], sourcePath: fixture.input };
-    await publishWebBuild(options);
-    expect(await isWebBuildCurrent(options)).toBe(true);
+    await publishWebBuild(fixture);
+    expect(await isWebBuildCurrent(fixture)).toBe(true);
 
     await fs.writeFile(path.join(fixture.input, 'app.ts'), 'changed');
-    expect(await isWebBuildCurrent(options)).toBe(false);
+    expect(await isWebBuildCurrent(fixture)).toBe(false);
 
-    await publishWebBuild(options);
+    await publishWebBuild(fixture);
     await fs.rm(path.join(fixture.buildDir, 'index.html'));
-    expect(await isWebBuildCurrent(options)).toBe(false);
+    expect(await isWebBuildCurrent(fixture)).toBe(false);
   });
 
   it('invalidates the marker when its content is corrupt or from another version', async () => {
     const fixture = await createFixture();
-    const options = { ...fixture, inputs: [fixture.input], sourcePath: fixture.input };
-    await publishWebBuild(options);
-    expect(await isWebBuildCurrent(options)).toBe(true);
+    await publishWebBuild(fixture);
+    expect(await isWebBuildCurrent(fixture)).toBe(true);
     const recorded = JSON.parse(await fs.readFile(fixture.markerPath, 'utf8'));
 
     await fs.writeFile(fixture.markerPath, '{not json');
-    expect(await isWebBuildCurrent(options)).toBe(false);
+    expect(await isWebBuildCurrent(fixture)).toBe(false);
 
     await fs.writeFile(
       fixture.markerPath,
       JSON.stringify({ ...recorded, version: recorded.version + 1 }),
     );
-    expect(await isWebBuildCurrent(options)).toBe(false);
+    expect(await isWebBuildCurrent(fixture)).toBe(false);
   });
 
   it('invalidates the marker when a recorded emitted asset is missing', async () => {
     const fixture = await createFixture();
-    const options = { ...fixture, inputs: [fixture.input], sourcePath: fixture.input };
-    await publishWebBuild(options);
+    await publishWebBuild(fixture);
 
     await fs.rm(path.join(fixture.buildDir, '_app', 'app.js'));
 
-    expect(await isWebBuildCurrent(options)).toBe(false);
+    expect(await isWebBuildCurrent(fixture)).toBe(false);
   });
 
   it('invalidates the marker when a recorded emitted asset is truncated', async () => {
     const fixture = await createFixture();
-    const options = { ...fixture, inputs: [fixture.input], sourcePath: fixture.input };
-    await publishWebBuild(options);
+    await publishWebBuild(fixture);
 
     await fs.writeFile(path.join(fixture.buildDir, '_app', 'app.js'), 'x');
 
-    expect(await isWebBuildCurrent(options)).toBe(false);
+    expect(await isWebBuildCurrent(fixture)).toBe(false);
   });
 
   it('uses the compiled client when a published package omits web sources', async () => {
     const fixture = await createFixture();
-    await publishWebBuild({ ...fixture, inputs: [fixture.input] });
+    await publishWebBuild(fixture);
     await fs.rm(fixture.buildDir, { recursive: true });
     expect(await isWebBuildCurrent({
       ...fixture,
@@ -345,12 +329,7 @@ describe('web build cache', () => {
   it('records the pre-build hash so concurrent source changes stay invalidated', async () => {
     const fixture = await createFixture();
     const environment = { NODE_ENV: 'production' };
-    const options = {
-      ...fixture,
-      environment,
-      inputs: [fixture.input],
-      sourcePath: fixture.input,
-    };
+    const options = { ...fixture, environment };
     const preBuildHash = await computeWebBuildHash(options.inputs, environment);
     await fs.writeFile(path.join(fixture.input, 'app.ts'), 'changed during build');
     await publishWebBuild({ ...options, hash: preBuildHash });
@@ -367,15 +346,14 @@ describe('web build cache', () => {
 
   it('asserts that the recorded build is current with actionable remediation', async () => {
     const fixture = await createFixture();
-    const options = { ...fixture, inputs: [fixture.input], sourcePath: fixture.input };
 
-    await expect(assertWebBuildCurrent(options)).rejects.toThrow('Run `bun run build`');
+    await expect(assertWebBuildCurrent(fixture)).rejects.toThrow('Run `bun run build`');
 
-    await publishWebBuild(options);
-    await expect(assertWebBuildCurrent(options)).resolves.toBeUndefined();
+    await publishWebBuild(fixture);
+    await expect(assertWebBuildCurrent(fixture)).resolves.toBeUndefined();
 
     await fs.writeFile(path.join(fixture.input, 'app.ts'), 'stale');
-    await expect(assertWebBuildCurrent(options)).rejects.toThrow(
+    await expect(assertWebBuildCurrent(fixture)).rejects.toThrow(
       'Do not use `bun run --cwd web build`',
     );
   });
