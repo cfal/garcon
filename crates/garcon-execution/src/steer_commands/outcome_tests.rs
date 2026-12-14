@@ -117,3 +117,48 @@ fn records_queued_steering_source_identity_and_delivery_outcome() {
         }),
     );
 }
+
+fn steer_ledger() -> Rc<CommandLedger> {
+    Rc::new(
+        CommandLedger::new(Default::default(), Rc::new(garcon_js::ManualClock::new(0))).unwrap(),
+    )
+}
+
+fn steer_input(chat: &str) -> LedgerAcceptInput {
+    let request = SteerCommandRequest {
+        client_request_id: "request".into(),
+        client_message_id: "message".into(),
+        chat_id: ChatId::parse_str(chat).unwrap(),
+        transcript_view_id: "view".into(),
+        content: "synthetic input".into(),
+        question_reply: None,
+        expected_agent_id: None,
+        expected_agent_ownership_epoch: None,
+        user_message_presentation: None,
+        when_turn_unavailable: None,
+    };
+    steer_acceptance(
+        &request,
+        &request.client_request_id,
+        &request.client_message_id,
+    )
+}
+
+#[tokio::test]
+async fn identical_steer_request_ids_in_different_chats_have_independent_receipts() {
+    let ledger = steer_ledger();
+    let first = steer_input("1700000000000001");
+    let second = steer_input("1700000000000002");
+    let (original, duplicate) = accepted_record(ledger.accept(&first).await.unwrap()).unwrap();
+    assert!(!duplicate);
+    assert!(ledger.observe(&second).await.unwrap().is_none());
+    let (other, duplicate) = accepted_record(ledger.accept(&second).await.unwrap()).unwrap();
+    assert!(!duplicate);
+    assert_ne!(original.key, other.key);
+    for (input, expected) in [(&first, original), (&second, other)] {
+        let (record, duplicate) = accepted_record(ledger.accept(input).await.unwrap()).unwrap();
+        assert!(duplicate);
+        assert_eq!(record, expected);
+        assert_eq!(accepted_command(&record).chat_id, input.chat_id);
+    }
+}
