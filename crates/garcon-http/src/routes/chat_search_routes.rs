@@ -22,7 +22,10 @@ use garcon_contract::{
     strict_json,
     workspace_reads::{CHAT_SEARCH_PAGE_PATH, SearchTranscriptsRequest},
 };
-use garcon_interface::{domain_error::DomainError, resources::ExecutorResult};
+use garcon_interface::{
+    domain_error::{DomainError, as_domain_error},
+    resources::ExecutorResult,
+};
 use garcon_link::cli_protocol::{CLI_ENVELOPE_BYTES, CLI_REPLY_BYTES};
 use http::{Method, StatusCode};
 use serde_json::Value;
@@ -192,8 +195,7 @@ impl ChatSearchRouteDeps {
         match result {
             Ok(response) => Ok(response),
             Err(error) => {
-                if error
-                    .downcast_ref::<DomainError>()
+                if as_domain_error(error.as_ref())
                     .is_some_and(|error| error.code == ErrorCode::SEARCH_TIMEOUT)
                     && let Some((elapsed, explicit, requested, admitted)) = admission
                 {
@@ -317,19 +319,19 @@ impl ChatSearchRouteDeps {
                     status: current_search_status(Some(index.as_ref())),
                 },
             )?),
-            Err(error) => route_failure(Box::new(error)),
+            Err(error) => rebuild_failure(error),
         }
     }
 }
 
 fn route_failure(error: Box<dyn Error>) -> RouteResult {
-    let failure = match error.downcast::<SearchRebuildError>() {
-        Ok(failure) => *failure,
-        Err(error) => return RouteError::reported(error).into_response(),
-    };
+    RouteError::reported(error).into_response()
+}
+
+fn rebuild_failure(failure: SearchRebuildError) -> RouteResult {
     match failure {
         SearchRebuildError::Settings { code, message } => rebuild_refusal(code, message),
-        SearchRebuildError::Other(error) => RouteError::reported(error).into_response(),
+        SearchRebuildError::Other(error) => route_failure(error),
     }
 }
 
