@@ -19,8 +19,8 @@ use super::{
     journal, pr_reviews, receipts,
     records::{
         AbandonRequest, AbandonedRun, Acknowledged, AddItemRequest, AddOperationRequest,
-        ArchiveRequest, ArchivedRun, AttemptOutcome, AttemptRecord, AttemptRef, BudgetExtended,
-        BudgetProbe, Checkpoint, CheckpointSource, ClaimOutcome, ClaimRequest, CloseIntakeRequest,
+        ArchiveRequest, ArchivedRun, AttemptRecord, AttemptRef, BudgetExtended, BudgetProbe,
+        Checkpoint, CheckpointSource, ClaimOutcome, ClaimRequest, CloseIntakeRequest,
         CommitOutcome, ConfirmLinkRequest, Cursor, DecideRequest, Decided, DefinitionSummary,
         DeleteDefinitionRequest, DeletedDefinition, ExtendBudgetRequest, IntakeClosed,
         JournalCommit, JournalPage, LinkedOperation, OpenedJournal, OperationAdded,
@@ -576,11 +576,7 @@ impl WorkflowJournal {
     }
 
     pub async fn settle(&self, request: SettleRequest) -> WorkflowResult<SettleOutcome> {
-        let settlement = match &request.outcome {
-            AttemptOutcome::Settled { settlement } => Some(settlement),
-            AttemptOutcome::Unknown { .. } => None,
-        };
-        let leases = self.retain(checkpoint_chats(settlement))?;
+        let leases = self.retain(checkpoint_chats(request.outcome.settlement()))?;
         self.write_retaining(Class::Lifecycle, leases, move |db, changes, now| {
             journal::settle(db, changes, &request, now)
         })

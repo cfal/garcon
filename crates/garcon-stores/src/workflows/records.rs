@@ -617,6 +617,15 @@ pub enum AttemptOutcome {
     Unknown { reason: String },
 }
 
+impl AttemptOutcome {
+    pub(super) fn settlement(&self) -> Option<&Settlement> {
+        match self {
+            Self::Settled { settlement } => Some(settlement),
+            Self::Unknown { .. } => None,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SettleRequest {

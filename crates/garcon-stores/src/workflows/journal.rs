@@ -42,7 +42,7 @@ use super::{
         SettleRequest, Settlement, SignalBatchRequest, SignalOutcome, SignalRequest, SignalSource,
         WorkspaceAttemptRef, WorkspaceClaimOutcome, WorkspaceSettlementRequest,
     },
-    runs::{OUTSTANDING_UNKNOWN, TOTAL_SCOPE, fence_pending, run_state},
+    runs::{OUTSTANDING_UNKNOWN, RunState, TOTAL_SCOPE, fence_pending, run_state},
     store::{
         Changes, Int, RESERVATION_COLUMNS, append_event, json_column, optional_json_column,
         optional_reservation, optional_uint, reservation, rows, uint,
@@ -892,14 +892,18 @@ pub(crate) fn settle_workspace(
         }
     }
     let settlement = workspace::settlement(&call, request)?;
-    let fenced = state.archived || state.status != RunStatus::Active;
+    let target = SettlementTarget {
+        key,
+        kind: operation.kind,
+        fenced: state.archived || state.status != RunStatus::Active,
+    };
     if request.result.has_uncertain_effect() {
         if status == AttemptStatus::Unknown {
             return Ok(SettleOutcome::AlreadySettled { status });
         }
         let reason = "The workspace effect is uncertain.";
         finish_attempt(db, key, AttemptStatus::Unknown, Some(reason), now)?;
-        let operation_status = if fenced {
+        let operation_status = if target.fenced {
             WorkflowOperationStatus::Stopped
         } else {
             WorkflowOperationStatus::Unknown
@@ -918,7 +922,7 @@ pub(crate) fn settle_workspace(
             },
             false,
         )?;
-        return if fenced {
+        return if target.fenced {
             Ok(SettleOutcome::RecordedLate)
         } else {
             Ok(SettleOutcome::Recorded {
@@ -928,12 +932,12 @@ pub(crate) fn settle_workspace(
         };
     }
     if status == AttemptStatus::Unknown {
-        return reconcile_settlement(db, changes, fenced, key, &settlement, now);
+        return reconcile_settlement(db, changes, target, &settlement, now);
     }
-    if fenced {
+    if target.fenced {
         return record_fenced_settlement(db, key, &AttemptOutcome::Settled { settlement }, now);
     }
-    record_settlement(db, changes, key, &settlement, false, now)
+    record_settlement(db, changes, target, &settlement, false, now)
 }
 
 fn attempt_reservation(
@@ -1006,27 +1010,64 @@ fn validate_start_agent_receipt(
     Ok(())
 }
 
+struct SettlementTarget<'a> {
+    key: (&'a str, &'a str, u32),
+    kind: WorkflowOperationKind,
+    fenced: bool,
+}
+
+fn settlement_target<'a>(
+    db: &Connection,
+    state: &RunState,
+    key: (&'a str, &'a str, u32),
+    settlement: Option<&Settlement>,
+) -> FaultResult<SettlementTarget<'a>> {
+    let kind = operation_state(db, key.0, key.1)?.kind;
+    if kind == WorkflowOperationKind::Workspace
+        && matches!(settlement, Some(Settlement::Succeeded { .. }))
+    {
+        return Err(invalid("Workspace success requires a typed settlement."));
+    }
+    if kind == WorkflowOperationKind::StartAgent
+        && let Some(settlement) = settlement
+    {
+        validate_start_agent_receipt(db, key, settlement)?;
+    }
+    let requires_active = matches!(
+        kind,
+        WorkflowOperationKind::Workspace | WorkflowOperationKind::StartAgent
+    );
+    let fenced = state.archived
+        || state.status == RunStatus::Abandoned
+        || (state.status == RunStatus::Failed && super::pr_reviews::is_pr_run(db, key.0)?)
+        || (requires_active && state.status != RunStatus::Active);
+    Ok(SettlementTarget { key, kind, fenced })
+}
+
 fn record_settlement(
     db: &Connection,
     changes: &mut Changes,
-    request: (&str, &str, u32),
+    target: SettlementTarget<'_>,
     settlement: &Settlement,
     reconciled: bool,
     now: &str,
 ) -> FaultResult<SettleOutcome> {
-    let (run_id, operation_id, number) = request;
-    let (status, operation, event, reason, capture) = match settlement {
+    let (run_id, operation_id, number) = target.key;
+    let (status, operation, event, reason, checkpoint_id) = match settlement {
         Settlement::Succeeded { result, checkpoint } => {
             validation::payload("result", result)?;
-            let kind = operation_state(db, run_id, operation_id)?.kind;
             let result = if matches!(
-                kind,
+                target.kind,
                 WorkflowOperationKind::Agent | WorkflowOperationKind::Fork
             ) {
-                agent_result(db, request, result, checkpoint.as_ref())?
+                agent_result(db, target.key, result, checkpoint.as_ref())?
             } else {
                 result.clone()
             };
+            let checkpoint_id = checkpoint
+                .as_ref()
+                .map(|capture| mint_checkpoint(db, changes, &target, capture))
+                .transpose()?;
             (
                 AttemptStatus::Succeeded,
                 WorkflowOperationStatus::Completed,
@@ -1034,13 +1075,11 @@ fn record_settlement(
                     operation_id: operation_id.to_owned(),
                     attempt: number,
                     result,
-                    checkpoint_id: checkpoint
-                        .as_ref()
-                        .map(|_| checkpoint_id(operation_id, number)),
+                    checkpoint_id: checkpoint_id.clone(),
                     reconciled,
                 },
                 None,
-                checkpoint.as_ref(),
+                checkpoint_id,
             )
         }
         Settlement::Failed { reason } => {
@@ -1059,18 +1098,7 @@ fn record_settlement(
             )
         }
     };
-    let checkpoint = match capture {
-        Some(capture) => Some(mint_checkpoint(
-            db,
-            changes,
-            run_id,
-            operation_id,
-            number,
-            capture,
-        )?),
-        None => None,
-    };
-    finish_attempt(db, (run_id, operation_id, number), status, reason, now)?;
+    finish_attempt(db, target.key, status, reason, now)?;
     set_operation_status(db, run_id, operation_id, operation)?;
     let (sequence, version) = append_event(db, run_id, now, Some(operation_id), &event, false)?;
     if status == AttemptStatus::Succeeded {
@@ -1081,21 +1109,19 @@ fn record_settlement(
     }
     Ok(SettleOutcome::Recorded {
         version,
-        checkpoint_id: checkpoint,
+        checkpoint_id,
     })
 }
 
 fn mint_checkpoint(
     db: &Connection,
     changes: &mut Changes,
-    run_id: &str,
-    operation_id: &str,
-    attempt: u32,
+    target: &SettlementTarget<'_>,
     capture: &CheckpointCapture,
 ) -> FaultResult<String> {
-    let kind = operation_state(db, run_id, operation_id)?.kind;
+    let (run_id, operation_id, attempt) = target.key;
     if !matches!(
-        kind,
+        target.kind,
         WorkflowOperationKind::Agent
             | WorkflowOperationKind::Fork
             | WorkflowOperationKind::Workspace
@@ -1162,34 +1188,13 @@ pub(crate) fn settle(
     if status != AttemptStatus::Claimed {
         return Ok(SettleOutcome::AlreadySettled { status });
     }
-    let kind = operation_state(db, key.0, key.1)?.kind;
-    let workspace = kind == WorkflowOperationKind::Workspace;
-    if workspace
-        && matches!(
-            request.outcome,
-            AttemptOutcome::Settled {
-                settlement: Settlement::Succeeded { .. }
-            }
-        )
-    {
-        return Err(invalid("Workspace success requires a typed settlement."));
-    }
-    if kind == WorkflowOperationKind::StartAgent
-        && let AttemptOutcome::Settled { settlement } = &request.outcome
-    {
-        validate_start_agent_receipt(db, key, settlement)?;
-    }
-    if state.archived
-        || state.status == RunStatus::Abandoned
-        || (state.status == RunStatus::Failed && super::pr_reviews::is_pr_run(db, key.0)?)
-        || ((workspace || kind == WorkflowOperationKind::StartAgent)
-            && state.status != RunStatus::Active)
-    {
+    let target = settlement_target(db, &state, key, request.outcome.settlement())?;
+    if target.fenced {
         return record_fenced_settlement(db, key, &request.outcome, now);
     }
     match &request.outcome {
         AttemptOutcome::Settled { settlement } => {
-            record_settlement(db, changes, key, settlement, false, now)
+            record_settlement(db, changes, target, settlement, false, now)
         }
         AttemptOutcome::Unknown { reason } => {
             validation::reason(reason)?;
@@ -1296,37 +1301,19 @@ pub(crate) fn reconcile(
         }
         status => return Ok(SettleOutcome::AlreadySettled { status }),
     }
-    let kind = operation_state(db, key.0, key.1)?.kind;
-    let workspace = kind == WorkflowOperationKind::Workspace;
-    if workspace && matches!(request.settlement, Settlement::Succeeded { .. }) {
-        return Err(invalid("Workspace success requires a typed settlement."));
-    }
-    if kind == WorkflowOperationKind::StartAgent {
-        validate_start_agent_receipt(db, key, &request.settlement)?;
-    }
-    reconcile_settlement(
-        db,
-        changes,
-        state.archived
-            || state.status == RunStatus::Abandoned
-            || (state.status == RunStatus::Failed && super::pr_reviews::is_pr_run(db, key.0)?)
-            || ((workspace || kind == WorkflowOperationKind::StartAgent)
-                && state.status != RunStatus::Active),
-        key,
-        &request.settlement,
-        now,
-    )
+    let target = settlement_target(db, &state, key, Some(&request.settlement))?;
+    reconcile_settlement(db, changes, target, &request.settlement, now)
 }
 
 fn reconcile_settlement(
     db: &Connection,
     changes: &mut Changes,
-    fenced: bool,
-    key: (&str, &str, u32),
+    target: SettlementTarget<'_>,
     settlement: &Settlement,
     now: &str,
 ) -> FaultResult<SettleOutcome> {
-    if fenced {
+    if target.fenced {
+        let key = target.key;
         let late = AttemptOutcome::Settled {
             settlement: settlement.clone(),
         };
@@ -1352,7 +1339,7 @@ fn reconcile_settlement(
         }
         return Ok(SettleOutcome::RecordedLate);
     }
-    record_settlement(db, changes, key, settlement, true, now)
+    record_settlement(db, changes, target, settlement, true, now)
 }
 
 pub(crate) fn retry(

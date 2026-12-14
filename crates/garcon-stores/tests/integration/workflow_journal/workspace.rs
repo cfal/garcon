@@ -244,6 +244,21 @@ fn workspace_read_claims_are_typed_and_do_not_create_native_reservations() {
         },
     };
     let version = harness.version();
+    let untyped = Settlement::Succeeded {
+        result: serde_json::to_value(answer(0).result).unwrap(),
+        checkpoint: None,
+    };
+    assert_eq!(
+        kind(harness.block(harness.journal.settle(SettleRequest {
+            run_id: RUN.into(),
+            operation_id: first.id.clone(),
+            attempt: 1,
+            outcome: AttemptOutcome::Settled {
+                settlement: untyped.clone(),
+            },
+        }))),
+        WorkflowStoreErrorKind::Invalid
+    );
     assert_eq!(
         kind(harness.block(harness.journal.settle_workspace(answer(1)))),
         WorkflowStoreErrorKind::Invalid
@@ -290,12 +305,36 @@ fn workspace_read_claims_are_typed_and_do_not_create_native_reservations() {
         .unwrap();
     assert_eq!(detail.outstanding.unknown_attempts, 1);
     assert_eq!(detail.summary.budget.launches_used, 0);
+    let version = harness.version();
+    assert_eq!(
+        kind(harness.block(harness.journal.reconcile(ReconcileRequest {
+            run_id: RUN.into(),
+            operation_id: last.id.clone(),
+            attempt: 1,
+            settlement: untyped,
+        }))),
+        WorkflowStoreErrorKind::Invalid
+    );
+    assert_eq!(harness.version(), version);
     let linked = harness
-        .block(harness.journal.operation(RUN.into(), last.id))
+        .block(harness.journal.operation(RUN.into(), last.id.clone()))
         .unwrap()
         .unwrap();
     assert!(linked.attempts[0].reservation.is_none());
     assert_eq!(linked.attempts[0].status, AttemptStatus::Unknown);
+    let recovered = WorkspaceSettlementRequest {
+        operation_id: last.id,
+        ..answer(0)
+    };
+    assert!(matches!(
+        harness
+            .block(harness.journal.settle_workspace(recovered))
+            .unwrap(),
+        SettleOutcome::Recorded {
+            checkpoint_id: None,
+            ..
+        }
+    ));
     harness.close();
 }
 
