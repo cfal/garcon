@@ -190,9 +190,6 @@ fn match_request(
             "Missing required parameters: project, file, mode, and selection.lineIndices."
         }
         StageHunk => "Missing required parameters: project, file, mode, and hunkIndex.",
-        GetReviewDocumentFileBodies => {
-            "Missing or invalid parameters: project, document, files, and purpose."
-        }
         GetComparisonSnapshot => "Missing or invalid comparison endpoints, project, or mode.",
         GetComparisonFreshness => "Missing or invalid comparison freshness identities or project.",
         _ => "Missing required parameter: project.",
@@ -242,7 +239,6 @@ fn match_request(
         GetHistoryCommits
         | GetCommitSnapshot
         | GetWorkbenchSnapshot
-        | GetReviewDocumentFileBodies
         | StageSelection
         | StageHunk
         | GetComparisonSnapshot

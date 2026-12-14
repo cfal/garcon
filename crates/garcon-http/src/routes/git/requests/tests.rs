@@ -74,6 +74,10 @@ fn base(method: GitMethod) -> Value {
             json!({"worktreePath":"../wt", "branch":"feature", "baseRef":"main", "detach":false})
         }
         RemoveWorktree => json!({"worktreePath":"../wt", "force":true}),
+        GetReviewDocumentFileBodies => json!({
+            "document":{"executorId":"local", "instanceId":"instance", "documentId":"document"},
+            "files":["a.txt"],"purpose":"visible"
+        }),
         StagePaths => json!({"paths":["a.txt","b.txt"], "mode":"unstage"}),
         CommitIndex => json!({"message":"Synthetic commit"}),
         Commit => json!({ "message": "Synthetic commit", "files": ["a.txt"] }),
@@ -193,7 +197,7 @@ fn generated(method: GitMethod) -> Vec<Value> {
 #[test]
 fn every_typed_method_reads_its_fully_populated_body() {
     let methods = typed_methods();
-    assert_eq!(methods.len(), 22);
+    assert_eq!(methods.len(), 23);
     for method in methods {
         let (executor, call) = typed(method, &base(method)).unwrap();
         assert_eq!(executor, "local");
@@ -481,6 +485,17 @@ fn recorded_expected_http_refusal(
             GitMethod::Checkout => !nonempty("ref") && !nonempty("branch"),
             GitMethod::CreateBranch => !nonempty("branch"),
             GitMethod::CreateWorktree | GitMethod::RemoveWorktree => !nonempty("worktreePath"),
+            GitMethod::GetReviewDocumentFileBodies => {
+                !is_git_document_ref(&body["document"])
+                    || !matches!(body["purpose"].as_str(), Some("visible" | "prefetch"))
+                    || body["files"].as_array().is_none_or(|files| {
+                        files.is_empty()
+                            || files.len() > GIT_REVIEW_DOCUMENT_LIMITS.max_body_batch_files
+                            || files
+                                .iter()
+                                .any(|file| file.as_str().is_none_or(str::is_empty))
+                    })
+            }
             GitMethod::StagePaths => {
                 !matches!(body["mode"].as_str(), Some("stage" | "unstage"))
                     || body["paths"].as_array().is_none_or(|paths| {
@@ -589,10 +604,10 @@ fn typed_git_bodies_match_the_recorded_worker_corpus_under_http_normalization() 
     }
     assert_eq!(
         (worker_accepted, worker_refused, normalized_acceptance),
-        (124, 600, 1)
+        (128, 635, 1)
     );
     println!(
-        "724 Git corpus rows: {worker_accepted} worker accepts, {worker_refused} worker refusals; {normalized_acceptance} edge normalization acceptance, {edge_validation} HTTP validation refusals"
+        "763 Git corpus rows: {worker_accepted} worker accepts, {worker_refused} worker refusals; {normalized_acceptance} edge normalization acceptance, {edge_validation} HTTP validation refusals"
     );
 }
 
@@ -680,6 +695,47 @@ async fn send(
     let reply = garcon_js::json::from_slice(reply).unwrap();
     let calls = calls.borrow().clone();
     (response.status(), reply, calls)
+}
+
+#[tokio::test]
+async fn review_files_preserve_document_scope_and_purpose_at_the_batch_limit() {
+    let document = json!({"executorId":REMOTE,"instanceId":"instance","documentId":"doc"});
+    let files: Vec<_> = (0..GIT_REVIEW_DOCUMENT_LIMITS.max_body_batch_files)
+        .map(|index| format!("file-{index}.txt"))
+        .collect();
+    for purpose in ["visible", "prefetch"] {
+        let body = json!({"project":"/repo","executorId":REMOTE,"document":document,"files":files,"purpose":purpose});
+        let (status, _, calls) = send("review-documents/files", "", body).await;
+        assert_eq!(status, StatusCode::OK);
+        let [(executor, GitRequests::GetReviewDocumentFileBodies(options))] = calls.as_slice()
+        else {
+            panic!("unexpected dispatch: {calls:?}");
+        };
+        assert_eq!(executor, REMOTE);
+        assert_eq!(
+            serde_json::to_value(options).unwrap(),
+            json!({
+                "projectPath":"/repo","document":document,"files":files,"purpose":purpose
+            })
+        );
+    }
+}
+
+#[tokio::test]
+async fn review_files_reject_unknown_document_keys_before_the_batch_limit() {
+    for count in [1, GIT_REVIEW_DOCUMENT_LIMITS.max_body_batch_files + 1] {
+        let mut body = base(GitMethod::GetReviewDocumentFileBodies);
+        body["document"]["extra"] = Value::Null;
+        body["files"] = json!(vec!["file"; count]);
+        let (status, reply, calls) = send("review-documents/files", "", body).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        assert_eq!(reply["errorCode"], "VALIDATION_FAILED");
+        assert_eq!(
+            reply["error"],
+            "Missing or invalid parameters: project, document, files, and purpose."
+        );
+        assert!(calls.is_empty());
+    }
 }
 
 #[tokio::test]
