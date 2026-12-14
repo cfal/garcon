@@ -72,7 +72,7 @@ once the order or boundary the test checks is no longer required.
 | garcon-agents-acp | `client.rs` `connect` | `shutdown_signals_a_child_mid_connect_and_confirms_its_exit` |
 | garcon-agents-acp | `agent_runtime/steering.rs` `AcpAgentRuntime::steer`, preparation (`await_microtask`) | `begins_preparing_a_steer_in_its_callers_step_and_runs_nothing_past_its_first_await` (garcon-agent-antigravity) |
 | garcon-agents-acp | `turn_prompts.rs` `with_steer_slot` (`await_microtask`) | `retains_the_steer_slot_until_an_already_settled_delivery_is_awaited` |
-| garcon-agent-antigravity | `antigravity_auth.rs` `refresh_listing`, after the models listing | `defers_listing_eviction_after_an_immediate_cli_refusal` |
+| garcon-agent-antigravity | `auth.rs` `refresh_listing`, after the models listing | `defers_listing_eviction_after_an_immediate_cli_refusal` |
 | garcon-agent-claude | `integration.rs` `ClaudeSingleQuery::run` | `cancelled_single_query_does_not_create_a_working_directory` |
 | garcon-agent-amp | `cli.rs`, steer delivery (both hops) | `keeps_a_ready_steering_preparation_from_continuing_in_the_callers_stack` |
 | garcon-agent-factory | `models.rs` `get_catalog` | `retries_catalog_discovery_after_a_missing_binary_fallback_expires` |

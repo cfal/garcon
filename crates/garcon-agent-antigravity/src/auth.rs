@@ -28,11 +28,11 @@ use tokio::{
 use tokio_util::sync::CancellationToken;
 
 use crate::{
-    antigravity_models::{
+    config::{AntigravityConfig, child_environment, classify_launch_error, integration_error},
+    models::{
         AntigravityCliResult, AntigravityModelsTimeout, MODELS_TIMEOUT, antigravity_cli_failure,
         run_antigravity_models,
     },
-    config::{AntigravityConfig, child_environment, classify_launch_error, integration_error},
 };
 
 const AUTHENTICATE_PROBE_TIMEOUT_MS: u64 = 10_000;
