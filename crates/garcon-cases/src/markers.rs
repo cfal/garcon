@@ -11,19 +11,6 @@ pub fn is_undefined(value: &Value) -> bool {
     kind(value) == Some("undefined")
 }
 
-pub fn holds_marker(value: &Value) -> bool {
-    match value {
-        Value::Array(items) => items.iter().any(holds_marker),
-        Value::Object(_) => {
-            kind(value).is_some()
-                || value
-                    .as_object()
-                    .is_some_and(|entries| entries.values().any(holds_marker))
-        }
-        _ => false,
-    }
-}
-
 pub fn marker(kind: &str, value: Value) -> Value {
     json!({ MARKER: kind, "value": value })
 }
@@ -155,8 +142,6 @@ mod tests {
         assert_eq!(kind(&json!({ "$": 5 })), None);
         assert!(is_undefined(&undefined()));
         assert!(!is_undefined(&Value::Null));
-        assert!(holds_marker(&json!({ "a": [1, { "b": undefined() }] })));
-        assert!(!holds_marker(&json!({ "a": [1, { "b": null }] })));
     }
 
     #[test]
