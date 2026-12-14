@@ -35,36 +35,8 @@ def backtrace(report, worker):
 
 
 source = Path("crates/garcon-eval-client/src/unix.rs")
-test = Path("crates/garcon-eval-client/tests/supervision.rs")
 original = source.read_text()
-fixture = test.read_text()
 cargo = ["cargo", "test", "--locked", "-p", "garcon-eval-client", "--test", "supervision"]
-start = original.index('fn restrict(parent: i32)')
-end = original.index('    std::thread::Builder', start)
-reordered = original[:start] + original[start:end].replace('fn restrict(parent: i32)', 'fn install_sandbox()') + '''    Ok(())
-}
-
-#[cfg(target_os = "macos")]
-fn restrict(parent: i32) -> io::Result<()> {
-''' + original[end:]
-reordered = reordered.replace('            if libc::setrlimit(', '''            #[cfg(target_os = "macos")]
-            if resource == libc::RLIMIT_AS {
-                install_sandbox()?;
-            }
-            if libc::setrlimit(''', 1)
-reordered = reordered.replace("let address_space = address_space_limit()?;", "let address_space = 0;")
-reordered = reordered.replace("if resource == libc::RLIMIT_AS {\n                install_sandbox()?;\n            }", """let max = if resource == libc::RLIMIT_AS {
-                install_sandbox()?;
-                address_space_limit()?
-            } else {
-                max
-            };""")
-assert reordered.index("install_sandbox()?;") < reordered.index("address_space_limit()?")
-short = fixture.replace('1..=100', '1..=12')
-a = short.index('        assert!(\n            output.status.success()')
-b = short.index('\n    }', a)
-short = short[:a] + '''        println!("START {} {} {:?}", attempt, output.status, String::from_utf8_lossy(&output.stderr));''' + short[b:]
-short = short.replace('            #[cfg(unix)]\n            check_worker_startup', '            #[cfg(unix)]\n            return check_worker_startup')
 
 
 def build():
@@ -103,25 +75,25 @@ def full(label):
     print(label, "failed", errors, "of 40", flush=True)
 
 
-full("baseline")
+def witness(label):
+    selector = "platform::tests::confinement_setup_precedes_the_workload_budget"
+    for i in range(5):
+        result = subprocess.run(cargo[:-2] + ["--lib", selector, "--", "--exact"],
+                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        (evidence / f"{label}-{i}.log").write_text(result.stdout)
+        print(label, i, result.returncode, result.stdout[-900:], flush=True)
+
+
 try:
-    test.write_text(short)
-    for budget in ["64 << 10", "8 << 20", "32 << 20", "64 << 20", "128 << 20"]:
-        for order, code in [("before", original), ("after", reordered)]:
-            folder = evidence / (order + "-" + budget.replace(" << ", "x"))
-            folder.mkdir()
-            source.write_text(code.replace(".checked_add(MEMORY_BUDGET)", f".checked_add({budget})"))
-            exe = build()
-            before = reports()
-            result = subprocess.run([exe], capture_output=True, text=True, timeout=90)
-            (folder / "output.log").write_text(result.stdout + result.stderr)
-            print(folder.name, result.stdout, result.stderr, flush=True)
-            assert result.returncode == 0 and result.stdout.count("START ") == 12
-            if result.stdout.count("exit status: 0") != 12:
-                collect(before, exe, folder)
-    test.write_text(fixture)
-    source.write_text(reordered)
-    full("remeasured")
+    early = original.replace("restrict(parent)?;\n            set_limit(libc::RLIMIT_AS, address_space_limit(budget)?)",
+                             "set_limit(libc::RLIMIT_AS, address_space_limit(budget)?)?;\n            restrict(parent)")
+    assert early != original
+    source.write_text(early)
+    witness("control")
+    source.write_text(original.replace("confine_with_budget(MEMORY_BUDGET)", "confine_with_budget(64 << 20)"))
+    full("small")
+    source.write_text(original)
+    witness("candidate")
+    full("normal")
 finally:
     source.write_text(original)
-    test.write_text(fixture)
