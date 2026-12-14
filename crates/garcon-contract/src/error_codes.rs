@@ -19,6 +19,7 @@ impl ErrorCode {
     pub const AUTH_STORAGE_UNAVAILABLE: ErrorCode = ErrorCode("AUTH_STORAGE_UNAVAILABLE");
     pub const VALIDATION_FAILED: ErrorCode = ErrorCode("VALIDATION_FAILED");
     pub const INTERNAL_ERROR: ErrorCode = ErrorCode("INTERNAL_ERROR");
+    pub const RATE_LIMITED: ErrorCode = ErrorCode("RATE_LIMITED");
     pub const SESSION_NOT_FOUND: ErrorCode = ErrorCode("SESSION_NOT_FOUND");
     pub const NATIVE_SESSION_NOT_FOUND: ErrorCode = ErrorCode("NATIVE_SESSION_NOT_FOUND");
     pub const NATIVE_SESSION_AMBIGUOUS: ErrorCode = ErrorCode("NATIVE_SESSION_AMBIGUOUS");
@@ -315,6 +316,7 @@ pub const ERROR_CODES: &[ErrorCode] = &[
     ErrorCode::AUTH_STORAGE_UNAVAILABLE,
     ErrorCode::VALIDATION_FAILED,
     ErrorCode::INTERNAL_ERROR,
+    ErrorCode::RATE_LIMITED,
     ErrorCode::SESSION_NOT_FOUND,
     ErrorCode::NATIVE_SESSION_NOT_FOUND,
     ErrorCode::NATIVE_SESSION_AMBIGUOUS,

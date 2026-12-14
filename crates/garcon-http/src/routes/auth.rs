@@ -286,13 +286,8 @@ fn route_failure(error: Box<dyn Error>) -> RouteError {
             error.to_string(),
             false,
         )
-    } else if let Some(error) = error.downcast_ref::<RateLimited>() {
-        RouteError::envelope(
-            StatusCode::TOO_MANY_REQUESTS,
-            "RATE_LIMITED",
-            error.to_string(),
-            true,
-        )
+    } else if let Some(limited) = error.downcast_ref::<RateLimited>() {
+        limited.refusal()
     } else {
         RouteError::reported(error)
     }

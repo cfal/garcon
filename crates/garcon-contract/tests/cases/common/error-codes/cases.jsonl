@@ -14,3 +14,4 @@
 {"id":"isErrorCode#13","fn":"isErrorCode","args":["ORDER_INVALID_INPUT"],"result":true,"origin":"test"}
 {"id":"isErrorCode#14","fn":"isErrorCode","args":["SHARE_NOT_FOUND"],"result":true,"origin":"test"}
 {"id":"isErrorCode#15","fn":"isErrorCode","args":["MODEL_SELECTION_ERROR"],"result":true,"origin":"test"}
+{"id":"isErrorCode#16","fn":"isErrorCode","args":["RATE_LIMITED"],"result":true,"origin":"test"}

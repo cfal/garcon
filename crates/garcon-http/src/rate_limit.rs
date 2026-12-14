@@ -7,12 +7,15 @@ use std::time::Duration;
 use garcon_base::http_body::fetch_header_value;
 use garcon_base::log::create_logger;
 use garcon_base::panic_containment::{contain_sync, test_fault};
+use garcon_contract::error_codes::ErrorCode;
 use garcon_js::clock::{Clock, SystemClock};
 use garcon_js::js::{is_safe_integer, trim};
-use http::{HeaderMap, HeaderName};
+use http::{HeaderMap, HeaderName, StatusCode};
 use indexmap::IndexMap;
 use tokio::task::AbortHandle;
 use tokio::time::{Instant, MissedTickBehavior, interval_at};
+
+use crate::route_error::RouteError;
 
 const SWEEP_INTERVAL: Duration = Duration::from_secs(120);
 
@@ -65,6 +68,17 @@ impl Default for RateLimits {
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]
 #[error("Too many requests. Please try again later.")]
 pub struct RateLimited;
+
+impl RateLimited {
+    pub(crate) fn refusal(&self) -> RouteError {
+        RouteError::envelope(
+            StatusCode::TOO_MANY_REQUESTS,
+            ErrorCode::RATE_LIMITED.as_str(),
+            self.to_string(),
+            true,
+        )
+    }
+}
 
 pub struct RateLimiter<C = SystemClock> {
     limits: RateLimits,
