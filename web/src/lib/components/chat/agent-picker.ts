@@ -1,3 +1,4 @@
+import { compareChatOrderNewestFirst } from '$shared/chat-order-sort';
 import type { ChatSessionRecord } from '$lib/chat/sessions/chat-session-types';
 import type {
 	SubagentManagementEntry,
@@ -7,6 +8,16 @@ import * as m from '$lib/paraglide/messages.js';
 
 export type AgentOption =
 	{ key: string; chat: ChatSessionRecord } | { key: string; subagent: SubagentManagementEntry };
+
+const byActivity = compareChatOrderNewestFirst('activity');
+const byCreation = compareChatOrderNewestFirst('created');
+
+export function sortDelegatedChats(chats: readonly ChatSessionRecord[]): ChatSessionRecord[] {
+	return chats.toSorted(
+		(left, right) =>
+			byActivity(left, right) || byCreation(left, right) || right.id.localeCompare(left.id),
+	);
+}
 
 export function agentSections(
 	chats: readonly ChatSessionRecord[],

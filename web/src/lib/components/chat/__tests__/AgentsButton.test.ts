@@ -12,6 +12,19 @@ vi.mock('$lib/context', () => ({
 }));
 afterEach(cleanup);
 
+async function openPicker(trigger: HTMLElement) {
+	await fireEvent.click(trigger);
+	return screen.findByRole('combobox', { name: 'Search agents' });
+}
+
+function addChats(chats: ReturnType<typeof chat>[]) {
+	sessions.byId = {
+		...sessions.byId,
+		...Object.fromEntries(chats.map((record) => [record.id, record])),
+	};
+	sessions.order = Object.keys(sessions.byId);
+}
+
 function setup(isMobile = false, subagents: SubagentManagementEntry[] = []) {
 	sessions = new ChatSessionsStore();
 	sessions.byId = {
@@ -40,8 +53,7 @@ it.each([false, true])(
 	async (mobile) => {
 		const { trigger, onSelect } = setup(mobile);
 		expect(trigger.textContent?.trim()).toBe('1');
-		await fireEvent.click(trigger);
-		const input = await screen.findByRole('combobox', { name: 'Search agents' });
+		const input = await openPicker(trigger);
 		await waitFor(() => expect(document.activeElement).toBe(input));
 		expect(screen.getAllByRole('option').map((row) => row.dataset.delegatedChatId)).toEqual([
 			'b',
@@ -62,8 +74,7 @@ it.each([false, true])(
 
 it('distinguishes no matches from no children and rejects stale selection', async () => {
 	const { trigger, onSelect } = setup();
-	await fireEvent.click(trigger);
-	const input = await screen.findByRole('combobox');
+	const input = await openPicker(trigger);
 	await fireEvent.input(input, { target: { value: 'nothing' } });
 	screen.getByText('No matching agents');
 	await fireEvent.input(input, { target: { value: 'alpha' } });
@@ -80,16 +91,13 @@ it.each([true, false])(
 	async (isMobile) => {
 		const { trigger, view, props } = setup(isMobile);
 		trigger.focus();
-		await fireEvent.click(trigger);
-		const input = await screen.findByRole('combobox');
+		const input = await openPicker(trigger);
 		await fireEvent.keyDown(input, { key: 'Escape' });
 		await waitFor(() => expect(document.activeElement).toBe(trigger));
-		await fireEvent.click(trigger);
-		await fireEvent.input(await screen.findByRole('combobox'), { target: { value: 'alpha' } });
+		await fireEvent.input(await openPicker(trigger), { target: { value: 'alpha' } });
 		await view.rerender({ ...props, parentChatId: 'a' });
 		await waitFor(() => expect(screen.queryByRole('combobox')).toBeNull());
-		await fireEvent.click(trigger);
-		expect(await screen.findByRole('combobox')).toHaveProperty('value', '');
+		expect(await openPicker(trigger)).toHaveProperty('value', '');
 		expect(screen.getByRole('option').dataset.delegatedChatId).toBe('c');
 	},
 );
@@ -97,8 +105,7 @@ it.each([true, false])(
 it('recovers after removal and searches the displayed title', async () => {
 	const { trigger } = setup();
 	sessions.patchChat('a', { title: '' });
-	await fireEvent.click(trigger);
-	const input = await screen.findByRole('combobox');
+	const input = await openPicker(trigger);
 	sessions.removeChat('b');
 	await waitFor(() =>
 		expect(screen.getByRole('option', { selected: true }).dataset.delegatedChatId).toBe('a'),
@@ -113,8 +120,7 @@ it('lets navigation move focus out of the mobile dialog', async () => {
 	document.body.append(composer);
 	try {
 		onSelect.mockImplementation(() => composer.focus());
-		await fireEvent.click(trigger);
-		const input = await screen.findByRole('combobox');
+		const input = await openPicker(trigger);
 		await waitFor(() => expect(document.activeElement).toBe(input));
 		await fireEvent.keyDown(input, { key: 'Enter' });
 		await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
@@ -134,13 +140,8 @@ it('keeps every match in activity order with creation and id ties', async () => 
 			createdAt: i === 1 ? '2026-03-01' : '2026-02-01',
 		}),
 	);
-	sessions.byId = {
-		...sessions.byId,
-		...Object.fromEntries(many.map((record) => [record.id, record])),
-	};
-	sessions.order = Object.keys(sessions.byId);
-	await fireEvent.click(trigger);
-	const input = await screen.findByRole('combobox');
+	addChats(many);
+	const input = await openPicker(trigger);
 	await fireEvent.input(input, { target: { value: 'match' } });
 	const rows = screen.getAllByRole('option').map((row) => row.dataset.delegatedChatId);
 	expect(rows).toHaveLength(30);
@@ -151,8 +152,7 @@ it('keeps every match in activity order with creation and id ties', async () => 
 it('keeps the replacement selected when a different child becomes most recent', async () => {
 	const { trigger, onSelect } = setup();
 	sessions.patchChat('d', { parentChatId: 'parent', lastActivityAt: '2026-01-15' });
-	await fireEvent.click(trigger);
-	const input = await screen.findByRole('combobox');
+	const input = await openPicker(trigger);
 	sessions.removeChat('b');
 	await waitFor(() =>
 		expect(screen.getByRole('option', { selected: true }).dataset.delegatedChatId).toBe('d'),
@@ -168,13 +168,8 @@ it('reveals the active child after its row moves from last to first', async () =
 	const extra = Array.from({ length: 38 }, (_, i) =>
 		chat(String(i), { parentChatId: 'parent', lastActivityAt: '2026-01-15' }),
 	);
-	sessions.byId = {
-		...sessions.byId,
-		...Object.fromEntries(extra.map((record) => [record.id, record])),
-	};
-	sessions.order = Object.keys(sessions.byId);
-	await fireEvent.click(trigger);
-	const input = await screen.findByRole('combobox');
+	addChats(extra);
+	const input = await openPicker(trigger);
 	const rows = screen.getAllByRole('option');
 	expect(rows).toHaveLength(40);
 	const last = rows[39];
@@ -191,8 +186,7 @@ it('reveals the active child after its row moves from last to first', async () =
 
 it('keeps the first live match selected when more results arrive', async () => {
 	const { trigger, onSelect } = setup();
-	await fireEvent.click(trigger);
-	const input = await screen.findByRole('combobox');
+	const input = await openPicker(trigger);
 	await fireEvent.input(input, { target: { value: 'live' } });
 	screen.getByText('No matching agents');
 	sessions.patchChat('a', { title: 'Live match' });
@@ -216,8 +210,7 @@ it.each([
 		document.body.append(external);
 		try {
 			trigger.focus();
-			await fireEvent.click(trigger);
-			const input = await screen.findByRole('combobox');
+			const input = await openPicker(trigger);
 			await waitFor(() => expect(document.activeElement).toBe(input));
 			const focus = vi.spyOn(trigger, 'focus');
 			const parentChatId = mobile === nextMobile ? 'a' : 'parent';
@@ -227,8 +220,7 @@ it.each([
 			await waitFor(() => expect(screen.queryByRole('combobox')).toBeNull());
 			expect(focus).not.toHaveBeenCalled();
 			expect(document.activeElement).toBe(external);
-			await fireEvent.click(screen.getByRole('button', { name: 'Agents' }));
-			const search = await screen.findByRole('combobox');
+			const search = await openPicker(screen.getByRole('button', { name: 'Agents' }));
 			expect(search.closest('[data-slot="dialog-content"]') !== null).toBe(nextMobile);
 		} finally {
 			external.remove();
@@ -265,8 +257,7 @@ it.each([false, true])(
 			trigger.title,
 		);
 		expect(trigger.textContent?.trim()).toBe('2');
-		await fireEvent.click(trigger);
-		const search = await screen.findByRole('combobox', { name: 'Search agents' });
+		const search = await openPicker(trigger);
 		screen.getByRole('group', { name: 'Delegated chats' });
 		screen.getByRole('group', { name: 'Subagents' });
 		expect(screen.getAllByRole('option')).toHaveLength(5);
@@ -290,8 +281,7 @@ it.each([false, true])(
 it('walks both sections, skips disabled jumps and retains a native selection with a matching chat id', async () => {
 	const unavailable = agent('missing', { anchorId: undefined, name: 'Unavailable' });
 	const { trigger, props, view, onSelect, onJumpToTool } = setup(false, [unavailable, agent('b')]);
-	await fireEvent.click(trigger);
-	const input = await screen.findByRole('combobox');
+	const input = await openPicker(trigger);
 	const disabled = screen.getByRole('option', { name: /Unavailable/ });
 	expect(disabled).toHaveProperty('disabled', true);
 	const chatId = input.getAttribute('aria-activedescendant');
@@ -325,8 +315,7 @@ it.each([false, true])(
 		expect(trigger.textContent?.trim()).toBe('');
 		expect(trigger.querySelector('svg')).not.toBeNull();
 		expect(trigger.hasAttribute('data-agents-active')).toBe(false);
-		await fireEvent.click(trigger);
-		const input = await screen.findByRole('combobox');
+		const input = await openPicker(trigger);
 		expect(screen.queryByText('Delegated chats')).toBeNull();
 		expect(input.hasAttribute('aria-activedescendant')).toBe(false);
 		await fireEvent.keyDown(input, { key: 'ArrowUp' });
@@ -350,8 +339,7 @@ it.each([false, true])(
 		const animations = vi.spyOn(trigger, 'getAnimations');
 		trigger.dispatchEvent(new Event('animationstart'));
 		expect(animations).toHaveBeenCalledOnce();
-		await fireEvent.click(trigger);
-		const search = await screen.findByRole('combobox');
+		const search = await openPicker(trigger);
 		await fireEvent.input(search, { target: { value: 'beta' } });
 		sessions.patchChat('b', { isProcessing: false });
 		await waitFor(() => expect(trigger.title).toBe('0 active · 2 total'));
@@ -369,8 +357,7 @@ it.each([false, true])(
 
 it('keeps a native row selected without scrolling it back on unrelated activity', async () => {
 	const { trigger, view, props } = setup(false, [agent('native')]);
-	await fireEvent.click(trigger);
-	const input = await screen.findByRole('combobox');
+	const input = await openPicker(trigger);
 	await fireEvent.keyDown(input, { key: 'ArrowUp' });
 	const row = screen.getByRole('option', { selected: true });
 	expect(row.dataset.subagentId).toBe('native');
@@ -408,8 +395,7 @@ it.each([false, true])(
 	'returns focus to Agents after Enter jumps to a native tool, mobile=%s',
 	async (mobile) => {
 		const { trigger, onJumpToTool } = setup(mobile, [agent('native')]);
-		await fireEvent.click(trigger);
-		const input = await screen.findByRole('combobox');
+		const input = await openPicker(trigger);
 		await fireEvent.keyDown(input, { key: 'ArrowUp' });
 		await fireEvent.keyDown(input, { key: 'Enter' });
 		expect(onJumpToTool).toHaveBeenCalledWith('tool-native');
@@ -426,8 +412,7 @@ it.each([false, true])(
 		document.body.append(external);
 		try {
 			onJumpToTool.mockImplementation(() => external.focus());
-			await fireEvent.click(trigger);
-			const input = await screen.findByRole('combobox');
+			const input = await openPicker(trigger);
 			await fireEvent.keyDown(input, { key: 'ArrowUp' });
 			const focus = vi.spyOn(trigger, 'focus');
 			await fireEvent.keyDown(input, { key: 'Enter' });

@@ -30,17 +30,17 @@
     },
     {
       "file": "web/src/lib/components/chat/AgentsButton.svelte",
-      "line": 173,
+      "line": 176,
       "text": "<h3 class=\"px-2 pt-2 pb-1 text-xs font-medium text-muted-foreground\">{section.label}</h3>"
     },
     {
       "file": "web/src/lib/components/chat/AgentsButton.svelte",
-      "line": 212,
+      "line": 215,
       "text": "<div class=\"truncate text-sm font-medium\" title={entry.name}>{entry.name}</div>"
     },
     {
       "file": "web/src/lib/components/chat/AgentsButton.svelte",
-      "line": 243,
+      "line": 246,
       "text": "class=\"inline-flex h-[26px] shrink-0 items-center justify-center gap-1 rounded-md border border-transparent px-1.5 text-xs leading-none tabular-nums hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring\""
     },
     {

@@ -1,9 +1,14 @@
 <script lang="ts">
 	import { tick } from 'svelte';
-	import { compareChatOrderNewestFirst } from '$shared/chat-order-sort';
 	import type { SubagentManagementEntry } from '$lib/chat/transcript/subagent-management';
 	import { attachProcessingPulse } from '$lib/chat/sessions/processing-pulse';
-	import { agentSections, canNavigate, statusTone, type AgentOption } from './agent-picker';
+	import {
+		agentSections,
+		canNavigate,
+		sortDelegatedChats,
+		statusTone,
+		type AgentOption,
+	} from './agent-picker';
 	import CornerDownLeft from '@lucide/svelte/icons/corner-down-left';
 	import Network from '@lucide/svelte/icons/network';
 	import { getChatSessions } from '$lib/context';
@@ -43,33 +48,25 @@
 	const counts = $derived(m.chat_agents_counts({ active: running, total }));
 	const open = $derived(total > 0 && owner?.id === parentChatId && owner.mobile === isMobile);
 	let query = $state('');
-	let selected = $state<string | null>(null);
+	let selectedKey = $state<string | null>(null);
 	let restoreFocus = false;
-	const byActivity = compareChatOrderNewestFirst('activity');
-	const byCreation = compareChatOrderNewestFirst('created');
-	const sorted = $derived(
-		open
-			? [...children].sort(
-					(a, b) => byActivity(a, b) || byCreation(a, b) || b.id.localeCompare(a.id),
-				)
-			: [],
-	);
-	const sections = $derived(open ? agentSections(sorted, subagents, query) : []);
+	const sortedChats = $derived(open ? sortDelegatedChats(children) : []);
+	const sections = $derived(open ? agentSections(sortedChats, subagents, query) : []);
 	const rows = $derived(sections.flatMap((section) => section.rows));
 	const choices = $derived(rows.filter(canNavigate));
-	const index = $derived(choices.findIndex((row) => row.key === selected));
-	const active = $derived(choices[index]);
+	const choiceIndex = $derived(choices.findIndex((row) => row.key === selectedKey));
+	const active = $derived(choices[choiceIndex]);
 	const activeId = $derived(active ? `${uid}-${active.key}` : undefined);
-	const position = $derived(active ? rows.indexOf(active) : -1);
+	const activeRowIndex = $derived(active ? rows.indexOf(active) : -1);
 
 	$effect.pre(() => {
-		if (index < 0) selected = choices[0]?.key ?? null;
+		if (choiceIndex < 0) selectedKey = choices[0]?.key ?? null;
 	});
 	$effect(() => {
 		if (owner && !open) close();
 	});
 	$effect(() => {
-		if (open && position >= 0 && activeId)
+		if (open && activeRowIndex >= 0 && activeId)
 			document.getElementById(activeId)?.scrollIntoView?.({ block: 'nearest' });
 	});
 
@@ -80,9 +77,13 @@
 
 	function changeOpen(next: boolean) {
 		restoreFocus = !next && open;
-		query = '';
 		owner = next ? { id: parentChatId, mobile: isMobile } : null;
-		selected = choices[0]?.key ?? null;
+		setQuery('');
+	}
+
+	function setQuery(value: string) {
+		query = value;
+		selectedKey = choices[0]?.key ?? null;
 	}
 
 	async function choose(row: AgentOption) {
@@ -98,19 +99,23 @@
 		if (source !== parentChatId || mobile !== isMobile) return;
 		if ('chat' in row) {
 			if (sessions.byId[row.chat.id]?.parentChatId === source) onSelect(row.chat.id);
-		} else if (
-			anchorId &&
-			subagents.some((entry) => entry.id === row.subagent.id && entry.anchorId === anchorId)
+			return;
+		}
+
+		if (!anchorId) return;
+		const stillAvailable = subagents.some(
+			(entry) => entry.id === row.subagent.id && entry.anchorId === anchorId,
+		);
+		if (!stillAvailable) return;
+
+		jumpToTool(anchorId);
+		if (
+			origin?.isConnected &&
+			origin === trigger &&
+			jumpToTool === onJumpToTool &&
+			(document.activeElement === document.body || document.activeElement === search)
 		) {
-			jumpToTool(anchorId);
-			if (
-				origin?.isConnected &&
-				origin === trigger &&
-				jumpToTool === onJumpToTool &&
-				(document.activeElement === document.body || document.activeElement === search)
-			) {
-				origin.focus({ preventScroll: true });
-			}
+			origin.focus({ preventScroll: true });
 		}
 	}
 
@@ -130,7 +135,7 @@
 			event.preventDefault();
 			if (!choices.length) return;
 			const step = event.key === 'ArrowDown' ? 1 : -1;
-			selected = choices[(index + step + choices.length) % choices.length].key;
+			selectedKey = choices[(choiceIndex + step + choices.length) % choices.length].key;
 		}
 	}
 
@@ -138,6 +143,7 @@
 		event.preventDefault();
 		input?.focus({ preventScroll: true });
 	}
+
 	function onCloseAutoFocus(event: Event) {
 		if (!restoreFocus) event.preventDefault();
 	}
@@ -147,10 +153,7 @@
 	<Input
 		bind:ref={input}
 		value={query}
-		oninput={(event) => {
-			query = event.currentTarget.value;
-			selected = choices[0]?.key ?? null;
-		}}
+		oninput={(event) => setQuery(event.currentTarget.value)}
 		onkeydown={keydown}
 		role="combobox"
 		aria-label={m.chat_agents_search()}
