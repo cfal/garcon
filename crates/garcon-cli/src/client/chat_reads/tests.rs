@@ -1,6 +1,7 @@
 use garcon_contract::{
     agent_turn_receipt::AgentTurnReceipt,
     chat_export_contracts::{TranscriptExportCategory, TranscriptExportFormat},
+    chat_snapshot::ChatSnapshotResponse,
     chat_view::{ChatHistoryResponse, ChatMessagesRequest, TranscriptReadPurpose},
 };
 use garcon_js::Number;
@@ -14,6 +15,73 @@ use crate::{
     },
     errors::{CliErrorPhase, CliExitCode},
 };
+
+#[test]
+fn snapshot_distinguishes_optional_executor_from_required_nullable_fields() {
+    let mut reply = snapshot(1, available_transcript());
+    reply["messageLimit"] = json!(1.0);
+    reply["chat"]["futureField"] = json!([1]);
+    let absent = ChatSnapshotResponse::decode(&reply).unwrap();
+    assert!(absent.chat.executor_id.is_absent());
+    reply["chat"]["executorId"] = Value::Null;
+    assert!(
+        ChatSnapshotResponse::decode(&reply)
+            .unwrap()
+            .chat
+            .executor_id
+            .is_null()
+    );
+    reply["chat"]["executorId"] = json!("local");
+    assert_eq!(
+        ChatSnapshotResponse::decode(&reply)
+            .unwrap()
+            .chat
+            .executor_id
+            .as_deref(),
+        Some("local")
+    );
+    for (path, key) in [
+        ("", "processingPhase"),
+        ("/chat", "activityStatus"),
+        ("/chat", "model"),
+        ("/chat", "apiProviderId"),
+        ("/chat", "modelEndpointId"),
+        ("/chat", "modelProtocol"),
+        ("/chat/activity", "createdAt"),
+        ("/chat/activity", "lastActivityAt"),
+        ("/transcript", "nextBeforeOrdinal"),
+    ] {
+        let mut missing = reply.clone();
+        missing
+            .pointer_mut(path)
+            .unwrap()
+            .as_object_mut()
+            .unwrap()
+            .remove(key)
+            .unwrap();
+        assert!(ChatSnapshotResponse::decode(&missing).is_err(), "{key}");
+    }
+}
+
+#[test]
+fn snapshot_rejects_invalid_nested_fields_and_mismatched_views() {
+    for (path, invalid) in [
+        ("/chat/executorId", json!("other")),
+        ("/chat/permissionMode", json!({"acceptEdits": null})),
+        ("/chat/tags", json!(["b", "a"])),
+        ("/chat/activity/lastActivityAt", json!("not-a-time")),
+        ("/processingPhase", json!(["running"])),
+        ("/messageLimit", json!(201)),
+        ("/transcript/transcriptViewId", json!("other")),
+        ("/transcript/lastOrdinal", json!(1.5)),
+        ("/transcript/nextBeforeOrdinal", json!(1)),
+    ] {
+        let mut reply = snapshot(1, available_transcript());
+        reply["chat"]["executorId"] = Value::Null;
+        *reply.pointer_mut(path).unwrap() = invalid;
+        assert!(ChatSnapshotResponse::decode(&reply).is_err(), "{path}");
+    }
+}
 
 #[tokio::test]
 async fn reads_a_snapshot_pinned_to_the_captured_instance() {
