@@ -616,12 +616,22 @@ async fn exclusive_backup_collision_does_not_delete_an_existing_file() {
     assert_eq!(fs::read(&backup).await.unwrap(), b"Existing backup");
 }
 
+async fn create_private_backup(path: &Path, source: &[u8]) {
+    let mut backup = private_file::async_file_options()
+        .write(true)
+        .create_new(true)
+        .open(path)
+        .await
+        .unwrap();
+    backup.write_all(source).await.unwrap();
+    backup.flush().await.unwrap();
+}
+
 #[cfg(target_os = "linux")]
 #[tokio::test]
 async fn backup_lookup_keeps_native_names_and_prefers_the_newest_matching_backup() {
     use std::ffi::OsStr;
     use std::os::unix::ffi::OsStrExt;
-    use std::os::unix::fs::PermissionsExt;
 
     let workspace = tempfile::tempdir().unwrap();
     let path = workspace.path().join(OsStr::from_bytes(b"state-\xff.json"));
@@ -638,10 +648,8 @@ async fn backup_lookup_keeps_native_names_and_prefers_the_newest_matching_backup
     let invalid_suffix = workspace
         .path()
         .join(OsStr::from_bytes(b"state-\xff.json.v3-backup-\xff"));
-    fs::write(&invalid_suffix, source).await.unwrap();
-    fs::set_permissions(&invalid_suffix, std::fs::Permissions::from_mode(0o600))
-        .await
-        .unwrap();
+    create_private_backup(&invalid_suffix, source).await;
+    assert_eq!(mode(&invalid_suffix).await, 0o600);
     assert_eq!(find_existing_backup(&path, source, 3).await.unwrap(), None);
 
     let older = backup_file(&path, b"different source", 3, CLAIM_TIME - 1, Uuid::nil())
@@ -669,14 +677,7 @@ async fn backup_lookup_prefers_utf16_order_over_utf8_byte_order() {
         .with_file_name("scheduled-prompts.json.v3-backup-\u{10000}");
     let source = b"synthetic source";
     for path in [&bmp, &supplementary] {
-        let mut backup = private_file::async_file_options()
-            .write(true)
-            .create_new(true)
-            .open(path)
-            .await
-            .unwrap();
-        backup.write_all(source).await.unwrap();
-        backup.flush().await.unwrap();
+        create_private_backup(path, source).await;
     }
     assert_eq!(
         find_existing_backup(&store.file_path, source, 3)
