@@ -9,13 +9,15 @@ use garcon_chats::{
 use garcon_contract::{
     chat_list::ChatOrderGroup,
     error_codes::ErrorCode,
+    strict_json,
+    trimmed_string::NonEmptyTrimmedString,
     workspace_reads::{CHAT_CATALOG_PATH, ListChatsRequest},
 };
 use garcon_interface::domain_error::DomainError;
-use garcon_js::{collation::Collation, trim};
+use garcon_js::collation::Collation;
 use garcon_link::cli_protocol::{CLI_ENVELOPE_BYTES, CLI_REPLY_BYTES};
 use http::{Method, StatusCode};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::{
@@ -145,26 +147,24 @@ impl ChatListRoutes {
     }
 
     fn set_last_selected(&self, body: &Value) -> RouteResult {
-        let selected = match body.get("chatId") {
-            Some(Value::Null) => None,
-            raw => {
-                let id = raw
-                    .and_then(Value::as_str)
-                    .map(trim)
-                    .filter(|id| !id.is_empty())
-                    .ok_or_else(|| DomainError::new_validation("chatId is required"))?;
-                if !self.registry.has_chat(id) {
-                    return Err(DomainError::new(
-                        ErrorCode::SESSION_NOT_FOUND,
-                        "Session not found",
-                        404,
-                        false,
-                    )
-                    .into());
-                }
-                Some(id)
-            }
-        };
+        #[derive(Deserialize)]
+        #[serde(rename_all = "camelCase")]
+        struct Selection {
+            #[serde(deserialize_with = "Deserialize::deserialize")]
+            chat_id: Option<NonEmptyTrimmedString>,
+        }
+        let input = strict_json::decode::<Selection>(body)
+            .map_err(|_| DomainError::new_validation("chatId is required"))?;
+        let selected = input.chat_id.as_deref();
+        if selected.is_some_and(|id| !self.registry.has_chat(id)) {
+            return Err(DomainError::new(
+                ErrorCode::SESSION_NOT_FOUND,
+                "Session not found",
+                404,
+                false,
+            )
+            .into());
+        }
         self.last_selected.set_last_selected_chat_id(selected);
         #[derive(Serialize)]
         #[serde(rename_all = "camelCase")]
@@ -573,17 +573,32 @@ mod tests {
         routes
             .set_last_selected(&json!({"chatId":format!(" {A}\t")}))
             .unwrap();
-        for invalid in [
-            json!({}),
-            json!({"chatId": false}),
-            json!({"chatId": "unknown"}),
+        for (invalid, status, code) in [
+            (json!({}), 400, ErrorCode::VALIDATION_FAILED),
+            (json!({"chatId": false}), 400, ErrorCode::VALIDATION_FAILED),
+            (json!({"chatId": "  "}), 400, ErrorCode::VALIDATION_FAILED),
+            (
+                json!({"chatId": "unknown"}),
+                404,
+                ErrorCode::SESSION_NOT_FOUND,
+            ),
         ] {
-            assert!(routes.set_last_selected(&invalid).is_err());
+            let error = routes.set_last_selected(&invalid).unwrap_err();
+            let error = garcon_interface::domain_error::as_domain_error(error.as_ref()).unwrap();
+            assert_eq!((error.status, error.code), (status, code));
             assert_eq!(
                 routes.last_selected.get_last_selected_chat_id().as_deref(),
                 Some(A)
             );
         }
+        let reply = routes
+            .set_last_selected(&json!({"chatId": null, "extra": true}))
+            .unwrap();
+        assert_eq!(
+            reply.body().as_deref(),
+            Some(br#"{"success":true,"lastSelectedChatId":null}"#.as_slice())
+        );
+        assert_eq!(routes.last_selected.get_last_selected_chat_id(), None);
         routes
             .last_selected
             .set_last_selected_chat_id(Some("removed"));
