@@ -2,7 +2,6 @@ use std::cell::{Cell, RefCell};
 use std::future::Future;
 use std::rc::Rc;
 
-use garcon_base::domain_error::DomainError;
 use garcon_base::event_loop::microtask_hop;
 use garcon_base::log::{Logger, ScopedLogger, create_logger};
 use garcon_contract::auth::{
@@ -10,6 +9,7 @@ use garcon_contract::auth::{
     parse_login_request, parse_register_request,
 };
 use garcon_contract::error_codes::ErrorCode;
+use garcon_interface::domain_error::DomainError;
 use garcon_js::{Clock, to_iso_string};
 use serde_json::Value;
 use tokio_util::sync::CancellationToken;

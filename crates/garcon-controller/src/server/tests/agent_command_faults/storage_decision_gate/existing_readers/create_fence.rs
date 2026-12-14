@@ -1,4 +1,4 @@
-use garcon_base::{domain_error::DomainError, interactive_deadline::interactive_deadline_at};
+use garcon_base::interactive_deadline::interactive_deadline_at;
 use garcon_chats::agent_start_controller::{
     AcceptedAgentStart, AgentStartCommands, AgentStartFailure, AgentStartRequest,
     AgentStartSnapshot,
@@ -11,6 +11,7 @@ use garcon_contract::{
 use garcon_execution::{
     command_ledger::command_ledger_key, start_commands::DelegatedStartCommands,
 };
+use garcon_interface::domain_error::DomainError;
 use tokio_util::task::TaskTracker;
 
 use super::{

@@ -1,13 +1,12 @@
 use std::{cell::Cell, rc::Rc};
 
-use garcon_base::domain_error::as_domain_error;
 use garcon_chats::store::ChatRegistry;
 use garcon_contract::{
     agent_integration::AgentDescriptor, error_codes::ErrorCode, executors::AgentExecutionTarget,
     scheduled_prompts::NewChatScheduledPromptTarget,
 };
 use garcon_execution::types::ExecutionOperationResult;
-use garcon_interface::integration::AgentIntegration;
+use garcon_interface::{domain_error::as_domain_error, integration::AgentIntegration};
 use garcon_js::SystemClock;
 use garcon_remote_client::directory::{AgentDirectory, ExecutionIntegrationDirectory};
 use garcon_stores::api_providers::{

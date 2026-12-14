@@ -1,7 +1,7 @@
 use std::rc::Rc;
 
 use futures::future::LocalBoxFuture;
-use garcon_base::{domain_error::DomainError, keyed_lock::LockAborted};
+use garcon_base::keyed_lock::LockAborted;
 use garcon_chats::{
     agent_ownership_journal_format::ResolvedAgentHandoffTarget,
     registry_contracts::ChatRegistryEntry,
@@ -16,7 +16,7 @@ use garcon_contract::{
     trimmed_string::NonEmptyTrimmedString,
 };
 use garcon_interface::{
-    execution::AgentSessionConfiguration, integration::AgentIntegration,
+    domain_error::DomainError, execution::AgentSessionConfiguration, integration::AgentIntegration,
     resources::ExecutorCallOptions,
 };
 use garcon_js::OptionalNullable;

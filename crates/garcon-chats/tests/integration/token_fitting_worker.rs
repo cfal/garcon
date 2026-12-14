@@ -6,7 +6,6 @@ use std::{
 };
 
 use garcon_base::{
-    domain_error::{DomainError, as_domain_error},
     errors::ErrorInput,
     http_error::json_error_from_unknown,
     keyed_lock::LockAborted,
@@ -17,6 +16,7 @@ use garcon_chats::token_fitting::{
     client::{TokenFitting, TokenFittingWorker},
 };
 use garcon_contract::{chat_types::parse_chat_messages, error_codes::ErrorCode};
+use garcon_interface::domain_error::{DomainError, as_domain_error};
 use garcon_js::json;
 use serde_json::Value;
 use sha2::{Digest, Sha256};

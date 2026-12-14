@@ -1,11 +1,11 @@
 use std::{collections::HashSet, error::Error, future::Future, rc::Rc};
 
 use garcon_base::{
-    domain_error::DomainError,
     keyed_lock::KeyedLock,
     log::{Logger, ScopedLogger, create_logger},
 };
 use garcon_contract::{error_codes::ErrorCode, queue_state::AutomaticQueuePauseKind};
+use garcon_interface::domain_error::DomainError;
 use garcon_js::clock::{Clock, to_iso_string};
 use serde::Serialize;
 

@@ -9,8 +9,8 @@ use std::{
 };
 
 use async_trait::async_trait;
+use garcon_base::json_file_store::JsonFileStore;
 use garcon_base::reference_retention::ReferenceLease;
-use garcon_base::{domain_error::as_domain_error, json_file_store::JsonFileStore};
 use garcon_chats::{
     agent_ownership_journal::{
         AgentOwnershipJournal, DecideHandoff, OwnershipAgent, OwnershipAgentDirectory,
@@ -35,6 +35,7 @@ use garcon_contract::{
     trimmed_string::NonEmptyTrimmedString,
 };
 use garcon_interface::{
+    domain_error::as_domain_error,
     native_history::{
         AgentHistoryImportRequest, AgentNativeSessionAccess, AgentNativeSessionReleaseReason,
         AgentNativeSessionReleaseRequest,

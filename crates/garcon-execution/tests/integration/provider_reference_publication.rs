@@ -1,7 +1,6 @@
 use std::{io, path::Path, rc::Rc, time::Duration};
 
 use garcon_base::{
-    domain_error::as_domain_error,
     json_file_store::testing::{fail_directory_sync, hold_rename},
     reference_retention::RetainReferences,
 };
@@ -29,6 +28,7 @@ use garcon_contract::{
     trimmed_string::NonEmptyTrimmedString,
 };
 use garcon_execution::types::ExecutionOperationResult as Result;
+use garcon_interface::domain_error::as_domain_error;
 use garcon_js::{OptionalNullable, SystemClock};
 use garcon_stores::{
     api_providers::store::{ApiProviderStore, CreateApiProviderInput, StoredApiProvider},

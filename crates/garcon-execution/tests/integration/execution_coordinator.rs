@@ -10,7 +10,6 @@ use std::{
 use async_trait::async_trait;
 use garcon_base::{
     detached_failures::DetachedFailures,
-    domain_error::DomainError,
     errors::error_metadata,
     keyed_lock::KeyedLock,
     log::create_logger,
@@ -63,6 +62,7 @@ use garcon_execution::{
     },
 };
 use garcon_interface::{
+    domain_error::DomainError,
     execution::AgentExecutionAdmission,
     resources::{AgentResourceRef, AgentResourceScope},
     services::{
@@ -2055,7 +2055,7 @@ async fn shutdown_refuses_steering_to_a_still_current_control_turn() {
                 .await
                 .unwrap_err();
             assert_eq!(
-                garcon_base::domain_error::as_domain_error(error.as_ref())
+                garcon_interface::domain_error::as_domain_error(error.as_ref())
                     .unwrap()
                     .code,
                 ErrorCode::SERVER_SHUTTING_DOWN,
@@ -2088,7 +2088,7 @@ async fn releases_hidden_control_ownership_when_project_or_run_options_are_unava
                     .unwrap_err();
                 if scenario == "project-unavailable" {
                     assert_eq!(
-                        garcon_base::domain_error::as_domain_error(error.as_ref())
+                        garcon_interface::domain_error::as_domain_error(error.as_ref())
                             .unwrap()
                             .code,
                         ErrorCode::PROJECT_UNAVAILABLE,
@@ -2587,7 +2587,7 @@ async fn blocks_hidden_control_delivery_while_chat_deletion_is_suppressing_execu
                 "Server control input is currently blocked"
             );
             assert_eq!(
-                garcon_base::domain_error::as_domain_error(error.as_ref())
+                garcon_interface::domain_error::as_domain_error(error.as_ref())
                     .unwrap()
                     .code,
                 ErrorCode::SESSION_BUSY

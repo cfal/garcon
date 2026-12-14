@@ -7,7 +7,6 @@ pub use page::{SharedPageOptions, create_shared_page_routes};
 use std::{borrow::Cow, error::Error, rc::Rc};
 
 use garcon_base::{
-    domain_error::{DomainError, as_domain_error},
     errors::{ErrorInput, js_string},
     event_loop::spawn_started,
 };
@@ -20,6 +19,7 @@ use garcon_contract::{
         SharedChatOrigin,
     },
 };
+use garcon_interface::domain_error::{DomainError, as_domain_error};
 use garcon_js::{
     clock::{Clock, to_iso_string},
     is_safe_integer,

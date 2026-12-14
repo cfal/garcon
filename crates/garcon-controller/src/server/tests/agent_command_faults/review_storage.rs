@@ -646,7 +646,7 @@ async fn review_shutdown_waits_for_settlement_before_releasing_the_workspace() {
             timeout(WAIT, stopped.cancelled()).await.unwrap();
             let unavailable = timeout(WAIT, queued).await.unwrap().unwrap_err();
             assert_eq!(
-                garcon_base::domain_error::as_domain_error(unavailable.as_ref())
+                garcon_interface::domain_error::as_domain_error(unavailable.as_ref())
                     .unwrap()
                     .status,
                 503,

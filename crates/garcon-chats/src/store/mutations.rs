@@ -1,6 +1,5 @@
 use std::{future::Future, rc::Rc};
 
-use garcon_base::domain_error::DomainError;
 use garcon_base::reference_retention::{ReferenceLease, RetainReferences};
 use garcon_contract::{
     agent_integration::AgentSettingsEnvelope,
@@ -14,7 +13,7 @@ use garcon_contract::{
     trimmed_string::NonEmptyTrimmedString,
     ws_events::ChatProjectPathUpdatedPayload,
 };
-use garcon_interface::transcript::AgentNativeSessionRef;
+use garcon_interface::{domain_error::DomainError, transcript::AgentNativeSessionRef};
 use garcon_js::{OptionalNullable, trim};
 use indexmap::IndexMap;
 use serde::Serialize;

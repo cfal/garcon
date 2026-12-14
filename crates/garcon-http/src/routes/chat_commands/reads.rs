@@ -1,6 +1,5 @@
 use std::{future::Future, rc::Rc};
 
-use garcon_base::domain_error::as_domain_error;
 use garcon_chats::store::{ChatRegistry, NativeSessionLookupResult};
 use garcon_contract::{
     agents::AgentId,
@@ -9,7 +8,9 @@ use garcon_contract::{
     native_session_lookup::{NativeSessionLookupResponse, parse_native_session_lookup_request},
     project_resolution::{ProjectResolution, ProjectUnavailableReason},
 };
-use garcon_interface::errors::executor_disconnect::as_agent_call_error;
+use garcon_interface::{
+    domain_error::as_domain_error, errors::executor_disconnect::as_agent_call_error,
+};
 use garcon_interface::{
     execution_runtime::{ExecutionProjectInspectRequest, ExecutionProjectInspectResponse},
     resources::{ExecutorCallOptions, ExecutorResult},

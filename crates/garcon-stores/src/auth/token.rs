@@ -3,9 +3,9 @@ use std::io;
 use std::rc::Rc;
 use std::sync::LazyLock;
 
-use garcon_base::domain_error::DomainError;
 use garcon_base::event_loop::microtask_hop;
 use garcon_contract::auth::{AuthTokenIdentity, parse_auth_token_identity};
+use garcon_interface::domain_error::DomainError;
 use garcon_js::{Clock, Number, is_safe_integer, json::as_number, utf16};
 use jsonwebtoken::{Algorithm, DecodingKey, EncodingKey, Header, Validation, decode, encode};
 use regex::Regex;

@@ -2,10 +2,10 @@ use std::cell::RefCell;
 use std::error::Error;
 use std::path::{Path, PathBuf};
 
-use garcon_base::domain_error::DomainError;
 use garcon_base::json_file_store::{FileAccess, JsonFileStore, JsonWriteOptions};
 use garcon_base::keyed_lock::KeyedLock;
 use garcon_contract::browser::BrowserAgentPolicy;
+use garcon_interface::domain_error::DomainError;
 use garcon_js::json::Opaque;
 use serde::{Deserialize, Serialize};
 

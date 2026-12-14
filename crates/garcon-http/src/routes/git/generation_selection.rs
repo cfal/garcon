@@ -1,4 +1,3 @@
-use garcon_base::domain_error::DomainError;
 use garcon_contract::{
     agents::is_agent_id,
     api_providers::is_api_provider_id,
@@ -6,6 +5,7 @@ use garcon_contract::{
     executors::{LOCAL_EXECUTOR_ID, parse_executor_id},
 };
 use garcon_execution::generation_effective::EffectiveGenerationConfig;
+use garcon_interface::domain_error::DomainError;
 use serde_json::{Map, Value};
 
 use super::request_fields::GitInputError;

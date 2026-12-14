@@ -1,5 +1,5 @@
-use garcon_base::domain_error::DomainError;
 use garcon_contract::browser::{BrowserEvent, BrowserFrame};
+use garcon_interface::domain_error::DomainError;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 

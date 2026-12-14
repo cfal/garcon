@@ -1,7 +1,6 @@
 use std::{cell::Cell, collections::HashSet, path::Path, time::Duration};
 
 use garcon_base::{
-    domain_error::as_domain_error,
     interactive_deadline::{
         INTERACTIVE_EXECUTOR_WAIT_MS, SENT_READ_GRACE_MS, interactive_deadline,
     },
@@ -53,6 +52,7 @@ use garcon_execution::{
     types::{DirectInputPreparationContext, ExecutionOperationResult},
 };
 use garcon_interface::{
+    domain_error::as_domain_error,
     producer::{AgentProducedRow, AgentProducerEvent},
     services::{AgentEndpoints, AgentLiteralExecution},
 };

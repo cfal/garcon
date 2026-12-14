@@ -1,12 +1,12 @@
 use std::{future::poll_fn, task::Poll};
 
-use garcon_base::{domain_error::DomainError, ticket_error::ticket_error_policy};
 use garcon_contract::{
     error_codes::ERROR_CODES,
     ticket_commands::{parse_markup_ticket_mutation_payload, parse_ticket_mutation_payload},
     ticket_responses::parse_ticket_page,
     tickets::{TICKET_LIMITS, TicketErrorCode, TicketSource},
 };
+use garcon_interface::{domain_error::DomainError, ticket_error::ticket_error_policy};
 use garcon_stores::tickets::contracts::markup_ticket_context;
 
 use crate::route_error::RouteError;

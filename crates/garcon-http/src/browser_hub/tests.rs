@@ -59,7 +59,7 @@ impl ExecutionBrowserService for FakeBrowser {
     ) -> ExecutorResult<BrowserList> {
         self.subscriptions.set(self.subscriptions.get() + 1);
         if self.busy.replace(false) {
-            return Err(garcon_base::domain_error::DomainError::new(
+            return Err(garcon_interface::domain_error::DomainError::new(
                 garcon_contract::error_codes::ErrorCode::EXECUTOR_BUSY,
                 "busy",
                 503,

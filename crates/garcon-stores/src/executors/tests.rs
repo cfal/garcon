@@ -1,7 +1,8 @@
 use std::error::Error;
 
-use garcon_base::{domain_error::as_domain_error, json_file_store::ReadJsonStateError};
+use garcon_base::json_file_store::ReadJsonStateError;
 use garcon_contract::error_codes::ErrorCode;
+use garcon_interface::domain_error::as_domain_error;
 use serde_json::{Value, json};
 use tokio::task::LocalSet;
 

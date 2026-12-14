@@ -1,11 +1,10 @@
 use std::io;
 
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
-use garcon_base::domain_error::DomainError;
 use garcon_base::file_stat;
 use garcon_contract::error_codes::ErrorCode;
 use garcon_contract::file_contracts::{FileRevision, MAX_FILE_VIEW_BYTES};
-use garcon_interface::resources::ExecutorResult;
+use garcon_interface::{domain_error::DomainError, resources::ExecutorResult};
 use sha2::{Digest, Sha256};
 use tokio::fs::{File, OpenOptions};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -285,7 +284,7 @@ pub(crate) async fn stat_path(path: &str) -> io::Result<FileStat> {
 
 #[cfg(test)]
 mod tests {
-    use garcon_base::domain_error::as_domain_error;
+    use garcon_interface::domain_error::as_domain_error;
 
     use super::*;
 

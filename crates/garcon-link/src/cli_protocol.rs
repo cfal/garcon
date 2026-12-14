@@ -1,7 +1,7 @@
-use garcon_base::domain_error::DomainError;
 use garcon_contract::api_providers::is_api_provider_id;
 use garcon_contract::error_codes::ErrorCode;
 use garcon_contract::executors::{is_executor_id, is_remote_executor_id};
+use garcon_interface::domain_error::DomainError;
 use garcon_js::json::{Opaque, as_number, is_truthy, stringify};
 use garcon_js::{sort_object_keys, utf16};
 use indexmap::IndexMap;

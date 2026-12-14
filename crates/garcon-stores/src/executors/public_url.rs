@@ -1,4 +1,4 @@
-use garcon_base::domain_error::DomainError;
+use garcon_interface::domain_error::DomainError;
 use garcon_js::{encode_uri_component, trim};
 use url::{Position, Url};
 

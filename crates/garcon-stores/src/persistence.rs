@@ -1,7 +1,8 @@
 use std::{error::Error, future::Future, rc::Rc};
 
-use garcon_base::{domain_error::DomainError, event_loop::spawn_started, keyed_lock::KeyedLock};
+use garcon_base::{event_loop::spawn_started, keyed_lock::KeyedLock};
 use garcon_contract::error_codes::ErrorCode;
+use garcon_interface::domain_error::DomainError;
 use tokio::{
     sync::{Mutex, MutexGuard},
     task::{JoinError, JoinHandle},

@@ -2,7 +2,6 @@ use std::{error::Error, future::Future, rc::Rc};
 
 use async_trait::async_trait;
 use garcon_base::{
-    domain_error::DomainError,
     errors::{DiagnosticError, ErrorMetadata},
     log::{Logger, ScopedLogger, create_logger},
     panic_containment::{contain_future, contain_sync, defer, spawn_started_contained, test_fault},
@@ -13,7 +12,7 @@ use garcon_contract::{
     queue_state::AutomaticQueuePauseKind,
     user_message_presentation::UserMessagePresentation,
 };
-use garcon_interface::execution::AgentExecutionAdmission;
+use garcon_interface::{domain_error::DomainError, execution::AgentExecutionAdmission};
 
 use crate::{
     chat_execution_control_operations::{

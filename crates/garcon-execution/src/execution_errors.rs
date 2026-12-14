@@ -1,7 +1,7 @@
 use std::error::Error;
 
-use garcon_base::domain_error::{DomainError, as_domain_error};
 use garcon_contract::error_codes::ErrorCode;
+use garcon_interface::domain_error::{DomainError, as_domain_error};
 
 use crate::{
     queue_steer_error::QueueEntrySteerError,

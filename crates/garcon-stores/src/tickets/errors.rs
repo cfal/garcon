@@ -1,9 +1,9 @@
-use garcon_base::ticket_error::TicketDomainError;
 use garcon_contract::{
     error_codes::ErrorCode,
     ticket_validation::MAX_SAFE_TICKET_INTEGER,
     tickets::{Ticket, TicketComment, TicketErrorCode},
 };
+use garcon_interface::ticket_error::TicketDomainError;
 
 use crate::error::{StoreError, StoreResult};
 

@@ -10,10 +10,7 @@ pub use stop::StopCommandResponse;
 
 use std::{error::Error, rc::Rc};
 
-use garcon_base::{
-    domain_error::{DomainError, as_domain_error},
-    errors::{DiagnosticError, ErrorMetadata},
-};
+use garcon_base::errors::{DiagnosticError, ErrorMetadata};
 use garcon_chats::{
     chat_tag_mutation_service::ChatTagMutationService, registry_contracts::ChatRegistryEntry,
 };
@@ -32,6 +29,7 @@ use garcon_contract::{
     execution_defaults::{is_permission_mode_supported, is_thinking_mode_supported},
     user_message_presentation::UserMessagePresentation,
 };
+use garcon_interface::domain_error::{DomainError, as_domain_error};
 use garcon_js::{OptionalNullable, json::Opaque};
 use garcon_ledger::store::TranscriptLedgerStore;
 use garcon_stores::{

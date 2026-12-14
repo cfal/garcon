@@ -98,10 +98,8 @@ fn history_unavailable(chat_id: &str, history_state: ChatHistoryState) -> RouteR
 mod tests {
     use std::cell::RefCell;
 
-    use garcon_base::{
-        domain_error::DomainError,
-        log::{LogLevel, LogMethod, ScopedLogger, Sink},
-    };
+    use garcon_base::log::{LogLevel, LogMethod, ScopedLogger, Sink};
+    use garcon_interface::domain_error::DomainError;
     use serde_json::{Value, json};
 
     use super::*;

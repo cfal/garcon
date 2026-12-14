@@ -4,7 +4,6 @@ use std::net::SocketAddr;
 use std::rc::Rc;
 
 use bytes::Bytes;
-use garcon_base::domain_error::DomainError;
 use garcon_base::event_loop_stalls::ActivityTracker;
 use garcon_base::http_body::{MalformedJsonError, fetch_header_value};
 use garcon_base::log::{Logger, ScopedLogger, create_logger};
@@ -12,6 +11,7 @@ use garcon_base::panic_containment::contain_future;
 use garcon_contract::base_path::strip_base_path;
 use garcon_contract::error_codes::ErrorCode;
 use garcon_contract::server_runtime::CLI_SERVER_INSTANCE_HEADER;
+use garcon_interface::domain_error::DomainError;
 use http::header::{
     CACHE_CONTROL, CONTENT_LENGTH, CONTENT_TYPE, HeaderName, HeaderValue, LOCATION,
 };

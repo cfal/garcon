@@ -1,13 +1,13 @@
 use std::{error::Error, rc::Rc};
 
 use async_trait::async_trait;
-use garcon_base::{
-    domain_error::{DomainError, transcript_unavailable_message},
-    errors::abort_error,
-};
+use garcon_base::errors::abort_error;
 use garcon_chats::carryover::segments::carry_over_revision;
 use garcon_contract::error_codes::ErrorCode;
-use garcon_interface::errors::executor_disconnect::as_agent_integration_error;
+use garcon_interface::{
+    domain_error::{DomainError, transcript_unavailable_message},
+    errors::executor_disconnect::as_agent_integration_error,
+};
 use garcon_interface::{
     errors::AgentIntegrationErrorCode,
     native_fork::{AgentNativeForkOutcome, AgentNativeForkRequest},

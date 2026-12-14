@@ -1,12 +1,12 @@
 use std::{error::Error, rc::Rc};
 
-use garcon_base::domain_error::DomainError;
 use garcon_contract::{
     error_codes::ErrorCode,
     executors::{
         CreateExecutorRequest, CreatedExecutor, ExecutorConnectionTarget, UpdateExecutorRequest,
     },
 };
+use garcon_interface::domain_error::DomainError;
 use garcon_remote_client::executor_manager::{ExecutorManager, ExecutorSnapshotWire};
 use garcon_stores::executors::{
     config_store::{ExecutorConfigStore, RemoteExecutorConnection},

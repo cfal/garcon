@@ -21,14 +21,13 @@ use crate::{
         TranscriptHistoryUnavailableError, TranscriptViewAdoption, TranscriptViewReader,
     },
 };
-use garcon_base::{
-    domain_error::as_domain_error, errors::error_metadata, event_loop::EventLoopSteps,
-};
+use garcon_base::{errors::error_metadata, event_loop::EventLoopSteps};
 use garcon_contract::{
     chat_types::{ChatMessage, parse_chat_message},
     chat_view::{CARRYOVER_NOT_IMPORTED, ChatHistoryState},
     error_codes::ErrorCode,
 };
+use garcon_interface::domain_error::as_domain_error;
 use garcon_js::{clock::ManualClock, json::Opaque};
 use garcon_test_doubles::RecordingLogger;
 use serde_json::{Value, json};

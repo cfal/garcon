@@ -1,9 +1,12 @@
 use std::{cell::RefCell, rc::Rc};
 
-use garcon_base::{domain_error::DomainError, log::Logger};
+use garcon_base::log::Logger;
 use garcon_contract::executors::effective_executor_id;
-use garcon_interface::errors::executor_disconnect::{
-    EXECUTOR_DISCONNECTED_BEFORE_START, EXECUTOR_DISCONNECTED_MID_TURN,
+use garcon_interface::{
+    domain_error::DomainError,
+    errors::executor_disconnect::{
+        EXECUTOR_DISCONNECTED_BEFORE_START, EXECUTOR_DISCONNECTED_MID_TURN,
+    },
 };
 use garcon_interface::{
     execution_v5::AgentExecutionHandle,

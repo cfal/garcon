@@ -1,10 +1,7 @@
 use std::{cell::RefCell, error::Error, path::Path, rc::Rc};
 
 use async_trait::async_trait;
-use garcon_base::{
-    domain_error::DomainError,
-    errors::{ErrorInput, error_metadata},
-};
+use garcon_base::errors::{ErrorInput, error_metadata};
 use garcon_cases::{CaseError, replay, unknown};
 use garcon_contract::{
     agents::AgentExecutionPolicy,
@@ -43,7 +40,9 @@ use garcon_execution::{
         UserInputAdmissionOptions, execution_error_input,
     },
 };
-use garcon_interface::errors::executor_disconnect::ExecutorSessionLostError;
+use garcon_interface::{
+    domain_error::DomainError, errors::executor_disconnect::ExecutorSessionLostError,
+};
 use garcon_interface::{
     errors::{
         AgentCallError, AgentDeliveryOutcome, AgentIntegrationError, AgentIntegrationErrorCode,

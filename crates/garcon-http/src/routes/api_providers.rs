@@ -1,12 +1,10 @@
 use std::{error::Error, rc::Rc};
 
-use garcon_base::{
-    domain_error::DomainError,
-    json_file_store::{CorruptStateFileError, ReadJsonStateError},
-};
+use garcon_base::json_file_store::{CorruptStateFileError, ReadJsonStateError};
 use garcon_contract::{
     api_providers::is_api_provider_id, error_codes::ErrorCode, executors::effective_executor_id,
 };
+use garcon_interface::domain_error::DomainError;
 use garcon_stores::api_providers::{renamed_write, service::ApiProviderService};
 use http::{Method, StatusCode};
 use serde::Serialize;

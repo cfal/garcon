@@ -1,9 +1,11 @@
 use std::cell::RefCell;
 
 use async_trait::async_trait;
-use garcon_base::domain_error::as_domain_error;
 use garcon_cases::{CaseError, replay, text};
-use garcon_interface::errors::{AgentIntegrationError, is_agent_integration_error_code};
+use garcon_interface::{
+    domain_error::as_domain_error,
+    errors::{AgentIntegrationError, is_agent_integration_error_code},
+};
 use garcon_js::json::Opaque;
 use garcon_test_doubles::{LogLevel, RecordingLogger};
 use serde_json::{Value, json};

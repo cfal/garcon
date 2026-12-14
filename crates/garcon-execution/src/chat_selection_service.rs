@@ -1,6 +1,6 @@
 use std::rc::Rc;
 
-use garcon_base::{KeyedLock, domain_error::DomainError, event_loop::spawn_started};
+use garcon_base::{KeyedLock, event_loop::spawn_started};
 use garcon_chats::{
     agent_ownership_journal::AgentOwnershipJournal,
     registry_contracts::ChatRegistryEntry,
@@ -22,6 +22,7 @@ use garcon_contract::{
         PreamblesSnapshot,
     },
 };
+use garcon_interface::domain_error::DomainError;
 use garcon_js::{Clock, OptionalNullable, to_iso_string};
 use garcon_ledger::{
     contracts::{

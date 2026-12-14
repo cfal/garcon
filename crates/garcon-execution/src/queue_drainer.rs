@@ -2,11 +2,11 @@ use std::{error::Error, rc::Rc};
 
 use async_trait::async_trait;
 use garcon_base::{
-    domain_error::{DomainError, DomainErrorKind},
     keyed_lock::KeyedLock,
     log::{Logger, ScopedLogger, create_logger},
     panic_containment::{contain_sync, defer},
 };
+use garcon_interface::domain_error::{DomainError, DomainErrorKind};
 use garcon_ledger::{
     contracts::TranscriptViewId,
     store::{LedgerKey, LedgerPin, TranscriptLedgerStore, in_ledger_callback},

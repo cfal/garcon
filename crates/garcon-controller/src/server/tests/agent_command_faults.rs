@@ -642,7 +642,7 @@ async fn delegated_startup_notice_uses_the_committed_failure_without_its_diagnos
                 .before_start
                 .set(Some(Box::new(move |request| {
                     entered.send(request.context.chat_id.clone()).unwrap();
-                    Err(garcon_base::domain_error::DomainError::new(
+                    Err(garcon_interface::domain_error::DomainError::new(
                         garcon_contract::error_codes::ErrorCode::CARRYOVER_COMPACTION_FAILED,
                         DIAGNOSTIC,
                         422,

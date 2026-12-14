@@ -8,7 +8,6 @@ use std::{
 };
 
 use garcon_base::{
-    domain_error::as_domain_error,
     log::{Logger, create_logger},
     panic_containment::contain_future,
 };
@@ -22,6 +21,7 @@ use garcon_contract::{
     },
     ws_requests::ChatReloadRequest,
 };
+use garcon_interface::domain_error::as_domain_error;
 use garcon_js::Number;
 use garcon_ledger::{
     reload::{ReloadWorkPanic, TranscriptReloadOptions, TranscriptReloadService},
@@ -455,7 +455,7 @@ mod tests {
         let admission = WebSocketAdmissionController::new(1).unwrap();
         let delivery = PrimarySocketDelivery::new(8192);
         let (peer, wire) = peer(&admission, &delivery, 1);
-        let running = garcon_base::domain_error::DomainError::new(
+        let running = garcon_interface::domain_error::DomainError::new(
             ErrorCode::CHAT_RUNNING,
             "Cannot reload running chat: chat",
             409,

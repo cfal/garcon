@@ -2,7 +2,6 @@ use std::{collections::HashSet, error::Error, rc::Rc, time::Instant};
 
 use async_trait::async_trait;
 use garcon_base::{
-    domain_error::DomainError,
     errors::{abort_error_with_message, is_abort_error},
     event_loop::spawn_started,
     log::{Logger, create_logger},
@@ -23,7 +22,7 @@ use garcon_contract::{
     error_codes::ErrorCode,
     strict_json,
 };
-use garcon_interface::resources::ExecutorResult;
+use garcon_interface::{domain_error::DomainError, resources::ExecutorResult};
 use garcon_js::{is_safe_integer, json::as_number, trim, utf16};
 use http::{Method, StatusCode};
 use serde_json::Value;

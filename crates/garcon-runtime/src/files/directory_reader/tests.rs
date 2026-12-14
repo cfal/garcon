@@ -45,7 +45,7 @@ async fn skips_unreadable_descendants_without_concealing_root_failures_or_cancel
         .unwrap_err();
     let error = super::super::errors::file_operation_error(error);
     assert_eq!(
-        garcon_base::domain_error::as_domain_error(error.as_ref())
+        garcon_interface::domain_error::as_domain_error(error.as_ref())
             .unwrap()
             .code,
         ErrorCode::FILE_PERMISSION_DENIED

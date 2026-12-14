@@ -1,4 +1,3 @@
-use garcon_base::domain_error::DomainError;
 use garcon_base::executor_connection_url::{
     ExecutorSocketUrlOptions, create_executor_secret, executor_connection_url,
     parse_connection_url, validate_executor_socket_url,
@@ -9,7 +8,7 @@ use garcon_cases::{
 };
 use garcon_contract::error_codes::ErrorCode;
 use garcon_contract::{executors::is_executor_secret, terminal_error::TerminalError};
-use garcon_interface::errors::AgentCallError;
+use garcon_interface::{domain_error::DomainError, errors::AgentCallError};
 use garcon_link::cli_protocol::{
     CLI_ENVELOPE_BYTES, CliOperation, CliPool, cli_operation, cli_policy, cli_reply_bytes,
     cli_request_bytes, cli_request_too_large, cli_route, parse_cli_http_response,
