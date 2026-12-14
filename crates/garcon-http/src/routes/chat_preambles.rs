@@ -38,11 +38,10 @@ use serde_json::Value;
 
 use crate::{
     compose_routes::RouteMap,
-    http_route::malformed_json_response,
     http_route_types::{Route, RouteResult},
     json_route::json_response,
     listener::HttpRequest,
-    route_error::RouteError,
+    route_error::{RouteError, malformed_json_response},
 };
 
 use super::executor_target::query_value;

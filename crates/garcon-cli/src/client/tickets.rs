@@ -2,7 +2,7 @@ use garcon_contract::{
     ticket_commands::HttpTicketMutationRequest,
     ticket_query::ticket_search_params,
     ticket_records::parse_ticket_write_result,
-    ticket_responses::{parse_ticket_detail, parse_ticket_history_page, parse_ticket_page},
+    ticket_responses::parse_ticket_detail,
     ticket_validation::{TicketValidationError, ticket_invalid},
     tickets::{
         TicketActivity, TicketBootstrap, TicketDetail, TicketHistoryQuery, TicketListQuery,
@@ -63,7 +63,7 @@ impl GarconClient {
             Method::GET,
             &format!("?{query}"),
             None,
-            parse_ticket_page,
+            TicketPage::decode,
             signal,
         )
         .await
@@ -101,17 +101,7 @@ impl GarconClient {
             Method::GET,
             &format!("/history?{params}"),
             None,
-            |value| {
-                let page = parse_ticket_history_page(value)?;
-                if page
-                    .items
-                    .iter()
-                    .any(|item| item.base.ticket_id != query.ticket_id)
-                {
-                    return ticket_invalid("History belongs to another ticket");
-                }
-                Ok(page)
-            },
+            |value| query.decode_response(value),
             signal,
         )
         .await
@@ -179,4 +169,94 @@ fn invalid_ticket_response() -> CliError {
         "server returned an invalid ticket response",
         CliExitCode::ConnectionFailure,
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+    use crate::client::fake_runtime::{FakeRuntime, Reply, failure};
+
+    #[tokio::test]
+    async fn ticket_history_rejects_another_tickets_valid_page() {
+        let mut runtime = FakeRuntime::start().await;
+        let client = runtime.client().await;
+        let mut query = TicketHistoryQuery {
+            ticket_id: "G-1".into(),
+            limit: Some(1),
+            before_sequence: Some(5),
+        };
+        let reply = json!({
+            "storeId": "11111111-1111-4111-8111-111111111111", "collectionRevision": 3,
+            "items": [{
+                "sequence": 2, "ticketId": "G-1", "at": "2026-01-01T00:00:00.000Z",
+                "actor": {"kind":"user", "username":"local", "principalMode":"local", "declaredChatId":null},
+                "source": null, "action": "updated", "changes": [],
+            }],
+            "nextBeforeSequence": 2,
+        });
+        let (result, requests) = runtime
+            .serve(
+                [Reply::ok(reply.clone())],
+                client.get_ticket_history(&query, None),
+            )
+            .await;
+        assert_eq!(result.unwrap().next_before_sequence, Some(2));
+        assert_eq!(requests[0].path(), "/api/v1/tickets/history");
+        assert_eq!(requests[0].param("ticketId").as_deref(), Some("G-1"));
+        assert_eq!(requests[0].param("beforeSequence").as_deref(), Some("5"));
+        query.ticket_id = "G-2".into();
+        let (result, _) = runtime
+            .serve([Reply::ok(reply)], client.get_ticket_history(&query, None))
+            .await;
+        assert_eq!(
+            failure(result),
+            (
+                CliErrorPhase::Tickets,
+                "server returned an invalid ticket response".into(),
+                CliExitCode::ConnectionFailure,
+            )
+        );
+    }
+
+    #[tokio::test]
+    async fn ticket_list_distinguishes_an_empty_page_from_a_missing_cursor() {
+        let mut runtime = FakeRuntime::start().await;
+        let client = runtime.client().await;
+        let query = TicketListQuery {
+            limit: Some(1),
+            ..Default::default()
+        };
+        let mut reply = json!({
+            "storeId": "11111111-1111-4111-8111-111111111111",
+            "collectionRevision": 0, "items": [], "nextBeforeNumber": null,
+        });
+        let (result, requests) = runtime
+            .serve(
+                [Reply::ok(reply.clone())],
+                client.list_tickets(&query, None),
+            )
+            .await;
+        let page = result.unwrap();
+        assert!(page.items.is_empty());
+        assert_eq!(page.next_before_number, None);
+        assert_eq!(requests[0].path(), "/api/v1/tickets");
+        assert_eq!(requests[0].param("limit").as_deref(), Some("1"));
+        reply
+            .as_object_mut()
+            .unwrap()
+            .shift_remove("nextBeforeNumber");
+        let (result, _) = runtime
+            .serve([Reply::ok(reply)], client.list_tickets(&query, None))
+            .await;
+        assert_eq!(
+            failure(result),
+            (
+                CliErrorPhase::Tickets,
+                "server returned an invalid ticket response".into(),
+                CliExitCode::ConnectionFailure,
+            )
+        );
+    }
 }

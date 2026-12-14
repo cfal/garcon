@@ -19,6 +19,7 @@ use garcon_chats::{
     agent_ownership_journal::AgentOwnershipJournal,
     store::{ChatRegistry, ChatRegistryPatch},
 };
+use garcon_contract::trimmed_string::NonEmptyTrimmedString;
 use garcon_contract::{agents::AgentExecutionPolicy, executors::effective_executor_id};
 use garcon_execution::{
     agent_registry::{AgentRegistry, AgentRegistryOptions, RegistryCarryOverRevision},
@@ -564,8 +565,14 @@ fn queue_drain_options(
         thinking_mode: Some(entry.thinking_mode),
         agent_settings: entry.agent_settings_by_id.get(&chat.agent_id).cloned(),
         model: Some(entry.model),
-        api_provider_id: chat.api_provider_id.into(),
-        model_endpoint_id: chat.model_endpoint_id.into(),
+        api_provider_id: chat
+            .api_provider_id
+            .map(NonEmptyTrimmedString::into_string)
+            .into(),
+        model_endpoint_id: chat
+            .model_endpoint_id
+            .map(NonEmptyTrimmedString::into_string)
+            .into(),
         model_protocol: chat.model_protocol.into(),
         ..Default::default()
     })

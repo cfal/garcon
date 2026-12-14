@@ -16,6 +16,7 @@ use garcon_contract::{
         normalize_pending_preamble_boundary,
     },
     transcript_seed::{NativeSeedReceipt, parse_native_seed_receipt},
+    trimmed_string::NonEmptyTrimmedString,
 };
 use garcon_interface::transcript::AgentNativeSessionRef;
 use garcon_js::{
@@ -228,8 +229,10 @@ pub fn normalize_chat_registry_entry(
             .filter_map(nullable_string)
             .collect(),
         model: field(raw, "model").as_str().unwrap_or_default().to_owned(),
-        api_provider_id: nullable_string(field(raw, "apiProviderId")),
-        model_endpoint_id: nullable_string(field(raw, "modelEndpointId")),
+        api_provider_id: nullable_string(field(raw, "apiProviderId"))
+            .and_then(NonEmptyTrimmedString::new),
+        model_endpoint_id: nullable_string(field(raw, "modelEndpointId"))
+            .and_then(NonEmptyTrimmedString::new),
         model_protocol: match field(raw, "modelProtocol").as_str() {
             Some("openai-compatible") => Some(ApiProtocol::OpenAiCompatible),
             Some("anthropic-messages") => Some(ApiProtocol::AnthropicMessages),

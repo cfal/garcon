@@ -343,7 +343,7 @@ impl TranscriptLedgerStore {
             Some(view) => view,
             None => self.new_view_id()?,
         };
-        let pin = until_cancelled(signal, self.ensure_open_pinned(key)).await?;
+        let pin = until_cancelled(signal, self.ensure_open_pinned(key).err_into()).await?;
         check_work(signal, &check)?;
         if self.current_view_for_pin(key, &pin)?.is_some() {
             drop(pin);
@@ -416,7 +416,7 @@ impl TranscriptLedgerStore {
     ) -> LedgerResult<ManagedStagedView> {
         validate_content_start_ordinal(input.content_start_ordinal, input.rows.len())?;
         self.require_staging_authority(key)?;
-        let pin = until_cancelled(signal, self.probe_existing_writable_pinned(key))
+        let pin = until_cancelled(signal, self.probe_existing_writable_pinned(key).err_into())
             .await?
             .ok_or_else(|| LedgerError::ViewNotInitialized {
                 chat_id: key.chat_id().into(),

@@ -47,7 +47,15 @@ async fn request(
     query: &str,
     signal: CancellationToken,
 ) -> Response<RouteBody> {
-    let url = Url::parse(&format!("http://localhost{PATH}?{query}&agent=codex")).unwrap();
+    exchange(routes, &format!("{query}&agent=codex"), signal).await
+}
+
+async fn exchange(
+    routes: &RouteMap<Route>,
+    query: &str,
+    signal: CancellationToken,
+) -> Response<RouteBody> {
+    let url = Url::parse(&format!("http://localhost{PATH}?{query}")).unwrap();
     let request = Request::get(url.as_str())
         .body(RequestBody::buffered(Default::default(), signal))
         .unwrap();
@@ -274,6 +282,10 @@ async fn command_failure(registry: &Rc<ChatRegistry>, case: &CommandFailure) -> 
 
 async fn command_reply(routes: &RouteMap<Route>, executors: &RefCell<Vec<String>>) -> CommandReply {
     let response = request(routes, &format!("chatId={CHAT}"), CancellationToken::new()).await;
+    reply_of(response, executors)
+}
+
+fn reply_of(response: Response<RouteBody>, executors: &RefCell<Vec<String>>) -> CommandReply {
     let RouteBody::Buffered(Some(body)) = response.body() else {
         panic!("expected JSON");
     };
@@ -328,6 +340,75 @@ fn command_failures_report_only_the_unexpected_one() {
         for case in command_failures() {
             command_failure(&registry, &case).await;
         }
+        registry.drain().await;
+    });
+}
+
+const MISSING_AGENT: &str = r#"{"success":false,"error":"agent is required","errorCode":"VALIDATION_FAILED","retryable":false}"#;
+const MISSING_AGENT_QUERIES: [&str; 2] = ["", "&agent=%20%20"];
+
+async fn missing_agent_replies(registry: &Rc<ChatRegistry>) -> Vec<CommandReply> {
+    let mut replies = Vec::new();
+    for agent in MISSING_AGENT_QUERIES {
+        let executors = Rc::new(RefCell::new(Vec::new()));
+        let inspected = executors.clone();
+        let routes = commands_routes(
+            registry.clone(),
+            async move |_, executor, _| {
+                inspected.borrow_mut().push(executor.to_owned());
+                Ok(ProjectResolution::Available {
+                    effective_project_key: PROJECT.into(),
+                })
+            },
+            async |_, _, _| panic!("command discovery must not run without an agent"),
+        );
+        let query = format!("chatId={CHAT}{agent}");
+        let response = exchange(&routes, &query, CancellationToken::new()).await;
+        replies.push(reply_of(response, &executors));
+    }
+    replies
+}
+
+#[tokio::test]
+async fn a_missing_agent_keeps_its_reply_bytes_status_headers_and_executor() {
+    LocalSet::new()
+        .run_until(async {
+            let workspace = tempfile::tempdir().unwrap();
+            let registry = registry(workspace.path(), Some(REMOTE)).await;
+            let replies = missing_agent_replies(&registry).await;
+            assert_eq!(replies.len(), MISSING_AGENT_QUERIES.len());
+            for reply in replies {
+                let body = &reply.body;
+                assert_eq!(reply.status, StatusCode::BAD_REQUEST, "{body}");
+                assert_eq!(reply.headers.len(), 1, "{:?}", reply.headers);
+                assert_eq!(
+                    reply.headers[http::header::CONTENT_TYPE],
+                    "application/json;charset=utf-8"
+                );
+                assert_eq!(*body, MISSING_AGENT);
+                assert_eq!(reply.executors, [REMOTE]);
+            }
+            registry.drain().await;
+        })
+        .await;
+}
+
+#[test]
+fn a_missing_agent_is_never_reported_as_unhandled() {
+    if let Some(stderr) = panic_child::stderr_of(
+        "routes::commands::tests::a_missing_agent_is_never_reported_as_unhandled",
+    ) {
+        assert_eq!(
+            stderr.matches("Unhandled route error").count(),
+            0,
+            "{stderr}"
+        );
+        return;
+    }
+    panic_child::run_local(async {
+        let workspace = tempfile::tempdir().unwrap();
+        let registry = registry(workspace.path(), Some(REMOTE)).await;
+        missing_agent_replies(&registry).await;
         registry.drain().await;
     });
 }

@@ -34,9 +34,10 @@ pub(crate) async fn output(
         .args(arguments)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .kill_on_drop(true);
-    let child = match AcpCommand::spawn(&mut command, shutdown, Into::into) {
+        .stderr(Stdio::piped());
+    #[cfg(unix)]
+    command.kill_on_drop(true);
+    let child = match AcpCommand::spawn(command, shutdown, Into::into).await {
         Ok(child) => child,
         Err(error) => {
             return Err(match error.downcast::<io::Error>() {

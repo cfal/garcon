@@ -25,6 +25,9 @@ impl TransportInner {
     pub(super) fn close_with_error(&self, error: Rc<dyn Error>, signal: AcpSignal) {
         let (process, child) = {
             let mut state = self.state.borrow_mut();
+            if state.process.is_none() {
+                state.generation += 1;
+            }
             (state.process.take(), state.child.take())
         };
         self.disconnect(error);

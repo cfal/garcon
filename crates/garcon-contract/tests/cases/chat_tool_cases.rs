@@ -278,9 +278,7 @@ mod async_question_titles {
             deserialize_error::<QueueEntryCreateCommandRequest>(&other),
             deserialize_error::<QueueEntryReplaceCommandRequest>(&other),
             deserialize_error::<QueueEntrySteerCommandRequest>(&other),
-            parse_start_chat_command_request(&other)
-                .err()
-                .map(|error| error.message),
+            deserialize_error::<StartChatCommandRequest>(&other),
             deserialize_error::<ForkRunCommandRequest>(&other),
             deserialize_error::<SelfHandoffRunCommandRequest>(&other),
         ] {

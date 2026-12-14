@@ -69,12 +69,11 @@ pub use anchors::{TranscriptReadSignal, TranscriptWatermark};
 pub use bulk::{ManagedStagedView, StageViewInput};
 #[cfg(any(test, feature = "test-support"))]
 pub use close_fault::HeldWriterStatement;
-pub use legacy_upgrade::LegacyLedgerUpgrade;
-pub(crate) use legacy_upgrade::legacy_ledger_unavailable_for_chat;
+pub use legacy_upgrade::{LegacyLedgerUpgrade, LegacyUpgradeRefusal};
 pub(crate) use migration_custody::MigrationCustodyEffect;
 pub use residency::{
     CurrentViewError, LedgerAdmissionError, LedgerKey, LedgerKeyError, LedgerPin, PinAcquireError,
-    PinInstalledError, ProbeFailure, ProspectReservationError, ProspectiveLedger,
+    PinInstalledError, ProbeFailure, ProspectReservationError, ProspectiveLedger, WritablePinError,
 };
 
 #[inline]

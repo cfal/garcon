@@ -22,6 +22,7 @@ use garcon_contract::{
         PreambleScope, PreambleTagFilter, PreambleTagMatchMode,
     },
     transcript_seed::CarriedContext,
+    trimmed_string::NonEmptyTrimmedString,
     user_message_presentation::{UserMessagePresentation, parse_user_message_presentation},
 };
 use garcon_execution::{
@@ -842,8 +843,8 @@ async fn trace(scenario: &str) -> Value {
             ("acme-code", "acme_openai", ApiProtocol::OpenAiCompatible)
         };
         entry.entry.model = model.into();
-        entry.entry.api_provider_id = Some("acme".into());
-        entry.entry.model_endpoint_id = Some(endpoint.into());
+        entry.entry.api_provider_id = NonEmptyTrimmedString::new("acme");
+        entry.entry.model_endpoint_id = NonEmptyTrimmedString::new(endpoint);
         entry.entry.model_protocol = Some(protocol);
         seed_profile_store(root.path(), coherent);
     } else {

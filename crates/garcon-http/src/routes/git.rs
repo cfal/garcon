@@ -186,15 +186,10 @@ fn match_request(
             "Missing required parameters: project and file."
         }
         GetCommitSnapshot => "Missing required parameters: project and commit.",
-        CreateWorktree => "Missing required parameters: project and worktreePath.",
-        StagePaths => "Missing required parameters: project, paths, and mode.",
         StageSelection => {
             "Missing required parameters: project, file, mode, and selection.lineIndices."
         }
         StageHunk => "Missing required parameters: project, file, mode, and hunkIndex.",
-        GetReviewDocumentFileBodies => {
-            "Missing or invalid parameters: project, document, files, and purpose."
-        }
         GetComparisonSnapshot => "Missing or invalid comparison endpoints, project, or mode.",
         GetComparisonFreshness => "Missing or invalid comparison freshness identities or project.",
         _ => "Missing required parameter: project.",
@@ -241,11 +236,8 @@ fn match_request(
             }
         }
         GetGraph => put("limit", json!(read_limit(field("limit"), 200, 500)?)),
-        CreateWorktree | StagePaths => request_fields::worktree_mutation(method, fields, &mut put)?,
-        GetHistoryCommits
-        | GetCommitSnapshot
+        GetCommitSnapshot
         | GetWorkbenchSnapshot
-        | GetReviewDocumentFileBodies
         | StageSelection
         | StageHunk
         | GetComparisonSnapshot

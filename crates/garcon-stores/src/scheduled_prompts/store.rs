@@ -6,6 +6,7 @@ use std::{
     ffi::OsString,
     io,
     rc::Rc,
+    time::Duration,
 };
 
 use crate::persistence::Persistence;
@@ -45,7 +46,7 @@ type Result<T> = StoreResult<T>;
 const FILE_NAME: &str = "scheduled-prompts.json";
 const FILE_VERSION: u64 = 4;
 const WRITE_LOCK: &str = "scheduled-prompts";
-const MINUTE_MS: i64 = 60_000;
+const MINUTE: Duration = Duration::from_secs(60);
 const LONE_SURROGATE_PROBE: &[u8; 6] = b"\\uFFFF";
 
 mod writer {
@@ -680,7 +681,9 @@ impl ScheduledPromptStore {
             let mut next_scheduled_prompt = None;
             if let ScheduledPromptSchedule::Recurring(schedule) = &mut prompt.schedule {
                 let run_ms = parse_iso_timestamp(&schedule.next_run_at).ok_or(InvalidTimeValue)?;
-                let next = to_iso_string(run_ms + schedule.interval_minutes as i64 * MINUTE_MS)?;
+                let next = to_iso_string(
+                    run_ms + schedule.interval_minutes as i64 * MINUTE.as_millis() as i64,
+                )?;
                 if schedule.end_at.as_ref().is_none_or(|end| &next <= end) {
                     schedule.next_run_at = next;
                     prompt.updated_at = to_iso_string(self.clock.now_ms())?;
@@ -706,7 +709,8 @@ impl ScheduledPromptStore {
         now_ms: i64,
         include_current_minute: bool,
     ) -> Result<ReconciliationResult> {
-        let minute = now_ms.div_euclid(MINUTE_MS) * MINUTE_MS;
+        let minute_ms = MINUTE.as_millis() as i64;
+        let minute = now_ms.div_euclid(minute_ms) * minute_ms;
         self.mutate(None, &[], &[], |draft| {
             let mut events = Vec::new();
             let mut next_prompts = Vec::with_capacity(draft.prompts.len());
@@ -726,7 +730,7 @@ impl ScheduledPromptStore {
                     ScheduledPromptSchedule::Recurring(schedule) => {
                         let run_ms =
                             parse_iso_timestamp(&schedule.next_run_at).ok_or(InvalidTimeValue)?;
-                        let interval_ms = schedule.interval_minutes as i64 * MINUTE_MS;
+                        let interval_ms = schedule.interval_minutes as i64 * minute_ms;
                         let elapsed_ms = minute - run_ms;
                         let count = if include_current_minute {
                             elapsed_ms / interval_ms + 1

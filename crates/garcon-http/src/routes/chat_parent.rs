@@ -6,7 +6,6 @@ use http::{Method, StatusCode};
 
 use crate::{
     compose_routes::RouteMap,
-    http_route::route_error,
     http_route_types::Route,
     json_route::{InvalidRequestBody, json_response, read_json_request},
     route_error::RouteError,
@@ -28,12 +27,13 @@ pub fn create_chat_parent_routes(service: Rc<ChatParentMutationService>) -> Rout
                         .downcast_ref::<InvalidRequestBody>()
                         .is_some_and(|error| !error.is_unsupported_shape()) =>
                 {
-                    return Ok(route_error(
-                        "Valid chatId and parentChatId (or null) are required",
+                    return RouteError::envelope(
                         StatusCode::BAD_REQUEST,
-                        None,
-                        None,
-                    ));
+                        ErrorCode::VALIDATION_FAILED.as_str(),
+                        "Valid chatId and parentChatId (or null) are required",
+                        false,
+                    )
+                    .into_response();
                 }
                 Err(error) => return Err(error),
             };

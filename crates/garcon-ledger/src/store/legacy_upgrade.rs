@@ -1,28 +1,60 @@
-use std::{error::Error, rc::Rc};
+use std::{error::Error, fmt, rc::Rc};
 
 use futures::future::LocalBoxFuture;
 use garcon_base::domain_error::{DomainError, transcript_unavailable_message};
 use garcon_contract::error_codes::ErrorCode;
 
-use crate::{
-    blocking_store::OpenMode, directories::LedgerFormat, errors::LedgerError,
-    sqlite_operations::LedgerResult,
-};
+use crate::{blocking_store::OpenMode, directories::LedgerFormat, errors::LedgerError};
 
-use super::{LedgerKey, LedgerPin, TranscriptLedgerStore};
+use super::{LedgerKey, LedgerPin, TranscriptLedgerStore, WritablePinError};
 
 pub trait LegacyLedgerUpgrade {
     fn upgrade<'a>(
         &'a self,
         store: &'a Rc<TranscriptLedgerStore>,
         key: &'a LedgerKey,
-    ) -> LocalBoxFuture<'a, LedgerResult<()>>;
+    ) -> LocalBoxFuture<'a, Result<(), LegacyUpgradeRefusal>>;
 
     fn release<'a>(&'a self, _chat_id: &'a str) -> LocalBoxFuture<'a, ()> {
         Box::pin(async {})
     }
 
     fn prioritize(&self, _chat_id: &str) {}
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum LegacyUpgradeRefusal {
+    Permanent { chat_id: String },
+    Temporary { chat_id: String },
+}
+
+impl LegacyUpgradeRefusal {
+    fn retryable(&self) -> bool {
+        matches!(self, Self::Temporary { .. })
+    }
+}
+
+impl fmt::Display for LegacyUpgradeRefusal {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str(transcript_unavailable_message(self.retryable()))
+    }
+}
+
+impl From<LegacyUpgradeRefusal> for Box<dyn Error> {
+    fn from(refusal: LegacyUpgradeRefusal) -> Self {
+        let (chat_id, status, retryable) = match refusal {
+            LegacyUpgradeRefusal::Permanent { chat_id } => (chat_id, 422, false),
+            LegacyUpgradeRefusal::Temporary { chat_id } => (chat_id, 503, true),
+        };
+        DomainError::new(
+            ErrorCode::TRANSCRIPT_UNAVAILABLE,
+            transcript_unavailable_message(retryable),
+            status,
+            retryable,
+        )
+        .with_cause(LedgerError::LegacyLedgerReadOnly { chat_id }.into())
+        .into()
+    }
 }
 
 impl TranscriptLedgerStore {
@@ -33,20 +65,13 @@ impl TranscriptLedgerStore {
     pub(super) async fn upgrade_legacy_ledger(
         self: &Rc<Self>,
         key: &LedgerKey,
-    ) -> LedgerResult<()> {
+    ) -> Result<(), LegacyUpgradeRefusal> {
         let upgrade = self.legacy_upgrade.borrow().clone();
         match upgrade {
-            Some(upgrade) => upgrade.upgrade(self, key).await.map_err(|error| {
-                if matches!(
-                    error.downcast_ref(),
-                    Some(LedgerError::LegacyLedgerReadOnly { .. })
-                ) {
-                    legacy_ledger_unavailable(key)
-                } else {
-                    error
-                }
+            Some(upgrade) => upgrade.upgrade(self, key).await,
+            None => Err(LegacyUpgradeRefusal::Permanent {
+                chat_id: key.chat_id().into(),
             }),
-            None => Err(legacy_ledger_unavailable(key)),
         }
     }
 
@@ -70,28 +95,8 @@ impl TranscriptLedgerStore {
     pub async fn probe_existing_writable_pinned(
         self: &Rc<Self>,
         key: &LedgerKey,
-    ) -> LedgerResult<Option<LedgerPin>> {
+    ) -> Result<Option<LedgerPin>, WritablePinError> {
         self.acquire_writable_pinned(key, OpenMode::ProbeExisting)
             .await
     }
-}
-
-pub(super) fn legacy_ledger_unavailable(key: &LedgerKey) -> Box<dyn Error> {
-    legacy_ledger_unavailable_for_chat(key.chat_id(), false)
-}
-
-pub(crate) fn legacy_ledger_unavailable_for_chat(chat_id: &str, retryable: bool) -> Box<dyn Error> {
-    DomainError::new(
-        ErrorCode::TRANSCRIPT_UNAVAILABLE,
-        transcript_unavailable_message(retryable),
-        if retryable { 503 } else { 422 },
-        retryable,
-    )
-    .with_cause(
-        LedgerError::LegacyLedgerReadOnly {
-            chat_id: chat_id.into(),
-        }
-        .into(),
-    )
-    .into()
 }

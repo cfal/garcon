@@ -14,7 +14,7 @@ use url::Url;
 use crate::{
     http_route::invoke_raw_route,
     http_route_types::{HttpRouteContext, RouteBody},
-    listener::RequestBody,
+    listener::{RequestBody, panic_child},
 };
 
 use super::*;
@@ -420,7 +420,17 @@ async fn raw(
     method: Method,
     body: Value,
 ) -> (StatusCode, http::HeaderMap, Vec<u8>) {
-    let url = Url::parse(&format!("http://localhost{PATH}")).unwrap();
+    raw_at(routes, method, PATH, "", body).await
+}
+
+async fn raw_at(
+    routes: &RouteMap<Route>,
+    method: Method,
+    path: &str,
+    query: &str,
+    body: Value,
+) -> (StatusCode, http::HeaderMap, Vec<u8>) {
+    let url = Url::parse(&format!("http://localhost{path}{query}")).unwrap();
     let request = Request::builder()
         .method(method.clone())
         .uri(url.as_str())
@@ -431,7 +441,7 @@ async fn raw(
         ))
         .unwrap();
     let reply = invoke_raw_route(
-        &routes[PATH][&method],
+        &routes[path][&method],
         request,
         url,
         HttpRouteContext::new(None, ([127, 0, 0, 1], 0).into()),
@@ -442,6 +452,122 @@ async fn raw(
         panic!("expected JSON");
     };
     (reply.status(), reply.headers().clone(), bytes.to_vec())
+}
+
+const REORDER: &str = "/api/v1/app/saved-searches/reorder";
+
+struct SavedSearchRefusal {
+    method: Method,
+    path: &'static str,
+    query: &'static str,
+    body: Value,
+    status: StatusCode,
+    reply: &'static str,
+}
+
+fn saved_search_refusal_cases() -> [SavedSearchRefusal; 6] {
+    let no_visibility = r#"{"success":false,"error":"at least one visibility option is required","errorCode":"VALIDATION_FAILED","retryable":false}"#;
+    let missing = r#"{"success":false,"error":"Saved search not found","errorCode":"SAVED_SEARCH_NOT_FOUND","retryable":false}"#;
+    [
+        SavedSearchRefusal {
+            method: Method::POST,
+            path: PATH,
+            query: "",
+            body: json!({"query":"status:active","showAsSidebarPill":false}),
+            status: StatusCode::BAD_REQUEST,
+            reply: no_visibility,
+        },
+        SavedSearchRefusal {
+            method: Method::PUT,
+            path: PATH,
+            query: "",
+            body: json!({"id":ID,"showAsSidebarPill":false,"showInSidebarMenu":false,"showInSearchDialog":false}),
+            status: StatusCode::BAD_REQUEST,
+            reply: no_visibility,
+        },
+        SavedSearchRefusal {
+            method: Method::PUT,
+            path: PATH,
+            query: "",
+            body: json!({"id":"missing","query":"test"}),
+            status: StatusCode::NOT_FOUND,
+            reply: missing,
+        },
+        SavedSearchRefusal {
+            method: Method::DELETE,
+            path: PATH,
+            query: "",
+            body: Value::Null,
+            status: StatusCode::BAD_REQUEST,
+            reply: r#"{"success":false,"error":"id query parameter is required","errorCode":"VALIDATION_FAILED","retryable":false}"#,
+        },
+        SavedSearchRefusal {
+            method: Method::DELETE,
+            path: PATH,
+            query: "?id=missing",
+            body: Value::Null,
+            status: StatusCode::NOT_FOUND,
+            reply: missing,
+        },
+        SavedSearchRefusal {
+            method: Method::PUT,
+            path: REORDER,
+            query: "",
+            body: json!({"oldOrder":["other"],"newOrder":["other"]}),
+            status: StatusCode::BAD_REQUEST,
+            reply: r#"{"success":false,"error":"oldOrder is not a contiguous subsequence of the current list","errorCode":"ORDER_INVALID_INPUT","retryable":false}"#,
+        },
+    ]
+}
+
+async fn saved_search_refusals() -> Vec<(StatusCode, http::HeaderMap, Vec<u8>)> {
+    let (_root, store) = fixture().await;
+    seed(&store).await;
+    let routes = routes(&store, Rc::new(ManualClock::new(2000)));
+    let mut replies = Vec::new();
+    for case in saved_search_refusal_cases() {
+        replies.push(raw_at(&routes, case.method, case.path, case.query, case.body).await);
+    }
+    assert_eq!(store.saved_searches().len(), 1);
+    replies
+}
+
+#[tokio::test]
+async fn saved_search_refusals_keep_their_reply_bytes_status_and_headers() {
+    LocalSet::new()
+        .run_until(async {
+            let replies = saved_search_refusals().await;
+            let cases = saved_search_refusal_cases();
+            assert_eq!(replies.len(), cases.len());
+            for ((status, headers, body), case) in replies.into_iter().zip(cases) {
+                let body = String::from_utf8(body).unwrap();
+                assert_eq!(status, case.status, "{body}");
+                assert_eq!(headers.len(), 1, "{headers:?}");
+                assert_eq!(
+                    headers[http::header::CONTENT_TYPE],
+                    "application/json;charset=utf-8"
+                );
+                assert_eq!(body, case.reply);
+            }
+        })
+        .await;
+}
+
+#[test]
+fn saved_search_refusals_are_never_reported_as_unhandled() {
+    if let Some(stderr) = panic_child::stderr_of(
+        "routes::saved_searches::tests::saved_search_refusals_are_never_reported_as_unhandled",
+    ) {
+        assert_eq!(
+            stderr.matches("Unhandled route error").count(),
+            0,
+            "{stderr}"
+        );
+        return;
+    }
+    panic_child::run_local(async {
+        saved_search_refusals().await;
+    });
 }
 
 #[tokio::test]

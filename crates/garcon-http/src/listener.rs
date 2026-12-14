@@ -29,7 +29,8 @@ use tokio_util::sync::CancellationToken;
 
 use crate::file_response::{HttpResponseBody, buffered_body};
 use crate::http_request::valid_host;
-use crate::http_route::{into_http, route_error};
+use crate::http_route::into_http;
+use crate::route_error::internal_server_error;
 
 const MAX_REQUEST_HEAD_BYTES: usize = 16 * 1024;
 const MAX_REQUEST_HEADERS: usize = 198;
@@ -521,12 +522,7 @@ where
         Ok(response) => response,
         Err(report) => {
             log_route_panic(&report);
-            into_http(route_error(
-                "Internal server error",
-                StatusCode::INTERNAL_SERVER_ERROR,
-                None,
-                None,
-            ))
+            into_http(internal_server_error())
         }
     };
     if exceeded.get() {

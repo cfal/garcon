@@ -416,6 +416,161 @@ fn a_hint_of_500_hides_the_cause_and_logs_it_once_and_a_hint_of_400_shows_it_wit
     assert_eq!(body(&shown)["error"], "name is required");
 }
 
+const SHUTTING_DOWN_REPLY: &str = r#"{"success":false,"error":"The server is shutting down","errorCode":"SERVER_SHUTTING_DOWN","retryable":true}"#;
+const CONTROLLER_CHANGED_REPLY: &str = r#"{"success":false,"error":"Garcon restarted; start a new CLI invocation","errorCode":"CLI_CONTROLLER_CHANGED","retryable":false}"#;
+const MALFORMED_JSON_REPLY: &str = r#"{"success":false,"error":"Malformed JSON","errorCode":"VALIDATION_FAILED","retryable":false}"#;
+const LONE_SURROGATE_REPLY: &str = r#"{"success":false,"error":"Request body is not well-formed Unicode.","errorCode":"VALIDATION_FAILED","retryable":false}"#;
+const INTERNAL_ERROR_REPLY: &str = r#"{"success":false,"error":"Internal server error","errorCode":"INTERNAL_ERROR","retryable":true}"#;
+const INVALID_TOKEN_REPLY: &str = r#"{"success":false,"error":"Invalid token","errorCode":"AUTH_SESSION_INVALID","retryable":false}"#;
+const ABSOLUTE_TARGET_REPLY: &str = r#"{"success":false,"error":"Invalid absolute request target","errorCode":"VALIDATION_FAILED","retryable":false}"#;
+
+fn propagated(error: Box<dyn Error>) -> RouteResponse {
+    RouteError::from(error).into_response().unwrap()
+}
+
+#[test]
+fn named_fixed_replies_keep_their_bytes_status_and_headers() {
+    let shutdown = DomainError::new(
+        ErrorCode::SERVER_SHUTTING_DOWN,
+        "The server is shutting down",
+        503,
+        true,
+    );
+    let replies: [(&str, RouteResponse, StatusCode, &str); 11] = [
+        (
+            "shutting down",
+            shutting_down(),
+            StatusCode::SERVICE_UNAVAILABLE,
+            SHUTTING_DOWN_REPLY,
+        ),
+        (
+            "propagated shutdown",
+            propagated(Box::new(shutdown)),
+            StatusCode::SERVICE_UNAVAILABLE,
+            SHUTTING_DOWN_REPLY,
+        ),
+        (
+            "controller changed",
+            cli_controller_changed(),
+            StatusCode::CONFLICT,
+            CONTROLLER_CHANGED_REPLY,
+        ),
+        (
+            "malformed JSON",
+            malformed_json_response(MalformedJsonError::Syntax),
+            StatusCode::BAD_REQUEST,
+            MALFORMED_JSON_REPLY,
+        ),
+        (
+            "propagated malformed JSON",
+            propagated(Box::new(MalformedJsonError::Syntax)),
+            StatusCode::BAD_REQUEST,
+            MALFORMED_JSON_REPLY,
+        ),
+        (
+            "lone surrogate",
+            malformed_json_response(MalformedJsonError::LoneSurrogate),
+            StatusCode::BAD_REQUEST,
+            LONE_SURROGATE_REPLY,
+        ),
+        (
+            "propagated lone surrogate",
+            propagated(Box::new(MalformedJsonError::LoneSurrogate)),
+            StatusCode::BAD_REQUEST,
+            LONE_SURROGATE_REPLY,
+        ),
+        (
+            "internal server error",
+            internal_server_error(),
+            StatusCode::INTERNAL_SERVER_ERROR,
+            INTERNAL_ERROR_REPLY,
+        ),
+        (
+            "logged failure",
+            RouteError::reported(Box::new(LoggedRouteFailure))
+                .into_response()
+                .unwrap(),
+            StatusCode::INTERNAL_SERVER_ERROR,
+            INTERNAL_ERROR_REPLY,
+        ),
+        (
+            "invalid token",
+            invalid_token(),
+            StatusCode::UNAUTHORIZED,
+            INVALID_TOKEN_REPLY,
+        ),
+        (
+            "absolute target",
+            invalid_absolute_target(),
+            StatusCode::BAD_REQUEST,
+            ABSOLUTE_TARGET_REPLY,
+        ),
+    ];
+    for (name, reply, status, expected) in replies {
+        assert_eq!(reply.status(), status, "{name}");
+        assert_eq!(reply.headers().len(), 1, "{name}: {:?}", reply.headers());
+        assert_eq!(
+            reply.headers()[CONTENT_TYPE],
+            "application/json;charset=utf-8",
+            "{name}"
+        );
+        assert_eq!(
+            std::str::from_utf8(reply.body().as_deref().unwrap()).unwrap(),
+            expected,
+            "{name}"
+        );
+    }
+}
+
+#[test]
+fn only_an_unexpected_failure_is_reported_as_unhandled() {
+    use garcon_base::log::create_logger;
+
+    use crate::{http_route::unhandled_route_error, listener::panic_child};
+
+    const TEST: &str = "route_error::tests::only_an_unexpected_failure_is_reported_as_unhandled";
+
+    if let Some(stderr) = panic_child::stderr_of(TEST) {
+        assert_eq!(
+            stderr.matches("Unhandled route error").count(),
+            1,
+            "{stderr}"
+        );
+        assert!(
+            stderr.contains("Unhandled route error: synthetic unexpected failure"),
+            "{stderr}"
+        );
+        return;
+    }
+    let named = [
+        shutting_down(),
+        cli_controller_changed(),
+        malformed_json_response(MalformedJsonError::Syntax),
+        malformed_json_response(MalformedJsonError::LoneSurrogate),
+        internal_server_error(),
+        invalid_token(),
+        invalid_absolute_target(),
+        propagated(Box::new(MalformedJsonError::Syntax)),
+    ];
+    assert!(
+        named
+            .iter()
+            .all(|reply| reply.status().is_client_error() || reply.status().is_server_error())
+    );
+    let logger = create_logger("lib:http-route");
+    let unexpected: Box<dyn Error> = "synthetic unexpected failure".into();
+    for reply in [
+        unhandled_route_error(&logger, &LoggedRouteFailure),
+        unhandled_route_error(&logger, unexpected.as_ref()),
+    ] {
+        assert_eq!(reply.status(), StatusCode::INTERNAL_SERVER_ERROR);
+        assert_eq!(
+            std::str::from_utf8(reply.body().as_deref().unwrap()).unwrap(),
+            INTERNAL_ERROR_REPLY
+        );
+    }
+}
+
 #[tokio::test]
 async fn propagated_errors_answer_only_for_shutdown_malformed_and_invalid_bodies() {
     let request = || {

@@ -48,7 +48,9 @@ async fn assert_healthy_reset(store: &Rc<TranscriptLedgerStore>, a: &LedgerKey, 
     }
     assert!(matches!(
         store.ensure_open_pinned(b).await,
-        Err(error) if error.downcast_ref() == Some(&Admission::Retired)
+        Err(WritablePinError::Acquire(PinAcquireError::Admission(
+            Admission::Retired
+        )))
     ));
     let fresh_b = store
         .capture_chat_key(b.chat_id())

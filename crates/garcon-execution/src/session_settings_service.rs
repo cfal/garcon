@@ -20,6 +20,7 @@ use garcon_contract::{
     error_codes::ErrorCode,
     execution_defaults::{is_thinking_mode_supported, normalize_supported_thinking_mode},
     models::validate_model_effort,
+    trimmed_string::NonEmptyTrimmedString,
 };
 use garcon_interface::{
     execution::{
@@ -592,8 +593,12 @@ impl AgentSessionSettingsService {
                     chat_id,
                     ChatRegistryPatch {
                         model: Some(configuration.model),
-                        api_provider_id: Some(next.api_provider_id),
-                        model_endpoint_id: Some(next.endpoint_id),
+                        api_provider_id: Some(
+                            next.api_provider_id.and_then(NonEmptyTrimmedString::new),
+                        ),
+                        model_endpoint_id: Some(
+                            next.endpoint_id.and_then(NonEmptyTrimmedString::new),
+                        ),
                         model_protocol: Some(next.protocol),
                         permission_mode: Some(configuration.permission_mode),
                         thinking_mode: Some(configuration.thinking_mode),
