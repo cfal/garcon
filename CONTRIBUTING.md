@@ -28,7 +28,7 @@ cargo build --release -p garcon-controller -p garcon-executor
 target/release/garcon-controller
 ```
 
-Bun installs dependencies, builds the web app, and runs the TypeScript tests and tooling. Server, provider, and CLI changes belong in `crates/`.
+Bun installs dependencies, builds the web app, and runs the TypeScript tests and tooling. The web build uses GNU tar or bsdtar to publish `garcon-web.tar` at the repository root. Keep `web/build/` for local build checks and browser comparisons. Server, provider, and CLI changes belong in `crates/`.
 
 ## Code quality expectations
 

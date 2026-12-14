@@ -23,8 +23,8 @@ for the two authenticated lanes.
 
 Use the pinned [Rust toolchain](../../rust-toolchain.toml) and a C toolchain for
 native dependencies. Use the Bun version pinned by CI (currently 1.4.3) for
-the web build and test tooling, including native scenario fixtures. Bun is
-not required to run the native server.
+the web build and test tooling, including native scenario fixtures. Packaging the web app
+requires GNU tar or bsdtar. The native server needs neither Bun nor tar.
 
 From the repository root, install the JavaScript dependencies and build the
 web assets and native binaries:
@@ -49,7 +49,7 @@ Start a disposable Local workspace without touching an existing installation:
 ```sh
 config=$(mktemp -d)
 mkdir "$config/projects"
-GARCON_WEB_BUILD_DIR="$PWD/web/build" "$bin/garcon-controller" \
+"$bin/garcon-controller" \
   --config-dir "$config" --workspace-dir "$config/workspace" \
   --project-base-dir "$config/projects" --bind-address 127.0.0.1 --port 0
 ```
@@ -63,9 +63,24 @@ runs the `garcon-executor` beside it as Local. For a remote-only controller, add
 from the [pairing guide](../cli.md#executor-connections). Do not point two running
 controllers at the same workspace or two workers at the same executor state.
 
+In a source checkout, the controller discovers `garcon-web.tar` at the repository
+root. In an installed bundle, leave `bin/garcon-web.tar` intact beside
+`bin/garcon-controller`. The controller serves the archive directly.
+Set `GARCON_WEB_BUILD_FILE` to select another
+archive or `GARCON_WEB_BUILD_DIR` to serve a loose directory during development.
+Setting both fails startup. Without a web build the controller can still run
+its API. It never automatically serves the staging directory.
+
+To update a running controller, stage a complete uncompressed archive on the
+same filesystem and atomically rename it over `garcon-web.tar`. Never overwrite the live
+file in place. The next web request picks up the replacement. In-flight
+responses finish from the previous file. If validation fails, the controller
+keeps serving the last valid build. To roll back, rename a saved copy over
+the active file. Refresh older tabs if they request a chunk that was removed.
+
 On x86-64 Linux, `bun run build-exe` builds and smoke-tests the static glibc
-bundle in `dist/rust` (`bin/`, `web/build/` and `SHA256SUMS`). Keep the directories
-together. With an existing web build, run `bash scripts/build-linux.sh` or
+bundle in `dist/rust` with the binaries and `garcon-web.tar` in `bin/` and
+`SHA256SUMS` at the bundle root. With an existing web build, run `bash scripts/build-linux.sh` or
 `bash scripts/build-linux.sh musl` to package the binaries using Cargo and
 standard Linux tools. Each build also stages its standalone executor with a
 checksum in `dist/rust-static-executor`. To build just the worker without web

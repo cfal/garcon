@@ -4,6 +4,8 @@ Garcon's official container image is `ghcr.io/cfal/garcon:main`. It runs the nat
 
 The amd64 image's binaries are built natively. The arm64 image's binaries are cross-compiled on amd64 (`aarch64-unknown-linux-gnu`); the rest of the arm64 image is assembled under emulation, and the published image is smoke-tested on a native arm64 runner before its aliases move. The Rust test suites, the recorded-case replays, and the evidence runs are x86-64 only, so arm64 assurance is that smoke.
 
+The controller discovers `/usr/local/bin/garcon-web.tar` beside its executable and serves it directly. No environment override is needed.
+
 Images before the native default ran the TypeScript server. A deployment that needs it uses the previous release's image tag; the TypeScript server is not available as a build target or a runtime switch.
 
 ## Start From GHCR
