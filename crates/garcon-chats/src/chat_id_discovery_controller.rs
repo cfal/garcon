@@ -24,8 +24,8 @@ use crate::agent_command_replies::{
 };
 
 #[derive(Clone)]
-pub struct ChatIdDiscoveryRequest {
-    pub chat_id: String,
+pub struct ChatIdDiscoveryRequest<Id = String> {
+    pub chat_id: Id,
     pub view_id: TranscriptViewId,
     pub run_id: Option<String>,
     pub at: String,
@@ -34,7 +34,7 @@ pub struct ChatIdDiscoveryRequest {
 pub trait ChatIdDiscoveryExecution {
     fn deliver_control_input(
         &self,
-        request: &ChatIdDiscoveryRequest,
+        request: ChatIdDiscoveryRequest<ChatId>,
         content: String,
         signal: CancellationToken,
         on_control_run: Rc<dyn Fn(String)>,
@@ -122,7 +122,12 @@ impl ChatIdDiscoveryController {
             }
         };
         let delivery = self.options.execution.deliver_control_input(
-            &input,
+            ChatIdDiscoveryRequest {
+                chat_id: chat_id.clone(),
+                view_id: input.view_id.clone(),
+                run_id: input.run_id.clone(),
+                at: input.at.clone(),
+            },
             chat_id_disclosure_content(&chat_id),
             attempt.cancellation.clone(),
             Rc::new({
