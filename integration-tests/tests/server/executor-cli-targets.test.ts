@@ -149,6 +149,32 @@ for (const executionBackend of remoteBackendsForTrace()) {
               .not.toContain(hit.chatId === workerChat ? localPrompt : workerPrompt);
           }
         }
+        const parity = async (args: string[]) => {
+          const direct = await runCli(fixture, args, 'controller');
+          const forwarded = await runCli(fixture, args, 'executor');
+          expect(forwarded, `${args.join(' ')}: ${forwarded.stderr}`).toMatchObject({
+            exitCode: direct.exitCode, stdout: direct.stdout, stderr: direct.stderr,
+          });
+          return direct;
+        };
+        const hits = await parity(['search', 'scopedneedle', '--snippets', '3', '--json']);
+        expect(hits.exitCode, hits.stderr).toBe(0);
+        const anchorOrdinal = (JSON.parse(hits.stdout) as Pick<ChatSearchResponse, 'results'>).results
+          .find(hit => hit.chatId === workerChat)!.snippets[0].ordinal;
+        for (const args of [
+          ['chats', '--limit', '100', '--json'],
+          ['read', workerChat, String(anchorOrdinal), '--json'],
+        ]) expect((await parity(args)).exitCode, args.join(' ')).toBe(0);
+        for (const args of [
+          ['chats', '--filter', 'status:synthetic', '--json'],
+          ['search', 'scopedneedle', '--filter', 'status:synthetic', '--json'],
+        ]) {
+          const refused = await parity(args);
+          expect(refused.exitCode, args.join(' ')).not.toBe(0);
+          expect(refused.stderr, args.join(' ')).toContain('invalid chat filter token: status:synthetic');
+        }
+        const missing = ['read', '1999999999999999', '1', '--json'];
+        expect((await parity(missing)).exitCode, missing.join(' ')).not.toBe(0);
         await setExecutorCliPolicy(fixture.client, remoteId, { mode: 'global' });
         expect(await catalog('executor')).toMatchObject({ page: { total: 1 }, chats: [{ chatId: workerChat }] });
         expect(await catalog('executor', 1)).toMatchObject({ page: { total: 1, hasMore: false }, chats: [] });

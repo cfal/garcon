@@ -1,5 +1,6 @@
 use std::borrow::Cow;
 
+use bytes::Bytes;
 use garcon_base::{
     event_loop::microtask_hop,
     http_body::{MalformedJsonError, fetch_header_value, parse_json_body},
@@ -17,6 +18,7 @@ use url::{Url, form_urlencoded};
 
 use crate::{
     http_route_types::WorkspaceWriteFence,
+    json_codec::{BodyBudget, ByteLimit, JsonBody, bound_encoded_json, read_bounded_body},
     json_route::{body_result, deserialize_request, nests_deeper_than},
     listener::HttpRequest,
 };
@@ -149,6 +151,22 @@ impl RouteRequest {
         Ok(request?)
     }
 
+    pub(crate) async fn read_bounded_body(
+        self,
+        limit: ByteLimit,
+        budget: BodyBudget,
+    ) -> ExecutorResult<JsonBody> {
+        let Self { source, writes } = self;
+        let body = match source {
+            RouteSource::Http { request, .. } => read_bounded_body(*request, limit, budget).await?,
+            RouteSource::Forwarded(call) => call.read_encoded_body(limit, budget).await?,
+        };
+        if let Some(writes) = &writes {
+            writes.check()?;
+        }
+        Ok(body)
+    }
+
     pub(crate) fn raw_body(&mut self) -> RawBody<'_> {
         match &mut self.source {
             RouteSource::Http { request, .. } => RawBody::Http(request),
@@ -174,6 +192,20 @@ impl ForwardedCall {
             Value::Null => Value::Object(Default::default()),
             body => body,
         })
+    }
+
+    async fn read_encoded_body(
+        self,
+        limit: ByteLimit,
+        budget: BodyBudget,
+    ) -> ExecutorResult<JsonBody> {
+        microtask_hop().await;
+        let bytes = if self.body.is_null() {
+            Bytes::new()
+        } else {
+            Bytes::from(garcon_js::json::to_vec(&self.body)?)
+        };
+        bound_encoded_json(bytes, limit, budget)
     }
 }
 

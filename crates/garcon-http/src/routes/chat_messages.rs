@@ -49,10 +49,10 @@ pub fn create_chat_messages_routes(deps: &Rc<ChatMessagesRoutes>) -> RouteMap<Ro
 
 fn chat_messages_routes(deps: &Rc<ChatMessagesRoutes>, logger: Rc<dyn Logger>) -> RouteMap<Route> {
     let read_deps = Rc::clone(deps);
-    let read = Route::new(Default::default(), move |request, _, context| {
+    let read = Route::shared(Default::default(), move |request, context| {
         let deps = read_deps.clone();
         async move {
-            let signal = request.body().cancellation().clone();
+            let signal = request.cancellation().clone();
             let request: ReadChatRequest = super::workspace_reads::read_request(request).await?;
             let work = async {
                 context.assert_current()?;

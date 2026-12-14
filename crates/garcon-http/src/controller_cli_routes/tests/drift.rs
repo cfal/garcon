@@ -97,8 +97,8 @@ struct DriftCase {
     grants: &'static [CliPermissionKey],
 }
 
-fn targeted_cases() -> [DriftCase; 2] {
-    use CliPermissionKey::Control;
+fn targeted_cases() -> [DriftCase; 3] {
+    use CliPermissionKey::{Control, Transcripts};
     [
         DriftCase {
             operation: "POST /api/v1/chats/stop",
@@ -115,6 +115,14 @@ fn targeted_cases() -> [DriftCase; 2] {
             lane: RpcLane::Primary,
             scope: CliTargetScope::ThisExecutor,
             grants: &[Control],
+        },
+        DriftCase {
+            operation: "POST /api/v1/chats/read-window",
+            query: json!([]),
+            body: json!({"chatId":CHAT}),
+            lane: RpcLane::Bulk,
+            scope: CliTargetScope::ThisExecutor,
+            grants: &[Transcripts],
         },
     ]
 }
@@ -155,9 +163,9 @@ async fn dispatch(
     move_during_handler: bool,
 ) -> (CliDispatchReply, RpcReplyGuard) {
     let (method, path) = case.operation.split_once(' ').unwrap();
-    let route = Route::new(RouteMetadata::default(), {
+    let route = Route::shared(RouteMetadata::default(), {
         let registry = registry.clone();
-        move |_, _, context| {
+        move |_, context| {
             let registry = registry.clone();
             async move {
                 context.assert_current()?;
@@ -206,10 +214,11 @@ async fn delegated_target_drift_during_dispatch_distinguishes_mutation_from_read
             let root = tempfile::tempdir().unwrap();
             let registry = ChatRegistry::open(root.path()).await.unwrap();
             add_chat(&registry, CHAT, ORIGIN);
-            let [stop, receipt] = targeted_cases();
+            let [stop, receipt, read] = targeted_cases();
             for (case, status, code) in [
                 (stop, 409, ErrorCode::CLI_OUTCOME_UNKNOWN),
                 (receipt, 403, ErrorCode::CLI_ACCESS_DENIED),
+                (read, 403, ErrorCode::CLI_ACCESS_DENIED),
             ] {
                 let operation = case.operation;
                 let (reply, guard) = dispatch(case, &registry, true).await;
@@ -289,11 +298,12 @@ async fn delegated_reply_guard_rechecks_ownership_after_encoding_even_after_aba(
             let root = tempfile::tempdir().unwrap();
             let registry = ChatRegistry::open(root.path()).await.unwrap();
             add_chat(&registry, CHAT, ORIGIN);
-            let [stop, receipt] = targeted_cases();
+            let [stop, receipt, read] = targeted_cases();
             let [catalog, search] = scoped_pages(CliTargetScope::AllExecutors, false);
             for (case, status, code) in [
                 (stop, 503, ErrorCode::CLI_OUTCOME_UNKNOWN),
                 (receipt, 403, ErrorCode::CLI_ACCESS_DENIED),
+                (read, 403, ErrorCode::CLI_ACCESS_DENIED),
                 (catalog, 403, ErrorCode::CLI_ACCESS_DENIED),
                 (search, 403, ErrorCode::CLI_ACCESS_DENIED),
             ] {

@@ -584,6 +584,59 @@ async fn refuses_lone_surrogates_as_the_controller_does_without_forwarding() {
 }
 
 #[tokio::test]
+async fn forwards_workspace_reads_unchanged_and_refuses_queries_and_non_object_bodies_locally() {
+    test(async {
+        let (capture, mut forwarded) = mpsc::unbounded_channel();
+        let fixture = Fixture::new(Rc::new(move |call, _, _, _| {
+            assert_eq!(call.method, RpcMethod::ControllerCliRequest);
+            let http = call.request["http"].clone();
+            capture
+                .send((http["operation"].clone(), http["query"].clone(), http["body"].clone()))
+                .unwrap();
+            Box::pin(async move { Ok(Some(reply(json!({"status": 200, "body": http["body"]})))) })
+        }))
+        .await;
+        let headers = |body: &str| {
+            format!(
+                "{CLI_SERVER_INSTANCE_HEADER}: controller\r\nContent-Type: application/json\r\nContent-Length: {}\r\n",
+                body.len()
+            )
+        };
+        for (route, body) in [
+            ("POST /api/v1/chats/catalog", r#"{"limit":2,"offset":0}"#),
+            ("POST /api/v1/chats/read-window", r#"{"chatId":"1783725900000200"}"#),
+            (
+                "POST /api/v1/chats/search-page",
+                r#"{"query":"needle","sort":"relevance","offset":0,"limit":10,"snippetLimit":1}"#,
+            ),
+        ] {
+            let forwarded_body = json::parse(body).unwrap();
+            let response = fixture.request(route, &headers(body), body.as_bytes()).await;
+            assert_eq!(response.status, 200, "{route}");
+            assert_eq!(
+                response.body,
+                json::from_str::<Value>(body).unwrap(),
+                "{route}"
+            );
+            assert_eq!(
+                forwarded.recv().await.unwrap(),
+                (json!(route), json!([]), forwarded_body),
+                "{route}"
+            );
+            for (target, refused) in [(format!("{route}?limit=2"), body), (route.to_owned(), "[]")] {
+                fixture
+                    .request(&target, &headers(refused), refused.as_bytes())
+                    .await
+                    .assert_error(400, "VALIDATION_FAILED");
+            }
+            assert!(forwarded.try_recv().is_err(), "{route}");
+        }
+        fixture.close().await;
+    })
+    .await;
+}
+
+#[tokio::test]
 async fn forwards_http_status_retry_metadata_and_bounded_envelopes() {
     test(async {
         let calls = Rc::new(Cell::new(0));

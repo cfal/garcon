@@ -13,6 +13,7 @@ use serde_json::{Value, json};
 use tokio::{sync::Notify, time::timeout};
 
 use crate::{
+    controller_cli_routes::tests::cli_route_failure,
     http_route::{invoke_raw_route, invoke_shared_route},
     http_route_types::{ForwardedDispatch, HttpRouteContext, RouteBody},
     listener::RequestBody,
@@ -203,6 +204,65 @@ impl Fixture {
             panic!("the messages route must be a shared route");
         };
         let reply = invoke_shared_route(reply).await.unwrap();
+        let body = reply.body().as_deref().map_or(Value::Null, |bytes| {
+            garcon_js::json::from_slice(bytes).unwrap()
+        });
+        (reply.status(), body)
+    }
+
+    async fn read_window(&self, body: &Value, signal: CancellationToken) -> (StatusCode, Value) {
+        let url = Url::parse(&format!("http://localhost{READ_CHAT_PATH}")).unwrap();
+        let request = Request::post(url.as_str())
+            .header(CONTENT_TYPE, "application/json")
+            .body(RequestBody::new(
+                http_body_util::Full::new(garcon_js::json::to_vec(body).unwrap().into()),
+                signal,
+            ))
+            .unwrap();
+        let reply = invoke_raw_route(
+            &self.routes[READ_CHAT_PATH][&Method::POST],
+            request,
+            url,
+            HttpRouteContext::new(None, ([127, 0, 0, 1], 0).into()),
+        )
+        .await
+        .map(|reply| {
+            reply.map(|body| {
+                let RouteBody::Buffered(body) = body else {
+                    panic!("expected a buffered route response");
+                };
+                body
+            })
+        })
+        .unwrap_or_else(|error| cli_route_failure(error.as_ref()));
+        let body = reply.body().as_deref().map_or(Value::Null, |bytes| {
+            garcon_js::json::from_slice(bytes).unwrap()
+        });
+        (reply.status(), body)
+    }
+
+    async fn read_window_forwarded(
+        &self,
+        body: &Value,
+        signal: CancellationToken,
+    ) -> (StatusCode, Value) {
+        let call = ForwardedCall {
+            path: READ_CHAT_PATH.into(),
+            query: Vec::new(),
+            body: garcon_js::json::Opaque::from_value(body.clone()),
+            signal,
+        };
+        let ForwardedDispatch::Shared(reply) = self.routes[READ_CHAT_PATH][&Method::POST]
+            .handle_forwarded(
+                call,
+                HttpRouteContext::new(None, ([127, 0, 0, 1], 0).into()),
+            )
+        else {
+            panic!("the read-window route must be a shared route");
+        };
+        let reply = invoke_shared_route(reply)
+            .await
+            .unwrap_or_else(|error| cli_route_failure(error.as_ref()));
         let body = reply.body().as_deref().map_or(Value::Null, |bytes| {
             garcon_js::json::from_slice(bytes).unwrap()
         });
@@ -483,6 +543,45 @@ async fn forwarded_reads_answer_like_http_reads() {
             fixture.get_forwarded(suffix, signal()).await,
             http,
             "{suffix}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn forwarded_and_http_read_windows_answer_alike() {
+    let fixture = Fixture::new(false, async |_, _| Ok(page())).await;
+    let cancelled = CancellationToken::new();
+    cancelled.cancel();
+    for (body, signal, status) in [
+        (json!({"chatId":CHAT}), CancellationToken::new(), 200),
+        (
+            json!({"chatId":"1000000000000009"}),
+            CancellationToken::new(),
+            404,
+        ),
+        (
+            json!({"chatId":CHAT,"before":1}),
+            CancellationToken::new(),
+            400,
+        ),
+        (
+            json!({"chatId":CHAT,"limit":"synthetic"}),
+            CancellationToken::new(),
+            400,
+        ),
+        (
+            json!({"chatId":CHAT,"pad":"x".repeat(64 * 1024)}),
+            CancellationToken::new(),
+            413,
+        ),
+        (json!({"chatId":CHAT}), cancelled, 499),
+    ] {
+        let http = fixture.read_window(&body, signal.clone()).await;
+        assert_eq!(http.0, status, "{body}");
+        assert_eq!(
+            fixture.read_window_forwarded(&body, signal).await,
+            http,
+            "{body}"
         );
     }
 }

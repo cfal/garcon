@@ -38,10 +38,10 @@ pub struct ChatListRoutes {
 
 pub fn create_chat_list_routes(deps: &Rc<ChatListRoutes>) -> RouteMap<Route> {
     let catalog_deps = deps.clone();
-    let catalog = Route::new(Default::default(), move |request, _, context| {
+    let catalog = Route::shared(Default::default(), move |request, context| {
         let deps = catalog_deps.clone();
         async move {
-            let signal = request.body().cancellation().clone();
+            let signal = request.cancellation().clone();
             let request: ListChatsRequest = super::workspace_reads::read_request(request).await?;
             context.assert_current()?;
             let page = chat_catalog(
@@ -185,6 +185,7 @@ impl ChatListRoutes {
 #[cfg(test)]
 mod tests {
     mod archive;
+    mod catalog;
     mod failures;
     mod read;
     mod reorder;

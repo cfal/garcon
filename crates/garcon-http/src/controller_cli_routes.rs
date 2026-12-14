@@ -504,7 +504,7 @@ fn explicit_targets(request: &CliHttpRequest) -> Result<CliTargets, DomainError>
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     use std::{
@@ -538,6 +538,10 @@ mod tests {
     const TARGET: &str = "22222222-2222-4222-8222-222222222222";
 
     mod drift;
+
+    pub(crate) fn cli_route_failure(error: &(dyn Error + 'static)) -> RouteResponse {
+        HttpControllerCliRoutes::new(&RouteMap::new()).route_failure(error)
+    }
 
     fn context() -> HttpRouteContext {
         HttpRouteContext::delegated(ORIGIN.into(), SocketAddr::from(([127, 0, 0, 1], 0)), || {

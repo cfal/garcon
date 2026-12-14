@@ -73,10 +73,10 @@ pub struct ChatSearchRouteDeps {
 pub fn create_chat_search_routes(deps: Rc<ChatSearchRouteDeps>) -> RouteMap<Route> {
     let search_page = {
         let deps = deps.clone();
-        Route::new(Default::default(), move |request, _, context| {
+        Route::shared(Default::default(), move |request, context| {
             let deps = deps.clone();
             async move {
-                let signal = request.body().cancellation().clone();
+                let signal = request.cancellation().clone();
                 let request: SearchTranscriptsRequest =
                     super::workspace_reads::read_request(request).await?;
                 context.assert_current()?;
