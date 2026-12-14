@@ -14,6 +14,7 @@ use garcon_contract::{
     },
     chat_id::ChatId,
     error_codes::ErrorCode,
+    trimmed_string::NonEmptyTrimmedString,
 };
 use garcon_js::OptionalNullable;
 use garcon_ledger::store::TranscriptReadSignal;
@@ -70,8 +71,16 @@ fn fresh_handoff(source: &ChatRegistryEntry) -> AgentHandoffRequest {
             project_path: Some(source.project_path.clone()),
             agent_id: source.agent_id.clone(),
             model: source.model.clone(),
-            api_provider_id: source.api_provider_id.clone().into(),
-            model_endpoint_id: source.model_endpoint_id.clone().into(),
+            api_provider_id: source
+                .api_provider_id
+                .clone()
+                .map(NonEmptyTrimmedString::into_string)
+                .into(),
+            model_endpoint_id: source
+                .model_endpoint_id
+                .clone()
+                .map(NonEmptyTrimmedString::into_string)
+                .into(),
             model_protocol: source.model_protocol.into(),
             permission_mode: Some(source.permission_mode),
             thinking_mode: Some(source.thinking_mode),
@@ -451,4 +460,37 @@ fn agent_turn_duplicate(
         status: CommandStatus::Duplicate,
         tag_mutation: None,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use garcon_chats::store::NewChatRegistryEntry;
+    use garcon_contract::{chat_id::parse_chat_id, preambles::ChatPreambleSelection};
+    use serde_json::json;
+
+    use super::*;
+
+    #[test]
+    fn fresh_session_preserves_null_and_named_routing_overrides() {
+        let mut source = NewChatRegistryEntry::new(
+            parse_chat_id(&json!("1783725900000000")).unwrap(),
+            "synthetic".into(),
+            "synthetic-model".into(),
+            "/project".into(),
+            ChatPreambleSelection {
+                revision: 0,
+                ordered_preamble_ids: vec![],
+            },
+        )
+        .entry;
+        let native = fresh_handoff(&source).target;
+        assert!(native.api_provider_id.is_null());
+        assert!(native.model_endpoint_id.is_null());
+
+        source.api_provider_id = NonEmptyTrimmedString::new(" profile-A ");
+        source.model_endpoint_id = NonEmptyTrimmedString::new(" endpoint-B ");
+        let named = fresh_handoff(&source).target;
+        assert_eq!(named.api_provider_id.as_deref(), Some("profile-A"));
+        assert_eq!(named.model_endpoint_id.as_deref(), Some("endpoint-B"));
+    }
 }

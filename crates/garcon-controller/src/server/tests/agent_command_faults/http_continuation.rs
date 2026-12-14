@@ -5,7 +5,7 @@ use garcon_chats::{
 use garcon_contract::{
     api_providers::ApiProtocol, chat_modes::ThinkingMode, chat_parentage::ChatLineageKind,
     error_codes::ErrorCode, executors::parse_executor_id,
-    self_handoff_contracts::SelfHandoffRunCommandRequest,
+    self_handoff_contracts::SelfHandoffRunCommandRequest, trimmed_string::NonEmptyTrimmedString,
 };
 use garcon_execution::{
     command_ledger::{
@@ -311,8 +311,8 @@ async fn canonicalizes_stale_effort_without_changing_continuation_routing() {
                     CHAT,
                     ChatRegistryPatch {
                         model: Some("endpoint-model".into()),
-                        api_provider_id: Some(Some("fixture_profile".into())),
-                        model_endpoint_id: Some(Some("fixture_endpoint".into())),
+                        api_provider_id: Some(NonEmptyTrimmedString::new("fixture_profile")),
+                        model_endpoint_id: Some(NonEmptyTrimmedString::new("fixture_endpoint")),
                         model_protocol: Some(Some(ApiProtocol::OpenAiCompatible)),
                         thinking_mode: Some(ThinkingMode::High),
                         ..Default::default()
@@ -826,8 +826,10 @@ async fn continuation_refuses_inherited_persistent_for_a_literal_routed_model() 
                     ChatRegistryPatch {
                         model: Some(http_settings::LITERAL_ASTRA.into()),
                         thinking_mode: Some(ThinkingMode::Persistent),
-                        api_provider_id: Some(Some(http_settings::PROFILE.into())),
-                        model_endpoint_id: Some(Some(http_settings::ENDPOINT.into())),
+                        api_provider_id: Some(NonEmptyTrimmedString::new(http_settings::PROFILE)),
+                        model_endpoint_id: Some(NonEmptyTrimmedString::new(
+                            http_settings::ENDPOINT,
+                        )),
                         model_protocol: Some(Some(ApiProtocol::OpenAiCompatible)),
                         ..Default::default()
                     },

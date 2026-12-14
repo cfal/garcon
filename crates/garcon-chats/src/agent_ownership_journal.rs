@@ -922,9 +922,8 @@ fn provider_ids(journal: &AgentOwnershipJournalFileV5) -> Vec<String> {
                 .target
                 .execution
                 .api_provider_id
-                .as_ref()
-                .filter(|id| !id.is_empty())
-                .cloned(),
+                .as_deref()
+                .map(str::to_owned),
             OwnershipIntent::Delete(_) => None,
         })
         .collect()

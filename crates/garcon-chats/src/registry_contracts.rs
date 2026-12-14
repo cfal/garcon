@@ -9,6 +9,7 @@ use garcon_contract::{
     executors::ExecutorId,
     preambles::{ChatPreambleSelection, PendingPreambleBoundary},
     transcript_seed::NativeSeedReceipt,
+    trimmed_string::NonEmptyTrimmedString,
 };
 use garcon_interface::transcript::AgentNativeSessionRef;
 use garcon_js::OptionalNullable;
@@ -71,8 +72,8 @@ entry_fields! {
     ProjectPath => project_path: String = "projectPath",
     Tags => tags: Vec<String> = "tags",
     Model => model: String = "model",
-    ApiProviderId => api_provider_id: Option<String> = "apiProviderId",
-    ModelEndpointId => model_endpoint_id: Option<String> = "modelEndpointId",
+    ApiProviderId => api_provider_id: Option<NonEmptyTrimmedString> = "apiProviderId",
+    ModelEndpointId => model_endpoint_id: Option<NonEmptyTrimmedString> = "modelEndpointId",
     ModelProtocol => model_protocol: Option<ApiProtocol> = "modelProtocol",
     LastReadAt => last_read_at: OptionalNullable<String> = "lastReadAt",
     PermissionMode => permission_mode: PermissionMode = "permissionMode",
