@@ -1,5 +1,6 @@
 use std::{
     collections::HashSet,
+    error::Error,
     fs::OpenOptions,
     io::{Seek, SeekFrom, Write},
 };
@@ -36,7 +37,7 @@ fn failed_transaction_rolls_back_and_remains_a_write_fence() {
     let response = fences.write(
         "test",
         || Ok(&mut entry),
-        |entry| {
+        |entry| -> LedgerResult<()> {
             run_transaction(&entry.db, || {
                 entry.db.execute_batch(
                     "INSERT INTO transcript_views(view_id, status, created_at, content_start_ordinal)
@@ -52,7 +53,7 @@ fn failed_transaction_rolls_back_and_remains_a_write_fence() {
         },
         rehydrate_connection,
     );
-    let error = response.unwrap_err();
+    let error: Box<dyn Error> = response.unwrap_err().into();
     assert!(matches!(
         error.downcast_ref::<LedgerError>(),
         Some(LedgerError::Fenced { .. })
@@ -66,7 +67,7 @@ fn failed_transaction_rolls_back_and_remains_a_write_fence() {
         .read(
             "test",
             || Ok(&mut entry),
-            |entry| {
+            |entry| -> LedgerResult<i64> {
                 Ok(entry
                     .db
                     .query_row("SELECT count(*) FROM transcript_views", [], |row| {
@@ -81,7 +82,7 @@ fn failed_transaction_rolls_back_and_remains_a_write_fence() {
             .write(
                 "test",
                 || panic!("a fenced write must not acquire the connection"),
-                |_| Ok(()),
+                |_| -> LedgerResult<()> { Ok(()) },
                 rehydrate_connection
             )
             .is_err()
@@ -107,11 +108,11 @@ fn a_failed_query_fences_only_the_originating_chat() {
     )
     .unwrap();
     let mut fences = LedgerFailureFences::default();
-    let fail = fences
+    let fail: Box<dyn Error> = fences
         .read(
             "one",
             || Ok(&mut a),
-            |entry| {
+            |entry| -> LedgerResult<String> {
                 run_query(&entry.db, |db| {
                     db.query_row("SELECT nope FROM transcript_views", [], |row| {
                         row.get::<_, String>(0)
@@ -120,7 +121,8 @@ fn a_failed_query_fences_only_the_originating_chat() {
                 .map_err(Into::into)
             },
         )
-        .unwrap_err();
+        .unwrap_err()
+        .into();
     assert_eq!(
         safe_fence_diagnostic(fail.as_ref()).cause_code,
         "SQLITE_ERROR"
@@ -132,12 +134,16 @@ fn a_failed_query_fences_only_the_originating_chat() {
             .write(
                 "one",
                 || panic!("must not reopen a fenced ledger"),
-                |_| Ok(()),
+                |_| -> LedgerResult<()> { Ok(()) },
                 rehydrate_connection
             )
             .is_err()
     );
-    assert!(fences.read("two", || Ok(&mut b), |_| Ok(())).is_ok());
+    assert!(
+        fences
+            .read("two", || Ok(&mut b), |_| -> LedgerResult<()> { Ok(()) })
+            .is_ok()
+    );
 }
 
 #[test]
@@ -224,21 +230,35 @@ fn a_malformed_row_type_error_does_not_fence_the_ledger() {
     )
     .unwrap();
     let mut fences = LedgerFailureFences::default();
-    let failure = fences
-        .write::<()>(
+    let failure: Box<dyn Error> = fences
+        .write::<(), Box<dyn Error>>(
             "test",
             || Ok(&mut entry),
             |_| Err(LedgerCodecError::Type("Malformed row".into()).into()),
             |_| panic!("a type error must not attempt recovery"),
         )
-        .unwrap_err();
+        .unwrap_err()
+        .into();
     assert!(
         matches!(failure.downcast_ref::<LedgerCodecError>(), Some(LedgerCodecError::Type(message)) if message == "Malformed row")
     );
-    assert!(fences.read("test", || Ok(&mut entry), |_| Ok(())).is_ok());
     assert!(
         fences
-            .write("test", || Ok(&mut entry), |_| Ok(()), rehydrate_connection)
+            .read(
+                "test",
+                || Ok(&mut entry),
+                |_| -> LedgerResult<()> { Ok(()) }
+            )
+            .is_ok()
+    );
+    assert!(
+        fences
+            .write(
+                "test",
+                || Ok(&mut entry),
+                |_| -> LedgerResult<()> { Ok(()) },
+                rehydrate_connection
+            )
             .is_ok()
     );
 }
@@ -256,26 +276,28 @@ fn assert_read_fence_for_autocommit_write(
     )
     .unwrap();
     let mut fences = LedgerFailureFences::default();
-    let failure = fences
+    let failure: Box<dyn Error> = fences
         .write(
             "test",
             || Ok(&mut entry),
             work,
             |_| panic!("a read-unsafe write must not attempt recovery"),
         )
-        .unwrap_err();
+        .unwrap_err()
+        .into();
     assert_eq!(
         safe_fence_diagnostic(failure.as_ref()).cause_code,
         expected_code
     );
     assert!(entry.db.is_autocommit());
-    let read = fences
-        .read::<()>(
+    let read: Box<dyn Error> = fences
+        .read::<(), Box<dyn Error>>(
             "test",
             || panic!("a fenced read must not acquire the connection"),
             |_| Ok(()),
         )
-        .unwrap_err();
+        .unwrap_err()
+        .into();
     assert!(matches!(
         read.downcast_ref::<LedgerError>(),
         Some(LedgerError::Fenced { .. })
@@ -307,8 +329,8 @@ fn failed_rollback_preserves_the_sqlite_cause_and_fences_reads() {
         .unwrap();
 
     let mut fences = LedgerFailureFences::default();
-    let error = fences
-        .write::<()>(
+    let error: Box<dyn Error> = fences
+        .write::<(), Box<dyn Error>>(
             "test",
             || Ok(&mut entry),
             |entry| {
@@ -323,7 +345,8 @@ fn failed_rollback_preserves_the_sqlite_cause_and_fences_reads() {
             },
             rehydrate_connection,
         )
-        .unwrap_err();
+        .unwrap_err()
+        .into();
     entry
         .db
         .authorizer(None::<fn(AuthContext<'_>) -> Authorization>)

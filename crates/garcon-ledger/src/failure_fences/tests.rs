@@ -1,4 +1,4 @@
-use std::{collections::HashSet, error::Error, io, rc::Rc, sync::Arc};
+use std::{collections::HashSet, convert::Infallible, error::Error, io, rc::Rc, sync::Arc};
 
 use garcon_base::errors::NamedError;
 use garcon_contract::error_codes::ErrorCode;
@@ -12,11 +12,17 @@ use crate::{
     directories::ensure_ledger_root_directory,
     errors::{BlockReadFailure, transcript_failure_metadata},
     sqlite_operations::{TransactionError, TransactionStep},
+    store::LedgerAdmissionError,
 };
 
 const CHAT: &str = "fenced";
 
 type Shape = fn() -> Box<dyn Error>;
+type Refusal = (
+    &'static str,
+    StoreAccessError<Box<dyn Error>>,
+    Box<dyn Error>,
+);
 
 fn raw(code: i32) -> rusqlite::Error {
     rusqlite::Error::SqliteFailure(ffi::Error::new(code), None)
@@ -186,9 +192,10 @@ fn read_fence(fences: &LedgerFailureFences) -> &'static str {
 
 fn read(entry: &mut ConnectionEntry, shape: Shape) -> String {
     let mut fences = LedgerFailureFences::default();
-    let error = fences
+    let error: Box<dyn Error> = fences
         .read(CHAT, || Ok(entry), |_| Err::<(), _>(shape()))
-        .unwrap_err();
+        .unwrap_err()
+        .into();
     let fenced = if fences.has_read_failure(CHAT) {
         "fence"
     } else {
@@ -204,7 +211,7 @@ fn write(
     rehydrate: impl FnOnce(&mut ConnectionEntry) -> LedgerResult<()>,
 ) -> String {
     let mut fences = LedgerFailureFences::default();
-    let error = fences
+    let error: Box<dyn Error> = fences
         .write(
             CHAT,
             || Ok(&mut *entry),
@@ -216,7 +223,8 @@ fn write(
             },
             rehydrate,
         )
-        .unwrap_err();
+        .unwrap_err()
+        .into();
     if !entry.db.is_autocommit() {
         entry.db.execute_batch("ROLLBACK").unwrap();
     }
@@ -303,4 +311,49 @@ fn each_failure_shape_keeps_its_fence_and_retry_classification() {
         .map(|(row, _)| row)
         .collect();
     assert_eq!(changed, Vec::<&String>::new());
+}
+
+fn erased(error: Box<dyn Error>) -> String {
+    let metadata = transcript_failure_metadata(error.as_ref());
+    format!(
+        "{error} | {error:?} | {}/{}",
+        metadata.name,
+        metadata.code.unwrap_or("-")
+    )
+}
+
+#[test]
+fn each_store_access_refusal_erases_to_the_box_the_fences_built() {
+    let failure = SharedLedgerFailure::new(busy());
+    let cases: [Refusal; 5] = [
+        (
+            "admission",
+            StoreAccessError::Admission(LedgerAdmissionError::NotInstalled),
+            Box::new(LedgerAdmissionError::NotInstalled),
+        ),
+        (
+            "fenced",
+            StoreAccessError::fenced(CHAT, &failure),
+            failure.fenced(CHAT),
+        ),
+        (
+            "widened admission",
+            StoreAccessError::<Infallible>::Admission(LedgerAdmissionError::UnknownChat).widen(),
+            Box::new(LedgerAdmissionError::UnknownChat),
+        ),
+        (
+            "widened fence",
+            StoreAccessError::<Infallible>::fenced(CHAT, &failure).widen(),
+            failure.fenced(CHAT),
+        ),
+        ("work", StoreAccessError::Work(stale()), stale()),
+    ];
+    let changed: Vec<String> = cases
+        .into_iter()
+        .filter_map(|(label, typed, built)| {
+            let (typed, built) = (erased(typed.into()), erased(built));
+            (typed != built).then(|| format!("{label}: {typed} != {built}"))
+        })
+        .collect();
+    assert_eq!(changed, Vec::<String>::new());
 }

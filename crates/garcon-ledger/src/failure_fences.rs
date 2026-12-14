@@ -1,4 +1,4 @@
-use std::{collections::HashMap, error::Error, fmt, rc::Rc};
+use std::{collections::HashMap, convert::Infallible, error::Error, fmt, rc::Rc};
 
 use garcon_base::errors::DiagnosticError;
 
@@ -10,6 +10,7 @@ use crate::{
         LedgerResult, QueryFailure, SqliteError, TransactionFailure, as_error,
         get_transaction_rollback_failure, is_query_failure,
     },
+    store::LedgerAdmissionError,
 };
 
 #[derive(Debug, Clone)]
@@ -44,6 +45,86 @@ impl Error for SharedLedgerFailure {
     }
 }
 
+#[derive(Debug)]
+pub enum StoreAccessError<E> {
+    Admission(LedgerAdmissionError),
+    Fenced {
+        chat_id: String,
+        cause: Box<dyn Error>,
+    },
+    Work(E),
+}
+
+impl<E> StoreAccessError<E> {
+    pub(crate) fn fenced(chat_id: &str, failure: &SharedLedgerFailure) -> Self {
+        Self::Fenced {
+            chat_id: chat_id.into(),
+            cause: failure.boxed_cause(),
+        }
+    }
+}
+
+impl StoreAccessError<Infallible> {
+    pub(crate) fn widen<E>(self) -> StoreAccessError<E> {
+        match self {
+            Self::Admission(error) => StoreAccessError::Admission(error),
+            Self::Fenced { chat_id, cause } => StoreAccessError::Fenced { chat_id, cause },
+        }
+    }
+}
+
+impl<E: Into<Box<dyn Error>>> From<StoreAccessError<E>> for Box<dyn Error> {
+    fn from(error: StoreAccessError<E>) -> Self {
+        match error {
+            StoreAccessError::Admission(error) => error.into(),
+            StoreAccessError::Fenced { chat_id, cause } => {
+                Box::new(LedgerError::Fenced { chat_id, cause })
+            }
+            StoreAccessError::Work(error) => error.into(),
+        }
+    }
+}
+
+pub struct FailureClass {
+    domain: bool,
+    read_unsafe: bool,
+}
+
+impl FailureClass {
+    fn spares_reads(&self) -> bool {
+        self.domain
+    }
+
+    fn spares_writes(&self, in_transaction: bool) -> bool {
+        self.domain && !in_transaction
+    }
+
+    fn fences_reads_after_write(&self, in_transaction: bool) -> bool {
+        self.read_unsafe || in_transaction
+    }
+}
+
+pub trait FenceClass: Into<Box<dyn Error>> {
+    fn normalized(self) -> Self;
+
+    fn class(&self) -> FailureClass;
+}
+
+impl FenceClass for Box<dyn Error> {
+    fn normalized(self) -> Self {
+        as_error(self)
+    }
+
+    fn class(&self) -> FailureClass {
+        let error = self.as_ref();
+        FailureClass {
+            domain: is_domain_error(error),
+            read_unsafe: is_read_unsafe_failure(error)
+                || get_transaction_rollback_failure(error).is_some_and(is_read_unsafe_failure),
+        }
+    }
+}
+
 #[derive(Default)]
 pub struct LedgerFailureFences {
     read_failures: HashMap<String, SharedLedgerFailure>,
@@ -55,60 +136,63 @@ impl LedgerFailureFences {
         self.read_failures.contains_key(chat_id)
     }
 
-    pub(crate) fn read_failure(&self, chat_id: &str) -> Option<Box<dyn Error>> {
-        self.read_fence(chat_id)
-            .map(|failure| failure.fenced(chat_id))
-    }
-
     pub(crate) fn read_fence(&self, chat_id: &str) -> Option<&SharedLedgerFailure> {
         self.read_failures.get(chat_id)
     }
 
     pub(crate) fn write_failure(&self, chat_id: &str) -> Option<Box<dyn Error>> {
-        self.read_failures
-            .get(chat_id)
-            .or_else(|| self.write_failures.get(chat_id))
+        self.write_fence(chat_id)
             .map(|failure| failure.fenced(chat_id))
     }
 
-    pub fn read<'a, T>(
-        &mut self,
-        chat_id: &str,
-        available: impl FnOnce() -> LedgerResult<&'a mut ConnectionEntry>,
-        work: impl FnOnce(&mut ConnectionEntry) -> LedgerResult<T>,
-    ) -> LedgerResult<T> {
-        if let Some(failure) = self.read_failure(chat_id) {
-            return Err(failure);
-        }
-        let entry = available()?;
-        match work(entry) {
-            Ok(result) => Ok(result),
-            Err(error) if is_domain_error(error.as_ref()) => Err(error),
-            Err(error) => {
-                let failure = SharedLedgerFailure::new(as_error(error));
-                self.read_failures.insert(chat_id.into(), failure.clone());
-                Err(failure.fenced(chat_id))
-            }
-        }
+    fn write_fence(&self, chat_id: &str) -> Option<&SharedLedgerFailure> {
+        self.read_failures
+            .get(chat_id)
+            .or_else(|| self.write_failures.get(chat_id))
     }
 
-    pub fn write<'a, T>(
+    pub fn read<'a, T, E: FenceClass>(
         &mut self,
         chat_id: &str,
-        available: impl FnOnce() -> LedgerResult<&'a mut ConnectionEntry>,
-        work: impl FnOnce(&mut ConnectionEntry) -> LedgerResult<T>,
-        rehydrate: impl FnOnce(&mut ConnectionEntry) -> LedgerResult<()>,
-    ) -> LedgerResult<T> {
-        if let Some(failure) = self.write_failure(chat_id) {
-            return Err(failure);
+        available: impl FnOnce() -> Result<&'a mut ConnectionEntry, StoreAccessError<Infallible>>,
+        work: impl FnOnce(&mut ConnectionEntry) -> Result<T, E>,
+    ) -> Result<T, StoreAccessError<E>> {
+        if let Some(failure) = self.read_fence(chat_id) {
+            return Err(StoreAccessError::fenced(chat_id, failure));
         }
-        let entry = available()?;
+        let entry = available().map_err(StoreAccessError::widen)?;
+        let error = match work(entry) {
+            Ok(result) => return Ok(result),
+            Err(error) => error.normalized(),
+        };
+        if error.class().spares_reads() {
+            return Err(StoreAccessError::Work(error));
+        }
+        let failure = SharedLedgerFailure::new(error.into());
+        self.read_failures.insert(chat_id.into(), failure.clone());
+        Err(StoreAccessError::fenced(chat_id, &failure))
+    }
+
+    pub fn write<'a, T, E: FenceClass>(
+        &mut self,
+        chat_id: &str,
+        available: impl FnOnce() -> Result<&'a mut ConnectionEntry, StoreAccessError<Infallible>>,
+        work: impl FnOnce(&mut ConnectionEntry) -> Result<T, E>,
+        rehydrate: impl FnOnce(&mut ConnectionEntry) -> LedgerResult<()>,
+    ) -> Result<T, StoreAccessError<E>> {
+        if let Some(failure) = self.write_fence(chat_id) {
+            return Err(StoreAccessError::fenced(chat_id, failure));
+        }
+        let entry = available().map_err(StoreAccessError::widen)?;
         let error = match work(entry) {
             Ok(value) => return Ok(value),
-            Err(error) => as_error(error),
+            Err(error) => error.normalized(),
         };
-        let (error, read) = classify_write_error(entry, error, rehydrate)?;
-        Err(self.record_write_failure(chat_id, error, read))
+        let Some(read) = classify_write_error(entry, &error, rehydrate) else {
+            return Err(StoreAccessError::Work(error));
+        };
+        let failure = self.record_write_failure(chat_id, error.into(), read);
+        Err(StoreAccessError::fenced(chat_id, &failure))
     }
 
     fn record_write_failure(
@@ -116,7 +200,7 @@ impl LedgerFailureFences {
         chat_id: &str,
         error: Box<dyn Error>,
         read: ReadFence<Box<dyn Error>>,
-    ) -> Box<dyn Error> {
+    ) -> SharedLedgerFailure {
         let failure = SharedLedgerFailure::new(error);
         self.write_failures.insert(chat_id.into(), failure.clone());
         match read {
@@ -129,7 +213,7 @@ impl LedgerFailureFences {
                     .insert(chat_id.into(), SharedLedgerFailure::new(error));
             }
         }
-        failure.fenced(chat_id)
+        failure
     }
 
     pub(crate) fn settle_staged_write<T>(
@@ -139,15 +223,17 @@ impl LedgerFailureFences {
     ) -> LedgerResult<T> {
         result.map_err(|error| match error {
             StagedWriteError::Schema(message) => LedgerError::Schema(message).into(),
-            StagedWriteError::Storage { cause, read } => self.record_write_failure(
-                chat_id,
-                cause.to_error(),
-                match read {
-                    ReadFence::None => ReadFence::None,
-                    ReadFence::SameCause => ReadFence::SameCause,
-                    ReadFence::Rehydrate(error) => ReadFence::Rehydrate(error.to_error()),
-                },
-            ),
+            StagedWriteError::Storage { cause, read } => self
+                .record_write_failure(
+                    chat_id,
+                    cause.to_error(),
+                    match read {
+                        ReadFence::None => ReadFence::None,
+                        ReadFence::SameCause => ReadFence::SameCause,
+                        ReadFence::Rehydrate(error) => ReadFence::Rehydrate(error.to_error()),
+                    },
+                )
+                .fenced(chat_id),
         })
     }
 }
@@ -180,17 +266,18 @@ pub(crate) fn staged_write_error(
     error: Box<dyn Error>,
     rehydrate: impl FnOnce(&mut ConnectionEntry) -> LedgerResult<()>,
 ) -> StagedWriteError {
-    let (cause, read) = match classify_write_error(entry, as_error(error), rehydrate) {
-        Ok(failure) => failure,
-        Err(error) => {
+    let error = error.normalized();
+    let read = match classify_write_error(entry, &error, rehydrate) {
+        Some(read) => read,
+        None => {
             if let Some(LedgerError::Schema(message)) = error.downcast_ref() {
                 return StagedWriteError::Schema(message.clone());
             }
-            (error, ReadFence::SameCause)
+            ReadFence::SameCause
         }
     };
     StagedWriteError::Storage {
-        cause: OpenFailure::capture(cause),
+        cause: OpenFailure::capture(error),
         read: match read {
             ReadFence::None => ReadFence::None,
             ReadFence::SameCause => ReadFence::SameCause,
@@ -199,29 +286,24 @@ pub(crate) fn staged_write_error(
     }
 }
 
-type WriteFailure = (Box<dyn Error>, ReadFence<Box<dyn Error>>);
-
-fn classify_write_error(
+fn classify_write_error<E: FenceClass>(
     entry: &mut ConnectionEntry,
-    error: Box<dyn Error>,
+    error: &E,
     rehydrate: impl FnOnce(&mut ConnectionEntry) -> LedgerResult<()>,
-) -> Result<WriteFailure, Box<dyn Error>> {
-    let rollback = get_transaction_rollback_failure(error.as_ref());
-    let read_unsafe =
-        is_read_unsafe_failure(error.as_ref()) || rollback.is_some_and(is_read_unsafe_failure);
+) -> Option<ReadFence<Box<dyn Error>>> {
+    let class = error.class();
     let in_transaction = !entry.db.is_autocommit();
-    if is_domain_error(error.as_ref()) && !in_transaction {
-        return Err(error);
+    if class.spares_writes(in_transaction) {
+        return None;
     }
-    let read = if read_unsafe || in_transaction {
+    Some(if class.fences_reads_after_write(in_transaction) {
         ReadFence::SameCause
     } else {
         match rehydrate(entry) {
             Ok(()) => ReadFence::None,
             Err(error) => ReadFence::Rehydrate(as_error(error)),
         }
-    };
-    Ok((error, read))
+    })
 }
 
 impl LedgerFailureFences {

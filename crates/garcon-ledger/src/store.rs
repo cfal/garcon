@@ -1,5 +1,6 @@
 use std::{
     cell::{Cell, RefCell},
+    convert::Infallible,
     rc::Rc,
     sync::LazyLock,
 };
@@ -31,7 +32,7 @@ use crate::{
     },
     directories::{LedgerFormat, is_chat_directory_name},
     errors::{LedgerCodecError, LedgerError},
-    failure_fences::{LedgerFailureFences, SharedLedgerFailure},
+    failure_fences::{LedgerFailureFences, SharedLedgerFailure, StoreAccessError},
     input_composition::{compose_input_prompt, read_resend_candidates},
     input_submission::{matching_input_submission, read_submission},
     native_activity_query::read_provider_activity_watermark,
@@ -570,15 +571,17 @@ impl TranscriptLedgerStore {
             connections,
             fences,
         } = &mut *self.state.borrow_mut();
-        fences.read(
-            chat_id,
-            || connections.available(chat_id),
-            |entry| {
-                #[cfg(feature = "test-support")]
-                crate::storage_gate::sqlite_entered();
-                work(entry)
-            },
-        )
+        fences
+            .read(
+                chat_id,
+                || connections.available(chat_id),
+                |entry| {
+                    #[cfg(feature = "test-support")]
+                    crate::storage_gate::sqlite_entered();
+                    work(entry)
+                },
+            )
+            .map_err(Into::into)
     }
 
     pub(crate) fn write<T>(
@@ -597,7 +600,7 @@ impl TranscriptLedgerStore {
             let result = fences.write(
                 chat_id,
                 || connections.available(chat_id),
-                |entry| {
+                |entry| -> LedgerResult<T> {
                     #[cfg(feature = "test-support")]
                     crate::storage_gate::sqlite_entered();
                     require_writable_ledger(entry)?;
@@ -613,7 +616,7 @@ impl TranscriptLedgerStore {
             (result, due)
         };
         self.schedule_passive_checkpoint(due);
-        result
+        result.map_err(Into::into)
     }
 
     pub(crate) fn require_open(&self) -> Result<(), StoreClosed> {
@@ -656,11 +659,15 @@ struct ConnectionCache {
 }
 
 impl ConnectionCache {
-    fn available(&mut self, chat_id: &str) -> LedgerResult<&mut ConnectionEntry> {
-        if let Some(failure) = self.open_failure(chat_id) {
-            return Err(failure);
+    fn available(
+        &mut self,
+        chat_id: &str,
+    ) -> Result<&mut ConnectionEntry, StoreAccessError<Infallible>> {
+        if let Some(failure) = self.open_fence(chat_id) {
+            return Err(StoreAccessError::fenced(chat_id, failure));
         }
         self.available_pinned(chat_id)
+            .map_err(StoreAccessError::Admission)
     }
 
     fn open_failure(&self, chat_id: &str) -> Option<Box<dyn std::error::Error>> {

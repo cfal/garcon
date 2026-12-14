@@ -580,19 +580,20 @@ impl ConnectionCache {
         }
     }
 
-    pub(super) fn available_pinned(&mut self, chat_id: &str) -> LedgerResult<&mut ConnectionEntry> {
+    pub(super) fn available_pinned(
+        &mut self,
+        chat_id: &str,
+    ) -> Result<&mut ConnectionEntry, Admission> {
         let slot = self
             .residency
             .slots
             .get(chat_id)
             .ok_or(Admission::UnknownChat)?;
         if !slot.pinned() {
-            return Err(Admission::NotInstalled.into());
+            return Err(Admission::NotInstalled);
         }
         self.touch(chat_id);
-        self.entries
-            .get_mut(chat_id)
-            .ok_or_else(|| Admission::NotInstalled.into())
+        self.entries.get_mut(chat_id).ok_or(Admission::NotInstalled)
     }
 
     fn is_idle(&self, slot: &Slot) -> bool {
@@ -647,7 +648,8 @@ impl TranscriptLedgerStore {
         slot.require_live()?;
         if let Some(failure) = state
             .fences
-            .read_failure(chat_id)
+            .read_fence(chat_id)
+            .map(|failure| failure.fenced(chat_id))
             .or_else(|| cache.open_failure(chat_id))
         {
             return Err(failure);
@@ -934,7 +936,8 @@ impl TranscriptLedgerStore {
         }
         if let Some(failure) = state
             .fences
-            .read_failure(chat_id)
+            .read_fence(chat_id)
+            .map(|failure| failure.fenced(chat_id))
             .or_else(|| state.fences.write_failure(chat_id))
             .or_else(|| cache.open_failure(chat_id))
         {

@@ -788,6 +788,39 @@ async fn a_read_fence_outranks_an_open_fence_when_probing() {
 }
 
 #[tokio::test]
+async fn an_open_fence_refuses_pinned_reads_and_writes_with_its_shared_cause() {
+    managed(async |_, store| {
+        let key = store.register_chat_key("target").unwrap();
+        let pin = store.ensure_open_pinned(&key).await.unwrap();
+        store.state.borrow_mut().connections.open_failures.insert(
+            "target".into(),
+            SharedLedgerFailure::new("synthetic open failure".into()),
+        );
+        let refusals = [
+            error(store.read("target", |_| Ok(()))),
+            error(store.write("target", |_| Ok(()))),
+        ];
+        for refusal in refusals {
+            let Some(LedgerError::Fenced { chat_id, cause }) =
+                refusal.downcast_ref::<LedgerError>()
+            else {
+                panic!("an open fence must refuse with its shared cause: {refusal:?}");
+            };
+            assert_eq!(chat_id, "target");
+            assert_eq!(cause.to_string(), "synthetic open failure");
+        }
+        store
+            .state
+            .borrow_mut()
+            .connections
+            .open_failures
+            .shift_remove("target");
+        drop(pin);
+    })
+    .await;
+}
+
+#[tokio::test]
 async fn failed_physical_close_retains_the_writer_through_delete_retry() {
     managed(async |root, store| {
         let key = store.register_chat_key("held").unwrap();
