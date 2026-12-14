@@ -505,9 +505,28 @@ pub enum TicketProjectKind {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct TicketProjectDefault {
+    #[serde(deserialize_with = "deserialize_project")]
     pub project: String,
+    #[serde(deserialize_with = "deserialize_project_kind")]
     pub kind: TicketProjectKind,
+}
+
+fn deserialize_project<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<String, D::Error> {
+    let raw = String::deserialize(deserializer)?;
+    crate::ticket_validation::validate_project(&raw)
+        .map(str::to_owned)
+        .map_err(serde::de::Error::custom)
+}
+
+fn deserialize_project_kind<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<TicketProjectKind, D::Error> {
+    TicketProjectKind::deserialize(deserializer)
+        .map_err(|_| serde::de::Error::custom("Invalid project provenance."))
 }
 
 pub fn ticket_owner_key(owner: &TicketOwner) -> String {
@@ -529,6 +548,43 @@ pub fn ticket_assignee_query(owner: &TicketAssignee) -> String {
 mod tests {
     use super::*;
     use garcon_js::json::from_str;
+
+    #[test]
+    fn project_default_checks_the_trimmed_byte_limit_and_provenance() {
+        use crate::strict_json::decode;
+        use serde_json::json;
+
+        let project = "é".repeat(2048);
+        for kind in [TicketProjectKind::Folder, TicketProjectKind::Repository] {
+            let expected = TicketProjectDefault {
+                project: project.clone(),
+                kind,
+            };
+            let wire = serde_json::to_value(&expected).unwrap();
+            assert_eq!(decode::<TicketProjectDefault>(&wire).unwrap(), expected);
+            let padded = json!({"project": format!(" {project} "), "kind": kind});
+            assert_eq!(decode::<TicketProjectDefault>(&padded).unwrap(), expected);
+        }
+        for (label, malformed) in [
+            (
+                "bytes",
+                json!({"project": format!("{project}x"), "kind": "folder"}),
+            ),
+            ("control", json!({"project": "/a\nb", "kind": "folder"})),
+            (
+                "extra",
+                json!({"project": "/a", "kind": "folder", "extra": true}),
+            ),
+            ("object", json!({"project": "/a", "kind": {"folder": null}})),
+            ("array", json!(["/a", "repository"])),
+            ("missing", json!({"project": "/a"})),
+        ] {
+            assert!(
+                decode::<TicketProjectDefault>(&malformed).is_err(),
+                "{label}"
+            );
+        }
+    }
 
     #[test]
     fn bootstrap_checks_the_version_and_utf16_viewer_key_on_the_wire() {
