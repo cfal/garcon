@@ -62,6 +62,7 @@ pub fn project_agent_turn_receipt(record: &CommandLedgerRecord) -> AgentTurnRece
             settled_at.clone(),
             record
                 .error()
+                .filter(|error| !error.is_empty())
                 .cloned()
                 .unwrap_or_else(|| "Agent turn failed".into()),
             record
