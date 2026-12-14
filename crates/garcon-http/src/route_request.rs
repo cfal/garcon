@@ -177,7 +177,7 @@ impl ForwardedCall {
     }
 }
 
-pub(crate) fn public_host(request: &HttpRequest) -> Option<String> {
+fn public_host(request: &HttpRequest) -> Option<String> {
     if request.uri().scheme().is_some() {
         return None;
     }

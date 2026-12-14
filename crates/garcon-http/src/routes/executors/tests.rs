@@ -1,8 +1,9 @@
 use crate::{
     http_request::request_url,
-    http_route::invoke_raw_route,
-    http_route_types::RouteBody,
+    http_route::{invoke_raw_route, invoke_shared_route},
+    http_route_types::{ForwardedDispatch, RouteBody},
     listener::{RequestBody, panic_child},
+    route_request::ForwardedCall,
 };
 use std::{borrow::Cow, cell::Cell, fmt::Debug, path::Path};
 
@@ -83,7 +84,13 @@ impl Fixture {
         );
         let url = Url::parse(&format!("{origin}{ROUTE}")).unwrap();
         let reply = routes
-            .handle(ExecutorManagementOperation::Create, body, &url, None, ctx)
+            .handle(
+                ExecutorManagementOperation::Create,
+                body,
+                url.path(),
+                Some((&url, None)),
+                ctx,
+            )
             .await
             .unwrap();
         assert_eq!(reply.headers()[header::CACHE_CONTROL], "no-store");
@@ -368,8 +375,8 @@ async fn forwarded_executor_grant_changes_never_reach_configuration_storage() {
                         .handle(
                             ExecutorManagementOperation::Update,
                             request,
-                            &url,
-                            None,
+                            url.path(),
+                            Some((&url, None)),
                             ctx(),
                         )
                         .await
@@ -918,8 +925,8 @@ async fn executor_routes_read_creations_and_updates_through_the_request_reader()
                 .handle(
                     ExecutorManagementOperation::Update,
                     json!({ "enabled": null }),
-                    &url,
-                    None,
+                    url.path(),
+                    Some((&url, None)),
                     context(false),
                 )
                 .await
@@ -987,7 +994,13 @@ async fn manage(
     let routes = ExecutorManagementRoutes::new(manager.clone(), None, String::new());
     let url = Url::parse(&format!("{CONTROLLER}{ROUTE}/{id}")).unwrap();
     let reply = routes
-        .handle(operation, json!({"label": "Renamed"}), &url, None, ctx)
+        .handle(
+            operation,
+            json!({"label": "Renamed"}),
+            url.path(),
+            Some((&url, None)),
+            ctx,
+        )
         .await
         .unwrap();
     (
@@ -1158,4 +1171,233 @@ fn management_reports_an_unexpected_failure_once() {
         assert!(f.manager.config.get(&worker).is_some());
         f.dispose().await;
     });
+}
+
+type ExecutorReply = (StatusCode, Vec<String>, String);
+
+fn reply_headers(headers: &HeaderMap) -> Vec<String> {
+    let mut headers: Vec<String> = headers
+        .iter()
+        .map(|(name, value)| format!("{name}: {}", value.to_str().unwrap()))
+        .collect();
+    headers.sort();
+    headers
+}
+
+async fn synthetic_exchange(
+    route: &Route,
+    method: Method,
+    path: &str,
+    body: &garcon_js::json::Opaque,
+    ctx: HttpRouteContext,
+) -> ExecutorReply {
+    let url = Url::parse(&format!("http://controller.invalid{path}")).unwrap();
+    let bytes = if body.is_null() {
+        Vec::new()
+    } else {
+        garcon_js::json::to_vec(body).unwrap()
+    };
+    let request = Request::builder()
+        .method(method)
+        .uri(url.as_str())
+        .header(header::ACCEPT, "application/json")
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(RequestBody::new(
+            http_body_util::Full::new(bytes.into()),
+            Default::default(),
+        ))
+        .unwrap();
+    let reply = invoke_raw_route(route, request, url, ctx).await.unwrap();
+    let RouteBody::Buffered(Some(bytes)) = reply.body() else {
+        panic!("expected JSON");
+    };
+    (
+        reply.status(),
+        reply_headers(reply.headers()),
+        String::from_utf8(bytes.to_vec()).unwrap(),
+    )
+}
+
+async fn forwarded_exchange(
+    route: &Route,
+    path: &str,
+    body: garcon_js::json::Opaque,
+    ctx: HttpRouteContext,
+) -> ExecutorReply {
+    let call = ForwardedCall {
+        path: path.into(),
+        query: Vec::new(),
+        body,
+        signal: Default::default(),
+    };
+    let ForwardedDispatch::Shared(reply) = route.handle_forwarded(call, ctx) else {
+        panic!("executor routes must be shared routes");
+    };
+    let reply = invoke_shared_route(reply).await.unwrap();
+    let body = reply.body().as_deref().expect("expected JSON");
+    (
+        reply.status(),
+        reply_headers(reply.headers()),
+        String::from_utf8(body.to_vec()).unwrap(),
+    )
+}
+
+fn delegated(executor_id: &str) -> HttpRouteContext {
+    HttpRouteContext::delegated(executor_id.into(), ([127, 0, 0, 1], 0).into(), || Ok(()))
+}
+
+#[tokio::test]
+async fn forwarded_executor_requests_answer_like_the_synthetic_requests_they_replace() {
+    LocalSet::new()
+        .run_until(async {
+            let f = Fixture::open().await;
+            let (status, created) = f
+                .create(None, CONTROLLER, context(false), input("Worker"))
+                .await;
+            assert_eq!(status, StatusCode::OK);
+            let worker = created["id"].as_str().unwrap().to_owned();
+            let item = format!("{ROUTE}/{worker}");
+            let missing = format!("{ROUTE}/{REMOTE}");
+            let reveal_worker = format!("{item}/connection");
+            let reveal_missing = format!("{missing}/connection");
+            let connection_pattern = "/api/v1/executors/:executorId/connection";
+            for public in [None, Some("https://controller.test/")] {
+                let manage = create_executor_management_routes(
+                    &f.manager,
+                    public.map(str::to_owned),
+                    String::new(),
+                );
+                let reveal = create_executor_connection_routes(
+                    &f.manager.config,
+                    public.map(str::to_owned),
+                    String::new(),
+                );
+                let mut cases = vec![
+                    (
+                        &manage[ROUTE][&Method::GET],
+                        Method::GET,
+                        ROUTE,
+                        Value::Null,
+                        ORIGIN,
+                        StatusCode::OK,
+                    ),
+                    (
+                        &manage[ROUTE][&Method::POST],
+                        Method::POST,
+                        ROUTE,
+                        Value::Null,
+                        ORIGIN,
+                        StatusCode::BAD_REQUEST,
+                    ),
+                    (
+                        &manage[ROUTE][&Method::POST],
+                        Method::POST,
+                        ROUTE,
+                        json!([]),
+                        ORIGIN,
+                        StatusCode::BAD_REQUEST,
+                    ),
+                    (
+                        &manage[ROUTE][&Method::POST],
+                        Method::POST,
+                        ROUTE,
+                        json!({ "label": "Worker", "direction": { "executor-connects": null } }),
+                        ORIGIN,
+                        StatusCode::BAD_REQUEST,
+                    ),
+                    (
+                        &manage["/api/v1/executors/:executorId"][&Method::PATCH],
+                        Method::PATCH,
+                        item.as_str(),
+                        json!({ "enabled": false }),
+                        worker.as_str(),
+                        StatusCode::FORBIDDEN,
+                    ),
+                    (
+                        &manage["/api/v1/executors/:executorId"][&Method::DELETE],
+                        Method::DELETE,
+                        item.as_str(),
+                        Value::Null,
+                        worker.as_str(),
+                        StatusCode::FORBIDDEN,
+                    ),
+                    (
+                        &manage["/api/v1/executors/:executorId"][&Method::PATCH],
+                        Method::PATCH,
+                        missing.as_str(),
+                        json!({ "label": "Renamed" }),
+                        ORIGIN,
+                        StatusCode::NOT_FOUND,
+                    ),
+                    (
+                        &manage["/api/v1/executors/:executorId"][&Method::DELETE],
+                        Method::DELETE,
+                        missing.as_str(),
+                        Value::Null,
+                        ORIGIN,
+                        StatusCode::NOT_FOUND,
+                    ),
+                    (
+                        &reveal[connection_pattern][&Method::GET],
+                        Method::GET,
+                        reveal_missing.as_str(),
+                        Value::Null,
+                        ORIGIN,
+                        StatusCode::NOT_FOUND,
+                    ),
+                ];
+                if public.is_none() {
+                    cases.push((
+                        &manage[ROUTE][&Method::POST],
+                        Method::POST,
+                        ROUTE,
+                        input("Missing address"),
+                        ORIGIN,
+                        StatusCode::BAD_REQUEST,
+                    ));
+                    cases.push((
+                        &reveal[connection_pattern][&Method::GET],
+                        Method::GET,
+                        reveal_worker.as_str(),
+                        Value::Null,
+                        ORIGIN,
+                        StatusCode::BAD_REQUEST,
+                    ));
+                } else {
+                    cases.push((
+                        &reveal[connection_pattern][&Method::GET],
+                        Method::GET,
+                        reveal_worker.as_str(),
+                        Value::Null,
+                        ORIGIN,
+                        StatusCode::OK,
+                    ));
+                }
+                for (route, method, path, body, principal, status) in cases {
+                    let body = garcon_js::json::Opaque::from_value(body);
+                    let expected = synthetic_exchange(
+                        route,
+                        method.clone(),
+                        path,
+                        &body,
+                        delegated(principal),
+                    )
+                    .await;
+                    assert_eq!(
+                        expected.0, status,
+                        "{method} {path} {public:?} {}",
+                        expected.2
+                    );
+                    assert_eq!(
+                        forwarded_exchange(route, path, body, delegated(principal)).await,
+                        expected,
+                        "{method} {path} {public:?}"
+                    );
+                }
+            }
+            assert_eq!(f.manager.config.list().len(), 1);
+            assert_eq!(f.manager.config.require(&worker).unwrap().label, "Worker");
+            f.dispose().await;
+        })
+        .await;
 }
