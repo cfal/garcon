@@ -186,7 +186,6 @@ fn match_request(
         GetConflictDetails | GetFileHistory | GetBlame => {
             "Missing required parameters: project and file."
         }
-        GetCommitSnapshot => "Missing required parameters: project and commit.",
         StageSelection => {
             "Missing required parameters: project, file, mode, and selection.lineIndices."
         }
@@ -237,8 +236,7 @@ fn match_request(
             }
         }
         GetGraph => put("limit", json!(read_limit(field("limit"), 200, 500)?)),
-        GetCommitSnapshot
-        | GetWorkbenchSnapshot
+        GetWorkbenchSnapshot
         | StageSelection
         | StageHunk
         | GetComparisonSnapshot
