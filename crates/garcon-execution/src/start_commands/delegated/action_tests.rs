@@ -37,7 +37,11 @@ use garcon_contract::{
 };
 use garcon_interface::domain_error::DomainError;
 use garcon_js::{ManualClock, OptionalNullable};
-use garcon_ledger::{contracts::transcript_view_id, sqlite_operations::LedgerResult};
+use garcon_ledger::{
+    contracts::transcript_view_id,
+    sqlite_operations::LedgerResult,
+    store::{LedgerKey, LedgerPin, WritablePinError},
+};
 use serde_json::{Value, json};
 use tokio::{task::LocalSet, time::timeout};
 
@@ -217,6 +221,13 @@ impl AgentStartCommands for Probe {
 }
 
 impl AgentCommandNotices for Probe {
+    fn probe_existing_pinned<'a>(
+        &'a self,
+        _: &'a LedgerKey,
+    ) -> LocalBoxFuture<'a, Result<Option<LedgerPin>, WritablePinError>> {
+        Box::pin(std::future::ready(Ok(None)))
+    }
+
     fn existing_current_view(&self, chat: &str) -> LedgerResult<Option<TranscriptViewId>> {
         assert_eq!(chat, SOURCE);
         Ok(Some(transcript_view_id(VIEW).unwrap()))
