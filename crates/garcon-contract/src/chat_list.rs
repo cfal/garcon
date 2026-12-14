@@ -125,6 +125,12 @@ pub fn parse_chat_list_response(value: &Value) -> Result<ChatListResponse, ChatL
     })
 }
 
+impl ChatListEntry {
+    pub fn decode(value: &Value) -> Result<Self, ChatListContractError> {
+        parse_chat_list_entry(value, 0)
+    }
+}
+
 fn parse_chat_list_entry(
     value: &Value,
     index: usize,
