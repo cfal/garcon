@@ -1,3 +1,5 @@
+use crate::ticket_commands::{HttpTicketMutationRequest, TicketMutationPayload};
+use serde::{Deserialize, de::IgnoredAny};
 use serde_json::Value;
 
 use crate::{ticket_validation::*, tickets::*};
@@ -239,25 +241,52 @@ pub fn parse_ticket_activity(value: &Value) -> Result<TicketActivity, TicketVali
     Ok(TicketActivity { base, action })
 }
 
+pub(crate) fn ticket_version(
+    store_id: String,
+    revision: f64,
+) -> Result<TicketCollectionVersion, TicketValidationError> {
+    validate_uuid(Some(&store_id), "storeId")?;
+    let collection_revision = validate_integer(
+        Some(revision),
+        "collectionRevision",
+        0.0,
+        MAX_SAFE_TICKET_INTEGER,
+    )?;
+    Ok(TicketCollectionVersion {
+        store_id,
+        collection_revision: collection_revision as u64,
+    })
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct TicketWriteHeader {
+    success: bool,
+    store_id: String,
+    collection_revision: f64,
+    #[serde(rename = "ticket")]
+    _ticket: IgnoredAny,
+    #[serde(rename = "comment")]
+    _comment: Option<IgnoredAny>,
+    #[serde(rename = "relatedTicket")]
+    _related_ticket: Option<IgnoredAny>,
+}
+
 pub fn parse_ticket_write_result(
     value: &Value,
 ) -> Result<TicketWriteResult, TicketValidationError> {
-    let raw = ticket_record(
-        value,
-        &[
-            "success",
-            "storeId",
-            "collectionRevision",
-            "ticket",
-            "comment",
-            "relatedTicket",
-        ],
-    )?;
-    if value["success"] != true {
+    let header: TicketWriteHeader = crate::strict_json::decode(value).map_err(|error| {
+        if value["success"] == false {
+            TicketValidationError::new("Expected a successful ticket result.")
+        } else {
+            TicketValidationError::new(error.to_string())
+        }
+    })?;
+    if !header.success {
         return ticket_invalid("Expected a successful ticket result.");
     }
     let ticket = parse_ticket(&value["ticket"])?;
-    let comment = raw.get("comment").map(parse_ticket_comment).transpose()?;
+    let comment = value.get("comment").map(parse_ticket_comment).transpose()?;
     if comment
         .as_ref()
         .is_some_and(|comment| comment.ticket_id != ticket.id)
@@ -266,17 +295,37 @@ pub fn parse_ticket_write_result(
     }
     Ok(TicketWriteResult {
         success: true,
-        version: TicketCollectionVersion {
-            store_id: ticket_uuid(&value["storeId"], "storeId")?.into(),
-            collection_revision: ticket_integer(
-                &value["collectionRevision"],
-                "collectionRevision",
-                Some(0.0),
-                None,
-            )? as u64,
-        },
+        version: ticket_version(header.store_id, header.collection_revision)?,
         ticket,
         comment,
-        related_ticket: raw.get("relatedTicket").map(parse_ticket).transpose()?,
+        related_ticket: value.get("relatedTicket").map(parse_ticket).transpose()?,
     })
+}
+
+impl HttpTicketMutationRequest {
+    pub fn decode_response(
+        &self,
+        value: &Value,
+    ) -> Result<TicketWriteResult, TicketValidationError> {
+        use TicketMutationPayload as Payload;
+        let result = parse_ticket_write_result(value)?;
+        let expected = match &self.payload {
+            Payload::Create { .. } => None,
+            Payload::Comment { ticket_id, .. } => Some(ticket_id),
+            Payload::Update(update) => Some(&update.target.ticket_id),
+            Payload::Link(link) | Payload::Unlink(link) => Some(&link.target.ticket_id),
+            Payload::Claim(target)
+            | Payload::Release(target)
+            | Payload::Reopen(target)
+            | Payload::Close { target, .. }
+            | Payload::CommentEdit { target, .. }
+            | Payload::CommentDelete { target, .. } => Some(&target.ticket_id),
+        };
+        if result.version.store_id != self.expected_store_id
+            || expected.is_some_and(|id| id != &result.ticket.id)
+        {
+            return ticket_invalid("Mutation result does not match the request");
+        }
+        Ok(result)
+    }
 }
