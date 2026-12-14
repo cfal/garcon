@@ -21,21 +21,22 @@ import {
   type ServerWsMessage,
 } from './ws-events.js';
 
-export { parseBulkClientMessage, parseBulkServerMessage, type BulkClientMessage, type BulkServerMessage } from './browser.js';
+export { parseBrowserPreviewClientMessage, parseBrowserPreviewServerMessage, type BrowserPreviewClientMessage, type BrowserPreviewServerMessage } from './browser.js';
 
-export type BulkControlClientMessage = { readonly type: 'bulk-ticket-request'; readonly requestId: string };
-export type BulkControlServerMessage =
-  | { readonly type: 'bulk-ticket'; readonly requestId: string; readonly ticket: string }
-  | { readonly type: 'bulk-retired'; readonly requestId: string };
+export type BrowserPreviewRequest = { readonly type: 'browser-preview-ticket-request'; readonly requestId: string };
+export type BrowserPreviewReply =
+  | { readonly type: 'browser-preview-ticket-refused'; readonly requestId: string; readonly retryAfterMs: number }
+  | { readonly type: 'browser-preview-ticket'; readonly requestId: string; readonly ticket: string }
+  | { readonly type: 'browser-preview-retired'; readonly requestId: string };
 
 export type PrimaryWsClientMessage =
-  | BulkControlClientMessage
+  | BrowserPreviewRequest
   | ClientWsMessage
   | TerminalStreamClientMessage
   | BrowserStreamClientMessage;
 
 export type PrimaryWsServerMessage =
-  | BulkControlServerMessage
+  | BrowserPreviewReply
   | ServerWsMessage
   | TerminalStreamServerMessage
   | BrowserStreamServerMessage;
@@ -68,7 +69,7 @@ export function isTerminalStreamClientMessageType(
 export function parsePrimaryWsClientMessage(
   data: Record<string, unknown>,
 ): PrimaryWsClientMessage | null {
-  if (data.type === 'bulk-ticket-request')
+  if (data.type === 'browser-preview-ticket-request')
     return Object.keys(data).length === 2 && isValidBrowserId(data.requestId)
       ? { type: data.type, requestId: data.requestId } : null;
   if (isTerminalStreamClientMessageType(data.type)) return parseTerminalStreamClientMessage(data);
@@ -79,10 +80,16 @@ export function parsePrimaryWsClientMessage(
 export function parsePrimaryWsServerMessage(
   data: Record<string, unknown>,
 ): PrimaryWsServerMessage | null {
-  if (data.type === 'bulk-retired')
+  if (data.type === 'browser-preview-ticket-refused') {
+    const { requestId, retryAfterMs } = data;
+    return Object.keys(data).length === 3 && isValidBrowserId(requestId) &&
+      typeof retryAfterMs === 'number' && Number.isInteger(retryAfterMs) && retryAfterMs >= 1 && retryAfterMs <= 1000
+      ? { type: data.type, requestId, retryAfterMs } : null;
+  }
+  if (data.type === 'browser-preview-retired')
     return Object.keys(data).length === 2 && isValidBrowserId(data.requestId)
       ? { type: data.type, requestId: data.requestId } : null;
-  if (data.type === 'bulk-ticket')
+  if (data.type === 'browser-preview-ticket')
     return Object.keys(data).length === 3 && isValidBrowserId(data.requestId) && isValidBrowserId(data.ticket)
       ? { type: data.type, requestId: data.requestId, ticket: data.ticket } : null;
   const terminal = parseTerminalStreamServerMessage(data);
