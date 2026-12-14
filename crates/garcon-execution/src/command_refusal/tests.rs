@@ -1,6 +1,10 @@
 use std::error::Error;
 
-use garcon_contract::{error_codes::ErrorCode, project_resolution::ProjectUnavailableReason};
+use garcon_contract::{
+    chat_command_contracts::{CommandErrorCode, SteerDeliveryOutcome},
+    error_codes::ErrorCode,
+    project_resolution::ProjectUnavailableReason,
+};
 use garcon_interface::{
     domain_error::DomainError,
     errors::{AgentIntegrationError, AgentIntegrationErrorCode},
@@ -11,7 +15,9 @@ use crate::{
     command_project_path::StartProjectUnavailableError,
     command_validation_error::CommandValidationError,
     control_state::empty_stored_chat_execution_control,
+    queue_steer_error::QueueEntrySteerError,
     session_commands::CommandExecutionControlError,
+    steering_errors::{SteerDeliveryError, SteerDeliveryFailureOutcome},
     types::{QueueEntryMutationCode, QueueEntryMutationError, QueuePauseChangedError},
 };
 
@@ -31,13 +37,15 @@ fn shape(refusal: CommandRefusal<'_>) -> &'static str {
         CommandRefusal::ExecutionControl(_) => "execution control",
         CommandRefusal::QueueEntryMutation(_) => "queue entry mutation",
         CommandRefusal::QueuePauseChanged(_) => "queue pause changed",
+        CommandRefusal::QueueEntrySteer(_) => "queue entry steer",
+        CommandRefusal::SteerDelivery(_) => "steer delivery",
     }
 }
 
 #[test]
 fn each_command_error_resolves_to_its_own_refusal() {
     let control = empty_stored_chat_execution_control("fixture-instance");
-    let errors: [(Box<dyn Error>, &str); 5] = [
+    let errors: [(Box<dyn Error>, &str); 7] = [
         (Box::new(validation()), "validation"),
         (
             Box::new(StartProjectUnavailableError {
@@ -64,6 +72,24 @@ fn each_command_error_resolves_to_its_own_refusal() {
         (
             Box::new(QueuePauseChangedError::new(&control)),
             "queue pause changed",
+        ),
+        (
+            Box::new(QueueEntrySteerError::new(
+                CommandErrorCode::try_from(ErrorCode::QUEUE_STEER_FINALIZATION_FAILED).unwrap(),
+                "Synthetic finalization failure",
+                500,
+                SteerDeliveryOutcome::Accepted,
+                Some(&control),
+                None,
+            )),
+            "queue entry steer",
+        ),
+        (
+            Box::new(SteerDeliveryError::new(
+                Box::new(std::io::Error::other("Synthetic steer cause")),
+                SteerDeliveryFailureOutcome::NotSent,
+            )),
+            "steer delivery",
         ),
     ];
     for (error, expected) in errors {

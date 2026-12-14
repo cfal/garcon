@@ -545,7 +545,12 @@ fn command_error(error: Box<dyn Error>) -> RouteResult {
             validation_reply(&refusal.validation)
         }
         Some(CommandRefusal::ExecutionControl(refusal)) => validation_reply(&refusal.validation),
-        Some(CommandRefusal::QueueEntryMutation(_) | CommandRefusal::QueuePauseChanged(_))
+        Some(
+            CommandRefusal::QueueEntryMutation(_)
+            | CommandRefusal::QueuePauseChanged(_)
+            | CommandRefusal::QueueEntrySteer(_)
+            | CommandRefusal::SteerDelivery(_),
+        )
         | None => agent_error(error),
     }
 }
@@ -599,7 +604,9 @@ fn command_error_with_control(error: Box<dyn Error>) -> RouteResult {
             CommandRefusal::Validation(_)
             | CommandRefusal::StartProjectUnavailable(_)
             | CommandRefusal::QueueEntryMutation(_)
-            | CommandRefusal::QueuePauseChanged(_),
+            | CommandRefusal::QueuePauseChanged(_)
+            | CommandRefusal::QueueEntrySteer(_)
+            | CommandRefusal::SteerDelivery(_),
         )
         | None => command_error(error),
     }
@@ -620,7 +627,9 @@ fn queue_error(error: Box<dyn Error>) -> RouteResult {
         Some(
             CommandRefusal::Validation(_)
             | CommandRefusal::StartProjectUnavailable(_)
-            | CommandRefusal::ExecutionControl(_),
+            | CommandRefusal::ExecutionControl(_)
+            | CommandRefusal::QueueEntrySteer(_)
+            | CommandRefusal::SteerDelivery(_),
         )
         | None => command_error(error),
     }

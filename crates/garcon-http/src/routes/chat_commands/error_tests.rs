@@ -1,10 +1,16 @@
-use garcon_contract::{error_codes::ErrorCode, project_resolution::ProjectUnavailableReason};
+use garcon_contract::{
+    chat_command_contracts::{CommandErrorCode, SteerDeliveryOutcome},
+    error_codes::ErrorCode,
+    project_resolution::ProjectUnavailableReason,
+};
 use garcon_execution::{
     command_project_path::StartProjectUnavailableError,
     command_validation_error::CommandValidationError,
     control_projection::ClientChatExecutionControlState,
     control_state::{empty_stored_chat_execution_control, to_client_chat_execution_control_state},
+    queue_steer_error::QueueEntrySteerError,
     session_commands::CommandExecutionControlError,
+    steering_errors::{SteerDeliveryError, SteerDeliveryFailureOutcome},
     types::{QueueEntryMutationCode, QueueEntryMutationError, QueuePauseChangedError},
 };
 use garcon_interface::{
@@ -373,6 +379,24 @@ fn pause_changed_refusal() -> Box<dyn std::error::Error> {
     ))
 }
 
+fn queue_entry_steer_refusal() -> Box<dyn std::error::Error> {
+    Box::new(QueueEntrySteerError::new(
+        CommandErrorCode::try_from(ErrorCode::STEER_TURN_CHANGED).unwrap(),
+        "Synthetic steer turn changed",
+        409,
+        SteerDeliveryOutcome::NotSent,
+        Some(&empty_stored_chat_execution_control("fixture-instance")),
+        None,
+    ))
+}
+
+fn steer_delivery_refusal() -> Box<dyn std::error::Error> {
+    Box::new(SteerDeliveryError::new(
+        Box::new(std::io::Error::other("Synthetic private steer cause")),
+        SteerDeliveryFailureOutcome::NotSent,
+    ))
+}
+
 fn agent_refusal(
     code: AgentIntegrationErrorCode,
     message: &str,
@@ -402,7 +426,7 @@ fn unexpected_failure() -> Box<dyn std::error::Error> {
     Box::new(std::io::Error::other("Synthetic private command cause"))
 }
 
-fn command_error_refusals() -> [Refusal; 14] {
+fn command_error_refusals() -> [Refusal; 16] {
     [
         (
             "validation",
@@ -431,6 +455,18 @@ fn command_error_refusals() -> [Refusal; 14] {
         (
             "queue pause changed",
             pause_changed_refusal,
+            StatusCode::INTERNAL_SERVER_ERROR,
+            INTERNAL_ERROR_REPLY,
+        ),
+        (
+            "queue entry steer",
+            queue_entry_steer_refusal,
+            StatusCode::INTERNAL_SERVER_ERROR,
+            INTERNAL_ERROR_REPLY,
+        ),
+        (
+            "steer delivery",
+            steer_delivery_refusal,
             StatusCode::INTERNAL_SERVER_ERROR,
             INTERNAL_ERROR_REPLY,
         ),
@@ -533,7 +569,7 @@ fn command_error_refusals() -> [Refusal; 14] {
     ]
 }
 
-fn control_refusals() -> [Refusal; 6] {
+fn control_refusals() -> [Refusal; 8] {
     [
         (
             "execution control",
@@ -560,6 +596,18 @@ fn control_refusals() -> [Refusal; 6] {
             INTERNAL_ERROR_REPLY,
         ),
         (
+            "queue entry steer",
+            queue_entry_steer_refusal,
+            StatusCode::INTERNAL_SERVER_ERROR,
+            INTERNAL_ERROR_REPLY,
+        ),
+        (
+            "steer delivery",
+            steer_delivery_refusal,
+            StatusCode::INTERNAL_SERVER_ERROR,
+            INTERNAL_ERROR_REPLY,
+        ),
+        (
             "agent session busy",
             || {
                 agent_refusal(
@@ -580,7 +628,7 @@ fn control_refusals() -> [Refusal; 6] {
     ]
 }
 
-fn queue_refusals() -> [Refusal; 7] {
+fn queue_refusals() -> [Refusal; 9] {
     [
         (
             "queue entry missing",
@@ -611,6 +659,18 @@ fn queue_refusals() -> [Refusal; 7] {
             validation_refusal,
             StatusCode::CONFLICT,
             VALIDATION_REPLY,
+        ),
+        (
+            "queue entry steer",
+            queue_entry_steer_refusal,
+            StatusCode::INTERNAL_SERVER_ERROR,
+            INTERNAL_ERROR_REPLY,
+        ),
+        (
+            "steer delivery",
+            steer_delivery_refusal,
+            StatusCode::INTERNAL_SERVER_ERROR,
+            INTERNAL_ERROR_REPLY,
         ),
         (
             "agent timeout",
