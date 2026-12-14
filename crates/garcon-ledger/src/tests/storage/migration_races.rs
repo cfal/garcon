@@ -61,7 +61,7 @@ pub(super) async fn convert_to_legacy(
     ViewRows::open(&db, &view_id, &crate::blocks::BlockDecoder::default())
         .unwrap()
         .unwrap()
-        .ascending(0, u64::MAX, &mut |row| {
+        .ascending::<crate::sqlite_operations::StorageError>(0, u64::MAX, &mut |row| {
             rows.push(row);
             Ok(std::ops::ControlFlow::Continue(()))
         })

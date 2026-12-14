@@ -30,8 +30,8 @@ use crate::{
     ledger_v4,
     session_query::SESSION_INDEX_SQL,
     sqlite_operations::{
-        LedgerResult, SqliteError, as_error, next_ordinal, non_negative_integer, run_query,
-        run_transaction,
+        LedgerResult, SqliteError, StorageError, as_error, next_ordinal, non_negative_integer,
+        run_query, run_transaction,
     },
     ticket_outcome_query::TICKET_OUTCOME_INDEX_SQL,
 };
@@ -226,14 +226,8 @@ fn open_connection_timed(
                 .map_err(as_error)?;
             let needs_writer = match timings.measure("schema", || check_legacy_schema(&db)) {
                 Ok(version) => version < LEGACY_LEDGER_SCHEMA_VERSION,
-                Err(error)
-                    if error
-                        .downcast_ref::<SqliteError>()
-                        .is_some_and(SqliteError::needs_rollback) =>
-                {
-                    true
-                }
-                Err(error) => return Err(error),
+                Err(StorageError::Sqlite(error)) if error.needs_rollback() => true,
+                Err(error) => return Err(error.into()),
             };
             if needs_writer {
                 timings.measure("legacyProbeClose", || {
@@ -278,7 +272,7 @@ fn open_connection_timed(
     let database = LedgerDatabase::new(&db, file.format, &memory.decoder);
     let ordinal = match &current {
         Some(view) => timings.measure("nextOrdinal", || match file.format {
-            LedgerFormat::V4 => run_query(&db, |_| -> LedgerResult<u64> {
+            LedgerFormat::V4 => run_query(&db, |_| -> Result<u64, StorageError> {
                 let layout = database
                     .view_rows(view.view_id.as_str())?
                     .ok_or_else(|| LedgerError::Schema("Transcript view is missing".into()))?
@@ -322,13 +316,13 @@ fn open_connection_timed(
     })
 }
 
-fn open_tracked_database(path: &Path, flags: OpenFlags) -> LedgerResult<Connection> {
+fn open_tracked_database(path: &Path, flags: OpenFlags) -> Result<Connection, StorageError> {
     #[cfg(feature = "test-support")]
     {
         crate::storage_gate::sqlite_open_started();
         crate::storage_gate::sqlite_entry("open", path);
     }
-    let db = Connection::open_with_flags(path, flags).map_err(as_error)?;
+    let db = Connection::open_with_flags(path, flags).map_err(StorageError::sqlite)?;
     #[cfg(feature = "test-support")]
     let db = {
         let mut db = db;
@@ -368,17 +362,17 @@ fn configure_connection(
     synchronous: LedgerSynchronous,
     observer: &mut impl OpenObserver,
     timings: &mut OpenTimings<'_>,
-) -> LedgerResult<()> {
+) -> Result<(), StorageError> {
     timings
         .measure("busyTimeout", || {
             db.execute_batch("PRAGMA busy_timeout = 5000")
         })
-        .map_err(as_error)?;
+        .map_err(StorageError::sqlite)?;
     timings
         .measure("journalMode", || {
             observer.around_open_io(db, || db.execute_batch("PRAGMA journal_mode = WAL"))
         })
-        .map_err(as_error)?;
+        .map_err(StorageError::sqlite)?;
     timings
         .measure("synchronous", || {
             db.execute_batch(match synchronous {
@@ -386,27 +380,29 @@ fn configure_connection(
                 LedgerSynchronous::Full => "PRAGMA synchronous = FULL",
             })
         })
-        .map_err(as_error)?;
+        .map_err(StorageError::sqlite)?;
     timings
         .measure("foreignKeys", || {
             db.execute_batch("PRAGMA foreign_keys = ON")
         })
-        .map_err(as_error)
+        .map_err(StorageError::sqlite)
 }
 
-pub fn create_legacy_schema(db: &Connection) -> LedgerResult<()> {
+pub fn create_legacy_schema(db: &Connection) -> Result<(), StorageError> {
     run_transaction(db, || {
-        db.execute_batch(CREATE_SCHEMA_SQL).map_err(as_error)?;
+        db.execute_batch(CREATE_SCHEMA_SQL)
+            .map_err(StorageError::sqlite)?;
         db.execute_batch(TICKET_OUTCOME_INDEX_SQL)
-            .map_err(as_error)?;
-        db.execute_batch(SESSION_INDEX_SQL).map_err(as_error)?;
+            .map_err(StorageError::sqlite)?;
+        db.execute_batch(SESSION_INDEX_SQL)
+            .map_err(StorageError::sqlite)?;
         db.execute_batch("PRAGMA user_version = 3")
-            .map_err(as_error)
+            .map_err(StorageError::sqlite)
     })
     .map_err(Into::into)
 }
 
-pub(crate) fn check_legacy_schema(db: &Connection) -> LedgerResult<i64> {
+pub(crate) fn check_legacy_schema(db: &Connection) -> Result<i64, StorageError> {
     check_schema_tables(
         db,
         1..=LEGACY_LEDGER_SCHEMA_VERSION,
@@ -421,11 +417,11 @@ pub(crate) fn check_schema_tables<const N: usize>(
     supported: std::ops::RangeInclusive<i64>,
     tables: [&str; N],
     sql: &str,
-) -> LedgerResult<i64> {
+) -> Result<i64, StorageError> {
     let version = db
         .query_row("PRAGMA user_version", [], |row| row.get::<_, i64>(0))
         .optional()
-        .map_err(as_error)?
+        .map_err(StorageError::sqlite)?
         .unwrap_or(0);
     if !supported.contains(&version) {
         return Err(LedgerError::Schema(format!(
@@ -434,12 +430,12 @@ pub(crate) fn check_schema_tables<const N: usize>(
         .into());
     }
     let mut required = HashSet::from(tables);
-    let mut statement = db.prepare_cached(sql).map_err(as_error)?;
+    let mut statement = db.prepare_cached(sql).map_err(StorageError::sqlite)?;
     let names = statement
         .query_map([], |row| row.get::<_, String>(0))
-        .map_err(as_error)?;
+        .map_err(StorageError::sqlite)?;
     for name in names {
-        required.remove(name.map_err(as_error)?.as_str());
+        required.remove(name.map_err(StorageError::sqlite)?.as_str());
     }
     if !required.is_empty() {
         return Err(LedgerError::Schema("Transcript ledger schema is incomplete".into()).into());
@@ -447,15 +443,15 @@ pub(crate) fn check_schema_tables<const N: usize>(
     Ok(version)
 }
 
-pub(crate) fn open_read_only(path: &std::path::Path) -> LedgerResult<Connection> {
+pub(crate) fn open_read_only(path: &std::path::Path) -> Result<Connection, StorageError> {
     let db = Connection::open_with_flags(
         path,
         OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
     )
-    .map_err(as_error)?;
+    .map_err(StorageError::sqlite)?;
     if let Err(error) = configure_preserving_wal(&db) {
         let _ = db.close();
-        return Err(as_error(error));
+        return Err(StorageError::sqlite(error));
     }
     Ok(db)
 }
@@ -466,7 +462,7 @@ fn configure_preserving_wal(db: &Connection) -> rusqlite::Result<()> {
         .map(|_| ())
 }
 
-pub(crate) fn open_legacy_writer(path: &Path) -> LedgerResult<Connection> {
+pub(crate) fn open_legacy_writer(path: &Path) -> Result<Connection, StorageError> {
     private_file::repair_read_only(path)?;
     repair_sqlite_sidecars(path, &SQLITE_SIDECAR_SUFFIXES)?;
     open_tracked_database(
@@ -475,29 +471,30 @@ pub(crate) fn open_legacy_writer(path: &Path) -> LedgerResult<Connection> {
     )
 }
 
-fn recover_and_upgrade_legacy(path: &Path) -> LedgerResult<()> {
+fn recover_and_upgrade_legacy(path: &Path) -> Result<(), StorageError> {
     let db = open_legacy_writer(path)?;
     let upgraded = (|| {
-        configure_preserving_wal(&db).map_err(as_error)?;
+        configure_preserving_wal(&db).map_err(StorageError::sqlite)?;
         let version = check_legacy_schema(&db)?;
         if version < LEGACY_LEDGER_SCHEMA_VERSION {
             migrate_schema(&db, version)?;
         }
         Ok(())
     })();
-    let closed = close_tracked_database(db).map_err(|failure| as_error(failure.1));
+    let closed = close_tracked_database(db).map_err(|failure| StorageError::sqlite(failure.1));
     upgraded.and(closed)
 }
 
-pub(crate) fn migrate_schema(db: &Connection, version: i64) -> LedgerResult<()> {
+pub(crate) fn migrate_schema(db: &Connection, version: i64) -> Result<(), StorageError> {
     run_transaction(db, || {
         if version < 2 {
             db.execute_batch(TICKET_OUTCOME_INDEX_SQL)
-                .map_err(as_error)?;
+                .map_err(StorageError::sqlite)?;
         }
-        db.execute_batch(SESSION_INDEX_SQL).map_err(as_error)?;
+        db.execute_batch(SESSION_INDEX_SQL)
+            .map_err(StorageError::sqlite)?;
         db.execute_batch("PRAGMA user_version = 3")
-            .map_err(as_error)
+            .map_err(StorageError::sqlite)
     })
     .map_err(Into::into)
 }
@@ -506,7 +503,7 @@ fn clean_staging_views(
     db: &Connection,
     views: Vec<ViewRecord>,
     retained_staging_views: &HashSet<String>,
-) -> LedgerResult<()> {
+) -> Result<(), StorageError> {
     for view in views {
         if view.status != "staging" || retained_staging_views.contains(&view.view_id) {
             continue;
@@ -515,7 +512,7 @@ fn clean_staging_views(
         while !run_transaction(db, || ledger_v4::delete_view_storage_batch(db, seq))? {}
         db.prepare_cached("DELETE FROM transcript_views WHERE status = 'staging' AND view_id = ?")
             .and_then(|mut statement| statement.execute([view.view_id]))
-            .map_err(as_error)?;
+            .map_err(StorageError::sqlite)?;
     }
     Ok(())
 }
@@ -571,7 +568,7 @@ fn measure_open<T, O: OpenObserver>(
 #[cfg(test)]
 mod tests;
 
-pub fn load_views(db: &Connection) -> LedgerResult<Vec<ViewRecord>> {
+pub fn load_views(db: &Connection) -> Result<Vec<ViewRecord>, StorageError> {
     run_query(db, |db| {
         let mut statement = db.prepare_cached(
             "
@@ -586,7 +583,9 @@ pub fn load_views(db: &Connection) -> LedgerResult<Vec<ViewRecord>> {
     .map_err(Into::into)
 }
 
-pub fn validated_current_view(views: &[ViewRecord]) -> LedgerResult<Option<TranscriptView>> {
+pub fn validated_current_view(
+    views: &[ViewRecord],
+) -> Result<Option<TranscriptView>, StorageError> {
     let mut current = views.iter().filter(|view| view.status == "current");
     let first = current.next();
     if current.next().is_some() {
@@ -635,7 +634,7 @@ pub fn view_record(
     db: &Connection,
     view_id: &TranscriptViewId,
     status: &str,
-) -> LedgerResult<Option<ViewRecord>> {
+) -> Result<Option<ViewRecord>, StorageError> {
     run_query(db, |db| {
         db.prepare_cached(
             "
@@ -658,7 +657,7 @@ fn view_from_row(row: &Row<'_>) -> rusqlite::Result<ViewRecord> {
     })
 }
 
-pub fn to_view(record: &ViewRecord) -> LedgerResult<TranscriptView> {
+pub fn to_view(record: &ViewRecord) -> Result<TranscriptView, StorageError> {
     let view_id = transcript_view_id(&record.view_id)?;
     let status = match record.status.as_str() {
         "current" => TranscriptViewStatus::Current,
@@ -707,6 +706,7 @@ pub(crate) fn close_connection_with_staging(
         && matches!(staging, CloseStaging::DiscardAbandoned)
         && let Err(error) = load_views(&entry.db)
             .and_then(|views| clean_staging_views(&entry.db, views, &HashSet::new()))
+            .map_err(Box::<dyn std::error::Error>::from)
     {
         LOGGER.warn(&format!(
             "Abandoned transcript view cleanup before close failed: {error}"
@@ -737,11 +737,11 @@ pub(crate) fn close_connection_with_staging(
     }
 }
 
-pub(crate) fn truncate_checkpoint_frames(db: &Connection) -> LedgerResult<(i64, i64, i64)> {
+pub(crate) fn truncate_checkpoint_frames(db: &Connection) -> Result<(i64, i64, i64), StorageError> {
     db.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |row| {
         Ok((row.get(0)?, row.get(1)?, row.get(2)?))
     })
-    .map_err(as_error)
+    .map_err(StorageError::sqlite)
 }
 
 pub(crate) fn try_truncate_wal(db: &Connection) -> rusqlite::Result<bool> {

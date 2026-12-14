@@ -272,7 +272,7 @@ impl TranscriptLedgerStore {
             if entry.format == LedgerFormat::V4 {
                 let mut notices = Vec::new();
                 if let Some(view) = entry.database().view_rows(view_id.as_str())? {
-                    view.ascending_kind(after, through, "notice", &mut |row| {
+                    view.ascending_kind(after, through, "notice", &mut |row| -> LedgerResult<()> {
                         notices.push(decode_stored_ledger_row(&row)?);
                         Ok(())
                     })?;
@@ -452,7 +452,7 @@ pub(super) fn read_v4_rows(
     mut budget: RowBudget,
 ) -> LedgerResult<Vec<LedgerRow>> {
     if let Some(view) = database.view_rows(view_id.as_str())? {
-        view.ascending_page_rows(after, through, &mut |row| {
+        view.ascending_page_rows(after, through, &mut |row| -> LedgerResult<_> {
             if kind.is_some_and(|kind| row.kind != kind) {
                 return Ok(ControlFlow::Continue(None));
             }

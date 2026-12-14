@@ -9,7 +9,7 @@ use crate::{
     directories::LedgerFormat,
     input_composition::ResendCache,
     ledger_v4::{VACUUM_FREELIST_PAGES, ViewRows, freelist_pages, maintenance_snapshot},
-    sqlite_operations::{LedgerResult, SqliteError},
+    sqlite_operations::{SqliteError, StorageError},
 };
 
 #[derive(Debug)]
@@ -58,7 +58,10 @@ impl<'a> LedgerDatabase<'a> {
         }
     }
 
-    pub(crate) fn view_rows<'b>(&'b self, view_id: &'b str) -> LedgerResult<Option<ViewRows<'b>>> {
+    pub(crate) fn view_rows<'b>(
+        &'b self,
+        view_id: &'b str,
+    ) -> Result<Option<ViewRows<'b>>, StorageError> {
         ViewRows::open(self.db, view_id, self.decoder)
     }
 }

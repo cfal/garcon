@@ -1,13 +1,15 @@
-use std::{error::Error, fmt, rc::Rc};
+use std::{error::Error, fmt, io, rc::Rc, sync::Arc};
 
 use garcon_base::errors::{DiagnosticError, ErrorMetadata};
 use garcon_js::Number;
 use rusqlite::{Connection, Row, ffi};
 
 use crate::{
+    blocks::BlockError,
     codec::StoredLedgerRow,
     connection_entry::LedgerDatabase,
     directories::LedgerFormat,
+    errors::{BlockReadFailure, LedgerCodecError, LedgerError, UndecodableLedgerRowError},
     write_timings::{LedgerWriteTimings, WritePhase},
 };
 
@@ -15,6 +17,95 @@ mod result_code_names;
 pub(crate) use result_code_names::sqlite_code_name;
 
 pub type LedgerResult<T> = Result<T, Box<dyn Error>>;
+
+#[derive(Debug)]
+pub enum StorageError {
+    Sqlite(SqliteError),
+    Codec(LedgerCodecError),
+    Undecodable(UndecodableLedgerRowError),
+    BlockRead(io::Error),
+    Block(BlockError),
+    Ledger(LedgerError),
+    Io(io::Error),
+    Query(Box<StorageError>),
+    Transaction(Box<TransactionError<StorageError>>),
+}
+
+impl StorageError {
+    pub(crate) fn sqlite(error: rusqlite::Error) -> Self {
+        Self::Sqlite(SqliteError::new(error))
+    }
+}
+
+impl From<StorageError> for Box<dyn Error> {
+    fn from(error: StorageError) -> Self {
+        match error {
+            StorageError::Sqlite(error) => Box::new(error),
+            StorageError::Codec(error) => Box::new(error),
+            StorageError::Undecodable(error) => Box::new(error),
+            StorageError::BlockRead(error) => Box::new(BlockReadFailure(Arc::new(error))),
+            StorageError::Block(error) => Box::new(error),
+            StorageError::Ledger(error) => Box::new(error),
+            StorageError::Io(error) => Box::new(error),
+            StorageError::Query(error) => QueryError(*error).into(),
+            StorageError::Transaction(error) => (*error).into(),
+        }
+    }
+}
+
+impl From<SqliteError> for StorageError {
+    fn from(error: SqliteError) -> Self {
+        Self::Sqlite(error)
+    }
+}
+
+impl From<LedgerCodecError> for StorageError {
+    fn from(error: LedgerCodecError) -> Self {
+        Self::Codec(error)
+    }
+}
+
+impl From<UndecodableLedgerRowError> for StorageError {
+    fn from(error: UndecodableLedgerRowError) -> Self {
+        Self::Undecodable(error)
+    }
+}
+
+impl From<BlockError> for StorageError {
+    fn from(error: BlockError) -> Self {
+        Self::Block(error)
+    }
+}
+
+impl From<LedgerError> for StorageError {
+    fn from(error: LedgerError) -> Self {
+        Self::Ledger(error)
+    }
+}
+
+impl From<io::Error> for StorageError {
+    fn from(error: io::Error) -> Self {
+        Self::Io(error)
+    }
+}
+
+impl From<QueryError<rusqlite::Error>> for StorageError {
+    fn from(error: QueryError<rusqlite::Error>) -> Self {
+        Self::Query(Box::new(Self::sqlite(error.0)))
+    }
+}
+
+impl From<QueryError<StorageError>> for StorageError {
+    fn from(error: QueryError<StorageError>) -> Self {
+        Self::Query(Box::new(error.0))
+    }
+}
+
+impl From<TransactionError<StorageError>> for StorageError {
+    fn from(error: TransactionError<StorageError>) -> Self {
+        Self::Transaction(Box::new(error))
+    }
+}
 
 pub fn bind_ordinal(ordinal: u64) -> rusqlite::types::Value {
     use rusqlite::types::Value;
@@ -25,13 +116,11 @@ pub fn bind_ordinal(ordinal: u64) -> rusqlite::types::Value {
     }
 }
 
-pub fn next_ordinal(database: LedgerDatabase<'_>, view_id: &str) -> LedgerResult<u64> {
+pub fn next_ordinal(database: LedgerDatabase<'_>, view_id: &str) -> Result<u64, StorageError> {
     if database.format == LedgerFormat::V4 {
-        let last = run_query(database.db, |_| -> LedgerResult<u64> {
-            match database.view_rows(view_id)? {
-                Some(rows) => rows.last_ordinal(),
-                None => Ok(0),
-            }
+        let last = run_query(database.db, |_| match database.view_rows(view_id)? {
+            Some(rows) => rows.last_ordinal(),
+            None => Ok(0),
         })?;
         return Ok(last + 1);
     }
@@ -297,6 +386,9 @@ pub(crate) fn sqlite_error_metadata(error: &rusqlite::Error) -> ErrorMetadata<'s
         },
     }
 }
+
+#[cfg(test)]
+mod storage_error_tests;
 
 #[cfg(test)]
 mod tests;

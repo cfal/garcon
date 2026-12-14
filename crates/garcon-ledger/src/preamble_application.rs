@@ -45,9 +45,7 @@ pub(crate) fn has_preamble_boundary_proof(
             {
                 Ok(true)
             }
-            _ => Err(corrupt_storage(
-                "Transcript preamble proof does not match its input",
-            )),
+            _ => Err(corrupt_storage("Transcript preamble proof does not match its input").into()),
         };
     }
     if let Some(selection_revision) = key.selection_revision {

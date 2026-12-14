@@ -5,7 +5,7 @@ use serde_json::Value;
 
 use crate::{
     contracts::{LedgerNoticeDetail, LedgerRowData, RunOrigin, RunOutcome},
-    sqlite_operations::LedgerResult,
+    sqlite_operations::StorageError,
 };
 
 use super::ViewSeq;
@@ -87,7 +87,12 @@ impl<'a> RowFacts<'a> {
         }
     }
 
-    pub(crate) fn record(&self, db: &Connection, seq: ViewSeq, ordinal: u64) -> LedgerResult<()> {
+    pub(crate) fn record(
+        &self,
+        db: &Connection,
+        seq: ViewSeq,
+        ordinal: u64,
+    ) -> Result<(), StorageError> {
         let view_seq = seq.value();
         let ordinal = ordinal as i64;
         if let Some(client_message_id) = self.submission {
@@ -147,7 +152,7 @@ pub(crate) fn record_provider_activity(
     seq: ViewSeq,
     ordinal: u64,
     at: &str,
-) -> LedgerResult<()> {
+) -> Result<(), StorageError> {
     super::execute_cached(
         db,
         "UPDATE transcript_views

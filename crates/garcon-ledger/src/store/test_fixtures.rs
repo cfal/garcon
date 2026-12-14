@@ -279,7 +279,7 @@ fn read_current_view_on_disk(path: &std::path::Path) -> LedgerResult<Option<Tran
     db.busy_timeout(OFF_LOOP_BUSY_TIMEOUT).map_err(as_error)?;
     let current = load_views(&db).and_then(|views| validated_current_view(&views));
     db.close().map_err(|(_, error)| as_error(error))?;
-    current
+    current.map_err(Into::into)
 }
 
 fn read_view_rows(

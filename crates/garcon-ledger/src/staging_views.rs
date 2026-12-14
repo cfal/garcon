@@ -140,7 +140,7 @@ fn insert_rows<'a>(
     if let Some(timing) = timing {
         timing.finish(true);
     }
-    inserter.finish()
+    inserter.finish().map_err(Into::into)
 }
 
 pub(crate) fn promote_staging_view(
@@ -196,12 +196,15 @@ pub(crate) fn read_bounded_stored_page(
         )?,
         LedgerFormat::V4 => {
             if let Some(view) = database.view_rows(view_id.as_str())? {
-                let exhausted =
-                    view.ascending_page_rows(after_ordinal, through_ordinal, &mut |row| {
+                let exhausted = view.ascending_page_rows(
+                    after_ordinal,
+                    through_ordinal,
+                    &mut |row| -> LedgerResult<_> {
                         Ok(page
                             .push(row)
                             .map_continue(|()| Some(BULK_READ_BYTES - page.bytes)))
-                    })?;
+                    },
+                )?;
                 page.full = !exhausted;
             }
         }

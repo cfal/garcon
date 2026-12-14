@@ -1,6 +1,6 @@
 use rusqlite::{Connection, params};
 
-use crate::{contracts::LedgerRowData, sqlite_operations::LedgerResult};
+use crate::{contracts::LedgerRowData, sqlite_operations::StorageError};
 
 use super::{
     ViewSeq,
@@ -24,7 +24,7 @@ pub(crate) struct TailInserter<'db> {
 }
 
 impl<'db> TailInserter<'db> {
-    pub(crate) fn open(db: &'db Connection, view_id: &str) -> LedgerResult<Self> {
+    pub(crate) fn open(db: &'db Connection, view_id: &str) -> Result<Self, StorageError> {
         Ok(Self {
             db,
             seq: require_view_seq(db, view_id)?,
@@ -32,7 +32,7 @@ impl<'db> TailInserter<'db> {
         })
     }
 
-    pub(crate) fn insert(&mut self, ordinal: u64, row: NewRow<'_>) -> LedgerResult<()> {
+    pub(crate) fn insert(&mut self, ordinal: u64, row: NewRow<'_>) -> Result<(), StorageError> {
         let id = self.seq.row_id(ordinal)?;
         super::execute_cached(
             self.db,
@@ -56,7 +56,7 @@ impl<'db> TailInserter<'db> {
         Ok(())
     }
 
-    pub(crate) fn finish(self) -> LedgerResult<()> {
+    pub(crate) fn finish(self) -> Result<(), StorageError> {
         if let Some((ordinal, at)) = &self.provider_activity {
             record_provider_activity(self.db, self.seq, *ordinal, at)?;
         }

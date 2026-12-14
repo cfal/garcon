@@ -177,7 +177,7 @@ fn inspect<T>(
     };
     let db = match open_read_only(path) {
         Ok(db) => db,
-        Err(error) => return classify(error),
+        Err(error) => return classify(error.into()),
     };
     let result = match control.watch(&db) {
         Ok(()) => read(&db),
@@ -325,7 +325,7 @@ fn verify_migrated_view(
     let mut digest = RowDigest::new();
     let mut expected = LookupFacts::default();
     let mut watermark = None;
-    reader.ascending(0, head, &mut |row| {
+    reader.ascending(0, head, &mut |row| -> LedgerResult<ControlFlow<()>> {
         control.check()?;
         let decoded = if row.ordinal.0 <= rows as f64 {
             digest.add(&row, None)?

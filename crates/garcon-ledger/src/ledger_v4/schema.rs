@@ -2,7 +2,7 @@ use rusqlite::Connection;
 
 use crate::{
     connection_setup::check_schema_tables,
-    sqlite_operations::{LedgerResult, as_error, run_transaction},
+    sqlite_operations::{StorageError, run_transaction},
 };
 
 pub const LEDGER_V4_SCHEMA_VERSION: i64 = 4;
@@ -24,16 +24,17 @@ pub fn prepare_new_file(db: &Connection) -> rusqlite::Result<()> {
     db.execute_batch("PRAGMA page_size = 4096; PRAGMA auto_vacuum = INCREMENTAL")
 }
 
-pub fn create_schema(db: &Connection) -> LedgerResult<()> {
+pub fn create_schema(db: &Connection) -> Result<(), StorageError> {
     run_transaction(db, || {
-        db.execute_batch(CREATE_SCHEMA_SQL).map_err(as_error)?;
+        db.execute_batch(CREATE_SCHEMA_SQL)
+            .map_err(StorageError::sqlite)?;
         db.execute_batch("PRAGMA user_version = 4")
-            .map_err(as_error)
+            .map_err(StorageError::sqlite)
     })
     .map_err(Into::into)
 }
 
-pub fn check_schema(db: &Connection) -> LedgerResult<()> {
+pub fn check_schema(db: &Connection) -> Result<(), StorageError> {
     check_schema_tables(
         db,
         LEDGER_V4_SCHEMA_VERSION..=LEDGER_V4_SCHEMA_VERSION,

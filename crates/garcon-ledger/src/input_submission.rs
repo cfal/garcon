@@ -56,7 +56,8 @@ pub fn read_submission(
         {
             return Err(corrupt_storage(
                 "Transcript submission lookup names a different client message",
-            ));
+            )
+            .into());
         }
         Ok(stored.as_ref().map(decode_stored_ledger_row).transpose()?)
     })

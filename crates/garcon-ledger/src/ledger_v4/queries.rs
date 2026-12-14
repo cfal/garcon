@@ -2,7 +2,7 @@ use rusqlite::{Connection, OptionalExtension, params};
 
 use crate::{
     contracts::NativeActivityProviderWatermark,
-    sqlite_operations::{LedgerResult, non_negative_integer, run_query},
+    sqlite_operations::{StorageError, non_negative_integer, run_query},
 };
 
 use super::{MAX_V4_ORDINAL, PreambleBoundaryKey, ViewSeq, corrupt_storage};
@@ -11,7 +11,7 @@ pub(crate) fn current_session_ordinal(
     db: &Connection,
     seq: ViewSeq,
     content_start_ordinal: u64,
-) -> LedgerResult<Option<u64>> {
+) -> Result<Option<u64>, StorageError> {
     optional_ordinal(
         db,
         "SELECT ordinal FROM transcript_sessions
@@ -27,7 +27,7 @@ pub(crate) fn submission_ordinal(
     db: &Connection,
     seq: ViewSeq,
     client_message_id: &str,
-) -> LedgerResult<Option<u64>> {
+) -> Result<Option<u64>, StorageError> {
     optional_ordinal(
         db,
         "SELECT ordinal FROM transcript_submissions
@@ -54,7 +54,7 @@ pub(crate) fn ticket_outcome_ordinal(
     seq: ViewSeq,
     request_view_id: &str,
     request_ordinal: u64,
-) -> LedgerResult<Option<u64>> {
+) -> Result<Option<u64>, StorageError> {
     let Ok(request_ordinal) = i64::try_from(request_ordinal) else {
         return Ok(None);
     };
@@ -69,7 +69,7 @@ pub(crate) fn preamble_boundary_ordinal(
     db: &Connection,
     seq: ViewSeq,
     key: PreambleBoundaryKey<'_>,
-) -> LedgerResult<Option<u64>> {
+) -> Result<Option<u64>, StorageError> {
     match key.selection_revision {
         Some(revision) => {
             let Ok(revision) = i64::try_from(revision) else {
@@ -98,7 +98,7 @@ pub(crate) fn provider_activity_watermark(
     db: &Connection,
     seq: ViewSeq,
     content_start_ordinal: u64,
-) -> LedgerResult<Option<NativeActivityProviderWatermark>> {
+) -> Result<Option<NativeActivityProviderWatermark>, StorageError> {
     let watermark = run_query(db, |db| {
         db.prepare_cached(
             "SELECT last_provider_activity_ordinal, last_provider_activity_at
@@ -127,7 +127,7 @@ fn optional_ordinal(
     db: &Connection,
     sql: &str,
     args: impl rusqlite::Params,
-) -> LedgerResult<Option<u64>> {
+) -> Result<Option<u64>, StorageError> {
     run_query(db, |db| {
         db.prepare_cached(sql)?
             .query_row(args, |row| non_negative_integer(row.get(0)?, 0))

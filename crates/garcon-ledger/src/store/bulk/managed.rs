@@ -181,7 +181,8 @@ impl Stage {
                     {
                         return Err(corrupt_storage(
                             "A staged transcript view does not end where its batches did",
-                        ));
+                        )
+                        .into());
                     }
                     Ok(inserted)
                 })

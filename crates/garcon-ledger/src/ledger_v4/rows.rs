@@ -1,4 +1,4 @@
-use std::{io, ops::ControlFlow, sync::Arc};
+use std::{io, ops::ControlFlow};
 
 use garcon_base::panic_containment::test_fault::{self, Reached};
 use garcon_js::Number;
@@ -7,9 +7,9 @@ use rusqlite::{Connection, OptionalExtension, Row, blob::Blob, ffi, params};
 use crate::{
     blocks::{BlockDecoder, BlockError, BlockExtent, BlockRow, open_block_kind_from},
     codec::StoredLedgerRow,
-    errors::{BlockReadFailure, LedgerCodecError, UndecodableLedgerRowError},
+    errors::{LedgerCodecError, UndecodableLedgerRowError},
     fault_points,
-    sqlite_operations::{LedgerResult, as_error, is_structural_sqlite_error, non_negative_integer},
+    sqlite_operations::{StorageError, is_structural_sqlite_error, non_negative_integer},
 };
 
 use super::{MAX_V4_ORDINAL, ViewSeq, corrupt_storage, ordinal_of_id, view_seq};
@@ -57,7 +57,7 @@ struct BlockMeta {
     max_row_bytes: u64,
 }
 
-pub(super) fn sealed_through(db: &Connection, seq: ViewSeq) -> LedgerResult<u64> {
+pub(super) fn sealed_through(db: &Connection, seq: ViewSeq) -> Result<u64, StorageError> {
     let end = db
         .prepare_cached(
             "SELECT end_ordinal FROM transcript_blocks
@@ -70,7 +70,7 @@ pub(super) fn sealed_through(db: &Connection, seq: ViewSeq) -> LedgerResult<u64>
                 })
                 .optional()
         })
-        .map_err(as_error)?;
+        .map_err(StorageError::sqlite)?;
     Ok(end.unwrap_or(0))
 }
 
@@ -92,7 +92,7 @@ impl<'a> ViewRows<'a> {
         db: &'a Connection,
         view_id: &'a str,
         decoder: &'a BlockDecoder,
-    ) -> LedgerResult<Option<Self>> {
+    ) -> Result<Option<Self>, StorageError> {
         Ok(view_seq(db, view_id)?.map(|seq| Self {
             db,
             view_id,
@@ -105,26 +105,26 @@ impl<'a> ViewRows<'a> {
         self.seq
     }
 
-    pub(crate) fn last_ordinal(&self) -> LedgerResult<u64> {
+    pub(crate) fn last_ordinal(&self) -> Result<u64, StorageError> {
         self.last_ordinal_after(self.sealed_through()?)
     }
 
-    pub(crate) fn validated_last_ordinal(&self) -> LedgerResult<u64> {
+    pub(crate) fn validated_last_ordinal(&self) -> Result<u64, StorageError> {
         Ok(self.validated_layout()?.head)
     }
 
-    pub(crate) fn validated_layout(&self) -> LedgerResult<ValidatedLayout> {
+    pub(crate) fn validated_layout(&self) -> Result<ValidatedLayout, StorageError> {
         let mut sealed = 0;
         let mut last_block = None;
         {
             let mut statement = self
                 .db
                 .prepare_cached(BLOCK_ASCENDING_SQL)
-                .map_err(as_error)?;
+                .map_err(StorageError::sqlite)?;
             let mut blocks = statement
                 .query(params![self.seq.first_id(), self.seq.last_id()])
-                .map_err(as_error)?;
-            while let Some(block) = blocks.next().map_err(as_error)? {
+                .map_err(StorageError::sqlite)?;
+            while let Some(block) = blocks.next().map_err(StorageError::sqlite)? {
                 let block = block_meta(block)?;
                 block.extent.row_count().map_err(undecodable)?;
                 if block.extent.start_ordinal != sealed + 1 {
@@ -149,7 +149,7 @@ impl<'a> ViewRows<'a> {
         })
     }
 
-    fn last_ordinal_after(&self, sealed: u64) -> LedgerResult<u64> {
+    fn last_ordinal_after(&self, sealed: u64) -> Result<u64, StorageError> {
         let Some(first) = self.tail_edge(TAIL_FIRST_SQL)? else {
             return Ok(sealed);
         };
@@ -159,7 +159,7 @@ impl<'a> ViewRows<'a> {
         Ok(self.tail_edge(TAIL_LAST_SQL)?.map_or(sealed, ordinal_of_id))
     }
 
-    fn tail_edge(&self, sql: &str) -> LedgerResult<Option<i64>> {
+    fn tail_edge(&self, sql: &str) -> Result<Option<i64>, StorageError> {
         self.db
             .prepare_cached(sql)
             .and_then(|mut statement| {
@@ -169,14 +169,14 @@ impl<'a> ViewRows<'a> {
                     })
                     .optional()
             })
-            .map_err(as_error)
+            .map_err(StorageError::sqlite)
     }
 
-    pub(crate) fn sealed_through(&self) -> LedgerResult<u64> {
+    pub(crate) fn sealed_through(&self) -> Result<u64, StorageError> {
         sealed_through(self.db, self.seq)
     }
 
-    pub(crate) fn row(&self, ordinal: u64) -> LedgerResult<Option<StoredLedgerRow>> {
+    pub(crate) fn row(&self, ordinal: u64) -> Result<Option<StoredLedgerRow>, StorageError> {
         if ordinal == 0 || ordinal > MAX_V4_ORDINAL {
             return Ok(None);
         }
@@ -188,18 +188,18 @@ impl<'a> ViewRows<'a> {
                     .query_row([self.seq.bounded_id(ordinal)], tail_row)
                     .optional()
             })
-            .map_err(as_error)?;
+            .map_err(StorageError::sqlite)?;
         if let Some(row) = tail {
             return Ok(Some(self.stored(row, ordinal)));
         }
         let mut statement = self
             .db
             .prepare_cached(BLOCK_AT_OR_BEFORE_SQL)
-            .map_err(as_error)?;
+            .map_err(StorageError::sqlite)?;
         let mut blocks = statement
             .query(params![self.seq.first_id(), self.seq.bounded_id(ordinal)])
-            .map_err(as_error)?;
-        let Some(block) = blocks.next().map_err(as_error)? else {
+            .map_err(StorageError::sqlite)?;
+        let Some(block) = blocks.next().map_err(StorageError::sqlite)? else {
             return Ok(None);
         };
         let block = block_meta(block)?;
@@ -214,24 +214,24 @@ impl<'a> ViewRows<'a> {
         Ok(row.map(|row| self.stored(row, ordinal)))
     }
 
-    pub(crate) fn ascending(
+    pub(crate) fn ascending<E: From<StorageError>>(
         &self,
         after: u64,
         through: u64,
-        visit: &mut dyn FnMut(StoredLedgerRow) -> LedgerResult<ControlFlow<()>>,
-    ) -> LedgerResult<()> {
+        visit: &mut dyn FnMut(StoredLedgerRow) -> Result<ControlFlow<()>, E>,
+    ) -> Result<(), E> {
         self.ascending_page_rows(after, through, &mut |row| {
             visit(row).map(|flow| flow.map_continue(|()| None))
         })
         .map(|_| ())
     }
 
-    pub(crate) fn ascending_page_rows(
+    pub(crate) fn ascending_page_rows<E: From<StorageError>>(
         &self,
         after: u64,
         through: u64,
-        visit: &mut dyn FnMut(StoredLedgerRow) -> LedgerResult<ControlFlow<(), Option<usize>>>,
-    ) -> LedgerResult<bool> {
+        visit: &mut dyn FnMut(StoredLedgerRow) -> Result<ControlFlow<(), Option<usize>>, E>,
+    ) -> Result<bool, E> {
         self.scan_ascending(
             after,
             through,
@@ -243,14 +243,14 @@ impl<'a> ViewRows<'a> {
         )
     }
 
-    pub(crate) fn ascending_kind(
+    pub(crate) fn ascending_kind<E: From<StorageError>>(
         &self,
         after: u64,
         through: u64,
         kind: &str,
-        visit: &mut dyn FnMut(StoredLedgerRow) -> LedgerResult<()>,
-    ) -> LedgerResult<()> {
-        self.scan_ascending(after, through, AscendingPayload::Kind(kind), &mut |row| {
+        visit: &mut dyn FnMut(StoredLedgerRow) -> Result<(), E>,
+    ) -> Result<(), E> {
+        self.scan_ascending::<E>(after, through, AscendingPayload::Kind(kind), &mut |row| {
             if let EdgeRow::Stored(row) = row
                 && row.kind == kind
             {
@@ -261,14 +261,14 @@ impl<'a> ViewRows<'a> {
         .map(|_| ())
     }
 
-    pub(crate) fn edge_rows(
+    pub(crate) fn edge_rows<E: From<StorageError>>(
         &self,
         after: u64,
         through: u64,
         payload_limit: u64,
-        visit: &mut dyn FnMut(EdgeRow) -> LedgerResult<()>,
-    ) -> LedgerResult<()> {
-        self.scan_ascending(
+        visit: &mut dyn FnMut(EdgeRow) -> Result<(), E>,
+    ) -> Result<(), E> {
+        self.scan_ascending::<E>(
             after,
             through,
             AscendingPayload::Preview(payload_limit),
@@ -280,13 +280,13 @@ impl<'a> ViewRows<'a> {
         .map(|_| ())
     }
 
-    fn scan_ascending(
+    fn scan_ascending<E: From<StorageError>>(
         &self,
         after: u64,
         through: u64,
         payload: AscendingPayload<'_>,
-        visit: &mut dyn FnMut(EdgeRow) -> LedgerResult<ControlFlow<(), Option<usize>>>,
-    ) -> LedgerResult<bool> {
+        visit: &mut dyn FnMut(EdgeRow) -> Result<ControlFlow<(), Option<usize>>, E>,
+    ) -> Result<bool, E> {
         let (payload_limit, kind_filter) = match payload {
             AscendingPayload::All => (None, None),
             AscendingPayload::Preview(limit) => (Some(limit), None),
@@ -312,17 +312,17 @@ impl<'a> ViewRows<'a> {
                     )
                     .optional()
             })
-            .map_err(as_error)?
+            .map_err(StorageError::sqlite)?
             .unwrap_or_else(|| self.seq.bounded_id(first));
         {
             let mut statement = self
                 .db
                 .prepare_cached(BLOCK_ASCENDING_SQL)
-                .map_err(as_error)?;
+                .map_err(StorageError::sqlite)?;
             let mut blocks = statement
                 .query(params![start_id, self.seq.bounded_id(through)])
-                .map_err(as_error)?;
-            while let Some(block) = blocks.next().map_err(as_error)? {
+                .map_err(StorageError::sqlite)?;
+            while let Some(block) = blocks.next().map_err(StorageError::sqlite)? {
                 let block = block_meta(block)?;
                 let extent = block.extent;
                 let continues = if expected == first {
@@ -334,7 +334,7 @@ impl<'a> ViewRows<'a> {
                     continue;
                 }
                 if !continues || extent.end_ordinal < expected {
-                    return Err(corrupt_storage(NONCONTIGUOUS_ROWS));
+                    return Err(corrupt_storage(NONCONTIGUOUS_ROWS).into());
                 }
                 if extent.start_ordinal == extent.end_ordinal
                     && remaining_bytes.is_some_and(|bytes| block.max_row_bytes > bytes as u64)
@@ -398,7 +398,7 @@ impl<'a> ViewRows<'a> {
             } else {
                 TAIL_LIMITED_ASCENDING_SQL
             })
-            .map_err(as_error)?;
+            .map_err(StorageError::sqlite)?;
         let first_id = self.seq.bounded_id(first);
         let last_id = self.seq.bounded_id(through);
         let mut rows = match kind_filter {
@@ -409,25 +409,28 @@ impl<'a> ViewRows<'a> {
                 last_id
             ]),
         }
-        .map_err(as_error)?;
-        while let Some(row) = rows.next().map_err(as_error)? {
-            let ordinal = ordinal_of_id(row.get(0).map_err(as_error)?);
+        .map_err(StorageError::sqlite)?;
+        while let Some(row) = rows.next().map_err(StorageError::sqlite)? {
+            let ordinal = ordinal_of_id(row.get(0).map_err(StorageError::sqlite)?);
             if ordinal != expected {
-                return Err(corrupt_storage(NONCONTIGUOUS_ROWS));
+                return Err(corrupt_storage(NONCONTIGUOUS_ROWS).into());
             }
-            let scanned = match row.get::<_, Option<String>>(4).map_err(as_error)? {
+            let scanned = match row
+                .get::<_, Option<String>>(4)
+                .map_err(StorageError::sqlite)?
+            {
                 Some(payload_json) => EdgeRow::Stored(self.stored(
                     BlockRow {
-                        kind: row.get(1).map_err(as_error)?,
-                        at: row.get(2).map_err(as_error)?,
-                        client_message_id: row.get(3).map_err(as_error)?,
+                        kind: row.get(1).map_err(StorageError::sqlite)?,
+                        at: row.get(2).map_err(StorageError::sqlite)?,
+                        client_message_id: row.get(3).map_err(StorageError::sqlite)?,
                         payload_json,
                     },
                     ordinal,
                 )),
                 None => EdgeRow::Oversized {
                     ordinal,
-                    kind: row.get(1).map_err(as_error)?,
+                    kind: row.get(1).map_err(StorageError::sqlite)?,
                 },
             };
             if visit(scanned)?.is_break() {
@@ -436,16 +439,16 @@ impl<'a> ViewRows<'a> {
             expected = ordinal + 1;
         }
         if expected <= through && expected <= self.last_ordinal()? {
-            return Err(corrupt_storage(NONCONTIGUOUS_ROWS));
+            return Err(corrupt_storage(NONCONTIGUOUS_ROWS).into());
         }
         Ok(true)
     }
 
-    pub(crate) fn descending(
+    pub(crate) fn descending<E: From<StorageError>>(
         &self,
         before: u64,
-        visit: &mut dyn FnMut(StoredLedgerRow) -> LedgerResult<ControlFlow<()>>,
-    ) -> LedgerResult<()> {
+        visit: &mut dyn FnMut(StoredLedgerRow) -> Result<ControlFlow<()>, E>,
+    ) -> Result<(), E> {
         let Some(last) = before.checked_sub(1).filter(|&last| last >= 1) else {
             return Ok(());
         };
@@ -458,16 +461,18 @@ impl<'a> ViewRows<'a> {
             let mut statement = self
                 .db
                 .prepare_cached(TAIL_DESCENDING_SQL)
-                .map_err(as_error)?;
+                .map_err(StorageError::sqlite)?;
             let mut rows = statement
                 .query(params![self.seq.first_id(), self.seq.bounded_id(top)])
-                .map_err(as_error)?;
-            while let Some(row) = rows.next().map_err(as_error)? {
-                let ordinal = ordinal_of_id(row.get(0).map_err(as_error)?);
+                .map_err(StorageError::sqlite)?;
+            while let Some(row) = rows.next().map_err(StorageError::sqlite)? {
+                let ordinal = ordinal_of_id(row.get(0).map_err(StorageError::sqlite)?);
                 if ordinal != expected {
-                    return Err(corrupt_storage(NONCONTIGUOUS_ROWS));
+                    return Err(corrupt_storage(NONCONTIGUOUS_ROWS).into());
                 }
-                if visit(self.stored(tail_row(row).map_err(as_error)?, ordinal))?.is_break() {
+                if visit(self.stored(tail_row(row).map_err(StorageError::sqlite)?, ordinal))?
+                    .is_break()
+                {
                     return Ok(());
                 }
                 expected -= 1;
@@ -479,11 +484,11 @@ impl<'a> ViewRows<'a> {
         let mut statement = self
             .db
             .prepare_cached(BLOCK_DESCENDING_SQL)
-            .map_err(as_error)?;
+            .map_err(StorageError::sqlite)?;
         let mut blocks = statement
             .query(params![self.seq.first_id(), self.seq.bounded_id(top)])
-            .map_err(as_error)?;
-        while let Some(block) = blocks.next().map_err(as_error)? {
+            .map_err(StorageError::sqlite)?;
+        while let Some(block) = blocks.next().map_err(StorageError::sqlite)? {
             let block = block_meta(block)?;
             let extent = block.extent;
             let continues = if expected != top {
@@ -492,7 +497,7 @@ impl<'a> ViewRows<'a> {
                 extent.end_ordinal >= expected
             };
             if !continues || extent.start_ordinal > expected {
-                return Err(corrupt_storage(NONCONTIGUOUS_ROWS));
+                return Err(corrupt_storage(NONCONTIGUOUS_ROWS).into());
             }
             for (offset, row) in self.open_block_rows(block)?.into_iter().enumerate().rev() {
                 let ordinal = extent.start_ordinal + offset as u64;
@@ -508,25 +513,25 @@ impl<'a> ViewRows<'a> {
                 }
             }
         }
-        Err(corrupt_storage(NONCONTIGUOUS_ROWS))
+        Err(corrupt_storage(NONCONTIGUOUS_ROWS).into())
     }
 
-    fn open_block_rows(&self, block: BlockMeta) -> LedgerResult<Vec<BlockRow>> {
+    fn open_block_rows(&self, block: BlockMeta) -> Result<Vec<BlockRow>, StorageError> {
         let payload: Vec<u8> = self
             .db
             .prepare_cached(BLOCK_PAYLOAD_SQL)
             .and_then(|mut statement| statement.query_row([block.id], |row| row.get(0)))
-            .map_err(as_error)?;
+            .map_err(StorageError::sqlite)?;
         self.decoder
             .open(block.extent, &payload)
             .map_err(undecodable)
     }
 
-    fn open_block_kind(&self, block: BlockMeta) -> LedgerResult<String> {
+    fn open_block_kind(&self, block: BlockMeta) -> Result<String, StorageError> {
         let payload = self
             .db
             .blob_open("main", "transcript_blocks", "payload_zstd", block.id, true)
-            .map_err(as_error)?;
+            .map_err(StorageError::sqlite)?;
         let payload = BlockPayload {
             payload,
             db: self.db,
@@ -578,48 +583,52 @@ fn tail_row(row: &Row<'_>) -> rusqlite::Result<BlockRow> {
     })
 }
 
-fn block_meta(row: &Row<'_>) -> LedgerResult<BlockMeta> {
-    let id: i64 = row.get(0).map_err(as_error)?;
+fn block_meta(row: &Row<'_>) -> Result<BlockMeta, StorageError> {
+    let id: i64 = row.get(0).map_err(StorageError::sqlite)?;
     Ok(BlockMeta {
         id,
         extent: BlockExtent {
             start_ordinal: ordinal_of_id(id),
-            end_ordinal: non_negative_integer(row.get(1).map_err(as_error)?, 1)
-                .map_err(as_error)?,
-            raw_bytes: non_negative_integer(row.get(2).map_err(as_error)?, 2).map_err(as_error)?,
+            end_ordinal: non_negative_integer(row.get(1).map_err(StorageError::sqlite)?, 1)
+                .map_err(StorageError::sqlite)?,
+            raw_bytes: non_negative_integer(row.get(2).map_err(StorageError::sqlite)?, 2)
+                .map_err(StorageError::sqlite)?,
         },
-        max_row_bytes: non_negative_integer(row.get(3).map_err(as_error)?, 3).map_err(as_error)?,
+        max_row_bytes: non_negative_integer(row.get(3).map_err(StorageError::sqlite)?, 3)
+            .map_err(StorageError::sqlite)?,
     })
 }
 
-fn undecodable(cause: BlockError) -> Box<dyn std::error::Error> {
-    Box::new(UndecodableLedgerRowError {
+fn undecodable(cause: BlockError) -> StorageError {
+    StorageError::Undecodable(UndecodableLedgerRowError {
         cause: LedgerCodecError::Block(cause),
     })
 }
 
-fn block_read_error(error: io::Error) -> Box<dyn std::error::Error> {
+fn block_read_error(error: io::Error) -> StorageError {
     let error = if error
         .get_ref()
         .and_then(|cause| cause.downcast_ref::<rusqlite::Error>())
         .is_some_and(is_structural_sqlite_error)
     {
         match error.downcast::<rusqlite::Error>() {
-            Ok(sqlite) => return as_error(sqlite),
+            Ok(sqlite) => return StorageError::sqlite(sqlite),
             Err(error) => error,
         }
     } else {
         error
     };
-    Box::new(BlockReadFailure(Arc::new(error)))
+    StorageError::BlockRead(error)
 }
 
 #[cfg(test)]
 mod tests {
+    use std::error::Error;
+
     use super::*;
     use crate::{
         blocking_store::OpenFailure,
-        errors::transcript_failure_metadata,
+        errors::{BlockReadFailure, transcript_failure_metadata},
         migration::{FailureKind, MigrationFailure},
         sqlite_operations::{SqliteError, sqlite_code_name},
     };
@@ -634,10 +643,10 @@ mod tests {
             (ffi::SQLITE_BUSY, FailureKind::Transient),
             (ffi::SQLITE_FULL, FailureKind::LowDisk),
         ] {
-            let cause = block_read_error(io::Error::other(rusqlite::Error::SqliteFailure(
-                ffi::Error::new(code),
-                None,
-            )));
+            let cause: Box<dyn Error> = block_read_error(io::Error::other(
+                rusqlite::Error::SqliteFailure(ffi::Error::new(code), None),
+            ))
+            .into();
             let structural = kind == FailureKind::SourceCorrupt;
             assert_eq!(cause.is::<SqliteError>(), structural, "{code}");
             assert_eq!(cause.is::<BlockReadFailure>(), !structural, "{code}");
@@ -655,7 +664,7 @@ mod tests {
 
     #[test]
     fn block_read_failures_keep_io_diagnostics_without_a_sqlite_error() {
-        let cause = block_read_error(io::ErrorKind::TimedOut.into());
+        let cause: Box<dyn Error> = block_read_error(io::ErrorKind::TimedOut.into()).into();
         assert_eq!(
             transcript_failure_metadata(cause.as_ref()).code,
             Some("ETIMEDOUT")
