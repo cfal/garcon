@@ -235,7 +235,7 @@ fn self_handoff_keeps_the_fork_validation_and_only_the_continuation_fields() {
 #[test]
 fn ws_protocol_recordings() {
     use garcon_contract::ws_protocol::*;
-    assert_recording("ws-protocol", |function, args| {
+    assert_recording_with_wildcards("ws-protocol", 1, |function, args| {
         let value = unknown(function, args.first())?;
         match function {
             "isTerminalStreamClientMessageType" => {
@@ -249,7 +249,7 @@ fn ws_protocol_recordings() {
                         PrimaryWsClientMessage::Browser(value) => serialized_record(value),
                     })
                 })
-                .map_err(|error| CaseError::new("TypeError", error.to_string())),
+                .map_err(null_client_message),
             "parsePrimaryWsServerMessage" => parse_primary_ws_server_message(&value)
                 .map(|result| {
                     result.map_or(Value::Null, |message| match message {
