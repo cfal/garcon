@@ -1268,7 +1268,7 @@ describe('PromptComposer focus', () => {
 		const { rerender } = render(PromptComposerTestHost, {
 			selectedChatId: 'chat-1',
 			selectedStatus: 'running',
-			statusBarVisible: true,
+			showProjectTargets: true,
 			gitSummary: quickSummary(),
 			gitRefreshing: false,
 		});
@@ -1281,7 +1281,7 @@ describe('PromptComposer focus', () => {
 		await rerender({
 			selectedChatId: 'chat-1',
 			selectedStatus: 'running',
-			statusBarVisible: true,
+			showProjectTargets: true,
 			gitSummary: quickSummary({ branch: 'refreshing' }),
 			gitRefreshing: true,
 		});
@@ -1311,7 +1311,7 @@ describe('PromptComposer focus', () => {
 		await rerender({ gitSummary: quickSummary() });
 		const commit = within(tray).getByRole('button', { name: /^Commit/ });
 		expect(buttons()).toEqual([agents, commit, stop]);
-		await rerender({ selectedIsProcessing: false, statusBarVisible: true });
+		await rerender({ selectedIsProcessing: false, showProjectTargets: true });
 		const folder = within(tray).getByRole('button', { name: /Change project path/ });
 		expect(buttons()).toEqual([folder, agents, commit]);
 		expect(screen.getByRole('combobox', { name: 'Search agents' })).toBe(search);
@@ -1329,7 +1329,6 @@ describe('PromptComposer focus', () => {
 			selectedChatId: 'chat-1',
 			selectedStatus: 'running',
 			selectedIsProcessing: true,
-			statusBarVisible: false,
 		});
 		const composer = container.querySelector('[data-composer]');
 		const composerShell = container.querySelector('[data-composer-shell]');
@@ -1352,7 +1351,7 @@ describe('PromptComposer focus', () => {
 			selectedChatId: 'chat-1',
 			selectedStatus: 'running',
 			selectedIsProcessing: false,
-			statusBarVisible: true,
+			showProjectTargets: true,
 			gitSummary: quickSummary(),
 		});
 		const idleBar = screen.getByRole('status');
@@ -1414,7 +1413,6 @@ describe('PromptComposer focus', () => {
 			selectedChatId: 'chat-1',
 			selectedStatus: 'running',
 			selectedIsProcessing: true,
-			statusBarVisible: false,
 			gitSummary: quickSummary({ diffStats: { additions: 3, deletions: 1 } }),
 			onAbort,
 			onCommit,
@@ -1444,7 +1442,6 @@ describe('PromptComposer focus', () => {
 			selectedChatId: 'chat-1',
 			selectedStatus: 'running',
 			selectedIsProcessing: true,
-			statusBarVisible: false,
 			gitSummary: quickSummary({
 				hasChanges: false,
 				hasUntracked: false,

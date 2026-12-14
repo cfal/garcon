@@ -32,6 +32,7 @@ function summary(overrides: Partial<GitQuickSummaryReady> = {}): GitQuickSummary
 
 function renderBar(overrides: Partial<ComponentProps<typeof ComposerStatusBar>> = {}) {
 	return render(ComposerStatusBar, {
+		chatMaxWidth: 'medium',
 		items: { ...ALL_ITEMS },
 		projectPath: '/project',
 		summary: summary(),
@@ -81,6 +82,17 @@ describe('ComposerStatusBar', () => {
 			expect(screen.getByRole('status')).toBeTruthy();
 		},
 	);
+
+	it('hides Commit and Stop while a processing panel is hidden', async () => {
+		const processing = { isVisible: false, status: null, onAbort: vi.fn() };
+		const { rerender } = renderBar({ processing });
+		expect(screen.queryByRole('button', { name: /^Commit/ })).toBeNull();
+		expect(screen.queryByRole('button', { name: 'Stop' })).toBeNull();
+
+		await rerender({ processing: { ...processing, isVisible: true } });
+		expect(screen.getByRole('button', { name: /^Commit/ })).toBeTruthy();
+		expect(screen.getByRole('button', { name: 'Stop' })).toBeTruthy();
+	});
 
 	it('removes Stop and collapses the empty action group while stopping without agents', async () => {
 		const onAbort = vi.fn();
@@ -235,7 +247,7 @@ describe('ComposerStatusBar', () => {
 	it('keeps controls visible while disabling non-anchor announcements', () => {
 		const { container } = renderBar({ announcementsEnabled: false });
 
-		const bar = container.firstElementChild?.firstElementChild;
+		const bar = container.querySelector('[data-composer-status-bar]');
 		expect(bar?.getAttribute('role')).toBeNull();
 		expect(bar?.getAttribute('aria-live')).toBe('off');
 		expect(screen.getByRole('button', { name: /Commit/ })).toBeTruthy();

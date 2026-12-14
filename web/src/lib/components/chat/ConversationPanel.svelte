@@ -6,7 +6,7 @@
 	import AgentsButton from './AgentsButton.svelte';
 	import ConversationFeed from './transcript/ConversationFeed.svelte';
 	import ConversationPanelScrollControls from './ConversationPanelScrollControls.svelte';
-	import ConversationPanelStatusDock from './ConversationPanelStatusDock.svelte';
+	import ComposerStatusBar from './composer/ComposerStatusBar.svelte';
 	import ComposerAvailabilityNotice from './composer/ComposerAvailabilityNotice.svelte';
 	import type { ComposerAvailabilityNoticePresentation } from '$lib/chat/composer/composer-availability.js';
 	import MessageRenderFallback from './transcript/MessageRenderFallback.svelte';
@@ -180,12 +180,11 @@
 			executors.isReady(executorId) &&
 			(chat.status === 'draft' || modelCatalog.supportsUpdateProjectPath(chat.agentId)),
 	);
-	const queueVisible = $derived((queue?.entries.length ?? 0) > 0);
 	const dockShellClass = $derived(
 		cn(CHAT_DOCK_SHELL_BASE_CLASS, CHAT_MAX_WIDTH_DOCK_SHELL_CLASS[localSettings.chatMaxWidth]),
 	);
 	const queueShellClass = $derived.by(() => {
-		if (!queueVisible) return '';
+		if (!queue?.entries.length) return '';
 		return cn(
 			'flex min-h-0 flex-col',
 			CHAT_MAX_WIDTH_DOCK_SHELL_CLASS[localSettings.chatMaxWidth],
@@ -432,31 +431,34 @@
 		</div>
 	{/if}
 
-	<ConversationPanelStatusDock
+	<ComposerStatusBar
 		chatMaxWidth={localSettings.chatMaxWidth}
-		{isVisible}
-		{isProcessing}
-		status={panel.lifecycle.loadingStatus}
-		spinnerSelectionKey={`${surfaceId}:${chatId}`}
+		processing={isProcessing
+			? {
+					isVisible,
+					status: panel.lifecycle.loadingStatus,
+					spinnerSelectionKey: `${surfaceId}:${chatId}`,
+					onAbort: () => void actions?.stop(surfaceId, chatId),
+				}
+			: undefined}
 		{ownsComposer}
 		loadingMessages={isPreparingInitialScroll ||
 			(panel.transcript.isLoadingMessages && panel.transcript.displayMessageCount === 0)}
-		{statusBar}
+		items={statusBar}
 		projectPath={chat.projectPath}
 		onProjectPath={canUpdateProjectPath && actions
 			? () => actions?.chooseProjectFolder(surfaceId, chatId)
 			: undefined}
-		gitSummary={quickGitSummary}
-		gitRefreshing={quickGitRefreshing}
-		gitError={quickGitError}
+		summary={quickGitSummary}
+		isRefreshing={quickGitRefreshing}
+		lastError={quickGitError}
 		{branchSelector}
 		isMobile={appShell.isMobile}
 		reduceMotion={localSettings.reduceMotion}
 		{announcementsEnabled}
-		onAbort={() => void actions?.stop(surfaceId, chatId)}
 		onCommit={() => actions?.openCommit(surfaceId, chatId)}
 	>
-		{#snippet delegates()}
+		{#snippet agents()}
 			<AgentsButton
 				bind:this={agentsButton}
 				{subagents}
@@ -466,7 +468,7 @@
 				onSelect={(targetChatId) => actions?.selectDelegate(surfaceId, chatId, targetChatId)}
 			/>
 		{/snippet}
-	</ConversationPanelStatusDock>
+	</ComposerStatusBar>
 	<div
 		class="shrink-0"
 		aria-hidden="true"

@@ -7,7 +7,7 @@
 	import { chatDockFrameClass } from '$lib/chat/conversation/chat-max-width.js';
 	import AgentsButton from '../../AgentsButton.svelte';
 	import type { SubagentManagementEntry } from '$lib/chat/transcript/subagent-management.js';
-	import ConversationPanelStatusDock from '../../ConversationPanelStatusDock.svelte';
+	import ComposerStatusBar from '../ComposerStatusBar.svelte';
 	import { onDestroy, untrack } from 'svelte';
 	import {
 		setAgentState,
@@ -98,7 +98,7 @@
 		snippetTemplate?: string;
 		snippetDefaultArguments?: string;
 		preambleSnapshot?: PreamblesSnapshot;
-		statusBarVisible?: boolean;
+		showProjectTargets?: boolean;
 		subagents?: readonly SubagentManagementEntry[];
 		gitRefreshing?: boolean;
 		gitSummary?: GitQuickSummaryReady | null;
@@ -142,7 +142,7 @@
 		snippetTemplate = 'Review {{arguments}} in {{project_path}}',
 		snippetDefaultArguments = '',
 		preambleSnapshot = { revision: 0, preambles: [] },
-		statusBarVisible = false,
+		showProjectTargets = false,
 		subagents = [],
 		gitRefreshing = false,
 		gitSummary = null,
@@ -542,28 +542,29 @@
 		<ComposerAvailabilityNotice {...composerNotice} />
 	</div>
 {/if}
-<ConversationPanelStatusDock
+<ComposerStatusBar
 	{chatMaxWidth}
 	{projectPath}
-	isProcessing={selectedIsProcessing}
-	status={lifecycle.loadingStatus}
-	spinnerSelectionKey={selectedChatId}
-	statusBar={{
-		projectPath: statusBarVisible,
-		gitBranch: statusBarVisible,
+	processing={selectedIsProcessing
+		? {
+				isVisible: true,
+				status: lifecycle.loadingStatus,
+				spinnerSelectionKey: selectedChatId,
+				onAbort,
+			}
+		: undefined}
+	items={{
+		projectPath: showProjectTargets,
+		gitBranch: showProjectTargets,
 		commit: Boolean(gitSummary),
 		discoverGit: false,
 	}}
-	{gitSummary}
-	{gitRefreshing}
-	gitError={null}
-	branchSelector={null}
-	isMobile={false}
+	summary={gitSummary}
+	isRefreshing={gitRefreshing}
 	{reduceMotion}
-	{onAbort}
 	{onCommit}
 >
-	{#snippet delegates()}
+	{#snippet agents()}
 		<AgentsButton
 			parentChatId={selectedChatId}
 			isMobile={false}
@@ -572,7 +573,7 @@
 			onJumpToTool={() => {}}
 		/>
 	{/snippet}
-</ConversationPanelStatusDock>
+</ComposerStatusBar>
 <PromptComposer
 	{recallPrompts}
 	recallIdentity={`${selectedChatId}:synthetic-view`}
