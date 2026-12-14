@@ -186,7 +186,6 @@ fn match_request(
             "Missing required parameters: project and file."
         }
         GetCommitSnapshot => "Missing required parameters: project and commit.",
-        CreateWorktree => "Missing required parameters: project and worktreePath.",
         StagePaths => "Missing required parameters: project, paths, and mode.",
         StageSelection => {
             "Missing required parameters: project, file, mode, and selection.lineIndices."
@@ -241,7 +240,7 @@ fn match_request(
             }
         }
         GetGraph => put("limit", json!(read_limit(field("limit"), 200, 500)?)),
-        CreateWorktree | StagePaths => request_fields::worktree_mutation(method, fields, &mut put)?,
+        StagePaths => request_fields::stage_paths(fields, &mut put)?,
         GetHistoryCommits
         | GetCommitSnapshot
         | GetWorkbenchSnapshot
