@@ -1,6 +1,6 @@
 use super::fake_process::*;
 use crate::{
-    claude_cli::ClaudeCli,
+    cli::ClaudeCli,
     cli_process_transport::{ClaudeProcessSignal, PROCESS_EXIT_GRACE, PROCESS_EXIT_TERM},
     runtime_state::CONVERSATION_RESET_FAILURE,
 };
