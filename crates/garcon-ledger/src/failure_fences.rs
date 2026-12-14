@@ -270,3 +270,6 @@ fn is_domain_error(error: &(dyn Error + 'static)) -> bool {
             .downcast_ref::<LedgerCodecError>()
             .is_some_and(LedgerCodecError::is_domain_error)
 }
+
+#[cfg(test)]
+mod tests;
