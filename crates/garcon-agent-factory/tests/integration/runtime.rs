@@ -1486,14 +1486,15 @@ async fn a_reader_dropped_before_its_first_poll_still_kills_the_child_and_ends_t
                 while live_processes_naming(&[&marker]) > 0 {
                     tokio::time::sleep(Duration::from_millis(5)).await;
                 }
-                tokio::time::sleep(Duration::from_millis(50)).await;
                 id
             })
             .await
             .unwrap()
         })
         .await;
-    drop(established);
+    timeout(Duration::from_secs(10), established)
+        .await
+        .expect("the established session reader did not drain");
 
     let events = Rc::new(RefCell::new(Vec::new()));
     let launching = LocalSet::new();
