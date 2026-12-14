@@ -124,7 +124,10 @@ impl Fixture {
     async fn send(&self, method: Method, path: &str, payload: Vec<u8>) -> (StatusCode, Value) {
         let routes = create_snippet_mutation_routes(&self.service);
         let url = Url::parse(&format!("http://localhost{path}")).unwrap();
-        let body = RequestBody::buffered(payload.into(), Default::default());
+        let body = RequestBody::new(
+            http_body_util::Full::new(payload.into()),
+            Default::default(),
+        );
         let request = Request::builder()
             .method(&method)
             .uri(url.as_str())

@@ -380,8 +380,10 @@ async fn open_reads_policy_after_service_resolution() {
                 .method(http::Method::POST)
                 .uri(url.as_str())
                 .header("content-type", "application/json")
-                .body(crate::listener::RequestBody::buffered(
-                    bytes::Bytes::from_static(br#"{"executorId":"local"}"#),
+                .body(crate::listener::RequestBody::new(
+                    http_body_util::Full::new(bytes::Bytes::from_static(
+                        br#"{"executorId":"local"}"#,
+                    )),
                     Default::default(),
                 ))
                 .expect("request");
@@ -438,8 +440,8 @@ async fn missing_browser_service_is_definitive_for_private_and_forwarded_cli() {
                 .expect("url");
                 let request = http::Request::builder()
                     .uri(url.as_str())
-                    .body(crate::listener::RequestBody::buffered(
-                        Default::default(),
+                    .body(crate::listener::RequestBody::new(
+                        http_body_util::Full::new(Default::default()),
                         Default::default(),
                     ))
                     .expect("request");
@@ -941,8 +943,8 @@ async fn browser_reply(
         .method(method.clone())
         .uri(url.as_str())
         .header("content-type", "application/json")
-        .body(crate::listener::RequestBody::buffered(
-            bytes::Bytes::from_static(body),
+        .body(crate::listener::RequestBody::new(
+            http_body_util::Full::new(bytes::Bytes::from_static(body)),
             Default::default(),
         ))
         .expect("request");

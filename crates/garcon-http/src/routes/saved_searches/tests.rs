@@ -45,8 +45,8 @@ async fn call_at(
         .method(method.clone())
         .uri(url.as_str())
         .header(http::header::CONTENT_TYPE, "application/json")
-        .body(RequestBody::buffered(
-            body.to_string().into(),
+        .body(RequestBody::new(
+            http_body_util::Full::new(body.to_string().into()),
             Default::default(),
         ))
         .unwrap();
@@ -435,8 +435,8 @@ async fn raw_at(
         .method(method.clone())
         .uri(url.as_str())
         .header(http::header::CONTENT_TYPE, "application/json")
-        .body(RequestBody::buffered(
-            body.to_string().into(),
+        .body(RequestBody::new(
+            http_body_util::Full::new(body.to_string().into()),
             Default::default(),
         ))
         .unwrap();

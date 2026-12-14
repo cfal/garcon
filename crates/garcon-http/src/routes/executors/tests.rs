@@ -108,8 +108,8 @@ impl Fixture {
         let url = Url::parse(&format!("{origin}{ROUTE}/{id}/connection")).unwrap();
         let request = Request::builder()
             .uri(url.as_str())
-            .body(RequestBody::buffered(
-                Default::default(),
+            .body(RequestBody::new(
+                http_body_util::Full::new(Default::default()),
                 Default::default(),
             ))
             .unwrap();
@@ -205,7 +205,10 @@ async fn executor_onboarding_and_connection_export_use_one_request_origin() {
                         .uri(format!("{target}{path}"))
                         .header(HOST, "header.local:8081")
                         .header(header::CONTENT_TYPE, "application/json")
-                        .body(RequestBody::buffered(body.into(), Default::default()))
+                        .body(RequestBody::new(
+                            http_body_util::Full::new(body.into()),
+                            Default::default(),
+                        ))
                         .unwrap();
                     let url = request_url(&request).unwrap();
                     let response = invoke_raw_route(route, request, url, context(false))
@@ -923,8 +926,8 @@ async fn http_raw(
     let request = Request::builder()
         .method(method.clone())
         .uri(url.as_str())
-        .body(RequestBody::buffered(
-            Default::default(),
+        .body(RequestBody::new(
+            http_body_util::Full::new(Default::default()),
             Default::default(),
         ))
         .unwrap();

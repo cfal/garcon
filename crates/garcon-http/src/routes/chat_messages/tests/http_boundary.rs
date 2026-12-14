@@ -152,7 +152,10 @@ impl Fixture {
     async fn reply(&self, suffix: &str, signal: CancellationToken) -> Response<RouteBody> {
         let url = Url::parse(&format!("http://localhost{PATH}?chatId={CHAT}{suffix}")).unwrap();
         let request = Request::get(url.as_str())
-            .body(RequestBody::buffered(Default::default(), signal))
+            .body(RequestBody::new(
+                http_body_util::Full::new(Default::default()),
+                signal,
+            ))
             .unwrap();
         invoke_raw_route(
             &self.routes[PATH][&Method::GET],

@@ -1744,8 +1744,8 @@ mod tests {
             request = request.header("Sec-WebSocket-Protocol", format!("garcon-auth.{token}"));
         }
         request
-            .body(crate::listener::RequestBody::buffered(
-                Bytes::new(),
+            .body(crate::listener::RequestBody::new(
+                http_body_util::Full::new(Bytes::new()),
                 CancellationToken::new(),
             ))
             .unwrap()

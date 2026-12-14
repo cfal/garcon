@@ -137,8 +137,8 @@ mod tests {
     fn bearer(token: &[u8]) -> HttpRequest {
         Request::builder()
             .header(AUTHORIZATION, HeaderValue::from_bytes(token).unwrap())
-            .body(RequestBody::buffered(
-                Default::default(),
+            .body(RequestBody::new(
+                http_body_util::Full::new(Default::default()),
                 CancellationToken::new(),
             ))
             .unwrap()
@@ -148,8 +148,8 @@ mod tests {
     async fn returns_401_when_bearer_token_is_missing() {
         let root = tempfile::tempdir().unwrap();
         let auth = authentication(root.path()).await;
-        let request = Request::new(RequestBody::buffered(
-            Default::default(),
+        let request = Request::new(RequestBody::new(
+            http_body_util::Full::new(Default::default()),
             CancellationToken::new(),
         ));
         let response = auth.authenticate(&request).await.err().unwrap();
@@ -286,8 +286,8 @@ mod tests {
                 .header(HOST, "localhost")
                 .header(AUTHORIZATION, format!("Bearer {}", session.token))
                 .header(CONTENT_TYPE, "application/json")
-                .body(RequestBody::buffered(
-                    Bytes::from_static(body.as_bytes()),
+                .body(RequestBody::new(
+                    http_body_util::Full::new(Bytes::from_static(body.as_bytes())),
                     CancellationToken::new(),
                 ))
                 .unwrap()

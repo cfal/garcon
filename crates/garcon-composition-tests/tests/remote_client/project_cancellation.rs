@@ -127,7 +127,7 @@ async fn http_cancellation(project: &str, fixture: &Fixture) {
         .append_pair("executorId", executor);
     let request = Request::builder()
         .uri(url.as_str())
-        .body(RequestBody::empty_for_test(signal.clone()))
+        .body(RequestBody::new(String::new(), signal.clone()))
         .unwrap();
     let mut response = handler(
         request,

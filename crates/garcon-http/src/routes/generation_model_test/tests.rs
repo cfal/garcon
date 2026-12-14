@@ -155,8 +155,8 @@ async fn post(model: &Rc<Model>, body: &Value) -> (StatusCode, http::HeaderMap, 
     let url = Url::parse(&format!("http://localhost{PATH}")).unwrap();
     let request = Request::post(url.as_str())
         .header(http::header::CONTENT_TYPE, "application/json")
-        .body(RequestBody::buffered(
-            body.to_string().into_bytes().into(),
+        .body(RequestBody::new(
+            http_body_util::Full::new(body.to_string().into_bytes().into()),
             Default::default(),
         ))
         .unwrap();

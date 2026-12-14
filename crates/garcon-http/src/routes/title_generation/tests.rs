@@ -28,8 +28,8 @@ async fn exchange(
     let uri = format!("http://localhost{PATH}");
     let request = Request::post(uri.as_str())
         .header(http::header::CONTENT_TYPE, "application/json")
-        .body(RequestBody::buffered(
-            input.to_string().into_bytes().into(),
+        .body(RequestBody::new(
+            http_body_util::Full::new(input.to_string().into_bytes().into()),
             Default::default(),
         ))
         .unwrap();

@@ -243,7 +243,7 @@ async fn forwarded_receipts_fit_escaped_output_without_losing_success() {
 
                 let url = url::Url::parse(&format!("http://localhost{path}")).unwrap();
                 let request = Request::get(url.as_str())
-                    .body(RequestBody::empty_for_test(Default::default())).unwrap();
+                    .body(RequestBody::new(String::new(), Default::default())).unwrap();
                 let direct = direct(
                     request, url,
                     HttpRouteContext::new(None, ([127, 0, 0, 1], 0).into()),

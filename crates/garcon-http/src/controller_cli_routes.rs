@@ -1,4 +1,13 @@
-use std::{error::Error, future::ready, net::SocketAddr, rc::Rc};
+use std::{
+    cell::Cell,
+    convert::Infallible,
+    error::Error,
+    future::ready,
+    net::SocketAddr,
+    pin::Pin,
+    rc::Rc,
+    task::{Context, Poll},
+};
 
 use async_trait::async_trait;
 use bytes::Bytes;
@@ -17,6 +26,8 @@ use http::{
     Method, Request,
     header::{ACCEPT, CONTENT_TYPE, RETRY_AFTER},
 };
+use http_body_util::Full;
+use hyper::body::{Body, Frame, SizeHint};
 use tokio_util::sync::CancellationToken;
 use url::Url;
 
@@ -129,7 +140,7 @@ impl HttpControllerCliRoutes {
             .uri(url.as_str())
             .header(ACCEPT, "application/json")
             .header(CONTENT_TYPE, "application/json")
-            .body(RequestBody::deferred(body, signal))?;
+            .body(RequestBody::new(DeferredBody::new(body), signal))?;
         let (parts, body) = invoke_raw_route(route, http, url, context)
             .await?
             .into_parts();
@@ -139,6 +150,45 @@ impl HttpControllerCliRoutes {
                 Err("Forwarded CLI routes must return buffered JSON".into())
             }
         }
+    }
+}
+
+struct DeferredBody {
+    body: Full<Bytes>,
+    arrived: Cell<bool>,
+}
+
+impl DeferredBody {
+    fn new(body: Bytes) -> Self {
+        Self {
+            body: Full::new(body),
+            arrived: Cell::new(false),
+        }
+    }
+}
+
+impl Body for DeferredBody {
+    type Data = Bytes;
+    type Error = Infallible;
+
+    fn poll_frame(
+        self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+    ) -> Poll<Option<Result<Frame<Bytes>, Self::Error>>> {
+        let this = self.get_mut();
+        if !this.arrived.replace(true) {
+            cx.waker().wake_by_ref();
+            return Poll::Pending;
+        }
+        Pin::new(&mut this.body).poll_frame(cx)
+    }
+
+    fn is_end_stream(&self) -> bool {
+        self.arrived.get() && self.body.is_end_stream()
+    }
+
+    fn size_hint(&self) -> SizeHint {
+        self.body.size_hint()
     }
 }
 
@@ -374,7 +424,7 @@ mod tests {
             .method(Method::POST)
             .uri(url.as_str())
             .header(CONTENT_TYPE, "application/json")
-            .body(RequestBody::buffered(Bytes::from(raw(r"bad \ud800")), Default::default()))
+            .body(RequestBody::new(http_body_util::Full::new(Bytes::from(raw(r"bad \ud800"))), Default::default()))
             .unwrap();
         let route = routes
             .get("/api/v1/tickets/mutate")
