@@ -74,6 +74,7 @@ fn base(method: GitMethod) -> Value {
             json!({"worktreePath":"../wt", "branch":"feature", "baseRef":"main", "detach":false})
         }
         RemoveWorktree => json!({"worktreePath":"../wt", "force":true}),
+        StagePaths => json!({"paths":["a.txt","b.txt"], "mode":"unstage"}),
         CommitIndex => json!({"message":"Synthetic commit"}),
         Commit => json!({ "message": "Synthetic commit", "files": ["a.txt"] }),
         Checkout => json!({ "ref": "main", "refKind": "local-branch" }),
@@ -192,7 +193,7 @@ fn generated(method: GitMethod) -> Vec<Value> {
 #[test]
 fn every_typed_method_reads_its_fully_populated_body() {
     let methods = typed_methods();
-    assert_eq!(methods.len(), 21);
+    assert_eq!(methods.len(), 22);
     for method in methods {
         let (executor, call) = typed(method, &base(method)).unwrap();
         assert_eq!(executor, "local");
@@ -480,6 +481,16 @@ fn recorded_expected_http_refusal(
             GitMethod::Checkout => !nonempty("ref") && !nonempty("branch"),
             GitMethod::CreateBranch => !nonempty("branch"),
             GitMethod::CreateWorktree | GitMethod::RemoveWorktree => !nonempty("worktreePath"),
+            GitMethod::StagePaths => {
+                !matches!(body["mode"].as_str(), Some("stage" | "unstage"))
+                    || body["paths"].as_array().is_none_or(|paths| {
+                        paths.is_empty()
+                            || paths.iter().any(|path| {
+                                path.as_str()
+                                    .is_none_or(|text| text.is_empty() || text.contains('\0'))
+                            })
+                    })
+            }
             GitMethod::CommitIndex => !nonempty("message"),
             GitMethod::Commit => {
                 !nonempty("message")
@@ -578,10 +589,10 @@ fn typed_git_bodies_match_the_recorded_worker_corpus_under_http_normalization() 
     }
     assert_eq!(
         (worker_accepted, worker_refused, normalized_acceptance),
-        (120, 567, 1)
+        (124, 600, 1)
     );
     println!(
-        "687 Git corpus rows: {worker_accepted} worker accepts, {worker_refused} worker refusals; {normalized_acceptance} edge normalization acceptance, {edge_validation} HTTP validation refusals"
+        "724 Git corpus rows: {worker_accepted} worker accepts, {worker_refused} worker refusals; {normalized_acceptance} edge normalization acceptance, {edge_validation} HTTP validation refusals"
     );
 }
 
@@ -669,6 +680,47 @@ async fn send(
     let reply = garcon_js::json::from_slice(reply).unwrap();
     let calls = calls.borrow().clone();
     (response.status(), reply, calls)
+}
+
+#[tokio::test]
+async fn stage_paths_preserves_remote_selection_and_path_order() {
+    let paths = json!(["z.txt", " a.txt ", "z.txt"]);
+    for mode in ["stage", "unstage"] {
+        let body = json!({"project":"/repo", "executorId":REMOTE, "paths":paths, "mode":mode});
+        let (status, _, calls) = send("stage-paths", "", body).await;
+        assert_eq!(status, StatusCode::OK);
+        let [(executor, GitRequests::StagePaths(options))] = calls.as_slice() else {
+            panic!("unexpected dispatch: {calls:?}");
+        };
+        assert_eq!(executor, REMOTE);
+        assert_eq!(
+            serde_json::to_value(options).unwrap(),
+            json!({"projectPath":"/repo","paths":paths,"mode":mode})
+        );
+    }
+}
+
+#[tokio::test]
+async fn stage_paths_refuses_missing_mode_before_paths_and_invalid_mode_before_nul() {
+    let missing = "Missing required parameters: project, paths, and mode.";
+    let invalid_paths = "Invalid paths. Expected a non-empty array of non-empty strings.";
+    let invalid_mode = "Invalid mode. Expected one of: stage, unstage.";
+    for (paths, mode, message) in [
+        (json!([]), json!(false), missing),
+        (json!([null]), json!(0), missing),
+        (Value::Null, json!(""), missing),
+        (Value::Null, json!("stage"), invalid_paths),
+        (json!([""]), json!("wrong"), invalid_paths),
+        (json!(["a\0b"]), json!("wrong"), invalid_mode),
+        (json!(["a"]), json!({"stage":null}), invalid_mode),
+    ] {
+        let body = json!({"project":"/repo", "paths":paths, "mode":mode});
+        let (status, reply, calls) = send("stage-paths", "", body).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        assert_eq!(reply["errorCode"], "VALIDATION_FAILED");
+        assert_eq!(reply["error"], message);
+        assert!(calls.is_empty());
+    }
 }
 
 #[tokio::test]
