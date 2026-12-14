@@ -4,9 +4,9 @@ use garcon_contract::git::CommitMessageContextOptions;
 use garcon_interface::resources::ExecutorResult;
 use tokio::task::LocalSet;
 
-use super::git_fixture::GitFixture;
-use super::status::{collect_commit_message_context, collect_commit_message_diff_context};
-use super::types::{GitCommandOptions, GitCommandResult};
+use super::super::git_fixture::GitFixture;
+use super::super::status::{collect_commit_message_context, collect_commit_message_diff_context};
+use super::super::types::{GitCommandOptions, GitCommandResult};
 
 async fn context(repo: &GitFixture, files: &[&str]) -> String {
     collect_commit_message_context(

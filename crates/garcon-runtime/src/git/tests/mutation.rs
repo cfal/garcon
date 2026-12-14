@@ -7,25 +7,25 @@ use serde::Serialize;
 use serde_json::{Value, json};
 use tokio::task::LocalSet;
 
-use super::conflicts::{
+use super::super::conflicts::{
     accept_conflict_side, get_conflict_details, get_conflicts, mark_conflict_resolved,
 };
-use super::discard::discard;
-use super::git_domain_error::GitDomainError;
-use super::stashes::{apply_stash, drop_stash, get_stashes};
-use super::status::{commit, get_refs, get_remote_status, get_status, push, stage_paths};
-use super::temporary_index::TemporaryGitIndexEnvironment;
-use super::working_tree_comparison::{UntrackedSummaryBudget, summarize_untracked_file};
+use super::super::discard::discard;
+use super::super::git_domain_error::GitDomainError;
+use super::super::stashes::{apply_stash, drop_stash, get_stashes};
+use super::super::status::{commit, get_refs, get_remote_status, get_status, push, stage_paths};
+use super::super::temporary_index::TemporaryGitIndexEnvironment;
+use super::super::working_tree_comparison::{UntrackedSummaryBudget, summarize_untracked_file};
 
-use super::git_fixture::GitFixture;
-use super::service_errors::git_service_error;
+use super::super::git_fixture::GitFixture;
+use super::super::service_errors::git_service_error;
 
 fn serialized(value: impl Serialize) -> Value {
     garcon_js::json::from_slice(&serde_json::to_vec(&value).unwrap()).unwrap()
 }
 
 fn expected(case: &str) -> Vec<Value> {
-    let row: Value = include_str!("../../tests/fixtures/git-mutations.jsonl")
+    let row: Value = include_str!("../../../tests/fixtures/git-mutations.jsonl")
         .lines()
         .map(|line| garcon_js::json::from_str(line).unwrap())
         .find(|row: &Value| row["case"] == case)
@@ -504,7 +504,7 @@ async fn compares_a_push_to_a_real_bare_remote_after_checking_the_current_branch
                 expected[0]["ok"]
             );
             let error = push(&target(rust_path, "other")).await.unwrap_err();
-            let error = super::service_errors::git_service_error(error)
+            let error = super::super::service_errors::git_service_error(error)
                 .downcast::<garcon_contract::git_error::GitServiceError>()
                 .unwrap();
             assert_eq!(error.code.as_str(), expected[1]["error"]["code"]);

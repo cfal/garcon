@@ -24,9 +24,9 @@ use tokio::{process::Command, task::LocalSet};
 
 use crate::ChildEnvironment;
 
-use super::git_fixture::GitFixture;
-use super::operation_context::track_git_process;
-use super::runtime::{GitRuntime, GitRuntimeOptions};
+use super::super::git_fixture::GitFixture;
+use super::super::operation_context::track_git_process;
+use super::super::runtime::{GitRuntime, GitRuntimeOptions};
 
 async fn start_tracked_git(
     project: &str,
@@ -328,7 +328,7 @@ async fn review_diagnostic_fields_follow_the_bun_runtime_order() {
             }
             assert_eq!(
                 serde_json::to_string(&response).unwrap(),
-                include_str!("../../tests/fixtures/git-review-diagnostic.json").trim_end()
+                include_str!("../../../tests/fixtures/git-review-diagnostic.json").trim_end()
             );
         })
         .await;
@@ -372,6 +372,6 @@ async fn worker_path_is_inherited_and_truncation_follows_diagnostics_for_commit_
         assert_eq!(stage.output_truncated, Some(true));
         assert_eq!(commit.result.output.len(), 32768);
         let wire = format!("[{},{}]", serde_json::to_string(&commit).unwrap(), serde_json::to_string(&stage).unwrap());
-        assert_eq!(wire, include_str!("../../tests/fixtures/git-mutation-diagnostics.json").trim_end().replace("<truncated-output>", &"x".repeat(32_768)));
+        assert_eq!(wire, include_str!("../../../tests/fixtures/git-mutation-diagnostics.json").trim_end().replace("<truncated-output>", &"x".repeat(32_768)));
     }).await;
 }

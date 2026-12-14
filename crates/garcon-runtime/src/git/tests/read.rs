@@ -10,26 +10,26 @@ use serde::Serialize;
 use serde_json::{Value, json};
 use tokio::task::LocalSet;
 
-use super::file_history::{get_blame, get_file_history, get_graph};
-use super::quick_summary::{
+use super::super::file_history::{get_blame, get_file_history, get_graph};
+use super::super::quick_summary::{
     get_quick_summary, get_quick_summary_with, not_repository_quick_summary,
 };
-use super::working_path_token::{
+use super::super::working_path_token::{
     GitWorkingPathToken, WorkingPathTokenInputs, capture_working_path_tokens,
     changed_working_path_tokens,
 };
-use super::working_tree_observation::{
+use super::super::working_tree_observation::{
     capture_working_tree_observation, get_working_tree_fingerprint,
     is_working_tree_observation_current, not_repository_fingerprint, parse_ls_files_stage_z,
 };
-use super::worktree_admin::read_admin_worktree_records;
-use super::worktree_layout::WorktreeLayout;
-use super::worktrees::{
+use super::super::worktree_admin::read_admin_worktree_records;
+use super::super::worktree_layout::WorktreeLayout;
+use super::super::worktrees::{
     WorktreeOperations, WorktreeSource, create_worktree, get_repo_info, remove_worktree,
     serialize_worktree_mtime,
 };
 
-use super::git_fixture::GitFixture;
+use super::super::git_fixture::GitFixture;
 
 const CASES: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/cases/git");
 
@@ -154,8 +154,8 @@ async fn compares_commit_history_and_snapshots_for_renames_type_changes_gitlinks
 
     use garcon_contract::git::{GitCommitSnapshotOptions, GitHistoryCommitListOptions};
 
-    use super::commit_history::{get_commit_snapshot, get_history_commits};
-    use super::review_document_registry::GitReviewDocumentRegistry;
+    use super::super::commit_history::{get_commit_snapshot, get_history_commits};
+    use super::super::review_document_registry::GitReviewDocumentRegistry;
 
     LocalSet::new()
         .run_until(async {
@@ -227,7 +227,7 @@ async fn compares_commit_history_and_snapshots_for_renames_type_changes_gitlinks
                 body_candidate_count: None,
             };
             let original = fixture(
-                include_str!("../../tests/fixtures/git-commit-snapshots.json"),
+                include_str!("../../../tests/fixtures/git-commit-snapshots.json"),
                 project,
             );
             let history = serialized(get_history_commits(&history, None, None).await.unwrap());
@@ -284,7 +284,7 @@ async fn compares_real_file_history_blame_and_graph_with_the_original_runtime() 
         child
             .args([
                 "--exact",
-                "git::read_tests::compares_real_file_history_blame_and_graph_with_the_original_runtime",
+                "git::tests::read::compares_real_file_history_blame_and_graph_with_the_original_runtime",
                 "--nocapture",
             ])
             .env(CHILD, "1")
@@ -317,7 +317,7 @@ async fn compares_real_file_history_blame_and_graph_with_the_original_runtime() 
                 limit: None,
             };
             let mut original = fixture(
-                include_str!("../../tests/fixtures/git-file-history.json"),
+                include_str!("../../../tests/fixtures/git-file-history.json"),
                 project,
             );
             for commit in original[2]["commits"].as_array_mut().unwrap() {
@@ -374,7 +374,7 @@ async fn dirty_detached_repository_quick_summary_and_fingerprint_match_the_origi
                 .unwrap();
             }
             let mut original = fixture(
-                include_str!("../../tests/fixtures/git-working-summary.json"),
+                include_str!("../../../tests/fixtures/git-working-summary.json"),
                 project,
             );
             original[1]["changedPathCount"] = json!(if cfg!(unix) { 4 } else { 3 });
@@ -457,8 +457,8 @@ async fn shared_trace_records_concurrent_commands_in_completion_order() {
 
     use garcon_cases::fixtures::write_executable;
 
-    use super::run::run_git_traced_shared;
-    use super::types::GitCommandOptions;
+    use super::super::run::run_git_traced_shared;
+    use super::super::types::GitCommandOptions;
 
     LocalSet::new().run_until(async {
         let fixture = tempfile::tempdir().unwrap();
@@ -503,8 +503,8 @@ fi
 
 #[tokio::test]
 async fn keeps_change_presence_when_optional_diff_totals_fail() {
-    use super::run::run_git_traced_shared;
-    use super::types::{GitCommandOptions, GitCommandTrace};
+    use super::super::run::run_git_traced_shared;
+    use super::super::types::{GitCommandOptions, GitCommandTrace};
 
     LocalSet::new()
         .run_until(async {
@@ -752,7 +752,7 @@ async fn does_not_turn_cancellation_into_a_non_repository_or_optional_stat_resul
             let error = get_quick_summary(project, None, Some(&signal))
                 .await
                 .unwrap_err();
-            assert!(super::operation_context::is_git_cancellation(
+            assert!(super::super::operation_context::is_git_cancellation(
                 error.as_ref()
             ));
         })
@@ -761,8 +761,8 @@ async fn does_not_turn_cancellation_into_a_non_repository_or_optional_stat_resul
 
 #[tokio::test]
 async fn propagates_cancellation_during_optional_diff_collection() {
-    use super::run::run_git_traced_shared;
-    use super::types::{GitCommandOptions, GitCommandTrace};
+    use super::super::run::run_git_traced_shared;
+    use super::super::types::{GitCommandOptions, GitCommandTrace};
     use tokio_util::sync::CancellationToken;
 
     LocalSet::new()
@@ -785,7 +785,7 @@ async fn propagates_cancellation_during_optional_diff_collection() {
             let error = get_quick_summary_with(project, None, Some(&signal), &run)
                 .await
                 .unwrap_err();
-            assert!(super::operation_context::is_git_cancellation(
+            assert!(super::super::operation_context::is_git_cancellation(
                 error.as_ref()
             ));
         })
@@ -892,7 +892,7 @@ async fn reports_root_mtimes_and_keeps_missing_worktrees_available_to_target_dis
                 source: WorktreeSource::Git,
                 ..Default::default()
             };
-            let template = include_str!("../../tests/fixtures/git-worktrees.json")
+            let template = include_str!("../../../tests/fixtures/git-worktrees.json")
                 .replace(
                     r#""<project>/Zed""#,
                     &serde_json::to_string(&linked).unwrap(),
