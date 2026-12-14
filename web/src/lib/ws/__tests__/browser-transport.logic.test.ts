@@ -238,8 +238,15 @@ describe('BrowserTransport', () => {
 			const recovered = connection.attachBrowserPreview();
 			vi.advanceTimersByTime(firstFrameAt);
 			expect(transport.previewStatus).toBe('unavailable');
+			recovered.receive(frame(1, 'stale'));
+			expect(transport.previewStatus).toBe('unavailable');
 			recovered.receive(frame(1, watchId));
+			expect(transport.previewStatus).toBe('live');
 			frames[0].consume();
+			transport.unwatch(target.executorId, target.tabId);
+			vi.advanceTimersByTime(500);
+			transport.watch(target);
+			expect(transport.previewStatus).toBe('live');
 			vi.advanceTimersByTime(60_000);
 			expect(transport.previewStatus).toBe('live');
 			expect(requests()).toHaveLength(5);
