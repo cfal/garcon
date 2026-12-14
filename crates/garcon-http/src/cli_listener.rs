@@ -1,7 +1,7 @@
 use std::{cell::Cell, error::Error, path::Path, rc::Rc, time::Duration};
 
 use bytes::Bytes;
-use garcon_base::event_loop_stalls::ActivityTracker;
+use garcon_base::{event_loop_stalls::ActivityTracker, panic_containment::contain_future};
 use garcon_contract::{
     cli_endpoint::CliEndpointContext,
     server_runtime::{CLI_SERVER_INSTANCE_HEADER, CliContext},
@@ -17,8 +17,10 @@ use crate::{
     controller_cli_routes::HttpControllerCliRoutes,
     http_route::into_http,
     http_route_types::RouteResponse,
-    listener::{HttpRequest, HttpResponse, contain_http_connection, serve_private_cli},
-    route_error::{cli_controller_changed, shutting_down},
+    listener::{
+        HttpRequest, HttpResponse, contain_http_connection, log_route_panic, serve_private_cli,
+    },
+    route_error::{cli_controller_changed, internal_server_error, shutting_down},
 };
 
 const CONNECTION_LIMIT: usize = 32;
@@ -116,15 +118,22 @@ impl Context {
             into_http(self.context(&request))
         } else if let Some(route) = self.options.routes.local_route(&request) {
             if self.matches_controller(&request) {
-                self.options
-                    .routes
-                    .invoke_local(
+                let invoked = contain_future(
+                    "http.cli_local_route",
+                    self.options.routes.invoke_local(
                         route,
                         request,
                         &self.options.web_origin,
                         &self.options.activities,
-                    )
-                    .await
+                    ),
+                );
+                match invoked.await {
+                    Ok(response) => response,
+                    Err(report) => {
+                        log_route_panic(&report);
+                        into_http(internal_server_error())
+                    }
+                }
             } else {
                 into_http(cli_controller_changed())
             }
