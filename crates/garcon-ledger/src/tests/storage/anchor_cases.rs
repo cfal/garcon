@@ -93,10 +93,8 @@ fn dispatch(function: &str, args: &[Value]) -> Result<Value, CaseError> {
         params![VIEW, "current", AT, 1],
     )
     .unwrap();
-    let database = LedgerDatabase {
-        db: &db,
-        format: LedgerFormat::V4,
-    };
+    let database_decoder = crate::blocks::BlockDecoder::default();
+    let database = LedgerDatabase::new(&db, LedgerFormat::V4, &database_decoder);
     let view = transcript_view_id(VIEW).unwrap();
     let drafts: Vec<_> = fixture
         .layout

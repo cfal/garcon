@@ -12,7 +12,6 @@ use crate::{
     connection_entry::LedgerDatabase,
     contracts::{LedgerRow, LedgerRowData, TranscriptViewId},
     directories::LedgerFormat,
-    ledger_v4::ViewRows,
     sqlite_operations::{LedgerResult, as_error, bind_ordinal, read_stored_row},
 };
 
@@ -153,7 +152,7 @@ pub(crate) fn read_anchor_batch(
             }
         }
         LedgerFormat::V4 => {
-            if let Some(view) = ViewRows::open(database.db, view_id.as_str())? {
+            if let Some(view) = database.view_rows(view_id.as_str())? {
                 let cursor = batch.progress.cursor_ordinal;
                 let mut visit = |stored: StoredLedgerRow| batch.accept(stored);
                 if backward {
