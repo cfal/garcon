@@ -1,6 +1,6 @@
 use std::rc::Rc;
 
-use garcon_base::http_error::{json_error, status_code};
+use garcon_base::http_error::status_code;
 use garcon_contract::{
     executors::parse_executor_id,
     terminal::{
@@ -20,6 +20,7 @@ use crate::{
     compose_routes::RouteMap,
     http_route_types::{Route, RouteResult},
     json_route::{InvalidRequestBody, deserialize_request, json_response, read_json_body},
+    route_error::RouteError,
     terminal_controller::{TerminalController, delegated_authority},
 };
 
@@ -122,14 +123,13 @@ fn invalid(message: &str) -> RouteResult {
 }
 
 fn terminal_error(error: TerminalError) -> RouteResult {
-    Ok(json_error(
-        error.message,
+    RouteError::envelope(
         status_code(error.status),
-        Some(error.code.as_str()),
-        Some(error.status >= 500),
-        None,
+        error.code.as_str(),
+        error.message,
+        error.status >= 500,
     )
-    .map(Some))
+    .into_response()
 }
 
 #[cfg(test)]

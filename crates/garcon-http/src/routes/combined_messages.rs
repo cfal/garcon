@@ -1,6 +1,5 @@
 use std::{error::Error, rc::Rc};
 
-use garcon_base::http_error::json_error;
 use garcon_chats::{
     chat_message_reader::{CaptureResendRead, TranscriptAnchorPageReader},
     chat_processing_activity::ChatProcessingActivity,
@@ -59,14 +58,13 @@ async fn combined_messages(deps: &CombinedMessageRoutes, request: HttpRequest) -
         read_json_request(request, ErrorCode::VALIDATION_FAILED.as_str()).await?;
     let chat_id = &input.chat_id;
     let missing = || {
-        Ok(json_error(
-            "Session not found",
+        RouteError::envelope(
             StatusCode::NOT_FOUND,
-            Some("SESSION_NOT_FOUND"),
-            None,
-            None,
+            ErrorCode::SESSION_NOT_FOUND.as_str(),
+            "Session not found",
+            false,
         )
-        .map(Some))
+        .into_response()
     };
     if !deps.registry.has_chat(chat_id) {
         return missing();

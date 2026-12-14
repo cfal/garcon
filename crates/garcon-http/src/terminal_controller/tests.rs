@@ -11,6 +11,7 @@ use garcon_contract::{
     },
 };
 use garcon_interface::{
+    errors::executor_disconnect::ExecutorSessionLostError,
     execution_runtime::{
         ApiProviderDiscoveryRequest, ExecutionProjectService, ExecutionRuntimeApi,
         ExecutorAvailability, ExecutorInfo, ExecutorServices,
@@ -57,6 +58,7 @@ pub(crate) struct Terminals {
     attaches: Cell<usize>,
     pub(crate) control_calls: RefCell<Vec<serde_json::Value>>,
     create_limit: Cell<bool>,
+    lose_create: Cell<bool>,
     pub(crate) fail_detach: Cell<bool>,
 }
 
@@ -116,6 +118,13 @@ impl ExecutionTerminalService for Terminals {
             return Err(
                 TerminalError::with_status(Code::TERMINAL_LIMIT, "Limit reached.", 409).into(),
             );
+        }
+        if self.lose_create.get() {
+            return Err(ExecutorSessionLostError::new(
+                AgentDeliveryOutcome::Unknown,
+                "synthetic session lost during terminal create",
+            )
+            .into());
         }
         let id = format!("{LOCAL_EXECUTOR_ID}/{}/{}", self.runtime_id, Uuid::new_v4());
         self.entries
@@ -391,6 +400,7 @@ fn terminals() -> Rc<Terminals> {
         attaches: Cell::new(0),
         control_calls: RefCell::default(),
         create_limit: Cell::new(false),
+        lose_create: Cell::new(false),
         fail_detach: Cell::new(false),
     })
 }
