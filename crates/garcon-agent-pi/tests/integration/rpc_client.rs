@@ -5,8 +5,7 @@ use std::task::{Context, Poll};
 use std::time::Duration;
 
 use garcon_agent_pi::rpc_client::{
-    DEFAULT_RESPONSE_TIMEOUT_MS, PiRpcClient, PiRpcClientOptions, PiRpcCommandError,
-    PiRpcTransportError,
+    PiRpcClient, PiRpcClientOptions, PiRpcCommandError, PiRpcTransportError,
 };
 use garcon_js::json;
 use serde_json::{Map, Value, json};
@@ -132,13 +131,14 @@ fn command(kind: &str) -> Map<String, Value> {
 async fn correlates_responses_by_id_and_routes_non_response_lines_as_events() {
     LocalSet::new()
         .run_until(async {
+            const RESPONSE_TIMEOUT_MS: u64 = 15_000;
             let mut io = Harness::new(4);
             let first = io
                 .client
-                .send(command("get_state"), DEFAULT_RESPONSE_TIMEOUT_MS, None);
+                .send(command("get_state"), RESPONSE_TIMEOUT_MS, None);
             let second = io
                 .client
-                .send(command("get_state"), DEFAULT_RESPONSE_TIMEOUT_MS, None);
+                .send(command("get_state"), RESPONSE_TIMEOUT_MS, None);
             assert_eq!(
                 io.line().await,
                 "{\"type\":\"get_state\",\"id\":\"garcon-1\"}\n"
