@@ -9,9 +9,8 @@ streaming, input arbitration between people and agents, agent automation through
 
 ## Decisions
 
-The [browser preview transport plan](./BROWSER_PREVIEW_TRANSPORT.md) records
-the next changes to socket sharing, binary frames and recovery for PR #1493.
-The contract below describes the current implementation.
+The [browser preview transport decision](./BROWSER_PREVIEW_TRANSPORT.md)
+records the alternatives, measurements and criteria for revisiting socket sharing.
 
 - The executor owns the browser. `localhost`, files, credentials and network
   position belong to the executor, so a tab on a remote executor reaches that
@@ -29,8 +28,8 @@ The contract below describes the current implementation.
   agents and people must see and hand off the same tabs. Eight tabs per
   executor. Agent-held tabs nobody watches close after 30 minutes without an
   agent request.
-- People watch a tab as a JPEG screencast over `/ws/bulk`; frames are
-  droppable and the newest frame wins at every hop. Input travels back over
+- People watch a tab as a JPEG screencast over `/ws/browser-preview`. The
+  newest unsent frame wins at every hop. Input travels back over
   the primary `/ws`. On the executor link, frames use the bulk lane and tab
   events and input use primary, so a streaming tab competes with file and Git
   transfers instead of queueing ahead of turns.
@@ -68,7 +67,7 @@ pages into the viewer's own network, and moving a tab between executors.
 ```text
 Browser surface + tab registry                garcon-cli browser (agent)
           |  /ws watch, input                         |  HTTP or executor gateway
-          |  /ws/bulk frames, ACKs                    |
+          |  /ws/browser-preview frames, ACKs         |
           +---------------- Controller ---------------+
                      BrowserController (garcon-http)
                      agent site policy (garcon-stores)
@@ -162,7 +161,7 @@ tab. Viewports are limited to 3840 by 2160 physical pixels, frames are scaled
 to fit 1920 by 1200, and a tab whose frames exceed 768 KiB of base64 lowers its
 JPEG quality from 70 to 50 and then 35; at the quality floor oversize images trigger
 geometrically smaller capture dimensions and a screencast restart, without
-changing CSS layout. Neither lane admits more than 1,572,864 bytes of valid
+changing CSS layout. The executor link admits at most 1,572,864 bytes of valid
 base64 per frame. Screenshots stay under 6 MiB of base64, scaling down when needed,
 so they fit the executor CLI's 8 MiB reply. Starting, stopping and resizing
 the screencast are serialized per tab. A page committing a navigation into
@@ -170,21 +169,31 @@ another renderer refuses to start a screencast; the watch stays registered and
 the main frame's next navigation or stop of loading starts it.
 
 On the web leg, primary owns up to eight watches including pending attempts.
-Each `browser-watch` uses a fresh `watchId`; stale `browser-unwatch` is inert.
-The controller retains one shared latest frame per watched executor, runtime
-and tab, even after sending. Each viewer has one frame in flight per watch.
-Only `browser-frame-ack` from the current child with matching executor, runtime,
-tab, watch and sequence restores credit after consumption. Intermediate frames
-are replaced, not queued. A 15-second stall closes only the child (1013).
-Reattachment offers the retained image even on a static page without another
-executor watch. Tab close, runtime replacement and last unwatch retire demand.
-When the current child ends, the controller sends `bulk-retired` with the original
-pairing `requestId` over its live primary. This covers a proxy dropping only the
-controller-facing leg while the viewer still sees an open socket. The viewer
-fences late decodes by connection and watch. A matching retirement (even before
-open) or socket failure triggers one retry with jittered backoff (250 ms to 5 s)
-only while needed. Stale retirements are ignored; a static image has no frame
-inactivity timeout. Logout clears previews. See [web pairing and budgets](./transport.md#web-preview-sockets).
+Each `browser-watch` uses a fresh `watchId`. A stale `browser-unwatch` is inert.
+All watches share one [paired preview socket](./transport.md#web-preview-sockets).
+The controller decodes base64 once per accepted frame and retains the latest
+JPEG per executor, runtime and tab. A binary message contains a four-byte
+big-endian header length, a UTF-8 JSON header (1–4,096 bytes) and a nonempty
+JPEG of at most 1,179,648 bytes. The `browser-frame` header carries
+`executorId`, `runtimeId`, `tabId`, `watchId`, `seq`, `width`, `height`,
+`viewportWidth` and `viewportHeight`.
+
+Each watch has one frame in flight. Only a JSON `browser-frame-ack` from
+the current socket matching executor, runtime, tab, watch and sequence
+restores credit. The client acknowledges after the attached surfaces draw
+or discard the image. A five-second decode deadline releases a stuck viewer.
+Late bitmaps are closed without painting. A blocked write or missing ACK for
+15 seconds closes only the preview socket (1013). A static image with no
+outstanding ACK has no frame inactivity timeout.
+
+When the current child ends, the controller sends `browser-preview-retired`
+with the original pairing `requestId` over its live primary. This covers a
+proxy dropping only the controller-facing leg. A matching retirement or
+socket failure triggers a shared retry with jittered backoff capped at
+30 seconds while needed. Reattachment offers the retained image even on a
+static page without another executor watch. A stale retirement has no effect.
+Tab close, runtime replacement and last unwatch retire demand. Logout clears
+previews.
 
 Input is applied in arrival order through one queue per
 tab. Viewer input and resize each use the active primary session once. An
@@ -313,6 +322,13 @@ cannot upload or download from it. Reload checks the attempted URL and
 history navigation checks the selected entry. Child errors remain restricted.
 
 ## Viewer
+
+Only open, visible panes in a visible document watch a tab. Surfaces showing
+the same tab share a watch. An ordinary pane switch can reuse an open preview
+socket for one second. Hiding the document or losing primary cancels this
+grace period. The viewer marks a retained image as stale while reconnecting
+and suggests checking the proxy route after sustained preview failures with
+a healthy primary.
 
 To watch beside a chat, keep the chat on the left and use the right pane's
 **Browser tab actions** (globe) → **Open browser tabs** → the agent's tab.
@@ -472,11 +488,13 @@ transport retains headroom for screenshots before scale retries.
 
 ## Verification
 
-- `integration-tests/tests/server/browser-web-bulk.test.ts` holds one web
+- `integration-tests/tests/server/browser-web-preview.test.ts` holds one web
   child while a second viewer, primary control and an active turn progress.
-- `integration-tests/tests/chromium/browser-web-bulk.test.ts` checks real
+- `integration-tests/tests/chromium/browser-web-preview.test.ts` checks real
   canvas paint, automatic static-page repaint after a split proxy connection
-  without replacing primary, and logout.
+  without replacing primary, visibility changes and logout.
+- `integration-tests/tests/webkit/browser-web-preview.test.ts` checks that a
+  tap in the mobile viewer changes the pixels painted by the preview.
 
 - Runtime unit tests drive a real headless Chromium when
   `GARCON_TEST_BROWSER_EXECUTABLE` is set and otherwise cover discovery,

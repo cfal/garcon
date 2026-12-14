@@ -64,8 +64,13 @@ Serve the production build through Garcon, not `vite preview` or a generic stati
 server: Garcon supplies the runtime mount in the HTML bootstrap. Hashed assets
 are served unchanged.
 
-Reverse proxies must preserve the prefix and support WebSocket upgrades. For
-example, an nginx `location /tools/garcon/` with `proxy_pass http://127.0.0.1:8080`
+Reverse proxies must preserve the prefix and forward WebSocket upgrades and
+subprotocols for both `/ws` and `/ws/browser-preview`. Allow two simultaneous
+connections per viewing client. If chat works but browser previews keep
+reconnecting, check the second route and its upgrade headers. Keep headers
+out of access logs because they carry authentication and single-use tickets.
+
+For example, an nginx `location /tools/garcon/` with `proxy_pass http://127.0.0.1:8080`
 (no trailing slash) forwards the original path. Do not strip the prefix or
 rewrite response bodies. Forwarded headers never determine the mount. Configure
 the external scheme and host with `--public-url` when TLS terminates upstream.
