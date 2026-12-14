@@ -23,7 +23,10 @@ fn change_enabled(
 #[tokio::test]
 async fn checks_expanded_schedule_limits_for_every_execution_policy() {
     let suffix = "{{chat_id}}";
-    let prompt = format!("{}{suffix}", "x".repeat(32_000 - suffix.len()));
+    let prompt = format!(
+        "{}{suffix}",
+        "x".repeat(SCHEDULED_PROMPT_MAX_LENGTH - suffix.len())
+    );
     let request = json!({"chatId": "123", "duration": "1h", "prompt": prompt});
     let f = Fixture::new().await;
     for policy in [
@@ -405,7 +408,7 @@ async fn creates_and_edits_existing_chat_schedules_without_a_cold_executor_inven
     assert_eq!(selection(&edited.prompts[0]), Some(&captured));
     assert_eq!(f.store.get(id).unwrap(), edited.prompts[0]);
     assert_eq!(f.validation.chat_policy_calls.get(), 0);
-    raw["prompt"] = json!("x".repeat(32_001));
+    raw["prompt"] = json!("x".repeat(SCHEDULED_PROMPT_MAX_LENGTH + 1));
     let error = f.scheduler.create(2, &raw).await.unwrap_err();
     assert_eq!(code(error.as_ref()), "SCHEDULED_PROMPT_VALIDATION_FAILED");
     assert_eq!(f.store.revision(), 2);
@@ -419,7 +422,7 @@ async fn checks_conversation_expansion_after_trimming_but_preserves_literal_sour
     let prompt = format!(
         "{}{}{suffix}",
         " ".repeat(100),
-        "x".repeat(32_000 - 100 - suffix.len())
+        "x".repeat(SCHEDULED_PROMPT_MAX_LENGTH - 100 - suffix.len())
     );
     let request = |prompt: &str| json!({"chatId": "123", "duration": "1h", "prompt": prompt});
     let created = f

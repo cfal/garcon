@@ -8,6 +8,11 @@ When a recurring prompt resumes, its next run uses the first future slot on its 
 
 The controller owns enablement in `scheduled-prompts.json`. Records without an `enabled` field load as enabled. `PUT /api/v1/scheduled-prompts/enabled` accepts `{ expectedRevision, id, enabled }` and returns the existing mutation snapshot envelope. Revision conflicts require refresh; the browser retains the saved switch value until persistence succeeds. The same handlers serve browser, direct CLI, and authorized executor-gateway requests.
 
+Prompts can contain up to 256,000 UTF-16 code units, both before and after
+variable expansion. For inline `<garcon-schedule>` commands, the complete XML
+command and the saved action must each fit this limit, including their tags
+and escaped text.
+
 ## Row Actions
 
 The row menu supports **Move to top**, **Move to bottom**, and **Open in new chat**.
