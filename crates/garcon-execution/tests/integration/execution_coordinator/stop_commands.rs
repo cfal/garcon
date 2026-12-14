@@ -21,7 +21,9 @@ async fn admits_stop_before_yielding_and_reports_already_idle_for_the_waiting_st
             let root = tempfile::tempdir().unwrap();
             let (queue, ports) = fixture("coalesced");
             let commands = commands(root.path(), queue.clone()).await;
-            let reservation = queue.reserve_direct_turn(CHAT, &identity("turn")).unwrap();
+            let reservation = queue
+                .reserve_direct_turn(&crate::fixture_chat_id(CHAT), &identity("turn"))
+                .unwrap();
             let request = |id: &str| -> AgentStopCommandRequest {
                 serde_json::from_value(json!({ "chatId": CHAT, "clientRequestId": id })).unwrap()
             };

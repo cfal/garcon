@@ -637,7 +637,7 @@ async fn workflow_message_command_mode_change_refuses_admission_and_discards_que
             };
             let active = harness
                 .queue
-                .reserve_direct_turn(SOURCE, &identity("first"))
+                .reserve_direct_turn(&id(SOURCE), &identity("first"))
                 .unwrap();
             change_model("command-model");
             assert!(!guard.allows(SOURCE, &view));
