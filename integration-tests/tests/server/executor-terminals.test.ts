@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import type { TerminalCreateResponse, TerminalListResponse, TerminalStreamServerMessage } from '../../../contract/terminal.js';
+import type { TerminalCreateResponse, TerminalListResponse, TerminalRenameResponse, TerminalStreamServerMessage } from '../../../contract/terminal.js';
 import { parseTerminalReference } from '../../../contract/terminal-identity.js';
 import type { PrimaryWsServerMessage as ServerWsMessage } from '../../../contract/ws-protocol.js';
 import { backendsForTrace } from '../../support/execution-backend.js';
@@ -31,6 +31,12 @@ for (const backend of backendsForTrace(['local', 'remote-controller-dials', 'rem
       const terminalId = terminal.terminalId;
       expect(parseTerminalReference(terminalId)).toMatchObject({ executorId, terminalRuntimeId: inventory.terminalRuntimeId });
       expect(terminal.initialWorkingDirectory).toBe(fixture.executionDirs.project);
+      expect(await rejectionOf(client.patch('/api/v1/terminals', { terminalId }))).toMatchObject({
+        status: 400, body: { errorCode: 'terminal-validation' },
+      });
+      const renamed = await client.patch<TerminalRenameResponse>('/api/v1/terminals', { terminalId, title: '  Synthetic shell  ' });
+      expect(renamed).toEqual({ success: true, terminalId, title: 'Synthetic shell' });
+      expect((await list(client, executorId)).terminals[0]).toMatchObject({ terminalId, title: renamed.title });
       let { attachmentId } = await attach(client, terminalId, inventory);
       client.sendTerminal({ type: 'terminal-input', terminalId, attachmentId, data: "stty -echo; export TERMINAL_TEST_VALUE=survived; printf '\\033[32mready\\033[0m\\n'\r" });
       await client.waitForEvent((message): message is Extract<TerminalStreamServerMessage, { type: 'terminal-output' }> =>

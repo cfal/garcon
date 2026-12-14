@@ -4,18 +4,22 @@ use garcon_base::http_error::{json_error, status_code};
 use garcon_contract::{
     executors::parse_executor_id,
     terminal::{
-        TerminalErrorCode as Code, parse_terminal_create_request, parse_terminal_rename_request,
-        parse_terminal_terminate_request,
+        TerminalErrorCode as Code,
+        http_requests::{
+            TerminalCreateHttpRequest, TerminalRenameHttpRequest, TerminalTerminateHttpRequest,
+        },
     },
     terminal_error::TerminalError,
 };
+use garcon_js::json::drop_value;
 use http::{Method, StatusCode};
+use serde::de::DeserializeOwned;
 use serde_json::Value;
 
 use crate::{
     compose_routes::RouteMap,
     http_route_types::{Route, RouteResult},
-    json_route::{json_response, read_json_body},
+    json_route::{InvalidRequestBody, deserialize_request, json_response, read_json_body},
     terminal_controller::{TerminalController, delegated_authority},
 };
 
@@ -35,6 +39,7 @@ pub fn create_terminal_routes(controller: Rc<TerminalController>) -> RouteMap<Ro
                     read_json_body(request).await?
                 };
                 let Some(principal) = context.principal else {
+                    drop_value(body);
                     return terminal_error(TerminalError::with_status(
                         Code::TERMINAL_VALIDATION,
                         "Authentication required.",
@@ -56,8 +61,9 @@ pub fn create_terminal_routes(controller: Rc<TerminalController>) -> RouteMap<Ro
                         }
                     }
                     Method::POST => {
-                        let Some(input) = parse_terminal_create_request(&body) else {
-                            return invalid("Invalid terminal create request.");
+                        let TerminalCreateHttpRequest(input) = match terminal_body(body) {
+                            Ok(input) => input,
+                            Err(error) => return terminal_body_error(error),
                         };
                         match controller.create(authority, input).await {
                             Ok(result) => Ok(json_response(StatusCode::CREATED, &result)?),
@@ -65,8 +71,9 @@ pub fn create_terminal_routes(controller: Rc<TerminalController>) -> RouteMap<Ro
                         }
                     }
                     Method::PATCH => {
-                        let Some(input) = parse_terminal_rename_request(&body) else {
-                            return invalid("Invalid terminal rename request.");
+                        let TerminalRenameHttpRequest(input) = match terminal_body(body) {
+                            Ok(input) => input,
+                            Err(error) => return terminal_body_error(error),
                         };
                         match controller.rename(authority, input).await {
                             Ok(result) => Ok(json_response(StatusCode::OK, &result)?),
@@ -74,8 +81,9 @@ pub fn create_terminal_routes(controller: Rc<TerminalController>) -> RouteMap<Ro
                         }
                     }
                     Method::DELETE => {
-                        let Some(input) = parse_terminal_terminate_request(&body) else {
-                            return invalid("Invalid terminal terminate request.");
+                        let TerminalTerminateHttpRequest(input) = match terminal_body(body) {
+                            Ok(input) => input,
+                            Err(error) => return terminal_body_error(error),
                         };
                         match controller.terminate(authority, input).await {
                             Ok(result) => Ok(json_response(StatusCode::OK, &result)?),
@@ -96,7 +104,20 @@ pub fn create_terminal_routes(controller: Rc<TerminalController>) -> RouteMap<Ro
     RouteMap::from([("/api/v1/terminals".into(), routes.into())])
 }
 
-fn invalid(message: &'static str) -> RouteResult {
+fn terminal_body<T: DeserializeOwned>(body: Value) -> Result<T, InvalidRequestBody> {
+    let result = deserialize_request(&body, Code::TERMINAL_VALIDATION.as_str());
+    drop_value(body);
+    result
+}
+
+fn terminal_body_error(error: InvalidRequestBody) -> RouteResult {
+    if error.is_unsupported_shape() {
+        return Err(error.into());
+    }
+    invalid(error.message())
+}
+
+fn invalid(message: &str) -> RouteResult {
     terminal_error(TerminalError::new(Code::TERMINAL_VALIDATION, message))
 }
 
@@ -110,3 +131,6 @@ fn terminal_error(error: TerminalError) -> RouteResult {
     )
     .map(Some))
 }
+
+#[cfg(test)]
+mod tests;
