@@ -15,7 +15,7 @@
     "contract/",
     "scripts/",
     "patches/",
-    "web/build/",
+    "garcon-web.tar",
     "README.md"
   ],
   "repository": {

@@ -137,6 +137,14 @@ pub fn is_help_requested(args: &[String]) -> bool {
             .any(|arg| matches!(arg.as_str(), HELP | HELP_SHORT))
 }
 
+pub(crate) const WEB_BUILD_ARCHIVE: &str = "garcon-web.tar";
+
+#[derive(Debug, PartialEq)]
+pub enum WebBuildSource {
+    Archive(PathBuf),
+    Directory(PathBuf),
+}
+
 #[derive(Debug, PartialEq)]
 pub struct ServerConfig {
     pub config_dir: PathBuf,
@@ -162,7 +170,7 @@ pub struct ServerConfig {
     pub auth_disabled: bool,
     pub trust_proxy_enabled: bool,
     pub http_compression_enabled: bool,
-    pub web_build_dir: PathBuf,
+    pub web_build: WebBuildSource,
     pub local_executor_enabled: bool,
     pub executor_binary: Option<PathBuf>,
 }
@@ -310,13 +318,7 @@ pub fn parse_server_config(
         trust_proxy_enabled: has_flag(args, TRUST_PROXY)
             || environment.boolean("GARCON_TRUST_PROXY", false)?,
         http_compression_enabled: environment.boolean("GARCON_HTTP_COMPRESSION", true)?,
-        web_build_dir: environment
-            .value("GARCON_WEB_BUILD_DIR")
-            .map_or_else(
-                || resolve_path(environment.server_root, "web/build"),
-                |path| resolve_path(&cwd, path),
-            )
-            .into(),
+        web_build: environment.web_build(&cwd)?,
         local_executor_enabled: parse_local_executor_enabled(args, environment)?,
         executor_binary: non_empty_value(
             cli_value(args, CliValueFlag::ExecutorBinary)?
@@ -579,6 +581,22 @@ fn parse_auth_disabled(
 }
 
 impl ConfigEnvironment<'_> {
+    fn web_build(&self, cwd: &str) -> Result<WebBuildSource, ConfigError> {
+        match (
+            self.value("GARCON_WEB_BUILD_FILE"),
+            self.value("GARCON_WEB_BUILD_DIR"),
+        ) {
+            (Some(_), Some(_)) => Err(ConfigError::Invalid(
+                "GARCON_WEB_BUILD_FILE and GARCON_WEB_BUILD_DIR cannot both be set.".into(),
+            )),
+            (Some(file), None) => Ok(WebBuildSource::Archive(resolve_path(cwd, file).into())),
+            (None, Some(dir)) => Ok(WebBuildSource::Directory(resolve_path(cwd, dir).into())),
+            (None, None) => Ok(WebBuildSource::Archive(
+                resolve_path(self.server_root, WEB_BUILD_ARCHIVE).into(),
+            )),
+        }
+    }
+
     fn user_shell(&self) -> &str {
         if cfg!(windows) {
             "powershell.exe"

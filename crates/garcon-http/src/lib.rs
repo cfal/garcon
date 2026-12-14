@@ -24,6 +24,8 @@ pub mod terminal_controller;
 #[cfg(test)]
 pub(crate) mod test_bodies;
 mod ticket_http;
+mod web_build;
+pub use web_build::WebBuild;
 mod websocket_auth;
 mod websocket_capacity;
 pub mod ws;

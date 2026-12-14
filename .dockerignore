@@ -1,6 +1,8 @@
 **/node_modules
 .git
 web/build
+garcon-web.tar
+garcon-web.tar.*.tmp
 native/**
 !native/package.json
 target

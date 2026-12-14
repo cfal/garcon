@@ -1,6 +1,7 @@
 #!/usr/bin/env bun
 
 import assert from 'node:assert/strict';
+import { smokeWebArchive } from './smoke-web-archive.ts';
 import { existsSync } from 'node:fs';
 import { copyFile, mkdir, mkdtemp, readFile, readdir, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -32,7 +33,7 @@ async function verifyChecksums() {
   for (const [file, digest] of listed) assert.equal(await sha256File(join(bundle, file)), digest, `${file} checksum`);
   assert.equal(listed.get(`bin/garcon-cli-only/garcon-cli${extension}`), listed.get(`bin/garcon-cli${extension}`));
   for (const name of rustBundleBinaries) assert.ok(listed.has(`bin/${name}${extension}`), `bundle lacks ${name}`);
-  assert.ok(listed.has('web/build/index.html'), 'bundle lacks its web build');
+  assert.ok(listed.has('bin/garcon-web.tar'), 'bundle lacks its web build');
 }
 
 function environmentWithoutBun() {
@@ -85,20 +86,11 @@ async function smokeControllerAndCli(env, installation) {
       if (installation === 'mismatched') {
         await copyFile(binary('garcon-cli'), join(bin, `garcon-monty-worker${extension}`));
       }
-      env = { ...env, GARCON_WEB_BUILD_DIR: join(bundle, 'web/build') };
+      await copyFile(join(bundle, 'bin/garcon-web.tar'), join(bin, 'garcon-web.tar'));
     }
     server = await startController(env, root, controller);
-    const page = await fetch(server.url, { signal: AbortSignal.timeout(5_000) });
-    assert.equal(page.status, 200);
-    assert.match(page.headers.get('content-type') ?? '', /text\/html/);
-    const immutable = join(bundle, 'web', 'build', '_app', 'immutable');
-    const asset = (await readdir(immutable, { recursive: true, withFileTypes: true })).find((entry) => entry.isFile());
-    assert.ok(asset, 'the web build has no immutable asset');
-    const assetPath = relative(join(bundle, 'web', 'build'), join(asset.parentPath, asset.name)).split(sep).join('/');
-    const served = await fetch(new URL(assetPath, server.url), { signal: AbortSignal.timeout(5_000) });
-    assert.equal(served.status, 200, `${assetPath} was not served`);
-    assert.deepEqual(new Uint8Array(await served.arrayBuffer()),
-      new Uint8Array(await Bun.file(join(asset.parentPath, asset.name)).arrayBuffer()));
+    const assetPath = await smokeWebArchive(bundle, path =>
+      fetch(new URL(path, server.url), { signal: AbortSignal.timeout(5_000) }));
 
     const cli = Bun.spawnSync([binary('garcon-cli'), '--config-dir', join(root, 'config'), 'executor', 'list', '--json'],
       { env, cwd: root, stdout: 'pipe', stderr: 'pipe' });

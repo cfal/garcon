@@ -32,8 +32,7 @@ async function writeBundleSums(root, files) {
 const bundleFiles = {
   ...Object.fromEntries(rustBundleBinaries.map(name => [`bin/${name}`, `synthetic ${name}`])),
   'bin/garcon-cli-only/garcon-cli': 'synthetic garcon-cli',
-  'web/build/index.html': '<!doctype html>',
-  'web/build/_app/app.js': 'synthetic asset',
+  'bin/garcon-web.tar': 'synthetic archive',
 };
 
 async function writeStaticSum(folder, name = staticExecutorName) {
@@ -129,6 +128,10 @@ test('assembles exact archives, preserves preview manifests, and checksums final
     const bundle = join(extracted, linux.artifact);
     for (const name of rustBundleBinaries) expect((await lstat(join(bundle, 'bin', name))).mode & 0o777).toBe(0o755);
     command(['sha256sum', '--check', '--strict', 'SHA256SUMS'], bundle);
+    expect(await readdir(bundle)).not.toContain('web');
+    expect((await lstat(join(bundle, 'bin/garcon-web.tar'))).mode & 0o777).toBe(0o644);
+    expect(await readdir(join(bundle, 'bin/garcon-cli-only'))).toEqual(['garcon-cli']);
+    expect(await readFile(join(bundle, 'bin/garcon-web.tar'), 'utf8')).toBe(bundleFiles['bin/garcon-web.tar']);
     expect(await readFile(join(bundle, 'LICENSE'), 'utf8')).toBe('Synthetic license\n');
     const executor = join(extracted, staticExecutor.artifact);
     for (const name of names) {
@@ -156,7 +159,7 @@ test.each([
     await rename(executor, bundle);
   }],
   ['missing checksummed web file', 'Rust bundle files differ from its SHA256SUMS', async ({ bundle }) => {
-    await rm(join(bundle, 'web/build/_app/app.js'));
+    await rm(join(bundle, 'bin/garcon-web.tar'));
   }],
   ['damaged static executor', 'Static executor checksum mismatch', async ({ executor }) => {
     await writeFile(join(executor, staticExecutorName), 'changed');
@@ -197,7 +200,15 @@ test.each([
 }));
 
 test.each([
-  ['an unlisted file', 'differ from its SHA256SUMS', async folder => writeFile(join(folder, 'web/build/extra.js'), 'extra')],
+  ['an empty web archive', 'Empty or non-regular release file', async folder => {
+    await writeFile(join(folder, 'bin/garcon-web.tar'), '');
+    await writeBundleSums(folder, Object.keys(bundleFiles));
+  }],
+  ['a checksummed loose web tree', 'Invalid Rust bundle layout', async folder => {
+    await writeFiles(folder, { 'web/build/index.html': 'loose' });
+    await writeBundleSums(folder, [...Object.keys(bundleFiles), 'web/build/index.html']);
+  }],
+  ['an unlisted file', 'differ from its SHA256SUMS', async folder => writeFile(join(folder, 'bin/extra.js'), 'extra')],
   ['a duplicate checksum entry', 'Duplicate Rust bundle SHA256SUMS entry: bin/garcon-cli', async folder => {
     const sums = await readFile(join(folder, 'SHA256SUMS'), 'utf8');
     const line = sums.split('\n').find(entry => entry.endsWith('  bin/garcon-cli'));

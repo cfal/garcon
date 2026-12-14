@@ -73,7 +73,7 @@ may still need matching shared libraries for hostname and account lookups.
 - `garcon-v<version>-linux-x86_64-<libc>.tar.gz`: the native Linux x64 server bundle,
   with `bin/garcon-controller`, `bin/garcon-executor`, `bin/garcon-cli`,
   `bin/garcon-cli-only/garcon-cli`, `bin/garcon-monty-worker`, the
-  web app in `web/build/`, a `SHA256SUMS` covering every bundle file, and
+  web app in `bin/garcon-web.tar`, a `SHA256SUMS` covering every bundle file, and
   LICENSE. Run `bin/garcon-controller` from the extracted folder; it runs the
   bundled `garcon-executor` as its Local executor and needs no Bun or Node. The bundle is smoke-tested with Bun absent from PATH.
 - `garcon-executor-v<version>-linux-x86_64-<libc>.tar.gz`: the statically linked
@@ -164,7 +164,7 @@ The installer links `garcon-controller`, `garcon-executor` and `garcon-cli` in
 `~/.local/bin` to your `PATH` if needed. Rerun the installer to switch all three
 commands together. Restart running processes to use the new version. Older
 bundles stay in `~/.local/share/garcon/versions` so running controllers can
-still find their web files and Local executor. Once stopped, unused versions
+still find their web archive and Local executor. Once stopped, unused versions
 can be removed. Leave the directory pointed to by `current` in place.
 
 ## Rolling Canary
@@ -179,7 +179,7 @@ memory ceiling. Each archive includes `bin/garcon-monty-worker`,
 `bin/garcon-cli-only/garcon-cli`. Each binary has a checksum file at the archive root.
 
 - `garcon-linux_x86_64-<hash8>-<libc>.tar.gz`: `bin/garcon-controller`,
-  `bin/garcon-executor` for its managed Local executor, and `web/build/`. Start
+  `bin/garcon-executor` for its managed Local executor, and `bin/garcon-web.tar`. Start
   it with `--without-local-executor` to run agents only on remote executors.
 - `garcon-executor-linux_x86_64-<hash8>-<libc>.tar.gz`: `bin/garcon-executor` and
   its checksum sidecar. Use it on a remote executor host. The included CLI can

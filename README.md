@@ -62,7 +62,7 @@ The [installer](install.sh) uses `curl`, `tar`, and `sha256sum`. It defaults to 
 
 ### Run once
 
-Building from source needs a Rust toolchain ([rustup](https://rustup.rs/) installs the version pinned in `rust-toolchain.toml`), a C toolchain, and [Bun](https://bun.sh/) to install dependencies and build the web app.
+Building from source needs a Rust toolchain ([rustup](https://rustup.rs/) installs the version pinned in `rust-toolchain.toml`), a C toolchain, GNU tar or bsdtar, and [Bun](https://bun.sh/) to install dependencies and build the web app.
 
 ```bash
 git clone https://github.com/cfal/garcon.git
@@ -73,7 +73,7 @@ cargo build --release -p garcon-controller -p garcon-executor -p garcon-monty-wo
 target/release/garcon-controller --project-base-dir ~/repos
 ```
 
-Replace `~/repos` with the folder that holds your projects. Open `http://127.0.0.1:8080`. The first `cargo build` compiles the server, which takes several minutes, and can take half an hour on a small machine. Later runs can start `target/release/garcon-controller` directly; it finds the checkout's `web/build` on its own, and runs the `garcon-executor` built beside it as its Local executor. The server stops when the terminal closes or you press Ctrl+C. Contributors running integration tests or the full `bun run check` also need `bun run setup:integration`; normal setup skips those test tools.
+Replace `~/repos` with the folder that holds your projects. Open `http://127.0.0.1:8080`. The first `cargo build` compiles the server, which takes several minutes, and can take half an hour on a small machine. Later runs can start `target/release/garcon-controller` directly; it discovers `garcon-web.tar` at the checkout root and runs the `garcon-executor` built beside it as its Local executor. The server stops when the terminal closes or you press Ctrl+C. Contributors running integration tests or the full `bun run check` also need `bun run setup:integration`; normal setup skips those test tools.
 
 Want to use your own domain, such as `https://garcon.example.com`? Interactive setup offers **Connect a custom domain with Cloudflare Tunnel** (optional, default No). The [Cloudflare Tunnel guide](docs/cloudflare-tunnel.md) covers prerequisites, background startup, Docker, and removal. You can also connect later, after starting Garcon and creating your account:
 
@@ -91,7 +91,7 @@ The image bundles Claude Code, Codex, Cursor Agent, OpenCode, Amp, Factory Droid
 
 ### Release downloads
 
-[GitHub releases](https://github.com/cfal/garcon/releases) include the full Linux x64 bundle (`garcon-controller`, `garcon-executor`, `garcon-cli`, `garcon-monty-worker`, and the web app, with `SHA256SUMS`), a statically linked Linux x64 executor and evaluator pair, source, checksums, provenance, and explicitly labeled native previews. Choose the `garcon-` bundle for your libc (glibc by default, musl on Alpine). Extract the bundle and run `bin/garcon-controller --project-base-dir ~/repos` from it; it runs the bundled `garcon-executor` as its Local executor, and no Bun or Node is needed. Windows server downloads return with the native Windows build. Native previews are not signed production distributions; Android connections remain disabled and iOS is simulator-only. Human publication starts Docker promotion to the exact version tag and, for the current stable release, `latest`. See [release verification and operations](docs/releases.md).
+[GitHub releases](https://github.com/cfal/garcon/releases) include the full Linux x64 bundle (`garcon-controller`, `garcon-executor`, `garcon-cli`, `garcon-monty-worker`, and the web app, with `SHA256SUMS`), a statically linked Linux x64 executor and evaluator pair, source, checksums, provenance, and explicitly labeled native previews. Choose the `garcon-` bundle for your libc (glibc by default, musl on Alpine). Extract the bundle. Leave `bin/garcon-web.tar` intact beside `bin/garcon-controller`. From the bundle root, run `bin/garcon-controller --project-base-dir ~/repos`. The controller runs the bundled `garcon-executor` as its Local executor, and no Bun or Node is needed. Windows server downloads return with the native Windows build. Native previews are not signed production distributions; Android connections remain disabled and iOS is simulator-only. Human publication starts Docker promotion to the exact version tag and, for the current stable release, `latest`. See [release verification and operations](docs/releases.md).
 
 ## First Run
 

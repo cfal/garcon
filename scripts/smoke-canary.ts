@@ -1,7 +1,8 @@
 import { canaryBinaryChecksum, canaryRoleBinaries } from './canary-assets.js';
 import { verifyWorkerLicenses } from './rust-packaging.js';
 import assert from 'node:assert/strict';
-import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
+import { smokeWebArchive } from './smoke-web-archive.ts';
+import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { StartChatCommandRequest, StartChatCommandResponse } from '../contract/chat-command-contracts.js';
 import { parseChatId } from '../contract/chat-id.js';
@@ -147,20 +148,6 @@ async function localAvailability(request: ReturnType<typeof requestFrom>) {
   return local?.availability;
 }
 
-async function smokeAssets(install: string, request: ReturnType<typeof requestFrom>) {
-  const web = join(install, 'web/build');
-  const template = await readFile(join(web, 'index.html'), 'utf8');
-  const asset = /_app\/immutable\/[A-Za-z0-9./_-]+\.js/.exec(template)?.[0];
-  assert.ok(asset, 'No JavaScript asset in the packaged index');
-  const index = await request('/');
-  assert.equal(index.status, 200);
-  assert.match(index.headers.get('content-type') ?? '', /text\/html/);
-  assert.ok((await index.text()).includes(asset), 'The served index does not refer to the packaged app');
-  const response = await request(`/${asset}`);
-  assert.equal(response.status, 200);
-  assert.deepEqual(Buffer.from(await response.arrayBuffer()), await readFile(join(web, asset)));
-}
-
 async function smokePages(request: ReturnType<typeof requestFrom>) {
   const endpoint = `/api/v1/chats/messages?chatId=${seededChatId}`;
   const full = await requestJson<TranscriptPage>(request, `${endpoint}&limit=100`);
@@ -225,7 +212,7 @@ async function smokeController(install: string, cwd: string) {
     const first = await withWebProcess(command, cwd, env, async baseUrl => {
       const token = await fixtureAuthToken(baseUrl, credentials);
       const request = requestFrom(baseUrl, token);
-      await smokeAssets(install, request);
+      await smokeWebArchive(install, request);
       assert.equal(await localAvailability(request), 'ready', 'The canary controller has no ready Local');
       await smokePages(request);
       const page = await smokeLocal(baseUrl, token, project);

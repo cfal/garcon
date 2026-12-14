@@ -2,11 +2,15 @@ use std::{
     convert::Infallible,
     io::{self, Write},
     path::Path,
+    sync::Arc,
 };
 
 use bytes::Bytes;
 use flate2::{Compress, Compression, FlushCompress, Status};
-use futures::{StreamExt, TryStreamExt, stream};
+use futures::{
+    Stream, StreamExt, TryStreamExt,
+    stream::{self, BoxStream},
+};
 use http_body_util::{BodyExt, Full, StreamBody, combinators::UnsyncBoxBody};
 use hyper::body::Frame;
 use tokio::{
@@ -19,6 +23,8 @@ use crate::compression::Encoding;
 
 const FILE_CHUNK_BYTES: usize = 64 * 1024;
 
+type FileChunks = BoxStream<'static, io::Result<Bytes>>;
+
 pub(crate) type HttpResponseBody = UnsyncBoxBody<Bytes, io::Error>;
 
 pub fn buffered_body(bytes: Bytes) -> HttpResponseBody {
@@ -27,8 +33,49 @@ pub fn buffered_body(bytes: Bytes) -> HttpResponseBody {
         .boxed_unsync()
 }
 
+#[derive(Clone)]
+pub(crate) struct ArchiveSpan {
+    pub file: Arc<std::fs::File>,
+    pub offset: u64,
+    pub length: u64,
+}
+
+impl ArchiveSpan {
+    pub(crate) async fn read(&self, start: u64, length: u64) -> io::Result<Bytes> {
+        let file = self.file.clone();
+        let offset = self.offset + start;
+        tokio::task::spawn_blocking(move || {
+            let mut bytes = vec![0; usize::try_from(length).map_err(io::Error::other)?];
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::FileExt;
+                file.read_exact_at(&mut bytes, offset)?;
+            }
+            #[cfg(windows)]
+            {
+                use std::os::windows::fs::FileExt;
+                let mut filled = 0;
+                while filled < bytes.len() {
+                    let count = file.seek_read(&mut bytes[filled..], offset + filled as u64)?;
+                    if count == 0 {
+                        return Err(io::ErrorKind::UnexpectedEof.into());
+                    }
+                    filled += count;
+                }
+            }
+            Ok(Bytes::from(bytes))
+        })
+        .await?
+    }
+}
+
+enum Source {
+    Disk(File),
+    Archive(ArchiveSpan),
+}
+
 pub struct FileResponseBody {
-    file: File,
+    source: Source,
     length: u64,
 }
 
@@ -44,9 +91,16 @@ impl FileResponseBody {
         }
         file.set_max_buf_size(FILE_CHUNK_BYTES);
         Ok(Self {
-            file,
+            source: Source::Disk(file),
             length: metadata.len(),
         })
+    }
+
+    pub(crate) fn archive(span: ArchiveSpan) -> Self {
+        Self {
+            length: span.length,
+            source: Source::Archive(span),
+        }
     }
 
     pub fn len(&self) -> u64 {
@@ -58,18 +112,39 @@ impl FileResponseBody {
     }
 
     pub(crate) async fn into_body(
-        mut self,
+        self,
         start: u64,
         length: u64,
         encoding: Option<Encoding>,
     ) -> io::Result<HttpResponseBody> {
-        if start != 0 {
-            self.file.seek(SeekFrom::Start(start)).await?;
-        }
-        let reader = self.file.take(length);
+        let chunks = match self.source {
+            Source::Disk(mut file) => {
+                if start != 0 {
+                    file.seek(SeekFrom::Start(start)).await?;
+                }
+                file_chunks(file.take(length))
+            }
+            Source::Archive(span) => {
+                if start > span.length || length > span.length - start {
+                    return Err(io::ErrorKind::InvalidInput.into());
+                }
+                stream::try_unfold(
+                    (span, start, length),
+                    |(span, start, remaining)| async move {
+                        if remaining == 0 {
+                            return Ok::<_, io::Error>(None);
+                        }
+                        let count = remaining.min(FILE_CHUNK_BYTES as u64);
+                        let bytes = span.read(start, count).await?;
+                        Ok(Some((bytes, (span, start + count, remaining - count))))
+                    },
+                )
+                .boxed()
+            }
+        };
         Ok(match encoding {
-            Some(encoding) => compressed_body(reader, encoding),
-            None => stream_body(reader),
+            Some(encoding) => compressed_body(chunks, encoding),
+            None => stream_body(chunks),
         })
     }
 }
@@ -122,17 +197,17 @@ fn deflate(encoder: &mut Compress, input: &[u8], flush: FlushCompress) -> io::Re
     }
 }
 
-fn compressed_body(
-    reader: impl AsyncRead + Send + Unpin + 'static,
-    encoding: Encoding,
-) -> HttpResponseBody {
-    let reader = ReaderStream::with_capacity(reader, FILE_CHUNK_BYTES);
-    let chunks = stream::try_unfold(Some((reader, None)), move |state| async move {
-        let Some((mut reader, mut encoder)) = state else {
+fn file_chunks(reader: impl AsyncRead + Send + 'static) -> FileChunks {
+    ReaderStream::with_capacity(reader, FILE_CHUNK_BYTES).boxed()
+}
+
+fn compressed_body(input: FileChunks, encoding: Encoding) -> HttpResponseBody {
+    let chunks = stream::try_unfold(Some((input, None)), move |state| async move {
+        let Some((mut source, mut encoder)) = state else {
             return Ok(None);
         };
         loop {
-            let input = reader.next().await.transpose()?;
+            let input = source.try_next().await?;
             let (next, output) = tokio::task::spawn_blocking(move || {
                 let mut encoder = match encoder {
                     Some(encoder) => encoder,
@@ -150,18 +225,17 @@ fn compressed_body(
                 Some(next) if output.is_empty() => encoder = Some(next),
                 next => {
                     let chunk = (!output.is_empty())
-                        .then(|| (Bytes::from(output), next.map(|next| (reader, Some(next)))));
+                        .then(|| (Bytes::from(output), next.map(|next| (source, Some(next)))));
                     return Ok(chunk);
                 }
             }
         }
     });
-    StreamBody::new(chunks.map_ok(Frame::data)).boxed_unsync()
+    stream_body(chunks)
 }
 
-fn stream_body(reader: impl AsyncRead + Send + 'static) -> HttpResponseBody {
-    StreamBody::new(ReaderStream::with_capacity(reader, FILE_CHUNK_BYTES).map_ok(Frame::data))
-        .boxed_unsync()
+fn stream_body(chunks: impl Stream<Item = io::Result<Bytes>> + Send + 'static) -> HttpResponseBody {
+    StreamBody::new(chunks.map_ok(Frame::data)).boxed_unsync()
 }
 
 #[cfg(test)]
@@ -195,7 +269,10 @@ mod tests {
         let path = dir.path().join("span.txt");
         tokio::fs::write(&path, b"0123456789").await.unwrap();
         let file = FileResponseBody::open(&path).await.unwrap();
-        let mut shared_cursor = file.file.try_clone().await.unwrap();
+        let Source::Disk(handle) = &file.source else {
+            panic!("expected a disk file");
+        };
+        let mut shared_cursor = handle.try_clone().await.unwrap();
         let mut body = file.into_body(4, 3, None).await.unwrap();
         assert_eq!(
             shared_cursor.stream_position().await.unwrap(),
@@ -232,7 +309,7 @@ mod tests {
             .block_on(async {
                 let release = crate::asset_cache::occupy_only_blocking_thread().await;
                 static INPUT: [u8; FILE_CHUNK_BYTES * 2] = [b'a'; FILE_CHUNK_BYTES * 2];
-                let mut body = compressed_body(&INPUT[..], Encoding::Gzip);
+                let mut body = compressed_body(file_chunks(&INPUT[..]), Encoding::Gzip);
                 let mut first = std::pin::pin!(body.frame());
                 assert!(futures::poll!(first.as_mut()).is_pending());
                 tokio::spawn(async {}).await.unwrap();
@@ -299,11 +376,11 @@ mod tests {
     async fn pulls_only_on_demand_and_forwards_consumer_cancellation() {
         let (dropped, mut stopped) = oneshot::channel();
         let reads = Arc::new(AtomicU32::new(0));
-        let mut body = stream_body(ObservedReader {
+        let mut body = stream_body(file_chunks(ObservedReader {
             reads: reads.clone(),
             dropped: Some(dropped),
             remaining: (FILE_CHUNK_BYTES * 2) as u64,
-        });
+        }));
         assert_eq!(reads.load(Ordering::Relaxed), 0);
 
         let first = body.frame().await.unwrap().unwrap().into_data().unwrap();
@@ -330,10 +407,10 @@ mod tests {
                 let body = if req.uri().path() == "/health" {
                     buffered_body(Bytes::from_static(b"ok"))
                 } else {
-                    stream_body(ObservedReader {
+                    stream_body(file_chunks(ObservedReader {
                         reads: body_reads.clone(), dropped: dropped.take(),
                         remaining: u64::from(TOTAL_CHUNKS) * FILE_CHUNK_BYTES as u64,
-                    })
+                    }))
                 };
                 async move { Response::new(body) }
             }, shutdown.clone()));

@@ -22,7 +22,7 @@ fi
 executor_bins=(garcon-executor garcon-monty-worker)
 bins=("${executor_bins[@]}")
 if [[ ${2:-} != --executor-only ]]; then
-  test -f web/build/index.html || { echo "Build the web app first with bun run build" >&2; exit 1; }
+  [[ -f garcon-web.tar && -s garcon-web.tar ]] || { echo "Build the web app first with bun run build" >&2; exit 1; }
   bins+=(garcon-controller garcon-cli)
 fi
 args=()
@@ -54,9 +54,7 @@ if [[ ${2:-} == --executor-only ]]; then exit 0; fi
 bundle=$stage/bundle
 for name in "${bins[@]}"; do install -Dm755 "$bin/$name" "$bundle/bin/$name"; done
 install -Dm755 "$bin/garcon-cli" "$bundle/bin/garcon-cli-only/garcon-cli"
-mkdir "$bundle/web"
-cp -R web/build "$bundle/web/"
-rm -f "$bundle/web/build/.garcon-build-input-hash"
-(cd "$bundle" && find bin web -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum > SHA256SUMS)
+install -Dm644 garcon-web.tar "$bundle/bin/garcon-web.tar"
+(cd "$bundle" && find bin -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum > SHA256SUMS)
 rm -rf dist/rust
 mv "$bundle" dist/rust

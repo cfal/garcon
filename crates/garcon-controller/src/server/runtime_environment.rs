@@ -1,6 +1,9 @@
-use std::{error::Error, path::PathBuf};
+use std::{
+    error::Error,
+    path::{Path, PathBuf},
+};
 
-use crate::config::{ServerConfig, initialize_server_config, is_help_requested};
+use crate::config::{ServerConfig, WEB_BUILD_ARCHIVE, initialize_server_config, is_help_requested};
 
 pub struct ControllerStartup(pub(super) Result<Option<ServerConfig>, String>);
 
@@ -47,17 +50,40 @@ fn prepare(args: &[String]) -> Result<Option<ServerConfig>, Box<dyn Error>> {
 fn install_root() -> std::io::Result<PathBuf> {
     let executable = std::env::current_exe()?;
     let cwd = std::env::current_dir()?;
-    let installed = executable
+    Ok(discover_root(&executable, &cwd))
+}
+
+fn discover_root(executable: &Path, cwd: &Path) -> PathBuf {
+    executable
         .ancestors()
         .skip(1)
-        .find(|root| root.join("web/build").is_dir());
-    if let Some(installed) = installed {
-        Ok(installed.to_path_buf())
-    } else if cwd.join("web/build").is_dir() {
-        Ok(cwd)
-    } else {
-        Ok(executable
-            .parent()
-            .map_or(cwd, std::path::Path::to_path_buf))
+        .chain([cwd])
+        .find(|root| root.join(WEB_BUILD_ARCHIVE).is_file())
+        .unwrap_or_else(|| executable.parent().unwrap_or(cwd))
+        .to_path_buf()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+
+    #[test]
+    fn discovery_ignores_staging_and_prefers_sibling_then_ancestors_then_cwd() {
+        let root = tempfile::tempdir().unwrap();
+        let install = root.path().join("install");
+        let bin = install.join("bin");
+        let executable = bin.join("garcon-controller");
+        let cwd = root.path().join("cwd");
+        fs::create_dir_all(bin.join("web/build")).unwrap();
+        fs::create_dir_all(install.join("web/build")).unwrap();
+        fs::create_dir_all(cwd.join("web/build")).unwrap();
+        assert_eq!(discover_root(&executable, &cwd), bin);
+        fs::write(cwd.join(WEB_BUILD_ARCHIVE), []).unwrap();
+        assert_eq!(discover_root(&executable, &cwd), cwd);
+        fs::write(install.join(WEB_BUILD_ARCHIVE), []).unwrap();
+        assert_eq!(discover_root(&executable, &cwd), install);
+        fs::write(bin.join("garcon-web.tar"), []).unwrap();
+        assert_eq!(discover_root(&executable, &cwd), bin);
     }
 }

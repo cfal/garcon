@@ -50,13 +50,12 @@ async function bundle(channel: string, libc: string) {
   await mkdir(download, { recursive: true });
   if (stable) await mkdir(join(home, 'releases/latest/download'), { recursive: true });
   await mkdir(join(root, 'bin/garcon-cli-only'), { recursive: true });
-  await mkdir(join(root, 'web/build'), { recursive: true });
-  await writeFile(join(root, 'web/build/index.html'), channel);
+  await writeFile(join(root, 'bin/garcon-web.tar'), channel);
   const binaries = [...rustBundleBinaries, 'garcon-cli-only/garcon-cli'].map(name => `bin/${name}`);
   for (const name of binaries) {
     await writeFile(join(root, name), archive, { mode: 0o755 });
   }
-  const files = stable ? [folder] : [...binaries, 'web/build/index.html'];
+  const files = stable ? [folder] : [...binaries, 'bin/garcon-web.tar'];
   const tar = Bun.spawnSync(['tar', '-czf', path, '-C', source, ...files]);
   expect(tar.exitCode).toBe(0);
   const sum = `${await sha256File(path)}  ${archive}\n`;
@@ -82,7 +81,10 @@ linux('installs stable by default and switches the full bundle together across c
       expect(await realpath(join(bin, name))).toBe(await realpath(join(current, 'bin', name)));
       expect(await readFile(join(bin, name), 'utf8')).toBe(archive);
     }
-    expect(await readFile(join(current, 'web/build/index.html'), 'utf8')).toBe(channel);
+    expect(await readFile(join(current, 'bin/garcon-web.tar'), 'utf8')).toBe(channel);
+    expect(await readdir(current)).not.toContain('web');
+    expect(await readdir(join(current, 'bin/garcon-cli-only'))).toEqual(['garcon-cli']);
+    expect(await readdir(bin)).not.toContain('garcon-web.tar');
     const target = await readlink(current);
     retained.set(target, channel);
     const requests = join(home, 'requests');
@@ -92,7 +94,7 @@ linux('installs stable by default and switches the full bundle together across c
     expect((await readFile(requests, 'utf8')).slice(previous.length)).toMatch(/^https:\/\/[^\n]+\/SHA256SUMS\n$/);
   }
   for (const [target, channel] of retained) {
-    expect(await readFile(join(target, 'web/build/index.html'), 'utf8')).toBe(channel);
+    expect(await readFile(join(target, 'bin/garcon-web.tar'), 'utf8')).toBe(channel);
   }
 });
 
@@ -128,11 +130,16 @@ linux('rejects the old stable format and incomplete cached bundles', async () =>
   const old = await realpath(current);
   await bundle('main', 'glibc');
   expect(install(['main']).exitCode).toBe(0);
-  await rm(join(old, 'web/build/index.html'));
+  await mkdir(join(old, 'web'));
+  expect(install().stderr.toString()).toContain('Missing web app');
+  await rm(join(old, 'web'), { recursive: true });
+  await writeFile(join(old, 'bin/garcon-web.tar'), '');
+  expect(install().stderr.toString()).toContain('Missing web app');
+  await rm(join(old, 'bin/garcon-web.tar'));
   expect(install().stderr.toString()).toContain('Missing web app');
   await rm(join(old, 'bin/garcon-cli-only/garcon-cli'));
   expect(install().stderr.toString()).toContain('Missing executable bin/garcon-cli-only/garcon-cli');
-  expect(await readFile(join(current, 'web/build/index.html'), 'utf8')).toBe('main');
+  expect(await readFile(join(current, 'bin/garcon-web.tar'), 'utf8')).toBe('main');
 });
 
 linux('rejects unsupported architectures before downloading', async () => {

@@ -17,7 +17,7 @@ interface Stats { cpuMicros: number; rssMiB: number; pids: number[] }
 interface Context {
   repoRoot: string;
   binaryDir: string;
-  webBuildDir: string;
+  webBuildFile: string;
   build: Build;
   repetitions: number;
   processTree(...roots: number[]): Stats;
@@ -165,7 +165,7 @@ async function clientFor(server: StartedServer): Promise<GarconTestClient> {
 
 async function withLocal(context: Context, build: Build,
   work: (server: StartedServer, client: GarconTestClient) => Promise<void>): Promise<void> {
-  const server = await startServer(context.repoRoot, build.build, { webBuildDir: context.webBuildDir });
+  const server = await startServer(context.repoRoot, build.build, { webBuildFile: context.webBuildFile });
   try {
     const client = await clientFor(server);
     try {
@@ -397,7 +397,7 @@ async function remoteWorkloads(context: Context, build: Build, round: number): P
   const controllerDirs = { configDir: join(root, 'controller-config'), workspaceDir: join(root, 'controller-workspace'),
     homeDir: join(root, 'controller-home'), projectDir: join(root, 'controller-project') };
   const environment = { GARCON_TERMINAL_SHELL: '/bin/sh',
-    GARCON_WEB_BUILD_DIR: context.webBuildDir };
+    GARCON_WEB_BUILD_FILE: context.webBuildFile };
   const backend = new ExecutionBackendFixture('remote-controller-dials', dirs, environment);
   const configuration = remoteConfiguration(build);
   const key = (name: string): Key => ({ section: 'G', name, configuration, clients: 1, round });

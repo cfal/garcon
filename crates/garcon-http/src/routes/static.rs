@@ -1,18 +1,17 @@
-use std::path::PathBuf;
+use crate::WebBuild;
 use std::rc::Rc;
 
 use http::header::{CONTENT_DISPOSITION, RANGE};
 use http::{Method, Response};
 
 use super::super::app_title::PublicAppTitle;
-use super::super::asset_cache::{ASSET_CACHE_BUDGET, AssetCache};
 use super::super::compose_routes::RouteMap;
 use super::super::compression::BufferedResponse;
 use super::super::http_route_types::{Route, RouteMetadata, RouteResponse};
 use super::super::static_assets::{serve_manifest, serve_path, serve_shell};
 
 pub struct StaticRoutes {
-    pub web_build_dir: PathBuf,
+    pub web_build: WebBuild,
     pub base_path: String,
     pub app_title: Rc<dyn Fn() -> PublicAppTitle>,
 }
@@ -36,7 +35,7 @@ pub fn create_static_routes(options: StaticRoutes) -> RouteMap<Route> {
         async move {
             let title = (options.app_title)();
             Ok(as_route_response(
-                serve_shell(&options.web_build_dir, &options.base_path, &title).await?,
+                serve_shell(&options.web_build, &options.base_path, &title).await?,
             ))
         }
     });
@@ -46,21 +45,17 @@ pub fn create_static_routes(options: StaticRoutes) -> RouteMap<Route> {
         async move {
             let title = (options.app_title)();
             Ok(as_route_response(
-                serve_manifest(&options.web_build_dir, &title).await?,
+                serve_manifest(&options.web_build, &title).await?,
             ))
         }
     });
     let file_options = Rc::clone(&options);
-    let cache = Rc::new(AssetCache::new(ASSET_CACHE_BUDGET));
-    let file_cache = Rc::clone(&cache);
     let file = Route::with_file_body(public.clone(), move |request, url, _| {
         let options = Rc::clone(&file_options);
-        let cache = file_cache.clone();
         let head = request.method() == Method::HEAD;
         let buffer = !head && !request.headers().contains_key(RANGE);
         async move {
-            let mut file =
-                serve_path(&options.web_build_dir, url.path(), buffer.then_some(&cache)).await;
+            let mut file = serve_path(&options.web_build, url.path(), buffer).await;
             if head {
                 file.headers_mut().remove(CONTENT_DISPOSITION);
             }
@@ -69,16 +64,8 @@ pub fn create_static_routes(options: StaticRoutes) -> RouteMap<Route> {
     });
     let worker = Route::with_file_body(public, move |request, _, _| {
         let options = Rc::clone(&options);
-        let cache = cache.clone();
         let buffer = request.method() != Method::HEAD && !request.headers().contains_key(RANGE);
-        async move {
-            Ok(serve_path(
-                &options.web_build_dir,
-                "/service-worker.js",
-                buffer.then_some(&cache),
-            )
-            .await)
-        }
+        async move { Ok(serve_path(&options.web_build, "/service-worker.js", buffer).await) }
     });
     let get = |route| [(Method::GET, route)].into();
     RouteMap::from([
@@ -102,7 +89,7 @@ mod tests {
 
     fn routes() -> RouteMap<Route> {
         create_static_routes(StaticRoutes {
-            web_build_dir: PathBuf::new(),
+            web_build: WebBuild::directory(Default::default()),
             base_path: String::new(),
             app_title: Rc::new(PublicAppTitle::default),
         })

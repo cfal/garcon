@@ -76,7 +76,7 @@ export interface ServerOptions {
   terminalFixture?: 'quiet-shell';
   agentCliFixture?: 'fail-start';
   modelFixture?: ModelFixture;
-  webBuildDir?: string;
+  webBuildFile?: string;
   prepare?(dirs: ParityDirectories): Promise<void>;
   onReady?(pid: number): void;
   environment?: Record<string, string>;
@@ -336,7 +336,9 @@ export async function startServer(repoRoot: string, build: ServerBuild, options:
       env: isolatedEnvironment(dirs.homeDir, {
         TZ: 'UTC',
         LANG: 'C.UTF-8',
-        GARCON_WEB_BUILD_DIR: options.webBuildDir ?? join(repoRoot, WEB_BUILD_FIXTURE),
+        ...(options.webBuildFile
+          ? { GARCON_WEB_BUILD_FILE: options.webBuildFile }
+          : { GARCON_WEB_BUILD_DIR: join(repoRoot, WEB_BUILD_FIXTURE) }),
         ...options.environment,
         PATH: path,
         ...(options.terminalFixture === 'quiet-shell' ? { GARCON_TERMINAL_SHELL: join(path, 'quiet-terminal') } : {}),

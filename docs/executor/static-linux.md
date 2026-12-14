@@ -55,7 +55,7 @@ or a trusted private network only. For other networks use `wss:` with the
 [documented TLS listener or reverse proxy setup](../cli.md#executor-connections).
 The URL fragment is a credential; do not put its value in shell history or logs.
 
-On the controller host, start a same-release controller with its web build.
+On the controller host, leave `bin/garcon-web.tar` intact beside the same-release `bin/garcon-controller`.
 Build that bundle with `bun run build` followed by `bash scripts/build-linux.sh`, or extract a release bundle.
 Open the public URL, complete first-run sign-in, and open Executors.
 The controller runs the bundle's `garcon-executor` as its Local executor; add
@@ -67,8 +67,7 @@ umask 077
 mkdir -p "$HOME/tmp"
 controller_root=$(mktemp -d "$HOME/tmp/garcon-controller.XXXXXX")
 mkdir -p "$controller_root/projects"
-GARCON_WEB_BUILD_DIR=/path/to/dist/rust/web/build \
-  /path/to/dist/rust/bin/garcon-controller --port 17655 --bind-address 127.0.0.1 \
+/path/to/dist/rust/bin/garcon-controller --port 17655 --bind-address 127.0.0.1 \
   --public-url http://127.0.0.1:17655/ --config-dir "$controller_root" \
   --workspace-dir "$controller_root/workspace" --project-base-dir "$controller_root/projects"
 ```

@@ -19,11 +19,11 @@ export function canaryBinaryChecksum(binary) {
   return binary === 'bin/garcon-cli-only/garcon-cli' ? 'garcon-cli-only.sha256' : binary.slice(4) + '.sha256';
 }
 
-export function canaryRoleFiles(role, bundle) {
+export function canaryRoleFiles(role) {
   if (!canaryRoles.includes(role)) throw new Error(`Unknown canary role: ${role}`);
-  return [...canaryRoleBinaries(role), 'LICENSE', 'canary-manifest.json',
-    ...canaryRoleBinaries(role).map(canaryBinaryChecksum),
-    ...(role === 'executor' ? [] : bundle.filter(file => file.startsWith('web/build/')))].sort();
+  const binaries = canaryRoleBinaries(role);
+  return [...binaries, 'LICENSE', 'canary-manifest.json', ...binaries.map(canaryBinaryChecksum),
+    ...(role === 'controller' ? ['bin/garcon-web.tar'] : [])].sort();
 }
 
 export function canaryRoleBinaries(role) {
