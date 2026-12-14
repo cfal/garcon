@@ -56,11 +56,10 @@ impl TranscriptLedgerStore {
         validate_chat_directory_name(chat_id)?;
         let state = self.state.borrow();
         let directory = native::join(&[&state.connections.root_directory, chat_id]);
-        let path = match kind {
-            crate::storage_gate::IoKind::TrashRename => directory,
+        Ok(match kind {
+            crate::storage_gate::IoKind::TrashRename => directory.into(),
             _ => crate::directories::resolve_ledger_file(&directory)?.path,
-        };
-        Ok(path.into())
+        })
     }
 
     pub fn cache_size_for_storage_gate(&self) -> usize {
