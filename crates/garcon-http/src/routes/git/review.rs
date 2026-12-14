@@ -36,18 +36,6 @@ pub(super) fn request_fields(
     let context = || limit("context", 5, 0, context_max);
     let body_candidates = || limit("bodyCandidateCount", 8, 1, body_max);
     match method {
-        GetCommitSnapshot => {
-            let commit = text("commit").ok_or(Validation(
-                "Missing required parameters: project and commit.",
-            ))?;
-            let (Some(context), Some(candidates)) = (context(), body_candidates()) else {
-                return Err(Validation("Invalid commit snapshot parameters."));
-            };
-            put("commit", json!(commit));
-            put("parent", json!(text("parent")));
-            put("context", json!(context));
-            put("bodyCandidateCount", json!(candidates));
-        }
         GetWorkbenchSnapshot => {
             let mode = text("mode")
                 .filter(|mode| matches!(*mode, "working" | "staged"))
