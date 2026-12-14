@@ -198,7 +198,7 @@ impl ChatIdDiscoveryExecution for AgentCommandQueue {
         Ok(Box::pin(async move {
             coordinator
                 .deliver_control_input(
-                    &request.chat_id,
+                    request.chat_id,
                     &content,
                     request.view_id.as_str(),
                     request.run_id.as_deref(),

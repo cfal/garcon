@@ -255,7 +255,7 @@ impl AcceptedInputCoordinator for HandlerFake {
 
     fn reserve_direct(
         &self,
-        chat: &str,
+        chat: &garcon_contract::chat_id::ChatId,
         turn: &TurnIdentity,
     ) -> ExecutionOperationResult<DirectTurnReservation> {
         self.record("reserve-direct", vec![json!(chat), json!(turn.turn_id)])?;
