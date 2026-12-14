@@ -1,7 +1,7 @@
 use garcon_cases::{CaseError, text, unknown};
 use garcon_contract::file_contracts::{
-    directory_name_problem, is_file_revision, parse_create_directory_request,
-    parse_directory_entry, parse_save_text_request, parse_save_text_response,
+    CreateDirectoryRequest, directory_name_problem, is_file_revision, parse_directory_entry,
+    parse_save_text_request, parse_save_text_response,
 };
 use serde_json::{Value, json};
 
@@ -27,7 +27,9 @@ fn dispatch_file_contracts(function: &str, args: &[Value]) -> Result<Value, Case
         }
         "parseCreateDirectoryRequest" => {
             let value = argument(function)?;
-            Ok(plain(parse_create_directory_request(&value)))
+            Ok(plain(value.as_object().and_then(|object| {
+                serde_json::from_value::<CreateDirectoryRequest>(Value::Object(object.clone())).ok()
+            })))
         }
         "parseDirectoryEntry" => {
             let value = argument(function)?;
