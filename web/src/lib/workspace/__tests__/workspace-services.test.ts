@@ -137,7 +137,7 @@ function assembleWorkspaceServices(
 	ghCapability.forExecutor('local').hasChecked = true;
 	ghCapability.forExecutor('local').available = true;
 	const ws = {
-		bulkParent: null,
+		browserPreviewParent: null,
 		isConnected: false,
 		sendMessage: () => false,
 		addMessageConsumer: () => () => undefined,

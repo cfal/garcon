@@ -118,20 +118,24 @@ describe('WsConnection', () => {
 	it('opens a paired socket with primary authentication and discards late tickets before logging', () => {
 		const connection = new WsConnection();
 		connection.onConnectionChange((online) => {
-			if (online) connection.sendMessage({ type: 'bulk-ticket-request', requestId: 'first' });
+			if (online)
+				connection.sendMessage({ type: 'browser-preview-ticket-request', requestId: 'first' });
 		});
 		connection.connect('token');
 		const primary = mockSockets[0];
 		primary.open();
-		expect(lastSentPayload(primary)).toEqual({ type: 'bulk-ticket-request', requestId: 'first' });
-		const parent = connection.bulkParent!;
+		expect(lastSentPayload(primary)).toEqual({
+			type: 'browser-preview-ticket-request',
+			requestId: 'first',
+		});
+		const parent = connection.browserPreviewParent!;
 		parent.open('test');
-		expect(mockSockets[1].url).toBe(`${primary.url.split('?')[0]}/bulk`);
+		expect(mockSockets[1].url).toBe(`${primary.url.split('?')[0]}/browser-preview`);
 		expect(mockSockets[1].protocols).toEqual([
 			...(primary.protocols as string[]),
-			'garcon-bulk.test',
+			'garcon-browser-preview.test',
 		]);
-		primary.message({ type: 'bulk-ticket', requestId: 'first', ticket: 'test' });
+		primary.message({ type: 'browser-preview-ticket', requestId: 'first', ticket: 'test' });
 		expect(connection.messages).toEqual([]);
 		connection.disconnect();
 		expect(parent.isCurrent()).toBe(false);

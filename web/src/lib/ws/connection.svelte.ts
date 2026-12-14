@@ -96,13 +96,13 @@ export interface PrimaryWsConnectionPort {
 	onConnectionChange(listener: WsConnectionListener): () => void;
 }
 
-export interface BulkParent {
+export interface BrowserPreviewParent {
 	isCurrent(): boolean;
 	open(ticket: string): WebSocket;
 }
 
 export interface PairedConnectionPort extends PrimaryWsConnectionPort {
-	readonly bulkParent: BulkParent | null;
+	readonly browserPreviewParent: BrowserPreviewParent | null;
 }
 
 export interface WsRequestProgress {
@@ -146,9 +146,9 @@ function generateRequestId() {
 }
 
 export class WsConnection {
-	#bulkParent: BulkParent | null = null;
-	get bulkParent(): BulkParent | null {
-		return this.#bulkParent;
+	#browserPreviewParent: BrowserPreviewParent | null = null;
+	get browserPreviewParent(): BrowserPreviewParent | null {
+		return this.#browserPreviewParent;
 	}
 	#ws: WebSocket | null = null;
 	#activeSocket: WebSocket | null = null;
@@ -276,15 +276,15 @@ export class WsConnection {
 				this.#connectStartedAt = null;
 				this.#hasEverConnected = true;
 				this.#ws = websocket;
-				this.#bulkParent = {
+				this.#browserPreviewParent = {
 					isCurrent: () =>
 						this.#ws === websocket &&
 						websocket.readyState === WebSocket.OPEN &&
 						isBrowserDataCurrent(),
 					open: (ticket) =>
-						new WebSocket(`${wsUrl.split('?')[0]}/bulk`, [
+						new WebSocket(`${wsUrl.split('?')[0]}/browser-preview`, [
 							...webSocketProtocolsForAuth(token),
-							`garcon-bulk.${ticket}`,
+							`garcon-browser-preview.${ticket}`,
 						]),
 				};
 				this.#setConnected(true);
@@ -305,7 +305,7 @@ export class WsConnection {
 				this.#lastInboundAt = Date.now();
 				try {
 					const data = JSON.parse(event.data as string) as Record<string, unknown>;
-					if (data.type === 'bulk-ticket' || data.type === 'bulk-retired') {
+					if (typeof data.type === 'string' && data.type.startsWith('browser-preview-')) {
 						this.#consumeMessage(data, { connectionStartedAt });
 						return;
 					}
@@ -476,7 +476,7 @@ export class WsConnection {
 	}
 
 	#setConnected(connected: boolean): void {
-		if (!connected) this.#bulkParent = null;
+		if (!connected) this.#browserPreviewParent = null;
 		if (this.isConnected === connected) return;
 		this.isConnected = connected;
 		for (const listener of [...this.#connectionListeners]) {

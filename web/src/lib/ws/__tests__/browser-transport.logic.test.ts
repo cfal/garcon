@@ -14,7 +14,7 @@ function frame(seq: number, watchId: string, tabId = 'tab-1'): BrowserFrameMessa
 		runtimeId: 'runtime-1',
 		tabId,
 		seq,
-		dataBase64: 'AAAA',
+		jpeg: new Uint8Array([1]),
 		width: 800,
 		height: 600,
 		viewportWidth: 800,
@@ -57,7 +57,7 @@ describe('BrowserTransport', () => {
 		vi.stubGlobal('WebSocket', { OPEN: 1 });
 		connection.setConnected(true);
 		const { watchId } = connection.sent.find((message) => message.type === 'browser-watch')!;
-		const socket = connection.attachBulk();
+		const socket = connection.attachBrowserPreview();
 		connection.receive(frame(1, watchId));
 		socket.receive(frame(1, watchId, 'other-tab'));
 		socket.receive(frame(1, 'stale'));
@@ -74,7 +74,7 @@ describe('BrowserTransport', () => {
 		expect(connection.sent).toEqual([]);
 		transport.watch(target);
 		const { watchId } = connection.sent.find((message) => message.type === 'browser-watch')!;
-		const socket = connection.attachBulk();
+		const socket = connection.attachBrowserPreview();
 		const staleClose = socket.onclose;
 		socket.receive(frame(3, watchId));
 		expect(socket.sent).toEqual([]);
@@ -82,8 +82,8 @@ describe('BrowserTransport', () => {
 		vi.advanceTimersByTime(249);
 		expect(connection.sent).toHaveLength(2);
 		vi.advanceTimersByTime(251);
-		const replacement = connection.attachBulk();
-		staleClose?.();
+		const replacement = connection.attachBrowserPreview();
+		staleClose?.({ code: 4001 });
 		frames[0].consume();
 		expect(replacement.sent).toEqual([]);
 		replacement.receive(frame(3, watchId));
@@ -131,7 +131,7 @@ describe('BrowserTransport', () => {
 				runtimeId: 'runtime-2',
 				tabId: 'tab-2',
 			},
-			{ type: 'bulk-ticket-request', requestId: expect.any(String) },
+			{ type: 'browser-preview-ticket-request', requestId: expect.any(String) },
 		]);
 		transport.destroy();
 	});
@@ -142,18 +142,24 @@ describe('BrowserTransport', () => {
 		const { connection, transport } = setup();
 		connection.setConnected(true);
 		transport.watch(target);
-		const first = connection.sent.find((message) => message.type === 'bulk-ticket-request')!;
+		const first = connection.sent.find(
+			(message) => message.type === 'browser-preview-ticket-request',
+		)!;
 		connection.setConnected(false);
 		connection.setConnected(true);
-		connection.receive({ type: 'bulk-ticket', requestId: first.requestId, ticket: 'old' });
+		connection.receive({
+			type: 'browser-preview-ticket',
+			requestId: first.requestId,
+			ticket: 'old',
+		});
 		expect(connection.children).toHaveLength(0);
-		const child = connection.attachBulk();
-		child.receive({ type: 'browser-runtime-changed', executorId: 'local' });
+		const child = connection.attachBrowserPreview();
+		child.onmessage?.({ data: new ArrayBuffer(2) });
 		expect(child.readyState).toBe(3);
 		transport.unwatch(target.executorId, target.tabId);
 		vi.advanceTimersByTime(30000);
 		expect(
-			connection.sent.filter((message) => message.type === 'bulk-ticket-request'),
+			connection.sent.filter((message) => message.type === 'browser-preview-ticket-request'),
 		).toHaveLength(2);
 		expect(connection.isConnected).toBe(true);
 		transport.destroy();
@@ -166,10 +172,11 @@ describe('BrowserTransport', () => {
 		connection.setConnected(true);
 		transport.watch(target);
 		const requests = () =>
-			connection.sent.filter((message) => message.type === 'bulk-ticket-request');
-		const retire = (requestId: string) => connection.receive({ type: 'bulk-retired', requestId });
+			connection.sent.filter((message) => message.type === 'browser-preview-ticket-request');
+		const retire = (requestId: string) =>
+			connection.receive({ type: 'browser-preview-retired', requestId });
 		const first = requests()[0]!.requestId;
-		connection.receive({ type: 'bulk-ticket', requestId: first, ticket: 'early' });
+		connection.receive({ type: 'browser-preview-ticket', requestId: first, ticket: 'early' });
 		const lateOpen = connection.children[0]!.onopen!;
 		retire(first);
 		lateOpen();
@@ -179,23 +186,23 @@ describe('BrowserTransport', () => {
 		vi.advanceTimersByTime(251);
 		expect(requests()).toHaveLength(2);
 		const second = requests()[1]!.requestId;
-		const child = connection.attachBulk();
+		const child = connection.attachBrowserPreview();
 		retire(first);
-		connection.receive({ type: 'bulk-ticket', requestId: second, ticket: 'duplicate' });
+		connection.receive({ type: 'browser-preview-ticket', requestId: second, ticket: 'duplicate' });
 		vi.advanceTimersByTime(60_000);
 		expect(connection.children).toHaveLength(2);
 		expect(child.readyState).toBe(1);
 		const lateClose = child.onclose!;
 		retire(second);
 		expect(child.readyState).toBe(3);
-		lateClose();
+		lateClose({ code: 4002 });
 		vi.advanceTimersByTime(500);
 		expect(requests()).toHaveLength(3);
-		connection.attachBulk().close();
+		connection.attachBrowserPreview().close();
 		retire(requests()[2]!.requestId);
 		vi.advanceTimersByTime(1000);
 		expect(requests()).toHaveLength(4);
-		connection.attachBulk();
+		connection.attachBrowserPreview();
 		transport.unwatch(target.executorId, target.tabId);
 		retire(requests()[3]!.requestId);
 		vi.advanceTimersByTime(30_000);
@@ -203,7 +210,92 @@ describe('BrowserTransport', () => {
 		transport.destroy();
 	});
 
-	it('keeps jitter at the retry ceiling without exceeding five seconds', () => {
+	it.each([4001, 4002])(
+		'blocks preview retries for the same authenticated parent on %i',
+		(code) => {
+			vi.useFakeTimers();
+			vi.stubGlobal('WebSocket', { OPEN: 1 });
+			const { connection, transport } = setup();
+			connection.setConnected(true);
+			transport.watch(target);
+			expect(transport.previewStatus).toBe('connecting');
+			const socket = connection.attachBrowserPreview();
+			expect(socket.binaryType).toBe('arraybuffer');
+			expect(transport.previewStatus).toBe('live');
+			socket.close(code);
+			transport.unwatch(target.executorId, target.tabId);
+			transport.watch(target);
+			vi.advanceTimersByTime(60000);
+			expect(
+				connection.sent.filter((m) => m.type === 'browser-preview-ticket-request'),
+			).toHaveLength(1);
+			expect(transport.connected).toBe(true);
+			connection.setConnected(false);
+			connection.setConnected(true);
+			connection.attachBrowserPreview();
+			expect(transport.previewStatus).toBe('live');
+			transport.destroy();
+		},
+	);
+
+	it('honors refusal delays and routes pairing before general browser handling in either order', () => {
+		vi.useFakeTimers();
+		vi.stubGlobal('WebSocket', { OPEN: 1 });
+		const { connection, transport } = setup();
+		const consumers = [...connection.consumers].reverse();
+		connection.consumers.clear();
+		for (const consumer of consumers) connection.consumers.add(consumer);
+		connection.setConnected(true);
+		transport.watch(target);
+		const requests = () =>
+			connection.sent.filter((m) => m.type === 'browser-preview-ticket-request');
+		const refuse = () =>
+			connection.receive({
+				type: 'browser-preview-ticket-refused',
+				requestId: requests().at(-1)!.requestId,
+				retryAfterMs: 1000,
+			});
+		refuse();
+		expect(transport.previewStatus).toBe('reconnecting');
+		vi.advanceTimersByTime(999);
+		expect(requests()).toHaveLength(1);
+		vi.advanceTimersByTime(1);
+		expect(requests()).toHaveLength(2);
+		const child = connection.attachBrowserPreview();
+		refuse();
+		expect(child.readyState).toBe(1);
+		transport.destroy();
+	});
+
+	it('reuses open previews for one second and closes immediately when hidden during grace', () => {
+		vi.useFakeTimers();
+		vi.stubGlobal('WebSocket', { OPEN: 1 });
+		const doc = Object.assign(new EventTarget(), { hidden: false });
+		vi.stubGlobal('document', doc);
+		const { connection, transport } = setup();
+		connection.setConnected(true);
+		transport.watch(target);
+		const child = connection.attachBrowserPreview();
+		transport.unwatch(target.executorId, target.tabId);
+		vi.advanceTimersByTime(999);
+		transport.watch(target);
+		vi.advanceTimersByTime(1000);
+		expect(child.readyState).toBe(1);
+		expect(transport.previewStatus).toBe('live');
+		transport.unwatch(target.executorId, target.tabId);
+		vi.advanceTimersByTime(1000);
+		expect(child.readyState).toBe(3);
+		transport.watch(target);
+		const next = connection.attachBrowserPreview();
+		transport.unwatch(target.executorId, target.tabId);
+		doc.hidden = true;
+		doc.dispatchEvent(new Event('visibilitychange'));
+		expect(next.readyState).toBe(3);
+		expect(transport.previewStatus).toBe('idle');
+		transport.destroy();
+	});
+
+	it('keeps jitter at the retry ceiling without exceeding thirty seconds', () => {
 		vi.useFakeTimers();
 		vi.stubGlobal('WebSocket', { OPEN: 1 });
 		const random = vi.spyOn(Math, 'random').mockReturnValue(0);
@@ -216,13 +308,16 @@ describe('BrowserTransport', () => {
 				[0, 500],
 				[0, 1000],
 				[0, 2000],
-				[0, 2500],
-				[0.5, 3750],
-				[0.9996, 4999],
+				[0, 4000],
+				[0, 8000],
+				[0, 15000],
+				[0.5, 22500],
+				[0.9996, 29994],
 			]) {
 				random.mockReturnValue(sample);
 				const count = connection.sent.length;
-				connection.attachBulk().close();
+				connection.attachBrowserPreview().close();
+				if (delay >= 2000) expect(transport.previewStatus).toBe('unavailable');
 				vi.advanceTimersByTime(delay - 1);
 				expect(connection.sent).toHaveLength(count);
 				vi.advanceTimersByTime(1);
