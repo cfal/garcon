@@ -343,5 +343,4 @@ async fn write(path: &Path, canvas: &ChatCanvas) -> Result<()> {
 }
 
 #[cfg(test)]
-#[path = "store_tests.rs"]
 mod tests;
