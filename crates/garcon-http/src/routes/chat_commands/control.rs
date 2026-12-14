@@ -69,13 +69,14 @@ pub fn create_chat_stop_routes(
     let stop = {
         let commands = commands.clone();
         let cancel_handoff = cancel_handoff.clone();
-        Route::new(Default::default(), move |request, _, context| {
+        Route::shared(Default::default(), move |mut request, context| {
             let registry = registry.clone();
             let commands = commands.clone();
             let cancel_handoff = cancel_handoff.clone();
             async move {
-                let input: AgentStopCommandRequest =
-                    read_json_request(request, ErrorCode::VALIDATION_FAILED.as_str()).await?;
+                let input: AgentStopCommandRequest = request
+                    .read_json_request(ErrorCode::VALIDATION_FAILED.as_str())
+                    .await?;
                 if let Err(error) = context.assert_current() {
                     return command_error(Box::new(error));
                 }
@@ -127,13 +128,14 @@ pub fn create_chat_permission_routes(
     agents: Rc<dyn PermissionCommandRouter>,
     transient: Rc<ChatTransientFeedStore>,
 ) -> RouteMap<Route> {
-    let decision = Route::new(Default::default(), move |request, _, context| {
+    let decision = Route::shared(Default::default(), move |mut request, context| {
         let commands = commands.clone();
         let agents = agents.clone();
         let transient = transient.clone();
         async move {
-            let input: PermissionDecisionCommandRequest =
-                read_json_request(request, ErrorCode::VALIDATION_FAILED.as_str()).await?;
+            let input: PermissionDecisionCommandRequest = request
+                .read_json_request(ErrorCode::VALIDATION_FAILED.as_str())
+                .await?;
             if let Err(error) = context.assert_current() {
                 return command_error(Box::new(error));
             }
