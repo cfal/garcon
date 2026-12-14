@@ -77,7 +77,8 @@ use crate::{
     },
     rpc_session_state::{
         CapturedPiSteerTarget, PiActiveTurn, PiPromptDispatch, PiRetireOptions, PiRpcSession,
-        PiRpcSessionState as SessionState, PiTurnCompletion as Completion, Session, Turn,
+        PiRpcSessionState as SessionState, PiTurnCompletion as Completion,
+        PiTurnSettlement as Settlement, Session, Turn,
     },
     runtime_types::{
         PiExecutionRequest, PiResumeRequest, PiStartRequest, PiStartedSession,
@@ -298,7 +299,7 @@ impl PiRuntime for PiRpcRuntime {
         let active = turn.borrow();
         if state.state != SessionState::Active
             || active.stop_requested
-            || active.settle_observed
+            || active.settlement.observed()
             || state.pending_finish
             || state
                 .process
