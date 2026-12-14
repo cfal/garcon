@@ -79,13 +79,9 @@ use tokio_util::sync::CancellationToken;
 mod admission_abort;
 #[path = "../support/chat_id_discovery.rs"]
 mod chat_id_discovery;
-#[path = "../support/coordinator_control_delivery.rs"]
 mod coordinator_control_delivery;
-#[path = "../support/coordinator_control_queue.rs"]
 mod coordinator_control_queue;
-#[path = "../support/coordinator_control_terminal.rs"]
 mod coordinator_control_terminal;
-#[path = "../support/cwd_write_failure.rs"]
 mod cwd_write_failure;
 #[path = "../support/delete_command.rs"]
 mod delete_command;
