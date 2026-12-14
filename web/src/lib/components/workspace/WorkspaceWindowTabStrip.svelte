@@ -17,6 +17,7 @@
 	} from '$lib/workspace/surface-types.js';
 	import type { WorkspaceWindowDndController } from '$lib/workspace/window-dnd.svelte.js';
 	import { cn } from '$lib/utils/cn';
+	import { createAnimationFrameResizeObserver } from '$lib/utils/animation-frame-resize-observer.js';
 	import {
 		DEFAULT_WINDOW_TAB_MINIMUM_LABELED_WIDTH,
 		sameTabPresentation,
@@ -114,24 +115,14 @@
 		const viewport = tabViewport;
 		const rail = measurementRail;
 		if (!viewport || !rail || typeof ResizeObserver === 'undefined') return;
-		let frame: number | null = null;
-		const observer = new ResizeObserver(() => {
-			if (frame !== null) return;
-			frame = requestAnimationFrame(() => {
-				frame = null;
-				recomputeVisibleTabs();
-			});
-		});
+		const observer = createAnimationFrameResizeObserver(recomputeVisibleTabs);
 		observer.observe(viewport);
 		observer.observe(rail);
 		for (const item of rail.querySelectorAll<HTMLElement>('[data-window-tab-measure-id]')) {
 			observer.observe(item);
 		}
 		queueMicrotask(recomputeVisibleTabs);
-		return () => {
-			observer.disconnect();
-			if (frame !== null) cancelAnimationFrame(frame);
-		};
+		return () => observer.disconnect();
 	});
 
 	$effect(() => {
