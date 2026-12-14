@@ -505,7 +505,7 @@ mod tests {
         let metadata = transcript_failure_metadata(erased.as_ref());
         assert_eq!((metadata.name, metadata.code), ("Error", None));
 
-        let unsafe_identifiers = garcon_interface::diagnostics::NamedError {
+        let unsafe_identifiers = garcon_base::errors::NamedError {
             name: "Synthetic private name".into(),
             message: "SYNTHETIC_PRIVATE_MESSAGE".into(),
             code: Some("synthetic-private-code".into()),
@@ -523,7 +523,7 @@ mod tests {
         let metadata = transcript_failure_metadata(&fence);
         assert_eq!((metadata.name, metadata.code), ("LedgerFencedError", None));
 
-        let safe_identifiers = garcon_interface::diagnostics::NamedError {
+        let safe_identifiers = garcon_base::errors::NamedError {
             name: "SyntheticNamedError".into(),
             message: "SYNTHETIC_PRIVATE_MESSAGE".into(),
             code: Some("SYNTHETIC_CODE".into()),

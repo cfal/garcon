@@ -319,9 +319,10 @@ pub fn git_output_truncated() -> bool {
 mod tests {
     use std::time::Duration;
 
-    use garcon_base::errors::{ErrorInput, SharedDiagnosticError, diagnostic_error_code};
+    use garcon_base::errors::{
+        ErrorInput, SharedDiagnosticError, abort_error_with_message, diagnostic_error_code,
+    };
     use garcon_base::keyed_lock::KeyedLock;
-    use garcon_interface::diagnostics::abort_error_with_message;
     use tokio::sync::oneshot;
     use tokio::task::LocalSet;
     use tokio::time::timeout;

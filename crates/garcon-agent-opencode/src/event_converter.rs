@@ -1,12 +1,10 @@
 use garcon_agents_common::shared::normalize_util::normalize_tool_result_content;
+use garcon_base::log::AgentLogger;
 use garcon_contract::chat_types::{
     AssistantMessage, ChatMessage, ThinkingMessage, ToolResultMessage,
 };
-use garcon_interface::{
-    host::AgentLogger,
-    native_message_source::{
-        NativeMessageSourceInput, NativeSourced, attach_native_message_source,
-    },
+use garcon_interface::native_message_source::{
+    NativeMessageSourceInput, NativeSourced, attach_native_message_source,
 };
 use garcon_js::{
     Clock,

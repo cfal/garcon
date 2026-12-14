@@ -11,10 +11,11 @@ use futures::{
     FutureExt,
     future::{LocalBoxFuture, Shared},
 };
-use garcon_base::panic_containment::{
-    PanicReport, contain_future, contain_sync, defer, test_fault,
+use garcon_base::{
+    log::AgentLogger,
+    panic_containment::{PanicReport, contain_future, contain_sync, defer, test_fault},
 };
-use garcon_interface::{host::AgentLogger, resources::ExecutorResult};
+use garcon_interface::resources::ExecutorResult;
 use garcon_js::{json as js_json, trim};
 use serde_json::{Value, json};
 use tokio::{

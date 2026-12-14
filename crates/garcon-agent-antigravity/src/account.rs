@@ -6,12 +6,12 @@ use garcon_agents_common::{
     auth::cli_login_controller::{CliLoginController, CliLoginControllerOptions, CliLoginMode},
     lifecycle::process_exit_fence::UnconfirmedProcessExit,
 };
+use garcon_base::log::AgentLogger;
 use garcon_contract::{
     agent_auth::{AgentAuthLoginCompleteResult, AgentAuthLoginLaunchResult, AgentAuthLoginStatus},
     agent_execution::AgentAuthStatus,
 };
 use garcon_interface::{
-    host::AgentLogger,
     resources::ExecutorResult,
     services::{
         AgentAuth, AgentAuthCompleteLogin, AgentAuthLaunchLogin, AgentAuthLoginCapabilities,

@@ -9,7 +9,8 @@ use garcon_agents_common::cli_update::{
     installer_environment::installer_environment,
     latest_version::channel_latest_version,
 };
-use garcon_interface::{host::AgentLogger, resources::ExecutorResult};
+use garcon_base::log::AgentLogger;
+use garcon_interface::resources::ExecutorResult;
 use garcon_js::{json, path::native as path, trim};
 use indexmap::IndexMap;
 use tokio::fs;

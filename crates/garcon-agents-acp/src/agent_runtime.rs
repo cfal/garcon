@@ -4,11 +4,10 @@ use std::rc::{Rc, Weak};
 
 use futures::FutureExt;
 use futures::future::LocalBoxFuture;
-use garcon_base::event_loop::spawn_started;
+use garcon_base::{event_loop::spawn_started, log::AgentLogger};
 use garcon_contract::chat_modes::PermissionMode;
 use garcon_interface::errors::{AgentIntegrationError, AgentIntegrationErrorCode};
 use garcon_interface::execution::{AgentExecutionAdmission, AgentRunningSession};
-use garcon_interface::host::AgentLogger;
 use garcon_interface::resources::ExecutorResult;
 use garcon_interface::services::{AgentSteerRejectionReason as Rejection, AgentSteerResult};
 use garcon_js::clock::{Clock, SystemClock};

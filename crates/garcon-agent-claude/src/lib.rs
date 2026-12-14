@@ -44,6 +44,7 @@ pub use integration::ClaudeAgentIntegration;
 use std::rc::Rc;
 
 use garcon_agents_common::catalog::model_catalog::ModelCatalog;
+use garcon_base::log::AgentLogger;
 use garcon_contract::{
     agent_integration::{
         AgentConfigurationDescriptor, AgentConfigurationSource, AgentDescriptor, AgentOption,
@@ -55,8 +56,8 @@ use garcon_contract::{
     chat_modes::{PERMISSION_MODE_VALUES, standard_thinking_modes},
     models::CLAUDE_MODELS,
 };
+use garcon_interface::services::AgentGenerationModel;
 use garcon_interface::versioned_settings::VersionedSettings;
-use garcon_interface::{host::AgentLogger, services::AgentGenerationModel};
 use garcon_js::Number;
 use serde_json::json;
 

@@ -14,7 +14,7 @@ use garcon_agents_common::{
     },
     native_session::path_native_session::{PathNativeSessionCodec, PathNativeSessionValue},
 };
-use garcon_base::event_loop::spawn_started;
+use garcon_base::{event_loop::spawn_started, log::AgentLogger};
 use garcon_contract::{
     chat_modes::ClaudeThinkingMode, provider_proxy::ProviderProxyPolicy,
     transcript_seed::receipt_for_carried_context,
@@ -26,7 +26,7 @@ use garcon_interface::{
         AgentRunningSession, AgentSessionConfiguration, AgentSessionConfigurationUpdate,
         AgentSessionConfigurationUpdates,
     },
-    host::{AgentHost, AgentLogger, AgentProxyReader},
+    host::{AgentHost, AgentProxyReader},
     producer::AgentEstablishedSession,
     resources::{ExecutorCallOptions, ExecutorResult},
     transcript::AgentNativeSessionRef,

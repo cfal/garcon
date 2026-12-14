@@ -1,7 +1,7 @@
 use std::error::Error;
 
+use garcon_base::log::AgentLogger;
 use garcon_contract::chat_types::{CompactionMessage, CompactionTrigger};
-use garcon_interface::host::AgentLogger;
 use garcon_js::{json::is_truthy, to_iso_string};
 use serde_json::Value;
 

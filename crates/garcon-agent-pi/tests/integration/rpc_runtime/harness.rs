@@ -18,14 +18,13 @@ use garcon_agents_common::execution::runtime_events::{
     AgentRuntimeEvent, AgentRuntimeOperation, ProviderRunOutcome, RuntimeSteerRequest,
     RuntimeSteerTarget,
 };
+use garcon_base::log::AgentLogger;
 use garcon_contract::{
     agent_execution::AgentAttachment,
     chat_modes::{PermissionMode, ThinkingMode},
 };
 use garcon_interface::{
-    host::{AgentEnvironmentReader, AgentLogger},
-    producer::AgentRunFailureDetail,
-    resources::ExecutorResult,
+    host::AgentEnvironmentReader, producer::AgentRunFailureDetail, resources::ExecutorResult,
 };
 use garcon_js::clock::SystemClock;
 pub(crate) use garcon_test_doubles::LogLevel as Level;

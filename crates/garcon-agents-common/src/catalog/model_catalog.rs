@@ -3,10 +3,9 @@ use std::rc::Rc;
 
 use async_trait::async_trait;
 use futures::future::LocalBoxFuture;
-use garcon_base::errors::is_abort_error;
+use garcon_base::{errors::is_abort_error, log::AgentLogger};
 use garcon_contract::agents::AgentModelOption;
 use garcon_contract::models::SharedModelOption;
-use garcon_interface::host::AgentLogger;
 use garcon_interface::resources::ExecutorResult;
 use garcon_interface::services::{
     AgentCatalog, AgentCatalogRequest, AgentCatalogSnapshot, AgentGenerationModel,

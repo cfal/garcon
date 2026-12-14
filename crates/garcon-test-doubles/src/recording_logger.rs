@@ -1,7 +1,6 @@
 use std::cell::RefCell;
 
-use garcon_base::log::Logger;
-use garcon_interface::host::AgentLogger;
+use garcon_base::log::{AgentLogger, Logger};
 use garcon_js::json::Opaque;
 use indexmap::IndexMap;
 use serde_json::{Value, json};

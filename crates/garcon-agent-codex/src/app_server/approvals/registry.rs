@@ -1,7 +1,8 @@
 use std::{hash::Hash, rc::Rc};
 
+use garcon_base::log::AgentLogger;
 use garcon_contract::chat_types::PermissionCancelledMessage;
-use garcon_interface::{host::AgentLogger, resources::ExecutorResult};
+use garcon_interface::resources::ExecutorResult;
 use garcon_js::{
     clock::{Clock, to_iso_string},
     json::Opaque,

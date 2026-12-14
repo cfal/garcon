@@ -1,4 +1,4 @@
-use garcon_interface::host::AgentLogger;
+use garcon_base::log::AgentLogger;
 use garcon_js::json::Opaque;
 use indexmap::IndexMap;
 use serde_json::{Value, json};

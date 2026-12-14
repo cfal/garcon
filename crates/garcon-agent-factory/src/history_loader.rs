@@ -8,11 +8,10 @@ use garcon_agents_common::{
         normalize_util::normalize_tool_result_content,
     },
 };
-use garcon_base::event_loop::EventLoopSteps;
+use garcon_base::{event_loop::EventLoopSteps, log::AgentLogger};
 use garcon_contract::chat_types::{ChatMessage, ThinkingMessage, ToolResultMessage, UserMessage};
 use garcon_contract::file_mention_context::strip_resolved_file_mention_context;
 use garcon_interface::{
-    host::AgentLogger,
     native_message_source::{
         NativeMessageSource, NativeMessageSourceInput, NativeSourced, attach_native_message_source,
     },

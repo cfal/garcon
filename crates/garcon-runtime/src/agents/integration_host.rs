@@ -6,15 +6,14 @@ use std::rc::Rc;
 
 use async_trait::async_trait;
 use futures::future::LocalBoxFuture;
-use garcon_base::log::create_agent_logger;
+use garcon_base::log::{AgentLogger, create_agent_logger};
 use garcon_base::path_boundary::realpath;
 use garcon_contract::agent_execution::AgentCredentialReference;
 use garcon_contract::provider_proxy::ProviderProxyPolicy;
 use garcon_interface::errors::{AgentIntegrationError, AgentIntegrationErrorCode};
 use garcon_interface::host::{
     AgentApiProviderReader, AgentEnvironmentReader, AgentHost, AgentLegacyDirectoryClaim,
-    AgentLogger, AgentProxyReader, AgentResolveCredentialRequest, AgentResolvedCredential,
-    AgentScopedStorage,
+    AgentProxyReader, AgentResolveCredentialRequest, AgentResolvedCredential, AgentScopedStorage,
 };
 use garcon_interface::resources::{AgentResourceScope, ExecutorResult};
 use garcon_js::path::native;

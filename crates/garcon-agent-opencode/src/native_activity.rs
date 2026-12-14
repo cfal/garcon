@@ -2,9 +2,9 @@ use std::rc::Rc;
 
 use async_trait::async_trait;
 use garcon_agents_common::native_session::path_native_session::PathNativeSessionCodec;
+use garcon_base::log::AgentLogger;
 use garcon_interface::abort_signal::AbortSignal;
 use garcon_interface::{
-    host::AgentLogger,
     native_history::{AgentNativeActivity, AgentNativeActivityProbe, AgentNativeActivityResult},
     resources::ExecutorResult,
     transcript::AgentNativeSessionRef,

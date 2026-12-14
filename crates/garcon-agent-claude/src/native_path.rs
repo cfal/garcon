@@ -1,9 +1,8 @@
 use std::{io, path::Path, rc::Rc};
 
-use garcon_base::path_boundary::realpath;
+use garcon_base::{log::AgentLogger, path_boundary::realpath};
 use garcon_interface::{
     errors::{AgentIntegrationError, AgentIntegrationErrorCode},
-    host::AgentLogger,
     resources::ExecutorResult,
 };
 use garcon_js::{json::Opaque, path::native as path};

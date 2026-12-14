@@ -2,12 +2,11 @@ use std::rc::Rc;
 
 use async_trait::async_trait;
 use garcon_agents_common::native_session::path_native_session::PathNativeSessionCodec;
-use garcon_base::event_loop::EventLoopSteps;
+use garcon_base::{event_loop::EventLoopSteps, log::AgentLogger};
 use garcon_contract::transcript_seed::retarget_native_seed_receipt_if_preserved;
 use garcon_interface::abort_signal::AbortSignal;
 use garcon_interface::{
     errors::{AgentIntegrationError, AgentIntegrationErrorCode as Code},
-    host::AgentLogger,
     native_fork::{AgentNativeFork, AgentNativeForkOutcome, AgentNativeForkRequest},
     producer::AgentEstablishedSession,
     resources::{AgentInstanceCallOptions, ExecutorResult},

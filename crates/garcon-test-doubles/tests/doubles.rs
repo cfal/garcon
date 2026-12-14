@@ -1,6 +1,6 @@
 use std::rc::Rc;
 
-use garcon_interface::host::AgentLogger;
+use garcon_base::log::AgentLogger;
 use garcon_js::json::Opaque;
 use garcon_test_doubles::{LogLevel, RecordingLogger, conformance_host};
 use indexmap::IndexMap;

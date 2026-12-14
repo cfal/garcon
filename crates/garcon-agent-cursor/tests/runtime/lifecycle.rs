@@ -4,10 +4,8 @@ use garcon_agents_acp::{
     transport::{AcpTransport, AcpTransportOptions},
 };
 use garcon_agents_common::execution::runtime_events::runtime_event_type;
-use garcon_interface::{
-    host::AgentLogger,
-    producer::{AgentFinalResponse, AgentTerminalPermission},
-};
+use garcon_base::log::AgentLogger;
+use garcon_interface::producer::{AgentFinalResponse, AgentTerminalPermission};
 use garcon_test_doubles::RecordingLogger;
 
 struct Cursor {

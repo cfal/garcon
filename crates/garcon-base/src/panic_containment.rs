@@ -12,7 +12,6 @@ use std::{
     time::Duration,
 };
 
-use garcon_interface::host::AgentLogger;
 use garcon_js::json::Opaque;
 use indexmap::IndexMap;
 use serde_json::Value;
@@ -22,8 +21,8 @@ use tokio_util::sync::CancellationToken;
 use crate::{
     event_loop::spawn_started,
     log::{
-        AgentLogFields, LOG_LEVEL_VARIABLE, LogLevel, LogMethod, Logger, ScopedLogger, Sink,
-        configured_level, line_with_fields,
+        AgentLogFields, AgentLogger, LOG_LEVEL_VARIABLE, LogLevel, LogMethod, Logger, ScopedLogger,
+        Sink, configured_level, line_with_fields,
     },
 };
 

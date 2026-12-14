@@ -13,10 +13,10 @@ use garcon_agents_common::execution::runtime_events::{
     AgentRuntimeEvent, AgentRuntimeOperation, PrepareDelivery, ProviderRunOutcome,
     RuntimePermissionResponse, RuntimeSteerRequest, RuntimeSteerTarget, runtime_operation,
 };
+use garcon_base::log::AgentLogger;
 use garcon_contract::chat_modes::{PermissionMode, ThinkingMode};
 use garcon_interface::{
-    host::AgentLogger, producer::AgentFinalResponse, resources::ExecutorResult,
-    services::AgentSteerResult,
+    producer::AgentFinalResponse, resources::ExecutorResult, services::AgentSteerResult,
 };
 use garcon_test_doubles::LogLevel;
 use indexmap::IndexMap;

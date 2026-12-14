@@ -14,7 +14,7 @@ use garcon_agents_common::execution::runtime_events::{
     AgentRuntimeEvent, AgentRuntimeOperation, ProviderRunOutcome,
 };
 use garcon_agents_common::which::which_async;
-use garcon_base::errors::SharedDiagnosticError as SharedError;
+use garcon_base::{errors::SharedDiagnosticError as SharedError, log::AgentLogger};
 use garcon_base::{
     event_loop::spawn_started,
     panic_containment::{contain_sync, defer, test_fault},
@@ -22,7 +22,6 @@ use garcon_base::{
 use garcon_contract::provider_proxy::ProviderProxyPolicy;
 use garcon_interface::abort_signal::AbortSignal;
 use garcon_interface::{
-    host::AgentLogger,
     producer::{AgentFinalResponse, AgentRunFailureDetail},
     resources::ExecutorResult,
 };

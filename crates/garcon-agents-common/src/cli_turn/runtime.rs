@@ -5,12 +5,11 @@ use std::{
     rc::{Rc, Weak},
 };
 
-use garcon_base::panic_containment::PanicReport;
+use garcon_base::{log::AgentLogger, panic_containment::PanicReport};
 use garcon_contract::chat_types::ChatMessage;
 use garcon_interface::{
     errors::{AgentIntegrationError, AgentIntegrationErrorCode},
     execution::AgentRunningSession,
-    host::AgentLogger,
     native_message_source::NativeSourced,
     producer::AgentRunFailureDetail,
     resources::ExecutorResult,

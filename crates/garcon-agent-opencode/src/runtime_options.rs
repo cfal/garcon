@@ -1,8 +1,9 @@
 use std::{rc::Rc, time::Duration};
 
 use futures::{FutureExt, future::LocalBoxFuture};
+use garcon_base::log::AgentLogger;
 use garcon_interface::abort_signal::AbortSignal;
-use garcon_interface::{host::AgentLogger, resources::ExecutorResult};
+use garcon_interface::resources::ExecutorResult;
 use garcon_js::{Clock, SystemClock};
 use tokio_util::task::TaskTracker;
 

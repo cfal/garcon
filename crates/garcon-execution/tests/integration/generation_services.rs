@@ -6,7 +6,7 @@ use std::{
 
 use async_trait::async_trait;
 use garcon_base::{
-    errors::{NamedError, SharedDiagnosticError, error_metadata},
+    errors::{NamedError, SharedDiagnosticError, abort_error_with_message, error_metadata},
     keyed_lock::LockAborted,
     log::{LogLevel, LogMethod, ScopedLogger, Sink},
 };
@@ -40,7 +40,6 @@ use garcon_execution::{
 };
 use garcon_interface::{
     abort_signal::AbortSignal,
-    diagnostics::abort_error_with_message,
     errors::{
         AgentCallError, AgentDeliveryOutcome, AgentIntegrationError, AgentIntegrationErrorCode,
         agent_unsupported_single_query_thinking_mode,

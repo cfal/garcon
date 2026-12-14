@@ -14,6 +14,7 @@ use garcon_agents_common::execution::{
 };
 use garcon_base::{
     listener_set::ListenerSet,
+    log::AgentLogger,
     panic_containment::{contain_future, contain_sync, defer, test_fault},
 };
 use garcon_contract::{
@@ -37,7 +38,7 @@ use garcon_interface::{
         AgentExecutionContextV5, AgentExecutionHandle, AgentExecutionKind, AgentExecutionV5,
         AgentResumeRequestV5, AgentStartRequestV5, WorkflowInputJson,
     },
-    host::{AgentEnvironmentReader, AgentLogger},
+    host::AgentEnvironmentReader,
     native_history::AgentHistoryStream,
     producer::{
         AgentEstablishedSession, AgentFinalResponse, AgentPermissionRespondRequest,

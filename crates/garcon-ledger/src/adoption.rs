@@ -1,14 +1,14 @@
 use std::{error::Error, rc::Rc};
 
 use futures::future::LocalBoxFuture;
-use garcon_base::{errors::NamedError, keyed_lock::KeyedLock};
+use garcon_base::{errors::NamedError, keyed_lock::KeyedLock, log::AgentLogger};
 use garcon_contract::{
     agent_integration::AgentSettingsEnvelope, chat_view::CARRYOVER_NOT_IMPORTED,
     transcript_seed::NativeSeedReceipt,
 };
 use garcon_interface::{
-    domain_error::TranscriptHistoryUnavailableError, host::AgentLogger,
-    producer::AgentEstablishedSession, transcript::AgentNativeSessionRef,
+    domain_error::TranscriptHistoryUnavailableError, producer::AgentEstablishedSession,
+    transcript::AgentNativeSessionRef,
 };
 use garcon_js::{
     clock::{Clock, SystemClock, to_iso_string},

@@ -2,10 +2,9 @@ use std::cell::{Cell, RefCell};
 use std::error::Error;
 use std::rc::Rc;
 
-use garcon_base::errors::SharedDiagnosticError as SharedError;
+use garcon_base::{errors::SharedDiagnosticError as SharedError, log::AgentLogger};
 use garcon_contract::chat_modes::PermissionMode;
 use garcon_interface::abort_signal::AbortSignal;
-use garcon_interface::host::AgentLogger;
 use indexmap::IndexMap;
 use serde_json::{Map, Value};
 

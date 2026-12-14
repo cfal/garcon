@@ -1,5 +1,5 @@
 use garcon_agents_common::shared::normalize_util::normalize_tool_result_content;
-use garcon_base::event_loop::EventLoopSteps;
+use garcon_base::{event_loop::EventLoopSteps, log::AgentLogger};
 use garcon_contract::{
     chat_message_coercion::ChatImage,
     chat_types::{
@@ -10,7 +10,6 @@ use garcon_contract::{
 };
 use garcon_interface::abort_signal::AbortSignal;
 use garcon_interface::{
-    host::AgentLogger,
     native_message_source::{
         NativeMessageSourceInput, NativeSourced, attach_native_message_source,
     },

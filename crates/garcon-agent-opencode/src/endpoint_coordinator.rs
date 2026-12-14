@@ -8,11 +8,10 @@ use futures::{
     FutureExt,
     future::{LocalBoxFuture, Shared, join_all},
 };
-use garcon_base::event_loop::spawn_started;
+use garcon_base::{event_loop::spawn_started, log::AgentLogger};
 use garcon_interface::abort_signal::AbortSignal;
 use garcon_interface::{
     errors::{AgentIntegrationError, AgentIntegrationErrorCode as Code},
-    host::AgentLogger,
     resources::ExecutorResult,
 };
 use indexmap::IndexMap;

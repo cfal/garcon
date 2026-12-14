@@ -7,13 +7,13 @@ use std::{
 use garcon_agents_common::execution::runtime_events::{
     AgentRuntimeEvent, AgentRuntimeOperation, ProviderRunOutcome, RuntimePermissionResponse,
 };
+use garcon_base::log::AgentLogger;
 use garcon_contract::{
     chat_command_contracts::{PermissionDecisionPayload, PermissionDecisionResponse},
     chat_modes::PermissionMode,
 };
 use garcon_interface::{
     errors::{AgentCallError, AgentDeliveryOutcome},
-    host::AgentLogger,
     producer::{
         AgentFinalResponse, AgentProviderPermissionLifecycle, AgentRequestedPermission,
         AgentRunFailureDetail,

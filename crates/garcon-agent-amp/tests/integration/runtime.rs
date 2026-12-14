@@ -1880,7 +1880,7 @@ struct PanicsOnError {
 }
 
 #[cfg(target_os = "linux")]
-impl garcon_interface::host::AgentLogger for PanicsOnError {
+impl garcon_base::log::AgentLogger for PanicsOnError {
     fn debug(
         &self,
         message: &str,

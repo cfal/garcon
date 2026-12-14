@@ -17,8 +17,11 @@ use garcon_agents_common::lifecycle::process_group::{ProcessGroupChild, warn_swe
 use garcon_agents_common::spawn_failure::spawn_failure_in_async;
 #[cfg(unix)]
 use garcon_base::panic_containment::defer;
-use garcon_base::panic_containment::{PanicReport, contain_future, contain_sync};
-use garcon_interface::{host::AgentLogger, resources::ExecutorResult};
+use garcon_base::{
+    log::AgentLogger,
+    panic_containment::{PanicReport, contain_future, contain_sync},
+};
+use garcon_interface::resources::ExecutorResult;
 use garcon_js::{
     json::{self, Opaque, is_truthy},
     trim,

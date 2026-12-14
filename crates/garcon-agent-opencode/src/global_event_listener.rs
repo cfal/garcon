@@ -9,13 +9,13 @@ use futures::{
     FutureExt, StreamExt,
     future::{LocalBoxFuture, Shared, pending},
 };
-use garcon_base::errors::SharedDiagnosticError as SharedError;
+use garcon_base::{errors::SharedDiagnosticError as SharedError, log::AgentLogger};
 use garcon_base::{
     event_loop::microtask_hop,
     panic_containment::{contain_future, contain_sync, test_fault},
 };
 use garcon_interface::abort_signal::AbortSignal;
-use garcon_interface::{host::AgentLogger, resources::ExecutorResult};
+use garcon_interface::resources::ExecutorResult;
 use indexmap::IndexMap;
 use serde_json::json;
 use tokio::{

@@ -4,7 +4,8 @@ use garcon_agents_common::execution::permission_modes::provider_startup_permissi
 use garcon_agents_common::shared::single_query_control::{
     SingleQueryControlOptions, with_single_query_control,
 };
-use garcon_interface::{abort_signal::AbortSignal, host::AgentLogger, resources::ExecutorResult};
+use garcon_base::log::AgentLogger;
+use garcon_interface::{abort_signal::AbortSignal, resources::ExecutorResult};
 use indexmap::IndexMap;
 use serde_json::Value;
 

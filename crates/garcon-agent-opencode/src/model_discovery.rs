@@ -9,9 +9,12 @@ use futures::{
     FutureExt,
     future::{LocalBoxFuture, Shared},
 };
-use garcon_base::panic_containment::{defer, test_fault};
+use garcon_base::{
+    log::AgentLogger,
+    panic_containment::{defer, test_fault},
+};
 use garcon_contract::chat_modes::ThinkingMode;
-use garcon_interface::{host::AgentLogger, resources::ExecutorResult};
+use garcon_interface::resources::ExecutorResult;
 use garcon_js::Clock;
 use serde_json::{Map, json};
 use tokio::{sync::oneshot, task::spawn_local};

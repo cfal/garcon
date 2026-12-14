@@ -3,7 +3,7 @@ use std::{path::Path, rc::Rc};
 use async_trait::async_trait;
 use garcon_base::{
     event_loop_stalls::ActivityTracker,
-    log::{Logger, create_logger},
+    log::{AgentLogger, Logger, create_logger},
     subscription::Subscription,
 };
 use garcon_chats::{
@@ -24,9 +24,7 @@ use garcon_http::{
     },
     ws::{BrowserSockets, CHAT_TOPIC},
 };
-use garcon_interface::{
-    execution_runtime::ExecutorAvailability, host::AgentLogger, resources::ExecutorResult,
-};
+use garcon_interface::{execution_runtime::ExecutorAvailability, resources::ExecutorResult};
 use garcon_js::json::Opaque;
 use garcon_ledger::{service::TranscriptLedgerService, store::TranscriptLedgerStore};
 use garcon_remote_client::executor_manager::ExecutorManager;

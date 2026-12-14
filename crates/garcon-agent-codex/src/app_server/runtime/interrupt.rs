@@ -7,8 +7,10 @@ use futures::{
     FutureExt,
     future::{LocalBoxFuture, Shared},
 };
-use garcon_base::panic_containment::{contain_future, contain_sync, defer, test_fault};
-use garcon_interface::host::AgentLogger;
+use garcon_base::{
+    log::AgentLogger,
+    panic_containment::{contain_future, contain_sync, defer, test_fault},
+};
 use garcon_js::json::Opaque;
 use indexmap::IndexMap;
 use serde_json::json;

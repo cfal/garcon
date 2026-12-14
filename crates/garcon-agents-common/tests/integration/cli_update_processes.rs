@@ -25,7 +25,7 @@ use garcon_agents_common::cli_update::{
     },
     installer_environment::Environment,
 };
-use garcon_base::panic_containment::test_fault;
+use garcon_base::{log::AgentLogger, panic_containment::test_fault};
 use garcon_cases::fixtures::write_executable;
 use garcon_contract::agent_cli_update::{
     AgentCliInstallMethod as Method, AgentCliUpdateRunState as State, AgentCliUpdateStatus,
@@ -34,7 +34,7 @@ use garcon_contract::agent_cli_update::{
 use garcon_interface::{
     cli_updates::{AgentCliUpdateStatusRequest, AgentCliUpdates},
     errors::{AgentIntegrationError, AgentIntegrationErrorCode},
-    host::{AgentEnvironmentReader, AgentLogger},
+    host::AgentEnvironmentReader,
     resources::ExecutorResult,
 };
 use garcon_js::{

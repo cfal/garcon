@@ -5,8 +5,8 @@ use std::hash::{Hash, Hasher};
 use std::rc::Rc;
 
 use garcon_agents_common::execution::runtime_events::{AgentRuntimeEvent, AgentRuntimeOperation};
+use garcon_base::log::AgentLogger;
 use garcon_contract::chat_modes::PermissionMode;
-use garcon_interface::host::AgentLogger;
 use garcon_js::utf16;
 use indexmap::{IndexMap, IndexSet};
 use serde_json::Value;

@@ -32,6 +32,7 @@ use garcon_agents_common::{
 use garcon_base::{
     errors::abort_error,
     event_loop::{microtask_hop, spawn_started},
+    log::AgentLogger,
     panic_containment::test_fault,
 };
 use garcon_contract::{
@@ -40,7 +41,6 @@ use garcon_contract::{
 };
 use garcon_interface::{
     abort_signal::AbortSignal,
-    host::AgentLogger,
     producer::AgentFinalResponse,
     resources::ExecutorResult,
     services::{AgentSteerFailureOutcome, AgentSteerRejectionReason, AgentSteerResult},

@@ -10,7 +10,8 @@ pub mod utility;
 
 use std::rc::Rc;
 
-use garcon_interface::{host::AgentLogger, resources::ExecutorResult};
+use garcon_base::log::AgentLogger;
+use garcon_interface::resources::ExecutorResult;
 use garcon_js::{Number, json::Opaque};
 use indexmap::IndexMap;
 use serde_json::{Value, json};

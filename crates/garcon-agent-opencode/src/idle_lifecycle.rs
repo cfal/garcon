@@ -8,8 +8,11 @@ use garcon_agents_common::shared::idle_session_purger::{
     DEFAULT_IDLE_SESSION_MAX_AGE_MS, DEFAULT_IDLE_SESSION_PURGE_INTERVAL_MS, IdleSessionPurger,
     purge_idle_sessions,
 };
-use garcon_base::panic_containment::{contain_sync, defer, test_fault};
-use garcon_interface::{host::AgentLogger, resources::ExecutorResult};
+use garcon_base::{
+    log::AgentLogger,
+    panic_containment::{contain_sync, defer, test_fault},
+};
+use garcon_interface::resources::ExecutorResult;
 use garcon_js::Clock;
 use serde_json::json;
 use tokio::{

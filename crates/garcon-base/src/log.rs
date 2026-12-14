@@ -1,6 +1,6 @@
 use std::{fmt, rc::Rc};
 
-use garcon_interface::host::AgentLogger;
+pub use garcon_interface::host::AgentLogger;
 use garcon_js::json::Opaque;
 use indexmap::IndexMap;
 

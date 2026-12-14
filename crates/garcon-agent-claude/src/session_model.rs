@@ -2,9 +2,8 @@ use std::{cell::RefCell, rc::Rc};
 
 use futures::future::LocalBoxFuture;
 use garcon_agents_common::execution::admission::assert_execution_open;
-use garcon_interface::{
-    execution::AgentExecutionAdmission, host::AgentLogger, resources::ExecutorResult,
-};
+use garcon_base::log::AgentLogger;
+use garcon_interface::{execution::AgentExecutionAdmission, resources::ExecutorResult};
 use garcon_js::json::Opaque;
 use indexmap::IndexMap;
 use serde_json::{Value, json};

@@ -1,9 +1,12 @@
 use std::{cell::RefCell, collections::HashSet, ffi::OsString, rc::Rc, time::Duration};
 
 use futures::future::{FutureExt, LocalBoxFuture, Shared};
-use garcon_base::panic_containment::{contain_future, defer, test_fault};
+use garcon_base::{
+    log::AgentLogger,
+    panic_containment::{contain_future, defer, test_fault},
+};
 use garcon_contract::slash_commands::{SlashCommand, SlashCommandSource};
-use garcon_interface::{host::AgentLogger, resources::ExecutorResult};
+use garcon_interface::resources::ExecutorResult;
 use garcon_js::{Clock, SystemClock, collation::Collation, json::Opaque};
 use indexmap::IndexMap;
 use serde_json::{Value, json};

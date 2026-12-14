@@ -9,7 +9,7 @@ use garcon_agents_common::cli_update::{
     installer_environment::{Environment, installer_environment},
     latest_version::channel_latest_version,
 };
-use garcon_interface::host::AgentLogger;
+use garcon_base::log::AgentLogger;
 use garcon_js::json::{Opaque, from_str};
 use regex::Regex;
 
