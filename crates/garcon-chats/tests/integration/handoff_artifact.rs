@@ -4,7 +4,10 @@ use std::{future::ready, path::Path, time::Duration};
 use garcon_chats::{
     handoff_artifact::HandoffRenderRequest, token_fitting::client::TokenFittingWorker,
 };
-use garcon_contract::chat_types::parse_chat_message;
+use garcon_contract::{
+    chat_handoff_artifact_contracts::ChatHandoffArtifactResponse, chat_id::ChatId,
+    chat_types::parse_chat_message, strict_json,
+};
 use garcon_ledger::{
     contracts::{LedgerRowData, LedgerRowDraft, transcript_view_id},
     store::{InitializeViewInput, TranscriptLedgerStore},
@@ -119,6 +122,14 @@ async fn render_in_local_set(root: &Path) -> Vec<Vec<u8>> {
         assert!(!artifact.document.contains("private-payload"));
         assert!(artifact.estimated_tokens <= artifact.usable_token_budget);
         outputs.push(serde_json::to_vec(&artifact).unwrap());
+        let response = artifact.into_response(ChatId::parse_str(CHAT).unwrap(), AT.into());
+        assert_eq!(
+            strict_json::decode::<ChatHandoffArtifactResponse>(
+                &garcon_js::json::to_value(&response).unwrap()
+            )
+            .unwrap(),
+            response
+        );
     }
     drop(store_pin);
     store.close_for_test().await.unwrap();
