@@ -1,3 +1,4 @@
+use serde::{Deserialize, de::IgnoredAny};
 use serde_json::Value;
 
 use crate::{ticket_records::*, ticket_validation::*, tickets::*};
@@ -85,24 +86,55 @@ pub fn parse_ticket_summary(value: &Value) -> Result<TicketSummary, TicketValida
     })
 }
 
-pub fn parse_ticket_page(value: &Value) -> Result<TicketPage, TicketValidationError> {
-    ticket_record(
-        value,
-        &["storeId", "collectionRevision", "items", "nextBeforeNumber"],
-    )?;
-    let entries = items(&value["items"], parse_ticket_summary, TICKET_LIMITS.page)?;
-    let next_before_number = cursor(value, "nextBeforeNumber")?;
-    if entries.windows(2).any(|w| w[1].number >= w[0].number)
-        || next_before_number.is_some()
-            && next_before_number != entries.last().map(|entry| entry.number)
-    {
-        return ticket_invalid("Invalid ticket page ordering or continuation.");
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct TicketPageHeader {
+    store_id: String,
+    collection_revision: f64,
+    #[serde(rename = "items")]
+    _items: IgnoredAny,
+    #[serde(deserialize_with = "Deserialize::deserialize")]
+    next_before_number: Option<f64>,
+}
+
+impl TicketPage {
+    pub fn decode(value: &Value) -> Result<Self, TicketValidationError> {
+        let header: TicketPageHeader = crate::strict_json::decode(value)
+            .map_err(|error| TicketValidationError::new(error.to_string()))?;
+        let entries = items(&value["items"], parse_ticket_summary, TICKET_LIMITS.page)?;
+        let next_before_number = header
+            .next_before_number
+            .map(|number| {
+                validate_integer(Some(number), "continuation", 1.0, MAX_SAFE_TICKET_INTEGER)
+            })
+            .transpose()?
+            .map(|number| number as u64);
+        if entries.windows(2).any(|w| w[1].number >= w[0].number)
+            || next_before_number.is_some()
+                && next_before_number != entries.last().map(|entry| entry.number)
+        {
+            return ticket_invalid("Invalid ticket page ordering or continuation.");
+        }
+        validate_uuid(Some(&header.store_id), "storeId")?;
+        let collection_revision = validate_integer(
+            Some(header.collection_revision),
+            "collectionRevision",
+            0.0,
+            MAX_SAFE_TICKET_INTEGER,
+        )?;
+        Ok(Self {
+            version: TicketCollectionVersion {
+                store_id: header.store_id,
+                collection_revision: collection_revision as u64,
+            },
+            items: entries,
+            next_before_number,
+        })
     }
-    Ok(TicketPage {
-        version: version(value)?,
-        items: entries,
-        next_before_number,
-    })
+}
+
+pub fn parse_ticket_page(value: &Value) -> Result<TicketPage, TicketValidationError> {
+    TicketPage::decode(value)
 }
 
 pub fn parse_ticket_comment_view(
@@ -264,4 +296,86 @@ pub fn parse_ticket_project_default(
     value: &Value,
 ) -> Result<TicketProjectDefault, TicketValidationError> {
     crate::strict_json::decode(value).map_err(|error| TicketValidationError::new(error.to_string()))
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::{Value, json};
+
+    use super::*;
+
+    fn summary(number: u64) -> Value {
+        json!({
+            "id": format!("G-{number}"), "number": number, "revision": 1,
+            "title": "Synthetic", "project": "Synthetic project", "status": "open",
+            "resolution": null, "priority": 2, "labels": [], "assignee": null, "parentId": null,
+            "createdAt": "2026-01-01T00:00:00.000Z", "updatedAt": "2026-01-01T00:00:00.000Z",
+            "createdBy": {"kind":"user", "username":"local", "principalMode":"local", "declaredChatId":null},
+            "blockedByCount": 0, "commentCount": 1
+        })
+    }
+
+    #[test]
+    fn ticket_page_requires_a_closed_header_and_a_present_nullable_cursor() {
+        let page = json!({
+            "storeId": "11111111-1111-4111-8111-111111111111",
+            "collectionRevision": 0.0, "items": [], "nextBeforeNumber": null,
+        });
+        let empty = TicketPage::decode(&page).unwrap();
+        assert_eq!(empty.version.collection_revision, 0);
+        assert!(empty.next_before_number.is_none());
+        for field in ["storeId", "collectionRevision", "items", "nextBeforeNumber"] {
+            let mut missing = page.clone();
+            missing.as_object_mut().unwrap().shift_remove(field);
+            assert!(TicketPage::decode(&missing).is_err(), "missing {field}");
+        }
+        for (field, value) in [
+            ("extra", json!(true)),
+            ("storeId", json!("not-a-store")),
+            ("collectionRevision", json!(-1)),
+            ("collectionRevision", json!(0.5)),
+            ("collectionRevision", json!(9_007_199_254_740_992_u64)),
+            ("items", json!({})),
+            ("nextBeforeNumber", json!(1)),
+        ] {
+            let mut invalid = page.clone();
+            invalid[field] = value;
+            assert!(TicketPage::decode(&invalid).is_err(), "invalid {field}");
+        }
+    }
+
+    #[test]
+    fn ticket_page_bounds_descending_summaries_and_pins_the_last_number() {
+        let page = json!({
+            "storeId": "11111111-1111-4111-8111-111111111111",
+            "collectionRevision": 9_007_199_254_740_991_u64,
+            "items": [summary(3),summary(1)], "nextBeforeNumber": 1.0,
+        });
+        let parsed = TicketPage::decode(&page).unwrap();
+        assert_eq!(parsed.next_before_number, Some(1));
+        assert_eq!(parsed.items[0].id, "G-3");
+        assert_eq!(
+            TicketPage::decode(&serde_json::to_value(&parsed).unwrap()).unwrap(),
+            parsed
+        );
+        for cursor in [json!(3), json!(0), json!(1.5), json!("1")] {
+            let mut invalid = page.clone();
+            invalid["nextBeforeNumber"] = cursor;
+            assert!(TicketPage::decode(&invalid).is_err(), "wrong cursor");
+        }
+        let mut last = page;
+        last["nextBeforeNumber"] = Value::Null;
+        assert!(TicketPage::decode(&last).is_ok());
+        for number in [3, 4] {
+            last["items"][1] = summary(number);
+            assert!(TicketPage::decode(&last).is_err(), "order {number}");
+        }
+        last["items"] = Value::Array((1..=TICKET_LIMITS.page as u64).rev().map(summary).collect());
+        assert!(TicketPage::decode(&last).is_ok());
+        last["items"]
+            .as_array_mut()
+            .unwrap()
+            .insert(0, summary(TICKET_LIMITS.page as u64 + 1));
+        assert!(TicketPage::decode(&last).is_err(), "oversized page");
+    }
 }
