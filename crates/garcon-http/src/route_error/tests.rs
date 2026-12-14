@@ -235,6 +235,37 @@ fn reported_errors_answer_through_the_unknown_error_policy() {
 }
 
 #[test]
+fn a_shared_report_answers_as_the_unknown_error_policy_does_for_the_error_it_shares() {
+    let shared: [Box<dyn Error>; 4] = [
+        Box::new(AgentCallError::with_code(
+            AgentDeliveryOutcome::NotDispatched,
+            "Synthetic busy executor",
+            AgentIntegrationErrorCode::EXECUTOR_BUSY,
+        )),
+        Box::new(AgentCallError::with_code(
+            AgentDeliveryOutcome::Unknown,
+            "Synthetic lost reply",
+            AgentIntegrationErrorCode::OUTCOME_UNKNOWN,
+        )),
+        Box::new(DomainError::new(
+            ErrorCode::EXECUTOR_UNAVAILABLE,
+            "Synthetic executor offline",
+            503,
+            false,
+        )),
+        Box::new(LoggedRouteFailure),
+    ];
+    for error in shared {
+        let error = Rc::new(error);
+        let direct = unknown_error_response(error.as_ref().as_ref()).unwrap();
+        let response = RouteError::reported_shared(error).into_response().unwrap();
+        assert_eq!(response.status(), direct.status());
+        assert_eq!(response.headers(), direct.headers());
+        assert_eq!(response.body(), direct.body());
+    }
+}
+
+#[test]
 fn reported_errors_with_a_status_answer_as_the_unknown_error_policy_does_with_that_status() {
     const SECRET: &str = "secret-token-5b1e could not be read";
     type Case = (
