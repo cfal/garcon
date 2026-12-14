@@ -396,35 +396,37 @@ async fn resolve_plan(
     request: &LaunchRequest<'_>,
 ) -> Result<LaunchPlan, DomainError> {
     let generation = context.generation();
-    let literals = shell_executors(request.program, request.target)
+    let mut lookups = request.lookups();
+    let literals = lookups
+        .shell_executors
         .into_iter()
         .map(|executor_id| {
             let literal = context.literal_agent(&executor_id);
             (executor_id, literal)
         })
         .collect::<BTreeMap<_, _>>();
-    let literal_targets = literals.iter().filter_map(|(executor_id, literal)| {
-        Some((executor_id.clone(), literal.as_ref().ok()?.agent_id.clone()))
-    });
-    let agents = agent_targets(request.program, request.target);
-    let literal_commands = agents
+    let literal_commands = lookups
+        .agents
         .iter()
         .filter_map(|(executor_id, agent_id)| {
             let commands = context.literal_commands(executor_id, agent_id)?;
             Some(((executor_id.clone(), agent_id.clone()), commands))
         })
         .collect::<BTreeMap<_, _>>();
+    for (executor_id, literal) in &literals {
+        if let Ok(agent) = literal {
+            lookups
+                .agents
+                .insert((executor_id.clone(), agent.agent_id.clone()));
+        }
+    }
     let mut catalogs = BTreeMap::new();
-    for pair in agents
-        .into_iter()
-        .chain(literal_targets)
-        .collect::<BTreeSet<_>>()
-    {
+    for pair in lookups.agents {
         if let Some(catalog) = context.catalog(&pair.0, &pair.1).await {
             catalogs.insert(pair, catalog);
         }
     }
-    let project_keys = resolve_project_keys(context, request.program, request.target).await;
+    let project_keys = resolve_project_keys(context, lookups.folders).await;
     if generation != context.generation() {
         return Err(preview_changed());
     }
@@ -563,13 +565,15 @@ pub(super) fn script_target<'a>(
     action: &'a WorkflowAction,
     target: &'a WorkflowTarget,
 ) -> Option<&'a str> {
-    needs_script(action).then(|| {
-        action
-            .settings
-            .executor_id
-            .as_deref()
-            .unwrap_or(&target.executor_id)
-    })
+    needs_script(action).then(|| requested_executor(action, target))
+}
+
+fn requested_executor<'a>(action: &'a WorkflowAction, target: &'a WorkflowTarget) -> &'a str {
+    action
+        .settings
+        .executor_id
+        .as_deref()
+        .unwrap_or(&target.executor_id)
 }
 
 fn needs_script(action: &WorkflowAction) -> bool {
@@ -582,6 +586,7 @@ fn needs_script(action: &WorkflowAction) -> bool {
                 profile.mode() != garcon_contract::script_permissions::ScriptPermissionMode::Off
             })
 }
+
 pub(crate) struct WorkspaceLaunchAdmission {
     pub(crate) launch: Rc<dyn LaunchContext>,
 }
@@ -694,28 +699,8 @@ struct ResolvedProjectKeys {
 
 async fn resolve_project_keys(
     context: &dyn LaunchContext,
-    program: &WorkflowProgram,
-    target: &WorkflowTarget,
+    folders: BTreeSet<(String, String)>,
 ) -> ResolvedProjectKeys {
-    let folders = program
-        .actions
-        .iter()
-        .filter(|action| action.kind != WorkflowActionKind::UserDecision)
-        .map(|action| {
-            (
-                action
-                    .settings
-                    .executor_id
-                    .clone()
-                    .unwrap_or_else(|| target.executor_id.clone()),
-                action
-                    .settings
-                    .project_path
-                    .clone()
-                    .unwrap_or_else(|| target.project_path.clone()),
-            )
-        })
-        .collect::<BTreeSet<_>>();
     if folders.len() > MAX_PROJECT_LOOKUPS {
         return ResolvedProjectKeys {
             executor_unavailable: false,
@@ -771,41 +756,39 @@ fn error_diagnostic(code: &str, message: String) -> WorkflowDiagnostic {
     }
 }
 
-fn shell_executors(program: &WorkflowProgram, target: &WorkflowTarget) -> BTreeSet<String> {
-    program
-        .actions
-        .iter()
-        .filter(|action| action.kind == WorkflowActionKind::Shell)
-        .map(|action| {
-            action
-                .settings
-                .executor_id
-                .clone()
-                .unwrap_or_else(|| target.executor_id.clone())
-        })
-        .collect()
+#[derive(Default)]
+struct LaunchLookups {
+    folders: BTreeSet<(String, String)>,
+    agents: BTreeSet<(String, String)>,
+    shell_executors: BTreeSet<String>,
 }
 
-fn agent_targets(program: &WorkflowProgram, target: &WorkflowTarget) -> BTreeSet<(String, String)> {
-    program
-        .actions
-        .iter()
-        .filter(|action| action.kind == WorkflowActionKind::Agent)
-        .map(|action| {
-            (
-                action
-                    .settings
-                    .executor_id
-                    .clone()
-                    .unwrap_or_else(|| target.executor_id.clone()),
-                action
-                    .settings
-                    .agent_id
-                    .clone()
-                    .unwrap_or_else(|| target.agent_id.clone()),
-            )
-        })
-        .collect()
+impl LaunchRequest<'_> {
+    fn lookups(&self) -> LaunchLookups {
+        let mut lookups = LaunchLookups::default();
+        for action in &self.program.actions {
+            let executor = requested_executor(action, self.target);
+            let settings = &action.settings;
+            match action.kind {
+                WorkflowActionKind::UserDecision => continue,
+                WorkflowActionKind::Shell => {
+                    lookups.shell_executors.insert(executor.to_owned());
+                }
+                WorkflowActionKind::Agent => {
+                    let agent = settings.agent_id.as_ref().unwrap_or(&self.target.agent_id);
+                    lookups.agents.insert((executor.to_owned(), agent.clone()));
+                }
+            }
+            let folder = settings
+                .project_path
+                .as_ref()
+                .unwrap_or(&self.target.project_path);
+            lookups
+                .folders
+                .insert((executor.to_owned(), folder.clone()));
+        }
+        lookups
+    }
 }
 
 #[derive(Serialize)]
