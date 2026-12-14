@@ -2,7 +2,7 @@ use std::cell::Cell;
 
 use garcon_base::reference_retention::ReferenceLease;
 use garcon_chats::store::ChatRegistryOptions;
-use http::{Request, Response};
+use http::{HeaderMap, Request, Response, header::CONTENT_TYPE};
 use serde_json::{Value, json};
 use tokio::task::LocalSet;
 use url::Url;
@@ -10,7 +10,7 @@ use url::Url;
 use crate::{
     http_route::invoke_raw_route,
     http_route_types::{HttpRouteContext, RouteBody, WorkspaceWriteFence},
-    listener::RequestBody,
+    listener::{RequestBody, panic_child},
 };
 
 use super::*;
@@ -98,13 +98,22 @@ impl Fixture {
     }
 
     async fn invoke(&self, body: RequestBody, writes: WorkspaceWriteFence) -> (StatusCode, Value) {
-        let routes = create_chat_read_routes(&self.registry, self.clock.clone());
+        decode(self.reply(self.clock.clone(), body, writes).await)
+    }
+
+    async fn reply(
+        &self,
+        clock: Rc<dyn Clock>,
+        body: RequestBody,
+        writes: WorkspaceWriteFence,
+    ) -> Response<RouteBody> {
+        let routes = create_chat_read_routes(&self.registry, clock);
         let url = Url::parse(&format!("http://localhost{PATH}")).unwrap();
         let req = Request::post(url.as_str())
             .header(http::header::CONTENT_TYPE, "application/json")
             .body(body)
             .unwrap();
-        let response = invoke_raw_route(
+        invoke_raw_route(
             &routes[PATH][&Method::POST],
             req,
             url,
@@ -112,8 +121,7 @@ impl Fixture {
                 .with_workspace_writes(Some(writes)),
         )
         .await
-        .unwrap();
-        decode(response)
+        .unwrap()
     }
 
     async fn assert_unchanged(&self) {
@@ -382,4 +390,127 @@ async fn shutdown_after_body_read_begins_precedes_shape_validation_but_not_json_
             f.assert_unchanged().await;
         })
         .await;
+}
+
+struct OutOfRangeClock;
+
+impl Clock for OutOfRangeClock {
+    fn now_ms(&self) -> i64 {
+        i64::MAX
+    }
+}
+
+const INTERNAL: &str = r#"{"success":false,"error":"Internal server error","errorCode":"INTERNAL_ERROR","retryable":true}"#;
+
+async fn failure_reply(
+    f: &Fixture,
+    clock: Rc<dyn Clock>,
+    body: Value,
+    writes: WorkspaceWriteFence,
+) -> (StatusCode, HeaderMap, String) {
+    let body = RequestBody::buffered(
+        serde_json::to_vec(&body).unwrap().into(),
+        Default::default(),
+    );
+    let response = f.reply(clock, body, writes).await;
+    let RouteBody::Buffered(Some(bytes)) = response.body() else {
+        panic!("expected JSON");
+    };
+    (
+        response.status(),
+        response.headers().clone(),
+        String::from_utf8(bytes.to_vec()).unwrap(),
+    )
+}
+
+async fn read_failures(f: &Fixture) -> Vec<(StatusCode, HeaderMap, String)> {
+    let closed = WorkspaceWriteFence::default();
+    closed.close();
+    vec![
+        failure_reply(
+            f,
+            f.clock.clone(),
+            Value::Null,
+            WorkspaceWriteFence::default(),
+        )
+        .await,
+        failure_reply(
+            f,
+            f.clock.clone(),
+            json!({"entries":[null]}),
+            WorkspaceWriteFence::default(),
+        )
+        .await,
+        failure_reply(
+            f,
+            Rc::new(OutOfRangeClock),
+            json!({"entries":[{"chatId":A}]}),
+            WorkspaceWriteFence::default(),
+        )
+        .await,
+        failure_reply(
+            f,
+            f.clock.clone(),
+            json!({"entries":[{"chatId":A}]}),
+            closed,
+        )
+        .await,
+    ]
+}
+
+#[tokio::test]
+async fn read_failures_keep_their_reply_bytes_status_and_headers() {
+    LocalSet::new()
+        .run_until(async {
+            let f = Fixture::new(None).await;
+            let expected = [
+                (
+                    StatusCode::BAD_REQUEST,
+                    r#"{"success":false,"error":"Request body must not be null","errorCode":"VALIDATION_FAILED","retryable":false}"#,
+                ),
+                (StatusCode::INTERNAL_SERVER_ERROR, INTERNAL),
+                (StatusCode::INTERNAL_SERVER_ERROR, INTERNAL),
+                (
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    r#"{"success":false,"error":"The server is shutting down","errorCode":"SERVER_SHUTTING_DOWN","retryable":true}"#,
+                ),
+            ];
+            let replies = read_failures(&f).await;
+            assert_eq!(replies.len(), expected.len());
+            for ((status, headers, body), (expected_status, expected_body)) in
+                replies.into_iter().zip(expected)
+            {
+                assert_eq!(status, expected_status, "{body}");
+                assert_eq!(headers.len(), 1, "{headers:?}");
+                assert_eq!(headers[CONTENT_TYPE], "application/json;charset=utf-8");
+                assert_eq!(body, expected_body);
+            }
+            f.assert_unchanged().await;
+        })
+        .await;
+}
+
+#[test]
+fn read_failures_report_only_the_unexpected_one() {
+    if let Some(stderr) = panic_child::stderr_of(
+        "routes::chat_read::tests::read_failures_report_only_the_unexpected_one",
+    ) {
+        assert_eq!(
+            stderr
+                .matches("[http:error] Unhandled route error: Invalid Date")
+                .count(),
+            1,
+            "{stderr}"
+        );
+        assert_eq!(
+            stderr.matches("Unhandled route error").count(),
+            1,
+            "{stderr}"
+        );
+        return;
+    }
+    panic_child::run_local(async {
+        let f = Fixture::new(None).await;
+        read_failures(&f).await;
+    });
 }
