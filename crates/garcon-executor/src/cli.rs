@@ -38,7 +38,7 @@ Options:
   --tls-private-key <path>     Listener PEM private key; requires --tls-cert.
   --no-tls                    Explicitly use WS, including behind a TLS proxy.
   --allow-unverified-tls       Skip certificate verification when dialing WSS.
-  --help                      Show this help.
+  --help, -h                   Show this help.
 
 GARCON_CONTROLLER_URL contains the full controller URL, including its Noise secret.
 Its credential is consumed before runtime startup; PTY children receive an empty variable.
