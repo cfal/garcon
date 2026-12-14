@@ -23,7 +23,6 @@ use garcon_contract::{
     workspace_reads::{CHAT_SEARCH_PAGE_PATH, SearchTranscriptsRequest},
 };
 use garcon_interface::{domain_error::DomainError, resources::ExecutorResult};
-use garcon_js::{is_safe_integer, json::as_number};
 use garcon_link::cli_protocol::{CLI_ENVELOPE_BYTES, CLI_REPLY_BYTES};
 use http::{Method, StatusCode};
 use serde_json::Value;

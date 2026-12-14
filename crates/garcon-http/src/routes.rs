@@ -61,8 +61,9 @@ mod workspace_reads;
 
 use std::{error::Error, rc::Rc};
 
-use garcon_base::{domain_error::DomainError, http_body::MalformedJsonError};
+use garcon_base::http_body::MalformedJsonError;
 use garcon_contract::error_codes::ErrorCode;
+use garcon_interface::domain_error::DomainError;
 
 use super::compose_routes::{DuplicateRoute, RouteMap, compose_routes};
 use super::http_route_types::{Route, RouteResult};
