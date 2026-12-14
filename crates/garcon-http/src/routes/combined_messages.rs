@@ -9,7 +9,7 @@ use garcon_chats::{
 use garcon_contract::{
     chat_view::{ChatHistoryState, ResendCandidate},
     error_codes::ErrorCode,
-    transcript_anchor_page::{TranscriptAnchorDirection, parse_transcript_anchor_request},
+    transcript_anchor_page::{TranscriptAnchorDirection, TranscriptAnchorRequest},
 };
 use garcon_ledger::{errors::LedgerError, view_reader::TranscriptAnchorRead};
 use http::{Method, StatusCode};
@@ -20,7 +20,7 @@ use crate::{
     compose_routes::RouteMap,
     http_route::response,
     http_route_types::{Route, RouteResult},
-    json_route::read_json_body,
+    json_route::read_json_request,
     listener::HttpRequest,
     route_error::RouteError,
 };
@@ -55,19 +55,8 @@ pub fn create_combined_message_routes(deps: &Rc<CombinedMessageRoutes>) -> Route
 
 async fn combined_messages(deps: &CombinedMessageRoutes, request: HttpRequest) -> RouteResult {
     let signal = request.body().cancellation().clone();
-    let body = read_json_body(request).await?;
-    let input = match parse_transcript_anchor_request(&body) {
-        Ok(input) => input,
-        Err(error) => {
-            return RouteError::envelope(
-                StatusCode::BAD_REQUEST,
-                ErrorCode::VALIDATION_FAILED.as_str(),
-                error.to_string(),
-                false,
-            )
-            .into_response();
-        }
-    };
+    let input: TranscriptAnchorRequest =
+        read_json_request(request, ErrorCode::VALIDATION_FAILED.as_str()).await?;
     let chat_id = &input.chat_id;
     let missing = || {
         Ok(json_error(

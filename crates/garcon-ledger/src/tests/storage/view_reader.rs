@@ -26,8 +26,11 @@ use garcon_base::{
     http_error::json_error_from_unknown,
 };
 use garcon_contract::{
-    chat_view::ChatHistoryState, error_codes::ErrorCode,
-    ticket_source_navigation::TicketSourceResolution, tickets::TicketSource,
+    chat_view::ChatHistoryState,
+    error_codes::ErrorCode,
+    ticket_source_navigation::TicketSourceResolution,
+    tickets::TicketSource,
+    transcript_anchor_page::{TranscriptAnchorDirection, TranscriptAnchorRequest},
 };
 use garcon_js::Number;
 use rusqlite::Connection;
@@ -279,14 +282,11 @@ async fn anchor_rejects_either_a_cursor_or_watermark_ahead_of_the_view() {
             let _pin =
                 initialize(&store, CHAT_ID, VIEW, &[notice("first"), notice("second")]).await;
             let reader = reader(&store);
-            let request = |cursor, watermark| {
-                let mut request = anchor_request();
-                request["transcriptViewId"] = json!(VIEW);
-                request["cursorOrdinal"] = json!(cursor);
-                if let Some(watermark) = watermark {
-                    request["watermarkOrdinal"] = json!(watermark);
-                }
-                request
+            let request = |cursor, watermark| TranscriptAnchorRequest {
+                transcript_view_id: Some(VIEW.into()),
+                cursor_ordinal: Some(cursor),
+                watermark_ordinal: watermark,
+                ..anchor_request()
             };
             for input in [request(4, None), request(1, Some(3))] {
                 let error = reader.anchor_page(&input, None).await.unwrap_err();
@@ -386,8 +386,16 @@ async fn native_read(root: &Path) -> String {
     .unwrap()
 }
 
-fn anchor_request() -> serde_json::Value {
-    json!({ "chatId": CHAT_ID, "direction": "backward", "anchorsRemaining": 1 })
+fn anchor_request() -> TranscriptAnchorRequest {
+    TranscriptAnchorRequest {
+        chat_id: CHAT_ID.into(),
+        direction: TranscriptAnchorDirection::Backward,
+        anchors_remaining: 1,
+        transcript_view_id: None,
+        cursor_ordinal: None,
+        watermark_ordinal: None,
+        purpose: None,
+    }
 }
 
 #[tokio::test]
@@ -580,18 +588,13 @@ async fn rejects_excess_captures_before_adoption_and_releases_admission_when_a_c
 }
 
 #[tokio::test]
-async fn anchor_validation_and_shutdown_do_not_adopt_a_view() {
+async fn anchor_shutdown_and_cancellation_do_not_adopt_a_view() {
     tokio::task::LocalSet::new()
         .run_until(async {
             let root = tempfile::tempdir().unwrap();
             let store = store(root.path());
             let reader = reader(&store);
             reader.close();
-            let error = reader.anchor_page(&json!({}), None).await.unwrap_err();
-            assert_eq!(
-                as_domain_error(error.as_ref()).unwrap().code,
-                ErrorCode::VALIDATION_FAILED
-            );
             let error = reader
                 .anchor_page(&anchor_request(), None)
                 .await

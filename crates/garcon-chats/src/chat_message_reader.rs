@@ -85,8 +85,7 @@ impl TranscriptAnchorPageReader for TranscriptViewReader {
         request: &TranscriptAnchorRequest,
         signal: &CancellationToken,
     ) -> ExecutorResult<TranscriptAnchorRead> {
-        let request = serde_json::to_value(request)?;
-        self.anchor_page(&request, Some(TranscriptReadSignal::new(signal)))
+        self.anchor_page(request, Some(TranscriptReadSignal::new(signal)))
             .await
     }
 }
