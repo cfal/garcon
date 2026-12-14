@@ -388,3 +388,35 @@ async fn a_search_timeout_is_warned_about_once_and_cancelled_searches_are_not() 
         assert!(reply["body"].is_null(), "{reply}");
     }
 }
+
+#[test]
+fn navigation_requires_nonempty_ids_and_a_positive_safe_ordinal() {
+    let valid = json!({"chatId":" a ", "transcriptViewId":" ", "ordinal":1.0, "extra":true});
+    let request = parse_search_navigate_request(&valid).unwrap();
+    assert_eq!(request.chat_id, " a ");
+    assert_eq!(request.transcript_view_id, " ");
+    assert_eq!(request.ordinal, 1);
+    let mut maximum = valid.clone();
+    maximum["ordinal"] = json!(9_007_199_254_740_991_u64);
+    assert_eq!(
+        parse_search_navigate_request(&maximum).unwrap().ordinal,
+        9_007_199_254_740_991
+    );
+    for (field, value) in [
+        ("chatId", json!("")),
+        ("transcriptViewId", json!("")),
+        ("ordinal", json!(0)),
+        ("ordinal", json!(-1)),
+        ("ordinal", json!(1.5)),
+        ("ordinal", json!("1")),
+        ("ordinal", json!(9_007_199_254_740_992_u64)),
+    ] {
+        let mut body = valid.clone();
+        body[field] = value;
+        let error = parse_search_navigate_request(&body).unwrap_err();
+        assert_eq!(error.status, 400);
+        assert_eq!(error.code, ErrorCode::VALIDATION_FAILED);
+        assert_eq!(error.message, "Invalid search navigation request");
+        assert!(!error.retryable);
+    }
+}
