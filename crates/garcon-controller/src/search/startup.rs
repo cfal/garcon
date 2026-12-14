@@ -214,7 +214,7 @@ pub(super) fn observe_search_source_availability(
         let (Some(index), Some(registry)) = (index.upgrade(), registry.upgrade()) else {
             return;
         };
-        for (id, session) in registry.list_all_chats() {
+        for (id, session) in registry.snapshot().iter() {
             if effective_executor_id(session.executor_id.as_deref()) == executor_id {
                 index.schedule_source_available(id.to_string());
             }

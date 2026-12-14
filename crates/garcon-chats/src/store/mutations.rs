@@ -23,8 +23,8 @@ use serde_json::Value;
 use uuid::Uuid;
 
 use super::{
-    ChatRegistry, ChatRegistrySnapshot, ChatRemovalReason, IdLookup, PreparedRemoval,
-    RegistryError, RegistryEvent, State, provider_ids,
+    ChatRegistry, ChatRegistrySnapshot, ChatRemovalReason, PreparedRemoval, RegistryError,
+    RegistryEvent, State, provider_ids,
 };
 use crate::{
     ShutdownFlushPhase, ShutdownFlushProgress,
@@ -454,8 +454,7 @@ impl ChatRegistry {
         entry.last_read_at = OptionalNullable::ABSENT;
         {
             let mut state = self.state.borrow_mut();
-            state
-                .snapshot
+            Rc::make_mut(&mut state.snapshot)
                 .sessions
                 .insert(id.clone(), StoredEntry::added(entry));
             state.changed(id.clone());
@@ -498,7 +497,7 @@ impl ChatRegistry {
 
     fn removal_target(&self, chat_id: &str) -> Option<(ChatId, Rc<()>)> {
         let state = self.state.borrow();
-        let (id, stored) = state.snapshot.sessions.get_key_value(&IdLookup(chat_id))?;
+        let (id, stored) = state.snapshot.sessions.get_key_value(chat_id)?;
         Some((id.clone(), stored.incarnation.clone()))
     }
 
@@ -510,10 +509,9 @@ impl ChatRegistry {
     ) -> Result<bool, RegistryError> {
         self.persistence.check()?;
         let mut state = self.state.borrow_mut();
-        let Some((id, stored)) = state
-            .snapshot
+        let Some((id, stored)) = Rc::make_mut(&mut state.snapshot)
             .sessions
-            .shift_remove_entry(&IdLookup(chat_id))
+            .shift_remove_entry(chat_id)
         else {
             return Ok(false);
         };
@@ -684,7 +682,7 @@ impl ChatRegistry {
 
     pub fn chat_mutation_durability(&self, id: &str) -> ChatMutationDurability {
         let state = self.state.borrow();
-        let Some((id, _)) = state.snapshot.sessions.get_key_value(&IdLookup(id)) else {
+        let Some((id, _)) = state.snapshot.sessions.get_key_value(id) else {
             return ChatMutationDurability::Unavailable;
         };
         if state.unknown.contains(id) {
@@ -721,7 +719,7 @@ impl ChatRegistry {
             .borrow()
             .snapshot
             .sessions
-            .get_key_value(&IdLookup(id))
+            .get_key_value(id)
             .map(|(id, entry)| (id.clone(), entry.clone()));
         let Some((id, old)) = current else {
             return Ok(None);
@@ -749,7 +747,9 @@ impl ChatRegistry {
         };
         let mut state = self.state.borrow_mut();
         state.ownership_revision += u64::from(!Rc::ptr_eq(&old.ownership, &candidate.ownership));
-        state.snapshot.sessions.insert(id.clone(), candidate);
+        Rc::make_mut(&mut state.snapshot)
+            .sessions
+            .insert(id.clone(), candidate);
         let revision = state.changed(id);
         Ok(Some(LiveUpdate {
             entry: resolved,
@@ -844,7 +844,9 @@ impl ChatRegistry {
                     previous.ownership = Rc::new(());
                     state.ownership_revision += 1;
                 }
-                state.snapshot.sessions.insert(entry.id.clone(), previous);
+                Rc::make_mut(&mut state.snapshot)
+                    .sessions
+                    .insert(entry.id.clone(), previous);
                 state.changed(entry.id.clone());
                 drop(state);
                 self.schedule_save();
@@ -1064,7 +1066,7 @@ impl ChatRegistry {
     ) -> Result<Option<(PhasedChatUpdate, Vec<RegistryEvent>)>, RegistryError> {
         let (id, candidate, candidate_snapshot, base, changed) = {
             let state = self.state.borrow();
-            let Some((id, existing)) = state.snapshot.sessions.get_key_value(&IdLookup(id)) else {
+            let Some((id, existing)) = state.snapshot.sessions.get_key_value(id) else {
                 return Ok(None);
             };
             if state.unknown.contains(id) {
@@ -1103,7 +1105,7 @@ impl ChatRegistry {
                     Vec::new(),
                 )));
             }
-            let mut snapshot = state.snapshot.clone();
+            let mut snapshot = (*state.snapshot).clone();
             snapshot.sessions.insert(id.clone(), candidate);
             (id.clone(), entry, snapshot, state.revision, changed)
         };
@@ -1112,7 +1114,7 @@ impl ChatRegistry {
             Err(RegistryError::Write(error)) if error.renamed => {
                 let mut state = self.state.borrow_mut();
                 if state.unknown.insert(id.clone()) {
-                    if let Some(current) = state.snapshot.sessions.get_mut(&id) {
+                    if let Some(current) = Rc::make_mut(&mut state.snapshot).sessions.get_mut(&id) {
                         current.ownership = Rc::new(());
                     }
                     state.ownership_revision += 1;
@@ -1123,7 +1125,7 @@ impl ChatRegistry {
         };
         let events = {
             let mut state = self.state.borrow_mut();
-            let Some(current) = state.snapshot.sessions.get_mut(&id) else {
+            let Some(current) = Rc::make_mut(&mut state.snapshot).sessions.get_mut(&id) else {
                 return Ok(None);
             };
             if (update.project_path.is_some() || update.script_policy.is_some())

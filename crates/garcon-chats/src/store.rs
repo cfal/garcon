@@ -33,7 +33,6 @@ use garcon_contract::{
     ws_events::ChatProjectPathUpdatedPayload,
 };
 use garcon_js::OptionalNullable;
-use indexmap::IndexMap;
 use tokio::sync::Mutex;
 
 use crate::{
@@ -241,7 +240,7 @@ pub struct ChatRegistry {
 }
 
 struct State {
-    snapshot: ChatRegistrySnapshot,
+    snapshot: Rc<ChatRegistrySnapshot>,
     revision: u64,
     ownership_revision: u64,
     chat_revisions: HashMap<ChatId, u64>,
@@ -250,15 +249,6 @@ struct State {
     durable_providers: HashSet<String>,
     uncertain_providers: HashSet<String>,
     removed_executors: HashMap<String, (u64, ReferenceLease)>,
-}
-
-#[derive(Hash)]
-struct IdLookup<'a>(&'a str);
-
-impl indexmap::Equivalent<ChatId> for IdLookup<'_> {
-    fn equivalent(&self, key: &ChatId) -> bool {
-        self.0 == key.as_str()
-    }
 }
 
 impl ChatRegistry {
@@ -300,7 +290,7 @@ impl ChatRegistry {
             writes: DetachedWrites::new(),
             save_timer: DebouncedSave::default(),
             state: RefCell::new(State {
-                snapshot,
+                snapshot: Rc::new(snapshot),
                 revision: 0,
                 ownership_revision: 0,
                 chat_revisions: HashMap::new(),
@@ -321,14 +311,8 @@ impl ChatRegistry {
         self.loaded_from_disk
     }
 
-    pub fn list_all_chats(&self) -> IndexMap<ChatId, ChatRegistryEntry> {
-        self.state
-            .borrow()
-            .snapshot
-            .sessions
-            .iter()
-            .map(|(id, stored)| (id.clone(), stored.entry.clone()))
-            .collect()
+    pub fn snapshot(&self) -> Rc<ChatRegistrySnapshot> {
+        self.state.borrow().snapshot.clone()
     }
 
     pub fn list_chat_ids(&self) -> Vec<ChatId> {
@@ -347,7 +331,7 @@ impl ChatRegistry {
 
     pub fn chat_ownership(&self, chat_id: &str, executor_id: &str) -> Option<ChatOwnership> {
         let state = self.state.borrow();
-        let (id, stored) = state.snapshot.sessions.get_key_value(&IdLookup(chat_id))?;
+        let (id, stored) = state.snapshot.sessions.get_key_value(chat_id)?;
         if state.unknown.contains(id)
             || stored
                 .entry
@@ -362,11 +346,7 @@ impl ChatRegistry {
     }
 
     pub fn has_chat(&self, chat_id: &str) -> bool {
-        self.state
-            .borrow()
-            .snapshot
-            .sessions
-            .contains_key(&IdLookup(chat_id))
+        self.state.borrow().snapshot.sessions.contains_key(chat_id)
     }
 
     pub fn set_removal_preparer(&self, prepare: Rc<RemovalPreparer>) {
@@ -381,13 +361,13 @@ impl ChatRegistry {
             .borrow()
             .snapshot
             .sessions
-            .get(&IdLookup(chat_id))
+            .get(chat_id)
             .map(|stored| stored.entry.clone())
     }
 
     pub fn script_policy(&self, chat_id: &str) -> Option<ScriptChatAuthority> {
         let state = self.state.borrow();
-        let (id, stored) = state.snapshot.sessions.get_key_value(&IdLookup(chat_id))?;
+        let (id, stored) = state.snapshot.sessions.get_key_value(chat_id)?;
         if state.unknown.contains(id) {
             return None;
         }

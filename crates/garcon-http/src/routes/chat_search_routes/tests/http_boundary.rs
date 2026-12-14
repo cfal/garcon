@@ -779,3 +779,14 @@ async fn reports_unavailable_rebuild_infrastructure_without_invoking_maintenance
     }
     assert_eq!(index.rebuild_calls.get(), 0);
 }
+
+#[tokio::test]
+async fn explicit_chat_search_keeps_first_occurrence_order_and_skips_missing_chats() {
+    let index = ready();
+    let wire = Wire::new(Some(index.clone()), None).await;
+    let reply = wire
+        .search(json!({"query":"needle","chatIds":[B,"1783725900000777",B,A]}))
+        .await;
+    assert_eq!(reply.0, 200);
+    assert_eq!(index.calls.borrow()[0]["allowedChatIds"], json!([B, A]));
+}

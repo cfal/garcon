@@ -88,9 +88,11 @@ pub fn create_chat_list_routes(deps: &Rc<ChatListRoutes>) -> RouteMap<Route> {
 
 impl ChatListRoutes {
     fn list(&self) -> RouteResult {
-        let sessions = self.registry.list_all_chats();
+        let sessions = self.registry.snapshot();
         let order = ChatListMembershipSnapshot::capture(self.settings.as_ref());
-        let entries = self.projector.build_many_with_order(&sessions, &order)?;
+        let entries = self
+            .projector
+            .build_many_with_order(sessions.iter(), &order)?;
         let ChatListMembershipSnapshot {
             pinned,
             normal,

@@ -94,7 +94,7 @@ async fn simulation_through_the_composed_server_has_no_live_effect() {
                     .as_ref()
                     .unwrap()
                     .registry()
-                    .list_all_chats()
+                    .list_chat_ids()
                     .is_empty()
             );
             controller.shutdown().await.unwrap();

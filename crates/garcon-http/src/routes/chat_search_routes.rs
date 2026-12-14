@@ -16,7 +16,6 @@ use garcon_contract::chat_search::{
     TranscriptSearchRebuildResponse, TranscriptSearchStatusResponse, TranscriptSearchStatusV1,
 };
 use garcon_contract::{
-    chat_id::ChatId,
     chat_order_sort::{ChatOrderTimestamps, chat_activity_time_ms, chat_creation_time_ms},
     error_codes::ErrorCode,
     strict_json,
@@ -222,25 +221,20 @@ impl ChatSearchRouteDeps {
         sort: ChatSearchSort,
         signal: &CancellationToken,
     ) -> ExecutorResult<Vec<String>> {
-        let sessions = if let Some(requested) = requested {
-            let mut seen = HashSet::new();
-            requested
-                .iter()
-                .filter(|id| seen.insert(id.as_str()))
-                .filter_map(|id| {
-                    let session = self.registry.get_chat(id)?;
-                    ChatId::parse_str(id).ok().map(|id| (id, session))
-                })
-                .collect()
-        } else {
-            self.registry.list_all_chats()
-        };
+        let sessions = self.registry.snapshot();
         check_signal(signal)?;
-        let entries = self
-            .chat_list_projector
-            .build_many(&sessions)?
-            .into_values()
-            .map(|entry| entry.0);
+        let entries = if let Some(requested) = requested {
+            let mut seen = HashSet::new();
+            self.chat_list_projector.build_many(
+                requested
+                    .iter()
+                    .filter(|id| seen.insert(id.as_str()))
+                    .filter_map(|id| sessions.lookup(id)),
+            )?
+        } else {
+            self.chat_list_projector.build_many(sessions.iter())?
+        };
+        let entries = entries.into_values().map(|entry| entry.0);
         let time_for = match sort {
             ChatSearchSort::Relevance => {
                 return Ok(entries.map(|entry| entry.id.to_string()).collect());
