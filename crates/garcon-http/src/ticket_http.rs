@@ -3,12 +3,16 @@ use std::error::Error;
 use bytes::Bytes;
 use garcon_base::{
     errors::{abort_error, is_abort_error},
+    event_loop::microtask_hop,
     http_body::{MalformedJsonError, fetch_header_value, parse_request_json},
     log::{Logger, create_logger},
 };
 use garcon_contract::{error_codes::ErrorCode, tickets::TICKET_LIMITS};
 use garcon_interface::{domain_error::as_domain_error, ticket_error::TicketDomainError};
-use garcon_js::trim;
+use garcon_js::{
+    json::{MAX_JSON_DEPTH, drop_value},
+    trim,
+};
 use garcon_stores::tickets::errors::ticket_error;
 use http::{
     HeaderValue, StatusCode,
@@ -22,8 +26,10 @@ use serde_json::Value;
 use crate::{
     http_route::{lone_surrogate_refusal, response},
     http_route_types::{HttpRouteContext, RouteResponse, RouteResult, ServerPrincipal},
+    json_route::nests_deeper_than,
     listener::HttpRequest,
     route_error::{Envelope, RouteError},
+    route_request::{ForwardedCall, RawBody, RouteRequest},
 };
 
 pub(super) fn require_ticket_principal(
@@ -120,7 +126,36 @@ fn invalid_json() -> Box<dyn Error> {
     .into()
 }
 
-pub(super) async fn read_ticket_body(request: &mut HttpRequest) -> Result<Value, Box<dyn Error>> {
+pub(super) async fn read_ticket_body(request: &mut RouteRequest) -> Result<Value, Box<dyn Error>> {
+    match request.raw_body() {
+        RawBody::Http(request) => read_http_ticket_body(request).await,
+        RawBody::Forwarded(call) => read_forwarded_ticket_body(call).await,
+    }
+}
+
+async fn read_forwarded_ticket_body(call: &mut ForwardedCall) -> Result<Value, Box<dyn Error>> {
+    if call.signal.is_cancelled() {
+        return Err(abort_error());
+    }
+    microtask_hop().await;
+    if call.signal.is_cancelled() {
+        return Err(abort_error());
+    }
+    if call.body.is_null() {
+        return Err(invalid_json());
+    }
+    if garcon_js::json::to_vec(&call.body)?.len() > TICKET_LIMITS.request_bytes {
+        return Err(too_large());
+    }
+    let body = std::mem::take(&mut call.body).into_value();
+    if nests_deeper_than(&body, MAX_JSON_DEPTH) {
+        drop_value(body);
+        return Err(invalid_json());
+    }
+    Ok(body)
+}
+
+async fn read_http_ticket_body(request: &mut HttpRequest) -> Result<Value, Box<dyn Error>> {
     if fetch_header_value(request.headers(), &CONTENT_LENGTH)
         .and_then(|length| trim(&length).parse::<f64>().ok())
         .is_some_and(|length| length > TICKET_LIMITS.request_bytes as f64)
