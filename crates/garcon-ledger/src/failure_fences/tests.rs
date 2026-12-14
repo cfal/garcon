@@ -12,7 +12,7 @@ use crate::{
     directories::ensure_ledger_root_directory,
     errors::{BlockReadFailure, transcript_failure_metadata},
     sqlite_operations::{TransactionError, TransactionStep},
-    store::LedgerAdmissionError,
+    store::{LedgerAdmissionError, StoreClosed},
 };
 
 const CHAT: &str = "fenced";
@@ -325,7 +325,8 @@ fn erased(error: Box<dyn Error>) -> String {
 #[test]
 fn each_store_access_refusal_erases_to_the_box_the_fences_built() {
     let failure = SharedLedgerFailure::new(busy());
-    let cases: [Refusal; 5] = [
+    let cases: [Refusal; 7] = [
+        ("closed", StoreAccessError::Closed, StoreClosed.into()),
         (
             "admission",
             StoreAccessError::Admission(LedgerAdmissionError::NotInstalled),
@@ -335,6 +336,11 @@ fn each_store_access_refusal_erases_to_the_box_the_fences_built() {
             "fenced",
             StoreAccessError::fenced(CHAT, &failure),
             failure.fenced(CHAT),
+        ),
+        (
+            "widened closed",
+            StoreAccessError::<Infallible>::Closed.widen(),
+            StoreClosed.into(),
         ),
         (
             "widened admission",
@@ -356,4 +362,25 @@ fn each_store_access_refusal_erases_to_the_box_the_fences_built() {
         })
         .collect();
     assert_eq!(changed, Vec::<String>::new());
+}
+
+#[test]
+fn a_staged_schema_refusal_settles_as_its_work_error_without_a_fence() {
+    let mut fences = LedgerFailureFences::default();
+    let refusal = fences
+        .settle_staged_write::<()>(
+            CHAT,
+            Err(StagedWriteError::Schema("synthetic staged refusal".into())),
+        )
+        .unwrap_err();
+    assert!(
+        matches!(
+            &refusal,
+            StoreAccessError::Work(LedgerError::Schema(message))
+                if message == "synthetic staged refusal"
+        ),
+        "{refusal:?}"
+    );
+    assert!(fences.write_fence(CHAT).is_none());
+    assert!(fences.read_fence(CHAT).is_none());
 }

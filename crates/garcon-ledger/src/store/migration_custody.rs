@@ -44,7 +44,7 @@ impl TranscriptLedgerStore {
                     () = cancellation.cancelled() => Err(LedgerError::Ledger(
                         "Ledger migration custody was cancelled before it was acquired".into(),
                     ).into()),
-                    acquired = store.wait_checkout(&ticket) => acquired,
+                    acquired = store.wait_checkout(&ticket) => acquired.map_err(Into::into),
                 };
                 let entry = match reserved.and_then(|()| store.take_entry(&ticket)) {
                     Ok(entry) => entry,

@@ -133,13 +133,13 @@ impl TranscriptLedgerStore {
     ) -> Result<(CheckoutTicket, Option<ConnectionEntry>), CheckoutTakeFailure> {
         let take = match self.wait_checkout(&ticket).await {
             Ok(()) => self.take_entry_classified(&ticket),
-            Err(error) => Err(CheckoutTakeFailure::Other(error)),
+            Err(error) => Err(CheckoutTakeFailure::from(error)),
         };
         match take {
             Ok(entry) => Ok((ticket, entry)),
             Err(error) => {
                 self.cancel_checkout(ticket)
-                    .map_err(CheckoutTakeFailure::Other)?;
+                    .map_err(CheckoutTakeFailure::from)?;
                 Err(error)
             }
         }
@@ -269,9 +269,11 @@ impl TranscriptLedgerStore {
                     self.take_reserved_writer_classified(ticket)
                         .await
                         .map_err(|failure| match failure {
-                            CheckoutTakeFailure::Custody(error) => WriterDrainFailure::Close(error),
+                            CheckoutTakeFailure::Custody(error) => {
+                                WriterDrainFailure::Close(error.into())
+                            }
                             CheckoutTakeFailure::Other(error) => {
-                                WriterDrainFailure::Unlocalized(error)
+                                WriterDrainFailure::Unlocalized(error.into())
                             }
                         })?;
                 let staging = CloseStaging::for_retained(drain.cleans_staging(&key));

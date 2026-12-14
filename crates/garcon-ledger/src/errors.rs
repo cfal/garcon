@@ -377,9 +377,10 @@ mod tests {
         let staging = StagingViews::default();
         let generation = staging.generation("synthetic");
         staging.abandon("synthetic");
-        let abandoned = staging
+        let abandoned: Box<dyn std::error::Error> = staging
             .assert_generation("synthetic", generation)
-            .unwrap_err();
+            .unwrap_err()
+            .into();
         assert!(abandoned.is::<LedgerError>());
 
         let db = Connection::open_in_memory().unwrap();

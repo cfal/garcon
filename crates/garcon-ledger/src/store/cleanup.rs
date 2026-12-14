@@ -102,11 +102,13 @@ impl TranscriptLedgerStore {
                 let (ticket, entry) = store
                     .take_reserved_writer_classified(ticket)
                     .await
-                    .map_err(|failure| match failure {
-                        CheckoutTakeFailure::Custody(error) => {
-                            PhysicalRetirementFailure::Close(error).into()
+                    .map_err(|failure| -> Box<dyn Error> {
+                        match failure {
+                            CheckoutTakeFailure::Custody(error) => {
+                                PhysicalRetirementFailure::Close(error.into()).into()
+                            }
+                            CheckoutTakeFailure::Other(error) => error.into(),
                         }
-                        CheckoutTakeFailure::Other(error) => error,
                     })?;
                 store
                     .close_taken_writer(

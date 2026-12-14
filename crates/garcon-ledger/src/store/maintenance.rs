@@ -102,7 +102,7 @@ impl TranscriptLedgerStore {
                         store.schedule_passive_checkpoint(due);
                         Ok(true)
                     }
-                    Err(error) => store.finish_return_lost(ticket, error),
+                    Err(error) => store.finish_return_lost(ticket, error).map_err(Into::into),
                 }
             })
             .await?

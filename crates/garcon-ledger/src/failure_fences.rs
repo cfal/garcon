@@ -10,7 +10,7 @@ use crate::{
         LedgerResult, QueryFailure, SqliteError, TransactionFailure, as_error,
         get_transaction_rollback_failure, is_query_failure,
     },
-    store::LedgerAdmissionError,
+    store::{LedgerAdmissionError, StoreClosed},
 };
 
 #[derive(Debug, Clone)]
@@ -47,6 +47,7 @@ impl Error for SharedLedgerFailure {
 
 #[derive(Debug)]
 pub enum StoreAccessError<E> {
+    Closed,
     Admission(LedgerAdmissionError),
     Fenced {
         chat_id: String,
@@ -67,15 +68,29 @@ impl<E> StoreAccessError<E> {
 impl StoreAccessError<Infallible> {
     pub(crate) fn widen<E>(self) -> StoreAccessError<E> {
         match self {
+            Self::Closed => StoreAccessError::Closed,
             Self::Admission(error) => StoreAccessError::Admission(error),
             Self::Fenced { chat_id, cause } => StoreAccessError::Fenced { chat_id, cause },
         }
     }
 }
 
+impl<E> From<StoreClosed> for StoreAccessError<E> {
+    fn from(_: StoreClosed) -> Self {
+        Self::Closed
+    }
+}
+
+impl<E> From<LedgerAdmissionError> for StoreAccessError<E> {
+    fn from(error: LedgerAdmissionError) -> Self {
+        Self::Admission(error)
+    }
+}
+
 impl<E: Into<Box<dyn Error>>> From<StoreAccessError<E>> for Box<dyn Error> {
     fn from(error: StoreAccessError<E>) -> Self {
         match error {
+            StoreAccessError::Closed => StoreClosed.into(),
             StoreAccessError::Admission(error) => error.into(),
             StoreAccessError::Fenced { chat_id, cause } => {
                 Box::new(LedgerError::Fenced { chat_id, cause })
@@ -145,7 +160,7 @@ impl LedgerFailureFences {
             .map(|failure| failure.fenced(chat_id))
     }
 
-    fn write_fence(&self, chat_id: &str) -> Option<&SharedLedgerFailure> {
+    pub(crate) fn write_fence(&self, chat_id: &str) -> Option<&SharedLedgerFailure> {
         self.read_failures
             .get(chat_id)
             .or_else(|| self.write_failures.get(chat_id))
@@ -220,11 +235,13 @@ impl LedgerFailureFences {
         &mut self,
         chat_id: &str,
         result: Result<T, StagedWriteError>,
-    ) -> LedgerResult<T> {
+    ) -> Result<T, StoreAccessError<LedgerError>> {
         result.map_err(|error| match error {
-            StagedWriteError::Schema(message) => LedgerError::Schema(message).into(),
-            StagedWriteError::Storage { cause, read } => self
-                .record_write_failure(
+            StagedWriteError::Schema(message) => {
+                StoreAccessError::Work(LedgerError::Schema(message))
+            }
+            StagedWriteError::Storage { cause, read } => {
+                let failure = self.record_write_failure(
                     chat_id,
                     cause.to_error(),
                     match read {
@@ -232,8 +249,9 @@ impl LedgerFailureFences {
                         ReadFence::SameCause => ReadFence::SameCause,
                         ReadFence::Rehydrate(error) => ReadFence::Rehydrate(error.to_error()),
                     },
-                )
-                .fenced(chat_id),
+                );
+                StoreAccessError::fenced(chat_id, &failure)
+            }
         })
     }
 }

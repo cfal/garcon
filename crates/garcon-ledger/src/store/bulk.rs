@@ -90,7 +90,7 @@ impl TranscriptLedgerStore {
             tokio::task::spawn_blocking(move || drop(prior));
             Self::record_checkpoint_commit(entry, || 0);
             Ok(promoted)
-        })
+        }).map_err(Into::into)
     }
 }
 

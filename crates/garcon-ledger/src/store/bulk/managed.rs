@@ -82,6 +82,7 @@ impl Stage {
         self.store
             .staging
             .assert_generation(self.key.chat_id(), self.generation)
+            .map_err(Into::into)
     }
 
     fn check_source(&self, pin: &LedgerPin) -> LedgerResult<()> {
@@ -280,7 +281,7 @@ impl Stage {
                             store.schedule_passive_checkpoint(due);
                             Ok(Some(value))
                         }
-                        Err(error) => store.finish_return_lost(ticket, error),
+                        Err(error) => store.finish_return_lost(ticket, error).map_err(Into::into),
                     }
                 }
             })

@@ -15,7 +15,7 @@ use garcon_contract::{
     js_safe_u64::JsSafeU64,
     preambles::PendingPreambleBoundary,
 };
-use garcon_js::clock::{Clock, SystemClock, to_iso_string};
+use garcon_js::clock::{Clock, InvalidTimeValue, SystemClock, to_iso_string};
 use indexmap::IndexMap;
 use rusqlite::params;
 
@@ -96,7 +96,7 @@ static LOGGER: LazyLock<ScopedLogger> = LazyLock::new(|| create_logger("ledger:s
 pub struct TranscriptLedgerStoreOptions {
     pub connection_cache_size: Option<usize>,
     pub create_view_id: Option<Rc<dyn Fn() -> TranscriptViewId>>,
-    pub now: Option<Rc<dyn Fn() -> LedgerResult<String>>>,
+    pub now: Option<Rc<dyn Fn() -> Result<String, InvalidTimeValue>>>,
     pub synchronous: LedgerSynchronous,
     pub activity_tracker: Option<Rc<ActivityTracker>>,
 }
@@ -116,8 +116,8 @@ pub struct TranscriptLedgerStore {
     trash_removals: tokio_util::task::TaskTracker,
     lifecycle_tasks: tokio_util::task::TaskTracker,
     shutdown: Cell<bool>,
-    create_view_id: Rc<dyn Fn() -> LedgerResult<TranscriptViewId>>,
-    now: Rc<dyn Fn() -> LedgerResult<String>>,
+    create_view_id: Rc<dyn Fn() -> Result<TranscriptViewId, LedgerCodecError>>,
+    now: Rc<dyn Fn() -> Result<String, InvalidTimeValue>>,
     legacy_upgrade: RefCell<Option<Rc<dyn LegacyLedgerUpgrade>>>,
 }
 
@@ -127,7 +127,7 @@ struct StoreState {
 }
 
 impl TranscriptLedgerStore {
-    pub(crate) fn new_view_id(&self) -> LedgerResult<TranscriptViewId> {
+    pub(crate) fn new_view_id(&self) -> Result<TranscriptViewId, LedgerCodecError> {
         (self.create_view_id)()
     }
 
@@ -144,10 +144,10 @@ impl TranscriptLedgerStore {
                 "Ledger connection cache size must be a positive integer",
             ));
         }
-        let create_view_id: Rc<dyn Fn() -> LedgerResult<TranscriptViewId>> =
+        let create_view_id: Rc<dyn Fn() -> Result<TranscriptViewId, LedgerCodecError>> =
             match options.create_view_id {
                 Some(create) => Rc::new(move || Ok(create())),
-                None => Rc::new(|| Ok(transcript_view_id(&uuid::Uuid::new_v4().to_string())?)),
+                None => Rc::new(|| transcript_view_id(&uuid::Uuid::new_v4().to_string())),
             };
         let staging = Rc::new(StagingViews::default());
         let residency = residency::Residency::open(&root_directory, options.synchronous, &staging)?;
@@ -175,7 +175,7 @@ impl TranscriptLedgerStore {
             create_view_id,
             now: options
                 .now
-                .unwrap_or_else(|| Rc::new(|| Ok(to_iso_string(SystemClock.now_ms())?))),
+                .unwrap_or_else(|| Rc::new(|| to_iso_string(SystemClock.now_ms()))),
             legacy_upgrade: RefCell::default(),
         })
     }
@@ -236,6 +236,7 @@ impl TranscriptLedgerStore {
             Self::record_checkpoint_commit(entry, || encoded_payload_bytes(&encoded));
             Ok(rows)
         })
+        .map_err(Into::into)
     }
 
     pub fn has_matching_input_submission(
@@ -329,6 +330,7 @@ impl TranscriptLedgerStore {
                 inserted: true,
             })
         })
+        .map_err(Into::into)
     }
 
     pub fn has_preamble_boundary_proof(
@@ -394,6 +396,7 @@ impl TranscriptLedgerStore {
                 inserted: true,
             })
         })
+        .map_err(Into::into)
     }
 
     pub fn append_selection_change_notice(
@@ -441,6 +444,7 @@ impl TranscriptLedgerStore {
                 inserted: true,
             })
         })
+        .map_err(Into::into)
     }
 
     pub fn resend_candidates(&self, chat_id: &str) -> LedgerResult<Vec<LedgerRow>> {
@@ -555,6 +559,7 @@ impl TranscriptLedgerStore {
             Self::record_checkpoint_commit(entry, || 0);
             Ok(current)
         })
+        .map_err(Into::into)
     }
 
     pub(crate) fn activity_tracker(&self) -> Option<Rc<ActivityTracker>> {
@@ -588,7 +593,7 @@ impl TranscriptLedgerStore {
         &self,
         chat_id: &str,
         work: impl FnOnce(&mut ConnectionEntry) -> LedgerResult<T>,
-    ) -> LedgerResult<T> {
+    ) -> Result<T, StoreAccessError<Box<dyn std::error::Error>>> {
         self.require_open()?;
         let (result, due) = {
             let StoreState {
@@ -616,7 +621,7 @@ impl TranscriptLedgerStore {
             (result, due)
         };
         self.schedule_passive_checkpoint(due);
-        result.map_err(Into::into)
+        result
     }
 
     pub(crate) fn require_open(&self) -> Result<(), StoreClosed> {

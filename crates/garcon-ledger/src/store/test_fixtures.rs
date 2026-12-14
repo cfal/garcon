@@ -105,6 +105,7 @@ impl TranscriptLedgerStore {
             Self::record_checkpoint_commit(entry, || encoded_payload_bytes(&encoded));
             Ok(view)
         })
+        .map_err(Into::into)
     }
 
     pub fn current_rows(&self, chat_id: &str) -> LedgerResult<Vec<LedgerRow>> {
@@ -129,6 +130,7 @@ impl TranscriptLedgerStore {
             })?;
             Ok(sealed.rows)
         })
+        .map_err(Into::into)
     }
 
     pub async fn pin_chat_for_test(self: &Rc<Self>, chat_id: &str) -> LedgerResult<LedgerPin> {
