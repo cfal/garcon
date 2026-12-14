@@ -103,8 +103,11 @@ impl Fixture {
                 Default::default(),
             ))
             .unwrap();
+        let route_path = path
+            .split_once('?')
+            .map_or(path, |(route_path, _)| route_path);
         let reply = invoke_raw_route(
-            &self.routes[path][&method],
+            &self.routes[route_path][&method],
             request,
             url,
             HttpRouteContext::new(None, ([127, 0, 0, 1], 0).into()),
@@ -134,6 +137,41 @@ async fn delegates_to_settings_toggle_pin_and_returns_result() {
                     .normal_chat_ids
                     .contains(&B.to_owned())
             );
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn a_toggle_reads_the_query_chat_id_only_when_the_body_has_none() {
+    LocalSet::new()
+        .run_until(async {
+            let f = Fixture::new().await;
+            for (query, body) in [
+                (format!("?chatId=%20{B}%20"), json!({})),
+                (format!("?chatId={B}"), json!({"chatId":A})),
+                (format!("?chatId={C}"), json!({"chatId":" "})),
+            ] {
+                assert_eq!(
+                    f.call(Method::POST, &format!("{PIN}{query}"), body.clone())
+                        .await,
+                    (StatusCode::OK, json!({"success":true,"isPinned":true})),
+                    "{query} {body}"
+                );
+            }
+            let mut pinned = f.settings.snapshot().pinned_chat_ids.clone();
+            pinned.sort();
+            assert_eq!(pinned, [A, B, C]);
+            for query in ["", "?chatId=%20", "?chat=1000000000000002"] {
+                let (status, error) = f
+                    .call(
+                        Method::POST,
+                        &format!("{PIN}{query}"),
+                        json!({"chatId":" "}),
+                    )
+                    .await;
+                assert_eq!(status, StatusCode::BAD_REQUEST, "{query}");
+                assert_eq!(error["error"], "chatId is required", "{query}");
+            }
         })
         .await;
 }

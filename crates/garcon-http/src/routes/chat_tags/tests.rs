@@ -13,9 +13,10 @@ use tokio::task::LocalSet;
 use url::Url;
 
 use crate::{
-    http_route::invoke_raw_route,
-    http_route_types::{HttpRouteContext, RouteBody},
+    http_route::{invoke_raw_route, invoke_shared_route},
+    http_route_types::{ForwardedDispatch, HttpRouteContext, RouteBody},
     listener::{RequestBody, panic_child},
+    route_request::ForwardedCall,
 };
 
 use super::*;
@@ -417,6 +418,20 @@ impl TagArchiveState for UnusedTransitionPorts {
     }
 }
 
+async fn seeded_tag_service(root: &std::path::Path) -> Rc<ChatTagMutationService> {
+    let chats = json!({"version":6,"sessions":{(CHAT):{
+        "agentId":"shell","agentOwnershipEpoch":"epoch","agentSettingsById":{},
+        "projectPath":"/synthetic","tags":["ready"],"carryOverSegments":[],
+        "parentChatId":null,"lineage":null,"nativeSeedReceipt":null,"carryOverMigrationQuarantine":null
+    }}});
+    tokio::fs::write(root.join("chats.json"), chats.to_string())
+        .await
+        .unwrap();
+    let registry = ChatRegistry::open(root).await.unwrap();
+    let ports = Rc::new(UnusedTransitionPorts);
+    ChatTagMutationService::new(registry, Rc::new(KeyedLock::new()), ports.clone(), ports)
+}
+
 #[tokio::test]
 async fn rejects_empty_deltas_and_preserves_tag_conflict_and_recovery_envelopes() {
     let invalid = mutation_route(Mutation::Delta, async |_| {
@@ -437,14 +452,7 @@ async fn rejects_empty_deltas_and_preserves_tag_conflict_and_recovery_envelopes(
     LocalSet::new().run_until(async {
         let root = tempfile::tempdir().unwrap();
         let file = root.path().join("chats.json");
-        tokio::fs::write(&file, json!({"version":6,"sessions":{(CHAT):{
-            "agentId":"shell","agentOwnershipEpoch":"epoch","agentSettingsById":{},
-            "projectPath":"/synthetic","tags":["ready"],"carryOverSegments":[],
-            "parentChatId":null,"lineage":null,"nativeSeedReceipt":null,"carryOverMigrationQuarantine":null
-        }}}).to_string()).await.unwrap();
-        let registry = ChatRegistry::open(root.path()).await.unwrap();
-        let ports = Rc::new(UnusedTransitionPorts);
-        let service = ChatTagMutationService::new(registry, Rc::new(KeyedLock::new()), ports.clone(), ports);
+        let service = seeded_tag_service(root.path()).await;
         let routes = create_chat_tag_routes(&service);
         let (status, body) = call(&routes[TAGS][&Method::PATCH], Method::PATCH, TAGS,
             json!({"chatId":CHAT,"expectedTags":[],"tags":["review"]})).await;
@@ -607,4 +615,79 @@ async fn refuses_requests_that_are_not_tag_writes_with_the_tag_code() {
         );
         assert_eq!(reply["retryable"], false, "{body}");
     }
+}
+
+fn peer_context() -> HttpRouteContext {
+    HttpRouteContext::new(None, ([127, 0, 0, 1], 0).into())
+}
+
+async fn recover_through_http(route: &Route, query: &[[&str; 2]]) -> (StatusCode, Value) {
+    let url = Url::parse_with_params(
+        &format!("http://localhost{TAGS}"),
+        query.iter().map(|[key, value]| (*key, *value)),
+    )
+    .unwrap();
+    let request = Request::get(url.as_str())
+        .body(RequestBody::new(
+            http_body_util::Full::new(bytes::Bytes::new()),
+            Default::default(),
+        ))
+        .unwrap();
+    let reply = invoke_raw_route(route, request, url, peer_context())
+        .await
+        .unwrap();
+    let RouteBody::Buffered(Some(body)) = reply.body() else {
+        panic!("expected JSON");
+    };
+    (reply.status(), garcon_js::json::from_slice(body).unwrap())
+}
+
+async fn recover_forwarded(route: &Route, query: &[[&str; 2]]) -> (StatusCode, Value) {
+    let call = ForwardedCall {
+        path: TAGS.into(),
+        query: query.iter().map(|pair| pair.map(str::to_owned)).collect(),
+        body: garcon_js::json::Opaque::from_value(Value::Null),
+        signal: Default::default(),
+    };
+    let ForwardedDispatch::Shared(reply) = route.handle_forwarded(call, peer_context()) else {
+        panic!("tag recovery must be a shared route");
+    };
+    let reply = invoke_shared_route(reply).await.unwrap();
+    let body = reply.body().as_deref().expect("expected JSON");
+    (reply.status(), garcon_js::json::from_slice(body).unwrap())
+}
+
+#[tokio::test]
+async fn forwarded_and_http_tag_recovery_read_the_same_chat_id() {
+    LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let service = seeded_tag_service(root.path()).await;
+            let routes = create_chat_tag_routes(&service);
+            let route = &routes[TAGS][&Method::GET];
+            let padded = format!(" {CHAT} ");
+            let missing = "1000000000000009";
+            for (query, status) in [
+                (vec![], StatusCode::BAD_REQUEST),
+                (vec![["chatId", CHAT]], StatusCode::OK),
+                (vec![["chatId", padded.as_str()]], StatusCode::OK),
+                (vec![["chatId", CHAT], ["chatId", missing]], StatusCode::OK),
+                (vec![["chatId", " "]], StatusCode::BAD_REQUEST),
+                (
+                    vec![["chatId", CHAT], ["tag", "ready"]],
+                    StatusCode::BAD_REQUEST,
+                ),
+                (vec![["chatId", missing]], StatusCode::NOT_FOUND),
+            ] {
+                let http = recover_through_http(route, &query).await;
+                assert_eq!(http.0, status, "{query:?}");
+                assert_eq!(recover_forwarded(route, &query).await, http, "{query:?}");
+            }
+            assert_eq!(
+                recover_through_http(route, &[["chatId", CHAT]]).await.1,
+                json!({"success":true,"chatId":CHAT,"tags":["ready"]})
+            );
+            service.drain().await;
+        })
+        .await;
 }

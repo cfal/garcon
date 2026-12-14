@@ -28,7 +28,7 @@ pub struct ChatListRoutes {
 
 pub fn create_chat_list_routes(deps: &Rc<ChatListRoutes>) -> RouteMap<Route> {
     let list_deps = deps.clone();
-    let list = Route::new(Default::default(), move |_, _, _| {
+    let list = Route::shared(Default::default(), move |_, _| {
         let deps = list_deps.clone();
         async move {
             deps.list()
