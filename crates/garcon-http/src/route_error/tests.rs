@@ -666,3 +666,44 @@ async fn propagated_errors_answer_only_for_shutdown_malformed_and_invalid_bodies
     let logged = RouteError::from(sentinel).into_response().unwrap_err();
     assert!(logged.is::<LoggedRouteFailure>());
 }
+
+#[test]
+fn a_fenced_ledger_answers_the_sanitized_internal_error_and_is_reported_once() {
+    use garcon_ledger::errors::LedgerError;
+
+    use crate::listener::panic_child;
+
+    const TEST: &str = "route_error::tests::a_fenced_ledger_answers_the_sanitized_internal_error_and_is_reported_once";
+    const CHAT: &str = "synthetic-fenced-chat";
+    const CAUSE: &str = "SYNTHETIC_PRIVATE_CAUSE";
+
+    let fenced = || LedgerError::Fenced {
+        chat_id: CHAT.into(),
+        cause: CAUSE.into(),
+    };
+    let shared: Rc<Box<dyn Error>> = Rc::new(Box::new(fenced()));
+    let replies = [
+        RouteError::reported(Box::new(fenced())).into_response(),
+        RouteError::reported_shared(shared).into_response(),
+    ];
+    for reply in replies {
+        let reply = reply.unwrap();
+        assert_eq!(reply.status(), StatusCode::INTERNAL_SERVER_ERROR);
+        assert_eq!(reply.headers().len(), 1, "{:?}", reply.headers());
+        assert_eq!(
+            reply.headers()[CONTENT_TYPE],
+            "application/json;charset=utf-8"
+        );
+        let body = std::str::from_utf8(reply.body().as_deref().unwrap()).unwrap();
+        assert_eq!(body, INTERNAL_ERROR_REPLY);
+        assert!(!body.contains(CHAT) && !body.contains(CAUSE), "{body}");
+    }
+    if let Some(stderr) = panic_child::stderr_of(TEST) {
+        let logged = stderr.matches("[http:error] Unhandled route error").count();
+        assert_eq!(logged, 2, "{stderr}");
+        assert!(
+            stderr.contains("Transcript ledger is fenced for chat synthetic-fenced-chat"),
+            "{stderr}"
+        );
+    }
+}
