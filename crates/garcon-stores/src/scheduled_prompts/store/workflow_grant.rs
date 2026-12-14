@@ -11,7 +11,7 @@ use garcon_js::clock::parse_iso_timestamp;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
-use super::{MINUTE_MS, next_run_at};
+use super::{MINUTE, next_run_at};
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -54,7 +54,7 @@ impl WorkflowScheduleGrant {
                     .map(|(saved, approved)| saved - approved);
                 let interval = i64::try_from(approved.interval_minutes)
                     .ok()
-                    .and_then(|minutes| minutes.checked_mul(MINUTE_MS))
+                    .and_then(|minutes| minutes.checked_mul(MINUTE.as_millis() as i64))
                     .filter(|&interval| interval > 0);
                 saved.interval_minutes == approved.interval_minutes
                     && saved.end_at == approved.end_at_utc
@@ -85,7 +85,7 @@ impl WorkflowScheduleGrant {
                 let following = match &prompt.schedule {
                     ScheduledPromptSchedule::Once(_) => None,
                     ScheduledPromptSchedule::Recurring(schedule) => pending
-                        .checked_add(schedule.interval_minutes as i64 * MINUTE_MS)
+                        .checked_add(schedule.interval_minutes as i64 * MINUTE.as_millis() as i64)
                         .filter(|instant| {
                             schedule.end_at.as_ref().is_none_or(|end| {
                                 parse_iso_timestamp(end).is_some_and(|end| *instant <= end)

@@ -1307,7 +1307,7 @@ async fn recurring_slot_claim_is_durable_and_is_not_claimed_again_after_restart(
             .is_none()
     );
     assert_eq!(reopened.revision(), 2);
-    let after = parse_iso_timestamp(SECOND).unwrap() + MINUTE_MS;
+    let after = parse_iso_timestamp(SECOND).unwrap() + MINUTE.as_millis() as i64;
     let missed = reopened.reconcile_missed(after, false).await.unwrap();
     assert!(missed.changed);
     assert!(
