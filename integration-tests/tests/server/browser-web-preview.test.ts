@@ -1,9 +1,11 @@
 import { expect, test } from 'bun:test';
-import { mkdir, mkdtemp, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import type { ReadTextResponse } from '../../../contract/file-contracts.js';
+import type { TerminalCreateResponse, TerminalListResponse, TerminalStreamServerMessage } from '../../../contract/terminal.js';
 import type { BrowserList, BrowserTabResponse } from '../../../contract/browser.js';
-import { BrowserBulk } from '../../support/browser-bulk.js';
+import { BrowserPreview } from '../../support/browser-preview.js';
 import { browserEnvironment, browserEvent, browserExecutablePath } from '../../support/browser-fixture.js';
 import { withTimeout } from '../../support/deferred.js';
 import { executionBackend } from '../../support/execution-backend.js';
@@ -41,6 +43,83 @@ addEventListener('mouseup', () => {
 });
 </script>`;
 
+test.skipIf(!browserExecutablePath)(`two busy watches share one preview while files, terminal and chat progress (${backend})`, async () => {
+  const server = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch: () => new Response(page, { headers: { 'Content-Type': 'text/html' } }) });
+  try {
+    await withIntegrationFixture(`web-multi-preview-${backend}`, async fixture => {
+      const { client } = fixture;
+      const executorId = client.executorId;
+      const project = fixture.executionDirs.project;
+      const content = 'synthetic payload\n'.repeat(32_768);
+      await writeFile(join(project, 'payload.txt'), content);
+      const route = `/api/v1/files/text?${new URLSearchParams({ executorId, projectPath: project, path: 'payload.txt' })}`;
+      const inventory = await client.get<TerminalListResponse>(`/api/v1/terminals?executorId=${executorId}`);
+      const { terminal } = await client.post<TerminalCreateResponse>('/api/v1/terminals', {
+        executorId, expectedTerminalRuntimeId: inventory.terminalRuntimeId, requestId: 'synthetic-preview-terminal', requestedInitialWorkingDirectory: project,
+      });
+      const attachmentId = crypto.randomUUID();
+      client.sendTerminal({ type: 'terminal-attach', terminalId: terminal.terminalId, attachmentId,
+        attachmentEpoch: inventory.attachmentEpoch, clientId: 'synthetic-browser', afterSequence: 0, intent: 'restore' });
+      await client.waitForEvent((event): event is Extract<TerminalStreamServerMessage, { type: 'terminal-attached' }> =>
+        event.type === 'terminal-attached' && event.attachmentId === attachmentId, 'primary terminal attached');
+      const watches = [];
+      for (const path of ['one', 'two']) {
+        const { runtimeId, tab } = await client.post<BrowserTabResponse>('/api/v1/browser/tabs', {
+          executorId, url: `http://127.0.0.1:${server.port}/${path}`,
+        });
+        watches.push({ executorId, runtimeId, tabId: tab.tabId, watchId: crypto.randomUUID() });
+      }
+      const preview = await BrowserPreview.connect(client);
+      for (const watch of watches) client.sendBrowser({ type: 'browser-watch', ...watch });
+      const [held, active] = await Promise.all(watches.map(watch => preview.next(watch.watchId)));
+      preview.ack(active!);
+      const newer = await preview.next(active!.watchId);
+      expect(newer.seq).toBeGreaterThan(active!.seq);
+      expect(preview.received).toBe(3);
+      preview.ack(held!);
+      preview.ack(newer);
+
+      const exercisePrimary = async () => {
+        const afterIndex = client.markEvents();
+        client.sendTerminal({ type: 'terminal-input', terminalId: terminal.terminalId, attachmentId,
+          data: "stty -echo; printf '\\033[32mprimary-progress\\033[0m\\n'\r" });
+        await client.waitForEvent((event): event is Extract<TerminalStreamServerMessage, { type: 'terminal-output' }> =>
+          event.type === 'terminal-output' && event.attachmentId === attachmentId && event.data.includes('\u001b[32mprimary-progress'),
+        'terminal output during preview streaming', { afterIndex });
+        const chatId = fixture.newChatId();
+        const turn = await client.startDirectChat({
+          chatId, projectPath: project, content: 'Synthetic concurrent turn', agent: fixture.directAgents.openAi,
+        });
+        expect(await client.waitForTurnTerminal(chatId, turn.turnId)).toMatchObject({ outcome: 'finished' });
+      };
+      let complete = false;
+      const work = Promise.all([exercisePrimary(), client.get<ReadTextResponse>(route), client.get<ReadTextResponse>(route)])
+        .then(([, first, second]) => {
+          expect(first.content === content && second.content === content).toBe(true);
+        }).finally(() => { complete = true; });
+      await Promise.all([work, ...watches.map(async watch => {
+        let seq = 0;
+        let large = 0;
+        const deadline = performance.now() + 30_000;
+        while (!complete || large < 5) {
+          if (performance.now() > deadline) throw new Error('Concurrent preview progress timed out');
+          const frame = await preview.next(watch.watchId);
+          expect(frame.tabId).toBe(watch.tabId);
+          expect(frame.seq).toBeGreaterThan(seq);
+          seq = frame.seq;
+          if (frame.jpeg.byteLength > 32_768) large++;
+          preview.ack(frame);
+        }
+      })]);
+      await client.ping();
+      expect(preview.closed.settled).toBe(false);
+      await client.delete('/api/v1/terminals', { terminalId: terminal.terminalId, requestId: 'synthetic-preview-close' });
+    }, { executionBackend: backend, serverEnvironment: browserEnvironment() });
+  } finally {
+    server.stop(true);
+  }
+}, 120_000);
+
 test.skipIf(!browserExecutablePath)(`primary stays responsive during sustained web preview fan-out (${backend})`, async () => {
   const server = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch: () => new Response(page, { headers: { 'Content-Type': 'text/html' } }) });
   try {
@@ -51,22 +130,22 @@ test.skipIf(!browserExecutablePath)(`primary stays responsive during sustained w
       const target = { executorId, runtimeId: opened.runtimeId, tabId: opened.tab.tabId };
       const viewers = await Promise.all(Array.from({ length: 16 }, async (_, index) => {
         const observer = await fixture.connectObserver(`viewer-${index}`);
-        const bulk = await BrowserBulk.connect(observer);
+        const preview = await BrowserPreview.connect(observer);
         const watchId = crypto.randomUUID();
         observer.sendBrowser({ type: 'browser-watch', ...target, watchId });
-        const first = await bulk.next(watchId);
-        return { bulk, watchId, first };
+        const first = await preview.next(watchId);
+        return { preview, watchId, first, observer };
       }));
 
       const until = performance.now() + 1500;
-      const consume = viewers.map(async ({ bulk, watchId, first }) => {
+      const consume = viewers.map(async ({ preview, watchId, first }) => {
         let previous = first;
         let largeFrames = 0;
         while (performance.now() < until) {
-          bulk.ack(previous);
-          const frame = await bulk.next(watchId);
+          preview.ack(previous);
+          const frame = await preview.next(watchId);
           expect(frame.seq).toBeGreaterThan(previous.seq);
-          if (frame.dataBase64.length > 32_768) largeFrames++;
+          if (frame.jpeg.byteLength > 32_768) largeFrames++;
           previous = frame;
         }
         expect(largeFrames).toBeGreaterThanOrEqual(5);
@@ -82,16 +161,17 @@ test.skipIf(!browserExecutablePath)(`primary stays responsive during sustained w
         expect(worstMs).toBeLessThan(500);
       };
       await Promise.all([...consume, probe()]);
+      await Promise.all(viewers.map(({ observer }) => observer.ping()));
     }, { executionBackend: backend, serverEnvironment: browserEnvironment() });
   } finally {
     server.stop(true);
   }
 }, 120_000);
 
-test.skipIf(!browserExecutablePath)(`held web bulk isolates primary and recovers static frames (${backend})`, async () => {
+test.skipIf(!browserExecutablePath)(`held web preview isolates primary and recovers static frames (${backend})`, async () => {
   const server = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch: () => new Response(page, { headers: { 'Content-Type': 'text/html' } }) });
   try {
-    await withIntegrationFixture(`web-bulk-${backend}`, async fixture => {
+    await withIntegrationFixture(`web-preview-${backend}`, async fixture => {
       const { client } = fixture;
       const executorId = client.executorId;
       const opened = await client.post<BrowserTabResponse>('/api/v1/browser/tabs', { executorId, url: `http://127.0.0.1:${server.port}/` });
@@ -99,11 +179,11 @@ test.skipIf(!browserExecutablePath)(`held web bulk isolates primary and recovers
       const target = { executorId, runtimeId: opened.runtimeId, tabId };
       const proxy = await tcpLinkProxy(new URL(client.baseUrl));
       try {
-        const ticket = await client.bulkTicket();
-        const slow = await BrowserBulk.connect(client, { ticket, port: new URL(proxy.url).port });
+        const ticket = await client.previewTicket();
+        const slow = await BrowserPreview.connect(client, { ticket, port: new URL(proxy.url).port });
         const leg = proxy.capture(1);
         const observer = await fixture.connectObserver('fast');
-        const fast = await BrowserBulk.connect(observer);
+        const fast = await BrowserPreview.connect(observer);
         const watchId = crypto.randomUUID();
         const fastId = crypto.randomUUID();
         client.sendBrowser({ type: 'browser-watch', ...target, watchId });
@@ -153,18 +233,18 @@ test.skipIf(!browserExecutablePath)(`held web bulk isolates primary and recovers
         await client.waitForTurnTerminal(chatId, turn.turnId);
         await mouse('up', 'Static');
         let marker = await advance();
-        while (marker.viewportWidth !== 640 || marker.dataBase64.length > 20_000) marker = await advance();
+        while (marker.viewportWidth !== 640 || marker.jpeg.byteLength > 20_000) marker = await advance();
         expect(marker.seq).toBeGreaterThan(moving.seq);
         expect(slow.received).toBe(1);
         leg.disconnectLeg('listener');
-        await client.waitForEvent(event => event.type === 'bulk-retired', 'controller retired split child', { timeoutMs: 5000 });
+        await client.waitForEvent(event => event.type === 'browser-preview-retired', 'controller retired split child', { timeoutMs: 5000 });
         expect(slow.closed.settled).toBe(false);
         await client.ping();
-        const replacement = await BrowserBulk.connect(client);
+        const replacement = await BrowserPreview.connect(client);
         const retained = await replacement.next(watchId);
         expect(retained.seq).toBeGreaterThanOrEqual(marker.seq);
-        expect(retained.dataBase64 === marker.dataBase64).toBe(true);
-        expect(await throwingRejectionOf(BrowserBulk.connect(client, { ticket }))).toThrow('Bulk handshake rejected');
+        expect(Buffer.compare(retained.jpeg, marker.jpeg) === 0).toBe(true);
+        expect(await throwingRejectionOf(BrowserPreview.connect(client, { ticket }))).toThrow('Preview handshake rejected');
         replacement.ack(first);
         await resize(720);
         while ((await advance()).viewportWidth !== 720) continue;
@@ -182,7 +262,7 @@ test.skipIf(!browserExecutablePath)(`held web bulk isolates primary and recovers
         await observer.disconnect();
         await withTimeout(fast.closed.promise, 5000, () => 'Orphaned child');
         const parent = await fixture.connectObserver('replacement');
-        const child = await BrowserBulk.connect(parent);
+        const child = await BrowserPreview.connect(parent);
         const parentWatch = crypto.randomUUID();
         parent.sendBrowser({ type: 'browser-watch', ...target, watchId: parentWatch });
         child.ack(await child.next(parentWatch));
@@ -206,7 +286,7 @@ test.skipIf(!browserExecutablePath)(`held web bulk isolates primary and recovers
 }, 120_000);
 
 if (backend === 'local') {
-  test('auth-disabled Local still requires the current single-use bulk ticket', async () => {
+  test('auth-disabled Local still requires the current single-use preview ticket', async () => {
     const root = await mkdtemp(join(tmpdir(), 'web-pair-'));
     const dirs = {
       configDir: join(root, 'config'), workspaceDir: join(root, 'workspace'),
@@ -221,11 +301,16 @@ if (backend === 'local') {
       try {
         const client = await GarconTestClient.connect(server.baseUrl);
         try {
-          const stale = await client.bulkTicket();
-          const ticket = await client.bulkTicket();
-          expect(await throwingRejectionOf(BrowserBulk.connect(client, { ticket: stale }))).toThrow('Bulk handshake rejected');
-          const child = await BrowserBulk.connect(client, { ticket });
-          expect(await throwingRejectionOf(BrowserBulk.connect(client, { ticket }))).toThrow('Bulk handshake rejected');
+          const tickets = await Promise.all(Array.from({ length: 8 }, () => client.previewTicket()));
+          const stale = tickets[0]!;
+          const ticket = tickets[7]!;
+          expect(await throwingRejectionOf(BrowserPreview.connect(client, { ticket: stale }))).toThrow('Preview handshake rejected');
+          const child = await BrowserPreview.connect(client, { ticket });
+          const refused = await client.requestPreviewTicket();
+          if (refused.type !== 'browser-preview-ticket-refused') throw new Error('Expected ticket rate limit');
+          expect(refused.retryAfterMs).toBeGreaterThanOrEqual(1);
+          expect(refused.retryAfterMs).toBeLessThanOrEqual(1000);
+          expect(await throwingRejectionOf(BrowserPreview.connect(client, { ticket }))).toThrow('Preview handshake rejected');
           await client.ping();
           expect(child.closed.settled).toBe(false);
           child.close();

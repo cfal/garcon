@@ -9,7 +9,7 @@ import type {
   BrowserTab,
   BrowserTabResponse,
 } from '../../../contract/browser.js';
-import { BrowserBulk } from '../../support/browser-bulk.js';
+import { BrowserPreview } from '../../support/browser-preview.js';
 import { browserEnvironment, browserEvent, browserExecutablePath } from '../../support/browser-fixture.js';
 import { cliConfigDir, runCli, withCliFixture } from '../../support/cli-fixture.js';
 import { invokeCliProbe } from '../../support/ipc-cli-probe.js';
@@ -61,13 +61,13 @@ test.skipIf(!browserExecutablePath)(`executor browser tabs stream, arbitrate con
       await client.waitForEvent(browserEvent('browser-tab-updated', message =>
         message.executorId === executorId && message.tab.tabId === tabId && message.tab.title === 'Browser fixture'), 'tab title');
 
-      const child = await BrowserBulk.connect(client);
+      const child = await BrowserPreview.connect(client);
       const watchId = crypto.randomUUID();
       client.sendBrowser({ type: 'browser-watch', executorId, runtimeId: inventory.runtimeId, tabId, watchId });
       const frame = await child.next(watchId);
       expect(frame.tabId).toBe(tabId);
       expect(frame.runtimeId).toBe(inventory.runtimeId);
-      expect(Buffer.from(frame.dataBase64, 'base64').subarray(0, 2)).toEqual(Buffer.from([0xff, 0xd8]));
+      expect(Buffer.from(frame.jpeg).subarray(0, 2)).toEqual(Buffer.from([0xff, 0xd8]));
       child.ack(frame);
       client.sendBrowser({ type: 'browser-unwatch', executorId, tabId, watchId });
       child.close();

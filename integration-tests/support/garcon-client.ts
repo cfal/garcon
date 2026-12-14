@@ -8,7 +8,7 @@ import { isRecord } from '../../contract/json.js';
 import { isErrorCode, type ErrorCode } from '../../contract/error-codes.js';
 import type { BrowserStreamClientMessage } from '../../contract/browser.js';
 import type { TerminalStreamClientMessage } from '../../contract/terminal.js';
-import { type BulkControlClientMessage, parsePrimaryWsServerMessage as parseServerWsMessage, type PrimaryWsServerMessage as ServerWsMessage } from '../../contract/ws-protocol.js';
+import { type BrowserPreviewReply, type BrowserPreviewRequest, parsePrimaryWsServerMessage as parseServerWsMessage, type PrimaryWsServerMessage as ServerWsMessage } from '../../contract/ws-protocol.js';
 import type { ApiProtocol, ApiProviderCatalogEntry } from '../../contract/api-providers.js';
 import type {
   AgentInterruptAndSendCommandRequest,
@@ -352,6 +352,8 @@ async function responseBody(response: Response): Promise<unknown> {
   }
 }
 
+type PreviewTicketReply = Exclude<BrowserPreviewReply, { type: 'browser-preview-retired' }>;
+
 export class GarconTestClient {
   readonly executorId: string;
   readonly #baseUrl: string;
@@ -368,7 +370,7 @@ export class GarconTestClient {
   #closingSocket: GarconWebSocket | null = null;
   #socketGeneration = 0;
   #startupPreferences: StartupPreferencesObserver | undefined;
-  readonly #tickets = new Map<string, Deferred<string>>();
+  readonly #tickets = new Map<string, Deferred<PreviewTicketReply>>();
   #protocolError: Error | null = null;
 
   private constructor(baseUrl: string, options: GarconTestClientOptions) {
@@ -1381,23 +1383,29 @@ export class GarconTestClient {
     return { response, parsed };
   }
 
-  async bulkTicket(): Promise<string> {
+  async previewTicket(): Promise<string> {
+    const reply = await this.requestPreviewTicket();
+    if (reply.type === 'browser-preview-ticket-refused') throw new Error(`Preview ticket refused for ${reply.retryAfterMs}ms`);
+    return reply.ticket;
+  }
+
+  async requestPreviewTicket(): Promise<PreviewTicketReply> {
     if (!this.#socket || this.#socket.readyState !== WEB_SOCKET_OPEN) throw new Error('Primary not connected');
     const requestId = crypto.randomUUID();
-    const reply = new Deferred<string>();
+    const reply = new Deferred<PreviewTicketReply>();
     this.#tickets.set(requestId, reply);
     try {
-      this.#socket.send(JSON.stringify({ type: 'bulk-ticket-request', requestId } satisfies BulkControlClientMessage));
-      return await withTimeout(reply.promise, 5000, () => 'Missing bulk ticket');
+      this.#socket.send(JSON.stringify({ type: 'browser-preview-ticket-request', requestId } satisfies BrowserPreviewRequest));
+      return await withTimeout(reply.promise, 5000, () => 'Missing preview ticket');
     } finally {
       this.#tickets.delete(requestId);
     }
   }
 
-  openBulk(ticket: string, port?: string): WebSocket {
-    const url = new URL(this.#baseUrl.replace(/^http/, 'ws') + '/ws/bulk');
+  openBrowserPreview(ticket: string, port?: string): WebSocket {
+    const url = new URL(this.#baseUrl.replace(/^http/, 'ws') + '/ws/browser-preview');
     if (port) url.port = port;
-    return new WebSocket(url.href, [...webSocketProtocolsForAuth(this.#authToken), `garcon-bulk.${ticket}`]);
+    return new WebSocket(url.href, [...webSocketProtocolsForAuth(this.#authToken), `garcon-browser-preview.${ticket}`]);
   }
 
   sendBrowser(message: BrowserStreamClientMessage): void {
@@ -1436,9 +1444,9 @@ export class GarconTestClient {
       if (!isRecord(raw)) throw new Error(`WebSocket payload is not an object: ${text}`);
       if (raw.type === 'browser-frame') throw new Error('Browser frame on primary');
       const parsed = parseServerWsMessage(raw);
-      if (raw.type === 'bulk-ticket') {
-        if (parsed?.type !== 'bulk-ticket') throw new Error('Malformed bulk ticket');
-        if (this.#socket === socket) this.#tickets.get(parsed.requestId)?.resolve(parsed.ticket);
+      if (raw.type === 'browser-preview-ticket' || raw.type === 'browser-preview-ticket-refused') {
+        if (parsed?.type !== raw.type) throw new Error('Malformed preview ticket');
+        if (this.#socket === socket) this.#tickets.get(parsed.requestId)?.resolve(parsed);
         return;
       }
       if (!parsed) throw new Error(`Unknown or malformed WebSocket payload: ${text}`);
