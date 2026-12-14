@@ -1,4 +1,4 @@
-use std::{cell::RefCell, rc::Rc};
+use std::{cell::RefCell, rc::Rc, time::Duration};
 
 use garcon_chats::store::{ChatRegistry, NewChatRegistryEntry};
 use garcon_contract::{
@@ -22,7 +22,7 @@ use garcon_ledger::{
 
 use garcon_remote_client::executor_manager_fixture::fixture;
 use serde_json::{Value, json};
-use tokio::task::LocalSet;
+use tokio::{task::LocalSet, time::timeout};
 
 #[derive(Default)]
 struct Notices(RefCell<Vec<Value>>);
@@ -87,4 +87,60 @@ async fn working_directory_adapter_persists_confirmed_paths_and_reports_to_the_b
         ledger.close_for_test().await.unwrap();
         manager.dispose().await.unwrap();
     }).await;
+}
+
+#[tokio::test]
+async fn working_directory_adapter_has_no_notice_writer_for_a_chat_deleted_during_its_writer_probe()
+{
+    LocalSet::new()
+        .run_until(async {
+            const CHAT: &str = "1783725900000201";
+            const WAIT: Duration = Duration::from_secs(5);
+            let (root, manager, _remote) = fixture().await;
+            let chats = ChatRegistry::open(root.path()).await.unwrap();
+            let ledger_root = root.path().join("ledger");
+            let ledger = Rc::new(
+                TranscriptLedgerStore::new_managed(
+                    ledger_root.to_str().unwrap(),
+                    Default::default(),
+                )
+                .unwrap(),
+            );
+            ledger
+                .seed_view_for_test(
+                    CHAT,
+                    InitializeViewInput {
+                        view_id: None,
+                        content_start_ordinal: 1,
+                        rows: &[],
+                    },
+                )
+                .await
+                .unwrap();
+            ledger.close_chat_for_test(CHAT).await.unwrap();
+            let ports = RegisteredWorkingDirectory {
+                chats,
+                executors: manager.clone(),
+                ledger: ledger.clone(),
+                notices: Rc::new(Notices::default()),
+            };
+            let mut open = ledger.hold_next_cold_open_for_test(CHAT).unwrap();
+            let mut probe = ports.pin_notice_writer(CHAT);
+            assert!(futures::poll!(probe.as_mut()).is_pending());
+            timeout(WAIT, open.entered()).await.unwrap().unwrap();
+            let mut delete = std::pin::pin!(ledger.delete_chat_for_test(CHAT));
+            assert!(futures::poll!(delete.as_mut()).is_pending());
+            open.release();
+            match timeout(WAIT, probe).await.unwrap() {
+                Ok(None) => {}
+                Ok(Some(_)) => {
+                    panic!("a chat deleted during its writer probe has no notice writer")
+                }
+                Err(error) => panic!("a chat deleted during its writer probe is gone: {error}"),
+            }
+            timeout(WAIT, delete).await.unwrap().unwrap();
+            ledger.close_for_test().await.unwrap();
+            manager.dispose().await.unwrap();
+        })
+        .await;
 }
