@@ -239,15 +239,16 @@ describe('Rust packaging', () => {
     });
   });
 
-  test('the worker limits allocation and the other shipped binaries select mimalloc only on musl', async () => {
+  test('the worker limits allocation and the other shipped binaries select jemalloc only on musl', async () => {
     const musl = 'cfg(target_env = "musl")';
+    const allocator = 'tikv-jemallocator';
     for (const name of rustBundleBinaries) {
       const crate = path.join(repoRoot, 'crates', name);
       const manifest = Bun.TOML.parse(await Bun.file(path.join(crate, 'Cargo.toml')).text());
       const tables = [['unconditional', manifest], ...Object.entries(manifest.target ?? {})];
       const allocatorDependencies = tables.flatMap(([target, table]) =>
         ['dependencies', 'build-dependencies', 'dev-dependencies'].flatMap(kind =>
-          table[kind]?.mimalloc ? [[target, kind, table[kind].mimalloc]] : []));
+          table[kind]?.[allocator] ? [[target, kind, table[kind][allocator]]] : []));
       const source = await Bun.file(path.join(crate, 'src/main.rs')).text();
       expect(source.match(/#\[\s*global_allocator\s*\]/g)).toHaveLength(1);
       if (name === 'garcon-monty-worker') {
@@ -256,7 +257,7 @@ describe('Rust packaging', () => {
         continue;
       }
       expect(allocatorDependencies).toEqual([[musl, 'dependencies', { workspace: true }]]);
-      expect(source).toContain(`#[${musl}]\n#[global_allocator]\nstatic ALLOCATOR: mimalloc::MiMalloc = mimalloc::MiMalloc;`);
+      expect(source).toContain(`#[${musl}]\n#[global_allocator]\nstatic ALLOCATOR: tikv_jemallocator::Jemalloc = tikv_jemallocator::Jemalloc;`);
     }
   });
 

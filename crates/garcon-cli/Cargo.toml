@@ -40,7 +40,7 @@ rustix = { workspace = true, features = ["fs"] }
 windows-sys = { workspace = true, features = ["Win32_System_Diagnostics_ToolHelp", "Win32_System_SystemInformation", "Win32_System_Threading"] }
 
 [target.'cfg(target_env = "musl")'.dependencies]
-mimalloc.workspace = true
+tikv-jemallocator.workspace = true
 
 [dev-dependencies]
 garcon-cases.workspace = true
