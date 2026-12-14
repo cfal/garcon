@@ -69,8 +69,8 @@ pub fn delegated_provider_mode_allowed(
     }
     let route = ResolvedModelSelection {
         model: source.model.clone(),
-        api_provider_id: source.api_provider_id.clone(),
-        model_endpoint_id: source.model_endpoint_id.clone(),
+        api_provider_id: source.api_provider_id.as_deref().map(str::to_owned),
+        model_endpoint_id: source.model_endpoint_id.as_deref().map(str::to_owned),
         model_protocol: source.model_protocol,
     };
     DelegatedModeSelection::new(&parent, &route, source.permission_mode).permits(
@@ -88,8 +88,8 @@ pub fn delegated_start_requires_change_target(
     agent_id != source.agent_id
         || executor_id != effective_executor_id(source.executor_id.as_deref())
         || route.model != source.model
-        || route.api_provider_id != source.api_provider_id
-        || route.model_endpoint_id != source.model_endpoint_id
+        || route.api_provider_id.as_deref() != source.api_provider_id.as_deref()
+        || route.model_endpoint_id.as_deref() != source.model_endpoint_id.as_deref()
         || route.model_protocol != source.model_protocol
         || target.permission_mode != source.permission_mode
         || target.thinking_mode != source.thinking_mode
@@ -462,6 +462,7 @@ mod tests {
         chat_modes::{PERMISSION_MODE_VALUES, ThinkingMode},
         preambles::ChatPreambleSelection,
         script_permissions::{ScriptDefaults, ScriptPermissionKey, ScriptPermissionValue},
+        trimmed_string::NonEmptyTrimmedString,
     };
 
     use super::*;
@@ -545,8 +546,14 @@ mod tests {
             },
         )
         .entry;
-        parent.api_provider_id = prior.api_provider_id.clone();
-        parent.model_endpoint_id = prior.model_endpoint_id.clone();
+        parent.api_provider_id = prior
+            .api_provider_id
+            .clone()
+            .and_then(NonEmptyTrimmedString::new);
+        parent.model_endpoint_id = prior
+            .model_endpoint_id
+            .clone()
+            .and_then(NonEmptyTrimmedString::new);
         parent.model_protocol = prior.model_protocol;
         parent.thinking_mode = ThinkingMode::None;
         parent.permission_mode = Default;

@@ -24,6 +24,7 @@ use garcon_contract::{
         ScriptMessageEffectStatus, ScriptResultError,
     },
     transcript_notice_details::InterAgentMessageResult,
+    trimmed_string::NonEmptyTrimmedString,
 };
 use garcon_interface::resources::ExecutorResult;
 use garcon_ledger::store::LedgerKey;
@@ -458,8 +459,12 @@ fn capture_target(scope: &Scope, chat: &ChatId) -> Option<MessageTarget> {
         agent_id: entry.agent_id,
         route: garcon_contract::start_selection::ResolvedModelSelection {
             model: entry.model,
-            api_provider_id: entry.api_provider_id,
-            model_endpoint_id: entry.model_endpoint_id,
+            api_provider_id: entry
+                .api_provider_id
+                .map(NonEmptyTrimmedString::into_string),
+            model_endpoint_id: entry
+                .model_endpoint_id
+                .map(NonEmptyTrimmedString::into_string),
             model_protocol: entry.model_protocol,
         },
         permission_mode: entry.permission_mode,

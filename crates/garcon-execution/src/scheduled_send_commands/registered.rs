@@ -6,6 +6,7 @@ use garcon_contract::{
     chat_modes::PermissionMode,
     executors::effective_executor_id,
     script_permissions::ScriptPermissionMode,
+    trimmed_string::NonEmptyTrimmedString,
 };
 use garcon_interface::domain_error::DomainError;
 use garcon_js::OptionalNullable;
@@ -74,7 +75,7 @@ impl ScheduledSendCommands {
             permission_mode: chat.permission_mode,
             script_permissions: chat.script_permissions,
             policy_revision: policy.policy_revision,
-            api_provider_id: chat.api_provider_id,
+            api_provider_id: chat.api_provider_id.map(NonEmptyTrimmedString::into_string),
         };
         self.check_workflow_prompt(&grant, &target.executor_instance_id, fence)?;
         Ok(grant)
@@ -132,7 +133,7 @@ fn assert_workflow_prompt(
         )
         || authority.script_permissions != grant.script_permissions
         || authority.script_permissions.mode() != ScriptPermissionMode::Off
-        || chat.api_provider_id != grant.api_provider_id
+        || chat.api_provider_id.as_deref() != grant.api_provider_id.as_deref()
         || start
             .settings
             .script_policy()

@@ -340,10 +340,10 @@ impl Operations {
                                     && entry.project_path == project
                                     && entry.agent_id == agent
                                     && entry.model == selection.model_selection.model
-                                    && entry.api_provider_id
-                                        == selection.model_selection.api_provider_id
-                                    && entry.model_endpoint_id
-                                        == selection.model_selection.model_endpoint_id
+                                    && entry.api_provider_id.as_deref()
+                                        == selection.model_selection.api_provider_id.as_deref()
+                                    && entry.model_endpoint_id.as_deref()
+                                        == selection.model_selection.model_endpoint_id.as_deref()
                                     && entry.model_protocol
                                         == selection.model_selection.model_protocol
                                     && entry.permission_mode == selection.permission_mode

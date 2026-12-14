@@ -149,8 +149,8 @@ pub(crate) fn check_managed_fork_route(
 ) -> ExecutionOperationResult<()> {
     if source.agent_id != expected_agent
         || source.model != expected_model.model
-        || source.api_provider_id != expected_model.api_provider_id
-        || source.model_endpoint_id != expected_model.model_endpoint_id
+        || source.api_provider_id.as_deref() != expected_model.api_provider_id.as_deref()
+        || source.model_endpoint_id.as_deref() != expected_model.model_endpoint_id.as_deref()
         || source.model_protocol != expected_model.model_protocol
     {
         return Err(validation(

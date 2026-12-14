@@ -23,6 +23,7 @@ use garcon_contract::{
     error_codes::ErrorCode,
     executors::AgentExecutionTarget,
     project_resolution::ProjectResolution,
+    trimmed_string::NonEmptyTrimmedString,
     ws_events::ChatProjectPathUpdatedPayload,
 };
 use garcon_execution::{
@@ -981,7 +982,9 @@ async fn route_change_while_waiting_for_the_source_lock_refuses_native_copy() {
                             .update_chat(
                                 SOURCE,
                                 garcon_chats::store::ChatRegistryPatch {
-                                    model_endpoint_id: Some(Some("different-endpoint".into())),
+                                    model_endpoint_id: Some(NonEmptyTrimmedString::new(
+                                        "different-endpoint",
+                                    )),
                                     ..Default::default()
                                 },
                             )
