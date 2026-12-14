@@ -8,9 +8,10 @@ use serde_json::json;
 use url::Url;
 
 use crate::{
-    http_route::invoke_raw_route,
-    http_route_types::{HttpRouteContext, RouteBody},
+    http_route::{invoke_raw_route, invoke_shared_route},
+    http_route_types::{ForwardedDispatch, HttpRouteContext, RouteBody},
     listener::RequestBody,
+    route_request::ForwardedCall,
 };
 
 use super::*;
@@ -41,6 +42,36 @@ async fn call(routes: &RouteMap<Route>, method: Method, query: &str, input: Valu
     let RouteBody::Buffered(Some(body)) = reply.body() else {
         panic!("expected JSON");
     };
+    (
+        reply.status().as_u16(),
+        garcon_js::json::from_slice(body).unwrap(),
+    )
+}
+
+async fn call_forwarded(
+    routes: &RouteMap<Route>,
+    query: &str,
+    signal: CancellationToken,
+) -> (u16, Value) {
+    let url = Url::parse(&format!("http://localhost{PATH}{query}")).unwrap();
+    let call = ForwardedCall {
+        path: PATH.into(),
+        query: url
+            .query_pairs()
+            .map(|(key, value)| [key.into_owned(), value.into_owned()])
+            .collect(),
+        body: garcon_js::json::Opaque::from_value(Value::Null),
+        signal,
+    };
+    let ForwardedDispatch::Shared(reply) = routes[PATH][&Method::GET].handle_forwarded(
+        call,
+        HttpRouteContext::new(None, ([127, 0, 0, 1], 0).into()),
+    ) else {
+        panic!("the rows read must be a shared route");
+    };
+    let reply = invoke_shared_route(reply).await.unwrap();
+    assert_eq!(reply.headers()[CACHE_CONTROL], "no-store");
+    let body = reply.body().as_deref().expect("expected JSON");
     (
         reply.status().as_u16(),
         garcon_js::json::from_slice(body).unwrap(),
@@ -177,4 +208,45 @@ async fn passes_the_exact_typed_mutation_to_the_service_and_returns_its_durable_
         )
     );
     assert_eq!(calls.get(), 1);
+}
+
+#[tokio::test]
+async fn forwarded_target_reads_answer_like_http_target_reads() {
+    let routes = chat_row_routes(
+        async |id, signal| {
+            let view = if signal.is_cancelled() {
+                "cancelled"
+            } else {
+                "view-1"
+            };
+            Ok(ChatRowTargetResponse {
+                success: true,
+                chat_id: id.to_owned(),
+                transcript_view_id: view.into(),
+            })
+        },
+        async |_, _| panic!("a target read must not append"),
+    );
+    for query in [
+        format!("?chatId={CHAT}"),
+        format!("?chatId={CHAT}&chatId=bad"),
+        String::new(),
+        "?chatId=bad".to_owned(),
+    ] {
+        let http = call(&routes, Method::GET, &query, Value::Null).await;
+        assert_eq!(
+            call_forwarded(&routes, &query, CancellationToken::new()).await,
+            http,
+            "{query}"
+        );
+    }
+    let cancelled = CancellationToken::new();
+    cancelled.cancel();
+    assert_eq!(
+        call_forwarded(&routes, &format!("?chatId={CHAT}"), cancelled).await,
+        (
+            200,
+            json!({"success":true,"chatId":CHAT,"transcriptViewId":"cancelled"})
+        )
+    );
 }
