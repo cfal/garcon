@@ -8,9 +8,9 @@ use garcon_js::trim;
 use serde_json::{Value, json};
 
 use crate::{
+    acp_model_config::configure_cursor_acp_session,
     config::CursorConfig,
-    cursor_acp_model_config::configure_cursor_acp_session,
-    cursor_native_path::{CURSOR_AGENT_ID, create_cursor_acp_native_path},
+    native_path::{CURSOR_AGENT_ID, create_cursor_acp_native_path},
 };
 
 pub(crate) const CURSOR_AUTH_METHOD: &str = "cursor_login";

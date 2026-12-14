@@ -3,12 +3,12 @@ use std::{path::Path, rc::Rc, time::Duration};
 use futures::TryStreamExt;
 use garcon_agent_cursor::{
     CursorAgentIntegration,
-    cursor_transcript_source::CursorTranscriptSource,
     history_loader::{
         CursorMessageBlob, cursor_acp_store_db_path, cursor_store_db_path,
         cursor_stream_json_store_db_path, load_importable_cursor_chat_messages_by_session_id,
         normalize_cursor_blobs,
     },
+    transcript_source::CursorTranscriptSource,
 };
 use garcon_base::errors::{ErrorInput, diagnostic_error_code};
 use garcon_contract::agent_integration::AgentSettingsEnvelope;
