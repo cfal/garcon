@@ -45,6 +45,18 @@ test('Node 24 is pinned only for the release checks that run Vitest', () => {
   expect(web.steps.find(step => step.run === 'bun run build').if).toBeUndefined();
 });
 
+test('the required build-exe check fails unless the entire Linux matrix succeeds', () => {
+  const check = Object.values(workflow('build-exe').jobs).find(job => job.name === 'build-exe');
+  expect(check.needs).toBe('build-exe');
+  expect(check.if).toBe("${{ always() && github.event_name == 'pull_request' }}");
+  const [step] = check.steps;
+  expect(step.env.RESULT).toBe('${{ needs.build-exe.result }}');
+  for (const result of ['success', 'failure', 'cancelled', 'skipped']) {
+    const run = Bun.spawnSync(['bash', '-ec', step.run], { env: { RESULT: result } });
+    expect(run.exitCode === 0).toBe(result === 'success');
+  }
+});
+
 test('the release job smokes and uploads exactly the Linux Rust release inputs', () => {
   const { web, 'build-exe': build } = workflow('build-exe').jobs;
   expect(web.steps.filter(step => step.run === 'bun run build')).toHaveLength(1);
