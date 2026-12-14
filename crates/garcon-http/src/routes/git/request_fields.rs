@@ -225,12 +225,6 @@ pub(super) fn worktree_mutation(
                 );
             }
         }
-        GitMethod::CommitIndex => {
-            let message = text("message").ok_or(GitInputError::Validation(
-                "Missing required parameters: project and message.",
-            ))?;
-            put("message", json!(message));
-        }
         GitMethod::StagePaths => {
             let mode = fields.get("mode").filter(|mode| is_truthy(mode));
             let (Some(paths), Some(mode)) = (fields.get("paths"), mode) else {
