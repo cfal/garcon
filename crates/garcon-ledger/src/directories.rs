@@ -1,4 +1,8 @@
-use std::{error::Error, fs, io, path::Path};
+use std::{
+    error::Error,
+    fs, io,
+    path::{Path, PathBuf},
+};
 
 use garcon_base::{
     errors::{ErrorInput, has_node_error_code},
@@ -43,7 +47,7 @@ impl LedgerFormat {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LedgerFile {
     pub format: LedgerFormat,
-    pub path: String,
+    pub path: PathBuf,
     pub existed: bool,
 }
 
@@ -52,8 +56,8 @@ pub fn ledger_file_path(chat_directory: &str, format: LedgerFormat) -> String {
 }
 
 pub fn resolve_ledger_file(chat_directory: &str) -> io::Result<LedgerFile> {
-    let v4 = ledger_file_path(chat_directory, LedgerFormat::V4);
-    let destination = probe_regular_file(Path::new(&v4))?;
+    let v4 = PathBuf::from(ledger_file_path(chat_directory, LedgerFormat::V4));
+    let destination = probe_regular_file(&v4)?;
     if matches!(destination, RegularFileProbe::Regular(1..)) {
         return Ok(LedgerFile {
             format: LedgerFormat::V4,
@@ -61,7 +65,7 @@ pub fn resolve_ledger_file(chat_directory: &str) -> io::Result<LedgerFile> {
             existed: true,
         });
     }
-    let legacy = ledger_file_path(chat_directory, LedgerFormat::Legacy);
+    let legacy = PathBuf::from(ledger_file_path(chat_directory, LedgerFormat::Legacy));
     if stat_size_if_exists(&legacy)?.unwrap_or(0) > 0 {
         return Ok(LedgerFile {
             format: LedgerFormat::Legacy,
@@ -223,4 +227,52 @@ pub(crate) fn without_verbatim_prefix(canonical: &std::path::Path) -> String {
         }
     }
     canonical.into_owned()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use garcon_js::path::{posix, win32};
+
+    #[test]
+    fn ledger_paths_preserve_non_ascii_posix_and_windows_spelling() {
+        for (format, unix, windows) in [
+            (
+                LedgerFormat::V4,
+                "/café/会話/ledger-v4.sqlite",
+                r"C:\café\会話\ledger-v4.sqlite",
+            ),
+            (
+                LedgerFormat::Legacy,
+                "/café/会話/ledger.sqlite",
+                r"C:\café\会話\ledger.sqlite",
+            ),
+        ] {
+            let name = format.file_name();
+            let posix_path = PathBuf::from(posix::join(&["/café/会話/", name]));
+            let windows_path = PathBuf::from(win32::join(&[r"C:\café\会話\", name]));
+            assert_eq!(posix_path.to_str(), Some(unix));
+            assert_eq!(windows_path.to_str(), Some(windows));
+        }
+    }
+
+    #[test]
+    fn resolves_the_original_ledger_names_and_prefers_nonempty_v4() {
+        let root = tempfile::tempdir().unwrap();
+        let directory = root.path().join("café-会話");
+        fs::create_dir(&directory).unwrap();
+        let chat = directory.to_str().unwrap();
+        let check = |format, name: &str, existed| {
+            let file = resolve_ledger_file(chat).unwrap();
+            assert_eq!(file.format, format);
+            assert_eq!(file.path.as_os_str(), directory.join(name).as_os_str());
+            assert_eq!(file.existed, existed);
+        };
+        check(LedgerFormat::V4, "ledger-v4.sqlite", false);
+        fs::write(directory.join("ledger.sqlite"), b"legacy").unwrap();
+        fs::write(directory.join("ledger-v4.sqlite"), b"").unwrap();
+        check(LedgerFormat::Legacy, "ledger.sqlite", true);
+        fs::write(directory.join("ledger-v4.sqlite"), b"v4").unwrap();
+        check(LedgerFormat::V4, "ledger-v4.sqlite", true);
+    }
 }
