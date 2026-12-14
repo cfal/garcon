@@ -125,6 +125,10 @@ fn structured_error_code(error: ErrorInput<'_>) -> Option<&str> {
 }
 
 pub fn error_metadata<'a>(error: &'a (dyn Error + 'static)) -> ErrorMetadata<'a> {
+    interface_error_metadata(error).unwrap_or_else(|| base_error_metadata(error))
+}
+
+fn base_error_metadata<'a>(error: &'a (dyn Error + 'static)) -> ErrorMetadata<'a> {
     macro_rules! diagnostic {
         ($($ty:ty),* $(,)?) => {
             $(if let Some(error) = error.downcast_ref::<$ty>() {
@@ -133,10 +137,6 @@ pub fn error_metadata<'a>(error: &'a (dyn Error + 'static)) -> ErrorMetadata<'a>
         };
     }
     diagnostic!(
-        DomainError,
-        TicketDomainError,
-        TranscriptHistoryUnavailableError,
-        ExecutorSessionLostError,
         LockHeldError,
         WorkspaceInUseError,
         WorkspaceLeaseCompromised,
@@ -150,44 +150,66 @@ pub fn error_metadata<'a>(error: &'a (dyn Error + 'static)) -> ErrorMetadata<'a>
         MalformedJsonError,
         MalformedStoredJsonError,
         LockAborted,
-        SharedDiagnosticError,
-        NamedError,
     );
     if let Some(error) = error.downcast_ref::<io::Error>() {
         return io_error_metadata(error);
     }
+    if error.is::<InvalidTimeValue>() {
+        return ErrorMetadata::named(INVALID_TIME_VALUE_NAME);
+    }
+    ErrorMetadata::named("Error")
+}
+
+fn interface_error_metadata<'a>(error: &'a (dyn Error + 'static)) -> Option<ErrorMetadata<'a>> {
+    macro_rules! diagnostic {
+        ($($ty:ty),* $(,)?) => {
+            $(if let Some(error) = error.downcast_ref::<$ty>() {
+                return Some(error.diagnostic_metadata());
+            })*
+        };
+    }
+    diagnostic!(
+        DomainError,
+        TicketDomainError,
+        TranscriptHistoryUnavailableError,
+        ExecutorSessionLostError,
+        SharedDiagnosticError,
+        NamedError,
+    );
     if let Some(error) = error.downcast_ref::<AgentCallError>() {
-        return ErrorMetadata::coded("AgentCallError", error.code.as_str());
+        return Some(ErrorMetadata::coded("AgentCallError", error.code.as_str()));
     }
     if let Some(error) = error.downcast_ref::<AgentIntegrationError>() {
-        return ErrorMetadata::coded("AgentIntegrationError", error.code.as_str());
+        return Some(ErrorMetadata::coded(
+            "AgentIntegrationError",
+            error.code.as_str(),
+        ));
     }
     if let Some(error) = error.downcast_ref::<ModelDiscoveryUnavailableError>() {
-        return ErrorMetadata {
+        return Some(ErrorMetadata {
             name: error
                 .diagnostic_name
                 .unwrap_or("ModelDiscoveryUnavailableError"),
             code: error.diagnostic_code,
-        };
+        });
     }
     if let Some(error) = error.downcast_ref::<GitServiceError>() {
-        return ErrorMetadata::coded("GitServiceError", error.code.as_str());
+        return Some(ErrorMetadata::coded("GitServiceError", error.code.as_str()));
     }
     if let Some(error) = error.downcast_ref::<TerminalError>() {
-        return ErrorMetadata::coded("TerminalError", error.code.as_str());
+        return Some(ErrorMetadata::coded("TerminalError", error.code.as_str()));
     }
     macro_rules! named {
         ($($ty:ty => $name:expr),* $(,)?) => {
-            $(if error.is::<$ty>() { return ErrorMetadata::named($name); })*
+            $(if error.is::<$ty>() { return Some(ErrorMetadata::named($name)); })*
         };
     }
     named!(
         ServerRuntimeContractError => "ServerRuntimeContractError",
         InvalidChatIdError => "InvalidChatIdError",
         TicketValidationError => "TicketValidationError",
-        InvalidTimeValue => INVALID_TIME_VALUE_NAME,
     );
-    ErrorMetadata::named("Error")
+    None
 }
 
 pub(crate) const INVALID_TIME_VALUE_NAME: &str = "RangeError";
