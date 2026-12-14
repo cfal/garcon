@@ -81,8 +81,8 @@ pub struct DeleteChatCommandRequest {
     pub chat_id: ChatId,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", try_from = "start_request::StartChatBody")]
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct StartChatCommandRequest {
     pub origin: ClientChatStartOrigin,
     pub client_request_id: String,

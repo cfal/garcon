@@ -185,10 +185,12 @@ pub(crate) fn present<'de, D: Deserializer<'de>, T: Deserialize<'de>>(
     T::deserialize(deserializer).map(Some)
 }
 
+pub(crate) const REQUEST_OBJECT_REQUIRED: &str = "request body must be an object";
+
 pub fn request_record(value: &Value) -> Result<&Map<String, Value>, CommandRequestValidationError> {
     value
         .as_object()
-        .ok_or_else(|| CommandRequestValidationError::new("request body must be an object"))
+        .ok_or_else(|| CommandRequestValidationError::new(REQUEST_OBJECT_REQUIRED))
 }
 
 pub fn required_string<'a>(
