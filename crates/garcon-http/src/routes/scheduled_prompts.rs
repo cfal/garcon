@@ -1,6 +1,6 @@
 use std::{error::Error, rc::Rc};
 
-use garcon_base::http_error::{json_error, status_code};
+use garcon_base::http_error::status_code;
 use garcon_contract::{
     js_safe_u64::JsSafeU64,
     request_json::RequestJson,
@@ -51,14 +51,13 @@ fn render_prompt(input: RenderScheduledPromptRequest, clock: &dyn Clock) -> Rout
     let expanded_text = match render_scheduled_prompt(&input.prompt, &values) {
         Ok(text) => text,
         Err(TemplateExpansionError::TooLong(error)) => {
-            return Ok(json_error(
-                error.to_string(),
+            return RouteError::envelope(
                 StatusCode::BAD_REQUEST,
-                Some(SCHEDULED_PROMPT_VALIDATION_FAILED),
-                None,
-                None,
+                SCHEDULED_PROMPT_VALIDATION_FAILED,
+                error.to_string(),
+                false,
             )
-            .map(Some));
+            .into_response();
         }
         Err(error) => return Err(error.into()),
     };

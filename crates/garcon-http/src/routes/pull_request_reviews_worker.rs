@@ -20,7 +20,8 @@ use url::Url;
 use crate::{
     compose_routes::RouteMap,
     http_route_types::{HttpRouteContext, Route, RouteMetadata, RouteResult},
-    json_route::{json_response, read_json_body, unknown_error_response},
+    json_route::{json_response, read_json_body},
+    route_error::RouteError,
 };
 
 fn object(raw: &Value) -> ExecutorResult<&Map<String, Value>> {
@@ -235,7 +236,7 @@ pub fn create_pull_request_review_routes(
                 match handle(reviews.as_ref(), &access, action, &body, &url).await {
                     Ok(response) => Ok(response),
                     Err(error) if is_abort_error(error.as_ref()) => cancelled_response(),
-                    Err(error) => unknown_error_response(error.as_ref()),
+                    Err(error) => RouteError::reported(error).into_response(),
                 }
             }
         });
@@ -444,3 +445,6 @@ mod parsing_tests {
         }
     }
 }
+
+#[cfg(test)]
+mod tests;
