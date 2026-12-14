@@ -1446,6 +1446,48 @@ fn ticket_query_codecs_match_bun_url_search_params() {
 }
 
 #[test]
+fn ticket_query_pairs_match_the_text_codec_without_stripping_a_leading_question_mark() {
+    use std::borrow::Cow;
+
+    use garcon_contract::ticket_query::{ticket_query_pairs, ticket_query_params};
+
+    let pairs = |pairs: &[[&'static str; 2]]| {
+        pairs
+            .iter()
+            .map(|&[name, value]| (Cow::Borrowed(name), Cow::Borrowed(value)))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        ticket_query_pairs(pairs(&[
+            ["query", "a b&c"],
+            ["limit", "1"],
+            ["ready", "true"]
+        ]))
+        .unwrap()
+        .as_value(),
+        ticket_query_params("query=a+b%26c&limit=1&ready=true")
+            .unwrap()
+            .as_value()
+    );
+    assert_eq!(
+        ticket_query_pairs(pairs(&[["?limit", "1"]]))
+            .unwrap()
+            .as_value(),
+        &json!({"?limit": "1"})
+    );
+    assert_eq!(
+        ticket_query_params("?limit=1").unwrap().as_value(),
+        &json!({"limit": 1.0})
+    );
+    assert_eq!(
+        ticket_query_pairs(pairs(&[["limit", "1"], ["limit", "2"]]))
+            .unwrap_err()
+            .to_string(),
+        "Duplicate query parameter."
+    );
+}
+
+#[test]
 fn ticket_records_recordings() {
     use garcon_contract::ticket_records::*;
     assert_recording("ticket-records", |function, args| {
