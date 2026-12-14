@@ -2,7 +2,6 @@ use std::{error::Error, rc::Rc};
 
 use garcon_base::{
     domain_error::DomainError,
-    http_error::json_error,
     json_file_store::{CorruptStateFileError, ReadJsonStateError},
 };
 use garcon_contract::{
@@ -51,14 +50,13 @@ pub fn create_api_provider_routes(
                     },
                     ProfileMutation::Update => {
                         let Some(id) = query_value(&url, "id").filter(|id| !id.is_empty()) else {
-                            return Ok(json_error(
-                                "id query parameter is required",
+                            return RouteError::envelope(
                                 StatusCode::BAD_REQUEST,
-                                None,
-                                None,
-                                None,
+                                ErrorCode::VALIDATION_FAILED.as_str(),
+                                "id query parameter is required",
+                                false,
                             )
-                            .map(Some));
+                            .into_response();
                         };
                         respond(service.update(id.into_owned(), body).await, StatusCode::OK)
                     }
@@ -148,10 +146,13 @@ fn delete_profile(
         );
         async move {
             let Some(id) = query_value(&url, "id").filter(|id| !id.is_empty()) else {
-                return Ok(
-                    json_error("id query parameter is required", StatusCode::BAD_REQUEST, None, None, None)
-                        .map(Some),
-                );
+                return RouteError::envelope(
+                    StatusCode::BAD_REQUEST,
+                    ErrorCode::VALIDATION_FAILED.as_str(),
+                    "id query parameter is required",
+                    false,
+                )
+                .into_response();
             };
             if query_value(&url, "acknowledgeSharedImpact").as_deref() != Some("true") {
                 return provider_storage_error(Box::new(DomainError::new_validation(
