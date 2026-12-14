@@ -127,9 +127,18 @@ async fn passes_only_validated_desired_state_to_the_service() {
             for body in [
                 json!({"chatId":CHILD}),
                 json!({"chatId":CHILD,"parentChatId":"title"}),
+                json!({"chatId":CHILD,"parentChatId":1783725900000201_u64}),
+                json!({"chatId":1783725900000200_u64,"parentChatId":PARENT}),
+                json!({"chatId":format!(" {CHILD} "),"parentChatId":null}),
+                Value::Null,
                 json!({"chatId":CHILD,"parentChatId":PARENT,"relation":"fork"}),
             ] {
-                assert_eq!(put(&routes, body).await.0, 400);
+                let (status, error) = put(&routes, body).await;
+                assert_eq!(status, 400, "{error}");
+                assert_eq!(error, json!({
+                    "success":false,"error":"Valid chatId and parentChatId (or null) are required",
+                    "errorCode":"VALIDATION_FAILED","retryable":false
+                }));
             }
             assert_eq!(writer.writes.get(), 0);
             assert_eq!(saved_parent(root.path()).await, PARENT);

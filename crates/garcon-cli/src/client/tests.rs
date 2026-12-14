@@ -301,6 +301,10 @@ async fn clearing_a_parent_requires_an_explicit_null_in_the_response() {
         )
         .await;
     assert_eq!(requests.len(), 1);
+    assert_eq!(
+        requests[0].body,
+        json!({"chatId":"1000000000000001","parentChatId":null})
+    );
     let error = result.unwrap_err();
     assert!(
         error
