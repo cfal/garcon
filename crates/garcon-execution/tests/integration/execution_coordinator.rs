@@ -75,9 +75,7 @@ use serde_json::{Value, json};
 use tokio::{sync::Notify, task::LocalSet};
 use tokio_util::sync::CancellationToken;
 
-#[path = "../support/admission_abort.rs"]
 mod admission_abort;
-#[path = "../support/chat_id_discovery.rs"]
 mod chat_id_discovery;
 mod coordinator_control_delivery;
 mod coordinator_control_queue;
