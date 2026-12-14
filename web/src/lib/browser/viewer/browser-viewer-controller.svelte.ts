@@ -91,6 +91,7 @@ export class BrowserViewerController {
 	readonly #pressedButtons = new Set<number>();
 	#renderer: BrowserFrameRenderer | null = null;
 	#decoding = false;
+	#recovering = false;
 	#unfinished = 0;
 	#activeDecode: { frame: ViewerFrame; controller: AbortController; retry: boolean } | null = null;
 	#stop: (() => void) | null = null;
@@ -142,7 +143,9 @@ export class BrowserViewerController {
 				this.#resizePending = true;
 				this.syncViewport();
 			},
+			this.#recovering ? 'decoder-recovery' : 'open',
 		);
+		this.#recovering = false;
 		this.#watching = true;
 		this.syncViewport();
 		const stop = () => {
@@ -520,6 +523,7 @@ export class BrowserViewerController {
 			this.#activeDecode = null;
 			frame.consume();
 			if (retryTimedOut || this.#unfinished >= MAX_UNFINISHED_DECODES) {
+				this.#recovering = true;
 				this.decodePaused = true;
 				this.#stop?.();
 			}

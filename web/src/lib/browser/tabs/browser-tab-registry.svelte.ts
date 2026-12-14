@@ -52,17 +52,25 @@ export interface BrowserTabError {
 }
 
 export type BrowserFrameSink = (frame: ViewerFrame) => void;
+type ViewerOrigin = 'open' | 'decoder-recovery';
 type ResizeListener = (result: ResizeResult | null) => boolean;
 interface Viewer {
 	sink: BrowserFrameSink;
 	release?: () => void;
+	replay?: BrowserTabRef;
 	resized?: ResizeListener;
 	refreshed?: (viewport: BrowserViewport) => void;
 }
 
 export interface BrowserViewerPort {
 	readonly streamConnected: boolean;
-	attachViewer(ref: BrowserTabRef, sink: BrowserFrameSink, resized?: ResizeListener, refreshed?: Viewer['refreshed']): () => void;
+	attachViewer(
+		ref: BrowserTabRef,
+		sink: BrowserFrameSink,
+		resized?: ResizeListener,
+		refreshed?: Viewer['refreshed'],
+		origin?: ViewerOrigin,
+	): () => void;
 	sendInput(ref: BrowserTabRef, event: BrowserInputEvent): boolean;
 	resize(ref: BrowserTabRef, viewport: BrowserViewport, resizeId: string): boolean;
 }
@@ -284,15 +292,24 @@ export class BrowserTabRegistry implements ExecutorHostChoices, BrowserViewerPor
 		this.#removeTab(ref, 'closed');
 	}
 
-	attachViewer(ref: BrowserTabRef, sink: BrowserFrameSink, resized?: ResizeListener, refreshed?: Viewer['refreshed']): () => void {
+	attachViewer(
+		ref: BrowserTabRef,
+		sink: BrowserFrameSink,
+		resized?: ResizeListener,
+		refreshed?: Viewer['refreshed'],
+		origin?: ViewerOrigin,
+	): () => void {
 		const key = browserTabKey(ref);
+		const viewer: Viewer = { sink, resized, refreshed };
 		let sinks = this.#sinks.get(key);
 		if (!sinks) {
 			sinks = new Set();
 			this.#sinks.set(key, sinks);
 			this.#transport.watch(ref);
+		} else if (origin === 'decoder-recovery') {
+			if ([...sinks].some((peer) => peer.release)) viewer.replay = ref;
+			else this.#transport.watch(ref);
 		}
-		const viewer: Viewer = { sink, resized, refreshed };
 		sinks.add(viewer);
 		let attached = true;
 		return () => {
@@ -505,21 +522,24 @@ export class BrowserTabRegistry implements ExecutorHostChoices, BrowserViewerPor
 	}
 
 	#handleFrame(frame: ViewerFrame): void {
-		const sinks = this.#sinks.get(
-			browserTabKey({
-				executorId: frame.executorId,
-				runtimeId: frame.runtimeId,
-				tabId: frame.tabId,
-			}),
-		);
+		const key = browserTabKey(frame);
+		const sinks = this.#sinks.get(key);
 		if (!sinks?.size) return frame.consume();
 		const pending = new Set(sinks);
 		for (const viewer of pending) {
+			viewer.replay = undefined;
 			viewer.release?.();
 			const consume = () => {
 				if (!pending.delete(viewer)) return;
 				if (viewer.release === consume) viewer.release = undefined;
-				if (!pending.size) frame.consume();
+				if (pending.size) return;
+				if (!frame.isCurrent() || this.#sinks.get(key) !== sinks) return frame.consume();
+				frame.consume();
+				for (const peer of sinks) {
+					if (!peer.replay) continue;
+					this.#transport.watch(peer.replay);
+					break;
+				}
 			};
 			if (!sinks.has(viewer)) {
 				consume();
