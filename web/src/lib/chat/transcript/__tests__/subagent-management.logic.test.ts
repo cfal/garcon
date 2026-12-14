@@ -6,19 +6,29 @@ import {
 	codexSubagentSourceFingerprint,
 	type ChatMessage,
 } from '$shared/chat-types';
-import { buildSubagentManagementModel } from '$lib/chat/transcript/subagent-management.js';
+import { buildSubagentEntries } from '$lib/chat/transcript/subagent-management.js';
 
 const TS = '2024-01-01T00:00:00Z';
 
-describe('buildSubagentManagementModel', () => {
-	it.each([false, true])('does not fingerprint prompts without legacy correlation (subagent=%s)', (withSubagent) => {
-		const prompt = new UserMessage(TS, 'synthetic');
-		Object.defineProperty(prompt, 'content', { get() { throw new Error('Unexpected fingerprint'); } });
-		const messages: ChatMessage[] = [prompt];
-		if (withSubagent) messages.push(new CodexSubagentToolUseMessage(TS, 'spawn', 'spawn_agent', { taskName: 'synthetic' }));
-		const model = buildSubagentManagementModel(messages, { rootStatus: 'running' });
-		expect(model.subagents).toHaveLength(withSubagent ? 1 : 0);
-	});
+describe('buildSubagentEntries', () => {
+	it.each([false, true])(
+		'does not fingerprint prompts without legacy correlation (subagent=%s)',
+		(withSubagent) => {
+			const prompt = new UserMessage(TS, 'synthetic');
+			Object.defineProperty(prompt, 'content', {
+				get() {
+					throw new Error('Unexpected fingerprint');
+				},
+			});
+			const messages: ChatMessage[] = [prompt];
+			if (withSubagent)
+				messages.push(
+					new CodexSubagentToolUseMessage(TS, 'spawn', 'spawn_agent', { taskName: 'synthetic' }),
+				);
+			const subagents = buildSubagentEntries(messages, 'running');
+			expect(subagents).toHaveLength(withSubagent ? 1 : 0);
+		},
+	);
 
 	it('creates a subagent entry from a spawn tool event', () => {
 		const messages: ChatMessage[] = [
@@ -29,10 +39,10 @@ describe('buildSubagentManagementModel', () => {
 			}),
 		];
 
-		const model = buildSubagentManagementModel(messages, { rootStatus: 'running' });
+		const subagents = buildSubagentEntries(messages, 'running');
 
-		expect(model.subagents).toHaveLength(1);
-		expect(model.subagents[0]).toMatchObject({
+		expect(subagents).toHaveLength(1);
+		expect(subagents[0]).toMatchObject({
 			name: 'review-auth',
 			model: 'gpt-5.5',
 			message: 'Review auth boundaries',
@@ -56,10 +66,10 @@ describe('buildSubagentManagementModel', () => {
 			}),
 		];
 
-		const model = buildSubagentManagementModel(messages, { rootStatus: 'running' });
+		const subagents = buildSubagentEntries(messages, 'running');
 
-		expect(model.subagents).toHaveLength(1);
-		expect(model.subagents[0]).toMatchObject({
+		expect(subagents).toHaveLength(1);
+		expect(subagents[0]).toMatchObject({
 			name: 'review-auth',
 			path: '/root/review-auth',
 			message: 'Check websocket auth too',
@@ -82,14 +92,14 @@ describe('buildSubagentManagementModel', () => {
 			}),
 		];
 
-		const errored = buildSubagentManagementModel(messages.slice(0, 3));
-		expect(errored.subagents[0]).toMatchObject({
+		const errored = buildSubagentEntries(messages.slice(0, 3));
+		expect(errored[0]).toMatchObject({
 			status: 'error',
 			statusLabel: 'Error',
 		});
 
-		const closed = buildSubagentManagementModel(messages);
-		expect(closed.subagents[0]).toMatchObject({
+		const closed = buildSubagentEntries(messages);
+		expect(closed[0]).toMatchObject({
 			status: 'closed',
 			statusLabel: 'Closed',
 			lastActionLabel: 'Closed',
@@ -101,9 +111,9 @@ describe('buildSubagentManagementModel', () => {
 			new CodexSubagentToolUseMessage(TS, 'tool-subagent-list', 'list_agents'),
 		];
 
-		const model = buildSubagentManagementModel(messages, { rootStatus: 'running' });
+		const subagents = buildSubagentEntries(messages, 'running');
 
-		expect(model.subagents).toHaveLength(0);
+		expect(subagents).toHaveLength(0);
 	});
 
 	it('applies multi-target lifecycle events to each targeted subagent', () => {
@@ -119,10 +129,10 @@ describe('buildSubagentManagementModel', () => {
 			}),
 		];
 
-		const model = buildSubagentManagementModel(messages, { rootStatus: 'running' });
+		const subagents = buildSubagentEntries(messages, 'running');
 
-		expect(model.subagents).toHaveLength(2);
-		expect(model.subagents.map((entry) => [entry.name, entry.status])).toEqual([
+		expect(subagents).toHaveLength(2);
+		expect(subagents.map((entry) => [entry.name, entry.status])).toEqual([
 			['review-auth', 'waiting'],
 			['ui-polish', 'waiting'],
 		]);
@@ -139,9 +149,9 @@ describe('buildSubagentManagementModel', () => {
 			}),
 		];
 
-		const model = buildSubagentManagementModel(messages);
+		const subagents = buildSubagentEntries(messages);
 
-		expect(model.subagents.map((entry) => [entry.name, entry.status, entry.statusLabel])).toEqual([
+		expect(subagents.map((entry) => [entry.name, entry.status, entry.statusLabel])).toEqual([
 			['worker-complete', 'completed', 'Completed'],
 			['worker-missing', 'error', 'Not found'],
 		]);
@@ -158,9 +168,9 @@ describe('buildSubagentManagementModel', () => {
 			}),
 		];
 
-		const model = buildSubagentManagementModel(messages);
+		const subagents = buildSubagentEntries(messages);
 
-		expect(model.subagents.map((entry) => [entry.name, entry.status, entry.statusLabel])).toEqual([
+		expect(subagents.map((entry) => [entry.name, entry.status, entry.statusLabel])).toEqual([
 			['worker-stopped', 'closed', 'Stopped'],
 			['worker-failed', 'error', 'Error'],
 		]);
@@ -185,10 +195,10 @@ describe('buildSubagentManagementModel', () => {
 			}),
 		];
 
-		const model = buildSubagentManagementModel(messages);
+		const subagents = buildSubagentEntries(messages);
 
-		expect(model.subagents).toHaveLength(1);
-		expect(model.subagents[0]).toMatchObject({
+		expect(subagents).toHaveLength(1);
+		expect(subagents[0]).toMatchObject({
 			id: 'worker-thread-1',
 			name: 'reviewer',
 			path: '/root/reviewer',
@@ -224,10 +234,10 @@ describe('buildSubagentManagementModel', () => {
 			}),
 		];
 
-		const model = buildSubagentManagementModel(messages, { rootStatus: 'running' });
+		const subagents = buildSubagentEntries(messages, 'running');
 
-		expect(model.subagents).toHaveLength(1);
-		expect(model.subagents[0]).toMatchObject({
+		expect(subagents).toHaveLength(1);
+		expect(subagents[0]).toMatchObject({
 			name: 'reviewer',
 			path: '/root/reviewer',
 			status: 'completed',
@@ -252,10 +262,10 @@ describe('buildSubagentManagementModel', () => {
 			}),
 		];
 
-		const model = buildSubagentManagementModel(messages, { rootStatus: 'running' });
+		const subagents = buildSubagentEntries(messages, 'running');
 
-		expect(model.subagents).toHaveLength(1);
-		expect(model.subagents[0]).toMatchObject({
+		expect(subagents).toHaveLength(1);
+		expect(subagents[0]).toMatchObject({
 			id: 'worker-thread-1',
 			path: '/root/reviewer',
 			status: 'completed',
@@ -282,10 +292,10 @@ describe('buildSubagentManagementModel', () => {
 			}),
 		];
 
-		const model = buildSubagentManagementModel(messages, { rootStatus: 'running' });
+		const subagents = buildSubagentEntries(messages, 'running');
 
-		expect(model.subagents).toHaveLength(1);
-		expect(model.subagents[0]).toMatchObject({
+		expect(subagents).toHaveLength(1);
+		expect(subagents[0]).toMatchObject({
 			path: '/root/reviewer',
 			status: 'running',
 			statusLabel: 'Running',
@@ -313,10 +323,10 @@ describe('buildSubagentManagementModel', () => {
 			}),
 		];
 
-		const model = buildSubagentManagementModel(messages, { rootStatus: 'running' });
+		const subagents = buildSubagentEntries(messages, 'running');
 
-		expect(model.subagents).toHaveLength(1);
-		expect(model.subagents[0]).toMatchObject({ status: 'completed', message: 'Done' });
+		expect(subagents).toHaveLength(1);
+		expect(subagents[0]).toMatchObject({ status: 'completed', message: 'Done' });
 	});
 
 	it('preserves the most recent conflicting terminal state when aliases coalesce', () => {
@@ -339,10 +349,10 @@ describe('buildSubagentManagementModel', () => {
 			}),
 		];
 
-		const model = buildSubagentManagementModel(messages, { rootStatus: 'running' });
+		const subagents = buildSubagentEntries(messages, 'running');
 
-		expect(model.subagents).toHaveLength(1);
-		expect(model.subagents[0]).toMatchObject({
+		expect(subagents).toHaveLength(1);
+		expect(subagents[0]).toMatchObject({
 			status: 'error',
 			statusLabel: 'Error',
 			message: 'Failed later',
@@ -357,59 +367,70 @@ describe('buildSubagentManagementModel', () => {
 			}),
 		];
 
-		const model = buildSubagentManagementModel(messages, { rootStatus: 'running' });
+		const subagents = buildSubagentEntries(messages, 'running');
 
-		expect(model.subagents).toEqual([]);
+		expect(subagents).toEqual([]);
 	});
 
 	it('accepts a structured lifecycle event without prior worker correlation', () => {
-		const model = buildSubagentManagementModel([
-			new CodexSubagentToolUseMessage(TS, 'structured-terminal', 'agent_status', {
-				target: '/root/reviewer',
-				agentStates: { '/root/reviewer': { status: 'completed', message: 'Done' } },
-				lifecycleSource: 'structured',
-			}),
-		], { rootStatus: 'running' });
+		const subagents = buildSubagentEntries(
+			[
+				new CodexSubagentToolUseMessage(TS, 'structured-terminal', 'agent_status', {
+					target: '/root/reviewer',
+					agentStates: { '/root/reviewer': { status: 'completed', message: 'Done' } },
+					lifecycleSource: 'structured',
+				}),
+			],
+			'running',
+		);
 
-		expect(model.subagents).toHaveLength(1);
-		expect(model.subagents[0]).toMatchObject({ status: 'completed', message: 'Done' });
+		expect(subagents).toHaveLength(1);
+		expect(subagents[0]).toMatchObject({ status: 'completed', message: 'Done' });
 	});
 
 	it('rejects a correlated legacy lifecycle envelope duplicated as user content', () => {
-		const envelope = '<subagent_notification>{"agent_path":"/root/reviewer","status":"completed"}</subagent_notification>';
-		const model = buildSubagentManagementModel([
-			new CodexSubagentToolUseMessage(TS, 'spawn-reviewer', 'spawn_agent', {
-				target: '/root/reviewer',
-			}),
-			new UserMessage(TS, envelope),
-			new CodexSubagentToolUseMessage(TS, 'legacy-terminal', 'agent_status', {
-				target: '/root/reviewer',
-				agentStates: { '/root/reviewer': { status: 'completed' } },
-				lifecycleSource: 'legacy',
-				sourceFingerprint: codexSubagentSourceFingerprint(envelope),
-			}),
-		], { rootStatus: 'running' });
+		const envelope =
+			'<subagent_notification>{"agent_path":"/root/reviewer","status":"completed"}</subagent_notification>';
+		const subagents = buildSubagentEntries(
+			[
+				new CodexSubagentToolUseMessage(TS, 'spawn-reviewer', 'spawn_agent', {
+					target: '/root/reviewer',
+				}),
+				new UserMessage(TS, envelope),
+				new CodexSubagentToolUseMessage(TS, 'legacy-terminal', 'agent_status', {
+					target: '/root/reviewer',
+					agentStates: { '/root/reviewer': { status: 'completed' } },
+					lifecycleSource: 'legacy',
+					sourceFingerprint: codexSubagentSourceFingerprint(envelope),
+				}),
+			],
+			'running',
+		);
 
-		expect(model.subagents).toHaveLength(1);
-		expect(model.subagents[0]).toMatchObject({ status: 'running' });
+		expect(subagents).toHaveLength(1);
+		expect(subagents[0]).toMatchObject({ status: 'running' });
 	});
 
 	it('accepts a correlated legacy lifecycle envelope without matching user content', () => {
-		const envelope = '<subagent_notification>{"agent_path":"/root/reviewer","status":"completed"}</subagent_notification>';
-		const model = buildSubagentManagementModel([
-			new CodexSubagentToolUseMessage(TS, 'spawn-reviewer', 'spawn_agent', {
-				target: '/root/reviewer',
-			}),
-			new CodexSubagentToolUseMessage(TS, 'legacy-terminal', 'agent_status', {
-				target: '/root/reviewer',
-				agentStates: { '/root/reviewer': { status: 'completed' } },
-				lifecycleSource: 'legacy',
-				sourceFingerprint: codexSubagentSourceFingerprint(envelope),
-			}),
-		], { rootStatus: 'running' });
+		const envelope =
+			'<subagent_notification>{"agent_path":"/root/reviewer","status":"completed"}</subagent_notification>';
+		const subagents = buildSubagentEntries(
+			[
+				new CodexSubagentToolUseMessage(TS, 'spawn-reviewer', 'spawn_agent', {
+					target: '/root/reviewer',
+				}),
+				new CodexSubagentToolUseMessage(TS, 'legacy-terminal', 'agent_status', {
+					target: '/root/reviewer',
+					agentStates: { '/root/reviewer': { status: 'completed' } },
+					lifecycleSource: 'legacy',
+					sourceFingerprint: codexSubagentSourceFingerprint(envelope),
+				}),
+			],
+			'running',
+		);
 
-		expect(model.subagents).toHaveLength(1);
-		expect(model.subagents[0]).toMatchObject({ status: 'completed' });
+		expect(subagents).toHaveLength(1);
+		expect(subagents[0]).toMatchObject({ status: 'completed' });
 	});
 
 	it('accepts a legitimate terminal event that precedes trusted activity', () => {
@@ -425,10 +446,10 @@ describe('buildSubagentManagementModel', () => {
 			}),
 		];
 
-		const model = buildSubagentManagementModel(messages, { rootStatus: 'running' });
+		const subagents = buildSubagentEntries(messages, 'running');
 
-		expect(model.subagents).toHaveLength(1);
-		expect(model.subagents[0]).toMatchObject({
+		expect(subagents).toHaveLength(1);
+		expect(subagents[0]).toMatchObject({
 			path: '/root/reviewer',
 			status: 'completed',
 			message: 'Done first',
@@ -453,10 +474,10 @@ describe('buildSubagentManagementModel', () => {
 			}),
 		];
 
-		const model = buildSubagentManagementModel(messages, { rootStatus: 'running' });
+		const subagents = buildSubagentEntries(messages, 'running');
 
-		expect(model.subagents).toHaveLength(1);
-		expect(model.subagents[0]).toMatchObject({
+		expect(subagents).toHaveLength(1);
+		expect(subagents[0]).toMatchObject({
 			id: '019c45f7-9853-7cc2-a5d3-8e0d29f52b63',
 			name: 'reviewer',
 			status: 'completed',
@@ -471,9 +492,9 @@ describe('buildSubagentManagementModel', () => {
 			}),
 		];
 
-		const model = buildSubagentManagementModel(messages, { rootStatus: 'idle' });
+		const subagents = buildSubagentEntries(messages, 'idle');
 
-		expect(model.subagents[0]).toMatchObject({
+		expect(subagents[0]).toMatchObject({
 			status: 'closed',
 			statusLabel: 'Stopped',
 		});

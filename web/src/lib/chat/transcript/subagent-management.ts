@@ -30,27 +30,22 @@ export interface SubagentManagementEntry {
 	anchorId?: string;
 }
 
-export interface SubagentManagementModel {
-	subagents: SubagentManagementEntry[];
-}
-
-export interface BuildSubagentManagementOptions {
-	rootStatus?: 'idle' | 'running';
-}
-
 interface ReducerEntryMetadata {
 	statusOrder: number;
 	messageOrder: number;
 	resetOrder: number;
 }
 
-export function buildSubagentManagementModel(
-	messages: ChatMessage[],
-	options: BuildSubagentManagementOptions = {},
-): SubagentManagementModel {
-	const rootStatus = options.rootStatus ?? 'idle';
+export function subagentToolAnchorId(toolId: string): string {
+	return `tool-input-${toolId}`;
+}
+
+export function buildSubagentEntries(
+	messages: readonly ChatMessage[],
+	rootStatus: 'idle' | 'running' = 'idle',
+): SubagentManagementEntry[] {
 	if (!messages.some((message) => message instanceof CodexSubagentToolUseMessage)) {
-		return { subagents: [] };
+		return [];
 	}
 	const resultsByToolId = new Map<string, ToolResultMessage>();
 	for (const message of messages) {
@@ -126,11 +121,11 @@ export function buildSubagentManagementModel(
 		}
 	}
 
-	return { subagents: orderedSubagents };
+	return orderedSubagents;
 }
 
 function collectKnownAliases(
-	messages: ChatMessage[],
+	messages: readonly ChatMessage[],
 	resultsByToolId: Map<string, ToolResultMessage>,
 ): Set<string> {
 	const aliases = new Set<string>();
@@ -206,7 +201,7 @@ function createSubagentEntry(
 		status: 'running',
 		statusLabel: statusLabelFor('running'),
 		lastActionLabel: actionLabelFor(message.action),
-		anchorId: `tool-input-${message.toolId}`,
+		anchorId: subagentToolAnchorId(message.toolId),
 	};
 }
 
