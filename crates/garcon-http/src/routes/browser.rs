@@ -66,7 +66,7 @@ pub fn create_browser_routes(
                 };
                 match routes.handle(operation, &request, &context, body, signal).await {
                     Ok(response) => Ok(response),
-                    Err(error) => RouteError::reported(error).into_response(),
+                    Err(error) => browser_error_response(&context, error),
                 }
             }
         });
@@ -414,10 +414,10 @@ impl InventoryDispatch {
 
 fn browser_error_response(
     context: &HttpRouteContext,
-    error: &(dyn Error + 'static),
+    error: Box<dyn Error>,
 ) -> crate::http_route_types::RouteResult {
     if context.is_cli()
-        && let Some(domain) = garcon_base::domain_error::as_domain_error(error)
+        && let Some(domain) = garcon_interface::domain_error::as_domain_error(error.as_ref())
     {
         let message = match domain.code {
             ErrorCode::BROWSER_SITE_DENIED => "Browser site policy denied this action.",
@@ -428,19 +428,21 @@ fn browser_error_response(
             ErrorCode::BROWSER_STALE_REF => {
                 "The element reference is stale. Take another snapshot."
             }
-            ErrorCode::BROWSER_UNSUPPORTED => "Browser automation is unsupported on this executor.",
+            ErrorCode::EXECUTOR_UNAVAILABLE => "Executor is unavailable",
+            ErrorCode::BROWSER_UNSUPPORTED => "Executor browser service is unavailable",
             ErrorCode::BROWSER_TAB_NOT_FOUND => "The browser tab was not found.",
             ErrorCode::BROWSER_TIMEOUT => "The browser action timed out.",
             _ => "The browser request failed.",
         };
-        return unknown_error_response(&DomainError::new(
+        return RouteError::reported(Box::new(DomainError::new(
             domain.code,
             message,
             domain.status,
             domain.retryable,
-        ));
+        )))
+        .into_response();
     }
-    unknown_error_response(error)
+    RouteError::reported(error).into_response()
 }
 
 fn retain_confirmed_dialog(
@@ -593,7 +595,7 @@ mod tests {
                     status,
                     retryable,
                 );
-                let response = browser_error_response(&context, &error).unwrap();
+                let response = browser_error_response(&context, Box::new(error)).unwrap();
                 assert_eq!(response.status().as_u16(), status);
                 let payload = body(response);
                 assert_eq!(payload["errorCode"], code.as_str());

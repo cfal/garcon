@@ -180,6 +180,7 @@ struct Resize {
     executor_id: String,
     resize_id: String,
     request: BrowserResizeRequest,
+    watch: Option<Weak<()>>,
 }
 
 struct ResizeQueue {
@@ -202,6 +203,12 @@ impl ResizeQueue {
 }
 
 impl Resize {
+    fn watch_retired(&self) -> bool {
+        self.watch
+            .as_ref()
+            .is_some_and(|watch| watch.strong_count() == 0)
+    }
+
     fn unavailable(self, socket: &PrimaryPeer) {
         self.reply(
             socket,
@@ -233,6 +240,7 @@ impl Resize {
             executor_id,
             resize_id,
             request,
+            ..
         } = self;
         let BrowserTabTarget { runtime_id, tab_id } = request.target;
         let (code, message, retryable) = match result {
@@ -729,12 +737,20 @@ impl BrowserHub {
                 );
                 return;
             }
+            let viewer = self.viewer(socket);
+            let watch = viewer
+                .tabs
+                .borrow()
+                .get(&(executor_id.clone(), tab_id))
+                .map(|slot| Rc::downgrade(&slot.generation));
             self.resize(
                 socket,
+                &viewer,
                 Resize {
                     executor_id,
                     resize_id,
                     request: BrowserResizeRequest { target, viewport },
+                    watch,
                 },
             )
             .await;
@@ -860,7 +876,12 @@ impl BrowserHub {
         }
     }
 
-    async fn resize(self: &Rc<Self>, socket: &Rc<PrimaryPeer>, mut active: Resize) {
+    async fn resize(
+        self: &Rc<Self>,
+        socket: &Rc<PrimaryPeer>,
+        viewer: &Viewer,
+        mut active: Resize,
+    ) {
         if active.request.viewport.validate().is_err() {
             active.reply(
                 socket,
@@ -872,7 +893,6 @@ impl BrowserHub {
             active.unavailable(socket);
             return;
         }
-        let viewer = self.viewer(socket);
         let key = (
             active.executor_id.clone(),
             active.request.target.tab_id.clone(),
@@ -929,7 +949,7 @@ impl BrowserHub {
                 active.superseded(socket);
                 active = next;
             }
-            if !current() {
+            if !current() || active.watch_retired() {
                 active.superseded(socket);
                 return;
             }
@@ -958,7 +978,8 @@ impl BrowserHub {
             let Some(next) = queue.pending.take() else {
                 return;
             };
-            if !current() || !socket.is_open() || socket.principal_expired() {
+            if !current() || next.watch_retired() || !socket.is_open() || socket.principal_expired()
+            {
                 next.superseded(socket);
                 return;
             }
@@ -1023,6 +1044,7 @@ impl BrowserHub {
                 return;
             }
             if slot.counted {
+                slot.generation = Rc::new(());
                 slot.watch_id.clone_from(&watch_id);
                 if let Some(demand) = self.entry(&executor_id).watched.borrow().get(&tab_id) {
                     socket.bulk.watch(key, watch_id, demand.latest.clone());
@@ -1037,15 +1059,9 @@ impl BrowserHub {
             generation: Rc::new(()),
             counted: false,
         };
-        let generation = slot.generation.clone();
+        let generation = Rc::downgrade(&slot.generation);
         viewer.tabs.borrow_mut().insert(key.clone(), slot);
-        let still_watching = || {
-            viewer
-                .tabs
-                .borrow()
-                .get(&key)
-                .is_some_and(|slot| Rc::ptr_eq(&generation, &slot.generation))
-        };
+        let still_watching = || generation.strong_count() != 0;
         let mut delay = Duration::from_millis(100);
         let service = loop {
             match self.service(&executor_id).await {
@@ -1333,6 +1349,7 @@ impl BrowserHub {
             .filter(|(_, slot)| slot.counted)
             .map(|(key, _)| key.clone())
             .collect();
+        viewer.resizes.borrow_mut().clear();
         viewer.tabs.borrow_mut().clear();
         for (executor_id, tab_id) in keys {
             if let Some(entry) = self.release_watch(&executor_id, &tab_id) {
