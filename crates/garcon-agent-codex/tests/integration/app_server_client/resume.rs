@@ -564,25 +564,27 @@ async fn retained_compaction_reserves_the_writer_before_yielding() {
     assert_retained_operation_reserves_the_writer("compaction", true).await;
 }
 
+#[derive(Default)]
+struct StartObserver {
+    started: Cell<bool>,
+    checked: tokio::sync::Notify,
+    signal: tokio_util::sync::CancellationToken,
+}
+
+#[async_trait::async_trait(?Send)]
+impl garcon_interface::execution::AgentExecutionAdmission for StartObserver {
+    fn signal(&self) -> &tokio_util::sync::CancellationToken {
+        self.checked.notify_one();
+        &self.signal
+    }
+
+    async fn mark_started(&self) -> garcon_interface::resources::ExecutorResult<()> {
+        assert!(!self.started.replace(true));
+        Ok(())
+    }
+}
+
 async fn assert_retained_operation_reserves_the_writer(run_id: &str, compact: bool) {
-    #[derive(Default)]
-    struct StartObserver {
-        started: Cell<bool>,
-        signal: tokio_util::sync::CancellationToken,
-    }
-
-    #[async_trait::async_trait(?Send)]
-    impl garcon_interface::execution::AgentExecutionAdmission for StartObserver {
-        fn signal(&self) -> &tokio_util::sync::CancellationToken {
-            &self.signal
-        }
-
-        async fn mark_started(&self) -> garcon_interface::resources::ExecutorResult<()> {
-            assert!(!self.started.replace(true));
-            Ok(())
-        }
-    }
-
     LocalSet::new()
         .run_until(async {
             let fixture = Rc::new(Fixture::new(FIXTURE));
@@ -814,16 +816,21 @@ async fn retained_resume_waits_for_the_reserved_settings_reply_and_delivers_once
             })
             .await
             .unwrap();
+            let observer = Rc::new(StartObserver::default());
+            execution.admission = Some(observer.clone());
             let mut resume = std::pin::pin!(runtime.run_turn(CodexResumeRequest {
                 execution,
                 agent_session_id: "thread".into(),
                 native_path: path.to_str().map(str::to_owned),
             }));
-            assert!(
-                tokio::time::timeout(Duration::from_millis(40), resume.as_mut())
-                    .await
-                    .is_err()
-            );
+            tokio::select! {
+                result = &mut resume => panic!("resume finished before settings: {result:?}"),
+                checked = tokio::time::timeout(Duration::from_secs(3), observer.checked.notified()) => {
+                    checked.expect("resume never reached admission");
+                }
+            }
+            assert!(!update.is_finished());
+            assert!(!observer.started.get());
             assert_eq!(
                 fixture
                     .frames()
@@ -838,6 +845,7 @@ async fn retained_resume_waits_for_the_reserved_settings_reply_and_delivers_once
                 .await
                 .unwrap()
                 .unwrap();
+            assert!(observer.started.get());
             completed(&mut events, "next").await;
             assert_eq!(reader.calls(), 1);
             runtime.shutdown().await.unwrap();
