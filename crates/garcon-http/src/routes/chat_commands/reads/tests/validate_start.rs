@@ -1,3 +1,5 @@
+use std::cell::RefCell;
+
 use garcon_base::errors::abort_error_with_message;
 use garcon_interface::errors::executor_disconnect::ExecutorSessionLostError;
 use garcon_interface::errors::{AgentCallError, AgentDeliveryOutcome};
@@ -132,4 +134,97 @@ async fn reports_an_executor_failure_as_unavailable_not_a_missing_project() {
     .unwrap();
     assert_eq!(reply.status(), 503);
     assert_eq!(json_body(reply)["errorCode"], "UNAVAILABLE");
+}
+
+const REMOTE: &str = "33333333-3333-4333-8333-333333333333";
+
+type Inspection = fn() -> Box<dyn std::error::Error>;
+
+fn lost_inspection(outcome: AgentDeliveryOutcome) -> Box<dyn std::error::Error> {
+    ExecutorSessionLostError::new(outcome, "synthetic session lost during inspection").into()
+}
+
+async fn start_refusal(
+    query: &[(&str, &str)],
+    failure: Inspection,
+) -> (Vec<String>, StatusCode, http::HeaderMap, String) {
+    let workspace = tempfile::tempdir().unwrap();
+    let registry = ChatRegistry::open(workspace.path()).await.unwrap();
+    let mut request_url = url("/synthetic-project");
+    for (key, value) in query {
+        request_url.query_pairs_mut().append_pair(key, value);
+    }
+    let targets = RefCell::new(Vec::new());
+    let reply = validate_start_path(
+        &registry,
+        &request_url,
+        &CancellationToken::new(),
+        |executor, _, _| {
+            targets.borrow_mut().push(executor);
+            async move { Err(failure()) }
+        },
+    )
+    .await
+    .unwrap();
+    let body = String::from_utf8(reply.body().as_ref().unwrap().to_vec()).unwrap();
+    (
+        targets.into_inner(),
+        reply.status(),
+        reply.headers().clone(),
+        body,
+    )
+}
+
+struct StartRefusal {
+    query: &'static [(&'static str, &'static str)],
+    inspection: Inspection,
+    targets: &'static [&'static str],
+    status: StatusCode,
+    body: &'static str,
+}
+
+#[tokio::test]
+async fn start_path_refusals_keep_their_reply_bytes_status_headers_and_executor() {
+    let undispatched: Inspection = || panic!("a refused selection must not dispatch inspection");
+    let cases = [
+        StartRefusal {
+            query: &[("executorId", "invalid")],
+            inspection: undispatched,
+            targets: &[],
+            status: StatusCode::BAD_REQUEST,
+            body: r#"{"success":false,"error":"Invalid executor ID","errorCode":"VALIDATION_FAILED","retryable":false}"#,
+        },
+        StartRefusal {
+            query: &[("chatId", "1000000000000999")],
+            inspection: undispatched,
+            targets: &[],
+            status: StatusCode::NOT_FOUND,
+            body: r#"{"success":false,"error":"Session not found","errorCode":"SESSION_NOT_FOUND","retryable":false}"#,
+        },
+        StartRefusal {
+            query: &[("executorId", REMOTE)],
+            inspection: || lost_inspection(AgentDeliveryOutcome::NotDispatched),
+            targets: &[REMOTE],
+            status: StatusCode::SERVICE_UNAVAILABLE,
+            body: r#"{"success":false,"error":"synthetic session lost during inspection","errorCode":"UNAVAILABLE","retryable":false}"#,
+        },
+        StartRefusal {
+            query: &[("executorId", REMOTE)],
+            inspection: || lost_inspection(AgentDeliveryOutcome::Unknown),
+            targets: &[REMOTE],
+            status: StatusCode::SERVICE_UNAVAILABLE,
+            body: r#"{"success":false,"error":"synthetic session lost during inspection","errorCode":"OUTCOME_UNKNOWN","retryable":false}"#,
+        },
+    ];
+    for case in cases {
+        let (targets, actual, headers, reply) = start_refusal(case.query, case.inspection).await;
+        assert_eq!(targets, case.targets, "{reply}");
+        assert_eq!(actual, case.status, "{reply}");
+        assert_eq!(headers.len(), 1, "{headers:?}");
+        assert_eq!(
+            headers[http::header::CONTENT_TYPE],
+            "application/json;charset=utf-8"
+        );
+        assert_eq!(reply, case.body);
+    }
 }

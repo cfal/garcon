@@ -1,7 +1,11 @@
-use std::cell::Cell;
+use std::{
+    cell::{Cell, RefCell},
+    rc::Rc,
+};
 
+use garcon_base::http_error::json_error;
 use garcon_contract::chat_id::ChatId;
-use http::Request;
+use http::{HeaderMap, Request, header::CONTENT_TYPE};
 use http_body_util::BodyExt;
 
 use crate::{
@@ -32,6 +36,11 @@ fn request(input: Value) -> HttpRequest {
 }
 
 async fn post(route: &Route, input: Value) -> (StatusCode, Value) {
+    let (status, _, body) = post_raw(route, input).await;
+    (status, garcon_js::json::from_str(&body).unwrap())
+}
+
+async fn post_raw(route: &Route, input: Value) -> (StatusCode, HeaderMap, String) {
     let url = Url::parse(&format!("http://localhost{NATIVE_SESSION_LOOKUP_PATH}")).unwrap();
     let response = invoke_raw_route(
         route,
@@ -46,7 +55,8 @@ async fn post(route: &Route, input: Value) -> (StatusCode, Value) {
     };
     (
         response.status(),
-        garcon_js::json::from_slice(body).unwrap(),
+        response.headers().clone(),
+        String::from_utf8(body.to_vec()).unwrap(),
     )
 }
 
@@ -287,4 +297,74 @@ async fn inherits_authenticated_route_wrapping_and_rejects_missing_credentials()
         garcon_js::json::from_slice(&response.into_body().collect().await.unwrap().to_bytes())
             .unwrap();
     assert_eq!(body, error("Invalid token", "AUTH_SESSION_INVALID"));
+}
+
+#[tokio::test]
+async fn lookup_refusals_keep_their_reply_bytes_status_headers_and_executor() {
+    let seen = Rc::new(RefCell::new(Vec::new()));
+    let (asked, looked) = (seen.clone(), seen.clone());
+    let route = native_session_lookup_route(
+        move |agent, executor| {
+            asked
+                .borrow_mut()
+                .push(format!("supports {agent} {executor:?}"));
+            Some(agent != "cursor")
+        },
+        move |session, _, executor| {
+            looked
+                .borrow_mut()
+                .push(format!("lookup {session} {executor:?}"));
+            match session {
+                "ambiguous" => NativeSessionLookupResult::Ambiguous,
+                _ => NativeSessionLookupResult::NotFound,
+            }
+        },
+    );
+    let refusal = |message: &str, code: &str| {
+        format!(r#"{{"success":false,"error":"{message}","errorCode":"{code}","retryable":false}}"#)
+    };
+    let cases = [
+        (
+            json!({}),
+            StatusCode::BAD_REQUEST,
+            refusal("nativeSessionId is required", "VALIDATION_FAILED"),
+        ),
+        (
+            json!({"nativeSessionId":SESSION,"agent":"cursor","executorId":REMOTE}),
+            StatusCode::UNPROCESSABLE_ENTITY,
+            refusal("Unsupported agent: cursor", "UNSUPPORTED_AGENT"),
+        ),
+        (
+            json!({"nativeSessionId":"missing","executorId":REMOTE}),
+            StatusCode::NOT_FOUND,
+            refusal(
+                "No chat matches the native session ID",
+                "NATIVE_SESSION_NOT_FOUND",
+            ),
+        ),
+        (
+            json!({"nativeSessionId":"ambiguous","agent":"codex","executorId":REMOTE}),
+            StatusCode::CONFLICT,
+            refusal(
+                "Multiple chats match the native session ID",
+                "NATIVE_SESSION_AMBIGUOUS",
+            ),
+        ),
+    ];
+    for (input, status, body) in cases {
+        let (actual, headers, reply) = post_raw(&route, input).await;
+        assert_eq!(actual, status, "{reply}");
+        assert_eq!(headers.len(), 1, "{headers:?}");
+        assert_eq!(headers[CONTENT_TYPE], "application/json;charset=utf-8");
+        assert_eq!(reply, body);
+    }
+    assert_eq!(
+        *seen.borrow(),
+        [
+            format!("supports cursor Some({REMOTE:?})"),
+            format!("lookup missing Some({REMOTE:?})"),
+            format!("supports codex Some({REMOTE:?})"),
+            format!("lookup ambiguous Some({REMOTE:?})"),
+        ]
+    );
 }
