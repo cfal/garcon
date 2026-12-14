@@ -53,7 +53,7 @@ impl HandlerFake {
         if self.spec["abortAfter"] == label {
             let reason: AdmissionAbortReason =
                 Rc::new(Box::new(std::io::Error::other("admission cancelled")));
-            self.owner.abort_admission(CHAT, &reason);
+            self.owner.abort_admission(COMMAND_CHAT, &reason);
         }
         Ok(())
     }
@@ -494,8 +494,12 @@ impl CommandSettlementPort for HandlerFake {
     }
 }
 
+fn handler_command() -> AcceptedExecutionCommand {
+    command(format!("agent-run:{COMMAND_CHAT}:{REQUEST}"))
+}
+
 fn queue_command() -> AcceptedExecutionCommand<String> {
-    let command = command("agent-run:chat:request".into());
+    let command = handler_command();
     AcceptedExecutionCommand {
         key: command.key,
         chat_id: command.chat_id,
@@ -633,12 +637,8 @@ async fn trace_with_effects(spec: &Value, on_effect: impl Fn(&str) + 'static) ->
                 })
                 .await,
         ),
-        "recover" => outcome(handler.recover_queue_entry_steer(CHAT, ENTRY).await),
-        "steer" => outcome(
-            handler
-                .steer(steer_input(command("agent-run:chat:request".into()), &fake))
-                .await,
-        ),
+        "recover" => outcome(handler.recover_queue_entry_steer(COMMAND_CHAT, ENTRY).await),
+        "steer" => outcome(handler.steer(steer_input(handler_command(), &fake)).await),
         "steerQueueEntry" => outcome(
             handler
                 .steer_queue_entry(AcceptedQueueEntrySteer {
@@ -651,7 +651,7 @@ async fn trace_with_effects(spec: &Value, on_effect: impl Fn(&str) + 'static) ->
         "scheduleOperation" => outcome(
             handler
                 .schedule_operation(AcceptedDirectOperation {
-                    command: command("agent-run:chat:request".into()),
+                    command: handler_command(),
                     settlement: fake.clone(),
                     dispatch: dispatch(&fake),
                     admission_deadline: deadline,
@@ -660,7 +660,7 @@ async fn trace_with_effects(spec: &Value, on_effect: impl Fn(&str) + 'static) ->
         ),
         mode @ ("schedule" | "runInitial") => {
             let input = AcceptedDirectInput {
-                command: command("agent-run:chat:request".into()),
+                command: handler_command(),
                 content: "new work".into(),
                 options: RunAgentTurnOptions {
                     turn_id: Some(TURN.into()),
