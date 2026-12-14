@@ -212,14 +212,17 @@ impl AgentCommandNotices for View {
     fn capture_chat_key(
         &self,
         chat: &str,
-    ) -> LedgerResult<Option<garcon_ledger::store::LedgerKey>> {
+    ) -> Result<Option<garcon_ledger::store::LedgerKey>, garcon_ledger::store::LedgerKeyError> {
         self.0.capture_chat_key(chat)
     }
 
     fn probe_existing_pinned<'a>(
         &'a self,
         key: &'a garcon_ledger::store::LedgerKey,
-    ) -> futures::future::LocalBoxFuture<'a, LedgerResult<Option<LedgerPin>>> {
+    ) -> futures::future::LocalBoxFuture<
+        'a,
+        Result<Option<LedgerPin>, garcon_ledger::store::WritablePinError>,
+    > {
         self.0.probe_existing_pinned(key)
     }
 
