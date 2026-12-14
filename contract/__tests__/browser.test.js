@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'bun:test';
 import {
   BROWSER_MAX_POLICY_SITES,
-  BROWSER_MAX_FRAME_BASE64_BYTES,
-  parseBulkClientMessage,
-  parseBulkServerMessage,
+  BROWSER_MAX_FRAME_JPEG_BYTES,
+  parseBrowserPreviewClientMessage,
+  parseBrowserPreviewServerMessage,
   isValidBrowserInputEvent,
   isValidBrowserViewport,
   parseBrowserCloseResponse,
@@ -93,31 +93,60 @@ describe('browser tab contract', () => {
 });
 
 describe('browser stream contract', () => {
-  it('separates ticket control and bulk credit and bounds identities and frames', () => {
-    const request = { type: 'bulk-ticket-request', requestId: 'request' };
-    const reply = { type: 'bulk-ticket', requestId: 'request', ticket: 'test' };
+  it('separates ticket control and preview credit and bounds identities and frames', () => {
+    const request = { type: 'browser-preview-ticket-request', requestId: 'request' };
+    const reply = { type: 'browser-preview-ticket', requestId: 'request', ticket: 'test' };
     expect(parsePrimaryWsClientMessage(request)).toEqual(request);
     expect(parsePrimaryWsServerMessage(reply)).toEqual(reply);
-    const retired = { type: 'bulk-retired', requestId: 'request' };
+    const retired = { type: 'browser-preview-retired', requestId: 'request' };
     expect(parsePrimaryWsServerMessage(retired)).toEqual(retired);
     expect(parsePrimaryWsServerMessage({ ...retired, requestId: '' })).toBeNull();
     expect(parsePrimaryWsServerMessage({ ...retired, ticket: 'test' })).toBeNull();
-    expect(parseBulkServerMessage(retired)).toBeNull();
+    expect(parseBrowserPreviewServerMessage(retired)).toBeNull();
     expect(parsePrimaryWsClientMessage({ ...request, requestId: 'é'.repeat(65) })).toBeNull();
-    expect(parseBulkClientMessage(request)).toBeNull();
-    expect(parseBulkServerMessage(reply)).toBeNull();
+    expect(parseBrowserPreviewClientMessage(request)).toBeNull();
+    expect(parseBrowserPreviewServerMessage(reply)).toBeNull();
     const ack = { type: 'browser-frame-ack', executorId: 'local', runtimeId, tabId: 't', watchId: 'w', seq: 4 };
     const frame = { ...ack, type: 'browser-frame', dataBase64: 'AAAA', width: 1280, height: 800, viewportWidth: 1280, viewportHeight: 800 };
-    expect(parseBulkClientMessage(ack)).toEqual(ack);
-    expect(parseBulkServerMessage(frame)).toEqual(frame);
+    expect(parseBrowserPreviewClientMessage(ack)).toEqual(ack);
+    expect(parseBrowserPreviewServerMessage(frame)).toBeNull();
     expect(parsePrimaryWsClientMessage(ack)).toBeNull();
     expect(parsePrimaryWsServerMessage(frame)).toBeNull();
-    expect(parseBulkClientMessage({ ...ack, watchId: '' })).toBeNull();
-    expect(parseBulkClientMessage({ ...ack, runtimeId: null })).toBeNull();
-    expect(parseBulkClientMessage({ ...ack, extra: true })).toBeNull();
-    expect(parseBulkClientMessage({ ...ack, seq: 2 ** 53 })).toBeNull();
-    for (const dataBase64 of ['!AAA', 'AAA', 'A'.repeat(BROWSER_MAX_FRAME_BASE64_BYTES + 4)])
-      expect(parseBulkServerMessage({ ...frame, dataBase64 })).toBeNull();
+    expect(parseBrowserPreviewClientMessage({ ...ack, watchId: '' })).toBeNull();
+    expect(parseBrowserPreviewClientMessage({ ...ack, runtimeId: null })).toBeNull();
+    expect(parseBrowserPreviewClientMessage({ ...ack, extra: true })).toBeNull();
+    expect(parseBrowserPreviewClientMessage({ ...ack, seq: 2 ** 53 })).toBeNull();
+    const refusal = { type: 'browser-preview-ticket-refused', requestId: 'request', retryAfterMs: 1000 };
+    expect(parsePrimaryWsServerMessage(refusal)).toEqual(refusal);
+    for (const retryAfterMs of [0, 1001, 1.5, '1'])
+      expect(parsePrimaryWsServerMessage({ ...refusal, retryAfterMs })).toBeNull();
+  });
+
+  it('reads bounded binary preview messages within the supplied view', async () => {
+    const buffer = await Bun.file(new URL('../fixtures/browser-preview-frame.bin', import.meta.url)).arrayBuffer();
+    const header = { type: 'browser-frame', executorId: 'local', runtimeId: 'r1', tabId: 't1', watchId: 'w1',
+      seq: 42, width: 1280, height: 720, viewportWidth: 1280, viewportHeight: 720 };
+    const expected = { ...header, jpeg: new Uint8Array([255, 216, 0, 128, 255, 217]) };
+    expect(parseBrowserPreviewServerMessage(buffer)).toEqual(expected);
+    const padded = new Uint8Array(buffer.byteLength + 8);
+    padded.set(new Uint8Array(buffer), 3);
+    const view = padded.subarray(3, -5);
+    expect(parseBrowserPreviewServerMessage(view)).toEqual(expected);
+    expect(parseBrowserPreviewServerMessage(view).jpeg.buffer).toBe(padded.buffer);
+    for (const length of [0, 3, 4, view.length - 6])
+      expect(parseBrowserPreviewServerMessage(view.subarray(0, length))).toBeNull();
+    const encode = (fields, length, size = 1) => {
+      const bytes = new TextEncoder().encode(JSON.stringify({ ...header, ...fields }).padEnd(length));
+      const wire = new Uint8Array(4 + bytes.length + size);
+      new DataView(wire.buffer).setUint32(0, bytes.length);
+      wire.set(bytes, 4);
+      return wire;
+    };
+    expect(parseBrowserPreviewServerMessage(encode({}, 4096, BROWSER_MAX_FRAME_JPEG_BYTES))).toBeTruthy();
+    for (const wire of [encode({}, 4097), encode({}, 0, BROWSER_MAX_FRAME_JPEG_BYTES + 1),
+      encode({ extra: true }), encode({ seq: 2 ** 53 }), encode({ width: -1 }), encode({ viewportHeight: -1 }),
+      encode({ watchId: '' }), encode({}).fill(255, 4, 5), encode({}).fill(255, 0, 4)])
+      expect(parseBrowserPreviewServerMessage(wire)).toBeNull();
     expect(parseBrowserTab(tab({ dialog: { kind: 'prompt', message: 'text' } }))).toBeNull();
   });
   it('parses every server message and keeps malformed browser frames out of the chat stream', () => {

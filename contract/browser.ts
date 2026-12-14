@@ -3,7 +3,7 @@ import { isExecutorId } from './executors.js';
 import { isRecord } from './json.js';
 
 export const BROWSER_MAX_TABS = 8;
-export const BROWSER_MAX_FRAME_BASE64_BYTES = 1536 * 1024;
+export const BROWSER_MAX_FRAME_JPEG_BYTES = 1_179_648;
 export const BROWSER_MAX_URL_BYTES = 8 * 1024;
 export const BROWSER_MAX_TEXT_BYTES = 64 * 1024;
 export const BROWSER_MAX_POLICY_SITES = 200;
@@ -240,15 +240,15 @@ export interface BrowserFrameMessage {
   readonly runtimeId: string;
   readonly tabId: string;
   readonly seq: number;
-  readonly dataBase64: string;
+  readonly jpeg: Uint8Array<ArrayBuffer>;
   readonly width: number;
   readonly height: number;
   readonly viewportWidth: number;
   readonly viewportHeight: number;
 }
 
-export type BulkServerMessage = BrowserFrameMessage;
-export type BulkClientMessage = Pick<BrowserFrameMessage, 'watchId' | 'executorId' | 'runtimeId' | 'tabId' | 'seq'> & {
+export type BrowserPreviewServerMessage = BrowserFrameMessage;
+export type BrowserPreviewClientMessage = Pick<BrowserFrameMessage, 'watchId' | 'executorId' | 'runtimeId' | 'tabId' | 'seq'> & {
   readonly type: 'browser-frame-ack';
 };
 
@@ -366,12 +366,6 @@ function utf8ByteLength(value: string): number {
 
 export function isValidBrowserId(value: unknown): value is string {
   return typeof value === 'string' && value.length > 0 && utf8ByteLength(value) <= BROWSER_MAX_ID_BYTES;
-}
-
-export function isValidFrameBase64(value: unknown): value is string {
-  return typeof value === 'string' && value.length > 0 && value.length <= BROWSER_MAX_FRAME_BASE64_BYTES &&
-    value.length % 4 === 0 && /^[A-Za-z0-9+/]+={0,2}$/.test(value) &&
-    (!value.endsWith('=') || /(?:[AEIMQUYcgkosw048]=|[AQgw]==)$/.test(value));
 }
 
 function isNullableIdentifier(value: unknown): value is string | null {
@@ -671,7 +665,7 @@ export function parseBrowserStreamClientMessage(value: unknown): BrowserStreamCl
   }
 }
 
-export function parseBulkClientMessage(value: unknown): BulkClientMessage | null {
+export function parseBrowserPreviewClientMessage(value: unknown): BrowserPreviewClientMessage | null {
   if (!isRecord(value) || value.type !== 'browser-frame-ack' ||
       !hasOnlyKeys(value, ['type', 'executorId', 'runtimeId', 'tabId', 'watchId', 'seq']) ||
       !isExecutorId(value.executorId) || !isValidBrowserId(value.runtimeId) || !isValidBrowserId(value.tabId) ||
@@ -680,7 +674,19 @@ export function parseBulkClientMessage(value: unknown): BulkClientMessage | null
     tabId: value.tabId, watchId: value.watchId, seq: value.seq };
 }
 
-export function parseBulkServerMessage(value: unknown): BulkServerMessage | null {
+export function parseBrowserPreviewServerMessage(input: unknown): BrowserPreviewServerMessage | null {
+  const bytes = input instanceof ArrayBuffer ? new Uint8Array(input) : input;
+  if (!(bytes instanceof Uint8Array) || bytes.byteLength < 4) return null;
+  const length = new DataView(bytes.buffer, bytes.byteOffset, 4).getUint32(0);
+  const start = 4 + length;
+  const size = bytes.byteLength - start;
+  if (!length || length > 4096 || size < 1 || size > BROWSER_MAX_FRAME_JPEG_BYTES) return null;
+  let value: unknown;
+  try {
+    value = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes.subarray(4, start)));
+  } catch {
+    return null;
+  }
   if (!isRecord(value) || value.type !== 'browser-frame' || !isValidBrowserId(value.watchId)) return null;
   if (
     !hasOnlyKeys(value, [
@@ -690,7 +696,6 @@ export function parseBulkServerMessage(value: unknown): BulkServerMessage | null
       'tabId',
       'seq',
       'watchId',
-      'dataBase64',
       'width',
       'height',
       'viewportWidth',
@@ -700,11 +705,7 @@ export function parseBulkServerMessage(value: unknown): BulkServerMessage | null
     return null;
   if (!isExecutorId(value.executorId) || !isValidBrowserId(value.runtimeId) || !isValidBrowserId(value.tabId))
     return null;
-  if (
-    !isSafeNonNegativeInteger(value.seq) ||
-    !isValidFrameBase64(value.dataBase64)
-  )
-    return null;
+  if (!isSafeNonNegativeInteger(value.seq)) return null;
   if (
     !isSafeNonNegativeInteger(value.width) ||
     !isSafeNonNegativeInteger(value.height) ||
@@ -719,7 +720,9 @@ export function parseBulkServerMessage(value: unknown): BulkServerMessage | null
     runtimeId: value.runtimeId,
     tabId: value.tabId,
     seq: value.seq,
-    dataBase64: value.dataBase64,
+    jpeg: bytes.buffer instanceof ArrayBuffer
+      ? new Uint8Array(bytes.buffer, bytes.byteOffset + start, size)
+      : new Uint8Array(bytes.subarray(start)),
     width: value.width,
     height: value.height,
     viewportWidth: value.viewportWidth,
