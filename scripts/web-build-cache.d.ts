@@ -6,10 +6,11 @@ export interface WebBuildCheckOptions {
   sourcePath?: string;
 }
 
-export interface WebBuildRecordOptions {
+export interface WebBuildPublishOptions {
   buildDir?: string;
   environment?: Record<string, string | undefined>;
   hash?: string;
+  tarCommand?: string;
   inputs?: readonly string[];
   markerPath?: string;
 }
@@ -30,6 +31,6 @@ export function computeWebBuildHash(
 ): Promise<string>;
 
 export function isWebBuildCurrent(options?: WebBuildCheckOptions): Promise<boolean>;
-export function recordWebBuild(options?: WebBuildRecordOptions): Promise<void>;
+export function publishWebBuild(options?: WebBuildPublishOptions): Promise<void>;
 export function assertWebBuildCurrent(options?: WebBuildCheckOptions): Promise<void>;
 export function assertWebBuildInputsUnchanged(expectedHash: string, actualHash: string): void;
