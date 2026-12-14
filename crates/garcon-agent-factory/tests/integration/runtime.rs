@@ -30,13 +30,12 @@ use garcon_contract::{
 use garcon_interface::{
     diagnostics::{error_metadata, has_node_error_code},
     execution::AgentExecutionAdmission,
-    host::AgentEnvironmentReader,
     integration::AgentIntegrationClass,
     producer::AgentFinalResponse,
     resources::ExecutorResult,
 };
 use garcon_js::{Clock, ManualClock};
-use garcon_test_doubles::{ProducerProbe, RecordingLogger, conformance_host};
+use garcon_test_doubles::{ProducerProbe, RecordingLogger, TestEnvironment, conformance_host};
 use serde_json::{Value, json};
 use tokio::{sync::Notify, task::LocalSet, time::timeout};
 use tokio_util::sync::CancellationToken;
@@ -46,33 +45,25 @@ const HOSTED_MODEL: &str = "claude-opus-4-6";
 
 mod process_exit;
 
-struct Environment {
-    binary: String,
-    home: String,
-}
-
-impl AgentEnvironmentReader for Environment {
-    fn get(&self, name: &str) -> ExecutorResult<Option<String>> {
-        Ok(match name {
-            "FACTORY_BINARY" => Some(self.binary.clone()),
-            "FACTORY_HOME_OVERRIDE" => Some(self.home.clone()),
-            _ => None,
-        })
-    }
-}
-
-fn install_fixture(root: &Path) -> Environment {
-    let binary = root.join("droid.ts");
+fn install_droid(root: &Path) {
     garcon_cases::fixtures::write_executable(
-        &binary,
+        &root.join("droid.ts"),
         include_bytes!("../fixtures/droid.ts"),
         0o700,
     )
     .unwrap();
-    Environment {
-        binary: binary.to_str().unwrap().to_owned(),
-        home: root.to_str().unwrap().to_owned(),
-    }
+}
+
+fn install_fixture(root: &Path) -> TestEnvironment {
+    install_droid(root);
+    factory_environment(root, &root.join("droid.ts"))
+}
+
+fn factory_environment(root: &Path, binary: &Path) -> TestEnvironment {
+    TestEnvironment::new([
+        ("FACTORY_BINARY", binary.to_str().unwrap()),
+        ("FACTORY_HOME_OVERRIDE", root.to_str().unwrap()),
+    ])
 }
 
 fn request(
@@ -123,7 +114,7 @@ fn configured_runtime(
 }
 
 fn proxied_factory(root: &Path) -> Rc<garcon_agent_factory::config::FactoryConfig> {
-    let mut env = install_fixture(root);
+    install_droid(root);
     let binary = root.join("proxy-droid");
     garcon_cases::fixtures::write_executable(
         &binary,
@@ -131,7 +122,7 @@ fn proxied_factory(root: &Path) -> Rc<garcon_agent_factory::config::FactoryConfi
         0o700,
     )
     .unwrap();
-    env.binary = binary.to_str().unwrap().to_owned();
+    let env = factory_environment(root, &binary);
     Rc::new(create_factory_config(Rc::new(env)).with_proxy(Rc::new(TestProxy::https_only())))
 }
 
@@ -1066,10 +1057,10 @@ async fn a_failed_launch_reaches_its_producer_once_through_the_existing_settleme
             let cwd = root.path().to_str().unwrap();
             let missing = "garcon-factory-missing-4e8b1d";
             let mut host = conformance_host("factory", root.path()).unwrap();
-            host.environment = Rc::new(Environment {
-                binary: missing.to_owned(),
-                home: cwd.to_owned(),
-            });
+            host.environment = Rc::new(TestEnvironment::new([
+                ("FACTORY_BINARY", missing),
+                ("FACTORY_HOME_OVERRIDE", cwd),
+            ]));
             let integration = FactoryAgentIntegration.create(host);
             let failure =
                 format!("Factory spawn failed: Executable not found in $PATH: \"{missing}\"");
@@ -1118,10 +1109,11 @@ async fn a_cli_that_cannot_be_started_is_reported_as_the_original_reports_it() {
         let root = tempfile::tempdir().unwrap();
         let missing = "garcon-factory-missing-4e8b1d";
         let host = conformance_host("factory", root.path()).unwrap();
-        let config = Rc::new(create_factory_config(Rc::new(Environment {
-            binary: missing.to_owned(),
-            home: root.path().to_str().unwrap().to_owned(),
-        })));
+        let environment = TestEnvironment::new([
+            ("FACTORY_BINARY", missing),
+            ("FACTORY_HOME_OVERRIDE", root.path().to_str().unwrap()),
+        ]);
+        let config = Rc::new(create_factory_config(Rc::new(environment)));
         let clock: Rc<dyn Clock> = Rc::new(ManualClock::new(0));
         let models = Rc::new(FactoryModelCatalogService::new(config.clone(), clock.clone()));
         let runtime = factory_cli_runtime(config.clone(), host.logger, models.clone(), clock, Default::default());
@@ -1581,10 +1573,10 @@ exec sleep 60
 "#;
                 garcon_cases::fixtures::write_executable(&binary, script.as_bytes(), 0o700)
                     .unwrap();
-                let config = Rc::new(create_factory_config(Rc::new(Environment {
-                    binary: binary.to_str().unwrap().to_owned(),
-                    home: root.path().to_str().unwrap().to_owned(),
-                })));
+                let config = Rc::new(create_factory_config(Rc::new(TestEnvironment::new([
+                    ("FACTORY_BINARY", binary.to_str().unwrap()),
+                    ("FACTORY_HOME_OVERRIDE", root.path().to_str().unwrap()),
+                ]))));
                 let clock: Rc<dyn Clock> = Rc::new(ManualClock::new(946_684_800_000));
                 let models = Rc::new(FactoryModelCatalogService::new(
                     config.clone(),
