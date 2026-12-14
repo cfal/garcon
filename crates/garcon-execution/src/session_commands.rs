@@ -422,7 +422,7 @@ impl SessionCommands {
                 .schedule_direct_input(AcceptedDirectInput {
                     command: AcceptedExecutionCommand {
                         key: record.key,
-                        chat_id: chat.into(),
+                        chat_id: chat_id.clone(),
                         client_request_id: record.client_request_id.clone(),
                         turn_id: Some(turn.clone()),
                         entry_id: None,

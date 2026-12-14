@@ -92,7 +92,7 @@ async fn accepted_resume_lookup_requires_scheduling_and_exact_attribution() {
             .unwrap();
     let command = AcceptedExecutionCommand {
         key: command_ledger_key("agent-run", &target.chat_id, &request_id),
-        chat_id: target.chat_id.to_string(),
+        chat_id: target.chat_id.clone(),
         client_request_id: request_id,
         turn_id: Some("synthetic-issued-turn".into()),
         entry_id: None,
@@ -100,7 +100,7 @@ async fn accepted_resume_lookup_requires_scheduling_and_exact_attribution() {
     ledger
         .accept(&LedgerAcceptInput {
             command_type: "agent-run".into(),
-            chat_id: command.chat_id.clone(),
+            chat_id: command.chat_id.to_string(),
             client_request_id: command.client_request_id.clone(),
             payload,
             turn_id: command.turn_id.clone(),
