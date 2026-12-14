@@ -13,7 +13,7 @@ pub mod http_route_types;
 pub mod json_route;
 pub mod listener;
 pub mod rate_limit;
-mod route_error;
+pub mod route_error;
 mod route_table;
 pub mod routes;
 pub mod server_event_wiring;

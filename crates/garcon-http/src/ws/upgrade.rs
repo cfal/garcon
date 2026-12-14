@@ -23,9 +23,10 @@ use sha1::{Digest, Sha1};
 use uuid::Uuid;
 
 use crate::file_response::buffered_body;
-use crate::http_route::{shutting_down, text_response};
+use crate::http_route::text_response;
 use crate::http_route_types::{RouteResponse, RouteResult};
 use crate::listener::{HttpRequest, HttpResponse};
+use crate::route_error::shutting_down;
 use crate::websocket_auth::select_web_socket_protocol;
 
 use super::server_sockets::BrowserSockets;

@@ -12,11 +12,12 @@ use crate::{
     http_route_types::{HttpRouteContext, RouteFuture, RouteResult},
     json_route::{json_response, read_json_body},
     listener::RequestBody,
+    route_error::invalid_token,
 };
 
 use super::{
     AuthenticateHttpRequest, HttpRequest, HttpRouteOptions, HttpRouter, Route, RouteMetadata,
-    RouteResponse, ServerPrincipal, route_error,
+    RouteResponse, ServerPrincipal,
 };
 
 struct FixtureAuth;
@@ -30,12 +31,7 @@ impl AuthenticateHttpRequest for FixtureAuth {
             if get_token_from_request(request).as_deref() == Some("fixture") {
                 Ok(ServerPrincipal::Local)
             } else {
-                Err(Box::new(route_error(
-                    "Invalid token",
-                    StatusCode::UNAUTHORIZED,
-                    Some("AUTH_SESSION_INVALID"),
-                    None,
-                )))
+                Err(Box::new(invalid_token()))
             }
         })
     }
