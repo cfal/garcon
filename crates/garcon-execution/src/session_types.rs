@@ -9,6 +9,7 @@ use garcon_contract::{
     agent_integration::AgentSettingsEnvelope,
     api_providers::ApiProtocol,
     async_user_questions::AsyncQuestionReply,
+    chat_id::ChatId,
     chat_modes::{
         DEFAULT_PERMISSION_MODE, DEFAULT_THINKING_MODE, PermissionMode, ThinkingMode,
         normalize_permission_mode, normalize_thinking_mode,
@@ -158,7 +159,7 @@ pub enum ForkedAgentSessionOutcome {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct PrepareProjectPathUpdateRequest {
-    pub chat_id: String,
+    pub chat_id: ChatId,
     pub agent_session_id: Option<String>,
     pub previous_project_path: String,
     pub next_project_path: String,
