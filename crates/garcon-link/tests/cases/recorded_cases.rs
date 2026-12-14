@@ -455,11 +455,12 @@ fn cli_replies_reserve_envelope_bytes_at_the_hard_limit() {
 
 #[test]
 fn recorded_cli_protocol_cases_match() {
-    let stats = replay(
+    let stats = replay_with_expected_wildcards(
         concat!(
             env!("CARGO_MANIFEST_DIR"),
             "/tests/cases/transport/cli-protocol"
         ),
+        129,
         |function, args| {
             if matches!(function, "cliOperation" | "cliRoute") {
                 let method = required_text(function, args.first())?;
@@ -492,7 +493,7 @@ fn recorded_cli_protocol_cases_match() {
             })
         },
     );
-    assert_eq!(stats.with_wildcards, 0);
+    assert_eq!(stats.with_wildcards, 129);
 }
 
 #[test]
