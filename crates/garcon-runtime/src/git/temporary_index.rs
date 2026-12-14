@@ -1,6 +1,6 @@
 use std::io::{self, ErrorKind};
 use std::rc::Rc;
-use std::time::UNIX_EPOCH;
+use std::time::{Duration, UNIX_EPOCH};
 
 use futures::future::join_all;
 use garcon_base::log::{Logger, create_logger};
@@ -13,7 +13,7 @@ use super::run::{read_only_git_options, run_git};
 use super::types::GitCommandOptions;
 
 const TEMPORARY_INDEX_PREFIX: &str = ".garcon-index-";
-const STALE_TEMPORARY_INDEX_AGE_MS: i64 = 24 * 60 * 60 * 1000;
+const STALE_TEMPORARY_INDEX_AGE: Duration = Duration::from_secs(24 * 60 * 60);
 
 #[derive(Clone)]
 pub struct TemporaryGitIndexEnvironment {
@@ -44,7 +44,7 @@ async fn stale_temporary_git_indexes(
     clock: &dyn Clock,
 ) -> io::Result<Vec<String>> {
     let mut directory = fs::read_dir(index_directory).await?;
-    let cutoff = clock.now_ms() as f64 - STALE_TEMPORARY_INDEX_AGE_MS as f64;
+    let cutoff = clock.now_ms() as f64 - STALE_TEMPORARY_INDEX_AGE.as_millis() as f64;
     let mut paths = Vec::new();
     while let Some(entry) = directory.next_entry().await? {
         let name = entry.file_name();
@@ -115,4 +115,31 @@ pub(crate) async fn create_temporary_git_index(
 
 pub async fn remove_temporary_git_index(temporary: &str) {
     remove_files_best_effort(&[temporary.into(), format!("{temporary}.lock")]).await;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use garcon_js::ManualClock;
+
+    #[tokio::test]
+    async fn temporary_index_is_stale_only_after_one_day() {
+        let root = tempfile::tempdir().unwrap();
+        let index = root.path().join(".garcon-index-test");
+        std::fs::File::create(&index)
+            .unwrap()
+            .set_modified(UNIX_EPOCH + Duration::from_secs(1_700_000_000))
+            .unwrap();
+        let clock = ManualClock::new(1_700_000_000_000 + 86_400_000);
+        let directory = root.path().to_str().unwrap();
+        let current = stale_temporary_git_indexes(directory, &clock)
+            .await
+            .unwrap();
+        assert!(current.is_empty());
+        clock.advance(1);
+        let stale = stale_temporary_git_indexes(directory, &clock)
+            .await
+            .unwrap();
+        assert_eq!(stale, [index.to_str().unwrap()]);
+    }
 }
