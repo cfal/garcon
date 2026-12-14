@@ -14,6 +14,7 @@ use garcon_base::{
     reference_retention::{ReferenceLease, RetainReferences},
     subscription::Subscription,
 };
+use garcon_contract::script_permissions::WorkspaceScriptPermissions;
 use garcon_contract::settings::{
     AGENT_COMMAND_SETTING_KEYS, DEFAULT_REMOTE_FEATURE_SETTINGS, GENERATION_UI_SETTING_KEYS,
     default_execution_defaults, normalize_remote_feature_settings,
@@ -84,6 +85,10 @@ fn retain(
 }
 
 impl SettingsStore {
+    pub(super) fn confirmed_snapshot(&self) -> Option<Rc<ProjectSettings>> {
+        self.pending.borrow().is_none().then(|| self.snapshot())
+    }
+
     pub fn persistence(&self) -> Persistence {
         self.persistence.clone()
     }
@@ -178,8 +183,15 @@ impl SettingsStore {
         self.persistence
             .run_exclusive(&self.write_lock, WRITE_LOCK, || async {
                 self.confirm_pending().await?;
-                self.write_candidate(Rc::new(sanitize_project_settings(raw).0), Vec::new())
-                    .await
+                let mut candidate = sanitize_project_settings(raw).0;
+                let current = self.snapshot();
+                candidate
+                    .script_permissions
+                    .clone_from(&current.script_permissions);
+                candidate.script_policy_configured = current.script_policy_configured;
+                candidate.features.agent_commands.scripts_enabled =
+                    current.features.agent_commands.scripts_enabled;
+                self.write_candidate(Rc::new(candidate), Vec::new()).await
             })
             .await?
     }
@@ -330,6 +342,8 @@ fn empty_settings() -> ProjectSettings {
     let empty_object = || Opaque::from(Value::Object(Map::new()));
     ProjectSettings {
         features: DEFAULT_REMOTE_FEATURE_SETTINGS,
+        script_permissions: None,
+        script_policy_configured: None,
         ui: empty_object(),
         paths: empty_object(),
         chat_names: empty_object(),
@@ -385,10 +399,37 @@ fn sanitize_project_settings(raw: &Value) -> (ProjectSettings, bool) {
             .iter()
             .any(|key| !commands[*key].is_boolean())
         || commands.as_object().is_some_and(|map| {
-            map.keys()
-                .any(|key| !AGENT_COMMAND_SETTING_KEYS.contains(&key.as_str()))
+            map.keys().any(|key| {
+                key != "scriptsEnabled" && !AGENT_COMMAND_SETTING_KEYS.contains(&key.as_str())
+            })
         })
         || features.get("chatIdDiscovery").is_some();
+    let script_permissions = raw
+        .get("scriptPermissions")
+        .map(|value| serde_json::from_value::<WorkspaceScriptPermissions>(value.clone()))
+        .transpose();
+    let invalid_script_policy = script_permissions.is_err();
+    migrated |= invalid_script_policy;
+    let script_permissions = script_permissions.unwrap_or_else(|_| Some(Default::default()));
+    let mut features = normalize_remote_feature_settings(features);
+    features.agent_commands.script_policy_configured = false;
+    features.agent_commands.scripts_enabled = script_permissions
+        .as_ref()
+        .is_some_and(|policy| policy.scripts_enabled);
+    let script_policy_configured = invalid_script_policy
+        || features.agent_commands.scripts_enabled
+        || match raw.get("scriptPolicyConfigured") {
+            Some(Value::Bool(configured)) => *configured,
+            _ => script_permissions.is_some() || raw.get("scriptPolicyConfigured").is_some(),
+        };
+    let script_policy_configured = (script_policy_configured || script_permissions.is_some())
+        .then_some(script_policy_configured);
+    migrated |=
+        raw.get("scriptPolicyConfigured") != script_policy_configured.map(Value::Bool).as_ref();
+    migrated |= commands.get("scriptsEnabled").is_some_and(|field| {
+        field.as_bool() != Some(features.agent_commands.scripts_enabled)
+            || field.as_bool() == Some(false)
+    });
 
     let chat_folders: Vec<_> = raw["chatFolders"]
         .as_array()
@@ -425,7 +466,9 @@ fn sanitize_project_settings(raw: &Value) -> (ProjectSettings, bool) {
     );
     (
         ProjectSettings {
-            features: normalize_remote_feature_settings(features),
+            features,
+            script_permissions,
+            script_policy_configured,
             ui: normalize_ui_settings(&raw["ui"]).into(),
             paths: paths.into(),
             chat_names: chat_names.into(),

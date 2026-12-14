@@ -24,6 +24,8 @@ pub struct ScheduledPromptRunRecord {
     pub source: Option<ScheduledPromptRunSource>,
     pub outcome: ScheduledPromptRunOutcome,
     pub chat_id: Option<String>,
+    #[serde(default)]
+    pub workflow_run_id: Option<String>,
     pub message: String,
 }
 
@@ -61,6 +63,7 @@ impl ScheduledPromptRunLog {
             prompt_label,
             outcome: record.outcome,
             chat_id: record.chat_id,
+            workflow_run_id: record.workflow_run_id,
             message,
         };
         let mut entries = self.entries.borrow_mut();

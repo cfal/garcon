@@ -176,6 +176,26 @@ impl RemoteSessions {
         }
     }
 
+    pub(crate) fn owns_script_sessions(
+        &self,
+        primary: &Rc<RemoteSessionBacking>,
+        bulk: &Rc<RemoteSessionBacking>,
+    ) -> bool {
+        primary.rpc.active()
+            && bulk.rpc.active()
+            && bulk.rpc.transport.primary_session_id == primary.rpc.transport.id
+            && self
+                .primary
+                .borrow()
+                .as_ref()
+                .is_some_and(|current| Rc::ptr_eq(current, primary))
+            && self
+                .bulk
+                .borrow()
+                .as_ref()
+                .is_some_and(|current| Rc::ptr_eq(current, bulk))
+    }
+
     pub(crate) fn latest(&self) -> ExecutorResult<Rc<RemoteSessionBacking>> {
         self.latest
             .borrow()

@@ -18,7 +18,7 @@ use garcon_contract::{
 };
 use garcon_interface::ticket_error::validate_ticket_input;
 use garcon_js::{Clock, clock::to_iso_string};
-use rusqlite::params;
+use rusqlite::{Connection, params};
 use serde_json::{Value, json};
 use tokio_util::sync::CancellationToken;
 
@@ -47,6 +47,27 @@ pub struct TicketServiceOptions {
     pub commands_enabled: Rc<dyn Fn() -> bool>,
     pub on_invalidated: Option<TicketInvalidation>,
     pub clock: Rc<dyn Clock>,
+}
+
+fn read_ticket_payload(
+    database: &Connection,
+    store_id: &str,
+    payload: &TicketReadPayload,
+    authority: &TicketAuthority,
+    budget: TicketReadBudget<'_>,
+) -> Result<TicketResultData> {
+    match payload {
+        TicketReadPayload::List { query } => {
+            list_tickets(database, store_id, query, budget).map(TicketResultData::List)
+        }
+        TicketReadPayload::Read { query } => {
+            read_ticket_detail(database, store_id, query, authority, budget)
+                .map(|detail| TicketResultData::Read(Box::new(detail)))
+        }
+        TicketReadPayload::History { query } => {
+            read_ticket_history(database, store_id, query, budget).map(TicketResultData::History)
+        }
+    }
 }
 
 fn write(
@@ -386,20 +407,35 @@ impl TicketReader {
                     result["data"] = data;
                     garcon_ticket_result_content(&result).len()
                 };
-                let budget = TicketReadBudget::Markup(&measure);
-                store.read(|database| match &payload {
-                    TicketReadPayload::List { query } => {
-                        list_tickets(database, store.store_id(), query, budget)
-                            .map(TicketResultData::List)
-                    }
-                    TicketReadPayload::Read { query } => {
-                        read_ticket_detail(database, store.store_id(), query, &authority, budget)
-                            .map(|detail| TicketResultData::Read(Box::new(detail)))
-                    }
-                    TicketReadPayload::History { query } => {
-                        read_ticket_history(database, store.store_id(), query, budget)
-                            .map(TicketResultData::History)
-                    }
+                store.read(|database| {
+                    read_ticket_payload(
+                        database,
+                        store.store_id(),
+                        &payload,
+                        &authority,
+                        TicketReadBudget::Markup(&measure),
+                    )
+                })
+            })
+            .await
+    }
+
+    pub async fn read_bounded(
+        self,
+        payload: TicketReadPayload,
+        authority: TicketAuthority,
+    ) -> Result<TicketResultData> {
+        let payload = validate_ticket_input(|| payload.reparse())?;
+        self.0
+            .read(move |store| {
+                store.read(|database| {
+                    read_ticket_payload(
+                        database,
+                        store.store_id(),
+                        &payload,
+                        &authority,
+                        TicketReadBudget::Script,
+                    )
                 })
             })
             .await

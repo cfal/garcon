@@ -52,6 +52,7 @@ function build(
 		expandedToolMemberIds?: ReadonlySet<string>;
 		protectedVirtualKeys?: readonly string[];
 		pendingPermissions?: PendingPermissionRequest[];
+		scriptApprovalId?: string;
 	} = {},
 ) {
 	return buildConversationVirtualFeedModel({
@@ -66,10 +67,24 @@ function build(
 		protectedVirtualKeys: options.protectedVirtualKeys ?? [],
 		transcriptItems,
 		pendingPermissions: options.pendingPermissions ?? [],
+		scriptApprovalId: options.scriptApprovalId,
 	});
 }
 
 describe('conversation virtual feed model', () => {
+	it('places a script approval before the end spacer without assigning it a transcript row', () => {
+		const first = userItem(1);
+		const model = build([first], { scriptApprovalId: 'script-request-one' });
+		const approval = model.items.at(-2);
+		expect(approval).toMatchObject({ kind: 'script-approval', approvalId: 'script-request-one' });
+		expect(model.items.at(-1)?.kind).toBe('viewport-end-spacer');
+		expect(model.indexByRowId.size).toBe(1);
+		const appended = appendConversationVirtualTranscriptTail(model, 'chat-1:generation-1', [userItem(2)]);
+		expect(appended?.items.at(-2)).toBe(approval);
+		expect(build([first], { scriptApprovalId: 'script-request-two' }).items.at(-2)?.key)
+			.not.toBe(approval?.key);
+	});
+
 	it('builds and expands a tool run larger than the engine argument limit', () => {
 		const items = Array.from({ length: 150_000 }, (_, i) => bashItem(i + 1));
 		const grouped = build(items, { combineToolUseMessages: true });

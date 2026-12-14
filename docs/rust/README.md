@@ -12,9 +12,10 @@ shared DTOs or UI change.
 | --- | --- |
 | `garcon-controller` | The controller. It serves the workspace and browser interfaces and runs Local as a managed `garcon-executor` child over a loopback link ([ADR-037](DECISIONS.md#adr-037-spawned-managed-local-executor-over-loopback-websocketlink)). It also connects to remote executors. With `--without-local-executor` it reports Local as unavailable ([ADR-030](DECISIONS.md#adr-030-a-controller-without-a-local-executor-lists-local-as-unavailable)). |
 | `garcon-executor` | The worker. It hosts provider processes, native history, files, Git/GH and PTYs, but does not own the controller workspace or serve its browser API. As a remote executor it accepts a controller connection or dials the controller; the controller runs it as Local with `--managed-local`. |
+| `garcon-monty-worker` | Private [Python evaluator](../cli.md#python-evaluator) beside each controller and executor. |
 | `garcon-cli` | The command-line client. It connects to the controller or executor gateway over the selected private local endpoint; it does not access controller storage directly. |
 
-Use the same Garcon release for the controller, worker and CLI. See the
+Use the same Garcon release for the controller, executor, evaluator and CLI. See the
 [command-line guide](../cli.md) for configuration, runtime selection and
 executor pairing, and the [executor transport contract](../executor/transport.md)
 for the two authenticated lanes.
@@ -36,7 +37,8 @@ bun run rust:build
 bin="${CARGO_TARGET_DIR:-target}/release"
 ```
 
-The build also creates or refreshes `garcon-cli-only/garcon-cli` (with
+The build places `garcon-monty-worker` beside the controller and executor.
+It also creates or refreshes `garcon-cli-only/garcon-cli` (with
 `.exe` on Windows) beside the binaries for executor PATH discovery.
 Raw `cargo build --locked --release` does not stage this copy. Run
 `bun run rust:build` after Cargo builds to avoid a missing or stale bundled CLI.
@@ -82,8 +84,8 @@ On x86-64 Linux, `bun run build-exe` builds and smoke-tests the static glibc
 bundle in `dist/rust` with the binaries and `garcon-web.tar` in `bin/` and
 `SHA256SUMS` at the bundle root. With an existing web build, run `bash scripts/build-linux.sh` or
 `bash scripts/build-linux.sh musl` to package the binaries using Cargo and
-standard Linux tools. Each build also stages its standalone executor with a
-checksum in `dist/rust-static-executor`. To build just the worker without web
+standard Linux tools. Each build also stages its standalone executor and evaluator with
+individual checksums in `dist/rust-static-executor`. To build just this pair without web
 assets, run `bash scripts/build-linux.sh glibc --executor-only` or substitute `musl`.
 It still uses host programs such as Git, a shell and enabled provider CLIs.
 See [Static Linux Executor](../executor/static-linux.md) for toolchain

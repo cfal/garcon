@@ -18,6 +18,19 @@ function send(to, hideSender, body = 'message') {
 }
 
 describe('Garcon edge commands', () => {
+  it('never treats Python, script control results or child results as legacy commands', () => {
+    for (const content of [
+      '<garcon-script>return chat_id()</garcon-script>',
+      `<garcon-script>\nreturn "${GARCON_GET_CHAT_ID}"\n</garcon-script>`,
+      `<garcon-script-result>\n${JSON.stringify({ value: GARCON_GET_CHAT_ID })}\n</garcon-script-result>`,
+      `<garcon-child-result>\n${JSON.stringify({ output: { text: send(FIRST, false) } })}\n</garcon-child-result>`,
+    ]) {
+      expect(extractGarconCommands(new AssistantMessage(AT, content))).toBeNull();
+      expect(extractGarconCommands(new UserMessage(AT, content))).toBeNull();
+      expect(parseGarconMessage(content)).toBeNull();
+    }
+  });
+
   it('extracts chat-ID commands from either physical edge', () => {
     expect(extractGarconCommands(new AssistantMessage(
       AT,

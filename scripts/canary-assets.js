@@ -15,15 +15,20 @@ export function canaryArchives(commit) {
   return linuxLibcs.flatMap(libc => canaryRoles.map(role => canaryArchive(commit, role, libc)));
 }
 
+export function canaryBinaryChecksum(binary) {
+  return binary === 'bin/garcon-cli-only/garcon-cli' ? 'garcon-cli-only.sha256' : binary.slice(4) + '.sha256';
+}
+
 export function canaryRoleFiles(role) {
   if (!canaryRoles.includes(role)) throw new Error(`Unknown canary role: ${role}`);
-  return [...canaryRoleBinaries(role), 'LICENSE', 'canary-manifest.json',
-    role === 'executor' ? 'garcon-executor.sha256' : 'bin/garcon-web.tar'].sort();
+  const binaries = canaryRoleBinaries(role);
+  return [...binaries, 'LICENSE', 'canary-manifest.json', ...binaries.map(canaryBinaryChecksum),
+    ...(role === 'controller' ? ['bin/garcon-web.tar'] : [])].sort();
 }
 
 export function canaryRoleBinaries(role) {
   return [`bin/garcon-${role}`, ...(role === 'controller' ? ['bin/garcon-executor'] : []),
-    'bin/garcon-cli', 'bin/garcon-cli-only/garcon-cli'];
+    'bin/garcon-cli', 'bin/garcon-cli-only/garcon-cli', 'bin/garcon-monty-worker'];
 }
 
 export async function canaryChecksums(directory, archives) {

@@ -1,0 +1,17 @@
+[package]
+name = "garcon-eval-protocol"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+[lints]
+workspace = true
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+
+[build-dependencies]
+sha2.workspace = true
+
+[package.metadata.cargo-machete]
+ignored = ["sha2"]

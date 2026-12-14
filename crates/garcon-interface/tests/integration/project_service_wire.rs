@@ -33,3 +33,19 @@ fn project_service_dtos_round_trip_bun_json() {
     round_trip::<ResolveFileMentionsRequest>(lines[14]);
     round_trip::<String>(lines[15]);
 }
+
+#[test]
+fn executor_info_requires_a_boolean_script_capability() {
+    let wire = include_str!("../fixtures/project-service-wire.jsonl")
+        .lines()
+        .next()
+        .unwrap();
+    let mut info: serde_json::Value = from_str(wire).unwrap();
+    info["services"]
+        .as_object_mut()
+        .unwrap()
+        .remove("scriptEvaluation");
+    assert!(serde_json::from_value::<ExecutorInfo>(info.clone()).is_err());
+    info["services"]["scriptEvaluation"] = serde_json::json!("true");
+    assert!(serde_json::from_value::<ExecutorInfo>(info).is_err());
+}

@@ -7,7 +7,7 @@ import type { ChatListResponse } from '../../../contract/chat-list.js';
 import { CHAT_REGISTRY_VERSION, type ChatRegistryEntry } from '../../support/persisted-chat.js';
 import { CURRENT_WORKSPACE_VERSION } from '../../support/current-workspace.js';
 import { cliEnvironment } from '../../support/cli-environment.js';
-import { spawnCli } from '../../support/cli-fixture.js';
+import { setExecutorCliPolicy, spawnCli } from '../../support/cli-fixture.js';
 import { withTimeout } from '../../support/deferred.js';
 import { ExecutionBackendFixture } from '../../support/execution-backend.js';
 import { GarconProcess, isolatedEnvironment, type GarconProcessOptions } from '../../support/garcon-process.js';
@@ -129,8 +129,18 @@ for (const topology of ['local', 'remote-controller-dials', 'remote-executor-dia
       const localWorkers = process.platform === 'linux' ? serving.localWorkerPids : [];
       if (process.platform === 'linux') expect(localWorkers).toHaveLength(1);
       if (topology !== 'local') {
-        const grant = await request(serving, `/api/v1/executors/${backend.executorId}`, 'PATCH', { allowControllerCli: true });
-        expect(grant.status, await grant.text()).toBe(200);
+        await setExecutorCliPolicy({
+          async get<T>(path: string): Promise<T> {
+            const response = await request(serving, path);
+            expect(response.status).toBe(200);
+            return response.json() as Promise<T>;
+          },
+          async put<T>(path: string, body: unknown): Promise<T> {
+            const response = await request(serving, path, 'PUT', body as object);
+            expect(response.status).toBe(200);
+            return response.json() as Promise<T>;
+          },
+        }, backend.executorId, { mode: 'full' });
       }
       const before = await cli(dirs, 'controller', ['ticket', 'create', '--title', ticketTitle, '--project', project, '--json']);
       expect(before.code, before.stderr).toBe(0);

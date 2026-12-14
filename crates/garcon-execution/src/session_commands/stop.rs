@@ -7,6 +7,7 @@ use garcon_contract::{
     },
     chat_stop::{ChatStopOutcome, is_stop_satisfied},
 };
+use garcon_interface::domain_error::AssertAuthority;
 use garcon_js::json::Opaque;
 use serde::Serialize;
 
@@ -59,7 +60,17 @@ impl SessionCommands {
         input: AgentStopCommandRequest,
         cancel_handoff: &dyn Fn(&str),
     ) -> ExecutionOperationResult<StopCommandResponse> {
-        self.stop_command(input, StopKind::Stop, cancel_handoff)
+        self.submit_stop_with_authority(input, cancel_handoff, None)
+            .await
+    }
+
+    pub async fn submit_stop_with_authority(
+        self: &Rc<Self>,
+        input: AgentStopCommandRequest,
+        cancel_handoff: &dyn Fn(&str),
+        authority: Option<AssertAuthority>,
+    ) -> ExecutionOperationResult<StopCommandResponse> {
+        self.stop_command(input, StopKind::Stop, cancel_handoff, authority)
             .await
     }
 
@@ -68,7 +79,7 @@ impl SessionCommands {
         input: AgentInterruptAndSendCommandRequest,
         cancel_handoff: &dyn Fn(&str),
     ) -> ExecutionOperationResult<StopCommandResponse> {
-        self.stop_command(input, StopKind::InterruptAndSend, cancel_handoff)
+        self.stop_command(input, StopKind::InterruptAndSend, cancel_handoff, None)
             .await
     }
 
@@ -77,14 +88,18 @@ impl SessionCommands {
         input: AgentStopCommandRequest,
         kind: StopKind,
         cancel_handoff: &dyn Fn(&str),
+        authority: Option<AssertAuthority>,
     ) -> ExecutionOperationResult<StopCommandResponse> {
+        if let Some(check) = &authority {
+            check()?;
+        }
         self.support.require_chat(&input.chat_id)?;
         require_request_id(&input.client_request_id)?;
         cancel_handoff(&input.chat_id);
         let owner = self.clone();
         self.support
             .with_chat_mutation_lock(input.chat_id.clone(), move |_| async move {
-                owner.stop_command_locked(input, kind).await
+                owner.stop_command_locked(input, kind, authority).await
             })
             .await
     }
@@ -93,7 +108,11 @@ impl SessionCommands {
         &self,
         input: AgentStopCommandRequest,
         kind: StopKind,
+        authority: Option<AssertAuthority>,
     ) -> ExecutionOperationResult<StopCommandResponse> {
+        if let Some(check) = &authority {
+            check()?;
+        }
         let chat = &input.chat_id;
         let (record, duplicate) = accepted_record(
             self.ledger
@@ -131,6 +150,9 @@ impl SessionCommands {
         }
 
         let result: ExecutionOperationResult<StopCommandResponse> = async {
+            if let Some(check) = &authority {
+                check()?;
+            }
             let (outcome, control) = match kind {
                 StopKind::Stop => {
                     let StopActiveTurnResult { outcome, control } =

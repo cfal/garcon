@@ -41,6 +41,7 @@ export interface DrawerComposerSelection {
 export class AppShellStore {
 	showSettings = $state(false);
 	showScheduledPrompts = $state(false);
+	scheduledPromptFocusId = $state<string | null>(null);
 	showPreambles = $state(false);
 	showSnippets = $state(false);
 	showOnboardingWizard = $state(false);
@@ -90,16 +91,18 @@ export class AppShellStore {
 		this.showOnboardingWizard = false;
 	}
 
-	openScheduledPrompts(): void {
+	openScheduledPrompts(focusId: string | null = null): void {
 		this.dismissSnippets();
 		this.showSettings = false;
 		this.showOnboardingWizard = false;
 		this.dismissPreambles();
 		this.showScheduledPrompts = true;
+		this.scheduledPromptFocusId = focusId;
 	}
 
 	closeScheduledPrompts(): void {
 		this.showScheduledPrompts = false;
+		this.scheduledPromptFocusId = null;
 	}
 
 	openPreambles(returnFocus?: () => void): void {

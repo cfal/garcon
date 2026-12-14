@@ -298,6 +298,82 @@ impl ChatExecutionCoordinator {
         Ok(ServerControlOffer::Queued)
     }
 
+    pub async fn deliver_script_control_input(
+        &self,
+        chat_id: &str,
+        run_id: &str,
+        input: ServerControlInput,
+        guard: crate::control_state::ScriptControlCheck,
+        signal: ControlInputSignal<'_>,
+    ) -> ExecutionOperationResult<ServerControlDisposition> {
+        use crate::control_input_delivery::is_definitive_control_non_delivery;
+
+        guard.check()?;
+        self.check_server_control(chat_id, signal)?;
+        let control = self.controls.read(chat_id).await?;
+        signal.check()?;
+        if let Some(target) = self
+            .steer_input
+            .capture_script_target(
+                chat_id,
+                run_id,
+                garcon_base::interactive_deadline::interactive_deadline(),
+            )
+            .await
+        {
+            guard.check()?;
+            signal.check()?;
+            if control.pause.is_none()
+                && control.control_entries.is_empty()
+                && target.provider_target.is_some()
+            {
+                match self
+                    .steer_input
+                    .deliver_script_control(
+                        chat_id,
+                        &input.content,
+                        &input.transcript_view_id,
+                        &target,
+                        &guard,
+                    )
+                    .await
+                {
+                    Ok(()) => return Ok(ServerControlDisposition::Delivered),
+                    Err(error) if is_definitive_control_non_delivery(error.as_ref()) => {}
+                    Err(error) => return Err(error),
+                }
+            }
+        }
+        self.queue_script_control_input(chat_id, input, guard, signal)
+            .await
+    }
+
+    pub async fn queue_script_control_input(
+        &self,
+        chat_id: &str,
+        input: ServerControlInput,
+        guard: crate::control_state::ScriptControlCheck,
+        signal: ControlInputSignal<'_>,
+    ) -> ExecutionOperationResult<ServerControlDisposition> {
+        guard.check()?;
+        self.check_server_control(chat_id, signal)?;
+        let owner = self.owned();
+        let chat = chat_id.to_owned();
+        self.owned_operation(Box::pin(async move {
+            owner
+                .controls
+                .enqueue_control_guarded(
+                    &chat,
+                    &input,
+                    crate::chat_execution_control_operations::ControlAdmission::ScriptReply(guard),
+                )
+                .await?;
+            owner.request_drain(&chat, "script result")?;
+            Ok(ServerControlDisposition::Queued)
+        }))
+        .await
+    }
+
     fn check_server_control(
         &self,
         chat_id: &str,
@@ -310,6 +386,75 @@ impl ChatExecutionCoordinator {
         if !self.options.host.chat_exists(chat_id) {
             return Err(Box::new(chat_not_found_error()));
         }
+        Ok(())
+    }
+
+    pub(crate) async fn offer_checked_message(
+        &self,
+        chat: &str,
+        input: &ServerControlInput,
+        guard: &crate::control_state::ScriptControlCheck,
+        workflow: Option<crate::workflow_control::WorkflowControlCheck>,
+        signal: ControlInputSignal<'_>,
+        deadline: f64,
+    ) -> ExecutionOperationResult<ServerControlDisposition> {
+        self.check_server_control(chat, signal)?;
+        let control = self.controls.read(chat).await?;
+        if control.pause.is_none()
+            && control.control_entries.is_empty()
+            && let Some(target) = self
+                .steer_input
+                .capture_control_target(chat, Some(deadline))
+                .await
+        {
+            guard.check()?;
+            signal.check()?;
+            if target.provider_target.is_some() {
+                match self
+                    .steer_input
+                    .deliver_script_control(
+                        chat,
+                        &input.content,
+                        &input.transcript_view_id,
+                        &target,
+                        guard,
+                    )
+                    .await
+                {
+                    Ok(()) => return Ok(ServerControlDisposition::Delivered),
+                    Err(error)
+                        if crate::control_input_delivery::is_definitive_control_non_delivery(
+                            error.as_ref(),
+                        ) => {}
+                    Err(error) => return Err(error),
+                }
+            }
+        }
+        self.enqueue_checked_message(chat, input, guard.clone(), workflow, signal)
+            .await?;
+        Ok(ServerControlDisposition::Queued)
+    }
+
+    async fn enqueue_checked_message(
+        &self,
+        chat: &str,
+        input: &ServerControlInput,
+        guard: crate::control_state::ScriptControlCheck,
+        workflow: Option<crate::workflow_control::WorkflowControlCheck>,
+        signal: ControlInputSignal<'_>,
+    ) -> ExecutionOperationResult<()> {
+        self.check_server_control(chat, signal)?;
+        self.controls
+            .enqueue_control_guarded(
+                chat,
+                input,
+                crate::chat_execution_control_operations::ControlAdmission::Checked {
+                    admission: guard,
+                    workflow,
+                },
+            )
+            .await?;
+        self.request_drain(chat, "checked message")?;
         Ok(())
     }
 

@@ -22,6 +22,83 @@ use crate::{
 
 use super::{DOCUMENT_REQUEST_TIMEOUT, GarconClient, GarconClientError, REQUEST_TIMEOUT};
 
+use garcon_contract::workspace_reads::{
+    CHAT_CATALOG_PATH, ChatCatalogPage, ListChatsRequest, READ_CHAT_PATH, ReadChatRequest,
+    ReadChatWindow, parse_read_chat_window,
+};
+
+impl GarconClient {
+    pub async fn chat_catalog(
+        &self,
+        request: &ListChatsRequest,
+        signal: Option<&CancellationToken>,
+    ) -> Result<ChatCatalogPage, GarconClientError> {
+        let phase = CliErrorPhase::ChatDiscovery;
+        let invalid = || {
+            CliError::new(
+                phase,
+                "server returned an invalid chat catalog page",
+                CliExitCode::ConnectionFailure,
+            )
+        };
+        let body = serde_json::to_value(request)
+            .map(json::Opaque::from)
+            .map_err(|error| invalid().with_cause(error))?;
+        let value = self
+            .request(
+                phase,
+                Method::POST,
+                CHAT_CATALOG_PATH,
+                Some(&body),
+                signal,
+                Some(REQUEST_TIMEOUT),
+            )
+            .await?;
+        let page: ChatCatalogPage =
+            serde_json::from_value(value).map_err(|error| invalid().with_cause(error))?;
+        if page.page.offset != request.offset
+            || page.page.limit != request.limit
+            || page.chats.len() > request.limit as usize
+            || page.page.has_more != page.page.next_offset.is_some()
+            || page
+                .page
+                .next_offset
+                .is_some_and(|next| next <= request.offset || next >= page.page.total)
+        {
+            return Err(invalid().into());
+        }
+        Ok(page)
+    }
+    pub async fn read_chat(
+        &self,
+        request: &ReadChatRequest,
+        signal: Option<&CancellationToken>,
+    ) -> Result<ReadChatWindow, GarconClientError> {
+        let phase = CliErrorPhase::ChatRead;
+        let invalid = || {
+            CliError::new(
+                phase,
+                "server returned an invalid chat read window",
+                CliExitCode::ConnectionFailure,
+            )
+        };
+        let body = serde_json::to_value(request)
+            .map(json::Opaque::from)
+            .map_err(|error| invalid().with_cause(error))?;
+        let value = self
+            .request(
+                phase,
+                Method::POST,
+                READ_CHAT_PATH,
+                Some(&body),
+                signal,
+                Some(REQUEST_TIMEOUT),
+            )
+            .await?;
+        Ok(parse_read_chat_window(request, &value).map_err(|error| invalid().with_cause(error))?)
+    }
+}
+
 impl GarconClient {
     pub async fn get_chat_snapshot(
         &self,

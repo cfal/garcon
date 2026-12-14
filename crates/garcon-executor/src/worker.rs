@@ -18,6 +18,7 @@ use garcon_contract::api_providers::ApiProviderModelDiscoveryResponse;
 use garcon_contract::cli_runtime_paths::executor_data_directory;
 use garcon_contract::executors::LOCAL_EXECUTOR_ID;
 use garcon_contract::git_execution::GitExecutorScope;
+use garcon_contract::script::{ScriptStepReply, ScriptStepRequest};
 use garcon_interface::browser::ExecutionBrowserService;
 use garcon_interface::errors::{AgentCallError, AgentDeliveryOutcome};
 use garcon_interface::execution_runtime::{
@@ -56,6 +57,7 @@ use garcon_runtime::git::review_document_registry::GitReviewDocumentRegistry;
 use garcon_runtime::git::runtime::{GitRuntime, GitRuntimeOptions};
 use garcon_runtime::projects::project_service::ProjectService;
 use garcon_runtime::providers::discovery::discover_api_provider_models;
+use garcon_runtime::scripts::ScriptWorker;
 use garcon_runtime::terminals::runtime::{TerminalRuntime, TerminalService};
 use garcon_runtime::terminals::terminal_manager::TerminalManagerOptions;
 use serde::Serialize;
@@ -72,6 +74,8 @@ use crate::executor_rpc_server::{ExecutorRpcServer, decode_opaque, describe, not
 use crate::listener_secret::load_listener_secret;
 use crate::managed_local::{ManagedLocalBootstrap, ManagedLocalOptions};
 use crate::producer_relay::ProducerRelay;
+
+mod script_probe;
 
 pub(crate) enum WorkerConnection {
     Dial {
@@ -144,8 +148,10 @@ pub(crate) struct ExecutorApi {
     git: Rc<GitRuntime>,
     terminals: Rc<TerminalService>,
     terminal_runtime: TerminalRuntime,
+    scripts: ScriptWorker,
     #[cfg(unix)]
     browser: BrowserRuntime,
+    script_probe: script_probe::ScriptProbe,
     lifetime: Rc<ExecutorLifetime>,
     #[cfg(test)]
     stop_logger: Option<Rc<dyn Logger>>,
@@ -186,6 +192,8 @@ impl ExecutorApi {
         if self.lifetime.disposed.replace(true) {
             return false;
         }
+        self.script_probe.close();
+        self.scripts.close();
         self.git.dispose();
         self.terminals.dispose();
         self.terminal_runtime.shutdown();
@@ -221,7 +229,47 @@ impl ExecutionRuntimeApi for ExecutorApi {
 
     async fn get_info(&self, options: Option<ExecutorCallOptions>) -> ExecutorResult<ExecutorInfo> {
         self.lifetime.available(options.as_ref())?;
-        Ok(self.info.clone())
+        let mut info = self.info.clone();
+        info.services.script_evaluation = self
+            .script_probe
+            .refresh(
+                options.as_ref().and_then(|options| options.signal.as_ref()),
+                garcon_eval_client::probe_with_cancel,
+            )
+            .await
+            .ok_or_else(abort_error)?;
+        self.lifetime.available(options.as_ref())?;
+        Ok(info)
+    }
+
+    async fn step_script(
+        &self,
+        expected_instance_id: &str,
+        request: ScriptStepRequest,
+        options: Option<ExecutorCallOptions>,
+    ) -> ExecutorResult<ScriptStepReply> {
+        if self.info.instance_id != expected_instance_id {
+            return Err(AgentCallError::new(
+                AgentDeliveryOutcome::NotDispatched,
+                "The executor restarted before the script step was sent.",
+            )
+            .into());
+        }
+        self.lifetime.available(options.as_ref())?;
+        if !self.script_probe.ready() {
+            return Err(AgentCallError::new(
+                AgentDeliveryOutcome::Rejected,
+                "Script evaluation is unavailable.",
+            )
+            .into());
+        }
+        let reply = self.scripts.step(request, options).await;
+        if let Err(error) = &reply
+            && garcon_link::script_protocol::evaluator_unavailable(error.as_ref())
+        {
+            self.script_probe.invalidate();
+        }
+        reply
     }
 
     async fn get_agent_integration(
@@ -299,7 +347,10 @@ impl ExecutionRuntimeApi for ExecutorApi {
     }
 
     async fn dispose(&self) -> ExecutorResult<()> {
-        if self.dispose_services() {
+        let first = self.dispose_services();
+        self.script_probe.join().await;
+        if first {
+            self.scripts.close_and_join().await;
             let log = create_logger("executor");
             let log: &dyn Logger = &log;
             #[cfg(test)]
@@ -438,6 +489,7 @@ impl Executor {
                 terminals: true,
                 directory_creation: files.can_create_directories(),
                 browser: cfg!(unix),
+                script_evaluation: false,
             },
         };
         let api = Rc::new(ExecutorApi {
@@ -448,8 +500,10 @@ impl Executor {
             git,
             terminals,
             terminal_runtime,
+            scripts: ScriptWorker::default(),
             #[cfg(unix)]
             browser,
+            script_probe: script_probe::ScriptProbe::default(),
             lifetime,
             #[cfg(test)]
             stop_logger: None,
@@ -1370,6 +1424,82 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn invalidated_evaluator_refuses_the_next_step_with_a_refreshable_error() {
+        LocalSet::new()
+            .run_until(async {
+                let root = tempfile::tempdir().unwrap();
+                let executor =
+                    Executor::build_unstarted(local_options(root.path().to_str().unwrap()), &[])
+                        .unwrap();
+                let api = &executor.api;
+                assert_eq!(api.script_probe.refresh(None, |_| true).await, Some(true));
+                api.script_probe.invalidate();
+                let request = ScriptStepRequest {
+                    version: garcon_contract::script::SCRIPT_VERSION,
+                    source: "return 1".into(),
+                    profile: garcon_contract::script::ScriptProfile::EmitOnly,
+                    answers: Vec::new(),
+                };
+                let stale = api
+                    .step_script("retired", request.clone(), None)
+                    .await
+                    .unwrap_err();
+                assert!(!garcon_link::script_protocol::evaluator_unavailable(
+                    stale.as_ref()
+                ));
+                let refusal = api
+                    .step_script(&api.info().instance_id, request, None)
+                    .await
+                    .unwrap_err();
+                assert!(garcon_link::script_protocol::evaluator_unavailable(
+                    refusal.as_ref()
+                ));
+                api.dispose().await.unwrap();
+            })
+            .await;
+    }
+
+    #[tokio::test]
+    async fn cancelled_description_leaves_other_listeners_and_disposal_joins_the_probe() {
+        LocalSet::new()
+            .run_until(async {
+                let root = tempfile::tempdir().unwrap();
+                let executor =
+                    Executor::build_unstarted(local_options(root.path().to_str().unwrap()), &[])
+                        .unwrap();
+                let api = &executor.api;
+                let (release, blocked) = tokio::sync::oneshot::channel();
+                let (stopped, exited) = tokio::sync::oneshot::channel();
+                let mut shared = Box::pin(api.script_probe.refresh(None, move |cancelled| {
+                    blocked.blocking_recv().unwrap();
+                    stopped
+                        .send(cancelled.load(std::sync::atomic::Ordering::Acquire))
+                        .unwrap();
+                    true
+                }));
+                assert!(futures::poll!(&mut shared).is_pending());
+                let signal = CancellationToken::new();
+                let mut description = Box::pin(api.get_info(Some(ExecutorCallOptions {
+                    signal: Some(signal.clone()),
+                    ..Default::default()
+                })));
+                assert!(futures::poll!(&mut description).is_pending());
+                signal.cancel();
+                let error = description.await.unwrap_err();
+                assert!(garcon_base::errors::is_abort_error(error.as_ref()));
+                assert!(futures::poll!(&mut shared).is_pending());
+                let mut shutdown = Box::pin(api.dispose());
+                assert!(futures::poll!(&mut shutdown).is_pending());
+                release.send(()).unwrap();
+                shutdown.await.unwrap();
+                assert!(exited.await.unwrap());
+                assert_eq!(shared.await, None);
+                assert!(!api.script_probe.ready());
+            })
+            .await;
+    }
+
+    #[tokio::test]
     async fn shared_runtime_api_returns_stable_services_and_notifies_disposal_once() {
         LocalSet::new()
             .run_until(async {
@@ -1814,6 +1944,7 @@ mod tests {
                     .unwrap();
                 assert_eq!(describe["info"]["executorId"], executor_id);
                 assert_eq!(describe["info"]["services"]["files"], true);
+                assert!(describe["info"]["services"]["scriptEvaluation"].is_boolean());
                 assert_eq!(describe["info"]["services"]["terminals"], true);
                 assert_eq!(describe["info"]["services"]["gh"], true);
                 let id = "direct-openai-compatible";

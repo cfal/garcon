@@ -22,6 +22,7 @@ garcon-contract.workspace = true
 garcon-interface.workspace = true
 garcon-js.workspace = true
 garcon-outbound.workspace = true
+garcon-script.workspace = true
 indexmap.workspace = true
 portable-pty.workspace = true
 regex.workspace = true

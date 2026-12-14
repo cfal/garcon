@@ -1,3 +1,5 @@
+import { canaryBinaryChecksum, canaryRoleBinaries } from './canary-assets.js';
+import { verifyWorkerLicenses } from './rust-packaging.js';
 import assert from 'node:assert/strict';
 import { smokeWebArchive } from './smoke-web-archive.ts';
 import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises';
@@ -140,8 +142,10 @@ async function smokeLocal(baseUrl: string, token: string, projectDir: string) {
 }
 
 async function localAvailability(request: ReturnType<typeof requestFrom>) {
-  const { executors } = await requestJson<{ executors: Array<{ id: string; availability: string }> }>(request, '/api/v1/executors');
-  return executors.find(({ id }) => id === 'local')?.availability;
+  const { executors } = await requestJson<{ executors: Array<{ id: string; availability: string; executorServices: { scriptEvaluation: boolean } }> }>(request, '/api/v1/executors');
+  const local = executors.find(({ id }) => id === 'local');
+  if (local?.availability === 'ready') assert.equal(local.executorServices.scriptEvaluation, true);
+  return local?.availability;
 }
 
 async function smokePages(request: ReturnType<typeof requestFrom>) {
@@ -256,13 +260,14 @@ async function smokeExecutor(install: string, cwd: string) {
 }
 
 export async function smokeCanaryRole(role: string, install: string, cwd: string) {
-  checkStatic(join(install, 'bin', `garcon-${role}`));
-  if (role === 'controller') checkStatic(join(install, 'bin/garcon-executor'));
+  for (const binary of canaryRoleBinaries(role)) {
+    checkStatic(join(install, binary));
+    runSmokeCommand(['sha256sum', '--check', '--strict', canaryBinaryChecksum(binary)], { cwd: install });
+  }
+  await verifyWorkerLicenses(join(install, 'bin/garcon-monty-worker'), cwd);
   const cli = join(install, 'bin/garcon-cli');
-  checkStatic(cli);
   runSmokeCommand([cli, '--help'], { cwd, env: { PATH: '/usr/bin:/bin', HOME: cwd } });
   if (role === 'executor') {
-    runSmokeCommand(['sha256sum', '--check', '--strict', 'garcon-executor.sha256'], { cwd: install });
     await smokeExecutor(install, cwd);
   } else {
     await smokeController(install, cwd);

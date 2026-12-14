@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { cliCommand, cliImplementation } from '../../../integration-tests/support/cli-fixture.js';
@@ -22,18 +22,33 @@ function withEnvironment(overrides: Record<string, string | undefined>, run: () 
   }
 }
 
+function stageExecutable(path: string): void {
+  if (process.platform === 'win32') copyFileSync(process.execPath, path);
+  else writeFileSync(path, '#!/bin/sh\nexit 0\n', { mode: 0o700 });
+}
+
+function checkSiblingRequirement(root: string, binary: string, launch: () => unknown): void {
+  const suffix = process.platform === 'win32' ? '.exe' : '';
+  const evaluator = join(root, 'garcon-monty-worker' + suffix);
+  stageExecutable(binary);
+  expect(launch).toThrow(evaluator);
+  stageExecutable(evaluator);
+}
+
 test('controller selection defaults to Rust and requires an executable', () => {
   withEnvironment({
     GARCON_TEST_CONTROLLER: undefined,
-    GARCON_TEST_RUST_CONTROLLER_BINARY: process.execPath,
+    GARCON_TEST_RUST_CONTROLLER_BINARY: undefined,
     CARGO_TARGET_DIR: undefined,
   }, () => {
     const root = mkdtempSync(join(tmpdir(), 'garcon-launch-modes-'));
     try {
-      expect(controllerLaunch(root)).toEqual({ controller: 'rust', command: [process.execPath] });
-      delete process.env.GARCON_TEST_RUST_CONTROLLER_BINARY;
       const binary = process.platform === 'win32' ? 'garcon-controller.exe' : 'garcon-controller';
-      expect(() => controllerLaunch(root)).toThrow(`Rust test binary is missing or not executable: ${join(root, 'target', 'release', binary)}. Run cargo build --release -p garcon-controller -p garcon-executor -p garcon-cli.`);
+      process.env.GARCON_TEST_RUST_CONTROLLER_BINARY = join(root, binary);
+      checkSiblingRequirement(root, join(root, binary), () => controllerLaunch(root));
+      expect(controllerLaunch(root)).toEqual({ controller: 'rust', command: [join(root, binary)] });
+      delete process.env.GARCON_TEST_RUST_CONTROLLER_BINARY;
+      expect(() => controllerLaunch(root)).toThrow(`Rust test binary is missing or not executable: ${join(root, 'target', 'release', binary)}. Run cargo build --release -p garcon-controller -p garcon-executor -p garcon-cli -p garcon-monty-worker.`);
       const notExecutable = join(root, 'not-executable');
       writeFileSync(notExecutable, '#!/bin/sh\n', { mode: 0o600 });
       process.env.GARCON_TEST_RUST_CONTROLLER_BINARY = notExecutable;
@@ -49,15 +64,22 @@ test('controller selection defaults to Rust and requires an executable', () => {
 });
 
 test('worker selection resolves the binary for serving and revealing credentials', () => {
-  withEnvironment({ GARCON_TEST_WORKER: undefined, GARCON_TEST_RUST_EXECUTOR_BINARY: process.execPath }, () => {
-    expect(executorLaunch('.')).toEqual({ worker: 'rust', command: [process.execPath] });
-    process.env.GARCON_TEST_RUST_EXECUTOR_BINARY = join(tmpdir(), `missing-garcon-${crypto.randomUUID()}`);
-    expect(() => executorLaunch('.')).toThrow(process.env.GARCON_TEST_RUST_EXECUTOR_BINARY);
-    process.env.GARCON_TEST_WORKER = 'original';
-    expect(() => executorLaunch('.')).toThrow('Unknown worker: original');
-    process.env.GARCON_TEST_WORKER = 'invalid';
-    expect(() => executorLaunch('.')).toThrow('Unknown worker: invalid');
-  });
+  const root = mkdtempSync(join(tmpdir(), 'garcon-worker-modes-'));
+  try {
+    const binary = join(root, process.platform === 'win32' ? 'garcon-executor.exe' : 'garcon-executor');
+    withEnvironment({ GARCON_TEST_WORKER: undefined, GARCON_TEST_RUST_EXECUTOR_BINARY: binary }, () => {
+      checkSiblingRequirement(root, binary, () => executorLaunch(root));
+      expect(executorLaunch(root)).toEqual({ worker: 'rust', command: [binary] });
+      process.env.GARCON_TEST_RUST_EXECUTOR_BINARY = join(root, 'missing-garcon');
+      expect(() => executorLaunch(root)).toThrow(process.env.GARCON_TEST_RUST_EXECUTOR_BINARY);
+      process.env.GARCON_TEST_WORKER = 'original';
+      expect(() => executorLaunch(root)).toThrow('Unknown worker: original');
+      process.env.GARCON_TEST_WORKER = 'invalid';
+      expect(() => executorLaunch(root)).toThrow('Unknown worker: invalid');
+    });
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
 });
 
 test('CLI selection defaults to Rust and rejects retired implementations', () => {

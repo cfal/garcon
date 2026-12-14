@@ -107,6 +107,7 @@ async function verifyControllerStartup() {
   `]);
   const local = await jsonCli(controller, ['--runtime', 'controller', 'executor', 'show', 'local']);
   assert.equal(local.availability, 'ready');
+  assert.equal(local.executorServices.scriptEvaluation, true);
   assert.equal(local.projectBasePath, '/projects');
   await docker(['exec', controller, 'sh', '-euc', String.raw`
     test -s /usr/local/bin/garcon-web.tar

@@ -31,7 +31,10 @@ use super::{
     poster_worker::{PostAuthority, PullRequestReviewPoster},
     review_removal::prepare_review_removal,
     runner_worker::{ReviewRunner, RunnerDeps},
-    scanner_worker::{ArchiveReviewChat, PullRequestReviewScanner, PullRequestReviewScannerDeps},
+    scanner_worker::{
+        ArchiveReviewChat, ObservePullRequestScan, PullRequestReviewScanner,
+        PullRequestReviewScannerDeps,
+    },
     service_worker::{PullRequestReviewRepositories, PullRequestReviewRepositoriesDeps},
     storage::ReviewStorage,
 };
@@ -172,6 +175,56 @@ impl PullRequestReviewsRuntime {
         self.service
             .as_ref()
             .is_none_or(|service| service.store.references_provider(id))
+    }
+
+    pub fn references_browser_executor(&self, id: &str) -> bool {
+        self.service
+            .as_ref()
+            .is_none_or(|service| service.store.references_browser_executor(id))
+    }
+
+    pub fn bind_workflow_scan_observer(&self, observer: Rc<dyn ObservePullRequestScan>) {
+        if let Some(service) = &self.service {
+            service.scanner.bind_browser_observer(observer);
+        }
+    }
+
+    pub fn workflow_trigger_database(
+        &self,
+    ) -> ExecutorResult<Rc<garcon_stores::pull_request_reviews::database::ReviewDb>> {
+        Ok(self.service()?.store.db().clone())
+    }
+
+    pub fn request_workflow_baseline(&self, connection_id: &str) {
+        if let Some(service) = &self.service {
+            service.scanner.request_repository_scan(connection_id);
+        }
+    }
+
+    pub async fn workflow_review_target(
+        &self,
+        connection: &garcon_contract::pull_request_browser::PullRequestConnection,
+        number: u32,
+        signal: &tokio_util::sync::CancellationToken,
+    ) -> ExecutorResult<garcon_contract::gh::PullRequestReviewTarget> {
+        self.service()?
+            .poster
+            .workflow_target(connection, number, signal)
+            .await
+    }
+
+    pub async fn post_workflow_review(
+        &self,
+        connection: &garcon_contract::pull_request_browser::PullRequestConnection,
+        event: &garcon_stores::pull_request_reviews::trigger_policy::EligiblePull,
+        actor: garcon_contract::gh::GhActorIdentity,
+        review: &str,
+        signal: &tokio_util::sync::CancellationToken,
+    ) -> ExecutorResult<garcon_contract::gh::PullRequestCommentRef> {
+        self.service()?
+            .poster
+            .post_workflow_review(connection, event, actor, review, signal)
+            .await
     }
 
     pub fn handle_transcript_commit(&self, event: &TranscriptCommitEvent) -> ExecutorResult<()> {
@@ -476,6 +529,8 @@ async fn read<T: Send + 'static>(
 
 #[cfg(test)]
 mod tests;
+
+mod browser;
 
 #[cfg(test)]
 mod scenario_tests;

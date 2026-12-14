@@ -19,6 +19,8 @@ function legacyFailureReasonContent(reason: InterAgentMessageFailureReason): str
 			return 'target agent rejected the message';
 		case 'delivery-unknown':
 			return 'delivery may have occurred; no retry was queued';
+		case 'not-attempted':
+			return 'not attempted after an uncertain delivery';
 		case 'server-shutting-down':
 			return 'server shutting down';
 		case 'delivery-failed':

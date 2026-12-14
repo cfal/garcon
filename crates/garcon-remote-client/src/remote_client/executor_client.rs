@@ -6,10 +6,16 @@ use std::{
 };
 
 use async_trait::async_trait;
+use futures::{
+    FutureExt,
+    future::{LocalBoxFuture, Shared},
+};
+use garcon_base::performance_clock::performance_now_ms;
 use garcon_base::{errors::abort_error, log::Logger, panic_containment::test_fault};
 use garcon_contract::{
     api_providers::ApiProviderModelDiscoveryResponse,
     executors::{ExecutorBulkAvailability, ExecutorBulkStatus, ExecutorError},
+    script::{ScriptStepReply, ScriptStepRequest},
     ticket_responses::parse_ticket_project_default,
     tickets::TicketProjectDefault,
 };
@@ -20,7 +26,7 @@ use garcon_interface::{
     execution_runtime::{
         ApiProviderDiscoveryRequest, ExecutionProjectInspectRequest,
         ExecutionProjectInspectResponse, ExecutionProjectService, ExecutionRuntimeApi,
-        ExecutorAvailability, ExecutorInfo, ResolveFileMentionsRequest,
+        ExecutorAvailability, ExecutorInfo, ResolveFileMentionsRequest, SCRIPT_STEP_TIMEOUT_MS,
         TicketProjectDefaultRequest,
     },
     files::ExecutionFilesService,
@@ -42,6 +48,7 @@ use garcon_link::{
     },
     rpc_lane::RpcLane,
     rpc_protocol::{ExecutorDescription, IntegrationManifest},
+    script_protocol::{ScriptReplyShape, encode_request as encode_script_request},
     session_transport::SessionTransport,
     websocket_link::WebSocketLink,
 };
@@ -63,7 +70,7 @@ use super::{
     remote_files::RemoteFilesService,
     remote_git::RemoteGitServices,
     remote_terminals::RemoteTerminalService,
-    sessions::{RemoteSessionBacking, RemoteSessions},
+    sessions::{HeldCallOptions, RemoteSessionBacking, RemoteSessions, not_dispatched},
     wire::{decode, encode, own_rpc_error},
 };
 
@@ -114,6 +121,11 @@ fn create_client(
     )?)
 }
 
+struct ScriptProbe {
+    bulk: std::rc::Weak<RemoteSessionBacking>,
+    result: Shared<LocalBoxFuture<'static, bool>>,
+}
+
 struct RemoteExecutorClient {
     id: String,
     link: Rc<WebSocketLink>,
@@ -127,6 +139,9 @@ struct RemoteExecutorClient {
     primary_reconnect: RefCell<Option<CancellationToken>>,
     bulk_reconnect: RefCell<Option<CancellationToken>>,
     bulk_activated: Cell<bool>,
+    script_ready: Cell<Option<bool>>,
+    script_unavailable: ListenerSet<dyn Fn(&str)>,
+    script_probe: RefCell<std::rc::Weak<ScriptProbe>>,
     bulk_status: RefCell<ExecutorBulkStatus>,
     availability_listeners: ListenerSet<dyn Fn(ExecutorAvailability)>,
     bulk_listeners: ListenerSet<dyn Fn(ExecutorBulkStatus)>,
@@ -163,6 +178,9 @@ impl RemoteExecutorClient {
             primary_reconnect: RefCell::default(),
             bulk_reconnect: RefCell::default(),
             bulk_activated: Cell::new(false),
+            script_ready: Cell::new(None),
+            script_unavailable: ListenerSet::default(),
+            script_probe: RefCell::default(),
             bulk_status: RefCell::new(ExecutorBulkStatus {
                 availability: ExecutorBulkAvailability::Offline,
                 last_error: None,
@@ -378,10 +396,63 @@ impl RemoteExecutorClient {
         self.instance_id
             .replace(Some(backing.info.instance_id.clone()));
         cancel_timer(&self.primary_reconnect);
+        self.script_ready
+            .set(Some(backing.info.services.script_evaluation));
+        self.script_probe.take();
         self.sessions.set_backing(RpcLane::Primary, Some(backing));
         self.set_availability(ExecutorAvailability::Ready);
         self.assert_candidate(connection)?;
         connection.activate()
+    }
+
+    fn script_probe(
+        &self,
+        primary: &Rc<RemoteSessionBacking>,
+        bulk: &Rc<RemoteSessionBacking>,
+    ) -> Rc<ScriptProbe> {
+        let mut active = self.script_probe.borrow_mut();
+        if let Some(probe) = active.upgrade()
+            && probe.result.peek().is_none()
+            && probe
+                .bulk
+                .upgrade()
+                .is_some_and(|current| Rc::ptr_eq(&current, bulk))
+        {
+            return probe.clone();
+        }
+        let rpc = primary.rpc.clone();
+        let expected = primary.info.clone();
+        let result = async move {
+            let reply = rpc
+                .call(
+                    "",
+                    RpcMethod::ExecutorDescribe,
+                    Opaque::from_value(Value::Null),
+                    RpcCallOptions {
+                        timeout: garcon_link::rpc::RpcTimeout::Milliseconds(5000),
+                        ..Default::default()
+                    },
+                )
+                .await;
+            let Ok(Some(reply)) = reply else {
+                return false;
+            };
+            let Ok(description) = decode::<ExecutorDescription>(Some(&reply)) else {
+                return false;
+            };
+            let info = description.info;
+            info.executor_id == expected.executor_id
+                && info.instance_id == expected.instance_id
+                && info.services.script_evaluation
+        }
+        .boxed_local()
+        .shared();
+        let probe = Rc::new(ScriptProbe {
+            bulk: Rc::downgrade(bulk),
+            result,
+        });
+        *active = Rc::downgrade(&probe);
+        probe
     }
 
     fn describe(
@@ -415,6 +486,7 @@ impl RemoteExecutorClient {
             "terminals",
             "directoryCreation",
             "browser",
+            "scriptEvaluation",
         ]
         .into_iter()
         .any(|key| !info["services"][key].is_boolean())
@@ -646,6 +718,35 @@ impl RemoteExecutorClient {
 }
 
 impl ManagedRemoteExecutor for RemoteExecutorClient {
+    fn refresh_script_evaluation(&self) -> LocalBoxFuture<'_, Option<bool>> {
+        Box::pin(async move {
+            let primary = self.sessions.current(RpcLane::Primary).borrow().clone()?;
+            let bulk = self.sessions.current(RpcLane::Bulk).borrow().clone()?;
+            if !self.sessions.owns_script_sessions(&primary, &bulk) {
+                return None;
+            }
+            let mut probe = self.script_probe(&primary, &bulk);
+            loop {
+                let ready = probe.result.clone().await;
+                if !self.sessions.owns_script_sessions(&primary, &bulk) {
+                    return None;
+                }
+                let Some(active) = self.script_probe.borrow().upgrade() else {
+                    return self.script_ready.get();
+                };
+                if Rc::ptr_eq(&probe, &active) {
+                    self.script_ready.set(Some(ready));
+                    return Some(ready);
+                }
+                probe = active;
+            }
+        })
+    }
+
+    fn on_script_unavailable(&self, listener: Rc<dyn Fn(&str)>) -> Subscription {
+        self.script_unavailable.subscribe_unique(listener)
+    }
+
     fn inventory(&self) -> Option<RemoteExecutorInventory> {
         self.integrations
             .borrow()
@@ -710,7 +811,124 @@ impl ExecutionRuntimeApi for RemoteExecutorClient {
 
     async fn get_info(&self, options: Option<ExecutorCallOptions>) -> ExecutorResult<ExecutorInfo> {
         check_cancelled(options)?;
-        Ok((*self.sessions.latest()?.info).clone())
+        let mut info = (*self.sessions.latest()?.info).clone();
+        info.services.script_evaluation = self.script_ready.get().unwrap_or(false);
+        Ok(info)
+    }
+
+    async fn step_script(
+        &self,
+        expected_instance_id: &str,
+        request: ScriptStepRequest,
+        options: Option<ExecutorCallOptions>,
+    ) -> ExecutorResult<ScriptStepReply> {
+        let started = performance_now_ms();
+        let options = options.unwrap_or_default();
+        let timeout_ms = options.timeout_ms.unwrap_or(SCRIPT_STEP_TIMEOUT_MS as f64);
+        if !timeout_ms.is_finite()
+            || timeout_ms <= 0.0
+            || options
+                .dispatch_deadline
+                .is_some_and(|deadline| !deadline.is_finite())
+        {
+            return Err(not_dispatched("Invalid script step deadline").into());
+        }
+        let deadline = started + timeout_ms.min(SCRIPT_STEP_TIMEOUT_MS as f64);
+        let dispatch_deadline = options
+            .dispatch_deadline
+            .map_or(deadline, |limit| limit.min(deadline));
+        let primary = self
+            .sessions
+            .current(RpcLane::Primary)
+            .borrow()
+            .as_ref()
+            .filter(|session| session.rpc.active())
+            .cloned()
+            .ok_or_else(|| not_dispatched("Script step requires an active primary session"))?;
+        if self.script_ready.get() != Some(true) {
+            return Err(not_dispatched("Script evaluation is unavailable.").into());
+        }
+        if primary.info.instance_id != expected_instance_id {
+            return Err(
+                not_dispatched("The executor restarted before the script step was sent.").into(),
+            );
+        }
+        let signal = options
+            .signal
+            .as_ref()
+            .map_or_else(CancellationToken::new, CancellationToken::child_token);
+        let _cancel_on_drop = signal.clone().drop_guard();
+        let shape = ScriptReplyShape::for_request(&request);
+        let payload = encode_script_request(&request)
+            .map_err(|_| not_dispatched("Invalid script step request"))?;
+        let held_options = HeldCallOptions {
+            signal: Some(signal),
+            timeout_ms: Some((deadline - performance_now_ms()).ceil().max(1.0)),
+            dispatch_deadline: Some(dispatch_deadline),
+            instance_id: Some(expected_instance_id.to_owned()),
+        };
+        let mut bulk = self.sessions.acquire(RpcLane::Bulk, &held_options).await?;
+        if self.script_ready.get() != Some(true)
+            || !self.sessions.owns_script_sessions(&primary, &bulk.backing)
+        {
+            return Err(not_dispatched("Script step session retired before dispatch").into());
+        }
+        let now = performance_now_ms();
+        if now >= dispatch_deadline {
+            return Err(not_dispatched("Script step deadline expired before dispatch").into());
+        }
+        bulk.timeout_ms = Some((deadline - now).ceil());
+        let reply = bulk
+            .backing
+            .rpc
+            .call(
+                "",
+                RpcMethod::ScriptStep,
+                payload,
+                bulk.rpc_options(&held_options),
+            )
+            .await
+            .map_err(own_rpc_error);
+        let current = self.sessions.owns_script_sessions(&primary, &bulk.backing);
+        if current
+            && let Err(error) = &reply
+            && garcon_link::script_protocol::evaluator_unavailable(error.as_ref())
+            && self.script_ready.get() == Some(true)
+        {
+            self.script_ready.set(None);
+            self.script_probe.take();
+            for listener in self.script_unavailable.iter_live() {
+                listener(expected_instance_id);
+            }
+        }
+        if !current
+            || held_options
+                .signal
+                .as_ref()
+                .is_some_and(CancellationToken::is_cancelled)
+        {
+            return Err(AgentCallError::new(
+                AgentDeliveryOutcome::Unknown,
+                "Script step session retired or request cancelled",
+            )
+            .into());
+        }
+        let reply = reply?;
+        if performance_now_ms() >= deadline {
+            return Err(AgentCallError::with_code(
+                AgentDeliveryOutcome::Unknown,
+                "Script step timed out",
+                AgentIntegrationErrorCode::TIMEOUT,
+            )
+            .into());
+        }
+        reply
+            .as_ref()
+            .and_then(|reply| shape.decode(reply).ok())
+            .ok_or_else(|| {
+                AgentCallError::new(AgentDeliveryOutcome::Unknown, "Invalid script step reply")
+                    .into()
+            })
     }
 
     async fn get_agent_integration(
@@ -821,6 +1039,7 @@ impl ExecutionRuntimeApi for RemoteExecutorClient {
         self.link.dispose().await;
         self.availability_listeners.clear();
         self.bulk_listeners.clear();
+        self.script_unavailable.clear();
         Ok(())
     }
 }

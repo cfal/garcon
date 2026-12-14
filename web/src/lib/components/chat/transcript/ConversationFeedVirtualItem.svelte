@@ -25,7 +25,7 @@
 
 	interface Props {
 		isVisible: boolean;
-		item: ConversationVirtualFeedItem;
+		item: Exclude<ConversationVirtualFeedItem, { kind: 'script-approval' }>;
 		renderModel: ConversationFeedRenderModel;
 		showThinking: boolean;
 		pendingPermissionRequests: readonly PendingPermissionRequest[];

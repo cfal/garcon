@@ -5,7 +5,6 @@ import { join } from 'node:path';
 import { withChromiumFixture, type ChromiumFixture } from '../../support/chromium-fixture.js';
 import { clickWorkspaceWindowAddAction, collapseCanonicalFilesWindow } from '../../support/chromium-workspace.js';
 import { FAKE_GH_CLI, initializeFixtureRepository, runFixtureGit } from '../../support/git-fixture.js';
-import { DEFAULT_PULL_REQUEST_REVIEW_SETTINGS } from '../../../contract/pull-request-reviews.js';
 import type { PreambleSelectionPreviewResponse } from '../../../contract/chat-preamble-selection-contracts.js';
 
 const remoteOptions = { executionBackend: 'remote-controller-dials', projectRoots: 'separate' } as const;
@@ -21,13 +20,8 @@ async function openChat(fixture: ChromiumFixture) {
 
 async function connectReviewRepository(fixture: ChromiumFixture) {
   const { client, executionDirs } = fixture.integration;
-  await client.post('/api/v1/pull-request-reviews/repositories', {
-    target: {
-      type: 'new-chat', executorId: client.executorId, agentId: 'shell', model: 'sh', projectPath: executionDirs.project,
-      apiProviderId: null, modelEndpointId: null, modelProtocol: null, permissionMode: 'default', thinkingMode: 'none',
-      agentSettingsById: { shell: { ownerId: 'shell', schemaVersion: 1, values: {} } }, tags: [], preambleChoice: { mode: 'defaults' },
-    },
-    settings: DEFAULT_PULL_REQUEST_REVIEW_SETTINGS,
+  await client.post('/api/v1/pull-requests/connections', {
+    executorId: client.executorId, projectPath: executionDirs.project,
   });
 }
 
@@ -259,7 +253,7 @@ test('failed PR detail refresh waits for an explicit retry', async () => {
     const panel = page.locator('[data-workspace-surface-id="singleton:pull-requests"][aria-hidden="false"]');
     let requests = 0;
     let failing = false;
-    await page.route('**/api/v1/gh/pull-request?**', async route => {
+    await page.route('**/api/v1/pull-requests/detail?**', async route => {
       requests++;
       if (failing) await route.fulfill({ status: 503, json: { error: 'Synthetic PR detail unavailable', errorCode: 'GH_OPERATION_FAILED' } });
       else await route.continue();
@@ -275,7 +269,7 @@ test('failed PR detail refresh waits for an explicit retry', async () => {
     expect(requests).toBe(2);
     phase('explicit detail retry');
     failing = false;
-    const retried = page.waitForResponse(response => new URL(response.url()).pathname === '/api/v1/gh/pull-request');
+    const retried = page.waitForResponse(response => new URL(response.url()).pathname === '/api/v1/pull-requests/detail');
     await panel.locator('[data-pr-detail]').getByRole('button', { name: 'Retry', exact: true }).click();
     expect((await retried).status()).toBe(200);
     expect(requests).toBe(3);

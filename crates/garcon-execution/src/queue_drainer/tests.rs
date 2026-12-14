@@ -1,7 +1,12 @@
 use std::cell::{Cell, RefCell};
 
 use garcon_contract::{
-    chat_types::UserMessage, queue_state::QueueEntryKind,
+    chat_types::UserMessage,
+    queue_state::QueueEntryKind,
+    script_permissions::{
+        ExecutorScriptLimits, ScriptDefaults, ScriptPermissionKey, ScriptPermissionValue,
+        ScriptPermissions, ScriptTurnProfile, resolve_script_policy,
+    },
     transcript_notice_details::parse_transcript_notice_detail,
 };
 use garcon_interface::services::{AgentSteerResult, AgentSteerTarget};
@@ -20,18 +25,185 @@ use tokio::task::LocalSet;
 use super::*;
 use crate::{
     control_state::{
-        StoredControlInput, StoredControlReceipt, StoredQueueEntry,
+        StoredControlInput, StoredControlReceipt, StoredQueueEntry, StoredQueueSubmissionIdentity,
         empty_stored_chat_execution_control,
     },
     registered_execution_commands::append_control_receipt,
     session_types::AgentSteerOptions,
-    types::PrepareSteerDelivery,
+    types::{PrepareSteerDelivery, UserInputAdmissionOptions},
 };
 
 const CHAT: &str = "1795810498301000";
 const AT: &str = "2026-11-28T09:00:00.000Z";
 const VIEW: &str = "original-view";
 const REPLACEMENT: &str = "replacement-view";
+
+fn schedule_permission(profile: ScriptTurnProfile) -> ScriptPermissionValue {
+    resolve_script_policy(
+        true,
+        &ScriptDefaults::default(),
+        &ScriptPermissions::default(),
+        ExecutorScriptLimits::default(),
+        profile,
+    )[&ScriptPermissionKey::Schedule]
+        .value
+}
+
+#[test]
+fn user_dequeue_uses_the_original_submission_profile_not_the_chat_default() {
+    for (submission, expected) in [
+        (
+            Some(ScriptTurnProfile::Interactive),
+            ScriptTurnProfile::Interactive,
+        ),
+        (
+            Some(ScriptTurnProfile::Unattended),
+            ScriptTurnProfile::Unattended,
+        ),
+        (None, ScriptTurnProfile::Unattended),
+    ] {
+        let entry = StoredQueueEntry {
+            id: "synthetic-entry".into(),
+            content: "Synthetic prompt".into(),
+            kind: QueueEntryKind::Turn,
+            images: Vec::new(),
+            revision: 1,
+            status: crate::control_state::StoredQueueEntryStatus::Queued,
+            created_at: AT.into(),
+            updated_at: AT.into(),
+            submission: submission.map(|script_profile| StoredQueueSubmissionIdentity {
+                client_message_id: "synthetic-message".into(),
+                transcript_view_id: VIEW.into(),
+                excluded_resend_ordinals: None,
+                script_profile,
+            }),
+        };
+        assert!(
+            !serde_json::to_string(&entry)
+                .unwrap()
+                .contains("scriptProfile")
+        );
+        let input = DequeuedTurnInput::User { entry };
+        let options = options_for_turn(
+            RunAgentTurnOptions {
+                script_profile: if expected == ScriptTurnProfile::Interactive {
+                    ScriptTurnProfile::Unattended
+                } else {
+                    ScriptTurnProfile::Interactive
+                },
+                ..Default::default()
+            },
+            &input,
+            &|| "synthetic-identity".into(),
+        );
+        assert_eq!(options.script_profile, expected);
+        assert_eq!(
+            UserInputAdmissionOptions::from_run_options(&options, None).script_preamble_profile(),
+            expected
+        );
+        assert_eq!(
+            schedule_permission(options.script_profile),
+            if expected == ScriptTurnProfile::Interactive {
+                ScriptPermissionValue::Ask
+            } else {
+                ScriptPermissionValue::Deny
+            }
+        );
+    }
+}
+
+#[test]
+fn script_control_admission_preserves_unattended_managed_provenance() {
+    use garcon_chats::script_invocations::ScriptReplyChain;
+
+    let chain = Rc::new(ScriptReplyChain::default());
+    let input = DequeuedTurnInput::Control {
+        entry: StoredControlInputEntry {
+            id: "synthetic-input".into(),
+            input: StoredControlInput {
+                content: "Synthetic script result".into(),
+                transcript_view_id: VIEW.into(),
+                created_at: AT.into(),
+                receipt: None,
+            },
+            script_guard: Some(crate::control_state::ScriptControlCheck::for_reply(
+                ScriptTurnProfile::Unattended,
+                true,
+                chain.clone(),
+                || true,
+            )),
+            workflow_guard: None,
+        },
+    };
+    let options = options_for_turn(
+        RunAgentTurnOptions {
+            script_profile: ScriptTurnProfile::Interactive,
+            ..Default::default()
+        },
+        &input,
+        &|| "synthetic-identity".into(),
+    );
+    assert_eq!(options.script_profile, ScriptTurnProfile::Unattended);
+    assert!(options.managed_script_origin);
+    assert!(options.literal_script_reply);
+    let transferred = options.script_control_guard.unwrap().reply_chain().unwrap();
+    assert!(Rc::ptr_eq(&chain, &transferred));
+    chain.lifetime().cancel();
+    assert!(transferred.lifetime().is_cancelled());
+}
+
+#[test]
+fn workflow_message_guard_reaches_provider_admission_without_script_reply_handling() {
+    use crate::workflow_control::WorkflowControlCheck;
+
+    let current = Rc::new(Cell::new(true));
+    let guard = WorkflowControlCheck::new({
+        let current = current.clone();
+        move || {
+            if current.get() {
+                Ok(())
+            } else {
+                Err("Synthetic recipient authority changed".into())
+            }
+        }
+    });
+    let input = DequeuedTurnInput::Control {
+        entry: StoredControlInputEntry {
+            id: "synthetic-workflow-message".into(),
+            input: StoredControlInput {
+                content: "Synthetic workflow message".into(),
+                transcript_view_id: VIEW.into(),
+                created_at: AT.into(),
+                receipt: None,
+            },
+            script_guard: None,
+            workflow_guard: Some(guard),
+        },
+    };
+    let options = options_for_turn(
+        RunAgentTurnOptions {
+            script_profile: ScriptTurnProfile::Interactive,
+            ..Default::default()
+        },
+        &input,
+        &|| "synthetic-identity".into(),
+    );
+    assert_eq!(options.script_profile, ScriptTurnProfile::Unattended);
+    assert_eq!(
+        schedule_permission(options.script_profile),
+        ScriptPermissionValue::Deny
+    );
+    assert_eq!(
+        UserInputAdmissionOptions::from_run_options(&options, None).script_preamble_profile(),
+        ScriptTurnProfile::Unattended
+    );
+    assert!(!options.literal_script_reply);
+    assert!(options.script_control_guard.is_none());
+    let guard = options.workflow_control_guard.unwrap();
+    guard.check().unwrap();
+    current.set(false);
+    assert!(guard.check().is_err());
+}
 
 struct Harness {
     store: Rc<TranscriptLedgerStore>,
@@ -394,6 +566,8 @@ async fn managed_drain(input: Input, rotate: bool, duplicate: bool) -> Rc<Harnes
         }),
         Input::Control { receipt, view } => control.control_entries.push(StoredControlInputEntry {
             id: "control-entry".into(),
+            script_guard: None,
+            workflow_guard: None,
             input: StoredControlInput {
                 content: "Synthetic control input".into(),
                 transcript_view_id: view.into(),

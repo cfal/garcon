@@ -77,6 +77,10 @@ pub(crate) fn start_options() -> StartSessionOptions {
         api_provider_id: OptionalNullable::ABSENT,
         model_endpoint_id: OptionalNullable::ABSENT,
         dispatch_deadline: None,
+        workflow_input: None,
+        managed_script_origin: false,
+        script_control_guard: None,
+        script_profile: garcon_contract::script_permissions::ScriptTurnProfile::Unattended,
     }
 }
 

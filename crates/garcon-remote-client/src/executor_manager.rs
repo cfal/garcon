@@ -32,6 +32,7 @@ use garcon_contract::{
         effective_executor_id,
     },
     project_resolution::ProjectResolution,
+    script::{ScriptStepReply, ScriptStepRequest},
 };
 use garcon_interface::{
     domain_error::DomainError,
@@ -173,6 +174,35 @@ impl ManagedRemote {
     }
 }
 
+pub struct PinnedScriptWorker {
+    executor_id: String,
+    instance: String,
+    worker: Rc<dyn ManagedRemoteExecutor>,
+}
+
+impl PinnedScriptWorker {
+    pub fn is_current(&self, manager: &ExecutorManager, executor_id: &str) -> bool {
+        executor_id == self.executor_id
+            && manager.is_script_ready(executor_id)
+            && manager
+                .ready_instance_id(executor_id)
+                .is_ok_and(|instance| instance == self.instance)
+            && manager
+                .managed_executor(executor_id)
+                .is_some_and(|worker| Rc::ptr_eq(&worker, &self.worker))
+    }
+
+    pub async fn step(
+        &self,
+        request: ScriptStepRequest,
+        options: ExecutorCallOptions,
+    ) -> ExecutorResult<ScriptStepReply> {
+        self.worker
+            .step_script(&self.instance, request, Some(options))
+            .await
+    }
+}
+
 pub struct ExecutorManager {
     local: LocalSlot,
     pub config: Rc<ExecutorConfigStore>,
@@ -185,9 +215,12 @@ pub struct ExecutorManager {
     mutations: RefCell<Option<MutationTail>>,
     mutation_admission: garcon_stores::persistence::Persistence,
     mutation_tasks: TaskTracker,
+    catalog_probes: RefCell<IndexMap<String, tokio::time::Instant>>,
     disposed: Cell<bool>,
     quiescing: Cell<bool>,
     cli_dispatcher: RefCell<Option<Rc<ControllerCliDispatcher>>>,
+    cli_settings: RefCell<Option<Rc<garcon_stores::settings::SettingsStore>>>,
+    cli_settings_subscription: RefCell<Option<Subscription>>,
     guards: RefCell<ExecutorConfigGuards>,
     remote_factory: Rc<dyn RemoteExecutorFactory>,
     resolve_credential: ResolveExecutorCredential,
@@ -256,9 +289,12 @@ impl ExecutorManager {
                 mutations: RefCell::default(),
                 mutation_admission: Default::default(),
                 mutation_tasks: TaskTracker::new(),
+                catalog_probes: RefCell::default(),
                 disposed: Cell::default(),
                 quiescing: Cell::default(),
                 cli_dispatcher: RefCell::default(),
+                cli_settings: RefCell::default(),
+                cli_settings_subscription: RefCell::default(),
                 guards: RefCell::default(),
                 remote_factory: options.remote_factory,
                 resolve_credential: options.resolve_credential,
@@ -275,6 +311,37 @@ impl ExecutorManager {
 
     pub fn set_cli_dispatcher(&self, dispatcher: Rc<ControllerCliDispatcher>) {
         self.cli_dispatcher.replace(Some(dispatcher));
+    }
+
+    pub fn set_cli_permission_settings(
+        self: &Rc<Self>,
+        settings: Rc<garcon_stores::settings::SettingsStore>,
+    ) {
+        self.revoke_cli_authorizations();
+        let manager = Rc::downgrade(self);
+        let observed = RefCell::new(settings.cli_defaults());
+        let subscription = settings.on_change(Rc::new(move |_| {
+            if let Some(manager) = manager.upgrade() {
+                let defaults = manager
+                    .cli_settings
+                    .borrow()
+                    .as_ref()
+                    .and_then(|settings| settings.cli_defaults());
+                if *observed.borrow() != defaults {
+                    observed.replace(defaults);
+                    manager.revoke_cli_authorizations();
+                }
+            }
+            Ok(())
+        }));
+        self.cli_settings.replace(Some(settings));
+        self.cli_settings_subscription.replace(Some(subscription));
+    }
+
+    fn revoke_cli_authorizations(&self) {
+        for entry in self.remotes.borrow().values() {
+            entry.cli_lease.replace(Rc::default()).cancel();
+        }
     }
 
     pub fn retain_references(&self) -> RetainReferences {
@@ -304,6 +371,150 @@ impl ExecutorManager {
             .map(String::as_str)
     }
 
+    pub fn is_bulk_ready(&self, executor_id: &str) -> bool {
+        if self.quiescing.get() || !self.is_ready(executor_id) {
+            return false;
+        }
+        self.managed_executor(executor_id).is_some_and(|executor| {
+            executor.bulk_status().availability == ExecutorBulkAvailability::Ready
+        })
+    }
+
+    pub async fn ensure_script_ready(&self, executor_id: &str) -> bool {
+        self.is_script_ready(executor_id) || self.refresh_script_ready(executor_id).await
+    }
+
+    fn observe_script_failures(
+        self: &Rc<Self>,
+        executor_id: &str,
+        worker: &Rc<dyn ManagedRemoteExecutor>,
+    ) -> Subscription {
+        let owner = Rc::downgrade(self);
+        let executor_id = executor_id.to_owned();
+        let source = Rc::downgrade(worker);
+        worker.on_script_unavailable(Rc::new(move |instance| {
+            let Some(manager) = owner.upgrade() else {
+                return;
+            };
+            let Some(worker) = source.upgrade() else {
+                return;
+            };
+            if !manager
+                .managed_executor(&executor_id)
+                .is_some_and(|current| Rc::ptr_eq(&worker, &current))
+                || !manager.publish_script_capability(&executor_id, instance, false)
+            {
+                return;
+            }
+            let executor_id = executor_id.clone();
+            let instance = instance.to_owned();
+            tokio::task::spawn_local(async move {
+                if manager
+                    .managed_executor(&executor_id)
+                    .is_some_and(|current| Rc::ptr_eq(&worker, &current))
+                    && manager
+                        .instance_id(&executor_id)
+                        .is_ok_and(|current| current == instance)
+                {
+                    manager.refresh_script_ready(&executor_id).await;
+                }
+            });
+        }))
+    }
+
+    pub async fn refresh_script_ready(&self, executor_id: &str) -> bool {
+        if !self.is_bulk_ready(executor_id) {
+            return false;
+        }
+        let Some(worker) = self.managed_executor(executor_id) else {
+            return false;
+        };
+        let Ok(instance) = self.instance_id(executor_id) else {
+            return false;
+        };
+        let Some(ready) = worker.refresh_script_evaluation().await else {
+            return false;
+        };
+        if !self.is_bulk_ready(executor_id)
+            || !self
+                .managed_executor(executor_id)
+                .is_some_and(|current| Rc::ptr_eq(&worker, &current))
+        {
+            return false;
+        }
+        self.publish_script_capability(executor_id, &instance, ready)
+            && ready
+            && self.is_script_ready(executor_id)
+    }
+
+    fn publish_script_capability(&self, executor_id: &str, instance: &str, ready: bool) -> bool {
+        if self.disposed.get() || self.quiescing.get() {
+            return false;
+        }
+        let update = |slot: &RefCell<Option<ExecutorInfo>>| {
+            let mut info = slot.borrow_mut();
+            let info = info.as_mut().filter(|info| info.instance_id == instance)?;
+            Some(std::mem::replace(&mut info.services.script_evaluation, ready) != ready)
+        };
+        let changed = if executor_id == LOCAL_EXECUTOR_ID {
+            update(&self.local.info)
+        } else {
+            self.entry(executor_id)
+                .and_then(|entry| update(&entry.info))
+        };
+        if changed == Some(true) {
+            self.changed();
+        }
+        changed.is_some()
+    }
+
+    pub fn refresh_script_catalog(self: &Rc<Self>, only: Option<&str>) {
+        const CATALOG_COOLDOWN: std::time::Duration = std::time::Duration::from_secs(5);
+        let now = tokio::time::Instant::now();
+        let mut recent = self.catalog_probes.borrow_mut();
+        recent.retain(|_, last| now.duration_since(*last) < CATALOG_COOLDOWN);
+        for id in self.list().into_iter().map(|snapshot| snapshot.id) {
+            if only.is_some_and(|target| target != id)
+                || recent.contains_key(&id)
+                || !self.is_bulk_ready(&id)
+            {
+                continue;
+            }
+            recent.insert(id.clone(), now);
+            let owner = Rc::downgrade(self);
+            tokio::task::spawn_local(async move {
+                if let Some(manager) = owner.upgrade() {
+                    manager.refresh_script_ready(&id).await;
+                }
+            });
+        }
+    }
+
+    pub fn is_script_ready(&self, executor_id: &str) -> bool {
+        if !self.is_bulk_ready(executor_id) {
+            return false;
+        }
+        let supports_scripts = |info: &ExecutorInfo| info.services.script_evaluation;
+        if executor_id == LOCAL_EXECUTOR_ID {
+            self.local
+                .info
+                .borrow()
+                .as_ref()
+                .is_some_and(supports_scripts)
+        } else {
+            self.entry(executor_id)
+                .is_some_and(|entry| entry.info.borrow().as_ref().is_some_and(supports_scripts))
+        }
+    }
+
+    fn managed_executor(&self, executor_id: &str) -> Option<Rc<dyn ManagedRemoteExecutor>> {
+        if executor_id == LOCAL_EXECUTOR_ID {
+            self.local.managed_executor()
+        } else {
+            self.entry(executor_id)?.executor()
+        }
+    }
+
     pub fn is_reconnecting(&self, executor_id: &str) -> bool {
         let availability = if executor_id == LOCAL_EXECUTOR_ID {
             self.local.availability()
@@ -312,6 +523,17 @@ impl ExecutorManager {
                 .and_then(|entry| entry.remote_availability())
         };
         !self.disposed.get() && availability == Some(ExecutorAvailability::Reconnecting)
+    }
+
+    pub fn pin_script_worker(&self, executor_id: &str) -> Result<PinnedScriptWorker, DomainError> {
+        if !self.is_script_ready(executor_id) {
+            return Err(unavailable());
+        }
+        Ok(PinnedScriptWorker {
+            executor_id: executor_id.to_owned(),
+            instance: self.ready_instance_id(executor_id)?,
+            worker: self.managed_executor(executor_id).ok_or_else(unavailable)?,
+        })
     }
 
     pub fn ready_instance_id(&self, executor_id: &str) -> Result<String, DomainError> {
@@ -459,6 +681,7 @@ impl ExecutorManager {
                 terminals: local_info.is_some(),
                 directory_creation: local_info.is_some_and(|info| info.services.directory_creation),
                 browser: local_info.is_some_and(|info| info.services.browser),
+                script_evaluation: local_info.is_some_and(|info| info.services.script_evaluation),
             },
         };
         std::iter::once(local)
@@ -499,6 +722,7 @@ impl ExecutorManager {
                         terminals: services.is_some_and(|s| s.terminals),
                         directory_creation: services.is_some_and(|s| s.directory_creation),
                         browser: services.is_some_and(|s| s.browser),
+                        script_evaluation: services.is_some_and(|s| s.script_evaluation),
                     },
                 }
             }))
@@ -576,6 +800,17 @@ impl ExecutorManager {
             let assert_removable = manager.guards.borrow().assert_removable.clone();
             assert_removable(&id)?;
             Ok(manager.config.remove(id).await?)
+        })
+    }
+
+    pub fn set_script_policy(
+        self: &Rc<Self>,
+        id: String,
+        request: garcon_contract::script_permissions::SetExecutorScriptPermissionsRequest,
+        assert_current: AssertExecutorAuthority,
+    ) -> impl Future<Output = ExecutionOperationResult<RemoteExecutorConfig>> + use<> {
+        self.mutate(Some(assert_current), move |manager, _| async move {
+            Ok(manager.config.set_script_policy(id, request).await?)
         })
     }
 

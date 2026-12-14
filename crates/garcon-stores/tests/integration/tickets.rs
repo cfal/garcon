@@ -192,6 +192,7 @@ fn rejects_incompatible_principal_text_before_it_can_poison_durable_ticket_recor
                 username: username.into(),
                 principal_mode: TicketPrincipalMode::Authenticated,
                 declared_chat_id: None,
+                workflow_run_id: None,
             },
             authority: TicketAuthority::Principal {
                 mode: "authenticated",

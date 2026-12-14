@@ -55,6 +55,7 @@ export function toRecord(session: ChatListEntry): ChatSessionRecord {
 		canReloadFromNativeHistory: session.canReloadFromNativeHistory === true,
 		isUnread: session.isUnread ?? false,
 		status: 'running',
+		scriptPermissionMode: session.scriptPermissions?.mode ?? 'global',
 		agentOwnershipEpoch: session.agentOwnershipEpoch,
 		lastMessage: session.preview?.lastMessage || undefined,
 		tags: session.tags ?? [],
@@ -135,6 +136,7 @@ export function sameRecord(a: ChatSessionRecord, b: ChatSessionRecord): boolean 
 		a.canReloadFromNativeHistory === b.canReloadFromNativeHistory &&
 		a.isUnread === b.isUnread &&
 		a.status === b.status &&
+		a.scriptPermissionMode === b.scriptPermissionMode &&
 		a.agentOwnershipEpoch === b.agentOwnershipEpoch &&
 		a.lastMessage === b.lastMessage &&
 		a.firstMessage === b.firstMessage &&

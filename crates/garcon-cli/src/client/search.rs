@@ -5,7 +5,8 @@ use garcon_contract::{
         TranscriptSearchStatusResponse,
     },
     native_session_lookup::{NativeSessionLookupRequest, NativeSessionLookupResponse},
-    settings::{RemoteSettingsSnapshot, normalize_remote_settings_snapshot},
+    settings::CliSearchSettings,
+    workspace_reads::{CHAT_SEARCH_PAGE_PATH, SearchTranscriptsPage, SearchTranscriptsRequest},
 };
 use garcon_js::json;
 use http::Method;
@@ -20,6 +21,43 @@ use super::{
 };
 
 impl GarconClient {
+    pub async fn search_transcripts(
+        &self,
+        request: &SearchTranscriptsRequest,
+        signal: Option<&CancellationToken>,
+    ) -> Result<SearchTranscriptsPage, GarconClientError> {
+        let phase = CliErrorPhase::ChatSearch;
+        let invalid = || response_error(phase, "server returned an invalid filtered search page");
+        let body = serde_json::to_value(request)
+            .map(json::Opaque::from)
+            .map_err(|error| invalid().with_cause(error))?;
+        let page: SearchTranscriptsPage = self
+            .request_json(
+                invalid(),
+                Method::POST,
+                CHAT_SEARCH_PAGE_PATH,
+                Some(&body),
+                signal,
+                Some(REQUEST_TIMEOUT),
+            )
+            .await?;
+        page.search
+            .validate_for(&request.index_request())
+            .map_err(|error| invalid().with_cause(error))?;
+        if page.metadata.len() > page.search.results.len()
+            || page.metadata.iter().any(|entry| {
+                !page
+                    .search
+                    .results
+                    .iter()
+                    .any(|hit| hit.chat_id == entry.chat_id.as_str())
+            })
+        {
+            return Err(invalid().into());
+        }
+        Ok(page)
+    }
+
     pub async fn search_chats(
         &self,
         request: &ChatSearchRequest,
@@ -98,7 +136,7 @@ impl GarconClient {
         &self,
         enabled: bool,
         signal: Option<&CancellationToken>,
-    ) -> Result<RemoteSettingsSnapshot, GarconClientError> {
+    ) -> Result<CliSearchSettings, GarconClientError> {
         let phase = CliErrorPhase::ChatSearch;
         let invalid = || {
             response_error(
@@ -120,16 +158,15 @@ impl GarconClient {
                     None,
                 )
                 .await?;
-            let raw = &value["settings"];
-            if value["success"] != true
-                || raw["features"]["transcriptSearch"]["enabled"].as_bool() != Some(enabled)
-            {
+            if value["success"] != true {
                 return Err(invalid().into());
             }
-            Ok(normalize_remote_settings_snapshot(raw)
-                .map_err(|error| invalid().with_cause(error))?
-                .filter(|value| value.features.transcript_search.enabled == enabled)
-                .ok_or_else(invalid)?)
+            let settings: CliSearchSettings = serde_json::from_value(value["settings"].clone())
+                .map_err(|error| invalid().with_cause(error))?;
+            if settings.features.transcript_search.enabled != enabled {
+                return Err(invalid().into());
+            }
+            Ok(settings)
         })
         .await
     }

@@ -2,7 +2,7 @@ import { expect, test } from 'bun:test';
 import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { ScheduledPrompt, ScheduledPromptDefinitionInput, ScheduledPromptRunLogEntry } from '../../../contract/scheduled-prompts.js';
-import { cliConfigDir, withCliFixture, runCli, cliRuntime } from '../../support/cli-fixture.js';
+import { cliConfigDir, withCliFixture, runCli, cliRuntime, setExecutorCliPolicy } from '../../support/cli-fixture.js';
 import { inspectCliContext, invokeCliProbe } from '../../support/ipc-cli-probe.js';
 
 const future = '2099-01-01T09:00:00.000Z';
@@ -80,12 +80,12 @@ for (const executionBackend of ['local', 'remote-controller-dials', 'remote-exec
         expect(local.scheduledPrompt.target).toMatchObject({ type: 'new-chat', projectPath: fixture.dirs.project });
         expect(local.scheduledPrompt.target.type === 'new-chat' && (local.scheduledPrompt.target.executorId ?? 'local')).toBe('local');
         revision = (await invoke<{ revision: number }>(['delete', local.scheduledPrompt.id, '--expected-revision', String(local.revision)])).revision;
-        await fixture.client.patch(`/api/v1/executors/${origin}`, { allowControllerCli: false });
+        await setExecutorCliPolicy(fixture.client, origin, { mode: 'off' });
         const denied = await runCli(fixture, ['schedule', 'list', '--json']);
         expect(denied).toMatchObject({ exitCode: 3, stdout: '' });
         expect(denied.stderr).toContain('HTTP 403');
         expect(denied.stderr).toContain('No fallback was attempted');
-        await fixture.client.patch(`/api/v1/executors/${origin}`, { allowControllerCli: true });
+        await setExecutorCliPolicy(fixture.client, origin, { mode: 'full' });
       }
 
       const runtime = cliRuntime(fixture);

@@ -3,7 +3,7 @@ import { ERROR_CODES } from '../error-codes.js';
 import { TICKET_LIMITS, ticketAssigneeQuery } from '../tickets.js';
 import { parseHttpTicketMutationRequest, parseTicketMutationPayload, parseMarkupTicketMutationPayload } from '../ticket-commands.js';
 import { parseTicketCommentsQuery, parseTicketHistoryQuery, parseTicketListQuery, parseTicketReadQuery, ticketQueryParams } from '../ticket-query.js';
-import { ticketBody, ticketCommentBody, ticketId, ticketLabels, ticketProject, ticketRef, ticketTitle, ticketUuid,
+import { ticketActor, ticketBody, ticketCommentBody, ticketId, ticketLabels, ticketProject, ticketRef, ticketTitle, ticketUuid,
   parseTicketAssigneeQuery } from '../ticket-validation.js';
 import { parseTicketErrorCode } from '../garcon-ticket-result.js';
 import { parseTicket, parseTicketActivity, parseTicketComment, parseTicketWriteResult } from '../ticket-records.js';
@@ -12,6 +12,19 @@ const REQUEST = '11111111-1111-4111-8111-111111111111';
 const STORE = '33333333-3333-4333-8333-333333333333';
 
 describe('ticket contracts', () => {
+  test('preserves optional workflow provenance only for the approving user', () => {
+    const browser = { kind: 'user', username: 'sample', principalMode: 'authenticated', declaredChatId: null };
+    const workflowRunId = 'run-00000000000000000000000000000001';
+    expect(ticketActor(browser)).toEqual(browser);
+    expect(ticketActor({ ...browser, workflowRunId })).toEqual({ ...browser, workflowRunId });
+    for (const invalid of [
+      { ...browser, workflowRunId: null },
+      { ...browser, workflowRunId: ' run-1' },
+      { ...browser, workflowRunId, declaredChatId: '1700000000000001' },
+      { kind: 'chat', chatId: '1700000000000001', provenance: 'observed', workflowRunId },
+    ]) expect(() => ticketActor(invalid)).toThrow();
+  });
+
   test('registers all wire codes centrally', () => {
     const codes = ERROR_CODES.filter(code => code.startsWith('TICKET_'));
     expect(codes.toSorted()).toEqual([

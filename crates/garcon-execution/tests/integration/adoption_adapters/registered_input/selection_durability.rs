@@ -145,7 +145,7 @@ async fn check_interleaving(uncertain: bool, kind: AdmissionKind) {
         )
         .await
         .unwrap();
-    adapter.preambles = Rc::new(StoredPreambleSelection(preambles.clone()));
+    adapter.preambles = Rc::new(StoredPreambleSelection::new(preambles.clone()));
     let ownership = AgentOwnershipJournal::open(
         root.path(),
         adapter.chats.clone(),

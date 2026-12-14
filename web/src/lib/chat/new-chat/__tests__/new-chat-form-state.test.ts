@@ -902,7 +902,7 @@ describe('NewChatFormState', () => {
 					git: false,
 					gh: false,
 					terminals: false,
-					directoryCreation: true, browser: false,
+					directoryCreation: true, browser: false, scriptEvaluation: true,
 				},
 			},
 		]);

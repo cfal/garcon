@@ -1332,3 +1332,14 @@ managed worker, and removed the binary: the workspace ships
 `garcon-executor` composes an executor, and production controller code accepts
 no runtime object for Local; the workspace structure tests enforce both. See
 [LOCAL-EXECUTOR-DECOUPLING.md](LOCAL-EXECUTOR-DECOUPLING.md).
+
+## ADR-038: Isolate Python evaluation in a fourth binary
+
+The controller owns workflow replay and the executor owns chat script steps.
+Both invoke a matching `garcon-monty-worker` for one bounded pass over private
+stdio. Parsing and evaluation share the child process so a timeout or allocator
+failure can end the pass without taking down the host. The host checks each
+proposal and owns permissions, effects and durable evidence. No interpreter
+snapshot crosses a wait. The [installation contract](../cli.md#python-evaluator)
+requires a sibling executable even on standalone executor hosts. Failure to
+establish readiness disables dependent work without changing execution target.

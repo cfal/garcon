@@ -51,6 +51,7 @@ impl Connected {
                 terminals: false,
                 directory_creation: false,
                 browser: false,
+                script_evaluation: false,
             },
         });
         let transport = SessionTransport::new(

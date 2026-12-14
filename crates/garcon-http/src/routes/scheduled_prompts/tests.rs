@@ -22,7 +22,7 @@ use garcon_js::OptionalNullable;
 use garcon_js::{clock::ManualClock, date_parse::date_parse};
 use garcon_stores::scheduled_prompts::store::ScheduledPromptStore;
 use http::{Request, Response};
-use serde_json::{Value, json};
+use serde_json::json;
 use tokio::{sync::Notify, task::LocalSet};
 use tokio_util::sync::CancellationToken;
 
@@ -33,15 +33,6 @@ use crate::{
     },
     listener::RequestBody,
 };
-
-struct CountingClock(ManualClock, Cell<usize>);
-
-impl Clock for CountingClock {
-    fn now_ms(&self) -> i64 {
-        self.1.set(self.1.get() + 1);
-        self.0.now_ms()
-    }
-}
 
 fn body(response: &RouteResponse) -> Value {
     garcon_js::json::from_slice(response.body().as_ref().unwrap()).unwrap()
@@ -99,6 +90,15 @@ fn other_scheduled_prompt_failures_stay_reported_and_answer_the_unhandled_error(
             "retryable": true,
         })
     );
+}
+
+struct CountingClock(ManualClock, Cell<usize>);
+
+impl Clock for CountingClock {
+    fn now_ms(&self) -> i64 {
+        self.1.set(self.1.get() + 1);
+        self.0.now_ms()
+    }
 }
 
 #[test]
@@ -255,6 +255,7 @@ const FIRST: &str = "2030-01-01T09:00:00.000Z";
 struct Fixture {
     routes: RouteMap<Route>,
     store: Rc<ScheduledPromptStore>,
+    auth: Rc<garcon_stores::auth::store::AuthAccountStore>,
     _root: tempfile::TempDir,
 }
 
@@ -269,6 +270,12 @@ impl Fixture {
             Default::default(),
             clock.clone(),
         ));
+        let auth = garcon_stores::auth::store::AuthAccountStore::open(
+            root.path().to_str().unwrap(),
+            clock.clone(),
+        )
+        .await
+        .unwrap();
         let scheduler = ScheduledPromptScheduler::new(ScheduledPromptSchedulerDependencies {
             store: store.clone(),
             run_log: ScheduledPromptRunLog::default(),
@@ -278,11 +285,16 @@ impl Fixture {
             cron: Rc::new(TokioCronRuntime(clock.clone())),
             clock: clock.clone(),
         });
+        assert!(scheduler.bind_workflow_dispatch(Rc::new(SyntheticWorkflow)));
         scheduler.start(clock.now_ms()).await.unwrap();
-        let routes = create_scheduled_prompt_routes(&scheduler);
+        let routes = create_scheduled_prompt_routes(
+            &scheduler,
+            Some(TriggerAuthority::new(Some(auth.clone()))),
+        );
         Self {
             routes,
             store,
+            auth,
             _root: root,
         }
     }
@@ -310,7 +322,24 @@ async fn call(
     path: &str,
     body: Option<&Value>,
 ) -> (StatusCode, Value) {
-    json_body(exchange(routes, method, path, body).await)
+    call_as(
+        routes,
+        method,
+        path,
+        body,
+        HttpRouteContext::new(Some(ServerPrincipal::Local), "127.0.0.1:1".parse().unwrap()),
+    )
+    .await
+}
+
+async fn call_as(
+    routes: &RouteMap<Route>,
+    method: Method,
+    path: &str,
+    body: Option<&Value>,
+    context: HttpRouteContext,
+) -> (StatusCode, Value) {
+    json_body(exchange(routes, method, path, body, context).await)
 }
 
 async fn exchange(
@@ -318,6 +347,7 @@ async fn exchange(
     method: Method,
     path: &str,
     body: Option<&Value>,
+    context: HttpRouteContext,
 ) -> Response<RouteBody> {
     let mut builder = Request::builder()
         .method(method.clone())
@@ -337,14 +367,193 @@ async fn exchange(
         ))
         .unwrap();
     let url = request_url(&request).unwrap();
-    crate::http_route::invoke_raw_route(
-        &routes[path][&method],
-        request,
-        url,
-        HttpRouteContext::new(Some(ServerPrincipal::Local), "127.0.0.1:1".parse().unwrap()),
-    )
-    .await
-    .unwrap()
+    crate::http_route::invoke_raw_route(&routes[path][&method], request, url, context)
+        .await
+        .unwrap()
+}
+
+struct SyntheticWorkflow;
+
+#[async_trait::async_trait(?Send)]
+impl garcon_execution::scheduled_prompts::scheduler::ScheduledWorkflowDispatch
+    for SyntheticWorkflow
+{
+    fn assert_approver(&self, _: &str, _: Option<u64>) -> ExecutorResult<()> {
+        Ok(())
+    }
+
+    async fn preview(
+        &self,
+        config: &WorkflowScheduleConfig,
+        _: &CancellationToken,
+    ) -> ExecutorResult<garcon_contract::workflows::WorkflowPreviewResponse> {
+        Ok(garcon_contract::workflows::WorkflowPreviewResponse {
+            preview_digest: "synthetic-plan".into(),
+            bundle_digest: "synthetic-bundle".into(),
+            inputs_digest: "synthetic-inputs".into(),
+            semantics_version: garcon_contract::workflows::WorkflowSemanticsVersion::Monty
+                .as_str()
+                .into(),
+            actions: vec![],
+            requires_bypass_confirmation: false,
+            budget: config.budget.clone(),
+            diagnostics: vec![],
+        })
+    }
+
+    async fn start(
+        &self,
+        _: garcon_stores::scheduled_prompts::store::WorkflowScheduleGrant,
+        _: String,
+        _: String,
+        _: &CancellationToken,
+    ) -> ExecutorResult<String> {
+        panic!("workflow enrollment must not start a run");
+    }
+
+    async fn close_interrupted(
+        &self,
+        _: &garcon_stores::scheduled_prompts::store::WorkflowScheduleGrant,
+        _: &str,
+        _: &str,
+    ) -> ExecutorResult<Option<String>> {
+        panic!("workflow enrollment must not recover a run");
+    }
+}
+
+#[tokio::test]
+async fn workflow_enrollment_is_bounded_browser_only_and_pins_the_authenticated_account() {
+    run(|| async {
+        let f = Fixture::new().await;
+        let saved = garcon_stores::auth::store::AuthAccount {
+            owner_key: "synthetic-owner".into(),
+            username: "synthetic-user".into(),
+            credential_revision: 7,
+            password_hash: "synthetic".into(),
+            created_at: None,
+        };
+        let session = garcon_stores::auth::sessions::AuthBrowserSession {
+            owner_key: saved.owner_key.clone(),
+            session_id: "c".repeat(64),
+            expires_at_ms: u64::MAX,
+        };
+        let snapshot = f.auth.snapshot().await.unwrap();
+        f.auth
+            .register(&snapshot, || Ok((saved.clone(), session.clone(), ())))
+            .await
+            .unwrap();
+        let account = || {
+            HttpRouteContext::new(
+                Some(ServerPrincipal::Authenticated {
+                    owner_key: saved.owner_key.clone(),
+                    username: saved.username.clone(),
+                    expires_at_ms: session.expires_at_ms,
+                    credential_revision: saved.credential_revision,
+                    session_id: session.session_id.clone(),
+                }),
+                "127.0.0.1:1".parse().unwrap(),
+            )
+        };
+        let preview_path = "/api/v1/scheduled-prompts/workflows/preview";
+        let create_path = "/api/v1/scheduled-prompts/workflows";
+        let config = json!({
+            "definitionId":"synthetic-workflow", "revision":1,
+            "target":{"executorId":"local","projectPath":"/synthetic","agentId":"synthetic"},
+            "inputs":{"word":"test"}, "budget":{"maxLaunches":1},
+            "schedule":{"type":"once","runAtUtc":FIRST}, "maxFirings":1,
+        });
+        for path in [preview_path, create_path] {
+            let (status, _) = call_as(
+                &f.routes,
+                Method::POST,
+                path,
+                Some(&config),
+                HttpRouteContext::private_cli(None),
+            )
+            .await;
+            assert_eq!(status, StatusCode::FORBIDDEN);
+        }
+        let mut oversized = config.clone();
+        oversized["inputs"]["word"] = json!("x".repeat(WORKFLOW_SCHEDULE_BODY.bytes));
+        let (status, _) = call_as(
+            &f.routes,
+            Method::POST,
+            preview_path,
+            Some(&oversized),
+            account(),
+        )
+        .await;
+        assert_eq!(status, StatusCode::PAYLOAD_TOO_LARGE);
+        let (status, preview) = call_as(
+            &f.routes,
+            Method::POST,
+            preview_path,
+            Some(&config),
+            account(),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{preview}");
+        assert_eq!(f.store.revision(), 0);
+        let request =
+            json!({"config":config, "configDigest":preview["configDigest"], "expectedRevision":0});
+        let mut forged = request.clone();
+        forged["actor"] = json!("browser:local");
+        let (status, _) = call_as(
+            &f.routes,
+            Method::POST,
+            create_path,
+            Some(&forged),
+            account(),
+        )
+        .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        let (status, receipt) = call_as(
+            &f.routes,
+            Method::POST,
+            create_path,
+            Some(&request),
+            account(),
+        )
+        .await;
+        assert_eq!(status, StatusCode::CREATED, "{receipt}");
+        let id = receipt["scheduledPrompt"]["id"].as_str().unwrap();
+        assert_eq!(receipt["scheduledPrompt"]["target"]["remainingFirings"], 1);
+        assert!(receipt["scheduledPrompt"]["target"].get("actor").is_none());
+        let grant = f.store.workflow_grant(id).unwrap();
+        assert_eq!(grant.actor, "account:synthetic-owner");
+        assert_eq!(grant.username.as_deref(), Some("synthetic-user"));
+        assert_eq!(grant.credential_revision, Some(7));
+        let enable_path = "/api/v1/scheduled-prompts/enabled";
+        let (status, _) = call(
+            &f.routes,
+            Method::PUT,
+            enable_path,
+            Some(&json!({"id": id, "enabled":false, "expectedRevision":1})),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        let enable = json!({"id":id,"enabled":true,"expectedRevision":2});
+        let (status, _) = call_as(
+            &f.routes,
+            Method::PUT,
+            enable_path,
+            Some(&enable),
+            HttpRouteContext::private_cli(None),
+        )
+        .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        let (status, _) = call_as(
+            &f.routes,
+            Method::PUT,
+            enable_path,
+            Some(&enable),
+            account(),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(f.store.workflow_grant(id).unwrap().actor, grant.actor);
+    })
+    .await;
 }
 
 async fn create(f: &Fixture, expected_revision: u64) -> Value {
@@ -691,7 +900,7 @@ async fn drain_awaits_an_admitted_write_that_has_not_landed_yet() {
                         clock: clock.clone(),
                     });
                 scheduler.start(clock.now_ms()).await.unwrap();
-                let routes = create_scheduled_prompt_routes(&scheduler);
+                let routes = create_scheduled_prompt_routes(&scheduler, None);
                 let writing = tokio::task::spawn_local(create_request(
                     &routes,
                     &json!({
@@ -745,6 +954,7 @@ async fn oversized_template_expansion_keeps_its_reply_bytes_status_and_headers()
         Method::POST,
         "/api/v1/scheduled-prompts/render",
         Some(&json!({"chatId": "1000000000000001", "prompt": "{{chat_id}}".repeat(16_001)})),
+        HttpRouteContext::new(Some(ServerPrincipal::Local), "127.0.0.1:1".parse().unwrap()),
     )
     .await;
     assert_eq!(response.status(), StatusCode::BAD_REQUEST);

@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test';
 import { mkdir, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { spawnCli } from '../../support/cli-fixture.js';
+import { spawnCli, setExecutorCliPolicy } from '../../support/cli-fixture.js';
 import type { ModelCatalogResponse } from '../../../contract/model-catalog.js';
 import { withIntegrationFixture, type IntegrationFixture } from '../../support/integration-fixture.js';
 import { cliEnvironment } from '../../support/cli-environment.js';
@@ -120,7 +120,7 @@ for (const backend of ['local', 'remote-controller-dials', 'remote-executor-dial
       expect((await client.getMessages(forkId)).messages.filter(row => row.message.type === 'user-message'))
         .toHaveLength(before.filter(message => message.type === 'user-message').length + 1);
 
-      if (backend !== 'local') await client.patch(`/api/v1/executors/${client.executorId}`, { allowControllerCli: true });
+      if (backend !== 'local') await setExecutorCliPolicy(client, client.executorId, { mode: 'full' });
       const cliAgents = await runCli(fixture, ['list', 'agents', '--json']);
       expect(cliAgents).toMatchObject({ exitCode: 0, stderr: '' });
       expect(JSON.parse(cliAgents.stdout).agents).toContainEqual(expect.objectContaining({

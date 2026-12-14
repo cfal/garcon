@@ -30,7 +30,7 @@ fn remote() -> serde_json::Value {
         "id": REMOTE_ID, "label": "Worker", "enabled": true, "kind": "remote", "direction": "executor-connects",
         "availability": "offline", "instanceId": null, "projectBasePath": null, "lastError": null,
         "bulk": { "availability": "offline", "lastError": null },
-        "executorServices": { "files": false, "git": false, "gh": false, "terminals": false, "directoryCreation": false, "browser": false },
+        "executorServices": { "files": false, "git": false, "gh": false, "terminals": false, "directoryCreation": false, "browser": false, "scriptEvaluation": false },
         "allowControllerCli": false, "allowExecutorManagement": false,
     })
 }
@@ -298,7 +298,7 @@ fn public_snapshots_exclude_credentials_and_preserve_unavailable_remote_targets(
         "id": REMOTE_ID, "label": "Worker", "enabled": true, "kind": "remote", "direction": "executor-connects",
         "availability": "ready", "instanceId": "synthetic-instance", "projectBasePath": "/", "lastError": null,
         "bulk": { "availability": "offline", "lastError": null },
-        "executorServices": { "files": false, "git": false, "gh": false, "terminals": false, "directoryCreation": false, "browser": false },
+        "executorServices": { "files": false, "git": false, "gh": false, "terminals": false, "directoryCreation": false, "browser": false, "scriptEvaluation": false },
         "allowControllerCli": false, "allowExecutorManagement": false,
     });
     let mut reconnecting = ready.clone();
@@ -325,19 +325,14 @@ fn public_snapshots_exclude_credentials_and_preserve_unavailable_remote_targets(
         }
         assert_eq!(parse_executors(&json!([snapshot])), None, "{instance_id}");
     }
-    let mut without_directory_creation = remote.clone();
-    without_directory_creation["executorServices"]
-        .as_object_mut()
-        .unwrap()
-        .shift_remove("directoryCreation");
-    let mut directory_creation_as_text = remote.clone();
-    directory_creation_as_text["executorServices"]["directoryCreation"] = json!("yes");
-    for executor_services in [
-        without_directory_creation["executorServices"].clone(),
-        directory_creation_as_text["executorServices"].clone(),
-    ] {
+    for service in ["directoryCreation", "browser", "scriptEvaluation"] {
         let mut snapshot = remote.clone();
-        snapshot["executorServices"] = executor_services;
+        snapshot["executorServices"]
+            .as_object_mut()
+            .unwrap()
+            .shift_remove(service);
+        assert_eq!(parse_executors(&json!([snapshot])), None);
+        snapshot["executorServices"][service] = json!("yes");
         assert_eq!(parse_executors(&json!([snapshot])), None);
     }
     for extra in [

@@ -5,6 +5,7 @@ import type { ChatOrderGroup } from '$shared/chat-list';
 import type { ChatLineage } from '$shared/chat-parentage';
 import type { ChatProcessingPhase } from '$shared/chat-types';
 import type { ChatActivityStatus } from '$shared/chat-activity';
+import type { ScriptPermissions } from '$shared/script-permissions';
 
 export type ChatStatus = 'draft' | 'running';
 export type SessionAgentId = string;
@@ -56,6 +57,7 @@ export interface ChatSessionRecord {
 	canReloadFromNativeHistory: boolean;
 	isUnread: boolean;
 	status: ChatStatus;
+	scriptPermissionMode?: ScriptPermissions['mode'];
 	agentOwnershipEpoch: string | null;
 	lastMessage?: string;
 	tags: string[];

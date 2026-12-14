@@ -74,7 +74,10 @@ linux('installs stable by default and switches the full bundle together across c
     expect(result.stderr.toString()).toBe('');
     expect(result.exitCode).toBe(0);
     const current = join(home, '.local/share/garcon/current');
-    for (const name of rustBundleBinaries) {
+    const commands = ['garcon-cli', 'garcon-controller', 'garcon-executor'];
+    expect((await readdir(bin)).sort()).toEqual(commands);
+    expect(await readFile(join(current, 'bin/garcon-monty-worker'), 'utf8')).toBe(archive);
+    for (const name of commands) {
       expect(await realpath(join(bin, name))).toBe(await realpath(join(current, 'bin', name)));
       expect(await readFile(join(bin, name), 'utf8')).toBe(archive);
     }

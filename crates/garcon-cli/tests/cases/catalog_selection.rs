@@ -11,7 +11,7 @@ use garcon_cli::{
 use garcon_contract::{
     chat_modes::ThinkingMode,
     models::{GPT_6_2_SOL_MODEL, GPT_6_3_ASTRA_MODEL},
-    settings::{RemoteSettingsSnapshot, normalize_remote_settings_snapshot},
+    settings::CliExecutionSettings,
     start_selection::{ExplicitModes, StartSelectionError},
 };
 use garcon_js::{OptionalNullable, json};
@@ -187,18 +187,8 @@ fn decode<T: DeserializeOwned>(value: Value) -> T {
     serde_json::from_value(value).unwrap()
 }
 
-fn settings(raw: Value) -> RemoteSettingsSnapshot {
-    let settings = value!({
-        "version": 0, "ui": {}, "uiEffective": {},
-        "paths": {"pinnedProjectPaths": [], "browseStartPath": "", "recentProjectPaths": []},
-        "pinnedChatIds": [], "recentAgentSettings": [], "projectBasePath": "/synthetic",
-        "executionDefaults": raw["executionDefaults"],
-        "telegram": { "botTokenAvailable":false, "botUsername":null, "botFirstName":null, "recipientUsername":null,
-            "recipientDisplayName":null, "recipientLinked":false, "pendingLink":false, "linkUrl":null }
-    });
-    normalize_remote_settings_snapshot(&settings)
-        .unwrap()
-        .unwrap()
+fn settings(raw: Value) -> CliExecutionSettings {
+    decode(raw)
 }
 
 fn case_error(error: CliError) -> CaseError {

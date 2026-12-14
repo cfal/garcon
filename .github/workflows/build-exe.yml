@@ -174,8 +174,16 @@ jobs:
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
         with:
           bun-version: 1.4.3
+      - name: Build the packaged worker probe
+        run: bun scripts/packaged-worker-probe.js
       - name: Smoke-test the bundle without Bun on PATH
         run: bun run build-exe:smoke
+
+      - name: Verify and smoke-test the standalone executor pair
+        working-directory: dist/rust-static-executor
+        run: |
+          sha256sum --check --strict garcon-executor-linux-x86_64-${{ matrix.libc }}.sha256 garcon-monty-worker-linux-x86_64-${{ matrix.libc }}.sha256
+          bun ../../scripts/smoke-rust-processes.js ../rust/bin --static-executor ./garcon-executor-linux-x86_64-${{ matrix.libc }}
 
       - name: Upload the Linux x64 Rust bundle
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02

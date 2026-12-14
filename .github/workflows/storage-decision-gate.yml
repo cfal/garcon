@@ -122,6 +122,13 @@ jobs:
             echo 'Only lifecycle-stops=all is supported by the shared controller and callback worker fixture' >&2
             exit 1
           fi
+      - uses: oven-sh/setup-bun@v2
+        if: inputs.capture
+        with:
+          bun-version: 1.4.3
+      - name: Stage the worker beside release test executables
+        if: inputs.capture
+        run: bun scripts/stage-rust-test-worker.js release
       - name: Build matched lifecycle capture executables
         if: inputs.capture
         shell: pwsh
@@ -231,6 +238,7 @@ jobs:
             --mount "type=bind,source=$workspace,target=/workspace" \
             --mount "type=bind,source=$evidence,target=/evidence" \
             --mount "type=bind,source=${binaries[0]},target=/usr/local/bin/storage-gate,readonly" \
+            --mount "type=bind,source=$(dirname "${binaries[0]}")/garcon-monty-worker,target=/usr/local/bin/garcon-monty-worker,readonly" \
             -e GARCON_GATE_DIRECT_ROOT=/workspace -e GARCON_GATE_DIRECT_OUTPUT=/evidence/storage-direct-bind.json \
             -e GARCON_GATE_STORAGE_CONTEXT=container-bind -e "GARCON_GATE_FILESYSTEM=$(stat -f -c %T "$workspace")" \
             -e "GARCON_GATE_DIRECT_COMMIT=$GITHUB_SHA" -e "GARCON_GATE_DIRECT_RUST=$(rustc --version)" \

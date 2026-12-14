@@ -63,6 +63,7 @@ describe('schedule labels', () => {
 		});
 		expect(Object.fromEntries(tones)).toEqual({
 			'created-chat': 'success',
+			'started-workflow': 'success',
 			sent: 'success',
 			queued: 'success',
 			'skipped-busy': 'warning',

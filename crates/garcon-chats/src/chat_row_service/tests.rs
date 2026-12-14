@@ -393,6 +393,54 @@ async fn managed_add_rechecks_cancellation_after_probing() {
 }
 
 #[tokio::test]
+async fn delegated_row_rechecks_authority_after_waiting_for_the_mutation_lock() {
+    LocalSet::new()
+        .run_until(async {
+            let directory = tempfile::tempdir().unwrap();
+            let (service, store, _) = managed_without_database(directory.path()).await;
+            let signal = CancellationToken::new();
+            let revoked = Rc::new(std::cell::Cell::new(false));
+            let authority: AssertAuthority = Rc::new({
+                let revoked = revoked.clone();
+                move || {
+                    if revoked.get() {
+                        Err(DomainError::new(
+                            ErrorCode::CLI_ACCESS_DENIED,
+                            "Synthetic revoked grant",
+                            403,
+                            false,
+                        ))
+                    } else {
+                        Ok(())
+                    }
+                }
+            });
+            let mut append =
+                pin!(service.add_with_authority(row_input(), &signal, Some(authority)));
+            service
+                .chat_mutation_lock
+                .run_exclusive(
+                    &format!("chat:{CHAT}"),
+                    || async {
+                        assert!(poll!(append.as_mut()).is_pending());
+                        revoked.set(true);
+                    },
+                    None,
+                )
+                .await
+                .unwrap();
+            let error = append.await.unwrap_err();
+            assert_eq!(
+                as_domain_error(error.as_ref()).unwrap().code,
+                ErrorCode::CLI_ACCESS_DENIED
+            );
+            assert_unprobed(&store);
+            service.ledger.drain_managed_for_shutdown().await.unwrap();
+        })
+        .await;
+}
+
+#[tokio::test]
 async fn managed_row_waiting_on_mutation_refuses_deleted_or_retired_chat() {
     tokio::task::LocalSet::new()
         .run_until(async {

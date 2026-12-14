@@ -20,7 +20,7 @@ test.skipIf(process.platform !== 'linux')('Linux packaging builds each libc once
 set -eu
 echo "$*" >> builds
 case "$6" in
-  x86_64-unknown-linux-gnu) test "$CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS" = "-C target-feature=+crt-static" ;;
+  x86_64-unknown-linux-gnu) test "$CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS" = '-C target-feature=+crt-static --cfg getrandom_backend="linux_getrandom"' ;;
   x86_64-unknown-linux-musl)
     test "$CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_LINKER" = musl-gcc
     test "$CC_x86_64_unknown_linux_musl" = musl-gcc
@@ -57,12 +57,19 @@ if [ "$3" = "$DYNAMIC" ]; then echo " (NEEDED)"; fi
       expect(await readdir(bundle)).not.toContain('web');
       expect((await lstat(join(bundle, 'bin/garcon-web.tar'))).mode & 0o777).toBe(0o644);
       expect(await readFile(join(bundle, 'bin/garcon-web.tar'))).toEqual(await readFile(archive));
-      const [binary] = (await staticExecutorFiles(executor, libc)).sort();
-      expect(await readFile(join(executor, binary))).toEqual(await readFile(join(bundle, 'bin/garcon-executor')));
+      const standalone = await staticExecutorFiles(executor, libc);
+      for (const name of ['garcon-executor', 'garcon-monty-worker']) {
+        const binary = `${name}-linux-x86_64-${libc}`;
+        expect(standalone).toContain(binary);
+        expect(await readFile(join(executor, binary))).toEqual(await readFile(join(bundle, 'bin', name)));
+      }
     }
     const builds = await readFile(join(cwd, 'builds'), 'utf8');
     expect(builds.trim().split('\n')).toEqual(['gnu', 'musl'].map(target =>
-      `build --locked --profile dist --target x86_64-unknown-linux-${target} --bin garcon-executor --bin garcon-controller --bin garcon-cli`));
+      `build --locked --profile dist --target x86_64-unknown-linux-${target} --bin garcon-executor --bin garcon-monty-worker --bin garcon-controller --bin garcon-cli`));
+    const worker = run(['glibc', '--executor-only'], 'out/x86_64-unknown-linux-gnu/dist/garcon-monty-worker');
+    expect(worker.exitCode).not.toBe(0);
+    expect(worker.stderr.toString()).toContain('garcon-monty-worker has an ELF interpreter');
     const bad = run([], 'out/x86_64-unknown-linux-gnu/dist/garcon-cli');
     expect(bad.exitCode).not.toBe(0);
     expect(bad.stderr.toString()).toContain('garcon-cli has an ELF interpreter');

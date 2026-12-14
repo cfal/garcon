@@ -1,3 +1,4 @@
+use garcon_contract::script_permissions::WorkspaceScriptPermissions;
 use garcon_contract::settings::{
     RecentAgentSetting, RemoteExecutionDefaults, RemoteFeatureSettings,
 };
@@ -8,6 +9,10 @@ use serde::Serialize;
 #[serde(rename_all = "camelCase")]
 pub struct ProjectSettings {
     pub features: RemoteFeatureSettings,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub script_permissions: Option<WorkspaceScriptPermissions>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) script_policy_configured: Option<bool>,
     pub ui: Opaque,
     pub paths: Opaque,
     pub chat_names: Opaque,
@@ -19,6 +24,12 @@ pub struct ProjectSettings {
     pub execution_defaults: RemoteExecutionDefaults,
     pub chat_folders: Vec<ChatFolder>,
     pub saved_chat_searches: Vec<SavedChatSearch>,
+}
+
+impl ProjectSettings {
+    pub(super) fn script_policy_configured(&self) -> bool {
+        self.script_policy_configured == Some(true)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]

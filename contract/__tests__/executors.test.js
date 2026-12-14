@@ -75,7 +75,7 @@ test('public snapshots exclude credentials and preserve unavailable remote targe
     id: remoteId, label: 'Worker', enabled: true, kind: 'remote', direction: 'executor-connects',
     availability: 'offline', instanceId: null, projectBasePath: null, lastError: null,
     bulk: { availability: 'offline', lastError: null },
-    executorServices: { files: false, git: false, gh: false, terminals: false, directoryCreation: false, browser: false },
+    executorServices: { files: false, git: false, gh: false, terminals: false, directoryCreation: false, browser: false, scriptEvaluation: false },
     allowControllerCli: false, allowExecutorManagement: false,
   };
   expect(parseExecutors([remote])).toEqual([remote]);
@@ -90,9 +90,17 @@ test('public snapshots exclude credentials and preserve unavailable remote targe
   }
   const message = new ExecutorsChangedMessage([remote]);
   expect(parseServerWsMessage(JSON.parse(JSON.stringify(message)))).toEqual(message);
+  const { scriptEvaluation, ...withoutEvaluation } = remote.executorServices;
+  expect(scriptEvaluation).toBe(false);
+  for (const executorServices of [withoutEvaluation, { ...remote.executorServices, scriptEvaluation: 'yes' }]) {
+    expect(parseExecutors([{ ...remote, executorServices }])).toBeNull();
+    expect(parseServerWsMessage({ ...message, executors: [{ ...remote, executorServices }] })).toBeNull();
+  }
   const { directoryCreation, ...withoutDirectoryCreation } = remote.executorServices;
   expect(directoryCreation).toBe(false);
-  for (const executorServices of [withoutDirectoryCreation, { ...remote.executorServices, directoryCreation: 'yes' }]) {
+  const { browser, ...withoutBrowser } = remote.executorServices;
+  expect(browser).toBe(false);
+  for (const executorServices of [withoutBrowser, { ...remote.executorServices, browser: 'yes' }, withoutDirectoryCreation, { ...remote.executorServices, directoryCreation: 'yes' }]) {
     expect(parseExecutors([{ ...remote, executorServices }])).toBeNull();
   }
   for (const extra of [{ secret: 'hidden' }, { connectionUrl: 'hidden' }]) {

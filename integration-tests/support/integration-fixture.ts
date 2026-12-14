@@ -85,6 +85,7 @@ export interface IntegrationFixtureOptions {
   executionBackend?: ExecutionBackend;
   windowsFinalTeardown?: FixtureStop;
   executorReadiness?: ExecutorReadiness;
+  remoteExecutorBinary?: string;
   observeStartupEvents?: boolean;
   interceptExecutorConnection?: (url: URL) => Promise<string>;
   projectRoots?: 'shared' | 'separate';
@@ -105,6 +106,7 @@ export interface IntegrationFixtureOptions {
   controllerEnvironment?: Record<string, string>;
   executorEnvironment?: Record<string, string>;
   namedWorkspace?: string;
+  controllerBinary?: string;
 }
 
 const OPENCODE_STATE_PATH_VARIABLES = [
@@ -265,6 +267,7 @@ export class IntegrationFixture {
   readonly #forbiddenPersistedValues: readonly string[];
   readonly #redactSensitiveDiagnostics: boolean;
   readonly #serverEnvironment: Record<string, string>;
+  readonly #controllerBinary: string | undefined;
   readonly #workspaceName: string | undefined;
   readonly #windowsFinalTeardown: FixtureStop | undefined;
   readonly #afterGarconStop?: (directories: IntegrationDirectories) => Promise<void>;
@@ -291,6 +294,7 @@ export class IntegrationFixture {
     forbiddenPersistedValues?: readonly string[];
     redactSensitiveDiagnostics?: boolean;
     serverEnvironment?: Record<string, string>;
+    controllerBinary?: string;
     workspaceName?: string;
     windowsFinalTeardown?: FixtureStop;
     afterGarconStop?: (directories: IntegrationDirectories) => Promise<void>;
@@ -310,6 +314,7 @@ export class IntegrationFixture {
     this.#forbiddenPersistedValues = [...(input.forbiddenPersistedValues ?? [])];
     this.#redactSensitiveDiagnostics = input.redactSensitiveDiagnostics === true;
     this.#serverEnvironment = { ...(input.serverEnvironment ?? {}) };
+    this.#controllerBinary = input.controllerBinary;
     this.#workspaceName = input.workspaceName;
     this.#windowsFinalTeardown = process.platform === 'win32' ? input.windowsFinalTeardown : undefined;
     this.#afterGarconStop = input.afterGarconStop;
@@ -375,11 +380,14 @@ export class IntegrationFixture {
           isolatedEnvironment(executionDirs.home, executionEnvironment),
         );
       }
-      backend = new ExecutionBackendFixture(backendKind, executionDirs, executionEnvironment, options.interceptExecutorConnection);
+      backend = new ExecutionBackendFixture(
+        backendKind, executionDirs, executionEnvironment, options.interceptExecutorConnection, options.remoteExecutorBinary,
+      );
       const started = await backend.start({
         repoRoot: REPO_ROOT,
         configDir: dirs.config,
         workspaceDir: dirs.workspace,
+        controllerBinary: options.controllerBinary,
         workspaceName: options.namedWorkspace,
         projectDir: dirs.project,
         homeDir: dirs.home,
@@ -452,6 +460,7 @@ export class IntegrationFixture {
         ],
         redactSensitiveDiagnostics: options.redactSensitiveDiagnostics,
         serverEnvironment: controllerEnvironment,
+        controllerBinary: options.controllerBinary,
         workspaceName: options.namedWorkspace,
         afterGarconStop: options.afterGarconStop ? () => options.afterGarconStop!(executionDirs) : undefined,
         windowsFinalTeardown: options.windowsFinalTeardown,
@@ -769,6 +778,7 @@ export class IntegrationFixture {
       repoRoot: REPO_ROOT,
       configDir: this.dirs.config,
       workspaceDir: this.dirs.workspace,
+      controllerBinary: this.#controllerBinary,
       workspaceName: this.#workspaceName,
       projectDir: this.dirs.project,
       homeDir: this.dirs.home,

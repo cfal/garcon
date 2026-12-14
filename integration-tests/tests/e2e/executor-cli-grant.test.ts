@@ -1,5 +1,7 @@
 import { expect, test } from 'bun:test';
 import type { ExecutorSnapshot } from '../../../contract/executors.js';
+import { parseExecutorScriptPolicySnapshot } from '../../../contract/script-permission-parsing.js';
+import { CLI_PERMISSION_KEYS } from '../../../contract/script-permissions.js';
 import { withE2eFixture } from '../../support/e2e-fixture.js';
 import { inspectCliContext } from '../../support/ipc-cli-probe.js';
 import { SpaDriver } from '../../support/spa-driver.js';
@@ -21,30 +23,64 @@ test('executor editor grants and revokes workspace CLI access without replacing 
     await app.clickMenuItem('Settings');
     await app.waitForButton('Executors');
     await app.clickButton('Executors');
-    await app.waitForButtonEnabled('Edit Integration worker');
-    await app.clickButton('Edit Integration worker');
-    const checkbox = 'input[aria-describedby="executor-cli-warning"]';
-    await fixture.page.waitForSelector(checkbox);
-    expect(await fixture.page.$eval(checkbox, (element) => (element as HTMLInputElement).checked)).toBe(false);
-    await app.waitForText('including bypass execution');
-    for (const enabled of [true, false]) {
-      await fixture.page.$eval(checkbox, (element) => (element as HTMLInputElement).click());
-      const saved = fixture.page.waitForResponse((response) => response.request().method() === 'PATCH'
-        && new URL(response.url()).pathname === `/api/v1/executors/${executorId}`);
-      await app.clickDialogButton('Save');
+    const policyRoute = `/api/v1/script-permissions/executors/${executorId}`;
+    const modeSelector = '[data-permission-dialog] select';
+    const managementSelector = '[data-permission-dialog] button[role="switch"][id$="-management"]';
+    const assertPolicy = async (mode: 'off' | 'full', allowExecutorManagement: boolean) => {
+      const saved = parseExecutorScriptPolicySnapshot(await fixture.integration.client.get<unknown>(policyRoute));
+      expect(saved).toMatchObject({
+        executorId, cliPermissions: { mode }, scriptLimits: { allowWorkspaceReads: false }, allowExecutorManagement,
+        effectiveCliPermissions: {
+          scope: mode === 'full' ? 'all-executors' : 'this-executor',
+          allowsManagement: mode === 'full' && allowExecutorManagement,
+          rules: Object.fromEntries(CLI_PERMISSION_KEYS.map((key) => [key, mode === 'full' ? 'allow' : 'deny'])),
+        },
+      });
+    };
+    const openPolicy = async () => {
+      const label = 'CLI permissions: Integration worker';
+      await app.waitForButtonEnabled(label);
+      await app.clickButton(label);
+      await fixture.page.waitForSelector(modeSelector);
+    };
+    const changeMode = async (value: 'full' | 'off') => {
+      await fixture.page.$eval(modeSelector, (element, value) => {
+        (element as HTMLSelectElement).value = value;
+        element.dispatchEvent(new Event('change', { bubbles: true }));
+      }, value);
+      await fixture.page.waitForFunction(
+        (selector, disabled) => document.querySelector<HTMLButtonElement>(selector)?.disabled === disabled,
+        { timeout: 10_000 }, managementSelector, value === 'off',
+      );
+    };
+    const save = async () => {
+      const saved = fixture.page.waitForResponse((response) => response.request().method() === 'PUT'
+        && new URL(response.url()).pathname === policyRoute);
+      await app.clickButton('Save', { last: true });
       expect((await saved).status()).toBe(200);
-      await app.waitForButtonEnabled('Save');
-      expect(await snapshot()).toMatchObject({ allowControllerCli: enabled, instanceId: before.instanceId, availability: 'ready' });
-      if (enabled) expect(await discover()).toMatchObject({ target: executorId });
-      else expect(await throwingRejectionOf(discover())).toThrow('HTTP 403');
-    }
-    const management = 'input[aria-describedby="executor-management-warning"]';
-    await fixture.page.$eval(management, (element) => (element as HTMLInputElement).click());
-    const saved = fixture.page.waitForResponse((response) => response.request().method() === 'PATCH'
-      && new URL(response.url()).pathname === `/api/v1/executors/${executorId}`);
-    await app.clickDialogButton('Save');
-    expect((await saved).status()).toBe(200);
-    expect(await snapshot()).toMatchObject({ allowControllerCli: false, allowExecutorManagement: true, instanceId: before.instanceId, availability: 'ready' });
+      await fixture.page.waitForSelector('[data-permission-dialog]', { hidden: true });
+      expect(await snapshot()).toMatchObject({ instanceId: before.instanceId, availability: 'ready' });
+    };
+
+    await assertPolicy('off', false);
+    await openPolicy();
+    expect(await fixture.page.$eval(modeSelector, (element) => (element as HTMLSelectElement).value)).toBe('off');
+    await app.waitForText("CLI access applies to the worker's OS account");
+    await changeMode('full');
+    await save();
+    await assertPolicy('full', false);
+    expect(await discover()).toMatchObject({ target: executorId });
+
+    await openPolicy();
+    await fixture.page.$eval(managementSelector, (control) => (control as HTMLButtonElement).click());
+    await fixture.page.waitForSelector(`${managementSelector}[aria-checked="true"]`, { timeout: 10_000 });
+    await save();
+    await assertPolicy('full', true);
+
+    await openPolicy();
+    await changeMode('off');
+    await save();
+    await assertPolicy('off', true);
     expect(await throwingRejectionOf(discover())).toThrow('HTTP 403');
     fixture.assertNoBrowserErrors();
   }, { executionBackend: 'remote-executor-dials', projectRoots: 'separate' });

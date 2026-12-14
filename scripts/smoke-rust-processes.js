@@ -3,7 +3,9 @@
 import assert from 'node:assert/strict';
 import { chmod, mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { delimiter, join, resolve } from 'node:path';
+import { smokePackagedWorker } from './packaged-worker-probe.js';
+import { linuxLibcs, staticExecutorName, staticWorkerName, verifyWorkerLicenses } from './rust-packaging.js';
+import { basename, delimiter, dirname, join, resolve } from 'node:path';
 import { BoundedLog } from '../integration-tests/support/bounded-log.js';
 import { GarconTestClient } from '../integration-tests/support/garcon-client.js';
 import { pumpLines } from '../integration-tests/support/garcon-process.js';
@@ -22,7 +24,7 @@ const root = await mkdtemp(join(tmpdir(), 'garcon-rust-smoke-'));
 const processes = [];
 
 async function start(executable, args, readiness, env = process.env) {
-  const child = Bun.spawn([executable, ...args], { env, stdout: 'pipe', stderr: 'pipe' });
+  const child = Bun.spawn([executable, ...args], { env, cwd: root, stdout: 'pipe', stderr: 'pipe' });
   const ready = Promise.withResolvers();
   const log = new BoundedLog(100);
   const output = [['stdout', child.stdout], ['stderr', child.stderr]].map(([name, stream]) =>
@@ -122,6 +124,12 @@ async function readTicketFromPty(origin, terminal, inventory, executorId, projec
 
 let failed = false;
 try {
+  const libc = linuxLibcs.find(libc => basename(executor) === staticExecutorName(libc));
+  if (staticExecutor) assert.ok(libc, 'Unexpected standalone executor name');
+  const workerName = libc ? staticWorkerName(libc) : `garcon-monty-worker${extension}`;
+  const workerBinary = join(dirname(executor), workerName);
+  await verifyWorkerLicenses(workerBinary, root);
+  await smokePackagedWorker(executor, workerBinary, root);
   const projectDirectory = join(root, 'project with spaces');
   await mkdir(projectDirectory);
   const project = await realpath(projectDirectory);
@@ -130,11 +138,10 @@ try {
   const controllerConfig = join(root, 'controller');
   const shellName = 'garcon-smoke-shell';
   const shell = join(root, shellName);
-  const shellBody = 'exec /bin/sh\n';
   let workerEnv = cliIpc ? { ...process.env, GARCON_CONTROLLER_URL: '',
     GARCON_TERMINAL_SHELL: process.platform === 'win32' ? 'powershell.exe' : '/bin/sh' } : undefined;
   if (staticExecutor) {
-    await writeFile(shell, `#!/bin/sh\n${shellBody}`);
+    await writeFile(shell, '#!/bin/sh\nexec /bin/sh\n');
     await chmod(shell, 0o755);
     workerEnv = {
       ...process.env,
@@ -180,7 +187,10 @@ try {
   const deadline = performance.now() + 15_000;
   while (true) {
     const worker = (await api('executors')).executors.find(executor => executor.id === id);
-    if (worker?.availability === 'ready') break;
+    if (worker?.availability === 'ready') {
+      assert.equal(worker.executorServices.scriptEvaluation, true);
+      break;
+    }
     assert.ok(performance.now() < deadline, 'The controller did not connect to the worker');
     await Bun.sleep(50);
   }
@@ -215,7 +225,7 @@ try {
   if (staticExecutor) {
     const git = Bun.which('git');
     assert.ok(git, 'The smoke needs git on PATH');
-    await writeFile(shell, shellBody);
+    await writeFile(shell, 'exit 42\n');
     const { terminal: naked } = await api('terminals', 'POST', {
       executorId: id, expectedTerminalRuntimeId: terminalRuntimeId, requestId: 'smoke-no-shebang',
       requestedInitialWorkingDirectory: executorPath,
@@ -228,8 +238,8 @@ try {
       assert.ok(performance.now() < exitDeadline, `The terminal kept running without a shebang: ${JSON.stringify(exited)}`);
       await Bun.sleep(50);
     }
-    assert.notEqual(exited.exitCode, 0, JSON.stringify(exited));
-    console.log(`Without its shebang the same executable exited at once: ${JSON.stringify({ exitCode: exited.exitCode })}`);
+    assert.equal(exited.exitCode, libc === 'glibc' ? 42 : 1, JSON.stringify(exited));
+    console.log(`Terminal script without a shebang exited with code ${exited.exitCode} on ${libc}.`);
     await api('terminals', 'DELETE', { terminalId: naked.terminalId, requestId: 'smoke-no-shebang-close' });
     assert.deepEqual((await api(terminalList)).terminals, []);
 

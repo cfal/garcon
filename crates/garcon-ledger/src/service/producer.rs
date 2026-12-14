@@ -1,5 +1,6 @@
 use std::{
     cell::RefCell,
+    collections::HashMap,
     rc::{Rc, Weak},
 };
 
@@ -9,6 +10,7 @@ use garcon_contract::{
     chat_types::{AssistantMessage, ChatMessage},
     command_output::CommandWorkingDirectory,
     garcon_commands::extract_garcon_commands,
+    script_frame::extract_script,
 };
 use garcon_interface::producer::{
     AgentFinalResponse, AgentProducerEvent, AgentRunFailureDetail, AgentRunOutcome,
@@ -23,7 +25,9 @@ use crate::{
     },
     errors::{LedgerError, TranscriptSinkClosedError},
     garcon_command_publication::{
-        GarconCommandDispatch, canonicalize_garcon_producer_rows, dispatch_garcon_commands,
+        CommittedLegacyCommand, CommittedScript, GarconCommandDispatch, ProducerPublication,
+        canonicalize_garcon_producer_rows, canonicalize_managed_producer_rows,
+        dispatch_garcon_commands,
     },
     garcon_command_request::notice,
     producer_lease::{ProducerLease, ProducerWrite, WriterReadiness},
@@ -47,7 +51,21 @@ pub type GarconCommandSink = dyn for<'a> Fn(GarconCommandDispatch<'a>) -> Ledger
 pub(crate) type LedgerSyncListener<T> = dyn Fn(&T) -> LedgerResult<()>;
 pub(crate) type SessionCommitListener =
     dyn for<'a> Fn(TranscriptSessionCommitEvent<'a>) -> LedgerResult<()>;
-pub(crate) type RunAbandonedListener = dyn Fn(Rc<TranscriptRunRef>) -> TranscriptCommitWork;
+pub type RunAbandonedListener = dyn Fn(Rc<TranscriptRunRef>) -> TranscriptCommitWork;
+pub type ProviderRowsCommitListener =
+    dyn for<'a> Fn(&ProviderRowsCommitEvent<'a>) -> LedgerResult<()>;
+
+pub struct ProviderRowsCommitEvent<'a> {
+    pub chat_id: &'a str,
+    pub view_id: &'a TranscriptViewId,
+    pub run_id: Option<&'a str>,
+    pub rows: &'a [LedgerRow],
+    pub workflow_signal_rejected: bool,
+    pub scripts: Vec<CommittedScript<'a>>,
+    pub legacy_commands: Vec<CommittedLegacyCommand<'a>>,
+    pub managed: bool,
+    pub emit_only: bool,
+}
 
 pub struct TranscriptSessionCommitEvent<'a> {
     pub chat_id: &'a str,
@@ -59,11 +77,21 @@ pub struct TranscriptSessionCommitEvent<'a> {
 pub struct TranscriptRunRef {
     pub chat_id: String,
     pub run_id: String,
+    pub terminal: Option<TranscriptRunTerminal>,
+}
+
+#[derive(Debug, Clone)]
+pub struct TranscriptRunTerminal {
+    pub origin: RunOrigin,
+    pub outcome: RunOutcome,
+    pub view_id: TranscriptViewId,
+    pub ordinal: u64,
 }
 
 pub(super) struct ActiveRun {
     id: String,
     pin: Rc<LedgerPin>,
+    managed: bool,
 }
 
 pub(crate) struct LeaseWriter {
@@ -115,6 +143,8 @@ pub(super) struct ProducerState {
     pub(super) retired: Rc<ListenerSet<LedgerSyncListener<RetiredPermissionControl>>>,
     pub(super) actionability: Rc<ListenerSet<LedgerSyncListener<PermissionActionabilityChange>>>,
     pub(super) session_listeners: Rc<ListenerSet<SessionCommitListener>>,
+    pub(super) provider_rows: Rc<ListenerSet<ProviderRowsCommitListener>>,
+    workflow_signal_runs: Rc<RefCell<HashMap<String, String>>>,
     pub(super) run_ended: Rc<ListenerSet<LedgerSyncListener<TranscriptRunRef>>>,
     pub(super) run_abandoned: Rc<ListenerSet<RunAbandonedListener>>,
     pub(super) server_instance_id: String,
@@ -135,6 +165,8 @@ impl ProducerState {
             retired: Rc::default(),
             actionability: Rc::default(),
             session_listeners: Rc::default(),
+            provider_rows: Rc::default(),
+            workflow_signal_runs: Rc::default(),
             run_ended: Rc::default(),
             run_abandoned: Rc::default(),
             server_instance_id: options.server_instance_id.take().unwrap_or_else(random_id),
@@ -203,6 +235,35 @@ impl TranscriptLedgerService {
 
     pub fn subscribe_session_committed(&self, listener: Rc<SessionCommitListener>) -> Subscription {
         self.producers.session_listeners.subscribe_unique(listener)
+    }
+
+    pub fn subscribe_provider_rows_committed(
+        &self,
+        listener: Rc<ProviderRowsCommitListener>,
+    ) -> Subscription {
+        self.producers.provider_rows.subscribe_unique(listener)
+    }
+
+    pub fn accept_workflow_signals(&self, chat_id: &str, run_id: &str) -> Subscription {
+        let runs = self.producers.workflow_signal_runs.clone();
+        runs.borrow_mut().insert(chat_id.into(), run_id.into());
+        let (chat_id, run_id) = (chat_id.to_owned(), run_id.to_owned());
+        Subscription::new(move || {
+            let mut runs = runs.borrow_mut();
+            if runs.get(&chat_id) == Some(&run_id) {
+                runs.remove(&chat_id);
+            }
+        })
+    }
+
+    fn accepts_workflow_signals(&self, chat_id: &str, run_id: Option<&str>) -> bool {
+        run_id.is_some_and(|run_id| {
+            self.producers
+                .workflow_signal_runs
+                .borrow()
+                .get(chat_id)
+                .is_some_and(|accepted| accepted == run_id)
+        })
     }
 
     pub fn subscribe_run_ended_committed(
@@ -341,9 +402,20 @@ impl TranscriptLedgerService {
             ActiveRun {
                 id: run_id.clone(),
                 pin,
+                managed: false,
             },
         );
         Ok(run_id)
+    }
+
+    pub fn mark_managed_run(&self, chat_id: &str, run_id: &str) -> LedgerResult<()> {
+        let mut active = self.producers.active_runs.borrow_mut();
+        let run = active
+            .get_mut(chat_id)
+            .filter(|run| run.id == run_id)
+            .ok_or_else(|| type_error("Expected the active managed transcript run"))?;
+        run.managed = true;
+        Ok(())
     }
 
     pub fn active_run_id(&self, chat_id: &str) -> Option<String> {
@@ -439,13 +511,33 @@ impl TranscriptLedgerService {
     ) -> LedgerResult<()> {
         let commit = match event {
             AgentProducerEvent::Rows { rows } => {
-                let publication = canonicalize_garcon_producer_rows(rows)?;
+                let (run, managed) = self
+                    .producers
+                    .active_runs
+                    .borrow()
+                    .get(chat_id)
+                    .map(|run| (Some(run.id.clone()), run.managed))
+                    .unwrap_or_default();
+                let publication = if self.accepts_workflow_signals(chat_id, run.as_deref()) {
+                    canonicalize_managed_producer_rows(rows)?
+                } else {
+                    canonicalize_garcon_producer_rows(rows)?
+                };
                 let rows = self.store.append(chat_id, view_id, &publication.drafts)?;
                 let disposition = if rows.is_empty() {
                     ProducerWrite::NoOp
                 } else {
                     ProducerWrite::Registered
                 };
+                let managed = managed || publication.emit_only;
+                self.notify_provider_rows(
+                    chat_id,
+                    view_id,
+                    run.as_deref(),
+                    managed,
+                    &rows,
+                    &publication,
+                )?;
                 let notify_rows = |rows: Vec<LedgerRow>| {
                     if !rows.is_empty() {
                         self.notifications.notify(TranscriptCommitEvent::Rows {
@@ -456,12 +548,12 @@ impl TranscriptLedgerService {
                         });
                     }
                 };
-                if publication.commands.is_empty() && publication.rejections.is_empty() {
+                if managed || (publication.commands.is_empty() && publication.rejections.is_empty())
+                {
                     notify_rows(rows);
                     settled(disposition);
                     return Ok(());
                 }
-                let run = self.active_run_id(chat_id);
                 notify_rows(rows.clone());
                 settled(disposition);
                 return dispatch_garcon_commands(
@@ -577,6 +669,41 @@ impl TranscriptLedgerService {
         Ok(())
     }
 
+    fn notify_provider_rows(
+        &self,
+        chat_id: &str,
+        view_id: &TranscriptViewId,
+        run_id: Option<&str>,
+        managed: bool,
+        rows: &[LedgerRow],
+        publication: &ProducerPublication,
+    ) -> LedgerResult<()> {
+        if rows.is_empty() {
+            return Ok(());
+        }
+        let event = ProviderRowsCommitEvent {
+            chat_id,
+            view_id,
+            run_id,
+            rows,
+            workflow_signal_rejected: publication.workflow_signal_rejected,
+            scripts: publication.committed_scripts(rows)?,
+            legacy_commands: if managed {
+                Vec::new()
+            } else {
+                publication.committed_legacy_commands(rows)?
+            },
+            managed,
+            emit_only: publication.emit_only,
+        };
+        for listener in self.producers.provider_rows.iter_live() {
+            if let Err(error) = listener(&event) {
+                self.notifications.report_error(error);
+            }
+        }
+        Ok(())
+    }
+
     pub(super) fn append_one(
         &self,
         chat_id: &str,
@@ -635,6 +762,12 @@ impl TranscriptLedgerService {
         let run = TranscriptRunRef {
             chat_id: chat_id.into(),
             run_id: run_id.into(),
+            terminal: Some(TranscriptRunTerminal {
+                origin: fact.origin,
+                outcome: fact.outcome,
+                view_id: view_id.clone(),
+                ordinal: row.ordinal,
+            }),
         };
         for listener in self.producers.run_ended.iter_live() {
             listener(&run)?;
@@ -667,6 +800,7 @@ impl TranscriptLedgerService {
         let run = Rc::new(TranscriptRunRef {
             chat_id: chat_id.into(),
             run_id: run_id.into(),
+            terminal: None,
         });
         self.notifications.dispatch_later(async move {
             for control in &controls {
@@ -706,6 +840,13 @@ fn project_final_response(response: AgentFinalResponse) -> AgentFinalResponse {
                 content: text,
                 questions: None,
             });
+            if let ChatMessage::Assistant(assistant) = &message
+                && let Some(frame) = extract_script(assistant)
+            {
+                return AgentFinalResponse::Text {
+                    text: frame.remainder.into(),
+                };
+            }
             if let Some(projected) = extract_garcon_commands(&message) {
                 return AgentFinalResponse::Text {
                     text: projected
@@ -729,10 +870,23 @@ mod tests {
 
     #[test]
     fn keeps_complete_literal_final_stdout_including_empty_output_and_garcon_envelopes() {
-        for text in ["", "<garcon-get-chat-id />", "  output\n"] {
+        for text in [
+            "",
+            "<garcon-get-chat-id />",
+            "  output\n",
+            "<garcon-script>return 1</garcon-script>",
+        ] {
             let literal = AgentFinalResponse::LiteralText { text: text.into() };
             assert_eq!(project_final_response(literal.clone()), literal);
         }
+        assert_eq!(
+            project_final_response(AgentFinalResponse::Text {
+                text: "Answer.\n<garcon-script>return 1</garcon-script>".into()
+            }),
+            AgentFinalResponse::Text {
+                text: "Answer.".into()
+            }
+        );
         assert_eq!(
             project_final_response(AgentFinalResponse::Text {
                 text: "<garcon-get-chat-id />".into(),

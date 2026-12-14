@@ -7,7 +7,6 @@ import { canvas } from '$lib/chat-canvas/__tests__/canvas-fixtures';
 import { CommitController } from '$lib/git/commit/commit-controller.svelte.js';
 import { createGitSurfaceTestDeps } from '$lib/git/__tests__/git-surface-test-deps.js';
 import { PullRequestsStore } from '$lib/git/pull-requests/pull-requests-store.svelte.js';
-import { PullRequestReviewsStore } from '$lib/git/pull-requests/pull-request-reviews-store.svelte.js';
 import type { ChatBoardApi } from '$lib/api/chat-boards.js';
 import { ChatBoardController } from '$lib/chat-board/catalog/chat-board-controller.svelte.js';
 import { ChatBoardInvalidationHub } from '$lib/chat-board/catalog/chat-board-invalidation-hub.js';
@@ -51,7 +50,7 @@ function fileTreeResponse(directoryPath: string, fileName: string): FileTreeResp
 }
 
 function newPullRequestsStore(): PullRequestsStore {
-	return new PullRequestsStore({ reviews: new PullRequestReviewsStore() });
+	return new PullRequestsStore();
 }
 
 function createRegistry() {

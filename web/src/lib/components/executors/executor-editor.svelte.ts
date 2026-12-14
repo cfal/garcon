@@ -10,8 +10,6 @@ export class ExecutorEditor {
 	noTls = $state(false);
 	allowUnverifiedTls = $state(false);
 	enabled = $state(true);
-	allowControllerCli = $state(false);
-	allowExecutorManagement = $state(false);
 	busy = $state(false);
 	error = $state<string | null>(null);
 	confirmDelete = $state(false);
@@ -21,8 +19,6 @@ export class ExecutorEditor {
 	#originalNoTls = false;
 	#originalUnverifiedTls = false;
 	#originalEnabled = true;
-	#originalControllerCli = false;
-	#originalExecutorManagement = false;
 
 	constructor(private readonly executors: ExecutorsStore, private readonly transport = api) {}
 
@@ -52,8 +48,6 @@ export class ExecutorEditor {
 		this.noTls = false;
 		this.allowUnverifiedTls = false;
 		this.enabled = true;
-		this.allowControllerCli = false;
-		this.allowExecutorManagement = false;
 		this.busy = false;
 		this.error = null;
 		this.confirmDelete = false;
@@ -65,8 +59,6 @@ export class ExecutorEditor {
 		this.label = executor.label;
 		this.direction = executor.direction ?? 'executor-connects';
 		this.enabled = this.#originalEnabled = executor.enabled;
-		this.allowControllerCli = this.#originalControllerCli = executor.allowControllerCli;
-		this.allowExecutorManagement = this.#originalExecutorManagement = executor.allowExecutorManagement;
 		const version = this.#version;
 		this.busy = true;
 		try {
@@ -107,8 +99,6 @@ export class ExecutorEditor {
 				const executors = await this.transport.updateExecutor(this.id, {
 					label: this.label.trim(),
 					...(this.enabled !== this.#originalEnabled ? { enabled: this.enabled } : {}),
-					...(this.allowControllerCli !== this.#originalControllerCli ? { allowControllerCli: this.allowControllerCli } : {}),
-					...(this.allowExecutorManagement !== this.#originalExecutorManagement ? { allowExecutorManagement: this.allowExecutorManagement } : {}),
 					...(connection ? { connection } : {}),
 				});
 				if (this.executors.executors === previousExecutors) this.executors.applySnapshot(executors);
@@ -117,8 +107,6 @@ export class ExecutorEditor {
 			} else {
 				const result = await this.transport.createExecutor({
 					label: this.label.trim(), noTls: this.noTls, allowUnverifiedTls,
-					allowControllerCli: this.allowControllerCli,
-					allowExecutorManagement: this.allowExecutorManagement,
 					...(this.direction === 'executor-connects' ? { direction: 'executor-connects' } : { direction: 'controller-connects', connectionUrl: this.connectionUrl.trim() }),
 				});
 				await this.executors.refreshAfterMutation();
@@ -132,8 +120,6 @@ export class ExecutorEditor {
 			this.#originalNoTls = this.noTls;
 			this.allowUnverifiedTls = this.#originalUnverifiedTls = allowUnverifiedTls;
 			this.#originalEnabled = this.enabled;
-			this.#originalControllerCli = this.allowControllerCli;
-			this.#originalExecutorManagement = this.allowExecutorManagement;
 			return true;
 		} catch (error) {
 			if (version === this.#version) this.error = error instanceof Error ? error.message : 'Unable to save executor';

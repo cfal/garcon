@@ -1,3 +1,6 @@
+use garcon_interface::domain_error::as_domain_error;
+use garcon_stores::scheduled_prompts::store::{OccurrenceClaim, WorkflowOccurrenceSettlement};
+
 use super::*;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -108,7 +111,10 @@ pub(super) fn next_minute(now_ms: i64) -> i64 {
 
 impl ScheduledPromptScheduler {
     pub(super) fn register(self: &Rc<Self>, prompt: &ScheduledPrompt) -> ExecutorResult<()> {
-        if self.stopped.get() || !prompt.enabled {
+        if self.stopped.get()
+            || !prompt.enabled
+            || self.deps.store.has_pending_workflow_start(&prompt.id)
+        {
             return Ok(());
         }
         self.stop_job(&prompt.id);
@@ -117,30 +123,37 @@ impl ScheduledPromptScheduler {
         let id = Rc::new(());
         let callback_id = Rc::clone(&id);
         let scheduler = Rc::downgrade(self);
-        let scheduled = prompt.clone();
+        let ScheduledPromptRunSource {
+            scheduled_prompt_id,
+            prompt_label,
+        } = run_source(prompt);
         let tasks = self.tasks.clone();
         let job = self.deps.cron.schedule(
             CronSchedule::UtcInstant(expected_ms),
             Rc::new(move || {
                 let scheduler = scheduler.upgrade();
-                let scheduled = scheduled.clone();
+                let scheduled_prompt_id = scheduled_prompt_id.clone();
+                let prompt_label = prompt_label.clone();
                 let id = Rc::clone(&callback_id);
                 let expected_at = expected_at.clone();
                 Box::pin(tasks.track_future(async move {
                     if let Some(scheduler) = scheduler
                         && let Err(error) = scheduler
-                            .fire(&scheduled.id, &id, &expected_at, expected_ms)
+                            .fire(&scheduled_prompt_id, &id, &expected_at, expected_ms)
                             .await
                     {
                         create_logger("scheduled-prompts").error(&format!(
-                            "callback failed for prompt {}: {error}",
-                            scheduled.id
+                            "callback failed for prompt {scheduled_prompt_id}: {error}"
                         ));
                         let _ = scheduler.append_log(
                             ScheduledPromptRunRecord {
-                                source: Some(run_source(&scheduled)),
+                                source: Some(ScheduledPromptRunSource {
+                                    scheduled_prompt_id,
+                                    prompt_label,
+                                }),
                                 outcome: ScheduledPromptRunOutcome::Failed,
                                 chat_id: None,
+                                workflow_run_id: None,
                                 message: format!("Prompt scheduler failure: {error}."),
                             },
                             true,
@@ -162,65 +175,240 @@ impl ScheduledPromptScheduler {
         expected: &str,
         expected_ms: i64,
     ) -> ExecutorResult<()> {
-        if !self
-            .jobs
-            .borrow()
-            .get(prompt_id)
-            .is_some_and(|job| Rc::ptr_eq(&job.id, id))
-        {
-            return Ok(());
-        }
-        let now = self.deps.clock.now_ms();
-        if now < expected_ms {
-            return Ok(());
-        }
-        self.stop_job(prompt_id);
-        if now.div_euclid(MINUTE_MS) != expected_ms.div_euclid(MINUTE_MS) {
-            return self
-                .with_schedule_lock(|| self.reconcile_missed(now, false))
-                .await;
-        }
-        let claim = self
+        let claimed = self
             .with_schedule_lock(|| async {
+                let now = self.deps.clock.now_ms();
+                if self.stopped.get()
+                    || now < expected_ms
+                    || !self
+                        .jobs
+                        .borrow()
+                        .get(prompt_id)
+                        .is_some_and(|job| Rc::ptr_eq(&job.id, id))
+                {
+                    return Ok(None);
+                }
+                self.stop_job(prompt_id);
+                if now.div_euclid(MINUTE_MS) != expected_ms.div_euclid(MINUTE_MS) {
+                    self.reconcile_missed(now, false).await?;
+                    return Ok(None);
+                }
+                let admission = self
+                    .deps
+                    .store
+                    .workflow_grant(prompt_id)
+                    .map(|grant| self.workflows.begin(&self.deps.store, &grant, prompt_id))
+                    .transpose()?;
                 let claim = self
                     .deps
                     .store
-                    .claim_occurrence(prompt_id, expected)
+                    .claim_occurrence_if(prompt_id, expected, || {
+                        !self.stopped.get()
+                            && self.deps.clock.now_ms().div_euclid(MINUTE_MS)
+                                == expected_ms.div_euclid(MINUTE_MS)
+                    })
                     .await?;
-                if let Some(next) = claim
-                    .as_ref()
-                    .and_then(|claim| claim.next_scheduled_prompt.as_ref())
-                {
-                    self.register(next)?;
+                if let Some(claim) = claim {
+                    if admission.is_none()
+                        && let Some(next) = &claim.next_scheduled_prompt
+                    {
+                        self.register(next)?;
+                    }
+                    return Ok(Some((claim, admission)));
                 }
-                Ok::<_, Box<dyn std::error::Error>>(claim)
+                if !self.stopped.get() {
+                    self.reconcile_missed(self.deps.clock.now_ms(), false)
+                        .await?;
+                }
+                Ok(None)
             })
             .await?;
-        let Some(claim) = claim else {
+        let Some((claim, admission)) = claimed else {
             return Ok(());
         };
+        if let Some(admission) = admission {
+            self.emit_invalidated(ScheduledPromptsInvalidationReason::Executed);
+            return self.fire_workflow(claim, expected, &admission).await;
+        }
         let source = Some(run_source(&claim.scheduled_prompt));
-        let record = match self
-            .deps
-            .dispatcher
-            .dispatch(&claim.scheduled_prompt, expected)
-            .await
-        {
+        let outcome = match claim.workflow_prompt {
+            Some(_) if self.stopped.get() => {
+                Err(validation_error("The scheduler is stopping.").into())
+            }
+            Some(grant) => {
+                self.deps
+                    .dispatcher
+                    .dispatch_workflow_prompt(&claim.scheduled_prompt, expected, grant)
+                    .await
+            }
+            None => {
+                self.deps
+                    .dispatcher
+                    .dispatch(&claim.scheduled_prompt, expected)
+                    .await
+            }
+        };
+        let record = match outcome {
             Ok(outcome) => ScheduledPromptRunRecord {
                 source,
                 outcome: outcome.outcome,
                 chat_id: Some(outcome.chat_id),
+                workflow_run_id: None,
                 message: outcome.message,
             },
             Err(error) => ScheduledPromptRunRecord {
                 source,
                 outcome: ScheduledPromptRunOutcome::Failed,
                 chat_id: None,
+                workflow_run_id: None,
                 message: format!("Prompt failed: {error}."),
             },
         };
         self.append_log(record, false)?;
         self.emit_invalidated(ScheduledPromptsInvalidationReason::Executed);
+        Ok(())
+    }
+
+    async fn fire_workflow(
+        self: &Rc<Self>,
+        claim: OccurrenceClaim,
+        slot: &str,
+        admission: &super::workflow::Admission<'_>,
+    ) -> ExecutorResult<()> {
+        let prompt = claim.scheduled_prompt;
+        let grant = claim
+            .workflow_grant
+            .ok_or_else(|| validation_error("The workflow schedule grant is missing."))?;
+        let (settlement, outcome, workflow_run_id, message) = match self
+            .workflows
+            .start(grant, &prompt.id, slot, &admission.signal)
+            .await
+        {
+            Ok(run_id) => (
+                WorkflowOccurrenceSettlement::Committed,
+                ScheduledPromptRunOutcome::StartedWorkflow,
+                Some(run_id),
+                "Started the scheduled workflow revision.".into(),
+            ),
+            Err(error)
+                if as_domain_error(error.as_ref()).is_some_and(|error| {
+                    (400..500).contains(&error.status)
+                        && error.code
+                            != garcon_contract::error_codes::ErrorCode::IDEMPOTENCY_CONFLICT
+                }) =>
+            {
+                (
+                    WorkflowOccurrenceSettlement::Refused,
+                    ScheduledPromptRunOutcome::Failed,
+                    None,
+                    format!("Workflow start refused for {slot}: {error}. The schedule is paused."),
+                )
+            }
+            Err(error) => {
+                create_logger("scheduled-prompts").warn(&format!(
+                    "Unconfirmed workflow start for schedule {} at {slot}: {error}",
+                    prompt.id
+                ));
+                (
+                    WorkflowOccurrenceSettlement::Unknown,
+                    ScheduledPromptRunOutcome::Failed,
+                    None,
+                    unknown_workflow_start(slot),
+                )
+            }
+        };
+        let logging = self.append_log(
+            ScheduledPromptRunRecord {
+                source: Some(run_source(&prompt)),
+                outcome,
+                chat_id: None,
+                workflow_run_id,
+                message,
+            },
+            false,
+        );
+        let settled = self
+            .with_schedule_lock(|| async {
+                self.deps
+                    .store
+                    .settle_workflow_occurrence(&prompt.id, slot, settlement)
+                    .await?;
+                if !self.stopped.get() {
+                    self.reconcile_missed(self.deps.clock.now_ms(), false)
+                        .await?;
+                    if let Some(next) = self.deps.store.get(&prompt.id) {
+                        self.register(&next)?;
+                    }
+                }
+                Ok(())
+            })
+            .await;
+        self.emit_invalidated(ScheduledPromptsInvalidationReason::Executed);
+        settled.and(logging)
+    }
+
+    pub(super) async fn recover_workflow_starts(&self) -> ExecutorResult<()> {
+        for prompt in self.deps.store.list() {
+            let Some(grant) = self.deps.store.workflow_grant(&prompt.id) else {
+                continue;
+            };
+            let Some(slot) = grant.pending_slot.as_deref() else {
+                continue;
+            };
+            let (outcome, workflow_run_id, message) = match self
+                .workflows
+                .close_interrupted(&grant, &prompt.id, slot)
+                .await
+            {
+                Ok(run_id) => {
+                    let committed = run_id.is_some();
+                    let settlement = if committed {
+                        WorkflowOccurrenceSettlement::Committed
+                    } else {
+                        WorkflowOccurrenceSettlement::Refused
+                    };
+                    self.deps
+                        .store
+                        .settle_workflow_occurrence(&prompt.id, slot, settlement)
+                        .await?;
+                    if committed {
+                        (
+                            ScheduledPromptRunOutcome::StartedWorkflow,
+                            run_id,
+                            format!(
+                                "Confirmed the scheduled workflow start for {slot} after restart."
+                            ),
+                        )
+                    } else {
+                        (
+                            ScheduledPromptRunOutcome::Failed,
+                            None,
+                            format!(
+                                "Interrupted workflow start for {slot} did not commit. The schedule is paused."
+                            ),
+                        )
+                    }
+                }
+                Err(error) => {
+                    create_logger("scheduled-prompts").warn(&format!("Unable to resolve interrupted workflow start for schedule {} at {slot}: {error}", prompt.id));
+                    (
+                        ScheduledPromptRunOutcome::Failed,
+                        None,
+                        unknown_workflow_start(slot),
+                    )
+                }
+            };
+            self.append_log(
+                ScheduledPromptRunRecord {
+                    source: Some(run_source(&prompt)),
+                    outcome,
+                    chat_id: None,
+                    workflow_run_id,
+                    message,
+                },
+                false,
+            )?;
+        }
         Ok(())
     }
 
@@ -250,6 +438,7 @@ impl ScheduledPromptScheduler {
                 source: None,
                 outcome: ScheduledPromptRunOutcome::Failed,
                 chat_id: None,
+                workflow_run_id: None,
                 message: format!("Prompt reconciliation failed: {error}."),
             },
             true,
@@ -261,10 +450,20 @@ impl ScheduledPromptScheduler {
         now: i64,
         include_current_minute: bool,
     ) -> ExecutorResult<()> {
+        self.reconcile_missed_checked(now, include_current_minute, || Ok(()))
+            .await
+    }
+
+    pub(super) async fn reconcile_missed_checked(
+        self: &Rc<Self>,
+        now: i64,
+        include_current_minute: bool,
+        check: impl FnOnce() -> ExecutorResult<()>,
+    ) -> ExecutorResult<()> {
         let result = self
             .deps
             .store
-            .reconcile_missed(now, include_current_minute)
+            .reconcile_missed_checked(now, include_current_minute, || check().map_err(Into::into))
             .await?;
         if result.changed {
             for event in result.events {
@@ -276,6 +475,7 @@ impl ScheduledPromptScheduler {
                         }),
                         outcome: ScheduledPromptRunOutcome::Missed,
                         chat_id: None,
+                        workflow_run_id: None,
                         message: event.message,
                     },
                     now,
@@ -306,4 +506,10 @@ impl ScheduledPromptScheduler {
         }
         Ok(())
     }
+}
+
+fn unknown_workflow_start(slot: &str) -> String {
+    format!(
+        "Workflow start for {slot} could not be confirmed. Check Workflow runs before enrolling a new schedule; no further slots will run under this grant."
+    )
 }

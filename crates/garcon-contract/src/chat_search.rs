@@ -272,6 +272,17 @@ pub struct ChatSearchResponse {
 #[error("Invalid chat search response: {0}")]
 pub struct InvalidChatSearchResponse(&'static str);
 
+pub(crate) fn deserialize_workspace_search<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Box<ChatSearchResponse>, D::Error> {
+    let mut unknown = false;
+    let response = serde_ignored::deserialize(deserializer, |_| unknown = true)?;
+    if unknown {
+        return Err(de::Error::custom("unknown workspace search response field"));
+    }
+    Ok(response)
+}
+
 impl ChatSearchResponse {
     pub fn validate_for(
         &self,

@@ -1,6 +1,9 @@
 #[cfg(test)]
 use std::path::{Path, PathBuf};
-use std::{cell::Cell, rc::Rc};
+use std::{
+    cell::{Cell, OnceCell},
+    rc::Rc,
+};
 
 use async_trait::async_trait;
 use garcon_base::subscription::Subscription;
@@ -12,7 +15,7 @@ use garcon_chats::{
     chat_id_allocator::ChatIdAllocator,
     store::RegistryEvent,
 };
-use garcon_contract::chat_id::ChatId;
+use garcon_contract::{chat_id::ChatId, script_permissions::ScriptTurnProfile};
 use garcon_execution::{
     agent_command_ports::AgentCommandQueue,
     agent_handoff_service::AgentHandoffService,
@@ -37,8 +40,12 @@ use garcon_stores::{
 
 use crate::{execution::ExecutionHandles, scheduled_prompts::ScheduledPrompts};
 
+mod scripts;
+use scripts::ChatScripts;
+
 pub(super) struct AgentCommandRuntime {
     commands: AgentCommandComposition,
+    scripts: OnceCell<ChatScripts>,
     stopped: Cell<bool>,
     #[cfg(test)]
     workspace: PathBuf,
@@ -55,12 +62,31 @@ pub(super) struct AgentCommandRuntimeOptions<'a> {
     pub scheduled: &'a Rc<ScheduledPrompts>,
     pub tickets: Rc<TicketRuntime>,
     pub providers: Rc<ApiProviderService>,
+    pub script_approvals: Rc<crate::script_permissions::broker::ScriptApprovalBroker>,
+    pub script_search: Rc<dyn garcon_chats::workspace_reads::ChatSearchDep>,
 }
 
 impl AgentCommandRuntime {
+    pub(super) fn script_guidance(
+        &self,
+        chat_id: &str,
+        profile: ScriptTurnProfile,
+    ) -> Option<String> {
+        if self.stopped.get() {
+            return None;
+        }
+        self.scripts.get()?.preamble(chat_id, profile)
+    }
+
+    pub(super) fn inter_agent_messages(
+        &self,
+    ) -> &garcon_chats::agent_command_composition::InterAgentMessageComposition {
+        &self.commands.inter_agent_messages
+    }
     pub(super) fn new(#[cfg(test)] workspace: &Path) -> Self {
         Self {
             commands: AgentCommandComposition::default(),
+            scripts: OnceCell::new(),
             stopped: Cell::new(false),
             #[cfg(test)]
             workspace: workspace.to_owned(),
@@ -77,6 +103,14 @@ impl AgentCommandRuntime {
                 if instrumentation::withholds_request(&command, &runtime.workspace) {
                     return Ok(());
                 }
+                if runtime
+                    .scripts
+                    .get()
+                    .is_none_or(|script| !script.legacy_compatibility(&command))
+                {
+                    runtime.commands.observe_legacy_usage(&command);
+                    return Ok(());
+                }
                 runtime.commands.dispatch(command)?;
             }
             Ok(())
@@ -90,6 +124,31 @@ impl AgentCommandRuntime {
         let execution = options.execution;
         let support = &execution.session_commands.support;
         let chats = &support.chats;
+        let starts = Rc::new(DelegatedStartCommands::new(
+            execution.start_commands.clone(),
+            self.commands.tasks(),
+        ));
+        let selection = Rc::new(AgentStartSelectionService {
+            agents: execution.runtime.catalog.clone(),
+            api_providers: options.providers.clone(),
+        });
+        self.scripts
+            .set(ChatScripts::bind(
+                execution,
+                options.ownership.clone(),
+                options.store.clone(),
+                options.ledger.clone(),
+                options.settings.clone(),
+                options.script_approvals,
+                self.commands.inter_agent_messages.clone(),
+                starts.clone(),
+                selection.clone(),
+                options.chat_ids.clone(),
+                options.scheduled.clone(),
+                options.tickets.clone(),
+                options.script_search,
+            ))
+            .map_err(|_| "Script commands are already initialized")?;
         let queue = Rc::new(AgentCommandQueue(execution.runtime.coordinator.clone()));
         let notices = Rc::new(AgentCommandLedgerNotices {
             store: options.store.clone(),
@@ -112,20 +171,20 @@ impl AgentCommandRuntime {
             clock: options.clock,
             settings: Rc::new({
                 let settings = options.settings.clone();
-                move || settings.feature_settings().agent_commands
+                move || {
+                    let mut features = settings.feature_settings().agent_commands;
+                    features.enabled &= settings
+                        .script_policy()
+                        .is_some_and(|policy| policy.uses_legacy_categories());
+                    features
+                }
             }),
             execution_defaults: Rc::new({
                 let settings = options.settings.clone();
                 move || settings.snapshot().execution_defaults.clone()
             }),
-            selection: Rc::new(AgentStartSelectionService {
-                agents: execution.runtime.catalog.clone(),
-                api_providers: options.providers,
-            }),
-            start_commands: Rc::new(DelegatedStartCommands::new(
-                execution.start_commands.clone(),
-                self.commands.tasks(),
-            )),
+            selection,
+            start_commands: starts,
             resume_commands: execution.session_commands.clone(),
             stop_commands: Rc::new(DelegatedStopCommands::new(
                 chats.clone(),
@@ -158,7 +217,9 @@ impl AgentCommandRuntime {
         })?;
         let runtime = Rc::downgrade(self);
         let removed = chats.subscribe(Rc::new(move |event| {
-            if let RegistryEvent::ChatRemoved(chat, _) = event
+            if let RegistryEvent::ChatRemoved(chat, _)
+            | RegistryEvent::ChatScriptPermissionsUpdated(chat)
+            | RegistryEvent::ChatScriptAuthorityUpdated(chat) = event
                 && let Some(runtime) = runtime.upgrade()
             {
                 runtime.commands.discard_source(chat);
@@ -188,11 +249,17 @@ impl AgentCommandRuntime {
     pub(super) fn shutdown(&self) {
         if !self.stopped.replace(true) {
             self.commands.shutdown();
+            if let Some(scripts) = self.scripts.get() {
+                scripts.shutdown();
+            }
         }
     }
 
     pub(super) async fn drain(&self) {
         self.commands.drain().await;
+        if let Some(scripts) = self.scripts.get() {
+            scripts.drain().await;
+        }
     }
 }
 

@@ -8,10 +8,10 @@ import {
   type IntegrationFixture,
   withIntegrationFixture,
 } from '../../support/integration-fixture.js';
+import { withPingProbe } from '../../support/ping-probe.js';
 
 const TURNS = 15_000;
 const BODY = 'Synthetic long-chat content with generic identifiers and no real data. '.repeat(3);
-const PING_INTERVAL_MS = 25;
 const MAX_PING_ROUND_TRIP_MS = 500;
 
 test('a long chat reloads, reads combined history, forks, and renders while the server stays responsive', async () => {
@@ -26,7 +26,7 @@ test('a long chat reloads, reads combined history, forks, and renders while the 
     await fixture.client.waitForTurnTerminal(chatId, started.turnId);
     await appendSyntheticHistory(await directSessionPath(fixture, chatId), TURNS);
 
-    const responsiveness = await withPingProbe(fixture, async () => {
+    const responsiveness = await withPingProbe(fixture.client, async () => {
       const reloaded = await fixture.client.reloadChat(chatId);
       const notice = await fixture.client.post<AddChatRowResponse>('/api/v1/chats/rows', {
         clientRequestId: 'synthetic-responsiveness-request',
@@ -65,33 +65,6 @@ test('a long chat reloads, reads combined history, forks, and renders while the 
     expect(responsiveness.maxRoundTripMs).toBeLessThan(MAX_PING_ROUND_TRIP_MS);
   });
 }, 180_000);
-
-async function withPingProbe<T>(fixture: IntegrationFixture, workload: () => Promise<T>) {
-  let stopped = false;
-  let maxRoundTripMs = 0;
-  let samples = 0;
-  const probing = (async () => {
-    while (!stopped) {
-      const sentAt = performance.now();
-      await fixture.client.ping({ trace: 'omit' });
-      maxRoundTripMs = Math.max(maxRoundTripMs, performance.now() - sentAt);
-      samples += 1;
-      await Bun.sleep(PING_INTERVAL_MS);
-    }
-    return null;
-  })().catch((error: unknown) => ({ error }));
-
-  let result: T;
-  let probeFailure: Awaited<typeof probing>;
-  try {
-    result = await workload();
-  } finally {
-    stopped = true;
-    probeFailure = await probing;
-  }
-  if (probeFailure) throw probeFailure.error;
-  return { result, maxRoundTripMs, samples };
-}
 
 async function appendSyntheticHistory(path: string, turns: number): Promise<void> {
   const existing = await readFile(path);

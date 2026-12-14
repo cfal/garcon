@@ -56,6 +56,19 @@ function slotText(container: HTMLElement, slot: string): string {
 }
 
 describe('ScheduledPromptRow', () => {
+	it('keeps an exhausted workflow schedule visible but cannot re-enable or edit it as a chat prompt', () => {
+		const onToggle = vi.fn();
+		renderRow({
+			...makePrompt({ type: 'once', nextRunAt: '2030-01-01T04:00:00.000Z' }), enabled: false,
+			target: { type: 'published-workflow', definitionId: 'definition-1', revision: 2,
+				target: { executorId: 'remote-test', agentId: 'shell', projectPath: '/synthetic' },
+				inputs: {}, budget: { maxLaunches: 1 }, remainingFirings: 0 },
+		}, new Date(), { onToggle });
+		expect(screen.getByText('Firing allowance exhausted')).toBeTruthy();
+		expect(screen.getByRole('switch')).toHaveProperty('disabled', true);
+		expect(screen.queryByRole('button', { name: 'Edit' })).toBeNull();
+		expect(onToggle).not.toHaveBeenCalled();
+	});
 	it.each([false, true])('exposes Open in new chat only when its target can be copied (available: %s)', async available => {
 		const onOpenInNewChat = vi.fn();
 		renderRow(makePrompt({ type: 'once', nextRunAt: '2030-01-01T04:00:00.000Z' }), new Date(), {

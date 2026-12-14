@@ -45,7 +45,6 @@ COPY web/ web/
 
 RUN bun run build && test -s garcon-web.tar
 
-# Builds on the build platform; the arm64 image's binaries are cross-compiled, not emulated.
 FROM --platform=$BUILDPLATFORM ${RUST_IMAGE} AS rust-build
 
 ARG BUILDARCH
@@ -65,9 +64,8 @@ RUN set -eu; \
     rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app
-COPY Cargo.toml Cargo.lock rust-toolchain.toml clippy.toml ./
+COPY Cargo.toml Cargo.lock rust-toolchain.toml clippy.toml THIRD_PARTY_NOTICES.txt ./
 COPY crates/ crates/
-# Builders on small machines pass --build-arg CARGO_BUILD_JOBS=1; unset uses every core.
 ARG CARGO_BUILD_JOBS
 RUN set -eu; \
     if [ -z "${CARGO_BUILD_JOBS:-}" ]; then unset CARGO_BUILD_JOBS; fi; \
@@ -77,10 +75,10 @@ RUN set -eu; \
         CC_aarch64_unknown_linux_gnu=aarch64-linux-gnu-gcc \
         AR_aarch64_unknown_linux_gnu=aarch64-linux-gnu-ar; \
     fi; \
-    cargo build --locked --profile dist --bin garcon-controller --bin garcon-executor --bin garcon-cli; \
+    cargo build --locked --profile dist --bin garcon-controller --bin garcon-executor --bin garcon-cli --bin garcon-monty-worker; \
     bin=target/${CARGO_BUILD_TARGET:+$CARGO_BUILD_TARGET/}dist; \
     mkdir -p dist/rust/bin/garcon-cli-only; \
-    install "$bin/garcon-controller" "$bin/garcon-executor" "$bin/garcon-cli" dist/rust/bin/; \
+    install "$bin/garcon-controller" "$bin/garcon-executor" "$bin/garcon-cli" "$bin/garcon-monty-worker" dist/rust/bin/; \
     install "$bin/garcon-cli" dist/rust/bin/garcon-cli-only/; \
     rm -rf target
 
@@ -132,7 +130,6 @@ RUN curl -fsSL https://ampcode.com/install.sh | bash
 RUN curl -fsSL https://app.factory.ai/cli | sh
 RUN curl -fsSL https://antigravity.google/cli/install.sh | bash
 
-# Version checks can create native state. Leaves persistent volumes clean and owned by garcon.
 RUN codex --version && pi --version && \
     rm -rf \
       "${HOME}/.agents" \
@@ -189,5 +186,5 @@ ENV SHELL=/bin/bash
 EXPOSE 8080
 
 USER garcon
-RUN garcon-cli --help > /dev/null
+RUN garcon-cli --help > /dev/null && garcon-monty-worker --licenses > /dev/null
 CMD ["garcon-controller"]
