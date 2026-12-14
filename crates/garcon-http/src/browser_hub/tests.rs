@@ -1105,3 +1105,191 @@ fn browser_failures_report_only_the_unexpected_close() {
         }
     });
 }
+
+fn reply_headers(headers: &http::HeaderMap) -> Vec<String> {
+    let mut headers: Vec<String> = headers
+        .iter()
+        .map(|(name, value)| format!("{name}: {}", value.to_str().expect("header")))
+        .collect();
+    headers.sort();
+    headers
+}
+
+async fn synthetic_browser_reply(
+    routes: &crate::compose_routes::RouteMap<crate::http_route_types::Route>,
+    method: http::Method,
+    uri: &str,
+    body: &garcon_js::json::Opaque,
+    context: crate::http_route_types::HttpRouteContext,
+) -> BrowserReply {
+    let url = url::Url::parse(&format!("http://controller.invalid{uri}")).expect("url");
+    let path = url.path().to_owned();
+    let bytes = if body.is_null() {
+        Vec::new()
+    } else {
+        garcon_js::json::to_vec(body).expect("body")
+    };
+    let request = http::Request::builder()
+        .method(method.clone())
+        .uri(url.as_str())
+        .header("accept", "application/json")
+        .header("content-type", "application/json")
+        .body(crate::listener::RequestBody::new(
+            http_body_util::Full::new(bytes::Bytes::from(bytes)),
+            Default::default(),
+        ))
+        .expect("request");
+    let response =
+        crate::http_route::invoke_raw_route(&routes[path.as_str()][&method], request, url, context)
+            .await
+            .expect("response");
+    let crate::http_route_types::RouteBody::Buffered(Some(bytes)) = response.body() else {
+        panic!("JSON")
+    };
+    (
+        response.status().as_u16(),
+        reply_headers(response.headers()),
+        String::from_utf8(bytes.to_vec()).expect("utf-8"),
+    )
+}
+
+async fn forwarded_browser_reply(
+    routes: &crate::compose_routes::RouteMap<crate::http_route_types::Route>,
+    method: http::Method,
+    uri: &str,
+    body: garcon_js::json::Opaque,
+    context: crate::http_route_types::HttpRouteContext,
+) -> BrowserReply {
+    let url = url::Url::parse(&format!("http://controller.invalid{uri}")).expect("url");
+    let call = crate::route_request::ForwardedCall {
+        path: url.path().to_owned(),
+        query: url
+            .query_pairs()
+            .map(|(name, value)| [name.into_owned(), value.into_owned()])
+            .collect(),
+        body,
+        signal: Default::default(),
+    };
+    let crate::http_route_types::ForwardedDispatch::Shared(reply) =
+        routes[url.path()][&method].handle_forwarded(call, context)
+    else {
+        panic!("browser routes must be shared routes")
+    };
+    let response = crate::http_route::invoke_shared_route(reply)
+        .await
+        .expect("response");
+    let body = response.body().as_deref().expect("JSON");
+    (
+        response.status().as_u16(),
+        reply_headers(response.headers()),
+        String::from_utf8(body.to_vec()).expect("utf-8"),
+    )
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn forwarded_browser_requests_answer_like_the_synthetic_requests_they_replace() {
+    LocalSet::new()
+        .run_until(async {
+            let (_root, routes) = subscribed_browser_routes().await;
+            let (_unsupported_root, unsupported) = unsupported_browser_routes().await;
+            let absent = format!("/api/v1/browser/tabs?executorId={ABSENT_REMOTE}");
+            let local = "/api/v1/browser/tabs?executorId=local";
+            let local_only = serde_json::json!({ "executorId": "local" });
+            let cases = [
+                (&routes, http::Method::GET, local, Value::Null, 200),
+                (
+                    &routes,
+                    http::Method::GET,
+                    absent.as_str(),
+                    Value::Null,
+                    503,
+                ),
+                (&unsupported, http::Method::GET, local, Value::Null, 501),
+                (
+                    &routes,
+                    http::Method::GET,
+                    "/api/v1/browser/tabs?executorId=not-an-id",
+                    Value::Null,
+                    400,
+                ),
+                (
+                    &routes,
+                    http::Method::GET,
+                    "/api/v1/browser/tabs",
+                    Value::Null,
+                    400,
+                ),
+                (
+                    &routes,
+                    http::Method::POST,
+                    "/api/v1/browser/tabs",
+                    Value::Null,
+                    400,
+                ),
+                (
+                    &routes,
+                    http::Method::POST,
+                    "/api/v1/browser/tabs",
+                    serde_json::json!([]),
+                    400,
+                ),
+                (
+                    &routes,
+                    http::Method::DELETE,
+                    "/api/v1/browser/tabs",
+                    serde_json::json!({ "executorId": "local", "tabId": "t1" }),
+                    500,
+                ),
+                (
+                    &routes,
+                    http::Method::POST,
+                    "/api/v1/browser/tabs/navigate",
+                    local_only.clone(),
+                    400,
+                ),
+                (
+                    &routes,
+                    http::Method::POST,
+                    "/api/v1/browser/tabs/control",
+                    local_only.clone(),
+                    400,
+                ),
+                (
+                    &routes,
+                    http::Method::POST,
+                    "/api/v1/browser/tabs/dialog",
+                    local_only.clone(),
+                    400,
+                ),
+                (
+                    &routes,
+                    http::Method::POST,
+                    "/api/v1/browser/tabs/automate",
+                    local_only,
+                    400,
+                ),
+                (
+                    &routes,
+                    http::Method::GET,
+                    "/api/v1/browser/policy",
+                    Value::Null,
+                    403,
+                ),
+            ];
+            for context in authenticated_contexts() {
+                for (routes, method, uri, body, status) in &cases {
+                    let body = garcon_js::json::Opaque::from_value(body.clone());
+                    let expected =
+                        synthetic_browser_reply(routes, method.clone(), uri, &body, context())
+                            .await;
+                    assert_eq!(expected.0, *status, "{method} {uri} {}", expected.2);
+                    assert_eq!(
+                        forwarded_browser_reply(routes, method.clone(), uri, body, context()).await,
+                        expected,
+                        "{method} {uri}"
+                    );
+                }
+            }
+        })
+        .await;
+}

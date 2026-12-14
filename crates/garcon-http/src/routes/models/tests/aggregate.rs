@@ -10,14 +10,16 @@ use garcon_interface::{
     services::{AgentCatalog, AgentCatalogRequest, AgentCatalogSnapshot, AgentSettings},
     versioned_settings::VersionedSettings,
 };
-use http::Request;
+use http::{HeaderMap, Request, header::IF_NONE_MATCH};
 use tokio::{sync::Notify, time::timeout};
+use url::Url;
 
 use super::*;
 use crate::{
-    http_route::invoke_raw_route,
-    http_route_types::{HttpRouteContext, RouteBody},
+    http_route::{invoke_raw_route, invoke_shared_route},
+    http_route_types::{ForwardedDispatch, HttpRouteContext, RouteBody},
     listener::RequestBody,
+    route_request::ForwardedCall,
 };
 
 const WORKER: &str = "22222222-2222-4222-8222-222222222222";
@@ -345,11 +347,19 @@ impl Fixture {
     }
 
     async fn exchange(&self, query: &str) -> Response<RouteBody> {
+        self.exchange_with(query, None).await
+    }
+
+    async fn exchange_with(&self, query: &str, if_none_match: Option<&str>) -> Response<RouteBody> {
         let url = Url::parse(&format!(
             "http://localhost{PATH}?executorId={WORKER}{query}"
         ))
         .unwrap();
-        let request = Request::get(url.as_str())
+        let mut request = Request::get(url.as_str());
+        if let Some(tag) = if_none_match {
+            request = request.header(IF_NONE_MATCH, tag);
+        }
+        let request = request
             .body(RequestBody::new(
                 http_body_util::Full::new(Default::default()),
                 Default::default(),
@@ -363,6 +373,29 @@ impl Fixture {
         )
         .await
         .unwrap()
+    }
+
+    async fn forwarded(&self, query: &str) -> RouteResponse {
+        let url = Url::parse(&format!(
+            "http://localhost{PATH}?executorId={WORKER}{query}"
+        ))
+        .unwrap();
+        let call = ForwardedCall {
+            path: PATH.into(),
+            query: url
+                .query_pairs()
+                .map(|(name, value)| [name.into_owned(), value.into_owned()])
+                .collect(),
+            body: garcon_js::json::Opaque::from_value(Value::Null),
+            signal: Default::default(),
+        };
+        let ForwardedDispatch::Shared(reply) = self.routes[PATH][&Method::GET].handle_forwarded(
+            call,
+            HttpRouteContext::new(None, ([127, 0, 0, 1], 0).into()),
+        ) else {
+            panic!("the models route must be a shared route");
+        };
+        invoke_shared_route(reply).await.unwrap()
     }
 
     async fn get(&self, query: &str) -> Reply {
@@ -751,6 +784,55 @@ async fn rejects_a_retained_integration_that_goes_offline_s_discovery() {
                     .failure(StatusCode::SERVICE_UNAVAILABLE, "EXECUTOR_UNAVAILABLE");
                 assert_eq!(fixture.selected.calls.borrow().len(), usize::from(!before));
             }
+        })
+        .await;
+}
+
+fn header_lines(headers: &HeaderMap) -> Vec<String> {
+    let mut lines: Vec<String> = headers
+        .iter()
+        .map(|(name, value)| format!("{name}: {}", value.to_str().unwrap()))
+        .collect();
+    lines.sort();
+    lines
+}
+
+#[tokio::test]
+async fn forwarded_model_reads_answer_like_http_reads_without_the_not_modified_hint() {
+    LocalSet::new()
+        .run_until(async {
+            let fixture = Fixture::new();
+            let duplicate = format!("&executorId={WORKER}");
+            for query in [
+                "",
+                "&agent=",
+                "&agent=selected",
+                "&agent=missing",
+                duplicate.as_str(),
+            ] {
+                let http = fixture.exchange(query).await;
+                let RouteBody::Buffered(Some(body)) = http.body() else {
+                    panic!("expected JSON");
+                };
+                let forwarded = fixture.forwarded(query).await;
+                assert_eq!(
+                    (
+                        forwarded.status(),
+                        header_lines(forwarded.headers()),
+                        forwarded.body().as_deref().unwrap(),
+                    ),
+                    (http.status(), header_lines(http.headers()), &body[..]),
+                    "{query}"
+                );
+            }
+            let full = fixture.exchange("").await;
+            let etag = full.headers()[ETAG].to_str().unwrap().to_owned();
+            let revalidated = fixture.exchange_with("", Some(&etag)).await;
+            assert_eq!(revalidated.status(), StatusCode::NOT_MODIFIED);
+            let forwarded = fixture.forwarded("").await;
+            assert_eq!(forwarded.status(), StatusCode::OK);
+            assert_eq!(forwarded.headers()[ETAG], etag.as_str());
+            assert!(forwarded.body().is_some());
         })
         .await;
 }

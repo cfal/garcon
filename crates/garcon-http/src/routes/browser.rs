@@ -18,8 +18,9 @@ use serde_json::Value;
 use crate::browser_hub::BrowserHub;
 use crate::compose_routes::RouteMap;
 use crate::http_route_types::{HttpRouteContext, Route, RouteResponse};
-use crate::json_route::{json_response, read_json_body};
+use crate::json_route::json_response;
 use crate::route_error::RouteError;
+use crate::route_request::RouteRequest;
 
 use super::executor_target::query_value;
 
@@ -49,15 +50,15 @@ pub fn create_browser_routes(
     let routes = BrowserRoutes { hub, policy };
     let route = |operation: Operation, method: Method| {
         let routes = routes.clone();
-        let route = Route::new(Default::default(), move |request, url, context| {
+        let route = Route::shared(Default::default(), move |mut request, context| {
             let routes = routes.clone();
             async move {
                 let body = if matches!(operation, Operation::List | Operation::ReadPolicy) {
                     Value::Null
                 } else {
-                    read_json_body(request).await?
+                    request.read_json_body().await?
                 };
-                match routes.handle(operation, &url, &context, body).await {
+                match routes.handle(operation, &request, &context, body).await {
                     Ok(response) => Ok(response),
                     Err(error) => RouteError::reported(error).into_response(),
                 }
@@ -111,7 +112,7 @@ impl BrowserRoutes {
     async fn handle(
         &self,
         operation: Operation,
-        url: &url::Url,
+        request: &RouteRequest,
         context: &HttpRouteContext,
         body: Value,
     ) -> Result<RouteResponse, Box<dyn Error>> {
@@ -134,7 +135,7 @@ impl BrowserRoutes {
         match operation {
             Operation::List => {
                 let executor_id = executor_id(
-                    query_value(url, "executorId")
+                    query_value(request, "executorId")
                         .as_deref()
                         .unwrap_or_default(),
                 )?;
