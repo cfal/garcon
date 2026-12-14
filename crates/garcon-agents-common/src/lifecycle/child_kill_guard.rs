@@ -1,65 +1,27 @@
 use std::cell::Cell;
-#[cfg(windows)]
-use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
 use std::rc::{Rc, Weak};
 
-#[cfg(windows)]
-use windows_sys::Win32::System::Threading::{OpenProcess, PROCESS_TERMINATE, TerminateProcess};
-
-#[cfg(unix)]
-use super::process_control::{TerminationSignal, signal_group, signal_process};
+use super::process_control::{TerminationSignal, signal_group};
 
 #[must_use]
 pub struct ChildKillGuard {
-    armed: Rc<ArmedChild>,
-    #[cfg(unix)]
-    kill_process_group: bool,
+    armed: Rc<Cell<Option<u32>>>,
 }
 
-struct ArmedChild {
-    pid: Cell<Option<u32>>,
-    #[cfg(windows)]
-    process: Cell<Option<OwnedHandle>>,
-}
-
-impl ArmedChild {
-    fn disarm(&self) {
-        self.pid.set(None);
-        #[cfg(windows)]
-        drop(self.process.take());
-    }
-}
-
-pub struct ChildKillDisarm(Weak<ArmedChild>);
+pub struct ChildKillDisarm(Weak<Cell<Option<u32>>>);
 
 impl ChildKillDisarm {
     pub fn disarm(&self) {
         if let Some(armed) = self.0.upgrade() {
-            armed.disarm();
+            armed.set(None);
         }
     }
 }
 
 impl ChildKillGuard {
-    pub fn new_process(pid: u32) -> Self {
-        Self::new(pid, false)
-    }
-
     pub fn new_process_group(pid: u32) -> Self {
-        Self::new(pid, true)
-    }
-
-    fn new(pid: u32, kill_process_group: bool) -> Self {
-        #[cfg(not(unix))]
-        let _ = kill_process_group;
         Self {
-            armed: Rc::new(ArmedChild {
-                pid: Cell::new(Some(pid)),
-                #[cfg(windows)]
-                process: Cell::new(open_process(pid)),
-            }),
-            #[cfg(unix)]
-            kill_process_group,
+            armed: Rc::new(Cell::new(Some(pid))),
         }
     }
 
@@ -68,45 +30,21 @@ impl ChildKillGuard {
     }
 
     pub fn disarm(&self) {
-        self.armed.disarm();
+        self.armed.set(None);
     }
 }
 
 impl Drop for ChildKillGuard {
     fn drop(&mut self) {
-        let Some(pid) = self.armed.pid.take() else {
-            return;
-        };
-        #[cfg(unix)]
-        if let Ok(pid) = i32::try_from(pid) {
-            let _ = if self.kill_process_group {
-                signal_group(pid, TerminationSignal::Sigkill)
-            } else {
-                signal_process(pid, TerminationSignal::Sigkill)
-            };
-        }
-        #[cfg(not(unix))]
-        let _ = pid;
-        #[cfg(windows)]
-        if let Some(process) = self.armed.process.take() {
-            // SAFETY: the owned handle still refers to the child opened at arming.
-            unsafe { TerminateProcess(process.as_raw_handle(), 1) };
+        if let Some(pid) = self.armed.take()
+            && let Ok(pid) = i32::try_from(pid)
+        {
+            let _ = signal_group(pid, TerminationSignal::Sigkill);
         }
     }
 }
 
-#[cfg(windows)]
-fn open_process(pid: u32) -> Option<OwnedHandle> {
-    // SAFETY: OpenProcess returns either null or a new caller-owned handle.
-    let handle = unsafe { OpenProcess(PROCESS_TERMINATE, 0, pid) };
-    if handle.is_null() {
-        return None;
-    }
-    // SAFETY: the non-null handle is live and exclusively owned.
-    Some(unsafe { OwnedHandle::from_raw_handle(handle) })
-}
-
-#[cfg(all(test, any(unix, windows)))]
+#[cfg(test)]
 mod tests {
     use super::*;
     use std::{panic::AssertUnwindSafe, process::Stdio, time::Duration};
@@ -114,7 +52,6 @@ mod tests {
 
     const LIMIT: Duration = Duration::from_secs(5);
 
-    #[cfg(unix)]
     #[tokio::test]
     async fn drop_on_panic_kills_child_and_process_group() {
         use std::os::unix::process::ExitStatusExt;
@@ -156,22 +93,17 @@ mod tests {
     async fn reader_panic_kills_the_child_without_aborting_the_reaper() {
         LocalSet::new()
             .run_until(async {
-                #[cfg(unix)]
                 let mut command = Command::new("sleep");
-                #[cfg(unix)]
                 command.arg("60");
-                #[cfg(windows)]
-                let mut command = Command::new("cmd.exe");
-                #[cfg(windows)]
-                command.args(["/D", "/Q", "/K"]);
                 let mut child = command
+                    .process_group(0)
                     .stdin(Stdio::piped())
                     .stdout(Stdio::null())
                     .kill_on_drop(true)
                     .spawn()
                     .unwrap();
                 let stdin = child.stdin.take();
-                let guard = ChildKillGuard::new_process(child.id().unwrap());
+                let guard = ChildKillGuard::new_process_group(child.id().unwrap());
                 let disarm = guard.disarm_handle();
                 let (reaping, started) = oneshot::channel();
                 let reaper = tokio::task::spawn_local(async move {
@@ -186,13 +118,10 @@ mod tests {
 
                 let status = timeout(LIMIT, reaper).await.unwrap().unwrap();
                 drop(stdin);
-                #[cfg(unix)]
                 {
                     use std::os::unix::process::ExitStatusExt;
                     assert_eq!(status.signal(), Some(libc::SIGKILL));
                 }
-                #[cfg(windows)]
-                assert_eq!(status.code(), Some(1));
             })
             .await;
     }
@@ -201,16 +130,10 @@ mod tests {
     async fn reaper_disarms_before_a_later_reader_panic() {
         LocalSet::new()
             .run_until(async {
-                #[cfg(unix)]
                 let mut command = Command::new("sh");
-                #[cfg(unix)]
                 command.args(["-c", "exit 0"]);
-                #[cfg(windows)]
-                let mut command = Command::new("cmd.exe");
-                #[cfg(windows)]
-                command.args(["/D", "/C", "exit 0"]);
-                let mut child = command.kill_on_drop(true).spawn().unwrap();
-                let guard = ChildKillGuard::new_process(child.id().unwrap());
+                let mut child = command.process_group(0).kill_on_drop(true).spawn().unwrap();
+                let guard = ChildKillGuard::new_process_group(child.id().unwrap());
                 let disarm = guard.disarm_handle();
                 let reaper = tokio::task::spawn_local(async move {
                     let status = child.wait().await.unwrap();
@@ -219,7 +142,7 @@ mod tests {
                 });
 
                 assert!(timeout(LIMIT, reaper).await.unwrap().unwrap().success());
-                assert!(guard.armed.pid.get().is_none());
+                assert!(guard.armed.get().is_none());
                 panic_while_reading(guard);
             })
             .await;

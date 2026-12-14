@@ -13,11 +13,85 @@ use tokio::{
 };
 
 #[cfg(unix)]
+pub use super::child_kill_guard::{
+    ChildKillDisarm as ProcessGroupDisarm, ChildKillGuard as ProcessGroupUnwindGuard,
+};
+use super::process_control;
+#[cfg(unix)]
 use super::process_control::{TerminationSignal, signal_process};
-use super::{child_kill_guard::ChildKillGuard, process_control};
+#[cfg(windows)]
+use super::windows_job;
+#[cfg(windows)]
+pub use super::windows_job::{ProcessGroupDisarm, ProcessGroupUnwindGuard};
+
+#[must_use]
+pub struct PreparedProcessGroupChild {
+    #[cfg(unix)]
+    command: Command,
+    #[cfg(windows)]
+    suspended: windows_job::Suspended,
+    #[cfg(windows)]
+    thread: std::os::windows::io::OwnedHandle,
+}
+
+pub struct ResumeFailure {
+    #[cfg(unix)]
+    error: io::Error,
+    #[cfg(windows)]
+    error: crate::spawn_failure::JobLaunchError,
+    #[cfg(windows)]
+    child: Box<Child>,
+}
+
+impl ResumeFailure {
+    pub async fn into_io_error(self) -> io::Error {
+        #[cfg(unix)]
+        {
+            self.error
+        }
+        #[cfg(windows)]
+        {
+            let mut failure = self;
+            failure.error.cleanup = failure.child.wait().await.err();
+            io::Error::other(failure.error)
+        }
+    }
+}
+
+impl PreparedProcessGroupChild {
+    pub fn resume(self) -> Result<ProcessGroupChild, ResumeFailure> {
+        #[cfg(unix)]
+        {
+            ProcessGroupChild::launch(self.command).map_err(|error| ResumeFailure { error })
+        }
+        #[cfg(windows)]
+        {
+            let (job, child, pid) = self
+                .suspended
+                .resume(self.thread)
+                .map_err(|(child, error)| ResumeFailure { error, child })?;
+            Ok(ProcessGroupChild {
+                job,
+                child,
+                pid,
+                status: None,
+            })
+        }
+    }
+
+    pub async fn activate(self) -> io::Result<ProcessGroupChild> {
+        match self.resume() {
+            Ok(child) => Ok(child),
+            Err(error) => Err(error.into_io_error().await),
+        }
+    }
+}
 
 pub struct ProcessGroupChild {
-    guard: Option<ChildKillGuard>,
+    #[cfg(unix)]
+    guard: Option<ProcessGroupUnwindGuard>,
+    #[cfg(windows)]
+    job: windows_job::Job,
     child: Child,
     pid: u32,
     #[cfg(unix)]
@@ -26,35 +100,81 @@ pub struct ProcessGroupChild {
 }
 
 impl ProcessGroupChild {
-    pub fn spawn(command: &mut Command) -> io::Result<Self> {
-        Self::lead(|| process_control::spawn_in_own_session(command))
+    pub async fn spawn(command: Command) -> io::Result<Self> {
+        Self::prepare(command).await?.activate().await
     }
 
-    pub fn spawn_with_child_path(
+    pub async fn spawn_with_child_path(
         binary: impl AsRef<OsStr>,
         path: Option<&OsStr>,
         configure: impl FnOnce(&mut Command),
     ) -> io::Result<Self> {
-        Self::lead(|| {
-            process_control::spawn_with_child_path(binary, path, |command| {
-                configure(command);
-                process_control::detach_session(command);
-            })
-        })
+        Self::prepare_with_child_path(binary, path, configure)
+            .await?
+            .activate()
+            .await
     }
 
-    fn lead(spawn: impl FnOnce() -> io::Result<Child>) -> io::Result<Self> {
+    pub async fn prepare_with_child_path(
+        binary: impl AsRef<OsStr>,
+        path: Option<&OsStr>,
+        configure: impl FnOnce(&mut Command),
+    ) -> io::Result<PreparedProcessGroupChild> {
+        let command = process_control::configured_command(binary, path, |command| {
+            configure(command);
+            process_control::detach_session(command);
+        })?;
+        Self::prepare_configured(command).await
+    }
+
+    pub async fn prepare(mut command: Command) -> io::Result<PreparedProcessGroupChild> {
+        process_control::detach_session(&mut command);
+        Self::prepare_configured(command).await
+    }
+
+    async fn prepare_configured(command: Command) -> io::Result<PreparedProcessGroupChild> {
         #[cfg(unix)]
+        {
+            Ok(PreparedProcessGroupChild { command })
+        }
+        #[cfg(windows)]
+        {
+            let job = windows_job::create().map_err(io::Error::other)?;
+            let suspended = windows_job::Suspended::launch(command, job).await?;
+            match suspended.main_thread().await {
+                Ok(thread) => Ok(PreparedProcessGroupChild { suspended, thread }),
+                Err(mut error) => {
+                    drop(suspended.job);
+                    let mut child = suspended.child;
+                    error.cleanup = child.wait().await.err();
+                    Err(io::Error::other(error))
+                }
+            }
+        }
+    }
+
+    pub fn unwind_guard(&self) -> ProcessGroupUnwindGuard {
+        #[cfg(unix)]
+        {
+            ProcessGroupUnwindGuard::new_process_group(self.pid)
+        }
+        #[cfg(windows)]
+        {
+            self.job.unwind_guard()
+        }
+    }
+
+    #[cfg(unix)]
+    fn launch(mut command: Command) -> io::Result<Self> {
         let exited = signal(SignalKind::child())?;
-        let child = spawn()?;
+        let child = command.spawn()?;
         let pid = child
             .id()
             .ok_or_else(|| io::Error::other("Spawned session leader has no process ID"))?;
         Ok(Self {
-            guard: Some(ChildKillGuard::new_process_group(pid)),
+            guard: Some(ProcessGroupUnwindGuard::new_process_group(pid)),
             child,
             pid,
-            #[cfg(unix)]
             exited,
             status: None,
         })
@@ -97,6 +217,7 @@ impl ProcessGroupChild {
         libc::pid_t::try_from(self.pid).map_err(io::Error::other)
     }
 
+    #[cfg(unix)]
     fn disarm(&mut self) {
         if let Some(guard) = self.guard.take() {
             guard.disarm();
@@ -159,15 +280,17 @@ impl ProcessGroupChild {
         if let Some(status) = self.status {
             return Ok(status);
         }
-        let status = self.child.wait().await?;
-        self.disarm();
+        let status = self.child.wait().await;
+        self.job.close();
+        let status = status?;
         self.status = Some(status);
         Ok(status)
     }
 
     #[cfg(not(unix))]
     pub fn start_kill(&mut self) -> io::Result<()> {
-        self.child.start_kill()
+        self.job.close();
+        Ok(())
     }
 
     pub async fn wait_with_output(
@@ -242,3 +365,6 @@ fn exited_without_reaping(pid: libc::pid_t) -> io::Result<bool> {
 
 #[cfg(all(test, unix))]
 mod tests;
+
+#[cfg(all(test, windows))]
+mod windows_tests;
