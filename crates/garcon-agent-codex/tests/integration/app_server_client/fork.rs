@@ -2,7 +2,7 @@ use super::*;
 
 use garcon_agent_codex::runtime_types::CodexProviderConfig;
 use garcon_agent_codex::{
-    app_server::request_builders::ThreadForkSource, codex_forking::CodexForking,
+    app_server::request_builders::ThreadForkSource, forking::CodexForking,
     history_source::CodexHistoryService, service_tier::CodexSpeed, transcript::CodexNativeEvidence,
 };
 use garcon_agents_common::{
