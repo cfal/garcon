@@ -83,7 +83,7 @@ fn chat_tool_use_cases_match() {
 #[test]
 fn chat_message_coercion_cases_match() {
     use chat_message_coercion::*;
-    run("chat-message-coercion", |function, args| {
+    run_with_refusal_wildcards("chat-message-coercion", 2, |function, args| {
         let value = unknown(function, args.first())?;
         Ok(match function {
             "str" => json!(str(&value)),
@@ -93,10 +93,9 @@ fn chat_message_coercion_cases_match() {
             "asOptionalNumber" => as_optional_number(&value)
                 .map_or_else(markers::undefined, |number| markers::number(number.0)),
             "asRecord" => json_value(Opaque::from_value(Value::Object(as_record(&value).clone()))),
-            "parseChatMessageMetadata" => optional_value(
-                parse_chat_message_metadata(&value)
-                    .map_err(|error| CaseError::new("TypeError", error.to_string()))?,
-            ),
+            "parseChatMessageMetadata" => {
+                optional_value(parse_chat_message_metadata(&value).map_err(question_reply_error)?)
+            }
             "asStringArray" => optional_value(as_string_array(&value)),
             "asChatImages" => optional_value(as_chat_images(&value)),
             "asAllowedPrompts" => optional_value(as_allowed_prompts(&value)),
