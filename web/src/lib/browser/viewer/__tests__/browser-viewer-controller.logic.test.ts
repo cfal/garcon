@@ -228,6 +228,66 @@ describe('BrowserViewerController', () => {
 		expect(drawn).toEqual(['frame-2']);
 	});
 
+	it('retries a lone static frame once before releasing credit and closes the late bitmap', async () => {
+		vi.useFakeTimers();
+		const { controller, port, finishDecode, drawn, closed, decodes } = setup();
+		controller.watch();
+		port.sink?.(frame(1, port));
+		const first = decodes.get('frame-1')!;
+		await vi.advanceTimersByTimeAsync(5000);
+		expect(port.acks).toEqual([]);
+		expect(decodes.get('frame-1')).not.toBe(first);
+		finishDecode('frame-1');
+		await settle();
+		expect(drawn).toEqual(['frame-1']);
+		expect(port.acks).toEqual([1]);
+		first({ width: 1, height: 1, close: () => closed.push('late') });
+		await settle();
+		expect(drawn).toEqual(['frame-1']);
+		expect(closed).toEqual(['frame-1', 'late']);
+		expect(vi.getTimerCount()).toBe(0);
+	});
+
+	it('suspends a blocked viewer after two attempts and marks the retained picture stale', async () => {
+		vi.useFakeTimers();
+		const { controller, port, finishDecode, drawn, closed } = setup();
+		controller.watch();
+		port.sink?.(frame(1, port));
+		finishDecode('frame-1');
+		await settle();
+		port.sink?.(frame(2, port));
+		await vi.advanceTimersByTimeAsync(5000);
+		expect(controller.stale).toBe(true);
+		expect(port.acks).toEqual([1]);
+		await vi.advanceTimersByTimeAsync(5000);
+		expect(port.acks).toEqual([1, 2]);
+		expect(controller.decodePaused).toBe(true);
+		controller.watch();
+		expect(port.sink).toBeNull();
+		expect(vi.getTimerCount()).toBe(0);
+		finishDecode('frame-2');
+		await settle();
+		expect(controller.decodePaused).toBe(false);
+		expect(drawn).toEqual(['frame-1']);
+		expect(closed).toEqual(['frame-1', 'frame-2']);
+	});
+
+	it('releases a replaced retry immediately and closes the late result', async () => {
+		vi.useFakeTimers();
+		const { controller, port, finishDecode, drawn, closed } = setup();
+		controller.watch();
+		port.sink?.(frame(1, port));
+		await vi.advanceTimersByTimeAsync(5000);
+		port.sink?.(frame(2, port));
+		await settle();
+		expect(port.acks).toEqual([1, 2]);
+		expect(vi.getTimerCount()).toBe(0);
+		finishDecode('frame-1');
+		await settle();
+		expect(drawn).toEqual([]);
+		expect(closed).toEqual(['frame-1']);
+	});
+
 	it('releases credit at five seconds and bounds unfinished decodes until one settles', async () => {
 		vi.useFakeTimers();
 		const { controller, port, finishDecode, drawn, closed, decodes } = setup();
@@ -241,10 +301,12 @@ describe('BrowserViewerController', () => {
 		await vi.advanceTimersByTimeAsync(5000);
 		port.sink?.(frame(3, port));
 		await settle();
-		expect(port.acks).toEqual([1, 2, 3]);
+		expect(port.acks).toEqual([1, 2]);
+		expect(port.sink).toBeNull();
 		expect(decodes.size).toBe(2);
 		finishDecode('frame-1');
 		await settle();
+		controller.watch();
 		port.sink?.(frame(4, port));
 		finishDecode('frame-4');
 		await settle();

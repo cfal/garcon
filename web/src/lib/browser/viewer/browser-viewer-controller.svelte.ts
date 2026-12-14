@@ -82,6 +82,7 @@ function animationFrame(callback: () => void): () => void {
 export class BrowserViewerController {
 	hasFrame = $state(false);
 	stale = $state(false);
+	decodePaused = $state(false);
 	page = $state<PageSize | null>(null);
 
 	readonly #options: BrowserViewerControllerOptions;
@@ -91,7 +92,7 @@ export class BrowserViewerController {
 	#renderer: BrowserFrameRenderer | null = null;
 	#decoding = false;
 	#unfinished = 0;
-	#activeDecode: AbortController | null = null;
+	#activeDecode: { frame: ViewerFrame; controller: AbortController; retry: boolean } | null = null;
 	#stop: (() => void) | null = null;
 	#pendingFrame: ViewerFrame | null = null;
 	#pendingMove: BrowserInputEvent | null = null;
@@ -128,7 +129,7 @@ export class BrowserViewerController {
 	}
 
 	watch(): () => void {
-		if (this.#destroyed) return () => {};
+		if (this.#destroyed || this.decodePaused) return () => {};
 		this.#stop?.();
 		const detach = this.#options.port.attachViewer(
 			this.#options.ref,
@@ -147,7 +148,7 @@ export class BrowserViewerController {
 		const stop = () => {
 			if (this.#stop !== stop) return;
 			this.#stop = null;
-			this.#activeDecode?.abort();
+			this.#activeDecode?.controller.abort();
 			this.stale = this.hasFrame;
 			detach();
 			this.#watching = false;
@@ -424,6 +425,8 @@ export class BrowserViewerController {
 		if (this.#decoding) {
 			this.#pendingFrame?.consume();
 			this.#pendingFrame = frame;
+			const active = this.#activeDecode;
+			if (active && (active.retry || !active.frame.isCurrent())) active.controller.abort();
 			return;
 		}
 		void this.#drawFrames(frame);
@@ -443,27 +446,35 @@ export class BrowserViewerController {
 		}
 	}
 
-	async #decode(frame: ViewerFrame, attempt: AbortController): Promise<DecodedBrowserFrame | null> {
-		const { signal } = attempt;
+	#decodeSettled(): void {
+		this.#unfinished--;
+		this.decodePaused = false;
+	}
+
+	async #decode(frame: ViewerFrame, signal: AbortSignal): Promise<DecodedBrowserFrame | null> {
 		const decode = this.#options.decodeFrame ?? decodeJpegFrame;
 		const work = decode(frame.jpeg);
 		this.#unfinished++;
+		let expired = false;
 		let expire!: () => void;
 		const deadline = new Promise<null>((resolve) => {
-			expire = () => resolve(null);
+			expire = () => {
+				expired = true;
+				resolve(null);
+			};
 		});
-		const timer = setTimeout(() => attempt.abort(), DECODE_TIMEOUT_MS);
+		const timer = setTimeout(expire, DECODE_TIMEOUT_MS);
 		signal.addEventListener('abort', expire, { once: true });
 		try {
 			const result = work.then(
 				(image) => {
-					this.#unfinished--;
-					if (!signal.aborted) return image;
+					this.#decodeSettled();
+					if (!expired) return image;
 					image.close();
 					return null;
 				},
 				(error) => {
-					this.#unfinished--;
+					this.#decodeSettled();
 					throw error;
 				},
 			);
@@ -476,13 +487,22 @@ export class BrowserViewerController {
 
 	async #drawFrame(frame: ViewerFrame): Promise<void> {
 		try {
-			if (!frame.isCurrent() || this.#unfinished >= MAX_UNFINISHED_DECODES) return;
-			const attempt = new AbortController();
-			this.#activeDecode = attempt;
-			const image = await this.#decode(frame, attempt);
+			if (!frame.isCurrent()) return;
+			const controller = new AbortController();
+			const active = { frame, controller, retry: false };
+			this.#activeDecode = active;
+			const { signal } = controller;
+			let image = await this.#decode(frame, signal);
+			if (!image && !signal.aborted && frame.isCurrent()) {
+				this.stale = this.hasFrame;
+				if (!this.#pendingFrame && this.#unfinished < MAX_UNFINISHED_DECODES) {
+					active.retry = true;
+					image = await this.#decode(frame, signal);
+				}
+			}
 			if (!image) return;
 			try {
-				if (!attempt.signal.aborted && this.#watching && frame.isCurrent() && this.#renderer) {
+				if (!signal.aborted && this.#watching && frame.isCurrent() && this.#renderer) {
 					this.#renderer.draw(image);
 					this.page = { width: frame.viewportWidth, height: frame.viewportHeight };
 					this.hasFrame = true;
@@ -492,10 +512,15 @@ export class BrowserViewerController {
 				image.close();
 			}
 		} catch {
+			if (frame.isCurrent()) this.stale = this.hasFrame;
 			console.warn('Failed to draw a browser frame');
 		} finally {
 			this.#activeDecode = null;
 			frame.consume();
+			if (this.#unfinished >= MAX_UNFINISHED_DECODES) {
+				this.decodePaused = true;
+				this.#stop?.();
+			}
 		}
 	}
 }
