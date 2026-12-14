@@ -270,7 +270,7 @@ impl TranscriptLedgerStore {
     }
 }
 
-fn read_current_view_on_disk(path: &str) -> LedgerResult<Option<TranscriptView>> {
+fn read_current_view_on_disk(path: &std::path::Path) -> LedgerResult<Option<TranscriptView>> {
     if stat_size_if_exists(path)?.unwrap_or(0) == 0 {
         return Ok(None);
     }
