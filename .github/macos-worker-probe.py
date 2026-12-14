@@ -61,7 +61,7 @@ def collect(before, exe, folder):
 def full(label):
     exe = build()
     errors = 0
-    for attempt in range(1, 41):
+    for attempt in range(1, 21):
         before = reports()
         result = subprocess.run(cargo, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
         folder = evidence / f"{label}-{attempt}"
@@ -72,7 +72,8 @@ def full(label):
             print(result.stdout, flush=True)
             collect(before, exe, folder)
             errors += 1
-    print(label, "failed", errors, "of 40", flush=True)
+    print(label, "failed", errors, "of 20", flush=True)
+    return errors
 
 
 def witness(label):
@@ -82,6 +83,11 @@ def witness(label):
                                 stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
         (evidence / f"{label}-{i}.log").write_text(result.stdout)
         print(label, i, result.returncode, result.stdout[-900:], flush=True)
+        expected = "ok" if label == "candidate" else "FAILED"
+        assert f"test {selector} ... {expected}" in result.stdout
+        assert (result.returncode == 0) == (label == "candidate")
+        if label == "timeout":
+            assert "Timeout" in result.stdout or "timed out" in result.stdout
 
 
 try:
@@ -90,10 +96,17 @@ try:
     assert early != original
     source.write_text(early)
     witness("control")
-    source.write_text(original.replace("confine_with_budget(MEMORY_BUDGET)", "confine_with_budget(64 << 20)"))
-    full("small")
+    late = original.replace("if ready.send(()).is_err()", "std::thread::sleep(std::time::Duration::from_secs(3));\n        if ready.send(()).is_err()")
+    assert late != original
+    source.write_text(late)
+    witness("timeout")
+    source.write_text(original.replace("384 << 20", "64 << 20"))
+    small = full("small")
     source.write_text(original)
     witness("candidate")
-    full("normal")
+    normal = full("normal")
+    subprocess.run(["cargo", "test", "--locked", "-p", "garcon-eval-client"], check=True)
+    subprocess.run(["cargo", "clippy", "--locked", "-p", "garcon-eval-client", "--all-targets", "--", "-D", "warnings"], check=True)
+    assert small == normal == 0
 finally:
     source.write_text(original)
