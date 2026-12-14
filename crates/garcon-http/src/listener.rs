@@ -1,5 +1,4 @@
 use std::cell::{Cell, RefCell};
-use std::convert::Infallible;
 use std::error::Error;
 use std::future::{Future, poll_fn};
 use std::io::{self, IoSlice};
@@ -16,7 +15,7 @@ use garcon_base::log::{ScopedLogger, create_logger};
 use garcon_base::panic_containment::{PanicReport, contain_future};
 use http::header::{CONNECTION, EXPECT, HOST, HeaderValue};
 use http::{Request, Response, StatusCode, Version};
-use http_body_util::{BodyExt, Full, LengthLimitError, Limited};
+use http_body_util::{BodyExt, LengthLimitError, Limited};
 use hyper::body::{Body, Frame, Incoming, SizeHint};
 use hyper::server::conn::http1;
 use hyper::service::service_fn;
@@ -53,103 +52,40 @@ pub(crate) async fn contain_http_connection(connection: impl Future<Output = ()>
     }
 }
 
+type BoxError = Box<dyn Error + Send + Sync>;
+
 pub struct RequestBody {
-    source: RequestBodySource,
+    body: Pin<Box<dyn Body<Data = Bytes, Error = BoxError>>>,
+    idle: Option<Arc<ConnectionIdle>>,
     cancellation: CancellationToken,
 }
 
-enum RequestBodySource {
-    Incoming {
-        body: Rc<RefCell<Limited<Incoming>>>,
-        exceeded: Rc<Cell<bool>>,
-        idle: Arc<ConnectionIdle>,
-    },
-    Buffered(DeferredBody),
-    #[cfg(test)]
-    Failed(Option<Box<dyn Error + Send + Sync>>),
-}
-
-struct DeferredBody {
-    body: Full<Bytes>,
-    arrived: Cell<bool>,
-}
-
-impl Body for DeferredBody {
-    type Data = Bytes;
-    type Error = Infallible;
-
-    fn poll_frame(
-        self: Pin<&mut Self>,
-        cx: &mut Context<'_>,
-    ) -> Poll<Option<Result<Frame<Bytes>, Self::Error>>> {
-        let this = self.get_mut();
-        if !this.arrived.replace(true) {
-            cx.waker().wake_by_ref();
-            return Poll::Pending;
-        }
-        Pin::new(&mut this.body).poll_frame(cx)
-    }
-
-    fn is_end_stream(&self) -> bool {
-        self.arrived.get() && self.body.is_end_stream()
-    }
-
-    fn size_hint(&self) -> SizeHint {
-        self.body.size_hint()
-    }
-}
-
 impl RequestBody {
-    #[cfg(feature = "test-support")]
-    pub fn empty_for_test(cancellation: CancellationToken) -> Self {
-        Self::buffered(Bytes::new(), cancellation)
-    }
-
-    #[cfg(feature = "test-support")]
-    pub fn buffered_for_test(body: Bytes, cancellation: CancellationToken) -> Self {
-        Self::buffered(body, cancellation)
-    }
-
-    #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn buffered(body: Bytes, cancellation: CancellationToken) -> Self {
+    pub fn new<B>(body: B, cancellation: CancellationToken) -> Self
+    where
+        B: Body<Data = Bytes> + 'static,
+        B::Error: Into<BoxError>,
+    {
         Self {
-            source: RequestBodySource::Buffered(DeferredBody {
-                body: Full::new(body),
-                arrived: Cell::new(true),
-            }),
+            body: Box::pin(body.map_err(Into::into)),
+            idle: None,
             cancellation,
         }
     }
 
-    pub(crate) fn deferred(body: Bytes, cancellation: CancellationToken) -> Self {
-        Self {
-            source: RequestBodySource::Buffered(DeferredBody {
-                body: Full::new(body),
-                arrived: Cell::new(false),
-            }),
-            cancellation,
-        }
-    }
-
-    #[cfg(test)]
-    pub(crate) fn failed(error: impl Error + Send + Sync + 'static) -> Self {
-        Self {
-            source: RequestBodySource::Failed(Some(Box::new(error))),
-            cancellation: CancellationToken::new(),
-        }
+    fn with_connection_idle(mut self, idle: Arc<ConnectionIdle>) -> Self {
+        self.idle = Some(idle);
+        self
     }
 
     pub fn disable_idle_timeout(&self) {
-        if let RequestBodySource::Incoming { idle, .. } = &self.source {
+        if let Some(idle) = &self.idle {
             idle.deadline_millis.store(0, Ordering::Relaxed);
         }
     }
 
     pub(crate) fn idle_timeout_disabler(&self) -> impl FnOnce() + use<> {
-        let idle = match &self.source {
-            RequestBodySource::Incoming { idle, .. } => Some(idle.clone()),
-            _ => None,
-        };
+        let idle = self.idle.clone();
         move || {
             if let Some(idle) = idle {
                 idle.deadline_millis.store(0, Ordering::Relaxed);
@@ -164,45 +100,50 @@ impl RequestBody {
 
 impl Body for RequestBody {
     type Data = Bytes;
-    type Error = Box<dyn Error + Send + Sync>;
+    type Error = BoxError;
 
     fn poll_frame(
         mut self: Pin<&mut Self>,
         cx: &mut Context<'_>,
     ) -> Poll<Option<Result<Frame<Bytes>, Self::Error>>> {
-        match &mut self.source {
-            RequestBodySource::Incoming { body, exceeded, .. } => {
-                let result = Pin::new(&mut *body.borrow_mut()).poll_frame(cx);
-                if matches!(&result, Poll::Ready(Some(Err(error))) if error.is::<LengthLimitError>())
-                {
-                    exceeded.set(true);
-                }
-                result
-            }
-            RequestBodySource::Buffered(body) => Pin::new(body)
-                .poll_frame(cx)
-                .map(|frame| frame.map(|frame| frame.map_err(|never| match never {}))),
-            #[cfg(test)]
-            RequestBodySource::Failed(error) => Poll::Ready(error.take().map(Err)),
-        }
+        self.body.as_mut().poll_frame(cx)
     }
 
     fn is_end_stream(&self) -> bool {
-        match &self.source {
-            RequestBodySource::Incoming { body, .. } => body.borrow().is_end_stream(),
-            RequestBodySource::Buffered(body) => body.is_end_stream(),
-            #[cfg(test)]
-            RequestBodySource::Failed(error) => error.is_none(),
-        }
+        self.body.is_end_stream()
     }
 
     fn size_hint(&self) -> SizeHint {
-        match &self.source {
-            RequestBodySource::Incoming { body, .. } => body.borrow().size_hint(),
-            RequestBodySource::Buffered(body) => body.size_hint(),
-            #[cfg(test)]
-            RequestBodySource::Failed(_) => SizeHint::default(),
+        self.body.size_hint()
+    }
+}
+
+struct ConnectionBody {
+    body: Rc<RefCell<Limited<Incoming>>>,
+    exceeded: Rc<Cell<bool>>,
+}
+
+impl Body for ConnectionBody {
+    type Data = Bytes;
+    type Error = BoxError;
+
+    fn poll_frame(
+        self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+    ) -> Poll<Option<Result<Frame<Bytes>, Self::Error>>> {
+        let result = Pin::new(&mut *self.body.borrow_mut()).poll_frame(cx);
+        if matches!(&result, Poll::Ready(Some(Err(error))) if error.is::<LengthLimitError>()) {
+            self.exceeded.set(true);
         }
+        result
+    }
+
+    fn is_end_stream(&self) -> bool {
+        self.body.borrow().is_end_stream()
+    }
+
+    fn size_hint(&self) -> SizeHint {
+        self.body.borrow().size_hint()
     }
 }
 
@@ -508,14 +449,14 @@ where
     let body = Rc::new(RefCell::new(Limited::new(body, body_limit)));
     let request = Request::from_parts(
         parts,
-        RequestBody {
-            source: RequestBodySource::Incoming {
+        RequestBody::new(
+            ConnectionBody {
                 body: body.clone(),
                 exceeded: Rc::clone(&exceeded),
-                idle,
             },
             cancellation,
-        },
+        )
+        .with_connection_idle(idle),
     );
     let response = match contain_future("http.request", async move { handler(request).await }).await
     {

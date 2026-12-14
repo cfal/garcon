@@ -226,8 +226,10 @@ mod tests {
             Command::Handoff,
         ] {
             for body in ["null", "[]", "\"chat\"", "{}"] {
-                let mut request_body =
-                    RequestBody::buffered(body.as_bytes().to_vec().into(), Default::default());
+                let mut request_body = RequestBody::new(
+                    http_body_util::Full::new(body.as_bytes().to_vec().into()),
+                    Default::default(),
+                );
                 let request = Request::post("/api/v1/chats/fork")
                     .header(http::header::CONTENT_TYPE, "application/json")
                     .body(&mut request_body)
@@ -252,8 +254,10 @@ mod tests {
     #[tokio::test]
     async fn refuses_the_object_form_of_a_model_protocol_before_any_command() {
         async fn read(command: Command, body: &Value) -> Result<Input, Box<dyn Error>> {
-            let mut request_body =
-                RequestBody::buffered(body.to_string().into_bytes().into(), Default::default());
+            let mut request_body = RequestBody::new(
+                http_body_util::Full::new(body.to_string().into_bytes().into()),
+                Default::default(),
+            );
             let request = Request::post("/api/v1/chats/fork-run")
                 .header(http::header::CONTENT_TYPE, "application/json")
                 .body(&mut request_body)

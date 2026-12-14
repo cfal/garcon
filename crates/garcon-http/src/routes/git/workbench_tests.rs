@@ -7,6 +7,7 @@ use crate::{
     http_route::invoke_raw_route,
     http_route_types::{HttpRouteContext, RouteBody},
     listener::RequestBody,
+    test_bodies::FailingBody,
 };
 
 use super::*;
@@ -24,7 +25,10 @@ async fn send(
             .method(method)
             .uri(url.as_str())
             .header(http::header::CONTENT_TYPE, "application/json")
-            .body(RequestBody::buffered(body.into(), CancellationToken::new()))
+            .body(RequestBody::new(
+                http_body_util::Full::new(body.into()),
+                CancellationToken::new(),
+            ))
             .unwrap(),
         url,
         HttpRouteContext::new(None, ([127, 0, 0, 1], 0).into()),
@@ -349,7 +353,10 @@ async fn assert_failed_git_body_reaches_outer_handler() {
             route,
             Request::post(url.as_str())
                 .header(http::header::CONTENT_TYPE, "application/json")
-                .body(RequestBody::failed(io::Error::other("Stream aborted")))
+                .body(RequestBody::new(
+                    FailingBody::new(io::Error::other("Stream aborted")),
+                    Default::default(),
+                ))
                 .unwrap(),
             url,
             HttpRouteContext::new(None, ([127, 0, 0, 1], 0).into()),

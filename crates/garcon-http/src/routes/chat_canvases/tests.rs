@@ -79,7 +79,10 @@ async fn request_text(
     text: &str,
 ) -> (StatusCode, Value) {
     let url = Url::parse(&format!("http://localhost{PATH}")).unwrap();
-    let body = RequestBody::buffered(text.to_owned().into(), Default::default());
+    let body = RequestBody::new(
+        http_body_util::Full::new(text.to_owned().into()),
+        Default::default(),
+    );
     let request = Request::builder()
         .method(method)
         .uri(url.as_str())

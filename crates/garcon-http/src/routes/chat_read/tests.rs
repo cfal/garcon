@@ -11,6 +11,7 @@ use crate::{
     http_route::invoke_raw_route,
     http_route_types::{HttpRouteContext, RouteBody, WorkspaceWriteFence},
     listener::{RequestBody, panic_child},
+    test_bodies::LateBody,
 };
 
 use super::*;
@@ -88,8 +89,8 @@ impl Fixture {
 
     async fn post_body(&self, body: Value) -> (StatusCode, Value) {
         self.invoke(
-            RequestBody::buffered(
-                serde_json::to_vec(&body).unwrap().into(),
+            RequestBody::new(
+                http_body_util::Full::new(serde_json::to_vec(&body).unwrap().into()),
                 Default::default(),
             ),
             WorkspaceWriteFence::default(),
@@ -374,7 +375,7 @@ async fn shutdown_after_body_read_begins_precedes_shape_validation_but_not_json_
             ] {
                 let writes = WorkspaceWriteFence::default();
                 let mut response = std::pin::pin!(f.invoke(
-                    RequestBody::deferred(bytes.into(), Default::default()),
+                    RequestBody::new(LateBody::new(bytes.into()), Default::default()),
                     writes.clone(),
                 ));
                 assert!(futures::poll!(&mut response).is_pending());
@@ -408,8 +409,8 @@ async fn failure_reply(
     body: Value,
     writes: WorkspaceWriteFence,
 ) -> (StatusCode, HeaderMap, String) {
-    let body = RequestBody::buffered(
-        serde_json::to_vec(&body).unwrap().into(),
+    let body = RequestBody::new(
+        http_body_util::Full::new(serde_json::to_vec(&body).unwrap().into()),
         Default::default(),
     );
     let response = f.reply(clock, body, writes).await;

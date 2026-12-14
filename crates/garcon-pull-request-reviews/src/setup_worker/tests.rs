@@ -57,10 +57,7 @@ async fn request(
     signal: CancellationToken,
 ) -> (u16, Value) {
     let url = Url::parse(&format!("http://localhost{path}")).unwrap();
-    let mut request = HttpRequest::new(RequestBody::buffered_for_test(
-        body.as_bytes().to_vec().into(),
-        signal,
-    ));
+    let mut request = HttpRequest::new(RequestBody::new(body.to_owned(), signal));
     *request.method_mut() = method.parse().unwrap();
     *request.uri_mut() = url.as_str().parse().unwrap();
     request

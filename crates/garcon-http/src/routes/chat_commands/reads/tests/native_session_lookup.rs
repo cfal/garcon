@@ -28,8 +28,8 @@ fn request(input: Value) -> HttpRequest {
     Request::post(NATIVE_SESSION_LOOKUP_PATH)
         .header(http::header::HOST, "localhost")
         .header(http::header::CONTENT_TYPE, "application/json")
-        .body(RequestBody::buffered(
-            serde_json::to_vec(&input).unwrap().into(),
+        .body(RequestBody::new(
+            http_body_util::Full::new(serde_json::to_vec(&input).unwrap().into()),
             Default::default(),
         ))
         .unwrap()

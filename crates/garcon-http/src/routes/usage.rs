@@ -171,8 +171,8 @@ mod tests {
     async fn get_raw(route: &Route, query: &str) -> (StatusCode, http::HeaderMap, Vec<u8>) {
         let url = Url::parse(&format!("http://localhost{PATH}?{query}")).unwrap();
         let request = Request::get(url.as_str())
-            .body(RequestBody::buffered(
-                Default::default(),
+            .body(RequestBody::new(
+                http_body_util::Full::new(Default::default()),
                 Default::default(),
             ))
             .unwrap();

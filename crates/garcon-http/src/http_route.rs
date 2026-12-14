@@ -459,8 +459,8 @@ mod tests {
                     .method(Method::HEAD)
                     .uri("/mounted/shared/synthetic-token?q=synthetic-secret")
                     .header("host", "localhost")
-                    .body(RequestBody::buffered(
-                        Bytes::new(),
+                    .body(RequestBody::new(
+                        http_body_util::Full::new(Bytes::new()),
                         CancellationToken::new(),
                     ))
                     .unwrap();

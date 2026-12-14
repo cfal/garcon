@@ -32,8 +32,8 @@ async fn route_reply(routes: &RouteMap<Route>, method: Method, path: &str, body:
         .method(&method)
         .uri(url.as_str())
         .header(CONTENT_TYPE, "application/json")
-        .body(RequestBody::buffered(
-            serde_json::to_vec(&body).unwrap().into(),
+        .body(RequestBody::new(
+            http_body_util::Full::new(serde_json::to_vec(&body).unwrap().into()),
             Default::default(),
         ))
         .unwrap();

@@ -144,7 +144,10 @@ async fn saturated_ticket_routes_recheck_delegated_authority_and_wake_on_seal() 
                 let request = Request::builder()
                     .method(method.clone())
                     .uri(url.as_str())
-                    .body(RequestBody::buffered(body, CancellationToken::new()))
+                    .body(RequestBody::new(
+                        http_body_util::Full::new(body),
+                        CancellationToken::new(),
+                    ))
                     .unwrap();
                 invoke_raw_route(&routes[path][&method], request, url, context)
             };

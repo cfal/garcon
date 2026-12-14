@@ -57,7 +57,10 @@ async fn exchange(
 ) -> Response<RouteBody> {
     let url = Url::parse(&format!("http://localhost{PATH}?{query}")).unwrap();
     let request = Request::get(url.as_str())
-        .body(RequestBody::buffered(Default::default(), signal))
+        .body(RequestBody::new(
+            http_body_util::Full::new(Default::default()),
+            signal,
+        ))
         .unwrap();
     invoke_raw_route(
         &routes[PATH][&Method::GET],

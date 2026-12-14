@@ -54,8 +54,8 @@ fn buffered_post(uri: &str, body: &'static [u8]) -> HttpRequest {
         .header("host", "localhost")
         .header("authorization", "Bearer fixture")
         .header("content-type", "application/json")
-        .body(RequestBody::buffered(
-            Bytes::from_static(body),
+        .body(RequestBody::new(
+            http_body_util::Full::new(Bytes::from_static(body)),
             CancellationToken::new(),
         ))
         .unwrap()
