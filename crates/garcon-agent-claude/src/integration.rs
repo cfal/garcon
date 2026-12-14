@@ -65,11 +65,10 @@ use serde_json::json;
 use tokio_util::sync::CancellationToken;
 
 use crate::{
-    claude_auth::{ClaudeAuthStatus, get_claude_auth_status},
-    claude_auth_login::{parse_claude_auth_login_error, validate_claude_auth_code},
-    claude_catalog,
-    claude_cli::ClaudeCli,
-    claude_descriptor, claude_settings,
+    auth::{ClaudeAuthStatus, get_claude_auth_status},
+    auth_login::{parse_claude_auth_login_error, validate_claude_auth_code},
+    claude_catalog, claude_descriptor, claude_settings,
+    cli::ClaudeCli,
     cli_invocation::{ClaudeSingleQueryOptions, run_single_query},
     cli_process_transport::ClaudeExitUnconfirmed,
     cli_updates::create_claude_cli_updates,

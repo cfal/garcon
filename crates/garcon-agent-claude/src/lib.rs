@@ -1,7 +1,7 @@
 mod active_turn;
-mod claude_auth;
-mod claude_auth_login;
-mod claude_cli;
+mod auth;
+mod auth_login;
+mod cli;
 mod cli_control;
 mod cli_environment;
 mod cli_invocation;
