@@ -1,8 +1,7 @@
 use garcon_contract::{
     ticket_commands::HttpTicketMutationRequest,
     ticket_query::ticket_search_params,
-    ticket_records::parse_ticket_write_result,
-    ticket_validation::{TicketValidationError, ticket_invalid},
+    ticket_validation::TicketValidationError,
     tickets::{
         TicketActivity, TicketBootstrap, TicketDetail, TicketHistoryQuery, TicketListQuery,
         TicketPage, TicketProjectDefault, TicketReadQuery, TicketSequencePage, TicketWriteResult,
@@ -112,19 +111,7 @@ impl GarconClient {
             Method::POST,
             "/mutate",
             Some(&body),
-            |value| {
-                let result = parse_ticket_write_result(value)?;
-                if result.version.store_id != request.expected_store_id
-                    || body
-                        .get("payload")
-                        .and_then(|payload| payload.get("ticketId"))
-                        .and_then(Value::as_str)
-                        .is_some_and(|id| result.ticket.id != id)
-                {
-                    return ticket_invalid("Mutation result does not match the request");
-                }
-                Ok(result)
-            },
+            |value| request.decode_response(value),
             signal,
         )
         .await
@@ -170,6 +157,73 @@ mod tests {
 
     use super::*;
     use crate::client::fake_runtime::{FakeRuntime, Reply, failure};
+
+    #[tokio::test]
+    async fn ticket_mutation_requires_the_requested_store_and_source_ticket() {
+        use garcon_contract::{
+            ticket_commands::{TicketLinkTarget, TicketMutationPayload, TicketMutationTarget},
+            tickets::TicketLinkKind,
+        };
+        let mut runtime = FakeRuntime::start().await;
+        let client = runtime.client().await;
+        let store = "11111111-1111-4111-8111-111111111111";
+        let reply = json!({
+            "storeId": store, "collectionRevision": 1, "success":true,
+            "ticket": {
+                "id":"G-1", "number":1, "revision":1, "title":"Synthetic", "description":"",
+                "project":"Synthetic project", "status":"open", "resolution":null,
+                "priority":2, "labels":[], "assignee":null, "parentId":null,
+                "createdAt":"2026-01-01T00:00:00.000Z", "updatedAt":"2026-01-01T00:00:00.000Z",
+                "createdBy":{"kind":"user","username":"local","principalMode":"local","declaredChatId":null}
+            },
+        });
+        let mut request = HttpTicketMutationRequest {
+            request_id: "22222222-2222-4222-8222-222222222222".into(),
+            expected_store_id: store.into(),
+            from_chat_id: None,
+            payload: TicketMutationPayload::Link(TicketLinkTarget {
+                target: TicketMutationTarget {
+                    ticket_id: "G-1".into(),
+                    expected_revision: 1,
+                },
+                target_id: "G-2".into(),
+                target_revision: 1,
+                kind: TicketLinkKind::Related,
+            }),
+        };
+        let (result, requests) = runtime
+            .serve(
+                [Reply::ok(reply.clone())],
+                client.mutate_ticket(&request, None),
+            )
+            .await;
+        assert_eq!(result.unwrap().ticket.id, "G-1");
+        assert_eq!(requests[0].path(), "/api/v1/tickets/mutate");
+        for (expected_store, id) in [
+            (store, "G-2"),
+            ("33333333-3333-4333-8333-333333333333", "G-1"),
+        ] {
+            request.expected_store_id = expected_store.into();
+            request.payload = TicketMutationPayload::Comment {
+                ticket_id: id.into(),
+                body: "Synthetic comment".into(),
+            };
+            let (result, _) = runtime
+                .serve(
+                    [Reply::ok(reply.clone())],
+                    client.mutate_ticket(&request, None),
+                )
+                .await;
+            assert_eq!(
+                failure(result),
+                (
+                    CliErrorPhase::Tickets,
+                    "server returned an invalid ticket response".into(),
+                    CliExitCode::ConnectionFailure
+                )
+            );
+        }
+    }
 
     #[tokio::test]
     async fn ticket_detail_matches_the_requested_id_even_without_a_description() {
