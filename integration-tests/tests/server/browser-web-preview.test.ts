@@ -301,21 +301,27 @@ if (backend === 'local') {
       try {
         const client = await GarconTestClient.connect(server.baseUrl);
         try {
-          const tickets = await Promise.all(Array.from({ length: 8 }, () => client.previewTicket()));
-          const stale = tickets[0]!;
-          const ticket = tickets[7]!;
+          const stale = await client.previewTicket();
+          const ticket = await client.previewTicket();
           expect(await throwingRejectionOf(BrowserPreview.connect(client, { ticket: stale }))).toThrow('Preview handshake rejected');
           const child = await BrowserPreview.connect(client, { ticket });
-          const refused = await client.requestPreviewTicket();
-          if (refused.type !== 'browser-preview-ticket-refused') throw new Error('Expected ticket rate limit');
-          expect(refused.retryAfterMs).toBeGreaterThanOrEqual(1);
-          expect(refused.retryAfterMs).toBeLessThanOrEqual(1000);
           expect(await throwingRejectionOf(BrowserPreview.connect(client, { ticket }))).toThrow('Preview handshake rejected');
           await client.ping();
           expect(child.closed.settled).toBe(false);
           child.close();
         } finally {
           await client.close();
+        }
+        const requester = await GarconTestClient.connect(server.baseUrl);
+        try {
+          const replies = await Promise.all(Array.from({ length: 9 }, () => requester.requestPreviewTicket()));
+          expect(replies.slice(0, 8).every(reply => reply.type === 'browser-preview-ticket')).toBe(true);
+          const refused = replies[8]!;
+          if (refused.type !== 'browser-preview-ticket-refused') throw new Error('Expected ticket rate limit');
+          expect(refused.retryAfterMs).toBeGreaterThanOrEqual(1);
+          expect(refused.retryAfterMs).toBeLessThanOrEqual(1000);
+        } finally {
+          await requester.close();
         }
       } finally {
         await server.stop();
