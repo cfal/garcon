@@ -7,7 +7,7 @@
 	import { getApiProviders, getExecutors } from '$lib/context';
 	import * as m from '$lib/paraglide/messages.js';
 	import type {
-		ProviderEditorProfile,
+		ApiProviderCatalogEntry,
 		ApiProviderEndpointCatalogEntry,
 	} from '$shared/api-providers';
 
@@ -17,7 +17,7 @@
 		onEdit,
 		onDuplicate,
 	}: {
-		profile: ProviderEditorProfile;
+		profile: ApiProviderCatalogEntry;
 		endpoint: ApiProviderEndpointCatalogEntry;
 		onEdit: () => void;
 		onDuplicate: () => void;

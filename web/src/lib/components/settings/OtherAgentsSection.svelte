@@ -31,14 +31,6 @@
 	} = $props();
 
 	let openByAgent = $state<Record<string, boolean>>({});
-
-	function isOpen(agentId: string): boolean {
-		return openByAgent[agentId] ?? false;
-	}
-
-	function setOpen(agentId: string, open: boolean): void {
-		openByAgent = { ...openByAgent, [agentId]: open };
-	}
 </script>
 
 <section class="space-y-4">
@@ -51,8 +43,10 @@
 				proxy={proxyFor?.(agentId, agentName)}
 				{agentName}
 				auth={settingsAuth.authFor(agentId)}
-				open={isOpen(agentId)}
-				onOpenChange={(open) => setOpen(agentId, open)}
+				open={openByAgent[agentId] ?? false}
+				onOpenChange={(open) => {
+					openByAgent[agentId] = open;
+				}}
 				cliOnly={!settingsAuth.supportsAuthLogin(agentId)}
 				loginCommand={loginCommands[agentId]}
 				readiness={settingsAuth.readinessFor(agentId)}

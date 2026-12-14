@@ -33,6 +33,7 @@
 	let error = $state('');
 	const draft = $derived(mode === 'custom' ? { mode, httpProxy, httpsProxy, noProxy } : { mode });
 	const validation = $derived(parseProviderProxy(draft));
+	const invalidField = $derived(validation.ok ? null : validation.field);
 	const submission = $derived(validation.ok && !saving && !error ? validation.value : null);
 
 	function start() {
@@ -95,13 +96,13 @@
 				</Select.Root>
 				{#if mode === 'custom'}
 					<label for="proxy-http">{m.settings_proxy_http()}</label>
-					<Input id="proxy-http" bind:value={httpProxy} aria-invalid={!validation.ok && validation.field === 'httpProxy'} />
+					<Input id="proxy-http" bind:value={httpProxy} aria-invalid={invalidField === 'httpProxy'} />
 					<label for="proxy-https">{m.settings_proxy_https()}</label>
-					<Input id="proxy-https" bind:value={httpsProxy} aria-invalid={!validation.ok && validation.field === 'httpsProxy'} />
+					<Input id="proxy-https" bind:value={httpsProxy} aria-invalid={invalidField === 'httpsProxy'} />
 					<label for="proxy-bypass">{m.settings_proxy_bypass()}</label>
-					<Input id="proxy-bypass" bind:value={noProxy} aria-invalid={!validation.ok && validation.field === 'noProxy'} />
-					{#if !validation.ok}
-						<p role="alert" class="text-destructive">{validation.field === 'noProxy' ? m.settings_proxy_list_error() : m.settings_proxy_invalid()}</p>
+					<Input id="proxy-bypass" bind:value={noProxy} aria-invalid={invalidField === 'noProxy'} />
+					{#if invalidField}
+						<p role="alert" class="text-destructive">{invalidField === 'noProxy' ? m.settings_proxy_list_error() : m.settings_proxy_invalid()}</p>
 					{/if}
 				{/if}
 			</fieldset>

@@ -12,7 +12,7 @@
 	import ChevronDownIcon from '@lucide/svelte/icons/chevron-down';
 	import { onMount } from 'svelte';
 	import { getApiProviders } from '$lib/context';
-	import type { ApiProtocol, ProviderEditorProfile } from '$shared/api-providers';
+	import type { ApiProtocol, ApiProviderCatalogEntry } from '$shared/api-providers';
 	import { templatesForProtocol, type ApiProviderTemplateId } from '$shared/api-provider-templates';
 	import ApiProviderEndpointDialog from './ApiProviderEndpointDialog.svelte';
 	import ApiProviderProfileRow from './ApiProviderProfileRow.svelte';
@@ -40,8 +40,8 @@
 
 	const endpointRows = $derived.by(() => {
 		const rows: Array<{
-			apiProvider: ProviderEditorProfile;
-			endpoint: ProviderEditorProfile['endpoints'][number];
+			apiProvider: ApiProviderCatalogEntry;
+			endpoint: ApiProviderCatalogEntry['endpoints'][number];
 		}> = [];
 		for (const apiProvider of providers.providers) {
 			for (const endpoint of apiProvider.endpoints) {

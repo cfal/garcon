@@ -38,13 +38,34 @@ function dialogPorts(catalog: Pick<ModelCatalogStore, 'executorId' | 'findEndpoi
 				const found = catalog.findEndpoint(id);
 				return found && { ...found, apiProvider: { ...found.apiProvider, proxy: { mode } } };
 			},
-			isAssigned: () => true,
+			isAssigned: (): boolean => true,
 			executorIdsFor: () => [catalog.executorId],
 			invalidate: () => catalog.invalidateAll(),
 			refresh: async () => {},
 		},
 		isExecutorReady: () => true,
 	} satisfies Pick<ConstructorParameters<typeof ApiProviderEndpointDialogState>[0], 'modelCatalog' | 'providers' | 'isExecutorReady'>;
+}
+
+function savedProfileDialog() {
+	const provider: ApiProviderCatalogEntry = {
+		id: 'synthetic', revision: 4, label: 'Synthetic', createdAt: '', updatedAt: '',
+		endpoints: [{
+			id: 'synthetic_openai', protocol: 'openai-compatible', baseUrl: 'http://localhost:1234/v1',
+			defaultModel: 'model', models: [{ value: 'model', label: 'Model' }],
+			supportsImages: false, hasApiKey: true,
+		}],
+	};
+	const endpoint = provider.endpoints[0]!;
+	const ports = dialogPorts(makeModelCatalog({ apiProvider: provider, endpoint }));
+	const onSaved = vi.fn();
+	const dialog = new ApiProviderEndpointDialogState({
+		...ports,
+		getProtocol: () => endpoint.protocol,
+		getEndpointId: () => endpoint.id,
+		onSaved,
+	});
+	return { dialog, provider, providers: ports.providers, onSaved };
 }
 
 describe('ApiProviderEndpointDialogState', () => {
@@ -810,17 +831,9 @@ describe('ApiProviderEndpointDialogState', () => {
 	});
 
 	it('probes an unassigned executor with only the entered key and preserves references for Save', async () => {
-		const provider: ApiProviderCatalogEntry = {
-			id: 'synthetic', revision: 4, label: 'Synthetic', createdAt: '', updatedAt: '',
-			endpoints: [{ id: 'synthetic_openai', protocol: 'openai-compatible', baseUrl: 'http://localhost:1234/v1',
-				defaultModel: 'model', models: [{ value: 'model', label: 'Model' }], supportsImages: false, hasApiKey: true }],
-		};
-		const ports = dialogPorts(makeModelCatalog({ apiProvider: provider, endpoint: provider.endpoints[0]! }));
-		const dialog = new ApiProviderEndpointDialogState({
-			...ports,
-			providers: { ...ports.providers, isAssigned: () => false, executorIdsFor: () => ['remote'] },
-			getProtocol: () => 'openai-compatible', getEndpointId: () => 'synthetic_openai',
-		});
+		const { dialog, provider, providers } = savedProfileDialog();
+		providers.isAssigned = () => false;
+		providers.executorIdsFor = () => ['remote'];
 		await dialog.load();
 		expect(dialog.canProbe).toBe(false);
 		dialog.apiKey = 'synthetic-new-key';
@@ -848,14 +861,7 @@ describe('ApiProviderEndpointDialogState', () => {
 	});
 
 	it('omits unchanged access on combined edits and only checks the revision on an unchanged save', async () => {
-		const provider: ApiProviderCatalogEntry = {
-			id: 'synthetic', revision: 4, label: 'Synthetic', createdAt: '', updatedAt: '',
-			endpoints: [{ id: 'synthetic_openai', protocol: 'openai-compatible', baseUrl: 'http://localhost:1234/v1',
-				defaultModel: 'model', models: [{ value: 'model', label: 'Model' }], supportsImages: false, hasApiKey: true }],
-		};
-		const ports = dialogPorts(makeModelCatalog({ apiProvider: provider, endpoint: provider.endpoints[0]! }));
-		const dialog = new ApiProviderEndpointDialogState({ ...ports, getProtocol: () => 'openai-compatible',
-			getEndpointId: () => 'synthetic_openai' });
+		const { dialog, provider } = savedProfileDialog();
 		await dialog.load();
 		dialog.baseUrl = 'https://updated.example/v1';
 		dialog.applyProxy({ mode: 'custom', httpProxy: 'http://proxy', noProxy: '' });
@@ -873,15 +879,7 @@ describe('ApiProviderEndpointDialogState', () => {
 	});
 
 	it.each(['proxy', 'profile'] as const)('retains a saved %s revision after partial edits and retries only executor access', async (edit) => {
-		const provider: ApiProviderCatalogEntry = {
-			id: 'synthetic', revision: 4, label: 'Synthetic', createdAt: '', updatedAt: '',
-			endpoints: [{ id: 'synthetic_openai', protocol: 'openai-compatible', baseUrl: 'http://localhost:1234/v1',
-				defaultModel: 'model', models: [{ value: 'model', label: 'Model' }], supportsImages: false, hasApiKey: true }],
-		};
-		const ports = dialogPorts(makeModelCatalog({ apiProvider: provider, endpoint: provider.endpoints[0]! }));
-		const onSaved = vi.fn();
-		const dialog = new ApiProviderEndpointDialogState({ ...ports, getProtocol: () => 'openai-compatible',
-			getEndpointId: () => 'synthetic_openai', onSaved });
+		const { dialog, provider, onSaved } = savedProfileDialog();
 		await dialog.load();
 		if (edit === 'profile') dialog.label = 'Changed label';
 		dialog.applyProxy({ mode: 'direct' });
@@ -936,27 +934,26 @@ describe('ApiProviderEndpointDialogState', () => {
 		expect(createApiProvider).toHaveBeenCalledOnce();
 	});
 
-});
-
-it.each(['test', 'fetchModels'] as const)('invalidates pending %s when applying a draft proxy', async operation => {
-	const dialog = new ApiProviderEndpointDialogState({
-		...dialogPorts(), getProtocol: () => 'openai-compatible', getEndpointId: () => null,
+	it.each(['test', 'fetchModels'] as const)('invalidates pending %s when applying a draft proxy', async operation => {
+		const dialog = new ApiProviderEndpointDialogState({
+			...dialogPorts(), getProtocol: () => 'openai-compatible', getEndpointId: () => null,
+		});
+		await dialog.load();
+		dialog.label = 'Synthetic';
+		dialog.baseUrl = 'http://localhost:11434/v1';
+		dialog.modelsText = dialog.defaultModel = 'synthetic';
+		const api = operation === 'test' ? testApiProvider : discoverApiProviderModels;
+		const pending = Promise.withResolvers<Awaited<ReturnType<typeof api>>>();
+		vi.mocked(api).mockReturnValueOnce(pending.promise);
+		const request = dialog[operation]();
+		expect(api).toHaveBeenLastCalledWith(expect.objectContaining({ proxy: { mode: 'inherit' } }), 'local');
+		dialog.applyProxy({ mode: 'direct' });
+		pending.resolve({ success: true, models: [{ value: 'old', label: 'Old' }] });
+		await request;
+		expect(dialog.payload().proxy).toEqual({ mode: 'direct' });
+		expect(dialog.modelsText).toBe('synthetic');
+		expect(dialog.testMessage).toBeNull();
+		await dialog.load();
+		expect(dialog.payload().proxy).toEqual({ mode: 'inherit' });
 	});
-	await dialog.load();
-	dialog.label = 'Synthetic';
-	dialog.baseUrl = 'http://localhost:11434/v1';
-	dialog.modelsText = dialog.defaultModel = 'synthetic';
-	const api = operation === 'test' ? testApiProvider : discoverApiProviderModels;
-	const pending = Promise.withResolvers<Awaited<ReturnType<typeof api>>>();
-	vi.mocked(api).mockReturnValueOnce(pending.promise);
-	const request = dialog[operation]();
-	expect(api).toHaveBeenLastCalledWith(expect.objectContaining({ proxy: { mode: 'inherit' } }), 'local');
-	dialog.applyProxy({ mode: 'direct' });
-	pending.resolve({ success: true, models: [{ value: 'old', label: 'Old' }] });
-	await request;
-	expect(dialog.payload().proxy).toEqual({ mode: 'direct' });
-	expect(dialog.modelsText).toBe('synthetic');
-	expect(dialog.testMessage).toBeNull();
-	await dialog.load();
-	expect(dialog.payload().proxy).toEqual({ mode: 'inherit' });
 });

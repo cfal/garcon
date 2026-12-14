@@ -105,7 +105,8 @@
 	const showAuth = $derived(
 		!offline && !auth.loading && !noLogin && !(auth.authenticated && !auth.canReauth && !cliOnly),
 	);
-	const expandable = $derived(showAuth || (proxyPlacement === 'details' && proxy !== undefined));
+	const detailsProxy = $derived(proxyPlacement === 'details' ? proxy : undefined);
+	const expandable = $derived(showAuth || detailsProxy !== undefined);
 </script>
 
 {#snippet agentStatus()}
@@ -308,9 +309,9 @@
 			{#if showAuth}
 				{@render authDetails()}
 			{/if}
-			{#if proxyPlacement === 'details' && proxy !== undefined}
+			{#if detailsProxy !== undefined}
 				<div class="flex justify-end px-4 pb-3" class:pt-3={!showAuth}>
-					<ProviderProxyDialog target={proxy} />
+					<ProviderProxyDialog target={detailsProxy} />
 				</div>
 			{/if}
 		</Collapsible.Content>

@@ -250,15 +250,15 @@ describe('AgentCard', () => {
 		expect(screen.getByRole('button', { name: 'Sign in' })).toBeTruthy();
 		expect(screen.getByText('Error: code rejected')).toBeTruthy();
 	});
-});
 
-it('keeps the header proxy editable offline for Other Agents', async () => {
-	render(AgentCard, {
-		agentId: 'amp', agentName: 'Amp', offline: true,
-		auth: { authenticated: false, canReauth: true, label: '', loading: false, error: null },
-		proxy: { kind: 'agent', label: 'Amp · Remote', policy: { mode: 'inherit' }, save: vi.fn() },
+	it('keeps the header proxy editable offline for Other Agents', async () => {
+		render(AgentCard, {
+			agentId: 'amp', agentName: 'Amp', offline: true,
+			auth: { authenticated: false, canReauth: true, label: '', loading: false, error: null },
+			proxy: { kind: 'agent', label: 'Amp · Remote', policy: { mode: 'inherit' }, save: vi.fn() },
+		});
+		expect(screen.getAllByRole('button')).toHaveLength(1);
+		await fireEvent.click(screen.getByText('Configure proxy (Inherit)'));
+		expect(await screen.findByText('Amp · Remote')).toBeTruthy();
 	});
-	expect(screen.getAllByRole('button')).toHaveLength(1);
-	await fireEvent.click(screen.getByText('Configure proxy (Inherit)'));
-	expect(await screen.findByText('Amp · Remote')).toBeTruthy();
 });

@@ -201,9 +201,6 @@ export class ApiProviderEndpointDialogState {
 			return;
 		}
 
-		this.apiProviderId = found.apiProvider.id;
-		this.#savedEndpointId = found.endpoint.id;
-		this.revision = found.apiProvider.revision;
 		this.proxy = found.apiProvider.proxy;
 		this.label = found.apiProvider.label;
 		this.baseUrl = found.endpoint.baseUrl;
@@ -213,17 +210,18 @@ export class ApiProviderEndpointDialogState {
 		this.templateId = found.apiProvider.templateId ?? 'custom';
 		this.modelsText = found.endpoint.models.map((model) => formatModelLine(model)).join('\n');
 		this.openAiCapabilities = this.openAiCapabilitiesFrom(found.endpoint.capabilities);
-		this.#savedExecutorIds = this.options.providers.executorIdsFor(found.apiProvider.id);
-		this.executorIds = [...this.#savedExecutorIds];
 		if (this.options.getDuplicate?.()) {
 			this.#duplicateRequiresApiKey = found.endpoint.hasApiKey;
-			this.apiProviderId = null;
-			this.#savedEndpointId = null;
-			this.revision = undefined;
 			this.label += ' copy';
-			this.#savedExecutorIds = [];
-			this.executorIds = [this.options.modelCatalog.executorId];
+			this.#resetProfileIdentity();
+			return;
 		}
+
+		this.apiProviderId = found.apiProvider.id;
+		this.#savedEndpointId = found.endpoint.id;
+		this.revision = found.apiProvider.revision;
+		this.#savedExecutorIds = this.options.providers.executorIdsFor(found.apiProvider.id);
+		this.executorIds = [...this.#savedExecutorIds];
 		this.#rememberProfile();
 	}
 
@@ -252,6 +250,16 @@ export class ApiProviderEndpointDialogState {
 		return this.options.modelCatalog === catalog && this.#contextVersion === version;
 	}
 
+	#resetProfileIdentity(): void {
+		this.apiProviderId = null;
+		this.#savedEndpointId = null;
+		this.revision = undefined;
+		this.executorIds = [this.options.modelCatalog.executorId];
+		this.#savedExecutorIds = [];
+		this.#savedProfile = '';
+		this.#savedProxy = this.proxy;
+	}
+
 	beginCreate(): void {
 		this.proxy = { mode: 'inherit' };
 		this.#duplicateRequiresApiKey = false;
@@ -266,13 +274,7 @@ export class ApiProviderEndpointDialogState {
 			});
 			return;
 		}
-		this.apiProviderId = null;
-		this.#savedEndpointId = null;
-		this.revision = undefined;
-		this.executorIds = [this.options.modelCatalog.executorId];
-		this.#savedExecutorIds = [];
-		this.#savedProfile = '';
-		this.#savedProxy = this.proxy;
+		this.#resetProfileIdentity();
 		this.templateId = template.id;
 		this.label = template.label;
 		this.baseUrl = template.baseUrl;
