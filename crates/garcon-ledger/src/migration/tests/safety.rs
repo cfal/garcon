@@ -23,6 +23,7 @@ use crate::{
         files::ChatFiles,
         verifier::{IndependentVerifier, MigrationVerifier},
     },
+    store::LegacyUpgradeRefusal,
 };
 
 type GateAction = Rc<dyn Fn(&str, CustodyPhase, usize)>;
@@ -1171,9 +1172,12 @@ async fn verification_rechecks_the_source_before_halting_or_skipping() {
                 let _pin = store.ensure_open_pinned(&key).await.unwrap();
                 appended(&store, "moving", 1);
             } else {
-                let error = migration.ensure_migrated("moving").await.unwrap_err();
-                let domain = garcon_base::domain_error::as_domain_error(error.as_ref()).unwrap();
-                assert_eq!((domain.status, domain.retryable), (422, false));
+                assert_eq!(
+                    migration.ensure_migrated("moving").await,
+                    Err(LegacyUpgradeRefusal::Permanent {
+                        chat_id: "moving".into()
+                    })
+                );
                 assert_eq!(verifier.attempts.load(Ordering::Acquire), 1);
                 assert_eq!(migration.progress().failed, 1);
                 assert_eq!(legacy_rows(&path).len(), before);

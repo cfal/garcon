@@ -8,16 +8,13 @@ use crate::{
     contracts::{LedgerNoticeDetail, LedgerRowData, LedgerRowDraft, transcript_view_id},
     directories::LEGACY_LEDGER_FILENAME,
     errors::LedgerError,
-    sqlite_operations::LedgerResult,
     store::{
-        LedgerKey, LegacyLedgerUpgrade, TranscriptLedgerStore, TranscriptLedgerStoreOptions,
-        WritablePinError,
+        LedgerKey, LegacyLedgerUpgrade, LegacyUpgradeRefusal, TranscriptLedgerStore,
+        TranscriptLedgerStoreOptions, WritablePinError,
     },
 };
 
-use super::legacy_fixture::{
-    LEGACY_AT, assert_legacy_ledger_unavailable, probe_pin, write_legacy_ledger,
-};
+use super::legacy_fixture::{LEGACY_AT, probe_pin, write_legacy_ledger};
 
 const CHAT: &str = "legacy-chat";
 const VIEW: &str = "legacy-view";
@@ -280,7 +277,13 @@ async fn a_handoff_refuses_a_legacy_ledger_before_checkpointing_it() {
                 else {
                     panic!("a legacy ledger without an upgrade must refuse a writable probe");
                 };
-                assert_legacy_ledger_unavailable(refused.as_ref());
+                assert_eq!(
+                    refused,
+                    LegacyUpgradeRefusal::Permanent {
+                        chat_id: CHAT.into()
+                    },
+                    "wal {wal}"
+                );
                 let pin = probe_pin(&store, CHAT).await;
                 let watermark = store.high_watermark(CHAT).unwrap();
                 drop(pin);
@@ -321,7 +324,7 @@ impl LegacyLedgerUpgrade for LeaveLegacy {
         &'a self,
         _store: &'a Rc<TranscriptLedgerStore>,
         _key: &'a LedgerKey,
-    ) -> LocalBoxFuture<'a, LedgerResult<()>> {
+    ) -> LocalBoxFuture<'a, Result<(), LegacyUpgradeRefusal>> {
         Box::pin(async { Ok(()) })
     }
 }
@@ -343,7 +346,12 @@ async fn an_upgrade_that_leaves_a_legacy_ledger_refuses_the_writable_probe() {
             else {
                 panic!("a ledger its upgrade left legacy must refuse a writable probe");
             };
-            assert_legacy_ledger_unavailable(refused.as_ref());
+            assert_eq!(
+                refused,
+                LegacyUpgradeRefusal::Permanent {
+                    chat_id: CHAT.into()
+                }
+            );
             assert!(path.is_file());
             store.close_for_test().await.unwrap();
         })
