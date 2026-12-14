@@ -74,6 +74,9 @@ fn base(method: GitMethod) -> Value {
             json!({"worktreePath":"../wt", "branch":"feature", "baseRef":"main", "detach":false})
         }
         RemoveWorktree => json!({"worktreePath":"../wt", "force":true}),
+        GetCommitSnapshot => {
+            json!({"commit":"HEAD","parent":"HEAD~1","context":5,"bodyCandidateCount":8})
+        }
         GetHistoryCommits => json!({"ref":"main","limit":50,"offset":0}),
         GetReviewDocumentFileBodies => json!({
             "document":{"executorId":"local", "instanceId":"instance", "documentId":"document"},
@@ -198,7 +201,7 @@ fn generated(method: GitMethod) -> Vec<Value> {
 #[test]
 fn every_typed_method_reads_its_fully_populated_body() {
     let methods = typed_methods();
-    assert_eq!(methods.len(), 24);
+    assert_eq!(methods.len(), 25);
     for method in methods {
         let (executor, call) = typed(method, &base(method)).unwrap();
         assert_eq!(executor, "local");
@@ -422,7 +425,19 @@ fn git_body_keys_precede_target_validation_which_precedes_field_deserialization(
     }
 }
 
-fn normalize_history(request: &mut Value) -> Option<()> {
+fn normalize_history(method: GitMethod, request: &mut Value) -> Option<()> {
+    if method == GitMethod::GetCommitSnapshot {
+        if request["commit"].as_str().is_none_or(str::is_empty) {
+            return None;
+        }
+        if request["parent"].as_str().is_none_or(str::is_empty) {
+            request["parent"] = Value::Null;
+        }
+        request["context"] = json!(number_in_range(&request["context"], 5, 0, 50)?);
+        request["bodyCandidateCount"] =
+            json!(number_in_range(&request["bodyCandidateCount"], 8, 1, 24)?);
+        return Some(());
+    }
     let limit = number_in_range(&request["limit"], 50, 1, 200)?;
     let offset = number_in_range(&request["offset"], 0, 0, 100_000)?;
     if request["ref"].as_str().is_none_or(str::is_empty) {
@@ -455,8 +470,11 @@ fn worker_view(method: GitMethod, body: &Value) -> Option<Value> {
         }
     }
     let mut mapped = Value::Object(mapped);
-    if method == GitMethod::GetHistoryCommits {
-        normalize_history(&mut mapped)?;
+    if matches!(
+        method,
+        GitMethod::GetHistoryCommits | GitMethod::GetCommitSnapshot
+    ) {
+        normalize_history(method, &mut mapped)?;
     }
     Some(mapped)
 }
@@ -608,9 +626,13 @@ fn typed_git_bodies_match_the_recorded_worker_corpus_under_http_normalization() 
         let body = recorded_http_body(worker);
         let actual = typed(method, &body);
         let mut accepted = expected["$"] == "undefined" || empty_base_ref;
-        if method == GitMethod::GetHistoryCommits && allowed_fields(method, &body, &[]).is_ok() {
+        if matches!(
+            method,
+            GitMethod::GetHistoryCommits | GitMethod::GetCommitSnapshot
+        ) && allowed_fields(method, &body, &[]).is_ok()
+        {
             if body["project"].as_str().is_none_or(str::is_empty)
-                || normalize_history(&mut normalized).is_none()
+                || normalize_history(method, &mut normalized).is_none()
             {
                 assert_eq!(
                     refusal(actual.unwrap_err()),
@@ -636,10 +658,10 @@ fn typed_git_bodies_match_the_recorded_worker_corpus_under_http_normalization() 
     }
     assert_eq!(
         (worker_accepted, worker_refused, normalized_acceptance),
-        (147, 683, 9)
+        (165, 728, 18)
     );
     println!(
-        "830 Git corpus rows: {worker_accepted} worker accepts, {worker_refused} worker refusals; {normalized_acceptance} edge normalization acceptance, {edge_validation} HTTP validation refusals"
+        "893 Git corpus rows: {worker_accepted} worker accepts, {worker_refused} worker refusals; {normalized_acceptance} edge normalization acceptance, {edge_validation} HTTP validation refusals"
     );
 }
 
@@ -727,6 +749,77 @@ async fn send(
     let reply = garcon_js::json::from_slice(reply).unwrap();
     let calls = calls.borrow().clone();
     (response.status(), reply, calls)
+}
+
+#[tokio::test]
+async fn commit_snapshot_preserves_explicit_null_parent_and_normalized_limits() {
+    for (mut body, parent, context, candidates) in [
+        (json!({}), Value::Null, 5, 8),
+        (
+            json!({"parent":null,"context":null,"bodyCandidateCount":null}),
+            Value::Null,
+            5,
+            8,
+        ),
+        (
+            json!({"parent":"","context":[],"bodyCandidateCount":true}),
+            Value::Null,
+            0,
+            1,
+        ),
+        (json!({"parent":7}), Value::Null, 5, 8),
+        (
+            json!({"parent":"HEAD~1","context":"50","bodyCandidateCount":[24]}),
+            json!("HEAD~1"),
+            50,
+            24,
+        ),
+    ] {
+        body["project"] = json!("/repo");
+        body["executorId"] = json!(REMOTE);
+        body["commit"] = json!("HEAD");
+        let (status, _, calls) = send("history/commit/snapshot", "", body).await;
+        assert_eq!(status, StatusCode::OK);
+        let [(executor, GitRequests::GetCommitSnapshot(options))] = calls.as_slice() else {
+            panic!("unexpected dispatch: {calls:?}");
+        };
+        assert_eq!(executor, REMOTE);
+        assert_eq!(
+            serde_json::to_value(options).unwrap(),
+            json!({
+                "projectPath":"/repo","commit":"HEAD","parent":parent,"context":context,"bodyCandidateCount":candidates
+            })
+        );
+    }
+}
+
+#[tokio::test]
+async fn commit_snapshot_refuses_missing_commit_before_invalid_counts() {
+    let invalid = "Invalid commit snapshot parameters.";
+    for (body, message) in [
+        (
+            json!({"project":"/repo","commit":"","context":51}),
+            "Missing required parameters: project and commit.",
+        ),
+        (
+            json!({"project":"/repo","commit":"HEAD","context":51}),
+            invalid,
+        ),
+        (
+            json!({"project":"/repo","commit":"HEAD","bodyCandidateCount":0}),
+            invalid,
+        ),
+        (
+            json!({"project":"/repo","commit":"HEAD","bodyCandidateCount":25}),
+            invalid,
+        ),
+    ] {
+        let (status, reply, calls) = send("history/commit/snapshot", "", body).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        assert_eq!(reply["errorCode"], "VALIDATION_FAILED");
+        assert_eq!(reply["error"], message);
+        assert!(calls.is_empty());
+    }
 }
 
 #[tokio::test]
