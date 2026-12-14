@@ -240,7 +240,7 @@ for (const executionBackend of remoteBackendsForTrace()) {
         ['close', tabId],
         ['navigate', tabId, 'http://127.0.0.1:9/'],
         ['release', tabId],
-        ['dialog', tabId, 'dismiss'],
+        ['dialog', tabId, 'dismiss', '--dialog-id', 'synthetic-dialog'],
         ['snapshot', tabId],
       ]) {
         const args = ['browser', ...command, '--executor', executorId, '--json'];
@@ -251,7 +251,9 @@ for (const executionBackend of remoteBackendsForTrace()) {
       expect(replies.get('tabs')).toMatchObject({ exitCode: 0, stderr: '' });
       expect(JSON.parse(replies.get('tabs')!.stdout)).toMatchObject({ tabs: [] });
       expect(replies.get('open')).toMatchObject({ exitCode: 3, stdout: '' });
-      expect(replies.get('open')!.stderr).toContain('GARCON_BROWSER_EXECUTABLE');
+      const openError = replies.get('open')!.stderr;
+      expect(openError).toContain('HTTP 503, BROWSER_UNAVAILABLE');
+      expect(openError).not.toContain('missing-browser');
       for (const command of ['navigate', 'release', 'dialog', 'snapshot']) {
         expect(replies.get(command), command).toMatchObject({ exitCode: 3, stdout: '' });
       }
