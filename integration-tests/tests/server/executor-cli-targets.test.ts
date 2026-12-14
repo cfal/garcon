@@ -254,6 +254,7 @@ for (const executionBackend of remoteBackendsForTrace()) {
       const openError = replies.get('open')!.stderr;
       expect(openError).toContain('HTTP 503, BROWSER_UNAVAILABLE');
       expect(openError).not.toContain('missing-browser');
+      expect(replies.get('dialog')!.stderr).toContain('HTTP 404, BROWSER_TAB_NOT_FOUND');
       for (const command of ['navigate', 'release', 'dialog', 'snapshot']) {
         expect(replies.get(command), command).toMatchObject({ exitCode: 3, stdout: '' });
       }
