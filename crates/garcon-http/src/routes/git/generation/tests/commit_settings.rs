@@ -4,7 +4,7 @@ use garcon_base::reference_retention::ReferenceLease;
 use garcon_contract::agents::AgentId;
 use garcon_contract::api_providers::ApiProtocol;
 use garcon_interface::errors::{
-    AgentDeliveryOutcome, executor_disconnect::ExecutorSessionLostError,
+    AgentDeliveryOutcome, AgentIntegrationError, executor_disconnect::ExecutorSessionLostError,
 };
 use garcon_stores::api_providers::{
     endpoint_resolver::{ModelSelectionError, ModelSelectionErrorCode, ModelSelectionInput},

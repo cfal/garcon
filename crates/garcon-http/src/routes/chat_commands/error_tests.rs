@@ -146,7 +146,7 @@ fn command_failures_keep_their_validation_and_agent_rows() {
 
 #[test]
 fn settings_failures_keep_their_two_422_replies_and_fall_back_to_command_errors() {
-    let cases: [Case; 3] = [
+    let cases: [Case; 4] = [
         (
             || {
                 Box::new(ModelSelectionError::new(
@@ -172,6 +172,19 @@ fn settings_failures_keep_their_two_422_replies_and_fall_back_to_command_errors(
             "INVALID_SETTINGS",
             "Synthetic invalid settings",
             true,
+        ),
+        (
+            || {
+                Box::new(AgentCallError::with_code(
+                    AgentDeliveryOutcome::NotDispatched,
+                    "Synthetic executor invalid settings",
+                    AgentIntegrationErrorCode::INVALID_SETTINGS,
+                ))
+            },
+            StatusCode::SERVICE_UNAVAILABLE,
+            "INVALID_SETTINGS",
+            "Synthetic executor invalid settings",
+            false,
         ),
         (
             || {
