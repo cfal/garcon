@@ -20,13 +20,13 @@ use http::{Method, StatusCode};
 use serde::Serialize;
 use serde_json::Value;
 use tokio_util::{sync::CancellationToken, task::TaskTracker};
-use url::Url;
 
 use crate::{
     compose_routes::RouteMap,
     http_route_types::{Route, RouteResult, own_detached_route},
-    json_route::{json_response, read_json_body},
+    json_route::json_response,
     route_error::RouteError,
+    route_request::RouteRequest,
 };
 
 use super::executor_target::query_value;
@@ -49,8 +49,9 @@ enum OrderGroup {
 impl ChatOrderRoutes {
     pub fn routes(self: Rc<Self>) -> RouteMap<Route> {
         let toggle = |group| {
-            json_order_route(self.clone(), move |routes, body, url| async move {
-                routes.toggle(group, &body, &url).await
+            json_order_route(self.clone(), move |routes, body, request| {
+                let query_chat_id = query_chat_id(request);
+                async move { routes.toggle(group, &body, query_chat_id).await }
             })
         };
         let set = |group| {
@@ -99,17 +100,18 @@ impl ChatOrderRoutes {
         ])
     }
 
-    async fn toggle(self: Rc<Self>, group: OrderGroup, body: &Value, url: &Url) -> RouteResult {
+    async fn toggle(
+        self: Rc<Self>,
+        group: OrderGroup,
+        body: &Value,
+        query_chat_id: Option<String>,
+    ) -> RouteResult {
         let chat_id = body["chatId"]
             .as_str()
             .map(garcon_js::trim)
             .filter(|id| !id.is_empty())
             .map(str::to_owned)
-            .or_else(|| {
-                query_value(url, "chatId")
-                    .map(|id| garcon_js::trim(&id).to_owned())
-                    .filter(|id| !id.is_empty())
-            });
+            .or(query_chat_id);
         let Some(chat_id) = chat_id else {
             return validation("chatId is required").into_response();
         };
@@ -274,20 +276,27 @@ fn refused(failure: FailedChatReorder) -> RouteResult {
     )?)
 }
 
+fn query_chat_id(request: &RouteRequest) -> Option<String> {
+    query_value(request, "chatId")
+        .map(|id| garcon_js::trim(&id).to_owned())
+        .filter(|id| !id.is_empty())
+}
+
 fn json_order_route<F>(
     routes: Rc<ChatOrderRoutes>,
-    handler: impl Fn(Rc<ChatOrderRoutes>, Value, Url) -> F + Copy + 'static,
+    handler: impl Fn(Rc<ChatOrderRoutes>, Value, &RouteRequest) -> F + Copy + 'static,
 ) -> Route
 where
     F: Future<Output = RouteResult> + 'static,
 {
-    Route::new(Default::default(), move |request, url, context| {
+    Route::shared(Default::default(), move |mut request, context| {
         let routes = routes.clone();
         async move {
-            let body = read_json_body(request).await?;
+            let body = request.read_json_body().await?;
+            let work = handler(routes, body, &request);
             context
                 .workspace_write(async move {
-                    match handler(routes, body, url).await {
+                    match work.await {
                         Ok(reply) => Ok(reply),
                         Err(error) => RouteError::reported(error).into_response(),
                     }
