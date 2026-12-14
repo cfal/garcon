@@ -14,7 +14,7 @@ use crate::{
     errors::LedgerError,
     ledger_v4::queries::TICKET_OUTCOME_LOOKUP_SQL,
     sqlite_operations::LedgerResult,
-    store::{StageViewInput, TranscriptLedgerStore, TranscriptReadSignal},
+    store::{LedgerAdmissionError, StageViewInput, TranscriptLedgerStore, TranscriptReadSignal},
     view_reader::{
         TranscriptHistoryUnavailableError, TranscriptViewAdoption, TranscriptViewReader,
     },
@@ -26,8 +26,11 @@ use garcon_base::{
     http_error::json_error_from_unknown,
 };
 use garcon_contract::{
-    chat_view::ChatHistoryState, error_codes::ErrorCode,
-    ticket_source_navigation::TicketSourceResolution, tickets::TicketSource,
+    chat_view::ChatHistoryState,
+    error_codes::ErrorCode,
+    ticket_source_navigation::TicketSourceResolution,
+    tickets::TicketSource,
+    transcript_anchor_page::{TranscriptAnchorDirection, TranscriptAnchorRequest},
 };
 use garcon_js::Number;
 use rusqlite::Connection;
@@ -279,14 +282,11 @@ async fn anchor_rejects_either_a_cursor_or_watermark_ahead_of_the_view() {
             let _pin =
                 initialize(&store, CHAT_ID, VIEW, &[notice("first"), notice("second")]).await;
             let reader = reader(&store);
-            let request = |cursor, watermark| {
-                let mut request = anchor_request();
-                request["transcriptViewId"] = json!(VIEW);
-                request["cursorOrdinal"] = json!(cursor);
-                if let Some(watermark) = watermark {
-                    request["watermarkOrdinal"] = json!(watermark);
-                }
-                request
+            let request = |cursor, watermark| TranscriptAnchorRequest {
+                transcript_view_id: Some(VIEW.into()),
+                cursor_ordinal: Some(cursor),
+                watermark_ordinal: watermark,
+                ..anchor_request()
             };
             for input in [request(4, None), request(1, Some(3))] {
                 let error = reader.anchor_page(&input, None).await.unwrap_err();
@@ -386,8 +386,16 @@ async fn native_read(root: &Path) -> String {
     .unwrap()
 }
 
-fn anchor_request() -> serde_json::Value {
-    json!({ "chatId": CHAT_ID, "direction": "backward", "anchorsRemaining": 1 })
+fn anchor_request() -> TranscriptAnchorRequest {
+    TranscriptAnchorRequest {
+        chat_id: CHAT_ID.into(),
+        direction: TranscriptAnchorDirection::Backward,
+        anchors_remaining: 1,
+        transcript_view_id: None,
+        cursor_ordinal: None,
+        watermark_ordinal: None,
+        purpose: None,
+    }
 }
 
 #[tokio::test]
@@ -483,6 +491,65 @@ async fn tlv5_l11_01_view_reader_unit_01_presents_fenced_reads_as_non_retryable_
 }
 
 #[tokio::test]
+async fn the_probe_forward_presents_a_fenced_ledger_as_non_retryable_degraded_history() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let store = store(root.path());
+            let _pin = initialize(&store, CHAT_ID, VIEW, &[notice("synthetic")]).await;
+            let reader = reader(&store);
+            let db = Connection::open(root.path().join(CHAT_ID).join("ledger-v4.sqlite")).unwrap();
+            db.execute("UPDATE transcript_rows SET payload_json = '{}'", [])
+                .unwrap();
+            reader
+                .page(CHAT_ID, Number(1.0), None, Some(VIEW), None)
+                .await
+                .unwrap_err();
+            let key = reader.capture_chat_key(CHAT_ID).unwrap();
+            let Err(error) = reader.probe_existing_pinned(&key).await else {
+                panic!("a fenced ledger must not be pinned");
+            };
+            let error = error
+                .downcast::<TranscriptHistoryUnavailableError>()
+                .unwrap();
+            assert_eq!(error.domain_error().code, ErrorCode::TRANSCRIPT_UNAVAILABLE);
+            assert!(!error.domain_error().retryable);
+            assert!(matches!(
+                error.source().and_then(|source| source.downcast_ref()),
+                Some(LedgerError::Fenced { .. })
+            ));
+            assert_eq!(
+                error.history_state,
+                ChatHistoryState::Degraded {
+                    error_code: "LEDGER_FENCED".into(),
+                    retryable: false,
+                    message: None,
+                }
+            );
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn the_probe_forward_passes_a_retired_ledger_through_without_degraded_history() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let store = store(root.path());
+            drop(initialize(&store, CHAT_ID, VIEW, &[notice("synthetic")]).await);
+            let reader = reader(&store);
+            let key = reader.capture_chat_key(CHAT_ID).unwrap();
+            store.delete_chat_for_test(CHAT_ID).await.unwrap();
+            let Err(error) = reader.probe_existing_pinned(&key).await else {
+                panic!("a retired ledger must not be pinned");
+            };
+            assert!(!error.is::<TranscriptHistoryUnavailableError>(), "{error}");
+            assert_eq!(error.downcast_ref(), Some(&LedgerAdmissionError::Retired));
+        })
+        .await;
+}
+
+#[tokio::test]
 async fn rejects_excess_captures_before_adoption_and_releases_admission_when_a_consumer_drops() {
     tokio::task::LocalSet::new()
         .run_until(async {
@@ -521,18 +588,13 @@ async fn rejects_excess_captures_before_adoption_and_releases_admission_when_a_c
 }
 
 #[tokio::test]
-async fn anchor_validation_and_shutdown_do_not_adopt_a_view() {
+async fn anchor_shutdown_and_cancellation_do_not_adopt_a_view() {
     tokio::task::LocalSet::new()
         .run_until(async {
             let root = tempfile::tempdir().unwrap();
             let store = store(root.path());
             let reader = reader(&store);
             reader.close();
-            let error = reader.anchor_page(&json!({}), None).await.unwrap_err();
-            assert_eq!(
-                as_domain_error(error.as_ref()).unwrap().code,
-                ErrorCode::VALIDATION_FAILED
-            );
             let error = reader
                 .anchor_page(&anchor_request(), None)
                 .await

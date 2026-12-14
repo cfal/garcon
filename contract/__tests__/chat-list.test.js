@@ -113,6 +113,23 @@ describe('chat list contract', () => {
     });
   });
 
+  it('reads the order group only as one of its four strings', () => {
+    for (const orderGroup of ['pinned', 'orphan', 'normal', 'archived']) {
+      const value = response();
+      Object.assign(value.sessions[0], {
+        orderGroup,
+        isPinned: orderGroup === 'pinned',
+        isArchived: orderGroup === 'archived',
+      });
+      expect(parseChatListResponse(value)).toEqual(value);
+    }
+    for (const orderGroup of [['normal'], [['pinned']], { toString: () => 'normal' }, 'Normal', null]) {
+      const value = response();
+      value.sessions[0].orderGroup = orderGroup;
+      expect(() => parseChatListResponse(value)).toThrow('sessions[0].orderGroup');
+    }
+  });
+
   it('rejects inconsistent totals, processing, membership, and selection', () => {
     expect(() => parseChatListResponse({ ...response(), total: 2 }))
       .toThrow('total does not match sessions');

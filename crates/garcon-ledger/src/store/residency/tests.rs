@@ -307,10 +307,10 @@ async fn delete_ticket_holds_absence_until_the_rename_and_never_retargets_waiter
         store.finish_delete(ticket, Ok(())).unwrap();
         let next = store.register_chat_key("target").unwrap();
         assert_ne!(key, next);
-        assert_eq!(
-            error(store.probe_existing_pinned(&key).await).downcast_ref(),
-            Some(&Admission::Retired)
-        );
+        assert!(matches!(
+            store.probe_existing_pinned(&key).await,
+            Err(PinAcquireError::Admission(Admission::Retired))
+        ));
         assert!(store.probe_existing_pinned(&next).await.unwrap().is_none());
     })
     .await;
@@ -322,17 +322,67 @@ async fn transient_probe_failure_is_not_absence_or_a_persistent_open_fence() {
         let key = store.register_chat_key("blocked").unwrap();
         let non_directory = root.join("blocked");
         std::fs::write(&non_directory, b"synthetic").unwrap();
-        let failure = error(store.probe_existing_pinned(&key).await);
-        assert_eq!(
-            failure.downcast_ref::<ProbeFailure>().unwrap().kind(),
-            std::io::ErrorKind::NotADirectory
-        );
+        assert!(matches!(
+            store.probe_existing_pinned(&key).await,
+            Err(PinAcquireError::ProbeFailed(failure))
+                if failure.kind() == std::io::ErrorKind::NotADirectory
+        ));
         assert_eq!(
             error(store.existing_current_view("blocked")).downcast_ref(),
             Some(&Admission::Unprobed)
         );
         std::fs::remove_file(non_directory).unwrap();
         assert!(store.probe_existing_pinned(&key).await.unwrap().is_none());
+    })
+    .await;
+}
+
+#[test]
+fn a_sealed_admission_keeps_its_display_and_erased_identity() {
+    let sealed = PinAcquireError::Admission(Admission::Sealed);
+    assert_eq!(sealed.to_string(), "Transcript ledger store is closed");
+    let sealed: Box<dyn std::error::Error> = sealed.into();
+    assert_eq!(sealed.downcast_ref(), Some(&Admission::Sealed));
+}
+
+#[test]
+fn an_invalid_chat_id_keeps_its_display_and_erased_identity() {
+    let invalid = PinAcquireError::InvalidChatId;
+    assert_eq!(
+        invalid.to_string(),
+        "Chat ID is not a safe ledger directory name"
+    );
+    let invalid: Box<dyn std::error::Error> = invalid.into();
+    assert!(matches!(
+        invalid.downcast_ref(),
+        Some(LedgerOpenerError::InvalidChatId)
+    ));
+}
+
+#[tokio::test]
+async fn a_read_fence_outranks_an_open_fence_when_probing() {
+    managed(async |_, store| {
+        let key = store.register_chat_key("target").unwrap();
+        let pin = store.ensure_open_pinned(&key).await.unwrap();
+        error(store.read("target", |_| -> LedgerResult<()> {
+            Err("synthetic read failure".into())
+        }));
+        store.state.borrow_mut().connections.open_failures.insert(
+            "target".into(),
+            SharedLedgerFailure::new("synthetic open failure".into()),
+        );
+        let Err(PinAcquireError::Fenced { cause, .. }) = store.probe_existing_pinned(&key).await
+        else {
+            panic!("a fenced ledger must not be pinned");
+        };
+        assert_eq!(cause.to_string(), "synthetic read failure");
+        store
+            .state
+            .borrow_mut()
+            .connections
+            .open_failures
+            .shift_remove("target");
+        drop(pin);
     })
     .await;
 }

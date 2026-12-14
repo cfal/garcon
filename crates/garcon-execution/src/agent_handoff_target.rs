@@ -40,6 +40,11 @@ pub(crate) type InspectHandoffProject =
         ExecutorCallOptions,
     ) -> LocalBoxFuture<'static, ExecutionOperationResult<ProjectResolution>>;
 
+pub(crate) enum HandoffKind {
+    Switch,
+    FreshSession,
+}
+
 pub struct AgentHandoffTargetResolver {
     pub(crate) integrations: Rc<AgentDirectory>,
     inspect_project: Rc<InspectHandoffProject>,
@@ -74,6 +79,14 @@ impl AgentHandoffTargetResolver {
         &self,
         input: ResolveHandoffTarget<'_>,
     ) -> ExecutionOperationResult<ResolvedAgentHandoffTarget> {
+        self.resolve_selection(input, HandoffKind::Switch).await
+    }
+
+    pub(crate) async fn resolve_selection(
+        &self,
+        input: ResolveHandoffTarget<'_>,
+        kind: HandoffKind,
+    ) -> ExecutionOperationResult<ResolvedAgentHandoffTarget> {
         if input.handoff.expected_agent_ownership_epoch != input.chat.agent_ownership_epoch {
             return Err(domain(
                 ErrorCode::STALE_CHAT_OWNERSHIP,
@@ -81,6 +94,7 @@ impl AgentHandoffTargetResolver {
                 409,
             ));
         }
+        let fresh = matches!(kind, HandoffKind::FreshSession);
         let requested = &input.handoff.target;
         let executor_id = effective_executor_id(
             requested
@@ -88,7 +102,8 @@ impl AgentHandoffTargetResolver {
                 .as_deref()
                 .or(input.chat.executor_id.as_deref()),
         );
-        if requested.agent_id == input.chat.agent_id
+        if !fresh
+            && requested.agent_id == input.chat.agent_id
             && executor_id == effective_executor_id(input.chat.executor_id.as_deref())
         {
             return Err(domain(
@@ -232,6 +247,20 @@ impl AgentHandoffTargetResolver {
                     Some(read()),
                 )
                 .await?;
+        }
+        if fresh {
+            return Ok(ResolvedAgentHandoffTarget {
+                executor_id: input.chat.executor_id.clone(),
+                project_path: requested.project_path.clone(),
+                agent_id: requested.agent_id.clone(),
+                model: requested.model.clone(),
+                api_provider_id: requested.api_provider_id.as_option().cloned(),
+                model_endpoint_id: requested.model_endpoint_id.as_option().cloned(),
+                model_protocol: requested.model_protocol.as_option().copied(),
+                permission_mode,
+                thinking_mode,
+                agent_settings: requested.agent_settings.clone().unwrap_or(agent_settings),
+            });
         }
         Ok(ResolvedAgentHandoffTarget {
             executor_id: OptionalNullable::some(executor_id),

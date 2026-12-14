@@ -58,6 +58,68 @@ async fn a_matching_duplicate_open_closes_stale_writer_without_stranding_the_slo
 }
 
 #[tokio::test]
+async fn a_probe_whose_stale_duplicate_open_loses_its_close_is_fenced() {
+    let root = tempfile::tempdir().unwrap();
+    LocalSet::new()
+        .run_until(async {
+            let store = Rc::new(
+                TranscriptLedgerStore::new_managed(
+                    root.path().to_str().unwrap(),
+                    Default::default(),
+                )
+                .unwrap(),
+            );
+            let key = store.register_chat_key("target").unwrap();
+            let pin = store.ensure_open_pinned(&key).await.unwrap();
+            store
+                .initialize_current_view(
+                    "target",
+                    InitializeViewInput {
+                        view_id: None,
+                        content_start_ordinal: 1,
+                        rows: &[],
+                    },
+                )
+                .unwrap();
+            drop(pin);
+            let (writer, pins) = {
+                let mut state = store.state.borrow_mut();
+                let writer = state.connections.entries.shift_remove("target").unwrap();
+                let pins = state
+                    .connections
+                    .residency
+                    .slot_mut(&key)
+                    .unwrap()
+                    .pins
+                    .take()
+                    .unwrap();
+                (writer, pins)
+            };
+            let _lost_close = garcon_base::panic_containment::test_fault::panic(
+                crate::fault_points::CLOSE,
+                &root.path().join("target"),
+            );
+            let mut probe = Box::pin(store.probe_existing_pinned(&key));
+            assert!(poll!(probe.as_mut()).is_pending());
+            let stale = open_flight(&store, &key);
+            {
+                let mut state = store.state.borrow_mut();
+                state.connections.entries.insert("target".into(), writer);
+                state.connections.residency.slot_mut(&key).unwrap().pins = Some(pins);
+            }
+            assert!(matches!(
+                stale.settled().await,
+                FlightResult::StaleCloseFailed(_)
+            ));
+            let Err(PinAcquireError::Fenced { chat_id, .. }) = probe.await else {
+                panic!("a probe whose stale open lost its close must be fenced");
+            };
+            assert_eq!(chat_id, "target");
+        })
+        .await;
+}
+
+#[tokio::test]
 async fn an_abandoned_open_waits_for_close_and_reopens_the_same_incarnation() {
     managed(async |root, store| {
         let key = store.register_chat_key("target").unwrap();
@@ -118,7 +180,10 @@ async fn a_settled_probe_failure_waits_for_reset_instead_of_leaking_busy() {
             "settled probe failure does not escape through reset"
         );
         store.finish_ledger_drain(reset, Ok(())).unwrap();
-        assert_eq!(error(probe.await).downcast_ref(), Some(&Admission::Retired));
+        assert!(matches!(
+            probe.await,
+            Err(PinAcquireError::Admission(Admission::Retired))
+        ));
     })
     .await;
 }

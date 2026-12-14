@@ -5,7 +5,7 @@ use garcon_contract::chat_types::{
 };
 use garcon_contract::command_output::CommandOutputContext;
 use garcon_contract::{
-    chat_snapshot, chat_view, command_output_projection, transcript_anchor_page,
+    chat_snapshot, chat_view, command_output_projection, strict_json, transcript_anchor_page,
     transcript_entry_categories,
 };
 use garcon_js::Number;
@@ -121,7 +121,7 @@ fn anchor_pages_accept_wide_public_and_hidden_intervals() {
         .collect();
 
     for direction in ["backward", "forward"] {
-        let request = parse_transcript_anchor_request(&json!({
+        let request: TranscriptAnchorRequest = strict_json::decode(&json!({
             "chatId": "synthetic-chat", "direction": direction, "anchorsRemaining": 1,
         }))
         .unwrap();
@@ -240,9 +240,6 @@ fn transcript_page_cases_match() {
             "parseChatSnapshotResponse" => chat_snapshot::parse_chat_snapshot_response(&first)
                 .map(wire)
                 .map_err(|error| CaseError::new(error.name(), error.to_string())),
-            "parseTranscriptAnchorRequest" => parse_transcript_anchor_request(&first)
-                .map(to_value)
-                .map_err(|error| CaseError::new("Error", error.to_string())),
             "parseTranscriptAnchorResponse" | "anchorWindow" | "anchorContinuation" => {
                 let request = typed(function, &first)?;
                 let value = unknown(function, args.get(1))?;

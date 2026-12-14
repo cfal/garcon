@@ -25,7 +25,7 @@ import {
   requiredAgentSettings,
   optionalAgentSettings,
 } from './chat-execution-command-parsing.js';
-export { parseAgentHandoffCommandRequest } from './chat-execution-command-parsing.js';
+export { parseAgentHandoffCommandRequest, parseNativeSessionStatus } from './chat-execution-command-parsing.js';
 import { parseHandoffForkConsent } from './chat-fork-command-parsing.js';
 import { normalizeAskUserQuestionDecisionResponse } from './ask-user-question-response.js';
 import type { AsyncQuestionReply } from './async-user-questions.js';
@@ -264,6 +264,23 @@ export interface AgentHandoffTarget {
 export interface AgentHandoffRequest {
   target: AgentHandoffTarget;
   expectedAgentOwnershipEpoch: string;
+}
+
+export interface NativeSessionBinding {
+  agentOwnershipEpoch: string;
+  transcriptViewId: string;
+  sessionOrdinal: number;
+}
+
+export interface NativeSessionStatus {
+  binding: NativeSessionBinding | null;
+  availability: 'present' | 'missing' | 'unknown';
+}
+
+export interface FreshSessionRequest {
+  chatId: string;
+  clientRequestId: string;
+  binding: NativeSessionBinding;
 }
 
 export interface AgentHandoffCommandRequest {

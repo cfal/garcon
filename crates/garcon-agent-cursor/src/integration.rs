@@ -199,6 +199,7 @@ impl CursorAgentIntegration {
             endpoints: None,
             single_query: Some(Rc::new(SingleQuery(config))),
             native_history_import: Some(Rc::new(history)),
+            native_availability: None,
             native_activity: None,
             native_sessions: Some(evidence),
             configuration_validation: None,

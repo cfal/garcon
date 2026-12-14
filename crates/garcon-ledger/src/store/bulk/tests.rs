@@ -592,11 +592,12 @@ async fn staging_and_seed_commit_failures_preserve_visibility_with_or_without_a_
                     );
                     drop(db);
                     if fail_rollback {
-                        let fenced = store
+                        let fenced: Box<dyn std::error::Error> = store
                             .probe_existing_pinned(&key)
                             .await
                             .err()
-                            .unwrap_or_else(|| panic!("{case}: reads must be fenced"));
+                            .unwrap_or_else(|| panic!("{case}: reads must be fenced"))
+                            .into();
                         assert_eq!(
                             safe_fence_diagnostic(fenced.as_ref()).cause_code,
                             "SQLITE_AUTH",

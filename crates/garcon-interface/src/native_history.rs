@@ -90,3 +90,19 @@ pub trait AgentNativeActivityProbe {
         signal: CancellationToken,
     ) -> ExecutorResult<AgentNativeActivityResult>;
 }
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum NativeSessionAvailability {
+    Present,
+    Missing,
+    Unknown,
+}
+
+#[async_trait(?Send)]
+pub trait NativeSessionProbe {
+    async fn availability(
+        &self,
+        request: AgentHistoryImportRequest,
+    ) -> ExecutorResult<NativeSessionAvailability>;
+}

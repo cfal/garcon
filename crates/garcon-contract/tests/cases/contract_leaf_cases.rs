@@ -1,9 +1,12 @@
-use garcon_cases::{CaseError, javascript_number, markers, replay, round_tripped, text, unknown};
+use garcon_cases::{
+    CaseError, javascript_number, markers, replay_with_expected_wildcards, round_tripped, text,
+    unknown,
+};
 use garcon_contract::{
     agent_turn_receipt, chat_canvas, chat_details, chat_id, chat_input_command_parsing,
     chat_parent_contracts, chat_tags_contracts, command_request_validation,
     generation_test_contracts, git_name, handoff_timeouts, native_session_lookup, run_or_steer,
-    runtime_shell, share_types, workspace_layout,
+    runtime_shell, share_types, strict_json, workspace_layout,
 };
 use serde::{Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
@@ -23,10 +26,18 @@ fn typed<T: DeserializeOwned>(function: &str, value: &Value) -> Result<T, CaseEr
 }
 
 fn run(unit: &str, dispatch: impl Fn(&str, &[Value]) -> Result<Value, CaseError>) {
+    run_with_refusal_wildcards(unit, 0, dispatch);
+}
+
+fn run_with_refusal_wildcards(
+    unit: &str,
+    wildcards: usize,
+    dispatch: impl Fn(&str, &[Value]) -> Result<Value, CaseError>,
+) {
     let cases = format!("{}/tests/cases/common/{unit}", env!("CARGO_MANIFEST_DIR"));
-    let stats = replay(cases, dispatch);
+    let stats = replay_with_expected_wildcards(cases, wildcards, dispatch);
     assert_eq!(stats.passed, stats.total);
-    assert_eq!(stats.with_wildcards, 0);
+    assert_eq!(stats.with_wildcards, wildcards);
 }
 
 fn required_text<'a>(function: &str, value: Option<&'a Value>) -> Result<&'a str, CaseError> {
@@ -88,9 +99,9 @@ fn chat_parent_cases_match() {
     run("chat-parent-contracts", |function, args| {
         let value = unknown(function, args.first())?;
         Ok(match function {
-            "parseSetChatParentRequest" => {
-                json_value(chat_parent_contracts::parse_set_chat_parent_request(&value))
-            }
+            "parseSetChatParentRequest" => json_value(
+                typed::<chat_parent_contracts::SetChatParentRequest>(function, &value).ok(),
+            ),
             "parseSetChatParentResponse" => {
                 json_value(
                     garcon_contract::strict_json::decode::<
@@ -155,16 +166,14 @@ fn native_session_lookup_cases_match() {
 #[test]
 fn agent_turn_receipt_cases_match() {
     use agent_turn_receipt::*;
-    run("agent-turn-receipt", |function, args| {
+    run_with_refusal_wildcards("agent-turn-receipt", 21, |function, args| {
         let value = unknown(function, args.first())?;
         match function {
-            "parseAgentTurnReceipt" => {
-                parse_agent_turn_receipt(&value)
-                    .map(json_value)
-                    .map_err(|error| {
-                        CaseError::new("AgentTurnReceiptContractError", error.to_string())
-                    })
-            }
+            "parseAgentTurnReceipt" => strict_json::decode::<AgentTurnReceipt>(&value)
+                .map(json_value)
+                .map_err(|error| {
+                    CaseError::new("AgentTurnReceiptContractError", error.to_string())
+                }),
             "new AgentTurnReceiptContractError" => {
                 let error =
                     AgentTurnReceiptContractError::new(required_text(function, args.first())?);

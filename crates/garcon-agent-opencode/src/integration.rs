@@ -221,6 +221,7 @@ fn create_integration(host: AgentHost) -> AgentIntegration {
         endpoints: None,
         single_query: Some(Rc::new(SingleQuery(runtime.clone()))),
         native_history_import: Some(Rc::new(native_history_import)),
+        native_availability: None,
         native_activity: Some(Rc::new(OpenCodeNativeActivity {
             runtime,
             native_sessions,

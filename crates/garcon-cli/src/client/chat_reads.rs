@@ -1,5 +1,5 @@
 use garcon_contract::{
-    agent_turn_receipt::{AgentTurnReceipt, parse_agent_turn_receipt},
+    agent_turn_receipt::AgentTurnReceipt,
     chat_export_contracts::{
         TranscriptExportCategory, TranscriptExportFormat, TranscriptExportResponse,
     },
@@ -228,24 +228,19 @@ impl GarconClient {
             .append_pair("chatId", chat_id)
             .append_pair("turnId", turn_id)
             .finish();
-        let value = self
-            .request(
-                phase,
-                Method::GET,
-                &format!("/api/v1/chats/turn-receipt?{query}"),
-                None,
-                signal,
-                Some(REQUEST_TIMEOUT),
-            )
-            .await?;
-        Ok(parse_agent_turn_receipt(&value).map_err(|error| {
+        self.request_json(
             CliError::new(
                 phase,
                 "server returned an invalid turn receipt",
                 CliExitCode::ConnectionFailure,
-            )
-            .with_cause(error)
-        })?)
+            ),
+            Method::GET,
+            &format!("/api/v1/chats/turn-receipt?{query}"),
+            None,
+            signal,
+            Some(REQUEST_TIMEOUT),
+        )
+        .await
     }
 }
 

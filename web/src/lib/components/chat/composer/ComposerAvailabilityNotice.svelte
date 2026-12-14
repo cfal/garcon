@@ -23,7 +23,14 @@
 	data-composer-availability-notice={notice.kind}
 	data-project-availability-notice={notice.kind === 'project-unavailable' ? '' : undefined}
 >
-	{#if notice.kind === 'project-unavailable'}
+	{#if notice.kind === 'session-missing'}
+		<AvailabilityNotice
+			title={m.chat_session_missing()}
+			detail={m.chat_session_detail()}
+			onRetry={notice.retry}
+			action={notice.recover ? { label: m.chat_session_fresh(), onClick: notice.recover } : undefined}
+		/>
+	{:else if notice.kind === 'project-unavailable'}
 		<ProjectAvailabilityNotice
 			projectPath={notice.projectPath}
 			reason={notice.reason}

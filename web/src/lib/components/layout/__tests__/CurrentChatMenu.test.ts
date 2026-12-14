@@ -56,6 +56,16 @@ function props(onOpenUserMessageNavigator?: () => void) {
 }
 
 describe('CurrentChatMenu', () => {
+	it('offers explicit session recovery independently of native reload', async () => {
+		const onFreshSession = vi.fn();
+		render(CurrentChatMenu, {
+			...props(), canReload: false, onFreshSession, selectedChat: { ...chat(), status: 'running' },
+		});
+		await fireEvent.click(screen.getByRole('button', { name: m.sidebar_actions_settings() }));
+		await fireEvent.click(screen.getByRole('menuitem', { name: m.chat_session_fresh() }));
+		expect(onFreshSession).toHaveBeenCalledOnce();
+	});
+
 	it('closes the open menu when the selected chat changes, not when its metadata refreshes', async () => {
 		const callbacks = props();
 		const selectedChat = { ...chat(), status: 'running' as const };

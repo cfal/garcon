@@ -1103,6 +1103,10 @@ impl CodexAppServerRuntime {
         Ok(())
     }
 
+    pub(crate) async fn discover_session_path(&self, id: &str) -> ExecutorResult<Option<String>> {
+        self.0.utility.session_path(id).await
+    }
+
     pub async fn resolve_native_path(
         &self,
         thread_id: Option<&str>,

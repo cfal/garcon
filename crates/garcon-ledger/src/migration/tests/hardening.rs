@@ -36,7 +36,7 @@ use crate::{
         verifier::{IndependentVerifier, read_receipt},
         worker::{BuildJob, MigrationWorker, WorkerSteps},
     },
-    store::ProbeFailure,
+    store::{PinAcquireError, ProbeFailure},
 };
 
 const CHAT: &str = "chat";
@@ -174,6 +174,8 @@ async fn a_blob_read_fault_during_managed_cold_open_does_not_fence_the_ledger() 
             &store.ledger_chat_directory(CHAT).join(V4_LEDGER_FILENAME),
         );
         let error = store.probe_existing_pinned(&key).await.err().unwrap();
+        assert!(matches!(error, PinAcquireError::ProbeFailed(_)), "{error}");
+        let error: Box<dyn Error> = error.into();
         let retry = error.downcast_ref::<ProbeFailure>().unwrap();
         let cause = retry
             .source()
@@ -429,6 +431,8 @@ async fn a_broken_block_overflow_chain_is_cached_as_a_structural_open_failure() 
         registered(&store, &[CHAT]);
         let key = store.capture_chat_key(CHAT).unwrap();
         let error = store.probe_existing_pinned(&key).await.err().unwrap();
+        assert!(matches!(error, PinAcquireError::Fenced { .. }), "{error}");
+        let error: Box<dyn Error> = error.into();
         assert!(matches!(
             error.downcast_ref::<LedgerError>(),
             Some(LedgerError::Fenced { .. })
@@ -442,6 +446,8 @@ async fn a_broken_block_overflow_chain_is_cached_as_a_structural_open_failure() 
         drop(file);
         assert_eq!(v4_rows(&path).len(), BLOCK_MAX_ROWS);
         let error = store.probe_existing_pinned(&key).await.err().unwrap();
+        assert!(matches!(error, PinAcquireError::Fenced { .. }), "{error}");
+        let error: Box<dyn Error> = error.into();
         assert!(matches!(
             error.downcast_ref::<LedgerError>(),
             Some(LedgerError::Fenced { .. })
@@ -843,10 +849,7 @@ async fn recovery_requires_a_possible_content_boundary_and_accepts_forward_progr
                     );
                     drop(pin);
                 }
-                Err(error) if !retired => assert!(matches!(
-                    error.downcast_ref(),
-                    Some(LedgerError::Fenced { .. })
-                )),
+                Err(PinAcquireError::Fenced { .. }) if !retired => {}
                 _ => panic!("unexpected probe result for content start {start}"),
             }
             early.close_for_test().await.unwrap();

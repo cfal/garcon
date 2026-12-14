@@ -160,6 +160,7 @@ impl AgentIntegrationClass for ShellIntegration {
             endpoints: None,
             single_query: None,
             native_history_import: Some(native.clone()),
+            native_availability: None,
             native_activity: None,
             native_sessions: Some(native),
             configuration_validation: Some(Rc::new(ShellConfigurationValidation(host.environment))),

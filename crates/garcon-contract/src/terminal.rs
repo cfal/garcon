@@ -1,4 +1,5 @@
 pub mod framing;
+pub mod http_requests;
 
 use std::fmt;
 use std::sync::LazyLock;

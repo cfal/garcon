@@ -12,12 +12,11 @@ use garcon_contract::{
     ticket_source_navigation::TicketSourceResolution,
     tickets::TicketSource,
     transcript_anchor_page::{
-        TranscriptAnchorDirection, TranscriptAnchorPageStatus, parse_transcript_anchor_request,
+        TranscriptAnchorDirection, TranscriptAnchorPageStatus, TranscriptAnchorRequest,
     },
 };
 use garcon_js::{Number, is_safe_integer};
 use serde::Serialize;
-use serde_json::Value;
 
 use crate::{
     anchor_page::{AnchorScanInput, AnchorScanResult},
@@ -26,7 +25,10 @@ use crate::{
     errors::LedgerError,
     presentation::{ledger_row_to_message, ledger_rows_to_transcript_messages},
     sqlite_operations::LedgerResult,
-    store::{LedgerKey, LedgerKeyError, LedgerPin, TranscriptLedgerStore, TranscriptReadSignal},
+    store::{
+        LedgerKey, LedgerKeyError, LedgerPin, PinAcquireError, TranscriptLedgerStore,
+        TranscriptReadSignal,
+    },
 };
 
 mod shutdown;
@@ -104,7 +106,7 @@ impl TranscriptViewReader {
             .store
             .probe_existing_pinned(key)
             .await
-            .map_err(translate_read_fence)?;
+            .map_err(translate_pin_fence)?;
         if let Some(pin) = &pin {
             self.store.prioritize_legacy_read(key, pin);
         }
@@ -247,11 +249,9 @@ impl TranscriptViewReader {
 
     pub async fn anchor_page(
         &self,
-        request: &Value,
+        request: &TranscriptAnchorRequest,
         caller: Option<TranscriptReadSignal<'_>>,
     ) -> LedgerResult<TranscriptAnchorRead> {
-        let request = parse_transcript_anchor_request(request)
-            .map_err(|error| DomainError::new_validation(error.to_string()))?;
         let read = self.shutdown.begin(caller);
         let abort_reason = || read.reason(caller);
         let signal = TranscriptReadSignal::with_reason(read.token(), &abort_reason);
@@ -460,7 +460,18 @@ fn translate_read_fence(error: Box<dyn Error>) -> Box<dyn Error> {
     if !matches!(error.downcast_ref(), Some(LedgerError::Fenced { .. })) {
         return error;
     }
-    TranscriptHistoryUnavailableError::new("LEDGER_FENCED", false, Some(error)).into()
+    fenced_history_unavailable(error)
+}
+
+fn translate_pin_fence(error: PinAcquireError) -> Box<dyn Error> {
+    match error {
+        fenced @ PinAcquireError::Fenced { .. } => fenced_history_unavailable(fenced.into()),
+        error => error.into(),
+    }
+}
+
+fn fenced_history_unavailable(fenced: Box<dyn Error>) -> Box<dyn Error> {
+    TranscriptHistoryUnavailableError::new("LEDGER_FENCED", false, Some(fenced)).into()
 }
 
 fn assert_expected_view(

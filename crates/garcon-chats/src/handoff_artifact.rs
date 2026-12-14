@@ -16,6 +16,7 @@ use garcon_contract::{
         ChatHandoffArtifactExcludedEntryCount, ChatHandoffArtifactRequest,
         ChatHandoffArtifactResponse,
     },
+    chat_id::ChatId,
     error_codes::ErrorCode,
     handoff_sizing::{
         AgentSwitchContextWindowTokens, HANDOFF_CONTEXT_WINDOW_MAX_TOKENS,
@@ -67,6 +68,37 @@ pub struct RenderedHandoffArtifact {
     pub document: String,
     pub fit_correction_passes: u8,
     pub metadata_passes: u8,
+}
+
+impl RenderedHandoffArtifact {
+    pub fn into_response(
+        self,
+        chat_id: ChatId,
+        generated_at: String,
+    ) -> ChatHandoffArtifactResponse {
+        ChatHandoffArtifactResponse {
+            success: true,
+            chat_id,
+            transcript_view_id: self.transcript_view_id,
+            last_ordinal: self.last_ordinal,
+            generated_at,
+            context_window_tokens: self.context_window_tokens,
+            usable_token_budget: self.usable_token_budget,
+            estimated_tokens: self.estimated_tokens,
+            fold: CHAT_HANDOFF_ARTIFACT_FOLD,
+            gap_unit: CHAT_HANDOFF_ARTIFACT_GAP_UNIT,
+            source_entry_count: self.source_entry_count,
+            eligible_entry_count: self.eligible_entry_count,
+            excluded_entry_counts: self.excluded_entry_counts,
+            included_entry_count: self.included_entry_count,
+            budget_omitted_entry_count: self.budget_omitted_entry_count,
+            abridged_entry_count: self.abridged_entry_count,
+            gap_count: self.gap_count,
+            projection_truncated: self.projection_truncated,
+            document_code_units: self.document_code_units,
+            document: self.document,
+        }
+    }
 }
 
 pub(crate) fn render_stored_handoff(
@@ -176,28 +208,8 @@ impl HandoffArtifactService {
                     if signal.is_cancelled() {
                         return Err(LockAborted.into());
                     }
-                    let response = ChatHandoffArtifactResponse {
-                        success: true,
-                        chat_id,
-                        transcript_view_id: rendered.transcript_view_id,
-                        last_ordinal: rendered.last_ordinal,
-                        generated_at: to_iso_string(self.clock.now_ms())?,
-                        context_window_tokens: rendered.context_window_tokens,
-                        usable_token_budget: rendered.usable_token_budget,
-                        estimated_tokens: rendered.estimated_tokens,
-                        fold: CHAT_HANDOFF_ARTIFACT_FOLD,
-                        gap_unit: CHAT_HANDOFF_ARTIFACT_GAP_UNIT,
-                        source_entry_count: rendered.source_entry_count,
-                        eligible_entry_count: rendered.eligible_entry_count,
-                        excluded_entry_counts: rendered.excluded_entry_counts,
-                        included_entry_count: rendered.included_entry_count,
-                        budget_omitted_entry_count: rendered.budget_omitted_entry_count,
-                        abridged_entry_count: rendered.abridged_entry_count,
-                        gap_count: rendered.gap_count,
-                        projection_truncated: rendered.projection_truncated,
-                        document_code_units: rendered.document_code_units,
-                        document: rendered.document,
-                    };
+                    let response =
+                        rendered.into_response(chat_id, to_iso_string(self.clock.now_ms())?);
                     Ok(
                         tokio::task::spawn_blocking(move || garcon_js::json::to_vec(&response))
                             .await??,

@@ -15,7 +15,7 @@ use garcon_js::{ManualClock, optional_nullable::OptionalNullable};
 use garcon_ledger::{
     contracts::TranscriptViewStatus,
     service::TranscriptLedgerServiceOptions,
-    store::{InitializeViewInput, LedgerKeyError, TranscriptLedgerStore},
+    store::{InitializeViewInput, LedgerKeyError, PinAcquireError, TranscriptLedgerStore},
 };
 use serde_json::json;
 use tokio::{sync::oneshot, task::LocalSet};
@@ -439,11 +439,10 @@ async fn managed_row_waiting_on_mutation_refuses_deleted_or_retired_chat() {
                             }
                             store.delete_chat(&key).await.unwrap();
                             assert!(!root.join(CHAT).exists());
-                            let retired = store.probe_existing_pinned(&key).await.err().unwrap();
-                            assert_eq!(
-                                retired.downcast_ref(),
-                                Some(&LedgerAdmissionError::Retired)
-                            );
+                            assert!(matches!(
+                                store.probe_existing_pinned(&key).await,
+                                Err(PinAcquireError::Admission(LedgerAdmissionError::Retired))
+                            ));
                         },
                         None,
                     )

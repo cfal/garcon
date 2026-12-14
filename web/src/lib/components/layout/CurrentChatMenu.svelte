@@ -32,6 +32,7 @@
 		onConfigurePreambles?: () => void;
 		onRename: () => void;
 		onDetails: () => void;
+		onFreshSession?: () => void;
 		onReload: () => void;
 		onShare: () => void;
 		onProjectPath: () => void;
@@ -60,6 +61,7 @@
 		onConfigurePreambles,
 		onRename,
 		onDetails,
+		onFreshSession,
 		onReload,
 		onShare,
 		onProjectPath,
@@ -109,6 +111,7 @@
 			{onConfigurePreambles}
 			{onRename}
 			{onDetails}
+			{onFreshSession}
 			{onReload}
 			{onShare}
 			{onProjectPath}

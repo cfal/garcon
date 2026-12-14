@@ -3,15 +3,16 @@ use std::{error::Error, rc::Rc};
 use garcon_chats::chat_list_projector::ProjectedChatListEntry;
 use garcon_contract::{
     chat_command_contracts::{
-        AgentHandoffCommandRequest, AgentTurnAcknowledgement, ForkChatCommandRequest,
-        ForkRunCommandRequest, ForkRunCommandResponse,
+        AgentHandoffCommandRequest, AgentHandoffCommandResponse, AgentTurnAcknowledgement,
+        ForkChatCommandRequest, ForkRunCommandRequest, ForkRunCommandResponse,
     },
     chat_id::ChatId,
     error_codes::ErrorCode,
     self_handoff_contracts::SelfHandoffRunCommandRequest,
 };
 use garcon_execution::{
-    fork_commands::ForkCommands, handoff_commands::HandoffCommands,
+    fork_commands::ForkCommands,
+    handoff_commands::{FreshSessionRequest, HandoffCommands},
     self_handoff_commands::SelfHandoffCommands,
 };
 use http::{Method, Request, StatusCode};
@@ -38,10 +39,20 @@ enum Command {
     Fork,
     ForkRun,
     Continue,
+    Status,
+    Fresh,
     Handoff,
 }
 
+#[derive(serde::Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct StatusRequest {
+    chat_id: ChatId,
+}
+
 enum Input {
+    Status(StatusRequest),
+    Fresh(FreshSessionRequest),
     Fork(ForkChatCommandRequest),
     ForkRun(ForkRunCommandRequest),
     Continue(SelfHandoffRunCommandRequest),
@@ -55,6 +66,8 @@ impl Input {
     ) -> Result<Self, Box<dyn Error>> {
         let code = ErrorCode::VALIDATION_FAILED.as_str();
         Ok(match command {
+            Command::Fresh => Self::Fresh(read_json_request(request, code).await?),
+            Command::Status => Self::Status(read_json_request(request, code).await?),
             Command::Fork => Self::Fork(read_json_request(request, code).await?),
             Command::ForkRun => Self::ForkRun(read_json_request(request, code).await?),
             Command::Continue => Self::Continue(read_json_request(request, code).await?),
@@ -65,6 +78,8 @@ impl Input {
 
 pub fn create_fork_handoff_routes(commands: ForkHandoffRoutes) -> RouteMap<Route> {
     [
+        ("/api/v1/chats/native-session-status", Command::Status),
+        ("/api/v1/chats/fresh-session", Command::Fresh),
         ("/api/v1/chats/fork", Command::Fork),
         ("/api/v1/chats/fork-run", Command::ForkRun),
         ("/api/v1/chats/handoff-run", Command::Continue),
@@ -104,18 +119,25 @@ pub fn create_fork_handoff_routes(commands: ForkHandoffRoutes) -> RouteMap<Route
                             context.assert_current()?;
                             accepted(commands.continuation.submit(input).await?)
                         }
+                        Input::Status(input) => {
+                            context.assert_current()?;
+                            let result = commands
+                                .handoff
+                                .session_status(input.chat_id, signal)
+                                .await?;
+                            Ok(json_response(StatusCode::OK, &result)?)
+                        }
+                        Input::Fresh(input) => {
+                            body.disable_idle_timeout();
+                            context.assert_current()?;
+                            handoff_response(commands.handoff.fresh_session(input, signal).await?)
+                        }
                         Input::Handoff(input) => {
                             body.disable_idle_timeout();
                             context.assert_current()?;
-                            let result = commands.handoff.submit_selection(input, signal).await?;
-                            Ok(json_response(
-                                StatusCode::OK,
-                                &HandoffChat {
-                                    success: result.success,
-                                    chat_id: result.chat_id,
-                                    chat: ProjectedChatListEntry(result.chat),
-                                },
-                            )?)
+                            handoff_response(
+                                commands.handoff.submit_selection(input, signal).await?,
+                            )
                         }
                     }
                 }
@@ -131,7 +153,7 @@ pub fn create_fork_handoff_routes(commands: ForkHandoffRoutes) -> RouteMap<Route
 
 fn command_error_response(command: Command, error: Box<dyn Error>) -> RouteResult {
     match command {
-        Command::Handoff => command_error_with_control(error),
+        Command::Handoff | Command::Fresh => command_error_with_control(error),
         _ => command_error(error),
     }
 }
@@ -148,6 +170,17 @@ struct HandoffChat {
     success: bool,
     chat_id: ChatId,
     chat: ProjectedChatListEntry,
+}
+
+fn handoff_response(result: AgentHandoffCommandResponse) -> RouteResult {
+    Ok(json_response(
+        StatusCode::OK,
+        &HandoffChat {
+            success: result.success,
+            chat_id: result.chat_id,
+            chat: ProjectedChatListEntry(result.chat),
+        },
+    )?)
 }
 
 #[derive(Serialize)]

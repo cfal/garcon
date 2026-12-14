@@ -10,7 +10,10 @@ use garcon_agents_common::native_session::{
 use garcon_interface::{
     errors::{AgentIntegrationError, AgentIntegrationErrorCode as Code},
     host::AgentLogger,
-    native_history::{AgentNativeSessionAccess, AgentNativeSessionReleaseRequest},
+    native_history::{
+        AgentNativeSessionAccess, AgentNativeSessionReleaseRequest, NativeSessionAvailability,
+        NativeSessionProbe,
+    },
     resources::ExecutorResult,
     transcript::{AgentChatReference, AgentNativeSessionRef, AgentTranscriptSourceLocation},
 };
@@ -18,8 +21,10 @@ use serde_json::{Map, json};
 use tokio_util::sync::CancellationToken;
 
 use crate::{
-    app_server::runtime::managed::CodexAppServerRuntime, history_profile::check_aborted,
-    history_source::CodexHistoryService, native_path::resolve_codex_native_path,
+    app_server::runtime::managed::CodexAppServerRuntime,
+    history_profile::{CodexSessionIdentityInput, check_aborted, inspect_codex_session_identity},
+    history_source::CodexHistoryService,
+    native_path::resolve_codex_native_path,
 };
 
 pub struct CodexNativeEvidence {
@@ -86,6 +91,52 @@ impl AgentNativeEvidenceSource for CodexNativeEvidence {
                 .load(&self.runtime, path.as_deref(), thread_id, &request.signal)
                 .await?,
         })
+    }
+}
+
+#[async_trait(?Send)]
+impl NativeSessionProbe for CodexNativeEvidence {
+    async fn availability(
+        &self,
+        request: AgentNativeEvidenceRequest,
+    ) -> ExecutorResult<NativeSessionAvailability> {
+        use NativeSessionAvailability::{Missing, Present, Unknown};
+
+        let native = self
+            .native_sessions
+            .decode(request.chat.native_session.as_ref())?;
+        let Some(id) = native.agent_session_id.as_deref() else {
+            return Ok(Unknown);
+        };
+        if request.chat.agent_session_id.as_deref() != Some(id) {
+            return Ok(Unknown);
+        }
+        if self.runtime.retains_thread(&request.chat.chat_id, id) {
+            return Ok(Present);
+        }
+        let Some(path) = native.path else {
+            return Ok(Unknown);
+        };
+        check_aborted(&request.signal)?;
+        let path = match tokio::fs::metadata(&path).await {
+            Ok(metadata) if metadata.is_file() => path,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                let discovered = self.runtime.discover_session_path(id).await?;
+                check_aborted(&request.signal)?;
+                let Some(path) = discovered else {
+                    return Ok(Missing);
+                };
+                path
+            }
+            _ => return Ok(Unknown),
+        };
+        inspect_codex_session_identity(CodexSessionIdentityInput {
+            native_path: &path,
+            expected_thread_id: Some(id),
+            signal: &request.signal,
+        })
+        .await?;
+        Ok(Present)
     }
 }
 
