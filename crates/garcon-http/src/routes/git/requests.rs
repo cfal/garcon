@@ -3,13 +3,17 @@ use garcon_contract::{
     error_codes::ErrorCode,
     git::{
         BranchOptions, CheckoutOptions, CommitIndexOptions, CommitOptions, ConflictAcceptOptions,
-        CreateWorktreeOptions, FileOptions, GitConflictSide, GitMethod, GitRefKind, GitRequests,
-        GitStageMode, ProjectOptions, PushOptions, RemoveWorktreeOptions, RevertCommitOptions,
-        StagePathsOptions, StashCreateOptions, StashRefOptions,
+        CreateWorktreeOptions, FileOptions, GIT_REVIEW_DOCUMENT_LIMITS, GitConflictSide, GitMethod,
+        GitRefKind, GitRequests, GitReviewBodyPurpose, GitStageMode, ProjectOptions, PushOptions,
+        RemoveWorktreeOptions, RevertCommitOptions, StagePathsOptions, StashCreateOptions,
+        StashRefOptions,
     },
     git_error::{GitServiceError, GitServiceErrorCode},
-    git_execution::{ExecutionGitRequests, GIT_MAX_REQUEST_BYTES},
-    git_request_validation::validate_git_request,
+    git_execution::{
+        ExecutionGitRequests, ExecutionGitReviewDocumentFileBodiesOptions, GIT_MAX_REQUEST_BYTES,
+        GitReviewDocumentRef,
+    },
+    git_request_validation::{is_git_document_ref, validate_git_request},
     request_json::RequestJson,
 };
 use garcon_js::json::{clone_value, drop_value, is_truthy, stringify};
@@ -54,6 +58,7 @@ pub(super) fn typed_reader(method: GitMethod) -> Option<TypedRead> {
         RemoveWorktree => read_remove_worktree,
         CommitIndex => read_commit_index,
         StagePaths => read_stage_paths,
+        GetReviewDocumentFileBodies => read_review_files,
         Commit => |body| read_as::<CommitBody, _>(body, GitRequests::Commit),
         Checkout => |body| read_as::<CheckoutBody, _>(body, GitRequests::Checkout),
         CreateBranch => |body| read_as::<CreateBranchBody, _>(body, GitRequests::CreateBranch),
@@ -105,6 +110,7 @@ fn typed_input(
             | GitMethod::CreateWorktree
             | GitMethod::RemoveWorktree
             | GitMethod::StagePaths
+            | GitMethod::GetReviewDocumentFileBodies
     ) {
         validate_fields(method, body, &[])?
     } else {
@@ -259,6 +265,39 @@ fn required_body<T: DeserializeOwned>(
             GitInputError::Validation(missing)
         }
     })
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ReviewFilesBody {
+    project: RequiredText,
+    document: GitReviewDocumentRef,
+    files: Vec<RequiredText>,
+    purpose: GitReviewBodyPurpose,
+    #[serde(default, rename = "executorId")]
+    _executor_id: Option<IgnoredAny>,
+}
+
+fn read_review_files(body: &Value) -> Result<ExecutionGitRequests, GitInputError> {
+    const INVALID: &str = "Missing or invalid parameters: project, document, files, and purpose.";
+    let input: ReviewFilesBody = required_body(body, INVALID)?;
+    if input.files.is_empty() || !is_git_document_ref(&body["document"]) {
+        return Err(GitInputError::Validation(INVALID));
+    }
+    let maximum = GIT_REVIEW_DOCUMENT_LIMITS.max_body_batch_files;
+    if input.files.len() > maximum {
+        return Err(GitInputError::Message(format!(
+            "Too many files. Maximum is {maximum}."
+        )));
+    }
+    Ok(GitRequests::GetReviewDocumentFileBodies(
+        ExecutionGitReviewDocumentFileBodiesOptions {
+            project_path: input.project.0,
+            document: input.document,
+            files: input.files.into_iter().map(|file| file.0).collect(),
+            purpose: input.purpose,
+        },
+    ))
 }
 
 #[derive(Deserialize)]
