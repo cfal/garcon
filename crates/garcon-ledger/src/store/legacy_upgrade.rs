@@ -9,7 +9,7 @@ use crate::{
     sqlite_operations::LedgerResult,
 };
 
-use super::{LedgerKey, LedgerPin, TranscriptLedgerStore};
+use super::{LedgerKey, LedgerPin, TranscriptLedgerStore, WritablePinError};
 
 pub trait LegacyLedgerUpgrade {
     fn upgrade<'a>(
@@ -70,7 +70,7 @@ impl TranscriptLedgerStore {
     pub async fn probe_existing_writable_pinned(
         self: &Rc<Self>,
         key: &LedgerKey,
-    ) -> LedgerResult<Option<LedgerPin>> {
+    ) -> Result<Option<LedgerPin>, WritablePinError> {
         self.acquire_writable_pinned(key, OpenMode::ProbeExisting)
             .await
     }
