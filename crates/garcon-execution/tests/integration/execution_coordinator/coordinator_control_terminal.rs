@@ -84,7 +84,7 @@ async fn reports_pending_queue_work_after_unsupported_steering_and_releases_owne
         .run_until(async {
             let (execution, ports) = fixture("control-unsupported");
             execution
-                .reserve_direct_turn(CHAT, &identity("first"))
+                .reserve_direct_turn(&crate::fixture_chat_id(CHAT), &identity("first"))
                 .unwrap();
             execution
                 .create_chat_queue_entry(CHAT, "queued work".into(), None)
@@ -92,7 +92,7 @@ async fn reports_pending_queue_work_after_unsupported_steering_and_releases_owne
                 .unwrap();
             let token = CancellationToken::new();
             let mut control = std::pin::pin!(execution.deliver_control_input(
-                CHAT,
+                crate::fixture_chat_id(CHAT),
                 "Synthetic command feedback",
                 VIEW,
                 Some("first"),
@@ -131,7 +131,7 @@ async fn treats_an_accepted_queued_steer_without_preparation_as_an_unknown_outco
         .run_until(async {
             let (execution, ports) = fixture("accepted-without-preparation");
             let source = execution
-                .reserve_direct_turn(CHAT, &identity("first"))
+                .reserve_direct_turn(&crate::fixture_chat_id(CHAT), &identity("first"))
                 .unwrap();
             let queued = execution
                 .create_chat_queue_entry(CHAT, "queued steer".into(), None)

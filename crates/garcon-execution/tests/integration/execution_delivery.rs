@@ -395,7 +395,7 @@ impl ControlInputDeliveryOptions for ControlFake {
 
     async fn schedule_run(
         &self,
-        chat: &str,
+        chat: &garcon_contract::chat_id::ChatId,
         content: &str,
         view: &str,
         on_reserved: ControlRunReserved<'_>,
@@ -423,8 +423,9 @@ async fn control_trace(spec: &Value) -> Value {
     });
     let delivery = ControlInputDelivery::new(fake.clone());
     let token = CancellationToken::new();
+    let chat = crate::fixture_chat_id(crate::COMMAND_CHAT);
     let request = delivery.deliver(
-        crate::COMMAND_CHAT,
+        &chat,
         "control",
         VIEW,
         (spec["noEmitter"] != true).then_some(TURN),

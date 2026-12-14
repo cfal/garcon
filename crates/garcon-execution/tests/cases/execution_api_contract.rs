@@ -195,6 +195,23 @@ fn keeps_the_per_chat_execution_lock_inside_the_coordinator() {
 }
 
 #[test]
+fn direct_turn_reservations_require_a_parsed_chat_id() {
+    use garcon_contract::chat_id::ChatId;
+    use garcon_execution::{
+        chat_execution_coordinator::ChatExecutionCoordinator,
+        turn_identity::TurnIdentity,
+        types::{DirectTurnReservation, ExecutionOperationResult},
+    };
+
+    let _: fn(
+        &ChatExecutionCoordinator,
+        &ChatId,
+        &TurnIdentity,
+    ) -> ExecutionOperationResult<DirectTurnReservation> =
+        ChatExecutionCoordinator::reserve_direct_turn;
+}
+
+#[test]
 fn keeps_command_handlers_out_of_reservation_and_stored_receipt_internals() {
     let handlers = sources![
         "../../src/start_commands.rs",

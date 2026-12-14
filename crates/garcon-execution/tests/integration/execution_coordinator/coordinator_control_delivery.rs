@@ -26,11 +26,11 @@ async fn reached<T>(event: &Notify, mut operation: Pin<&mut impl Future<Output =
 async fn falls_back_once_when_the_emitting_turn_settles_during_asynchronous_target_capture() {
     LocalSet::new().run_until(async {
         let (execution, ports) = fixture("held-control-capture");
-        let source = execution.reserve_direct_turn(CHAT, &identity("first")).unwrap();
+        let source = execution.reserve_direct_turn(&crate::fixture_chat_id(CHAT), &identity("first")).unwrap();
         let token = CancellationToken::new();
         let reserved = Cell::new(0);
         let mut delivery = std::pin::pin!(execution.deliver_control_input(
-            CHAT, "Synthetic command feedback", VIEW, Some("first"), signal(&token),
+            crate::fixture_chat_id(CHAT), "Synthetic command feedback", VIEW, Some("first"), signal(&token),
             Box::new(|_| { reserved.set(reserved.get() + 1); Ok(()) }),
         ));
         reached(&ports.capture_entered, delivery.as_mut()).await;
@@ -50,13 +50,13 @@ async fn falls_back_once_when_the_emitting_turn_settles_during_asynchronous_targ
 async fn queues_server_control_input_instead_of_steering_a_successor_after_target_capture() {
     LocalSet::new().run_until(async {
         let (execution, ports) = fixture("held-control-capture");
-        let source = execution.reserve_direct_turn(CHAT, &identity("first")).unwrap();
+        let source = execution.reserve_direct_turn(&crate::fixture_chat_id(CHAT), &identity("first")).unwrap();
         let token = CancellationToken::new();
         let input = control_input();
         let mut delivery = std::pin::pin!(execution.deliver_server_control_input(CHAT, input.clone(), signal(&token)));
         reached(&ports.capture_entered, delivery.as_mut()).await;
         execution.release_direct_turn(&source).await.unwrap();
-        let successor = execution.reserve_direct_turn(CHAT, &identity("successor")).unwrap();
+        let successor = execution.reserve_direct_turn(&crate::fixture_chat_id(CHAT), &identity("successor")).unwrap();
         ports.capture_released.notify_one();
         assert!(matches!(delivery.await.unwrap(), ServerControlDisposition::Queued));
         assert_eq!(ports.target_captures.get(), 1);
@@ -75,7 +75,7 @@ async fn captures_and_steers_server_control_input_within_one_interactive_deadlin
         .run_until(async {
             let (execution, ports) = fixture("prepared-control-steer");
             let source = execution
-                .reserve_direct_turn(CHAT, &identity("first"))
+                .reserve_direct_turn(&crate::fixture_chat_id(CHAT), &identity("first"))
                 .unwrap();
             let token = CancellationToken::new();
             let deadline = Some(2345.5);
@@ -99,7 +99,7 @@ async fn steers_background_server_control_input_without_an_interactive_deadline(
         .run_until(async {
             let (execution, ports) = fixture("prepared-control-steer");
             let source = execution
-                .reserve_direct_turn(CHAT, &identity("first"))
+                .reserve_direct_turn(&crate::fixture_chat_id(CHAT), &identity("first"))
                 .unwrap();
             let token = CancellationToken::new();
             assert!(matches!(
@@ -122,7 +122,7 @@ async fn keeps_user_target_capture_fail_fast_when_the_node_is_unavailable() {
         .run_until(async {
             let (execution, ports) = fixture("capture-unavailable");
             let source = execution
-                .reserve_direct_turn(CHAT, &identity("first"))
+                .reserve_direct_turn(&crate::fixture_chat_id(CHAT), &identity("first"))
                 .unwrap();
             let failure = execution
                 .capture_steer_target(CHAT, 2345.5)
@@ -144,11 +144,11 @@ async fn cancels_control_fallback_while_waiting_after_failed_target_capture() {
         .run_until(async {
             let (execution, ports) = fixture("capture-failure");
             let source = execution
-                .reserve_direct_turn(CHAT, &identity("first"))
+                .reserve_direct_turn(&crate::fixture_chat_id(CHAT), &identity("first"))
                 .unwrap();
             let token = CancellationToken::new();
             let mut delivery = std::pin::pin!(execution.deliver_control_input(
-                CHAT,
+                crate::fixture_chat_id(CHAT),
                 "Synthetic command feedback",
                 VIEW,
                 Some("first"),
@@ -182,7 +182,7 @@ async fn queues_server_control_after_unavailable_failure_at_and_exact_attempt_se
     LocalSet::new().run_until(async {
         for scenario in ["capture-unavailable", "dispatch-unavailable"] {
             let (execution, ports) = fixture(scenario);
-            let source = execution.reserve_direct_turn(CHAT, &identity("source")).unwrap();
+            let source = execution.reserve_direct_turn(&crate::fixture_chat_id(CHAT), &identity("source")).unwrap();
             let token = CancellationToken::new();
             let input = control_input();
             let mut delivery = std::pin::pin!(execution.deliver_server_control_input(CHAT, input.clone(), signal(&token)));
@@ -211,12 +211,12 @@ async fn schedules_control_input_only_after_unavailable_failure_at_and_emitting_
             for scenario in ["capture-unavailable", "dispatch-unavailable"] {
                 let (execution, ports) = fixture(scenario);
                 let source = execution
-                    .reserve_direct_turn(CHAT, &identity("source"))
+                    .reserve_direct_turn(&crate::fixture_chat_id(CHAT), &identity("source"))
                     .unwrap();
                 let token = CancellationToken::new();
                 let reserved = Cell::new(0);
                 let mut delivery = std::pin::pin!(execution.deliver_control_input(
-                    CHAT,
+                    crate::fixture_chat_id(CHAT),
                     "Synthetic command feedback",
                     VIEW,
                     Some("source"),
@@ -266,12 +266,12 @@ async fn delivers_control_steering_without_admitting_or_cleaning_up_user_input()
         .run_until(async {
             let (execution, ports) = fixture("prepared-control-steer");
             let source = execution
-                .reserve_direct_turn(CHAT, &identity("source"))
+                .reserve_direct_turn(&crate::fixture_chat_id(CHAT), &identity("source"))
                 .unwrap();
             let token = CancellationToken::new();
             execution
                 .deliver_control_input(
-                    CHAT,
+                    crate::fixture_chat_id(CHAT),
                     "Synthetic command feedback",
                     VIEW,
                     Some("source"),
@@ -293,7 +293,7 @@ async fn steers_inter_agent_control_input_to_the_active_target_before_queue_admi
         .run_until(async {
             let (execution, ports) = fixture("prepared-control-steer");
             let source = execution
-                .reserve_direct_turn(CHAT, &identity("source"))
+                .reserve_direct_turn(&crate::fixture_chat_id(CHAT), &identity("source"))
                 .unwrap();
             let token = CancellationToken::new();
             assert!(matches!(

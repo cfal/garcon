@@ -36,7 +36,7 @@ impl QueuedSteer {
             logger: Rc::new(garcon_base::log::create_logger("test")),
         });
         let reservation = queue
-            .reserve_direct_turn(CHAT, &identity("active"))
+            .reserve_direct_turn(&crate::fixture_chat_id(CHAT), &identity("active"))
             .unwrap();
         let added = queue
             .create_chat_queue_entry(CHAT, "queued head".into(), None)

@@ -67,7 +67,7 @@ async fn compensation_during_terminal_settlement_publishes_deletion_before_idle_
                 let _reservation = fixture
                     .coordinator
                     .reserve_direct_turn(
-                        CHAT,
+                        &chat_id(CHAT).unwrap(),
                         &TurnIdentity {
                             turn_id: Some(TURN.into()),
                             client_request_id: None,
@@ -140,7 +140,7 @@ async fn compensation_during_settlement_leaves_the_replacement_reservation_to_pu
                     fixture
                         .coordinator
                         .reserve_direct_turn(
-                            CHAT,
+                            &chat_id(CHAT).unwrap(),
                             &TurnIdentity {
                                 turn_id: Some(turn.into()),
                                 client_request_id: None,

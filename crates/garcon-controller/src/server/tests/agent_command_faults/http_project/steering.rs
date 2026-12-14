@@ -282,7 +282,7 @@ impl<'a> ProjectSteering<'a> {
     fn reserve_turn(&self) {
         self.queue
             .reserve_direct_turn(
-                CHAT,
+                &garcon_contract::chat_id::ChatId::parse_str(CHAT).unwrap(),
                 &TurnIdentity {
                     turn_id: Some("turn".into()),
                     client_request_id: Some("request".into()),

@@ -664,7 +664,7 @@ async fn settles_stop_before_a_run_exists_and_fences_delayed_startup_from_its_su
             let successor = fixture
                 .coordinator
                 .reserve_direct_turn(
-                    CHAT,
+                    &chat_id(CHAT).unwrap(),
                     &TurnIdentity {
                         turn_id: Some("successor-turn".into()),
                         client_request_id: Some("successor-request".into()),
@@ -728,7 +728,7 @@ async fn preserves_a_committed_receipt_when_stop_or_interrupt_precedes_terminal_
                     let receipt = pending_receipt(&fixture);
                     fixture
                         .coordinator
-                        .reserve_direct_turn(CHAT, &identity())
+                        .reserve_direct_turn(&chat_id(CHAT).unwrap(), &identity())
                         .unwrap();
                     let producer = begin_provider_run(&fixture);
                     fixture.wiring.wait_for_idle().await.unwrap();
@@ -860,7 +860,7 @@ async fn settles_stop_and_interrupt_during_pre_run_failure_settlement_and_fences
                 let successor = fixture
                     .coordinator
                     .reserve_direct_turn(
-                        CHAT,
+                        &chat_id(CHAT).unwrap(),
                         &TurnIdentity {
                             turn_id: Some("successor-turn".into()),
                             client_request_id: Some("successor-request".into()),
@@ -944,7 +944,7 @@ async fn fences_queued_finished_and_failed_terminal_publication_after_newer_inpu
                 let workspace = tempfile::tempdir().unwrap();
                 let fixture = Fixture::open(workspace.path()).await;
                 fixture.initialize_empty_view().await;
-                fixture.coordinator.reserve_direct_turn(CHAT, &identity()).unwrap();
+                fixture.coordinator.reserve_direct_turn(&chat_id(CHAT).unwrap(), &identity()).unwrap();
                 let producer = begin_provider_run(&fixture);
                 let release = hold_publication(&fixture);
                 commit_terminal(&producer, outcome, None);
@@ -1036,7 +1036,7 @@ async fn fences_a_late_agent_or_queue_failure_after_command_settlement_waits() {
                             fixture
                                 .coordinator
                                 .reserve_direct_turn(
-                                    CHAT,
+                                    &chat_id(CHAT).unwrap(),
                                     &TurnIdentity {
                                         turn_id: Some(next.into()),
                                         client_request_id: Some(next.into()),
@@ -1257,7 +1257,7 @@ async fn retains_each_cwd_failure_after_finished_and_failed_and_publishes_its_no
                 ).await;
                 let view = fixture.initialize_empty_view().await;
                 fixture.accept_run().await;
-                fixture.coordinator.reserve_direct_turn(CHAT, &identity()).unwrap();
+                fixture.coordinator.reserve_direct_turn(&chat_id(CHAT).unwrap(), &identity()).unwrap();
                 let producer = fixture.ledger.open_producer(CHAT, "shell").unwrap();
                 fixture.agents.events().track_turn(CHAT, &TurnEventMetadata {
                     agent_ownership_epoch: Some("fixture-epoch".into()),
@@ -1377,7 +1377,7 @@ async fn preserves_a_successful_ledger_terminal_when_working_directory_settlemen
             fixture.accept_run().await;
             fixture
                 .coordinator
-                .reserve_direct_turn(CHAT, &identity())
+                .reserve_direct_turn(&chat_id(CHAT).unwrap(), &identity())
                 .unwrap();
             let producer = begin_provider_run(&fixture);
             commit_terminal(&producer, RunOutcome::Finished, None);
