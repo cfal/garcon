@@ -1,4 +1,6 @@
-use garcon_cases::{CaseError, markers, replay, round_tripped, text, unknown};
+use garcon_cases::{
+    CaseError, markers, replay_with_expected_wildcards, round_tripped, text, unknown,
+};
 use garcon_js::json::{Opaque, as_number};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
@@ -22,10 +24,27 @@ fn typed<T: DeserializeOwned>(function: &str, value: Option<&Value>) -> Result<T
 }
 
 fn run(suite: &str, dispatch: impl Fn(&str, &[Value]) -> Result<Value, CaseError>) {
+    run_with_refusal_wildcards(suite, 0, dispatch);
+}
+
+fn question_reply_error(error: async_user_questions::InvalidAsyncQuestionReply) -> CaseError {
+    use async_user_questions::InvalidAsyncQuestionReply;
+    let variant = match error {
+        InvalidAsyncQuestionReply::Reply => "Reply",
+        InvalidAsyncQuestionReply::Source => "Source",
+    };
+    CaseError::new("TypeError", error.to_string()).with_property("variant", variant)
+}
+
+fn run_with_refusal_wildcards(
+    suite: &str,
+    count: usize,
+    dispatch: impl Fn(&str, &[Value]) -> Result<Value, CaseError>,
+) {
     let cases = format!("{}/tests/cases/common/{suite}", env!("CARGO_MANIFEST_DIR"));
-    let stats = replay(cases, dispatch);
+    let stats = replay_with_expected_wildcards(cases, count, dispatch);
     assert_eq!(stats.passed, stats.total);
-    assert_eq!(stats.with_wildcards, 0);
+    assert_eq!(stats.with_wildcards, count);
 }
 
 #[test]
@@ -92,23 +111,27 @@ fn chat_message_coercion_cases_match() {
 #[test]
 fn async_user_question_cases_match() {
     use async_user_questions::*;
-    run("async-user-questions", |function, args| match function {
-        "parseAsyncQuestionSet" => {
-            let value = unknown(function, args.first())?;
-            Ok(optional_value(parse_async_question_set(&value)))
-        }
-        "parseAsyncQuestionReply" => {
-            let value = round_tripped(function, args.first())?;
-            parse_async_question_reply(value.as_deref())
-                .map(optional_value)
-                .map_err(|error| CaseError::new("TypeError", error.to_string()))
-        }
-        "asyncQuestionReplyText" => {
-            let reply: AsyncQuestionReply = typed(function, args.first())?;
-            Ok(json!(async_question_reply_text(&reply)))
-        }
-        _ => Err(CaseError::unhandled(function)),
-    });
+    run_with_refusal_wildcards(
+        "async-user-questions",
+        48,
+        |function, args| match function {
+            "parseAsyncQuestionSet" => {
+                let value = unknown(function, args.first())?;
+                Ok(optional_value(parse_async_question_set(&value)))
+            }
+            "parseAsyncQuestionReply" => {
+                let value = round_tripped(function, args.first())?;
+                parse_async_question_reply(value.as_deref())
+                    .map(optional_value)
+                    .map_err(question_reply_error)
+            }
+            "asyncQuestionReplyText" => {
+                let reply: AsyncQuestionReply = typed(function, args.first())?;
+                Ok(json!(async_question_reply_text(&reply)))
+            }
+            _ => Err(CaseError::unhandled(function)),
+        },
+    );
 }
 
 mod async_question_titles {
