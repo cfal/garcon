@@ -75,26 +75,6 @@ pub(super) fn request_fields(
             put("selectedFile", json!(text("selectedFile")));
             put("bodyCandidateCount", json!(candidates));
         }
-        GetReviewDocumentFileBodies => {
-            let purpose =
-                text("purpose").filter(|purpose| matches!(*purpose, "visible" | "prefetch"));
-            let files = field("files").as_array().filter(|files| {
-                !files.is_empty() && files.iter().all(|file| nonempty(file).is_some())
-            });
-            let (Some(purpose), Some(files), true) =
-                (purpose, files, is_git_document_ref(field("document")))
-            else {
-                return Err(Validation(
-                    "Missing or invalid parameters: project, document, files, and purpose.",
-                ));
-            };
-            if files.len() > body_max as usize {
-                return Err(Message(format!("Too many files. Maximum is {body_max}.")));
-            }
-            put("document", field("document").clone());
-            put("files", json!(files));
-            put("purpose", json!(purpose));
-        }
         StageSelection | StageHunk => {
             let selection = method == StageSelection;
             let index_field = if selection { "selection" } else { "hunkIndex" };
