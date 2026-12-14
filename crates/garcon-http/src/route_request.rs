@@ -1,10 +1,7 @@
 use std::borrow::Cow;
 
 use bytes::Bytes;
-use garcon_base::{
-    event_loop::microtask_hop,
-    http_body::{MalformedJsonError, fetch_header_value, parse_json_body},
-};
+use garcon_base::http_body::{MalformedJsonError, fetch_header_value, parse_json_body};
 use garcon_interface::resources::ExecutorResult;
 use garcon_js::json::{MAX_JSON_DEPTH, Opaque, drop_value};
 use http::{
@@ -133,7 +130,7 @@ impl RouteRequest {
                 *read.headers_mut() = headers;
                 body_result(parse_json_body(read).await)?
             }
-            RouteSource::Forwarded(call) => call.read_json_body().await?,
+            RouteSource::Forwarded(call) => call.read_json_body()?,
         };
         if let Some(writes) = &self.writes {
             writes.check()?;
@@ -159,7 +156,7 @@ impl RouteRequest {
         let Self { source, writes } = self;
         let body = match source {
             RouteSource::Http { request, .. } => read_bounded_body(*request, limit, budget).await?,
-            RouteSource::Forwarded(call) => call.read_encoded_body(limit, budget).await?,
+            RouteSource::Forwarded(call) => call.read_encoded_body(limit, budget)?,
         };
         if let Some(writes) = &writes {
             writes.check()?;
@@ -181,8 +178,7 @@ pub(crate) enum RawBody<'a> {
 }
 
 impl ForwardedCall {
-    pub(crate) async fn read_json_body(&mut self) -> ExecutorResult<Value> {
-        microtask_hop().await;
+    pub(crate) fn read_json_body(&mut self) -> ExecutorResult<Value> {
         let body = std::mem::take(&mut self.body).into_value();
         if nests_deeper_than(&body, MAX_JSON_DEPTH) {
             drop_value(body);
@@ -194,12 +190,7 @@ impl ForwardedCall {
         })
     }
 
-    async fn read_encoded_body(
-        self,
-        limit: ByteLimit,
-        budget: BodyBudget,
-    ) -> ExecutorResult<JsonBody> {
-        microtask_hop().await;
+    fn read_encoded_body(self, limit: ByteLimit, budget: BodyBudget) -> ExecutorResult<JsonBody> {
         let bytes = if self.body.is_null() {
             Bytes::new()
         } else {

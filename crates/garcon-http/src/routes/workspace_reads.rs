@@ -167,4 +167,22 @@ mod tests {
             assert_too_large(error.as_ref());
         }
     }
+
+    #[tokio::test]
+    async fn forwarded_workspace_read_is_decoded_without_a_scheduler_yield() {
+        let mut read = std::pin::pin!(read_request::<ListChatsRequest>(forwarded(
+            json!({"limit": 2, "offset": 1})
+        )));
+        let std::task::Poll::Ready(read) = futures::poll!(read.as_mut()) else {
+            panic!("the forwarded workspace read yielded to the scheduler");
+        };
+        assert_eq!(
+            read.unwrap(),
+            ListChatsRequest {
+                limit: 2,
+                offset: 1,
+                filter: None
+            }
+        );
+    }
 }

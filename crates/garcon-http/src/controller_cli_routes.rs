@@ -907,47 +907,33 @@ pub(crate) mod tests {
         reads.take()
     }
 
-    async fn ticket_body_yields(
+    async fn ticket_body_in_one_poll(
         router: &HttpControllerCliRoutes,
-        signal: &CancellationToken,
-        on_yield: impl Fn(),
-    ) -> (TicketBodyReply, usize) {
+        signal: CancellationToken,
+    ) -> TicketBodyReply {
         let mut dispatch = std::pin::pin!(router.dispatch(
             ticket_body_request(json!({"a": "one"})),
             context(),
-            signal.clone()
+            signal
         ));
-        let mut yields = 0;
-        loop {
-            match futures::poll!(dispatch.as_mut()) {
-                Poll::Pending => {
-                    yields += 1;
-                    on_yield();
-                }
-                Poll::Ready(reply) => {
-                    let reply = reply.unwrap().unwrap();
-                    return ((reply.status(), reply.into_body()), yields);
-                }
-            }
-        }
+        let Poll::Ready(reply) = futures::poll!(dispatch.as_mut()) else {
+            panic!("the forwarded ticket body read yielded to the scheduler");
+        };
+        let reply = reply.unwrap().unwrap();
+        (reply.status(), reply.into_body())
     }
 
     #[tokio::test]
-    async fn forwarded_ticket_body_refuses_a_cancelled_signal_before_and_after_the_yield() {
+    async fn forwarded_ticket_body_refuses_a_cancelled_signal_before_decoding() {
         let reads = TicketBodyReads::default();
         let router = ticket_body_router(&reads);
         let cancelled = CancellationToken::new();
         cancelled.cancel();
-        let early = ticket_body_yields(&router, &cancelled, || {}).await;
-        let cancelling = CancellationToken::new();
-        let late = ticket_body_yields(&router, &cancelling, || cancelling.cancel()).await;
-        let completed = ticket_body_yields(&router, &CancellationToken::new(), || {}).await;
+        let refused = ticket_body_in_one_poll(&router, cancelled).await;
+        let completed = ticket_body_in_one_poll(&router, CancellationToken::new()).await;
         let aborted: TicketBodyReply = (StatusCode::from_u16(499).unwrap(), None);
         let accepted: TicketBodyReply = (StatusCode::OK, Some(Bytes::from_static(b"{}")));
-        assert_eq!(
-            (early, late, completed),
-            ((aborted.clone(), 0), (aborted, 1), (accepted, 1))
-        );
+        assert_eq!((refused, completed), (aborted, accepted));
         assert_eq!(reads.take(), [json::to_vec(&json!({"a": "one"})).unwrap()]);
     }
 
@@ -1123,7 +1109,7 @@ pub(crate) mod tests {
     }
 
     #[tokio::test]
-    async fn delegated_body_is_read_in_a_later_microtask() {
+    async fn forwarded_body_is_decoded_without_a_scheduler_yield() {
         let reads = Rc::new(Cell::new(0));
         let router = counting_body_route(&reads);
         let mut dispatch = std::pin::pin!(router.dispatch(
@@ -1131,38 +1117,11 @@ pub(crate) mod tests {
             context(),
             CancellationToken::new(),
         ));
-        let pending = futures::poll!(dispatch.as_mut()).is_pending();
-        assert_eq!(reads.get(), 0, "the handler read the delegated body inline");
-        assert!(
-            pending,
-            "the forwarded body settled inside the handler's first read"
-        );
-        assert!(dispatch.await.unwrap().is_some());
-        assert_eq!(reads.get(), 1);
-    }
-
-    #[tokio::test]
-    async fn forwarded_body_reads_yield_once_like_the_deferred_body() {
-        let reads = Rc::new(Cell::new(0));
-        let router = counting_body_route(&reads);
-        let mut dispatch = std::pin::pin!(router.dispatch(
-            counting_body_request(),
-            context(),
-            CancellationToken::new(),
-        ));
-        let mut pending = 0;
-        let response = loop {
-            match futures::poll!(dispatch.as_mut()) {
-                Poll::Pending => {
-                    assert_eq!(reads.get(), 0, "the handler read the body inline");
-                    pending += 1;
-                }
-                Poll::Ready(response) => break response,
-            }
+        let Poll::Ready(response) = futures::poll!(dispatch.as_mut()) else {
+            panic!("the forwarded body read yielded to the scheduler");
         };
         assert!(response.unwrap().is_some());
         assert_eq!(reads.get(), 1);
-        assert_eq!(pending, 1);
     }
 
     #[derive(Debug, PartialEq)]

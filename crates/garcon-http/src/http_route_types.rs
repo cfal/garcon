@@ -624,21 +624,21 @@ mod tests {
         let writes = WorkspaceWriteFence::default();
         let mutated = Rc::new(Cell::new(false));
         let route = shared_body_mutation(Rc::default(), mutated.clone());
-        let Some(mut reply) = route.handle_forwarded(
+        writes.close();
+        let Some(reply) = route.handle_forwarded(
             forwarded_call(),
             HttpRouteContext::delegated("executor-fixture".into(), || Ok(()))
                 .with_workspace_writes(Some(writes.clone())),
         ) else {
             panic!("a shared route answers forwarded calls itself");
         };
-        assert!(futures::poll!(&mut reply).is_pending());
-        writes.close();
         let error = reply
             .await
-            .expect_err("late forwarded write must be refused");
+            .expect_err("a forwarded write behind a closed fence must be refused");
+        let error = error.downcast_ref::<DomainError>().unwrap();
         assert_eq!(
-            error.downcast_ref::<DomainError>().unwrap().code,
-            ErrorCode::SERVER_SHUTTING_DOWN,
+            (error.code, error.status),
+            (ErrorCode::SERVER_SHUTTING_DOWN, 503)
         );
         assert!(!mutated.get());
     }
@@ -669,52 +669,50 @@ mod tests {
     async fn shared_workspace_mutations_check_the_fence_before_the_handler_and_after_the_read() {
         let peer = SocketAddr::from(([127, 0, 0, 1], 0));
         let url = Url::parse("http://localhost/api/v1/synthetic").unwrap();
-        for closed_before_dispatch in [true, false] {
-            for forwarded in [false, true] {
-                let leg = format!("forwarded {forwarded}, closed early {closed_before_dispatch}");
-                let writes = WorkspaceWriteFence::default();
-                let started = Rc::new(Cell::new(false));
-                let mutated = Rc::new(Cell::new(false));
-                let route = shared_body_mutation(started.clone(), mutated.clone());
-                if closed_before_dispatch {
-                    writes.close();
-                }
-                let mut reply: RouteFuture<'static, Result<(), Box<dyn Error>>> = if forwarded {
-                    let context = HttpRouteContext::delegated("executor-fixture".into(), || Ok(()))
-                        .with_workspace_writes(Some(writes.clone()));
-                    let Some(reply) = route.handle_forwarded(forwarded_call(), context) else {
-                        panic!("a shared route answers forwarded calls itself");
-                    };
-                    Box::pin(async move { reply.await.map(|_| ()) })
-                } else {
-                    let request = http::Request::post(url.as_str())
-                        .header(http::header::CONTENT_TYPE, "application/json")
-                        .body(crate::listener::RequestBody::new(
-                            crate::test_bodies::LateBody::new(Bytes::from_static(b"{}")),
-                            Default::default(),
-                        ))
-                        .unwrap();
-                    let context = HttpRouteContext::new(Some(ServerPrincipal::Local), peer)
-                        .with_workspace_writes(Some(writes.clone()));
-                    let reply = route.handle(request, url.clone(), context);
-                    Box::pin(async move { reply.await.map(|_| ()) })
-                };
-                if !closed_before_dispatch {
-                    assert!(futures::poll!(&mut reply).is_pending(), "{leg}");
-                    assert!(started.get(), "{leg}");
-                    writes.close();
-                }
-                let error = reply
-                    .await
-                    .expect_err("a closed fence must refuse the write");
-                assert_eq!(
-                    error.downcast_ref::<DomainError>().unwrap().code,
-                    ErrorCode::SERVER_SHUTTING_DOWN,
-                    "{leg}"
-                );
-                assert_eq!(started.get(), !closed_before_dispatch, "{leg}");
-                assert!(!mutated.get(), "{leg}");
+        for (forwarded, closed_before_dispatch) in [(false, true), (true, true), (false, false)] {
+            let leg = format!("forwarded {forwarded}, closed early {closed_before_dispatch}");
+            let writes = WorkspaceWriteFence::default();
+            let started = Rc::new(Cell::new(false));
+            let mutated = Rc::new(Cell::new(false));
+            let route = shared_body_mutation(started.clone(), mutated.clone());
+            if closed_before_dispatch {
+                writes.close();
             }
+            let mut reply: RouteFuture<'static, Result<(), Box<dyn Error>>> = if forwarded {
+                let context = HttpRouteContext::delegated("executor-fixture".into(), || Ok(()))
+                    .with_workspace_writes(Some(writes.clone()));
+                let Some(reply) = route.handle_forwarded(forwarded_call(), context) else {
+                    panic!("a shared route answers forwarded calls itself");
+                };
+                Box::pin(async move { reply.await.map(|_| ()) })
+            } else {
+                let request = http::Request::post(url.as_str())
+                    .header(http::header::CONTENT_TYPE, "application/json")
+                    .body(crate::listener::RequestBody::new(
+                        crate::test_bodies::LateBody::new(Bytes::from_static(b"{}")),
+                        Default::default(),
+                    ))
+                    .unwrap();
+                let context = HttpRouteContext::new(Some(ServerPrincipal::Local), peer)
+                    .with_workspace_writes(Some(writes.clone()));
+                let reply = route.handle(request, url.clone(), context);
+                Box::pin(async move { reply.await.map(|_| ()) })
+            };
+            if !closed_before_dispatch {
+                assert!(futures::poll!(&mut reply).is_pending(), "{leg}");
+                assert!(started.get(), "{leg}");
+                writes.close();
+            }
+            let error = reply
+                .await
+                .expect_err("a closed fence must refuse the write");
+            assert_eq!(
+                error.downcast_ref::<DomainError>().unwrap().code,
+                ErrorCode::SERVER_SHUTTING_DOWN,
+                "{leg}"
+            );
+            assert_eq!(started.get(), !closed_before_dispatch, "{leg}");
+            assert!(!mutated.get(), "{leg}");
         }
     }
 
