@@ -22,6 +22,7 @@ enum RuntimeState {
 pub struct RuntimeFake {
     state: RuntimeState,
     project: Option<Box<dyn Fn() -> Rc<dyn ExecutionProjectService>>>,
+    files: Option<Box<dyn Fn() -> Rc<dyn ExecutionFilesService>>>,
 }
 
 impl RuntimeFake {
@@ -29,6 +30,7 @@ impl RuntimeFake {
         Self {
             state: RuntimeState::Ready(info),
             project: None,
+            files: None,
         }
     }
 
@@ -39,6 +41,7 @@ impl RuntimeFake {
                 reason,
             },
             project: None,
+            files: None,
         }
     }
 
@@ -47,6 +50,14 @@ impl RuntimeFake {
         project: impl Fn() -> Rc<dyn ExecutionProjectService> + 'static,
     ) -> Self {
         self.project = Some(Box::new(project));
+        self
+    }
+
+    pub fn with_files(
+        mut self,
+        files: impl Fn() -> Rc<dyn ExecutionFilesService> + 'static,
+    ) -> Self {
+        self.files = Some(Box::new(files));
         self
     }
 }
@@ -101,7 +112,7 @@ impl ExecutionRuntimeApi for RuntimeFake {
         &self,
         _: Option<ExecutorCallOptions>,
     ) -> ExecutorResult<Rc<dyn ExecutionFilesService>> {
-        panic!("unexpected Files lookup")
+        Ok(self.files.as_ref().expect("unexpected Files lookup")())
     }
 
     async fn get_git_service(
