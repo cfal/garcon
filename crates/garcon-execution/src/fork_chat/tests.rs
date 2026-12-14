@@ -179,7 +179,7 @@ impl ForkSessions for Sessions {
             let source = input.source_session;
             return import_native_history_drafts(NativeHistorySeedInput {
                 chat: AgentChatReference {
-                    chat_id: input.target_chat_id.into(),
+                    chat_id: input.target_chat_id.to_string(),
                     agent_id: source.agent_id.clone(),
                     agent_session_id: Some(input.fork.session.agent_session_id.clone()),
                     project_path: source.project_path.clone(),
