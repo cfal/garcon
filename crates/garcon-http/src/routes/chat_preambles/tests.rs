@@ -1,5 +1,6 @@
 use std::time::Duration;
 
+use garcon_base::http_error::json_error;
 use garcon_contract::chat_preamble_selection_contracts::{
     PreambleSelectionCommittedState, PreambleSelectionPartialErrorBody,
 };
@@ -81,6 +82,7 @@ fn assert_never_stored(stored: &RouteResponse, bare: &RouteResponse) {
 
 fn assert_payload_too_large_reply(response: &RouteResponse) {
     assert_eq!(response.status(), StatusCode::PAYLOAD_TOO_LARGE);
+    assert_eq!(response.headers().len(), 2, "{:?}", response.headers());
     let hand_built = json_error(
         format!("Request body exceeds {CHAT_PREAMBLE_SELECTION_BODY_MAX_BYTES} bytes"),
         StatusCode::PAYLOAD_TOO_LARGE,
@@ -101,15 +103,23 @@ fn assert_payload_too_large_reply(response: &RouteResponse) {
 fn assert_payload_too_large(response: &str) {
     assert!(response.starts_with("HTTP/1.1 413 "), "{response}");
     let (headers, body) = response.split_once("\r\n\r\n").unwrap();
-    assert!(
-        headers
-            .lines()
-            .any(|line| line.eq_ignore_ascii_case("cache-control: no-store")),
-        "{headers}"
+    for header in [
+        "cache-control: no-store",
+        "content-type: application/json;charset=utf-8",
+    ] {
+        assert!(
+            headers
+                .lines()
+                .any(|line| line.eq_ignore_ascii_case(header)),
+            "{headers}"
+        );
+    }
+    assert_eq!(
+        body,
+        format!(
+            "{{\"success\":false,\"error\":\"Request body exceeds {CHAT_PREAMBLE_SELECTION_BODY_MAX_BYTES} bytes\",\"errorCode\":\"VALIDATION_FAILED\",\"retryable\":false}}"
+        )
     );
-    let reply = no_store(Err(BodyTooLarge.into())).unwrap();
-    let expected: &[u8] = reply.body().as_ref().unwrap();
-    assert_eq!(body.as_bytes(), expected);
 }
 
 fn buffered(body: Vec<u8>) -> HttpRequest {
