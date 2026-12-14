@@ -290,7 +290,7 @@ describe('Rust packaging', () => {
     });
     expect(parity.jobs['rust-dist']).toBeUndefined();
     for (const [name, job] of Object.entries(build.jobs)) {
-      if (name !== 'rust-dist') expect([job.needs].flat()).not.toContain('rust-dist');
+      expect([job.needs].flat().includes('rust-dist')).toBe(name === 'main-build');
     }
     expect(Object.keys(dist.on)).toEqual(['workflow_call']);
     expect(Object.keys(dist.on.workflow_call)).toEqual(['inputs']);

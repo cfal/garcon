@@ -3,7 +3,7 @@ import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { canaryArchives, canaryChecksums, checksumName } from '../canary-assets.js';
-import { decideCanary, planCanary, publishCanary } from '../release-canary.js';
+import { decideCanary, planCanary, publishRolling } from '../release-canary.js';
 
 const [FIRST, OLD, NEW, NEWER] = ['1', '2', '3', '4'].map(digit => digit.repeat(40));
 const history = [FIRST, OLD, NEW, NEWER];
@@ -37,9 +37,9 @@ function completeRelease(id, commit, extra = {}) {
   };
 }
 
-function fakeGitHub({ releases = [], tag = null, now = PUBLISHED_AT } = {}) {
+function fakeGitHub({ releases = [], tag = null, now = PUBLISHED_AT, channel = 'canary' } = {}) {
   const world = { releases: structuredClone(releases), tag, nextId: 100, mutations: [], views: [], interruptAfter: null };
-  const published = () => world.releases.find(release => !release.draft && release.tag_name === 'canary') ?? null;
+  const published = () => world.releases.find(release => !release.draft && release.tag_name === channel) ?? null;
   const byId = id => world.releases.find(release => release.id === Number(id));
   const page = (items, number) => structuredClone(items.slice((number - 1) * 100, number * 100));
   const view = () => {
@@ -69,9 +69,9 @@ function fakeGitHub({ releases = [], tag = null, now = PUBLISHED_AT } = {}) {
       };
       let match;
       if (method === 'GET') {
-        if (path === 'releases/tags/canary') return structuredClone(published()) ?? missing();
-        if (path === 'git/ref/tags/canary') {
-          return world.tag ? { ref: 'refs/tags/canary', object: { type: 'commit', sha: world.tag } } : missing();
+        if (path === `releases/tags/${channel}`) return structuredClone(published()) ?? missing();
+        if (path === `git/ref/tags/${channel}`) {
+          return world.tag ? { ref: `refs/tags/${channel}`, object: { type: 'commit', sha: world.tag } } : missing();
         }
         if ((match = /^releases\?per_page=100&page=(\d+)$/.exec(path))) return page(world.releases, match[1]);
         if ((match = /^releases\/(\d+)\/assets\?per_page=100&page=(\d+)$/.exec(path))) {
@@ -102,11 +102,11 @@ function fakeGitHub({ releases = [], tag = null, now = PUBLISHED_AT } = {}) {
           return mutated(`${method} ${path}`, release);
         }
       }
-      if (method === 'POST' && path === 'git/refs' && !world.tag && body.ref === 'refs/tags/canary') {
+      if (method === 'POST' && path === 'git/refs' && !world.tag && body.ref === `refs/tags/${channel}`) {
         world.tag = body.sha;
         return mutated(`${method} ${path}`, { object: { sha: body.sha } });
       }
-      if (method === 'PATCH' && path === 'git/refs/tags/canary' && world.tag && body.force === true) {
+      if (method === 'PATCH' && path === `git/refs/tags/${channel}` && world.tag && body.force === true) {
         world.tag = body.sha;
         return mutated(`${method} ${path}`, { object: { sha: body.sha } });
       }
@@ -126,8 +126,8 @@ function fakeGitHub({ releases = [], tag = null, now = PUBLISHED_AT } = {}) {
   return { world, github };
 }
 
-const publish = (github, commit) => publishCanary(github, {
-  directory: directories[commit], commit, runId: '123', now: () => PUBLISHED_AT,
+const publish = (github, commit, mode = 'publish') => publishRolling(github, {
+  directory: directories[commit], commit, mode, runId: '123', now: () => PUBLISHED_AT,
 });
 const schedule = (github, commit) => decideCanary(github, {
   event: 'schedule', ref: 'refs/heads/main', repo: 'cfal/garcon', mode: '', commit,
@@ -162,6 +162,24 @@ const replacement = [
   'PATCH git/refs/tags/canary',
   'PATCH releases/100',
 ];
+
+test('main builds advance independently, preserve canary drafts and ignore duplicate runs', async () => {
+  const untouched = [completeRelease(1, FIRST), completeRelease(2, OLD, { draft: true })];
+  const { world, github } = fakeGitHub({ channel: 'main-build', releases: untouched });
+  await publish(github, NEW, 'publish-main');
+  await publish(github, NEWER, 'publish-main');
+  expect(world.releases.slice(0, 2)).toEqual(untouched);
+  expect(world.releases).toHaveLength(3);
+  expect(world.tag).toBe(NEWER);
+  expect(world.releases[2]).toMatchObject({
+    tag_name: 'main-build', name: 'Main build', target_commitish: NEWER, draft: false, prerelease: true, make_latest: 'false',
+  });
+  expect(world.releases[2].assets.map(asset => asset.name).sort()).toEqual(expectedAssets(NEWER));
+  world.mutations = [];
+  await publish(github, NEWER, 'publish-main');
+  await expect(publish(github, NEW, 'publish-main')).rejects.toThrow('behind');
+  expect(world.mutations).toEqual([]);
+});
 
 test('replacement uploads to a fresh draft and leaves no published canary only from deletion to publication', async () => {
   const { world, github } = fakeGitHub({ releases: [completeRelease(1, OLD)], tag: OLD });

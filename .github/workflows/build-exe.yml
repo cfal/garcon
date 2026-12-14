@@ -54,7 +54,7 @@ jobs:
           echo "version=${version}" >> "$GITHUB_OUTPUT"
 
   canary-gate:
-    name: Decide the canary build
+    name: Select rolling builds
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -62,6 +62,7 @@ jobs:
     outputs:
       build: ${{ steps.decide.outputs.build }}
       canary: ${{ steps.decide.outputs.canary }}
+      main-build: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == 'cfal/garcon' && 'true' || 'false' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -278,9 +279,9 @@ jobs:
             --title "$GITHUB_REF_NAME" --generate-notes --notes-file docs/release-notes.md
 
   canary-verify:
-    name: Verify canary archives
+    name: Verify rolling archives
     needs: [version, build-exe, canary-gate]
-    if: needs.canary-gate.outputs.canary != 'none'
+    if: needs.canary-gate.outputs.canary != 'none' || needs.canary-gate.outputs.main-build == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -302,15 +303,15 @@ jobs:
         with:
           name: garcon-v${{ needs.version.outputs.version }}-linux-x86_64-musl
           path: canary-input/musl
-      - name: Package and smoke-test canary archives
+      - name: Package and smoke-test rolling archives
         run: bun scripts/prepare-canary.ts canary-input canary-assets
       - name: Print the publication plan
         if: github.event_name == 'workflow_dispatch' && inputs.canary == 'dry-run'
         env:
           GH_TOKEN: ${{ github.token }}
         run: bun scripts/release-canary.js dry-run canary-assets
-      - name: Upload verified canary archives
-        if: needs.canary-gate.outputs.canary == 'publish'
+      - name: Upload verified rolling archives
+        if: needs.canary-gate.outputs.canary == 'publish' || needs.canary-gate.outputs.main-build == 'true'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: canary-verified-assets
@@ -333,7 +334,9 @@ jobs:
     concurrency:
       group: garcon-canary-publish
       cancel-in-progress: false
-    steps:
+    env:
+      PUBLISH_MODE: publish
+    steps: &publish-rolling
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -344,7 +347,21 @@ jobs:
         with:
           name: canary-verified-assets
           path: canary-assets
-      - name: Verify checksums and publish canary assets
+      - name: Verify checksums and publish rolling assets
         env:
           GH_TOKEN: ${{ github.token }}
-        run: bun scripts/release-canary.js publish canary-assets
+        run: bun scripts/release-canary.js "$PUBLISH_MODE" canary-assets
+
+  main-build:
+    name: Publish the tested main build
+    needs: [canary-gate, canary-verify, rust-dist]
+    if: >-
+      needs.canary-gate.outputs.main-build == 'true'
+      && github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == 'cfal/garcon'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    env:
+      PUBLISH_MODE: publish-main
+    steps: *publish-rolling

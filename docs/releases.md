@@ -1,6 +1,6 @@
 # Releases
 
-The release flow follows Shoes: a committed version bump, an external version tag,
+The stable release flow follows Shoes: a committed version bump, an external version tag,
 CI-built draft, human publication, then Docker promotion. CI never bumps versions,
 creates tags, or publishes the draft. Numeric `MAJOR.MINOR.PATCH` versions only;
 native prerelease package versions have not been qualified.
@@ -138,6 +138,35 @@ updates/deletions and immutable published releases where available. These are
 repository settings, not protections this workflow can enforce. Docker aliases
 are likewise immutable only by workflow policy; use digest-pinned deployments.
 
+## Linux installer
+
+Run [install.sh](../install.sh) as the user who will run Garcon. The script
+supports Linux x86-64 and needs a POSIX shell, curl, tar with gzip support,
+sha256sum and standard Linux utilities. No GitHub login is required.
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/cfal/garcon/main/install.sh -o install.sh
+sh install.sh                 # Latest stable release
+sh install.sh canary          # Daily prerelease
+sh install.sh main            # Latest tested main build
+sh install.sh stable musl     # Explicit libc, also accepts glibc
+```
+
+Choose one command after downloading the script. The default is glibc unless
+`ldd --version` identifies musl. The installer reads the channel's `SHA256SUMS`,
+selects exactly one full bundle for that libc and checks its SHA-256 before
+extraction. Stable downloads use the version tag from the selected filename.
+The pre-Rust releases lack these bundles. A missing build or a failed download
+leaves the active version unchanged.
+
+The installer links `garcon-controller`, `garcon-executor` and `garcon-cli` in
+`~/.local/bin` through a single `~/.local/share/garcon/current` symlink. Add
+`~/.local/bin` to your `PATH` if needed. Rerun the installer to switch all three
+commands together. Restart running processes to use the new version. Older
+bundles stay in `~/.local/share/garcon/versions` so running controllers can
+still find their web files and Local executor. Once stopped, unused versions
+can be removed. Leave the directory pointed to by `current` in place.
+
 ## Rolling Canary
 
 The [Canary prerelease](https://github.com/cfal/garcon/releases/tag/canary)
@@ -174,19 +203,31 @@ install, use a versioned release.
 A scheduled Build Executable run at 06:17 UTC builds main's head and publishes
 it unless the canary already has that commit. A manual run with `canary` set to
 `publish` does the same out of cycle. Pull requests build and verify the
-archives without publishing them; pushes to main do not build the canary. The
+archives without publishing them. Pushes to main leave the canary unchanged. The
 notes give the built commit and the actual publication time, which can be later
 than the schedule.
 
+## Rolling main builds
+
+The [main-build prerelease](https://github.com/cfal/garcon/releases/tag/main-build)
+advances on pushes to `cfal/garcon`'s `main` branch after **Build Executable**
+passes both Linux builds, archive smoke tests and **Validate Linux Distribution**.
+It does not wait for unrelated workflows. A newer commit still building or a
+failed build leaves the last successful download available. The job reuses the
+same run's binaries and the canary archive format, with a separate
+[`SHA256SUMS`](https://github.com/cfal/garcon/releases/download/main-build/SHA256SUMS).
+Both rolling channels are unsigned prereleases.
+
+## Publishing rolling builds
+
 Each publication creates a draft release for the built commit, uploads and
 verifies its assets, deletes the previous release, moves the tag, and publishes
-the draft. The release date and target therefore match the build, and a
-published canary never changes. Between the deletion and the publication,
-normally a few seconds, no canary is published and downloads by tag fail; retry
-them. An interrupted publication leaves either the previous canary or none,
+the draft. The release date and target therefore match the build. Between
+deletion and publication, normally a few seconds, downloads by tag fail.
+Retry them. An interrupted publication leaves either the previous release or none,
 never a partial one, and the next run publishes again because a missing release
 or tag never counts as current. A run refuses to move the tag to a commit that
-does not descend from the current canary. Every publication has a new release
+does not descend from the current tag. Every publication has a new release
 ID, so link to the release by tag; watchers subscribed to releases are notified
 of each one.
 
