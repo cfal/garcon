@@ -228,7 +228,7 @@ async fn a_bad_block_extent_or_interior_tail_hole_at_publication_preserves_legac
                 sql,
                 move |db| {
                     let head = || {
-                        ViewRows::open(db, VIEW)
+                        ViewRows::open(db, VIEW, &crate::blocks::BlockDecoder::default())
                             .unwrap()
                             .unwrap()
                             .last_ordinal()
@@ -263,7 +263,7 @@ async fn changed_published_payload_or_submission_fact_is_rejected_with_intact_la
         ] {
             assert_changed_publication_rejected(&drafts, sql, move |db| {
                 let extent = || {
-                    ViewRows::open(db, VIEW)
+                    ViewRows::open(db, VIEW, &crate::blocks::BlockDecoder::default())
                         .unwrap()
                         .unwrap()
                         .validated_last_ordinal()

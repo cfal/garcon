@@ -17,7 +17,7 @@ use crate::{
         is_conversational_ledger_row, is_presentation_only_provider_row,
     },
     directories::LedgerFormat,
-    ledger_v4::{EdgeRow, ViewRows},
+    ledger_v4::EdgeRow,
     sqlite_operations::{
         LedgerResult, as_error, bind_ordinal, non_negative_integer, read_stored_row,
     },
@@ -139,12 +139,12 @@ pub(crate) fn read_preview_edges(
 ) -> LedgerResult<PreviewEdges> {
     match database.format {
         LedgerFormat::Legacy => read_legacy_preview_edges(database.db, view_id, last),
-        LedgerFormat::V4 => read_v4_preview_edges(database.db, view_id, last),
+        LedgerFormat::V4 => read_v4_preview_edges(database, view_id, last),
     }
 }
 
 fn read_v4_preview_edges(
-    db: &Connection,
+    database: LedgerDatabase<'_>,
     view_id: &TranscriptViewId,
     last: u64,
 ) -> LedgerResult<PreviewEdges> {
@@ -153,7 +153,7 @@ fn read_v4_preview_edges(
         first_omitted_head_ordinal: None,
         tail: Vec::new(),
     };
-    let Some(view) = ViewRows::open(db, view_id.as_str())? else {
+    let Some(view) = database.view_rows(view_id.as_str())? else {
         return Ok(edges);
     };
     let head_end = PREVIEW_EDGE_ROWS;

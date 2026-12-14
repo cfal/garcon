@@ -121,7 +121,11 @@ fn read_published(db: &Connection) -> LedgerResult<PublishedLedger> {
     check_schema(db)?;
     let current = validated_current_view(&load_views(db)?)?;
     let rows = match &current {
-        Some(view) => match ViewRows::open(db, view.view_id.as_str())? {
+        Some(view) => match ViewRows::open(
+            db,
+            view.view_id.as_str(),
+            &crate::blocks::BlockDecoder::default(),
+        )? {
             Some(rows) => rows.validated_last_ordinal()?,
             None => 0,
         },
