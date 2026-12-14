@@ -280,11 +280,11 @@ pub struct ChatSearchRouteDeps {
 pub fn create_chat_search_routes(deps: Rc<ChatSearchRouteDeps>) -> RouteMap<Route> {
     let search = {
         let deps = deps.clone();
-        Route::new(Default::default(), move |request, _, _| {
+        Route::shared(Default::default(), move |mut request, _| {
             let deps = deps.clone();
             async move {
-                let signal = request.body().cancellation().clone();
-                let body = read_json_body(request).await?;
+                let signal = request.cancellation().clone();
+                let body = request.read_json_body().await?;
                 deps.post_search_chats(&body, &signal).await
             }
         })
@@ -303,20 +303,20 @@ pub fn create_chat_search_routes(deps: Rc<ChatSearchRouteDeps>) -> RouteMap<Rout
     };
     let rebuild = {
         let deps = deps.clone();
-        Route::new(Default::default(), move |request, _, context| {
+        Route::shared(Default::default(), move |request, context| {
             let deps = deps.clone();
             async move {
+                let disable_idle_timeout = request.idle_timeout_disabler();
                 context
-                    .workspace_write(async move {
-                        deps.post_search_rebuild(|| request.body().disable_idle_timeout())
-                            .await
-                    })
+                    .workspace_write(
+                        async move { deps.post_search_rebuild(disable_idle_timeout).await },
+                    )
                     .await
             }
         })
         .workspace_mutation()
     };
-    let status = Route::new(Default::default(), move |_, _, _| {
+    let status = Route::shared(Default::default(), move |_, _| {
         let deps = deps.clone();
         async move {
             Ok(json_response(
