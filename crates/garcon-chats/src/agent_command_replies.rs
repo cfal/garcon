@@ -25,7 +25,7 @@ use garcon_ledger::{
     contracts::TranscriptViewId,
     garcon_command_publication,
     sqlite_operations::LedgerResult,
-    store::{LedgerAdmissionError, LedgerKey, LedgerPin},
+    store::{LedgerKey, LedgerKeyError, LedgerPin, WritablePinError},
 };
 use indexmap::IndexMap;
 use serde::Serialize;
@@ -104,18 +104,14 @@ pub struct AgentCommandNotice {
 }
 
 pub trait AgentCommandNotices {
-    fn capture_chat_key(&self, _chat_id: &str) -> LedgerResult<Option<LedgerKey>> {
+    fn capture_chat_key(&self, _chat_id: &str) -> Result<Option<LedgerKey>, LedgerKeyError> {
         Ok(None)
     }
 
     fn probe_existing_pinned<'a>(
         &'a self,
-        _key: &'a LedgerKey,
-    ) -> LocalBoxFuture<'a, LedgerResult<Option<LedgerPin>>> {
-        Box::pin(std::future::ready(Err(
-            "Notice source does not admit ledger reads".into(),
-        )))
-    }
+        key: &'a LedgerKey,
+    ) -> LocalBoxFuture<'a, Result<Option<LedgerPin>, WritablePinError>>;
 
     fn existing_current_view(&self, chat_id: &str) -> LedgerResult<Option<TranscriptViewId>>;
     fn append_notice(
@@ -230,6 +226,7 @@ impl AgentCommandReplies {
         let key = match self.context.notices.capture_chat_key(&chat_id) {
             Ok(key) => key,
             Err(error) => {
+                let error: Box<dyn Error> = error.into();
                 self.report(&source, "source-admission", error.as_ref(), None);
                 return;
             }
@@ -406,13 +403,6 @@ impl AgentCommandReplies {
     }
 }
 
-pub(crate) fn retired(error: &(dyn Error + 'static)) -> bool {
-    matches!(
-        error.downcast_ref(),
-        Some(LedgerAdmissionError::UnknownChat | LedgerAdmissionError::Retired)
-    )
-}
-
 pub(crate) fn original_chat(
     notices: &dyn AgentCommandNotices,
     chat_id: &str,
@@ -420,8 +410,8 @@ pub(crate) fn original_chat(
 ) -> LedgerResult<bool> {
     match notices.capture_chat_key(chat_id) {
         Ok(current) => Ok(current.as_ref() == key),
-        Err(error) if retired(error.as_ref()) => Ok(false),
-        Err(error) => Err(error),
+        Err(error) if error.chat_is_gone() => Ok(false),
+        Err(error) => Err(error.into()),
     }
 }
 
@@ -433,10 +423,13 @@ pub(crate) async fn pin_captured_chat(
         Some(key) => match notices.probe_existing_pinned(key).await {
             Ok(Some(pin)) => Some(pin),
             Ok(None) => return Ok(None),
-            Err(error) if retired(error.as_ref()) => return Ok(None),
-            Err(error) => return Err(error),
+            Err(error) if error.chat_is_gone() => return Ok(None),
+            Err(error) => return Err(error.into()),
         },
         None => None,
     };
     Ok(Some(ReplyPin { _pin: pin }))
 }
+
+#[cfg(test)]
+mod tests;

@@ -1,6 +1,5 @@
 use std::{cell::OnceCell, rc::Rc};
 
-use futures::TryFutureExt;
 use garcon_base::{
     keyed_lock::KeyedLock,
     log::{Logger, create_logger},
@@ -16,7 +15,7 @@ use garcon_ledger::{
     garcon_command_publication::GarconCommandDispatch,
     service::{TranscriptLedgerService, TranscriptNoticeInput},
     sqlite_operations::LedgerResult,
-    store::{LedgerKey, LedgerPin, TranscriptLedgerStore},
+    store::{LedgerKey, LedgerKeyError, LedgerPin, TranscriptLedgerStore, WritablePinError},
 };
 use tokio_util::task::TaskTracker;
 
@@ -84,15 +83,15 @@ pub struct AgentCommandLedgerNotices {
 }
 
 impl AgentCommandNotices for AgentCommandLedgerNotices {
-    fn capture_chat_key(&self, chat_id: &str) -> LedgerResult<Option<LedgerKey>> {
-        Ok(Some(self.store.capture_chat_key(chat_id)?))
+    fn capture_chat_key(&self, chat_id: &str) -> Result<Option<LedgerKey>, LedgerKeyError> {
+        self.store.capture_chat_key(chat_id).map(Some)
     }
 
     fn probe_existing_pinned<'a>(
         &'a self,
         key: &'a LedgerKey,
-    ) -> futures::future::LocalBoxFuture<'a, LedgerResult<Option<LedgerPin>>> {
-        Box::pin(self.store.probe_existing_writable_pinned(key).err_into())
+    ) -> futures::future::LocalBoxFuture<'a, Result<Option<LedgerPin>, WritablePinError>> {
+        Box::pin(self.store.probe_existing_writable_pinned(key))
     }
 
     fn existing_current_view(&self, chat_id: &str) -> LedgerResult<Option<TranscriptViewId>> {
