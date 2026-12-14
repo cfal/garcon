@@ -52,7 +52,7 @@ reordered = reordered.replace('            if libc::setrlimit(', '''            
                 install_sandbox()?;
             }
             if libc::setrlimit(''', 1)
-short = fixture.replace('1..=100', '1..=12')
+short = fixture
 a = short.index('        assert!(\n            output.status.success()')
 b = short.index('\n    }', a)
 short = short[:a] + '''        println!("START {} {} {:?}", attempt, output.status, String::from_utf8_lossy(&output.stderr));''' + short[b:]
@@ -80,31 +80,23 @@ def collect(before, exe, folder):
 
 try:
     test.write_text(short)
-    for budget in ["64 << 10", "8 << 20", "64 << 20", "128 << 20", "256 << 20"]:
-        for order, code in [("before", original), ("after", reordered)]:
-            folder = evidence / (order + "-" + budget.replace(" << ", "x"))
-            folder.mkdir()
-            source.write_text(code.replace(".checked_add(MEMORY_BUDGET)", f".checked_add({budget})"))
-            exe = build()
-            before = reports()
-            result = subprocess.run([exe], capture_output=True, text=True, timeout=90)
-            (folder / "output.log").write_text(result.stdout + result.stderr)
-            print(folder.name, result.stdout, result.stderr, flush=True)
-            assert result.returncode == 0 and result.stdout.count("START ") == 12
-            if result.stdout.count("exit status: 0") != 12:
-                collect(before, exe, folder)
-    test.write_text(fixture)
     source.write_text(reordered)
     exe = build()
+    failures = 0
     for attempt in range(1, 41):
         before = reports()
-        result = subprocess.run(cargo, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
-        (evidence / f"supervision-{attempt}.log").write_bytes(result.stdout)
-        print(f"supervision run {attempt} status {result.returncode}", flush=True)
-        if result.returncode:
-            print(result.stdout.decode(errors="replace"))
-            collect(before, exe, evidence)
-            sys.exit(1)
+        result = subprocess.run(cargo, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        (evidence / f"supervision-{attempt}.log").write_text(result.stdout)
+        lines = [line for line in result.stdout.splitlines() if line.startswith("START ")]
+        assert result.returncode == 0 and len(lines) == 100, result.stdout
+        errors = [line for line in lines if "exit status: 0 " not in line]
+        print(f"run {attempt} failures {len(errors)}", *errors, flush=True)
+        if errors:
+            if failures == 0 or reports() - before:
+                collect(before, exe, evidence)
+            failures += len(errors)
+    print(f"4000 launches, {failures} failures", flush=True)
+    sys.exit(int(bool(failures)))
 finally:
     source.write_text(original)
     test.write_text(fixture)
