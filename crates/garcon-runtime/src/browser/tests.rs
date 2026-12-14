@@ -1251,6 +1251,62 @@ async fn identical_resize_retries_restore_frames_after_failed_screencast_stop() 
         .await;
 }
 
+#[tokio::test(start_paused = true)]
+async fn resize_retries_when_loading_stops_before_renderer_rejects_capture() {
+    LocalSet::new()
+        .run_until(async {
+            let runtime = BrowserRuntime::new(BrowserRuntimeOptions::new("resize-swap"));
+            let (connection, mut reader, mut writer) = testing::connected();
+            let tab = super::runtime::testing::install_browser(&runtime, connection, "target", "session");
+            let sink = Rc::new(RecordingSink::default());
+            let watch = runtime.watch(
+                BrowserWatchRequest { target: target(&tab.snapshot()), watching: true },
+                sink.clone(),
+            );
+            let start = async {
+                let request = read_message(&mut reader).await;
+                assert_eq!(request["method"], "Page.startScreencast");
+                reply(&mut writer, json!({"id":request["id"],"result":{}})).await;
+            };
+            let (watched, ()) = tokio::join!(watch, start);
+            watched.unwrap();
+            let resize = || runtime.resize(garcon_contract::browser::BrowserResizeRequest {
+                target: target(&tab.snapshot()),
+                viewport: garcon_contract::browser::BrowserViewport {
+                    width: 800, height: 600, device_scale_factor: 1.0,
+                },
+            });
+            let swap = async {
+                for method in ["Emulation.setDeviceMetricsOverride", "Page.stopScreencast"] {
+                    let call = read_message(&mut reader).await;
+                    assert_eq!(call["method"], method);
+                    reply(&mut writer, json!({"id":call["id"],"result":{}})).await;
+                }
+                let start = read_message(&mut reader).await;
+                assert_eq!(start["method"], "Page.startScreencast");
+                reply(&mut writer, json!({"sessionId":"session","method":"Page.frameStoppedLoading","params":{"frameId":"target"}})).await;
+                reply(&mut writer, json!({"id":start["id"],"error":{"code":-32000,"message":"Not attached to an active page"}})).await;
+            };
+            let (result, ()) = tokio::join!(resize(), swap);
+            let error = result.expect_err("the viewer must retry deferred capture");
+            assert!(as_domain_error(error.as_ref()).unwrap().retryable);
+            let restart = async {
+                let start = tokio::time::timeout(Duration::from_secs(1), read_message(&mut reader))
+                    .await
+                    .expect("same-size retry must restart capture without another loading event");
+                assert_eq!(start["method"], "Page.startScreencast");
+                reply(&mut writer, json!({"id":start["id"],"result":{}})).await;
+                reply(&mut writer, json!({"sessionId":"session","method":"Page.screencastFrame","params":{"sessionId":42,"data":"AA=="}})).await;
+            };
+            let (retried, ()) = tokio::join!(resize(), restart);
+            retried.unwrap();
+            let frame = eventually(async || sink.frames.borrow().first().cloned()).await;
+            assert_eq!((frame.width, frame.height), (800, 600));
+            runtime.shutdown();
+        })
+        .await;
+}
+
 #[tokio::test(flavor = "current_thread")]
 async fn a_watch_during_a_renderer_swap_starts_the_screencast_on_commit() {
     LocalSet::new()

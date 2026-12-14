@@ -173,16 +173,27 @@ if (import.meta.main) {
   const rustReview = 'export const rustWireFiles =';
   const activation = git('log', '--reverse', '--format=%H', '--no-merges', '-S', rustReview, head, '--', gateFile).split('\n')[0];
   const rustReviewDescendants = new Set(activation ? git('rev-list', '--ancestry-path', `${activation}..${head}`).split('\n') : []);
+  const reviewsRust = (commit: string) => commit === activation || rustReviewDescendants.has(commit);
+  let branchBumped = false;
   for (const { commit, parent } of commits) {
-    const rust = commit === activation || rustReviewDescendants.has(commit);
+    const rust = reviewsRust(commit);
+    const before = revision(parent, rust);
+    const after = revision(commit, rust);
+    if (after > before) branchBumped = true;
     const problem = protocolReviewProblem({
       files: changedFiles(parseTreeChanges(git('diff-tree', '--no-commit-id', '-r', '-z', '--no-renames', commit))),
-      before: revision(parent, rust),
-      after: revision(commit, rust),
+      before, after,
       message: [messages.get(commit)!, recordedDeclaration(commit)].join('\n'),
       rust,
     });
     if (problem) throw new Error(`${commit}: ${problem}`);
+  }
+  if (branchBumped) {
+    const target = revision(base, !blobAt(base, typescriptProtocol));
+    const final = revision(head, reviewsRust(git('rev-parse', head)));
+    if (final <= target) {
+      throw new Error(`Executor protocol revision ${final} must exceed target revision ${target} after a branch bump`);
+    }
   }
   console.log(`Protocol review checked ${commits.length} commit(s).`);
 }

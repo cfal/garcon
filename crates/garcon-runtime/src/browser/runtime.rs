@@ -20,7 +20,7 @@ use garcon_contract::browser::{
 use garcon_interface::resources::{ExecutorCallOptions, ExecutorResult};
 use garcon_interface::{
     browser::{BrowserCall, BrowserEventSink, BrowserFrameSink, ExecutionBrowserService},
-    domain_error::DomainError,
+    domain_error::{DomainError, as_domain_error},
 };
 use garcon_js::{Clock, clock::SystemClock};
 use indexmap::IndexMap;
@@ -2187,17 +2187,24 @@ impl ExecutionBrowserService for BrowserRuntime {
             tab.screencast_quality.set(0);
             self.emit_tab(&tab);
         }
-        if let Err(mut error) = self.reconcile_screencast_locked(&tab, changed).await {
-            if error.code == garcon_contract::error_codes::ErrorCode::BROWSER_ACTION_FAILED
-                && !tab.closed.get()
-                && !tab.screencasting.get()
-                && !tab.watchers.borrow().is_empty()
-            {
-                error.retryable = true;
+        let result = self.reconcile_screencast_locked(&tab, changed).await;
+        let missing_capture =
+            !tab.closed.get() && !tab.screencasting.get() && !tab.watchers.borrow().is_empty();
+        match result {
+            Ok(()) if missing_capture => Err(errors::unavailable(
+                "The browser preview is waiting for an active page after resizing.",
+            )
+            .into()),
+            Ok(()) => Ok(()),
+            Err(mut error) => {
+                if missing_capture
+                    && error.code == garcon_contract::error_codes::ErrorCode::BROWSER_ACTION_FAILED
+                {
+                    error.retryable = true;
+                }
+                Err(error.into())
             }
-            return Err(error.into());
         }
-        Ok(())
     }
 
     async fn automate(
@@ -2209,7 +2216,7 @@ impl ExecutionBrowserService for BrowserRuntime {
         let result = cancellable(&options, self.run_automation(request, &dispatched)).await;
         if dispatched.get()
             && let Err(error) = &result
-            && let Some(domain) = garcon_base::domain_error::as_domain_error(error.as_ref())
+            && let Some(domain) = as_domain_error(error.as_ref())
             && (400..500).contains(&domain.status)
         {
             return Err(DomainError::new(

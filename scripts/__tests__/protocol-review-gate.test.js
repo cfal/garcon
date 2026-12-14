@@ -26,7 +26,7 @@ test('guards Rust integration contracts without guarding crate glue or test supp
   expect(requiresProtocolReview('rust/garcon-interface/src/testing/mod.rs')).toBe(false);
 });
 
-test('reviews Rust wire changes after adoption, including when Rust is the only peer source', async () => {
+async function withProtocolRepo(run) {
   const directory = mkdtempSync(join(tmpdir(), 'garcon-wire-gate-'));
   const originalProtocol = 'server/remote/transport/rpc-protocol.ts';
   const gateFile = 'scripts/protocol-review-gate.ts';
@@ -37,14 +37,14 @@ test('reviews Rust wire changes after adoption, including when Rust is the only 
     writeFileSync(file, source);
   }
   function git(...args) {
-    const result = Bun.spawnSync(['git', ...args], { cwd: directory });
+    const result = Bun.spawnSync(['git', '-c', 'commit.gpgsign=false', '-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid',
+      '-c', 'core.hooksPath=/dev/null', ...args], { cwd: directory });
     expect(result.exitCode, result.stderr.toString()).toBe(0);
     return result.stdout.toString().trim();
   }
   function commit(message) {
     git('add', '-A');
-    git('-c', 'commit.gpgsign=false', '-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid',
-      '-c', 'core.hooksPath=/dev/null', 'commit', '-m', message);
+    git('commit', '-m', message);
     return git('rev-parse', 'HEAD');
   }
   function review(base) {
@@ -52,20 +52,32 @@ test('reviews Rust wire changes after adoption, including when Rust is the only 
   }
   try {
     git('init', '-q');
+    const source = await Bun.file(new URL('../protocol-review-gate.ts', import.meta.url)).text();
+    const layout = await Bun.file(new URL('../layout-paths.ts', import.meta.url)).text();
+    function activate() {
+      write(gateFile, source);
+      write('scripts/layout-paths.ts', layout);
+    }
+    await run({ directory, originalProtocol, cliProtocol, write, git, commit, review, activate });
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+}
+
+test('reviews Rust wire changes after adoption, including when Rust is the only peer source', () =>
+  withProtocolRepo(({ directory, originalProtocol, cliProtocol, write, git, commit, review, activate }) => {
     write(originalProtocol, 'export const EXECUTOR_PROTOCOL_REVISION = 71;\n');
     write(rustProtocol, 'pub const EXECUTOR_PROTOCOL_REVISION: u32 = 71;\n');
     const base = commit('Original protocol');
     write(cliProtocol, 'const OLD_FIELD: &str = "old";\n');
     const beforeActivation = commit('Port wire source before Rust review');
-    write(gateFile, await Bun.file(new URL('../protocol-review-gate.ts', import.meta.url)).text());
-    write('scripts/layout-paths.ts', await Bun.file(new URL('../layout-paths.ts', import.meta.url)).text());
+    activate();
     const activation = commit('Enable Rust protocol review');
     git('switch', '-c', 'parallel', beforeActivation);
     write('rust/garcon-link/src/rpc.rs', 'const PARALLEL_FIELD: &str = "parallel";\n');
     commit('Change the wire on a branch predating Rust review');
     git('switch', '--detach', activation);
-    git('-c', 'commit.gpgsign=false', '-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid',
-      '-c', 'core.hooksPath=/dev/null', 'merge', '--no-ff', '-m', 'Merge the parallel port', 'parallel');
+    git('merge', '--no-ff', '-m', 'Merge the parallel port', 'parallel');
     const mergedReview = review(base);
     expect(mergedReview.exitCode, mergedReview.stderr.toString()).toBe(0);
     write(cliProtocol, 'const NEW_FIELD: &str = "new";\n');
@@ -81,10 +93,40 @@ test('reviews Rust wire changes after adoption, including when Rust is the only 
     write(cliProtocol, 'const NEW_FIELD: &str = "new"; // comment\n');
     commit('Comment only\n\nProtocol-Unchanged: The wire representation is unchanged.');
     expect(review(base).exitCode).toBe(0);
-  } finally {
-    rmSync(directory, { recursive: true, force: true });
-  }
-}, 20_000);
+  }), 20_000);
+
+test('a branch bump must clear the target revision even after merging the target', () =>
+  withProtocolRepo(({ cliProtocol, write, git, commit, review, activate }) => {
+    const bump = revision => write(rustProtocol, `pub const EXECUTOR_PROTOCOL_REVISION: u32 = ${revision};\n`);
+    activate();
+    bump(83);
+    const fork = commit('Original protocol');
+    bump(84);
+    write(cliProtocol, 'pub struct Request(u8);\n');
+    const target = commit('Change CLI payload');
+    write('target.txt', 'Later target update');
+    const updatedTarget = commit('Advance target');
+    git('switch', '--detach', fork);
+    write('README.md', 'Documentation only\n');
+    commit('Document the feature');
+    expect(review(target).exitCode).toBe(0);
+    const browser = 'rust/garcon-link/src/browser_protocol.rs';
+    write(browser, '#![doc = "Browser payloads"]\n');
+    commit('Document payloads\n\nProtocol-Unchanged: Adds documentation only.');
+    expect(review(target).exitCode).toBe(0);
+    bump(84);
+    write(browser, 'pub struct Watch(u64);\n');
+    commit('Change browser payload');
+    git('merge', '--no-ff', '-m', 'Merge target', target);
+    const collision = review(target);
+    expect(collision.exitCode).not.toBe(0);
+    expect(collision.stderr.toString()).toContain('must exceed target revision 84');
+    git('merge', '--no-ff', '--no-commit', updatedTarget);
+    bump(85);
+    commit('Reserve a distinct revision');
+    const repaired = review(updatedTarget);
+    expect(repaired.exitCode, repaired.stderr.toString()).toBe(0);
+  }), 20_000);
 
 test('wire review covers both historical missed protocol bumps', () => {
   for (const [before, files] of [
