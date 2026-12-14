@@ -3,14 +3,16 @@ use std::collections::{HashMap, VecDeque};
 use std::rc::{Rc, Weak};
 use std::time::Duration;
 
+use base64::{Engine, engine::general_purpose::STANDARD};
 use bytes::Bytes;
 use garcon_base::subscription::Subscription;
+use garcon_contract::browser::is_valid_browser_id as valid_id;
 use garcon_contract::browser::{
-    BrowserEvent, BrowserFrame, BrowserHolder, BrowserInputEvent, BrowserInputRequest,
-    BrowserMouseAction, BrowserResizeRequest, BrowserStreamClientMessage,
-    BrowserStreamServerMessage, BrowserTabTarget, BrowserWatchRequest, EncodedBrowserFrame,
+    BROWSER_MAX_FRAME_BASE64_BYTES, BROWSER_MAX_JPEG_BYTES, BrowserEvent, BrowserFrame,
+    BrowserHolder, BrowserInputEvent, BrowserInputRequest, BrowserMouseAction,
+    BrowserPreviewHeader, BrowserResizeRequest, BrowserStreamClientMessage,
+    BrowserStreamServerMessage, BrowserTabTarget, BrowserWatchRequest,
 };
-use garcon_contract::browser::{is_valid_browser_id as valid_id, is_valid_frame_base64};
 use garcon_contract::error_codes::ErrorCode;
 use garcon_contract::executors::parse_executor_id;
 use garcon_interface::errors::AgentIntegrationErrorCode;
@@ -125,7 +127,7 @@ struct ExecutorEntry {
 struct WatchDemand {
     frames: Rc<HubSink>,
     attempt: Option<Rc<()>>,
-    latest: Rc<RefCell<Option<EncodedBrowserFrame>>>,
+    latest: Rc<RefCell<Option<PreviewFrame>>>,
     viewers: usize,
     runtime_id: Option<String>,
 }
@@ -171,7 +173,7 @@ impl Drop for ViewerTab {
         if self.counted
             && let Some(peer) = self.socket.upgrade()
         {
-            peer.bulk.unwatch(&self.key);
+            peer.browser_preview.unwatch(&self.key);
         }
     }
 }
@@ -311,6 +313,57 @@ impl BrowserEventSink for HubSink {
         {
             hub.route_event(&self.executor_id, event);
         }
+    }
+}
+
+pub(crate) struct PreviewFrame {
+    pub(crate) runtime_id: String,
+    pub(crate) seq: u64,
+    tab_id: String,
+    width: u32,
+    height: u32,
+    viewport_width: f64,
+    viewport_height: f64,
+    jpeg: Bytes,
+}
+
+impl PreviewFrame {
+    pub(crate) fn decode(frame: &BrowserFrame) -> Option<Self> {
+        if !(1..=BROWSER_MAX_FRAME_BASE64_BYTES).contains(&frame.data_base64.len())
+            || ![frame.viewport_width, frame.viewport_height]
+                .into_iter()
+                .all(|v| v.is_finite() && v >= 0.)
+        {
+            return None;
+        }
+        let jpeg = STANDARD.decode(&frame.data_base64).ok()?;
+        if !(1..=BROWSER_MAX_JPEG_BYTES).contains(&jpeg.len()) {
+            return None;
+        }
+        Some(Self {
+            runtime_id: frame.runtime_id.clone(),
+            seq: frame.seq,
+            tab_id: frame.tab_id.clone(),
+            width: frame.width,
+            height: frame.height,
+            viewport_width: frame.viewport_width,
+            viewport_height: frame.viewport_height,
+            jpeg: jpeg.into(),
+        })
+    }
+    pub(crate) fn for_watch(&self, executor_id: &str, watch_id: &str) -> Option<Vec<u8>> {
+        BrowserPreviewHeader::BrowserFrame {
+            executor_id: executor_id.into(),
+            runtime_id: self.runtime_id.clone(),
+            tab_id: self.tab_id.clone(),
+            watch_id: watch_id.into(),
+            seq: self.seq,
+            width: self.width,
+            height: self.height,
+            viewport_width: self.viewport_width,
+            viewport_height: self.viewport_height,
+        }
+        .encode(&self.jpeg)
     }
 }
 
@@ -655,11 +708,10 @@ impl BrowserHub {
                 .as_ref()
                 .is_some_and(|last| last.seq >= frame.seq)
             || !valid_id(&frame.runtime_id)
-            || !is_valid_frame_base64(&frame.data_base64)
         {
             return;
         }
-        let Ok(encoded) = EncodedBrowserFrame::encode(frame) else {
+        let Some(encoded) = PreviewFrame::decode(frame) else {
             return;
         };
         demand.latest.replace(Some(encoded));
@@ -671,7 +723,7 @@ impl BrowserHub {
                 .is_some_and(|slot| slot.counted)
                 && let Some(peer) = viewer.socket.upgrade()
             {
-                peer.bulk.offer();
+                peer.browser_preview.offer();
             }
         }
     }
@@ -1047,7 +1099,9 @@ impl BrowserHub {
                 slot.generation = Rc::new(());
                 slot.watch_id.clone_from(&watch_id);
                 if let Some(demand) = self.entry(&executor_id).watched.borrow().get(&tab_id) {
-                    socket.bulk.watch(key, watch_id, demand.latest.clone());
+                    socket
+                        .browser_preview
+                        .watch(key, watch_id, demand.latest.clone());
                 }
                 return;
             }
@@ -1120,7 +1174,7 @@ impl BrowserHub {
                 });
             demand.viewers += 1;
             socket
-                .bulk
+                .browser_preview
                 .watch(key.clone(), watch_id, demand.latest.clone());
             if demand.viewers > 1 {
                 return;

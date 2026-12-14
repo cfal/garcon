@@ -1116,7 +1116,7 @@ pub fn is_valid_frame_base64(value: &str) -> bool {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "kebab-case", deny_unknown_fields)]
-pub enum BulkClientMessage {
+pub enum BrowserPreviewClientMessage {
     #[serde(rename_all = "camelCase")]
     BrowserFrameAck {
         #[serde(deserialize_with = "crate::ws_protocol::wire_id")]
@@ -1134,21 +1134,19 @@ pub enum BulkClientMessage {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "kebab-case", deny_unknown_fields)]
-pub enum BulkServerMessage {
+pub enum BrowserPreviewHeader {
     #[serde(rename_all = "camelCase")]
     BrowserFrame {
-        #[serde(deserialize_with = "crate::ws_protocol::wire_id")]
-        watch_id: String,
         #[serde(deserialize_with = "crate::ws_protocol::wire_id")]
         executor_id: String,
         #[serde(deserialize_with = "crate::ws_protocol::wire_id")]
         runtime_id: String,
         #[serde(deserialize_with = "crate::ws_protocol::wire_id")]
         tab_id: String,
+        #[serde(deserialize_with = "crate::ws_protocol::wire_id")]
+        watch_id: String,
         #[serde(deserialize_with = "frame_seq")]
         seq: u64,
-        #[serde(deserialize_with = "frame_data")]
-        data_base64: String,
         #[serde(deserialize_with = "integral")]
         width: u32,
         #[serde(deserialize_with = "integral")]
@@ -1166,52 +1164,55 @@ fn frame_seq<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<u64, D
     Ok(seq)
 }
 
-fn frame_data<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<String, D::Error> {
-    let data = String::deserialize(deserializer)?;
-    if !is_valid_frame_base64(&data) {
-        return Err(serde::de::Error::custom("invalid frame payload"));
+pub const BROWSER_MAX_JPEG_BYTES: usize = 1_179_648;
+const MAX_PREVIEW_HEADER_BYTES: usize = 4096;
+
+impl BrowserPreviewHeader {
+    fn valid(&self) -> bool {
+        let Self::BrowserFrame {
+            executor_id,
+            runtime_id,
+            tab_id,
+            watch_id,
+            seq,
+            viewport_width,
+            viewport_height,
+            ..
+        } = self;
+        [executor_id, runtime_id, tab_id, watch_id]
+            .into_iter()
+            .all(|id| is_valid_browser_id(id))
+            && *seq <= 9_007_199_254_740_991
+            && [*viewport_width, *viewport_height]
+                .into_iter()
+                .all(|v| v.is_finite() && v >= 0.)
     }
-    Ok(data)
-}
-
-pub struct EncodedBrowserFrame {
-    pub runtime_id: String,
-    pub seq: u64,
-    body: Vec<u8>,
-}
-
-impl EncodedBrowserFrame {
-    pub fn encode(frame: &BrowserFrame) -> serde_json::Result<Self> {
-        let mut body = Vec::with_capacity(frame.data_base64.len() + 256);
-        serde_json::to_writer(&mut body, frame)?;
-        body[0] = b',';
-        Ok(Self {
-            runtime_id: frame.runtime_id.clone(),
-            seq: frame.seq,
-            body,
-        })
-    }
-
-    pub fn for_watch(&self, executor_id: &str, watch_id: &str) -> serde_json::Result<Vec<u8>> {
-        #[derive(Serialize)]
-        #[serde(tag = "type", rename = "browser-frame", rename_all = "camelCase")]
-        struct Envelope<'a> {
-            watch_id: &'a str,
-            executor_id: &'a str,
+    pub fn encode(&self, jpeg: &[u8]) -> Option<Vec<u8>> {
+        if !self.valid() || !(1..=BROWSER_MAX_JPEG_BYTES).contains(&jpeg.len()) {
+            return None;
         }
-
-        let mut payload =
-            Vec::with_capacity(self.body.len() + executor_id.len() + watch_id.len() + 64);
-        serde_json::to_writer(
-            &mut payload,
-            &Envelope {
-                watch_id,
-                executor_id,
-            },
-        )?;
-        payload.pop();
-        payload.extend_from_slice(&self.body);
-        Ok(payload)
+        let header = serde_json::to_vec(self).ok()?;
+        if !(1..=MAX_PREVIEW_HEADER_BYTES).contains(&header.len()) {
+            return None;
+        }
+        let mut message = Vec::with_capacity(4 + header.len() + jpeg.len());
+        message.extend_from_slice(&u32::try_from(header.len()).ok()?.to_be_bytes());
+        message.extend_from_slice(&header);
+        message.extend_from_slice(jpeg);
+        Some(message)
+    }
+    pub fn decode(message: &[u8]) -> Option<(Self, &[u8])> {
+        let (prefix, body) = message.split_first_chunk::<4>()?;
+        let size = usize::try_from(u32::from_be_bytes(*prefix)).ok()?;
+        if !(1..=MAX_PREVIEW_HEADER_BYTES).contains(&size) {
+            return None;
+        }
+        let (header, jpeg) = body.split_at_checked(size)?;
+        if !(1..=BROWSER_MAX_JPEG_BYTES).contains(&jpeg.len()) {
+            return None;
+        }
+        let parsed: Self = garcon_js::json::from_slice(header).ok()?;
+        parsed.valid().then_some((parsed, jpeg))
     }
 }
 

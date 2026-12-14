@@ -11,7 +11,7 @@ use crate::websocket_capacity::Reservation;
 
 use super::{
     BroadcastTopic,
-    bulk::{BulkPair, BulkUpgrade, PARENT_GONE},
+    browser_preview::{BrowserPreviewPair, BrowserPreviewUpgrade, PARENT_GONE},
     transport::{BroadcastDeflate, BroadcastMessage, PrimaryTransport, SendResult},
 };
 
@@ -21,7 +21,7 @@ const SERVER_SHUTTING_DOWN: BrowserClose = BrowserClose {
 };
 
 pub(crate) struct PrimaryPeer {
-    pub(crate) bulk: BulkPair,
+    pub(crate) browser_preview: BrowserPreviewPair,
     pub(crate) principal: BrowserPrincipal,
     transport: Rc<dyn PrimaryTransport>,
     reservation: RefCell<Option<Reservation>>,
@@ -70,7 +70,7 @@ impl PrimaryPeer {
         if self.reservation.borrow_mut().take().is_none() {
             return false;
         }
-        self.bulk.retire(close);
+        self.browser_preview.retire(close);
         true
     }
 
@@ -115,7 +115,7 @@ impl PrimarySocketDelivery {
     ) -> Rc<PrimaryPeer> {
         let id = reservation.id();
         let peer = Rc::new(PrimaryPeer {
-            bulk: BulkPair::default(),
+            browser_preview: BrowserPreviewPair::default(),
             principal,
             transport,
             reservation: RefCell::new(Some(reservation)),
@@ -165,7 +165,7 @@ impl PrimarySocketDelivery {
         &self,
         ticket: &str,
         principal: &BrowserPrincipal,
-    ) -> Option<BulkUpgrade> {
+    ) -> Option<BrowserPreviewUpgrade> {
         self.peers
             .borrow()
             .values()
@@ -216,6 +216,11 @@ pub(crate) mod testing {
         pub(crate) deliveries: RefCell<Vec<Bytes>>,
     }
 
+    impl crate::ws::transport::PreviewTransport for RecordingWire {
+        fn send_binary(&self, payload: Bytes) -> SendResult {
+            self.send(payload)
+        }
+    }
     impl PrimaryTransport for RecordingWire {
         fn send(&self, payload: Bytes) -> SendResult {
             self.buffered.set(self.buffered.get() + payload.len());

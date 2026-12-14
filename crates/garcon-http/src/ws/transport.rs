@@ -279,7 +279,11 @@ impl<S: AsyncRead + AsyncWrite + Unpin> BrowserTransport<S> {
         }))
     }
 
-    pub(super) fn bulk(socket: S, inbound: usize, outbound: usize) -> yawc::Result<Rc<Self>> {
+    pub(super) fn browser_preview(
+        socket: S,
+        inbound: usize,
+        outbound: usize,
+    ) -> yawc::Result<Rc<Self>> {
         let wire = Self::new(socket, false, inbound, outbound)?;
         wire.socket.borrow_mut().strict_limit = true;
         Ok(wire)
@@ -411,6 +415,16 @@ fn unexpected_pending() -> WebSocketError {
 
 fn compression_failed() -> WebSocketError {
     io::Error::other("WebSocket broadcast compression failed").into()
+}
+
+pub(crate) trait PreviewTransport: PrimaryTransport {
+    fn send_binary(&self, payload: Bytes) -> SendResult;
+}
+
+impl<S: AsyncRead + AsyncWrite + Unpin> PreviewTransport for BrowserTransport<S> {
+    fn send_binary(&self, payload: Bytes) -> SendResult {
+        self.deliver(payload.len(), || self.queue_frame(Frame::binary(payload)))
+    }
 }
 
 impl<S: AsyncRead + AsyncWrite + Unpin> PrimaryTransport for BrowserTransport<S> {
