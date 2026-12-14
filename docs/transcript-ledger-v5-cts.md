@@ -673,7 +673,7 @@ Key current evidence:
 - [OpenCode operation routing](../crates/garcon-agent-opencode/src/runtime/tests/operation_routing.rs)
   and [route policy tests](../crates/garcon-agent-opencode/src/operation_routes/tests.rs)
   cover provider-local routing.
-- [Pi publication tests](../crates/garcon-agent-pi/tests/integration/pi_rpc_runtime/publication.rs)
+- [Pi publication tests](../crates/garcon-agent-pi/tests/integration/rpc_runtime/publication.rs)
   cover unnamed drops and closed-publisher containment.
 - Amp, Factory, Cursor, and Direct have targeted provider-local unit evidence,
   but not every required matrix cell is named explicitly.

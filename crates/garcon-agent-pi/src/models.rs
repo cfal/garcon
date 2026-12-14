@@ -32,7 +32,7 @@ use tokio::{
 };
 use tokio_util::sync::CancellationToken;
 
-use crate::{config::PiConfig, pi_cli::build_pi_cli_env, pi_process_lifecycle::exit_code};
+use crate::{cli::build_pi_cli_env, config::PiConfig, process_lifecycle::exit_code};
 
 const EMPTY_BANNER: &str = "No models available. Use /login ";
 const TABLE_COLUMNS: [&str; 6] = [

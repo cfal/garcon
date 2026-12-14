@@ -83,8 +83,8 @@ once the order or boundary the test checks is no longer required.
 | garcon-agent-opencode | `global_event_listener.rs` `read_events` | `resumes_the_delivery_waiter_between_buffered_events` |
 | garcon-agent-pi | `lazy_runtime.rs` `get_runtime`, cached runtime | `aborts_an_active_runtime_turn_while_cancelling_a_matching_queued_turn` |
 | garcon-agent-pi | `lazy_runtime.rs` `get_runtime`, loader | `publishes_an_immediately_loaded_runtime_after_the_callers_poll` |
-| garcon-agent-pi | `pi_rpc_runtime/retirement.rs` | `retires_an_already_exited_process_after_the_callers_stack` |
-| garcon-agent-pi | `pi_rpc_runtime/steering.rs` | `keeps_a_ready_steering_preparation_from_continuing_in_the_callers_stack` |
+| garcon-agent-pi | `rpc_runtime/retirement.rs` | `retires_an_already_exited_process_after_the_callers_stack` |
+| garcon-agent-pi | `rpc_runtime/steering.rs` | `keeps_a_ready_steering_preparation_from_continuing_in_the_callers_stack` |
 
 ## The Trade-off ADR-035 Keeps
 
