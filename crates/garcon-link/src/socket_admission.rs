@@ -35,7 +35,7 @@ impl Default for ExecutorSocketAdmission {
 }
 
 impl ExecutorSocketAdmission {
-    pub fn new(role_limit: usize, pending_limit: usize) -> Self {
+    pub(crate) fn new(role_limit: usize, pending_limit: usize) -> Self {
         Self {
             counts: Rc::default(),
             role_limit,
@@ -43,7 +43,7 @@ impl ExecutorSocketAdmission {
         }
     }
 
-    pub fn acquire(&self) -> Option<SocketAdmissionLease> {
+    pub(crate) fn acquire(&self) -> Option<SocketAdmissionLease> {
         let mut counts = self.counts.get();
         if counts.pending >= self.pending_limit {
             return None;
@@ -65,14 +65,14 @@ enum LeaseState {
     Released,
 }
 
-pub struct SocketAdmissionLease {
+pub(crate) struct SocketAdmissionLease {
     counts: Rc<Cell<Counts>>,
     role_limit: usize,
     state: Cell<LeaseState>,
 }
 
 impl SocketAdmissionLease {
-    pub fn promote(&self, lane: RpcLane) -> bool {
+    pub(crate) fn promote(&self, lane: RpcLane) -> bool {
         let mut counts = self.counts.get();
         if !matches!(self.state.get(), LeaseState::Pending)
             || *counts.active(lane) >= self.role_limit
@@ -86,7 +86,7 @@ impl SocketAdmissionLease {
         true
     }
 
-    pub fn release(&self) {
+    pub(crate) fn release(&self) {
         let mut counts = self.counts.get();
         match self.state.replace(LeaseState::Released) {
             LeaseState::Pending => counts.pending -= 1,
