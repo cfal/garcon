@@ -73,7 +73,7 @@ async fn rejection(reason: &str, boundary: Boundary) -> Box<dyn std::error::Erro
     let endpoint = match boundary {
         Boundary::Credential | Boundary::CredentialRefusal => {
             host.api_providers = provider.clone();
-            json!({"apiProviderId":"fixture","endpointId":"fixture_endpoint","providerLabel":"Fixture",
+            json!({"apiProviderId":"fixture","endpointId":"fixture_endpoint","proxy":{"mode":"inherit"},"providerLabel":"Fixture",
                 "protocol":"openai-compatible","baseUrl":"http://localhost","model":"model","isLocal":true,
                 "headers":{},"credential":{"kind":"api-provider-endpoint","apiProviderId":"fixture",
                     "endpointId":"fixture_endpoint","revision":1}})

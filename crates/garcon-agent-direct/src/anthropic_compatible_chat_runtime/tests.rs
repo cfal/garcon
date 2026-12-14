@@ -34,6 +34,7 @@ fn protocol(wire: &Wire) -> AnthropicCompatibleChatProtocol {
 
 fn options() -> DirectSingleQueryOptions {
     DirectSingleQueryOptions {
+        proxy: Default::default(),
         model: String::new(),
         thinking_mode: ThinkingMode::None,
         timeout_ms: None,

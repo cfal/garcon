@@ -99,6 +99,7 @@ pub(crate) fn build_claude_cli_args(
 
 #[derive(Default)]
 pub(crate) struct ClaudeSingleQueryOptions<'a> {
+    pub proxy: crate::execution::ClaudeLaunchProxy,
     pub model: Option<String>,
     pub cwd: Option<PathBuf>,
     pub permission_mode: Option<PermissionMode>,
@@ -134,9 +135,11 @@ pub(crate) async fn run_single_query(
                 Some(path) => path,
                 None => std::env::current_dir()?,
             };
+            let proxy = options.proxy.resolve(signal.token()).await?;
             let _cancel_on_drop = signal.token().clone().drop_guard();
             tokio::task::spawn_local(async move {
                 run_claude_single_query_process(ClaudeSingleQueryProcessOptions {
+                    proxy,
                     binary,
                     args: args.into_iter().map(OsString::from).collect(),
                     model: options.model.as_deref(),
@@ -313,6 +316,7 @@ mod tests {
     #[cfg(unix)]
     #[tokio::test]
     async fn single_query_matches_the_original_binary_arguments_environment_and_output() {
+        use garcon_agents_common::execution::provider_proxy::PROXY_ENV_VARS;
         use garcon_cases::fixtures::write_executable;
         use garcon_test_doubles::conformance_host;
         use tokio::task::LocalSet;
@@ -326,6 +330,7 @@ if [ "$1" = --version ]; then
   exit 0
 fi
 [ "$GARCON_SYNTHETIC_QUERY" = expected ] || exit 2
+[ -z "${HTTP_PROXY+x}${http_proxy+x}${HTTPS_PROXY+x}${https_proxy+x}${ALL_PROXY+x}${all_proxy+x}${NO_PROXY+x}${no_proxy+x}" ] || exit 4
 [ "$*" = '--print --no-session-persistence --model haiku --permission-mode default --effort high -p synthetic prompt' ] || exit 3
 printf ' synthetic answer \n'
 "#, 0o700).unwrap();
@@ -333,10 +338,18 @@ printf ' synthetic answer \n'
             let actual = run_single_query(
                 "synthetic prompt".into(),
                 ClaudeSingleQueryOptions {
+                    proxy: crate::execution::ClaudeLaunchProxy {
+                        native: host.proxy,
+                        profile: Some(garcon_contract::provider_proxy::ProviderProxyPolicy::Direct),
+                    },
                     model: Some("haiku".into()),
                     cwd: Some(root.path().to_owned()),
                     thinking_mode: Some(ThinkingMode::High),
-                    env_overrides: IndexMap::from([("GARCON_SYNTHETIC_QUERY".into(), "expected".into())]),
+                    env_overrides: PROXY_ENV_VARS
+                        .into_iter()
+                        .chain(["GARCON_SYNTHETIC_QUERY"])
+                        .map(|name| (name.into(), "expected".into()))
+                        .collect(),
                     timeout_ms: Some(&json!(3_000)),
                     ..Default::default()
                 },

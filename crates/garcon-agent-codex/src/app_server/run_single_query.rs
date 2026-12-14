@@ -26,6 +26,7 @@ use super::{
 
 #[derive(Default)]
 pub struct CodexSingleQueryOptions {
+    pub proxy: garcon_contract::provider_proxy::ProviderProxyPolicy,
     pub cwd: Option<String>,
     pub project_path: Option<String>,
     pub model: Option<String>,
@@ -174,6 +175,7 @@ async fn run_codex_exec(
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .kill_on_drop(true);
+        garcon_agents_common::execution::provider_proxy::apply_proxy(command, &options.proxy);
         #[cfg(unix)]
         command.process_group(0);
     }) {

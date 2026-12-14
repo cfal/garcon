@@ -83,7 +83,7 @@ impl AgentIntegrationClass for FactoryAgentIntegration {
 
     fn create(&self, host: AgentHost) -> AgentIntegration {
         let scoped_logger = create_scoped_agent_logger(host.logger.clone(), ID);
-        let config = Rc::new(create_factory_config(host.environment));
+        let config = Rc::new(create_factory_config(host.environment).with_proxy(host.proxy));
         let clock: Rc<dyn Clock> = Rc::new(SystemClock);
         let models = Rc::new(FactoryModelCatalogService::new(
             config.clone(),

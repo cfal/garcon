@@ -98,6 +98,7 @@ pub(crate) fn host(root: &Path) -> (AgentHost, Rc<Host>) {
             logger: Rc::new(SilentLogger),
             storage: host.clone(),
             environment: host.clone(),
+            proxy: Rc::new(garcon_interface::host::InheritProxy),
             api_providers: host.clone(),
         },
         host,

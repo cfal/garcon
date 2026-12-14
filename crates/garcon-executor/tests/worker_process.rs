@@ -264,6 +264,13 @@ async fn provider_and_service_children_find_the_bundled_cli_without_the_controll
             std::fs::remove_dir_all(&scratch).unwrap();
             std::fs::create_dir(&scratch).unwrap();
             let rpc = connected(&mut receive).await;
+            rpc.primary.handle(Rc::new(|call, _, _, _| {
+                Box::pin(async move {
+                    assert_eq!(call.method, RpcMethod::AgentProxyResolve);
+                    assert_eq!(call.request.as_value(), &json!({}));
+                    Ok(Some(Opaque::from_value(json!({"mode":"inherit"}))))
+                })
+            }));
             let description = call(&rpc.primary, "", RpcMethod::ExecutorDescribe, json!({}))
                 .await
                 .unwrap()

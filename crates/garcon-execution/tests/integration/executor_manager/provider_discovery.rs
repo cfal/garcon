@@ -82,7 +82,7 @@ async fn sends_only_normalized_discovery_inputs_and_resolved_credentials_to_the_
         assert!(local.discovery_requests.borrow().as_ref().unwrap().is_empty());
         let requests = remote.discovery_requests.borrow();
         let requests = requests.as_ref().unwrap();
-        let request = json!({"protocol":"openai-compatible","baseUrl":"https://api.synthetic.test/v1",
+        let request = json!({"proxy":{"mode":"inherit"},"protocol":"openai-compatible","baseUrl":"https://api.synthetic.test/v1",
             "apiKey":"synthetic-stored-key","modelDiscovery":"openai-models"});
         assert_eq!(json!(requests), json!([request, request]));
         assert_eq!(store.redacted_list().unwrap().len(), 1);
@@ -153,10 +153,19 @@ async fn never_dispatches_unassigned_mismatched_or_stale_stored_key_probes_but_p
             .unwrap();
 
         input["apiKey"] = json!("explicit-draft-key");
-        assert!(service.discover_models(&input, ID).await.unwrap().success);
+        refused(
+            service.discover_models(&input, ID).await,
+            ErrorCode::API_PROVIDER_UNAVAILABLE,
+        );
+        let draft = json!({
+            "protocol":input["protocol"], "baseUrl":input["baseUrl"], "apiKey":input["apiKey"],
+            "proxy":{"mode":"direct"},
+        });
+        assert!(service.discover_models(&draft, ID).await.unwrap().success);
         let calls = remote.discovery_requests.borrow();
         let calls = calls.as_ref().unwrap();
         assert_eq!(calls.len(), 1);
+        assert_eq!(json!(calls[0].proxy), json!({"mode":"direct"}));
         assert_eq!(calls[0].api_key.as_deref(), Some("explicit-draft-key"));
         assert!(
             local

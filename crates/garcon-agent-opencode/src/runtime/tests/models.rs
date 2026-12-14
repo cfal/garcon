@@ -13,7 +13,8 @@ fn held_factory(options: OpenCodeRuntimeOptions) -> HeldFactory {
     let (release, held) = oneshot::channel();
     let pair = Cell::new(Some((started, held)));
     let runtime = OpenCodeRuntime::new(OpenCodeRuntimeOptions {
-        create_instance: Some(Rc::new(move |signal| {
+        create_instance: Some(Rc::new(move |launch| {
+            let signal = launch.signal;
             let (started, held) = pair.take().unwrap();
             async move {
                 assert!(started.send(signal).is_ok());
@@ -271,6 +272,196 @@ async fn bounds_shutdown_when_an_instance_factory_ignores_abort_indefinitely() {
                     .contains("OpenCode runtime is shutting down")
             );
             assert_eq!(attempts.get(), 1);
+        })
+        .await;
+}
+
+type Lookup = oneshot::Sender<ProviderProxyPolicy>;
+struct ProxyReader(mpsc::UnboundedSender<Lookup>);
+
+#[async_trait(?Send)]
+impl garcon_interface::host::AgentProxyReader for ProxyReader {
+    async fn resolve(&self, signal: CancellationToken) -> ExecutorResult<ProviderProxyPolicy> {
+        let (send, receive) = oneshot::channel();
+        self.0.send(send).unwrap();
+        tokio::select! {
+            _ = signal.cancelled() => Err(closed()),
+            result = receive => Ok(result?),
+        }
+    }
+}
+
+fn proxy_runtime(
+    first: &InstanceFixture,
+    next: &InstanceFixture,
+) -> (Rc<OpenCodeRuntime>, mpsc::UnboundedReceiver<Lookup>) {
+    let (send, receive) = mpsc::unbounded_channel();
+    let runtime = runtime_with_options(
+        &[first, next],
+        OpenCodeRuntimeOptions {
+            proxy: Some(Rc::new(ProxyReader(send))),
+            ..Default::default()
+        },
+    );
+    (runtime, receive)
+}
+
+#[tokio::test(start_paused = true)]
+async fn discovery_prewarms_then_only_an_idle_turn_replaces_the_route() {
+    LocalSet::new()
+        .run_until(async {
+            let mut first = ScriptedEndpoint::new();
+            let mut next = InstanceFixture::new(true);
+            Rc::get_mut(&mut next.instance).unwrap().applied_proxy = ProviderProxyPolicy::Direct;
+            let (runtime, mut reads) = proxy_runtime(&first.instance, &next);
+            let discovery = spawn_local({
+                let runtime = runtime.clone();
+                async move { runtime.get_models().await }
+            });
+            reads
+                .recv()
+                .await
+                .unwrap()
+                .send(Default::default())
+                .unwrap();
+            first
+                .request(OpenCodeRequest::ProviderList)
+                .await
+                .success(json!({"all":[],"connected":[]}));
+            discovery.await.unwrap();
+            runtime.endpoint.turn_admission_started();
+            let acquire = || runtime.ensure(Acquisition::Turn(AbortSignal::new()));
+            let (same, ()) = tokio::join!(acquire(), async {
+                reads
+                    .recv()
+                    .await
+                    .unwrap()
+                    .send(Default::default())
+                    .unwrap();
+            });
+            assert!(Rc::ptr_eq(&same.unwrap(), &first.instance.instance));
+            runtime.endpoint.request_started();
+            assert!(Rc::ptr_eq(
+                &acquire().await.unwrap(),
+                &first.instance.instance
+            ));
+            runtime.endpoint.request_finished();
+            assert!(reads.try_recv().is_err());
+            let (busy, ()) = tokio::join!(acquire(), async {
+                let lookup = reads.recv().await.unwrap();
+                runtime.endpoint.turn_admission_started();
+                lookup.send(ProviderProxyPolicy::Direct).unwrap();
+            });
+            runtime.endpoint.turn_admission_finished();
+            assert!(Rc::ptr_eq(&busy.unwrap(), &first.instance.instance));
+            let (changed, ()) = tokio::join!(acquire(), async {
+                reads
+                    .recv()
+                    .await
+                    .unwrap()
+                    .send(ProviderProxyPolicy::Direct)
+                    .unwrap();
+            });
+            runtime.endpoint.turn_admission_finished();
+            assert!(Rc::ptr_eq(&changed.unwrap(), &next.instance));
+            assert_eq!(first.instance.closed.get(), 1);
+            assert!(reads.try_recv().is_err());
+            runtime.shutdown().await;
+        })
+        .await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn cancelled_or_failed_lookup_preserves_server_and_death_discards_stale_policy() {
+    LocalSet::new()
+        .run_until(async {
+            let first = InstanceFixture::new(true);
+            let next = InstanceFixture::new(true);
+            let (runtime, mut reads) = proxy_runtime(&first, &next);
+            let (started, ()) = tokio::join!(runtime.get_client(), async {
+                reads
+                    .recv()
+                    .await
+                    .unwrap()
+                    .send(Default::default())
+                    .unwrap();
+            });
+            started.unwrap();
+            let signal = AbortSignal::new();
+            let (cancelled, ()) =
+                tokio::join!(runtime.ensure(Acquisition::Query(signal.clone())), async {
+                    let _lookup = reads.recv().await.unwrap();
+                    signal.token().cancel();
+                });
+            assert!(cancelled.is_err());
+            let (failed, ()) = tokio::join!(runtime.ensure(Acquisition::Discovery), async {
+                drop(reads.recv().await.unwrap());
+            });
+            assert!(failed.is_err());
+            assert_eq!(first.closed.get(), 0);
+            let (replacement, ()) = tokio::join!(runtime.ensure(Acquisition::Discovery), async {
+                let lookup = reads.recv().await.unwrap();
+                first.terminate.send(()).unwrap();
+                first.observed.await.unwrap();
+                lookup.send(ProviderProxyPolicy::Direct).unwrap();
+                reads
+                    .recv()
+                    .await
+                    .unwrap()
+                    .send(Default::default())
+                    .unwrap();
+            });
+            assert!(Rc::ptr_eq(&replacement.unwrap(), &next.instance));
+            runtime.shutdown().await;
+        })
+        .await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn cancelling_first_query_does_not_cancel_shared_launch_lookup() {
+    LocalSet::new()
+        .run_until(async {
+            let (send, mut reads) = mpsc::unbounded_channel();
+            let fixture = InstanceFixture::new(true);
+            let instance = fixture.instance.clone();
+            let runtime = OpenCodeRuntime::new(OpenCodeRuntimeOptions {
+                proxy: Some(Rc::new(ProxyReader(send))),
+                create_instance: Some(Rc::new(move |launch| {
+                    assert_eq!(launch.proxy, ProviderProxyPolicy::Inherit);
+                    let instance = instance.clone();
+                    async move { Ok(instance) }.boxed_local()
+                })),
+                ..Default::default()
+            });
+            let signal = AbortSignal::new();
+            let query = spawn_local({
+                let runtime = runtime.clone();
+                let signal = signal.clone();
+                async move {
+                    runtime
+                        .endpoint
+                        .acquire_lease(
+                            |_| async { Ok(()) },
+                            Some(signal.clone()),
+                            Acquisition::Query(signal),
+                        )
+                        .await
+                }
+            });
+            let lookup = reads.recv().await.unwrap();
+            let waiter = spawn_local({
+                let runtime = runtime.clone();
+                async move { runtime.get_client().await }
+            });
+            signal.token().cancel();
+            assert!(query.await.unwrap().is_err());
+            lookup.send(ProviderProxyPolicy::Inherit).unwrap();
+            assert!(Rc::ptr_eq(
+                &waiter.await.unwrap().unwrap(),
+                &fixture.instance.client
+            ));
+            assert!(reads.try_recv().is_err());
+            runtime.shutdown().await;
         })
         .await;
 }

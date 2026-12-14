@@ -134,6 +134,7 @@ mod tests {
             workspace_dir: root.to_str().unwrap().into(),
             executor_id: Some("local".into()),
             instance_id: Some("synthetic-executor".into()),
+            resolve_proxy: Rc::new(|_, _| Box::pin(async { Ok(Default::default()) })),
             resolve_credential: Rc::new(|_| {
                 Box::pin(async { Err("unexpected credential resolution".into()) })
             }),

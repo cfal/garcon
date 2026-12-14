@@ -45,7 +45,9 @@ use garcon_agent_codex::app_server::{
     runtime_support::NoopLogger,
     steering::classify_codex_steer_rejection,
 };
-use garcon_agent_codex::runtime_types::{CodexExecutionRequest, CodexStartRequest};
+use garcon_agent_codex::runtime_types::{
+    CodexExecutionRequest, CodexProviderConfig, CodexStartRequest,
+};
 use garcon_agent_codex::service_tier::CodexServiceTier;
 use garcon_agent_codex::slash_command_discovery::CodexSkillDiscovery;
 use garcon_agents_common::execution::runtime_events::{
@@ -1034,72 +1036,113 @@ async fn speaks_to_the_original_integration_fake_app_server() {
 
 #[tokio::test]
 async fn managed_runtime_starts_a_session_and_publishes_rows_before_its_terminal_event() {
-    LocalSet::new().run_until(async {
-        let fixture = Rc::new(Fixture::new(INTEGRATION_FIXTURE));
-        let rooted = fixture._directory.path().to_str().unwrap().to_owned();
-        let factory = {
-            let fixture = fixture.clone();
-            let rooted = rooted.clone();
-            Rc::new(move |env, _: Option<&garcon_agent_codex::runtime_types::CodexProviderConfig>| {
-                let mut options = fixture.options("");
-                options.env.insert("CODEX_HOME".into(), rooted.clone());
-                options.env.insert("INTEGRATION_CODEX_STREAMING_TURN".into(), "1".into());
-                if let Some(env) = env {
-                    options.env.extend(env);
-                }
-                Ok(CodexAppServerClient::new(options))
-            })
-        };
-        let mut options = CodexAppServerRuntimeOptions::new(factory, Rc::new(|| "synthetic-permission".into()));
-        options.clock = Rc::new(ManualClock::new(0));
-        let runtime = CodexAppServerRuntime::new(options);
-        let (published, mut receive) = tokio::sync::mpsc::unbounded_channel();
-        let (activated, mut activation) = tokio::sync::mpsc::unbounded_channel();
-        let operation = codex_operation("chat", "run", Rc::new(move |event| {
-            let _ = published.send(event);
-        }));
-        let request = CodexStartRequest {
-            execution: CodexExecutionRequest {
-                activation: ThreadActivationSettings {
-                    model: "synthetic-model".into(), project_path: rooted,
-                    permission_mode: PermissionMode::Default, speed: None, codex_config: None,
+    LocalSet::new()
+        .run_until(async {
+            let fixture = Rc::new(Fixture::new(INTEGRATION_FIXTURE));
+            let rooted = fixture._directory.path().to_str().unwrap().to_owned();
+            let factory = {
+                let fixture = fixture.clone();
+                let rooted = rooted.clone();
+                Rc::new(move |env, _: Option<&CodexProviderConfig>, _| {
+                    let mut options = fixture.options("");
+                    options.env.insert("CODEX_HOME".into(), rooted.clone());
+                    options
+                        .env
+                        .insert("INTEGRATION_CODEX_STREAMING_TURN".into(), "1".into());
+                    if let Some(env) = env {
+                        options.env.extend(env);
+                    }
+                    Ok(CodexAppServerClient::new(options))
+                })
+            };
+            let mut options = CodexAppServerRuntimeOptions::new(
+                factory,
+                Rc::new(|| "synthetic-permission".into()),
+            );
+            options.clock = Rc::new(ManualClock::new(0));
+            let runtime = CodexAppServerRuntime::new(options);
+            let (published, mut receive) = tokio::sync::mpsc::unbounded_channel();
+            let (activated, mut activation) = tokio::sync::mpsc::unbounded_channel();
+            let operation = codex_operation(
+                "chat",
+                "run",
+                Rc::new(move |event| {
+                    let _ = published.send(event);
+                }),
+            );
+            let request = CodexStartRequest {
+                execution: CodexExecutionRequest {
+                    activation: ThreadActivationSettings {
+                        model: "synthetic-model".into(),
+                        project_path: rooted,
+                        permission_mode: PermissionMode::Default,
+                        speed: None,
+                        codex_config: None,
+                    },
+                    thinking_mode: None,
+                    endpoint: None,
+                    client_message_id: Some("client-message".into()),
+                    admission: None,
+                    command: "synthetic input".into(),
+                    images: Vec::new(),
+                    env_overrides: None,
+                    operation,
                 },
-                thinking_mode: None, model_endpoint_id: None,
-                client_message_id: Some("client-message".into()),
-                admission: None, command: "synthetic input".into(), images: Vec::new(),
-                env_overrides: None, operation,
-            },
-            on_session_activated: Some(Rc::new(move |session| { let _ = activated.send(session); Ok(()) })),
-        };
-        let result = tokio::time::timeout(Duration::from_secs(4), runtime.start_session(request))
-            .await.expect("start deadline").expect("managed session");
-        assert_eq!(activation.try_recv().unwrap(), result);
-        assert!(tokio::fs::metadata(result.native_path.as_deref().unwrap()).await.unwrap().is_file());
-        tokio::time::timeout(Duration::from_secs(4), async {
-            let mut steerable = 0;
-            let mut assistant_count = 0;
-            loop {
-                let event = receive.recv().await.expect("managed runtime sender closed before terminal");
-                match event {
-                    AgentRuntimeEvent::Steerable => steerable += 1,
-                    AgentRuntimeEvent::Rows { rows } => {
-                        assistant_count += rows.iter().filter(|row| matches!(row.message, ChatMessage::Assistant(_))).count();
+                on_session_activated: Some(Rc::new(move |session| {
+                    let _ = activated.send(session);
+                    Ok(())
+                })),
+            };
+            let result =
+                tokio::time::timeout(Duration::from_secs(4), runtime.start_session(request))
+                    .await
+                    .expect("start deadline")
+                    .expect("managed session");
+            assert_eq!(activation.try_recv().unwrap(), result);
+            assert!(
+                tokio::fs::metadata(result.native_path.as_deref().unwrap())
+                    .await
+                    .unwrap()
+                    .is_file()
+            );
+            tokio::time::timeout(Duration::from_secs(4), async {
+                let mut steerable = 0;
+                let mut assistant_count = 0;
+                loop {
+                    let event = receive
+                        .recv()
+                        .await
+                        .expect("managed runtime sender closed before terminal");
+                    match event {
+                        AgentRuntimeEvent::Steerable => steerable += 1,
+                        AgentRuntimeEvent::Rows { rows } => {
+                            assistant_count += rows
+                                .iter()
+                                .filter(|row| matches!(row.message, ChatMessage::Assistant(_)))
+                                .count();
+                        }
+                        AgentRuntimeEvent::RunEnded {
+                            run_id, outcome, ..
+                        } => {
+                            assert_eq!(run_id, "run");
+                            assert!(matches!(outcome, ProviderRunOutcome::Finished { .. }));
+                            assert_eq!(steerable, 1);
+                            assert_eq!(assistant_count, 2);
+                            break;
+                        }
+                        _ => panic!("unexpected managed runtime event"),
                     }
-                    AgentRuntimeEvent::RunEnded { run_id, outcome, .. } => {
-                        assert_eq!(run_id, "run");
-                        assert!(matches!(outcome, ProviderRunOutcome::Finished { .. }));
-                        assert_eq!(steerable, 1);
-                        assert_eq!(assistant_count, 2);
-                        break;
-                    }
-                    _ => panic!("unexpected managed runtime event"),
                 }
-            }
-        }).await.expect("terminal deadline");
-        assert!(!runtime.is_running(&result.agent_session_id));
-        runtime.release_session("chat", Some(&result.agent_session_id)).await;
-        runtime.shutdown().await.unwrap();
-    }).await;
+            })
+            .await
+            .expect("terminal deadline");
+            assert!(!runtime.is_running(&result.agent_session_id));
+            runtime
+                .release_session("chat", Some(&result.agent_session_id))
+                .await;
+            runtime.shutdown().await.unwrap();
+        })
+        .await;
 }
 
 #[tokio::test]
@@ -1114,20 +1157,18 @@ async fn managed_steering_waits_for_acknowledgement_before_publishing_the_termin
             let factory = {
                 let fixture = fixture.clone();
                 let release = release.clone();
-                Rc::new(
-                    move |_, _: Option<&garcon_agent_codex::runtime_types::CodexProviderConfig>| {
-                        let mut options = fixture.options("managed-steer-terminal");
-                        options.env.insert(
-                            "SYNTHETIC_CODEX_NATIVE_PATH".into(),
-                            native_path.to_str().unwrap().into(),
-                        );
-                        options.env.insert(
-                            "SYNTHETIC_CODEX_STEER_RELEASE".into(),
-                            release.to_str().unwrap().into(),
-                        );
-                        Ok(CodexAppServerClient::new(options))
-                    },
-                )
+                Rc::new(move |_, _: Option<&CodexProviderConfig>, _| {
+                    let mut options = fixture.options("managed-steer-terminal");
+                    options.env.insert(
+                        "SYNTHETIC_CODEX_NATIVE_PATH".into(),
+                        native_path.to_str().unwrap().into(),
+                    );
+                    options.env.insert(
+                        "SYNTHETIC_CODEX_STEER_RELEASE".into(),
+                        release.to_str().unwrap().into(),
+                    );
+                    Ok(CodexAppServerClient::new(options))
+                })
             };
             let runtime = CodexAppServerRuntime::new(CodexAppServerRuntimeOptions::new(
                 factory,
@@ -1145,7 +1186,7 @@ async fn managed_steering_waits_for_acknowledgement_before_publishing_the_termin
                             codex_config: None,
                         },
                         thinking_mode: None,
-                        model_endpoint_id: None,
+                        endpoint: None,
                         client_message_id: None,
                         admission: None,
                         command: "first".into(),
@@ -1243,7 +1284,7 @@ async fn managed_capacity_retry_starts_an_empty_turn_on_the_original_operation()
         tokio::fs::write(&native_path, "{}\n").await.unwrap();
         let factory = {
             let fixture = fixture.clone();
-            Rc::new(move |_, _: Option<&garcon_agent_codex::runtime_types::CodexProviderConfig>| {
+            Rc::new(move |_, _: Option<&CodexProviderConfig>, _| {
                 let mut options = fixture.options("capacity-retry");
                 options.env.insert("SYNTHETIC_CODEX_NATIVE_PATH".into(), native_path.to_str().unwrap().into());
                 Ok(CodexAppServerClient::new(options))
@@ -1259,7 +1300,7 @@ async fn managed_capacity_retry_starts_an_empty_turn_on_the_original_operation()
                     model: "synthetic-model".into(), project_path: path.to_str().unwrap().into(),
                     permission_mode: PermissionMode::Default, speed: None, codex_config: None,
                 },
-                thinking_mode: None, model_endpoint_id: None, client_message_id: Some("initial".into()),
+                thinking_mode: None, endpoint: None, client_message_id: Some("initial".into()),
                 admission: None, command: "first input".into(), images: vec![], env_overrides: None,
                 operation: codex_operation("chat", "original-run", Rc::new(move |event| { let _ = publish.send(event); })),
             },

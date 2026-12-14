@@ -130,6 +130,7 @@ async fn refuses_non_anthropic_endpoints_before_creating_the_native_binding() {
     let root = tempfile::tempdir().unwrap();
     let (provider, mut request) = fixture(root.path());
     request.context.endpoint = Some(AgentEndpointSelection {
+        proxy: Default::default(),
         api_provider_id: "synthetic-provider".into(),
         endpoint_id: "synthetic-endpoint".into(),
         provider_label: "Synthetic".into(),
@@ -445,6 +446,7 @@ async fn start_after_a_cached_version_check_activates_before_it_launches() {
                         move || activated.set(true)
                     })),
                     execution: execution_fields(
+                        Rc::new(garcon_interface::host::InheritProxy),
                         request.context,
                         request.prompt,
                         request.attachments,

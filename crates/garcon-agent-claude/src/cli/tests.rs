@@ -340,6 +340,9 @@ if [ "$1" = --version ]; then
   printf '%s\n' '2.1.238 (Claude Code)'
   exit 0
 fi
+if [ "$HTTP_PROXY" = http://synthetic.invalid:8080 ] && [ "$http_proxy" = "$HTTP_PROXY" ] && [ -z "${{HTTPS_PROXY+x}}${{https_proxy+x}}${{ALL_PROXY+x}}${{all_proxy+x}}" ] && [ "$NO_PROXY" = localhost ] && [ "$no_proxy" = localhost ]; then
+  : > proxy-applied
+fi
 printf 'spawn\n' >> process-starts
 {READ_INITIALIZE}
 {ACK_INITIALIZE}
@@ -373,6 +376,7 @@ fn execution_request(
         permission_mode: session.permission_mode,
         thinking_mode: session.thinking_mode,
         claude_thinking_mode: session.claude_thinking_mode,
+        proxy: Default::default(),
         execution_admission: None,
         command: prompt.into(),
         images: Vec::new(),
@@ -384,6 +388,9 @@ fn execution_request(
 #[tokio::test]
 async fn starts_and_resumes_one_native_process_only_after_execution_admission() {
     use garcon_interface::execution::AgentExecutionAdmission;
+
+    use garcon_agents_common::execution::provider_proxy::testing::TestProxy;
+    use garcon_contract::provider_proxy::ProviderProxyPolicy;
 
     struct Admission {
         signal: CancellationToken,
@@ -428,6 +435,17 @@ async fn starts_and_resumes_one_native_process_only_after_execution_admission() 
                     move |event| publish.send(event).unwrap()
                 }),
             );
+            let proxy = Rc::new(TestProxy::new(|call| {
+                if call > 1 {
+                    return Err("synthetic proxy lookup failure".into());
+                }
+                Ok(ProviderProxyPolicy::Custom {
+                    http_proxy: Some("http://synthetic.invalid:8080".into()),
+                    https_proxy: None,
+                    no_proxy: "localhost".into(),
+                })
+            }));
+            first.proxy.native = proxy.clone();
             first.execution_admission = Some(Rc::new(Admission {
                 signal: CancellationToken::new(),
                 entered: Cell::new(Some(entered)),
@@ -438,12 +456,16 @@ async fn starts_and_resumes_one_native_process_only_after_execution_admission() 
             let start = tokio::task::spawn_local({
                 let runtime = runtime.clone();
                 let activated = activated.clone();
+                let proxy = proxy.clone();
                 async move {
                     runtime
                         .start_claude_cli_session(ClaudeStartRequest {
                             execution: first,
                             agent_session_id: id.into(),
-                            on_session_activated: Some(Rc::new(move || activated.set(true))),
+                            on_session_activated: Some(Rc::new(move || {
+                                assert_eq!(proxy.calls(), 1);
+                                activated.set(true);
+                            })),
                         })
                         .await
                 }
@@ -479,18 +501,22 @@ async fn starts_and_resumes_one_native_process_only_after_execution_admission() 
 
             let session = runtime.session(id).unwrap();
             let pid = session.process_id().unwrap();
+            let mut second = execution_request(
+                directory.path(),
+                "second-run",
+                "synthetic second prompt",
+                Rc::new(move |event| publish.send(event).unwrap()),
+            );
+            second.proxy.native = proxy.clone();
             runtime
                 .run_claude_turn(ClaudeResumeRequest {
-                    execution: execution_request(
-                        directory.path(),
-                        "second-run",
-                        "synthetic second prompt",
-                        Rc::new(move |event| publish.send(event).unwrap()),
-                    ),
+                    execution: second,
                     agent_session_id: id.into(),
                 })
                 .await
                 .unwrap();
+            assert_eq!(proxy.calls(), 1);
+            assert!(directory.path().join("proxy-applied").exists());
             assert_eq!(session.process_id(), Some(pid));
             assert!(runtime.running_sessions().is_empty());
             let mut frames: Vec<Value> = fs::read_to_string(directory.path().join("prompt-frames"))
@@ -527,6 +553,16 @@ async fn starts_and_resumes_one_native_process_only_after_execution_admission() 
                 .unwrap();
             assert!(runtime.session(id).is_none());
             assert!(session.process_id().is_none());
+
+            let mut cold = execution_request(directory.path(), "third-run", "cold resume", Rc::new(|_| {}));
+            cold.proxy.native = proxy.clone();
+            let failure = runtime.run_claude_turn(ClaudeResumeRequest {
+                execution: cold,
+                agent_session_id: id.into(),
+            }).await.unwrap_err();
+            assert_eq!(failure.to_string(), "synthetic proxy lookup failure");
+            assert_eq!(proxy.calls(), 2);
+            runtime.release_session(&session.chat_id, Some(id)).await.unwrap();
 
             for frame in &mut frames {
                 frame.as_object_mut().unwrap().shift_remove("uuid");

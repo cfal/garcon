@@ -68,6 +68,7 @@ async fn a_leaf_that_cannot_start_its_process_reports_what_the_original_reports(
                     "kind": kind,
                     "login": failure(login.launch().await),
                     "connect": failure(client.connect(&AcpSpawnSpec {
+                        proxy: Default::default(),
                         command,
                         args: Vec::new(),
                         cwd: root.to_owned(),
@@ -176,6 +177,7 @@ async fn replay_child_path(root: &Path) {
             login.launch().await.unwrap_err(),
             client
                 .connect(&AcpSpawnSpec {
+                    proxy: Default::default(),
                     command: command.to_owned(),
                     args: Vec::new(),
                     cwd: root.to_str().unwrap().to_owned(),

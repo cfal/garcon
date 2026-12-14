@@ -204,7 +204,8 @@ async fn rejects_boundary_admission_during_cold_startup_without_later_reading_or
             let (ready, wait_ready) = oneshot::channel::<()>();
             let startup = RefCell::new(Some((started, wait_ready)));
             let runtime = OpenCodeRuntime::new(OpenCodeRuntimeOptions {
-                create_instance: Some(Rc::new(move |signal| {
+                create_instance: Some(Rc::new(move |launch| {
+                    let signal = launch.signal;
                     let (started, wait_ready) = startup.take().unwrap();
                     let instance = instance.clone();
                     async move {

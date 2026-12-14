@@ -8,6 +8,7 @@ use garcon_interface::{host::AgentEnvironmentReader, resources::ExecutorResult};
 #[derive(Clone)]
 pub struct CursorConfig {
     environment: Rc<dyn AgentEnvironmentReader>,
+    pub(crate) proxy: Rc<dyn garcon_interface::host::AgentProxyReader>,
     pub(crate) shutdown: Option<AcpShutdown>,
 }
 
@@ -15,6 +16,7 @@ impl CursorConfig {
     pub fn new(environment: Rc<dyn AgentEnvironmentReader>) -> Self {
         Self {
             environment,
+            proxy: Rc::new(garcon_interface::host::InheritProxy),
             shutdown: None,
         }
     }

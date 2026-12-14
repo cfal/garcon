@@ -1,5 +1,6 @@
 GET / | Serves the SPA.
 GET /_app/* | Serves bundled static assets.
+GET /api/v1/agent-proxies | Reads saved agent proxy settings for one executor.
 GET /api/v1/agents | Projects the integration catalog.
 GET /api/v1/agents/auth | Queries provider authentication status.
 GET /api/v1/agents/auth/login | Reads existing login status; POST starts login.

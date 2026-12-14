@@ -2,6 +2,9 @@ import { describe, expect, test } from 'bun:test';
 import { readdir, readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { profileRevision } from '../../support/provider-proxy.js';
+import { INTEGRATION_OPENAI_API_KEY } from '../../support/openai-test-contract.js';
+import { rejectionOf } from '../../support/promise-assertions.js';
 import { cliEnvironment } from '../../support/cli-environment.js';
 import {
   withCliFixture,
@@ -20,6 +23,22 @@ const WORKSPACE = 'cli-export';
 describe('garcon-cli export', () => {
   test('[TLV5-L01.02-EXPORT-SERVER-01] exports pinned full transcripts with filtering and atomic file output', async () => {
     await withCliFixture('garcon-cli-export', async (fixture) => {
+      const { client, directAgents } = fixture;
+      const { providerId, endpointId } = directAgents.openAi.provider;
+      const profile = `/api/v1/api-providers?id=${providerId}`;
+      const revision = await profileRevision(fixture, providerId);
+      const proxy = { mode: 'custom', httpsProxy: 'http://synthetic-proxy.invalid:3128', noProxy: 'private-bypass.invalid' };
+      const invalid = await rejectionOf(client.put(profile, {
+        revision, proxy: { ...proxy, httpsProxy: 'http://synthetic-user:rejected-secret@synthetic-proxy.invalid:3128' },
+      }));
+      expect(invalid).toMatchObject({ status: 400 });
+      await client.put(profile, { revision, proxy });
+      const catalog = await runCli(fixture, [
+        'list', 'models', '--agent', directAgents.openAi.agentId,
+        '--provider', providerId, '--endpoint', endpointId, '--json',
+      ]);
+      expect(catalog).toMatchObject({ exitCode: 0, stderr: '' });
+      expect(JSON.parse(catalog.stdout).models).toContainEqual(expect.objectContaining({ providerId, endpointId }));
       const chatId = fixture.newChatId();
       const started = await fixture.client.startDirectChat({
         chatId,
@@ -71,6 +90,13 @@ describe('garcon-cli export', () => {
       expect(xml.stdout).not.toContain('<transcript-export');
       const document = await readFile(outputPath, 'utf8');
       expect(document).toContain('<transcript-export version="1">');
+      const visible = JSON.stringify([
+        invalid, catalog, markdown, document, await client.get('/api/v1/api-provider-assignments'),
+        fixture.garcon.logs, fixture.executionLogs,
+      ]);
+      for (const value of ['synthetic-proxy.invalid', proxy.noProxy, 'rejected-secret', INTEGRATION_OPENAI_API_KEY]) {
+        expect(visible.includes(value)).toBe(false);
+      }
       expect(document).toContain('<user ordinal="1"');
       expect(document).toContain('<assistant ordinal="3"');
       expect(document).not.toContain('<exclusions>');

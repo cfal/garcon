@@ -59,3 +59,4 @@
 {"id":"rpcContinuity#62","fn":"rpcContinuity","args":["files.list"],"result":"journaled","origin":"rust/garcon-link/tests/inputs/rpc-continuity.jsonl:63"}
 {"id":"rpcContinuity#64","fn":"rpcContinuity","args":["git.getStatus"],"result":"journaled","origin":"rust/garcon-link/tests/inputs/rpc-continuity.jsonl:65"}
 {"id":"rpcContinuity#65","fn":"rpcContinuity","args":["gh.getStatus"],"result":"journaled","origin":"rust/garcon-link/tests/inputs/rpc-continuity.jsonl:66"}
+{"id":"rpcContinuity#66","fn":"rpcContinuity","args":["agentProxy.resolve"],"result":"session","origin":"test"}

@@ -9,6 +9,7 @@ use garcon_agent_pi::{
         run_single_query,
     },
 };
+use garcon_agents_common::execution::provider_proxy::testing::TestProxy;
 use garcon_contract::chat_modes::PermissionMode;
 use serde_json::json;
 
@@ -27,7 +28,8 @@ async fn echoes_stdin_and_preserves_the_real_exit_diagnostic_over_a_failed_write
     let config = create_pi_config(Rc::new(TestEnvironment::new([(
         "GARCON_PI_BINARY",
         binary.to_str().unwrap().to_owned(),
-    )])));
+    )])))
+    .with_proxy(Rc::new(TestProxy::https_only()));
     let mut options = json!({
         "model": "synthetic/success",
         "thinkingMode": "high",
@@ -210,4 +212,17 @@ fn prefixes_plan_mode_prompts_and_leaves_other_modes_untouched() {
         build_pi_prompt("", PermissionMode::Default, true),
         "Please inspect the attached image."
     );
+}
+
+#[tokio::test]
+async fn proxy_failure_prevents_one_shot_launch() {
+    let config = create_pi_config(Rc::new(TestEnvironment::new([(
+        "GARCON_PI_BINARY",
+        "garcon-missing-pi",
+    )])))
+    .with_proxy(Rc::new(TestProxy::unavailable()));
+    let error = run_single_query("hello", &json!({"model":"fixture/model"}), None, &config)
+        .await
+        .unwrap_err();
+    assert_eq!(error.to_string(), "proxy unavailable");
 }

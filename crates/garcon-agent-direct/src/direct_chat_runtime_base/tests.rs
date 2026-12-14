@@ -437,7 +437,7 @@ fn request(
     let endpoint = DirectEndpointRuntime {
         selection: garcon_js::json::from_str(
             r#"{
-            "apiProviderId":"provider","endpointId":"endpoint","providerLabel":"Synthetic",
+            "proxy":{"mode":"inherit"},"apiProviderId":"provider","endpointId":"endpoint","providerLabel":"Synthetic",
             "protocol":"openai-compatible","baseUrl":"http://localhost/v1","model":"model",
             "isLocal":true,"capabilities":null,"headers":{},"credential":null
         }"#,

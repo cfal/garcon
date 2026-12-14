@@ -153,6 +153,7 @@ impl Drop for AcpCommand {
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct AcpSpawnSpec {
+    pub proxy: garcon_contract::provider_proxy::ProviderProxyPolicy,
     pub command: String,
     pub args: Vec<String>,
     pub cwd: String,

@@ -241,6 +241,7 @@ declare_rpc_methods! {
     UsageHistoryRead = "usageHistory.read", Journaled, Fixed(Bulk);
     CliUpdatesStatus = "cliUpdates.status", Journaled, Fixed(Primary);
     CliUpdatesStartUpdate = "cliUpdates.startUpdate", Journaled, Fixed(Primary);
+    AgentProxyResolve = "agentProxy.resolve", Session, Fixed(Primary);
     CredentialsResolve = "credentials.resolve", Session, Fixed(Primary);
     CallsReconcile = "calls.reconcile", Session, CallingLane;
     TerminalsList = "terminals.list", Session, Fixed(Primary);

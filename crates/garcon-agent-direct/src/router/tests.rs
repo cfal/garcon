@@ -72,6 +72,12 @@ fn changes_checkpoint_compatibility_across_routes_headers_and_credentials() {
         selected
     };
     let original = configured();
+    let mut other_proxy = configured();
+    other_proxy.selection.proxy = garcon_contract::provider_proxy::ProviderProxyPolicy::Direct;
+    assert_eq!(
+        direct_endpoint_fingerprint(&original),
+        direct_endpoint_fingerprint(&other_proxy)
+    );
     let mut other_route = configured();
     other_route.selection.base_url = "https://other.invalid/v1".into();
     let mut other_header = configured();
@@ -150,6 +156,7 @@ async fn rejects_a_different_endpoint_protocol_before_creating_a_runtime() {
             "continue".into(),
             rejected(),
             DirectSingleQueryOptions {
+                proxy: Default::default(),
                 model: "model".into(),
                 thinking_mode: ThinkingMode::None,
                 timeout_ms: None,

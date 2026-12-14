@@ -131,6 +131,12 @@ Local has `bulk: null`. Connecting/reconnecting bulk does not change executor
 capabilities or primary availability. Files buffers, Git drafts, and selected
 targets remain intact; bulk errors do not disable Stop or fall back to Local.
 
+### Provider proxy policy
+
+For a new native execution process the worker reads `agentProxy.resolve` with an empty request on the current primary lane. This session-scoped reverse read uses the authenticated executor and bound integration ID. Managed Local uses the same path. OpenCode also checks before reusing an idle shared server. A missing override returns Inherit. Failed reads prevent launch and cannot fall back to another executor or lane.
+
+Custom endpoints carry the profile's proxy policy with the revisioned endpoint selection, independent of the native setting. Test and Fetch Models carry the validated draft policy. Inherit is evaluated on the receiving worker. Neither the parent environment nor the controller's proxy map crosses the link. See [provider proxies](../providers.md#provider-proxies).
+
 ## Ordering And Bounds
 
 Each authenticated socket owns one session. `MessageSession` is a bounded send

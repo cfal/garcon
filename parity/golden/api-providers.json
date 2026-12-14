@@ -3332,6 +3332,9 @@
                 ],
                 "id": "[..base64url:16]",
                 "label": "My OpenAI",
+                "proxy": {
+                  "mode": "inherit"
+                },
                 "revision": 1,
                 "templateId": "custom",
                 "updatedAt": "{{timestamp}}"
@@ -3362,6 +3365,9 @@
                 ],
                 "id": "[..base64url:13]",
                 "label": "Router",
+                "proxy": {
+                  "mode": "inherit"
+                },
                 "revision": 1,
                 "templateId": "openrouter",
                 "updatedAt": "{{timestamp}}"
@@ -3392,6 +3398,9 @@
                 ],
                 "id": "[..base64url:16]",
                 "label": "Anthropic",
+                "proxy": {
+                  "mode": "inherit"
+                },
                 "revision": 1,
                 "templateId": "alibaba-cloud",
                 "updatedAt": "{{timestamp}}"
@@ -3422,6 +3431,9 @@
                 ],
                 "id": "[..base64url:16]",
                 "label": "Responses",
+                "proxy": {
+                  "mode": "inherit"
+                },
                 "revision": 1,
                 "templateId": "custom",
                 "updatedAt": "{{timestamp}}"
@@ -3452,6 +3464,9 @@
                 ],
                 "id": "[..base64url:10]",
                 "label": "Ftp",
+                "proxy": {
+                  "mode": "inherit"
+                },
                 "revision": 1,
                 "templateId": "custom",
                 "updatedAt": "{{timestamp}}"
@@ -3478,6 +3493,9 @@
                 ],
                 "id": "[..base64url:19]",
                 "label": "No discovery",
+                "proxy": {
+                  "mode": "inherit"
+                },
                 "revision": 1,
                 "templateId": "custom",
                 "updatedAt": "{{timestamp}}"
@@ -3508,6 +3526,9 @@
                 ],
                 "id": "[..base64url:17]",
                 "label": "Unassigned",
+                "proxy": {
+                  "mode": "inherit"
+                },
                 "revision": 1,
                 "templateId": "custom",
                 "updatedAt": "{{timestamp}}"
@@ -3538,6 +3559,9 @@
                 ],
                 "id": "[..base64url:13]",
                 "label": "42",
+                "proxy": {
+                  "mode": "inherit"
+                },
                 "revision": 1,
                 "templateId": "custom",
                 "updatedAt": "{{timestamp}}"
@@ -4010,7 +4034,7 @@
           "kind": "empty"
         },
         "headers": {
-          "content-length": "4077",
+          "content-length": "4293",
           "content-type": "application/json;charset=utf-8"
         },
         "request": {
@@ -4099,6 +4123,9 @@
                 ],
                 "id": "[..base64url:16]",
                 "label": "My OpenAI",
+                "proxy": {
+                  "mode": "inherit"
+                },
                 "revision": 1,
                 "templateId": "custom",
                 "updatedAt": "{{timestamp}}"
@@ -4129,6 +4156,9 @@
                 ],
                 "id": "[..base64url:13]",
                 "label": "Router",
+                "proxy": {
+                  "mode": "inherit"
+                },
                 "revision": 1,
                 "templateId": "openrouter",
                 "updatedAt": "{{timestamp}}"
@@ -4159,6 +4189,9 @@
                 ],
                 "id": "[..base64url:16]",
                 "label": "Anthropic",
+                "proxy": {
+                  "mode": "inherit"
+                },
                 "revision": 1,
                 "templateId": "alibaba-cloud",
                 "updatedAt": "{{timestamp}}"
@@ -4189,6 +4222,9 @@
                 ],
                 "id": "[..base64url:16]",
                 "label": "Responses",
+                "proxy": {
+                  "mode": "inherit"
+                },
                 "revision": 1,
                 "templateId": "custom",
                 "updatedAt": "{{timestamp}}"
@@ -4219,6 +4255,9 @@
                 ],
                 "id": "[..base64url:10]",
                 "label": "Ftp",
+                "proxy": {
+                  "mode": "inherit"
+                },
                 "revision": 1,
                 "templateId": "custom",
                 "updatedAt": "{{timestamp}}"
@@ -4245,6 +4284,9 @@
                 ],
                 "id": "[..base64url:19]",
                 "label": "No discovery",
+                "proxy": {
+                  "mode": "inherit"
+                },
                 "revision": 1,
                 "templateId": "custom",
                 "updatedAt": "{{timestamp}}"
@@ -4275,6 +4317,9 @@
                 ],
                 "id": "[..base64url:17]",
                 "label": "Unassigned",
+                "proxy": {
+                  "mode": "inherit"
+                },
                 "revision": 1,
                 "templateId": "custom",
                 "updatedAt": "{{timestamp}}"
@@ -4305,6 +4350,9 @@
                 ],
                 "id": "[..base64url:13]",
                 "label": "42",
+                "proxy": {
+                  "mode": "inherit"
+                },
                 "revision": 1,
                 "templateId": "custom",
                 "updatedAt": "{{timestamp}}"
@@ -4447,6 +4495,9 @@
                 ],
                 "id": "[..base64url:16]",
                 "label": "My OpenAI",
+                "proxy": {
+                  "mode": "inherit"
+                },
                 "revision": 1,
                 "templateId": "custom",
                 "updatedAt": "{{timestamp}}"
@@ -4477,6 +4528,9 @@
                 ],
                 "id": "[..base64url:13]",
                 "label": "Router",
+                "proxy": {
+                  "mode": "inherit"
+                },
                 "revision": 1,
                 "templateId": "openrouter",
                 "updatedAt": "{{timestamp}}"
@@ -4507,6 +4561,9 @@
                 ],
                 "id": "[..base64url:16]",
                 "label": "Anthropic",
+                "proxy": {
+                  "mode": "inherit"
+                },
                 "revision": 1,
                 "templateId": "alibaba-cloud",
                 "updatedAt": "{{timestamp}}"
@@ -4537,6 +4594,9 @@
                 ],
                 "id": "[..base64url:16]",
                 "label": "Responses",
+                "proxy": {
+                  "mode": "inherit"
+                },
                 "revision": 1,
                 "templateId": "custom",
                 "updatedAt": "{{timestamp}}"
@@ -4567,6 +4627,9 @@
                 ],
                 "id": "[..base64url:10]",
                 "label": "Ftp",
+                "proxy": {
+                  "mode": "inherit"
+                },
                 "revision": 1,
                 "templateId": "custom",
                 "updatedAt": "{{timestamp}}"
@@ -4593,6 +4656,9 @@
                 ],
                 "id": "[..base64url:19]",
                 "label": "No discovery",
+                "proxy": {
+                  "mode": "inherit"
+                },
                 "revision": 1,
                 "templateId": "custom",
                 "updatedAt": "{{timestamp}}"
@@ -4623,6 +4689,9 @@
                 ],
                 "id": "[..base64url:17]",
                 "label": "Unassigned",
+                "proxy": {
+                  "mode": "inherit"
+                },
                 "revision": 1,
                 "templateId": "custom",
                 "updatedAt": "{{timestamp}}"
@@ -4653,6 +4722,9 @@
                 ],
                 "id": "[..base64url:13]",
                 "label": "42",
+                "proxy": {
+                  "mode": "inherit"
+                },
                 "revision": 1,
                 "templateId": "custom",
                 "updatedAt": "{{timestamp}}"
@@ -13928,7 +14000,7 @@
           "kind": "empty"
         },
         "headers": {
-          "content-length": "4077",
+          "content-length": "4293",
           "content-type": "application/json;charset=utf-8"
         },
         "request": {
@@ -14017,6 +14089,9 @@
                 ],
                 "id": "[..base64url:16]",
                 "label": "My OpenAI",
+                "proxy": {
+                  "mode": "inherit"
+                },
                 "revision": 1,
                 "templateId": "custom",
                 "updatedAt": "{{timestamp}}"
@@ -14047,6 +14122,9 @@
                 ],
                 "id": "[..base64url:13]",
                 "label": "Router",
+                "proxy": {
+                  "mode": "inherit"
+                },
                 "revision": 1,
                 "templateId": "openrouter",
                 "updatedAt": "{{timestamp}}"
@@ -14077,6 +14155,9 @@
                 ],
                 "id": "[..base64url:16]",
                 "label": "Anthropic",
+                "proxy": {
+                  "mode": "inherit"
+                },
                 "revision": 1,
                 "templateId": "alibaba-cloud",
                 "updatedAt": "{{timestamp}}"
@@ -14107,6 +14188,9 @@
                 ],
                 "id": "[..base64url:16]",
                 "label": "Responses",
+                "proxy": {
+                  "mode": "inherit"
+                },
                 "revision": 1,
                 "templateId": "custom",
                 "updatedAt": "{{timestamp}}"
@@ -14137,6 +14221,9 @@
                 ],
                 "id": "[..base64url:10]",
                 "label": "Ftp",
+                "proxy": {
+                  "mode": "inherit"
+                },
                 "revision": 1,
                 "templateId": "custom",
                 "updatedAt": "{{timestamp}}"
@@ -14163,6 +14250,9 @@
                 ],
                 "id": "[..base64url:19]",
                 "label": "No discovery",
+                "proxy": {
+                  "mode": "inherit"
+                },
                 "revision": 1,
                 "templateId": "custom",
                 "updatedAt": "{{timestamp}}"
@@ -14193,6 +14283,9 @@
                 ],
                 "id": "[..base64url:17]",
                 "label": "Unassigned",
+                "proxy": {
+                  "mode": "inherit"
+                },
                 "revision": 1,
                 "templateId": "custom",
                 "updatedAt": "{{timestamp}}"
@@ -14223,6 +14316,9 @@
                 ],
                 "id": "[..base64url:13]",
                 "label": "42",
+                "proxy": {
+                  "mode": "inherit"
+                },
                 "revision": 1,
                 "templateId": "custom",
                 "updatedAt": "{{timestamp}}"
@@ -14365,6 +14461,9 @@
                 ],
                 "id": "[..base64url:16]",
                 "label": "My OpenAI",
+                "proxy": {
+                  "mode": "inherit"
+                },
                 "revision": 1,
                 "templateId": "custom",
                 "updatedAt": "{{timestamp}}"
@@ -14395,6 +14494,9 @@
                 ],
                 "id": "[..base64url:13]",
                 "label": "Router",
+                "proxy": {
+                  "mode": "inherit"
+                },
                 "revision": 1,
                 "templateId": "openrouter",
                 "updatedAt": "{{timestamp}}"
@@ -14425,6 +14527,9 @@
                 ],
                 "id": "[..base64url:16]",
                 "label": "Anthropic",
+                "proxy": {
+                  "mode": "inherit"
+                },
                 "revision": 1,
                 "templateId": "alibaba-cloud",
                 "updatedAt": "{{timestamp}}"
@@ -14455,6 +14560,9 @@
                 ],
                 "id": "[..base64url:16]",
                 "label": "Responses",
+                "proxy": {
+                  "mode": "inherit"
+                },
                 "revision": 1,
                 "templateId": "custom",
                 "updatedAt": "{{timestamp}}"
@@ -14485,6 +14593,9 @@
                 ],
                 "id": "[..base64url:10]",
                 "label": "Ftp",
+                "proxy": {
+                  "mode": "inherit"
+                },
                 "revision": 1,
                 "templateId": "custom",
                 "updatedAt": "{{timestamp}}"
@@ -14511,6 +14622,9 @@
                 ],
                 "id": "[..base64url:19]",
                 "label": "No discovery",
+                "proxy": {
+                  "mode": "inherit"
+                },
                 "revision": 1,
                 "templateId": "custom",
                 "updatedAt": "{{timestamp}}"
@@ -14541,6 +14655,9 @@
                 ],
                 "id": "[..base64url:17]",
                 "label": "Unassigned",
+                "proxy": {
+                  "mode": "inherit"
+                },
                 "revision": 1,
                 "templateId": "custom",
                 "updatedAt": "{{timestamp}}"
@@ -14571,6 +14688,9 @@
                 ],
                 "id": "[..base64url:13]",
                 "label": "42",
+                "proxy": {
+                  "mode": "inherit"
+                },
                 "revision": 1,
                 "templateId": "custom",
                 "updatedAt": "{{timestamp}}"
