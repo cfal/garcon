@@ -623,13 +623,14 @@ async fn search_http_keeps_healthy_hits_when_managed_ledger_views_are_unavailabl
                     request
                         .headers_mut()
                         .insert("content-type", "application/json".parse().unwrap());
-                    let reply = (routes[SEARCH][request.method()].handler)(
-                        request,
-                        url,
-                        HttpRouteContext::new(None, ([127, 0, 0, 1], 0).into()),
-                    )
-                    .await
-                    .unwrap();
+                    let reply = routes[SEARCH][request.method()]
+                        .handle(
+                            request,
+                            url,
+                            HttpRouteContext::new(None, ([127, 0, 0, 1], 0).into()),
+                        )
+                        .await
+                        .unwrap();
                     let RouteBody::Buffered(Some(body)) = reply.body() else {
                         panic!("expected JSON reply")
                     };

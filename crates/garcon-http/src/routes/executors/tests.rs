@@ -203,7 +203,7 @@ async fn executor_onboarding_and_connection_export_use_one_request_origin() {
                     let request = Request::builder()
                         .method(method)
                         .uri(format!("{target}{path}"))
-                        .header(HOST, "header.local:8081")
+                        .header(header::HOST, "header.local:8081")
                         .header(header::CONTENT_TYPE, "application/json")
                         .body(RequestBody::new(
                             http_body_util::Full::new(body.into()),
