@@ -36,16 +36,6 @@ pub(super) fn request_fields(
     let context = || limit("context", 5, 0, context_max);
     let body_candidates = || limit("bodyCandidateCount", 8, 1, body_max);
     match method {
-        GetHistoryCommits => {
-            let (Some(limit), Some(offset)) =
-                (limit("limit", 50, 1, 200), limit("offset", 0, 0, 100_000))
-            else {
-                return Err(Validation("Invalid history pagination parameters."));
-            };
-            put("ref", json!(text("ref").unwrap_or("HEAD")));
-            put("limit", json!(limit));
-            put("offset", json!(offset));
-        }
         GetCommitSnapshot => {
             let commit = text("commit").ok_or(Validation(
                 "Missing required parameters: project and commit.",

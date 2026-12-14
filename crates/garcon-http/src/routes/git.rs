@@ -236,8 +236,7 @@ fn match_request(
             }
         }
         GetGraph => put("limit", json!(read_limit(field("limit"), 200, 500)?)),
-        GetHistoryCommits
-        | GetCommitSnapshot
+        GetCommitSnapshot
         | GetWorkbenchSnapshot
         | StageSelection
         | StageHunk
