@@ -1057,7 +1057,15 @@ async fn browser_failures_keep_their_reply_bytes_status_headers_and_executor() {
                     assert_eq!(body, expected_body);
                 }
             }
-            let (_root, routes) = subscribed_browser_routes().await;
+        })
+        .await;
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn an_anonymous_browser_request_is_refused_before_its_executor_is_resolved() {
+    LocalSet::new()
+        .run_until(async {
+            let (_root, routes) = unsupported_browser_routes().await;
             let anonymous = crate::http_route_types::HttpRouteContext::new(
                 None,
                 ([127, 0, 0, 1], 0).into(),
