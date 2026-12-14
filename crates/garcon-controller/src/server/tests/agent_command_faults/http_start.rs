@@ -503,6 +503,23 @@ async fn keeps_a_successfully_started_chat_when_startup_preference_recording_fai
 }
 
 #[tokio::test]
+async fn returns_a_start_receipt_location_under_the_incoming_http_mount() {
+    with_chat(async |f| {
+        let (status, headers, body) = f.http("POST", "start", f.start_input()).await;
+        assert_eq!(status, 202, "{body}");
+        let turn = body["turnId"].as_str().unwrap();
+        assert_eq!(
+            http_runs::location(&headers),
+            format!(
+                "{}/turn-receipt?chatId={CHILD}&turnId={turn}",
+                http_runs::ROUTES
+            )
+        );
+    })
+    .await;
+}
+
+#[tokio::test]
 async fn discards_the_attempted_defaults_when_agent_startup_fails() {
     with_chat(async |f| {
         let preferences = f.startup_preferences();
