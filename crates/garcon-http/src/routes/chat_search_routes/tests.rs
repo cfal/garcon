@@ -18,6 +18,7 @@ use tokio::task::LocalSet;
 
 use super::*;
 
+mod forwarded;
 mod http_boundary;
 
 const A: &str = "1000000000001000";
