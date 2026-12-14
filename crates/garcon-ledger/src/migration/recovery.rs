@@ -269,7 +269,8 @@ pub(crate) fn validate_pending_migration(
             RegularFileProbe::Regular(1..)
         )
     {
-        let reader = ViewRows::open(db, view.view_id.as_str())?
+        let decoder = crate::blocks::BlockDecoder::default();
+        let reader = ViewRows::open(db, view.view_id.as_str(), &decoder)?
             .ok_or_else(|| structural("ledger-v4.sqlite lost its current view"))?;
         verify_migrated_view(db, &reader, head, prefix, &BuildControl::new(100))?;
     }
@@ -282,7 +283,8 @@ fn verify_target_view(
     receipt: &ReceiptRecord,
     control: &BuildControl,
 ) -> LedgerResult<()> {
-    let reader = ViewRows::open(db, view.view_id.as_str())?
+    let decoder = crate::blocks::BlockDecoder::default();
+    let reader = ViewRows::open(db, view.view_id.as_str(), &decoder)?
         .ok_or_else(|| structural("ledger-v4.sqlite lost its current view"))?;
     let head = reader.validated_last_ordinal()?;
     let prefix = receipt_for_view(view, head, Some(receipt))?;

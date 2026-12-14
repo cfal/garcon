@@ -119,10 +119,11 @@ async fn native_snapshot(store: &TranscriptLedgerStore, root: &Path) -> Value {
         };
         let start = Instant::now();
         let result = read_anchor_batch(
-            crate::connection_entry::LedgerDatabase {
-                db: &db,
-                format: crate::directories::LedgerFormat::V4,
-            },
+            crate::connection_entry::LedgerDatabase::new(
+                &db,
+                crate::directories::LedgerFormat::V4,
+                &crate::blocks::BlockDecoder::default(),
+            ),
             view_id,
             &inputs,
             AnchorScanProgress {

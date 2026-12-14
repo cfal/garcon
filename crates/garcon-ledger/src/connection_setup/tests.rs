@@ -333,10 +333,8 @@ fn abandoned_staging_views_are_drained_in_bounded_transactions() {
         })
         .collect();
     let encoded = encode_drafts(&drafts).unwrap();
-    let database = LedgerDatabase {
-        db: &db,
-        format: LedgerFormat::V4,
-    };
+    let database_decoder = crate::blocks::BlockDecoder::default();
+    let database = LedgerDatabase::new(&db, LedgerFormat::V4, &database_decoder);
     run_transaction(&db, || {
         insert_encoded_rows(
             database,
