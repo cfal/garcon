@@ -159,6 +159,25 @@ async fn identical_steer_request_ids_in_different_chats_have_independent_receipt
         let (record, duplicate) = accepted_record(ledger.accept(input).await.unwrap()).unwrap();
         assert!(duplicate);
         assert_eq!(record, expected);
-        assert_eq!(accepted_command(&record).chat_id, input.chat_id);
+        let chat = ChatId::parse_str(&input.chat_id).unwrap();
+        assert_eq!(
+            accepted_command(&record, &chat).chat_id.as_str(),
+            record.chat_id
+        );
     }
+}
+
+#[tokio::test]
+async fn duplicate_steer_receipt_preserves_the_chat_id_bytes() {
+    let ledger = steer_ledger();
+    let chat = ChatId::parse_str("1700000000000001").unwrap();
+    let input = steer_input(chat.as_str());
+    ledger.accept(&input).await.unwrap();
+    let (record, duplicate) = accepted_record(ledger.accept(&input).await.unwrap()).unwrap();
+    assert!(duplicate);
+    let receipt = delivered(record, chat, "turn".into(), CommandStatus::Duplicate);
+    assert_eq!(
+        serde_json::to_vec(&receipt).unwrap(),
+        br#"{"success":true,"commandType":"steer","clientRequestId":"request","chatId":"1700000000000001","turnId":"turn","status":"duplicate","acceptedAt":"1970-01-01T00:00:00.000Z"}"#
+    );
 }

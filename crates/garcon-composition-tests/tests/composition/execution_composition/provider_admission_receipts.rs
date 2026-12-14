@@ -150,7 +150,7 @@ async fn receipt(root: &Path, binary: &Path, provider: &str, cause: &'static str
     };
     let command = AcceptedExecutionCommand {
         key: record.key,
-        chat_id: record.chat_id,
+        chat_id: garcon_contract::chat_id::ChatId::parse_str(&record.chat_id).unwrap(),
         client_request_id: record.client_request_id,
         turn_id: record.turn_id,
         entry_id: None,
