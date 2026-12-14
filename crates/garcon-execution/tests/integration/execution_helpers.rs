@@ -60,6 +60,7 @@ use tokio_util::sync::CancellationToken;
 mod accepted_input_handler_trace;
 
 const CHAT: &str = "chat";
+const COMMAND_CHAT: &str = "1700000000000001";
 const TURN: &str = "turn";
 const ENTRY: &str = "entry";
 const REQUEST: &str = "request";
@@ -267,7 +268,7 @@ async fn transcript_trace(steps: &Value, inserted: bool) -> Value {
 fn command(key: String) -> AcceptedExecutionCommand {
     AcceptedExecutionCommand {
         key,
-        chat_id: CHAT.into(),
+        chat_id: COMMAND_CHAT.into(),
         turn_id: Some(TURN.into()),
         client_request_id: REQUEST.into(),
         entry_id: Some(ENTRY.into()),
@@ -286,7 +287,7 @@ async fn command_settlement_trace(command_type: &str, steps: &Value) -> Value {
     let LedgerAcceptResult::Accepted { record } = ledger
         .accept(&LedgerAcceptInput {
             command_type: command_type.into(),
-            chat_id: CHAT.into(),
+            chat_id: COMMAND_CHAT.into(),
             client_request_id: REQUEST.into(),
             payload: Opaque::from_value(json!({"content":"prompt","count":1.0})),
             turn_id: (command_type == "agent-run").then(|| TURN.into()),
@@ -328,14 +329,14 @@ async fn command_settlement_trace(command_type: &str, steps: &Value) -> Value {
                 let response: Option<AgentFinalResponse> = typed(&step[1]);
                 serialized(
                     ledger
-                        .set_turn_result(CHAT, TURN, response.as_ref())
+                        .set_turn_result(COMMAND_CHAT, TURN, response.as_ref())
                         .await
                         .unwrap(),
                 )
             }
             "publish" => serialized(
                 ledger
-                    .mark_public_terminal(CHAT, TURN, typed(&step[1]))
+                    .mark_public_terminal(COMMAND_CHAT, TURN, typed(&step[1]))
                     .await
                     .unwrap(),
             ),
@@ -854,7 +855,7 @@ async fn preserves_executor_admission_pressure_on_the_s_receipt() {
         let LedgerAcceptResult::Accepted { record } = ledger
             .accept(&LedgerAcceptInput {
                 command_type: command_type.into(),
-                chat_id: CHAT.into(),
+                chat_id: COMMAND_CHAT.into(),
                 client_request_id: REQUEST.into(),
                 payload: Opaque::from_value(json!({})),
                 turn_id: Some(TURN.into()),
@@ -874,9 +875,12 @@ async fn preserves_executor_admission_pressure_on_the_s_receipt() {
             .settle_operation_failure(&command(record.key), &error)
             .await
             .unwrap();
-        ledger.mark_public_terminal(CHAT, TURN, None).await.unwrap();
+        ledger
+            .mark_public_terminal(COMMAND_CHAT, TURN, None)
+            .await
+            .unwrap();
         let terminal = ledger
-            .wait_for_turn_terminal(CHAT, TURN, &CancellationToken::new(), || "aborted")
+            .wait_for_turn_terminal(COMMAND_CHAT, TURN, &CancellationToken::new(), || "aborted")
             .await
             .unwrap()
             .unwrap();
