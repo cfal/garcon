@@ -75,10 +75,10 @@ use garcon_ledger::{
     contracts::{LedgerRowData, transcript_view_id},
     errors::LedgerError,
     service::{TranscriptLedgerService, TranscriptLedgerServiceOptions},
-    sqlite_operations::LedgerResult,
     store::{
-        LedgerAdmissionError, TranscriptLedgerStore, TranscriptLedgerStoreOptions,
-        TranscriptReadSignal, TranscriptWatermark,
+        CurrentViewError, LedgerAdmissionError, LedgerKeyError, PinAcquireError,
+        TranscriptLedgerStore, TranscriptLedgerStoreOptions, TranscriptReadSignal,
+        TranscriptWatermark,
     },
     view_reader::{TranscriptViewAdoption, TranscriptViewReader},
 };
@@ -558,8 +558,54 @@ impl DescribeTranscriptSource for RegistrySources {
 
 struct LedgerViews(Rc<TranscriptLedgerStore>);
 
+#[derive(Debug)]
+enum ViewPresenceRefusal {
+    Key(LedgerKeyError),
+    Pin(PinAcquireError),
+    View(CurrentViewError),
+}
+
+impl ViewPresenceRefusal {
+    fn admission(&self) -> Option<LedgerAdmissionError> {
+        match self {
+            Self::Key(LedgerKeyError::Admission(admission))
+            | Self::Pin(PinAcquireError::Admission(admission))
+            | Self::View(CurrentViewError::Admission(admission)) => Some(*admission),
+            _ => None,
+        }
+    }
+}
+
+impl From<LedgerKeyError> for ViewPresenceRefusal {
+    fn from(error: LedgerKeyError) -> Self {
+        Self::Key(error)
+    }
+}
+
+impl From<PinAcquireError> for ViewPresenceRefusal {
+    fn from(error: PinAcquireError) -> Self {
+        Self::Pin(error)
+    }
+}
+
+impl From<CurrentViewError> for ViewPresenceRefusal {
+    fn from(error: CurrentViewError) -> Self {
+        Self::View(error)
+    }
+}
+
+impl From<ViewPresenceRefusal> for Box<dyn std::error::Error> {
+    fn from(refusal: ViewPresenceRefusal) -> Self {
+        match refusal {
+            ViewPresenceRefusal::Key(error) => error.into(),
+            ViewPresenceRefusal::Pin(error) => error.into(),
+            ViewPresenceRefusal::View(error) => error.into(),
+        }
+    }
+}
+
 impl LedgerViews {
-    async fn current_view_exists(&self, chat_id: &str) -> LedgerResult<bool> {
+    async fn current_view_exists(&self, chat_id: &str) -> Result<bool, ViewPresenceRefusal> {
         let key = self.0.capture_chat_key(chat_id)?;
         let Some(pin) = self.0.probe_existing_pinned(&key).await? else {
             return Ok(false);
@@ -577,8 +623,8 @@ impl TranscriptViewPresence for LedgerViews {
     }
 }
 
-fn chat_details_ledger_error(error: Box<dyn std::error::Error>) -> Box<dyn std::error::Error> {
-    match error.downcast_ref() {
+fn chat_details_ledger_error(refusal: ViewPresenceRefusal) -> Box<dyn std::error::Error> {
+    match refusal.admission() {
         Some(LedgerAdmissionError::UnknownChat | LedgerAdmissionError::Retired) => {
             DomainError::new(
                 ErrorCode::SESSION_NOT_FOUND,
@@ -595,7 +641,7 @@ fn chat_details_ledger_error(error: Box<dyn std::error::Error>) -> Box<dyn std::
             true,
         )
         .into(),
-        _ => error,
+        _ => refusal.into(),
     }
 }
 
