@@ -494,7 +494,10 @@ pub const ERROR_CODES: &[ErrorCode] = &[
 ];
 
 pub fn is_error_code(value: &Value) -> Option<ErrorCode> {
-    let text = value.as_str()?;
+    registered_error_code(value.as_str()?)
+}
+
+pub fn registered_error_code(text: &str) -> Option<ErrorCode> {
     ERROR_CODES
         .iter()
         .copied()

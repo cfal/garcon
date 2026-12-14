@@ -1,16 +1,15 @@
-use serde::{Serialize, Serializer};
-use serde_json::Value;
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
-use crate::error_codes::{ErrorCode, is_error_code};
+use crate::error_codes::{ErrorCode, registered_error_code};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum AgentTurnOutputCompleteness {
     Complete,
     BestEffort,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum AgentTurnOutputUnavailableReason {
     NoFinalResponse,
@@ -18,7 +17,7 @@ pub enum AgentTurnOutputUnavailableReason {
     RetentionPressure,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 enum Availability {
     Available,
@@ -84,7 +83,7 @@ pub struct AgentTurnReceiptBase {
     pub updated_at: String,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 enum ReceiptState {
     Pending,
@@ -168,7 +167,7 @@ impl FailedAgentTurnReceipt {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum AgentTurnInterruptionReason {
     UserStop,
@@ -221,110 +220,133 @@ impl AgentTurnReceiptContractError {
     }
 }
 
-pub fn parse_agent_turn_receipt(
-    value: &Value,
-) -> Result<AgentTurnReceipt, AgentTurnReceiptContractError> {
-    use AgentTurnReceiptContractError as Error;
-    if !value.is_object() {
-        return Err(Error::new("turn receipt must be an object"));
+impl<'de> Deserialize<'de> for AgentTurnReceipt {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        AgentTurnReceiptBody::deserialize(deserializer)?
+            .try_into()
+            .map_err(serde::de::Error::custom)
     }
-    let base = AgentTurnReceiptBase {
-        chat_id: required_string(value, "chatId")?,
-        turn_id: required_string(value, "turnId")?,
-        client_request_id: required_string(value, "clientRequestId")?,
-        accepted_at: required_string(value, "acceptedAt")?,
-        updated_at: required_string(value, "updatedAt")?,
-    };
-    let state = value["state"].as_str();
-    if state == Some("pending") {
-        return Ok(AgentTurnReceipt::Pending(PendingAgentTurnReceipt::new(
-            base,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct AgentTurnReceiptBody {
+    chat_id: String,
+    turn_id: String,
+    client_request_id: String,
+    accepted_at: String,
+    updated_at: String,
+    state: ReceiptState,
+    settled_at: Option<String>,
+    output: Option<AgentTurnOutputBody>,
+    error: Option<String>,
+    error_code: Option<String>,
+    reason: Option<AgentTurnInterruptionReason>,
+}
+
+#[derive(Deserialize)]
+struct AgentTurnOutputBody {
+    availability: Availability,
+    completeness: Option<AgentTurnOutputCompleteness>,
+    reason: Option<AgentTurnOutputUnavailableReason>,
+    text: Option<String>,
+}
+
+impl TryFrom<AgentTurnReceiptBody> for AgentTurnReceipt {
+    type Error = AgentTurnReceiptContractError;
+
+    fn try_from(body: AgentTurnReceiptBody) -> Result<Self, Self::Error> {
+        use AgentTurnReceiptContractError as Error;
+        let base = AgentTurnReceiptBase {
+            chat_id: nonempty(body.chat_id, "chatId")?,
+            turn_id: nonempty(body.turn_id, "turnId")?,
+            client_request_id: nonempty(body.client_request_id, "clientRequestId")?,
+            accepted_at: nonempty(body.accepted_at, "acceptedAt")?,
+            updated_at: nonempty(body.updated_at, "updatedAt")?,
+        };
+        let settled_at = || nonempty(body.settled_at.unwrap_or_default(), "settledAt");
+        Ok(match body.state {
+            ReceiptState::Pending => Self::Pending(PendingAgentTurnReceipt::new(base)),
+            ReceiptState::Completed => {
+                let settled_at = settled_at()?;
+                Self::Completed(CompletedAgentTurnReceipt::new(
+                    base,
+                    settled_at,
+                    AgentTurnOutput::try_from(body.output)?,
+                ))
+            }
+            ReceiptState::Failed => {
+                let settled_at = settled_at()?;
+                let error_code = body
+                    .error_code
+                    .as_deref()
+                    .and_then(registered_error_code)
+                    .ok_or_else(|| Error::new("errorCode must be a registered error code"))?;
+                let error = nonempty(body.error.unwrap_or_default(), "error")?;
+                require_no_final_response(body.output)?;
+                Self::Failed(FailedAgentTurnReceipt::new(
+                    base, settled_at, error, error_code,
+                ))
+            }
+            ReceiptState::Interrupted => {
+                let settled_at = settled_at()?;
+                let reason = body
+                    .reason
+                    .ok_or_else(|| Error::new("interruption reason is invalid"))?;
+                require_no_final_response(body.output)?;
+                Self::Interrupted(InterruptedAgentTurnReceipt::new(base, settled_at, reason))
+            }
+        })
+    }
+}
+
+impl TryFrom<Option<AgentTurnOutputBody>> for AgentTurnOutput {
+    type Error = AgentTurnReceiptContractError;
+
+    fn try_from(body: Option<AgentTurnOutputBody>) -> Result<Self, Self::Error> {
+        use AgentTurnReceiptContractError as Error;
+        let body = body.ok_or_else(|| Error::new("turn output must be an object"))?;
+        match body.availability {
+            Availability::Unavailable => body
+                .reason
+                .map(|reason| Self::Unavailable(AgentTurnOutputUnavailable::new(reason)))
+                .ok_or_else(|| Error::new("turn output reason is invalid")),
+            Availability::Available => {
+                let completeness = body
+                    .completeness
+                    .ok_or_else(|| Error::new("turn output completeness is invalid"))?;
+                let text = body
+                    .text
+                    .ok_or_else(|| Error::new("text must be a string"))?;
+                Ok(Self::Available(AgentTurnOutputAvailable::new(
+                    completeness,
+                    text,
+                )))
+            }
+        }
+    }
+}
+
+fn require_no_final_response(
+    body: Option<AgentTurnOutputBody>,
+) -> Result<(), AgentTurnReceiptContractError> {
+    match AgentTurnOutput::try_from(body)? {
+        AgentTurnOutput::Unavailable(output)
+            if output.reason == AgentTurnOutputUnavailableReason::NoFinalResponse =>
+        {
+            Ok(())
+        }
+        _ => Err(AgentTurnReceiptContractError::new(
+            "unsuccessful turns cannot expose a final response",
+        )),
+    }
+}
+
+fn nonempty(text: String, field: &str) -> Result<String, AgentTurnReceiptContractError> {
+    if text.is_empty() {
+        return Err(AgentTurnReceiptContractError::new(format!(
+            "{field} must be a non-empty string"
         )));
     }
-    let settled_at = required_string(value, "settledAt")?;
-    Ok(match state {
-        Some("completed") => AgentTurnReceipt::Completed(CompletedAgentTurnReceipt::new(
-            base,
-            settled_at,
-            parse_output(&value["output"])?,
-        )),
-        Some("failed") => {
-            let error_code = is_error_code(&value["errorCode"])
-                .ok_or_else(|| Error::new("errorCode must be a registered error code"))?;
-            let error = required_string(value, "error")?;
-            parse_unsuccessful_output(&value["output"])?;
-            AgentTurnReceipt::Failed(FailedAgentTurnReceipt::new(
-                base, settled_at, error, error_code,
-            ))
-        }
-        Some("interrupted") => {
-            let reason = match value["reason"].as_str() {
-                Some("user-stop") => AgentTurnInterruptionReason::UserStop,
-                Some("chat-deleted") => AgentTurnInterruptionReason::ChatDeleted,
-                _ => return Err(Error::new("interruption reason is invalid")),
-            };
-            parse_unsuccessful_output(&value["output"])?;
-            AgentTurnReceipt::Interrupted(InterruptedAgentTurnReceipt::new(
-                base, settled_at, reason,
-            ))
-        }
-        _ => return Err(Error::new("turn receipt state is invalid")),
-    })
-}
-
-fn parse_output(value: &Value) -> Result<AgentTurnOutput, AgentTurnReceiptContractError> {
-    use AgentTurnOutputUnavailableReason as Reason;
-    use AgentTurnReceiptContractError as Error;
-    if !value.is_object() {
-        return Err(Error::new("turn output must be an object"));
-    }
-    match value["availability"].as_str() {
-        Some("unavailable") => {
-            let reason = match value["reason"].as_str() {
-                Some("too-large") => Reason::TooLarge,
-                Some("retention-pressure") => Reason::RetentionPressure,
-                Some("no-final-response") => Reason::NoFinalResponse,
-                _ => return Err(Error::new("turn output reason is invalid")),
-            };
-            Ok(AgentTurnOutput::Unavailable(
-                AgentTurnOutputUnavailable::new(reason),
-            ))
-        }
-        Some("available") => {
-            let completeness = match value["completeness"].as_str() {
-                Some("complete") => AgentTurnOutputCompleteness::Complete,
-                Some("best-effort") => AgentTurnOutputCompleteness::BestEffort,
-                _ => return Err(Error::new("turn output completeness is invalid")),
-            };
-            let text = value["text"]
-                .as_str()
-                .ok_or_else(|| Error::new("text must be a string"))?
-                .to_owned();
-            Ok(AgentTurnOutput::Available(AgentTurnOutputAvailable::new(
-                completeness,
-                text,
-            )))
-        }
-        _ => Err(Error::new("turn output availability is invalid")),
-    }
-}
-
-fn parse_unsuccessful_output(value: &Value) -> Result<(), AgentTurnReceiptContractError> {
-    if matches!(parse_output(value)?, AgentTurnOutput::Unavailable(output) if output.reason == AgentTurnOutputUnavailableReason::NoFinalResponse)
-    {
-        return Ok(());
-    }
-    Err(AgentTurnReceiptContractError::new(
-        "unsuccessful turns cannot expose a final response",
-    ))
-}
-
-fn required_string(value: &Value, field: &str) -> Result<String, AgentTurnReceiptContractError> {
-    value[field]
-        .as_str()
-        .filter(|text| !text.is_empty())
-        .map(str::to_owned)
-        .ok_or_else(|| {
-            AgentTurnReceiptContractError::new(format!("{field} must be a non-empty string"))
-        })
+    Ok(text)
 }
