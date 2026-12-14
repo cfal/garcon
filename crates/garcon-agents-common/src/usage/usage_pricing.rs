@@ -1,4 +1,4 @@
-use std::{cell::RefCell, collections::HashMap, sync::LazyLock};
+use std::{collections::HashMap, sync::LazyLock};
 
 use garcon_contract::usage::UsageCategoryCost;
 use garcon_js::{Number, trim};
@@ -18,8 +18,29 @@ pub struct PricedUsage {
     pub cache_savings_usd: Number,
 }
 
-thread_local! {
-    static RESOLVED_PRICES: RefCell<HashMap<String, Option<&'static ModelPrice>>> = RefCell::new(HashMap::new());
+const PRICE_CACHE_LIMIT: usize = 1024;
+
+#[derive(Default)]
+pub(super) struct PriceCache {
+    prices: HashMap<String, Option<&'static ModelPrice>>,
+}
+
+impl PriceCache {
+    fn lookup(&mut self, model: &str) -> Option<&'static ModelPrice> {
+        if let Some(price) = self.prices.get(model) {
+            return *price;
+        }
+        let price = lookup_model_price(model);
+        if self.prices.len() >= PRICE_CACHE_LIMIT {
+            self.prices.clear();
+        }
+        self.prices.insert(model.to_owned(), price);
+        price
+    }
+
+    pub(super) fn price(&mut self, record: &UsageRecord) -> Option<PricedUsage> {
+        price_with(record, |model| self.lookup(model))
+    }
 }
 
 pub fn price_table_key(model: &str) -> String {
@@ -54,17 +75,7 @@ pub fn price_table_key(model: &str) -> String {
 }
 
 pub fn lookup_model_price(model: &str) -> Option<&'static ModelPrice> {
-    RESOLVED_PRICES.with_borrow_mut(|prices| {
-        if let Some(price) = prices.get(model) {
-            return *price;
-        }
-        let price = MODEL_PRICES.get(price_table_key(model).as_str());
-        if prices.len() >= 1024 {
-            prices.clear();
-        }
-        prices.insert(model.to_owned(), price);
-        price
-    })
+    MODEL_PRICES.get(price_table_key(model).as_str())
 }
 
 fn speed_multiplier(price: &ModelPrice, speed: UsageSpeed) -> Option<f64> {
@@ -78,10 +89,17 @@ fn speed_multiplier(price: &ModelPrice, speed: UsageSpeed) -> Option<f64> {
 }
 
 pub fn price_usage_record(record: &UsageRecord) -> Option<PricedUsage> {
+    price_with(record, lookup_model_price)
+}
+
+fn price_with(
+    record: &UsageRecord,
+    lookup: impl FnOnce(&str) -> Option<&'static ModelPrice>,
+) -> Option<PricedUsage> {
     if record.speed == UsageSpeed::Unknown {
         return None;
     }
-    let price = lookup_model_price(&record.model)?;
+    let price = lookup(&record.model)?;
     let multiplier = speed_multiplier(price, record.speed)?;
     let uncached_input_tokens = record.totals.uncached_input_tokens.0;
     let cached_input_tokens = record.totals.cached_input_tokens.0;
@@ -121,6 +139,63 @@ pub fn price_usage_record(record: &UsageRecord) -> Option<PricedUsage> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cached_prices_match_direct_lookup_for_aliases_and_missing_models() {
+        use super::super::usage_record::NativeUsageTokenTotals;
+        let mut cache = PriceCache::default();
+        for model in ["anthropic.claude-opus-4.6-20241022-v2:0", "missing-model"] {
+            let mut record = UsageRecord {
+                model: model.into(),
+                timestamp_ms: 0,
+                session_id: String::new(),
+                dedupe_key: None,
+                speed: UsageSpeed::Standard,
+                cache_write_1h_tokens: Number(2.0),
+                totals: NativeUsageTokenTotals {
+                    uncached_input_tokens: Number(10.0),
+                    cached_input_tokens: Number(3.0),
+                    cache_write_tokens: Number(4.0),
+                    output_tokens: Number(5.0),
+                    reasoning_tokens: Number(0.0),
+                },
+            };
+            assert_eq!(cache.price(&record).is_some(), model != "missing-model");
+            for speed in [
+                UsageSpeed::Standard,
+                UsageSpeed::Fast,
+                UsageSpeed::Flex,
+                UsageSpeed::Ultrafast,
+                UsageSpeed::Unknown,
+            ] {
+                record.speed = speed;
+                assert_eq!(cache.price(&record), price_usage_record(&record));
+            }
+        }
+    }
+
+    #[test]
+    fn aggregation_caches_are_independent_and_evict_only_on_a_miss_at_capacity() {
+        let mut first = PriceCache::default();
+        let model = "claude-opus-4-6";
+        assert!(first.lookup(model).is_some());
+        for i in 1..1024 {
+            assert!(first.lookup(&format!("unknown-{i}")).is_none());
+        }
+        let mut second = PriceCache::default();
+        assert!(
+            second.prices.is_empty(),
+            "a new aggregation inherited prices"
+        );
+        assert!(second.lookup("other").is_none());
+        assert!(first.lookup(model).is_some());
+        assert!(first.lookup("unknown-1").is_none());
+        assert_eq!(first.prices.len(), 1024);
+        assert!(first.lookup("next").is_none());
+        assert_eq!(first.prices.len(), 1);
+        assert!(first.prices.contains_key("next"));
+        assert!(second.prices.contains_key("other"));
+    }
 
     #[test]
     fn strips_version_suffixes_and_dotted_versions_with_ascii_digits_only() {
