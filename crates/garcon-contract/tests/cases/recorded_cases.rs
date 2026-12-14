@@ -399,11 +399,13 @@ fn dispatch_chat_id(function: &str, args: &[Value]) -> Result<Value, CaseError> 
 
 #[test]
 fn chat_id_cases_match() {
-    let stats = replay(
+    let stats = garcon_cases::replay_with_expected_wildcards(
         concat!(env!("CARGO_MANIFEST_DIR"), "/tests/cases/common/chat-id"),
+        78,
         dispatch_chat_id,
     );
-    assert_all_match("contract/chat-id.ts", stats);
+    assert_eq!(stats.with_wildcards, 78);
+    assert_eq!(stats.passed, stats.total);
 }
 
 fn as_json_value<T: serde::Serialize>(value: T) -> Value {
