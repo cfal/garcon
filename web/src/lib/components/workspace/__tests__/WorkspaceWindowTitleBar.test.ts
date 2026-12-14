@@ -1499,6 +1499,65 @@ describe('WorkspaceWindowTitleBar', () => {
 		}
 	});
 
+	it('lays out tabs before first paint and measures resizes in the next animation frame', async () => {
+		const restore = installResizeObserverHarness();
+		const rendered = renderTitleBar(workspaceWindow([chatSurface.id, gitSurface.id]));
+		const tabViewport = rendered.container.querySelector<HTMLElement>(
+			'[data-workspace-window-tabs="window-main"]',
+		)!;
+		let viewportWidth = 120;
+		let layoutReads = 0;
+		Object.defineProperty(tabViewport, 'clientWidth', {
+			configurable: true,
+			get: () => {
+				layoutReads += 1;
+				return viewportWidth;
+			},
+		});
+		for (const tab of rendered.container.querySelectorAll<HTMLElement>(
+			'[data-window-tab-measure-id]',
+		)) {
+			tab.getBoundingClientRect = () => {
+				layoutReads += 1;
+				return DOMRect.fromRect({ width: 160 });
+			};
+		}
+		const animationFrame = () =>
+			new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+		try {
+			await tick();
+			expect(tabViewport.dataset.workspaceTabLabelMode).toBe('active-title');
+			expect(screen.getAllByRole('tab')).toHaveLength(2);
+
+			const readsBeforeResize = layoutReads;
+			viewportWidth = 88;
+			ResizeObserverHarness.emit(tabViewport, viewportWidth);
+			ResizeObserverHarness.emit(tabViewport, viewportWidth);
+			expect(layoutReads).toBe(readsBeforeResize);
+			expect(screen.getAllByRole('tab')).toHaveLength(2);
+			await animationFrame();
+			await tick();
+			expect(layoutReads).toBe(readsBeforeResize + 3);
+			expect(screen.getAllByRole('tab')).toHaveLength(1);
+			expect(screen.getByRole('tab', { name: 'Chat A' })).toBeTruthy();
+
+			viewportWidth = 700;
+			ResizeObserverHarness.emit(tabViewport, viewportWidth);
+			await animationFrame();
+			await tick();
+			expect(tabViewport.dataset.workspaceTabLabelMode).toBe('full');
+			expect(screen.getAllByRole('tab')).toHaveLength(2);
+
+			const readsBeforeUnmount = layoutReads;
+			ResizeObserverHarness.emit(tabViewport, 88);
+			rendered.unmount();
+			await animationFrame();
+			expect(layoutReads).toBe(readsBeforeUnmount);
+		} finally {
+			restore();
+		}
+	});
+
 	it('restores focus to the selected Chat when the focused icon overflows', async () => {
 		const restore = installResizeObserverHarness();
 		const rendered = renderTitleBar(workspaceWindow([chatSurface.id, gitSurface.id]));
@@ -1540,6 +1599,8 @@ describe('WorkspaceWindowTitleBar', () => {
 			expect(read).not.toHaveBeenCalled();
 
 			ResizeObserverHarness.emit(tab, 160);
+			expect(read).not.toHaveBeenCalled();
+			await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
 			expect(read).toHaveBeenCalled();
 			read.mockClear();
 			record.current = { title: 'Renamed Chat', working: false };
