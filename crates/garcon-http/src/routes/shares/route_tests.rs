@@ -262,6 +262,48 @@ fn json_body(response: &http::Response<RouteBody>) -> Value {
 }
 
 #[tokio::test]
+async fn route_failure_preserves_reported_share_errors() {
+    LocalSet::new()
+        .run_until(async {
+            let f = Fixture::start(AdoptionMode::Current).await;
+            let validation = post_share(&f.deps, &Value::Null, &CancellationToken::new())
+                .await
+                .unwrap_err();
+            let fault = fail_directory_sync(f.root.path());
+            let failed = f.call(SHARE_PATH, SHARE_PATH, Method::POST).await;
+            assert_eq!(failed.status(), StatusCode::INTERNAL_SERVER_ERROR);
+            drop(fault);
+            let unavailable = f.deps.shares.get_entry_by_chat_id(CHAT).unwrap_err();
+            let missing =
+                std::fs::read(f.root.path().join("missing-share-artifact")).unwrap_err();
+            for (error, status, expected) in [
+                (
+                    validation,
+                    StatusCode::BAD_REQUEST,
+                    r#"{"success":false,"error":"Request body must not be null","errorCode":"VALIDATION_FAILED","retryable":false}"#,
+                ),
+                (
+                    unavailable,
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    r#"{"success":false,"error":"Share index durability is unknown. Restart the controller before accessing shares.","errorCode":"SHARE_STORAGE_UNAVAILABLE","retryable":false}"#,
+                ),
+                (
+                    missing.into(),
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    r#"{"success":false,"error":"Internal server error","errorCode":"INTERNAL_ERROR","retryable":true}"#,
+                ),
+            ] {
+                let reply = route_failure(error).into_response().unwrap();
+                assert_eq!(reply.status(), status);
+                assert!(!reply.headers().contains_key(CACHE_CONTROL));
+                assert_eq!(reply.body().as_deref(), Some(expected.as_bytes()));
+            }
+            f.close().await;
+        })
+        .await;
+}
+
+#[tokio::test]
 async fn rejects_a_null_body_as_nonretryable_validation() {
     LocalSet::new()
         .run_until(async {
@@ -342,6 +384,61 @@ async fn codes_unexpected_s_failures_without_exposing_internal_details() {
             f.close().await;
         }
     }).await;
+}
+
+#[test]
+fn unexpected_share_write_failures_keep_the_reported_log() {
+    let stderr = crate::listener::panic_child::stderr_of(
+        "routes::shares::route_tests::codes_unexpected_s_failures_without_exposing_internal_details",
+    )
+    .unwrap();
+    let errors: Vec<_> = stderr
+        .lines()
+        .filter_map(|line| line.strip_prefix("[http:error] Unhandled route error: "))
+        .collect();
+    assert_eq!(errors.len(), 2, "{stderr}");
+    for error in errors {
+        assert!(
+            error.starts_with("Atomic write of shared-chats.json failed before rename: "),
+            "{stderr}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn rate_limit_replies_keep_retry_after_on_public_share_routes() {
+    LocalSet::new()
+        .run_until(async {
+            let f = Fixture::start(AdoptionMode::Current).await;
+            for _ in 0..60 {
+                f.deps
+                    .limiter
+                    .check(&HeaderMap::new(), Some([127, 0, 0, 1].into()))
+                    .unwrap();
+            }
+            for (route, path) in [
+                (
+                    SHARED_SNAPSHOT_PATH,
+                    format!("{SHARED_SNAPSHOT_PATH}?token={TOKEN}"),
+                ),
+                (page::SHARED_PAGE_PATH, format!("/shared/{TOKEN}")),
+                (page::SHARED_TEXT_PATH, format!("/shared/llm/{TOKEN}")),
+            ] {
+                let reply = f.call(route, &path, Method::GET).await;
+                assert_eq!(reply.status(), StatusCode::TOO_MANY_REQUESTS);
+                assert_eq!(reply.headers()[CACHE_CONTROL], NO_STORE);
+                assert_eq!(reply.headers()[RETRY_AFTER], "60");
+                assert_eq!(
+                    json_body(&reply),
+                    json!({
+                        "success": false, "error": "Too many requests. Please try again later.",
+                        "errorCode": "RATE_LIMITED", "retryable": true,
+                    })
+                );
+            }
+            f.close().await;
+        })
+        .await;
 }
 
 #[tokio::test]
