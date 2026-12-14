@@ -281,6 +281,16 @@ impl<'a> Scope<'a> {
             .collect()
     }
 
+    pub(super) fn macros_named(&self, name: &str) -> impl Iterator<Item = &syn::Macro> {
+        self.macros.iter().filter_map(move |(_, mac)| {
+            mac.path
+                .segments
+                .last()
+                .is_some_and(|segment| segment.ident == name)
+                .then_some(*mac)
+        })
+    }
+
     pub(super) fn macro_position(&self, name: &str, first: &str) -> Position {
         self.macros
             .iter()

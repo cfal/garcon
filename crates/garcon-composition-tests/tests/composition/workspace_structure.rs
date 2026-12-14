@@ -9,6 +9,7 @@ mod roles;
 mod route_errors;
 mod syntax;
 mod test_seams;
+mod thread_locals;
 mod transcript;
 
 use std::path::{Path, PathBuf};
