@@ -387,7 +387,7 @@ pub fn finish_chat_sync(
     })
 }
 
-pub fn is_search_error_code(value: &str) -> bool {
+pub(crate) fn is_search_error_code(value: &str) -> bool {
     let bytes = value.as_bytes();
     matches!(bytes, [first, rest @ ..] if *first >= b'A' && *first <= b'Z'
         && rest.len() <= 63 && rest.iter().all(|&byte| byte.is_ascii_uppercase() || byte.is_ascii_digit() || byte == b'_'))
