@@ -12,12 +12,13 @@ use http::{
     header::{CACHE_CONTROL, CONTENT_TYPE},
 };
 use tokio_util::sync::CancellationToken;
-use url::Url;
 
 use crate::{
     compose_routes::RouteMap, http_route::response, http_route_types::Route,
     route_error::RouteError,
 };
+
+use super::executor_target::QuerySource;
 
 pub const CHAT_HANDOFF_ARTIFACT_PATH: &str = "/api/v1/chats/handoff-artifact";
 
@@ -36,12 +37,12 @@ fn artifact_routes(
     + 'static,
 ) -> RouteMap<Route> {
     let create = Rc::new(create);
-    let get = Route::new(Default::default(), move |request, url, _| {
+    let get = Route::shared(Default::default(), move |request, _| {
         let create = Rc::clone(&create);
         async move {
             let result = async {
-                let query = artifact_query(&url)?;
-                create(query, request.body().cancellation()).await
+                let query = artifact_query(&request)?;
+                create(query, request.cancellation()).await
             }
             .await;
             let mut reply = match result {
@@ -68,9 +69,9 @@ fn artifact_routes(
     )])
 }
 
-fn artifact_query(url: &Url) -> Result<ChatHandoffArtifactRequest, DomainError> {
+fn artifact_query(query: &impl QuerySource) -> Result<ChatHandoffArtifactRequest, DomainError> {
     let required_parameter = |name: &str| {
-        let mut values = url
+        let mut values = query
             .query_pairs()
             .filter_map(|(key, value)| (key == name).then_some(value));
         values
@@ -107,13 +108,15 @@ fn artifact_query(url: &Url) -> Result<ChatHandoffArtifactRequest, DomainError> 
 mod tests {
     use super::*;
     use crate::{
-        http_route::invoke_raw_route,
-        http_route_types::{HttpRouteContext, RouteBody},
+        http_route::{invoke_raw_route, invoke_shared_route},
+        http_route_types::{ForwardedDispatch, HttpRouteContext, RouteBody},
         listener::{RequestBody, panic_child},
+        route_request::ForwardedCall,
     };
     use garcon_contract::error_codes::ErrorCode;
     use http::HeaderMap;
     use serde_json::{Value, json};
+    use url::Url;
 
     const CHAT: &str = "1787505989127000";
 
@@ -146,6 +149,80 @@ mod tests {
         let (status, headers, body) = reply(routes, query).await;
         assert_eq!(headers[CACHE_CONTROL], "no-store");
         (status, garcon_js::json::from_slice(&body).unwrap())
+    }
+
+    async fn get_forwarded(
+        routes: &RouteMap<Route>,
+        query: &str,
+        signal: CancellationToken,
+    ) -> (StatusCode, Value) {
+        let url = Url::parse(&format!(
+            "http://localhost{CHAT_HANDOFF_ARTIFACT_PATH}{query}"
+        ))
+        .unwrap();
+        let call = ForwardedCall {
+            path: CHAT_HANDOFF_ARTIFACT_PATH.into(),
+            query: url
+                .query_pairs()
+                .map(|(key, value)| [key.into_owned(), value.into_owned()])
+                .collect(),
+            body: garcon_js::json::Opaque::from_value(Value::Null),
+            signal,
+        };
+        let ForwardedDispatch::Shared(reply) = routes[CHAT_HANDOFF_ARTIFACT_PATH][&Method::GET]
+            .handle_forwarded(
+                call,
+                HttpRouteContext::new(None, ([127, 0, 0, 1], 0).into()),
+            )
+        else {
+            panic!("the handoff artifact route must be a shared route");
+        };
+        let reply = invoke_shared_route(reply).await.unwrap();
+        assert_eq!(reply.headers()[CACHE_CONTROL], "no-store");
+        let body = reply.body().as_deref().expect("expected JSON");
+        (reply.status(), garcon_js::json::from_slice(body).unwrap())
+    }
+
+    #[tokio::test]
+    async fn forwarded_artifacts_read_the_same_query_and_signal_as_http_artifacts() {
+        let routes = artifact_routes(async |request, signal| {
+            Ok(serde_json::to_vec(&json!({
+                "chatId": request.chat_id.as_str(),
+                "contextWindowTokens": request.context_window_tokens,
+                "cancelled": signal.is_cancelled(),
+            }))
+            .unwrap())
+        });
+        let valid = format!("?chatId={CHAT}&contextWindowTokens=131072");
+        for (query, status) in [
+            (valid.clone(), StatusCode::OK),
+            (
+                format!("?contextWindowTokens=131072&chatId={CHAT}"),
+                StatusCode::OK,
+            ),
+            (format!("?chatId={CHAT}"), StatusCode::BAD_REQUEST),
+            (
+                format!("?chatId={CHAT}&chatId={CHAT}&contextWindowTokens=131072"),
+                StatusCode::BAD_REQUEST,
+            ),
+            (
+                format!("?chatId={CHAT}&contextWindowTokens=1e5"),
+                StatusCode::BAD_REQUEST,
+            ),
+        ] {
+            let http = get(&routes, &query).await;
+            assert_eq!(http.0, status, "{query} {}", http.1);
+            assert_eq!(
+                get_forwarded(&routes, &query, CancellationToken::new()).await,
+                http,
+                "{query}"
+            );
+        }
+        let cancelled = CancellationToken::new();
+        cancelled.cancel();
+        let (status, body) = get_forwarded(&routes, &valid, cancelled).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert_eq!(body["cancelled"], true);
     }
 
     #[tokio::test]
