@@ -31,18 +31,20 @@ export function createConversationPanelActions(options: PanelActionOptions): Con
 		branches, quickGitBranches, workspace, appShell, allowsConversationalActions,
 		editQueuedInput, openCommitForPanel, onChooseProjectFolder } = options;
 
-	function assertRenderedPanel(surfaceId: ChatViewSurfaceId, chatId: string) {
+	function renderedPanel(surfaceId: ChatViewSurfaceId, chatId: string) {
 		const panel = conversationPanels.panel(surfaceId);
-		if (panel?.chatId !== chatId || !panel.isPresentationVisible) {
-			throw new StaleConversationSurfaceError(surfaceId, chatId);
-		}
+		return panel?.chatId === chatId && panel.isPresentationVisible ? panel : null;
+	}
+
+	function assertRenderedPanel(surfaceId: ChatViewSurfaceId, chatId: string) {
+		const panel = renderedPanel(surfaceId, chatId);
+		if (!panel) throw new StaleConversationSurfaceError(surfaceId, chatId);
 		return panel;
 	}
 
 	return {
 		selectDelegate(surfaceId, sourceChatId, targetChatId) {
-			const panel = conversationPanels.panel(surfaceId);
-			if (panel?.chatId !== sourceChatId || !panel.isPresentationVisible) return;
+			if (!renderedPanel(surfaceId, sourceChatId)) return;
 			options.selectDelegate(surfaceId, sourceChatId, targetChatId);
 		},
 		freshSessionAction: (chatId) => controller.recovery.menuAction(chatId),

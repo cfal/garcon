@@ -304,9 +304,7 @@
 			openForkedChat: (chatId, sourceChatId) => {
 				void workspace
 					.openForkedChat(chatId, sourceChatId, localSettings.forkOpenPlacement)
-					.catch((error) => {
-						notifications.error(error instanceof Error ? error.message : m.workspace_open_failed());
-					});
+					.catch(reportWorkspaceOpenFailure);
 			},
 		},
 		requestProcessingSnapshot: (source) => ws.requestProcessingSnapshot(source),
@@ -397,26 +395,7 @@
 	const panelActions = createConversationPanelActions({
 		conversationPanels, sessions, rootModelCatalog, controller, composerState, branches,
 		quickGitBranches, workspace, appShell, allowsConversationalActions, editQueuedInput,
-		selectDelegate(surfaceId, sourceChatId, targetChatId) {
-			const isCurrent = () => Boolean(sessions.byId[sourceChatId]) &&
-				sessions.byId[targetChatId]?.parentChatId === sourceChatId;
-			if (!isCurrent()) return;
-			const reportFailure = (error: unknown) => {
-				notifications.error(error instanceof Error ? error.message : m.workspace_open_failed());
-			};
-			const mobile = appShell.isMobile;
-			const windowId = mobile ? workspace.currentWindowId : workspace.windowOf(surfaceId);
-			if (!windowId) return;
-			void workspace.openDelegate({
-				targetChatId,
-				windowId,
-				sourceChatId,
-				sourceSurfaceId: surfaceId,
-				mobile,
-				swap: localSettings.swapDraggedOpenChats,
-				isCurrent,
-			}).catch(reportFailure);
-		},
+		selectDelegate,
 		openCommitForPanel,
 		onChooseProjectFolder: chatId => onChooseProjectFolder?.(chatId),
 	});
@@ -575,6 +554,33 @@
 		return outcome;
 	}
 
+	function reportWorkspaceOpenFailure(error: unknown): void {
+		notifications.error(error instanceof Error ? error.message : m.workspace_open_failed());
+	}
+
+	function selectDelegate(
+		sourceSurfaceId: ChatViewSurfaceId,
+		sourceChatId: string,
+		targetChatId: string,
+	): void {
+		const isCurrent = () =>
+			Boolean(sessions.byId[sourceChatId]) &&
+			sessions.byId[targetChatId]?.parentChatId === sourceChatId;
+		if (!isCurrent()) return;
+		const mobile = appShell.isMobile;
+		const windowId = mobile ? workspace.currentWindowId : workspace.windowOf(sourceSurfaceId);
+		if (!windowId) return;
+		void workspace.openDelegate({
+			targetChatId,
+			windowId,
+			sourceChatId,
+			sourceSurfaceId,
+			mobile,
+			swap: localSettings.swapDraggedOpenChats,
+			isCurrent,
+		}).catch(reportWorkspaceOpenFailure);
+	}
+
 	function openCommitForPanel(surfaceId: ChatViewSurfaceId, chatId: string): void {
 		const executorId = sessions.byId[chatId]?.executorId ?? 'local';
 		if (!executors.gitAvailable(executorId)) return;
@@ -593,9 +599,7 @@
 			opening = workspace.openSingletonAsTab('commit', targetWindowId);
 		}
 		if (!opening) return;
-		void opening.catch((error) => {
-			notifications.error(error instanceof Error ? error.message : m.workspace_open_failed());
-		});
+		void opening.catch(reportWorkspaceOpenFailure);
 	}
 
 	let composerHost = $state<HTMLDivElement | null>(null);
