@@ -731,6 +731,7 @@
 		animation-timing-function: var(--processing-motion-timing);
 	}
 
+	:root[data-reduce-motion] [data-delegated-chat-id] .chat-processing-spinner,
 	.sidebar-reduce-motion .chat-processing-spinner {
 		animation: none;
 	}

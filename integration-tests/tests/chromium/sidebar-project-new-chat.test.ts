@@ -20,7 +20,7 @@ for (const executionBackend of ['local', 'remote-controller-dials', 'remote-exec
         const preferences = JSON.parse(localStorage.getItem('pref_local_settings') ?? '{}');
         localStorage.setItem('pref_local_settings', JSON.stringify({
           ...preferences, sidebarGroupingFields: ['executor', 'project'].map(field => ({ field, enabled: true })),
-          composerStatusBarGitProjects: false, composerStatusBarNonGitProjects: false,
+          composerStatusBarGitBranch: false, composerStatusBarCommit: false,
         }));
       });
       await page.goto(`${integration.garcon.baseUrl}/chat/${existingId}`);

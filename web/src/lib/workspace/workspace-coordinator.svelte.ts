@@ -51,7 +51,7 @@ import { WorkspacePresentationController } from './workspace-presentation-contro
 import { WorkspaceTabMovementService } from './workspace-tab-movement-service.js';
 import { WorkspaceWindowDestructionService } from './workspace-window-destruction-service.js';
 import { disposeClosedSurface, prepareSurfaceClose } from './workspace-surface-lifecycle.js';
-import { WorkspaceChatPlacementService } from './workspace-chat-placement.js';
+import { type DelegatePlacement, WorkspaceChatPlacementService } from './workspace-chat-placement.js';
 import {
 	clampWorkspacePartitionRatio,
 	mapWorkspaceSplitAdmissions,
@@ -444,6 +444,8 @@ export class WorkspaceCoordinator implements FilePlacementPort {
 	async showChatInWindow(chatId: string, windowId: WorkspaceWindowId): Promise<ChatViewSurfaceId> {
 		return this.#chatPlacement.showInWindow(chatId, windowId);
 	}
+
+	readonly openDelegate = (request: DelegatePlacement) => this.#chatPlacement.openDelegate(request);
 
 	swapChatIntoWindow(chatId: string, windowId: WorkspaceWindowId, expectedChatId: string) {
 		return this.#chatPlacement.swapIntoWindow(chatId, windowId, expectedChatId);

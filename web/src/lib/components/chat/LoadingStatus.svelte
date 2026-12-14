@@ -3,7 +3,6 @@
 	import { prefersReducedMotion } from 'svelte/motion';
 	import * as m from '$lib/paraglide/messages.js';
 	import type { GitQuickSummaryReady } from '$lib/api/git.js';
-	import ComposerStatusBarFrame from './composer/ComposerStatusBarFrame.svelte';
 	import type { LoadingStatus as ChatLoadingStatus } from '$lib/chat/conversation/conversation-lifecycle-state.svelte.js';
 	import GitSummaryButton from '$lib/components/git/GitSummaryButton.svelte';
 	import Square from '@lucide/svelte/icons/square';
@@ -19,7 +18,6 @@
 		gitRefreshing?: boolean;
 		gitError?: string | null;
 		onCommit?: (() => void) | null;
-		announcementsEnabled?: boolean;
 	}
 
 	let {
@@ -33,7 +31,6 @@
 		gitRefreshing = false,
 		gitError = null,
 		onCommit = null,
-		announcementsEnabled = true,
 	}: Props = $props();
 
 	const FRAME_DURATION_MS = 120;
@@ -86,48 +83,46 @@
 </script>
 
 {#if isVisible}
-	<ComposerStatusBarFrame tone="processing" {announcementsEnabled}>
-		<div class="flex min-w-0 items-center gap-1.5">
-			<span
-				class="loading-status-spinner flex-shrink-0 text-sm text-status-processing"
-				aria-hidden="true"
-				data-slot="loading-status-spinner"
-				{@attach pulseSpinner}
-			>
-				<span class="loading-status-spinner-frames" {@attach stepSpinnerFrames}>
-					{#each activeSpinners as frame, index (index)}
-						<span>{frame}</span>
-					{/each}
-				</span>
+	<div class="flex min-w-0 flex-1 items-center gap-1.5">
+		<span
+			class="loading-status-spinner flex-shrink-0 text-sm text-status-processing"
+			aria-hidden="true"
+			data-slot="loading-status-spinner"
+			{@attach pulseSpinner}
+		>
+			<span class="loading-status-spinner-frames" {@attach stepSpinnerFrames}>
+				{#each activeSpinners as frame, index (index)}
+					<span>{frame}</span>
+				{/each}
 			</span>
-			<span class="truncate text-sm font-medium text-foreground">{statusText}...</span>
-		</div>
+		</span>
+		<span class="truncate text-sm font-medium text-foreground">{statusText}...</span>
+	</div>
 
-		{#if showCommit || (canInterrupt && onAbort)}
-			<div class="flex shrink-0 items-center gap-2">
-				{#if showCommit && onCommit}
-					<GitSummaryButton
-						summary={gitSummary}
-						isRefreshing={gitRefreshing}
-						lastError={gitError}
-						{onCommit}
-					/>
-				{/if}
-				{#if canInterrupt && onAbort}
-					<button
-						type="button"
-						onclick={onAbort}
-						aria-label={m.chat_loading_stop()}
-						title={m.chat_loading_stop()}
-						class="inline-flex h-7 flex-shrink-0 items-center gap-1.5 rounded-md border border-border bg-background/70 px-2.5 text-xs font-medium text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-					>
-						<Square class="size-3" aria-hidden="true" />
-						<span class="hidden sm:inline">{m.chat_loading_stop()}</span>
-					</button>
-				{/if}
-			</div>
-		{/if}
-	</ComposerStatusBarFrame>
+	{#if showCommit || (canInterrupt && onAbort)}
+		<div class="flex shrink-0 items-center gap-2">
+			{#if showCommit && onCommit}
+				<GitSummaryButton
+					summary={gitSummary}
+					isRefreshing={gitRefreshing}
+					lastError={gitError}
+					{onCommit}
+				/>
+			{/if}
+			{#if canInterrupt && onAbort}
+				<button
+					type="button"
+					onclick={onAbort}
+					aria-label={m.chat_loading_stop()}
+					title={m.chat_loading_stop()}
+					class="inline-flex h-7 flex-shrink-0 items-center gap-1.5 rounded-md border border-border bg-background/70 px-2.5 text-xs font-medium text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+				>
+					<Square class="size-3" aria-hidden="true" />
+					<span class="hidden @[28rem]/tray:inline">{m.chat_loading_stop()}</span>
+				</button>
+			{/if}
+		</div>
+	{/if}
 {/if}
 
 <style>

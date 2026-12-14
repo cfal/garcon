@@ -1,4 +1,5 @@
 <script lang="ts">
+	import type { Snippet } from 'svelte';
 	import LoadingStatus from './LoadingStatus.svelte';
 	import ComposerStatusBar from './composer/ComposerStatusBar.svelte';
 	import type { GitQuickSummaryReady } from '$lib/api/git.js';
@@ -14,6 +15,9 @@
 	import { cn } from '$lib/utils/cn';
 
 	interface Props {
+		ownsComposer?: boolean;
+		loadingMessages?: boolean;
+		delegates?: Snippet;
 		chatMaxWidth: ChatMaxWidth;
 		isProcessing: boolean;
 		isVisible?: boolean;
@@ -34,6 +38,9 @@
 	}
 
 	let {
+		ownsComposer = true,
+		loadingMessages = false,
+		delegates,
 		chatMaxWidth,
 		isProcessing,
 		isVisible = true,
@@ -63,13 +70,30 @@
 	<div class={frameClass}>
 		<div
 			class={cn(
-				'relative h-0 shrink-0',
+				'relative flow-root shrink-0',
 				isProcessing && 'composer-thinking-active',
 				isProcessing && reduceMotion && 'composer-reduce-motion',
 			)}
 			data-conversation-panel-status-anchor
 		>
-			{#if isProcessing}
+			<ComposerStatusBar
+				{projectPath}
+				{onProjectPath}
+				items={statusBar}
+				summary={gitSummary}
+				isRefreshing={gitRefreshing}
+				{isMobile}
+				lastError={gitError}
+				{branchSelector}
+				{onCommit}
+				{announcementsEnabled}
+				{ownsComposer}
+				{delegates}
+				{loadingMessages}
+				{reduceMotion}
+				processing={isProcessing ? progress : undefined}
+			/>
+			{#snippet progress()}
 				<LoadingStatus
 					{isVisible}
 					{status}
@@ -81,22 +105,8 @@
 					{gitError}
 					{onCommit}
 					{onAbort}
-					{announcementsEnabled}
 				/>
-			{:else}
-				<ComposerStatusBar
-					{projectPath}
-					{onProjectPath}
-					items={statusBar}
-					summary={gitSummary}
-					isRefreshing={gitRefreshing}
-					{isMobile}
-					lastError={gitError}
-					{branchSelector}
-					{onCommit}
-					{announcementsEnabled}
-				/>
-			{/if}
+			{/snippet}
 		</div>
 	</div>
 </div>

@@ -20,6 +20,7 @@ interface PanelActionOptions {
 	workspace: Pick<ReturnType<typeof getWorkspaceCoordinator>, 'composerAnchorSurfaceId'>;
 	appShell: Pick<ReturnType<typeof getAppShell>, 'requestComposerFocus'>;
 	allowsConversationalActions(chatId: string): boolean;
+	selectDelegate: ConversationPanelActions['selectDelegate'];
 	editQueuedInput(chatId: string, entry: QueueEntry): void;
 	openCommitForPanel(surfaceId: ChatViewSurfaceId, chatId: string): void;
 	onChooseProjectFolder(chatId: string): void;
@@ -39,6 +40,11 @@ export function createConversationPanelActions(options: PanelActionOptions): Con
 	}
 
 	return {
+		selectDelegate(surfaceId, sourceChatId, targetChatId) {
+			const panel = conversationPanels.panel(surfaceId);
+			if (panel?.chatId !== sourceChatId || !panel.isPresentationVisible) return;
+			options.selectDelegate(surfaceId, sourceChatId, targetChatId);
+		},
 		freshSessionAction: (chatId) => controller.recovery.menuAction(chatId),
 		reload(surfaceId, chatId) {
 			const panel = assertRenderedPanel(surfaceId, chatId);

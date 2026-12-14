@@ -417,6 +417,26 @@
 	const panelActions = createConversationPanelActions({
 		conversationPanels, sessions, rootModelCatalog, controller, composerState, branches,
 		quickGitBranches, workspace, appShell, allowsConversationalActions, editQueuedInput,
+		selectDelegate(surfaceId, sourceChatId, targetChatId) {
+			const isCurrent = () => Boolean(sessions.byId[sourceChatId]) &&
+				sessions.byId[targetChatId]?.parentChatId === sourceChatId;
+			if (!isCurrent()) return;
+			const reportFailure = (error: unknown) => {
+				notifications.error(error instanceof Error ? error.message : m.workspace_open_failed());
+			};
+			const mobile = appShell.isMobile;
+			const windowId = mobile ? workspace.currentWindowId : workspace.windowOf(surfaceId);
+			if (!windowId) return;
+			void workspace.openDelegate({
+				targetChatId,
+				windowId,
+				sourceChatId,
+				sourceSurfaceId: surfaceId,
+				mobile,
+				swap: localSettings.swapDraggedOpenChats,
+				isCurrent,
+			}).catch(reportFailure);
+		},
 		openCommitForPanel,
 		onChooseProjectFolder: chatId => onChooseProjectFolder?.(chatId),
 	});

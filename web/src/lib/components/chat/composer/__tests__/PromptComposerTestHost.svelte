@@ -543,7 +543,12 @@
 	isProcessing={selectedIsProcessing}
 	status={lifecycle.loadingStatus}
 	spinnerSelectionKey={selectedChatId}
-	statusBar={{ projectPath: true, gitBranch: true, commit: true, visible: statusBarVisible }}
+	statusBar={{
+		projectPath: statusBarVisible,
+		gitBranch: statusBarVisible,
+		commit: Boolean(gitSummary),
+		discoverGit: false,
+	}}
 	{gitSummary}
 	{gitRefreshing}
 	gitError={null}
@@ -552,7 +557,11 @@
 	{reduceMotion}
 	{onAbort}
 	{onCommit}
-/>
+>
+	{#snippet delegates()}
+		<button type="button">Delegated chats</button>
+	{/snippet}
+</ConversationPanelStatusDock>
 <PromptComposer
 	{recallPrompts}
 	recallIdentity={`${selectedChatId}:synthetic-view`}

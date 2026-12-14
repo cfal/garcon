@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { withChromiumFixture } from '../../support/chromium-fixture.js';
 import { initializeFixtureRepository } from '../../support/git-fixture.js';
 
-test('Composer status bar categories and included items follow Appearance settings', async () => {
+test('Composer status bar items follow Appearance settings', async () => {
   await withChromiumFixture('composer-status-bar-settings', async ({ page, integration, assertNoBrowserErrors }) => {
     const repository = join(integration.executionDirs.project, 'repository');
     const plainFolder = join(integration.executionDirs.project, 'plain-folder');
@@ -29,15 +29,19 @@ test('Composer status bar categories and included items follow Appearance settin
       response.request().postDataJSON()?.project === plainFolder);
     await page.locator(`[data-sidebar-virtual-row="${chats[1]}"] button`).first().click();
     expect((await (await summaryRead).json()).status).toBe('not-git-repository');
-    await browserExpect(pathButton).toHaveCount(0);
+    await browserExpect(pathButton).toHaveAccessibleName(`Change project path: ${plainFolder}`);
     await browserExpect(page.locator('[data-git-summary-button]:visible')).toHaveCount(0);
-    await page.locator(`[data-sidebar-virtual-row="${chats[0]}"] button`).first().click();
-    await browserExpect(pathButton).toHaveAccessibleName(`Change project path: ${repository}`);
-
     const bar = page.locator('[data-composer-status-bar="idle"]:visible');
     const commit = page.locator('[data-git-summary-button]:visible');
     const branch = page.getByRole('button', { name: /current ref/ });
     const settings = page.getByRole('dialog', { name: 'Settings', exact: true });
+    async function expectMinimalTray() {
+      await browserExpect(bar.getByRole('button', { name: 'Delegated chats', exact: true })).toBeVisible();
+      await browserExpect(pathButton).toHaveCount(0);
+      await browserExpect(commit).toHaveCount(0);
+      await browserExpect(branch).toHaveCount(0);
+    }
+
     async function setOptions(options: Record<string, boolean>) {
       await page.getByRole('button', { name: 'More actions', exact: true }).click();
       await page.getByRole('menuitem', { name: 'Settings', exact: true }).click();
@@ -50,14 +54,11 @@ test('Composer status bar categories and included items follow Appearance settin
       await settings.getByRole('button', { name: 'Close', exact: true }).click();
     }
 
-    await setOptions({ 'Show for non-Git projects': true });
-    await page.locator(`[data-sidebar-virtual-row="${chats[1]}"] button`).first().click();
-    await browserExpect(pathButton).toHaveAccessibleName(`Change project path: ${plainFolder}`);
     await browserExpect(bar).toHaveAttribute('aria-busy', 'false');
     await browserExpect(commit).toHaveCount(0);
     await browserExpect(branch).toHaveCount(0);
     await setOptions({ 'Project path': false });
-    await browserExpect(bar).toHaveCount(0);
+    await expectMinimalTray();
 
     await page.locator(`[data-sidebar-virtual-row="${chats[0]}"] button`).first().click();
     await browserExpect(commit).toBeVisible();
@@ -66,13 +67,13 @@ test('Composer status bar categories and included items follow Appearance settin
     await browserExpect(branch).toHaveCount(0);
     await browserExpect(commit).toBeVisible();
     await setOptions({ 'Commit button with diff': false });
-    await browserExpect(bar).toHaveCount(0);
+    await expectMinimalTray();
 
-    const held = integration.fakeProviders.openAi.holdNext({ lastUserText: 'Synthetic hidden status bar' });
+    const held = integration.fakeProviders.openAi.holdNext({ lastUserText: 'Synthetic minimal tray' });
     let turnId: string | null = null;
     try {
       const started = await integration.client.runDirectChat({
-        chatId: chats[0]!, content: 'Synthetic hidden status bar', agent: integration.directAgents.openAi,
+        chatId: chats[0]!, content: 'Synthetic minimal tray', agent: integration.directAgents.openAi,
       });
       turnId = started.turnId ?? null;
       await held.received;
@@ -80,7 +81,7 @@ test('Composer status bar categories and included items follow Appearance settin
       await browserExpect(commit).toHaveCount(0);
       await setOptions({ 'Commit button with diff': true });
       await browserExpect(commit).toBeVisible();
-      await setOptions({ 'Show for Git projects': false });
+      await setOptions({ 'Commit button with diff': false });
       await browserExpect(commit).toHaveCount(0);
       await browserExpect(page.getByRole('button', { name: 'Stop', exact: true })).toBeVisible();
     } finally {
@@ -88,9 +89,9 @@ test('Composer status bar categories and included items follow Appearance settin
     }
     if (!turnId) throw new Error('Missing turn ID');
     await integration.client.waitForTurnTerminal(chats[0]!, turnId);
-    await browserExpect(bar).toHaveCount(0);
+    await expectMinimalTray();
 
-    await setOptions({ 'Project path': true, 'Show for Git projects': true, 'Commit button with diff': false });
+    await setOptions({ 'Project path': true });
     let summaryRequests = 0;
     page.on('request', request => {
       if (request.url().endsWith('/git/quick-summary')) summaryRequests++;
@@ -118,16 +119,11 @@ test('Composer status bar categories and included items follow Appearance settin
     await browserExpect(pathButton.locator('[data-composer-project-path-label]')).toBeHidden();
     expect((await pathButton.boundingBox())!.width).toBe(32);
     await panel.evaluate(element => { element.style.removeProperty('width'); });
-    await setOptions({ 'Show for Git projects': false });
-    await browserExpect(bar).toHaveCount(0);
-    await page.locator(`[data-sidebar-virtual-row="${chats[1]}"] button`).first().click();
-    await browserExpect(pathButton).toHaveAccessibleName(`Change project path: ${plainFolder}`);
-    await setOptions({ 'Show for non-Git projects': false });
-    await browserExpect(bar).toHaveCount(0);
-
     await page.getByRole('button', { name: 'More actions', exact: true }).click();
     await page.getByRole('menuitem', { name: 'Settings', exact: true }).click();
     const section = settings.getByRole('region', { name: 'Composer status bar' });
+    await settings.getByRole('tab', { name: 'Appearance', exact: true }).click();
+    await browserExpect(section.getByRole('switch')).toHaveCount(3);
     for (const width of [1440, 390, 320]) {
       await page.setViewportSize({ width, height: 900 });
       await section.scrollIntoViewIfNeeded();

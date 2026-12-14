@@ -35,8 +35,6 @@ const runtime = vi.hoisted(() => ({
 	autoScrollToBottom: false,
 	processing: true,
 	reduceMotion: false,
-	composerStatusBarGitProjects: true,
-	composerStatusBarNonGitProjects: false,
 	composerStatusBarProjectPath: true,
 	composerStatusBarGitBranch: true,
 	composerStatusBarCommit: true,
@@ -49,7 +47,7 @@ const runtime = vi.hoisted(() => ({
 vi.mock('$lib/context', () => ({
 	getExecutors: () => executors,
 	getAppShell: () => ({ isMobile: false }),
-	getChatSessions: () => ({ isChatProcessing: () => runtime.processing }),
+	getChatSessions: () => ({ childrenByParent: new Map(), isChatProcessing: () => runtime.processing }),
 	getConversationUi: () => ({
 		getExecutionControl: () => (runtime.queue ? { queue: runtime.queue } : null),
 		pendingPermissionsFor: () => [],
@@ -72,8 +70,6 @@ vi.mock('$lib/context', () => ({
 		autoScrollToBottom: runtime.autoScrollToBottom,
 		chatMaxWidth: 'default',
 		reduceMotion: runtime.reduceMotion,
-		composerStatusBarGitProjects: runtime.composerStatusBarGitProjects,
-		composerStatusBarNonGitProjects: runtime.composerStatusBarNonGitProjects,
 		composerStatusBarProjectPath: runtime.composerStatusBarProjectPath,
 		composerStatusBarGitBranch: runtime.composerStatusBarGitBranch,
 		composerStatusBarCommit: runtime.composerStatusBarCommit,
@@ -206,6 +202,7 @@ function makePanel() {
 function makeActions(): ConversationPanelActions {
 	return {
 		reload: vi.fn(),
+		selectDelegate: vi.fn(),
 		decidePermission: vi.fn(),
 		exitPlanMode: vi.fn(),
 		fork: vi.fn(),
@@ -248,10 +245,9 @@ describe('ConversationPanel', () => {
 		vi.clearAllMocks();
 	});
 
-	it('shows only the path for an enabled non-Git project', () => {
+	it('shows only the path for a non-Git project', () => {
 		runtime.processing = false;
 		runtime.classification = 'non-git';
-		runtime.composerStatusBarNonGitProjects = true;
 		const { panel } = makePanel();
 		render(ConversationPanel, {
 			surfaceId: panel.surfaceId,
@@ -267,9 +263,9 @@ describe('ConversationPanel', () => {
 	});
 
 	it.each([false, true])(
-		'keeps processing and Stop independent of optional items (Git enabled=%s)',
+		'keeps processing and Stop independent of optional items (branch enabled=%s)',
 		(enabled) => {
-			runtime.composerStatusBarGitProjects = enabled;
+			runtime.composerStatusBarGitBranch = enabled;
 			runtime.composerStatusBarCommit = false;
 			runtime.summary = gitSummary();
 			const { panel } = makePanel();
@@ -287,7 +283,7 @@ describe('ConversationPanel', () => {
 		},
 	);
 
-	it('omits an idle bar with no included items', () => {
+	it('keeps delegated chats in the idle tray with all optional items disabled', () => {
 		runtime.processing = false;
 		runtime.composerStatusBarProjectPath = false;
 		runtime.composerStatusBarGitBranch = false;
@@ -302,7 +298,9 @@ describe('ConversationPanel', () => {
 			ownsComposer: true,
 			actions: makeActions(),
 		});
-		expect(container.querySelector('[data-composer-status-bar]')).toBeNull();
+		const tray = container.querySelector('[data-conversation-panel-status-dock]');
+		expect(tray?.querySelector('[data-composer-status-bar="idle"]')).toBeTruthy();
+		expect(tray?.contains(screen.getByRole('button', { name: 'Delegated chats' }))).toBe(true);
 	});
 
 	it('retains the path during executor reconnects while disabling mutations and Git controls', async () => {
@@ -613,7 +611,7 @@ describe('ConversationPanel', () => {
 	});
 
 	it.each([false, true])(
-		'places the notice above the cap without hiding it (processing=%s)',
+		'keeps the notice between the queue and tray (processing=%s)',
 		async (processing) => {
 			runtime.processing = processing;
 			runtime.summary = gitSummary();
@@ -645,13 +643,8 @@ describe('ConversationPanel', () => {
 			expect(
 				queued.compareDocumentPosition(notice) & Node.DOCUMENT_POSITION_FOLLOWING,
 			).toBeTruthy();
-			expect(notice.classList.contains('pb-11')).toBe(true);
+			expect(notice.classList.contains('pb-11')).toBe(false);
 			expect(queued.closest('.pb-14')).toBeNull();
-			expect(
-				rendered.container
-					.querySelector('[data-reserve-composer-cap-space]')
-					?.getAttribute('data-reserve-composer-cap-space'),
-			).toBe('false');
 			expect(dock.nextElementSibling).toBe(spacer);
 			expect(spacer.getAttribute('style')).toContain('height: 96px');
 			await fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
@@ -669,41 +662,9 @@ describe('ConversationPanel', () => {
 
 			await rendered.rerender({ ...props, composerNotice: null });
 			expect(rendered.container.querySelector('[data-conversation-panel-notice]')).toBeNull();
-			expect(queued.closest('.pb-14')).toBeTruthy();
+			expect(queued.closest('.pb-2')).toBeTruthy();
 			expect(spacer.getAttribute('style')).toContain('height: 96px');
 			expect(screen.getByRole('button', { name: /Commit/ })).toBeTruthy();
 		},
 	);
-
-	it('omits the notice cap slot when the status bar is hidden and restores queue reservation without a notice', async () => {
-		runtime.processing = false;
-		runtime.composerStatusBarGitProjects = false;
-		runtime.queue = queue();
-		const { panel } = makePanel();
-		const composerNotice: ComposerAvailabilityNoticePresentation = {
-			chatId: 'chat-1',
-			notice: { kind: 'catalog-failed', message: 'Catalog unavailable' },
-			onRetryProject: vi.fn(),
-			onRetryCatalog: vi.fn(),
-		};
-		const props = {
-			surfaceId: panel.surfaceId,
-			chat: chat(),
-			panel,
-			isCommandOwner: true,
-			ownsComposer: true,
-			actions: makeActions(),
-			composerNotice,
-		};
-		const rendered = render(ConversationPanel, props);
-		const notice = rendered.container.querySelector('[data-conversation-panel-notice]')!;
-		const queued = screen.getByText('Queued input');
-		expect(notice.classList.contains('pb-11')).toBe(false);
-		expect(notice.classList.contains('pb-14')).toBe(false);
-		expect(queued.closest('.pb-14')).toBeNull();
-		expect(rendered.container.querySelector('[data-conversation-panel-status-anchor]')?.children.length).toBe(0);
-
-		await rendered.rerender({ ...props, composerNotice: null });
-		expect(queued.closest('.pb-14')).toBeTruthy();
-	});
 });

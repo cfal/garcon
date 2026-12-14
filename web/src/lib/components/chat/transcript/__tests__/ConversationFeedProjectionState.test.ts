@@ -63,7 +63,6 @@ function input(overrides: Partial<ProjectionInput> = {}): ProjectionInput {
 		showRefreshError: false,
 		earlierBoundary: 'hidden',
 		showLaterBoundary: false,
-		reserveComposerCapSpace: false,
 		transcriptViewId: 'generation-1',
 		pendingPermissions: NO_PENDING_PERMISSIONS,
 		...overrides,
@@ -601,16 +600,6 @@ describe('ConversationFeedProjectionState', () => {
 		expect(shrunk.geometry.keys.length).toBeLessThan(first.geometry.keys.length);
 		expect(shrunk.geometry.geometryRevision).toBeGreaterThan(first.geometry.geometryRevision);
 		expect(shrunk.geometry.measurementReset).toBe('none');
-	});
-
-	it('publishes changed end geometry when the composer bar reservation changes', () => {
-		const projections = new ConversationFeedProjectionState();
-		const first = projections.reconcile(input());
-		const reserved = projections.reconcile(input({ reserveComposerCapSpace: true }));
-
-		expect(reserved.geometry.keys).toEqual(first.geometry.keys);
-		expect(reserved.geometry.geometryRevision).toBeGreaterThan(first.geometry.geometryRevision);
-		expect(reserved.geometry.estimates.at(-1)).toBe(56);
 	});
 
 	it('reduces coalesced replacement and live append to explicit navigation', () => {

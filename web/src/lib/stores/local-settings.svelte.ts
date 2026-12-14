@@ -575,8 +575,6 @@ export class LocalSettingsStore implements LocalSettingsSnapshot {
 	allowDirectChats = $state(DEFAULTS.allowDirectChats);
 	reduceMotion = $state(DEFAULTS.reduceMotion);
 	modelControlsLeft = $state(DEFAULTS.modelControlsLeft);
-	composerStatusBarGitProjects = $state(DEFAULTS.composerStatusBarGitProjects);
-	composerStatusBarNonGitProjects = $state(DEFAULTS.composerStatusBarNonGitProjects);
 	composerStatusBarProjectPath = $state(DEFAULTS.composerStatusBarProjectPath);
 	composerStatusBarGitBranch = $state(DEFAULTS.composerStatusBarGitBranch);
 	composerStatusBarCommit = $state(DEFAULTS.composerStatusBarCommit);

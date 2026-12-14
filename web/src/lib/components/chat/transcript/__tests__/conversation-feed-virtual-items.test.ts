@@ -58,7 +58,6 @@ function build(
 		showRefreshError: false,
 		earlierBoundary: options.earlierBoundary ?? 'hidden',
 		showLaterBoundary: false,
-		reserveComposerCapSpace: false,
 		transcriptViewId: 'view-1',
 		surfaceIdentity: 'chat-1:generation-1',
 		combineToolUseMessages: options.combineToolUseMessages ?? false,
@@ -243,7 +242,6 @@ describe('conversation virtual feed model', () => {
 			showRefreshError: false,
 			earlierBoundary: 'hidden',
 			showLaterBoundary: false,
-			reserveComposerCapSpace: false,
 			transcriptViewId: 'view-1',
 			surfaceIdentity: 'chat-2:generation-1',
 			combineToolUseMessages: false,
@@ -284,7 +282,6 @@ describe('conversation virtual feed model', () => {
 			showRefreshError: false,
 			earlierBoundary: 'hidden',
 			showLaterBoundary: false,
-			reserveComposerCapSpace: false,
 			transcriptViewId: 'view-1',
 			surfaceIdentity: 'chat-1:generation-1',
 			combineToolUseMessages: false,
@@ -321,7 +318,6 @@ describe('conversation virtual feed model', () => {
 			showRefreshError: false,
 			earlierBoundary: 'visible',
 			showLaterBoundary: false,
-			reserveComposerCapSpace: false,
 			transcriptViewId: 'view-1',
 			surfaceIdentity: 'chat-1:generation-1',
 			combineToolUseMessages: false,
@@ -427,7 +423,6 @@ describe('conversation virtual feed model', () => {
 			showRefreshError: false,
 			earlierBoundary: 'hidden',
 			showLaterBoundary: false,
-			reserveComposerCapSpace: true,
 			transcriptViewId: 'view-1',
 			surfaceIdentity: 'chat-1:generation-1',
 			combineToolUseMessages: false,
@@ -452,7 +447,7 @@ describe('conversation virtual feed model', () => {
 		]);
 		expect(model.items[2]).toMatchObject({ leadingSpacing: true, spacingAfter: 'responsive-feed' });
 		expect(model.items[3]).toMatchObject({ leadingSpacing: false, spacingAfter: 'none' });
-		expect(estimateConversationFeedItemSize(model.items.at(-1))).toBe(56);
+		expect(estimateConversationFeedItemSize(model.items.at(-1))).toBe(16);
 	});
 
 	it('gives permission occurrences distinct virtual identities', () => {
@@ -471,7 +466,6 @@ describe('conversation virtual feed model', () => {
 			showRefreshError: false,
 			earlierBoundary: 'hidden',
 			showLaterBoundary: false,
-			reserveComposerCapSpace: false,
 			transcriptViewId: 'view-1',
 			surfaceIdentity: 'chat-1:generation-1',
 			combineToolUseMessages: false,
@@ -499,7 +493,6 @@ describe('conversation virtual feed model', () => {
 			showRefreshError: false,
 			earlierBoundary: 'hidden',
 			showLaterBoundary: true,
-			reserveComposerCapSpace: false,
 			transcriptViewId: 'view-1',
 			surfaceIdentity: 'chat-1:generation-1',
 			combineToolUseMessages: false,

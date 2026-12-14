@@ -28,6 +28,7 @@
 		panelAction = `${surfaceId}:${chatId}:${action}`;
 	}
 	const panelActions = {
+		selectDelegate: () => {},
 		reload: (surfaceId, chatId) => recordPanelAction(surfaceId, chatId, 'reload'),
 		decidePermission: (surfaceId, chatId) => recordPanelAction(surfaceId, chatId, 'permission'),
 		exitPlanMode: (surfaceId, chatId) => recordPanelAction(surfaceId, chatId, 'plan'),

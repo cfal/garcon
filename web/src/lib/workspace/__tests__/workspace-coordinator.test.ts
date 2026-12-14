@@ -4695,3 +4695,135 @@ describe('forked chat placement', () => {
 		expect(coordinator.currentWindowId).toBe(destinationWindowId);
 	});
 });
+
+describe('delegated chat placement', () => {
+	const request = {
+		targetChatId: 'child',
+		windowId: 'window-files',
+		sourceChatId: 'parent',
+		sourceSurfaceId: chatViewSurfaceId('window-files'),
+		mobile: false,
+		swap: false,
+		isCurrent: () => true,
+	} as const;
+
+	it.each([false, true])('respects the swap preference (%s) in fullscreen', async (swap) => {
+		const { coordinator, layout } = createHarness();
+		await coordinator.showChatInCurrentWindow('child');
+		await coordinator.showChatInWindow('parent', 'window-files');
+		await coordinator.enterWindowFullscreen('window-files');
+		await coordinator.openDelegate({ ...request, swap });
+		expect(coordinator.focusedChatId).toBe('child');
+		expect(coordinator.currentWindowId).toBe(swap ? 'window-files' : 'window-main');
+		expect(layout.surface(chatViewSurfaceId('window-files'))).toMatchObject({
+			chatId: swap ? 'child' : 'parent',
+		});
+	});
+
+	it('ignores stale parentage and changed sources without retargeting the focused window', async () => {
+		const { coordinator } = createHarness();
+		await coordinator.showChatInWindow('parent', 'window-files');
+		await coordinator.showChatInWindow('other', 'window-main');
+		for (const source of ['gone', 'parent']) {
+			await expect(
+				coordinator.openDelegate({
+					...request,
+					sourceChatId: source,
+					swap: true,
+					isCurrent: () => source !== 'parent',
+				}),
+			).resolves.toBeNull();
+			expect(coordinator.focusedChatId).toBe('other');
+		}
+		await coordinator.openDelegate(request);
+		expect(coordinator.currentWindowId).toBe('window-files');
+		expect(coordinator.focusedChatId).toBe('child');
+	});
+
+	it.each([false, true])(
+		'opens a mobile delegate without swapping, already open=%s',
+		async (existing) => {
+			const { coordinator, layout } = createHarness();
+			if (existing) await coordinator.showChatInWindow('child', 'window-main');
+			await coordinator.showChatInWindow('parent', 'window-files');
+			await coordinator.enterMobilePresentation();
+			const destination = chatViewSurfaceId(existing ? 'window-main' : 'window-files');
+			await expect(
+				coordinator.openDelegate({ ...request, mobile: true, swap: true }),
+			).resolves.toBe(destination);
+			expect(layout.snapshot.mobileActiveSurfaceId).toBe(destination);
+			expect(layout.snapshot.mobileReturnStack).toEqual([]);
+			expect(coordinator.focusedChatId).toBe('child');
+			if (existing)
+				expect(layout.surface(request.sourceSurfaceId)).toMatchObject({ chatId: 'parent' });
+		},
+	);
+
+	it.each([false, true])(
+		'silently skips a delegate invalidated in the queue, mobile=%s',
+		async (mobile) => {
+			const onLayoutChanged = vi.fn();
+			const { coordinator, layout, appShell } = createHarness({ onLayoutChanged });
+			await coordinator.showChatInWindow('parent', 'window-files');
+			if (mobile) await coordinator.enterMobilePresentation();
+			const before = layout.snapshot;
+			onLayoutChanged.mockClear();
+			appShell.requestComposerFocus.mockClear();
+			let current = true;
+			const pending = coordinator.openDelegate({ ...request, mobile, isCurrent: () => current });
+			current = false;
+			await expect(pending).resolves.toBeNull();
+			expect(layout.snapshot).toBe(before);
+			expect(appShell.requestComposerFocus).not.toHaveBeenCalled();
+			expect(onLayoutChanged).not.toHaveBeenCalled();
+		},
+	);
+
+	it.each([false, true])(
+		'ignores a queued selection across a mode switch, mobile=%s',
+		async (mobile) => {
+			const { coordinator, layout } = createHarness();
+			await coordinator.showChatInWindow('parent', 'window-files');
+			if (mobile) await coordinator.enterMobilePresentation();
+			const switching = mobile
+				? coordinator.exitMobilePresentation()
+				: coordinator.enterMobilePresentation();
+			const pending = coordinator.openDelegate({ ...request, mobile });
+			await switching;
+			await expect(pending).resolves.toBeNull();
+			expect(layout.surface(request.sourceSurfaceId)).toMatchObject({ chatId: 'parent' });
+		},
+	);
+
+	it.each([false, true])(
+		'ignores a queued selection when the same surface changes chats, mobile=%s',
+		async (mobile) => {
+			const { coordinator, layout } = createHarness();
+			await coordinator.showChatInWindow('parent', 'window-files');
+			if (mobile) await coordinator.enterMobilePresentation();
+			const switching = coordinator.showChatInWindow('other', 'window-files');
+			const pending = coordinator.openDelegate({ ...request, mobile });
+			await switching;
+			await expect(pending).resolves.toBeNull();
+			expect(layout.surface(request.sourceSurfaceId)).toMatchObject({ chatId: 'other' });
+		},
+	);
+
+	it('ignores a mobile selection after another surface becomes active', async () => {
+		const { coordinator, layout } = createHarness();
+		await coordinator.showChatInWindow('parent', 'window-files');
+		await coordinator.enterMobilePresentation();
+		const switching = coordinator.showChatInWindow('other', 'window-main');
+		const pending = coordinator.openDelegate({ ...request, mobile: true });
+		await switching;
+		await expect(pending).resolves.toBeNull();
+		expect(layout.snapshot.mobileActiveSurfaceId).toBe(chatViewSurfaceId('window-main'));
+		expect(layout.surface(request.sourceSurfaceId)).toMatchObject({ chatId: 'parent' });
+	});
+
+	it('reports a genuine publication failure', async () => {
+		const { coordinator } = createHarness({ failLayoutPublishAt: 2 });
+		await coordinator.showChatInWindow('parent', 'window-files');
+		await expect(coordinator.openDelegate(request)).rejects.toThrow('layout publication failed');
+	});
+});

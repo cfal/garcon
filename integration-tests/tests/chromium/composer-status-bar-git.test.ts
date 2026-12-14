@@ -6,7 +6,7 @@ import { withChromiumFixture } from '../../support/chromium-fixture.js';
 import { Deferred, withTimeout } from '../../support/deferred.js';
 import { initializeFixtureRepository, runFixtureGit } from '../../support/git-fixture.js';
 
-test('Composer status bar waits for repository classification and keeps its Git action aligned', async () => {
+test('Composer status bar shows the path during repository classification and keeps its Git action aligned', async () => {
   await withChromiumFixture('composer-status-bar-git', async ({ page, integration, assertNoBrowserErrors }, markPhase) => {
     const project = integration.executionDirs.project;
     await initializeFixtureRepository(project);
@@ -51,7 +51,11 @@ test('Composer status bar waits for repository classification and keeps its Git 
       await page.clock.runFor(16_000);
       expect(requests).toBe(1);
       expect(failedRequests).toEqual([]);
-      await browserExpect(page.locator('[data-composer-status-bar="idle"]')).toHaveCount(0);
+      const tray = page.locator('[data-composer-status-bar="idle"]');
+      await browserExpect(tray).toHaveAttribute('aria-busy', 'true');
+      await browserExpect(tray.locator('[data-composer-project-path]')).toHaveAccessibleName(`Change project path: ${project}`);
+      await browserExpect(tray.getByRole('button', { name: 'Delegated chats', exact: true })).toBeVisible();
+      await browserExpect(gitButton).toHaveCount(0);
     } finally {
       release.resolve();
       await page.clock.resume();

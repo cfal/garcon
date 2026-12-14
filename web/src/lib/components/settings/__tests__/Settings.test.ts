@@ -110,8 +110,6 @@ describe('Settings', () => {
 		appShell.openSettings('appearance');
 		const props = { appShell, remoteSettings: new RemoteSettingsStore() };
 		const controls = [
-			['Show for Git projects', 'composerStatusBarGitProjects', true],
-			['Show for non-Git projects', 'composerStatusBarNonGitProjects', false],
 			['Project path', 'composerStatusBarProjectPath', true],
 			['Git branch', 'composerStatusBarGitBranch', true],
 			['Commit button with diff', 'composerStatusBarCommit', true],
@@ -767,7 +765,7 @@ describe('Settings', () => {
 			await fireEvent.change(forkPlacement, { target: { value: 'replace' } });
 			expect(onLocalSet).toHaveBeenCalledWith('forkOpenPlacement', 'replace');
 			const swapChats = screen.getByRole('switch', {
-				name: 'Swap dragged chats when already open',
+				name: 'Swap already open chats on drag or delegated chat selection',
 			});
 			expect(swapChats.getAttribute('aria-checked')).toBe('true');
 			await fireEvent.click(swapChats);

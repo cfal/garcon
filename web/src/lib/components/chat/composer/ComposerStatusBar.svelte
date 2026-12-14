@@ -1,4 +1,6 @@
 <script lang="ts">
+	import type { Snippet } from 'svelte';
+	import LoaderCircle from '@lucide/svelte/icons/loader-circle';
 	import GitBranch from '@lucide/svelte/icons/git-branch';
 	import FolderOpen from '@lucide/svelte/icons/folder-open';
 	import ChevronDown from '@lucide/svelte/icons/chevron-down';
@@ -13,6 +15,11 @@
 	import { splitProjectPath } from '$lib/project-paths/compact-project-path';
 
 	interface Props {
+		processing?: Snippet;
+		reduceMotion?: boolean;
+		ownsComposer?: boolean;
+		loadingMessages?: boolean;
+		delegates?: Snippet;
 		items: ComposerStatusBarPresentation;
 		projectPath: string;
 		onProjectPath?: () => void;
@@ -26,6 +33,11 @@
 	}
 
 	let {
+		processing,
+		reduceMotion = false,
+		ownsComposer = true,
+		loadingMessages = false,
+		delegates,
 		items,
 		projectPath,
 		onProjectPath,
@@ -47,11 +59,37 @@
 	const targetButtonClass =
 		'inline-flex h-7 items-center gap-1.5 rounded-md border border-border bg-background/65 px-2 py-1 text-xs text-muted-foreground hover:bg-muted transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring';
 
+	const discovering = $derived(items.discoverGit && isRefreshing && !lastError);
+	const loading = $derived(loadingMessages || discovering);
 	const gitBusy = $derived((items.gitBranch || items.commit) && isRefreshing);
 </script>
 
-{#if items.visible}
-	<ComposerStatusBarFrame {announcementsEnabled} busy={gitBusy}>
+<ComposerStatusBarFrame
+	{ownsComposer}
+	tone={processing ? 'processing' : 'idle'}
+	{announcementsEnabled}
+	busy={loading || gitBusy}
+>
+	{@render delegates?.()}
+	{#if loading}
+		<span
+			class="shrink-0 text-muted-foreground"
+			data-tray-loading={loadingMessages ? 'messages' : 'git'}
+		>
+			<LoaderCircle
+				class={cn('size-4', !reduceMotion && 'motion-safe:animate-spin')}
+				aria-hidden="true"
+			/>
+			<span class="sr-only"
+				>{loadingMessages
+					? m.chat_chat_loading_chat_messages()
+					: m.git_quick_status_loading()}</span
+			>
+		</span>
+	{/if}
+	{#if processing}
+		{@render processing()}
+	{:else}
 		{#if items.projectPath || items.gitBranch}
 			<div
 				class="@container/composer-targets grid min-w-0 flex-1 grid-flow-col auto-cols-[minmax(0,max-content)] items-center justify-start gap-2 text-xs"
@@ -114,8 +152,8 @@
 							menuClass="w-[min(36rem,calc(100vw-2rem))]"
 							triggerClass={cn(targetButtonClass, 'min-w-0 max-w-44 sm:max-w-80')}
 							iconClass="h-3.5 w-3.5 shrink-0"
-							labelClass="max-w-32 text-xs font-medium text-foreground"
-							chevronClass="h-3.5 w-3.5 shrink-0"
+							labelClass="hidden @[12rem]/composer-targets:block max-w-32 text-xs font-medium text-foreground"
+							chevronClass="hidden @[12rem]/composer-targets:block h-3.5 w-3.5 shrink-0"
 							onToggle={branchSelector.onToggle}
 							onClose={branchSelector.onClose}
 							onCreateBranch={branchSelector.onCreateBranch}
@@ -144,5 +182,5 @@
 				<GitSummaryButton {summary} {isRefreshing} {lastError} {onCommit} />
 			</div>
 		{/if}
-	</ComposerStatusBarFrame>
-{/if}
+	{/if}
+</ComposerStatusBarFrame>

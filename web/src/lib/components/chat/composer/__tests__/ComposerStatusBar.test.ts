@@ -6,7 +6,7 @@ import type { ComposerStatusBarBranchControls } from '../composer-status-bar-typ
 import type { GitQuickSummaryReady } from '$lib/api/git.js';
 
 const NAME_ASC = { key: 'name', direction: 'asc' } as const;
-const ALL_ITEMS = { projectPath: true, gitBranch: true, commit: true, visible: true };
+const ALL_ITEMS = { projectPath: true, gitBranch: true, commit: true, discoverGit: false };
 
 function refsFromNames(names: string[]) {
 	return names.map((name) => ({
@@ -70,7 +70,7 @@ describe('ComposerStatusBar', () => {
 				projectPath: Boolean(mask & 1),
 				gitBranch: Boolean(mask & 2),
 				commit: Boolean(mask & 4),
-				visible: mask !== 0,
+				discoverGit: false,
 			};
 			renderBar({ items });
 			expect(Boolean(screen.queryByRole('button', { name: 'Change project path: /project' }))).toBe(
@@ -78,13 +78,35 @@ describe('ComposerStatusBar', () => {
 			);
 			expect(Boolean(screen.queryByText('main'))).toBe(items.gitBranch);
 			expect(Boolean(screen.queryByRole('button', { name: /^Commit/ }))).toBe(items.commit);
-			expect(Boolean(screen.queryByRole('status'))).toBe(items.visible);
+			expect(screen.getByRole('status')).toBeTruthy();
 		},
 	);
 
+	it('limits the discovery indicator to pending initial lookups and prioritizes messages', async () => {
+		const props = {
+			items: { projectPath: true, gitBranch: false, commit: false, discoverGit: true },
+			summary: null,
+			isRefreshing: true,
+			reduceMotion: true,
+		};
+		const { container, rerender } = renderBar(props);
+		const indicator = () => container.querySelector('[data-tray-loading]');
+		expect(indicator()?.getAttribute('data-tray-loading')).toBe('git');
+		const spins = () =>
+			indicator()?.querySelector('svg')?.classList.contains('motion-safe:animate-spin');
+		expect(spins()).toBe(false);
+		await rerender({ ...props, reduceMotion: false });
+		expect(spins()).toBe(true);
+		await rerender({ ...props, lastError: 'Unavailable' });
+		expect(indicator()).toBeNull();
+		await rerender({ ...props, loadingMessages: true, ownsComposer: false });
+		expect(indicator()?.getAttribute('data-tray-loading')).toBe('messages');
+		expect(screen.getByRole('status').parentElement?.className).not.toContain('-mb-');
+	});
+
 	it('does not announce a path-only bar as waiting for Git', () => {
 		renderBar({
-			items: { projectPath: true, gitBranch: false, commit: false, visible: true },
+			items: { projectPath: true, gitBranch: false, commit: false, discoverGit: false },
 			projectPath: '/plain-folder',
 			summary: null,
 			isRefreshing: true,
@@ -158,7 +180,7 @@ describe('ComposerStatusBar', () => {
 		const bar = screen.getByRole('status');
 		expect(bar.getAttribute('data-slot')).toBe('chat-git-status');
 		expect(bar.getAttribute('aria-busy')).toBe('true');
-		expect(bar.className).toContain('min-h-14');
+		expect(bar.className).toContain('min-h-[56px]');
 		const commit = screen.getByRole('button', { name: /^Commit/ });
 		expect((commit as HTMLButtonElement).disabled).toBe(false);
 		expect(commit.parentElement?.className).toContain('ml-auto');
@@ -170,7 +192,9 @@ describe('ComposerStatusBar', () => {
 		const { container } = renderBar({ isRefreshing: true });
 
 		expect(screen.getByText('main')).toBeTruthy();
-		expect(screen.getByText('main').parentElement?.getAttribute('data-slot')).toBe('chat-git-branch');
+		expect(screen.getByText('main').parentElement?.getAttribute('data-slot')).toBe(
+			'chat-git-branch',
+		);
 		expect(screen.getByRole('status').getAttribute('aria-busy')).toBe('true');
 		expect(container.querySelector('.animate-spin')).toBeNull();
 		expect(screen.queryByText('Loading...')).toBeNull();

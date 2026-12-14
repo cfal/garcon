@@ -66,7 +66,7 @@ for (const executionBackend of ['local', 'remote-controller-dials', 'remote-exec
         const editor = composer.locator('textarea');
         const notice = page.locator('[data-composer-availability-notice]');
         const owner = page.locator('[data-conversation-panel-composer-anchor="true"]');
-        const cap = owner.locator('[data-conversation-panel-status-anchor] > div > div');
+        const cap = owner.locator('[data-composer-status-bar]');
         const draft = 'Synthetic retained notice draft';
         await editor.fill(draft);
         await editor.evaluate(element => element.setAttribute('data-retained-editor', 'true'));
@@ -100,7 +100,7 @@ for (const executionBackend of ['local', 'remote-controller-dials', 'remote-exec
           await withTimeout(held.received, 10_000, () => 'Held notice layout turn did not start');
           await client.pauseQueue(chatId);
           await client.enqueueNew(chatId, 'Synthetic queued layout input');
-          const status = owner.locator('[data-slot="chat-processing-status"]');
+          const status = owner.locator('[data-composer-status-bar="processing"]');
           phase('catalog error and queue above processing cap');
           for (const width of [1440, 390]) {
             await page.setViewportSize({ width, height: 900 });
@@ -108,6 +108,8 @@ for (const executionBackend of ['local', 'remote-controller-dials', 'remote-exec
             const queued = page.getByText('Synthetic queued layout input', { exact: true });
             await browserExpect(queued).toBeVisible();
             const queuedBox = (await queued.boundingBox())!;
+            const viewport = (await owner.locator('[data-chat-scroll-viewport]').boundingBox())!;
+            expect(viewport.y + viewport.height).toBeLessThanOrEqual(queuedBox.y + 1);
             const noticeBox = (await notice.boundingBox())!;
             expect(queuedBox.y + queuedBox.height).toBeLessThan(noticeBox.y);
             await page.screenshot({ path: join(artifacts, `composer-notice-processing-${executionBackend}-${width}.png`) });
@@ -165,22 +167,17 @@ for (const executionBackend of ['local', 'remote-controller-dials', 'remote-exec
           held.releaseEcho();
         }
 
-        phase('notice stays close to the composer when the idle composer status bar is disabled');
+        phase('notice stays close to the composer with only delegated chats enabled');
         await page.evaluate(() => {
           const settings = JSON.parse(localStorage.getItem('pref_local_settings') ?? '{}');
-          localStorage.setItem('pref_local_settings', JSON.stringify({ ...settings, composerStatusBarGitProjects: false }));
+          localStorage.setItem('pref_local_settings', JSON.stringify({ ...settings, composerStatusBarGitBranch: false, composerStatusBarCommit: false, composerStatusBarProjectPath: false }));
         });
         await page.reload();
         await browserExpect(notice).toBeVisible();
-        await browserExpect(cap).toHaveCount(0);
+        await browserExpect(cap.locator('[data-delegated-chats-trigger]')).toBeVisible();
         for (const width of [1440, 390]) {
           await page.setViewportSize({ width, height: 900 });
-          await browserExpect.poll(async () => {
-            const noticeBox = await notice.boundingBox();
-            const composerBox = await composer.boundingBox();
-            if (!noticeBox || !composerBox) return null;
-            return composerBox.y - (noticeBox.y + noticeBox.height);
-          }).toBeCloseTo(8, 0);
+          await expectNoticeAboveCap(notice, cap, composer);
         }
         assertNoBrowserErrors();
       }, undefined, { executionBackend, projectRoots: 'separate',

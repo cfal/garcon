@@ -41,6 +41,9 @@
 		if (stats && (stats.additions > 0 || stats.deletions > 0)) return stats;
 		return null;
 	});
+	const largeTotals = $derived(
+		lineStats && (lineStats.additions >= 10000 || lineStats.deletions >= 10000),
+	);
 	const description = $derived.by(() => {
 		const parts: string[] = [m.git_changes_commit()];
 		if (lineStats) {
@@ -71,33 +74,47 @@
 				<span class="sr-only">{m.git_changes_commit()}</span>
 				{#if !summary && !lastError}
 					<LoaderCircle class="size-3.5 animate-spin" aria-hidden="true" />
-				{:else if lineStats}
-					<span class="inline-flex items-center gap-1 tabular-nums">
-						{#if lineStats.additions > 0}
-							<span class="text-git-added">
-								{m.git_quick_status_additions({ count: lineStats.additions })}
+				{:else}
+					<GitCommitHorizontal
+						class={largeTotals
+							? 'hidden size-3.5 @max-[40rem]/tray:block'
+							: 'hidden size-3.5 @max-[24rem]/tray:block'}
+						aria-hidden="true"
+					/>
+					<span
+						class={largeTotals
+							? 'inline-flex items-center gap-1.5 @max-[40rem]/tray:sr-only'
+							: 'inline-flex items-center gap-1.5 @max-[24rem]/tray:sr-only'}
+					>
+						{#if lineStats}
+							<span class="inline-flex items-center gap-1 tabular-nums">
+								{#if lineStats.additions > 0}
+									<span class="text-git-added">
+										{m.git_quick_status_additions({ count: lineStats.additions })}
+									</span>
+								{/if}
+								{#if lineStats.additions > 0 && lineStats.deletions > 0}
+									<span class="text-muted-foreground">/</span>
+								{/if}
+								{#if lineStats.deletions > 0}
+									<span class="text-git-deleted">
+										{m.git_quick_status_deletions({ count: lineStats.deletions })}
+									</span>
+								{/if}
 							</span>
+						{:else if !summary?.hasUntracked}
+							<GitCommitHorizontal class="size-3.5" aria-hidden="true" />
+							{#if summary?.hasChanges}
+								<span>{m.git_quick_status_changes()}</span>
+							{/if}
 						{/if}
-						{#if lineStats.additions > 0 && lineStats.deletions > 0}
-							<span class="text-muted-foreground">/</span>
-						{/if}
-						{#if lineStats.deletions > 0}
-							<span class="text-git-deleted">
-								{m.git_quick_status_deletions({ count: lineStats.deletions })}
-							</span>
+						{#if summary?.hasUntracked}
+							<span aria-hidden="true">?</span>
+							{#if !lineStats}
+								<span>{m.git_quick_status_new_files()}</span>
+							{/if}
 						{/if}
 					</span>
-				{:else if !summary?.hasUntracked}
-					<GitCommitHorizontal class="size-3.5" aria-hidden="true" />
-					{#if summary?.hasChanges}
-						<span>{m.git_quick_status_changes()}</span>
-					{/if}
-				{/if}
-				{#if summary?.hasUntracked}
-					<span aria-hidden="true">?</span>
-					{#if !lineStats}
-						<span>{m.git_quick_status_new_files()}</span>
-					{/if}
 				{/if}
 				{#if lastError}
 					<TriangleAlert class="size-3.5 text-status-warning-muted-foreground" aria-hidden="true" />

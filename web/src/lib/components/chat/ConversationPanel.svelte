@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { untrack } from 'svelte';
 	import { getAsyncQuestionController, setAsyncQuestionPanel } from '$lib/chat/conversation/async-question-context.js';
+	import DelegatedChatsButton from './DelegatedChatsButton.svelte';
 	import ConversationFeed from './transcript/ConversationFeed.svelte';
 	import ConversationPanelScrollControls from './ConversationPanelScrollControls.svelte';
 	import ConversationPanelStatusDock from './ConversationPanelStatusDock.svelte';
@@ -32,10 +33,6 @@
 		CHAT_MAX_WIDTH_DOCK_SHELL_CLASS,
 		chatDockFrameClass,
 	} from '$lib/chat/conversation/chat-max-width.js';
-	import {
-		composerCapReservation,
-		shouldReserveComposerCapSlot,
-	} from '$lib/chat/composer/composer-cap-layout.js';
 	import type { ComposerStatusBarBranchControls } from './composer/composer-status-bar-types.js';
 	import { composerStatusBarPresentation } from '$lib/chat/composer/composer-status-bar.js';
 	import { cn } from '$lib/utils/cn';
@@ -154,17 +151,7 @@
 			executors.isReady(executorId) &&
 			(chat.status === 'draft' || modelCatalog.supportsUpdateProjectPath(chat.agentId)),
 	);
-	const statusBarVisible = $derived(isProcessing || statusBar.visible);
-	const reserveStatusCap = $derived(
-		shouldReserveComposerCapSlot({
-			hasProjectPath: Boolean(projectPath),
-			isProcessing,
-		}),
-	);
 	const queueVisible = $derived((queue?.entries.length ?? 0) > 0);
-	const capSpace = $derived(
-		composerCapReservation(reserveStatusCap, queueVisible, availabilityNotice !== null),
-	);
 	const dockShellClass = $derived(
 		cn(CHAT_DOCK_SHELL_BASE_CLASS, CHAT_MAX_WIDTH_DOCK_SHELL_CLASS[localSettings.chatMaxWidth]),
 	);
@@ -173,7 +160,7 @@
 		return cn(
 			'flex min-h-0 flex-col',
 			CHAT_MAX_WIDTH_DOCK_SHELL_CLASS[localSettings.chatMaxWidth],
-			capSpace.queue ? 'pb-14' : 'pb-2',
+			'pb-2',
 		);
 	});
 	const dockFrameClass = $derived(chatDockFrameClass(localSettings.chatMaxWidth));
@@ -206,6 +193,7 @@
 	let scrollContainer = $state<HTMLDivElement | null>(null);
 	let conversationViewport = $state<ConversationViewportPort | null>(null);
 	let queueControlsContainer = $state<HTMLDivElement>();
+	let delegatesButton = $state<{ close(): void }>();
 	let queuePresentation = $state<{ prepareForHide(): void }>();
 	let feedPresentation = $state<ConversationFeedPresentationPort | null>(null);
 	let detachedRestoreTarget: ConversationPanelRestoreTarget | null = null;
@@ -229,8 +217,12 @@
 				getQueueContainer: () => queueControlsContainer,
 				captureRestoreTarget: () =>
 					feedPresentation?.captureRestoreTarget() ?? detachedRestoreTarget,
-				closeTransients: () => feedPresentation?.closeTransients(),
+				closeTransients: () => {
+					delegatesButton?.close();
+					feedPresentation?.closeTransients();
+				},
 				prepareForHide: () => {
+					delegatesButton?.close();
 					feedPresentation?.prepareForHide();
 					queuePresentation?.prepareForHide();
 				},
@@ -355,7 +347,6 @@
 					: undefined}
 				onGenerateTitleFromMessage={(message, ordinal) =>
 					actions?.generateTitle(surfaceId, chatId, message, ordinal) ?? Promise.resolve()}
-				reserveComposerCapSpace={capSpace.feed}
 				{isPreparingInitialScroll}
 				{isVisible}
 				{announcementsEnabled}
@@ -403,7 +394,7 @@
 
 	{#if availabilityNotice}
 		<div
-			class={cn(dockShellClass, capSpace.notice && statusBarVisible && 'pb-11')}
+			class={dockShellClass}
 			data-conversation-panel-notice
 		>
 			<div class={dockFrameClass}>
@@ -418,6 +409,9 @@
 		{isProcessing}
 		status={panel.lifecycle.loadingStatus}
 		spinnerSelectionKey={`${surfaceId}:${chatId}`}
+		{ownsComposer}
+		loadingMessages={isPreparingInitialScroll ||
+			(panel.transcript.isLoadingMessages && panel.transcript.displayMessageCount === 0)}
 		{statusBar}
 		projectPath={chat.projectPath}
 		onProjectPath={canUpdateProjectPath && actions
@@ -432,7 +426,16 @@
 		{announcementsEnabled}
 		onAbort={() => void actions?.stop(surfaceId, chatId)}
 		onCommit={() => actions?.openCommit(surfaceId, chatId)}
-	/>
+	>
+		{#snippet delegates()}
+			<DelegatedChatsButton
+				bind:this={delegatesButton}
+				parentChatId={chatId}
+				isMobile={appShell.isMobile}
+				onSelect={(targetChatId) => actions?.selectDelegate(surfaceId, chatId, targetChatId)}
+			/>
+		{/snippet}
+	</ConversationPanelStatusDock>
 	<div
 		class="shrink-0"
 		aria-hidden="true"

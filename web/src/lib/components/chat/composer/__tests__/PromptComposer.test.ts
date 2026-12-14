@@ -1302,18 +1302,18 @@ describe('PromptComposer focus', () => {
 		const composerShell = container.querySelector('[data-composer-shell]');
 		const statusAnchor = container.querySelector('[data-conversation-panel-status-anchor]');
 		const processingBar = screen.getByRole('status');
+		const delegates = screen.getByRole('button', { name: 'Delegated chats' });
 
 		expect(composer).toBeTruthy();
 		expect(composerShell?.className).not.toMatch(/(^|\s)bg-/);
 		expect(composer?.className).toContain('rounded-2xl');
 		expect(composer?.className).toContain('z-20');
 		expect(composer?.className).not.toContain('rounded-t-none');
-		expect(processingBar.parentElement?.className).toContain('bottom-full');
-		expect(processingBar.parentElement?.className).toContain('translate-y-3');
+		expect(processingBar.parentElement?.className).toContain('-mb-[12px]');
 		expect(processingBar.parentElement?.className).toContain('z-10');
-		expect(processingBar.className).toContain('min-h-14');
+		expect(processingBar.className).toContain('min-h-[56px]');
 		expect(processingBar.className).toContain('border-b-0');
-		expect(processingBar.className).toContain('pb-5');
+		expect(processingBar.className).toContain('pb-[20px]');
 		expect(statusAnchor?.className).toContain('composer-thinking-active');
 
 		await rerender({
@@ -1324,16 +1324,17 @@ describe('PromptComposer focus', () => {
 			gitSummary: quickSummary(),
 		});
 		const idleBar = screen.getByRole('status');
+		expect(idleBar).toBe(processingBar);
+		expect(screen.getByRole('button', { name: 'Delegated chats' })).toBe(delegates);
 		expect(idleBar.getAttribute('data-slot')).toBe('chat-git-status');
 
 		expect(composer?.className).toContain('rounded-2xl');
 		expect(composer?.className).not.toContain('rounded-t-none');
-		expect(idleBar.parentElement?.className).toContain('bottom-full');
-		expect(idleBar.parentElement?.className).toContain('translate-y-3');
+		expect(idleBar.parentElement?.className).toContain('-mb-[12px]');
 		expect(idleBar.parentElement?.className).toContain('z-10');
-		expect(idleBar.className).toContain('min-h-14');
+		expect(idleBar.className).toContain('min-h-[56px]');
 		expect(idleBar.className).toContain('border-b-0');
-		expect(idleBar.className).toContain('pb-5');
+		expect(idleBar.className).toContain('pb-[20px]');
 		expect(statusAnchor?.className).not.toContain('composer-thinking-active');
 	});
 

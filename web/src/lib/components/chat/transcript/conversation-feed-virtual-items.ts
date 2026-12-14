@@ -45,12 +45,7 @@ export type ConversationVirtualFeedItem =
 			leadingSpacing: boolean;
 			spacingAfter: 'responsive-feed' | 'none';
 	  }
-	| {
-			kind: 'viewport-end-spacer';
-			key: string;
-			reserveComposerCapSpace: boolean;
-			spacingAfter: 'none';
-	  };
+	| { kind: 'viewport-end-spacer'; key: string; spacingAfter: 'none' };
 
 interface ConversationVirtualTarget {
 	index: number;
@@ -71,7 +66,6 @@ export interface ConversationVirtualFeedInput {
 	showRefreshError: boolean;
 	earlierBoundary: ConversationEarlierBoundaryMode;
 	showLaterBoundary: boolean;
-	reserveComposerCapSpace: boolean;
 	surfaceIdentity: string;
 	transcriptItems: ConversationFeedRenderItem[];
 	transcriptViewId: string;
@@ -273,7 +267,6 @@ export function buildConversationVirtualFeedModel(
 	items.push({
 		kind: 'viewport-end-spacer',
 		key: key('suffix:viewport-end-spacer'),
-		reserveComposerCapSpace: input.reserveComposerCapSpace,
 		spacingAfter: 'none',
 	});
 
@@ -413,7 +406,7 @@ export function estimateConversationFeedItemSize(
 ): number {
 	if (!item) return 120;
 	if (item.kind === 'viewport-start-spacer') return 16;
-	if (item.kind === 'viewport-end-spacer') return item.reserveComposerCapSpace ? 56 : 16;
+	if (item.kind === 'viewport-end-spacer') return 16;
 	if (
 		item.kind === 'refresh-error' ||
 		item.kind === 'earlier-boundary' ||

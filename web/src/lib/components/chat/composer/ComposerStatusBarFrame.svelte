@@ -4,19 +4,29 @@
 	import { cn } from '$lib/utils/cn';
 
 	interface Props {
+		ownsComposer?: boolean;
 		tone?: 'idle' | 'processing';
 		announcementsEnabled?: boolean;
 		busy?: boolean;
 		children: Snippet;
 	}
 
-	let { tone = 'idle', announcementsEnabled = true, busy = false, children }: Props = $props();
+	let {
+		ownsComposer = true,
+		tone = 'idle',
+		announcementsEnabled = true,
+		busy = false,
+		children,
+	}: Props = $props();
 </script>
 
-<div class="absolute bottom-full left-0 right-0 z-10 translate-y-3">
+<div class={cn('relative z-10 @container/tray', ownsComposer && '-mb-[12px]')}>
 	<div
 		class={cn(
-			'pointer-events-auto flex min-h-14 items-center justify-between gap-3 rounded-t-2xl border border-b-0 border-border px-3 pb-5 pt-2 sm:px-4',
+			'pointer-events-auto flex items-center gap-1.5 border border-border px-3 pt-[7px] @[28rem]/tray:gap-3 @[28rem]/tray:px-4',
+			ownsComposer
+				? 'min-h-[56px] rounded-t-2xl border-b-0 pb-[20px]'
+				: 'min-h-[44px] rounded-2xl pb-[7px]',
 			tone === 'processing' ? 'bg-chat-thinking' : 'bg-card',
 		)}
 		role={announcementsEnabled ? 'status' : undefined}

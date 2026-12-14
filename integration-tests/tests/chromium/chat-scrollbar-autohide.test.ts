@@ -81,6 +81,12 @@ test('chat scrollbar auto-hide preserves scrolling, focus, dragging and viewport
     await browserExpect(scrollbar).toHaveCSS('opacity', '0');
 
     phase('keeping a captured thumb visible while dragging outside the feed');
+    const tray = page.locator('[data-composer-status-bar]:visible');
+    await browserExpect(tray).toBeVisible();
+    for (const surface of [viewport, scrollbar]) {
+      const box = (await surface.boundingBox())!;
+      expect(box.y + box.height).toBeLessThanOrEqual((await tray.boundingBox())!.y + 1);
+    }
     await viewport.hover();
     const thumb = scrollbar.locator('[data-slot="scroll-area-thumb"]');
     const thumbBox = (await thumb.boundingBox())!;

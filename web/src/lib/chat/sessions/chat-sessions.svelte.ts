@@ -92,6 +92,21 @@ export class ChatSessionsStore implements ChatSessionsPort {
 			.filter((chat): chat is ChatSessionRecord => Boolean(chat)),
 	);
 
+	#childrenByParent = $derived.by(() => {
+		const groups = new Map<string, ChatSessionRecord[]>();
+		for (const chat of this.#orderedChats) {
+			if (!chat.parentChatId) continue;
+			const siblings = groups.get(chat.parentChatId);
+			if (siblings) siblings.push(chat);
+			else groups.set(chat.parentChatId, [chat]);
+		}
+		return groups;
+	});
+
+	get childrenByParent(): ReadonlyMap<string, readonly ChatSessionRecord[]> {
+		return this.#childrenByParent;
+	}
+
 	constructor(deps: ChatSessionsStoreDeps = {}) {
 		this.#deps = deps;
 		this.#tags = new ChatTagMutationController({

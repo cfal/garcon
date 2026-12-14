@@ -305,21 +305,25 @@ describe('LocalSettingsStore', () => {
 		restored.destroy();
 	});
 
-	it('defaults the new category preferences independently of obsolete settings', () => {
+	it('defaults the item preferences independently of obsolete settings', () => {
 		localStorage.setItem(
 			LOCAL_STORAGE_KEYS.localSettings,
-			JSON.stringify({ showQuickCommitTray: false }),
+			JSON.stringify({
+				composerStatusBarGitProjects: false,
+				composerStatusBarNonGitProjects: true,
+			}),
 		);
 		const store = createLocalSettingsStore();
 		expect(store.hadSavedSettingsOnLoad).toBe(true);
-		expect(store.composerStatusBarGitProjects).toBe(true);
-		expect(store.composerStatusBarNonGitProjects).toBe(false);
+		expect(store.composerStatusBarGitBranch).toBe(true);
+		expect(store.composerStatusBarCommit).toBe(true);
 		store.save();
 		const saved = JSON.parse(localStorage.getItem(LOCAL_STORAGE_KEYS.localSettings)!);
-		expect(saved.showQuickCommitTray).toBeUndefined();
+		expect(saved.composerStatusBarGitProjects).toBeUndefined();
+		expect(saved.composerStatusBarNonGitProjects).toBeUndefined();
 		store.destroy();
 		const restored = createLocalSettingsStore();
-		expect(restored.composerStatusBarGitProjects).toBe(true);
+		expect(restored.composerStatusBarGitBranch).toBe(true);
 		restored.destroy();
 	});
 
@@ -470,7 +474,7 @@ describe('LocalSettingsStore', () => {
 		expect(DEFAULT_SIDEBAR_DISPLAY_OPTIONS.sortMode).toBe(store.sidebarSortMode);
 		expect(store.sidebarSearchResultSort).toBe('relevance');
 		expect(store.reduceMotion).toBe(false);
-		expect(store.composerStatusBarGitProjects).toBe(true);
+		expect(store.composerStatusBarGitBranch).toBe(true);
 		expect(store.textEditorOpenPlacement).toBe('same-window');
 		expect(store.imageViewerOpenPlacement).toBe('same-window');
 		expect(store.markdownViewerOpenPlacement).toBe('same-window');
@@ -1610,7 +1614,7 @@ describe('LocalSettingsStore', () => {
 		store.set('sidebarInactivityDuration', '2-weeks');
 		store.set('sidebarGroupNestedProjectPaths', true);
 		store.set('sidebarChatItemLayout', 'compact');
-		store.set('composerStatusBarGitProjects', false);
+		store.set('composerStatusBarGitBranch', false);
 		store.toggle('reduceMotion');
 
 		expect(
@@ -1621,7 +1625,7 @@ describe('LocalSettingsStore', () => {
 			sidebarInactivityDuration: '2-weeks',
 			sidebarGroupNestedProjectPaths: true,
 			sidebarChatItemLayout: 'compact',
-			composerStatusBarGitProjects: false,
+			composerStatusBarGitBranch: false,
 			reduceMotion: true,
 		});
 
@@ -1651,7 +1655,7 @@ describe('LocalSettingsStore', () => {
 				sidebarGroupNestedProjectPaths: true,
 				sidebarChatItemLayout: 'compact',
 				sidebarShowProjectPath: true,
-				composerStatusBarGitProjects: false,
+				composerStatusBarGitBranch: false,
 				allowDirectChats: true,
 				steerWithCtrlEnter: false,
 				chatListAutohide: true,
@@ -1681,7 +1685,7 @@ describe('LocalSettingsStore', () => {
 		expect(secondStore.sidebarGroupNestedProjectPaths).toBe(true);
 		expect(secondStore.sidebarChatItemLayout).toBe('compact');
 		expect(secondStore.sidebarShowProjectPath).toBe(true);
-		expect(secondStore.composerStatusBarGitProjects).toBe(false);
+		expect(secondStore.composerStatusBarGitBranch).toBe(false);
 		expect(secondStore.allowDirectChats).toBe(true);
 		expect(secondStore.steerWithCtrlEnter).toBe(false);
 		expect(secondStore.chatListAutohide).toBe(true);

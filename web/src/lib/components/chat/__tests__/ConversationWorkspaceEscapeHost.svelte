@@ -68,7 +68,7 @@
 	import { sameFocusOwner } from '$lib/workspace/workspace-presentation-controller.svelte.js';
 
 	interface ConversationWorkspaceEscapeHostProps {
-		composerStatusBarGitProjects?: boolean;
+		gitControls?: boolean;
 		executionPolicy?: 'conversation' | 'literal' | null;
 		onRegisterSubmit?: (submit: (message: string) => Promise<boolean>) => void;
 		onRegisterAppendToDraft?: (append: ChatDraftAppend) => void;
@@ -81,7 +81,7 @@
 	}
 
 	let {
-		composerStatusBarGitProjects = false,
+		gitControls = false,
 		executionPolicy = 'conversation',
 		onRegisterSubmit,
 		onRegisterAppendToDraft,
@@ -146,6 +146,7 @@
 	setConversationUi(conversationUi);
 
 	const sessions = {
+		childrenByParent: new Map<string, readonly ChatSessionRecord[]>(),
 		settingsMutations: new ChatSettingsMutations(),
 		get selectedChatId() {
 			return selectedChat.id;
@@ -186,8 +187,11 @@
 	setLocalSettings({
 		...COMPOSER_STATUS_BAR_DEFAULTS,
 		autoScrollToBottom: true,
-		get composerStatusBarGitProjects() {
-			return composerStatusBarGitProjects;
+		get composerStatusBarCommit() {
+			return gitControls;
+		},
+		get composerStatusBarGitBranch() {
+			return gitControls;
 		},
 		chatMaxWidth: 'default',
 	} as never);
@@ -244,6 +248,7 @@
 		}),
 		getPermissionModes: () => ['default', 'acceptEdits', 'manualBypass', 'bypassPermissions'],
 		getThinkingModes: () => ['none', 'low', 'medium', 'high', 'xhigh', 'max'],
+		supportsUpdateProjectPath: () => true,
 		supportsFork: () => true,
 		supportsForkWhileRunning: () => true,
 		supportsSteering: (agentId: string) => agentId === 'claude' || agentId === 'codex',
