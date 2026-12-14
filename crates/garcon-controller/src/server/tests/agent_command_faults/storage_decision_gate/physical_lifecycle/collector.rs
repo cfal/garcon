@@ -279,7 +279,7 @@ pub(in super::super) async fn delete_and_recreate(
     .await;
 }
 
-async fn wait_for_delete_fence(gate: &Gate<'_>) {
+pub(super) async fn wait_for_delete_fence(gate: &Gate<'_>) {
     while gate.store.capture_chat_key(CHAT).is_ok() {
         tokio::task::yield_now().await;
     }
