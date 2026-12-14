@@ -12,6 +12,9 @@ crate-type = ["staticlib", "cdylib", "rlib"]
 
 # A copy of the workspace lint table: this crate is outside the workspace and
 # cannot inherit it, so keep the two in step.
+[lints.rust]
+unreachable_pub = "deny"
+
 [lints.clippy]
 allow_attributes = "deny"
 allow_attributes_without_reason = "deny"

@@ -8,7 +8,7 @@ use crate::{
 use std::sync::{Mutex, MutexGuard};
 use tauri::{Manager, WebviewWindow};
 
-pub type Host = Mutex<Switcher>;
+pub(crate) type Host = Mutex<Switcher>;
 
 pub(crate) fn locked(host: &Host) -> Result<MutexGuard<'_, Switcher>, String> {
     host.lock()
@@ -37,7 +37,7 @@ fn launcher(window: &WebviewWindow) -> Result<(), String> {
 }
 
 #[tauri::command]
-pub fn server_choices(
+pub(crate) fn server_choices(
     window: WebviewWindow,
     host: tauri::State<'_, Host>,
 ) -> Result<ServerChoices, String> {
@@ -46,7 +46,7 @@ pub fn server_choices(
 }
 
 #[tauri::command]
-pub fn remove_recent(
+pub(crate) fn remove_recent(
     url: String,
     generation: u64,
     window: WebviewWindow,
@@ -62,7 +62,7 @@ pub fn remove_recent(
 }
 
 #[tauri::command]
-pub fn cancel_chooser(
+pub(crate) fn cancel_chooser(
     generation: u64,
     window: WebviewWindow,
     host: tauri::State<'_, Host>,
@@ -82,7 +82,7 @@ pub fn cancel_chooser(
 }
 
 #[tauri::command]
-pub async fn connect_server(
+pub(crate) async fn connect_server(
     url: String,
     name: Option<String>,
     generation: u64,
@@ -117,7 +117,7 @@ pub async fn connect_server(
 }
 
 #[tauri::command]
-pub fn retry_connection(
+pub(crate) fn retry_connection(
     id: u64,
     window: WebviewWindow,
     app: tauri::AppHandle,
@@ -133,7 +133,7 @@ pub fn retry_connection(
 }
 
 #[tauri::command]
-pub fn cancel_connection(
+pub(crate) fn cancel_connection(
     id: u64,
     window: WebviewWindow,
     app: tauri::AppHandle,
@@ -149,7 +149,7 @@ pub fn cancel_connection(
 }
 
 #[tauri::command]
-pub fn show_connection(
+pub(crate) fn show_connection(
     id: u64,
     window: WebviewWindow,
     app: tauri::AppHandle,
@@ -403,7 +403,7 @@ fn focus_chooser(app: &tauri::AppHandle) -> tauri::Result<()> {
 }
 
 #[cfg(desktop)]
-pub fn request_host_chooser(app: &tauri::AppHandle, source: Option<u64>) {
+pub(crate) fn request_host_chooser(app: &tauri::AppHandle, source: Option<u64>) {
     let refresh = {
         let Ok(mut host) = app.state::<Host>().inner().lock() else {
             return;
@@ -428,7 +428,7 @@ pub fn request_host_chooser(app: &tauri::AppHandle, source: Option<u64>) {
 }
 
 #[cfg(any(target_os = "macos", target_os = "windows"))]
-pub fn install_menu(app: &tauri::AppHandle) -> tauri::Result<()> {
+pub(crate) fn install_menu(app: &tauri::AppHandle) -> tauri::Result<()> {
     use tauri::menu::{Menu, MenuItem, PredefinedMenuItem, Submenu};
     let switch = MenuItem::with_id(app, "switch-server", "Open server...", true, None::<&str>)?;
     let quit = PredefinedMenuItem::quit(app, None)?;
