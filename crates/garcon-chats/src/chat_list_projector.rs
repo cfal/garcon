@@ -185,7 +185,7 @@ impl ChatListProjector {
         sessions: impl IntoIterator<Item = (&'a ChatId, &'a ChatRegistryEntry)>,
         order: &ChatListMembershipSnapshot,
     ) -> Result<IndexMap<ChatId, ProjectedChatListEntry>, ChatListProjectionError> {
-        let metadata = self.0.metadata.list_all_chat_metadata();
+        let metadata = self.0.metadata.validated_metadata();
         let mut membership =
             HashMap::with_capacity(order.pinned.len() + order.normal.len() + order.archived.len());
         for (id, group) in order.groups() {

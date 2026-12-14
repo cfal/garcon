@@ -27,7 +27,7 @@ fn dispatch(function: &str, args: &[Value]) -> Result<Value, CaseError> {
     let sort_key: ChatOrderSortKey = decode(function, args.first())?;
     let mut ids: Vec<String> = decode(function, args.get(1))?;
     let timestamps: IndexMap<String, Times> = decode(function, args.get(2))?;
-    let metadata = timestamps
+    let metadata: IndexMap<_, _> = timestamps
         .into_iter()
         .map(|(id, times)| {
             let entry = ChatMetadata {
@@ -43,7 +43,7 @@ fn dispatch(function: &str, args: &[Value]) -> Result<Value, CaseError> {
             (id, entry)
         })
         .collect();
-    let compare = build_chat_order_comparator(sort_key, &metadata);
+    let compare = build_chat_order_comparator(sort_key, |id| metadata.get(id));
     ids.sort_by(|left, right| compare(left, right).total_cmp(&0.0));
     Ok(json!(ids))
 }

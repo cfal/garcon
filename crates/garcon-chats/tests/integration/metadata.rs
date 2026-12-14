@@ -215,14 +215,21 @@ async fn metadata_and_list_projection_match_bun_bytes_in_both_directions() {
                 },
             )
             .await;
-            assert!(read.list_all_chat_metadata().is_empty());
+            assert!(read.validated_metadata().iter().next().is_none());
+            assert!(read.validated_metadata().get(LOCAL).is_none());
             read.repair().await;
             assert!(
                 source.previews.borrow().is_empty(),
                 "matching cold previews need no reread"
             );
             assert_eq!(
-                serde_json::to_string(&read.list_all_chat_metadata()).unwrap(),
+                serde_json::to_string(
+                    &read
+                        .validated_metadata()
+                        .iter()
+                        .collect::<indexmap::IndexMap<_, _>>()
+                )
+                .unwrap(),
                 original["all"].as_str().unwrap()
             );
 
@@ -251,7 +258,13 @@ async fn metadata_and_list_projection_match_bun_bytes_in_both_directions() {
                 .unwrap();
             assert_eq!(rust_bytes, original["file"].as_str().unwrap());
             assert_eq!(
-                serde_json::to_string(&native.list_all_chat_metadata()).unwrap(),
+                serde_json::to_string(
+                    &native
+                        .validated_metadata()
+                        .iter()
+                        .collect::<indexmap::IndexMap<_, _>>()
+                )
+                .unwrap(),
                 original["all"].as_str().unwrap()
             );
             assert_eq!(*source.previews.borrow(), [id(REMOTE)]);
@@ -1250,7 +1263,7 @@ async fn projection_keeps_one_capture_through_reentrant_writes_from_each_callbac
                             .unwrap();
                         metadata.invalidate_transcript_view(&remote);
                         assert!(metadata.get_chat_metadata(&remote).is_none());
-                        assert!(!metadata.list_all_chat_metadata().contains_key(REMOTE));
+                        assert!(metadata.validated_metadata().get(REMOTE).is_none());
                         let nested = ChatListProjector::new(ChatListProjectorDeps {
                             registry: registry.clone(),
                             metadata: metadata.clone(),

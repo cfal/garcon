@@ -423,7 +423,12 @@ async fn a_conversational_row_for_that_chat_still_pins_the_ledger_for_its_metada
             assert_eq!(frames[0].last_ordinal, input.ordinal);
             assert!(frames[0].resend_candidates.is_empty());
             assert_eq!(
-                fanout.metadata.list_all_chat_metadata()[CHAT].last_message,
+                fanout
+                    .metadata
+                    .validated_metadata()
+                    .get(CHAT)
+                    .unwrap()
+                    .last_message,
                 INPUT
             );
             assert!(fanout.store.pin_installed(&fanout.key).is_ok());
