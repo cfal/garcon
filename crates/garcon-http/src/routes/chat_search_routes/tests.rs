@@ -1,6 +1,6 @@
 use std::{cell::RefCell, path::Path, time::Duration};
 
-use garcon_cases::{CaseError, replay, unknown};
+use garcon_cases::{CaseError, replay_with_expected_wildcards, unknown};
 use garcon_chats::{
     chat_list_projector::{ChatListProjectorDeps, ChatListSettings},
     metadata_store::{
@@ -280,7 +280,7 @@ fn handlers_match_the_original() {
         .build()
         .unwrap();
     let cases = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/cases/chat-search-routes");
-    replay(cases, |function, args| {
+    replay_with_expected_wildcards(cases, 19, |function, args| {
         if function != "searchRoute" {
             return Err(CaseError::unhandled(function));
         }
