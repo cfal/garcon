@@ -491,6 +491,47 @@ async fn tag_recovery_reports_loaded_duplicate_or_unsorted_tags_canonically() {
 }
 
 #[tokio::test]
+async fn canonicalizing_stored_tags_rechecks_delegated_authority_before_writing() {
+    LocalSet::new()
+        .run_until(async {
+            let fixture = Fixture::new().await;
+            add(&fixture.registry, A, None, &["zeta", "alpha"]);
+            fixture.registry.flush().await.unwrap();
+            let service = fixture.tag_service(
+                Boards::new(ChatBoardMatchMode::All),
+                Rc::new(Archive::default()),
+            );
+            let admitted = Cell::new(false);
+            let authority = Rc::new(move || {
+                if admitted.replace(true) {
+                    return Err(DomainError::new(
+                        ErrorCode::SCRIPT_POLICY_CHANGED,
+                        "Delegated authority revoked",
+                        409,
+                        false,
+                    ));
+                }
+                Ok(())
+            });
+            let error = service
+                .set_with_authority(set_tags(&["alpha", "zeta"]), Some(authority))
+                .await
+                .unwrap_err();
+            assert_eq!(
+                as_domain_error(error.as_ref()).unwrap().code,
+                ErrorCode::SCRIPT_POLICY_CHANGED
+            );
+            assert_eq!(
+                fixture.registry.get_chat(A).unwrap().tags,
+                ["zeta", "alpha"]
+            );
+            let reloaded = ChatRegistry::open(fixture.workspace.path()).await.unwrap();
+            assert_eq!(reloaded.get_chat(A).unwrap().tags, ["zeta", "alpha"]);
+        })
+        .await;
+}
+
+#[tokio::test]
 async fn tag_mutations_compare_and_report_loaded_tags_canonically() {
     LocalSet::new()
         .run_until(async {

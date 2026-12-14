@@ -11,6 +11,7 @@ use async_trait::async_trait;
 use garcon_contract::{
     async_user_questions::AsyncQuestionReply,
     chat_command_contracts::{QueueEntryPlacement, SteerDeliveryOutcome},
+    script_permissions::ScriptTurnProfile,
     user_message_presentation::UserMessagePresentation,
     ws_requests::AgentCommandImage,
 };
@@ -34,6 +35,7 @@ use crate::control_state::{
     MAX_QUEUED_ATTACHMENT_BYTES, StoredChatExecutionControlState, StoredControlInput,
     clone_stored_chat_execution_control,
 };
+use crate::managed_operation::ManagedStopOutcome;
 use crate::{
     execution_attempt::QueueExecutionAttempt,
     execution_ownership::{AdmissionAbortReason, ExecutionAdmission},
@@ -246,6 +248,25 @@ pub struct UserInputAdmissionOptions {
     pub command_type: Option<UserInputCommandType>,
     pub created_at: Option<String>,
     pub user_message_presentation: Option<UserMessagePresentation>,
+    pub managed_script_origin: bool,
+    pub script_profile: ScriptTurnProfile,
+    pub workflow_control_guard: Option<crate::workflow_control::WorkflowControlCheck>,
+    pub cli_authority: Option<CliInputAuthority>,
+}
+
+#[derive(Clone)]
+pub struct CliInputAuthority(pub garcon_interface::domain_error::AssertAuthority);
+
+impl std::fmt::Debug for CliInputAuthority {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("CliInputAuthority").finish_non_exhaustive()
+    }
+}
+
+impl PartialEq for CliInputAuthority {
+    fn eq(&self, other: &Self) -> bool {
+        Rc::ptr_eq(&self.0, &other.0)
+    }
 }
 
 impl UserInputAdmissionOptions {
@@ -265,7 +286,54 @@ impl UserInputAdmissionOptions {
             command_type: options.command_type.map(Into::into),
             created_at: options.created_at.clone(),
             user_message_presentation,
+            managed_script_origin: options.managed_script_origin,
+            script_profile: if options.literal_script_reply
+                || options.script_control_guard.is_some()
+            {
+                ScriptTurnProfile::Unattended
+            } else {
+                options.script_profile
+            },
+            workflow_control_guard: options.workflow_control_guard.clone(),
+            cli_authority: options.cli_authority.clone().map(CliInputAuthority),
         }
+    }
+
+    pub(crate) fn script_preamble_profile(&self) -> ScriptTurnProfile {
+        if self.managed_script_origin
+            || self.cli_authority.is_some()
+            || self.workflow_control_guard.is_some()
+        {
+            ScriptTurnProfile::Unattended
+        } else {
+            self.script_profile
+        }
+    }
+}
+
+#[cfg(test)]
+mod script_preamble_tests {
+    use super::*;
+
+    #[test]
+    fn synthetic_controls_cannot_inherit_interactive_script_guidance() {
+        let mut options = RunAgentTurnOptions {
+            script_profile: ScriptTurnProfile::Interactive,
+            ..Default::default()
+        };
+        let profile = |options: &RunAgentTurnOptions| {
+            UserInputAdmissionOptions::from_run_options(options, None).script_preamble_profile()
+        };
+        assert_eq!(profile(&options), ScriptTurnProfile::Interactive);
+        options.literal_script_reply = true;
+        assert_eq!(profile(&options), ScriptTurnProfile::Unattended);
+        options.literal_script_reply = false;
+        options.script_control_guard = Some(crate::control_state::ScriptControlCheck::from_turn(
+            ScriptTurnProfile::Interactive,
+            false,
+            || true,
+        ));
+        assert_eq!(profile(&options), ScriptTurnProfile::Unattended);
     }
 }
 
@@ -455,6 +523,7 @@ pub struct AcceptedQueueCreate {
     pub client_message_id: String,
     pub transcript_view_id: String,
     pub excluded_resend_ordinals: Option<Vec<Number>>,
+    pub script_profile: ScriptTurnProfile,
     pub settlement: Rc<dyn CommandSettlementPort>,
     pub admission_deadline: Option<f64>,
 }
@@ -697,6 +766,11 @@ pub trait ChatExecutionCommands {
         &self,
         chat_id: &str,
     ) -> ExecutionOperationResult<ChatStopOutcome>;
+    async fn stop_exact_turn(
+        &self,
+        chat_id: &str,
+        turn: &TurnIdentity,
+    ) -> ExecutionOperationResult<ManagedStopOutcome>;
     async fn abort_for_chat_deletion(&self, chat_id: &str) -> ExecutionOperationResult<bool>;
     fn rollback_chat_deletion(&self, chat_id: &str) -> ExecutionOperationResult<()>;
     fn reserve_transcript_snapshot(

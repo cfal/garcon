@@ -13,6 +13,7 @@ use garcon_contract::{
     error_codes::ErrorCode,
     input_format::{InputFormat, literal_input_format},
     preambles::{PendingPreambleBoundary, Preamble, same_preamble_boundary},
+    script_permissions::ScriptTurnProfile,
     ws_requests::AgentCommandImage,
 };
 use garcon_interface::domain_error::DomainError;
@@ -38,6 +39,14 @@ use garcon_remote_client::directory::AgentDirectory;
 
 pub trait InputPreambleSelection {
     fn resolve(&self, session: &ChatRegistryEntry) -> Vec<Preamble>;
+    fn resolve_for_input(
+        &self,
+        _chat_id: &str,
+        session: &ChatRegistryEntry,
+        _profile: ScriptTurnProfile,
+    ) -> Vec<Preamble> {
+        self.resolve(session)
+    }
     fn assert_composition(
         &self,
         chat_id: &str,
@@ -95,6 +104,12 @@ impl AcceptedInputTranscriptPort for RegisteredInputTranscript {
                     let key = self.service.capture_chat_key(chat_id)?;
                     let view = self.adoption.ensure(&key, None).await?;
                     let _pin = self.service.ensure_open_pinned(&key).await?;
+                    if let Some(guard) = &identified.options.workflow_control_guard {
+                        guard.check()?;
+                    }
+                    if let Some(guard) = &identified.options.cli_authority {
+                        (guard.0)()?;
+                    }
                     self.validate(chat_id, identified.options)?;
                     self.commit(chat_id, message, identified.options, view.view_id, false)
                         .map(|result| AcceptedInputTranscriptResult {
@@ -252,7 +267,11 @@ impl RegisteredInputTranscript {
             return Ok(AcceptedInputTranscriptResult { inserted: false }.into());
         }
         let preambles = if boundary.is_some() {
-            let eligible = self.preambles.resolve(&session);
+            let eligible = self.preambles.resolve_for_input(
+                chat_id,
+                &session,
+                options.script_preamble_profile(),
+            );
             if !eligible.is_empty() && trim_start(&detail.message.content).starts_with('/') {
                 return Err(DomainError::new(ErrorCode::PREAMBLE_SLASH_COMMAND_BLOCKED, "Matching preambles haven\u{2019}t been sent yet. Start with a regular message before using provider slash commands.", 422, false).into());
             }

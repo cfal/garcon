@@ -2,13 +2,17 @@ use std::{cell::Cell, path::Path, rc::Rc};
 
 use async_trait::async_trait;
 use garcon_base::keyed_lock::KeyedLock;
-use garcon_chats::chat_tag_mutation_service::{
-    ChatTagMutationService, TagArchiveState, TagBoardCatalog, TagCatalogLease,
+use garcon_chats::{
+    chat_tag_mutation_service::{
+        ChatTagMutationService, TagArchiveState, TagBoardCatalog, TagCatalogLease,
+    },
+    store::ChatRegistryPatch,
 };
 use garcon_contract::{
     agents::AgentModelOption,
     chat_command_contracts::{AgentRunCommandRequest, CommandStatus},
     chat_id::parse_chat_id,
+    chat_modes::PermissionMode,
     error_codes::ErrorCode,
 };
 use garcon_execution::{
@@ -16,11 +20,13 @@ use garcon_execution::{
     catalog_service::{AgentCatalogService, CatalogEndpointResolver, ModelImageSupport},
     command_ledger::{
         CommandLedger, CommandLedgerChange, CommandLedgerStatus, LedgerAcceptInput,
-        LedgerAcceptResult,
+        LedgerAcceptResult, command_ledger_key,
     },
     command_support::CommandSupport,
     command_validation_error::CommandValidationError,
-    session_commands::{CommandExecutionControlError, ScheduleAcceptedHttpRun, SessionCommands},
+    session_commands::{
+        ChatDeletionGuard, CommandExecutionControlError, ScheduleAcceptedHttpRun, SessionCommands,
+    },
     session_types::RunAgentTurnOptions,
     turn_identity::TurnCommandType,
     turn_terminal_settlement::AgentTurnSettlementOutcome,
@@ -29,6 +35,7 @@ use garcon_execution::{
         DirectInputPreparationOperation, ExecutionOperationResult,
     },
 };
+use garcon_interface::domain_error::{AssertAuthority, DomainError};
 use garcon_js::{clock::ManualClock, json::Opaque};
 use garcon_ledger::store::TranscriptLedgerStore;
 use garcon_remote_client::directory::AgentDirectory;
@@ -45,7 +52,7 @@ use super::{
     turn,
 };
 
-struct Unused;
+pub(super) struct Unused;
 
 impl CatalogEndpointResolver for Unused {
     fn model_supports_images(&self, _: ModelImageSupport<'_>) -> ExecutionOperationResult<bool> {
@@ -78,22 +85,12 @@ impl TagArchiveState for Unused {
     }
 }
 
-pub(super) async fn commands(
-    root: &Path,
-    queue: Rc<ChatExecutionCoordinator>,
-) -> Rc<SessionCommands> {
-    let chats = chat_registry(root).await.unwrap();
-    let lock = Rc::new(KeyedLock::new());
-    let directory = Rc::new(AgentDirectory::new(Rc::new(Offline)));
-    let transcripts = Rc::new(
-        TranscriptLedgerStore::new_managed(root.to_str().unwrap(), Default::default()).unwrap(),
-    );
-    transcripts.register_chat_key(CHAT).unwrap();
+pub(super) async fn test_endpoints(root: &Path) -> Rc<ApiProviderEndpointResolver> {
     let path = root.to_str().unwrap();
     ApiProviderAssignmentStore::initialize_fresh_workspace(root)
         .await
         .unwrap();
-    let endpoints = Rc::new(ApiProviderEndpointResolver::new(
+    Rc::new(ApiProviderEndpointResolver::new(
         ApiProviderAccess::new(
             ApiProviderStore::open(path, Rc::new(ManualClock::new(60_123)))
                 .await
@@ -102,7 +99,29 @@ pub(super) async fn commands(
             Rc::new(|id| id == "local"),
         ),
         Rc::new(|_, _| vec![]),
-    ));
+    ))
+}
+
+pub(super) async fn commands(
+    root: &Path,
+    queue: Rc<ChatExecutionCoordinator>,
+) -> Rc<SessionCommands> {
+    commands_with_deletion_guard(root, queue, Rc::new(|_| Ok(()))).await
+}
+
+pub(super) async fn commands_with_deletion_guard(
+    root: &Path,
+    queue: Rc<ChatExecutionCoordinator>,
+    deletion_guard: Rc<ChatDeletionGuard>,
+) -> Rc<SessionCommands> {
+    let chats = chat_registry(root).await.unwrap();
+    let lock = Rc::new(KeyedLock::new());
+    let directory = Rc::new(AgentDirectory::new(Rc::new(Offline)));
+    let transcripts = Rc::new(
+        TranscriptLedgerStore::new_managed(root.to_str().unwrap(), Default::default()).unwrap(),
+    );
+    transcripts.register_chat_key(CHAT).unwrap();
+    let endpoints = test_endpoints(root).await;
     Rc::new(SessionCommands {
         support: CommandSupport {
             chats: chats.clone(),
@@ -122,6 +141,7 @@ pub(super) async fn commands(
         tags: ChatTagMutationService::new(chats, lock, Rc::new(Unused), Rc::new(Unused)),
         transcripts,
         new_id: Rc::new(|| "turn-command".into()),
+        deletion_guard,
     })
 }
 
@@ -178,6 +198,158 @@ async fn retries_unpublished_admission_failure_without_dispatching_a_duplicate()
                     .count(),
                 1
             );
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn forwarded_direct_run_reports_owned_execution_before_inherited_bypass_denial() {
+    LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let (queue, ports) = fixture("receipt");
+            let commands = commands(root.path(), queue.clone()).await;
+            commands
+                .support
+                .chats
+                .update_chat_flushed(
+                    CHAT,
+                    ChatRegistryPatch {
+                        permission_mode: Some(PermissionMode::BypassPermissions),
+                        ..Default::default()
+                    },
+                )
+                .await
+                .unwrap()
+                .unwrap();
+            let input: AgentRunCommandRequest = serde_json::from_value(json!({
+                "chatId": CHAT, "transcriptViewId": "view-1", "command": "synthetic prompt",
+                "clientRequestId": "fresh-request", "clientMessageId": "fresh-message",
+                "permissionFallbackPolicy": "require-explicit-bypass",
+            }))
+            .unwrap();
+            let submit = |input: AgentRunCommandRequest, check: AssertAuthority| {
+                let commands = commands.clone();
+                async move {
+                    let chat_id = input.chat_id.clone();
+                    commands
+                        .support
+                        .with_chat_mutation_locks(&[chat_id], {
+                            let commands = commands.clone();
+                            move |deadline| async move {
+                                commands
+                                    .submit_cli_run_locked(input, deadline, &check)
+                                    .await
+                            }
+                        })
+                        .await
+                }
+            };
+            let allow: AssertAuthority = Rc::new(|| Ok(()));
+            let reservation = queue.reserve_transcript_snapshot(CHAT).unwrap();
+            let busy = submit(input.clone(), allow.clone()).await.unwrap_err();
+            let busy = busy.downcast_ref::<DomainError>().unwrap();
+            assert_eq!(
+                (busy.status, busy.code, busy.retryable),
+                (409, ErrorCode::SESSION_BUSY, true)
+            );
+
+            let revoked = submit(
+                input.clone(),
+                Rc::new({
+                    let first = Cell::new(true);
+                    move || {
+                        if first.replace(false) {
+                            Ok(())
+                        } else {
+                            Err(DomainError::new(
+                                ErrorCode::CLI_ACCESS_DENIED,
+                                "Synthetic revocation",
+                                403,
+                                false,
+                            ))
+                        }
+                    }
+                }),
+            )
+            .await
+            .unwrap_err();
+            assert_eq!(
+                revoked.downcast_ref::<DomainError>().unwrap().code,
+                ErrorCode::CLI_ACCESS_DENIED
+            );
+
+            let prior = AgentRunCommandRequest {
+                client_request_id: "original-request".into(),
+                client_message_id: "original-message".into(),
+                ..input.clone()
+            };
+            let LedgerAcceptResult::Accepted { record } = commands
+                .ledger
+                .accept(&LedgerAcceptInput {
+                    command_type: "agent-run".into(),
+                    chat_id: CHAT.into(),
+                    client_request_id: prior.client_request_id.clone(),
+                    payload: agent_run_command_payload(&prior, &prior.client_message_id).unwrap(),
+                    turn_id: Some("original-turn".into()),
+                    entry_id: None,
+                })
+                .await
+                .unwrap()
+            else {
+                panic!("fresh acceptance expected");
+            };
+            commands
+                .ledger
+                .update(
+                    &record.key,
+                    [CommandLedgerChange::Status(CommandLedgerStatus::Scheduled)],
+                )
+                .await
+                .unwrap()
+                .unwrap();
+            let duplicate = submit(prior.clone(), allow.clone()).await.unwrap();
+            assert_eq!(duplicate.accepted.status, CommandStatus::Duplicate);
+            assert_eq!(duplicate.accepted.turn_id, "original-turn");
+            let conflict = submit(
+                AgentRunCommandRequest {
+                    command: "different prompt".into(),
+                    ..prior
+                },
+                allow.clone(),
+            )
+            .await
+            .unwrap_err();
+            assert_eq!(
+                conflict
+                    .downcast_ref::<CommandValidationError>()
+                    .unwrap()
+                    .code,
+                ErrorCode::IDEMPOTENCY_CONFLICT
+            );
+
+            queue
+                .release_transcript_snapshot(&reservation)
+                .await
+                .unwrap();
+            let idle = submit(input.clone(), allow).await.unwrap_err();
+            let idle = idle.downcast_ref::<CommandValidationError>().unwrap();
+            assert_eq!(
+                (idle.status, idle.code, idle.retryable),
+                (422, ErrorCode::EXPLICIT_BYPASS_REQUIRED, false)
+            );
+            assert!(
+                commands
+                    .ledger
+                    .get_record(&command_ledger_key(
+                        "agent-run",
+                        CHAT,
+                        &input.client_request_id
+                    ))
+                    .await
+                    .is_none()
+            );
+            assert!(ports.effects.borrow().is_empty());
         })
         .await;
 }

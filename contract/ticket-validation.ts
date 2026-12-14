@@ -179,7 +179,7 @@ export function parseTicketAssigneeQuery(value: string): TicketOwner | 'unassign
 }
 
 export function ticketActor(value: unknown): TicketActor {
-  const raw = ticketRecord(value, ['kind', 'chatId', 'provenance', 'username', 'principalMode', 'declaredChatId', 'executorId']);
+  const raw = ticketRecord(value, ['kind', 'chatId', 'provenance', 'username', 'principalMode', 'declaredChatId', 'executorId', 'workflowRunId']);
   if (raw.kind === 'executor') {
     ticketRecord(raw, ['kind', 'executorId', 'declaredChatId']);
     return { kind: 'executor', executorId: ticketExecutorId(raw.executorId),
@@ -190,14 +190,20 @@ export function ticketActor(value: unknown): TicketActor {
     if (raw.provenance !== 'observed') return ticketInvalid('Invalid chat provenance.');
     return { kind: 'chat', chatId: ticketChatId(raw.chatId), provenance: 'observed' };
   }
-  ticketRecord(raw, ['kind', 'username', 'principalMode', 'declaredChatId']);
+  ticketRecord(raw, ['kind', 'username', 'principalMode', 'declaredChatId', 'workflowRunId']);
   if (raw.kind !== 'user' || (raw.principalMode !== 'local' && raw.principalMode !== 'authenticated')) {
     return ticketInvalid('Invalid principal attribution.');
   }
   const username = ticketLine(raw.username, 'username', 256);
   if (raw.principalMode === 'local' && username !== 'local') return ticketInvalid('Invalid local principal.');
-  return { kind: 'user', username, principalMode: raw.principalMode,
-    declaredChatId: raw.declaredChatId === null ? null : ticketChatId(raw.declaredChatId) };
+  const declaredChatId = raw.declaredChatId === null ? null : ticketChatId(raw.declaredChatId);
+  const actor: Extract<TicketActor, { kind: 'user' }> = {
+    kind: 'user', username, principalMode: raw.principalMode, declaredChatId,
+  };
+  if (!Object.hasOwn(raw, 'workflowRunId')) return actor;
+  const workflowRunId = ticketLine(raw.workflowRunId, 'workflowRunId', 256);
+  if (declaredChatId !== null || raw.workflowRunId !== workflowRunId) return ticketInvalid('Invalid workflow attribution.');
+  return { ...actor, workflowRunId };
 }
 
 export function ticketSource(value: unknown): TicketSource {

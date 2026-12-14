@@ -211,6 +211,13 @@ pub fn normalize_chat_registry_entry(
     )?;
     assert_seed_receipt_binding(agent_session_id.as_deref(), native_seed_receipt.as_ref())?;
     let (permission_mode, thinking_mode) = normalize_registry_modes(raw);
+    let script_permissions = raw.get("scriptPermissions").map_or_else(
+        garcon_contract::script_permissions::ScriptPermissions::default,
+        |value| {
+            serde_json::from_value(value.clone())
+                .unwrap_or(garcon_contract::script_permissions::ScriptPermissions::OFF)
+        },
+    );
     Ok(ChatRegistryEntry {
         executor_id,
         agent_id: agent_id.to_owned(),
@@ -240,6 +247,7 @@ pub fn normalize_chat_registry_entry(
         },
         last_read_at: OptionalNullable::from(nullable_string(field(raw, "lastReadAt"))),
         permission_mode,
+        script_permissions,
         thinking_mode,
         carry_over_segments,
         native_seed_receipt,

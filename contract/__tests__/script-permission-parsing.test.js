@@ -1,0 +1,122 @@
+import { expect, test } from 'bun:test';
+import {
+	parseChatScriptPolicySnapshot,
+	parseExecutorScriptPolicySnapshot,
+	parseWorkspaceScriptPolicySnapshot,
+	parseScriptPermissions,
+	SCRIPT_PERMISSION_BUILT_INS,
+} from '../script-permission-parsing.ts';
+import {
+	CLI_PERMISSION_KEYS,
+	SCRIPT_PERMISSION_KEYS,
+} from '../script-permissions.ts';
+
+const operation = { summary: 'Start a child', details: ['Executor: Synthetic host', 'Project: /fixture'] };
+const snapshot = {
+	chatId: '1700000000000001',
+	transcriptViewId: '3502b645-222b-49d2-ac39-1c91f9fb1174',
+	agentOwnershipEpoch: 'epoch-1',
+	policyRevision: 'revision-1',
+	scriptPermissions: { mode: 'custom', rules: { read_chat: 'ask' } },
+	effective: Object.fromEntries(SCRIPT_PERMISSION_KEYS.map((key) => [
+		key,
+		{
+			value: SCRIPT_PERMISSION_BUILT_INS[key],
+			globalValue: SCRIPT_PERMISSION_BUILT_INS[key],
+			...(key === 'read_chat' ? { constraint: 'executor-limit' } : {}),
+		},
+	])),
+	approval: {
+		approvalId: 'approval-one',
+		allowsSession: false,
+		expiresAt: '2026-12-12T17:00:00.000Z',
+		operation,
+	},
+	sessionGrants: [{ grantId: 'grant-one', operation }],
+};
+
+test('preserves exact controller identity, rule constraints, and resolved operation presentation', () => {
+	expect(parseChatScriptPolicySnapshot(snapshot)).toEqual(snapshot);
+	expect(parseChatScriptPolicySnapshot({ ...snapshot, approval: null, sessionGrants: [] }))
+		.toMatchObject({ approval: null, sessionGrants: [] });
+});
+
+test('decodes CAS settings snapshots without accepting legacy or extra grant fields', () => {
+	const workspace = {
+		masterEnabled: true,
+		scriptPolicyConfigured: true,
+		scriptsEnabled: false,
+		scriptDefaults: { remove_agent: 'ask' },
+		localScriptLimits: { allowWorkspaceReads: false },
+		cliDefaults: { rules: { chat_metadata: 'allow' }, scope: 'this-executor' },
+		policyRevision: 'revision-2',
+	};
+	const executor = {
+		executorId: '3502b645-222b-49d2-ac39-1c91f9fb1174',
+		scriptLimits: { allowWorkspaceReads: false },
+		cliPermissions: { mode: 'off' },
+		effectiveCliPermissions: {
+			allowsManagement: false,
+			scope: 'this-executor',
+			rules: Object.fromEntries(CLI_PERMISSION_KEYS.map((key) => [key, 'deny'])),
+		},
+		allowExecutorManagement: true,
+		policyRevision: 'revision-3',
+	};
+	expect(parseWorkspaceScriptPolicySnapshot(workspace)).toEqual(workspace);
+	const { scriptPolicyConfigured: _, ...missingMarker } = workspace;
+	expect(parseWorkspaceScriptPolicySnapshot(missingMarker)).toBeNull();
+	expect(parseWorkspaceScriptPolicySnapshot({
+		...workspace, scriptPolicyConfigured: false,
+	})).toMatchObject({ scriptsEnabled: false, scriptPolicyConfigured: false });
+	expect(parseWorkspaceScriptPolicySnapshot({
+		...workspace, scriptsEnabled: true, scriptPolicyConfigured: false,
+	})).toBeNull();
+	expect(parseExecutorScriptPolicySnapshot(executor)).toEqual(executor);
+	expect(parseWorkspaceScriptPolicySnapshot({
+		...workspace, scriptDefaults: { chat_id: 'ask' },
+	})).toBeNull();
+	expect(parseWorkspaceScriptPolicySnapshot({
+		...workspace, cliDefaults: { ...workspace.cliDefaults, rules: { control: 'ask' } },
+	})).toBeNull();
+	expect(parseExecutorScriptPolicySnapshot({
+		...executor, allowControllerCli: true,
+	})).toBeNull();
+	expect(parseExecutorScriptPolicySnapshot({
+		...executor, cliPermissions: { mode: 'full', rules: {} },
+	})).toBeNull();
+	expect(parseExecutorScriptPolicySnapshot({
+		...executor, effectiveCliPermissions: { ...executor.effectiveCliPermissions, rules: {} },
+	})).toBeNull();
+});
+
+test('allows a confirmed absent view for saved policy only', () => {
+	const uninitialized = { ...snapshot, transcriptViewId: null, approval: null, sessionGrants: [] };
+	expect(parseChatScriptPolicySnapshot(uninitialized)).toEqual(uninitialized);
+	expect(parseChatScriptPolicySnapshot({ ...uninitialized, transcriptViewId: '' })).toBeNull();
+	expect(parseChatScriptPolicySnapshot({ ...snapshot, transcriptViewId: null })).toBeNull();
+});
+
+test('refuses malformed policies and approval scopes rather than exposing a partial grant', () => {
+	for (const invalid of [
+		{ ...snapshot, chatId: 'synthetic' },
+		{ ...snapshot, policyRevision: '' },
+		{ ...snapshot, scriptPermissions: { mode: 'bypass', rules: {} } },
+		{ ...snapshot, scriptPermissions: { mode: 'custom', rules: { chat_id: 'ask' } } },
+		{ ...snapshot, effective: {} },
+		{ ...snapshot, effective: { ...snapshot.effective, read_chat: { value: 'allow', constraint: 'executor-limit' } } },
+		{ ...snapshot, approval: undefined },
+		{ ...snapshot, approval: { ...snapshot.approval, allowsSession: 'yes' } },
+		{ ...snapshot, approval: { ...snapshot.approval, expiresAt: 'later' } },
+		{ ...snapshot, approval: { ...snapshot.approval, expiresAt: '1' } },
+		{ ...snapshot, approval: { ...snapshot.approval, operation: { ...operation, privateSource: 'synthetic' } } },
+		{ ...snapshot, approval: { ...snapshot.approval, operation: { ...operation, details: ['x'.repeat(12 * 1024)] } } },
+		{ ...snapshot, approval: { ...snapshot.approval, operation: { ...operation, details: Array(33).fill('fixture') } } },
+		{ ...snapshot, sessionGrants: [...snapshot.sessionGrants, ...snapshot.sessionGrants] },
+		{ ...snapshot, sessionGrants: Array.from({ length: 17 }, (_, index) => ({ grantId: `grant-${index}`, operation })) },
+	]) {
+		expect(parseChatScriptPolicySnapshot(invalid)).toBeNull();
+	}
+	expect(parseScriptPermissions({ mode: 'custom', rules: { imaginary: 'allow' } })).toBeNull();
+	expect(parseScriptPermissions({ mode: 'custom', rules: null })).toBeNull();
+});

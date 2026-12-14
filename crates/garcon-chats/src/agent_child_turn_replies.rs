@@ -192,7 +192,7 @@ impl AgentChildTurnReplies {
     }
 }
 
-fn terminal_outcome(
+pub fn terminal_outcome(
     receipt: Option<ChildTurnReceipt>,
     chat_id: String,
 ) -> AgentChildTerminalOutcome {

@@ -25,7 +25,7 @@ pub(crate) const GARCON_SEND_MESSAGE_CLOSE: &str = "</garcon-send-message>";
 pub(crate) const GARCON_MESSAGE_OPEN: &str = "<garcon-message>";
 pub(crate) const GARCON_MESSAGE_CLOSE: &str = "</garcon-message>";
 pub const INTER_AGENT_MESSAGE_NOTICE_TITLE: &str = "Inter-agent message";
-pub(crate) const MAX_GARCON_MESSAGE_RECIPIENTS: usize = 16;
+pub const MAX_GARCON_MESSAGE_RECIPIENTS: usize = 16;
 pub const GARCON_MESSAGE_BODY_MAX_BYTES: usize = 60 * 1024;
 
 #[derive(Debug, Clone, PartialEq, Serialize)]

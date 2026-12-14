@@ -9,10 +9,10 @@ use garcon_contract::{
     cli_presentation::is_cli_presentation,
     error_codes::ErrorCode,
 };
-use garcon_interface::{
-    domain_error::{DomainError, TRANSCRIPT_UNAVAILABLE_MESSAGE},
-    resources::ExecutorResult,
+use garcon_interface::domain_error::{
+    AssertAuthority, DomainError, TRANSCRIPT_UNAVAILABLE_MESSAGE,
 };
+use garcon_interface::resources::ExecutorResult;
 use garcon_ledger::{
     contracts::{LedgerNoticeDetail, LedgerRowData, TranscriptView, transcript_view_id},
     errors::{LedgerError, safe_fence_diagnostic},
@@ -52,14 +52,32 @@ impl ChatRowService {
         input: AddChatRowRequest,
         signal: &CancellationToken,
     ) -> ExecutorResult<AddChatRowResponse> {
+        self.add_with_authority(input, signal, None).await
+    }
+
+    pub async fn add_with_authority(
+        &self,
+        input: AddChatRowRequest,
+        signal: &CancellationToken,
+        authority: Option<AssertAuthority>,
+    ) -> ExecutorResult<AddChatRowResponse> {
+        if let Some(check) = &authority {
+            check()?;
+        }
         let chat_id = input.chat_id.as_str();
         let (key, _) = self.adopt_view(chat_id, signal).await?;
         self.chat_mutation_lock
             .run_exclusive(
                 &format!("chat:{chat_id}"),
                 || async {
+                    if let Some(check) = &authority {
+                        check()?;
+                    }
                     self.check_mutation(chat_id, signal)?;
                     let pin = self.ledger.probe_existing_writable_pinned(&key).await;
+                    if let Some(check) = &authority {
+                        check()?;
+                    }
                     self.check_mutation(chat_id, signal)?;
                     let _pin = pin
                         .map_err(|error| self.map_transcript_error(error.into()))?

@@ -294,4 +294,36 @@ describe('ComposerBottomBar', () => {
 		).toBeNull();
 		expect(screen.queryByRole('button', { name: /Thinking effort/ })).toBeNull();
 	});
+
+	it('keeps both bypass modes visible and opens the script dialog from the folded control', async () => {
+		const props = controls();
+		const onOpen = vi.fn();
+		const { container, rerender } = render(ComposerBottomBar, {
+			...props,
+			permission: { ...props.permission, selected: 'bypassPermissions' },
+			scriptPermission: { modeLabel: 'Bypass', bypass: true, onOpen },
+		});
+		const row = await resize(container, 800);
+		const inline = screen.getByRole('button', { name: 'Script permissions: Bypass' });
+		expect(inline.dataset.scriptBypass).toBe('true');
+		expect(screen.getByRole('button', { name: 'Permission mode: Bypass Permissions' })).toBeTruthy();
+		await fireEvent.click(inline);
+		expect(onOpen).toHaveBeenLastCalledWith(inline);
+		inline.focus();
+
+		await resize(container, 115);
+		const more = screen.getByRole('button', {
+			name: 'More model settings: Bypass Permissions: Script permissions: Bypass',
+		});
+		expect(more.querySelectorAll('svg')).toHaveLength(2);
+		expect(document.activeElement).toBe(more);
+		await fireEvent.keyDown(more, { key: 'Enter' });
+		await fireEvent.click(screen.getByRole('menuitem', { name: 'Script permissions: Bypass' }));
+		await waitFor(() => expect(onOpen).toHaveBeenLastCalledWith(more));
+		expect(props.permission.onSelect).not.toHaveBeenCalled();
+
+		await rerender({ scriptPermission: undefined });
+		expect(row.querySelector('[data-composer-control="script-permission"]')).toBeNull();
+		expect(screen.getByRole('button', { name: 'More model settings: Bypass Permissions' })).toBeTruthy();
+	});
 });

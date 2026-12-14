@@ -5,6 +5,7 @@ use garcon_chats::{
     chat_message_reader::{CaptureResendRead, TranscriptPageReader},
     chat_processing_activity::ChatProcessingActivity,
     store::ChatRegistry,
+    workspace_reads::read_chat,
 };
 use garcon_contract::{
     chat_view::{
@@ -12,9 +13,11 @@ use garcon_contract::{
         TranscriptReadPurpose,
     },
     error_codes::ErrorCode,
+    workspace_reads::{READ_CHAT_PATH, ReadChatRequest},
 };
 use garcon_interface::domain_error::DomainError;
 use garcon_js::{is_safe_integer, trim};
+use garcon_link::cli_protocol::{CLI_ENVELOPE_BYTES, CLI_REPLY_BYTES};
 use http::{Method, StatusCode};
 use serde::Serialize;
 use tokio_util::sync::CancellationToken;
@@ -45,6 +48,38 @@ pub fn create_chat_messages_routes(deps: &Rc<ChatMessagesRoutes>) -> RouteMap<Ro
 }
 
 fn chat_messages_routes(deps: &Rc<ChatMessagesRoutes>, logger: Rc<dyn Logger>) -> RouteMap<Route> {
+    let read_deps = Rc::clone(deps);
+    let read = Route::new(Default::default(), move |request, _, context| {
+        let deps = read_deps.clone();
+        async move {
+            let signal = request.body().cancellation().clone();
+            let request: ReadChatRequest = super::workspace_reads::read_request(request).await?;
+            let work = async {
+                context.assert_current()?;
+                let window = read_chat(
+                    &deps.registry,
+                    deps.pages.as_ref(),
+                    &request,
+                    context.chat_list_access(),
+                    CLI_REPLY_BYTES - CLI_ENVELOPE_BYTES * 2,
+                    &signal,
+                )
+                .await?;
+                let response = transcript_json_response(window).await?;
+                context.assert_current()?;
+                Ok::<_, Box<dyn std::error::Error>>(response)
+            };
+            match work.await {
+                Ok(response) => Ok(response),
+                Err(_) if signal.is_cancelled() => Ok(crate::http_route::response(
+                    StatusCode::from_u16(499)?,
+                    None,
+                )),
+                Err(error) => RouteError::reported(error).into_response(),
+            }
+        }
+    })
+    .workspace_mutation();
     let deps = Rc::clone(deps);
     let get = Route::shared(Default::default(), move |request, _| {
         let deps = Rc::clone(&deps);
@@ -52,7 +87,10 @@ fn chat_messages_routes(deps: &Rc<ChatMessagesRoutes>, logger: Rc<dyn Logger>) -
         async move { get_messages(&deps, &request, request.cancellation(), &*logger).await }
     })
     .workspace_mutation();
-    RouteMap::from([("/api/v1/chats/messages".into(), [(Method::GET, get)].into())])
+    RouteMap::from([
+        ("/api/v1/chats/messages".into(), [(Method::GET, get)].into()),
+        (READ_CHAT_PATH.into(), [(Method::POST, read)].into()),
+    ])
 }
 
 async fn get_messages(

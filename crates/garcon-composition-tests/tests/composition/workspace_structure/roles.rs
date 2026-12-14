@@ -13,6 +13,7 @@ enum Role {
     Controller,
     Client,
     Composition,
+    Evaluator,
 }
 
 fn role(package: &str) -> Option<Role> {
@@ -25,6 +26,9 @@ fn role(package: &str) -> Option<Role> {
         | "garcon-js"
         | "garcon-link"
         | "garcon-outbound"
+        | "garcon-eval-client"
+        | "garcon-eval-protocol"
+        | "garcon-script"
         | "garcon-test-doubles"
         | "garcon-tls" => Some(Role::Shared),
         "garcon-executor" | "garcon-runtime" | "garcon-agents-common" | "garcon-agents-acp" => {
@@ -38,7 +42,9 @@ fn role(package: &str) -> Option<Role> {
         | "garcon-execution"
         | "garcon-http"
         | "garcon-pull-request-reviews"
-        | "garcon-remote-client" => Some(Role::Controller),
+        | "garcon-remote-client"
+        | "garcon-workflows" => Some(Role::Controller),
+        "garcon-monty-worker" => Some(Role::Evaluator),
         "garcon-cli" => Some(Role::Client),
         "garcon-composition-tests" | "garcon-bench" => Some(Role::Composition),
         name if name.starts_with("garcon-agent-") => Some(Role::Executor),
@@ -48,7 +54,8 @@ fn role(package: &str) -> Option<Role> {
 
 fn may_depend_on(from: Role, to: Role) -> bool {
     match from {
-        Role::Composition => true,
+        Role::Composition => to != Role::Evaluator,
+        Role::Evaluator => to == Role::Shared,
         Role::Shared | Role::Client => to == Role::Shared,
         Role::Executor => matches!(to, Role::Shared | Role::Executor),
         Role::Controller => matches!(to, Role::Shared | Role::Controller),
@@ -60,12 +67,15 @@ fn integration_may_depend_on(dependency: &str) -> bool {
         || matches!(dependency, "garcon-agents-common" | "garcon-agents-acp")
 }
 
-const SHARED_ORDER: [&str; 10] = [
+const SHARED_ORDER: [&str; 13] = [
     "garcon-js",
     "garcon-cases",
     "garcon-contract",
+    "garcon-eval-protocol",
     "garcon-interface",
     "garcon-base",
+    "garcon-eval-client",
+    "garcon-script",
     "garcon-test-doubles",
     "garcon-ipc",
     "garcon-tls",
@@ -128,8 +138,39 @@ fn every_workspace_crate_has_a_role_and_respects_it() {
             ) {
                 violations.push(format!("{name} depends directly on {dependency}"));
             }
+            if name != "garcon-monty-worker"
+                && matches!(dependency, "monty" | "monty-types" | "monty-alloc")
+            {
+                violations.push(format!("{name} links the evaluator through {dependency}"));
+            }
             if !members.contains(&dependency_id) {
                 continue;
+            }
+            let allowed = match name {
+                "garcon-eval-protocol" => matches!(dependency, "garcon-contract" | "garcon-js"),
+                "garcon-eval-client" => {
+                    matches!(dependency, "garcon-eval-protocol" | "garcon-base")
+                }
+                "garcon-monty-worker" => matches!(
+                    dependency,
+                    "garcon-eval-protocol" | "garcon-eval-client" | "garcon-contract"
+                ),
+                "garcon-workflows" => matches!(
+                    dependency,
+                    "garcon-contract"
+                        | "garcon-cases"
+                        | "garcon-script"
+                        | "garcon-eval-protocol"
+                        | "garcon-eval-client"
+                ),
+                "garcon-script" => matches!(
+                    dependency,
+                    "garcon-contract" | "garcon-js" | "garcon-eval-protocol" | "garcon-eval-client"
+                ),
+                _ => true,
+            };
+            if !allowed {
+                violations.push(format!("{name} depends on {dependency}"));
             }
             if name == "garcon-remote-client"
                 && dependency != name

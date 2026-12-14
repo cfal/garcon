@@ -77,8 +77,10 @@ else if (command === 'api' && action === 'graphql') {
     print({ data: { viewer: actor, node: { author: comment.author ?? actor, repository: comment.repository ?? repo } } });
   } else if (query.includes('pullRequest(number:')) {
     const pull = findPull(field('number'));
+    const readsComments = query.includes('comments(first:');
+    const reviewTarget = readsComments ? config.reviewTarget : undefined;
     let connections;
-    if (query.includes('comments(first:')) {
+    if (readsComments) {
       const comments = (await readComments()).filter(comment => comment.number === pull.number);
       connections = { comments: page(comments.map(({ number, ...comment }) => ({ author: actor, isMinimized: false, ...comment }))) };
     } else if (query.includes('labels(first:')) {
@@ -86,12 +88,15 @@ else if (command === 'api' && action === 'graphql') {
     } else {
       connections = { reviewRequests: page(pull.reviewRequests.map(reviewer => ({ requestedReviewer: { __typename: 'User', login: reviewer } }))) };
     }
-    print({ data: { viewer: actor, repository: { ...repo, pullRequest: { number: pull.number, state: pull.state, headRefOid: pull.headRefOid, ...connections } } } });
+    const pullRequest = { number: reviewTarget?.number ?? pull.number, state: pull.state, headRefOid: pull.headRefOid, ...connections };
+    print({ data: { viewer: actor, repository: { ...repo, ...reviewTarget?.repository, pullRequest } } });
   } else if (query.includes('requested:search')) {
     const requested = pulls.filter(pull => pull.state === 'OPEN' && (pull.teamReviewRequested || pull.reviewRequests.includes(login))).map(pull => ({ number: pull.number }));
     print({ data: { viewer: actor, requested: { ...page(requested), issueCount: requested.length } } });
   } else {
-    if (config.holdListReply) await holdReply('list');
+    if (config.holdListReply) {
+      await holdReply(config.holdListReply === 'replacement' ? 'replacement-list' : 'list');
+    }
     print({ data: {
       viewer: actor,
       repository: { ...repo,

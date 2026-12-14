@@ -8,6 +8,7 @@ use garcon_contract::{
     },
     chat_id::ChatId,
     error_codes::ErrorCode,
+    script_permissions::ScriptTurnProfile,
 };
 use garcon_js::{Number, json::Opaque};
 use serde::Serialize;
@@ -70,6 +71,23 @@ impl QueueCommands {
         self: &Rc<Self>,
         input: QueueEntryCreateCommandRequest,
     ) -> ExecutionOperationResult<QueueEntryResponse> {
+        self.create_with_profile(input, ScriptTurnProfile::Unattended)
+            .await
+    }
+
+    pub async fn create_browser(
+        self: &Rc<Self>,
+        input: QueueEntryCreateCommandRequest,
+    ) -> ExecutionOperationResult<QueueEntryResponse> {
+        self.create_with_profile(input, ScriptTurnProfile::Interactive)
+            .await
+    }
+
+    async fn create_with_profile(
+        self: &Rc<Self>,
+        input: QueueEntryCreateCommandRequest,
+        profile: ScriptTurnProfile,
+    ) -> ExecutionOperationResult<QueueEntryResponse> {
         self.support.require_chat(input.chat_id.as_str())?;
         assert_content(&input.content, input.images.as_deref())?;
         let owner = self.clone();
@@ -82,7 +100,9 @@ impl QueueCommands {
                         &input.transcript_view_id,
                     )
                     .await?;
-                owner.create_locked(input, deadline).await
+                owner
+                    .create_locked_with_profile(input, deadline, profile)
+                    .await
             })
             .await
     }
@@ -91,6 +111,16 @@ impl QueueCommands {
         &self,
         input: QueueEntryCreateCommandRequest,
         deadline: f64,
+    ) -> ExecutionOperationResult<QueueEntryResponse> {
+        self.create_locked_with_profile(input, deadline, ScriptTurnProfile::Unattended)
+            .await
+    }
+
+    async fn create_locked_with_profile(
+        &self,
+        input: QueueEntryCreateCommandRequest,
+        deadline: f64,
+        profile: ScriptTurnProfile,
     ) -> ExecutionOperationResult<QueueEntryResponse> {
         let prepared_id = (self.new_id)();
         let mut payload = json!({"chatId": input.chat_id, "transcriptViewId": input.transcript_view_id,
@@ -147,6 +177,7 @@ impl QueueCommands {
                 excluded_resend_ordinals: input
                     .excluded_resend_ordinals
                     .map(|ordinals| ordinals.into_iter().map(|n| Number(n as f64)).collect()),
+                script_profile: profile,
                 settlement: Rc::new(ChatCommandSettlement::new(self.ledger.clone())),
                 admission_deadline: Some(deadline),
             })

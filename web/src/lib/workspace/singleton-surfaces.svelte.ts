@@ -60,7 +60,7 @@ export interface SingletonControllerByKind {
 }
 
 type SingletonControllerFactories = {
-	[K in PortableSingletonKind]: () => SingletonControllerByKind[K];
+	[K in keyof SingletonControllerByKind]: () => SingletonControllerByKind[K];
 };
 
 interface OwnedSingletonController {
@@ -219,7 +219,7 @@ export class SingletonSurfaceRegistry {
 		this.#canvasExitGuard.dispose();
 	}
 
-	#controller<K extends PortableSingletonKind>(kind: K): SingletonControllerByKind[K] {
+	#controller<K extends keyof SingletonControllerByKind>(kind: K): SingletonControllerByKind[K] {
 		const existing = this.#controllers.get(kind);
 		if (existing) return existing.controller as SingletonControllerByKind[K];
 		let controller!: SingletonControllerByKind[K];

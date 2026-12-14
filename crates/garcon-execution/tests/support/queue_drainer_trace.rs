@@ -452,6 +452,7 @@ async fn trace_observed(
                         client_message_id: "message-1".into(),
                         transcript_view_id: VIEW.into(),
                         excluded_resend_ordinals: Some(vec![Number(1.0), Number(3.0)]),
+                        script_profile: Default::default(),
                     }),
                     command: None,
                 },

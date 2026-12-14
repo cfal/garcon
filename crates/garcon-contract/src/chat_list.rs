@@ -10,6 +10,7 @@ use crate::chat_modes::{PermissionMode, ThinkingMode, is_permission_mode, is_thi
 use crate::chat_parentage::{ChatLineage, parse_chat_lineage};
 use crate::chat_types::ChatProcessingPhase;
 use crate::executors::{ExecutorId, is_executor_id};
+use crate::script_permissions::ScriptPermissions;
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -29,6 +30,8 @@ pub struct ChatListEntry {
     #[serde(skip_serializing_if = "OptionalNullable::is_absent")]
     pub model_protocol: OptionalNullable<ApiProtocol>,
     pub permission_mode: PermissionMode,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub script_permissions: Option<ScriptPermissions>,
     pub thinking_mode: ThinkingMode,
     pub agent_settings: AgentSettingsEnvelope,
     pub title: String,
@@ -167,6 +170,10 @@ fn parse_chat_list_entry(
     .ok_or_else(|| field("modelProtocol"))?;
     let permission_mode =
         is_permission_mode(&value["permissionMode"]).ok_or_else(|| field("permissionMode"))?;
+    let script_permissions = value
+        .get("scriptPermissions")
+        .map(|value| serde_json::from_value(value.clone()).map_err(|_| field("scriptPermissions")))
+        .transpose()?;
     let thinking_mode =
         is_thinking_mode(&value["thinkingMode"]).ok_or_else(|| field("thinkingMode"))?;
     let agent_settings = parse_agent_settings_envelope(&value["agentSettings"])
@@ -231,6 +238,7 @@ fn parse_chat_list_entry(
         model_endpoint_id,
         model_protocol,
         permission_mode,
+        script_permissions,
         thinking_mode,
         agent_settings,
         title,

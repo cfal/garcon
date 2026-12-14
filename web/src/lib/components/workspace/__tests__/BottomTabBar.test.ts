@@ -21,7 +21,10 @@ vi.mock('$lib/context', async (original) => ({
 		canCreate: (id: string) => id === 'remote',
 		executorLabel: () => 'Build host',
 		orderedTabs: [
-			{ ref, tab: browserTab({ tabId: ref.tabId, title: 'Preview', holder: 'agent', openedBy: 'agent' }) },
+			{
+				ref,
+				tab: browserTab({ tabId: ref.tabId, title: 'Preview', holder: 'agent', openedBy: 'agent' }),
+			},
 		],
 	}),
 }));
@@ -56,6 +59,7 @@ describe('BottomTabBar', () => {
 			m.sidebar_navigation_git(),
 			m.sidebar_navigation_files(),
 			m.sidebar_navigation_terminal(),
+			m.workflow_sidebar_title(),
 			m.workspace_surface_browser(),
 		]);
 		expect(
@@ -69,6 +73,7 @@ describe('BottomTabBar', () => {
 			['git', m.sidebar_navigation_git()],
 			['files', m.sidebar_navigation_files()],
 			['terminal', m.sidebar_navigation_terminal()],
+			['workflows', m.workflow_sidebar_title()],
 		]) {
 			await fireEvent.click(screen.getByRole('button', { name: label }));
 			expect(onTabChange).toHaveBeenLastCalledWith(id);

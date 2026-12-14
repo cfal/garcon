@@ -95,6 +95,8 @@ impl ExecutorAvailabilityQueue for Effects {
         if self.scenario == "control" {
             control.control_entries.push(StoredControlInputEntry {
                 id: "pending-control".into(),
+                script_guard: None,
+                workflow_guard: None,
                 input: StoredControlInput {
                     content: "Synthetic control input".into(),
                     transcript_view_id: "current".into(),

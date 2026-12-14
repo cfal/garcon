@@ -1,13 +1,11 @@
 <script lang="ts">
-	import type { PullRequestReviewInboxEntry } from '$shared/pull-request-reviews';
+	import type { PullRequestInboxEntry } from '$lib/git/pull-requests/pull-request-inbox.js';
 	import { cn } from '$lib/utils/cn';
 	import { formatRelativeTimestamp } from '$lib/utils/relative-timestamp';
 	import * as m from '$lib/paraglide/messages.js';
-	import PullRequestReviewChip from './PullRequestReviewChip.svelte';
-	import { inboxReviewChip } from './pr-display';
 
 	interface Props {
-		entry: PullRequestReviewInboxEntry;
+		entry: PullRequestInboxEntry;
 		repositoryName: string;
 		selected: boolean;
 		currentTime: Date;
@@ -16,12 +14,9 @@
 
 	let { entry, repositoryName, selected, currentTime, onSelect }: Props = $props();
 
-	const chip = $derived(inboxReviewChip(entry));
 	const age = $derived(formatRelativeTimestamp(entry.pull.updatedAt, currentTime));
 	const reference = $derived(
-		repositoryName
-			? `${repositoryName.split('/').at(-1)} #${entry.pull.number}`
-			: `#${entry.pull.number}`,
+		repositoryName ? `${repositoryName} #${entry.pull.number}` : `#${entry.pull.number}`,
 	);
 </script>
 
@@ -42,15 +37,12 @@
 		{/if}
 	</span>
 	<span class="flex min-w-0 items-center gap-1 text-xs text-muted-foreground">
-		<span class="shrink-0 tabular-nums">{reference}</span>
+		<span class="min-w-0 truncate tabular-nums" title={reference}>{reference}</span>
 		<span aria-hidden="true">·</span>
 		<span class="min-w-0 truncate">{entry.pull.author}</span>
 		{#if age}
 			<span aria-hidden="true">·</span>
 			<time class="shrink-0" datetime={entry.pull.updatedAt} title={age.tooltip}>{age.label}</time>
-		{/if}
-		{#if chip}
-			<PullRequestReviewChip {chip} class="ml-auto" />
 		{/if}
 	</span>
 </button>

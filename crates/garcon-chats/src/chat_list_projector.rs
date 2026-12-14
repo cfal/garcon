@@ -99,6 +99,14 @@ impl ChatListProjector {
         &self,
         chat_id: &ChatId,
     ) -> Result<Option<ProjectedChatListEntry>, ChatListProjectionError> {
+        self.build_one_with_membership(chat_id, &self.membership_snapshot())
+    }
+
+    pub(crate) fn build_one_with_membership(
+        &self,
+        chat_id: &ChatId,
+        membership: &ChatListMembershipSnapshot,
+    ) -> Result<Option<ProjectedChatListEntry>, ChatListProjectionError> {
         let Some(session) = self.0.registry.get_chat(chat_id) else {
             return Ok(None);
         };
@@ -108,8 +116,13 @@ impl ChatListProjector {
             summary,
             &session,
             metadata.as_ref(),
-            &self.membership_snapshot(),
+            membership,
         )))
+    }
+
+    pub(crate) fn metadata_only_title(&self, chat_id: &ChatId) -> String {
+        let name = self.0.settings.chat_name(chat_id);
+        resolve_chat_title(name.as_deref(), None).to_owned()
     }
 
     pub fn build_many<'a>(
@@ -237,6 +250,9 @@ fn list_entry(
         model_endpoint_id: nullable(chat.model_endpoint_id),
         model_protocol: nullable(chat.model_protocol),
         permission_mode: chat.permission_mode,
+        script_permissions: (session.script_permissions.mode()
+            != garcon_contract::script_permissions::ScriptPermissionMode::Global)
+            .then(|| session.script_permissions.clone()),
         thinking_mode: chat.thinking_mode,
         title: chat.title,
         project_path: chat.project_path,

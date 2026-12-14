@@ -33,6 +33,7 @@ use garcon_contract::{
     executors::{CreateExecutorRequest, ExecutorConnectionTarget, UpdateExecutorRequest},
     ticket_commands::{HttpTicketMutationRequest, TicketMutationPayload},
     tickets::{TicketHistoryQuery, TicketListQuery, TicketReadQuery},
+    workspace_reads::{ListChatsRequest, ReadChatRequest, SearchTranscriptsRequest},
 };
 use garcon_js::{OptionalNullable, json::Opaque};
 use garcon_link::cli_protocol::{CLI_OPERATIONS, CliHttpRequest};
@@ -110,7 +111,7 @@ async fn every_rust_client_operation_is_forwarded_and_nothing_else_is_allowliste
                 "Rust client methods exercised"
             );
             let seen: BTreeSet<_> = routes.0.take().into_iter().collect();
-            assert_eq!(seen, CLI_OPERATIONS.iter().map(|(name, _)| *name).collect());
+            assert_eq!(seen, CLI_OPERATIONS.iter().map(|operation| operation.as_str()).collect());
         },
     )
     .await;
@@ -246,6 +247,15 @@ async fn exercise(client: &GarconClient, routes: &RecordingRoutes) -> BTreeSet<S
         transcript_view_id: None,
         purpose: None,
     }));
+    exercise!(read_chat(&ReadChatRequest {
+        chat_id: ChatId::parse_str(CHAT).unwrap(),
+        ordinal: Some(1),
+        before: 2,
+        after: 1,
+        limit: None,
+        included_categories: vec![],
+        transcript_view_id: Some("synthetic-view".into()),
+    }));
     exercise!(get_transcript_export(
         CHAT,
         TranscriptExportFormat::Markdown,
@@ -253,6 +263,11 @@ async fn exercise(client: &GarconClient, routes: &RecordingRoutes) -> BTreeSet<S
     ));
     exercise!(get_chat_handoff_artifact(CHAT, 1000));
     exercise!(list_chats());
+    exercise!(chat_catalog(&ListChatsRequest {
+        filter: None,
+        limit: 3,
+        offset: 0,
+    }));
     exercise!(get_settings());
     exercise!(get_preambles());
     exercise!(list_executors());
@@ -311,6 +326,14 @@ async fn exercise(client: &GarconClient, routes: &RecordingRoutes) -> BTreeSet<S
     exercise!(search_chats(
         &serde_json::from_value(json!({"query":"synthetic"})).unwrap()
     ));
+    exercise!(search_transcripts(&SearchTranscriptsRequest {
+        query: "synthetic".into(),
+        filter: Some("title:synthetic".into()),
+        sort: garcon_contract::chat_search::ChatSearchSort::Relevance,
+        offset: 0,
+        limit: 2,
+        snippet_limit: 1,
+    }));
     exercise!(get_transcript_search_status());
     exercise!(rebuild_transcript_search());
     exercise!(set_transcript_search_enabled(true));

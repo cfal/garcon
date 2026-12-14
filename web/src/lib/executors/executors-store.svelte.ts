@@ -18,7 +18,7 @@ const localFallback: readonly ExecutorSnapshot[] = [
 		instanceId: null,
 		projectBasePath: null,
 		lastError: null,
-		executorServices: { files: true, git: true, gh: true, terminals: true, directoryCreation: false, browser: false },
+		executorServices: { files: true, git: true, gh: true, terminals: true, directoryCreation: false, browser: false, scriptEvaluation: false },
 	},
 ];
 
@@ -57,6 +57,12 @@ export class ExecutorsStore {
 	isReady(id?: string | null): boolean {
 		const executor = this.get(id);
 		return executor?.enabled === true && executor.availability === 'ready';
+	}
+
+	scriptEvaluationAvailable(id: string): boolean {
+		const executor = this.get(id);
+		return this.isReady(id) && !!executor?.instanceId && executor.executorServices.scriptEvaluation &&
+			(executor.kind === 'local' || executor.bulk?.availability === 'ready');
 	}
 
 	filesAvailable(id?: string | null): boolean {

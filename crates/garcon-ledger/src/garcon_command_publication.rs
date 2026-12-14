@@ -7,14 +7,16 @@ use garcon_contract::{
         GarconCommandTransform, GarconEdgeCommand, INTER_AGENT_MESSAGE_NOTICE_TITLE,
         extract_garcon_commands,
     },
+    script_frame::{ScriptFrameError, extract_script},
 };
 use garcon_interface::producer::AgentProducedRow;
+use garcon_js::json::Opaque;
 use serde::Serialize;
 use serde_json::json;
 
 use crate::{
     contracts::{LedgerRow, LedgerRowData, LedgerRowDraft, TranscriptViewId},
-    garcon_command_request::{notice, request_notice},
+    garcon_command_request::{notice, request_notice, script_request_notice},
     sqlite_operations::LedgerResult,
 };
 
@@ -22,6 +24,71 @@ pub struct ProducerPublication {
     pub drafts: Vec<LedgerRowDraft>,
     pub commands: Vec<PendingGarconCommand>,
     pub rejections: Vec<PendingGarconCommandRejection>,
+    pub workflow_signal_rejected: bool,
+    pub(crate) emit_only: bool,
+    scripts: Vec<PendingScript>,
+}
+
+struct PendingScript {
+    index: usize,
+    source: Result<String, ScriptFrameError>,
+}
+
+pub struct CommittedScript<'a> {
+    pub request_ordinal: u64,
+    pub at: &'a str,
+    pub source: Result<&'a str, ScriptFrameError>,
+}
+
+pub struct CommittedLegacyCommand<'a> {
+    pub request_ordinal: u64,
+    pub at: &'a str,
+    pub command: &'a GarconEdgeCommand,
+}
+
+impl ProducerPublication {
+    pub(crate) fn committed_legacy_commands<'a>(
+        &'a self,
+        rows: &'a [LedgerRow],
+    ) -> LedgerResult<Vec<CommittedLegacyCommand<'a>>> {
+        self.commands
+            .iter()
+            .map(|item| {
+                let row = committed_request_row(rows, item.request_draft_index)?;
+                Ok(CommittedLegacyCommand {
+                    request_ordinal: row.ordinal,
+                    at: &row.at,
+                    command: &item.command,
+                })
+            })
+            .collect()
+    }
+
+    pub(crate) fn committed_scripts<'a>(
+        &'a self,
+        rows: &'a [LedgerRow],
+    ) -> LedgerResult<Vec<CommittedScript<'a>>> {
+        self.scripts
+            .iter()
+            .map(|item| {
+                let row = rows
+                    .get(item.index)
+                    .filter(|row| matches!(row.data, LedgerRowData::Notice { .. }))
+                    .ok_or_else(|| missing_evidence("Committed script notice is missing"))?;
+                Ok(CommittedScript {
+                    request_ordinal: row.ordinal,
+                    at: &row.at,
+                    source: item.source.as_deref().map_err(|error| *error),
+                })
+            })
+            .collect()
+    }
+}
+
+fn committed_request_row(rows: &[LedgerRow], index: usize) -> LedgerResult<&LedgerRow> {
+    rows.get(index)
+        .filter(|row| matches!(row.data, LedgerRowData::Notice { .. }))
+        .ok_or_else(|| missing_evidence("Committed Garcon request row is missing").into())
 }
 
 #[derive(Debug, Serialize)]
@@ -42,64 +109,111 @@ pub struct PendingGarconCommandRejection {
 pub fn canonicalize_garcon_producer_rows(
     rows: Vec<AgentProducedRow>,
 ) -> LedgerResult<ProducerPublication> {
+    canonicalize(rows, false)
+}
+
+pub fn canonicalize_managed_producer_rows(
+    rows: Vec<AgentProducedRow>,
+) -> LedgerResult<ProducerPublication> {
+    canonicalize(rows, true)
+}
+
+fn canonicalize(
+    rows: Vec<AgentProducedRow>,
+    accepts_workflow_signals: bool,
+) -> LedgerResult<ProducerPublication> {
     let mut publication = ProducerPublication {
         drafts: Vec::with_capacity(rows.len()),
         commands: Vec::new(),
         rejections: Vec::new(),
+        workflow_signal_rejected: false,
+        emit_only: accepts_workflow_signals,
+        scripts: Vec::new(),
     };
     for AgentProducedRow {
         message,
         provider_meta,
     } in rows
     {
-        let Some(GarconCommandTransform {
-            message: remaining,
-            commands,
-            issues,
-        }) = extract_garcon_commands(&message)
-        else {
-            publication.drafts.push(LedgerRowDraft {
-                at: message_timestamp(&message).into(),
-                data: LedgerRowData::ProviderRow { message },
-                provider_meta,
+        let at = message_timestamp(&message).to_owned();
+        if let ChatMessage::Assistant(assistant) = &message
+            && let Some(frame) = extract_script(assistant)
+        {
+            publication.workflow_signal_rejected |=
+                accepts_workflow_signals && matches!(frame.source, Err(ScriptFrameError::Mixed));
+            if let Some(remaining) = frame.remaining_message(assistant) {
+                publication.drafts.push(LedgerRowDraft {
+                    at: at.clone(),
+                    data: LedgerRowData::ProviderRow {
+                        message: ChatMessage::Assistant(remaining),
+                    },
+                    provider_meta,
+                });
+            }
+            publication.scripts.push(PendingScript {
+                index: publication.drafts.len(),
+                source: frame.source.map(str::to_owned),
             });
-            continue;
-        };
-        let at = message_timestamp(&message);
-        if let Some(remaining) = remaining {
-            publication.drafts.push(LedgerRowDraft {
-                at: remaining.timestamp.clone(),
-                data: LedgerRowData::ProviderRow {
-                    message: ChatMessage::Assistant(remaining),
-                },
-                provider_meta,
-            });
-        }
-        for command in commands {
-            let draft = request_notice(at, &command)?;
-            publication.commands.push(PendingGarconCommand {
-                command,
-                at: at.into(),
-                request_draft_index: publication.drafts.len(),
-            });
-            publication.drafts.push(draft);
-        }
-        if issues.is_empty() {
+            publication.drafts.push(script_request_notice(&at));
             continue;
         }
-        let notice_draft_index = publication.drafts.len();
-        publication.drafts.extend(issues.iter().map(|issue| {
-            let command = issue.command.as_str();
-            notice(at, garcon_command_rejection_notice(command), json!({
-                "title": if command == "send-message" { INTER_AGENT_MESSAGE_NOTICE_TITLE } else { "Agent command" },
-            }))
-        }));
-        publication.rejections.push(PendingGarconCommandRejection {
-            issues,
-            notice_draft_index,
-        });
+        canonicalize_message(&mut publication, message, provider_meta)?;
     }
     Ok(publication)
+}
+
+fn canonicalize_message(
+    publication: &mut ProducerPublication,
+    message: ChatMessage,
+    provider_meta: Option<Opaque>,
+) -> LedgerResult<()> {
+    let Some(GarconCommandTransform {
+        message: remaining,
+        commands,
+        issues,
+    }) = extract_garcon_commands(&message)
+    else {
+        publication.drafts.push(LedgerRowDraft {
+            at: message_timestamp(&message).into(),
+            data: LedgerRowData::ProviderRow { message },
+            provider_meta,
+        });
+        return Ok(());
+    };
+    let at = message_timestamp(&message);
+    if let Some(remaining) = remaining {
+        publication.drafts.push(LedgerRowDraft {
+            at: remaining.timestamp.clone(),
+            data: LedgerRowData::ProviderRow {
+                message: ChatMessage::Assistant(remaining),
+            },
+            provider_meta,
+        });
+    }
+    for command in commands {
+        let draft = request_notice(at, &command)?;
+        publication.commands.push(PendingGarconCommand {
+            command,
+            at: at.into(),
+            request_draft_index: publication.drafts.len(),
+        });
+        publication.drafts.push(draft);
+    }
+    if issues.is_empty() {
+        return Ok(());
+    }
+    let notice_draft_index = publication.drafts.len();
+    publication.drafts.extend(issues.iter().map(|issue| {
+        let command = issue.command.as_str();
+        notice(at, garcon_command_rejection_notice(command), json!({
+            "title": if command == "send-message" { INTER_AGENT_MESSAGE_NOTICE_TITLE } else { "Agent command" },
+        }))
+    }));
+    publication.rejections.push(PendingGarconCommandRejection {
+        issues,
+        notice_draft_index,
+    });
+    Ok(())
 }
 
 #[derive(Serialize)]
@@ -122,10 +236,13 @@ pub enum GarconCommandDispatch<'a> {
         view_id: &'a TranscriptViewId,
         run_id: Option<&'a str>,
         at: &'a str,
+        request_ordinal: u64,
     },
     InterAgentMessage {
         source_chat_id: &'a str,
         source_view_id: &'a TranscriptViewId,
+        run_id: Option<&'a str>,
+        request_ordinal: u64,
         request_at: &'a str,
         recipients: &'a [ChatId],
         hide_sender: bool,
@@ -154,12 +271,14 @@ pub fn dispatch_garcon_commands<'a>(
         request_draft_index,
     } in &publication.commands
     {
+        let row = committed_request_row(committed_rows, *request_draft_index)?;
         let request = match command {
             GetChatId => GarconCommandDispatch::ChatIdRequest {
                 chat_id,
                 view_id,
                 run_id,
                 at,
+                request_ordinal: row.ordinal,
             },
             SendMessage {
                 recipients,
@@ -168,15 +287,14 @@ pub fn dispatch_garcon_commands<'a>(
             } => GarconCommandDispatch::InterAgentMessage {
                 source_chat_id: chat_id,
                 source_view_id: view_id,
+                run_id,
+                request_ordinal: row.ordinal,
                 request_at: at,
                 recipients,
                 hide_sender: *hide_sender,
                 body,
             },
             StartAgent(_) | ResumeAgent(_) | StopAgent(_) | Schedule(_) | Ticket(_) => {
-                let row = committed_rows
-                    .get(*request_draft_index)
-                    .ok_or_else(|| missing_evidence("Committed Garcon request row is missing"))?;
                 GarconCommandDispatch::Request {
                     source: AgentCommandSource {
                         chat_id,

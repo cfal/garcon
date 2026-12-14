@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { untrack } from 'svelte';
+	import { usesScriptPolicy } from '$lib/chat/conversation/script-policy-session.svelte.js';
 	import { getAsyncQuestionController, setAsyncQuestionPanel } from '$lib/chat/conversation/async-question-context.js';
 	import ConversationFeed from './transcript/ConversationFeed.svelte';
 	import ConversationPanelScrollControls from './ConversationPanelScrollControls.svelte';
@@ -25,6 +26,7 @@
 		getGitQuickSummary,
 		getExecutors,
 		getLocalSettings,
+		getRemoteSettings,
 		getModelCatalog,
 	} from '$lib/context';
 	import {
@@ -69,6 +71,7 @@
 	const sessions = getChatSessions();
 	const conversationUi = getConversationUi();
 	const localSettings = getLocalSettings();
+	const remoteSettings = getRemoteSettings();
 	const rootModelCatalog = getModelCatalog();
 	const modelCatalog = $derived(rootModelCatalog.forExecutor(chat.executorId));
 	const conversationActions = $derived.by(() => {
@@ -124,6 +127,13 @@
 	);
 	const queue = $derived(conversationUi.getExecutionControl(chatId)?.queue ?? null);
 	const pendingPermissions = $derived(conversationUi.pendingPermissionsFor(chatId));
+	const scriptPolicyTarget = $derived(
+		isVisible && chat.status === 'running' && chat.agentOwnershipEpoch &&
+		panel.transcript.transcriptViewId &&
+		usesScriptPolicy(remoteSettings.snapshot?.features.agentCommands, chat.scriptPermissionMode)
+			? { chatId, transcriptViewId: panel.transcript.transcriptViewId, agentOwnershipEpoch: chat.agentOwnershipEpoch }
+			: undefined,
+	);
 	const isProcessing = $derived(sessions.isChatProcessing(chatId));
 	const canInterrupt = $derived(
 		isProcessing && panel.lifecycle.loadingStatus?.can_interrupt !== false,
@@ -347,6 +357,7 @@
 				onExitPlanMode={(permissionOccurrenceId, choice, plan) =>
 					actions?.exitPlanMode(surfaceId, chatId, permissionOccurrenceId, choice, plan)}
 				pendingPermissionRequests={pendingPermissions}
+				{scriptPolicyTarget}
 				onRetry={() => actions?.reload(surfaceId, chatId)}
 				onForkChat={(ordinal) => actions?.fork(surfaceId, chatId, ordinal)}
 				onClearBefore={(ordinal) => actions?.clearBefore(surfaceId, chatId, ordinal)}

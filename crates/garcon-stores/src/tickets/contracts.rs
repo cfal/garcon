@@ -44,6 +44,37 @@ pub fn markup_ticket_context(
     reference: &str,
     payload: &MarkupTicketMutationPayload,
 ) -> Result<TicketMutationContext> {
+    let operation_key = json!(["markup", source.chat_id, reference]).to_string();
+    chat_ticket_context(store_id, source, operation_key, payload)
+}
+
+pub fn script_ticket_context(
+    store_id: String,
+    source: TicketSource,
+    call_index: u32,
+    reference: Option<&str>,
+    payload: &MarkupTicketMutationPayload,
+) -> Result<TicketMutationContext> {
+    if let Some(reference) = reference {
+        return markup_ticket_context(store_id, source, reference, payload);
+    }
+    let operation_key = json!([
+        "script",
+        source.chat_id,
+        source.transcript_view_id,
+        source.ordinal,
+        call_index
+    ])
+    .to_string();
+    chat_ticket_context(store_id, source, operation_key, payload)
+}
+
+fn chat_ticket_context(
+    store_id: String,
+    source: TicketSource,
+    operation_key: String,
+    payload: &MarkupTicketMutationPayload,
+) -> Result<TicketMutationContext> {
     let chat_id = &source.chat_id;
     let caller = TicketCaller {
         authority: TicketAuthority::Chat {
@@ -59,7 +90,7 @@ pub fn markup_ticket_context(
     };
     Ok(TicketMutationContext {
         expected_store_id: store_id,
-        operation_key: json!(["markup", chat_id, reference]).to_string(),
+        operation_key,
         fingerprint: ticket_fingerprint(payload, &caller)?,
         caller,
         source: Some(source),
@@ -101,6 +132,7 @@ pub fn derive_ticket_caller(
                 username: "local".into(),
                 principal_mode: TicketPrincipalMode::Local,
                 declared_chat_id,
+                workflow_run_id: None,
             },
             TicketOwner::User {
                 owner_key: "local".into(),
@@ -113,6 +145,7 @@ pub fn derive_ticket_caller(
                 username: username.into(),
                 principal_mode: TicketPrincipalMode::Authenticated,
                 declared_chat_id,
+                workflow_run_id: None,
             },
             TicketOwner::User {
                 owner_key: key.into(),
@@ -129,7 +162,7 @@ pub fn derive_ticket_caller(
     })
 }
 
-pub(crate) fn validate_ticket_caller(caller: TicketCaller) -> Result<TicketCaller> {
+pub fn validate_ticket_caller(caller: TicketCaller) -> Result<TicketCaller> {
     Ok(validate_ticket_input(|| -> Result<_> {
         let actor = ticket_actor(&serde_json::to_value(&caller.actor)?)?;
         let owner = ticket_owner(&serde_json::to_value(&caller.owner)?)?;

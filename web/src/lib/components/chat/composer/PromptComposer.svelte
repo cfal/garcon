@@ -83,6 +83,7 @@
 		onModelChange,
 		onExecutorChange,
 		onPermissionModeChange,
+		scriptPermission,
 		onThinkingModeChange,
 		onAgentSettingChange,
 		resendCandidates = [],
@@ -787,6 +788,7 @@
 				settingsDisabled={directAdmissionPending}
 				isPromptTransformPending={promptTransformPending}
 				{promptTransformStatus}
+				{scriptPermission}
 				permission={{
 					options: permissionOptions,
 					selected: agentState.permissionMode,

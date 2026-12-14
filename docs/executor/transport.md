@@ -501,7 +501,7 @@ RPC errors validate their domain and error code before entering application
 code. Unknown domains and unknown provider error codes retire the malformed
 session rather than introducing values outside the typed error contract.
 
-- `session` calls belong to their session: history readers, terminal
+- `session` calls belong to their session: script steps, history readers, terminal
   attachments, binding and resuming producer bindings, forks, path-update
   preparations, lifecycle, CLI, and credentials. Losing the session cancels the
   handler and leaves the caller with an uncertain outcome. Cleanup of a resource
@@ -512,6 +512,31 @@ session rather than introducing values outside the typed error contract.
 - `journaled` calls are all others, including Files, Git, projects, catalogs,
   permission answers, abort, steering, single queries, usage reads, and validation. They
   keep running on the worker, and their replies survive the loss.
+
+The required `executorServices.scriptEvaluation` boolean reports a successful
+[sidecar](../cli.md#python-evaluator) probe for this executor generation.
+Missing info is unavailable. Require a current session, healthy Bulk and
+separate permission checks. Each pass checks the worker identity again.
+
+`script.step` is a Bulk-only session call, including on managed Local. It
+does not use an integration ID or the private CLI. The request and reply each
+carry a strict version 2 script DTO as bounded JSON text (512 KiB before
+outer RPC escaping). The text preserves signed 64-bit integers across the
+executor link's JavaScript-compatible envelope. The worker returns a typed
+call proposal, a terminal result, a batch of staged signal items, or a
+diagnostic. It cannot choose the origin or perform the proposed host call.
+
+One lazily started worker thread per executor runs steps, with at most eight
+queued in addition to the running step. A step uses a fresh isolated process and prior
+answers, never a saved continuation. The step deadline is at most ten seconds
+including controller acquisition, wire and worker waits. Cancellation,
+deadline expiry, lane loss and shutdown interrupt evaluation and reap the
+child. The caller supplies the worker instance it captured. The client rejects
+a mismatch before request encoding or Bulk acquisition. A reply is valid
+only for that worker and the Primary and Bulk sessions used to send it.
+The controller rejects replies with an unexpected profile, call index, state
+field or data size. No sent step is retried or
+reconciled on a replacement session, and there is no Primary or Local fallback.
 
 Every request carries a per-session sequence number, and the worker records the
 highest it received from each recent lane session, so it can prove that a request

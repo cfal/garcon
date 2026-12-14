@@ -282,6 +282,244 @@ fn result_input(detail: &Value) -> ChatMessage {
     command_user(garcon_command_result_content(detail).unwrap())
 }
 
+#[tokio::test]
+async fn managed_scripts_and_legacy_dispatch_follow_only_the_marked_turn() {
+    LocalSet::new()
+        .run_until(async {
+            let ledger = CommandLedger::new(&[]).await;
+            let producer = ledger.service.open_producer(CHAT, "codex").unwrap();
+            let terminals = Rc::new(Cell::new(0));
+            let seen_terminal = terminals.clone();
+            let _ends = ledger
+                .service
+                .subscribe_run_ended_committed(Rc::new(move |event| {
+                    use crate::contracts::{RunOrigin, RunOutcome};
+                    assert_eq!(
+                        event
+                            .terminal
+                            .as_ref()
+                            .map(|terminal| (terminal.origin, terminal.outcome)),
+                        Some((RunOrigin::Core, RunOutcome::Interrupted))
+                    );
+                    seen_terminal.set(seen_terminal.get() + 1);
+                    Ok(())
+                }));
+            let turns = Rc::new(RefCell::new(Vec::new()));
+            let seen = turns.clone();
+            let _listen = ledger
+                .service
+                .subscribe_provider_rows_committed(Rc::new(move |event| {
+                    seen.borrow_mut()
+                        .push((event.managed, event.emit_only, event.scripts.len()));
+                    Ok(())
+                }));
+            let publish = || {
+                producer
+                    .sink()
+                    .publish(AgentProducerEvent::Rows {
+                        rows: [STOP, "<garcon-script>return 1</garcon-script>"]
+                            .map(|content| AgentProducedRow {
+                                message: command_assistant(content),
+                                provider_meta: None,
+                            })
+                            .into(),
+                    })
+                    .unwrap();
+            };
+            let managed = ledger.service.begin_run(CHAT, Some("managed")).unwrap();
+            assert!(ledger.service.mark_managed_run(CHAT, "wrong").is_err());
+            ledger.service.mark_managed_run(CHAT, &managed).unwrap();
+            let signals = ledger.service.accept_workflow_signals(CHAT, &managed);
+            publish();
+            drop(signals);
+            publish();
+            assert_eq!(ledger.dispatched.get(), 0);
+            ledger.service.interrupt_run(CHAT).unwrap();
+            assert_eq!(terminals.get(), 1);
+            ledger.service.begin_run(CHAT, Some("ordinary")).unwrap();
+            assert!(ledger.service.mark_managed_run(CHAT, &managed).is_err());
+            publish();
+            assert_eq!(ledger.dispatched.get(), 1);
+            assert_eq!(
+                *turns.borrow(),
+                [(true, true, 1), (true, false, 1), (false, false, 1)]
+            );
+            ledger.service.interrupt_run(CHAT).unwrap();
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn script_source_is_available_only_at_live_commit() {
+    LocalSet::new()
+        .run_until(async {
+            let ledger = CommandLedger::new(&[]).await;
+            let calls = Rc::new(Cell::new(0));
+            let seen = calls.clone();
+            let _subscription =
+                ledger
+                    .service
+                    .subscribe_provider_rows_committed(Rc::new(move |event| {
+                        assert!(!event.emit_only);
+                        assert_eq!(event.rows.len(), 2);
+                        assert_eq!(event.scripts.len(), 1);
+                        let request = &event.scripts[0];
+                        assert_eq!(request.source, Ok("return chat_id()"));
+                        assert_eq!(request.at, AT);
+                        assert_eq!(request.request_ordinal, event.rows[1].ordinal);
+                        assert_eq!(
+                            notice_detail(&event.rows[1].data),
+                            &json!({"type":"script-request"})
+                        );
+                        seen.set(seen.get() + 1);
+                        Ok(())
+                    }));
+            let text = "Report.\n<garcon-script>return chat_id()</garcon-script>";
+            ledger.publish(command_assistant(text));
+            assert_eq!(calls.get(), 1);
+            let drafts = import_commands([command_assistant(text)]).await;
+            assert_eq!(drafts.len(), 2);
+            assert_eq!(
+                notice_detail(&drafts[1].data),
+                &json!({"type":"script-request"})
+            );
+            ledger.replace_with_imported(&drafts).await;
+            let visible = ledger.project_after_reopen().await;
+            assert_eq!(visible.len(), 1);
+            assert!(
+                !serde_json::to_string(&visible)
+                    .unwrap()
+                    .contains("chat_id()")
+            );
+            assert_eq!(calls.get(), 1);
+            assert_eq!(ledger.dispatched.get(), 0);
+        })
+        .await;
+}
+
+#[test]
+fn managed_producers_only_stage_isolated_script_frames() {
+    for (text, rejected) in [
+        (
+            "<garcon-script>emit_signal('item', 'key', {})</garcon-script>".to_owned(),
+            false,
+        ),
+        (format!("{STOP}\n<garcon-script>pass</garcon-script>"), true),
+    ] {
+        let publication =
+            crate::garcon_command_publication::canonicalize_managed_producer_rows(vec![
+                AgentProducedRow {
+                    message: command_assistant(&text),
+                    provider_meta: None,
+                },
+            ])
+            .unwrap();
+        assert!(publication.emit_only);
+        assert_eq!(publication.workflow_signal_rejected, rejected);
+        assert!(publication.commands.is_empty());
+        assert_eq!(publication.drafts.len(), 1);
+        assert_eq!(
+            notice_detail(&publication.drafts[0].data),
+            &json!({"type":"script-request"})
+        );
+    }
+}
+
+#[test]
+fn mixed_or_incomplete_scripts_never_dispatch_nested_commands() {
+    for text in [
+        format!("<garcon-script>\n{STOP}"),
+        format!("{STOP}\n<garcon-script>return 1</garcon-script>"),
+    ] {
+        let publication = canonicalize_garcon_producer_rows(vec![AgentProducedRow {
+            message: command_assistant(&text),
+            provider_meta: None,
+        }])
+        .unwrap();
+        assert!(publication.commands.is_empty());
+        assert_eq!(publication.drafts.len(), 1);
+        assert_eq!(
+            notice_detail(&publication.drafts[0].data),
+            &json!({"type":"script-request"})
+        );
+    }
+}
+
+#[tokio::test]
+async fn imported_script_child_completion_preserves_correlation_without_the_output() {
+    let payload = json!({
+        "requestViewId": VIEW,
+        "requestOrdinal": 72,
+        "callIndex": 0,
+        "kind": "start_agent",
+        "chatId": "1796000000000001",
+        "turnId": "11111111-1111-4111-8111-111111111112",
+        "status": "completed",
+        "output": {"availability": "available", "completeness": "complete", "text": "synthetic-private-output"}
+    });
+    let result = format!("<garcon-child-result>\n{payload}\n</garcon-child-result>");
+    let drafts = import_commands([command_user(result)]).await;
+    assert_eq!(drafts.len(), 1);
+    let detail = notice_detail(&drafts[0].data);
+    assert_eq!(detail["nativeResultInput"], true);
+    assert_eq!(detail["type"], "script-outcome");
+    assert_eq!(detail["requestViewId"], VIEW);
+    assert_eq!(detail["requestOrdinal"], 72.0);
+    assert!(!detail.to_string().contains("synthetic-private-output"));
+}
+
+#[tokio::test]
+async fn imported_script_results_preserve_original_correlation_without_private_data() {
+    LocalSet::new()
+        .run_until(async {
+            let ledger = CommandLedger::new(&[]).await;
+            let payload = json!({
+                "requestViewId":VIEW,
+                "requestOrdinal":72,
+                "value":{"sample":"synthetic-private-value"},
+                "status":"ok",
+                "persistStatus":"unchanged",
+                "effects":[]
+            });
+            let result = format!("<garcon-script-result>\n{payload}\n</garcon-script-result>");
+            let drafts = import_commands([
+                command_assistant("<garcon-script>return persist.sample</garcon-script>"),
+                command_user(result),
+            ])
+            .await;
+            assert_eq!(drafts.len(), 2);
+            assert_eq!(notice_detail(&drafts[1].data)["nativeResultInput"], true);
+            ledger.replace_with_imported(&drafts).await;
+            let public = ledger.project_after_reopen().await;
+            assert_eq!(public.len(), 1);
+            let expected = json!({
+                "type":"script-outcome",
+                "requestViewId":VIEW,
+                "requestOrdinal":72,
+                "status":"ok",
+                "effectCount":0
+            });
+            assert_eq!(
+                assert_notice(&public[0], "Script", &expected, LATER),
+                "Script completed."
+            );
+            assert!(
+                !serde_json::to_string(&public)
+                    .unwrap()
+                    .contains("synthetic-private-value")
+            );
+            let watermark = ledger
+                .service
+                .native_activity_state(CHAT)
+                .unwrap()
+                .provider_watermark
+                .unwrap();
+            assert_eq!((watermark.ordinal, watermark.at.as_str()), (2, LATER));
+            assert_eq!(ledger.dispatched.get(), 0);
+        })
+        .await;
+}
+
 fn outcome_cases() -> [(&'static str, Value); 3] {
     [
         (

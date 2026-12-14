@@ -10,6 +10,7 @@
 	import { page } from '$app/state';
 	import { gotoChat } from '$lib/chat/actions/chat-navigation.js';
 	import Sidebar from '../sidebar/Sidebar.svelte';
+	import WorkflowSidebarSection from '../workflows/WorkflowSidebarSection.svelte';
 	import ResizeHandle from './ResizeHandle.svelte';
 	import BottomTabBar from '$lib/components/workspace/BottomTabBar.svelte';
 	import WorkspaceRoot from '$lib/components/workspace/WorkspaceRoot.svelte';
@@ -176,7 +177,7 @@
 		if (surface?.type === 'terminal' || surface?.type === 'terminal-launcher') return 'terminal';
 		if (surface?.type === 'chat') return 'chat';
 		if (surface?.type === 'singleton') {
-			if (surface.kind === 'git' || surface.kind === 'files') {
+			if (surface.kind === 'git' || surface.kind === 'files' || surface.kind === 'workflows') {
 				return surface.kind;
 			}
 		}
@@ -184,6 +185,8 @@
 	});
 	const mobileTransientSurface = $derived(
 		mobileActiveDescriptor?.type === 'file' ||
+			mobileActiveDescriptor?.type === 'workflow-editor' ||
+			mobileActiveDescriptor?.type === 'workflow-run' ||
 			mobileActiveDescriptor?.type === 'browser' ||
 			(mobileActiveDescriptor?.type === 'singleton' &&
 				(mobileActiveDescriptor.kind === 'commit' ||
@@ -429,6 +432,16 @@
 		}
 	}
 
+	async function openWorkflows(): Promise<void> {
+		if (isMobile) mobileDrawer.close();
+		await tick();
+		try {
+			await workspace.openSingletonAsTab('workflows', workspace.currentWindowId);
+		} catch (error) {
+			notifications.error(error instanceof Error ? error.message : m.workspace_open_failed());
+		}
+	}
+
 	function handleChatProjectPathUpdated(chatId: string, patch: { projectPath: string }): void {
 		sessions.patchChat(chatId, { projectPath: patch.projectPath });
 	}
@@ -594,7 +607,11 @@
 		{...sidebarActions}
 		onOpenChatInNewWindow={isMobile ? undefined : handleOpenChatInNewWindow}
 		{newWindowEdges}
+		footer={workflowSidebarFooter}
 	/>
+{/snippet}
+{#snippet workflowSidebarFooter()}
+	<WorkflowSidebarSection onopenlibrary={() => void openWorkflows()} />
 {/snippet}
 {#if sidebarDisplayOpen}
 	<SidebarDisplayDialog
@@ -746,7 +763,12 @@
 	{#await lazySettings() then { default: Settings }}
 		<Settings />
 	{:catch}
-		<Dialog.Root open onOpenChange={(open) => { if (!open) appShell.closeSettings(); }}>
+		<Dialog.Root
+			open
+			onOpenChange={(open) => {
+				if (!open) appShell.closeSettings();
+			}}
+		>
 			<Dialog.Content class="max-w-sm">
 				<Dialog.Header>
 					<Dialog.Title>{m.settings_title()}</Dialog.Title>

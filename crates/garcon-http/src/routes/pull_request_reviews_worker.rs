@@ -19,7 +19,7 @@ use url::Url;
 
 use crate::{
     compose_routes::RouteMap,
-    http_route_types::{HttpRouteContext, Route, RouteMetadata, RouteResult},
+    http_route_types::{HttpRouteContext, Route, RouteMetadata, RouteResult, ServerPrincipal},
     json_route::{json_response, read_json_body},
     route_error::RouteError,
 };
@@ -88,8 +88,25 @@ pub struct ReviewRequest {
 }
 
 impl ReviewRequest {
+    pub(super) fn browser(
+        context: HttpRouteContext,
+        signal: CancellationToken,
+        mutation: bool,
+    ) -> Option<Self> {
+        context.browser_principal()?;
+        Some(Self {
+            signal,
+            context: Rc::new(context),
+            mutation,
+        })
+    }
+
     pub fn signal(&self) -> &CancellationToken {
         &self.signal
+    }
+
+    pub fn browser_principal(&self) -> Option<&ServerPrincipal> {
+        self.context.browser_principal()
     }
 
     pub fn assert_current(&self) -> ExecutorResult<()> {

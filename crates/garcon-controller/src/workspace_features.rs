@@ -14,6 +14,7 @@ use garcon_http::{
     http_route_types::Route,
     routes::{
         app_settings::create_app_settings_routes,
+        pull_request_browser::create_pull_request_browser_routes,
         pull_request_reviews_worker::create_pull_request_review_routes,
         telegram::{TelegramRouteServices, create_telegram_routes},
     },
@@ -201,6 +202,7 @@ pub(crate) fn compose_workspace_features(
     let telegram_writes = tokio_util::task::TaskTracker::new();
     let telegram_persistence = telegram.persistence();
     let routes = compose_routes([
+        &create_pull_request_browser_routes(reviews.clone()),
         &create_pull_request_review_routes(reviews.clone()),
         &create_app_settings_routes(settings.clone(), remote_settings.clone()),
         &create_telegram_routes(TelegramRouteServices {

@@ -216,6 +216,7 @@ async fn run_case(test: Case) -> Value {
         blocked: test.blocked,
     });
     let input = ScheduledExistingChatInput {
+        workflow_grant: None,
         chat_id: test.input.chat_id.unwrap_or_else(|| CHAT.into()),
         command: test
             .input

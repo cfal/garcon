@@ -189,6 +189,73 @@ starts from the new-chat default; which mode lets each agent run `gh` and
   [Git contract](./executor/git.md).
 - No CLI commands.
 
+## Independent Browsing And Workflows
+
+`/api/v1/pull-requests` lists repository connections independently of review
+settings or the workflow journal. Connecting does not configure a reviewer
+or start any work. List and detail stay on the selected executor. Both
+connections and existing review repositories use the same scanner; an
+unavailable executor keeps its last successful list.
+
+Legacy review history stays where it was. The browser-only connection
+handover requires explicit confirmation. Turn off both legacy automatic
+settings and wait for queued reviews, active reviews and unresolved posts to settle.
+
+Check the GitHub login shown for the connection before confirming. The same
+account must stay signed in on the selected executor from confirmation until
+Garcon commits the handover. The browser sends the confirmed login as
+`expectedViewerLogin` and the connection revision as `expectedUpdatedAt`.
+If either changes, refresh the connection, verify the login and confirm again.
+
+Handover checks the live checkout and account, preserves the connection ID
+and historical records, and prevents
+legacy starts and posting for that connection. It does not enable a workflow.
+
+Automatic workflow runs require a separate, previewed grant for one published
+revision, checkout, approving principal and finite budget. Only open,
+eligible pull requests on the verified repository can supply the approved
+input fields. The first successful scan establishes a future-only baseline.
+A later head or eligibility change can consume one firing, but a repeat scan
+cannot claim that same pull request and head again. A paused or changed grant
+does not admit new runs. Completed runs and charged claims remain recorded;
+an unsettled claim is reconciled using its original receipt, not launched again.
+
+An unattended workflow saves its result in Garcon unless GitHub posting was
+separately approved for the pinned GitHub account. The native poster checks
+the review's exact commit, live open state, current head, account and checkout.
+Posting waits for another successful scan; it does not change the completed
+workflow's status. An unconfirmed post is durably recorded before sending and
+is only reconciled against a matching comment from the approved account. It
+is never automatically sent again. Workflow posting status is available at
+`/api/v1/pull-requests/triggers/post-status?runId=<id>`.
+
+If the comment cannot be confirmed, a browser operator can abandon that
+exact workflow post with `POST /api/v1/pull-requests/triggers/post-abandon`
+and `{runId, confirm: true}`. Wait for any active send to finish first. The
+comment may already exist; abandonment neither deletes nor resends it.
+Garcon retains the posting actor and abandonment time and admits later
+eligible heads under the unchanged trigger and remaining allowance.
+
+Managed agent runs and forks in a pull-request workflow give each provider
+permission request 30 minutes from its own arrival. On timeout Garcon fences
+the review result before requesting an interrupt for that exact turn. It
+retries Stop every 30 seconds while the turn remains unsettled. A late
+successful response cannot be posted. Failure also revokes workspace
+operations from that run that have not dispatched; completed effects
+are not undone. If Garcon loses observation of a turn
+with unresolved permissions, it fences the result rather than assuming
+the permissions were resolved. A restarted controller cannot
+resume or replay an unsettled review. A controller-generated terminal
+record after worker loss is not evidence that the provider stopped.
+A turn whose outcome remains unknown requires explicit abandonment
+before another head can run. Detached
+`start_agent` is refused in PR-triggered workflows; use an agent `:run`
+or `:fork` instead. Independently authorized workspace effects are not
+part of the managed review turn and do not supply its result.
+
+Connection, grant, claim and posting records live in the private pull request
+SQLite database; the workflow journal still owns runs and their start receipts.
+
 ## Not Yet
 
 Findings parsed from the review, inline GitHub review comments, a reaction for

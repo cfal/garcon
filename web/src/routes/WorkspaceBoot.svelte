@@ -46,6 +46,7 @@
 		setWs,
 		setChatProcessingReconciler,
 		setFileSessions,
+		setWorkflowWorkspace,
 		setReadReceiptOutbox,
 		setModelCatalog,
 		setRemoteSettings,
@@ -201,6 +202,7 @@
 	const gitViews = workspaceServices.gitViews;
 	const singletonSurfaces = workspaceServices.singletonSurfaces;
 	const fileSessions = workspaceServices.files;
+	const workflowWorkspace = workspaceServices.workflows;
 	const workspace = workspaceServices.coordinator;
 	const workspaceShortcuts = workspaceServices.shortcuts;
 	const workbenchCommands = workspaceServices.commands;
@@ -212,6 +214,25 @@
 	$effect(() => {
 		const presentation = editorPresentation;
 		if (presentation) untrack(() => fileSessions.setThemePresentation(presentation));
+	});
+	$effect(() => {
+		const presentation = editorPresentation;
+		if (presentation) untrack(() => workflowWorkspace.setThemePresentation(presentation));
+	});
+	$effect(() => {
+		const hide = () => {
+			workflowWorkspace.persistAll();
+			workflowWorkspace.suspendRequests();
+		};
+		const show = (event: PageTransitionEvent) => {
+			if (event.persisted) workflowWorkspace.resumeRequests();
+		};
+		window.addEventListener('pagehide', hide);
+		window.addEventListener('pageshow', show);
+		return () => {
+			window.removeEventListener('pagehide', hide);
+			window.removeEventListener('pageshow', show);
+		};
 	});
 	const sidebarSearch = createSidebarSearchStore({
 		getChats: () => chatSessions.orderedChats,
@@ -255,6 +276,7 @@
 	setWs(ws);
 	setChatProcessingReconciler(chatProcessingReconciler);
 	setFileSessions(fileSessions);
+	setWorkflowWorkspace(workflowWorkspace);
 	setReadReceiptOutbox(readReceiptOutbox);
 	setModelCatalog(modelCatalog);
 	setGhCapability(ghCapability);
@@ -295,6 +317,7 @@
 		untrack(() => {
 			fileImages.setOwner(key);
 			modelCatalog.setOwner(key);
+			workflowWorkspace.setOwner(key);
 			if (key !== presentationOwnerKey) {
 				presentationOwnerKey = key;
 				ticketsInvalidations.publishAuthority(authenticated);

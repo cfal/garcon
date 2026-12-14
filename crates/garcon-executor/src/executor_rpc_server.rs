@@ -25,6 +25,9 @@ use garcon_link::rpc_lane::RpcLane;
 use garcon_link::rpc_protocol::{
     ExecutorDescription, ExecutorRpcRequest, IntegrationManifest, RpcContinuity, RpcMethod,
 };
+use garcon_link::script_protocol::{
+    decode_request as decode_script_request, encode_reply as encode_script_reply,
+};
 use garcon_runtime::agents::integration_registry::UnknownAgentIntegration;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::Value;
@@ -231,7 +234,23 @@ impl ExecutorRpcServer {
         let method = call.method;
         let request = &call.request;
         match method {
-            RpcMethod::ExecutorDescribe => describe(self.api.info(), &self.api.integrations()),
+            RpcMethod::ExecutorDescribe => {
+                let info = self.api.get_info(options(signal)).await.map_err(Rc::from)?;
+                describe(&info, &self.api.integrations())
+            }
+            RpcMethod::ScriptStep => {
+                if !call.integration_id.is_empty() {
+                    return Err(rejected("Script evaluation is an executor service"));
+                }
+                let request = decode_script_request(request)
+                    .map_err(|_| rejected("Invalid script step request"))?;
+                let reply = self
+                    .api
+                    .step_script(&self.api.info().instance_id, request, options(signal))
+                    .await
+                    .map_err(Rc::from)?;
+                Ok(Some(encode_script_reply(&reply).map_err(shared_error)?))
+            }
             RpcMethod::ControllerCliDescribe | RpcMethod::ControllerCliRequest => {
                 Err(rejected("CLI dispatch is controller-owned"))
             }
@@ -449,7 +468,7 @@ impl ExecutorRpcServer {
                 }
                 reply(
                     files
-                        .read(decode(request).map_err(invalid)?, options)
+                        .read_bounded(decode(request).map_err(invalid)?, options)
                         .await
                         .map(|result| Read {
                             path: result.path,

@@ -1,7 +1,7 @@
 import { chmod, copyFile, mkdir } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { bundleFiles, staticExecutorFiles } from './release-assets.js';
-import { rustBundleBinaries, shippedRustProfile, staticExecutorName } from './rust-packaging.js';
+import { rustBundleBinaries, shippedRustProfile, stageIsolatedCli, staticBinaries } from './rust-packaging.js';
 
 async function stageRustDistInputs(bundle, staticExecutor) {
   await bundleFiles(bundle);
@@ -16,10 +16,11 @@ async function stageRustDistInputs(bundle, staticExecutor) {
     await copyFile(join(bundle, 'bin', name), destination);
     await chmod(destination, 0o755);
   }
+  await stageIsolatedCli(join(hostDir, 'garcon-cli'));
   for (const name of staticFiles) {
     const destination = join(executorDir, name);
     await copyFile(join(staticExecutor, name), destination);
-    if (name === staticExecutorName('musl')) await chmod(destination, 0o755);
+    if (staticBinaries('musl').includes(name)) await chmod(destination, 0o755);
   }
   console.log('Verified the downloaded Linux bundle and static executor and staged their binaries.');
 }

@@ -9,7 +9,14 @@ use tokio::sync::oneshot;
 
 use super::*;
 use crate::chat_surface::StartedChatSurface;
+use crate::pull_request_triggers::PullRequestTriggers;
+use crate::workflows::{OpenedWorkflowJournal, WorkflowDeps, WorkflowFeatures};
 use crate::workspace_features::WorkspaceFeatures;
+use garcon_contract::error_codes::ErrorCode;
+use garcon_execution::executor_config_guards::executor_config_guards;
+use garcon_execution::session_commands::ChatDeletionGuard;
+use garcon_interface::domain_error::DomainError;
+use garcon_remote_client::executor_manager::ExecutorConfigGuards;
 
 pub(super) struct StartupContext<'a> {
     pub config: &'a ServerConfig,
@@ -125,6 +132,7 @@ pub(super) async fn start_local_executor(
 }
 
 pub(super) struct ChatStageInput<'a> {
+    pub deletion_guard: Rc<ChatDeletionGuard>,
     pub local: Option<LocalExecutor>,
     pub stores: &'a OpenedStores<'a>,
     pub catalogs: &'a OpenedCatalogs<'a>,
@@ -208,6 +216,7 @@ pub(super) async fn start_chats<'r>(
                 ));
             }),
             ledger_store: input.ledger_store,
+            deletion_guard: input.deletion_guard,
             bind_browser: Box::new({
                 let instance_id = instance_id.to_owned();
                 let activities = activities.clone();
@@ -280,6 +289,7 @@ pub(super) fn ledger_migration_ports(chats: &StartedChatSurface) -> LedgerMigrat
 }
 
 pub(super) struct FeatureInputs {
+    pub workflow_journal: OpenedWorkflowJournal,
     pub telegram: Rc<TelegramSettingsStore>,
     pub prepared_reviews: PreparedPullRequestReviews,
     pub telegram_transport: Option<crate::telegram::TelegramTransport>,
@@ -288,6 +298,7 @@ pub(super) struct FeatureInputs {
 pub(super) struct FeatureSlots<'r> {
     pub scheduled: &'r mut Option<Rc<ScheduledPrompts>>,
     pub features: &'r mut Option<WorkspaceFeatures>,
+    pub workflows: &'r mut Option<WorkflowFeatures>,
     pub executor_sockets: &'r mut Option<Rc<ExecutorSockets>>,
 }
 
@@ -295,6 +306,8 @@ pub(super) struct ComposedFeatures<'r> {
     pub chat_ids: Rc<ChatIdAllocator>,
     pub scheduled: &'r Rc<ScheduledPrompts>,
     pub features: &'r WorkspaceFeatures,
+    pub workflows: &'r WorkflowFeatures,
+    pull_request_triggers: Rc<PullRequestTriggers>,
     pub executor_sockets: &'r Rc<ExecutorSockets>,
 }
 
@@ -314,6 +327,7 @@ pub(super) fn compose_features<'r>(
     } = *startup;
     let providers = stores.providers;
     let chat_ids = Rc::new(ChatIdAllocator::new(clock.clone()));
+    let scheduled_commands = chats.scheduled_prompt_commands();
     let scheduled =
         slots
             .scheduled
@@ -324,12 +338,13 @@ pub(super) fn compose_features<'r>(
                 endpoints: chats.model_endpoints().clone(),
                 inspect_project: chats.executors().clone(),
                 preambles: catalogs.catalogs.stores.preambles.clone(),
-                commands: chats.scheduled_prompt_commands(),
+                commands: scheduled_commands.clone(),
                 chat_ids: chat_ids.clone(),
                 retain_executor_references: chats.retain_executor_references().clone(),
                 retain_provider_references: providers.settings_options().retain_provider_references,
                 clock: clock.clone(),
             })));
+    scheduled.bind_trusted_commands(scheduled_commands);
     scheduled.on_invalidated(&chats.sockets);
     let features = slots
         .features
@@ -351,6 +366,27 @@ pub(super) fn compose_features<'r>(
             search_settings: chats.search_settings(),
             telegram_transport: inputs.telegram_transport,
         })?);
+    let workflows = slots
+        .workflows
+        .insert(WorkflowFeatures::compose(WorkflowDeps {
+            journal: inputs.workflow_journal,
+            chats,
+            chat_ids: chat_ids.clone(),
+            providers: providers.access(),
+            scheduled: scheduled.clone(),
+            clock: clock.clone(),
+        })?);
+    let authority = garcon_http::routes::workflow_approval::TriggerAuthority::new(
+        (!config.auth_disabled).then(|| stores.auth.store.clone()),
+    );
+    scheduled.bind_workflows(workflows, authority.clone());
+    guard_executor_removal(chats, features, workflows, scheduled);
+    let pull_request_triggers = PullRequestTriggers::new(
+        &features.reviews(),
+        workflows.run_service(),
+        clock.clone(),
+        authority,
+    );
     let executor_sockets = slots.executor_sockets.insert(Rc::new(ExecutorSockets::new({
         let manager = Rc::downgrade(chats.executors());
         move |executor_id| manager.upgrade()?.inbound_link(executor_id)
@@ -359,8 +395,42 @@ pub(super) fn compose_features<'r>(
         chat_ids,
         scheduled,
         features,
+        workflows,
+        pull_request_triggers,
         executor_sockets,
     })
+}
+
+fn guard_executor_removal(
+    chats: &StartedChatSurface,
+    features: &WorkspaceFeatures,
+    workflows: &WorkflowFeatures,
+    scheduled: &Rc<ScheduledPrompts>,
+) {
+    let base = executor_config_guards(
+        chats.registry(),
+        chats.execution.runtime.queries.clone(),
+        chats.ownership.clone(),
+    );
+    let reviews = Rc::downgrade(&features.reviews());
+    let workflows = workflows.executor_references();
+    let scheduled = Rc::downgrade(scheduled);
+    chats.executors().set_guards(ExecutorConfigGuards {
+        assert_idle: base.assert_idle,
+        assert_removable: Rc::new(move |id| {
+            (base.assert_removable)(id)?;
+            let message = if workflows(id) {
+                "A workflow run references this executor. Archive or finish it before deleting the executor."
+            } else if scheduled.upgrade().is_none_or(|scheduled| scheduled.references_workflow_executor(id)) {
+                "A workflow schedule references this executor or its references are unavailable."
+            } else if reviews.upgrade().is_none_or(|reviews| reviews.references_browser_executor(id)) {
+                "A pull request connection references this executor or its references are unavailable."
+            } else {
+                return Ok(());
+            };
+            Err(DomainError::new(ErrorCode::EXECUTOR_IN_USE, message, 409, false).into())
+        }),
+    });
 }
 
 pub(super) struct FeatureRoutes {
@@ -421,12 +491,14 @@ pub(super) fn build_routes(
             let ownership = chats.ownership.clone();
             let scheduled = features.scheduled.clone();
             let reviews = features.features.reviews();
+            let workflows = features.workflows.provider_references();
             let settings = settings.clone();
             move |id| {
                 registry.references_api_provider(id)
                     || ownership.references_api_provider(id)
                     || scheduled.references_api_provider(id)
                     || reviews.references_api_provider(id)
+                    || workflows(id)
                     || settings.references_api_provider(id)
             }
         }),
@@ -494,6 +566,7 @@ pub(super) async fn bind_services(
         })
         .into_owned();
     *ticket_owner = Some(owner);
+    features.workflows.bind_tickets(tickets.clone())?;
     chats.bind_agent_commands(
         startup.clock.clone(),
         features.chat_ids.clone(),
@@ -542,6 +615,9 @@ pub(super) fn compose_workspace_routes(
         &chats.command_routes()?,
         &create_chat_tag_routes(chats.chat_tags()),
         &create_chat_parent_routes(chats.parents.clone()),
+        &garcon_http::routes::script_permissions::create_script_permission_routes(
+            chats.script_permissions.clone(),
+        ),
         &create_fork_handoff_routes(chats.fork_handoff.clone()),
         &chats.search_routes,
         &create_files_routes(chats.registry(), chats.executors().clone()),
@@ -562,6 +638,10 @@ pub(super) fn compose_workspace_routes(
         &create_chat_board_routes(&chats.boards),
         &create_canvas_routes(catalogs.canvases),
         features.features.routes(),
+        features.workflows.routes(),
+        &garcon_http::routes::pull_request_triggers::create_pull_request_trigger_routes(
+            features.pull_request_triggers.clone(),
+        ),
     ])?)
 }
 
@@ -581,6 +661,7 @@ pub(super) fn build_router(
     } = *startup;
     let cli_routes = Rc::new(
         HttpControllerCliRoutes::new(&routes)
+            .with_chat_registry(chats.registry())
             .with_workspace_writes(chats.http_workspace_writes.clone()),
     );
     let router = HttpRouter::new(
@@ -598,6 +679,9 @@ pub(super) fn build_router(
     .with_workspace_writes(chats.http_workspace_writes.clone())
     .with_browser_sockets(chats.sockets.clone())
     .with_executor_sockets(executor_sockets.clone());
+    chats
+        .executors()
+        .set_cli_permission_settings(chats.settings.clone());
     chats
         .executors()
         .set_cli_dispatcher(Rc::new(ControllerCliDispatcher::new(
