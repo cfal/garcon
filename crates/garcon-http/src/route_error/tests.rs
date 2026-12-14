@@ -488,6 +488,18 @@ fn named_fixed_replies_keep_their_bytes_status_and_headers() {
             LONE_SURROGATE_REPLY,
         ),
         (
+            "malformed JSON body read",
+            body_read_refusal(&MalformedJsonError::Syntax).unwrap(),
+            StatusCode::BAD_REQUEST,
+            MALFORMED_JSON_REPLY,
+        ),
+        (
+            "lone surrogate body read",
+            body_read_refusal(&MalformedJsonError::LoneSurrogate).unwrap(),
+            StatusCode::BAD_REQUEST,
+            LONE_SURROGATE_REPLY,
+        ),
+        (
             "internal server error",
             internal_server_error(),
             StatusCode::INTERNAL_SERVER_ERROR,
@@ -527,6 +539,23 @@ fn named_fixed_replies_keep_their_bytes_status_and_headers() {
             expected,
             "{name}"
         );
+    }
+}
+
+#[test]
+fn only_a_malformed_body_is_a_body_read_refusal() {
+    let others: [Box<dyn Error>; 3] = [
+        Box::new(DomainError::new(
+            ErrorCode::SERVER_SHUTTING_DOWN,
+            "The server is shutting down",
+            503,
+            true,
+        )),
+        Box::new(LoggedRouteFailure),
+        "synthetic unexpected failure".into(),
+    ];
+    for error in others {
+        assert!(body_read_refusal(error.as_ref()).is_none(), "{error}");
     }
 }
 

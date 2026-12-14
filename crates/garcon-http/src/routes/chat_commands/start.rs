@@ -1,6 +1,5 @@
-use std::rc::Rc;
+use std::{error::Error, rc::Rc};
 
-use garcon_base::http_body::MalformedJsonError;
 use garcon_contract::chat_command_contracts::{
     ClientChatStartOrigin, PartialChatRelationships, StartChatBody, StartChatCommandRequest,
 };
@@ -12,6 +11,7 @@ use crate::{
     compose_routes::RouteMap,
     http_route_types::{Route, RouteResult},
     json_route::json_response,
+    route_error::body_read_refusal,
 };
 
 use super::{
@@ -75,13 +75,16 @@ pub fn create_chat_start_routes(commands: Rc<StartCommands>) -> RouteMap<Route> 
                 Ok(reply)
             }
             .await;
-            match result {
-                Ok(reply) => Ok(reply),
-                Err(error) if error.is::<MalformedJsonError>() => Err(error),
-                Err(error) => command_error(error),
-            }
+            result.or_else(start_failure)
         }
     })
     .workspace_mutation();
     RouteMap::from([("/api/v1/chats/start".into(), [(Method::POST, start)].into())])
+}
+
+pub(super) fn start_failure(error: Box<dyn Error>) -> RouteResult {
+    match body_read_refusal(error.as_ref()) {
+        Some(refusal) => Ok(refusal),
+        None => command_error(error),
+    }
 }

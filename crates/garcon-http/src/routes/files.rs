@@ -5,10 +5,7 @@ mod tests;
 use std::{error::Error, rc::Rc};
 
 use bytes::Bytes;
-use garcon_base::{
-    http_body::MalformedJsonError, http_error::status_code,
-    path_boundary::PROJECT_BOUNDARY_ERROR_CODE,
-};
+use garcon_base::{http_error::status_code, path_boundary::PROJECT_BOUNDARY_ERROR_CODE};
 use garcon_chats::store::ChatRegistry;
 use garcon_contract::{
     error_codes::ErrorCode,
@@ -41,7 +38,7 @@ use crate::{
     http_route_types::{Route, RouteResult},
     json_route::{deserialize_request, json_response, read_json_body},
     listener::HttpRequest,
-    route_error::{RouteError, malformed_json_response},
+    route_error::{RouteError, body_read_refusal},
 };
 
 use super::{
@@ -110,8 +107,8 @@ pub fn create_files_routes(
                 let signal = request.body().cancellation().clone();
                 match files.handle(operation, request, &url, &signal).await {
                     Ok(response) => Ok(response),
-                    Err(error) => match error.downcast_ref::<MalformedJsonError>() {
-                        Some(&malformed) => Ok(malformed_json_response(malformed)),
+                    Err(error) => match body_read_refusal(error.as_ref()) {
+                        Some(refusal) => Ok(refusal),
                         None if signal.is_cancelled() => {
                             Ok(Response::builder().status(499).body(None)?)
                         }

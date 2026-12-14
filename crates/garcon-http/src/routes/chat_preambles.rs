@@ -39,7 +39,7 @@ use crate::{
     http_route_types::{Route, RouteResult},
     json_route::json_response,
     listener::HttpRequest,
-    route_error::{RouteError, malformed_json_response},
+    route_error::{RouteError, body_read_refusal},
 };
 
 use super::executor_target::query_value;
@@ -179,22 +179,27 @@ pub fn create_chat_preamble_routes(
     ])
 }
 
-#[derive(Debug, thiserror::Error)]
-#[error("Request body exceeds the size limit")]
-struct BodyTooLarge;
+fn body_too_large() -> DomainError {
+    DomainError::new(
+        ErrorCode::VALIDATION_FAILED,
+        format!("Request body exceeds {CHAT_PREAMBLE_SELECTION_BODY_MAX_BYTES} bytes"),
+        413,
+        false,
+    )
+}
 
 async fn limited_json(mut request: HttpRequest) -> Result<Value, Box<dyn Error>> {
     let declared = fetch_header_value(request.headers(), &CONTENT_LENGTH)
         .map_or(0.0, |length| string_to_number(&length));
     if declared.is_finite() && declared > CHAT_PREAMBLE_SELECTION_BODY_MAX_BYTES as f64 {
-        return Err(BodyTooLarge.into());
+        return Err(body_too_large().into());
     }
     let mut bytes = Vec::new();
     while let Some(frame) = request.body_mut().frame().await {
         let frame = frame.map_err(|error| -> Box<dyn Error> { error })?;
         if let Ok(chunk) = frame.into_data() {
             if bytes.len() + chunk.len() > CHAT_PREAMBLE_SELECTION_BODY_MAX_BYTES {
-                return Err(BodyTooLarge.into());
+                return Err(body_too_large().into());
             }
             bytes.extend_from_slice(&chunk);
         }
@@ -221,13 +226,6 @@ fn partial_reply(partial: &ChatPreambleSelectionPartialError) -> RouteResult {
 fn no_store(result: RouteResult) -> RouteResult {
     let mut response = match result {
         Ok(response) => response,
-        Err(error) if error.is::<BodyTooLarge>() => RouteError::envelope(
-            StatusCode::PAYLOAD_TOO_LARGE,
-            ErrorCode::VALIDATION_FAILED.as_str(),
-            format!("Request body exceeds {CHAT_PREAMBLE_SELECTION_BODY_MAX_BYTES} bytes"),
-            false,
-        )
-        .into_response()?,
         Err(error) => route_failure(error)?,
     };
     response
@@ -237,8 +235,8 @@ fn no_store(result: RouteResult) -> RouteResult {
 }
 
 fn route_failure(error: Box<dyn Error>) -> RouteResult {
-    if let Some(&malformed) = error.downcast_ref::<MalformedJsonError>() {
-        return Ok(malformed_json_response(malformed));
+    if let Some(refusal) = body_read_refusal(error.as_ref()) {
+        return Ok(refusal);
     }
     if let Some(partial) = error.downcast_ref::<ChatPreambleSelectionPartialError>() {
         let code = match partial.0.error_code {

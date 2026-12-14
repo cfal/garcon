@@ -1,3 +1,4 @@
+use garcon_base::http_body::MalformedJsonError;
 use garcon_contract::{
     chat_command_contracts::{CommandErrorCode, SteerDeliveryOutcome},
     error_codes::ErrorCode,
@@ -26,7 +27,10 @@ use http::{StatusCode, header::CONTENT_TYPE};
 use serde::Serialize;
 use serde_json::{Value, json};
 
-use super::{command_error, command_error_with_control, queue_error, settings::settings_error};
+use super::{
+    command_error, command_error_with_control, queue_error, settings::settings_error,
+    start::start_failure,
+};
 use crate::{http_route_types::RouteResult, json_route::json_response};
 
 type Case = (
@@ -314,6 +318,8 @@ const CALL_BUSY_REPLY: &str = r#"{"success":false,"error":"Synthetic busy call",
 const CALL_TIMEOUT_REPLY: &str = r#"{"success":false,"error":"Synthetic timed out call","errorCode":"TIMEOUT","retryable":false}"#;
 const MISSING_CHAT_REPLY: &str = r#"{"success":false,"error":"Synthetic missing chat","errorCode":"SESSION_NOT_FOUND","retryable":false}"#;
 const INTERNAL_ERROR_REPLY: &str = r#"{"success":false,"error":"Internal server error","errorCode":"INTERNAL_ERROR","retryable":true}"#;
+const MALFORMED_JSON_REPLY: &str = r#"{"success":false,"error":"Malformed JSON","errorCode":"VALIDATION_FAILED","retryable":false}"#;
+const LONE_SURROGATE_REPLY: &str = r#"{"success":false,"error":"Request body is not well-formed Unicode.","errorCode":"VALIDATION_FAILED","retryable":false}"#;
 
 type Refusal = (
     &'static str,
@@ -693,12 +699,50 @@ fn queue_refusals() -> [Refusal; 9] {
     ]
 }
 
+fn malformed_body() -> Box<dyn std::error::Error> {
+    Box::new(MalformedJsonError::Syntax)
+}
+
+fn lone_surrogate_body() -> Box<dyn std::error::Error> {
+    Box::new(MalformedJsonError::LoneSurrogate)
+}
+
+fn start_refusals() -> [Refusal; 4] {
+    [
+        (
+            "malformed body",
+            malformed_body,
+            StatusCode::BAD_REQUEST,
+            MALFORMED_JSON_REPLY,
+        ),
+        (
+            "lone surrogate body",
+            lone_surrogate_body,
+            StatusCode::BAD_REQUEST,
+            LONE_SURROGATE_REPLY,
+        ),
+        (
+            "validation",
+            validation_refusal,
+            StatusCode::CONFLICT,
+            VALIDATION_REPLY,
+        ),
+        (
+            "unexpected",
+            unexpected_failure,
+            StatusCode::INTERNAL_SERVER_ERROR,
+            INTERNAL_ERROR_REPLY,
+        ),
+    ]
+}
+
 #[test]
 fn chat_command_refusals_keep_their_bytes_status_and_headers() {
-    let policies: [(&str, Policy, &[Refusal]); 3] = [
+    let policies: [(&str, Policy, &[Refusal]); 4] = [
         ("command", command_error, &command_error_refusals()),
         ("control", command_error_with_control, &control_refusals()),
         ("queue", queue_error, &queue_refusals()),
+        ("start", start_failure, &start_refusals()),
     ];
     for (policy, render, refusals) in policies {
         for (shape, refusal, status, expected) in refusals {

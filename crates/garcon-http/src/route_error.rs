@@ -184,6 +184,11 @@ pub fn malformed_json_response(error: MalformedJsonError) -> RouteResponse {
     )
 }
 
+pub(crate) fn body_read_refusal(error: &(dyn Error + 'static)) -> Option<RouteResponse> {
+    let malformed = error.downcast_ref::<MalformedJsonError>()?;
+    Some(malformed_json_response(*malformed))
+}
+
 pub(crate) fn internal_server_error() -> RouteResponse {
     fixed_reply(
         StatusCode::INTERNAL_SERVER_ERROR,
@@ -297,8 +302,8 @@ fn propagated_response(error: Box<dyn Error>) -> RouteResult {
     {
         return Ok(shutting_down());
     }
-    if let Some(malformed) = error.downcast_ref::<MalformedJsonError>() {
-        return Ok(malformed_json_response(*malformed));
+    if let Some(refusal) = body_read_refusal(error.as_ref()) {
+        return Ok(refusal);
     }
     if let Some(refusal) = model_selection_refusal(error.as_ref()) {
         return Ok(refusal);
