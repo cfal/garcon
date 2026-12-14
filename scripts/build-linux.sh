@@ -5,7 +5,7 @@ libc=${1:-glibc}
 case "$libc" in
   glibc)
     target=x86_64-unknown-linux-gnu
-    export CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS="-C target-feature=+crt-static"
+    export CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS='-C target-feature=+crt-static --cfg getrandom_backend="linux_getrandom"'
     ;;
   musl)
     target=x86_64-unknown-linux-musl

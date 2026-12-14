@@ -19,7 +19,7 @@ test.skipIf(process.platform !== 'linux')('Linux packaging builds each libc once
 set -eu
 echo "$*" >> builds
 case "$6" in
-  x86_64-unknown-linux-gnu) test "$CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS" = "-C target-feature=+crt-static" ;;
+  x86_64-unknown-linux-gnu) test "$CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS" = '-C target-feature=+crt-static --cfg getrandom_backend="linux_getrandom"' ;;
   x86_64-unknown-linux-musl)
     test "$CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_LINKER" = musl-gcc
     test "$CC_x86_64_unknown_linux_musl" = musl-gcc
