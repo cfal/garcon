@@ -11,7 +11,7 @@ use super::*;
 use crate::{
     config::create_pi_config,
     lazy_runtime::PiRuntime,
-    pi_rpc_client::{PiRpcClient, PiRpcClientOptions},
+    rpc_client::{PiRpcClient, PiRpcClientOptions},
 };
 
 fn runtime(root: &Path) -> PiRpcRuntime {

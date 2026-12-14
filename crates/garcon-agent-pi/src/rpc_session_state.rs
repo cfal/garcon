@@ -7,9 +7,7 @@ use garcon_agents_common::{
 use garcon_interface::{producer::AgentFinalResponse, resources::ExecutorResult};
 use tokio::sync::oneshot;
 
-use crate::{
-    pi_process_lifecycle::PiProcess, pi_rpc_client::PiRpcClient, pi_rpc_protocol::PiThinkingLevel,
-};
+use crate::{process_lifecycle::PiProcess, rpc_client::PiRpcClient, rpc_protocol::PiThinkingLevel};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum PiRpcSessionState {
