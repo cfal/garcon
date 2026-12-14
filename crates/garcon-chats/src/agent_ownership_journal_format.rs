@@ -6,6 +6,7 @@ use garcon_contract::{
     chat_modes::{PermissionMode, ThinkingMode, is_permission_mode, is_thinking_mode},
     executors::{ExecutorId, parse_executor_id},
     transcript_seed::parse_native_seed_receipt,
+    trimmed_string::NonEmptyTrimmedString,
 };
 use garcon_interface::transcript::{AgentChatReference, AgentNativeSessionRef};
 use garcon_js::{
@@ -52,8 +53,8 @@ pub struct ResolvedAgentHandoffTarget {
     pub project_path: Option<String>,
     pub agent_id: String,
     pub model: String,
-    pub api_provider_id: Option<String>,
-    pub model_endpoint_id: Option<String>,
+    pub api_provider_id: Option<NonEmptyTrimmedString>,
+    pub model_endpoint_id: Option<NonEmptyTrimmedString>,
     pub model_protocol: Option<ApiProtocol>,
     pub permission_mode: PermissionMode,
     pub thinking_mode: ThinkingMode,
@@ -392,8 +393,10 @@ fn parse_execution_target(raw: &Value) -> Option<ResolvedAgentHandoffTarget> {
         None
     };
     let model = string(raw, "model")?;
-    let api_provider_id = nullable_string(raw, "apiProviderId")?;
-    let model_endpoint_id = nullable_string(raw, "modelEndpointId")?;
+    let api_provider_id =
+        nullable_string(raw, "apiProviderId")?.and_then(NonEmptyTrimmedString::new);
+    let model_endpoint_id =
+        nullable_string(raw, "modelEndpointId")?.and_then(NonEmptyTrimmedString::new);
     let model_protocol = match raw.get("modelProtocol")? {
         Value::Null => None,
         Value::String(value) if value == "anthropic-messages" => {
