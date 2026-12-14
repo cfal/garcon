@@ -90,6 +90,42 @@ fn refuses_an_incomplete_acceptance() {
 }
 
 #[test]
+fn acceptance_allows_command_fields_but_requires_a_scalar_status() {
+    let mut reply = acceptance("agent-run", "request-1");
+    reply["extra"] = json!({"status":"other"});
+    reply["turnId"] = json!(42);
+    let accepted = parse_command_accepted(&reply).unwrap();
+    assert_eq!(accepted.turn_id, None);
+    for status in [json!(["accepted"]), json!({"duplicate":null}), json!(0)] {
+        reply["status"] = status;
+        assert_eq!(message(parse_command_accepted(&reply)), INVALID_ACCEPTANCE);
+    }
+}
+
+#[test]
+fn stop_checks_the_acceptance_header_before_chat_correlation() {
+    let mut reply = stop("already-idle");
+    reply["chatId"] = json!("invalid");
+    assert_eq!(
+        message(parse_stop_response(&reply)),
+        UNCORRELATED_ACCEPTANCE
+    );
+    for (key, field) in [
+        ("success", json!(false)),
+        ("chatId", Value::Null),
+        ("acceptedAt", json!(1)),
+        ("clientRequestId", json!(["request-1"])),
+    ] {
+        let invalid = with(reply.clone(), key, field);
+        assert_eq!(
+            message(parse_stop_response(&invalid)),
+            "server returned an invalid stop response",
+            "{key}"
+        );
+    }
+}
+
+#[test]
 fn requires_a_turn_for_a_run_or_start() {
     let response = acceptance("agent-run", "request-1");
     assert_eq!(
