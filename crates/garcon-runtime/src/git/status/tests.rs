@@ -3,6 +3,11 @@ use tokio::{fs, task::LocalSet};
 use super::get_status;
 use crate::git::git_fixture::GitFixture;
 
+#[test]
+fn network_commands_default_to_thirty_seconds() {
+    assert_eq!(super::network_git_options().timeout_ms, Some(30_000.0));
+}
+
 #[cfg(unix)]
 #[tokio::test]
 async fn preserves_literal_filenames_rather_than_porcelain_quoting_or_trimming() {
