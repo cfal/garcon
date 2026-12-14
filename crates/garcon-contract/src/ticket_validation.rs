@@ -150,7 +150,7 @@ pub fn ticket_integer(
     )
 }
 
-fn validate_integer(
+pub(crate) fn validate_integer(
     value: Option<f64>,
     field: &str,
     minimum: f64,
@@ -170,8 +170,14 @@ fn validate_integer(
 }
 
 pub fn ticket_uuid<'a>(value: &'a Value, field: &str) -> Result<&'a str, TicketValidationError> {
+    validate_uuid(value.as_str(), field)
+}
+
+pub(crate) fn validate_uuid<'a>(
+    value: Option<&'a str>,
+    field: &str,
+) -> Result<&'a str, TicketValidationError> {
     value
-        .as_str()
         .filter(|value| is_canonical_uuid(value))
         .ok_or_else(|| TicketValidationError::new(format!("{field} must be a canonical UUIDv4.")))
 }
