@@ -58,7 +58,7 @@ fn request(
     }
 }
 
-fn active_turn(
+async fn active_turn(
     runtime: &AmpCliRuntime,
     id: &str,
     publish: Rc<dyn Fn(AgentRuntimeEvent)>,
@@ -74,15 +74,14 @@ fn active_turn(
     );
     session.activate(turn.clone());
     runtime.insert_session(id.to_owned(), session.clone());
-    let child = ProcessGroupChild::spawn(
-        Command::new("sleep")
-            .arg("30")
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .kill_on_drop(true),
-    )
-    .unwrap();
+    let mut command = Command::new("sleep");
+    command
+        .arg("30")
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .kill_on_drop(true);
+    let child = ProcessGroupChild::spawn(command).await.unwrap();
     runtime.spawn_turn(&session, &turn, child).unwrap();
     (session, turn)
 }
@@ -105,7 +104,8 @@ async fn keeps_a_ready_steering_preparation_from_continuing_in_the_callers_stack
                         }
                     }
                 }),
-            );
+            )
+            .await;
 
             let steer = runtime.steer(RuntimeSteerRequest {
                 question_reply: None,

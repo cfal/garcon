@@ -1236,7 +1236,7 @@ impl CodexAppServerClient {
             spawn_failure_in_async(executable, path, error).await
         };
         #[cfg(unix)]
-        let mut owned = match ProcessGroupChild::spawn(&mut command) {
+        let mut owned = match ProcessGroupChild::spawn(command).await {
             Ok(child) => child,
             Err(error) => return Err(spawn_error(error).await.into()),
         };

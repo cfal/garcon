@@ -252,7 +252,7 @@ async fn create_open_code_instance_at(
         attempted.store(true, std::sync::atomic::Ordering::Relaxed);
     }
     #[cfg(unix)]
-    let child = ServerChild::spawn(&mut command);
+    let child = ServerChild::spawn(command).await;
     #[cfg(not(unix))]
     let child = command.spawn();
     let mut child = match child {

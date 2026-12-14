@@ -171,12 +171,15 @@ async fn run_pi_command(
                 Stdio::null()
             })
             .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .kill_on_drop(true);
+            .stderr(Stdio::piped());
+        #[cfg(unix)]
+        command.kill_on_drop(true);
         if let Some(cwd) = cwd.filter(|cwd| !cwd.is_empty()) {
             command.current_dir(cwd);
         }
-    }) {
+    })
+    .await
+    {
         Ok(child) => child,
         Err(error) => return Err(spawn_failure_async(&binary, error).await.into()),
     };

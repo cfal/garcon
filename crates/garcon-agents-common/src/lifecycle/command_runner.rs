@@ -26,10 +26,11 @@ use tokio::{
 use tokio_util::sync::CancellationToken;
 
 use super::{
-    child_kill_guard::{ChildKillDisarm, ChildKillGuard},
     process_control::TerminationSignal,
     process_exit_fence::TerminatingProcess,
-    process_group::{ProcessGroupChild, warn_sweep_failure},
+    process_group::{
+        ProcessGroupChild, ProcessGroupDisarm, ProcessGroupUnwindGuard, warn_sweep_failure,
+    },
     process_input_failure::{PromptInputExitFailure, exit_code_after_input_failure},
 };
 use crate::{
@@ -57,9 +58,12 @@ pub async fn spawn_command(
                 CommandStdin::Null => Stdio::null(),
             })
             .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .kill_on_drop(true);
-    }) {
+            .stderr(Stdio::piped());
+        #[cfg(unix)]
+        command.kill_on_drop(true);
+    })
+    .await
+    {
         Ok(child) => Ok(child),
         Err(error) => Err(spawn_failure_async(binary, error).await.into()),
     }
@@ -131,7 +135,7 @@ pub struct CommandDiagnostics {
 pub struct CommandReaders {
     stdout: ChildStdout,
     stderr: Option<ChildStderr>,
-    kill_on_unwind: ChildKillGuard,
+    kill_on_unwind: ProcessGroupUnwindGuard,
 }
 
 impl CommandReaders {
@@ -142,7 +146,7 @@ impl CommandReaders {
         let readers = Self {
             stdout: child.take_stdout().ok_or(missing_stdout)?,
             stderr: child.take_stderr(),
-            kill_on_unwind: ChildKillGuard::new_process_group(child.pid()),
+            kill_on_unwind: child.unwind_guard(),
         };
         let disarm = readers.kill_on_unwind.disarm_handle();
         Ok((
@@ -282,7 +286,7 @@ pub struct CommandChild {
 }
 
 impl CommandChild {
-    pub fn supervise(mut child: ProcessGroupChild, disarm: Option<ChildKillDisarm>) -> Self {
+    pub fn supervise(mut child: ProcessGroupChild, disarm: Option<ProcessGroupDisarm>) -> Self {
         #[cfg(unix)]
         let pid = Some(child.pid());
         #[cfg(windows)]
@@ -301,7 +305,7 @@ impl CommandChild {
                     }
                 }
             };
-            disarm.iter().for_each(ChildKillDisarm::disarm);
+            disarm.iter().for_each(ProcessGroupDisarm::disarm);
             if let Ok(status) = status {
                 sender.send_replace(Some(exit_code(status)));
             }
@@ -438,7 +442,7 @@ mod tests {
         let readers = CommandReaders {
             stdout: child.take_stdout().unwrap(),
             stderr: None,
-            kill_on_unwind: ChildKillGuard::new_process_group(child.pid()),
+            kill_on_unwind: child.unwind_guard(),
         };
         (child, stdin, readers)
     }
