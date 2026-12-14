@@ -9,6 +9,7 @@ use garcon_chats::{
     chat_id_discovery_controller::{ChatIdDiscoveryExecution, ChatIdDiscoveryRequest},
     inter_agent_message_controller::{InterAgentControlOffer, InterAgentMessageExecution},
 };
+use garcon_contract::chat_id::ChatId;
 use garcon_ledger::sqlite_operations::LedgerResult;
 use tokio_util::sync::CancellationToken;
 
@@ -122,13 +123,12 @@ impl InterAgentMessageExecution for AgentCommandQueue {
 impl ChatIdDiscoveryExecution for AgentCommandQueue {
     fn deliver_control_input(
         &self,
-        request: &ChatIdDiscoveryRequest,
+        request: ChatIdDiscoveryRequest<ChatId>,
         content: String,
         signal: CancellationToken,
         on_control_run: Rc<dyn Fn(String)>,
     ) -> LedgerResult<LocalBoxFuture<'static, LedgerResult<()>>> {
         let coordinator = self.0.clone();
-        let request = request.clone();
         Ok(Box::pin(async move {
             coordinator
                 .deliver_control_input(
