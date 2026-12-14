@@ -103,15 +103,18 @@ async fn post(route: &Route, body: Vec<u8>) -> (StatusCode, Value) {
     post_with_cancellation(route, body, CancellationToken::new()).await
 }
 
-async fn post_with_cancellation(
+async fn exchange(
     route: &Route,
     body: Vec<u8>,
     cancellation: CancellationToken,
-) -> (StatusCode, Value) {
+) -> (StatusCode, http::HeaderMap, bytes::Bytes) {
     let url = Url::parse(&format!("http://localhost{PATH}")).unwrap();
     let request = Request::post(url.as_str())
         .header(http::header::CONTENT_TYPE, "application/json")
-        .body(RequestBody::buffered(body.into(), cancellation))
+        .body(RequestBody::new(
+            http_body_util::Full::new(body.into()),
+            cancellation,
+        ))
         .unwrap();
     let response = invoke_raw_route(
         route,
@@ -124,10 +127,16 @@ async fn post_with_cancellation(
     let RouteBody::Buffered(Some(body)) = response.body() else {
         panic!("expected a JSON response");
     };
-    (
-        response.status(),
-        garcon_js::json::from_slice(body).unwrap(),
-    )
+    (response.status(), response.headers().clone(), body.clone())
+}
+
+async fn post_with_cancellation(
+    route: &Route,
+    body: Vec<u8>,
+    cancellation: CancellationToken,
+) -> (StatusCode, Value) {
+    let (status, _, body) = exchange(route, body, cancellation).await;
+    (status, garcon_js::json::from_slice(&body).unwrap())
 }
 
 fn draft(value: &str) -> Vec<u8> {
@@ -312,10 +321,18 @@ async fn applies_its_request_limiter_before_parsing_or_invoking_the_model() {
             for _ in 0..20 {
                 assert_eq!(post(&route, b"{".to_vec()).await.0, StatusCode::BAD_REQUEST);
             }
-            let (status, body) = post(&route, b"{".to_vec()).await;
+            let (status, headers, body) =
+                exchange(&route, b"{".to_vec(), CancellationToken::new()).await;
             assert_eq!(status, StatusCode::TOO_MANY_REQUESTS);
-            assert_eq!(body["errorCode"], "RATE_LIMITED");
-            assert_eq!(body["retryable"], true);
+            assert_eq!(headers.len(), 1, "{headers:?}");
+            assert_eq!(
+                headers[http::header::CONTENT_TYPE],
+                "application/json;charset=utf-8"
+            );
+            assert_eq!(
+                String::from_utf8(body.to_vec()).unwrap(),
+                r#"{"success":false,"error":"Too many requests. Please try again later.","errorCode":"RATE_LIMITED","retryable":true}"#
+            );
             assert_eq!(provider.settings.get(), 0);
             assert_eq!(provider.queries.get(), 0);
         })

@@ -9,8 +9,8 @@ use std::{
 };
 
 use async_trait::async_trait;
+use garcon_base::json_file_store::JsonFileStore;
 use garcon_base::reference_retention::ReferenceLease;
-use garcon_base::{domain_error::as_domain_error, json_file_store::JsonFileStore};
 use garcon_chats::{
     agent_ownership_journal::{
         AgentOwnershipJournal, DecideHandoff, OwnershipAgent, OwnershipAgentDirectory,
@@ -32,8 +32,10 @@ use garcon_contract::{
     chat_id::parse_chat_id,
     chat_modes::{PermissionMode, ThinkingMode},
     preambles::{ChatPreambleSelection, PendingPreambleBoundary},
+    trimmed_string::NonEmptyTrimmedString,
 };
 use garcon_interface::{
+    domain_error::as_domain_error,
     native_history::{
         AgentHistoryImportRequest, AgentNativeSessionAccess, AgentNativeSessionReleaseReason,
         AgentNativeSessionReleaseRequest,
@@ -121,8 +123,8 @@ fn decision(chat: &str) -> DecideHandoff {
             project_path: Some("/worker/project".into()),
             agent_id: "claude".into(),
             model: "target-model".into(),
-            api_provider_id: Some("fixture-provider".into()),
-            model_endpoint_id: Some("fixture-endpoint".into()),
+            api_provider_id: NonEmptyTrimmedString::new("fixture-provider"),
+            model_endpoint_id: NonEmptyTrimmedString::new("fixture-endpoint"),
             model_protocol: Some(ApiProtocol::AnthropicMessages),
             permission_mode: PermissionMode::AcceptEdits,
             thinking_mode: ThinkingMode::Low,
@@ -1362,6 +1364,46 @@ async fn only_empty_earlier_journals_are_adopted_and_corrupt_files_are_kept() {
                 assert_eq!(error.to_string(), expected);
                 assert_eq!(read(directory.path()).await, raw);
             }
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn recovery_installs_absent_routing_ids_from_a_blank_handoff_target() {
+    LocalSet::new()
+        .run_until(async {
+            let dir = workspace();
+            let original: Opaque =
+                from_str(include_str!("../fixtures/ownership-handoff-decided.json")).unwrap();
+            let decided = original["decided"]
+                .as_str()
+                .unwrap()
+                .replace("fixture-provider", "  ")
+                .replace("fixture-endpoint", "");
+            seed_journal(
+                dir.path(),
+                include_str!("../fixtures/ownership-handoff-registry.json"),
+                &decided,
+            );
+            let registry = ChatRegistry::open(dir.path()).await.unwrap();
+            let journal = AgentOwnershipJournal::open(
+                dir.path(),
+                registry,
+                Rc::new(Directory::default()),
+                Rc::new(Ledger::default()),
+                Rc::new(|_| true),
+                Default::default(),
+            )
+            .await
+            .unwrap();
+            let pending = journal.pending_handoffs();
+            let target = &pending[0].target.execution;
+            assert!(target.api_provider_id.is_none());
+            assert!(target.model_endpoint_id.is_none());
+            assert_eq!(read(dir.path()).await, decided);
+            let applied = journal.apply_handoff_decision(HANDOFF).await.unwrap();
+            assert!(applied.entry.api_provider_id.is_none());
+            assert!(applied.entry.model_endpoint_id.is_none());
         })
         .await;
 }

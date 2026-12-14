@@ -18,7 +18,8 @@ use tokio::process::ChildStdin;
 use tokio_util::sync::CancellationToken;
 
 use super::{
-    AcpProcess, AcpSignal, AcpSpawnSpec, AcpStdin, AcpStdinHandle, ExitedFuture, StdinReport,
+    AcpProcess, AcpSignal, AcpSpawnSpec, AcpStdin, AcpStdinHandle, ExitedFuture,
+    PreparedProcessGroupChild, StdinReport,
 };
 use crate::errors::boxed;
 #[cfg(unix)]
@@ -29,17 +30,21 @@ use garcon_agents_common::spawn_failure::spawn_failure_in_async;
 type Waited = Shared<LocalBoxFuture<'static, Result<i32, Rc<io::Error>>>>;
 const BUN_STDIN_CHUNK: usize = 4096;
 
-pub(super) async fn spawn(spec: &AcpSpawnSpec) -> ExecutorResult<Box<dyn AcpProcess>> {
-    let child = match spawn_child(spec) {
-        Ok(child) => child,
-        Err(error) => {
-            let path = path_entry(spec, "PATH").or_else(|| path_entry(spec, "Path"));
-            return Err(spawn_failure_in_async(&spec.command, path, error)
-                .await
-                .into());
-        }
-    };
-    Ok(from_child(child))
+pub(super) async fn activate(
+    spec: &AcpSpawnSpec,
+    prepared: PreparedProcessGroupChild,
+) -> ExecutorResult<Box<dyn AcpProcess>> {
+    match prepared.activate().await {
+        Ok(child) => Ok(from_child(child)),
+        Err(error) => Err(diagnose(spec, error).await),
+    }
+}
+
+async fn diagnose(spec: &AcpSpawnSpec, error: io::Error) -> Box<dyn std::error::Error> {
+    let path = path_entry(spec, "PATH").or_else(|| path_entry(spec, "Path"));
+    spawn_failure_in_async(&spec.command, path, error)
+        .await
+        .into()
 }
 
 fn path_entry<'a>(spec: &'a AcpSpawnSpec, name: &str) -> Option<&'a OsStr> {
@@ -49,22 +54,33 @@ fn path_entry<'a>(spec: &'a AcpSpawnSpec, name: &str) -> Option<&'a OsStr> {
         .map(OsStr::new)
 }
 
-pub(super) fn spawn_child(spec: &AcpSpawnSpec) -> io::Result<ProcessGroupChild> {
-    ProcessGroupChild::spawn_with_child_path(&spec.command, path_entry(spec, "PATH"), |command| {
-        command
-            .args(&spec.args)
-            .current_dir(&spec.cwd)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .kill_on_drop(true)
-            .env_clear();
-        for (name, value) in &spec.env {
-            if let Some(value) = value {
-                command.env(name, value);
+pub(super) async fn prepare(spec: &AcpSpawnSpec) -> ExecutorResult<PreparedProcessGroupChild> {
+    match ProcessGroupChild::prepare_with_child_path(
+        &spec.command,
+        path_entry(spec, "PATH"),
+        |command| {
+            command
+                .args(&spec.args)
+                .current_dir(&spec.cwd)
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped())
+                .env_clear();
+            #[cfg(unix)]
+            command.kill_on_drop(true);
+            for (name, value) in &spec.env {
+                if let Some(value) = value {
+                    command.env(name, value);
+                }
             }
-        }
-    })
+            garcon_agents_common::execution::provider_proxy::apply_proxy(command, &spec.proxy);
+        },
+    )
+    .await
+    {
+        Ok(child) => Ok(child),
+        Err(error) => Err(diagnose(spec, error).await),
+    }
 }
 
 pub(super) fn from_child(mut child: ProcessGroupChild) -> Box<dyn AcpProcess> {
@@ -425,6 +441,7 @@ mod tests {
         };
 
         let spec = AcpSpawnSpec {
+            proxy: Default::default(),
             command: "sh".into(),
             args: vec!["-c".into(), "printf '%s\\n' \"$$\"; exec sleep 60".into()],
             cwd: env!("CARGO_MANIFEST_DIR").into(),
@@ -432,7 +449,9 @@ mod tests {
                 .map(|(key, value)| (key, Some(value)))
                 .collect(),
         };
-        let mut process = spawn(&spec).await.unwrap();
+        let mut process = activate(&spec, prepare(&spec).await.unwrap())
+            .await
+            .unwrap();
         let mut stdout = BufReader::new(process.take_stdout().unwrap());
         let mut pid = String::new();
         timeout(Duration::from_secs(3), stdout.read_line(&mut pid))
@@ -461,13 +480,12 @@ mod tests {
         use std::time::Duration;
         use tokio::{io::AsyncWriteExt, process::Command, time::timeout};
 
-        let mut child = ProcessGroupChild::spawn(
-            Command::new("sh")
-                .args(["-c", "read -r line && exit 7"])
-                .stdin(Stdio::piped())
-                .kill_on_drop(true),
-        )
-        .unwrap();
+        let mut command = Command::new("sh");
+        command
+            .args(["-c", "read -r line && exit 7"])
+            .stdin(Stdio::piped())
+            .kill_on_drop(true);
+        let mut child = ProcessGroupChild::spawn(command).await.unwrap();
         let mut stdin = child.take_stdin().unwrap();
         let process = from_child(child);
         let exit = process.exited();
@@ -511,6 +529,7 @@ mod tests {
         use tokio::io::AsyncReadExt;
 
         let spec = AcpSpawnSpec {
+            proxy: Default::default(),
             command: "sh".into(),
             args: vec![
                 "-c".into(),
@@ -524,7 +543,9 @@ mod tests {
                 .map(|(name, value)| (name, Some(value)))
                 .collect(),
         };
-        let mut process = spawn(&spec).await.unwrap();
+        let mut process = activate(&spec, prepare(&spec).await.unwrap())
+            .await
+            .unwrap();
         let mut stdout = process.take_stdout().unwrap();
         assert_eq!(
             tokio::time::timeout(Duration::from_secs(3), stdout.read_u8())
@@ -564,6 +585,7 @@ mod tests {
 
         fn shell_spec(script: &str) -> AcpSpawnSpec {
             AcpSpawnSpec {
+                proxy: Default::default(),
                 command: "sh".into(),
                 args: vec!["-c".into(), script.into()],
                 cwd: env!("CARGO_MANIFEST_DIR").into(),
@@ -604,8 +626,9 @@ mod tests {
                         .stdin(Stdio::null())
                         .stdout(Stdio::null())
                         .stderr(Stdio::null());
-                    let running =
-                        AcpCommand::spawn(&mut command, Some(&shutdown), Into::into).unwrap();
+                    let running = AcpCommand::spawn(command, Some(&shutdown), Into::into)
+                        .await
+                        .unwrap();
                     grandchild.assert_running().await;
                     running.terminate();
                     let code = timeout(LIMIT, running.wait()).await.unwrap().unwrap();
@@ -619,7 +642,10 @@ mod tests {
         async fn dropping_an_unobserved_acp_child_kills_its_group() {
             let grandchild = OwnedGrandchild::default();
             let script = grandchild.script(GrandchildTerm::Ignore, "exec sleep 30");
-            let process = spawn(&shell_spec(&script)).await.unwrap();
+            let spec = shell_spec(&script);
+            let process = activate(&spec, prepare(&spec).await.unwrap())
+                .await
+                .unwrap();
             grandchild.assert_running().await;
             drop(process);
             grandchild.assert_gone().await;

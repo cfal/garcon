@@ -1,9 +1,6 @@
 use std::rc::Rc;
 
-use garcon_base::{
-    errors::abort_error,
-    ticket_error::{TicketDomainError, validate_ticket_input},
-};
+use garcon_base::errors::abort_error;
 use garcon_chats::{
     agent_command_composition::AgentTicketCommands,
     agent_command_replies::{
@@ -26,7 +23,10 @@ use garcon_contract::{
     tickets::{TicketSource, TicketWriteResult},
     transcript_notice_details::TranscriptNoticeDetail,
 };
-use garcon_interface::abort_signal::AbortSignal;
+use garcon_interface::{
+    abort_signal::AbortSignal,
+    ticket_error::{TicketDomainError, validate_ticket_input},
+};
 use garcon_js::clock::to_iso_string;
 use garcon_ledger::{
     service::{TranscriptLedgerService, TranscriptNoticeInput},

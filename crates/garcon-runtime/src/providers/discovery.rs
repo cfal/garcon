@@ -11,7 +11,9 @@ use garcon_interface::{
     resources::{ExecutorCallOptions, ExecutorResult},
 };
 use garcon_js::{number_to_string, trim};
-use garcon_outbound::provider_http::{Method, header, read_json_response, send, sensitive_header};
+use garcon_outbound::provider_http::{
+    Method, header, read_json_response, send_with_proxy, sensitive_header,
+};
 use serde_json::Value;
 use url::Url;
 
@@ -58,8 +60,13 @@ fn key(request: &ApiProviderDiscoveryRequest) -> Option<&str> {
     request.api_key.as_deref().filter(|key| !key.is_empty())
 }
 
-async fn get_json(url: &str, headers: header::HeaderMap, label: &str) -> ExecutorResult<Value> {
-    let response = send(Method::GET, url, headers, None).await?;
+async fn get_json(
+    proxy: &garcon_contract::provider_proxy::ProviderProxyPolicy,
+    url: &str,
+    headers: header::HeaderMap,
+    label: &str,
+) -> ExecutorResult<Value> {
+    let response = send_with_proxy(proxy, Method::GET, url, headers, None).await?;
     if !response.status().is_success() {
         return Err(format!("{label} failed with HTTP {}.", response.status().as_u16()).into());
     }
@@ -96,7 +103,13 @@ async fn anthropic_models(
         if let Some(cursor) = &cursor {
             url.query_pairs_mut().append_pair("after_id", cursor);
         }
-        let body = get_json(url.as_str(), headers.clone(), "Model discovery").await?;
+        let body = get_json(
+            &request.proxy,
+            url.as_str(),
+            headers.clone(),
+            "Model discovery",
+        )
+        .await?;
         if body.is_null() {
             return Err("null is not an object (evaluating 'body.data')".into());
         }
@@ -146,6 +159,7 @@ async fn discover(request: ApiProviderDiscoveryRequest) -> ExecutorResult<Vec<Ag
             let url = format!("{}/api/tags", base.strip_suffix("/v1").unwrap_or(base));
             let url = Url::parse(&url).map_err(|_| "fetch() URL is invalid")?;
             let body = get_json(
+                &request.proxy,
                 url.as_str(),
                 header::HeaderMap::new(),
                 "Ollama model discovery",
@@ -191,21 +205,22 @@ async fn discover(request: ApiProviderDiscoveryRequest) -> ExecutorResult<Vec<Ag
                 );
             }
             Ok(open_ai_models(
-                &get_json(&format!("{base}/{suffix}"), headers, "Model discovery").await?,
+                &get_json(
+                    &request.proxy,
+                    &format!("{base}/{suffix}"),
+                    headers,
+                    "Model discovery",
+                )
+                .await?,
             ))
         }
     }
 }
 
-pub async fn discover_api_provider_models(
-    request: ApiProviderDiscoveryRequest,
-    options: Option<ExecutorCallOptions>,
-) -> ExecutorResult<ApiProviderModelDiscoveryResponse> {
-    const MODEL_DISCOVERY_TIMEOUT_MS: u64 = 10_000;
-    let options = options.unwrap_or_default();
-    let timeout_ms = options
-        .timeout_ms
-        .unwrap_or(MODEL_DISCOVERY_TIMEOUT_MS as f64);
+fn model_discovery_timeout(timeout_ms: Option<f64>) -> ExecutorResult<Duration> {
+    let Some(timeout_ms) = timeout_ms else {
+        return Ok(Duration::from_secs(10));
+    };
     const MAX_DELAY: f64 = 9_007_199_254_740_991.0;
     let delay = timeout_ms.trunc();
     if !(0.0..=MAX_DELAY).contains(&delay) {
@@ -219,7 +234,15 @@ pub async fn discover_api_provider_models(
         }
         .into());
     }
-    let timeout = Duration::from_millis(delay as u64);
+    Ok(Duration::from_millis(delay as u64))
+}
+
+pub async fn discover_api_provider_models(
+    request: ApiProviderDiscoveryRequest,
+    options: Option<ExecutorCallOptions>,
+) -> ExecutorResult<ApiProviderModelDiscoveryResponse> {
+    let options = options.unwrap_or_default();
+    let timeout = model_discovery_timeout(options.timeout_ms)?;
     let signal = options.signal.unwrap_or_default();
     let elapsed = tokio::time::sleep(timeout);
     let result = tokio::select! {
@@ -244,5 +267,29 @@ pub async fn discover_api_provider_models(
             models: None,
             error: Some(error.to_string()),
         }),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn discovery_defaults_to_ten_seconds_and_truncates_override_milliseconds() {
+        for (timeout_ms, expected) in [
+            (None, Duration::from_secs(10)),
+            (Some(-0.5), Duration::ZERO),
+            (Some(1.75), Duration::from_millis(1)),
+            (
+                Some(9_007_199_254_740_991.0),
+                Duration::from_millis(9_007_199_254_740_991),
+            ),
+        ] {
+            assert_eq!(
+                model_discovery_timeout(timeout_ms).unwrap(),
+                expected,
+                "{timeout_ms:?}"
+            );
+        }
     }
 }

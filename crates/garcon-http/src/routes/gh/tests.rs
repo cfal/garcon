@@ -144,7 +144,10 @@ async fn get(
     let url = Url::parse(&format!("http://localhost/api/v1/gh/{path}?{query}")).unwrap();
     let request = Request::builder()
         .uri(url.as_str())
-        .body(RequestBody::buffered(Default::default(), signal))
+        .body(RequestBody::new(
+            http_body_util::Full::new(Default::default()),
+            signal,
+        ))
         .unwrap();
     let reply = invoke_raw_route(
         &routes[url.path()][&Method::GET],

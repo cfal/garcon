@@ -127,6 +127,7 @@ pub struct CodexSteerRequestOptions<'a> {
 }
 
 pub struct CodexAppServerClientOptions {
+    pub proxy: garcon_contract::provider_proxy::ProviderProxyPolicy,
     pub env: IndexMap<String, String>,
     pub config: Option<Value>,
     pub model_catalog_path: Option<String>,
@@ -140,6 +141,7 @@ pub struct CodexAppServerClientOptions {
 impl CodexAppServerClientOptions {
     pub fn new(resolve_cli: CodexCliResolver) -> Self {
         Self {
+            proxy: Default::default(),
             env: IndexMap::new(),
             config: None,
             model_catalog_path: None,
@@ -1228,6 +1230,10 @@ impl CodexAppServerClient {
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
+        garcon_agents_common::execution::provider_proxy::apply_proxy(
+            &mut command,
+            &self.0.options.proxy,
+        );
         #[cfg(windows)]
         command.kill_on_drop(true);
         let env = &self.0.options.env;
@@ -1236,7 +1242,7 @@ impl CodexAppServerClient {
             spawn_failure_in_async(executable, path, error).await
         };
         #[cfg(unix)]
-        let mut owned = match ProcessGroupChild::spawn(&mut command) {
+        let mut owned = match ProcessGroupChild::spawn(command).await {
             Ok(child) => child,
             Err(error) => return Err(spawn_error(error).await.into()),
         };

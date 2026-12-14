@@ -1,18 +1,18 @@
 use std::{error::Error, fmt, io};
 
 use garcon_base::{
-    domain_error::DomainError,
     errors::NamedError,
     executor_connection_url::InvalidUrl,
     json_file_store::{AtomicWriteFailure, ReadJsonStateError, WriteFileError},
     stored_json::MalformedStoredJsonError,
-    ticket_error::TicketDomainError,
 };
 use garcon_contract::{
     auth::AuthValidationError, template_tokens::TemplateExpansionError,
     ticket_validation::TicketValidationError,
 };
-use garcon_interface::errors::AgentCallError;
+use garcon_interface::{
+    domain_error::DomainError, errors::AgentCallError, ticket_error::TicketDomainError,
+};
 use garcon_js::InvalidTimeValue;
 use tokio::task::JoinError;
 
@@ -151,7 +151,7 @@ impl StoreError {
         match self {
             Self::Domain(error) => Some(error),
             Self::Ticket(error) => Some(&***error),
-            Self::Erased(error) => garcon_base::domain_error::as_domain_error(error.as_ref()),
+            Self::Erased(error) => garcon_interface::domain_error::as_domain_error(error.as_ref()),
             Self::TicketValidation(_)
             | Self::ChatBoard(_)
             | Self::Snippet(_)
@@ -255,7 +255,7 @@ mod tests {
     type Expected = (&'static str, Option<&'static str>, Option<u16>);
 
     fn status(error: &(dyn Error + 'static)) -> Option<u16> {
-        garcon_base::domain_error::as_domain_error(error)
+        garcon_interface::domain_error::as_domain_error(error)
             .map(|error| error.status)
             .or_else(|| {
                 error
@@ -601,7 +601,7 @@ mod tests {
             false,
         ))
         .into();
-        let domain = garcon_base::domain_error::as_domain_error(erased.as_ref()).unwrap();
+        let domain = garcon_interface::domain_error::as_domain_error(erased.as_ref()).unwrap();
         assert_eq!(
             (domain.code, domain.status, domain.retryable),
             (ErrorCode::EXECUTOR_NOT_FOUND, 404, false)

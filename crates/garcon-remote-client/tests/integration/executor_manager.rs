@@ -5,10 +5,7 @@ use std::{
 
 use async_trait::async_trait;
 use garcon_base::{
-    domain_error::{DomainError, as_domain_error},
-    event_loop_stalls::ActivityTracker,
-    log::create_logger,
-    subscription::Subscription,
+    event_loop_stalls::ActivityTracker, log::create_logger, subscription::Subscription,
 };
 use garcon_cases::{CaseError, replay, text};
 use garcon_contract::{
@@ -16,6 +13,7 @@ use garcon_contract::{
     executors::{AgentExecutionTarget, ExecutorSnapshotAvailability, parse_executors},
 };
 use garcon_interface::{
+    domain_error::{DomainError, as_domain_error},
     execution_runtime::{ExecutionRuntimeApi, ExecutorAvailability},
     resources::ExecutorResult,
 };
@@ -341,6 +339,22 @@ fn executor_manager_matches_recorded_bun_traces() {
             Ok(local.block_on(&runtime, trace(scenario)))
         },
     );
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn manager_fixture_keeps_executor_secrets_private() {
+    use std::os::unix::fs::PermissionsExt;
+
+    LocalSet::new()
+        .run_until(async {
+            let (root, _manager, _remote) = fixture().await;
+            let metadata = tokio::fs::metadata(root.path().join("executors.json"))
+                .await
+                .unwrap();
+            assert_eq!(metadata.permissions().mode() & 0o777, 0o600);
+        })
+        .await;
 }
 
 #[tokio::test]

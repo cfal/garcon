@@ -1,19 +1,22 @@
 use std::rc::Rc;
 
-use garcon_base::{domain_error::DomainError, json_file_store::WriteFileError};
+use garcon_base::json_file_store::WriteFileError;
 use garcon_contract::{
     agents::AgentModelOption,
     api_provider_templates::api_provider_template,
     api_providers::{
         API_PROVIDER_TEMPLATE_IDS, ApiProtocol, ApiProviderAssignmentOutcome,
-        ApiProviderAssignmentStatus, ApiProviderCatalogEntry, ApiProviderCreateResult,
-        ApiProviderManagement, ApiProviderModelDiscoveryResponse, ApiProviderUpdateResult,
-        ModelDiscoveryKind, OpenAiEndpointCapabilities, is_api_provider_template_id,
+        ApiProviderAssignmentStatus, ApiProviderAssignments, ApiProviderCatalogEntry,
+        ApiProviderCreateResult, ApiProviderManagement, ApiProviderModelDiscoveryResponse,
+        ApiProviderUpdateResult, ModelDiscoveryKind, OpenAiEndpointCapabilities,
+        is_api_provider_template_id,
     },
     error_codes::ErrorCode,
+    provider_proxy::ProviderProxyPolicy,
 };
-use garcon_interface::execution_runtime::ApiProviderDiscoveryRequest;
+use garcon_interface::{domain_error::DomainError, execution_runtime::ApiProviderDiscoveryRequest};
 use garcon_js::trim;
+use serde::Deserialize;
 use serde_json::{Map, Value};
 use url::Url;
 
@@ -24,8 +27,21 @@ use super::store::{
     UpdateApiProviderInput, bare_model, check_capabilities, configuration_changed, model_discovery,
     models, normalize_base_url, protocol, required_string, unsupported_template,
 };
-use super::{Result, js_truthy, renamed_write, revision};
+use super::{Result, renamed_write, revision};
 use crate::error::StoreError;
+
+#[derive(serde::Serialize)]
+pub struct ProviderEditorSnapshot {
+    providers: Vec<ProviderEditorEntry>,
+    assignments: ApiProviderAssignments,
+}
+
+#[derive(serde::Serialize)]
+struct ProviderEditorEntry {
+    #[serde(flatten)]
+    entry: ApiProviderCatalogEntry,
+    proxy: ProviderProxyPolicy,
+}
 
 pub enum PreparedDiscovery {
     Request(ApiProviderDiscoveryRequest),
@@ -39,6 +55,23 @@ pub struct ApiProviderService {
 impl ApiProviderService {
     pub fn new(access: Rc<ApiProviderAccess>) -> Rc<Self> {
         Rc::new(Self { access })
+    }
+
+    pub fn editor_snapshot(&self) -> Result<ProviderEditorSnapshot> {
+        let providers = self
+            .access
+            .store
+            .list()?
+            .into_iter()
+            .map(|profile| ProviderEditorEntry {
+                entry: profile.redacted(),
+                proxy: profile.proxy,
+            })
+            .collect();
+        Ok(ProviderEditorSnapshot {
+            providers,
+            assignments: self.access.assignments.snapshot()?,
+        })
     }
 
     pub fn management(&self) -> Result<ApiProviderManagement> {
@@ -119,22 +152,23 @@ impl ApiProviderService {
         self.access
             .store
             .run_detached(async move {
-                let profile = if patch.label.is_some() || patch.endpoint.is_some() {
-                    service.access.store.update_api_provider(id, patch).await?
-                } else {
-                    let profile = service
-                        .access
-                        .store
-                        .get_api_provider(&id)?
-                        .ok_or_else(provider_not_found)?;
-                    if patch
-                        .revision
-                        .is_some_and(|revision| revision != profile.revision)
-                    {
-                        return Err(configuration_changed().into());
-                    }
-                    profile
-                };
+                let profile =
+                    if patch.proxy.is_some() || patch.label.is_some() || patch.endpoint.is_some() {
+                        service.access.store.update_api_provider(id, patch).await?
+                    } else {
+                        let profile = service
+                            .access
+                            .store
+                            .get_api_provider(&id)?
+                            .ok_or_else(provider_not_found)?;
+                        if patch
+                            .revision
+                            .is_some_and(|revision| revision != profile.revision)
+                        {
+                            return Err(configuration_changed().into());
+                        }
+                        profile
+                    };
                 let entry = profile.redacted();
                 let assignment = if let Some(executors) = executors {
                     Some(service.save_assignments(profile, executors).await)
@@ -198,37 +232,25 @@ impl ApiProviderService {
 
     pub fn prepare_test(&self, input: &Value, executor: &str) -> Result<PreparedDiscovery> {
         let flat = flatten_input(input)?;
-        self.access.assert_executor(executor)?;
-        let mut key = flat.api_key.filter(|key| !key.is_empty());
-        if key.is_none() && js_truthy(&input["apiProviderId"]) {
-            let stored = self.stored_key(
-                executor,
-                flat.protocol,
-                &flat.base_url,
-                input.get("apiProviderId"),
-                input.get("endpointId"),
-                revision(&input["revision"]),
-            )?;
-            if stored.different_origin {
-                return Ok(needs_key("testing"));
-            }
-            key = stored.key;
-        }
-        Ok(PreparedDiscovery::Request(ApiProviderDiscoveryRequest {
-            protocol: flat.protocol,
-            base_url: flat.base_url,
-            api_key: key,
-            model_discovery: flat.model_discovery,
-        }))
+        self.prepare_request(
+            executor,
+            input,
+            ApiProviderDiscoveryRequest {
+                proxy: flat.proxy,
+                protocol: flat.protocol,
+                base_url: flat.base_url,
+                api_key: flat.api_key.filter(|key| !key.is_empty()),
+                model_discovery: flat.model_discovery,
+            },
+            "testing",
+        )
     }
 
     pub fn prepare_discovery(&self, input: &Value, executor: &str) -> Result<PreparedDiscovery> {
-        let root = object(input, "API provider model discovery")?;
+        object(input, "API provider model discovery")?;
+        let proxy = parse_proxy(input)?.unwrap_or_default();
         let protocol = require_protocol(&input["protocol"])?;
         let base_url = normalize_base_url(input["baseUrl"].as_str(), "endpoint.baseUrl")?;
-        let typed = |field| optional_lookup(root.get(field), field).map(|id| id.map(Value::String));
-        let provider = typed("apiProviderId")?;
-        let endpoint = typed("endpointId")?;
         let discovery = match model_discovery(protocol, &input["modelDiscovery"]) {
             ModelDiscoveryKind::None if protocol == ApiProtocol::AnthropicMessages => {
                 ModelDiscoveryKind::AnthropicModels
@@ -236,47 +258,40 @@ impl ApiProviderService {
             ModelDiscoveryKind::None => ModelDiscoveryKind::OpenAiModels,
             mode => mode,
         };
-        self.access.assert_executor(executor)?;
-        let uses_credentials = discovery != ModelDiscoveryKind::OllamaTags;
-        let mut api_key = input["apiKey"]
-            .as_str()
-            .filter(|key| !key.is_empty())
-            .map(str::to_owned);
-        if api_key.is_none() {
-            let stored = self.stored_key(
-                executor,
+        self.prepare_request(
+            executor,
+            input,
+            ApiProviderDiscoveryRequest {
+                proxy,
                 protocol,
-                &base_url,
-                provider.as_ref(),
-                endpoint.as_ref(),
-                revision(&input["revision"]),
-            )?;
-            if uses_credentials && stored.different_origin {
-                return Ok(needs_key("fetching models"));
-            }
-            api_key = stored.key;
-        }
-        Ok(PreparedDiscovery::Request(ApiProviderDiscoveryRequest {
-            protocol,
-            base_url,
-            api_key: api_key.filter(|_| uses_credentials),
-            model_discovery: discovery,
-        }))
+                base_url,
+                api_key: input["apiKey"]
+                    .as_str()
+                    .filter(|key| !key.is_empty())
+                    .map(str::to_owned),
+                model_discovery: discovery,
+            },
+            "fetching models",
+        )
     }
 
-    fn stored_key(
+    fn prepare_request(
         &self,
         executor: &str,
-        protocol: ApiProtocol,
-        base_url: &str,
-        provider: Option<&Value>,
-        endpoint: Option<&Value>,
-        revision: Option<i64>,
-    ) -> Result<DiscoveryKey> {
-        let provider = provider.filter(|value| js_truthy(value));
-        let endpoint = endpoint.filter(|value| js_truthy(value));
-        if provider.is_none() && endpoint.is_none() {
-            return Ok(DiscoveryKey::default());
+        input: &Value,
+        mut request: ApiProviderDiscoveryRequest,
+        action: &str,
+    ) -> Result<PreparedDiscovery> {
+        self.access.assert_executor(executor)?;
+        let provider = optional_lookup(input.get("apiProviderId"), "apiProviderId")?;
+        let endpoint = optional_lookup(input.get("endpointId"), "endpointId")?;
+        let revision = revision(&input["revision"]);
+        let keyless = request.model_discovery == ModelDiscoveryKind::OllamaTags;
+        if keyless {
+            request.api_key = None;
+        }
+        if endpoint.is_none() && (provider.is_none() || request.api_key.is_some()) {
+            return Ok(PreparedDiscovery::Request(request));
         }
         let (Some(provider), Some(endpoint), Some(revision)) = (
             provider,
@@ -288,13 +303,10 @@ impl ApiProviderService {
             )
             .into());
         };
-        let (_, stored) = self.access.require(
-            executor,
-            provider.as_str().unwrap_or(""),
-            Some(endpoint.as_str().unwrap_or("\0")),
-            Some(revision),
-        )?;
-        if stored.protocol != protocol {
+        let (profile, stored) =
+            self.access
+                .require(executor, &provider, Some(&endpoint), Some(revision))?;
+        if stored.protocol != request.protocol {
             return Err(DomainError::new(
                 ErrorCode::API_PROVIDER_UNAVAILABLE,
                 "Endpoint protocol does not match",
@@ -303,32 +315,29 @@ impl ApiProviderService {
             )
             .into());
         }
-        if Url::parse(&stored.base_url)?.origin() != Url::parse(base_url)?.origin() {
-            return Ok(DiscoveryKey {
-                key: None,
-                different_origin: !stored.api_key.is_empty(),
-            });
+        if keyless || request.api_key.is_some() || stored.api_key.is_empty() {
+            return Ok(PreparedDiscovery::Request(request));
         }
-        Ok(DiscoveryKey {
-            key: (!stored.api_key.is_empty()).then_some(stored.api_key),
-            different_origin: false,
-        })
+        if profile.proxy != request.proxy {
+            return Ok(needs_key(
+                "Save the proxy change first or enter a key to test it.".into(),
+            ));
+        }
+        if Url::parse(&stored.base_url)?.origin() != Url::parse(&request.base_url)?.origin() {
+            return Ok(needs_key(format!(
+                "Enter the API key for this base URL before {action}."
+            )));
+        }
+        request.api_key = Some(stored.api_key);
+        Ok(PreparedDiscovery::Request(request))
     }
 }
 
-#[derive(Default)]
-struct DiscoveryKey {
-    key: Option<String>,
-    different_origin: bool,
-}
-
-fn needs_key(action: &str) -> PreparedDiscovery {
+fn needs_key(message: String) -> PreparedDiscovery {
     PreparedDiscovery::Answer(ApiProviderModelDiscoveryResponse {
         success: false,
         models: None,
-        error: Some(format!(
-            "Enter the API key for this base URL before {action}."
-        )),
+        error: Some(message),
     })
 }
 
@@ -448,6 +457,14 @@ fn manual_models(value: &Value, default: &str) -> Vec<AgentModelOption> {
     }
 }
 
+fn parse_proxy(input: &Value) -> Result<Option<ProviderProxyPolicy>> {
+    input
+        .get("proxy")
+        .map(ProviderProxyPolicy::deserialize)
+        .transpose()
+        .map_err(|_| DomainError::new_validation("Invalid proxy").into())
+}
+
 fn flatten_input(input: &Value) -> Result<CreateApiProviderInput> {
     object(input, "API provider")?;
     let endpoint = object(&input["endpoint"], "endpoint")?;
@@ -479,6 +496,7 @@ fn flatten_input(input: &Value) -> Result<CreateApiProviderInput> {
         optional_boolean(endpoint.get("supportsImages"), "endpoint.supportsImages")?
             .unwrap_or(false);
     Ok(CreateApiProviderInput {
+        proxy: parse_proxy(input)?.unwrap_or_default(),
         template_id,
         label,
         protocol,
@@ -573,6 +591,7 @@ fn flatten_patch(input: &Value) -> Result<UpdateApiProviderInput> {
         None
     };
     Ok(UpdateApiProviderInput {
+        proxy: parse_proxy(input)?,
         revision,
         label,
         endpoint,

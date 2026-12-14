@@ -1,3 +1,4 @@
+import type { ProviderProxyPolicy } from './provider-proxy.js';
 import type { AgentModelOption } from './agents.js';
 
 export type ApiProtocol =
@@ -77,6 +78,7 @@ export interface ApiProviderEndpointInput {
 }
 
 export interface ApiProviderInput {
+  proxy?: ProviderProxyPolicy;
   revision?: number;
   apiProviderId?: string;
   endpointId?: string;
@@ -100,6 +102,7 @@ export interface ApiProviderEndpointCatalogEntry {
 }
 
 export interface ApiProviderModelDiscoveryRequest {
+  proxy?: ProviderProxyPolicy;
   protocol: ApiProtocol;
   baseUrl: string;
   apiKey?: string;
@@ -127,4 +130,11 @@ export function isApiProviderTemplateId(value: unknown): value is ApiProviderTem
 
 export function labelForProtocol(protocol: ApiProtocol): string {
   return protocol === 'anthropic-messages' ? 'Anthropic-compatible' : 'OpenAI-compatible';
+}
+
+export type ProviderEditorProfile = ApiProviderCatalogEntry & { proxy: ProviderProxyPolicy };
+
+export interface ProviderEditorSnapshot {
+  providers: ProviderEditorProfile[];
+  assignments: ApiProviderAssignments;
 }

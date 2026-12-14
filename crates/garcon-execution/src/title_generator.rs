@@ -1,11 +1,9 @@
 use std::rc::Rc;
 
 use async_trait::async_trait;
-use garcon_base::{
-    domain_error::DomainError,
-    log::{Logger, create_logger},
-};
+use garcon_base::log::{Logger, create_logger};
 use garcon_contract::error_codes::ErrorCode;
+use garcon_interface::domain_error::DomainError;
 use garcon_js::trim;
 use garcon_stores::settings::SettingsStore;
 use serde::Serialize;

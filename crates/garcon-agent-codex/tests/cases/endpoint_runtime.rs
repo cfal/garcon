@@ -86,7 +86,7 @@ async fn keeps_credentials_in_the_spawn_environment_and_blanks_in_literal_header
     let catalog = CompiledCodexModelCatalog::prepare().await.unwrap();
     let selected = endpoint(&json!({
         "selection":{
-            "apiProviderId":"fixture","endpointId":"acme_openai","providerLabel":"Acme",
+            "apiProviderId":"fixture","endpointId":"acme_openai","proxy":{"mode":"inherit"},"providerLabel":"Acme",
             "protocol":"openai-compatible","baseUrl":"https://example.invalid/v1",
             "capabilities":{"chatCompletions":false,"responses":true},"model":"fixture-code",
             "isLocal":false,"credential":null,

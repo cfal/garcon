@@ -22,10 +22,62 @@ fn fake_cli(body: &str) -> (tempfile::TempDir, PathBuf) {
     (directory, path)
 }
 
+#[tokio::test]
+async fn child_receives_proxy_after_server_environment_merge() {
+    use garcon_agents_common::execution::provider_proxy::PROXY_ENV_VARS;
+    let (_directory, path) = fake_cli("exec /usr/bin/env");
+    let mut base = ServerEnvironment::new();
+    for key in PROXY_ENV_VARS {
+        base.insert(key.into(), OptionalNullable::some(format!("old-{key}")));
+    }
+    base.insert("SENTINEL".into(), OptionalNullable::some("keep".into()));
+    let environment = build_open_code_server_env(Some(&base), "file:///plugin.js", None).unwrap();
+    for policy in [
+        ProviderProxyPolicy::Inherit,
+        ProviderProxyPolicy::Direct,
+        ProviderProxyPolicy::Custom {
+            http_proxy: Some("http://proxy.test:8080".into()),
+            https_proxy: None,
+            no_proxy: "localhost".into(),
+        },
+    ] {
+        let output = server_command(path.as_os_str(), &environment, &policy)
+            .output()
+            .await
+            .unwrap();
+        assert!(output.status.success());
+        let stdout = String::from_utf8(output.stdout).unwrap();
+        assert!(stdout.lines().any(|line| line == "SENTINEL=keep"));
+        for key in PROXY_ENV_VARS {
+            let original = format!("old-{key}");
+            let expected = match &policy {
+                ProviderProxyPolicy::Inherit => Some(original.as_str()),
+                ProviderProxyPolicy::Direct => None,
+                ProviderProxyPolicy::Custom { .. } => match key {
+                    "HTTP_PROXY" | "http_proxy" => Some("http://proxy.test:8080"),
+                    "NO_PROXY" | "no_proxy" => Some("localhost"),
+                    _ => None,
+                },
+            };
+            assert_eq!(
+                stdout
+                    .lines()
+                    .find_map(|line| line.strip_prefix(format!("{key}=").as_str())),
+                expected
+            );
+            assert_eq!(
+                environment.get(key).unwrap().as_deref(),
+                Some(original.as_str())
+            );
+        }
+    }
+}
+
 async fn start_fake_cli(path: &std::path::Path) -> ExecutorResult<Rc<OpenCodeInstance>> {
     create_open_code_instance_at(
         path.as_os_str(),
         AbortSignal::new(),
+        Default::default(),
         &TaskTracker::new(),
         SessionIdentityPlugin::default(),
     )
@@ -42,7 +94,8 @@ fn runtime_at(
             create_instance: Some(Rc::new({
                 let plugin = plugin.clone();
                 let processes = processes.clone();
-                move |signal| {
+                move |launch| {
+                    let crate::runtime_options::OpenCodeLaunch { signal, proxy } = launch;
                     let executable = executable.clone();
                     let plugin = plugin.clone();
                     let processes = processes.clone();
@@ -50,6 +103,7 @@ fn runtime_at(
                         create_open_code_instance_at(
                             executable.as_os_str(),
                             signal,
+                            proxy,
                             &processes,
                             plugin,
                         )
@@ -237,6 +291,7 @@ async fn settles_termination_with_the_error_outcome_when_error_arrives_first() {
             let failure = create_open_code_instance_at(
                 missing.as_os_str(),
                 AbortSignal::new(),
+                Default::default(),
                 &processes,
                 SessionIdentityPlugin::default(),
             )
@@ -405,7 +460,8 @@ async fn stop_with_wrapper_and_child(phase: StopPhase) {
                         let path = path.clone();
                         let processes = processes.clone();
                         let plugin = plugin.clone();
-                        move |signal| {
+                        move |launch| {
+                            let crate::runtime_options::OpenCodeLaunch { signal, proxy } = launch;
                             let path = path.clone();
                             let processes = processes.clone();
                             let plugin = plugin.clone();
@@ -413,6 +469,7 @@ async fn stop_with_wrapper_and_child(phase: StopPhase) {
                                 create_open_code_instance_at(
                                     path.as_os_str(),
                                     signal,
+                                    proxy,
                                     &processes,
                                     plugin,
                                 )
@@ -444,6 +501,7 @@ async fn stop_with_wrapper_and_child(phase: StopPhase) {
                         create_open_code_instance_at(
                             path.as_os_str(),
                             AbortSignal::new(),
+                            Default::default(),
                             &processes,
                             plugin.clone(),
                         )
@@ -543,7 +601,7 @@ wait "$child"
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .kill_on_drop(true);
-    let mut wrapper = ServerChild::spawn(&mut command).unwrap();
+    let mut wrapper = ServerChild::spawn(command).await.unwrap();
     let wrapper_pid = i32::try_from(wrapper.pid()).unwrap();
     let mut stdout = BufReader::new(wrapper.take_stdout().unwrap());
     let stderr = wrapper.take_stderr().unwrap();

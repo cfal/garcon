@@ -104,6 +104,7 @@ fn descriptor() -> AgentDescriptor {
 fn create_integration(host: AgentHost) -> AgentIntegration {
     let logger = create_scoped_agent_logger(host.logger.clone(), "opencode");
     let runtime = OpenCodeRuntime::new(OpenCodeRuntimeOptions {
+        proxy: Some(host.proxy.clone()),
         logger: Some(logger.clone()),
         ..Default::default()
     });

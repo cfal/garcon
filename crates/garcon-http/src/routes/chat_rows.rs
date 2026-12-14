@@ -1,9 +1,6 @@
 use std::{error::Error, rc::Rc};
 
-use garcon_base::{
-    domain_error::{DomainError, as_domain_error},
-    http_body::{fetch_header_value, parse_request_json},
-};
+use garcon_base::http_body::{fetch_header_value, parse_request_json};
 use garcon_chats::chat_row_service::ChatRowService;
 use garcon_contract::{
     chat_id::ChatId,
@@ -11,7 +8,10 @@ use garcon_contract::{
         AddChatRowRequest, AddChatRowResponse, ChatRowTargetResponse, parse_add_chat_row_request,
     },
 };
-use garcon_interface::resources::ExecutorResult;
+use garcon_interface::{
+    domain_error::{DomainError, as_domain_error},
+    resources::ExecutorResult,
+};
 use http::{
     HeaderValue, Method, StatusCode,
     header::{CACHE_CONTROL, CONTENT_TYPE},
@@ -26,6 +26,7 @@ use crate::{
     json_route::json_response,
     listener::HttpRequest,
     route_error::RouteError,
+    route_request::{RawBody, RouteRequest},
 };
 
 pub fn create_chat_row_routes(service: &Rc<ChatRowService>) -> RouteMap<Route> {
@@ -43,11 +44,11 @@ fn chat_row_routes(
     + 'static,
 ) -> RouteMap<Route> {
     let target = Rc::new(target);
-    let get = Route::new(Default::default(), move |request, url, _| {
+    let get = Route::shared(Default::default(), move |request, _| {
         let target = target.clone();
         async move {
             let result = async {
-                let raw_id = url
+                let raw_id = request
                     .query_pairs()
                     .find_map(|(key, value)| (key == "chatId").then_some(value))
                     .filter(|value| !value.is_empty())
@@ -56,7 +57,7 @@ fn chat_row_routes(
                     })?;
                 let chat_id = ChatId::parse_str(&raw_id)
                     .map_err(|error| DomainError::new_validation(error.to_string()))?;
-                let response = target(chat_id.as_str(), request.body().cancellation()).await?;
+                let response = target(chat_id.as_str(), request.cancellation()).await?;
                 Ok(json_response(StatusCode::OK, &response)?)
             }
             .await;
@@ -65,13 +66,13 @@ fn chat_row_routes(
     })
     .workspace_mutation();
     let add = Rc::new(add);
-    let post = Route::new(Default::default(), move |request, _, context| {
+    let post = Route::shared(Default::default(), move |mut request, context| {
         #[cfg(feature = "test-support")]
         let admission = garcon_ledger::storage_gate::admission_start();
         let add = add.clone();
         async move {
-            let signal = request.body().cancellation().clone();
-            let input = match read_chat_row_request(request).await {
+            let signal = request.cancellation().clone();
+            let input = match read_chat_row_request(&mut request).await {
                 Ok(input) => input,
                 Err(error) if as_domain_error(error.as_ref()).is_some() => {
                     return no_store(Err(error));
@@ -111,14 +112,25 @@ fn route_failure(error: Box<dyn Error>) -> RouteError {
     RouteError::reported(error)
 }
 
-async fn read_chat_row_request(request: HttpRequest) -> Result<AddChatRowRequest, Box<dyn Error>> {
+async fn read_chat_row_request(
+    request: &mut RouteRequest,
+) -> Result<AddChatRowRequest, Box<dyn Error>> {
+    match request.raw_body() {
+        RawBody::Http(http) => read_http_chat_row_request(http).await,
+        RawBody::Forwarded(call) => chat_row_request(&call.read_json_body().await?),
+    }
+}
+
+async fn read_http_chat_row_request(
+    request: &mut HttpRequest,
+) -> Result<AddChatRowRequest, Box<dyn Error>> {
     let json = fetch_header_value(request.headers(), &CONTENT_TYPE)
         .is_some_and(|media| media.to_lowercase().contains("application/json"));
     if !json {
         return parse_chat_row_body("");
     }
     let bytes = request
-        .into_body()
+        .body_mut()
         .collect()
         .await
         .map_err(|error| error as Box<dyn Error>)?
@@ -133,7 +145,11 @@ fn parse_chat_row_body(text: &str) -> Result<AddChatRowRequest, Box<dyn Error>> 
     } else {
         parse_request_json(text)?
     };
-    Ok(parse_add_chat_row_request(&value)
+    chat_row_request(&value)
+}
+
+fn chat_row_request(value: &Value) -> Result<AddChatRowRequest, Box<dyn Error>> {
+    Ok(parse_add_chat_row_request(value)
         .map_err(|error| DomainError::new_validation(error.to_string()))?)
 }
 

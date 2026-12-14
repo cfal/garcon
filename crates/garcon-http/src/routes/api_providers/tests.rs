@@ -13,6 +13,7 @@ use http::Request;
 use serde_json::json;
 use tokio::task::LocalSet;
 use tokio_util::sync::CancellationToken;
+use url::Url;
 
 use super::*;
 use crate::{
@@ -87,13 +88,23 @@ impl Fixture {
     }
 
     async fn request(&self, method: Method, query: &str, body: Value) -> (StatusCode, Value) {
+        let (status, _, body) = self.raw(method, query, body).await;
+        (status, from_slice(&body).unwrap())
+    }
+
+    async fn raw(
+        &self,
+        method: Method,
+        query: &str,
+        body: Value,
+    ) -> (StatusCode, http::HeaderMap, Vec<u8>) {
         let url = Url::parse(&format!("http://localhost{PATH}{query}")).unwrap();
         let request = Request::builder()
             .method(&method)
             .uri(url.as_str())
             .header(http::header::CONTENT_TYPE, "application/json")
-            .body(RequestBody::buffered(
-                serde_json::to_vec(&body).unwrap().into(),
+            .body(RequestBody::new(
+                http_body_util::Full::new(serde_json::to_vec(&body).unwrap().into()),
                 CancellationToken::new(),
             ))
             .unwrap();
@@ -108,7 +119,7 @@ impl Fixture {
         let RouteBody::Buffered(Some(body)) = reply.body() else {
             panic!("expected a JSON response");
         };
-        (reply.status(), from_slice(body).unwrap())
+        (reply.status(), reply.headers().clone(), body.to_vec())
     }
 
     async fn drain(&self) {
@@ -228,6 +239,133 @@ async fn reports_uncertain_provider_persistence_explicitly_for_s() {
                 assert_eq!(body["retryable"], false);
                 fixture.drain().await;
             }
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn browser_proxy_edits_require_revision_and_survive_restart() {
+    LocalSet::new().run_until(check_browser_proxy_edits()).await;
+}
+
+async fn check_browser_proxy_edits() {
+    let f = Fixture::new().await;
+    let (_, created) = f.request(Method::POST, "", provider("Example")).await;
+    let query = format!("?id={}", created["id"].as_str().unwrap());
+    let (_, snapshot) = f.request(Method::GET, "", Value::Null).await;
+    assert_eq!(snapshot["providers"][0]["proxy"], json!({"mode":"inherit"}));
+    assert!(
+        f.read_profiles().await["apiProviders"][0]
+            .get("proxy")
+            .is_none()
+    );
+    let direct = json!({"mode":"direct"});
+    let invalid = json!({"mode":"custom","httpProxy":"http://secret@proxy.example"});
+    for bad in [
+        json!({"proxy":direct}),
+        json!({"revision":1,"proxy":null}),
+        json!({"revision":1,"proxy":["direct"]}),
+        json!({"revision":1,"proxy":invalid}),
+    ] {
+        let (status, body) = f.request(Method::PUT, &query, bad).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        assert!(body.to_string().contains("proxy"));
+        assert!(!body.to_string().contains("secret"));
+    }
+    let patch = json!({"revision":1,"proxy":direct});
+    let (status, result) = f.request(Method::PUT, &query, patch.clone()).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(result["revision"], 2);
+    assert_eq!(
+        f.request(Method::PUT, &query, patch).await.0,
+        StatusCode::CONFLICT
+    );
+    let (_, snapshot) = f.request(Method::GET, "", Value::Null).await;
+    assert_eq!(snapshot["providers"][0]["proxy"], direct);
+    let reopened = ApiProviderStore::open(f.config.path().to_str().unwrap(), Rc::new(SystemClock))
+        .await
+        .unwrap();
+    assert_eq!(
+        reopened.list().unwrap()[0].proxy,
+        garcon_contract::provider_proxy::ProviderProxyPolicy::Direct
+    );
+    let reset = json!({"revision":2,"proxy":{"mode":"inherit"}});
+    assert_eq!(
+        f.request(Method::PUT, &query, reset).await.0,
+        StatusCode::OK
+    );
+    let mut disk = f.read_profiles().await;
+    assert!(disk["apiProviders"][0].get("proxy").is_none());
+    disk["apiProviders"][0]["proxy"] = Value::Null;
+    tokio::fs::write(
+        f.config.path().join("api-providers.json"),
+        serde_json::to_vec(&disk).unwrap(),
+    )
+    .await
+    .unwrap();
+    assert!(
+        ApiProviderStore::open(f.config.path().to_str().unwrap(), Rc::new(SystemClock))
+            .await
+            .is_err()
+    );
+    f.drain().await;
+}
+
+#[tokio::test]
+async fn cli_cannot_read_editor_profiles() {
+    let f = Fixture::new().await;
+    let url = Url::parse(&format!("http://localhost{PATH}")).unwrap();
+    let request = Request::get(url.as_str())
+        .body(RequestBody::new(
+            http_body_util::Full::new(bytes::Bytes::new()),
+            CancellationToken::new(),
+        ))
+        .unwrap();
+    let response = invoke_raw_route(
+        &f.routes[PATH][&Method::GET],
+        request,
+        url,
+        HttpRouteContext::private_cli(None),
+    )
+    .await
+    .unwrap();
+    assert_eq!(response.status(), StatusCode::FORBIDDEN);
+}
+
+#[tokio::test]
+async fn missing_profile_ids_keep_their_reply_bytes_status_and_headers() {
+    LocalSet::new()
+        .run_until(async {
+            let fixture = Fixture::new().await;
+            let (status, created) = fixture.request(Method::POST, "", provider("Kept")).await;
+            assert_eq!(status, StatusCode::CREATED, "{created}");
+            let before = fixture.read_profiles().await;
+            let update = json!({"label": "Changed", "revision": created["revision"]});
+            for (method, query, body) in [
+                (Method::PUT, "", update.clone()),
+                (Method::PUT, "?id=", update),
+                (Method::DELETE, "?acknowledgeSharedImpact=true", Value::Null),
+                (
+                    Method::DELETE,
+                    "?id=&acknowledgeSharedImpact=true",
+                    Value::Null,
+                ),
+            ] {
+                let (status, headers, reply) = fixture.raw(method.clone(), query, body).await;
+                let reply = String::from_utf8(reply).unwrap();
+                assert_eq!(status, StatusCode::BAD_REQUEST, "{method} {query}: {reply}");
+                assert_eq!(headers.len(), 1, "{headers:?}");
+                assert_eq!(
+                    headers[http::header::CONTENT_TYPE],
+                    "application/json;charset=utf-8"
+                );
+                assert_eq!(
+                    reply,
+                    r#"{"success":false,"error":"id query parameter is required","errorCode":"VALIDATION_FAILED","retryable":false}"#
+                );
+            }
+            assert_eq!(fixture.read_profiles().await, before);
+            fixture.drain().await;
         })
         .await;
 }

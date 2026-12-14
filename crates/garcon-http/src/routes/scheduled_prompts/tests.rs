@@ -166,7 +166,7 @@ async fn rejects_malformed_or_oversized_template_expansion_before_any_schedule_o
         Value::Null,
         json!({"chatId": "bad", "prompt": "text"}),
         json!({"chatId": "1000000000000001", "prompt": " "}),
-        json!({"chatId": "1000000000000001", "prompt": "{{chat_id}}".repeat(2500)}),
+        json!({"chatId": "1000000000000001", "prompt": "{{chat_id}}".repeat(16_001)}),
     ] {
         let (status, result) = call(
             &routes,
@@ -310,6 +310,15 @@ async fn call(
     path: &str,
     body: Option<&Value>,
 ) -> (StatusCode, Value) {
+    json_body(exchange(routes, method, path, body).await)
+}
+
+async fn exchange(
+    routes: &RouteMap<Route>,
+    method: Method,
+    path: &str,
+    body: Option<&Value>,
+) -> Response<RouteBody> {
     let mut builder = Request::builder()
         .method(method.clone())
         .uri(path)
@@ -322,19 +331,20 @@ async fn call(
         None => Bytes::new(),
     };
     let request = builder
-        .body(RequestBody::buffered(bytes, CancellationToken::new()))
+        .body(RequestBody::new(
+            http_body_util::Full::new(bytes),
+            CancellationToken::new(),
+        ))
         .unwrap();
     let url = request_url(&request).unwrap();
-    json_body(
-        crate::http_route::invoke_raw_route(
-            &routes[path][&method],
-            request,
-            url,
-            HttpRouteContext::new(Some(ServerPrincipal::Local), "127.0.0.1:1".parse().unwrap()),
-        )
-        .await
-        .unwrap(),
+    crate::http_route::invoke_raw_route(
+        &routes[path][&method],
+        request,
+        url,
+        HttpRouteContext::new(Some(ServerPrincipal::Local), "127.0.0.1:1".parse().unwrap()),
     )
+    .await
+    .unwrap()
 }
 
 async fn create(f: &Fixture, expected_revision: u64) -> Value {
@@ -477,12 +487,16 @@ async fn refuses_schedule_in_bodies_that_are_not_objects_before_the_scheduler() 
     for body in [Value::Null, json!(["10m"]), json!(7)] {
         let request = Request::post("/api/v1/scheduled-prompts/in")
             .header("content-type", "application/json")
-            .body(RequestBody::buffered(
-                Bytes::from(garcon_js::json::stringify(&body).into_bytes()),
+            .body(RequestBody::new(
+                http_body_util::Full::new(Bytes::from(
+                    garcon_js::json::stringify(&body).into_bytes(),
+                )),
                 CancellationToken::new(),
             ))
             .unwrap();
-        let refused = ScheduledPromptRequest::read(ScheduledPromptRoute::ScheduleIn, request)
+        let url = url::Url::parse("http://localhost/api/v1/scheduled-prompts/in").unwrap();
+        let mut request = RouteRequest::http(request, url);
+        let refused = ScheduledPromptRequest::read(ScheduledPromptRoute::ScheduleIn, &mut request)
             .await
             .err()
             .unwrap();
@@ -630,14 +644,13 @@ fn create_request(routes: &RouteMap<Route>, body: &Value) -> RouteFuture<'static
         .uri("/api/v1/scheduled-prompts")
         .header("host", "localhost")
         .header("content-type", "application/json")
-        .body(RequestBody::buffered(
-            Bytes::from(garcon_js::json::stringify(body).into_bytes()),
+        .body(RequestBody::new(
+            http_body_util::Full::new(Bytes::from(garcon_js::json::stringify(body).into_bytes())),
             CancellationToken::new(),
         ))
         .unwrap();
     let url = request_url(&request).unwrap();
-    let handler = &routes["/api/v1/scheduled-prompts"][&Method::POST].handler;
-    handler.clone()(
+    routes["/api/v1/scheduled-prompts"][&Method::POST].handle(
         request,
         url,
         HttpRouteContext::new(Some(ServerPrincipal::Local), "127.0.0.1:1".parse().unwrap()),
@@ -722,4 +735,29 @@ async fn drain_awaits_an_admitted_write_that_has_not_landed_yet() {
             .unwrap();
         })
         .await;
+}
+
+#[tokio::test]
+async fn oversized_template_expansion_keeps_its_reply_bytes_status_and_headers() {
+    let routes = create_scheduled_prompt_render_routes(Rc::new(ManualClock::default()));
+    let response = exchange(
+        &routes,
+        Method::POST,
+        "/api/v1/scheduled-prompts/render",
+        Some(&json!({"chatId": "1000000000000001", "prompt": "{{chat_id}}".repeat(16_001)})),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+    assert_eq!(response.headers().len(), 1, "{:?}", response.headers());
+    assert_eq!(
+        response.headers()[http::header::CONTENT_TYPE],
+        "application/json;charset=utf-8"
+    );
+    let RouteBody::Buffered(Some(body)) = response.body() else {
+        panic!("the route answers with JSON");
+    };
+    assert_eq!(
+        std::str::from_utf8(body).unwrap(),
+        r#"{"success":false,"error":"Expanded template exceeds 256000 characters","errorCode":"SCHEDULED_PROMPT_VALIDATION_FAILED","retryable":false}"#
+    );
 }

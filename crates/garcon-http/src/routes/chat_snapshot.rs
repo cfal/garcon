@@ -1,9 +1,6 @@
 use std::{error::Error, ops::Deref, rc::Rc};
 
-use garcon_base::{
-    domain_error::{DomainError, transcript_unavailable_message},
-    log::{Logger, create_logger},
-};
+use garcon_base::log::{Logger, create_logger};
 use garcon_chats::{
     chat_list_projector::ChatListProjector,
     chat_message_reader::TranscriptPageReader,
@@ -22,13 +19,15 @@ use garcon_contract::{
 use garcon_execution::{
     control_state::to_client_chat_execution_control_state, types::ChatExecutionQueries,
 };
-use garcon_interface::errors::executor_disconnect::as_agent_call_error;
 use garcon_interface::errors::{AgentIntegrationError, AgentIntegrationErrorCode};
+use garcon_interface::{
+    domain_error::{DomainError, transcript_unavailable_message},
+    errors::executor_disconnect::as_agent_call_error,
+};
 use garcon_js::{Clock, to_iso_string};
 use garcon_ledger::view_reader::TranscriptHistoryUnavailableError;
 use http::{HeaderValue, Method, StatusCode, header::CACHE_CONTROL};
 use tokio_util::sync::CancellationToken;
-use url::Url;
 
 use crate::{
     compose_routes::RouteMap,
@@ -36,6 +35,8 @@ use crate::{
     json_route::json_response,
     route_error::RouteError,
 };
+
+use super::executor_target::QuerySource;
 
 pub struct ChatSnapshotRoutes {
     pub summaries: Rc<ChatListProjector>,
@@ -57,11 +58,11 @@ fn snapshot_routes(
 ) -> RouteMap<Route> {
     let deps = Rc::clone(deps);
     let log_error = Rc::new(log_error);
-    let get = Route::new(Default::default(), move |_, url, _| {
+    let get = Route::shared(Default::default(), move |request, _| {
         let deps = Rc::clone(&deps);
         let log_error = log_error.clone();
         async move {
-            let mut reply = match parse_snapshot_query(&url) {
+            let mut reply = match parse_snapshot_query(&request) {
                 Ok(query) => match deps.snapshot(&query).await {
                     Ok(reply) => Ok(reply),
                     Err(error) => {
@@ -131,9 +132,10 @@ struct SnapshotQuery {
     message_limit: u64,
 }
 
-fn parse_snapshot_query(url: &Url) -> Result<SnapshotQuery, DomainError> {
+fn parse_snapshot_query(query: &impl QuerySource) -> Result<SnapshotQuery, DomainError> {
     let query_value = |name| {
-        url.query_pairs()
+        query
+            .query_pairs()
             .find_map(|(key, value)| (key == name).then_some(value))
     };
     let chat_id = query_value("chatId")
@@ -222,6 +224,7 @@ mod tests {
     };
     use garcon_js::{Number, OptionalNullable};
     use std::cell::RefCell;
+    use url::Url;
 
     struct PageReply(RefCell<Option<Result<TranscriptPage, Box<dyn Error>>>>);
 

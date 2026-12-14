@@ -4,10 +4,10 @@ use async_trait::async_trait;
 use garcon_base::{
     errors::{ErrorInput, error_message},
     event_loop::spawn_started,
-    http_error::json_error,
     json_file_store::{CorruptStateFileError, ReadJsonStateError},
     tracked_tasks::TrackedTasks,
 };
+use garcon_contract::error_codes::ErrorCode;
 use garcon_interface::resources::ExecutorResult;
 use garcon_js::{Number, trim};
 use garcon_stores::{
@@ -25,12 +25,11 @@ use tokio_util::{sync::CancellationToken, task::TaskTracker};
 use super::app_settings::{AppSettingsSnapshot, RemoteSettingsSource};
 use crate::{
     compose_routes::RouteMap,
-    http_route::shutting_down,
     http_route_types::{
         LoggedRouteFailure, Route, RouteMetadata, RouteResponse, RouteResult, own_detached_route,
     },
     json_route::{json_response, read_json_body},
-    route_error::RouteError,
+    route_error::{RouteError, shutting_down},
 };
 
 const TELEGRAM_LINK_POLL_SECONDS: f64 = 20.0;
@@ -186,25 +185,23 @@ async fn handle(
 
 async fn test(services: &TelegramRouteServices) -> ExecutorResult<RouteResponse> {
     if !services.delivery.is_configured() {
-        return Ok(json_error(
-            "Telegram bot token is not configured",
+        return RouteError::envelope(
             StatusCode::BAD_REQUEST,
-            None,
-            None,
-            None,
+            ErrorCode::VALIDATION_FAILED.as_str(),
+            "Telegram bot token is not configured",
+            false,
         )
-        .map(Some));
+        .into_response();
     }
     let chat_id = services.telegram.recipient_chat_id();
     if chat_id.is_empty() {
-        return Ok(json_error(
-            "Telegram recipient is not linked",
+        return RouteError::envelope(
             StatusCode::BAD_REQUEST,
-            None,
-            None,
-            None,
+            ErrorCode::VALIDATION_FAILED.as_str(),
+            "Telegram recipient is not linked",
+            false,
         )
-        .map(Some));
+        .into_response();
     }
     if !services
         .delivery
@@ -214,14 +211,13 @@ async fn test(services: &TelegramRouteServices) -> ExecutorResult<RouteResponse>
         )
         .await
     {
-        return Ok(json_error(
-            "Telegram delivery failed. Check your bot token and linked recipient.",
+        return RouteError::envelope(
             StatusCode::BAD_GATEWAY,
-            Some("telegram_delivery_failed"),
-            Some(false),
-            None,
+            "telegram_delivery_failed",
+            "Telegram delivery failed. Check your bot token and linked recipient.",
+            false,
         )
-        .map(Some));
+        .into_response();
     }
     Ok(json_response(
         StatusCode::OK,
@@ -230,25 +226,24 @@ async fn test(services: &TelegramRouteServices) -> ExecutorResult<RouteResponse>
 }
 
 fn token_test_failed(error: &(dyn std::error::Error + 'static)) -> RouteResult {
-    Ok(json_error(
-        "Telegram token test failed",
+    RouteError::envelope_with_details(
         StatusCode::BAD_REQUEST,
-        Some("telegram_token_test_failed"),
-        Some(false),
-        Some(error.to_string()),
+        "telegram_token_test_failed",
+        "Telegram token test failed",
+        false,
+        error.to_string(),
     )
-    .map(Some))
+    .into_response()
 }
 
-fn link_changed_response() -> RouteResponse {
-    json_error(
-        "Telegram link expired or changed. Start a new link.",
+fn link_changed_response() -> RouteResult {
+    RouteError::envelope(
         StatusCode::CONFLICT,
-        Some("telegram_link_changed"),
-        Some(false),
-        None,
+        "telegram_link_changed",
+        "Telegram link expired or changed. Start a new link.",
+        false,
     )
-    .map(Some)
+    .into_response()
 }
 
 fn bot_token(body: &Map<String, Value>) -> &str {
@@ -319,14 +314,13 @@ async fn put_token(
 ) -> ExecutorResult<RouteResponse> {
     let bot_token = bot_token(body);
     if bot_token.is_empty() {
-        return Ok(json_error(
-            "botToken is required",
+        return RouteError::envelope(
             StatusCode::BAD_REQUEST,
-            Some("telegram_bot_token_required"),
-            Some(false),
-            None,
+            "telegram_bot_token_required",
+            "botToken is required",
+            false,
         )
-        .map(Some));
+        .into_response();
     }
     let identity = match services.delivery.bot_identity(Some(bot_token)).await {
         Ok(identity) => identity,
@@ -380,7 +374,7 @@ async fn resolve(
     context: &crate::http_route_types::HttpRouteContext,
 ) -> ExecutorResult<RouteResponse> {
     let Some(pending) = services.telegram.pending_recipient_link() else {
-        return Ok(link_changed_response());
+        return link_changed_response();
     };
     let result = services
         .delivery
@@ -408,7 +402,7 @@ async fn link_result(
         .apply_recipient_link_result(expected, result)
         .await?
     {
-        return Ok(link_changed_response());
+        return link_changed_response();
     }
     let snapshot = services.remote_settings.remote_settings_snapshot().await?;
     let (success, error) = if unresolved {

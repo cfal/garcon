@@ -1,6 +1,5 @@
 use garcon_js::date_parse::date_parse;
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
 
 use crate::chat_id::{CHAT_ID_LENGTH, chat_id_created_at};
 
@@ -13,14 +12,6 @@ pub enum ChatOrderSortKey {
 
 pub const CHAT_ORDER_SORT_KEYS: &[ChatOrderSortKey] =
     &[ChatOrderSortKey::Created, ChatOrderSortKey::Activity];
-
-pub fn is_chat_order_sort_key(value: &Value) -> Option<ChatOrderSortKey> {
-    match value.as_str()? {
-        "created" => Some(ChatOrderSortKey::Created),
-        "activity" => Some(ChatOrderSortKey::Activity),
-        _ => None,
-    }
-}
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -91,16 +82,12 @@ mod tests {
 
     #[test]
     fn recognizes_supported_sort_keys() {
-        assert_eq!(
-            is_chat_order_sort_key(&json!("created")),
-            Some(ChatOrderSortKey::Created)
-        );
-        assert_eq!(
-            is_chat_order_sort_key(&json!("activity")),
-            Some(ChatOrderSortKey::Activity)
-        );
-        assert_eq!(is_chat_order_sort_key(&json!("oldest")), None);
-        assert_eq!(is_chat_order_sort_key(&Value::Null), None);
+        let read =
+            |value: &serde_json::Value| crate::strict_json::decode::<ChatOrderSortKey>(value).ok();
+        assert_eq!(read(&json!("created")), Some(ChatOrderSortKey::Created));
+        assert_eq!(read(&json!("activity")), Some(ChatOrderSortKey::Activity));
+        assert_eq!(read(&json!("oldest")), None);
+        assert_eq!(read(&json!(null)), None);
     }
 
     #[test]

@@ -1,10 +1,15 @@
 use super::*;
+use crate::listener::panic_child;
 use garcon_base::reference_retention::ReferenceLease;
 use garcon_contract::agents::AgentId;
 use garcon_contract::api_providers::ApiProtocol;
+use garcon_interface::errors::{
+    AgentDeliveryOutcome, executor_disconnect::ExecutorSessionLostError,
+};
 use garcon_stores::api_providers::{
     endpoint_resolver::ModelSelectionInput, service::ApiProviderService,
 };
+use http::{HeaderMap, header::CONTENT_TYPE};
 
 const REPO: &str = "11111111-1111-4111-8111-111111111111";
 const GENERATOR: &str = "22222222-2222-4222-8222-222222222222";
@@ -42,6 +47,7 @@ enum Call {
 
 struct Execution {
     unavailable: bool,
+    effort_failure: Option<fn() -> Box<dyn Error>>,
     calls: RefCell<Vec<Call>>,
     endpoint_resolver: Option<ApiProviderEndpointResolver>,
     diff: &'static str,
@@ -58,6 +64,9 @@ impl CommitGeneration for Execution {
         self.calls
             .borrow_mut()
             .push(Call::Effort(executor.into(), agent.into()));
+        if let Some(failure) = self.effort_failure {
+            return Err(failure());
+        }
         if self.unavailable {
             return Err(DomainError::new(
                 ErrorCode::EXECUTOR_UNAVAILABLE,
@@ -130,6 +139,7 @@ impl CommitGeneration for Execution {
 struct ModelReply {
     diff: &'static str,
     answer: ExecutionOperationResult<String>,
+    effort_failure: Option<fn() -> Box<dyn Error>>,
 }
 
 impl Default for ModelReply {
@@ -137,6 +147,7 @@ impl Default for ModelReply {
         Self {
             diff: "+synthetic",
             answer: Ok("feat: generated".into()),
+            effort_failure: None,
         }
     }
 }
@@ -147,11 +158,23 @@ async fn post(saved: Value, submitted: Value, unavailable: bool) -> (StatusCode,
 
 async fn post_with_reply(
     saved: Value,
-    mut submitted: Value,
+    submitted: Value,
     unavailable: bool,
     protocol: Option<ApiProtocol>,
     reply: ModelReply,
 ) -> (StatusCode, Value, Vec<Call>) {
+    let (status, _, body, calls) =
+        post_raw_with_reply(saved, submitted, unavailable, protocol, reply).await;
+    (status, garcon_js::json::from_slice(&body).unwrap(), calls)
+}
+
+async fn post_raw_with_reply(
+    saved: Value,
+    mut submitted: Value,
+    unavailable: bool,
+    protocol: Option<ApiProtocol>,
+    reply: ModelReply,
+) -> (StatusCode, HeaderMap, Vec<u8>, Vec<Call>) {
     LocalSet::new()
         .run_until(async {
             let root = tempfile::tempdir().unwrap();
@@ -187,6 +210,7 @@ async fn post_with_reply(
             };
             let execution = Rc::new(Execution {
                 unavailable,
+                effort_failure: reply.effort_failure,
                 calls: RefCell::default(),
                 endpoint_resolver,
                 diff: reply.diff,
@@ -199,12 +223,13 @@ async fn post_with_reply(
                 .as_object_mut()
                 .unwrap()
                 .extend(submitted.as_object().unwrap().clone());
-            let response = post_route(&route, COMMIT, input, CancellationToken::new()).await;
+            let (status, headers, body) =
+                post_raw(&route, COMMIT, input, CancellationToken::new()).await;
             if let Some((profiles, assignments)) = stores {
                 profiles.drain().await;
                 assignments.drain().await;
             }
-            (response.0, response.1, execution.calls.take())
+            (status, headers, body, execution.calls.take())
         })
         .await
 }
@@ -503,4 +528,130 @@ async fn rejects_an_unsupported_explicit_effort_for_the_selected_agent() {
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
     assert_eq!(body["errorCode"], "VALIDATION_FAILED");
     assert_eq!(calls, [Call::Effort("local".into(), "amp".into())]);
+}
+
+const EFFORT_FAILURE: &str = "synthetic effort lookup failure";
+
+fn effort_failure() -> Box<dyn Error> {
+    EFFORT_FAILURE.into()
+}
+
+fn lost_generation(outcome: AgentDeliveryOutcome) -> ExecutionOperationResult<String> {
+    Err(ExecutorSessionLostError::new(outcome, "synthetic session lost during generation").into())
+}
+
+struct CommitFailure {
+    reply: ModelReply,
+    targets: &'static [&'static str],
+    status: StatusCode,
+    body: &'static str,
+}
+
+fn commit_failures() -> Vec<CommitFailure> {
+    vec![
+        CommitFailure {
+            reply: ModelReply {
+                diff: "",
+                ..Default::default()
+            },
+            targets: &[GENERATOR, REPO],
+            status: StatusCode::BAD_REQUEST,
+            body: r#"{"success":false,"error":"No staged changes found for selected files.","errorCode":"commit_message_no_staged_files","retryable":false}"#,
+        },
+        CommitFailure {
+            reply: ModelReply {
+                answer: Ok("  ".into()),
+                ..Default::default()
+            },
+            targets: &[GENERATOR, REPO, GENERATOR],
+            status: StatusCode::BAD_GATEWAY,
+            body: r#"{"success":false,"error":"Provider returned an empty commit message response.","errorCode":"commit_message_empty_response","retryable":true}"#,
+        },
+        CommitFailure {
+            reply: ModelReply {
+                answer: lost_generation(AgentDeliveryOutcome::Unknown),
+                ..Default::default()
+            },
+            targets: &[GENERATOR, REPO, GENERATOR],
+            status: StatusCode::INTERNAL_SERVER_ERROR,
+            body: r#"{"success":false,"error":"Failed to generate commit message.","errorCode":"commit_message_generation_failed","retryable":true}"#,
+        },
+        CommitFailure {
+            reply: ModelReply {
+                answer: lost_generation(AgentDeliveryOutcome::NotDispatched),
+                ..Default::default()
+            },
+            targets: &[GENERATOR, REPO, GENERATOR],
+            status: StatusCode::SERVICE_UNAVAILABLE,
+            body: r#"{"success":false,"error":"Failed to generate commit message.","errorCode":"commit_message_agent_unavailable","retryable":true}"#,
+        },
+        CommitFailure {
+            reply: ModelReply {
+                effort_failure: Some(effort_failure),
+                ..Default::default()
+            },
+            targets: &[GENERATOR],
+            status: StatusCode::INTERNAL_SERVER_ERROR,
+            body: r#"{"success":false,"error":"Internal server error","errorCode":"INTERNAL_ERROR","retryable":true}"#,
+        },
+    ]
+}
+
+fn targets(calls: &[Call]) -> Vec<&str> {
+    calls
+        .iter()
+        .map(|call| match call {
+            Call::Effort(executor, _) | Call::Git(executor, _) => executor.as_str(),
+            Call::Query(query) => query["executor"].as_str().unwrap_or_default(),
+        })
+        .collect()
+}
+
+async fn commit_failure_reply(reply: ModelReply) -> (StatusCode, HeaderMap, Vec<u8>, Vec<Call>) {
+    post_raw_with_reply(
+        json!({}),
+        json!({"executorId": REPO, "generationExecutorId": GENERATOR, "agentId": "codex", "model": "synthetic"}),
+        false,
+        None,
+        reply,
+    )
+    .await
+}
+
+#[tokio::test]
+async fn commit_failures_keep_their_reply_bytes_status_headers_and_executors() {
+    for case in commit_failures() {
+        let (status, headers, body, calls) = commit_failure_reply(case.reply).await;
+        let body = String::from_utf8(body).unwrap();
+        assert_eq!(targets(&calls), case.targets, "{body}");
+        assert_eq!(status, case.status, "{body}");
+        assert_eq!(headers.len(), 1, "{headers:?}");
+        assert_eq!(headers[CONTENT_TYPE], "application/json;charset=utf-8");
+        assert_eq!(body, case.body);
+    }
+}
+
+#[test]
+fn commit_failures_report_only_the_unexpected_one() {
+    if let Some(stderr) = panic_child::stderr_of(
+        "routes::git::generation::tests::commit_settings::commit_failures_report_only_the_unexpected_one",
+    ) {
+        let expected = format!("[http:error] Unhandled route error: {EFFORT_FAILURE}");
+        assert_eq!(stderr.matches(&expected).count(), 1, "{stderr}");
+        assert_eq!(
+            stderr.matches("Unhandled route error").count(),
+            1,
+            "{stderr}"
+        );
+        return;
+    }
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap()
+        .block_on(async {
+            for case in commit_failures() {
+                commit_failure_reply(case.reply).await;
+            }
+        });
 }

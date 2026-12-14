@@ -22,8 +22,8 @@ use garcon_interface::{
 use serde_json::Value;
 
 use crate::{
-    antigravity_acp_event_converter::split_executor_error,
-    antigravity_acp_policy::{apply_mode, apply_model_selection},
+    acp_event_converter::split_executor_error,
+    acp_policy::{apply_mode, apply_model_selection},
     config::{AntigravityConfig, child_environment, integration_error},
 };
 
@@ -51,6 +51,12 @@ pub async fn run_antigravity_single_query(
             let query = AcpSingleQueryOptions {
                 spawn: AcpSpawnSpec {
                     command: config.binary_async().await?,
+                    proxy: garcon_agents_acp::single_query::single_query_proxy(
+                        config.proxy.as_ref(),
+                        signal.token(),
+                        config.shutdown.as_ref(),
+                    )
+                    .await?,
                     args: vec!["acp".into()],
                     cwd: options.project_path,
                     env: child_environment(config, &Default::default())?,

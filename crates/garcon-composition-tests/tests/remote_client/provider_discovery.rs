@@ -18,6 +18,7 @@ async fn endpoint_discovery_runs_on_the_worker_and_does_not_run_again_after_disp
         let port = listener.local_addr().unwrap().port();
         let mut requests = fixture.from_controller.observe("request", "apiProviders.discoverModels");
         let request = ApiProviderDiscoveryRequest {
+            proxy: Default::default(),
             protocol: ApiProtocol::OpenAiCompatible, base_url: format!("http://127.0.0.1:{port}/v1"),
             api_key: Some("synthetic-credential".into()), model_discovery: ModelDiscoveryKind::OpenAiModels,
         };

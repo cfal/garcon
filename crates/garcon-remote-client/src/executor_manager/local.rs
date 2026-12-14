@@ -15,7 +15,7 @@ use crate::executor_manager_ports::{CreateRemoteExecutor, ManagedRemoteExecutor}
 use super::{
     ExecutorManager, ExecutorManagerOptions, Integrations, describe_runtime,
     remote::{
-        cli_access_denied, credential_denied, record_error, resolve_credential_call, shared_domain,
+        cli_access_denied, credential_denied, record_error, resolve_provider_call, shared_domain,
     },
 };
 use crate::operation_result::ExecutionOperationResult;
@@ -260,15 +260,13 @@ fn bind_local_reverse_requests(rpc: &Rc<ExecutorRpc>, owner: &Weak<ExecutorManag
                     .filter(|manager| !manager.disposed.get())
                     .ok_or_else(credential_denied)?;
                 let primary = manager.local.link().and_then(|link| link.current());
-                if call.method != RpcMethod::CredentialsResolve
-                    || !rpc.is_some_and(|rpc| {
-                        primary.is_some_and(|primary| Rc::ptr_eq(&primary, &rpc.transport))
-                    })
-                {
+                if !rpc.is_some_and(|rpc| {
+                    primary.is_some_and(|primary| Rc::ptr_eq(&primary, &rpc.transport))
+                }) {
                     return Err(credential_denied());
                 }
                 let integrations = manager.local.integrations.borrow().clone();
-                resolve_credential_call(&manager, LOCAL_EXECUTOR_ID, integrations, &call, signal)
+                resolve_provider_call(&manager, LOCAL_EXECUTOR_ID, integrations, &call, signal)
                     .await
             })
         },

@@ -1033,8 +1033,9 @@ async fn publishes_unavailable_project_queue_warnings_as_operational_notices() {
                 let registry = fixture.controller.chats().registry();
                 let path = registry.get_chat(CHAT).unwrap().project_path;
                 let reason = ProjectUnavailableReason::NotFound;
-                let error =
-                    garcon_base::domain_error::DomainError::new_project_unavailable(&path, reason);
+                let error = garcon_interface::domain_error::DomainError::new_project_unavailable(
+                    &path, reason,
+                );
                 let guard = fixture
                     .execution()
                     .reserve_direct_turn(

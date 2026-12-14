@@ -277,6 +277,22 @@ async fn compares_commit_history_and_snapshots_for_renames_type_changes_gitlinks
 
 #[tokio::test]
 async fn compares_real_file_history_blame_and_graph_with_the_original_runtime() {
+    const CHILD: &str = "GARCON_GIT_GRAPH_CLOCK_CHILD";
+    if std::env::var_os(CHILD).is_none() {
+        let now_ms = garcon_js::date_parse::date_parse("2026-12-03T12:00:00Z").unwrap();
+        let mut child = tokio::process::Command::new(std::env::current_exe().unwrap());
+        child
+            .args([
+                "--exact",
+                "git::read_tests::compares_real_file_history_blame_and_graph_with_the_original_runtime",
+                "--nocapture",
+            ])
+            .env(CHILD, "1")
+            .env("LC_ALL", "C")
+            .env("GIT_TEST_DATE_NOW", (now_ms / 1000).to_string());
+        garcon_cases::child_test::run_passing_child_test(child).await;
+        return;
+    }
     LocalSet::new()
         .run_until(async {
             let repo = GitFixture::with_commit().await;
@@ -304,9 +320,8 @@ async fn compares_real_file_history_blame_and_graph_with_the_original_runtime() 
                 include_str!("../../tests/fixtures/git-file-history.json"),
                 project,
             );
-            let date = repo.run(&["log", "-1", "--format=%ar"]).await;
             for commit in original[2]["commits"].as_array_mut().unwrap() {
-                commit["date"] = json!(date.trim_end());
+                commit["date"] = json!("11 months ago");
             }
             let history = get_file_history(&history, None).await.unwrap();
             assert_eq!(history.commits.len(), 2);

@@ -7,7 +7,7 @@ use std::{
 
 use async_trait::async_trait;
 use garcon_base::{
-    domain_error::DomainError, event_loop::microtask_hop, keyed_lock::LockAborted, log::Logger,
+    event_loop::microtask_hop, keyed_lock::LockAborted, log::Logger,
     panic_containment::spawn_started_contained,
 };
 use garcon_chats::{
@@ -20,9 +20,10 @@ use garcon_chats::{
 };
 use garcon_contract::{
     error_codes::ErrorCode, executors::effective_executor_id,
-    transcript_notice_details::TranscriptNoticeDetail,
+    transcript_notice_details::TranscriptNoticeDetail, trimmed_string::NonEmptyTrimmedString,
 };
 use garcon_interface::{
+    domain_error::DomainError,
     execution_v5::{
         AgentExecutionContextV5, AgentExecutionHandle, AgentResumeRequestV5, AgentStartRequestV5,
     },
@@ -286,7 +287,11 @@ impl RegisteredTurnRunner {
             Self::assert_admission(&options)?;
             let exists = if integration.literal_execution.is_some() { self.options.chats.has_chat(chat) } else {
                 self.options.chats.update_chat(chat, ChatRegistryPatch {
-                    model: Some(selection.model), api_provider_id: Some(selection.api_provider_id), model_endpoint_id: Some(selection.endpoint_id), model_protocol: Some(selection.protocol), ..Default::default()
+                    model: Some(selection.model),
+                    api_provider_id: Some(selection.api_provider_id.and_then(NonEmptyTrimmedString::new)),
+                    model_endpoint_id: Some(selection.endpoint_id.and_then(NonEmptyTrimmedString::new)),
+                    model_protocol: Some(selection.protocol),
+                    ..Default::default()
                 })?.is_some()
             };
             if !exists { return Err(format!("Session not initialized: {chat}. Call /api/chats/start first.").into()); }

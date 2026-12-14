@@ -1,7 +1,7 @@
 use std::rc::Rc;
 
 use futures::future::LocalBoxFuture;
-use garcon_base::{domain_error::DomainError, keyed_lock::LockAborted};
+use garcon_base::keyed_lock::LockAborted;
 use garcon_chats::{
     agent_ownership_journal_format::ResolvedAgentHandoffTarget,
     registry_contracts::ChatRegistryEntry,
@@ -13,9 +13,10 @@ use garcon_contract::{
     execution_defaults::{is_permission_mode_supported, is_thinking_mode_supported},
     executors::effective_executor_id,
     project_resolution::ProjectResolution,
+    trimmed_string::NonEmptyTrimmedString,
 };
 use garcon_interface::{
-    execution::AgentSessionConfiguration, integration::AgentIntegration,
+    domain_error::DomainError, execution::AgentSessionConfiguration, integration::AgentIntegration,
     resources::ExecutorCallOptions,
 };
 use garcon_js::OptionalNullable;
@@ -254,8 +255,8 @@ impl AgentHandoffTargetResolver {
                 project_path: requested.project_path.clone(),
                 agent_id: requested.agent_id.clone(),
                 model: requested.model.clone(),
-                api_provider_id: requested.api_provider_id.as_option().cloned(),
-                model_endpoint_id: requested.model_endpoint_id.as_option().cloned(),
+                api_provider_id: input.chat.api_provider_id.clone(),
+                model_endpoint_id: input.chat.model_endpoint_id.clone(),
                 model_protocol: requested.model_protocol.as_option().copied(),
                 permission_mode,
                 thinking_mode,
@@ -267,8 +268,10 @@ impl AgentHandoffTargetResolver {
             project_path: Some(project_path),
             agent_id: requested.agent_id.clone(),
             model: selection.model,
-            api_provider_id: selection.api_provider_id,
-            model_endpoint_id: selection.endpoint_id,
+            api_provider_id: selection
+                .api_provider_id
+                .and_then(NonEmptyTrimmedString::new),
+            model_endpoint_id: selection.endpoint_id.and_then(NonEmptyTrimmedString::new),
             model_protocol: selection.protocol,
             permission_mode,
             thinking_mode,

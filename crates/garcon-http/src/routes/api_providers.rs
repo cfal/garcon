@@ -1,18 +1,14 @@
 use std::{error::Error, rc::Rc};
 
-use garcon_base::{
-    domain_error::DomainError,
-    http_error::json_error,
-    json_file_store::{CorruptStateFileError, ReadJsonStateError},
-};
+use garcon_base::json_file_store::{CorruptStateFileError, ReadJsonStateError};
 use garcon_contract::{
     api_providers::is_api_provider_id, error_codes::ErrorCode, executors::effective_executor_id,
 };
+use garcon_interface::domain_error::DomainError;
 use garcon_stores::api_providers::{renamed_write, service::ApiProviderService};
 use http::{Method, StatusCode};
 use serde::Serialize;
 use serde_json::Value;
-use url::Url;
 
 use crate::{
     compose_routes::RouteMap,
@@ -21,7 +17,7 @@ use crate::{
     route_error::RouteError,
 };
 
-use super::executor_target::{query_value, requested_executor};
+use super::executor_target::{QuerySource, query_value, requested_executor};
 
 #[derive(Clone, Copy)]
 enum ProfileMutation {
@@ -51,14 +47,13 @@ pub fn create_api_provider_routes(
                     },
                     ProfileMutation::Update => {
                         let Some(id) = query_value(&url, "id").filter(|id| !id.is_empty()) else {
-                            return Ok(json_error(
-                                "id query parameter is required",
+                            return RouteError::envelope(
                                 StatusCode::BAD_REQUEST,
-                                None,
-                                None,
-                                None,
+                                ErrorCode::VALIDATION_FAILED.as_str(),
+                                "id query parameter is required",
+                                false,
                             )
-                            .map(Some));
+                            .into_response();
                         };
                         respond(service.update(id.into_owned(), body).await, StatusCode::OK)
                     }
@@ -69,17 +64,17 @@ pub fn create_api_provider_routes(
     };
     let assignment = |assign| {
         let service = service.clone();
-        Route::new(RouteMetadata::default(), move |_, url, context| {
+        Route::shared(RouteMetadata::default(), move |request, context| {
             let service = service.clone();
             async move {
                 let result = async {
-                    let Some(Value::String(id)) = query_value(&url, "apiProviderId")
+                    let Some(Value::String(id)) = query_value(&request, "apiProviderId")
                         .map(|id| Value::String(id.into_owned()))
                         .filter(is_api_provider_id)
                     else {
                         return Err(DomainError::new_validation("Invalid provider ID").into());
                     };
-                    let executor = target(&url)?;
+                    let executor = target(&request)?;
                     let assert_current: garcon_stores::api_providers::assignments::AssertAssignmentCurrent =
                         Box::new(move || Ok(context.assert_current()?));
                     if assign {
@@ -94,9 +89,27 @@ pub fn create_api_provider_routes(
         })
         .workspace_mutation()
     };
-    let management = Route::new(RouteMetadata::default(), {
+    let editor = Route::shared(RouteMetadata::default(), {
         let service = service.clone();
-        move |_, _, _| {
+        move |_, context| {
+            let service = service.clone();
+            async move {
+                if context.is_cli() {
+                    return RouteError::envelope(
+                        StatusCode::FORBIDDEN,
+                        ErrorCode::VALIDATION_FAILED.as_str(),
+                        "Provider settings require browser access",
+                        false,
+                    )
+                    .into_response();
+                }
+                respond(service.editor_snapshot(), StatusCode::OK)
+            }
+        }
+    });
+    let management = Route::shared(RouteMetadata::default(), {
+        let service = service.clone();
+        move |_, _| {
             let service = service.clone();
             async move { respond(service.management(), StatusCode::OK) }
         }
@@ -105,7 +118,7 @@ pub fn create_api_provider_routes(
         (
             "/api/v1/api-providers".into(),
             [
-                (Method::GET, management.clone()),
+                (Method::GET, editor),
                 (Method::POST, profiles(ProfileMutation::Create)),
                 (Method::PUT, profiles(ProfileMutation::Update)),
                 (
@@ -127,8 +140,10 @@ pub fn create_api_provider_routes(
     ])
 }
 
-fn target(url: &Url) -> Result<String, DomainError> {
-    Ok(effective_executor_id(requested_executor(url)?.as_deref()))
+fn target(source: &impl QuerySource) -> Result<String, DomainError> {
+    Ok(effective_executor_id(
+        requested_executor(source)?.as_deref(),
+    ))
 }
 
 fn delete_profile(
@@ -148,10 +163,13 @@ fn delete_profile(
         );
         async move {
             let Some(id) = query_value(&url, "id").filter(|id| !id.is_empty()) else {
-                return Ok(
-                    json_error("id query parameter is required", StatusCode::BAD_REQUEST, None, None, None)
-                        .map(Some),
-                );
+                return RouteError::envelope(
+                    StatusCode::BAD_REQUEST,
+                    ErrorCode::VALIDATION_FAILED.as_str(),
+                    "id query parameter is required",
+                    false,
+                )
+                .into_response();
             };
             if query_value(&url, "acknowledgeSharedImpact").as_deref() != Some("true") {
                 return provider_storage_error(Box::new(DomainError::new_validation(

@@ -377,12 +377,10 @@ async fn oversized_stdout_drains_accepted_frames_then_fails_and_reaps() {
             None,
         );
         session.activate(turn.clone());
-        let mut child = ProcessGroupChild::spawn(
-            Command::new("cat")
+        let mut command = Command::new("cat"); command
                 .stdin(Stdio::piped())
                 .stdout(Stdio::null())
-                .kill_on_drop(true),
-        )
+                .kill_on_drop(true); let mut child = ProcessGroupChild::spawn(command).await
         .unwrap();
         let _keep_child_alive = child.take_stdin().unwrap();
         let child = Rc::new(CommandChild::supervise(child, None));

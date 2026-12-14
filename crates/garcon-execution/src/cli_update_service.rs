@@ -1,17 +1,17 @@
 use std::rc::Rc;
 
 use futures::future::join_all;
-use garcon_base::{
-    domain_error::DomainError,
-    log::{Logger, create_logger},
-};
+use garcon_base::log::{Logger, create_logger};
 use garcon_contract::{
     agent_cli_update::{
         AGENT_CLI_UPDATE_MESSAGE_MAX_CHARS, AgentCliUpdateStatus, AgentCliUpdatesResponse,
     },
     error_codes::ErrorCode,
 };
-use garcon_interface::cli_updates::{AgentCliUpdateStatusRequest, AgentCliUpdates};
+use garcon_interface::{
+    cli_updates::{AgentCliUpdateStatusRequest, AgentCliUpdates},
+    domain_error::DomainError,
+};
 use indexmap::IndexMap;
 use tokio::task::spawn_local;
 use tokio_util::sync::CancellationToken;

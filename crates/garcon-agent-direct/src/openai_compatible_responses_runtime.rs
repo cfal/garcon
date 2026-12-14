@@ -2,6 +2,7 @@ use std::time::Duration;
 
 use garcon_contract::agent_execution::AgentAttachment;
 use garcon_contract::chat_modes::ThinkingMode;
+use garcon_contract::provider_proxy::ProviderProxyPolicy;
 use garcon_interface::resources::ExecutorResult;
 use garcon_outbound::provider_http::{ProviderHttpEndpoint, post_json, until_done};
 use serde::Serialize;
@@ -111,9 +112,14 @@ pub fn extract_open_ai_responses_text_content(content: &ResponsesInputContent) -
 }
 
 impl OpenAiCompatibleResponsesProtocol {
-    async fn request(&self, request: &ResponsesRequest<'_>) -> ExecutorResult<ResponsesCompletion> {
+    async fn request(
+        &self,
+        proxy: &ProviderProxyPolicy,
+        request: &ResponsesRequest<'_>,
+    ) -> ExecutorResult<ResponsesCompletion> {
         let endpoint = &self.endpoint;
         let response = post_json(
+            proxy,
             &format!("{}/responses", endpoint.base_url),
             headers(endpoint.credential.as_deref())?,
             request,
@@ -156,13 +162,16 @@ impl OpenAiCompatibleResponsesProtocol {
             store: true,
             reasoning: reasoning(session.thinking_mode),
         };
-        let completion = match self.request(&request).await {
+        let completion = match self.request(&session.proxy, &request).await {
             Err(error) if previous.is_some() && is_unresolved_checkpoint(error.as_ref()) => {
-                self.request(&ResponsesRequest {
-                    input: &session.messages,
-                    previous_response_id: Some(None),
-                    ..request
-                })
+                self.request(
+                    &session.proxy,
+                    &ResponsesRequest {
+                        input: &session.messages,
+                        previous_response_id: Some(None),
+                        ..request
+                    },
+                )
                 .await?
             }
             result => result?,
@@ -209,7 +218,7 @@ pub async fn run_open_ai_responses_single_query(
         reasoning: reasoning(options.thinking_mode),
     };
     Ok(
-        until_single_query_done(&options, protocol.request(&request))
+        until_single_query_done(&options, protocol.request(&options.proxy, &request))
             .await?
             .text,
     )

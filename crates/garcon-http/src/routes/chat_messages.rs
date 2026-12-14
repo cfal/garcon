@@ -1,9 +1,6 @@
 use std::rc::Rc;
 
-use garcon_base::{
-    domain_error::DomainError,
-    log::{Logger, create_logger},
-};
+use garcon_base::log::{Logger, create_logger};
 use garcon_chats::{
     chat_message_reader::{CaptureResendRead, TranscriptPageReader},
     chat_processing_activity::ChatProcessingActivity,
@@ -16,11 +13,11 @@ use garcon_contract::{
     },
     error_codes::ErrorCode,
 };
+use garcon_interface::domain_error::DomainError;
 use garcon_js::{is_safe_integer, trim};
 use http::{Method, StatusCode};
 use serde::Serialize;
 use tokio_util::sync::CancellationToken;
-use url::Url;
 
 use crate::{
     compose_routes::RouteMap,
@@ -29,6 +26,7 @@ use crate::{
     route_error::RouteError,
 };
 
+use super::executor_target::QuerySource;
 use super::transcript_history_error::{
     stale_transcript_view, transcript_history_error_with_logger,
 };
@@ -48,10 +46,10 @@ pub fn create_chat_messages_routes(deps: &Rc<ChatMessagesRoutes>) -> RouteMap<Ro
 
 fn chat_messages_routes(deps: &Rc<ChatMessagesRoutes>, logger: Rc<dyn Logger>) -> RouteMap<Route> {
     let deps = Rc::clone(deps);
-    let get = Route::new(Default::default(), move |request, url, _| {
+    let get = Route::shared(Default::default(), move |request, _| {
         let deps = Rc::clone(&deps);
         let logger = logger.clone();
-        async move { get_messages(&deps, &url, request.body().cancellation(), &*logger).await }
+        async move { get_messages(&deps, &request, request.cancellation(), &*logger).await }
     })
     .workspace_mutation();
     RouteMap::from([("/api/v1/chats/messages".into(), [(Method::GET, get)].into())])
@@ -59,11 +57,11 @@ fn chat_messages_routes(deps: &Rc<ChatMessagesRoutes>, logger: Rc<dyn Logger>) -
 
 async fn get_messages(
     deps: &ChatMessagesRoutes,
-    url: &Url,
+    query: &impl QuerySource,
     signal: &CancellationToken,
     logger: &dyn Logger,
 ) -> RouteResult {
-    let Some(chat_id) = url
+    let Some(chat_id) = query
         .query_pairs()
         .find_map(|(key, id)| (key == "chatId").then_some(id))
         .filter(|id| !id.is_empty())
@@ -82,7 +80,7 @@ async fn get_messages(
         ))
         .into_response();
     }
-    let args = match raw_messages_query(url) {
+    let args = match raw_messages_query(query) {
         Ok(args) => args,
         Err(error) => return route_failure(error).into_response(),
     };
@@ -154,9 +152,10 @@ struct RawMessagesQuery {
     purpose: Option<TranscriptReadPurpose>,
 }
 
-fn raw_messages_query(url: &Url) -> Result<RawMessagesQuery, DomainError> {
+fn raw_messages_query(query: &impl QuerySource) -> Result<RawMessagesQuery, DomainError> {
     let query_value = |name| {
-        url.query_pairs()
+        query
+            .query_pairs()
             .find_map(|(key, value)| (key == name).then_some(value))
     };
     let positive_integer = |name, message| {
@@ -228,6 +227,7 @@ mod tests {
     mod http_boundary;
 
     use super::*;
+    use url::Url;
 
     fn query(text: &str) -> Result<RawMessagesQuery, DomainError> {
         raw_messages_query(

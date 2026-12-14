@@ -33,6 +33,7 @@ use crate::{
     http_route::invoke_raw_route,
     http_route_types::{HttpRouteContext, RouteBody},
     listener::RequestBody,
+    test_bodies::FailingBody,
 };
 
 const COMMIT: &str = "/api/v1/git/generate-commit-message";
@@ -50,7 +51,10 @@ pub(super) async fn failed_body_read_for_test() -> Box<dyn Error> {
             &f.routes[path][&Method::POST],
             Request::post(url.as_str())
                 .header(http::header::CONTENT_TYPE, "application/json")
-                .body(RequestBody::failed(std::io::Error::other("Stream aborted")))
+                .body(RequestBody::new(
+                    FailingBody::new(std::io::Error::other("Stream aborted")),
+                    Default::default(),
+                ))
                 .unwrap(),
             url,
             HttpRouteContext::new(None, ([127, 0, 0, 1], 0).into()),
@@ -183,11 +187,21 @@ async fn post_route(
     payload: Value,
     signal: CancellationToken,
 ) -> (StatusCode, Value) {
+    let (status, _, body) = post_raw(route, path, payload, signal).await;
+    (status, garcon_js::json::from_slice(&body).unwrap())
+}
+
+async fn post_raw(
+    route: &Route,
+    path: &str,
+    payload: Value,
+    signal: CancellationToken,
+) -> (StatusCode, http::HeaderMap, Vec<u8>) {
     let url = Url::parse(&format!("http://localhost{path}")).unwrap();
     let request = Request::post(url.as_str())
         .header(http::header::CONTENT_TYPE, "application/json")
-        .body(RequestBody::buffered(
-            payload.to_string().into_bytes().into(),
+        .body(RequestBody::new(
+            http_body_util::Full::new(payload.to_string().into_bytes().into()),
             signal,
         ))
         .unwrap();
@@ -202,10 +216,7 @@ async fn post_route(
     let RouteBody::Buffered(Some(body)) = response.body() else {
         panic!("expected a JSON response");
     };
-    (
-        response.status(),
-        garcon_js::json::from_slice(body).unwrap(),
-    )
+    (response.status(), response.headers().clone(), body.to_vec())
 }
 
 #[tokio::test]

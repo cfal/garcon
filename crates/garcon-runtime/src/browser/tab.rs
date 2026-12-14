@@ -1,19 +1,20 @@
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
+use std::time::Duration;
 
-use garcon_base::domain_error::DomainError;
 use garcon_contract::browser::{
     BROWSER_MAX_TAB_DOWNLOADS, BrowserActor, BrowserAgentPolicy, BrowserControlAction,
     BrowserDialog, BrowserDownload, BrowserFrame, BrowserHolder, BrowserInputEvent, BrowserOpener,
     BrowserTab, BrowserViewport,
 };
-use garcon_interface::browser::BrowserFrameSink;
+use garcon_interface::{browser::BrowserFrameSink, domain_error::DomainError};
 use indexmap::{IndexMap, IndexSet};
 use tokio::sync::mpsc;
 
 use super::errors;
 
+const AGENT_IDLE_CLOSE: Duration = Duration::from_secs(30 * 60);
 pub(super) const INPUT_QUEUE_EVENTS: usize = 512;
 pub(super) const SCREENCAST_QUALITIES: [u32; 3] = [70, 50, 35];
 
@@ -138,6 +139,12 @@ impl Tab {
 
     pub(super) fn snapshot(&self) -> BrowserTab {
         self.state.borrow().clone()
+    }
+
+    pub(super) fn should_close_for_inactivity(&self, now_ms: i64) -> bool {
+        self.holder() == BrowserHolder::Agent
+            && self.watchers.borrow().is_empty()
+            && now_ms - self.last_agent_activity_ms.get() > AGENT_IDLE_CLOSE.as_millis() as i64
     }
 
     pub(super) fn holder(&self) -> BrowserHolder {
@@ -289,6 +296,15 @@ mod tests {
         BrowserActor::Agent {
             policy: BrowserAgentPolicy::default(),
         }
+    }
+
+    #[test]
+    fn unwatched_agent_tabs_expire_after_thirty_idle_minutes() {
+        let agent_tab = tab(BrowserOpener::Agent);
+        agent_tab.last_agent_activity_ms.set(7);
+        assert!(!agent_tab.should_close_for_inactivity(1_800_007));
+        assert!(agent_tab.should_close_for_inactivity(1_800_008));
+        assert!(!tab(BrowserOpener::User).should_close_for_inactivity(1_800_008));
     }
 
     #[test]

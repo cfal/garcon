@@ -3,18 +3,29 @@ use std::rc::Rc;
 use garcon_agents_common::environment::{
     executable_override::resolve_executable_override, read_environment::read_environment,
 };
-use garcon_interface::{host::AgentEnvironmentReader, resources::ExecutorResult};
+use garcon_interface::{
+    host::{AgentEnvironmentReader, AgentProxyReader, InheritProxy},
+    resources::ExecutorResult,
+};
 use garcon_js::path::{posix, win32};
 
 pub struct PiConfig {
+    pub(crate) proxy: Rc<dyn AgentProxyReader>,
     environment: Rc<dyn AgentEnvironmentReader>,
 }
 
 pub fn create_pi_config(environment: Rc<dyn AgentEnvironmentReader>) -> PiConfig {
-    PiConfig { environment }
+    PiConfig {
+        environment,
+        proxy: Rc::new(InheritProxy),
+    }
 }
 
 impl PiConfig {
+    pub fn with_proxy(mut self, proxy: Rc<dyn AgentProxyReader>) -> Self {
+        self.proxy = proxy;
+        self
+    }
     pub fn binary(&self) -> ExecutorResult<String> {
         let override_path = match self.get("GARCON_PI_BINARY")? {
             Some(value) => Some(value),

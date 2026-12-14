@@ -90,6 +90,7 @@ fn fixture(configured: bool, replies: impl IntoIterator<Item = Option<Value>>) -
         replies: RefCell::new(replies.into_iter().collect()),
     });
     let instance = Rc::new(OpenCodeInstance {
+        applied_proxy: Default::default(),
         client: client.clone(),
         base_url: None,
         server: None,
@@ -97,7 +98,7 @@ fn fixture(configured: bool, replies: impl IntoIterator<Item = Option<Value>>) -
     });
     let endpoint = OpenCodeEndpointCoordinator::new(OpenCodeEndpointCoordinatorOptions {
         assert_available: Rc::new(|| Box::pin(std::future::ready(Ok(())))),
-        ensure_unlocked: Rc::new(move || {
+        ensure_unlocked: Rc::new(move |_| {
             let instance = instance.clone();
             async { Ok(instance) }.boxed_local()
         }),

@@ -2,13 +2,12 @@ use std::error::Error;
 
 use bytes::Bytes;
 use garcon_base::{
-    domain_error::as_domain_error,
     errors::{abort_error, is_abort_error},
     http_body::{MalformedJsonError, fetch_header_value, parse_request_json},
     log::{Logger, create_logger},
-    ticket_error::TicketDomainError,
 };
 use garcon_contract::{error_codes::ErrorCode, tickets::TICKET_LIMITS};
+use garcon_interface::{domain_error::as_domain_error, ticket_error::TicketDomainError};
 use garcon_js::trim;
 use garcon_stores::tickets::errors::ticket_error;
 use http::{

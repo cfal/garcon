@@ -464,8 +464,33 @@ pub struct TicketFacets {
     pub values: Vec<String>,
 }
 
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct TicketBootstrapBody {
+    store_id: crate::ticket_validation::TicketUuid,
+    collection_revision: crate::js_safe_u64::JsSafeU64,
+    viewer_key: String,
+}
+
+impl TryFrom<TicketBootstrapBody> for TicketBootstrap {
+    type Error = &'static str;
+
+    fn try_from(body: TicketBootstrapBody) -> Result<Self, Self::Error> {
+        if body.viewer_key.is_empty() || garcon_js::utf16::len(&body.viewer_key) > 2048 {
+            return Err("Invalid viewer identity.");
+        }
+        Ok(Self {
+            version: TicketCollectionVersion {
+                store_id: body.store_id.into_string(),
+                collection_revision: body.collection_revision.get(),
+            },
+            viewer_key: body.viewer_key,
+        })
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", try_from = "TicketBootstrapBody")]
 pub struct TicketBootstrap {
     #[serde(flatten)]
     pub version: TicketCollectionVersion,
@@ -480,9 +505,28 @@ pub enum TicketProjectKind {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct TicketProjectDefault {
+    #[serde(deserialize_with = "deserialize_project")]
     pub project: String,
+    #[serde(deserialize_with = "deserialize_project_kind")]
     pub kind: TicketProjectKind,
+}
+
+fn deserialize_project<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<String, D::Error> {
+    let raw = String::deserialize(deserializer)?;
+    crate::ticket_validation::validate_project(&raw)
+        .map(str::to_owned)
+        .map_err(serde::de::Error::custom)
+}
+
+fn deserialize_project_kind<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<TicketProjectKind, D::Error> {
+    TicketProjectKind::deserialize(deserializer)
+        .map_err(|_| serde::de::Error::custom("Invalid project provenance."))
 }
 
 pub fn ticket_owner_key(owner: &TicketOwner) -> String {
@@ -504,6 +548,71 @@ pub fn ticket_assignee_query(owner: &TicketAssignee) -> String {
 mod tests {
     use super::*;
     use garcon_js::json::from_str;
+
+    #[test]
+    fn project_default_checks_the_trimmed_byte_limit_and_provenance() {
+        use crate::strict_json::decode;
+        use serde_json::json;
+
+        let project = "é".repeat(2048);
+        for kind in [TicketProjectKind::Folder, TicketProjectKind::Repository] {
+            let expected = TicketProjectDefault {
+                project: project.clone(),
+                kind,
+            };
+            let wire = serde_json::to_value(&expected).unwrap();
+            assert_eq!(decode::<TicketProjectDefault>(&wire).unwrap(), expected);
+            let padded = json!({"project": format!(" {project} "), "kind": kind});
+            assert_eq!(decode::<TicketProjectDefault>(&padded).unwrap(), expected);
+        }
+        for (label, malformed) in [
+            (
+                "bytes",
+                json!({"project": format!("{project}x"), "kind": "folder"}),
+            ),
+            ("control", json!({"project": "/a\nb", "kind": "folder"})),
+            (
+                "extra",
+                json!({"project": "/a", "kind": "folder", "extra": true}),
+            ),
+            ("object", json!({"project": "/a", "kind": {"folder": null}})),
+            ("array", json!(["/a", "repository"])),
+            ("missing", json!({"project": "/a"})),
+        ] {
+            assert!(
+                decode::<TicketProjectDefault>(&malformed).is_err(),
+                "{label}"
+            );
+        }
+    }
+
+    #[test]
+    fn bootstrap_checks_the_version_and_utf16_viewer_key_on_the_wire() {
+        use crate::strict_json::decode;
+        use serde_json::json;
+
+        let key = "𐐀".repeat(1024);
+        let reply = json!({
+            "storeId": "11111111-1111-4111-8111-111111111111",
+            "collectionRevision": 0.0,
+            "viewerKey": key
+        });
+        let bootstrap = decode::<TicketBootstrap>(&reply).unwrap();
+        assert_eq!(bootstrap.version.collection_revision, 0);
+        assert_eq!(bootstrap.viewer_key, key);
+        for (field, invalid) in [
+            ("viewerKey", json!(format!("{key}x"))),
+            ("viewerKey", json!("")),
+            ("collectionRevision", json!(9_007_199_254_740_992_u64)),
+            ("collectionRevision", json!(-1)),
+            ("storeId", json!("11111111-1111-1111-8111-111111111111")),
+            ("extra", json!(true)),
+        ] {
+            let mut malformed = reply.clone();
+            malformed[field] = invalid;
+            assert!(decode::<TicketBootstrap>(&malformed).is_err(), "{field}");
+        }
+    }
 
     #[test]
     fn encodes_assignees_without_conflating_colon_or_unicode_usernames() {

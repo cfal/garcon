@@ -11,7 +11,7 @@ use garcon_contract::{
     chat_message_coercion::ChatImage,
     chat_types::UserMessage,
 };
-use garcon_http::http_route::malformed_json_response;
+use garcon_http::route_error::malformed_json_response;
 use garcon_js::{Number, json};
 use garcon_ledger::{
     codec::{StoredLedgerRow, decode_ledger_row},

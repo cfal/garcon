@@ -1,14 +1,11 @@
 use std::{error::Error, rc::Rc};
 
-use garcon_base::{
-    domain_error::{DomainError, as_domain_error},
-    event_loop::spawn_started,
-    keyed_lock::KeyedLock,
-};
+use garcon_base::{event_loop::spawn_started, keyed_lock::KeyedLock};
 use garcon_contract::{
     chat_parent_contracts::{SetChatParentRequest, SetChatParentResponse},
     error_codes::ErrorCode,
 };
+use garcon_interface::domain_error::{DomainError, as_domain_error};
 
 use tokio_util::task::TaskTracker;
 

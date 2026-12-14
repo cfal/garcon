@@ -3,20 +3,20 @@ use serde::Serialize;
 use url::Url;
 
 #[derive(Clone)]
-pub struct WindowPlacement {
+pub(crate) struct WindowPlacement {
     pub size: tauri::PhysicalSize<u32>,
     pub position: Option<tauri::PhysicalPosition<i32>>,
     pub maximized: bool,
 }
 
 #[derive(Clone)]
-pub struct ConnectionTarget {
+pub(crate) struct ConnectionTarget {
     pub server: ServerWindow,
     pub url: Url,
     pub placement: Option<WindowPlacement>,
 }
 
-pub struct ConnectionAttempt {
+pub(crate) struct ConnectionAttempt {
     pub id: u64,
     pub target: ConnectionTarget,
     pub source: Option<u64>,
@@ -29,7 +29,7 @@ pub struct ConnectionAttempt {
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
-pub struct ConnectionStatus {
+pub(crate) struct ConnectionStatus {
     pub id: u64,
     pub server: String,
     pub url: String,
@@ -40,7 +40,7 @@ pub struct ConnectionStatus {
 }
 
 impl ConnectionAttempt {
-    pub fn new(id: u64, target: ConnectionTarget, source: Option<u64>) -> Self {
+    pub(crate) fn new(id: u64, target: ConnectionTarget, source: Option<u64>) -> Self {
         Self {
             id,
             target,
@@ -53,7 +53,7 @@ impl ConnectionAttempt {
         }
     }
 
-    pub fn status(&self) -> ConnectionStatus {
+    pub(crate) fn status(&self) -> ConnectionStatus {
         let ready = self.can_reveal();
         ConnectionStatus {
             id: self.id,
@@ -68,19 +68,19 @@ impl ConnectionAttempt {
         }
     }
 
-    pub fn can_retry(&self) -> bool {
+    pub(crate) fn can_retry(&self) -> bool {
         self.prepared || self.failure.is_some()
     }
 
-    pub fn can_show(&self) -> bool {
+    pub(crate) fn can_show(&self) -> bool {
         self.prepared && (self.ready || self.timed_out) && self.failure.is_none()
     }
 
-    pub fn can_reveal(&self) -> bool {
+    pub(crate) fn can_reveal(&self) -> bool {
         self.prepared && self.ready && self.failure.is_none()
     }
 
-    pub fn document_started(&mut self) {
+    pub(crate) fn document_started(&mut self) {
         self.document += 1;
         self.ready = false;
     }

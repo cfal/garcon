@@ -2,12 +2,15 @@ use std::ffi::OsString;
 use std::ops::AsyncFn;
 use std::time::Duration;
 
-use garcon_base::ticket_error::{TicketDomainError, validate_ticket_input};
 use garcon_contract::error_codes::ErrorCode;
 use garcon_contract::project_resolution::ProjectResolution;
 use garcon_contract::ticket_validation::{TicketValidationError, ticket_project, ticket_string};
 use garcon_contract::tickets::{TicketErrorCode, TicketProjectDefault, TicketProjectKind};
-use garcon_interface::{abort_signal::AbortSignal, resources::ExecutorResult};
+use garcon_interface::{
+    abort_signal::AbortSignal,
+    resources::ExecutorResult,
+    ticket_error::{TicketDomainError, validate_ticket_input},
+};
 use garcon_js::path::native;
 use serde_json::Value;
 use tokio::time::{Instant, sleep_until};

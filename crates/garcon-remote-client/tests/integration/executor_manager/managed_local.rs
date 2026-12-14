@@ -6,7 +6,6 @@ use std::{
 };
 
 use garcon_base::{
-    domain_error::{DomainError, as_domain_error},
     errors::{abort_error, is_abort_error},
     log::create_logger,
     subscription::Subscription,
@@ -24,7 +23,10 @@ use garcon_contract::{
         TerminalStreamServerPayload,
     },
 };
-use garcon_interface::errors::executor_disconnect::as_agent_call_error;
+use garcon_interface::{
+    domain_error::{DomainError, as_domain_error},
+    errors::executor_disconnect::as_agent_call_error,
+};
 use garcon_interface::{
     errors::{
         AgentCallError, AgentDeliveryOutcome, AgentIntegrationError, AgentIntegrationErrorCode,
@@ -444,7 +446,7 @@ fn domain(error: &SessionError) -> (ErrorCode, String, u16, bool) {
 }
 
 #[tokio::test]
-async fn managed_local_projects_the_local_wire_shape_and_serves_only_credential_resolution() {
+async fn managed_local_projects_the_local_wire_shape_and_serves_provider_reads() {
     LocalSet::new()
         .run_until(async {
             let controller = Controller::start().await;
@@ -476,6 +478,24 @@ async fn managed_local_projects_the_local_wire_shape_and_serves_only_credential_
                 Ok("first-instance".into())
             );
 
+            let policy = worker
+                .call("fixture", RpcMethod::AgentProxyResolve, json!({}))
+                .await
+                .unwrap()
+                .unwrap();
+            assert_eq!(policy.as_value(), &json!({"mode":"inherit"}));
+            for (id, body) in [
+                ("unknown", json!({})),
+                ("fixture", json!({"executorId":"other"})),
+            ] {
+                assert!(
+                    worker
+                        .call(id, RpcMethod::AgentProxyResolve, body)
+                        .await
+                        .is_err()
+                );
+            }
+            assert!(controller.resolutions.borrow().is_empty());
             let credential = worker.resolve("fixture", "assigned").await.unwrap();
             assert_eq!(
                 credential.unwrap().as_value(),

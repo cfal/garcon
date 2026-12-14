@@ -1,6 +1,5 @@
 use std::rc::Rc;
 
-use garcon_base::{domain_error::DomainError, http_error::json_error};
 use garcon_chats::{
     agent_ownership_journal::AgentOwnershipJournal, chat_transient_feed::ChatTransientFeedStore,
     last_selected_chat_state::InMemoryLastSelectedChatState, store::ChatRegistry,
@@ -19,6 +18,7 @@ use garcon_execution::{
     runtime_router::RegisteredTurnRunner,
     session_commands::{PermissionCommandRouter, SessionCommands, StopCommandResponse},
 };
+use garcon_interface::domain_error::DomainError;
 use garcon_js::trim;
 use garcon_stores::settings::SettingsStore;
 use http::{Method, StatusCode};
@@ -28,6 +28,7 @@ use crate::{
     compose_routes::RouteMap,
     http_route_types::Route,
     json_route::{json_response, read_json_request},
+    route_error::RouteError,
     routes::executor_target::query_value,
 };
 
@@ -68,13 +69,14 @@ pub fn create_chat_stop_routes(
     let stop = {
         let commands = commands.clone();
         let cancel_handoff = cancel_handoff.clone();
-        Route::new(Default::default(), move |request, _, context| {
+        Route::shared(Default::default(), move |mut request, context| {
             let registry = registry.clone();
             let commands = commands.clone();
             let cancel_handoff = cancel_handoff.clone();
             async move {
-                let input: AgentStopCommandRequest =
-                    read_json_request(request, ErrorCode::VALIDATION_FAILED.as_str()).await?;
+                let input: AgentStopCommandRequest = request
+                    .read_json_request(ErrorCode::VALIDATION_FAILED.as_str())
+                    .await?;
                 if let Err(error) = context.assert_current() {
                     return command_error(Box::new(error));
                 }
@@ -126,13 +128,14 @@ pub fn create_chat_permission_routes(
     agents: Rc<dyn PermissionCommandRouter>,
     transient: Rc<ChatTransientFeedStore>,
 ) -> RouteMap<Route> {
-    let decision = Route::new(Default::default(), move |request, _, context| {
+    let decision = Route::shared(Default::default(), move |mut request, context| {
         let commands = commands.clone();
         let agents = agents.clone();
         let transient = transient.clone();
         async move {
-            let input: PermissionDecisionCommandRequest =
-                read_json_request(request, ErrorCode::VALIDATION_FAILED.as_str()).await?;
+            let input: PermissionDecisionCommandRequest = request
+                .read_json_request(ErrorCode::VALIDATION_FAILED.as_str())
+                .await?;
             if let Err(error) = context.assert_current() {
                 return command_error(Box::new(error));
             }
@@ -216,14 +219,13 @@ pub fn create_chat_delete_routes(
                 .or_else(|| in_query.as_deref().map(trim))
                 .filter(|chat| !chat.is_empty());
             let Some(chat_id) = chat_id else {
-                return Ok(json_error(
-                    "chatId is required",
+                return RouteError::envelope(
                     StatusCode::BAD_REQUEST,
-                    None,
-                    None,
-                    None,
+                    ErrorCode::VALIDATION_FAILED.as_str(),
+                    "chatId is required",
+                    false,
                 )
-                .map(Some));
+                .into_response();
             };
             let result = async {
                 let input = ChatId::parse_str(chat_id)

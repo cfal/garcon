@@ -59,7 +59,10 @@ async fn call(
     let reply = invoke_raw_route(
         route,
         request
-            .body(RequestBody::buffered(body, Default::default()))
+            .body(RequestBody::new(
+                http_body_util::Full::new(body),
+                Default::default(),
+            ))
             .unwrap(),
         url,
         HttpRouteContext::new(principal, ([127, 0, 0, 1], 12345).into()),
@@ -318,7 +321,10 @@ async fn keeps_no_store_on_production_wrapped_authentication_failures_for_every_
                     let reply = router
                         .handle(
                             request
-                                .body(RequestBody::buffered(Bytes::new(), Default::default()))
+                                .body(RequestBody::new(
+                                    http_body_util::Full::new(Bytes::new()),
+                                    Default::default(),
+                                ))
                                 .unwrap(),
                             ([127, 0, 0, 1], 12345).into(),
                         )

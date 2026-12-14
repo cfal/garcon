@@ -3,13 +3,13 @@ use tauri::WebviewWindow;
 
 #[cfg(desktop)]
 #[derive(serde::Serialize)]
-pub struct TitlebarSnapshot {
+pub(crate) struct TitlebarSnapshot {
     pub hidden: bool,
     pub failed: bool,
 }
 
 #[cfg(any(desktop, test))]
-pub fn requested_titlebar_hidden(destination: &url::Url) -> Option<bool> {
+pub(crate) fn requested_titlebar_hidden(destination: &url::Url) -> Option<bool> {
     match destination.as_str() {
         "garcon-host://hide-titlebar/" => Some(true),
         "garcon-host://show-titlebar/" => Some(false),
@@ -18,7 +18,7 @@ pub fn requested_titlebar_hidden(destination: &url::Url) -> Option<bool> {
 }
 
 #[cfg(desktop)]
-pub fn publish_titlebar_snapshot(
+pub(crate) fn publish_titlebar_snapshot(
     window: &WebviewWindow,
     snapshot: TitlebarSnapshot,
 ) -> tauri::Result<()> {
@@ -29,7 +29,7 @@ pub fn publish_titlebar_snapshot(
 }
 
 #[cfg(target_os = "linux")]
-pub fn setup() -> Result<(), Box<dyn std::error::Error>> {
+pub(crate) fn setup() -> Result<(), Box<dyn std::error::Error>> {
     use gtk::prelude::CssProviderExt;
 
     let provider = gtk::CssProvider::new();
@@ -45,7 +45,7 @@ pub fn setup() -> Result<(), Box<dyn std::error::Error>> {
 }
 
 #[cfg(desktop)]
-pub fn show_initial(window: &WebviewWindow) -> tauri::Result<()> {
+pub(crate) fn show_initial(window: &WebviewWindow) -> tauri::Result<()> {
     let shown = window.clone();
     prepare(window, move |result| {
         if result.is_ok() {
@@ -55,7 +55,7 @@ pub fn show_initial(window: &WebviewWindow) -> tauri::Result<()> {
 }
 
 #[cfg(desktop)]
-pub fn present(window: &WebviewWindow) -> tauri::Result<()> {
+pub(crate) fn present(window: &WebviewWindow) -> tauri::Result<()> {
     #[cfg(target_os = "linux")]
     {
         use gtk::prelude::*;
@@ -73,7 +73,7 @@ pub fn present(window: &WebviewWindow) -> tauri::Result<()> {
 }
 
 #[cfg(desktop)]
-pub fn prepare(
+pub(crate) fn prepare(
     window: &WebviewWindow,
     complete: impl FnOnce(tauri::Result<()>) + Send + 'static,
 ) -> tauri::Result<()> {

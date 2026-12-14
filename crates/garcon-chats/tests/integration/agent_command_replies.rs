@@ -4,7 +4,6 @@ use std::{
 };
 
 use async_trait::async_trait;
-use garcon_base::domain_error::DomainError;
 use garcon_cases::{CaseError, replay, round_tripped, text};
 use garcon_chats::{
     agent_child_turn_replies::{
@@ -33,7 +32,10 @@ use garcon_contract::{
     settings::DEFAULT_REMOTE_FEATURE_SETTINGS,
     transcript_notice_details::TranscriptNoticeDetail,
 };
-use garcon_interface::producer::{AgentProducerEvent, AgentRunOutcome};
+use garcon_interface::{
+    domain_error::DomainError,
+    producer::{AgentProducerEvent, AgentRunOutcome},
+};
 use garcon_js::ManualClock;
 use garcon_ledger::{
     contracts::{

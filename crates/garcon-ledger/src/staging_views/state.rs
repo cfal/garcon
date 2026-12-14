@@ -175,10 +175,8 @@ mod tests {
 
     #[test]
     fn staging_cleanup_warning_excludes_nested_error_details() {
-        use garcon_base::{
-            domain_error::DomainError,
-            log::{LogLevel, LogMethod, ScopedLogger, Sink},
-        };
+        use garcon_base::log::{LogLevel, LogMethod, ScopedLogger, Sink};
+        use garcon_interface::domain_error::DomainError;
         use std::{cell::RefCell, io};
 
         #[derive(Default)]

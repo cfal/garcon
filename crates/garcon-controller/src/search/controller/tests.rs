@@ -612,25 +612,25 @@ async fn search_http_keeps_healthy_hits_when_managed_ledger_views_are_unavailabl
                 }));
                 let search = async |chats: &[&str]| {
                     let url = Url::parse(&format!("http://localhost{SEARCH}")).unwrap();
-                    let bytes =
-                        serde_json::to_vec(&json!({"query": "syntheticmarker", "chatIds": chats}))
-                            .unwrap();
-                    let mut request = HttpRequest::new(RequestBody::buffered_for_test(
-                        bytes.into(),
-                        CancellationToken::new(),
-                    ));
+                    let body = serde_json::to_string(
+                        &json!({"query": "syntheticmarker", "chatIds": chats}),
+                    )
+                    .unwrap();
+                    let mut request =
+                        HttpRequest::new(RequestBody::new(body, CancellationToken::new()));
                     *request.method_mut() = "POST".parse().unwrap();
                     *request.uri_mut() = url.as_str().parse().unwrap();
                     request
                         .headers_mut()
                         .insert("content-type", "application/json".parse().unwrap());
-                    let reply = (routes[SEARCH][request.method()].handler)(
-                        request,
-                        url,
-                        HttpRouteContext::new(None, ([127, 0, 0, 1], 0).into()),
-                    )
-                    .await
-                    .unwrap();
+                    let reply = routes[SEARCH][request.method()]
+                        .handle(
+                            request,
+                            url,
+                            HttpRouteContext::new(None, ([127, 0, 0, 1], 0).into()),
+                        )
+                        .await
+                        .unwrap();
                     let RouteBody::Buffered(Some(body)) = reply.body() else {
                         panic!("expected JSON reply")
                     };
@@ -682,8 +682,10 @@ async fn search_http_keeps_healthy_hits_when_managed_ledger_views_are_unavailabl
                     (RETIRED, LedgerAdmissionError::Retired),
                     (UNKNOWN, LedgerAdmissionError::UnknownChat),
                 ] {
-                    let error = f.store.existing_current_view(chat).unwrap_err();
-                    assert_eq!(error.downcast_ref(), Some(&expected));
+                    assert!(matches!(
+                        f.store.existing_current_view(chat),
+                        Err(CurrentViewError::Admission(refused)) if refused == expected
+                    ));
                 }
                 let unprobed = search(&[HEALTHY, UNPROBED]).await;
                 let retired = search(&[HEALTHY, RETIRED]).await;
@@ -712,6 +714,50 @@ async fn search_http_keeps_healthy_hits_when_managed_ledger_views_are_unavailabl
                     assert_eq!(body["results"], json!([healthy_hit]), "{body}");
                     assert_eq!(body["removedStaleResultCount"], removed, "{body}");
                 }
+            })
+            .await
+            .unwrap();
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn a_fenced_ledger_invalidates_its_stored_result_view() {
+    const CHAT: &str = "fenced";
+
+    LocalSet::new()
+        .run_until(async {
+            tokio::time::timeout(Duration::from_secs(15), async {
+                let f = Fixture::new(&[CHAT]);
+                let view = seed(&f.store, CHAT, &[message("syntheticmarker fenced")]).await;
+                f.controller.start().await.unwrap();
+                let resync = f.controller.resync_tail.borrow().clone().unwrap();
+                resync.wait().await;
+                assert!(
+                    f.controller
+                        .validate_result_view(CHAT, view.view_id.as_str())
+                        .unwrap()
+                );
+
+                let key = f.store.capture_chat_key(CHAT).unwrap();
+                let pin = f.store.ensure_open_pinned(&key).await.unwrap();
+                let statement = f.store.hold_writer_statement_for_test(CHAT).unwrap();
+                drop(pin);
+                assert!(f.store.close_chat_for_test(CHAT).await.is_err());
+                assert!(matches!(
+                    f.store.existing_current_view(CHAT),
+                    Err(CurrentViewError::Fenced { .. })
+                ));
+                assert!(
+                    !f.controller
+                        .validate_result_view(CHAT, view.view_id.as_str())
+                        .unwrap()
+                );
+
+                drop(statement);
+                f.controller.close(CLOSE_TIMEOUT).await.unwrap();
+                f.store.close_chat_for_test(CHAT).await.unwrap();
+                f.store.close_for_test().await.unwrap();
             })
             .await
             .unwrap();

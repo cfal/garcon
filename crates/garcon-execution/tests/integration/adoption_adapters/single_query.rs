@@ -1,6 +1,5 @@
 use std::cell::Cell;
 
-use garcon_base::domain_error::{DomainError, as_domain_error};
 use garcon_cases::javascript_number;
 use garcon_contract::{
     agent_execution::AgentEndpointSelection, api_providers::ApiProtocol, chat_modes::ThinkingMode,
@@ -10,7 +9,10 @@ use garcon_execution::{
     runtime_router::{SingleQueryOptions, SingleQueryService},
     types::ExecutionOperationResult,
 };
-use garcon_interface::services::{AgentEndpoints, AgentSingleQuery, AgentSingleQueryRequest};
+use garcon_interface::{
+    domain_error::{DomainError, as_domain_error},
+    services::{AgentEndpoints, AgentSingleQuery, AgentSingleQueryRequest},
+};
 use garcon_stores::api_providers::{
     access::ApiProviderAccess, assignments::ApiProviderAssignmentStore,
     endpoint_resolver::ApiProviderEndpointResolver, store::ApiProviderStore,
@@ -379,7 +381,7 @@ async fn passes_an_owner_bound_settings_envelope_and_provider_neutral_endpoint_s
     assert_eq!(
         json!(validation[0]),
         json!({
-            "apiProviderId": "acme", "endpointId": "acme_openai", "providerLabel": "Acme",
+            "proxy":{"mode":"inherit"},"apiProviderId": "acme", "endpointId": "acme_openai", "providerLabel": "Acme",
             "protocol": "openai-compatible", "baseUrl": "https://api.acme.test/v1",
             "model": "acme-code", "isLocal": false, "capabilities": {"chatCompletions":true,"responses":true},
             "headers": {"HTTP-Referer":"https://github.com/cfal/garcon","X-OpenRouter-Title":"Garcon"},

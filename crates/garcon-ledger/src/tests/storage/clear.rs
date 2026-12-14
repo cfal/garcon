@@ -24,16 +24,14 @@ use crate::{
     view_reader::TranscriptViewAdoption,
 };
 use futures::future::LocalBoxFuture;
-use garcon_base::{
-    detached_failures::DetachedFailures, domain_error::as_domain_error, keyed_lock::KeyedLock,
-    log::create_logger,
-};
+use garcon_base::{detached_failures::DetachedFailures, keyed_lock::KeyedLock, log::create_logger};
 use garcon_contract::{
     chat_clear::{ClearChatRequest, ClearChatResponse, ClearChatTarget},
     chat_id::parse_chat_id,
     error_codes::ErrorCode,
     preambles::PendingPreambleBoundary,
 };
+use garcon_interface::domain_error::as_domain_error;
 use garcon_js::{
     Number,
     json::{from_slice, stringify},

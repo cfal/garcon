@@ -1,6 +1,6 @@
-use garcon_base::domain_error::as_domain_error;
 use garcon_cases::{CaseError, markers::undefined, replay};
 use garcon_contract::template_tokens::TemplateExpansionError;
+use garcon_interface::domain_error::as_domain_error;
 use serde::{Deserialize, de::DeserializeOwned};
 use serde_json::{Value, json};
 

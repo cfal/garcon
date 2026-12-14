@@ -7,7 +7,7 @@ mod xml;
 
 use std::{collections::HashMap, rc::Rc};
 
-use garcon_base::{domain_error::DomainError, errors::DiagnosticError, task_worker::TaskFailure};
+use garcon_base::{errors::DiagnosticError, task_worker::TaskFailure};
 use garcon_contract::{
     chat_export_contracts::{
         TranscriptExportCategory, TranscriptExportFormat, TranscriptExportOmittedCount,
@@ -19,6 +19,7 @@ use garcon_contract::{
     error_codes::ErrorCode,
     transcript_notice_details::TranscriptNoticeDetail,
 };
+use garcon_interface::domain_error::DomainError;
 use garcon_js::clock::{Clock, to_iso_string};
 use garcon_ledger::{
     codec::{StoredLedgerRow, decode_stored_ledger_row},

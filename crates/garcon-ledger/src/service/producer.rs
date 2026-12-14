@@ -30,7 +30,7 @@ use crate::{
     sqlite_operations::LedgerResult,
     store::{
         LedgerAdmissionError, LedgerKey, LedgerKeyError, LedgerPin, PinAcquireError,
-        PinInstalledError, in_ledger_callback,
+        PinInstalledError, WritablePinError, in_ledger_callback,
     },
 };
 
@@ -99,7 +99,7 @@ impl LeaseWriter {
         let key = self.key.clone();
         Box::pin(async move {
             match store {
-                Some(store) => store.probe_existing_writable_pinned(&key).await,
+                Some(store) => Ok(store.probe_existing_writable_pinned(&key).await?),
                 None => Ok(None),
             }
         })
@@ -179,7 +179,7 @@ impl TranscriptLedgerService {
         self.store.capture_chat_key(chat)
     }
 
-    pub async fn ensure_open_pinned(&self, key: &LedgerKey) -> LedgerResult<LedgerPin> {
+    pub async fn ensure_open_pinned(&self, key: &LedgerKey) -> Result<LedgerPin, WritablePinError> {
         self.store.ensure_open_pinned(key).await
     }
 
@@ -193,7 +193,7 @@ impl TranscriptLedgerService {
     pub async fn probe_existing_writable_pinned(
         &self,
         key: &LedgerKey,
-    ) -> LedgerResult<Option<LedgerPin>> {
+    ) -> Result<Option<LedgerPin>, WritablePinError> {
         self.store.probe_existing_writable_pinned(key).await
     }
 

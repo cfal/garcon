@@ -1,6 +1,5 @@
 use std::rc::Rc;
 
-use garcon_base::http_error::json_error;
 use garcon_contract::generation_test_contracts::{
     GenerationModelTestRequest, is_generation_test_target,
 };
@@ -13,7 +12,8 @@ use http::{Method, StatusCode};
 use crate::{
     compose_routes::RouteMap,
     http_route_types::Route,
-    json_route::{json_response, read_json_body, unknown_error_response},
+    json_route::{json_response, read_json_body},
+    route_error::RouteError,
 };
 
 pub fn create_generation_model_test_routes(services: Rc<GenerationServices>) -> RouteMap<Route> {
@@ -23,27 +23,25 @@ pub fn create_generation_model_test_routes(services: Rc<GenerationServices>) -> 
             let signal = request.body().cancellation().clone();
             let body = read_json_body(request).await?;
             let Some(target) = is_generation_test_target(&body["target"]) else {
-                return Ok(json_error(
-                    "Invalid generation test target.",
+                return RouteError::envelope(
                     StatusCode::BAD_REQUEST,
-                    Some("GENERATION_TEST_INVALID_TARGET"),
-                    Some(false),
-                    None,
+                    "GENERATION_TEST_INVALID_TARGET",
+                    "Invalid generation test target.",
+                    false,
                 )
-                .map(Some));
+                .into_response();
             };
             let Some(key) = body["configurationKey"]
                 .as_str()
                 .filter(|key| utf16::len(key) <= 2048)
             else {
-                return Ok(json_error(
-                    "Invalid generation test configuration.",
+                return RouteError::envelope(
                     StatusCode::BAD_REQUEST,
-                    Some("GENERATION_TEST_INVALID_CONFIGURATION"),
-                    Some(false),
-                    None,
+                    "GENERATION_TEST_INVALID_CONFIGURATION",
+                    "Invalid generation test configuration.",
+                    false,
                 )
-                .map(Some));
+                .into_response();
             };
             let input = GenerationModelTestRequest {
                 target,
@@ -51,7 +49,7 @@ pub fn create_generation_model_test_routes(services: Rc<GenerationServices>) -> 
             };
             match test_generation_model(&input, &services, Some(&signal)).await {
                 Ok(result) => Ok(json_response(StatusCode::OK, &result)?),
-                Err(error) => unknown_error_response(&error.0),
+                Err(error) => RouteError::reported(error.0.into()).into_response(),
             }
         }
     });
@@ -60,3 +58,6 @@ pub fn create_generation_model_test_routes(services: Rc<GenerationServices>) -> 
         [(Method::POST, route)].into(),
     )])
 }
+
+#[cfg(test)]
+mod tests;

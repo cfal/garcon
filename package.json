@@ -29,7 +29,7 @@
     "setup:integration": "bun install --cwd integration-tests --frozen-lockfile",
     "setup:tunnel": "bun scripts/setup-tunnel.js",
     "build": "bun scripts/build-web.js",
-    "build-exe:compile": "bun scripts/build-exe.js",
+    "build-exe:compile": "bash scripts/build-linux.sh",
     "build-exe:smoke": "bun scripts/smoke-rust-bundle.js dist/rust",
     "build-exe": "bun run build && bun run build-exe:compile && bun run build-exe:smoke",
     "docker:smoke": "bun scripts/smoke-docker.js",

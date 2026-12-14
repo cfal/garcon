@@ -7,18 +7,19 @@ pub use page::{SharedPageOptions, create_shared_page_routes};
 use std::{borrow::Cow, error::Error, rc::Rc};
 
 use garcon_base::{
-    domain_error::{DomainError, as_domain_error},
     errors::{ErrorInput, js_string},
     event_loop::spawn_started,
 };
 use garcon_chats::{metadata_store::MetadataIndex, shares::render_share_rows, store::ChatRegistry};
 use garcon_contract::{
     chat_id::ChatId,
+    error_codes::ErrorCode,
     share_types::{
         RevokeShareResponse, ShareChatResponse, ShareStatusResponse, SharedChatMessagePage,
         SharedChatOrigin,
     },
 };
+use garcon_interface::domain_error::{DomainError, as_domain_error};
 use garcon_js::{
     clock::{Clock, to_iso_string},
     is_safe_integer,
@@ -42,7 +43,7 @@ use url::Url;
 
 use crate::{
     compose_routes::RouteMap,
-    http_route::{response, route_error},
+    http_route::response,
     http_route_types::{Route, RouteMetadata, RouteResponse, RouteResult, own_detached_route},
     json_route::{json_response, read_json_body},
     rate_limit::{RateLimiter, RateLimits},
@@ -153,7 +154,7 @@ pub fn create_share_api_routes(deps: &Rc<ShareApiRoutes>) -> RouteMap<Route> {
                 .check(request.headers(), context.peer_ip())
                 .is_err()
             {
-                return Ok(rate_limited());
+                return rate_limited();
             }
             context
                 .workspace_write(
@@ -192,20 +193,22 @@ async fn post_share(
     };
     let chat = trim(&chat);
     if chat.is_empty() {
-        return Ok(route_error(
-            "chatId is required",
+        return RouteError::envelope(
             StatusCode::BAD_REQUEST,
-            None,
-            None,
-        ));
+            ErrorCode::VALIDATION_FAILED.as_str(),
+            "chatId is required",
+            false,
+        )
+        .into_response();
     }
     let Some(session) = deps.registry.get_chat(chat) else {
-        return Ok(route_error(
-            "Session not found",
+        return RouteError::envelope(
             StatusCode::NOT_FOUND,
-            None,
-            None,
-        ));
+            ErrorCode::VALIDATION_FAILED.as_str(),
+            "Session not found",
+            false,
+        )
+        .into_response();
     };
     let chat_id = ChatId::parse_str(chat)?;
     let entry = deps
@@ -263,16 +266,11 @@ async fn post_share(
 
 async fn delete_share(deps: &ShareApiRoutes, url: &Url) -> RouteResult {
     let Some(chat) = parameter(url, "chatId").filter(|value| !value.is_empty()) else {
-        return Ok(required_chat_id());
+        return required_chat_id().into_response();
     };
     let revoked = deps.shares.revoke_share_by_chat_id(&chat).await?;
     if !revoked {
-        return Ok(route_error(
-            "Share not found",
-            StatusCode::NOT_FOUND,
-            None,
-            None,
-        ));
+        return share_not_found().into_response();
     }
     Ok(json_response(
         StatusCode::OK,
@@ -282,7 +280,7 @@ async fn delete_share(deps: &ShareApiRoutes, url: &Url) -> RouteResult {
 
 fn share_status(deps: &ShareApiRoutes, url: &Url) -> RouteResult {
     let Some(chat) = parameter(url, "chatId").filter(|value| !value.is_empty()) else {
-        return Ok(required_chat_id());
+        return required_chat_id().into_response();
     };
     let entry = deps.shares.get_entry_by_chat_id(&chat)?;
     let status = match entry {
@@ -313,12 +311,7 @@ async fn public_snapshot(deps: &ShareApiRoutes, url: &Url) -> RouteResult {
         }
     };
     let Some(shared) = deps.shares.get_messages(&token, Some(&select)).await? else {
-        return Ok(no_store(route_error(
-            "Share not found",
-            StatusCode::NOT_FOUND,
-            None,
-            None,
-        )));
+        return share_not_found().into_response().map(no_store);
     };
     let page = query.page(&shared.header);
     let body = tokio::task::spawn_blocking(move || snapshot_bytes(&shared, &page)).await??;
@@ -386,17 +379,19 @@ fn share_storage_errors(result: RouteResult) -> RouteResult {
     }
 }
 
-fn rate_limited() -> RouteResponse {
-    let mut reply = no_store(route_error(
-        "Too many requests. Please try again later.",
+fn rate_limited() -> RouteResult {
+    let mut reply = RouteError::envelope(
         StatusCode::TOO_MANY_REQUESTS,
-        Some("RATE_LIMITED"),
-        Some(true),
-    ));
+        "RATE_LIMITED",
+        "Too many requests. Please try again later.",
+        true,
+    )
+    .into_response()
+    .map(no_store)?;
     reply
         .headers_mut()
         .insert(RETRY_AFTER, HeaderValue::from_static("60"));
-    reply
+    Ok(reply)
 }
 
 fn no_store(mut reply: RouteResponse) -> RouteResponse {
@@ -404,12 +399,21 @@ fn no_store(mut reply: RouteResponse) -> RouteResponse {
     reply
 }
 
-fn required_chat_id() -> RouteResponse {
-    route_error(
-        "chatId query parameter is required",
+fn required_chat_id() -> RouteError {
+    RouteError::envelope(
         StatusCode::BAD_REQUEST,
-        None,
-        None,
+        ErrorCode::VALIDATION_FAILED.as_str(),
+        "chatId query parameter is required",
+        false,
+    )
+}
+
+fn share_not_found() -> RouteError {
+    RouteError::envelope(
+        StatusCode::NOT_FOUND,
+        ErrorCode::VALIDATION_FAILED.as_str(),
+        "Share not found",
+        false,
     )
 }
 

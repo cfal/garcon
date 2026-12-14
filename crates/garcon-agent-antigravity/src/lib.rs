@@ -1,10 +1,10 @@
-pub mod antigravity_account;
-pub mod antigravity_acp_event_converter;
-pub mod antigravity_acp_policy;
-pub mod antigravity_auth;
-pub mod antigravity_models;
+pub mod account;
+pub mod acp_event_converter;
+pub mod acp_policy;
+pub mod auth;
 pub mod config;
 mod model_effort;
+pub mod models;
 mod plan_schedule_result;
 mod report_text;
 pub mod run_single_query;
@@ -53,12 +53,12 @@ use garcon_interface::{
 use serde_json::{Value, json};
 
 use crate::{
-    antigravity_account::AntigravityAccount,
-    antigravity_acp_event_converter::AntigravityAcpEventConverter,
-    antigravity_acp_policy::{
+    account::AntigravityAccount,
+    acp_event_converter::AntigravityAcpEventConverter,
+    acp_policy::{
         ANTIGRAVITY_AGENT_ID, create_antigravity_acp_policy, create_antigravity_native_path,
     },
-    antigravity_auth::check_signal,
+    auth::check_signal,
     config::AntigravityConfig,
     model_effort::ANTIGRAVITY_THINKING_MODES,
     run_single_query::AntigravitySingleQuery,
@@ -92,7 +92,8 @@ impl AgentIntegrationClass for AntigravityAgentIntegration {
     }
 
     fn create(&self, host: AgentHost) -> AgentIntegration {
-        let config = AntigravityConfig::new(host.environment);
+        let mut config = AntigravityConfig::new(host.environment);
+        config.proxy = host.proxy;
         let logger = create_scoped_agent_logger(host.logger.clone(), ANTIGRAVITY_AGENT_ID);
         let native_sessions = Rc::new(PathNativeSessionCodec::new(ANTIGRAVITY_AGENT_ID));
         let runtime = AcpAgentRuntime::new(

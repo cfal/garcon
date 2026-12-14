@@ -1,6 +1,5 @@
 use std::rc::Rc;
 
-use garcon_base::http_error::json_error;
 use garcon_contract::{
     agent_turn_receipt::{
         AgentTurnOutput, AgentTurnOutputCompleteness, AgentTurnReceipt, CompletedAgentTurnReceipt,
@@ -23,15 +22,16 @@ use crate::{
     compose_routes::RouteMap,
     http_route_types::{Route, RouteResult, ServerPrincipal},
     json_route::json_response,
+    route_error::RouteError,
 };
 
 pub fn create_agent_turn_receipt_routes(ledger: Rc<CommandLedger>) -> RouteMap<Route> {
-    let get = Route::new(Default::default(), move |_, url, context| {
+    let get = Route::shared(Default::default(), move |request, context| {
         let ledger = ledger.clone();
         async move {
             let mut chat_id = None;
             let mut turn_id = None;
-            for (key, value) in url.query_pairs() {
+            for (key, value) in request.query_pairs() {
                 match key.as_ref() {
                     "chatId" if chat_id.is_none() => chat_id = Some(value),
                     "turnId" if turn_id.is_none() => turn_id = Some(value),
@@ -60,8 +60,8 @@ async fn receipt(
     turn_id: &str,
     forwarded: bool,
 ) -> RouteResult {
-    let error = |message, status, code: ErrorCode| {
-        Ok(json_error(message, status, Some(code.as_str()), Some(false), None).map(Some))
+    let error = |message: &'static str, status, code: ErrorCode| {
+        RouteError::envelope(status, code.as_str(), message, false).into_response()
     };
     if chat_id.is_empty() || turn_id.is_empty() {
         return error(
@@ -180,7 +180,12 @@ mod tests {
         record.key.clone()
     }
 
-    async fn get(routes: &RouteMap<Route>, chat: &str, turn: &str) -> (StatusCode, Value) {
+    async fn exchange(
+        routes: &RouteMap<Route>,
+        chat: &str,
+        turn: &str,
+        principal: Option<ServerPrincipal>,
+    ) -> (StatusCode, Vec<String>, String) {
         use crate::{
             http_route::invoke_raw_route,
             http_route_types::{HttpRouteContext, RouteBody},
@@ -191,8 +196,8 @@ mod tests {
         ))
         .unwrap();
         let request = http::Request::get(url.as_str())
-            .body(RequestBody::buffered(
-                Default::default(),
+            .body(RequestBody::new(
+                http_body_util::Full::new(Default::default()),
                 Default::default(),
             ))
             .unwrap();
@@ -200,15 +205,68 @@ mod tests {
             &routes[PATH][&Method::GET],
             request,
             url,
-            HttpRouteContext::new(None, ([127, 0, 0, 1], 0).into()),
+            HttpRouteContext::new(principal, ([127, 0, 0, 1], 0).into()),
         )
         .await
         .unwrap();
-        assert_eq!(reply.headers()[CACHE_CONTROL], "no-store");
+        let mut headers: Vec<String> = reply
+            .headers()
+            .iter()
+            .map(|(name, value)| format!("{name}: {}", value.to_str().unwrap()))
+            .collect();
+        headers.sort();
         let RouteBody::Buffered(Some(body)) = reply.body() else {
             panic!("expected a JSON receipt");
         };
-        (reply.status(), garcon_js::json::from_slice(body).unwrap())
+        let body = String::from_utf8(body.to_vec()).unwrap();
+        (reply.status(), headers, body)
+    }
+
+    async fn get(routes: &RouteMap<Route>, chat: &str, turn: &str) -> (StatusCode, Value) {
+        let (status, headers, body) = exchange(routes, chat, turn, None).await;
+        assert!(
+            headers.contains(&"cache-control: no-store".to_owned()),
+            "{headers:?}"
+        );
+        (
+            status,
+            garcon_js::json::from_slice(body.as_bytes()).unwrap(),
+        )
+    }
+
+    async fn exchange_forwarded(
+        routes: &RouteMap<Route>,
+        chat: &str,
+        turn: &str,
+        principal: Option<ServerPrincipal>,
+    ) -> (StatusCode, String) {
+        use crate::{
+            http_route::invoke_shared_route,
+            http_route_types::{ForwardedDispatch, HttpRouteContext},
+            route_request::ForwardedCall,
+        };
+        let url = url::Url::parse(&format!(
+            "http://localhost{PATH}?chatId={chat}&turnId={turn}"
+        ))
+        .unwrap();
+        let call = ForwardedCall {
+            path: PATH.into(),
+            query: url
+                .query_pairs()
+                .map(|(key, value)| [key.into_owned(), value.into_owned()])
+                .collect(),
+            body: Opaque::from_value(Value::Null),
+            signal: Default::default(),
+        };
+        let ForwardedDispatch::Shared(reply) = routes[PATH][&Method::GET].handle_forwarded(
+            call,
+            HttpRouteContext::new(principal, ([127, 0, 0, 1], 0).into()),
+        ) else {
+            panic!("the turn receipt route must be a shared route");
+        };
+        let reply = invoke_shared_route(reply).await.unwrap();
+        let body = reply.body().as_deref().expect("expected a JSON receipt");
+        (reply.status(), String::from_utf8(body.to_vec()).unwrap())
     }
 
     #[tokio::test]
@@ -327,6 +385,74 @@ mod tests {
         assert_eq!(failed["errorCode"], "CARRYOVER_COMPACTION_FAILED");
     }
 
+    #[tokio::test]
+    async fn turn_receipt_refusals_keep_their_reply_bytes_status_and_headers() {
+        let ledger = fixture(CommandLedgerOptions {
+            turn_result_byte_limit: Some(10.0),
+            total_turn_result_byte_limit: Some(5.0),
+            ..Default::default()
+        });
+        let routes = create_agent_turn_receipt_routes(ledger.clone());
+        let key = accept(&ledger, "chat", "turn", "request").await;
+        let text = |text: &str| AgentFinalResponse::Text { text: text.into() };
+        ledger
+            .set_turn_result("chat", "turn", Some(&text("done")))
+            .await
+            .unwrap();
+        ledger
+            .settle_terminal(&key, CommandTerminalStatus::Finished, [])
+            .await
+            .unwrap();
+        ledger
+            .mark_public_terminal("chat", "turn", None)
+            .await
+            .unwrap();
+        accept(&ledger, "next-chat", "next-turn", "next-request").await;
+        ledger
+            .set_turn_result("next-chat", "next-turn", Some(&text("more")))
+            .await
+            .unwrap();
+        let forwarded = || ServerPrincipal::Executor {
+            key: "synthetic-origin".into(),
+            executor_id: "11111111-1111-4111-8111-111111111111".into(),
+        };
+        for principal in [None, Some(forwarded())] {
+            for (chat, turn, status, reply) in [
+                (
+                    "",
+                    "turn",
+                    StatusCode::BAD_REQUEST,
+                    r#"{"success":false,"error":"chatId and turnId are required","errorCode":"VALIDATION_FAILED","retryable":false}"#,
+                ),
+                (
+                    "chat",
+                    "missing",
+                    StatusCode::NOT_FOUND,
+                    r#"{"success":false,"error":"Turn receipt not found","errorCode":"TURN_RECEIPT_NOT_FOUND","retryable":false}"#,
+                ),
+                (
+                    "chat",
+                    "turn",
+                    StatusCode::GONE,
+                    r#"{"success":false,"error":"Turn result expired","errorCode":"TURN_RESULT_EXPIRED","retryable":false}"#,
+                ),
+            ] {
+                let (actual, headers, body) =
+                    exchange(&routes, chat, turn, principal.clone()).await;
+                assert_eq!(actual, status, "{body}");
+                assert_eq!(
+                    headers,
+                    [
+                        "cache-control: no-store",
+                        "content-type: application/json;charset=utf-8"
+                    ],
+                    "{body}"
+                );
+                assert_eq!(body, reply);
+            }
+        }
+    }
+
     #[test]
     fn forwarded_receipts_keep_the_longest_suffix_that_fits_the_encoded_reply() {
         let base = AgentTurnReceiptBase {
@@ -357,5 +483,48 @@ mod tests {
         let previous = full[..full.len() - tail.len()].chars().next_back().unwrap();
         output.text.insert(TRUNCATED.len(), previous);
         assert!(!fits(&receipt).unwrap());
+    }
+
+    #[tokio::test]
+    async fn forwarded_receipts_answer_like_http_receipts() {
+        let ledger = fixture(Default::default());
+        let routes = create_agent_turn_receipt_routes(ledger.clone());
+        let key = accept(&ledger, "chat", "turn", "request").await;
+        ledger
+            .settle_terminal(&key, CommandTerminalStatus::Finished, [])
+            .await
+            .unwrap();
+        ledger
+            .set_turn_result(
+                "chat",
+                "turn",
+                Some(&AgentFinalResponse::Text {
+                    text: "done".into(),
+                }),
+            )
+            .await
+            .unwrap();
+        let executor = ServerPrincipal::Executor {
+            key: "synthetic-origin".into(),
+            executor_id: "11111111-1111-4111-8111-111111111111".into(),
+        };
+        for principal in [None, Some(executor)] {
+            for (chat, turn, status) in [
+                ("chat", "turn", StatusCode::OK),
+                ("%20chat%20", "turn", StatusCode::OK),
+                ("chat&chatId=other", "turn", StatusCode::OK),
+                ("chat", "turn&turnId=other", StatusCode::OK),
+                ("chat", "missing", StatusCode::NOT_FOUND),
+                ("", "turn", StatusCode::BAD_REQUEST),
+            ] {
+                let (actual, _, body) = exchange(&routes, chat, turn, principal.clone()).await;
+                assert_eq!(actual, status, "{chat} {turn} {body}");
+                assert_eq!(
+                    exchange_forwarded(&routes, chat, turn, principal.clone()).await,
+                    (actual, body),
+                    "{chat} {turn}"
+                );
+            }
+        }
     }
 }

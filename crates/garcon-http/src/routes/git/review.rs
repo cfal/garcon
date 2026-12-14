@@ -36,16 +36,6 @@ pub(super) fn request_fields(
     let context = || limit("context", 5, 0, context_max);
     let body_candidates = || limit("bodyCandidateCount", 8, 1, body_max);
     match method {
-        GetHistoryCommits => {
-            let (Some(limit), Some(offset)) =
-                (limit("limit", 50, 1, 200), limit("offset", 0, 0, 100_000))
-            else {
-                return Err(Validation("Invalid history pagination parameters."));
-            };
-            put("ref", json!(text("ref").unwrap_or("HEAD")));
-            put("limit", json!(limit));
-            put("offset", json!(offset));
-        }
         GetCommitSnapshot => {
             let commit = text("commit").ok_or(Validation(
                 "Missing required parameters: project and commit.",
@@ -74,26 +64,6 @@ pub(super) fn request_fields(
             put("context", json!(context));
             put("selectedFile", json!(text("selectedFile")));
             put("bodyCandidateCount", json!(candidates));
-        }
-        GetReviewDocumentFileBodies => {
-            let purpose =
-                text("purpose").filter(|purpose| matches!(*purpose, "visible" | "prefetch"));
-            let files = field("files").as_array().filter(|files| {
-                !files.is_empty() && files.iter().all(|file| nonempty(file).is_some())
-            });
-            let (Some(purpose), Some(files), true) =
-                (purpose, files, is_git_document_ref(field("document")))
-            else {
-                return Err(Validation(
-                    "Missing or invalid parameters: project, document, files, and purpose.",
-                ));
-            };
-            if files.len() > body_max as usize {
-                return Err(Message(format!("Too many files. Maximum is {body_max}.")));
-            }
-            put("document", field("document").clone());
-            put("files", json!(files));
-            put("purpose", json!(purpose));
         }
         StageSelection | StageHunk => {
             let selection = method == StageSelection;

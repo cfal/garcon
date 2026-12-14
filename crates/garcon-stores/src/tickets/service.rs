@@ -1,7 +1,6 @@
 use std::{cell::OnceCell, error::Error, path::Path, rc::Rc};
 
 use garcon_base::errors::abort_error;
-use garcon_base::ticket_error::validate_ticket_input;
 use garcon_contract::{
     error_codes::ErrorCode,
     garcon_ticket_result::{TicketResultData, garcon_ticket_result_content},
@@ -17,6 +16,7 @@ use garcon_contract::{
         TicketWriteResult,
     },
 };
+use garcon_interface::ticket_error::validate_ticket_input;
 use garcon_js::{Clock, clock::to_iso_string};
 use rusqlite::params;
 use serde_json::{Value, json};

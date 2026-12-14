@@ -51,8 +51,8 @@ use crate::{
         runtime::managed::CodexAppServerRuntime,
     },
     async_questions::codex_question_reply_input,
+    auth::CodexAuthStatusResolver,
     build::prepare_compiled_runtime::CompiledCodexModelCatalog,
-    codex_auth::CodexAuthStatusResolver,
     config::CodexConfig,
     runtime_types::{
         CodexExecutionRequest, CodexProviderConfig, CodexResumeRequest, CodexStartRequest,
@@ -113,7 +113,10 @@ impl AgentRuntimeExecution for CodexExecution {
             speed,
             publish.clone(),
         );
-        let endpoint_id = execution.model_endpoint_id.clone();
+        let endpoint_id = execution
+            .endpoint
+            .as_ref()
+            .map(|endpoint| endpoint.endpoint_id.clone());
         let established = Rc::new(RefCell::new(None::<AgentEstablishedSession>));
         let publish_started = {
             let established = established.clone();
@@ -420,7 +423,7 @@ fn execution_request(
             codex_config: configuration.codex_config,
         },
         thinking_mode: Some(context.thinking_mode),
-        model_endpoint_id: context.endpoint.map(|endpoint| endpoint.endpoint_id),
+        endpoint: context.endpoint,
         client_message_id: None,
         admission: Some(context.admission),
         command,

@@ -4,6 +4,7 @@ use garcon_base::json_file_store::{QUARANTINE_INFIX, ReadJsonStateError};
 use garcon_contract::api_providers::{
     ApiProtocol, ApiProviderTemplateId, ModelDiscoveryKind, OpenAiEndpointCapabilities,
 };
+use garcon_contract::provider_proxy::ProviderProxyPolicy;
 use tokio::fs;
 
 use crate::api_providers::store::{CreateApiProviderInput, UpdateApiProviderEndpointInput};
@@ -19,6 +20,7 @@ async fn open(root: &Path) -> Result<Rc<ApiProviderStore>> {
 
 fn profile_input() -> CreateApiProviderInput {
     CreateApiProviderInput {
+        proxy: Default::default(),
         template_id: ApiProviderTemplateId::Custom,
         label: "Fixture".into(),
         protocol: ApiProtocol::OpenAiCompatible,
@@ -120,13 +122,22 @@ async fn loads_external_edits_only_at_startup() {
 
 async fn quarantine(root: &Path, bytes: &[u8]) -> std::path::PathBuf {
     let path = root.join(FILE);
-    let mut options = fs::OpenOptions::new();
-    options.write(true).create_new(true);
-    #[cfg(unix)]
-    options.mode(0o600);
     {
         use tokio::io::AsyncWriteExt;
-        let mut file = options.open(&path).await.unwrap();
+        let mut file = garcon_base::private_file::async_file_options()
+            .write(true)
+            .create_new(true)
+            .open(&path)
+            .await
+            .unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(
+                file.metadata().await.unwrap().permissions().mode() & 0o777,
+                0o600
+            );
+        }
         file.write_all(bytes).await.unwrap();
         file.flush().await.unwrap();
     }
@@ -320,6 +331,82 @@ async fn stores_anthropic_compatible_endpoints_without_open_ai_capabilities() {
                 .unwrap()
                 .unwrap();
             assert!(saved.endpoints[0].capabilities.is_none());
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn proxy_only_edits_round_trip_and_reject_stale_resets() {
+    LocalSet::new()
+        .run_until(async {
+            let config = tempfile::tempdir().unwrap();
+            let store = open(config.path()).await.unwrap();
+            let profile = store.create_api_provider(profile_input()).await.unwrap();
+            let disk = || async {
+                let bytes = fs::read(config.path().join(FILE)).await.unwrap();
+                garcon_js::json::from_slice::<Value>(&bytes).unwrap()
+            };
+            assert!(disk().await["apiProviders"][0].get("proxy").is_none());
+            let patch = |revision, proxy| UpdateApiProviderInput {
+                revision: Some(revision),
+                proxy: Some(proxy),
+                ..Default::default()
+            };
+            let custom = ProviderProxyPolicy::Custom {
+                http_proxy: None,
+                https_proxy: Some("http://proxy.example:3128".into()),
+                no_proxy: String::new(),
+            };
+            let updated = store
+                .update_api_provider(profile.id.clone(), patch(1, custom.clone()))
+                .await
+                .unwrap();
+            assert_eq!(updated.revision, 2);
+            let stale = store
+                .update_api_provider(profile.id.clone(), patch(1, ProviderProxyPolicy::Inherit))
+                .await
+                .err()
+                .unwrap();
+            assert_eq!(
+                stale.domain_error().unwrap().code,
+                ErrorCode::API_PROVIDER_CONFIGURATION_CHANGED
+            );
+            let reopened = open(config.path()).await.unwrap();
+            let saved = reopened.get_api_provider(&profile.id).unwrap().unwrap();
+            assert_eq!(saved.proxy, custom);
+            assert_eq!(saved.endpoints[0].api_key, KEY);
+            let reset = reopened
+                .update_api_provider(profile.id, patch(2, ProviderProxyPolicy::Inherit))
+                .await
+                .unwrap();
+            assert_eq!(reset.revision, 3);
+            assert!(disk().await["apiProviders"][0].get("proxy").is_none());
+            assert_eq!(
+                open(config.path()).await.unwrap().list().unwrap()[0].proxy,
+                ProviderProxyPolicy::Inherit
+            );
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn quarantines_malformed_stored_proxy_policies() {
+    LocalSet::new()
+        .run_until(async {
+            let config = tempfile::tempdir().unwrap();
+            let store = open(config.path()).await.unwrap();
+            let profile = store.create_api_provider(profile_input()).await.unwrap();
+            let mut file = json!({"version":2,"legacyProviderIds":[],"apiProviders":[profile]});
+            for invalid in [
+                Value::Null,
+                json!(["direct"]),
+                json!(["custom", "http://proxy.example"]),
+                json!({"mode":"custom"}),
+            ] {
+                let root = tempfile::tempdir().unwrap();
+                file["apiProviders"][0]["proxy"] = invalid;
+                quarantine(root.path(), &serde_json::to_vec(&file).unwrap()).await;
+            }
         })
         .await;
 }

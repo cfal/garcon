@@ -494,7 +494,7 @@ impl ExecutionIntegrationDirectory for AuthDirectory {
         self.is_ready(target)
             .then(|| vec![self.0.clone()])
             .ok_or_else(|| {
-                garcon_base::domain_error::DomainError::new(
+                garcon_interface::domain_error::DomainError::new(
                     ErrorCode::EXECUTOR_UNAVAILABLE,
                     "Executor is unavailable",
                     503,

@@ -260,11 +260,14 @@ impl OpenCodeRuntime {
         self: &Rc<Self>,
         request: OpenCodeStartRequest,
     ) -> ExecutorResult<String> {
-        let _admission = TurnAdmission::new(self);
         let execution = &request.execution;
+        let admission = TurnAdmission::new(self, execution);
+
         assert_open_code_execution_open(execution)?;
         let scope = create_open_code_request_scope(Some(&execution.project_path));
-        let instance = self.ensure().await?;
+        let instance = self
+            .ensure(Acquisition::Turn(admission.signal.clone()))
+            .await?;
         let generation = self.generation();
         self.listener.start(scope.directory.clone()).await?;
         self.assert_instance_current(&instance)?;
@@ -348,16 +351,19 @@ impl OpenCodeRuntime {
     }
 
     pub async fn run_turn(self: &Rc<Self>, request: OpenCodeResumeRequest) -> ExecutorResult<()> {
-        let _admission = TurnAdmission::new(self);
         let id = &request.agent_session_id;
         let execution = &request.start.execution;
+        let admission = TurnAdmission::new(self, execution);
+
         assert_open_code_execution_open(execution)?;
         if let Some(session) = self.session(id) {
             self.quiesce_session_before_turn(id, &session).await;
         }
         let session = self.session(id);
         let scope = turn_scope(execution, session.as_ref());
-        let instance = self.ensure().await?;
+        let instance = self
+            .ensure(Acquisition::Turn(admission.signal.clone()))
+            .await?;
         self.listener.start(scope.directory.clone()).await?;
         self.assert_instance_current(&instance)?;
         assert_open_code_execution_open(execution)?;
@@ -415,7 +421,7 @@ impl OpenCodeRuntime {
         id: &str,
         execution: OpenCodeExecutionRequest,
     ) -> ExecutorResult<()> {
-        let _admission = TurnAdmission::new(self);
+        let admission = TurnAdmission::new(self, &execution);
         assert_open_code_execution_open(&execution)?;
         let session = self.session(id);
         if session
@@ -428,7 +434,9 @@ impl OpenCodeRuntime {
             ));
         }
         let scope = turn_scope(&execution, session.as_ref());
-        let instance = self.ensure().await?;
+        let instance = self
+            .ensure(Acquisition::Turn(admission.signal.clone()))
+            .await?;
         self.listener.start(scope.directory.clone()).await?;
         self.assert_instance_current(&instance)?;
         assert_open_code_execution_open(&execution)?;
@@ -565,20 +573,29 @@ fn turn_request(
     }
 }
 
-struct TurnAdmission<'a>(&'a OpenCodeRuntime);
+struct TurnAdmission<'a> {
+    runtime: &'a OpenCodeRuntime,
+    signal: AbortSignal,
+}
 
 impl<'a> TurnAdmission<'a> {
-    fn new(runtime: &'a OpenCodeRuntime) -> Self {
+    fn new(runtime: &'a OpenCodeRuntime, execution: &OpenCodeExecutionRequest) -> Self {
+        let signal = execution
+            .execution_admission
+            .as_ref()
+            .map(|admission| AbortSignal::from_token(admission.signal().child_token()))
+            .unwrap_or_default();
         runtime.endpoint.turn_admission_started();
-        Self(runtime)
+        Self { runtime, signal }
     }
 }
 
 impl Drop for TurnAdmission<'_> {
     fn drop(&mut self) {
-        self.0.endpoint.turn_admission_finished();
-        if self.0.is_temporarily_unavailable() {
-            self.0.idle.close_instance_if_idle();
+        self.signal.token().cancel();
+        self.runtime.endpoint.turn_admission_finished();
+        if self.runtime.is_temporarily_unavailable() {
+            self.runtime.idle.close_instance_if_idle();
         }
     }
 }

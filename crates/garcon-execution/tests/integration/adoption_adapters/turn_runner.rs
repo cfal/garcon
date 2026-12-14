@@ -1,11 +1,8 @@
 use std::{cell::Cell, collections::BTreeMap};
 
 use futures::future::LocalBoxFuture;
-use garcon_base::{
-    domain_error::{DomainError, as_domain_error},
-    interactive_deadline::{
-        INTERACTIVE_EXECUTOR_WAIT_MS, SENT_READ_GRACE_MS, interactive_deadline,
-    },
+use garcon_base::interactive_deadline::{
+    INTERACTIVE_EXECUTOR_WAIT_MS, SENT_READ_GRACE_MS, interactive_deadline,
 };
 use garcon_chats::carryover::{
     context::CreateCarriedContextInput,
@@ -22,6 +19,7 @@ use garcon_contract::{
         PreambleScope, PreambleTagFilter, PreambleTagMatchMode,
     },
     transcript_seed::CarriedContext,
+    trimmed_string::NonEmptyTrimmedString,
     user_message_presentation::{UserMessagePresentation, parse_user_message_presentation},
 };
 use garcon_execution::{
@@ -38,8 +36,9 @@ use garcon_execution::{
     },
     types::{AgentTurnRunnerPort, ExecutionOperationResult},
 };
-use garcon_interface::errors::executor_disconnect::{
-    as_agent_call_error, as_agent_integration_error,
+use garcon_interface::{
+    domain_error::{DomainError, as_domain_error},
+    errors::executor_disconnect::{as_agent_call_error, as_agent_integration_error},
 };
 use garcon_interface::{
     errors::{
@@ -842,8 +841,8 @@ async fn trace(scenario: &str) -> Value {
             ("acme-code", "acme_openai", ApiProtocol::OpenAiCompatible)
         };
         entry.entry.model = model.into();
-        entry.entry.api_provider_id = Some("acme".into());
-        entry.entry.model_endpoint_id = Some(endpoint.into());
+        entry.entry.api_provider_id = NonEmptyTrimmedString::new("acme");
+        entry.entry.model_endpoint_id = NonEmptyTrimmedString::new(endpoint);
         entry.entry.model_protocol = Some(protocol);
         seed_profile_store(root.path(), coherent);
     } else {

@@ -1,7 +1,7 @@
 use std::cell::RefCell;
 
 use futures::future::LocalBoxFuture;
-use garcon_base::{domain_error::as_domain_error, errors::error_metadata};
+use garcon_base::errors::error_metadata;
 use garcon_chats::registry_contracts::ChatRegistryEntry;
 use garcon_contract::{
     chat_message_coercion::{ChatContentMode, ChatMessageMetadata},
@@ -17,7 +17,7 @@ use garcon_execution::{
     registered_input::{InputPreambleSelection, RegisteredInputTranscript},
     types::{ExecutionOperationResult, UserInputAdmissionOptions, UserInputCommandType},
 };
-use garcon_interface::services::AgentLiteralExecution;
+use garcon_interface::{domain_error::as_domain_error, services::AgentLiteralExecution};
 use garcon_ledger::{
     contracts::{LedgerRowData, TranscriptView, transcript_view_id},
     service::TranscriptLedgerService,

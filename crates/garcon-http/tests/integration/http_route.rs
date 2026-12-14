@@ -6,9 +6,10 @@ use std::time::Duration;
 
 use bytes::Bytes;
 use garcon_base::event_loop_stalls::{ActivityTracker, EventLoopStallOptions};
-use garcon_base::http_body::get_token_from_request;
+use garcon_base::http_body::{MalformedJsonError, get_token_from_request};
 use garcon_base::http_error::json_error;
 use garcon_contract::server_runtime::CLI_SERVER_INSTANCE_HEADER;
+use garcon_execution::execution_errors::server_shutting_down_error;
 use garcon_http::compose_routes;
 use garcon_http::compression::Encoding;
 use garcon_http::http_route::{HttpRouteOptions, HttpRouter, cli_instance_mismatch};
@@ -470,6 +471,155 @@ async fn an_inline_route_panic_keeps_the_route_headers_on_its_500() {
                     result.ends_with(r#"{"success":false,"error":"Internal server error","errorCode":"INTERNAL_ERROR","retryable":true}"#),
                     "{result}"
                 );
+            }
+            shutdown.cancel();
+        })
+        .await;
+}
+
+const MALFORMED_JSON_REPLY: &str = r#"{"success":false,"error":"Malformed JSON","errorCode":"VALIDATION_FAILED","retryable":false}"#;
+const LONE_SURROGATE_REPLY: &str = r#"{"success":false,"error":"Request body is not well-formed Unicode.","errorCode":"VALIDATION_FAILED","retryable":false}"#;
+const SHUTTING_DOWN_REPLY: &str = r#"{"success":false,"error":"The server is shutting down","errorCode":"SERVER_SHUTTING_DOWN","retryable":true}"#;
+const INTERNAL_ERROR_REPLY: &str = r#"{"success":false,"error":"Internal server error","errorCode":"INTERNAL_ERROR","retryable":true}"#;
+const CONTROLLER_CHANGED_REPLY: &str = r#"{"success":false,"error":"Garcon restarted; start a new CLI invocation","errorCode":"CLI_CONTROLLER_CHANGED","retryable":false}"#;
+const ABSOLUTE_TARGET_REPLY: &str = r#"{"success":false,"error":"Invalid absolute request target","errorCode":"VALIDATION_FAILED","retryable":false}"#;
+
+struct FixedReply {
+    method: &'static str,
+    target: &'static str,
+    headers: String,
+    status: u16,
+    body: &'static str,
+    varies_by_encoding: bool,
+}
+
+impl FixedReply {
+    fn new(method: &'static str, target: &'static str, headers: &str) -> Self {
+        Self {
+            method,
+            target,
+            headers: headers.to_owned(),
+            status: 0,
+            body: "",
+            varies_by_encoding: false,
+        }
+    }
+
+    fn answers(self, status: u16, body: &'static str) -> Self {
+        Self {
+            status,
+            body,
+            ..self
+        }
+    }
+
+    fn varying_by_encoding(self) -> Self {
+        Self {
+            varies_by_encoding: true,
+            ..self
+        }
+    }
+
+    async fn check(&self, addr: SocketAddr) {
+        let reply = request(addr, self.method, self.target, &self.headers).await;
+        let label = format!("{} {}", self.method, self.target);
+        assert_eq!(reply.status, self.status, "{label}");
+        assert_eq!(
+            std::str::from_utf8(&reply.body).unwrap(),
+            self.body,
+            "{label}"
+        );
+        assert!(reply.header("date").is_some(), "{label}");
+        let length = self.body.len().to_string();
+        let mut expected = vec![("content-type", "application/json;charset=utf-8")];
+        if self.varies_by_encoding {
+            expected.push(("vary", "Accept-Encoding"));
+        }
+        expected.extend([("connection", "close"), ("content-length", length.as_str())]);
+        let actual: Vec<_> = reply
+            .headers
+            .iter()
+            .filter(|(name, _)| name != "date")
+            .map(|(name, value)| (name.as_str(), value.as_str()))
+            .collect();
+        assert_eq!(actual, expected, "{label}");
+    }
+}
+
+fn failing_route(error: fn() -> Box<dyn std::error::Error>) -> Route {
+    Route::new(RouteMetadata::default(), move |_, _, _| async move {
+        Err(error())
+    })
+}
+
+#[tokio::test]
+async fn fixed_replies_keep_their_wire_bytes_on_the_direct_listener() {
+    LocalSet::new()
+        .run_until(async {
+            let closing = Rc::new(Cell::new(false));
+            let routes: compose_routes::RouteMap<Route> = [
+                (
+                    "/malformed",
+                    failing_route(|| Box::new(MalformedJsonError::Syntax)),
+                ),
+                (
+                    "/lone-surrogate",
+                    failing_route(|| Box::new(MalformedJsonError::LoneSurrogate)),
+                ),
+                (
+                    "/closing",
+                    failing_route(|| Box::new(server_shutting_down_error())),
+                ),
+                (
+                    "/unhandled",
+                    failing_route(|| "synthetic route failure".into()),
+                ),
+                (
+                    "/panic",
+                    Route::new(RouteMetadata::default(), |_, _, _| inline_route_panic()),
+                ),
+            ]
+            .into_iter()
+            .map(|(path, route)| (path.to_owned(), [(Method::POST, route)].into()))
+            .collect();
+            let router = HttpRouter::new(
+                routes,
+                options(closing.clone(), false),
+                Rc::new(FixtureAuth),
+            );
+            let (addr, shutdown) = start(router).await;
+            let stale = format!("{AUTHORIZED}{CLI_SERVER_INSTANCE_HEADER}: obsolete\r\n");
+            let open = [
+                FixedReply::new("POST", "/tools/malformed", AUTHORIZED)
+                    .answers(400, MALFORMED_JSON_REPLY)
+                    .varying_by_encoding(),
+                FixedReply::new("POST", "/tools/lone-surrogate", AUTHORIZED)
+                    .answers(400, LONE_SURROGATE_REPLY)
+                    .varying_by_encoding(),
+                FixedReply::new("POST", "/tools/closing", AUTHORIZED)
+                    .answers(503, SHUTTING_DOWN_REPLY)
+                    .varying_by_encoding(),
+                FixedReply::new("POST", "/tools/unhandled", AUTHORIZED)
+                    .answers(500, INTERNAL_ERROR_REPLY),
+                FixedReply::new("POST", "/tools/panic", AUTHORIZED)
+                    .answers(500, INTERNAL_ERROR_REPLY),
+                FixedReply::new("POST", "/tools/malformed", &stale)
+                    .answers(409, CONTROLLER_CHANGED_REPLY),
+                FixedReply::new("POST", "ftp://target.example/tools/malformed", AUTHORIZED)
+                    .answers(400, ABSOLUTE_TARGET_REPLY),
+            ];
+            for reply in &open {
+                reply.check(addr).await;
+            }
+            closing.set(true);
+            let closed = [
+                FixedReply::new("POST", "/tools/malformed", AUTHORIZED)
+                    .answers(503, SHUTTING_DOWN_REPLY),
+                FixedReply::new("GET", "/tools/unknown", HOST).answers(503, SHUTTING_DOWN_REPLY),
+                FixedReply::new("GET", "/tools", HOST).answers(503, SHUTTING_DOWN_REPLY),
+            ];
+            for reply in &closed {
+                reply.check(addr).await;
             }
             shutdown.cancel();
         })
@@ -1177,6 +1327,7 @@ async fn native_routes_cover_the_original_inventory() {
     );
     let routes = compose_routes::compose_routes([
         &edge_routes,
+        &routes::agent_proxies::create_agent_proxy_routes(executors.clone(), Rc::new(|| Ok(()))),
         &routes::api_providers::create_api_provider_routes(
             providers,
             Rc::new(|_| true),

@@ -1,6 +1,10 @@
 use std::cell::Cell;
 
 use garcon_contract::git_name::GIT_NAME_DESCRIPTION_LIMIT;
+use garcon_interface::errors::{
+    AgentDeliveryOutcome, executor_disconnect::ExecutorSessionLostError,
+};
+use http::{HeaderMap, header::CONTENT_TYPE};
 
 use super::*;
 
@@ -209,4 +213,126 @@ async fn fails_explicitly_for_unavailable_models_invalid_output_or_a_repeated_su
         assert_eq!(body["error"], "The model did not return a usable new name.");
         assert_eq!(calls, 1);
     }
+}
+
+struct NameRefusal {
+    payload: Value,
+    saved: bool,
+    unrestricted: bool,
+    answer: fn() -> ExecutionOperationResult<String>,
+    targets: &'static [&'static str],
+    status: StatusCode,
+    body: &'static str,
+}
+
+fn unusable_name() -> ExecutionOperationResult<String> {
+    Ok(String::new())
+}
+
+fn lost_name_query() -> ExecutionOperationResult<String> {
+    Err(ExecutorSessionLostError::new(
+        AgentDeliveryOutcome::Unknown,
+        "synthetic session lost during the name query",
+    )
+    .into())
+}
+
+async fn name_refusal_reply(case: &NameRefusal) -> (StatusCode, HeaderMap, String, Vec<String>) {
+    let root = tempfile::tempdir().unwrap();
+    let settings = if case.saved {
+        saved_title_settings(&root, EXECUTOR).await
+    } else {
+        SettingsStore::open(root.path().to_str().unwrap(), Default::default())
+            .await
+            .unwrap()
+    };
+    let targets = Rc::new(RefCell::new(Vec::new()));
+    let (unrestricted, answer) = (case.unrestricted, case.answer);
+    let (checked, queried) = (targets.clone(), targets.clone());
+    let route = name_route(
+        settings,
+        Rc::new(NoModels::default()),
+        move |_: &str, executor: &str| {
+            checked.borrow_mut().push(executor.to_owned());
+            unrestricted
+        },
+        async move |_, options| {
+            queried
+                .borrow_mut()
+                .push(options.executor_id.unwrap_or_default().to_owned());
+            answer()
+        },
+    );
+    let (status, headers, body) =
+        post_raw(&route, NAME, case.payload.clone(), CancellationToken::new()).await;
+    (
+        status,
+        headers,
+        String::from_utf8(body).unwrap(),
+        targets.take(),
+    )
+}
+
+#[tokio::test]
+async fn name_refusals_keep_their_reply_bytes_status_headers_and_executor() {
+    LocalSet::new()
+        .run_until(async {
+            let request = json!({"description": "Routine UI task", "previousName": ""});
+            let cases = [
+                NameRefusal {
+                    payload: json!({}),
+                    saved: true,
+                    unrestricted: false,
+                    answer: unusable_name,
+                    targets: &[],
+                    status: StatusCode::BAD_REQUEST,
+                    body: r#"{"success":false,"error":"Invalid Git name suggestion request.","errorCode":"VALIDATION_FAILED","retryable":false}"#,
+                },
+                NameRefusal {
+                    payload: request.clone(),
+                    saved: false,
+                    unrestricted: false,
+                    answer: unusable_name,
+                    targets: &[],
+                    status: StatusCode::CONFLICT,
+                    body: r#"{"success":false,"error":"No title generation model is configured or ready.","errorCode":"VALIDATION_FAILED","retryable":false}"#,
+                },
+                NameRefusal {
+                    payload: request.clone(),
+                    saved: true,
+                    unrestricted: true,
+                    answer: unusable_name,
+                    targets: &[EXECUTOR],
+                    status: StatusCode::UNPROCESSABLE_ENTITY,
+                    body: r#"{"success":false,"error":"This agent can run tools without permission and cannot suggest Git names.","errorCode":"UNSUPPORTED_AGENT","retryable":false}"#,
+                },
+                NameRefusal {
+                    payload: request.clone(),
+                    saved: true,
+                    unrestricted: false,
+                    answer: unusable_name,
+                    targets: &[EXECUTOR, EXECUTOR],
+                    status: StatusCode::UNPROCESSABLE_ENTITY,
+                    body: r#"{"success":false,"error":"The model did not return a usable new name.","errorCode":"VALIDATION_FAILED","retryable":false}"#,
+                },
+                NameRefusal {
+                    payload: request,
+                    saved: true,
+                    unrestricted: false,
+                    answer: lost_name_query,
+                    targets: &[EXECUTOR, EXECUTOR],
+                    status: StatusCode::SERVICE_UNAVAILABLE,
+                    body: r#"{"success":false,"error":"synthetic session lost during the name query","errorCode":"OUTCOME_UNKNOWN","retryable":false}"#,
+                },
+            ];
+            for case in &cases {
+                let (status, headers, body, targets) = name_refusal_reply(case).await;
+                assert_eq!(targets, case.targets, "{body}");
+                assert_eq!(status, case.status, "{body}");
+                assert_eq!(headers.len(), 1, "{headers:?}");
+                assert_eq!(headers[CONTENT_TYPE], "application/json;charset=utf-8");
+                assert_eq!(body, case.body);
+            }
+        })
+        .await;
 }

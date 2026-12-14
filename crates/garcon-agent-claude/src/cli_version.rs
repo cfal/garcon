@@ -100,6 +100,7 @@ async fn probe_claude_cli_version(
     let cwd = std::env::current_dir().map_err(|error| error.to_string())?;
     let process = spawn_claude_subprocess_with_stdin(
         ClaudeProcessOptions {
+            proxy: Default::default(),
             executable: binary,
             arguments: vec!["--version".into()],
             cwd,

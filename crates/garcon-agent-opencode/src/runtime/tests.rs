@@ -290,6 +290,7 @@ impl InstanceFixture {
             })),
         };
         let instance = Rc::new(OpenCodeInstance {
+            applied_proxy: Default::default(),
             client: client.clone(),
             base_url: None,
             server: Some(server),
@@ -386,8 +387,11 @@ fn runtime_with_options(
             .sse_heartbeat_timeout
             .or(Some(Duration::from_secs(1))),
         sse_retry_delay: Some(Duration::from_millis(100)),
-        create_instance: Some(Rc::new(move |_| {
+        create_instance: Some(Rc::new(move |launch| {
             let instance = instances.borrow_mut().pop();
+            if let Some(instance) = &instance {
+                assert_eq!(launch.proxy, instance.applied_proxy);
+            }
             async move { instance.ok_or_else(|| error("Error", "unexpected spawn")) }.boxed_local()
         })),
         ..options

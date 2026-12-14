@@ -16,7 +16,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::rpc_lane::RpcLane;
 
-pub const EXECUTOR_PROTOCOL_REVISION: u32 = 84;
+pub const EXECUTOR_PROTOCOL_REVISION: u32 = 85;
 
 pub const NULLABLE_AGENT_FACETS: &[&str] = &[
     "readiness",
@@ -241,6 +241,7 @@ declare_rpc_methods! {
     UsageHistoryRead = "usageHistory.read", Journaled, Fixed(Bulk);
     CliUpdatesStatus = "cliUpdates.status", Journaled, Fixed(Primary);
     CliUpdatesStartUpdate = "cliUpdates.startUpdate", Journaled, Fixed(Primary);
+    AgentProxyResolve = "agentProxy.resolve", Session, Fixed(Primary);
     CredentialsResolve = "credentials.resolve", Session, Fixed(Primary);
     CallsReconcile = "calls.reconcile", Session, CallingLane;
     TerminalsList = "terminals.list", Session, Fixed(Primary);

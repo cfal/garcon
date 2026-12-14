@@ -15,12 +15,9 @@ use tokio::{
 };
 use tokio_util::task::TaskTracker;
 
-use crate::{
-    sqlite_operations::LedgerResult,
-    store::{
-        LedgerKey, LegacyLedgerUpgrade, MigrationCustodyEffect, TranscriptLedgerStore,
-        legacy_ledger_unavailable_for_chat,
-    },
+use crate::store::{
+    LedgerKey, LegacyLedgerUpgrade, LegacyUpgradeRefusal, MigrationCustodyEffect,
+    TranscriptLedgerStore,
 };
 
 use super::{
@@ -349,9 +346,8 @@ impl LedgerMigration {
         state.scanned && state.queue.is_empty() && state.current.is_none() && state.worker.is_none()
     }
 
-    pub async fn ensure_migrated(&self, chat_id: &str) -> LedgerResult<()> {
-        let refused =
-            |failure: FailureKind| legacy_ledger_unavailable_for_chat(chat_id, failure.retryable());
+    pub async fn ensure_migrated(&self, chat_id: &str) -> Result<(), LegacyUpgradeRefusal> {
+        let refused = |failure: FailureKind| failure.upgrade_refusal(chat_id);
         let receiver = {
             let mut guard = self.state.borrow_mut();
             let state = &mut *guard;
@@ -1088,7 +1084,7 @@ impl LegacyLedgerUpgrade for LedgerMigration {
         &'a self,
         _store: &'a Rc<TranscriptLedgerStore>,
         key: &'a LedgerKey,
-    ) -> LocalBoxFuture<'a, LedgerResult<()>> {
+    ) -> LocalBoxFuture<'a, Result<(), LegacyUpgradeRefusal>> {
         Box::pin(self.ensure_migrated(key.chat_id()))
     }
 

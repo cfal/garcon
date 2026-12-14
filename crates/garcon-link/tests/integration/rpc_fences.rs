@@ -3,13 +3,12 @@ use std::collections::VecDeque;
 use std::rc::Rc;
 use std::time::Duration;
 
-use garcon_base::domain_error::DomainError;
 use garcon_contract::error_codes::ErrorCode;
 use garcon_contract::git_error::GitServiceError;
 use garcon_contract::terminal::TerminalErrorCode;
 use garcon_contract::terminal_error::TerminalError;
-use garcon_interface::errors::AgentDeliveryOutcome;
 use garcon_interface::errors::executor_disconnect::as_agent_call_error;
+use garcon_interface::{domain_error::DomainError, errors::AgentDeliveryOutcome};
 use garcon_js::json::{Opaque, parse};
 use garcon_link::limits::BULK_CONTROL_BYTES;
 use garcon_link::message_session::{MessageSessionAttachment, SessionError, SessionSocket};

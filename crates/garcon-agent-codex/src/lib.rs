@@ -1,16 +1,16 @@
 pub mod app_server;
 pub mod async_questions;
+mod auth;
 pub mod build;
 pub mod cli_updates;
 mod code_mode_command_expressions;
 pub mod code_mode_command_parser;
 pub mod code_mode_command_projection;
-mod codex_auth;
-pub mod codex_forking;
 mod config;
 mod execution;
 pub mod fork_target_path;
 pub mod fork_transcript;
+pub mod forking;
 pub mod history_loader;
 pub mod history_normalizer;
 pub mod history_profile;

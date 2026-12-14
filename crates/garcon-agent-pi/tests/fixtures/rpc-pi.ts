@@ -3,6 +3,11 @@ import { createConnection } from 'node:net';
 import { createInterface } from 'node:readline';
 import { resolve } from 'node:path';
 
+if (process.env.PI_PROXY_CHECK === 'yes') {
+  process.env.PI_PROXY_PRESENT = String(
+    Object.keys(process.env).some((key) => /^(http|https|no|all)_proxy$/i.test(key)),
+  );
+}
 const options = JSON.parse(process.env.GARCON_TEST_PI_OPTIONS ?? '{}');
 const sessionId = options.sessionId ?? 'pi-session-1';
 const state = {

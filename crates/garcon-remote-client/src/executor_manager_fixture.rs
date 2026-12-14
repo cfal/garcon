@@ -39,7 +39,7 @@ use crate::{
     },
 };
 
-pub fn browser_unsupported() -> garcon_base::domain_error::DomainError {
+pub fn browser_unsupported() -> garcon_interface::domain_error::DomainError {
     crate::remote_client::executor_client::browser_unsupported()
 }
 
@@ -288,14 +288,9 @@ pub async fn fixture_with_optional_local(
         "secret":SECRET,"noTls":true,
         "connection":{"kind":"executor-connects","advertisedUrl":null},
     }]});
-    let mut options = std::fs::OpenOptions::new();
-    options.create_new(true).write(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        options.mode(0o600);
-    }
-    options
+    garcon_base::private_file::file_options()
+        .create_new(true)
+        .write(true)
         .open(root.path().join("executors.json"))
         .unwrap()
         .write_all(snapshot.to_string().as_bytes())

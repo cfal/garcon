@@ -9,20 +9,15 @@ impl TranscriptSearchController {
         }
         match self.deps.store.existing_current_view(chat_id) {
             Ok(current) => Ok(current.is_some_and(|current| current.view_id.as_str() == view)),
-            Err(error)
-                if fenced(error.as_ref())
-                    || matches!(
-                        error.downcast_ref::<LedgerAdmissionError>(),
-                        Some(
-                            LedgerAdmissionError::Unprobed
-                                | LedgerAdmissionError::Retired
-                                | LedgerAdmissionError::UnknownChat
-                        )
-                    ) =>
-            {
-                Ok(false)
-            }
-            Err(error) => Err(error),
+            Err(
+                CurrentViewError::Fenced { .. }
+                | CurrentViewError::Admission(
+                    LedgerAdmissionError::Unprobed
+                    | LedgerAdmissionError::Retired
+                    | LedgerAdmissionError::UnknownChat,
+                ),
+            ) => Ok(false),
+            Err(error) => Err(error.into()),
         }
     }
 

@@ -2,7 +2,7 @@ use super::*;
 
 use garcon_agent_codex::runtime_types::CodexProviderConfig;
 use garcon_agent_codex::{
-    app_server::request_builders::ThreadForkSource, codex_forking::CodexForking,
+    app_server::request_builders::ThreadForkSource, forking::CodexForking,
     history_source::CodexHistoryService, service_tier::CodexSpeed, transcript::CodexNativeEvidence,
 };
 use garcon_agents_common::{
@@ -41,7 +41,7 @@ async fn paginated_point_forks_through_the_named_turn_or_refuses_an_unsettled_po
                 })
             };
             let runtime = CodexAppServerRuntime::new(CodexAppServerRuntimeOptions::new(
-                Rc::new(move |_, _| make_client()),
+                Rc::new(move |_, _, _| make_client()),
                 Rc::new(|| "synthetic-occurrence".into()),
             ));
             let codec = Rc::new(PathNativeSessionCodec::new("codex"));
@@ -76,7 +76,7 @@ async fn paginated_point_forks_through_the_named_turn_or_refuses_an_unsettled_po
                                 agent_session_id: request.source.agent_session_id.unwrap(), native_path: native.path,
                                 model: Some(request.model), speed: (mode == "fork-downgrade").then_some(CodexSpeed::Fast),
                                 project_path: request.source.project_path, codex_config: None, last_turn_id, model_provider: None,
-                            }, None).await?;
+                            }, None, None, Default::default()).await?;
                             Ok(result.map(|session| AgentEstablishedSession {
                                 native_session: codec.encode(PathNativeSessionValue {
                                     path: session.native_path, agent_session_id: Some(session.agent_session_id.clone()), model_endpoint_id: None,
@@ -171,7 +171,7 @@ async fn exit_during_rejected_fork_unsubscribe_cannot_spawn_an_unowned_server() 
             let runtime = CodexAppServerRuntime::new(CodexAppServerRuntimeOptions::new(
                 Rc::new({
                     let client = client.clone();
-                    move |_, _| Ok(client.clone())
+                    move |_, _, _| Ok(client.clone())
                 }),
                 Rc::new(|| "synthetic-occurrence".into()),
             ));
@@ -188,6 +188,8 @@ async fn exit_during_rejected_fork_unsubscribe_cannot_spawn_an_unowned_server() 
                     model_provider: None,
                 },
                 None,
+                None,
+                Default::default()
             ));
             let observed = tokio::time::timeout(bound, async {
                 tokio::select! {
@@ -254,7 +256,7 @@ async fn fork_registers_its_client_before_yielding() {
             let create_client = {
                 let fixture = fixture.clone();
                 let created = created.clone();
-                Rc::new(move |_, _: Option<&CodexProviderConfig>| {
+                Rc::new(move |_, _: Option<&CodexProviderConfig>, _| {
                     created.set(created.get() + 1);
                     Ok(CodexAppServerClient::new(fixture.options("fork")))
                 })
@@ -274,7 +276,9 @@ async fn fork_registers_its_client_before_yielding() {
                     last_turn_id: None,
                     model_provider: None,
                 },
-                None
+                None,
+                None,
+                Default::default()
             ));
             assert!(futures::poll!(&mut fork).is_pending());
             assert_eq!(

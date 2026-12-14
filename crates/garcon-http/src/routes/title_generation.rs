@@ -1,11 +1,11 @@
 use std::rc::Rc;
 
-use garcon_base::domain_error::DomainError;
 use garcon_chats::store::ChatRegistry;
 use garcon_contract::{error_codes::ErrorCode, trimmed_string::NonEmptyTrimmedString};
 use garcon_execution::title_generator::{
     GenerateChatTitleResult, TitleGenerationError, TitleGenerator,
 };
+use garcon_interface::domain_error::DomainError;
 use garcon_js::{is_integer, json::drop_value};
 use http::{Method, StatusCode};
 use serde::{Deserialize, Deserializer, de::Error as _};
@@ -15,7 +15,8 @@ use tokio_util::sync::CancellationToken;
 use crate::{
     compose_routes::RouteMap,
     http_route_types::Route,
-    json_route::{deserialize_request, json_response, read_json_body, unknown_error_response},
+    json_route::{deserialize_request, json_response, read_json_body},
+    route_error::RouteError,
 };
 
 pub fn create_title_generation_routes(
@@ -80,7 +81,7 @@ fn title_routes(
             };
             match context.workspace_write(generate_and_save).await {
                 Ok(response) => Ok(response),
-                Err(error) => unknown_error_response(error.as_ref()),
+                Err(error) => RouteError::reported(error).into_response(),
             }
         }
     })

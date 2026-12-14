@@ -169,7 +169,7 @@ pub(super) fn router(trace: Rc<Capture>) -> DirectEndpointRouterRuntime<Runtime>
 pub(super) fn endpoint(id: &str) -> DirectEndpointRuntime {
     DirectEndpointRuntime {
         selection: serde_json::from_value(json!({
-            "apiProviderId":"provider", "endpointId":id, "providerLabel":"Fixture",
+            "proxy":{"mode":"inherit"},"apiProviderId":"provider", "endpointId":id, "providerLabel":"Fixture",
             "protocol":"openai-compatible", "baseUrl":"https://fixture.invalid/v1", "model":"model",
             "isLocal":false, "capabilities":null, "headers":{}, "credential":null,
         }))

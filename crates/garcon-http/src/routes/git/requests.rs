@@ -1,17 +1,22 @@
-use garcon_base::domain_error::DomainError;
 use garcon_contract::{
     error_codes::ErrorCode,
     git::{
-        BranchOptions, CheckoutOptions, CommitOptions, ConflictAcceptOptions, FileOptions,
-        GitConflictSide, GitMethod, GitRefKind, GitRequests, ProjectOptions, PushOptions,
-        RevertCommitOptions, StashCreateOptions, StashRefOptions,
+        BranchOptions, CheckoutOptions, CommitIndexOptions, CommitOptions, ConflictAcceptOptions,
+        CreateWorktreeOptions, FileOptions, GIT_REVIEW_DOCUMENT_LIMITS, GitConflictSide,
+        GitHistoryCommitListOptions, GitMethod, GitRefKind, GitRequests, GitReviewBodyPurpose,
+        GitStageMode, ProjectOptions, PushOptions, RemoveWorktreeOptions, RevertCommitOptions,
+        StagePathsOptions, StashCreateOptions, StashRefOptions,
     },
     git_error::{GitServiceError, GitServiceErrorCode},
-    git_execution::{ExecutionGitRequests, GIT_MAX_REQUEST_BYTES},
-    git_request_validation::validate_git_request,
+    git_execution::{
+        ExecutionGitRequests, ExecutionGitReviewDocumentFileBodiesOptions, GIT_MAX_REQUEST_BYTES,
+        GitReviewDocumentRef,
+    },
+    git_request_validation::{is_git_document_ref, validate_git_request},
     request_json::RequestJson,
 };
-use garcon_js::json::{drop_value, stringify};
+use garcon_interface::domain_error::DomainError;
+use garcon_js::json::{clone_value, drop_value, is_truthy, stringify};
 use serde::{
     Deserialize, Deserializer,
     de::{DeserializeOwned, IgnoredAny},
@@ -20,7 +25,8 @@ use serde_json::Value;
 use url::Url;
 
 use super::request_fields::{
-    GitInputError, allowed_fields, read_executor_id, validate_field_shapes,
+    GitInputError, allowed_fields, number_in_range, read_executor_id, validate_field_shapes,
+    validate_fields,
 };
 use crate::{
     json_route::{InvalidRequestBody, deserialize_request, read_json_body},
@@ -49,6 +55,12 @@ pub(super) fn typed_reader(method: GitMethod) -> Option<TypedRead> {
             |body| read_as::<ProjectBody, _>(body, GitRequests::GetWorkingTreeFingerprint)
         }
         GetQuickSummary => |body| read_as::<ProjectBody, _>(body, GitRequests::GetQuickSummary),
+        CreateWorktree => read_create_worktree,
+        RemoveWorktree => read_remove_worktree,
+        CommitIndex => read_commit_index,
+        StagePaths => read_stage_paths,
+        GetReviewDocumentFileBodies => read_review_files,
+        GetHistoryCommits => read_history_commits,
         Commit => |body| read_as::<CommitBody, _>(body, GitRequests::Commit),
         Checkout => |body| read_as::<CheckoutBody, _>(body, GitRequests::Checkout),
         CreateBranch => |body| read_as::<CreateBranchBody, _>(body, GitRequests::CreateBranch),
@@ -94,14 +106,29 @@ fn typed_input(
     method: GitMethod,
     body: &Value,
 ) -> Result<(String, ExecutionGitRequests), GitInputError> {
-    if stringify(body).len() > GIT_MAX_REQUEST_BYTES {
-        return Err(
-            GitServiceError::new(GitServiceErrorCode::GIT_REQUEST_TOO_LARGE, TOO_LARGE).into(),
-        );
-    }
-    let fields = allowed_fields(method, body, &[])?;
-    let executor_id = read_executor_id(fields)?;
-    validate_field_shapes(fields)?;
+    let executor_id = if matches!(
+        method,
+        GitMethod::CommitIndex
+            | GitMethod::CreateWorktree
+            | GitMethod::RemoveWorktree
+            | GitMethod::StagePaths
+            | GitMethod::GetReviewDocumentFileBodies
+            | GitMethod::GetHistoryCommits
+    ) {
+        validate_fields(method, body, &[])?
+    } else {
+        if stringify(body).len() > GIT_MAX_REQUEST_BYTES {
+            return Err(GitServiceError::new(
+                GitServiceErrorCode::GIT_REQUEST_TOO_LARGE,
+                TOO_LARGE,
+            )
+            .into());
+        }
+        let fields = allowed_fields(method, body, &[])?;
+        let executor_id = read_executor_id(fields)?;
+        validate_field_shapes(fields)?;
+        executor_id
+    };
     let call = read(body)?;
     let payload =
         serde_json::to_value(&call).map_err(|error| GitInputError::Failure(error.into()))?;
@@ -228,6 +255,222 @@ impl TryFrom<ProjectBody> for ProjectOptions {
             project_path: body.project.0,
         })
     }
+}
+
+fn required_body<T: DeserializeOwned>(
+    body: &Value,
+    missing: &'static str,
+) -> Result<T, GitInputError> {
+    deserialize_request(body, ErrorCode::VALIDATION_FAILED.as_str()).map_err(|error| {
+        if error.is_unsupported_shape() {
+            GitInputError::Failure(error.into())
+        } else {
+            GitInputError::Validation(missing)
+        }
+    })
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct HistoryCommitsBody {
+    project: RequiredText,
+    #[serde(default, rename = "ref")]
+    reference: OptionalText,
+    limit: Option<RequestJson>,
+    offset: Option<RequestJson>,
+    #[serde(default, rename = "executorId")]
+    _executor_id: Option<IgnoredAny>,
+}
+
+fn read_history_commits(body: &Value) -> Result<ExecutionGitRequests, GitInputError> {
+    let input: HistoryCommitsBody = required_body(body, "Missing required parameter: project.")?;
+    let page = |value: Option<RequestJson>, default, min, max| {
+        number_in_range(
+            value.as_ref().map_or(&Value::Null, RequestJson::as_value),
+            default,
+            min,
+            max,
+        )
+        .ok_or(GitInputError::Validation(
+            "Invalid history pagination parameters.",
+        ))
+    };
+    Ok(GitRequests::GetHistoryCommits(
+        GitHistoryCommitListOptions {
+            project_path: input.project.0,
+            reference: Some(input.reference.non_empty().unwrap_or("HEAD").to_owned()),
+            limit: Some(page(input.limit, 50, 1, 200)?),
+            offset: Some(page(input.offset, 0, 0, 100_000)?),
+        },
+    ))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ReviewFilesBody {
+    project: RequiredText,
+    document: GitReviewDocumentRef,
+    files: Vec<RequiredText>,
+    purpose: GitReviewBodyPurpose,
+    #[serde(default, rename = "executorId")]
+    _executor_id: Option<IgnoredAny>,
+}
+
+fn read_review_files(body: &Value) -> Result<ExecutionGitRequests, GitInputError> {
+    const INVALID: &str = "Missing or invalid parameters: project, document, files, and purpose.";
+    let input: ReviewFilesBody = required_body(body, INVALID)?;
+    if input.files.is_empty() || !is_git_document_ref(&body["document"]) {
+        return Err(GitInputError::Validation(INVALID));
+    }
+    let maximum = GIT_REVIEW_DOCUMENT_LIMITS.max_body_batch_files;
+    if input.files.len() > maximum {
+        return Err(GitInputError::Message(format!(
+            "Too many files. Maximum is {maximum}."
+        )));
+    }
+    Ok(GitRequests::GetReviewDocumentFileBodies(
+        ExecutionGitReviewDocumentFileBodiesOptions {
+            project_path: input.project.0,
+            document: input.document,
+            files: input.files.into_iter().map(|file| file.0).collect(),
+            purpose: input.purpose,
+        },
+    ))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct StagePathsBody {
+    project: RequiredText,
+    paths: Vec<RequiredText>,
+    mode: GitStageMode,
+    #[serde(default, rename = "executorId")]
+    _executor_id: Option<IgnoredAny>,
+}
+
+fn read_stage_paths(body: &Value) -> Result<ExecutionGitRequests, GitInputError> {
+    const INVALID_PATHS: &str = "Invalid paths. Expected a non-empty array of non-empty strings.";
+    let input = deserialize_request::<StagePathsBody>(body, ErrorCode::VALIDATION_FAILED.as_str())
+        .map_err(|error| {
+            if error.is_unsupported_shape() {
+                return GitInputError::Failure(error.into());
+            }
+            if body["project"].as_str().is_none_or(str::is_empty)
+                || body.get("paths").is_none()
+                || !is_truthy(&body["mode"])
+            {
+                return GitInputError::Validation(
+                    "Missing required parameters: project, paths, and mode.",
+                );
+            }
+            if body["paths"].as_array().is_none_or(|paths| {
+                paths.is_empty()
+                    || paths
+                        .iter()
+                        .any(|path| path.as_str().is_none_or(str::is_empty))
+            }) {
+                return GitInputError::Validation(INVALID_PATHS);
+            }
+            GitInputError::Validation("Invalid mode. Expected one of: stage, unstage.")
+        })?;
+    if input.paths.is_empty() {
+        return Err(GitInputError::Validation(INVALID_PATHS));
+    }
+    if input.paths.iter().any(|path| path.0.contains('\0')) {
+        return Err(GitInputError::Validation(
+            "Invalid paths. Pathspecs cannot contain NUL bytes.",
+        ));
+    }
+    Ok(GitRequests::StagePaths(StagePathsOptions {
+        project_path: input.project.0,
+        paths: input.paths.into_iter().map(|path| path.0).collect(),
+        mode: input.mode,
+    }))
+}
+
+const MISSING_WORKTREE: &str = "Missing required parameters: project and worktreePath.";
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct CreateWorktreeBody {
+    project: RequiredText,
+    worktree_path: RequiredText,
+    #[serde(default)]
+    branch: OptionalText,
+    #[serde(default)]
+    new_branch: OptionalText,
+    #[serde(default)]
+    base_ref: OptionalText,
+    detach: Option<bool>,
+    #[serde(default, rename = "executorId")]
+    _executor_id: Option<IgnoredAny>,
+}
+
+fn read_create_worktree(body: &Value) -> Result<ExecutionGitRequests, GitInputError> {
+    let input: CreateWorktreeBody = required_body(body, MISSING_WORKTREE)?;
+    let reference = |field| match field {
+        OptionalText::Absent => Ok(None),
+        OptionalText::Text(text) => Ok(Some(text)),
+        OptionalText::Null | OptionalText::WrongKind => {
+            let mut payload = clone_value(body);
+            if let Some(fields) = payload.as_object_mut() {
+                fields.shift_remove("executorId");
+                if let Some(project) = fields.shift_remove("project") {
+                    fields.insert("projectPath".into(), project);
+                }
+            }
+            let result = validate_git_request(GitMethod::CreateWorktree, &payload);
+            drop_value(payload);
+            result?;
+            Err(invalid("Invalid Git createWorktree request"))
+        }
+    };
+    Ok(GitRequests::CreateWorktree(CreateWorktreeOptions {
+        project_path: input.project.0,
+        worktree_path: input.worktree_path.0,
+        branch: reference(input.branch)?,
+        new_branch: reference(input.new_branch)?,
+        base_ref: reference(input.base_ref)?,
+        detach: input.detach,
+    }))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct RemoveWorktreeBody {
+    project: RequiredText,
+    worktree_path: RequiredText,
+    #[serde(default)]
+    force: bool,
+    #[serde(default, rename = "executorId")]
+    _executor_id: Option<IgnoredAny>,
+}
+
+fn read_remove_worktree(body: &Value) -> Result<ExecutionGitRequests, GitInputError> {
+    let input: RemoveWorktreeBody = required_body(body, MISSING_WORKTREE)?;
+    Ok(GitRequests::RemoveWorktree(RemoveWorktreeOptions {
+        project_path: input.project.0,
+        worktree_path: input.worktree_path.0,
+        force: Some(input.force),
+    }))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CommitIndexBody {
+    project: RequiredText,
+    message: RequiredText,
+    #[serde(default, rename = "executorId")]
+    _executor_id: Option<IgnoredAny>,
+}
+
+fn read_commit_index(body: &Value) -> Result<ExecutionGitRequests, GitInputError> {
+    let input: CommitIndexBody =
+        required_body(body, "Missing required parameters: project and message.")?;
+    Ok(GitRequests::CommitIndex(CommitIndexOptions {
+        project_path: input.project.0,
+        message: input.message.0,
+    }))
 }
 
 #[derive(Deserialize)]

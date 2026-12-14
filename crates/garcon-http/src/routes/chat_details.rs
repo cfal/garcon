@@ -1,7 +1,6 @@
 use std::rc::Rc;
 
 use async_trait::async_trait;
-use garcon_base::domain_error::DomainError;
 use garcon_chats::{
     carryover::segments::{archived_logical_count, carry_over_revision},
     metadata_store::{ChatMetadata, MetadataIndex},
@@ -16,14 +15,17 @@ use garcon_contract::{
     chat_id::ChatId,
     error_codes::ErrorCode,
 };
-use garcon_interface::{resources::ExecutorResult, transcript::AgentTranscriptSourceLocation};
+use garcon_interface::{
+    domain_error::DomainError, resources::ExecutorResult, transcript::AgentTranscriptSourceLocation,
+};
 use http::{Method, StatusCode};
 use url::Url;
 
 use crate::{
     compose_routes::RouteMap,
     http_route_types::{Route, RouteResult},
-    json_route::{json_response, unknown_error_response},
+    json_route::json_response,
+    route_error::RouteError,
 };
 
 #[async_trait(?Send)]
@@ -54,7 +56,7 @@ pub fn create_chat_details_routes(deps: &Rc<ChatDetailsRoutes>) -> RouteMap<Rout
         async move {
             match deps.details(&url).await {
                 Ok(response) => Ok(response),
-                Err(error) => unknown_error_response(error.as_ref()),
+                Err(error) => RouteError::reported(error).into_response(),
             }
         }
     })

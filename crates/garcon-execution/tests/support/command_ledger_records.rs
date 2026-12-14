@@ -1,10 +1,10 @@
-use garcon_base::domain_error::DomainError;
 use garcon_contract::{chat_command_contracts::SteerDeliveryOutcome, error_codes::ErrorCode};
 use garcon_execution::{
     chat_command_settlement::ChatCommandSettlement,
     command_ledger::{CommandTerminalResult, ForkPreparationPhase, ForkPreparationState},
     types::{AcceptedExecutionCommand, CommandSettlementPort, PreScheduleFailure},
 };
+use garcon_interface::domain_error::DomainError;
 
 use super::*;
 

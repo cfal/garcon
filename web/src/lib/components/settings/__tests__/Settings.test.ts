@@ -30,6 +30,11 @@ vi.mock('$lib/api/settings.js', () => ({
 	testTelegramBotToken: vi.fn(),
 }));
 
+vi.mock('$lib/api/agent-proxies', () => ({
+	getAgentProxies: vi.fn(async () => ({ byAgent: {} })),
+	updateAgentProxy: vi.fn(),
+}));
+
 vi.mock('$lib/api/agents.js', () => ({
 	getAgentAuthStatus: vi.fn(),
 	getAgentReadiness: vi.fn(),
@@ -50,6 +55,7 @@ vi.mock('$lib/notifications/completion-sound.js', () => ({
 }));
 
 const settingsApi = await import('$lib/api/settings.js');
+const proxyApi = await import('$lib/api/agent-proxies');
 const providersApi = await import('$lib/api/agents.js');
 const completionSound = await import('$lib/notifications/completion-sound.js');
 const SettingsTestHost = (await import('./SettingsTestHost.svelte')).default;
@@ -945,6 +951,44 @@ describe('Settings', () => {
 			expect(appShell.showSettings).toBe(false);
 		} finally {
 			appShell.closeOnboardingWizard();
+			rendered.unmount();
+		}
+	});
+
+	it('reopens the saved proxy before the invalidation refresh returns', async () => {
+		const original = { mode: 'custom', httpProxy: 'http://original', noProxy: '' } as const;
+		const saved = { ...original, httpProxy: 'http://saved' };
+		const refresh = Promise.withResolvers<Awaited<ReturnType<typeof proxyApi.getAgentProxies>>>();
+		vi.mocked(proxyApi.getAgentProxies)
+			.mockResolvedValueOnce({ byAgent: { claude: original } })
+			.mockReturnValueOnce(refresh.promise)
+			.mockResolvedValueOnce({ byAgent: { claude: saved } });
+		vi.mocked(proxyApi.updateAgentProxy).mockResolvedValue({ byAgent: { claude: saved } });
+		const appShell = createAppShellStore();
+		appShell.openSettings('providers');
+		const rendered = render(SettingsTestHost, {
+			appShell, remoteSettings: new RemoteSettingsStore(), executors: [localExecutor],
+		});
+		try {
+			await fireEvent.click(await screen.findByRole('button', { name: /Claude OAuth/ }));
+			await fireEvent.click(await screen.findByText('Configure proxy (Custom)'));
+			const address = await screen.findByLabelText('Proxy for HTTP destinations');
+			await fireEvent.input(address, { target: { value: saved.httpProxy } });
+			await fireEvent.submit(address.closest('form')!);
+			await waitFor(() => expect(screen.queryByLabelText('Proxy for HTTP destinations')).toBeNull());
+			expect(proxyApi.getAgentProxies).toHaveBeenCalledTimes(2);
+			await fireEvent.click(screen.getByText('Configure proxy (Custom)'));
+			const reopened = await screen.findByLabelText('Proxy for HTTP destinations');
+			expect((reopened as HTMLInputElement).value).toBe(saved.httpProxy);
+			await fireEvent.submit(reopened.closest('form')!);
+			expect(proxyApi.updateAgentProxy).toHaveBeenLastCalledWith(localExecutor.id, 'claude', saved, saved);
+			await waitFor(() => expect(screen.queryByLabelText('Proxy for HTTP destinations')).toBeNull());
+			refresh.resolve({ byAgent: { claude: original } });
+			await refresh.promise;
+			await fireEvent.click(screen.getByText('Configure proxy (Custom)'));
+			const latest = await screen.findByLabelText('Proxy for HTTP destinations');
+			expect((latest as HTMLInputElement).value).toBe(saved.httpProxy);
+		} finally {
 			rendered.unmount();
 		}
 	});

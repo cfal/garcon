@@ -155,7 +155,7 @@ pub enum RegistryError {
     #[error("The chat registry has an unconfirmed save for {0}; reload before further changes.")]
     DurabilityUnknown(ChatId),
     #[error(transparent)]
-    Domain(#[from] garcon_base::domain_error::DomainError),
+    Domain(#[from] garcon_interface::domain_error::DomainError),
 }
 
 impl RegistryError {
@@ -419,8 +419,7 @@ fn provider_ids(snapshot: &ChatRegistrySnapshot) -> HashSet<String> {
     snapshot
         .sessions
         .values()
-        .filter_map(|stored| stored.entry.api_provider_id.as_ref())
-        .filter(|id| !id.is_empty())
-        .cloned()
+        .filter_map(|stored| stored.entry.api_provider_id.as_deref())
+        .map(str::to_owned)
         .collect()
 }

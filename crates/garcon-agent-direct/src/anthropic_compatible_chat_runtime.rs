@@ -2,6 +2,7 @@ use std::time::Duration;
 
 use garcon_contract::agent_execution::AgentAttachment;
 use garcon_contract::chat_modes::ThinkingMode;
+use garcon_contract::provider_proxy::ProviderProxyPolicy;
 use garcon_interface::resources::ExecutorResult;
 use garcon_js::json;
 use garcon_outbound::provider_http::{
@@ -203,12 +204,14 @@ async fn read_anthropic_compatible_response(
 impl AnthropicCompatibleChatProtocol {
     async fn request(
         &self,
+        proxy: &ProviderProxyPolicy,
         model: &str,
         messages: &[AnthropicConversationMessage],
         thinking_mode: ThinkingMode,
     ) -> ExecutorResult<String> {
         let endpoint = &self.endpoint;
         let response = post_json(
+            proxy,
             &anthropic_messages_url(&endpoint.base_url),
             build_anthropic_compatible_headers(endpoint.credential.as_deref())?,
             &AnthropicRequest {
@@ -251,7 +254,7 @@ pub async fn run_anthropic_compatible_single_query(
     }];
     until_single_query_done(
         &options,
-        protocol.request(model, &messages, options.thinking_mode),
+        protocol.request(&options.proxy, model, &messages, options.thinking_mode),
     )
     .await
 }
@@ -280,7 +283,12 @@ impl DirectChatProtocol for AnthropicCompatibleChatProtocol {
         let content = until_done(
             &session.signal,
             STREAM_TIMEOUT,
-            self.request(&session.model, &session.messages, session.thinking_mode),
+            self.request(
+                &session.proxy,
+                &session.model,
+                &session.messages,
+                session.thinking_mode,
+            ),
         )
         .await?;
         Ok(DirectTurnCompletion {

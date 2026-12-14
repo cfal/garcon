@@ -122,6 +122,9 @@ url = "2"
 uuid = { version = "1", features = ["v4"] }
 windows-sys = "0.61"
 
+[workspace.lints.rust]
+unreachable_pub = "deny"
+
 [workspace.lints.clippy]
 allow_attributes = "deny"
 allow_attributes_without_reason = "deny"

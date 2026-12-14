@@ -1,5 +1,5 @@
-use garcon_base::domain_error::DomainError;
 use garcon_contract::error_codes::ErrorCode;
+use garcon_interface::domain_error::DomainError;
 
 pub fn review_storage_unavailable() -> DomainError {
     DomainError::new(

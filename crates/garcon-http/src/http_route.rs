@@ -4,15 +4,14 @@ use std::net::SocketAddr;
 use std::rc::Rc;
 
 use bytes::Bytes;
-use garcon_base::domain_error::DomainError;
 use garcon_base::event_loop_stalls::ActivityTracker;
 use garcon_base::http_body::{MalformedJsonError, fetch_header_value};
-use garcon_base::http_error::json_error;
 use garcon_base::log::{Logger, ScopedLogger, create_logger};
 use garcon_base::panic_containment::contain_future;
 use garcon_contract::base_path::strip_base_path;
 use garcon_contract::error_codes::ErrorCode;
 use garcon_contract::server_runtime::CLI_SERVER_INSTANCE_HEADER;
+use garcon_interface::domain_error::DomainError;
 use http::header::{
     CACHE_CONTROL, CONTENT_LENGTH, CONTENT_TYPE, HeaderName, HeaderValue, LOCATION,
 };
@@ -25,10 +24,14 @@ use super::file_response::buffered_body;
 use super::http_request::{InvalidRequestUrl, request_url};
 use super::http_route_types::{
     AuthenticateHttpRequest, FileRouteResult, HttpRouteContext, LoggedRouteFailure, Route,
-    RouteBody, RouteMetadata, RouteResponse, RouteResult, ServerPrincipal, WorkspaceWriteFence,
+    RouteBody, RouteFuture, RouteMetadata, RouteResponse, RouteResult, ServerPrincipal,
+    WorkspaceWriteFence,
 };
 use super::listener::{HttpRequest, HttpResponse};
-use super::route_error::RouteError;
+use super::route_error::{
+    RouteError, cli_controller_changed, internal_server_error, invalid_absolute_target,
+    shutting_down,
+};
 use super::route_table::RouteTable;
 use super::ws::{BrowserSockets, ExecutorSockets, UpgradeTarget, upgrade_target};
 
@@ -168,12 +171,7 @@ impl HttpRouter {
             Ok(result) => result.unwrap_or_else(|error| into_http(self.unhandled(&*error))),
             Err(report) => {
                 report.log(&self.logger, "Unhandled route error");
-                into_http(route_error(
-                    "Internal server error",
-                    StatusCode::INTERNAL_SERVER_ERROR,
-                    None,
-                    None,
-                ))
+                into_http(internal_server_error())
             }
         };
         for (name, value) in &metadata.response_headers {
@@ -315,12 +313,7 @@ impl HttpRouter {
 
     fn unhandled(&self, error: &(dyn Error + 'static)) -> RouteResponse {
         if let Some(InvalidRequestUrl::AbsoluteTarget) = error.downcast_ref() {
-            return route_error(
-                "Invalid absolute request target",
-                StatusCode::BAD_REQUEST,
-                None,
-                None,
-            );
+            return invalid_absolute_target();
         }
         unhandled_route_error(&self.logger, error)
     }
@@ -332,10 +325,17 @@ pub(crate) async fn invoke_raw_route(
     url: Url,
     context: HttpRouteContext,
 ) -> FileRouteResult {
-    match (route.handler)(request, url, context).await {
+    match route.handle(request, url, context).await {
         Err(error) => RouteError::from(error)
             .into_response()
             .map(|response| response.map(RouteBody::Buffered)),
+        reply => reply,
+    }
+}
+
+pub(crate) async fn invoke_shared_route(reply: RouteFuture<'static, RouteResult>) -> RouteResult {
+    match reply.await {
+        Err(error) => RouteError::from(error).into_response(),
         reply => reply,
     }
 }
@@ -347,12 +347,7 @@ pub(crate) fn unhandled_route_error(
     if !error.is::<LoggedRouteFailure>() {
         logger.error(&format!("Unhandled route error: {error}"));
     }
-    route_error(
-        "Internal server error",
-        StatusCode::INTERNAL_SERVER_ERROR,
-        None,
-        None,
-    )
+    internal_server_error()
 }
 
 pub(crate) fn into_http(reply: RouteResponse) -> HttpResponse {
@@ -368,28 +363,6 @@ pub fn cli_instance_mismatch<B>(
     (Some(supplied.as_ref()) != expected).then(cli_controller_changed)
 }
 
-pub(crate) fn cli_controller_changed() -> RouteResponse {
-    route_error(
-        "Garcon restarted; start a new CLI invocation",
-        StatusCode::CONFLICT,
-        Some("CLI_CONTROLLER_CHANGED"),
-        Some(false),
-    )
-}
-
-pub fn shutting_down() -> RouteResponse {
-    route_error(
-        "The server is shutting down",
-        StatusCode::SERVICE_UNAVAILABLE,
-        Some("SERVER_SHUTTING_DOWN"),
-        Some(true),
-    )
-}
-
-pub fn malformed_json_response(error: MalformedJsonError) -> RouteResponse {
-    route_error(error.message(), StatusCode::BAD_REQUEST, None, None)
-}
-
 pub(crate) fn lone_surrogate_refusal() -> DomainError {
     DomainError::new(
         ErrorCode::VALIDATION_FAILED,
@@ -397,15 +370,6 @@ pub(crate) fn lone_surrogate_refusal() -> DomainError {
         400,
         false,
     )
-}
-
-pub(crate) fn route_error(
-    message: &'static str,
-    status: StatusCode,
-    code: Option<&str>,
-    retryable: Option<bool>,
-) -> RouteResponse {
-    json_error(message, status, code, retryable, None).map(Some)
 }
 
 pub(crate) fn response(status: StatusCode, body: Option<Bytes>) -> RouteResponse {
@@ -439,12 +403,82 @@ mod wrapper_tests;
 #[cfg(test)]
 mod tests {
     use garcon_base::event_loop_stalls::EventLoopStallOptions;
+    use garcon_execution::execution_errors::server_shutting_down_error;
     use http::Request;
     use tokio::sync::oneshot;
     use tokio_util::sync::CancellationToken;
 
     use super::*;
-    use crate::{http_route_types::RouteFuture, listener::RequestBody};
+    use crate::{
+        http_route_types::ForwardedDispatch, json_route::deserialize_request,
+        listener::RequestBody, route_request::ForwardedCall,
+    };
+
+    fn route_errors() -> [fn() -> Box<dyn Error>; 5] {
+        [
+            || server_shutting_down_error().into(),
+            || MalformedJsonError::Syntax.into(),
+            || MalformedJsonError::LoneSurrogate.into(),
+            || {
+                deserialize_request::<u8>(
+                    &serde_json::json!("fixture"),
+                    ErrorCode::VALIDATION_FAILED.as_str(),
+                )
+                .unwrap_err()
+                .into()
+            },
+            || std::io::Error::other("unmapped fixture failure").into(),
+        ]
+    }
+
+    #[tokio::test]
+    async fn invoke_shared_route_maps_errors_like_invoke_raw_route() {
+        let peer = SocketAddr::from(([127, 0, 0, 1], 0));
+        for error in route_errors() {
+            let http = Route::new(RouteMetadata::default(), move |_, _, _| async move {
+                Err::<RouteResponse, _>(error())
+            });
+            let shared = Route::shared(RouteMetadata::default(), move |_, _| async move {
+                Err::<RouteResponse, _>(error())
+            });
+            let mut direct = Vec::new();
+            for route in [&http, &shared] {
+                let url = Url::parse("http://localhost/api/v1/synthetic").unwrap();
+                let request = Request::post(url.as_str())
+                    .body(RequestBody::new(
+                        http_body_util::Full::new(Bytes::new()),
+                        CancellationToken::new(),
+                    ))
+                    .unwrap();
+                let reply =
+                    invoke_raw_route(route, request, url, HttpRouteContext::new(None, peer))
+                        .await
+                        .map(|reply| match reply.into_parts() {
+                            (parts, RouteBody::Buffered(body)) => (parts.status, body),
+                            _ => panic!("an error reply is buffered"),
+                        })
+                        .map_err(|error| error.to_string());
+                direct.push(reply);
+            }
+            let ForwardedDispatch::Shared(reply) = shared.handle_forwarded(
+                ForwardedCall {
+                    path: "/api/v1/synthetic".into(),
+                    query: Vec::new(),
+                    body: garcon_js::json::Opaque::default(),
+                    signal: CancellationToken::new(),
+                },
+                HttpRouteContext::delegated("executor-fixture".into(), peer, || Ok(())),
+            ) else {
+                panic!("a shared route answers forwarded calls itself");
+            };
+            let forwarded = invoke_shared_route(reply)
+                .await
+                .map(|reply| (reply.status(), reply.into_body()))
+                .map_err(|error| error.to_string());
+            assert_eq!(direct[0], direct[1], "{forwarded:?}");
+            assert_eq!(direct[0], forwarded);
+        }
+    }
 
     struct NoAuthentication;
 
@@ -503,8 +537,8 @@ mod tests {
                     .method(Method::HEAD)
                     .uri("/mounted/shared/synthetic-token?q=synthetic-secret")
                     .header("host", "localhost")
-                    .body(RequestBody::buffered(
-                        Bytes::new(),
+                    .body(RequestBody::new(
+                        http_body_util::Full::new(Bytes::new()),
                         CancellationToken::new(),
                     ))
                     .unwrap();

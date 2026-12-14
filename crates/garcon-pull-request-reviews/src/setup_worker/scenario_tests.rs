@@ -853,7 +853,7 @@ async fn original_review_scenario_matches_the_injected_native_http_handlers() {
                 let url = request_url(&request).unwrap();
                 let route = routes[url.path()].iter().find(|(method, _)| *method == request.method()).unwrap().1;
                 let context = HttpRouteContext::new(Some(ServerPrincipal::Local), peer);
-                (route.handler)(request, url, context).await.unwrap().map(|body| {
+                route.handle(request, url, context).await.unwrap().map(|body| {
                     let garcon_http::http_route_types::RouteBody::Buffered(body) = body else {
                         panic!("expected buffered review response");
                     };

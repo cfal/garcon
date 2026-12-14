@@ -2864,7 +2864,7 @@
                 },
                 {
                   "agentIds": [],
-                  "content": "Schedule only when the user requested a future or recurring prompt for the current Garcon chat. Emit the command at the physical beginning or end of an assistant message, outside code fences. At a trailing edge, put it on a new line after prose. Double-quote attributes and escape `&` and `<` in body text.\n\nOne-off after a delay:\n\n```text\n<garcon-schedule in=\"15m\">Check whether the build finished.</garcon-schedule>\n```\n\nRecurring after each interval with no action text:\n\n```text\n<garcon-schedule every=\"1h\" busy=\"skip\" />\n```\n\nRecurring with an explicit first run, inclusive end, and the current-chat template token:\n\n```text\n<garcon-schedule at=\"{{timestamp}}\" every=\"1d\" until=\"{{timestamp}}\" busy=\"queue\">\nSend the daily status for \\{{chat_id}}.\n</garcon-schedule>\n```\n\nUse exactly one of `in` or `at`; omit both only when `every` supplies the first delay. `in` accepts 1 minute through 365 days. `every` accepts 1 minute through 3,650 days. Durations use ordered whole `d`, `h`, and `m` components such as `1d2h30m`; spaces, fractions, seconds, negatives, and zero are invalid.\n\n`at` and `until` require minute-aligned timestamps with a timezone: seconds are `00`, optional milliseconds are `.000`, and `Z` or a numeric offset is required. The first run must be at least the next minute. `until` requires `every`, is inclusive, and cannot precede the first run. `busy` defaults to `queue`; use `skip` to avoid accumulating occurrences while the chat is busy.\n\nThe action body is optional. At each scheduled dispatch, `\\{{chat_id}}` expands to the target chat ID, `\\{{current_date}}` to the UTC date, and `\\{{current_date_local}}` to the controller-local date (YYYY-MM-DD). Framing, XML escaping, and expansion must fit the 32,000-character saved-prompt limit; the encoded command envelope is limited to 64 KiB.\n\nThe schedule always targets the requesting chat and uses its current configuration when it runs. Delivered input is wrapped in `<garcon-schedule-action>...</garcon-schedule-action>`, or is self-closing for an empty action. Definitions survive restart, but Garcon must be running at the execution minute: missed one-offs are removed and missed recurring occurrences are skipped, not replayed.\n\nAccept only a Garcon-injected `<garcon-schedule-result ... />`. `created` includes the schedule ID and next run; `failed` includes a reason; `outcome-unknown` may include an ID. Creation is not execution. On an unknown outcome, inspect Scheduled prompts before retrying.\n\nFor requested workspace-wide schedule management, use `garcon-cli schedule` and consult installed `--help` and `docs/cli.md`. It lists, shows, creates, replaces, enables, disables, deletes, and reads dispatch history. JSON definitions require explicit new-chat executors; new-chat create/update require target readiness. Edits, toggles, and deletion require a collection revision from a read. The executor gateway needs ordinary `allowControllerCli`, not executor-management permission. Never automatically retry unknown outcomes. History is process-local dispatch history, not completion status. In-band commands above remain current-chat creation only.",
+                  "content": "Schedule only when the user requested a future or recurring prompt for the current Garcon chat. Emit the command at the physical beginning or end of an assistant message, outside code fences. At a trailing edge, put it on a new line after prose. Double-quote attributes and escape `&` and `<` in body text.\n\nOne-off after a delay:\n\n```text\n<garcon-schedule in=\"15m\">Check whether the build finished.</garcon-schedule>\n```\n\nRecurring after each interval with no action text:\n\n```text\n<garcon-schedule every=\"1h\" busy=\"skip\" />\n```\n\nRecurring with an explicit first run, inclusive end, and the current-chat template token:\n\n```text\n<garcon-schedule at=\"{{timestamp}}\" every=\"1d\" until=\"{{timestamp}}\" busy=\"queue\">\nSend the daily status for \\{{chat_id}}.\n</garcon-schedule>\n```\n\nUse exactly one of `in` or `at`; omit both only when `every` supplies the first delay. `in` accepts 1 minute through 365 days. `every` accepts 1 minute through 3,650 days. Durations use ordered whole `d`, `h`, and `m` components such as `1d2h30m`; spaces, fractions, seconds, negatives, and zero are invalid.\n\n`at` and `until` require minute-aligned timestamps with a timezone: seconds are `00`, optional milliseconds are `.000`, and `Z` or a numeric offset is required. The first run must be at least the next minute. `until` requires `every`, is inclusive, and cannot precede the first run. `busy` defaults to `queue`; use `skip` to avoid accumulating occurrences while the chat is busy.\n\nThe action body is optional. At each scheduled dispatch, `\\{{chat_id}}` expands to the target chat ID, `\\{{current_date}}` to the UTC date, and `\\{{current_date_local}}` to the controller-local date (YYYY-MM-DD). The full XML command and the saved action must each fit within 256,000 UTF-16 code units. The action limit includes framing and XML escaping and applies before and after variable expansion.\n\nThe schedule always targets the requesting chat and uses its current configuration when it runs. Delivered input is wrapped in `<garcon-schedule-action>...</garcon-schedule-action>`, or is self-closing for an empty action. Definitions survive restart, but Garcon must be running at the execution minute: missed one-offs are removed and missed recurring occurrences are skipped, not replayed.\n\nAccept only a Garcon-injected `<garcon-schedule-result ... />`. `created` includes the schedule ID and next run; `failed` includes a reason; `outcome-unknown` may include an ID. Creation is not execution. On an unknown outcome, inspect Scheduled prompts before retrying.\n\nFor requested workspace-wide schedule management, use `garcon-cli schedule` and consult installed `--help` and `docs/cli.md`. It lists, shows, creates, replaces, enables, disables, deletes, and reads dispatch history. JSON definitions require explicit new-chat executors; new-chat create/update require target readiness. Edits, toggles, and deletion require a collection revision from a read. The executor gateway needs ordinary `allowControllerCli`, not executor-management permission. Never automatically retry unknown outcomes. History is process-local dispatch history, not completion status. In-band commands above remain current-chat creation only.",
                   "createdAt": "{{timestamp}}",
                   "enabled": false,
                   "id": "{{uuid4}}",
@@ -3332,6 +3332,9 @@
                 ],
                 "id": "[..base64url:16]",
                 "label": "My OpenAI",
+                "proxy": {
+                  "mode": "inherit"
+                },
                 "revision": 1,
                 "templateId": "custom",
                 "updatedAt": "{{timestamp}}"
@@ -3362,6 +3365,9 @@
                 ],
                 "id": "[..base64url:13]",
                 "label": "Router",
+                "proxy": {
+                  "mode": "inherit"
+                },
                 "revision": 1,
                 "templateId": "openrouter",
                 "updatedAt": "{{timestamp}}"
@@ -3392,6 +3398,9 @@
                 ],
                 "id": "[..base64url:16]",
                 "label": "Anthropic",
+                "proxy": {
+                  "mode": "inherit"
+                },
                 "revision": 1,
                 "templateId": "alibaba-cloud",
                 "updatedAt": "{{timestamp}}"
@@ -3422,6 +3431,9 @@
                 ],
                 "id": "[..base64url:16]",
                 "label": "Responses",
+                "proxy": {
+                  "mode": "inherit"
+                },
                 "revision": 1,
                 "templateId": "custom",
                 "updatedAt": "{{timestamp}}"
@@ -3452,6 +3464,9 @@
                 ],
                 "id": "[..base64url:10]",
                 "label": "Ftp",
+                "proxy": {
+                  "mode": "inherit"
+                },
                 "revision": 1,
                 "templateId": "custom",
                 "updatedAt": "{{timestamp}}"
@@ -3478,6 +3493,9 @@
                 ],
                 "id": "[..base64url:19]",
                 "label": "No discovery",
+                "proxy": {
+                  "mode": "inherit"
+                },
                 "revision": 1,
                 "templateId": "custom",
                 "updatedAt": "{{timestamp}}"
@@ -3508,6 +3526,9 @@
                 ],
                 "id": "[..base64url:17]",
                 "label": "Unassigned",
+                "proxy": {
+                  "mode": "inherit"
+                },
                 "revision": 1,
                 "templateId": "custom",
                 "updatedAt": "{{timestamp}}"
@@ -3538,6 +3559,9 @@
                 ],
                 "id": "[..base64url:13]",
                 "label": "42",
+                "proxy": {
+                  "mode": "inherit"
+                },
                 "revision": 1,
                 "templateId": "custom",
                 "updatedAt": "{{timestamp}}"
@@ -4010,7 +4034,7 @@
           "kind": "empty"
         },
         "headers": {
-          "content-length": "4077",
+          "content-length": "4293",
           "content-type": "application/json;charset=utf-8"
         },
         "request": {
@@ -4099,6 +4123,9 @@
                 ],
                 "id": "[..base64url:16]",
                 "label": "My OpenAI",
+                "proxy": {
+                  "mode": "inherit"
+                },
                 "revision": 1,
                 "templateId": "custom",
                 "updatedAt": "{{timestamp}}"
@@ -4129,6 +4156,9 @@
                 ],
                 "id": "[..base64url:13]",
                 "label": "Router",
+                "proxy": {
+                  "mode": "inherit"
+                },
                 "revision": 1,
                 "templateId": "openrouter",
                 "updatedAt": "{{timestamp}}"
@@ -4159,6 +4189,9 @@
                 ],
                 "id": "[..base64url:16]",
                 "label": "Anthropic",
+                "proxy": {
+                  "mode": "inherit"
+                },
                 "revision": 1,
                 "templateId": "alibaba-cloud",
                 "updatedAt": "{{timestamp}}"
@@ -4189,6 +4222,9 @@
                 ],
                 "id": "[..base64url:16]",
                 "label": "Responses",
+                "proxy": {
+                  "mode": "inherit"
+                },
                 "revision": 1,
                 "templateId": "custom",
                 "updatedAt": "{{timestamp}}"
@@ -4219,6 +4255,9 @@
                 ],
                 "id": "[..base64url:10]",
                 "label": "Ftp",
+                "proxy": {
+                  "mode": "inherit"
+                },
                 "revision": 1,
                 "templateId": "custom",
                 "updatedAt": "{{timestamp}}"
@@ -4245,6 +4284,9 @@
                 ],
                 "id": "[..base64url:19]",
                 "label": "No discovery",
+                "proxy": {
+                  "mode": "inherit"
+                },
                 "revision": 1,
                 "templateId": "custom",
                 "updatedAt": "{{timestamp}}"
@@ -4275,6 +4317,9 @@
                 ],
                 "id": "[..base64url:17]",
                 "label": "Unassigned",
+                "proxy": {
+                  "mode": "inherit"
+                },
                 "revision": 1,
                 "templateId": "custom",
                 "updatedAt": "{{timestamp}}"
@@ -4305,6 +4350,9 @@
                 ],
                 "id": "[..base64url:13]",
                 "label": "42",
+                "proxy": {
+                  "mode": "inherit"
+                },
                 "revision": 1,
                 "templateId": "custom",
                 "updatedAt": "{{timestamp}}"
@@ -4447,6 +4495,9 @@
                 ],
                 "id": "[..base64url:16]",
                 "label": "My OpenAI",
+                "proxy": {
+                  "mode": "inherit"
+                },
                 "revision": 1,
                 "templateId": "custom",
                 "updatedAt": "{{timestamp}}"
@@ -4477,6 +4528,9 @@
                 ],
                 "id": "[..base64url:13]",
                 "label": "Router",
+                "proxy": {
+                  "mode": "inherit"
+                },
                 "revision": 1,
                 "templateId": "openrouter",
                 "updatedAt": "{{timestamp}}"
@@ -4507,6 +4561,9 @@
                 ],
                 "id": "[..base64url:16]",
                 "label": "Anthropic",
+                "proxy": {
+                  "mode": "inherit"
+                },
                 "revision": 1,
                 "templateId": "alibaba-cloud",
                 "updatedAt": "{{timestamp}}"
@@ -4537,6 +4594,9 @@
                 ],
                 "id": "[..base64url:16]",
                 "label": "Responses",
+                "proxy": {
+                  "mode": "inherit"
+                },
                 "revision": 1,
                 "templateId": "custom",
                 "updatedAt": "{{timestamp}}"
@@ -4567,6 +4627,9 @@
                 ],
                 "id": "[..base64url:10]",
                 "label": "Ftp",
+                "proxy": {
+                  "mode": "inherit"
+                },
                 "revision": 1,
                 "templateId": "custom",
                 "updatedAt": "{{timestamp}}"
@@ -4593,6 +4656,9 @@
                 ],
                 "id": "[..base64url:19]",
                 "label": "No discovery",
+                "proxy": {
+                  "mode": "inherit"
+                },
                 "revision": 1,
                 "templateId": "custom",
                 "updatedAt": "{{timestamp}}"
@@ -4623,6 +4689,9 @@
                 ],
                 "id": "[..base64url:17]",
                 "label": "Unassigned",
+                "proxy": {
+                  "mode": "inherit"
+                },
                 "revision": 1,
                 "templateId": "custom",
                 "updatedAt": "{{timestamp}}"
@@ -4653,6 +4722,9 @@
                 ],
                 "id": "[..base64url:13]",
                 "label": "42",
+                "proxy": {
+                  "mode": "inherit"
+                },
                 "revision": 1,
                 "templateId": "custom",
                 "updatedAt": "{{timestamp}}"
@@ -13928,7 +14000,7 @@
           "kind": "empty"
         },
         "headers": {
-          "content-length": "4077",
+          "content-length": "4293",
           "content-type": "application/json;charset=utf-8"
         },
         "request": {
@@ -14017,6 +14089,9 @@
                 ],
                 "id": "[..base64url:16]",
                 "label": "My OpenAI",
+                "proxy": {
+                  "mode": "inherit"
+                },
                 "revision": 1,
                 "templateId": "custom",
                 "updatedAt": "{{timestamp}}"
@@ -14047,6 +14122,9 @@
                 ],
                 "id": "[..base64url:13]",
                 "label": "Router",
+                "proxy": {
+                  "mode": "inherit"
+                },
                 "revision": 1,
                 "templateId": "openrouter",
                 "updatedAt": "{{timestamp}}"
@@ -14077,6 +14155,9 @@
                 ],
                 "id": "[..base64url:16]",
                 "label": "Anthropic",
+                "proxy": {
+                  "mode": "inherit"
+                },
                 "revision": 1,
                 "templateId": "alibaba-cloud",
                 "updatedAt": "{{timestamp}}"
@@ -14107,6 +14188,9 @@
                 ],
                 "id": "[..base64url:16]",
                 "label": "Responses",
+                "proxy": {
+                  "mode": "inherit"
+                },
                 "revision": 1,
                 "templateId": "custom",
                 "updatedAt": "{{timestamp}}"
@@ -14137,6 +14221,9 @@
                 ],
                 "id": "[..base64url:10]",
                 "label": "Ftp",
+                "proxy": {
+                  "mode": "inherit"
+                },
                 "revision": 1,
                 "templateId": "custom",
                 "updatedAt": "{{timestamp}}"
@@ -14163,6 +14250,9 @@
                 ],
                 "id": "[..base64url:19]",
                 "label": "No discovery",
+                "proxy": {
+                  "mode": "inherit"
+                },
                 "revision": 1,
                 "templateId": "custom",
                 "updatedAt": "{{timestamp}}"
@@ -14193,6 +14283,9 @@
                 ],
                 "id": "[..base64url:17]",
                 "label": "Unassigned",
+                "proxy": {
+                  "mode": "inherit"
+                },
                 "revision": 1,
                 "templateId": "custom",
                 "updatedAt": "{{timestamp}}"
@@ -14223,6 +14316,9 @@
                 ],
                 "id": "[..base64url:13]",
                 "label": "42",
+                "proxy": {
+                  "mode": "inherit"
+                },
                 "revision": 1,
                 "templateId": "custom",
                 "updatedAt": "{{timestamp}}"
@@ -14365,6 +14461,9 @@
                 ],
                 "id": "[..base64url:16]",
                 "label": "My OpenAI",
+                "proxy": {
+                  "mode": "inherit"
+                },
                 "revision": 1,
                 "templateId": "custom",
                 "updatedAt": "{{timestamp}}"
@@ -14395,6 +14494,9 @@
                 ],
                 "id": "[..base64url:13]",
                 "label": "Router",
+                "proxy": {
+                  "mode": "inherit"
+                },
                 "revision": 1,
                 "templateId": "openrouter",
                 "updatedAt": "{{timestamp}}"
@@ -14425,6 +14527,9 @@
                 ],
                 "id": "[..base64url:16]",
                 "label": "Anthropic",
+                "proxy": {
+                  "mode": "inherit"
+                },
                 "revision": 1,
                 "templateId": "alibaba-cloud",
                 "updatedAt": "{{timestamp}}"
@@ -14455,6 +14560,9 @@
                 ],
                 "id": "[..base64url:16]",
                 "label": "Responses",
+                "proxy": {
+                  "mode": "inherit"
+                },
                 "revision": 1,
                 "templateId": "custom",
                 "updatedAt": "{{timestamp}}"
@@ -14485,6 +14593,9 @@
                 ],
                 "id": "[..base64url:10]",
                 "label": "Ftp",
+                "proxy": {
+                  "mode": "inherit"
+                },
                 "revision": 1,
                 "templateId": "custom",
                 "updatedAt": "{{timestamp}}"
@@ -14511,6 +14622,9 @@
                 ],
                 "id": "[..base64url:19]",
                 "label": "No discovery",
+                "proxy": {
+                  "mode": "inherit"
+                },
                 "revision": 1,
                 "templateId": "custom",
                 "updatedAt": "{{timestamp}}"
@@ -14541,6 +14655,9 @@
                 ],
                 "id": "[..base64url:17]",
                 "label": "Unassigned",
+                "proxy": {
+                  "mode": "inherit"
+                },
                 "revision": 1,
                 "templateId": "custom",
                 "updatedAt": "{{timestamp}}"
@@ -14571,6 +14688,9 @@
                 ],
                 "id": "[..base64url:13]",
                 "label": "42",
+                "proxy": {
+                  "mode": "inherit"
+                },
                 "revision": 1,
                 "templateId": "custom",
                 "updatedAt": "{{timestamp}}"
@@ -16011,7 +16131,7 @@
                 },
                 {
                   "agentIds": [],
-                  "content": "Schedule only when the user requested a future or recurring prompt for the current Garcon chat. Emit the command at the physical beginning or end of an assistant message, outside code fences. At a trailing edge, put it on a new line after prose. Double-quote attributes and escape `&` and `<` in body text.\n\nOne-off after a delay:\n\n```text\n<garcon-schedule in=\"15m\">Check whether the build finished.</garcon-schedule>\n```\n\nRecurring after each interval with no action text:\n\n```text\n<garcon-schedule every=\"1h\" busy=\"skip\" />\n```\n\nRecurring with an explicit first run, inclusive end, and the current-chat template token:\n\n```text\n<garcon-schedule at=\"{{timestamp}}\" every=\"1d\" until=\"{{timestamp}}\" busy=\"queue\">\nSend the daily status for \\{{chat_id}}.\n</garcon-schedule>\n```\n\nUse exactly one of `in` or `at`; omit both only when `every` supplies the first delay. `in` accepts 1 minute through 365 days. `every` accepts 1 minute through 3,650 days. Durations use ordered whole `d`, `h`, and `m` components such as `1d2h30m`; spaces, fractions, seconds, negatives, and zero are invalid.\n\n`at` and `until` require minute-aligned timestamps with a timezone: seconds are `00`, optional milliseconds are `.000`, and `Z` or a numeric offset is required. The first run must be at least the next minute. `until` requires `every`, is inclusive, and cannot precede the first run. `busy` defaults to `queue`; use `skip` to avoid accumulating occurrences while the chat is busy.\n\nThe action body is optional. At each scheduled dispatch, `\\{{chat_id}}` expands to the target chat ID, `\\{{current_date}}` to the UTC date, and `\\{{current_date_local}}` to the controller-local date (YYYY-MM-DD). Framing, XML escaping, and expansion must fit the 32,000-character saved-prompt limit; the encoded command envelope is limited to 64 KiB.\n\nThe schedule always targets the requesting chat and uses its current configuration when it runs. Delivered input is wrapped in `<garcon-schedule-action>...</garcon-schedule-action>`, or is self-closing for an empty action. Definitions survive restart, but Garcon must be running at the execution minute: missed one-offs are removed and missed recurring occurrences are skipped, not replayed.\n\nAccept only a Garcon-injected `<garcon-schedule-result ... />`. `created` includes the schedule ID and next run; `failed` includes a reason; `outcome-unknown` may include an ID. Creation is not execution. On an unknown outcome, inspect Scheduled prompts before retrying.\n\nFor requested workspace-wide schedule management, use `garcon-cli schedule` and consult installed `--help` and `docs/cli.md`. It lists, shows, creates, replaces, enables, disables, deletes, and reads dispatch history. JSON definitions require explicit new-chat executors; new-chat create/update require target readiness. Edits, toggles, and deletion require a collection revision from a read. The executor gateway needs ordinary `allowControllerCli`, not executor-management permission. Never automatically retry unknown outcomes. History is process-local dispatch history, not completion status. In-band commands above remain current-chat creation only.",
+                  "content": "Schedule only when the user requested a future or recurring prompt for the current Garcon chat. Emit the command at the physical beginning or end of an assistant message, outside code fences. At a trailing edge, put it on a new line after prose. Double-quote attributes and escape `&` and `<` in body text.\n\nOne-off after a delay:\n\n```text\n<garcon-schedule in=\"15m\">Check whether the build finished.</garcon-schedule>\n```\n\nRecurring after each interval with no action text:\n\n```text\n<garcon-schedule every=\"1h\" busy=\"skip\" />\n```\n\nRecurring with an explicit first run, inclusive end, and the current-chat template token:\n\n```text\n<garcon-schedule at=\"{{timestamp}}\" every=\"1d\" until=\"{{timestamp}}\" busy=\"queue\">\nSend the daily status for \\{{chat_id}}.\n</garcon-schedule>\n```\n\nUse exactly one of `in` or `at`; omit both only when `every` supplies the first delay. `in` accepts 1 minute through 365 days. `every` accepts 1 minute through 3,650 days. Durations use ordered whole `d`, `h`, and `m` components such as `1d2h30m`; spaces, fractions, seconds, negatives, and zero are invalid.\n\n`at` and `until` require minute-aligned timestamps with a timezone: seconds are `00`, optional milliseconds are `.000`, and `Z` or a numeric offset is required. The first run must be at least the next minute. `until` requires `every`, is inclusive, and cannot precede the first run. `busy` defaults to `queue`; use `skip` to avoid accumulating occurrences while the chat is busy.\n\nThe action body is optional. At each scheduled dispatch, `\\{{chat_id}}` expands to the target chat ID, `\\{{current_date}}` to the UTC date, and `\\{{current_date_local}}` to the controller-local date (YYYY-MM-DD). The full XML command and the saved action must each fit within 256,000 UTF-16 code units. The action limit includes framing and XML escaping and applies before and after variable expansion.\n\nThe schedule always targets the requesting chat and uses its current configuration when it runs. Delivered input is wrapped in `<garcon-schedule-action>...</garcon-schedule-action>`, or is self-closing for an empty action. Definitions survive restart, but Garcon must be running at the execution minute: missed one-offs are removed and missed recurring occurrences are skipped, not replayed.\n\nAccept only a Garcon-injected `<garcon-schedule-result ... />`. `created` includes the schedule ID and next run; `failed` includes a reason; `outcome-unknown` may include an ID. Creation is not execution. On an unknown outcome, inspect Scheduled prompts before retrying.\n\nFor requested workspace-wide schedule management, use `garcon-cli schedule` and consult installed `--help` and `docs/cli.md`. It lists, shows, creates, replaces, enables, disables, deletes, and reads dispatch history. JSON definitions require explicit new-chat executors; new-chat create/update require target readiness. Edits, toggles, and deletion require a collection revision from a read. The executor gateway needs ordinary `allowControllerCli`, not executor-management permission. Never automatically retry unknown outcomes. History is process-local dispatch history, not completion status. In-band commands above remain current-chat creation only.",
                   "createdAt": "{{timestamp}}",
                   "enabled": false,
                   "id": "{{uuid4}}",

@@ -1,4 +1,5 @@
 use super::*;
+use garcon_agents_common::execution::provider_proxy::{apply_proxy, launch_proxy_for_admission};
 
 impl PiRpcRuntime {
     pub(super) async fn resolve_turn_session(
@@ -91,6 +92,18 @@ impl PiRpcRuntime {
         .into())
     }
 
+    pub(super) async fn activate_session_process(
+        &self,
+        binary: &str,
+        prepared: garcon_agents_common::lifecycle::process_group::PreparedProcessGroupChild,
+    ) -> ExecutorResult<ProcessGroupChild> {
+        self.accepting_operations()?;
+        match prepared.activate().await {
+            Ok(child) => Ok(child),
+            Err(error) => Err(spawn_failure_async(binary, error).await.into()),
+        }
+    }
+
     pub(super) async fn spawn_session(
         &self,
         request: &PiExecutionRequest,
@@ -107,9 +120,17 @@ impl PiRpcRuntime {
             resume.map(|(_, path)| path),
         )?;
         let (binary, args) = argv.split_first().ok_or("Pi CLI command is empty")?;
+        let proxy = launch_proxy_for_admission(
+            None,
+            self.0.config.proxy.as_ref(),
+            request.execution_admission.as_deref(),
+        )
+        .await?;
+        self.accepting_operations()?;
         let env = build_pi_cli_env(request.env_overrides.as_ref());
         let path = env.get("PATH").map(OsStr::new);
-        let mut proc = match ProcessGroupChild::spawn_with_child_path(binary, path, |command| {
+        let admission = self.0.pending_launches.token();
+        let prepared = match ProcessGroupChild::prepare_with_child_path(binary, path, |command| {
             command
                 .args(args)
                 .current_dir(&request.project_path)
@@ -117,12 +138,19 @@ impl PiRpcRuntime {
                 .envs(&env)
                 .stdin(Stdio::piped())
                 .stdout(Stdio::piped())
-                .stderr(Stdio::piped())
-                .kill_on_drop(true);
-        }) {
+                .stderr(Stdio::piped());
+            #[cfg(unix)]
+            command.kill_on_drop(true);
+            apply_proxy(command, &proxy);
+        })
+        .await
+        {
             Ok(child) => child,
             Err(error) => return Err(spawn_failure_async(binary, error).await.into()),
         };
+        let now = self.now();
+        let mut proc = self.activate_session_process(binary, prepared).await?;
+        self.accepting_operations()?;
         let stdin = proc
             .take_stdin()
             .map(|pipe| Box::new(pipe) as Box<dyn tokio::io::AsyncWrite + Unpin>);
@@ -131,7 +159,6 @@ impl PiRpcRuntime {
             .map(|pipe| Box::new(pipe) as Box<dyn tokio::io::AsyncRead + Unpin>);
         let stderr = proc.take_stderr();
         let process = PiProcess::supervise(proc);
-        let now = self.now();
         let id = resume.map_or_else(
             || format!("pending-{}", uuid::Uuid::new_v4()),
             |(id, _)| id.to_owned(),
@@ -156,6 +183,7 @@ impl PiRpcRuntime {
             exit_promise: None,
         }));
         self.0.live.borrow_mut().push(session.clone());
+        drop(admission);
         let generation = session.borrow().generation;
         let client = PiRpcClient::new(
             stdin,

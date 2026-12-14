@@ -7,7 +7,6 @@ use std::rc::{Rc, Weak};
 use std::time::Duration;
 
 use async_trait::async_trait;
-use garcon_base::domain_error::DomainError;
 use garcon_contract::browser::{
     BROWSER_MAX_TABS, BrowserActor, BrowserAutomationAction, BrowserAutomationRequest,
     BrowserAutomationResponse, BrowserCloseReason, BrowserCloseRequest, BrowserCloseResponse,
@@ -18,10 +17,11 @@ use garcon_contract::browser::{
     BrowserTabResponse, BrowserTabTarget, BrowserViewport, BrowserWatchRequest,
     normalize_browser_url,
 };
-use garcon_interface::browser::{
-    BrowserCall, BrowserEventSink, BrowserFrameSink, ExecutionBrowserService,
-};
 use garcon_interface::resources::{ExecutorCallOptions, ExecutorResult};
+use garcon_interface::{
+    browser::{BrowserCall, BrowserEventSink, BrowserFrameSink, ExecutionBrowserService},
+    domain_error::DomainError,
+};
 use garcon_js::{Clock, clock::SystemClock};
 use indexmap::IndexMap;
 use serde_json::{Value, json};
@@ -40,7 +40,6 @@ use crate::ChildEnvironment;
 
 const IDLE_SHUTDOWN: Duration = Duration::from_secs(60);
 const ERROR_DOCUMENT: &str = "Chromium error document";
-const AGENT_IDLE_CLOSE_MS: i64 = 30 * 60 * 1000;
 const AGENT_IDLE_SWEEP: Duration = Duration::from_secs(60);
 const FRAME_ACK_SPACING: Duration = Duration::from_millis(50);
 const FRAME_RETRY_DELAY: Duration = Duration::from_millis(100);
@@ -515,11 +514,7 @@ impl BrowserRuntime {
                 let idle: Vec<Rc<Tab>> = runtime
                     .tabs()
                     .into_iter()
-                    .filter(|tab| {
-                        tab.holder() == BrowserHolder::Agent
-                            && tab.watchers.borrow().is_empty()
-                            && now - tab.last_agent_activity_ms.get() > AGENT_IDLE_CLOSE_MS
-                    })
+                    .filter(|tab| tab.should_close_for_inactivity(now))
                     .collect();
                 for tab in idle {
                     browser.connection.notify(

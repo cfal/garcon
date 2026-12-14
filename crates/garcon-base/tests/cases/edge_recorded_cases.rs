@@ -1,13 +1,16 @@
 use std::error::Error;
 
 use bytes::Bytes;
-use garcon_base::domain_error::DomainError;
 use garcon_base::errors::{ErrorInput, NamedError};
 use garcon_base::{errors, http_body, http_error};
 use garcon_cases::{CaseError, markers, replay, round_tripped, text, unknown};
 use garcon_contract::error_codes::is_error_code;
-use garcon_interface::errors::{
-    AgentCallError, AgentDeliveryOutcome, AgentIntegrationError, is_agent_integration_error_code,
+use garcon_interface::{
+    domain_error::DomainError,
+    errors::{
+        AgentCallError, AgentDeliveryOutcome, AgentIntegrationError,
+        is_agent_integration_error_code,
+    },
 };
 use http::{Request, Response, StatusCode, header};
 use http_body_util::Full;

@@ -1,6 +1,6 @@
 use base64::{Engine, engine::general_purpose::STANDARD};
-use garcon_base::domain_error::DomainError;
 use garcon_contract::{error_codes::ErrorCode, file_contracts::MAX_FILE_VIEW_BYTES};
+use garcon_interface::domain_error::DomainError;
 use garcon_js::utf16;
 use serde_json::Value;
 

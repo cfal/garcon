@@ -1,11 +1,10 @@
-use garcon_base::domain_error::TRANSCRIPT_TEMPORARILY_UNAVAILABLE_MESSAGE;
 use garcon_chats::{
     chat_list_projector::{ChatListProjectorDeps, ChatListSettings},
     metadata_store::{ExistingTranscriptPreview, MetadataIndex, MetadataTranscriptSource},
     registry_contracts::ChatRegistryEntry,
     store::ChatRegistry,
 };
-use garcon_contract::chat_snapshot::parse_chat_snapshot_response;
+use garcon_contract::chat_snapshot::ChatSnapshotResponse;
 use garcon_execution::{
     control_state::{
         StoredAppliedQueueCommand, StoredChatExecutionControlState, StoredQueueCommandOperation,
@@ -13,13 +12,15 @@ use garcon_execution::{
     },
     types::ExecutionOperationResult,
 };
+use garcon_interface::domain_error::TRANSCRIPT_TEMPORARILY_UNAVAILABLE_MESSAGE;
 use http::Request;
 use serde_json::{Value, json};
 
 use crate::{
-    http_route::invoke_raw_route,
-    http_route_types::{HttpRouteContext, RouteBody},
+    http_route::{invoke_raw_route, invoke_shared_route},
+    http_route_types::{ForwardedDispatch, HttpRouteContext, RouteBody},
     listener::RequestBody,
+    route_request::ForwardedCall,
 };
 
 use super::*;
@@ -207,8 +208,8 @@ impl Fixture {
     async fn get(&self, query: &str) -> (StatusCode, Value) {
         let url = Url::parse(&format!("http://localhost{PATH}?{query}")).unwrap();
         let request = Request::get(url.as_str())
-            .body(RequestBody::buffered(
-                Default::default(),
+            .body(RequestBody::new(
+                http_body_util::Full::new(Default::default()),
                 CancellationToken::new(),
             ))
             .unwrap();
@@ -224,6 +225,29 @@ impl Fixture {
         let RouteBody::Buffered(Some(body)) = reply.body() else {
             panic!("expected a JSON response");
         };
+        (reply.status(), garcon_js::json::from_slice(body).unwrap())
+    }
+
+    async fn get_forwarded(&self, query: &str) -> (StatusCode, Value) {
+        let url = Url::parse(&format!("http://localhost{PATH}?{query}")).unwrap();
+        let call = ForwardedCall {
+            path: PATH.into(),
+            query: url
+                .query_pairs()
+                .map(|(key, value)| [key.into_owned(), value.into_owned()])
+                .collect(),
+            body: garcon_js::json::Opaque::from_value(Value::Null),
+            signal: CancellationToken::new(),
+        };
+        let ForwardedDispatch::Shared(reply) = self.routes[PATH][&Method::GET].handle_forwarded(
+            call,
+            HttpRouteContext::new(None, ([127, 0, 0, 1], 0).into()),
+        ) else {
+            panic!("the snapshot route must be a shared route");
+        };
+        let reply = invoke_shared_route(reply).await.unwrap();
+        assert_eq!(reply.headers()[CACHE_CONTROL], "no-store");
+        let body = reply.body().as_deref().expect("expected a JSON response");
         (reply.status(), garcon_js::json::from_slice(body).unwrap())
     }
 }
@@ -268,7 +292,7 @@ async fn returns_a_bounded_background_snapshot_without_activation() {
     assert_eq!(body["transcript"]["availability"], "available");
     assert_eq!(body["transcript"]["transcriptViewId"], VIEW);
     assert_eq!(
-        parse_chat_snapshot_response(&body)
+        ChatSnapshotResponse::decode(&body)
             .unwrap()
             .chat
             .id
@@ -287,6 +311,11 @@ async fn skips_transcript_loading_at_zero() {
     let f = Fixture::new(None).await;
     let (status, body) = f.get(&format!("chatId={CHAT}&limit=0")).await;
     assert_eq!(status, 200, "{body}");
+    let snapshot = ChatSnapshotResponse::decode(&body).unwrap();
+    assert!(matches!(
+        snapshot.transcript,
+        ChatSnapshotTranscript::NotRequested
+    ));
     assert_eq!(body["messageLimit"], 0);
     assert_eq!(body["transcript"], json!({"availability":"not-requested"}));
     assert_eq!(*f.calls.0.borrow(), [Call::Summary, Call::Control]);
@@ -362,7 +391,7 @@ async fn names_a_typed_ledger_failure_in_the_transcript_section() {
         json!({"availability":"unavailable","errorCode":"LEDGER_FENCED","retryable":true,
         "message":"The transcript ledger is unavailable"})
     );
-    parse_chat_snapshot_response(&body).unwrap();
+    ChatSnapshotResponse::decode(&body).unwrap();
     assert!(f.errors.borrow().is_empty());
 }
 
@@ -380,4 +409,24 @@ async fn uses_the_standard_error_envelope_for_unexpected_transcript_failures() {
         *f.errors.borrow(),
         [format!("snapshot failed for chat {CHAT}: private path")]
     );
+}
+
+#[tokio::test]
+async fn forwarded_snapshots_answer_like_http_snapshots() {
+    for (query, status) in [
+        (format!("chatId={CHAT}"), StatusCode::OK),
+        (format!("chatId={CHAT}&limit=0"), StatusCode::OK),
+        (format!("chatId={CHAT}&limit=3&limit=bad"), StatusCode::OK),
+        (format!("chatId={CHAT}&chatId=bad"), StatusCode::OK),
+        ("chatId=bad".to_owned(), StatusCode::BAD_REQUEST),
+        (format!("chatId={CHAT}&limit=-1"), StatusCode::BAD_REQUEST),
+    ] {
+        let http = Fixture::new(Some(Ok(page()))).await.get(&query).await;
+        assert_eq!(http.0, status, "{query} {}", http.1);
+        let forwarded = Fixture::new(Some(Ok(page())))
+            .await
+            .get_forwarded(&query)
+            .await;
+        assert_eq!(forwarded, http, "{query}");
+    }
 }

@@ -21,6 +21,14 @@ for await (const line of createInterface({ input: process.stdin })) {
   if (method === 'session/new') send({ id, result: mode === 'null-session' ? null : { sessionId: 'query-session' } });
   if (method === 'session/set_model') send({ id, result: {} });
   if (method === 'session/prompt' && mode !== 'timeout') {
+    if (mode === 'proxy') {
+      const names = ['HTTP_PROXY', 'HTTPS_PROXY', 'ALL_PROXY', 'NO_PROXY'];
+      const values = names.flatMap(name => [process.env[name], process.env[name.toLowerCase()]]);
+      const text = JSON.stringify([...values, process.env.SENTINEL]);
+      send(update({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text } }));
+      send({ id, result: { stopReason: 'end_turn' } });
+      continue;
+    }
     promptId = id;
     send(update({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: '  hello' } }));
     send(update({ sessionUpdate: 'tool_call', toolCallId: 'first-tool' }));

@@ -1,11 +1,13 @@
 use std::borrow::Cow;
 use std::collections::HashMap;
 
-use garcon_js::{Number, trim};
+use garcon_js::{Number, trim, utf16};
 use indexmap::IndexMap;
 use serde::Serialize;
 
 use crate::garcon_command_text::normalize_garcon_command_body;
+use crate::garcon_schedule::GARCON_SCHEDULE_NAME;
+use crate::scheduled_prompts::SCHEDULED_PROMPT_MAX_LENGTH;
 use crate::ticket_commands::TICKET_ACTIONS;
 
 pub(crate) const GARCON_COMMAND_ENVELOPE_MAX_BYTES: usize = 64 * 1024;
@@ -623,9 +625,14 @@ fn parse_frame<'a>(
     name: &str,
     allowed_attributes: &[impl AsRef<str>],
 ) -> Option<GarconEnvelopeFrame<'a>> {
-    if !content.strip_prefix('<')?.starts_with(name)
-        || content.len() > GARCON_COMMAND_ENVELOPE_MAX_BYTES
-    {
+    if !content.strip_prefix('<')?.starts_with(name) {
+        return None;
+    }
+    let too_long = match name {
+        GARCON_SCHEDULE_NAME => utf16::len(content) > SCHEDULED_PROMPT_MAX_LENGTH,
+        _ => content.len() > GARCON_COMMAND_ENVELOPE_MAX_BYTES,
+    };
+    if too_long {
         return None;
     }
     let open =

@@ -65,11 +65,10 @@ use serde_json::json;
 use tokio_util::sync::CancellationToken;
 
 use crate::{
-    claude_auth::{ClaudeAuthStatus, get_claude_auth_status},
-    claude_auth_login::{parse_claude_auth_login_error, validate_claude_auth_code},
-    claude_catalog,
-    claude_cli::ClaudeCli,
-    claude_descriptor, claude_settings,
+    auth::{ClaudeAuthStatus, get_claude_auth_status},
+    auth_login::{parse_claude_auth_login_error, validate_claude_auth_code},
+    claude_catalog, claude_descriptor, claude_settings,
+    cli::ClaudeCli,
     cli_invocation::{ClaudeSingleQueryOptions, run_single_query},
     cli_process_transport::ClaudeExitUnconfirmed,
     cli_updates::create_claude_cli_updates,
@@ -288,6 +287,7 @@ impl AgentIntegrationClass for ClaudeAgentIntegration {
             steering: Some(create_agent_steering(producer, runtime.clone(), new_id)),
             endpoints: Some(Rc::new(ClaudeConfigurationValidation)),
             single_query: Some(Rc::new(ClaudeSingleQuery {
+                proxy: host.proxy.clone(),
                 config,
                 api_providers: host.api_providers.clone(),
                 logger,
@@ -612,6 +612,7 @@ impl AgentEndpoints for ClaudeConfigurationValidation {
 }
 
 struct ClaudeSingleQuery {
+    proxy: Rc<dyn garcon_interface::host::AgentProxyReader>,
     config: ClaudeConfig,
     api_providers: Rc<dyn AgentApiProviderReader>,
     logger: Rc<dyn AgentLogger>,
@@ -642,6 +643,10 @@ impl AgentSingleQuery for ClaudeSingleQuery {
             run_single_query(
                 request.prompt,
                 ClaudeSingleQueryOptions {
+                    proxy: crate::execution::ClaudeLaunchProxy {
+                        native: self.proxy.clone(),
+                        profile: request.endpoint.map(|endpoint| endpoint.proxy),
+                    },
                     model: Some(request.model),
                     cwd: Some(directory.into()),
                     permission_mode: runtime.values.get("permissionMode").and_then(|value| {

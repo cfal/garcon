@@ -1,18 +1,22 @@
 use std::{error::Error, time::Duration};
 
-use garcon_base::{domain_error::TRANSCRIPT_TEMPORARILY_UNAVAILABLE_MESSAGE, errors::abort_error};
+use garcon_base::errors::abort_error;
 use garcon_chats::chat_processing_activity::{RunningChatSource, TurnReservationSource};
-use garcon_interface::errors::{AgentIntegrationError, AgentIntegrationErrorCode};
+use garcon_interface::{
+    domain_error::TRANSCRIPT_TEMPORARILY_UNAVAILABLE_MESSAGE,
+    errors::{AgentIntegrationError, AgentIntegrationErrorCode},
+};
 use garcon_js::Number;
-use garcon_ledger::view_reader::TranscriptHistoryUnavailableError;
-use http::Request;
+use garcon_ledger::{errors::LedgerError, view_reader::TranscriptHistoryUnavailableError};
+use http::{HeaderMap, Request, Response, header::CONTENT_TYPE};
 use serde_json::{Value, json};
 use tokio::{sync::Notify, time::timeout};
 
 use crate::{
-    http_route::invoke_raw_route,
-    http_route_types::{HttpRouteContext, RouteBody},
+    http_route::{invoke_raw_route, invoke_shared_route},
+    http_route_types::{ForwardedDispatch, HttpRouteContext, RouteBody},
     listener::RequestBody,
+    route_request::ForwardedCall,
 };
 
 use super::*;
@@ -149,28 +153,59 @@ impl Fixture {
         self.get_with_signal(suffix, CancellationToken::new()).await
     }
 
-    async fn get_with_signal(
-        &self,
-        suffix: &str,
-        signal: CancellationToken,
-    ) -> (StatusCode, Value) {
+    async fn reply(&self, suffix: &str, signal: CancellationToken) -> Response<RouteBody> {
         let url = Url::parse(&format!("http://localhost{PATH}?chatId={CHAT}{suffix}")).unwrap();
         let request = Request::get(url.as_str())
-            .body(RequestBody::buffered(Default::default(), signal))
+            .body(RequestBody::new(
+                http_body_util::Full::new(Default::default()),
+                signal,
+            ))
             .unwrap();
-        let reply = invoke_raw_route(
+        invoke_raw_route(
             &self.routes[PATH][&Method::GET],
             request,
             url,
             HttpRouteContext::new(None, ([127, 0, 0, 1], 0).into()),
         )
         .await
-        .unwrap();
+        .unwrap()
+    }
+
+    async fn get_with_signal(
+        &self,
+        suffix: &str,
+        signal: CancellationToken,
+    ) -> (StatusCode, Value) {
+        let reply = self.reply(suffix, signal).await;
         let body = match reply.body() {
             RouteBody::Buffered(Some(bytes)) => garcon_js::json::from_slice(bytes).unwrap(),
             RouteBody::Buffered(None) => Value::Null,
             _ => panic!("expected a buffered route response"),
         };
+        (reply.status(), body)
+    }
+
+    async fn get_forwarded(&self, suffix: &str, signal: CancellationToken) -> (StatusCode, Value) {
+        let url = Url::parse(&format!("http://localhost{PATH}?chatId={CHAT}{suffix}")).unwrap();
+        let call = ForwardedCall {
+            path: PATH.into(),
+            query: url
+                .query_pairs()
+                .map(|(key, value)| [key.into_owned(), value.into_owned()])
+                .collect(),
+            body: garcon_js::json::Opaque::from_value(Value::Null),
+            signal,
+        };
+        let ForwardedDispatch::Shared(reply) = self.routes[PATH][&Method::GET].handle_forwarded(
+            call,
+            HttpRouteContext::new(None, ([127, 0, 0, 1], 0).into()),
+        ) else {
+            panic!("the messages route must be a shared route");
+        };
+        let reply = invoke_shared_route(reply).await.unwrap();
+        let body = reply.body().as_deref().map_or(Value::Null, |bytes| {
+            garcon_js::json::from_slice(bytes).unwrap()
+        });
         (reply.status(), body)
     }
 }
@@ -331,6 +366,46 @@ async fn rejects_replaced_view(before: Option<u64>) {
     assert!(body.get("messages").is_none());
 }
 
+async fn stale_view_reply(
+    read: impl AsyncFn(RawMessagesQuery, &CancellationToken) -> PageResult + 'static,
+) -> (StatusCode, HeaderMap, String) {
+    let fixture = Fixture::new(false, read).await;
+    let reply = fixture
+        .reply("&transcriptViewId=requested-view", CancellationToken::new())
+        .await;
+    let RouteBody::Buffered(Some(bytes)) = reply.body() else {
+        panic!("expected JSON");
+    };
+    (
+        reply.status(),
+        reply.headers().clone(),
+        String::from_utf8(bytes.to_vec()).unwrap(),
+    )
+}
+
+#[tokio::test]
+async fn stale_view_refusals_keep_their_reply_bytes_status_and_headers() {
+    let replaced = stale_view_reply(async |_, _| Ok(page())).await;
+    let reported = stale_view_reply(async |query, _| {
+        Err(LedgerError::StaleView {
+            chat_id: CHAT.into(),
+            requested_view_id: query.expected_view_id.unwrap(),
+            current_view_id: VIEW.into(),
+        }
+        .into())
+    })
+    .await;
+    for (status, headers, body) in [replaced, reported] {
+        assert_eq!(status, StatusCode::CONFLICT, "{body}");
+        assert_eq!(headers.len(), 1, "{headers:?}");
+        assert_eq!(headers[CONTENT_TYPE], "application/json;charset=utf-8");
+        assert_eq!(
+            body,
+            r#"{"success":false,"error":"Transcript view changed while paging","errorCode":"STALE_TRANSCRIPT_VIEW","retryable":false}"#
+        );
+    }
+}
+
 #[tokio::test]
 async fn rejects_a_page_from_a_transcript_view_other_than_the_requested_view() {
     rejects_replaced_view(Some(10)).await;
@@ -375,4 +450,39 @@ async fn sanitizes_a_retryable_adoption_failure() {
         json!({"success":false,"errorCode":"TRANSCRIPT_UNAVAILABLE","retryable":true,
             "error":TRANSCRIPT_TEMPORARILY_UNAVAILABLE_MESSAGE}),
     );
+}
+
+#[tokio::test]
+async fn forwarded_reads_answer_like_http_reads() {
+    let fixture = Fixture::new(false, async |_, signal| {
+        if signal.is_cancelled() {
+            return Err(abort_error());
+        }
+        Ok(page())
+    })
+    .await;
+    let client_closed = StatusCode::from_u16(499).unwrap();
+    for (suffix, cancelled, status) in [
+        ("", false, StatusCode::OK),
+        ("&limit=2&limit=5", false, StatusCode::OK),
+        ("&chatId=1000000000000009&limit=3", false, StatusCode::OK),
+        ("&limit=not-a-number", false, StatusCode::BAD_REQUEST),
+        ("&beforeOrdinal=10", false, StatusCode::BAD_REQUEST),
+        ("", true, client_closed),
+    ] {
+        let signal = || {
+            let signal = CancellationToken::new();
+            if cancelled {
+                signal.cancel();
+            }
+            signal
+        };
+        let http = fixture.get_with_signal(suffix, signal()).await;
+        assert_eq!(http.0, status, "{suffix} {}", http.1);
+        assert_eq!(
+            fixture.get_forwarded(suffix, signal()).await,
+            http,
+            "{suffix}"
+        );
+    }
 }

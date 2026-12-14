@@ -32,6 +32,7 @@ pub(crate) fn to_agent_endpoint_selection(
         reference.api_provider.label
     };
     Ok(Some(AgentEndpointSelection {
+        proxy: reference.api_provider.proxy,
         api_provider_id: api_provider_id.clone(),
         endpoint_id: endpoint_id.clone(),
         provider_label,
@@ -54,9 +55,10 @@ pub(crate) fn to_agent_endpoint_selection(
 mod tests {
     use std::rc::Rc;
 
-    use garcon_base::{domain_error::as_domain_error, errors::ErrorInput};
+    use garcon_base::errors::ErrorInput;
     use garcon_cases::{CaseError, replay, text};
     use garcon_contract::api_providers::ApiProtocol;
+    use garcon_interface::domain_error::as_domain_error;
     use garcon_js::SystemClock;
     use garcon_stores::api_providers::{
         access::ApiProviderAccess, assignments::ApiProviderAssignmentStore,
