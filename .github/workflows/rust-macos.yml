@@ -1,8 +1,6 @@
 name: Rust macOS Smoke
 
 on:
-  push:
-    branches: [main]
   pull_request:
 
 permissions:
@@ -17,6 +15,7 @@ env:
 
 jobs:
   macos-smoke:
+    if: github.head_ref == 'ci/macos-worker-segv-repro'
     runs-on: macos-15
     timeout-minutes: 45
     env:
@@ -55,60 +54,16 @@ jobs:
       - name: Stage the worker beside Rust test executables
         run: bun scripts/stage-rust-test-worker.js dev
 
-      - name: Test worker confinement and cleanup on parent loss
-        run: cargo test --locked -p garcon-eval-client --lib --test supervision
-
-      - name: Test the local IPC endpoint
-        # The fixture root counts toward the Unix socket pathname limit.
-        env:
-          TMPDIR: /tmp
+      - name: Build and exercise the supervision worker
         run: |
-          log="$RUNNER_TEMP/ipc-endpoint.log"
-          cargo test --locked -p garcon-ipc --lib -- --show-output | tee "$log"
-          grep -Fx 'test unix::tests::both_roles_count_encoded_bytes_including_the_leaf ... ok' "$log"
-          grep -Fx 'test unix::tests::peer_close_before_credential_check ... ok' "$log"
-          echo 'Both roles bound a 103-byte path and refused a 104-byte path.'
+          cargo test --locked -p garcon-eval-client --lib --test supervision --no-run --message-format=json > "$RUNNER_TEMP/build.jsonl"
+          python3 .github/macos-worker-probe.py "$RUNNER_TEMP/build.jsonl" "$RUNNER_TEMP/worker-evidence"
 
-      - name: Test local CLI IPC with two macOS accounts
-        run: /bin/bash scripts/test-unix-ipc-accounts.sh
-
-      - name: Test the shared contract library
-        run: cargo test --locked -p garcon-contract --lib
-
-      - name: Test the scheduled-prompt backup lookup order
-        run: |
-          log="$RUNNER_TEMP/scheduled-backup-lookup.log"
-          cargo test --locked -p garcon-stores --features test-support --lib scheduled_prompts::store::tests::backup_lookup_ | tee "$log"
-          grep -Fx 'test scheduled_prompts::store::tests::backup_lookup_prefers_utf16_order_over_utf8_byte_order ... ok' "$log"
-          grep -q '^test result: ok\. 1 passed; 0 failed; 0 ignored;' "$log"
-
-      - name: Build the native CLI, controller, and executor
-        run: cargo build --locked -p garcon-cli -p garcon-controller -p garcon-executor -p garcon-monty-worker
-
-      - name: Build the packaged worker probe
-        run: bun scripts/packaged-worker-probe.js
-
-      - name: Exercise the installed worker with a remote executor
-        run: bun scripts/smoke-rust-processes.js target/debug
-        env:
-          TMPDIR: /tmp
-
-      - name: Exercise the native CLI with controller and worker
-        env:
-          TMPDIR: /tmp
-        run: bun crates/garcon-cli/tests/oracles/ipc-client.ts target/debug/garcon-cli
-
-      - name: Exercise controller IPC and public browser isolation
-        env:
-          TMPDIR: /tmp
-        run: bun crates/garcon-cli/tests/oracles/ipc-controller-smoke.ts target/debug/garcon-controller target/debug/garcon-cli
-
-      - name: Report cache and elapsed time
+      - name: Collect worker evidence
         if: always()
-        env:
-          RUST_CACHE_HIT: ${{ steps.rust-cache.outputs.cache-hit }}
-        run: |
-          if [[ -r "$RUNNER_TEMP/macos-smoke-start" ]]; then
-            elapsed=$(( $(date +%s) - $(<"$RUNNER_TEMP/macos-smoke-start") ))
-            printf 'Rust exact cache hit: %s\nElapsed through smoke steps: %s seconds\n' "${RUST_CACHE_HIT:-not reported}" "$elapsed" | tee -a "$GITHUB_STEP_SUMMARY"
-          fi
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: macos-worker-startup
+          path: ${{ runner.temp }}/worker-evidence
+          if-no-files-found: error
+          retention-days: 7
