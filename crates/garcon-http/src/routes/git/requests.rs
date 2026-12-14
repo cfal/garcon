@@ -3,10 +3,10 @@ use garcon_contract::{
     error_codes::ErrorCode,
     git::{
         BranchOptions, CheckoutOptions, CommitIndexOptions, CommitOptions, ConflictAcceptOptions,
-        CreateWorktreeOptions, FileOptions, GIT_REVIEW_DOCUMENT_LIMITS, GitConflictSide, GitMethod,
-        GitRefKind, GitRequests, GitReviewBodyPurpose, GitStageMode, ProjectOptions, PushOptions,
-        RemoveWorktreeOptions, RevertCommitOptions, StagePathsOptions, StashCreateOptions,
-        StashRefOptions,
+        CreateWorktreeOptions, FileOptions, GIT_REVIEW_DOCUMENT_LIMITS, GitConflictSide,
+        GitHistoryCommitListOptions, GitMethod, GitRefKind, GitRequests, GitReviewBodyPurpose,
+        GitStageMode, ProjectOptions, PushOptions, RemoveWorktreeOptions, RevertCommitOptions,
+        StagePathsOptions, StashCreateOptions, StashRefOptions,
     },
     git_error::{GitServiceError, GitServiceErrorCode},
     git_execution::{
@@ -25,7 +25,8 @@ use serde_json::Value;
 use url::Url;
 
 use super::request_fields::{
-    GitInputError, allowed_fields, read_executor_id, validate_field_shapes, validate_fields,
+    GitInputError, allowed_fields, number_in_range, read_executor_id, validate_field_shapes,
+    validate_fields,
 };
 use crate::{
     json_route::{InvalidRequestBody, deserialize_request, read_json_body},
@@ -59,6 +60,7 @@ pub(super) fn typed_reader(method: GitMethod) -> Option<TypedRead> {
         CommitIndex => read_commit_index,
         StagePaths => read_stage_paths,
         GetReviewDocumentFileBodies => read_review_files,
+        GetHistoryCommits => read_history_commits,
         Commit => |body| read_as::<CommitBody, _>(body, GitRequests::Commit),
         Checkout => |body| read_as::<CheckoutBody, _>(body, GitRequests::Checkout),
         CreateBranch => |body| read_as::<CreateBranchBody, _>(body, GitRequests::CreateBranch),
@@ -111,6 +113,7 @@ fn typed_input(
             | GitMethod::RemoveWorktree
             | GitMethod::StagePaths
             | GitMethod::GetReviewDocumentFileBodies
+            | GitMethod::GetHistoryCommits
     ) {
         validate_fields(method, body, &[])?
     } else {
@@ -265,6 +268,41 @@ fn required_body<T: DeserializeOwned>(
             GitInputError::Validation(missing)
         }
     })
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct HistoryCommitsBody {
+    project: RequiredText,
+    #[serde(default, rename = "ref")]
+    reference: OptionalText,
+    limit: Option<RequestJson>,
+    offset: Option<RequestJson>,
+    #[serde(default, rename = "executorId")]
+    _executor_id: Option<IgnoredAny>,
+}
+
+fn read_history_commits(body: &Value) -> Result<ExecutionGitRequests, GitInputError> {
+    let input: HistoryCommitsBody = required_body(body, "Missing required parameter: project.")?;
+    let page = |value: Option<RequestJson>, default, min, max| {
+        number_in_range(
+            value.as_ref().map_or(&Value::Null, RequestJson::as_value),
+            default,
+            min,
+            max,
+        )
+        .ok_or(GitInputError::Validation(
+            "Invalid history pagination parameters.",
+        ))
+    };
+    Ok(GitRequests::GetHistoryCommits(
+        GitHistoryCommitListOptions {
+            project_path: input.project.0,
+            reference: Some(input.reference.non_empty().unwrap_or("HEAD").to_owned()),
+            limit: Some(page(input.limit, 50, 1, 200)?),
+            offset: Some(page(input.offset, 0, 0, 100_000)?),
+        },
+    ))
 }
 
 #[derive(Deserialize)]
