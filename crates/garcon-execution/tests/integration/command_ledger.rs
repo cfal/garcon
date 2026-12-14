@@ -45,7 +45,6 @@ fn patch(value: &Value) -> Result<Vec<Change>, CaseError> {
         .map(|(key, value)| {
             Ok(match key.as_str() {
                 "commandType" => Change::CommandType(typed(value)?),
-                "chatId" => Change::ChatId(typed(value)?),
                 "clientRequestId" => Change::ClientRequestId(typed(value)?),
                 "payload" => Change::Payload(typed(value)?),
                 "payloadHash" => Change::PayloadHash(typed(value)?),
