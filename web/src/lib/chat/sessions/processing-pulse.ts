@@ -5,11 +5,20 @@ export function processingPulsePhaseMs(durationMs: number, nowMs: number): numbe
 	return nowMs % durationMs;
 }
 
-function alignProcessingPulse(element: HTMLElement, nowMs = performance.now()): void {
+function alignProcessingPulse(element: HTMLElement): void {
+	let fallbackMs: number | undefined;
 	for (const animation of element.getAnimations()) {
 		if (animation.currentTime === null) continue;
 		const durationMs = Number(animation.effect?.getComputedTiming().duration);
-		animation.currentTime = processingPulsePhaseMs(durationMs, nowMs);
+		const timelineMs = animation.timeline?.currentTime;
+		const hasTimeline = typeof timelineMs === 'number' && Number.isFinite(timelineMs);
+		const nowMs = hasTimeline ? timelineMs : (fallbackMs ??= performance.now());
+		const phaseMs = processingPulsePhaseMs(durationMs, nowMs);
+		if (hasTimeline && animation.playState === 'running' && animation.playbackRate === 1) {
+			animation.startTime = timelineMs - phaseMs;
+		} else {
+			animation.currentTime = phaseMs;
+		}
 	}
 }
 
