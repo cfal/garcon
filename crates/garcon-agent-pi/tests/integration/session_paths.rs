@@ -24,31 +24,20 @@ mod unix {
         config::{PiConfig, create_pi_config},
         session_paths::find_pi_session_file_by_session_id,
     };
-    use garcon_interface::{host::AgentEnvironmentReader, resources::ExecutorResult};
+    use garcon_interface::resources::ExecutorResult;
+    use garcon_test_doubles::TestEnvironment;
     use serde_json::{Value, json};
     use tokio::fs;
 
-    struct Environment {
-        home: PathBuf,
-        override_dir: Option<String>,
-    }
-
-    impl AgentEnvironmentReader for Environment {
-        fn get(&self, name: &str) -> ExecutorResult<Option<String>> {
-            Ok(match name {
-                "HOME" => Some(self.home.to_str().unwrap().into()),
-                "PI_CODING_AGENT_DIR" => Some("~/agent".into()),
-                "PI_CODING_AGENT_SESSION_DIR" => self.override_dir.clone(),
-                _ => None,
-            })
-        }
-    }
-
     fn config(home: &Path, override_dir: Option<String>) -> PiConfig {
-        create_pi_config(Rc::new(Environment {
-            home: home.to_path_buf(),
-            override_dir,
-        }))
+        let mut variables = vec![
+            ("HOME", home.to_str().unwrap()),
+            ("PI_CODING_AGENT_DIR", "~/agent"),
+        ];
+        if let Some(directory) = override_dir.as_deref() {
+            variables.push(("PI_CODING_AGENT_SESSION_DIR", directory));
+        }
+        create_pi_config(Rc::new(TestEnvironment::new(variables)))
     }
 
     async fn put(file: PathBuf, data: Value) -> String {
