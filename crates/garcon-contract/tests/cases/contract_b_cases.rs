@@ -2507,12 +2507,16 @@ fn client_ws_message_record(message: ClientWsMessage) -> Value {
     }
 }
 
+fn null_client_message(error: garcon_contract::ws_requests::NullClientWsMessage) -> CaseError {
+    CaseError::new("TypeError", error.to_string()).with_property("variant", "NullClientWsMessage")
+}
+
 #[test]
 fn ws_requests_recordings() {
-    assert_recording("ws-requests", |function, args| match function {
+    assert_recording_with_wildcards("ws-requests", 1, |function, args| match function {
         "parseClientWsMessage" => {
             let result = parse_client_ws_message(unknown(function, args.first())?.as_ref())
-                .map_err(|error| CaseError::new("TypeError", error.to_string()))?;
+                .map_err(null_client_message)?;
             Ok(result.map_or(Value::Null, client_ws_message_record))
         }
         "new ChatReloadCancelRequest" => {
