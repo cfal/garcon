@@ -176,11 +176,12 @@ async fn assert_damaged_facts_fenced(root: &Path, files: &ChatFiles, damage: &st
     let early = new_store(root);
     registered(&early, &["dual"]);
     let key = early.capture_chat_key("dual").unwrap();
-    let error = early
+    let error: Box<dyn std::error::Error> = early
         .probe_existing_writable_pinned(&key)
         .await
         .err()
-        .expect(damage);
+        .expect(damage)
+        .into();
     assert!(
         matches!(error.downcast_ref(), Some(LedgerError::Fenced { .. })),
         "{error}"

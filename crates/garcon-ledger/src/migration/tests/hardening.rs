@@ -36,7 +36,7 @@ use crate::{
         verifier::{IndependentVerifier, read_receipt},
         worker::{BuildJob, MigrationWorker, WorkerSteps},
     },
-    store::{PinAcquireError, ProbeFailure},
+    store::{PinAcquireError, ProbeFailure, WritablePinError},
 };
 
 const CHAT: &str = "chat";
@@ -588,11 +588,11 @@ async fn a_directory_at_the_v4_name_blocks_writes_but_preserves_legacy_reads() {
         assert!(!store.current_rows(CHAT).unwrap().is_empty());
         drop(pin);
 
-        let error = store
-            .probe_existing_writable_pinned(&key)
-            .await
-            .err()
-            .unwrap();
+        let Err(WritablePinError::LegacyUpgrade(error)) =
+            store.probe_existing_writable_pinned(&key).await
+        else {
+            panic!("a read-only legacy ledger must refuse a writable probe as unupgraded");
+        };
         let domain = garcon_base::domain_error::as_domain_error(error.as_ref()).unwrap();
         assert_eq!((domain.status, domain.retryable), (422, false));
         assert_eq!(fs::read(&legacy).unwrap(), before);

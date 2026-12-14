@@ -44,7 +44,12 @@ impl WorkingDirectoryPorts for RegisteredWorkingDirectory {
             )) => return Ok(None),
             Err(error) => return Err(error.into()),
         };
-        match self.ledger.probe_existing_writable_pinned(&key).await {
+        match self
+            .ledger
+            .probe_existing_writable_pinned(&key)
+            .await
+            .map_err(Box::<dyn std::error::Error>::from)
+        {
             Ok(pin) => Ok(pin.map(|pin| NoticeWriter(Some(pin)))),
             Err(error) if gone(error.as_ref()) => Ok(None),
             Err(error) => Err(error),
