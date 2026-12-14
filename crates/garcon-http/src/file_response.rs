@@ -7,7 +7,10 @@ use std::{
 
 use bytes::Bytes;
 use flate2::{Compress, Compression, FlushCompress, Status};
-use futures::{StreamExt, TryStreamExt, stream};
+use futures::{
+    Stream, StreamExt, TryStreamExt,
+    stream::{self, BoxStream},
+};
 use http_body_util::{BodyExt, Full, StreamBody, combinators::UnsyncBoxBody};
 use hyper::body::Frame;
 use tokio::{
@@ -19,6 +22,8 @@ use tokio_util::io::ReaderStream;
 use crate::compression::Encoding;
 
 const FILE_CHUNK_BYTES: usize = 64 * 1024;
+
+type FileChunks = BoxStream<'static, io::Result<Bytes>>;
 
 pub(crate) type HttpResponseBody = UnsyncBoxBody<Bytes, io::Error>;
 
@@ -112,18 +117,18 @@ impl FileResponseBody {
         length: u64,
         encoding: Option<Encoding>,
     ) -> io::Result<HttpResponseBody> {
-        let reader: std::pin::Pin<Box<dyn AsyncRead + Send>> = match self.source {
+        let chunks = match self.source {
             Source::Disk(mut file) => {
                 if start != 0 {
                     file.seek(SeekFrom::Start(start)).await?;
                 }
-                Box::pin(file.take(length))
+                file_chunks(file.take(length))
             }
             Source::Archive(span) => {
                 if start > span.length || length > span.length - start {
                     return Err(io::ErrorKind::InvalidInput.into());
                 }
-                let chunks = stream::try_unfold(
+                stream::try_unfold(
                     (span, start, length),
                     |(span, start, remaining)| async move {
                         if remaining == 0 {
@@ -133,13 +138,13 @@ impl FileResponseBody {
                         let bytes = span.read(start, count).await?;
                         Ok(Some((bytes, (span, start + count, remaining - count))))
                     },
-                );
-                Box::pin(tokio_util::io::StreamReader::new(chunks))
+                )
+                .boxed()
             }
         };
         Ok(match encoding {
-            Some(encoding) => compressed_body(reader, encoding),
-            None => stream_body(reader),
+            Some(encoding) => compressed_body(chunks, encoding),
+            None => stream_body(chunks),
         })
     }
 }
@@ -192,17 +197,17 @@ fn deflate(encoder: &mut Compress, input: &[u8], flush: FlushCompress) -> io::Re
     }
 }
 
-fn compressed_body(
-    reader: impl AsyncRead + Send + Unpin + 'static,
-    encoding: Encoding,
-) -> HttpResponseBody {
-    let reader = ReaderStream::with_capacity(reader, FILE_CHUNK_BYTES);
-    let chunks = stream::try_unfold(Some((reader, None)), move |state| async move {
-        let Some((mut reader, mut encoder)) = state else {
+fn file_chunks(reader: impl AsyncRead + Send + 'static) -> FileChunks {
+    ReaderStream::with_capacity(reader, FILE_CHUNK_BYTES).boxed()
+}
+
+fn compressed_body(input: FileChunks, encoding: Encoding) -> HttpResponseBody {
+    let chunks = stream::try_unfold(Some((input, None)), move |state| async move {
+        let Some((mut source, mut encoder)) = state else {
             return Ok(None);
         };
         loop {
-            let input = reader.next().await.transpose()?;
+            let input = source.try_next().await?;
             let (next, output) = tokio::task::spawn_blocking(move || {
                 let mut encoder = match encoder {
                     Some(encoder) => encoder,
@@ -220,18 +225,17 @@ fn compressed_body(
                 Some(next) if output.is_empty() => encoder = Some(next),
                 next => {
                     let chunk = (!output.is_empty())
-                        .then(|| (Bytes::from(output), next.map(|next| (reader, Some(next)))));
+                        .then(|| (Bytes::from(output), next.map(|next| (source, Some(next)))));
                     return Ok(chunk);
                 }
             }
         }
     });
-    StreamBody::new(chunks.map_ok(Frame::data)).boxed_unsync()
+    stream_body(chunks)
 }
 
-fn stream_body(reader: impl AsyncRead + Send + 'static) -> HttpResponseBody {
-    StreamBody::new(ReaderStream::with_capacity(reader, FILE_CHUNK_BYTES).map_ok(Frame::data))
-        .boxed_unsync()
+fn stream_body(chunks: impl Stream<Item = io::Result<Bytes>> + Send + 'static) -> HttpResponseBody {
+    StreamBody::new(chunks.map_ok(Frame::data)).boxed_unsync()
 }
 
 #[cfg(test)]
@@ -305,7 +309,7 @@ mod tests {
             .block_on(async {
                 let release = crate::asset_cache::occupy_only_blocking_thread().await;
                 static INPUT: [u8; FILE_CHUNK_BYTES * 2] = [b'a'; FILE_CHUNK_BYTES * 2];
-                let mut body = compressed_body(&INPUT[..], Encoding::Gzip);
+                let mut body = compressed_body(file_chunks(&INPUT[..]), Encoding::Gzip);
                 let mut first = std::pin::pin!(body.frame());
                 assert!(futures::poll!(first.as_mut()).is_pending());
                 tokio::spawn(async {}).await.unwrap();
@@ -372,11 +376,11 @@ mod tests {
     async fn pulls_only_on_demand_and_forwards_consumer_cancellation() {
         let (dropped, mut stopped) = oneshot::channel();
         let reads = Arc::new(AtomicU32::new(0));
-        let mut body = stream_body(ObservedReader {
+        let mut body = stream_body(file_chunks(ObservedReader {
             reads: reads.clone(),
             dropped: Some(dropped),
             remaining: (FILE_CHUNK_BYTES * 2) as u64,
-        });
+        }));
         assert_eq!(reads.load(Ordering::Relaxed), 0);
 
         let first = body.frame().await.unwrap().unwrap().into_data().unwrap();
@@ -403,10 +407,10 @@ mod tests {
                 let body = if req.uri().path() == "/health" {
                     buffered_body(Bytes::from_static(b"ok"))
                 } else {
-                    stream_body(ObservedReader {
+                    stream_body(file_chunks(ObservedReader {
                         reads: body_reads.clone(), dropped: dropped.take(),
                         remaining: u64::from(TOTAL_CHUNKS) * FILE_CHUNK_BYTES as u64,
-                    })
+                    }))
                 };
                 async move { Response::new(body) }
             }, shutdown.clone()));
