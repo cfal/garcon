@@ -13,6 +13,7 @@ use garcon_contract::{
     execution_defaults::{is_permission_mode_supported, is_thinking_mode_supported},
     executors::effective_executor_id,
     project_resolution::ProjectResolution,
+    trimmed_string::NonEmptyTrimmedString,
 };
 use garcon_interface::{
     execution::AgentSessionConfiguration, integration::AgentIntegration,
@@ -267,8 +268,10 @@ impl AgentHandoffTargetResolver {
             project_path: Some(project_path),
             agent_id: requested.agent_id.clone(),
             model: selection.model,
-            api_provider_id: selection.api_provider_id,
-            model_endpoint_id: selection.endpoint_id,
+            api_provider_id: selection
+                .api_provider_id
+                .and_then(NonEmptyTrimmedString::new),
+            model_endpoint_id: selection.endpoint_id.and_then(NonEmptyTrimmedString::new),
             model_protocol: selection.protocol,
             permission_mode,
             thinking_mode,
