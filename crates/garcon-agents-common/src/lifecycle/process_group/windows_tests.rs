@@ -1,11 +1,10 @@
 use std::{
-    io::Read,
     os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle},
     path::Path,
     process::Stdio,
     time::Duration,
 };
-use tokio::{io::AsyncWriteExt, time::timeout};
+use tokio::{sync::Mutex, time::timeout};
 use windows_sys::Win32::{
     Foundation::{
         DuplicateHandle, GetHandleInformation, HANDLE_FLAG_INHERIT, WAIT_OBJECT_0, WAIT_TIMEOUT,
@@ -28,6 +27,7 @@ use windows_sys::Win32::{
 use super::*;
 use crate::spawn_failure::JobLaunchError;
 
+static SERIAL: Mutex<()> = Mutex::const_new(());
 const LIMIT: Duration = Duration::from_secs(15);
 const HELPER: &str =
     "lifecycle::process_group::windows_tests::both_constructors_assign_before_resume";
@@ -37,8 +37,9 @@ fn configure(command: &mut Command, root: &Path, role: &str) {
         .args(["--exact", HELPER])
         .env("GARCON_JOB_TEST_ROLE", role)
         .env("GARCON_JOB_TEST_DIR", root)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
         .kill_on_drop(true);
 }
 
@@ -54,38 +55,45 @@ fn ready(root: &Path, name: &str, pid: u32) {
     std::fs::rename(staging, root.join(name)).unwrap();
 }
 
-fn release_signal() {
-    std::io::stdin().read_exact(&mut [0]).unwrap();
+async fn wait_for(root: &Path, signal: &str) {
+    let path = root.join(signal);
+    while !path.exists() {
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
 }
 
 async fn helper(role: &str) {
     let root = std::path::PathBuf::from(std::env::var_os("GARCON_JOB_TEST_DIR").unwrap());
+    std::thread::spawn(|| {
+        std::thread::sleep(Duration::from_secs(180));
+        std::process::exit(124);
+    });
     match role {
-        "parent" => {
-            let mut grandchild = command(&root, "waiting");
-            let mut grandchild = grandchild
-                .stdout(Stdio::inherit())
-                .kill_on_drop(false)
-                .spawn()
-                .unwrap();
-            ready(&root, "grandchild", grandchild.id().unwrap());
-            release_signal();
+        "parent" | "pipe-parent" => {
+            let mut command = command(&root, "grandchild");
+            if role == "pipe-parent" {
+                command.stdout(Stdio::inherit());
+            }
+            let mut grandchild = command.kill_on_drop(false).spawn().unwrap();
+            ready(&root, "leader", std::process::id());
+            wait_for(&root, "release-leader").await;
             assert!(grandchild.try_wait().unwrap().is_none());
         }
-        "waiting" => std::thread::park_timeout(Duration::from_secs(90)),
+        "grandchild" | "sibling" => {
+            ready(&root, role, std::process::id());
+            std::future::pending::<()>().await;
+        }
         "marker" => ready(&root, "ran", std::process::id()),
         "owner" => {
-            let mut sibling = command(&root, "waiting").spawn().unwrap();
-            ready(&root, "sibling", sibling.id().unwrap());
+            let mut sibling = command(&root, "sibling").spawn().unwrap();
             let mut child = ProcessGroupChild::spawn(command(&root, "parent"))
                 .await
                 .unwrap();
-            ready(&root, "leader", child.pid());
-            release_signal();
+            wait_for(&root, "kill-inner").await;
             child.start_kill().unwrap();
             child.reap(warn_sweep_failure).await.unwrap();
             assert!(sibling.try_wait().unwrap().is_none());
-            release_signal();
+            wait_for(&root, "release-owner").await;
         }
         _ => panic!("unknown helper role"),
     }
@@ -114,7 +122,7 @@ impl Observed {
                 match tokio::fs::read_to_string(root.join(name)).await {
                     Ok(pid) => return Self::open(pid.parse().unwrap()),
                     Err(error) if error.kind() == io::ErrorKind::NotFound => {
-                        tokio::task::yield_now().await
+                        tokio::time::sleep(Duration::from_millis(10)).await
                     }
                     Err(error) => panic!("{error}"),
                 }
@@ -156,8 +164,11 @@ impl Observed {
 impl Drop for Observed {
     fn drop(&mut self) {
         if self.running() {
-            // SAFETY: Only this test's synthetic child is targeted through its retained handle.
-            unsafe { TerminateProcess(self.0.as_raw_handle(), 1) };
+            // SAFETY: The retained fixture handle has terminate and synchronize access through the bounded wait.
+            unsafe {
+                TerminateProcess(self.0.as_raw_handle(), 1);
+                WaitForSingleObject(self.0.as_raw_handle(), 2000);
+            }
         }
     }
 }
@@ -208,6 +219,7 @@ fn assert_limits(job: &OwnedHandle) {
 
 #[tokio::test]
 async fn both_constructors_assign_before_resume() {
+    let _serial = SERIAL.lock().await;
     if let Ok(role) = std::env::var("GARCON_JOB_TEST_ROLE") {
         return helper(&role).await;
     }
@@ -230,8 +242,8 @@ async fn both_constructors_assign_before_resume() {
                 .unwrap()
         };
         let job = &prepared.suspended.job;
-        assert_limits(job);
         let leader = Observed::open(prepared.suspended.pid);
+        assert_limits(job);
         assert!(leader.in_job(job));
         assert!(!root.path().join("grandchild").exists());
         let query = restricted(job, JOB_OBJECT_QUERY);
@@ -247,6 +259,7 @@ async fn both_constructors_assign_before_resume() {
 
 #[tokio::test]
 async fn assignment_denied_never_runs_provider() {
+    let _serial = SERIAL.lock().await;
     let root = tempfile::tempdir().unwrap();
     let job = windows_job::create().unwrap();
     let denied = restricted(&job, JOB_OBJECT_QUERY);
@@ -290,6 +303,7 @@ async fn assignment_denied_never_runs_provider() {
 
 #[tokio::test]
 async fn cancelled_launch_never_resumes() {
+    let _serial = SERIAL.lock().await;
     let root = tempfile::tempdir().unwrap();
     let suspended = windows_job::Suspended::launch(
         command(root.path(), "marker"),
@@ -307,7 +321,10 @@ async fn cancelled_launch_never_resumes() {
 
 #[tokio::test]
 async fn cancel_drop_and_reader_unwind_close_the_job() {
-    let mut sibling = command(Path::new("."), "waiting").spawn().unwrap();
+    let _serial = SERIAL.lock().await;
+    let sibling_root = tempfile::tempdir().unwrap();
+    let mut sibling = command(sibling_root.path(), "sibling").spawn().unwrap();
+    let _observer = Observed::announced(sibling_root.path(), "sibling").await;
     for action in ["cancel", "drop", "reader", "output"] {
         let root = tempfile::tempdir().unwrap();
         let mut child = ProcessGroupChild::spawn(command(root.path(), "parent"))
@@ -350,12 +367,14 @@ async fn cancel_drop_and_reader_unwind_close_the_job() {
 
 #[tokio::test]
 async fn leader_exit_sweeps_pipe_holder() {
+    let _serial = SERIAL.lock().await;
     let root = tempfile::tempdir().unwrap();
-    let mut child = ProcessGroupChild::spawn(command(root.path(), "parent"))
-        .await
-        .unwrap();
+    let mut parent = command(root.path(), "pipe-parent");
+    parent.stdout(Stdio::piped());
+    let mut child = ProcessGroupChild::spawn(parent).await.unwrap();
+    let _leader = Observed::open(child.pid());
     let grandchild = Observed::announced(root.path(), "grandchild").await;
-    child.take_stdin().unwrap().write_all(b"x").await.unwrap();
+    ready(root.path(), "release-leader", 1);
     let status = timeout(LIMIT, child.reap(warn_sweep_failure))
         .await
         .unwrap()
@@ -371,21 +390,21 @@ async fn leader_exit_sweeps_pipe_holder() {
 
 #[tokio::test]
 async fn nested_job_preserves_outer_sibling() {
+    let _serial = SERIAL.lock().await;
     let root = tempfile::tempdir().unwrap();
     let mut outer = ProcessGroupChild::spawn(command(root.path(), "owner"))
         .await
         .unwrap();
-    let mut input = outer.take_stdin().unwrap();
+    let owner = Observed::open(outer.pid());
+    let sibling = Observed::announced(root.path(), "sibling").await;
     let leader = Observed::announced(root.path(), "leader").await;
     let grandchild = Observed::announced(root.path(), "grandchild").await;
-    input.write_all(b"x").await.unwrap();
+    ready(root.path(), "kill-inner", 1);
     leader.exited().await;
     grandchild.exited().await;
-    let sibling = Observed::announced(root.path(), "sibling").await;
     assert!(sibling.running());
-    let owner = Observed::open(outer.pid());
     assert!(owner.running());
-    input.write_all(b"x").await.unwrap();
+    ready(root.path(), "release-owner", 1);
     assert!(
         timeout(LIMIT, outer.reap(warn_sweep_failure))
             .await
@@ -397,12 +416,15 @@ async fn nested_job_preserves_outer_sibling() {
 
 #[tokio::test]
 async fn worker_exit_closes_last_handle() {
+    let _serial = SERIAL.lock().await;
     let root = tempfile::tempdir().unwrap();
     let mut worker = command(root.path(), "owner").spawn().unwrap();
-    let _sibling = Observed::announced(root.path(), "sibling").await;
+    let sibling = Observed::announced(root.path(), "sibling").await;
     let leader = Observed::announced(root.path(), "leader").await;
     let grandchild = Observed::announced(root.path(), "grandchild").await;
-    worker.kill().await.unwrap();
+    assert!(leader.running() && grandchild.running() && sibling.running());
+    timeout(LIMIT, worker.kill()).await.unwrap().unwrap();
     leader.exited().await;
     grandchild.exited().await;
+    assert!(sibling.running());
 }
