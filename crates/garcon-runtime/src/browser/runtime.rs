@@ -1430,6 +1430,7 @@ impl BrowserRuntime {
         }
         if wanted && !tab.screencasting.get() {
             tab.reducing_capture.set(false);
+            tab.resume_requested.set(false);
             tab.last_frame_timestamp.set(None);
             tab.screencasting.set(true);
             let started = connection
@@ -1440,13 +1441,18 @@ impl BrowserRuntime {
                 if !is_detached_page(&error) {
                     return Err(errors::from_cdp(error));
                 }
+                if tab.resume_requested.replace(false) {
+                    self.resume_screencast(tab);
+                }
             }
         }
         Ok(())
     }
 
     fn resume_screencast(&self, tab: &Rc<Tab>) {
-        if !tab.screencasting.get() && !tab.watchers.borrow().is_empty() {
+        if tab.screencasting.get() {
+            tab.resume_requested.set(true);
+        } else if !tab.watchers.borrow().is_empty() {
             self.reconcile_later(tab, false);
         }
     }

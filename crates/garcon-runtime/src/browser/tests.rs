@@ -1248,6 +1248,35 @@ async fn older_paints_are_acknowledged_without_replacing_the_preview() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn agent_held_watch_retries_after_loading_stops_during_start() {
+    LocalSet::new().run_until(async {
+        let runtime = BrowserRuntime::new(BrowserRuntimeOptions::new("watch-swap"));
+        let (connection, mut reader, mut writer) = testing::connected();
+        let tab = super::runtime::testing::install_browser(&runtime, connection, "target", "session");
+        tab.state.borrow_mut().holder = BrowserHolder::Agent;
+        let sink = Rc::new(RecordingSink::default());
+        let watch = runtime.watch(BrowserWatchRequest {
+            target: target(&tab.snapshot()),
+            watching: true,
+        }, sink.clone());
+        let swap = async {
+            let start = read_message(&mut reader).await;
+            assert_eq!(start["method"], "Page.startScreencast");
+            reply(&mut writer, json!({"sessionId":"session","method":"Page.frameStoppedLoading","params":{"frameId":"target"}})).await;
+            reply(&mut writer, json!({"id":start["id"],"error":{"code":-32000,"message":"Not attached to an active page"}})).await;
+            let retry = tokio::time::timeout(Duration::from_secs(1), read_message(&mut reader)).await.expect("retry without resize or another navigation");
+            assert_eq!(retry["method"], "Page.startScreencast");
+            reply(&mut writer, json!({"id":retry["id"],"result":{}})).await;
+            reply(&mut writer, json!({"sessionId":"session","method":"Page.screencastFrame","params":{"sessionId":42,"data":"AA=="}})).await;
+        };
+        let (watched, ()) = tokio::join!(watch, swap);
+        watched.unwrap();
+        eventually(async || sink.frames.borrow().first().cloned()).await;
+        runtime.shutdown();
+    }).await;
+}
+
+#[tokio::test(start_paused = true)]
 async fn identical_resize_retries_restore_frames_after_failed_screencast_stop() {
     LocalSet::new()
         .run_until(async {
