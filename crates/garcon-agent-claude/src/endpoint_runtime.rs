@@ -76,27 +76,18 @@ mod tests {
 
     use garcon_cases::{CaseError, replay, unknown};
     use garcon_contract::agent_execution::AgentEndpointSelection;
-    use garcon_interface::host::AgentEnvironmentReader;
+    use garcon_test_doubles::TestEnvironment;
     use serde_json::json;
 
     use super::*;
     use crate::config::create_claude_config;
 
-    struct HostEnvironment(Option<&'static str>);
-
-    impl AgentEnvironmentReader for HostEnvironment {
-        fn get(&self, name: &str) -> ExecutorResult<Option<String>> {
-            Ok(self
-                .0
-                .filter(|_| name == "ANTHROPIC_API_KEY")
-                .map(str::to_owned))
-        }
-    }
-
     #[test]
     fn does_not_force_a_subagent_model_for_ordinary_first_party_usage() {
-        let config =
-            create_claude_config(Rc::new(HostEnvironment(Some("synthetic-first-party-key"))));
+        let config = create_claude_config(Rc::new(TestEnvironment::new([(
+            "ANTHROPIC_API_KEY",
+            "synthetic-first-party-key",
+        )])));
         assert_eq!(
             build_claude_host_environment(&config).unwrap(),
             Some(IndexMap::from([(
@@ -108,7 +99,7 @@ mod tests {
 
     #[test]
     fn leaves_native_authentication_and_model_selection_unchanged_without_host_overrides() {
-        let config = create_claude_config(Rc::new(HostEnvironment(None)));
+        let config = create_claude_config(Rc::new(TestEnvironment::default()));
         assert_eq!(build_claude_host_environment(&config).unwrap(), None);
     }
 
