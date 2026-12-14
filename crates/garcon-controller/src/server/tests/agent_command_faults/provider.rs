@@ -7,6 +7,7 @@ use std::{
 use async_trait::async_trait;
 use futures::{StreamExt, stream};
 use garcon_base::listener_set::ListenerSet;
+use garcon_base::subscription::Subscription;
 use garcon_contract::{
     agent_execution::AgentEndpointSelection,
     agent_integration::{
@@ -357,8 +358,8 @@ impl ExecutionRuntimeApi for Local {
     ) -> ExecutorResult<Rc<dyn garcon_interface::browser::ExecutionBrowserService>> {
         Err("unexpected browser service request".into())
     }
-    fn on_availability_changed(&self, _: Rc<dyn Fn(ExecutorAvailability)>) -> Box<dyn Fn()> {
-        Box::new(|| {})
+    fn on_availability_changed(&self, _: Rc<dyn Fn(ExecutorAvailability)>) -> Subscription {
+        Subscription::new(|| {})
     }
     async fn dispose(&self) -> ExecutorResult<()> {
         if let Some(completed) = &self.completed_disposals {

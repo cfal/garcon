@@ -5,6 +5,7 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use garcon_base::log::create_logger;
+use garcon_base::subscription::Subscription;
 use garcon_contract::api_providers::ApiProviderModelDiscoveryResponse;
 use garcon_contract::browser::{
     BrowserAutomationRequest, BrowserAutomationResponse, BrowserCloseRequest, BrowserCloseResponse,
@@ -300,8 +301,8 @@ impl ExecutionRuntimeApi for Runtime {
         }
         Ok(self.browser.clone())
     }
-    fn on_availability_changed(&self, _: Rc<dyn Fn(ExecutorAvailability)>) -> Box<dyn Fn()> {
-        Box::new(|| {})
+    fn on_availability_changed(&self, _: Rc<dyn Fn(ExecutorAvailability)>) -> Subscription {
+        Subscription::new(|| {})
     }
     async fn dispose(&self) -> ExecutorResult<()> {
         Ok(())

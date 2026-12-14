@@ -1,6 +1,7 @@
 use std::rc::Rc;
 
 use async_trait::async_trait;
+use garcon_base::subscription::Subscription;
 use garcon_contract::api_providers::{
     ApiProtocol, ApiProviderModelDiscoveryResponse, ModelDiscoveryKind,
 };
@@ -165,6 +166,6 @@ pub trait ExecutionRuntimeApi {
         &self,
         options: Option<ExecutorCallOptions>,
     ) -> ExecutorResult<Rc<dyn ExecutionBrowserService>>;
-    fn on_availability_changed(&self, listener: Rc<dyn Fn(ExecutorAvailability)>) -> Box<dyn Fn()>;
+    fn on_availability_changed(&self, listener: Rc<dyn Fn(ExecutorAvailability)>) -> Subscription;
     async fn dispose(&self) -> ExecutorResult<()>;
 }

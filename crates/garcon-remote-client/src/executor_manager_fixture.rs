@@ -176,9 +176,9 @@ impl ExecutionRuntimeApi for Runtime {
     ) -> ExecutorResult<Rc<dyn garcon_interface::browser::ExecutionBrowserService>> {
         Err("unexpected browser service request".into())
     }
-    fn on_availability_changed(&self, listener: AvailabilityListener) -> Box<dyn Fn()> {
+    fn on_availability_changed(&self, listener: AvailabilityListener) -> Subscription {
         self.listener.replace(Some(listener));
-        Box::new(|| ())
+        Subscription::new(|| ())
     }
     async fn dispose(&self) -> ExecutorResult<()> {
         self.set_availability(ExecutorAvailability::Disposed);

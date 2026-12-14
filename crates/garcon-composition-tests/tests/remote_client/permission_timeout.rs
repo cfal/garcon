@@ -2,7 +2,6 @@ use crate::{remote_fault_test, support::remote_faults};
 
 use std::{cell::RefCell, rc::Rc};
 
-use garcon_base::subscription::Subscription;
 use garcon_contract::chat_command_contracts::PermissionDecisionPayload;
 use garcon_interface::errors::executor_disconnect::as_agent_call_error;
 use garcon_interface::{
@@ -64,11 +63,11 @@ async fn permission_replies_cap_caller_timeouts_and_reject_invalid_values_before
             assert!(error.to_string().contains("positive safe integer"));
         }
         let (send, mut changed) = mpsc::unbounded_channel();
-        let _availability = Subscription::new(fixture.client.on_availability_changed(Rc::new(
+        let _availability = fixture.client.on_availability_changed(Rc::new(
             move |state| {
                 send.send(state).unwrap();
             },
-        )));
+        ));
         fixture.worker_link.dispose().await;
         assert_eq!(
             changed.recv().await.unwrap(),

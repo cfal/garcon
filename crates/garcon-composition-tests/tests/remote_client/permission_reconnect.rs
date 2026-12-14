@@ -305,16 +305,14 @@ impl Permission {
         ));
         let lease = sessions.producer(CHAT).unwrap();
         ledger.begin_run(CHAT, Some(RUN)).unwrap();
-        subscriptions.push(Subscription::new(fixture.client.on_availability_changed(
-            Rc::new({
-                let executor = fixture.client.id().to_owned();
-                move |availability| match availability {
-                    ExecutorAvailability::Offline => sessions.execution_session_lost(&executor),
-                    ExecutorAvailability::Ready => sessions.execution_session_resumed(&executor),
-                    _ => {}
-                }
-            }),
-        )));
+        subscriptions.push(fixture.client.on_availability_changed(Rc::new({
+            let executor = fixture.client.id().to_owned();
+            move |availability| match availability {
+                ExecutorAvailability::Offline => sessions.execution_session_lost(&executor),
+                ExecutorAvailability::Ready => sessions.execution_session_resumed(&executor),
+                _ => {}
+            }
+        })));
         let ctx = context(&integration, &fixture.project, RUN).await;
         let binding = ctx.producer_binding.clone();
         let gaps = Rc::new(RefCell::new(Vec::new()));
@@ -622,12 +620,12 @@ async fn expired_reconnect_grace_denies_the_permission_and_fails_the_run_as_disc
         let mut hold = fixture.from_worker.hold("result", "executor.describe");
         let old = fixture.controller.current().unwrap();
         let offline = Rc::new(Notify::new());
-        let _off = Subscription::new(fixture.client.on_availability_changed(Rc::new({
+        let _off = fixture.client.on_availability_changed(Rc::new({
             let offline = offline.clone();
             move |available| {
                 if available == ExecutorAvailability::Offline { offline.notify_one(); }
             }
-        })));
+        }));
         old.close(None);
         permission.decision.done.notified().await;
         offline.notified().await;
@@ -668,14 +666,14 @@ async fn production_reconnect_grace_keeps_permission_pending_until_three_hours()
         }));
         let reconnecting = Rc::new(Notify::new());
         let offline = Rc::new(Notify::new());
-        let _client = Subscription::new(fixture.client.on_availability_changed(Rc::new({
+        let _client = fixture.client.on_availability_changed(Rc::new({
             let (reconnecting, offline) = (reconnecting.clone(), offline.clone());
             move |availability| match availability {
                 ExecutorAvailability::Reconnecting => reconnecting.notify_one(),
                 ExecutorAvailability::Offline => offline.notify_one(),
                 _ => {}
             }
-        })));
+        }));
         let held = fixture.hold_redials();
         {
             let _time = FrozenTime::new();

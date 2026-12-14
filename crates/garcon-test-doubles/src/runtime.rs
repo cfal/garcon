@@ -1,5 +1,6 @@
 use std::rc::Rc;
 
+use garcon_base::subscription::Subscription;
 use garcon_contract::api_providers::ApiProviderModelDiscoveryResponse;
 use garcon_interface::{
     browser::ExecutionBrowserService,
@@ -143,8 +144,8 @@ impl ExecutionRuntimeApi for RuntimeFake {
         Err("unexpected browser service request".into())
     }
 
-    fn on_availability_changed(&self, _: Rc<dyn Fn(ExecutorAvailability)>) -> Box<dyn Fn()> {
-        Box::new(|| {})
+    fn on_availability_changed(&self, _: Rc<dyn Fn(ExecutorAvailability)>) -> Subscription {
+        Subscription::new(|| {})
     }
 
     async fn dispose(&self) -> ExecutorResult<()> {

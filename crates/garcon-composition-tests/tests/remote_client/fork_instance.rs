@@ -4,7 +4,7 @@ use std::{cell::Cell, rc::Rc};
 
 use async_trait::async_trait;
 use futures::{StreamExt, poll, stream};
-use garcon_base::{errors::abort_error, subscription::Subscription};
+use garcon_base::errors::abort_error;
 use garcon_contract::chat_modes::{PermissionMode, ThinkingMode};
 use garcon_interface::errors::executor_disconnect::as_agent_call_error;
 use garcon_interface::{
@@ -98,13 +98,11 @@ fn fork_request(fixture: &Fixture) -> AgentNativeForkRequest {
 
 async fn disconnect_without_redial(fixture: &Fixture) {
     let (send, mut acquire) = mpsc::unbounded_channel();
-    let _sub = Subscription::new(
-        fixture
-            .client
-            .on_availability_changed(Rc::new(move |state| {
-                send.send(state).unwrap();
-            })),
-    );
+    let _sub = fixture
+        .client
+        .on_availability_changed(Rc::new(move |state| {
+            send.send(state).unwrap();
+        }));
     fixture.stop_worker_for_restart().await;
     assert_eq!(
         acquire.recv().await.unwrap(),

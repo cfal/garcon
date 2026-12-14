@@ -201,14 +201,14 @@ impl Turns {
                     TranscriptCommitWork::Complete(Ok(()))
                 }
             })),
-            Subscription::new(fixture.client.on_availability_changed(Rc::new({
+            fixture.client.on_availability_changed(Rc::new({
                 let (registry, id) = (registry.clone(), fixture.client.id().to_owned());
                 move |state| match state {
                     ExecutorAvailability::Ready => registry.execution_session_resumed(&id),
                     ExecutorAvailability::Offline => registry.execution_session_lost(&id),
                     _ => {}
                 }
-            }))),
+            })),
         ];
         Rc::new(Self {
             runner,

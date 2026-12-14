@@ -77,11 +77,11 @@ async fn a_short_disconnect_resumes_one_binding_and_delivers_gap_output_once() {
         let (mut notes, _subscription) = watch(&integration);
         let changes = Rc::new(RefCell::new(Vec::new()));
         let observed = changes.clone();
-        let _availability = Subscription::new(fixture.client.on_availability_changed(Rc::new(
+        let _availability = fixture.client.on_availability_changed(Rc::new(
             move |state| {
                 observed.borrow_mut().push(state);
             },
-        )));
+        ));
         let publish = |text| {
             native.publish(
                 0,
@@ -677,11 +677,11 @@ async fn a_restarted_worker_reports_old_bindings_lost_before_publishing_ready() 
         let old = fixture.controller.current().unwrap();
         let changes = Rc::new(RefCell::new(Vec::new()));
         let observed = changes.clone();
-        let _sub = Subscription::new(fixture.client.on_availability_changed(Rc::new(
+        let _sub = fixture.client.on_availability_changed(Rc::new(
             move |state| {
                 observed.borrow_mut().push(state);
             },
-        )));
+        ));
         let mut resumes = fixture
             .from_controller
             .observe("request", "producers.resume");
@@ -718,11 +718,11 @@ async fn a_close_held_or_parked_across_a_restart_never_reaches_the_new_worker() 
             integration.execution.start(start(ctx), None).await.unwrap();
             let old = fixture.controller.current().unwrap();
             let (send, mut availability) = mpsc::unbounded_channel();
-            let _availability = Subscription::new(fixture.client.on_availability_changed(Rc::new(
+            let _availability = fixture.client.on_availability_changed(Rc::new(
                 move |value| {
                     send.send(value).unwrap();
                 },
-            )));
+            ));
             let mut attempts = fixture
                 .from_controller
                 .observe("request", "producers.close");
@@ -1005,11 +1005,11 @@ async fn the_controller_abandons_bindings_at_its_own_grace_before_the_worker_exp
         integration.execution.start(start(ctx), None).await.unwrap();
         let (mut notes, _subscription) = watch(&integration);
         let (send, mut changes) = mpsc::unbounded_channel();
-        let _availability = Subscription::new(fixture.client.on_availability_changed(Rc::new(
+        let _availability = fixture.client.on_availability_changed(Rc::new(
             move |state| {
                 send.send(state).unwrap();
             },
-        )));
+        ));
         let mut descriptions = fixture.from_worker.hold("result", "executor.describe");
         let old = fixture.controller.current().unwrap();
         old.close(None);

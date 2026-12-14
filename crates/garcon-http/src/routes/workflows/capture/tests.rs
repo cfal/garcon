@@ -7,6 +7,7 @@ use std::{
 use async_trait::async_trait;
 use bytes::Bytes;
 use garcon_base::log::create_logger;
+use garcon_base::subscription::Subscription;
 use garcon_contract::{
     api_providers::ApiProviderModelDiscoveryResponse,
     executors::LOCAL_EXECUTOR_ID,
@@ -382,8 +383,8 @@ impl ExecutionRuntimeApi for Local {
         panic!("unexpected browser lookup")
     }
 
-    fn on_availability_changed(&self, _: Rc<dyn Fn(ExecutorAvailability)>) -> Box<dyn Fn()> {
-        Box::new(|| {})
+    fn on_availability_changed(&self, _: Rc<dyn Fn(ExecutorAvailability)>) -> Subscription {
+        Subscription::new(|| {})
     }
 
     async fn dispose(&self) -> ExecutorResult<()> {
