@@ -1,25 +1,10 @@
 use std::rc::Rc;
 
 use garcon_cases::fixtures::write_executable;
-use garcon_interface::host::AgentEnvironmentReader;
+use garcon_test_doubles::TestEnvironment;
 use serde_json::json;
 
 use super::*;
-
-struct Environment {
-    home: String,
-    api_key: bool,
-}
-
-impl AgentEnvironmentReader for Environment {
-    fn get(&self, key: &str) -> ExecutorResult<Option<String>> {
-        Ok(match key {
-            "OPENAI_API_KEY" if self.api_key => Some("synthetic-key".into()),
-            "CODEX_HOME" => Some(self.home.clone()),
-            _ => None,
-        })
-    }
-}
 
 #[tokio::test]
 async fn auth_probe_matches_bun_without_a_real_account_or_cli() {
@@ -59,10 +44,11 @@ async fn auth_probe_matches_bun_without_a_real_account_or_cli() {
             binary.clone()
         };
         let timeout = if mode == "timeout" { 75 } else { 3_000 };
-        let config = CodexConfig::new(Rc::new(Environment {
-            home: home.to_str().unwrap().into(),
-            api_key: mode == "configured-key",
-        }));
+        let mut variables = vec![("CODEX_HOME", home.to_str().unwrap())];
+        if mode == "configured-key" {
+            variables.push(("OPENAI_API_KEY", "synthetic-key"));
+        }
+        let config = CodexConfig::new(Rc::new(TestEnvironment::new(variables)));
         let expected = match mode {
             "chatgpt" => {
                 r#"{"status":{"authenticated":true,"canReauth":true,"label":"synthetic@example.invalid","kind":"chatgpt"}}"#
