@@ -30,7 +30,6 @@ use tokio_util::sync::CancellationToken;
 
 use crate::{
     compose_routes::RouteMap,
-    http_route::route_error,
     http_route_types::{Route, RouteResult, own_detached},
     json_route::{json_response, read_json_body},
     route_error::RouteError,
@@ -448,24 +447,26 @@ impl ChatSearchRouteDeps {
         let request = parse_search_navigate_request(body)?;
         let chat_id = request.chat_id;
         if !self.registry.has_chat(&chat_id) {
-            return Ok(route_error(
-                "Session not found",
+            return RouteError::envelope(
                 StatusCode::NOT_FOUND,
-                Some("SESSION_NOT_FOUND"),
-                None,
-            ));
+                ErrorCode::SESSION_NOT_FOUND.as_str(),
+                "Session not found",
+                false,
+            )
+            .into_response();
         }
         let valid = match &self.search_index {
             Some(index) => index.validate_result_view(&chat_id, &request.transcript_view_id)?,
             None => false,
         };
         if !valid {
-            return Ok(route_error(
-                "The search result no longer matches the chat",
+            return RouteError::envelope(
                 StatusCode::CONFLICT,
-                Some("SEARCH_RESULT_STALE"),
-                None,
-            ));
+                ErrorCode::SEARCH_RESULT_STALE.as_str(),
+                "The search result no longer matches the chat",
+                false,
+            )
+            .into_response();
         }
         Ok(json_response(
             StatusCode::OK,

@@ -24,7 +24,6 @@ use url::Url;
 
 use crate::{
     compose_routes::RouteMap,
-    http_route::route_error,
     http_route_types::{Route, RouteResult, own_detached_route},
     json_route::{json_response, read_json_body},
     route_error::RouteError,
@@ -112,12 +111,7 @@ impl ChatOrderRoutes {
                     .filter(|id| !id.is_empty())
             });
         let Some(chat_id) = chat_id else {
-            return Ok(route_error(
-                "chatId is required",
-                StatusCode::BAD_REQUEST,
-                None,
-                None,
-            ));
+            return validation("chatId is required").into_response();
         };
         let pending = self.pending.clone();
         let toggle = async move {
@@ -126,7 +120,7 @@ impl ChatOrderRoutes {
                     &format!("chat:{chat_id}"),
                     || async {
                         if !self.registry.has_chat(&chat_id) {
-                            return Ok(missing_chat("Session not found"));
+                            return missing_chat("Session not found").into_response();
                         }
                         let result = match group {
                             OrderGroup::Pinned => ToggledOrder::Pinned {
@@ -154,7 +148,7 @@ impl ChatOrderRoutes {
         let result = match group {
             OrderGroup::Pinned => {
                 let Ok(input) = strict_json::decode::<SetChatPinnedRequest>(body) else {
-                    return Ok(validation("Invalid desired pinned state"));
+                    return validation("Invalid desired pinned state").into_response();
                 };
                 self.settings
                     .set_pinned(input.chat_id, input.is_pinned, move |id| {
@@ -164,7 +158,7 @@ impl ChatOrderRoutes {
             }
             OrderGroup::Archived => {
                 let Ok(input) = strict_json::decode::<SetChatArchivedRequest>(body) else {
-                    return Ok(validation("Invalid desired archived state"));
+                    return validation("Invalid desired archived state").into_response();
                 };
                 self.settings
                     .set_archived(input.chat_id, input.is_archived, move |id| {
@@ -183,15 +177,15 @@ impl ChatOrderRoutes {
 
     async fn reorder(&self, body: &Value) -> RouteResult {
         let Some(request) = parse_reorder_chat_request(body) else {
-            return Ok(validation("Invalid chat reorder request"));
+            return validation("Invalid chat reorder request").into_response();
         };
         if !self.registry.has_chat(&request.chat_id) {
-            return Ok(missing_chat("Chat not found"));
+            return missing_chat("Chat not found").into_response();
         }
         if let ChatOrderPlacement::Relative(relative) = &request.placement
             && !self.registry.has_chat(&relative.reference_chat_id)
         {
-            return Ok(missing_chat("Reference chat not found"));
+            return missing_chat("Reference chat not found").into_response();
         }
         let registry = self.registry.clone();
         match self
@@ -206,7 +200,7 @@ impl ChatOrderRoutes {
 
     async fn sort(self: Rc<Self>, body: &Value) -> RouteResult {
         let Some(request) = parse_sort_chat_order_request(body) else {
-            return Ok(validation("Invalid chat order sort request"));
+            return validation("Invalid chat order sort request").into_response();
         };
         let metadata = self.metadata.list_all_chat_metadata();
         let reverse_pinned = request.sort_key == ChatOrderSortKey::Activity
@@ -255,21 +249,21 @@ enum ToggledOrder {
     },
 }
 
-fn validation(message: &'static str) -> crate::http_route_types::RouteResponse {
-    route_error(
-        message,
+fn validation(message: &'static str) -> RouteError {
+    RouteError::envelope(
         StatusCode::BAD_REQUEST,
-        Some(ErrorCode::VALIDATION_FAILED.as_str()),
-        Some(false),
+        ErrorCode::VALIDATION_FAILED.as_str(),
+        message,
+        false,
     )
 }
 
-fn missing_chat(message: &'static str) -> crate::http_route_types::RouteResponse {
-    route_error(
-        message,
+fn missing_chat(message: &'static str) -> RouteError {
+    RouteError::envelope(
         StatusCode::NOT_FOUND,
-        Some(ErrorCode::SESSION_NOT_FOUND.as_str()),
-        Some(false),
+        ErrorCode::SESSION_NOT_FOUND.as_str(),
+        message,
+        false,
     )
 }
 

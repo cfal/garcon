@@ -19,8 +19,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     compose_routes::RouteMap,
-    http_route::route_error,
-    http_route_types::{Route, RouteResponse, RouteResult},
+    http_route_types::{Route, RouteResult},
     json_route::{json_response, read_json_request},
     listener::HttpRequest,
     route_error::{Envelope, RouteError},
@@ -43,16 +42,16 @@ pub fn create_chat_tag_routes(service: &Rc<ChatTagMutationService>) -> RouteMap<
                 let mut id = None;
                 for (key, value) in url.query_pairs() {
                     if key != "chatId" {
-                        return Ok(validation_error("chatId is required"));
+                        return validation_error("chatId is required").into_response();
                     }
                     id.get_or_insert(value);
                 }
                 let Some(id) = id else {
-                    return Ok(validation_error("chatId is required"));
+                    return validation_error("chatId is required").into_response();
                 };
                 let id = trim(&id);
                 if id.is_empty() {
-                    return Ok(validation_error("chatId is required"));
+                    return validation_error("chatId is required").into_response();
                 }
                 let id = id.to_owned();
                 context
@@ -113,7 +112,7 @@ fn mutation_route(
                         .workspace_write(async move { mutate(input).await })
                         .await
                 }
-                Err(message) => Ok(validation_error(message)),
+                Err(message) => validation_error(message).into_response(),
             }
         }
     })
@@ -275,12 +274,12 @@ impl TryFrom<TransitionBody> for TransitionChatTagsRequest {
     }
 }
 
-fn validation_error(message: &'static str) -> RouteResponse {
-    route_error(
-        message,
+fn validation_error(message: &'static str) -> RouteError {
+    RouteError::envelope(
         StatusCode::BAD_REQUEST,
-        Some(CHAT_TAG_ERROR_CODES.validation_failed),
-        Some(false),
+        CHAT_TAG_ERROR_CODES.validation_failed,
+        message,
+        false,
     )
 }
 
