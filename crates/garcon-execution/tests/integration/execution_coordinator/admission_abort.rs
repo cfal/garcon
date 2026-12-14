@@ -18,7 +18,7 @@ async fn accepted_receipt() -> (AcceptedExecutionCommand, Rc<CommandLedger>) {
         .unwrap(),
     );
     let command = AcceptedExecutionCommand {
-        key: "chat-start:chat-1:request".into(),
+        key: format!("chat-start:{CHAT}:request"),
         chat_id: CHAT.into(),
         client_request_id: "request".into(),
         turn_id: Some("first".into()),
