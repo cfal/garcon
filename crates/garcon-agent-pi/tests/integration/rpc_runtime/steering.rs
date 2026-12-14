@@ -4,7 +4,7 @@ use std::{
 };
 
 use futures::future::LocalBoxFuture;
-use garcon_agent_pi::{lazy_runtime::PiRuntime, pi_rpc_runtime::PiRpcRuntime};
+use garcon_agent_pi::{lazy_runtime::PiRuntime, rpc_runtime::PiRpcRuntime};
 use garcon_interface::resources::ExecutorResult;
 use serde_json::{Value, json};
 use tokio::{

@@ -4,7 +4,7 @@ use std::rc::Rc;
 use std::task::{Context, Poll};
 use std::time::Duration;
 
-use garcon_agent_pi::pi_rpc_client::{
+use garcon_agent_pi::rpc_client::{
     DEFAULT_RESPONSE_TIMEOUT_MS, PiRpcClient, PiRpcClientOptions, PiRpcCommandError,
     PiRpcTransportError,
 };

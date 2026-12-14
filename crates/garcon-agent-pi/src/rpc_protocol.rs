@@ -14,8 +14,8 @@ use garcon_interface::{
 use garcon_js::{Number, json::as_number};
 
 use crate::{
-    pi_cli::build_pi_prompt,
-    pi_rpc_client::{PiRpcCommandError, PiRpcResponse, PiRpcTransportError},
+    cli::build_pi_prompt,
+    rpc_client::{PiRpcCommandError, PiRpcResponse, PiRpcTransportError},
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

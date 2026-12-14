@@ -4,9 +4,9 @@ use std::{cell::Cell, ffi::OsStr, io, path::Path, rc::Rc, time::Duration};
 
 use futures::FutureExt;
 use garcon_agent_pi::{
+    auth::get_pi_auth_status,
     config::create_pi_config,
-    pi_auth::get_pi_auth_status,
-    pi_models::{
+    models::{
         PiModelCatalogService, PiModelListingError, get_pi_available_models, parse_pi_model_listing,
     },
 };
