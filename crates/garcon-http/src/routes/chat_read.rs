@@ -17,7 +17,8 @@ use serde::Deserialize;
 use crate::{
     compose_routes::RouteMap,
     http_route_types::{Route, RouteResult},
-    json_route::{json_response, read_json_request, unknown_error_response},
+    json_route::{json_response, read_json_request},
+    route_error::RouteError,
 };
 
 #[derive(Deserialize)]
@@ -63,7 +64,7 @@ pub fn create_chat_read_routes(
                 .await
             {
                 Ok(response) => Ok(response),
-                Err(error) => unknown_error_response(error.as_ref()),
+                Err(error) => RouteError::reported(error).into_response(),
             }
         }
     })
