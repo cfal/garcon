@@ -10,7 +10,7 @@ struct SseFrameTooLarge {
     limit: usize,
 }
 
-pub async fn read_sse_data_events<T, E>(
+pub(super) async fn read_sse_data_events<T, E>(
     body: impl Stream<Item = Result<T, E>> + Unpin,
     on_data: impl FnMut(&str) -> ExecutorResult<()>,
 ) -> ExecutorResult<()>
