@@ -4,15 +4,15 @@ use garcon_contract::{
     git::{
         BranchOptions, CheckoutOptions, CommitIndexOptions, CommitOptions, ConflictAcceptOptions,
         CreateWorktreeOptions, FileOptions, GitConflictSide, GitMethod, GitRefKind, GitRequests,
-        ProjectOptions, PushOptions, RemoveWorktreeOptions, RevertCommitOptions,
-        StashCreateOptions, StashRefOptions,
+        GitStageMode, ProjectOptions, PushOptions, RemoveWorktreeOptions, RevertCommitOptions,
+        StagePathsOptions, StashCreateOptions, StashRefOptions,
     },
     git_error::{GitServiceError, GitServiceErrorCode},
     git_execution::{ExecutionGitRequests, GIT_MAX_REQUEST_BYTES},
     git_request_validation::validate_git_request,
     request_json::RequestJson,
 };
-use garcon_js::json::{clone_value, drop_value, stringify};
+use garcon_js::json::{clone_value, drop_value, is_truthy, stringify};
 use serde::{
     Deserialize, Deserializer,
     de::{DeserializeOwned, IgnoredAny},
@@ -53,6 +53,7 @@ pub(super) fn typed_reader(method: GitMethod) -> Option<TypedRead> {
         CreateWorktree => read_create_worktree,
         RemoveWorktree => read_remove_worktree,
         CommitIndex => read_commit_index,
+        StagePaths => read_stage_paths,
         Commit => |body| read_as::<CommitBody, _>(body, GitRequests::Commit),
         Checkout => |body| read_as::<CheckoutBody, _>(body, GitRequests::Checkout),
         CreateBranch => |body| read_as::<CreateBranchBody, _>(body, GitRequests::CreateBranch),
@@ -100,7 +101,10 @@ fn typed_input(
 ) -> Result<(String, ExecutionGitRequests), GitInputError> {
     let executor_id = if matches!(
         method,
-        GitMethod::CommitIndex | GitMethod::CreateWorktree | GitMethod::RemoveWorktree
+        GitMethod::CommitIndex
+            | GitMethod::CreateWorktree
+            | GitMethod::RemoveWorktree
+            | GitMethod::StagePaths
     ) {
         validate_fields(method, body, &[])?
     } else {
@@ -255,6 +259,56 @@ fn required_body<T: DeserializeOwned>(
             GitInputError::Validation(missing)
         }
     })
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct StagePathsBody {
+    project: RequiredText,
+    paths: Vec<RequiredText>,
+    mode: GitStageMode,
+    #[serde(default, rename = "executorId")]
+    _executor_id: Option<IgnoredAny>,
+}
+
+fn read_stage_paths(body: &Value) -> Result<ExecutionGitRequests, GitInputError> {
+    const INVALID_PATHS: &str = "Invalid paths. Expected a non-empty array of non-empty strings.";
+    let input = deserialize_request::<StagePathsBody>(body, ErrorCode::VALIDATION_FAILED.as_str())
+        .map_err(|error| {
+            if error.is_unsupported_shape() {
+                return GitInputError::Failure(error.into());
+            }
+            if body["project"].as_str().is_none_or(str::is_empty)
+                || body.get("paths").is_none()
+                || !is_truthy(&body["mode"])
+            {
+                return GitInputError::Validation(
+                    "Missing required parameters: project, paths, and mode.",
+                );
+            }
+            if body["paths"].as_array().is_none_or(|paths| {
+                paths.is_empty()
+                    || paths
+                        .iter()
+                        .any(|path| path.as_str().is_none_or(str::is_empty))
+            }) {
+                return GitInputError::Validation(INVALID_PATHS);
+            }
+            GitInputError::Validation("Invalid mode. Expected one of: stage, unstage.")
+        })?;
+    if input.paths.is_empty() {
+        return Err(GitInputError::Validation(INVALID_PATHS));
+    }
+    if input.paths.iter().any(|path| path.0.contains('\0')) {
+        return Err(GitInputError::Validation(
+            "Invalid paths. Pathspecs cannot contain NUL bytes.",
+        ));
+    }
+    Ok(GitRequests::StagePaths(StagePathsOptions {
+        project_path: input.project.0,
+        paths: input.paths.into_iter().map(|path| path.0).collect(),
+        mode: input.mode,
+    }))
 }
 
 const MISSING_WORKTREE: &str = "Missing required parameters: project and worktreePath.";
