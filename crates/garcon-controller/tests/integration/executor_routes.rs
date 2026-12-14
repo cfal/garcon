@@ -20,7 +20,6 @@ use tokio::{
     net::TcpStream,
     task::LocalSet,
 };
-use url::Url;
 
 #[tokio::test]
 async fn queued_executor_mutations_recheck_the_captured_delegated_grant() {
@@ -98,12 +97,9 @@ async fn queued_executor_mutations_recheck_the_captured_delegated_grant() {
                     },
                 );
                 assert!(context.assert_current().is_ok());
-                let url = Url::parse(&format!(
-                    "http://controller.invalid/api/v1/executors{suffix}"
-                ))
-                .unwrap();
+                let path = format!("/api/v1/executors{suffix}");
                 let reply = routes
-                    .handle(operation, body, &url, None, context)
+                    .handle(operation, body, &path, None, context)
                     .await
                     .unwrap();
                 assert_eq!(reply.status(), 403);
