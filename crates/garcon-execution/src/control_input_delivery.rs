@@ -1,7 +1,7 @@
 use std::{error::Error, rc::Rc};
 
 use async_trait::async_trait;
-use garcon_contract::error_codes::ErrorCode;
+use garcon_contract::{chat_id::ChatId, error_codes::ErrorCode};
 use tokio_util::sync::CancellationToken;
 
 use crate::{
@@ -42,7 +42,7 @@ pub trait ControlInputDeliveryOptions {
     ) -> ExecutionOperationResult<()>;
     async fn schedule_run(
         &self,
-        chat_id: &str,
+        chat_id: &ChatId,
         content: &str,
         transcript_view_id: &str,
         on_reserved: ControlRunReserved<'_>,
@@ -89,7 +89,7 @@ impl ControlInputDelivery {
 
     pub async fn deliver(
         &self,
-        chat_id: &str,
+        chat_id: &ChatId,
         content: &str,
         transcript_view_id: &str,
         emitting_run_id: Option<&str>,

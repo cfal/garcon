@@ -836,7 +836,10 @@ async fn publishes_pre_run_failures_through_list_snapshot_and_websocket_while_st
                         };
                         runtime
                             .coordinator
-                            .reserve_direct_turn(CHAT, &turn)
+                            .reserve_direct_turn(
+                                &garcon_contract::chat_id::ChatId::parse_str(CHAT).unwrap(),
+                                &turn,
+                            )
                             .unwrap();
                         runtime
                             .registry
@@ -1039,7 +1042,7 @@ async fn publishes_unavailable_project_queue_warnings_as_operational_notices() {
                 let guard = fixture
                     .execution()
                     .reserve_direct_turn(
-                        CHAT,
+                        &garcon_contract::chat_id::ChatId::parse_str(CHAT).unwrap(),
                         &TurnIdentity {
                             turn_id: Some("hold-dispatch".into()),
                             client_request_id: Some("guard-request".into()),
@@ -1188,7 +1191,7 @@ async fn notifies_on_failure_without_dispatching_a_paused_queue_tail() {
             timeout(WAIT, async {
                 configure_telegram(&fixture, &script).await;
                 let execution = fixture.execution();
-                let guard = execution.reserve_direct_turn(CHAT, &TurnIdentity {
+                let guard = execution.reserve_direct_turn(&garcon_contract::chat_id::ChatId::parse_str(CHAT).unwrap(), &TurnIdentity {
                     turn_id: Some("hold-dispatch".into()), client_request_id: Some("guard-request".into()),
                 }).unwrap();
                 let failed = enqueue(&fixture, "failed input").await;

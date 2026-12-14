@@ -116,7 +116,7 @@ fn ownership_trace(args: &[Value]) -> Result<Value, CaseError> {
         let label = string(&step[2]);
         let other = &step[3];
         results.push(match string(&step[0]) {
-            "reserveDirect" => outcome(owner.reserve_direct(chat, &decoded(other)?).map(|reservation| {
+            "reserveDirect" => outcome(owner.reserve_direct(&decoded(&step[1])?, &decoded(other)?).map(|reservation| {
                 let encoded = json!({"chatId":reservation.chat_id,"reservationId":reservation.reservation_id});
                 direct.insert(label, reservation);
                 encoded

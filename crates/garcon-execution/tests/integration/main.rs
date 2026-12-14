@@ -20,3 +20,7 @@ mod runtime_router_control;
 mod session_settings_service;
 
 const COMMAND_CHAT: &str = "1700000000000001";
+
+fn fixture_chat_id(chat: &str) -> garcon_contract::chat_id::ChatId {
+    garcon_contract::chat_id::ChatId::parse_str(chat).unwrap()
+}
