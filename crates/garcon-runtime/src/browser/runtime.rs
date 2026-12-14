@@ -1299,13 +1299,22 @@ impl BrowserRuntime {
         if !tab.screencasting.get() {
             return;
         }
+        let metadata = &params["metadata"];
+        let timestamp = metadata["timestamp"].as_f64();
+        if let (Some(current), Some(previous)) = (timestamp, tab.last_frame_timestamp.get())
+            && current < previous
+        {
+            return;
+        }
         if data.len() > BROWSER_MAX_FRAME_BASE64_BYTES / 2 {
             self.lower_screencast_quality(tab);
         }
         if !garcon_contract::browser::is_valid_frame_base64(data) {
             return;
         }
-        let metadata = &params["metadata"];
+        if timestamp.is_some() {
+            tab.last_frame_timestamp.set(timestamp);
+        }
         let viewport = tab.snapshot().viewport;
         let viewport_width = metadata["deviceWidth"]
             .as_f64()
@@ -1421,6 +1430,7 @@ impl BrowserRuntime {
         }
         if wanted && !tab.screencasting.get() {
             tab.reducing_capture.set(false);
+            tab.last_frame_timestamp.set(None);
             tab.screencasting.set(true);
             let started = connection
                 .call(session, "Page.startScreencast", screencast_params(tab))

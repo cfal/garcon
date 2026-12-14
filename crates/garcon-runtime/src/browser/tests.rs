@@ -1221,6 +1221,33 @@ fn resize_request(tab: &super::tab::Tab) -> garcon_contract::browser::BrowserRes
 }
 
 #[tokio::test(start_paused = true)]
+async fn older_paints_are_acknowledged_without_replacing_the_preview() {
+    LocalSet::new().run_until(async {
+        let runtime = BrowserRuntime::new(BrowserRuntimeOptions::new("paint-order"));
+        let (connection, mut reader, mut writer) = testing::connected();
+        let tab = super::runtime::testing::install_browser(&runtime, connection, "target", "session");
+        let sink = start_preview(&runtime, &tab, &mut reader, &mut writer).await;
+        for (id, metadata, data, expected, seq) in [
+            (1, json!({"timestamp":2.5}), "AA==", "AA==", 1),
+            (2, json!({"timestamp":2.4}), "AQ==", "AA==", 1),
+            (3, json!({}), "Ag==", "Ag==", 2),
+            (4, json!({"timestamp":2.3}), "Aw==", "Ag==", 2),
+            (5, json!({"timestamp":2.5}), "BA==", "BA==", 3),
+        ] {
+            reply(&mut writer, json!({"sessionId":"session","method":"Page.screencastFrame","params":{"sessionId":id,"metadata":metadata,"data":data}})).await;
+            let ack = tokio::time::timeout(Duration::from_secs(1), read_message(&mut reader)).await.unwrap();
+            assert_eq!(ack["method"], "Page.screencastFrameAck");
+            assert_eq!(ack["params"]["sessionId"], id);
+            assert_eq!(tab.frame_seq.get(), seq);
+            assert_eq!(sink.frames.borrow().len() as u64, seq);
+            assert_eq!(sink.frames.borrow().last().unwrap().data_base64, expected);
+            assert_eq!(tab.last_frame.borrow().as_ref().unwrap().data_base64, expected);
+        }
+        runtime.shutdown();
+    }).await;
+}
+
+#[tokio::test(start_paused = true)]
 async fn identical_resize_retries_restore_frames_after_failed_screencast_stop() {
     LocalSet::new()
         .run_until(async {
