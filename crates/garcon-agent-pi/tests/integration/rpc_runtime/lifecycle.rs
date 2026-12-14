@@ -18,7 +18,7 @@ use tokio::{
 
 use super::harness::{
     ExecutionOptions, Fake, Harness, IdlePurgeTiming, SESSION_ID, WAIT, assert_contains,
-    assert_flag, assert_matches, joined, launch, settle_io, settled, spawn_start, spawn_turn,
+    assert_flag, assert_matches, joined, settle_io, settled, spawn_start, spawn_turn,
 };
 
 #[tokio::test]
@@ -560,15 +560,11 @@ async fn awaits_a_session_retirement_already_requested_by_stop() {
             fake.wait_killed().await;
             assert!(!fake.disconnected());
 
-            let release = launch({
-                let runtime = runtime.clone();
-                async move { runtime.release_session("chat-1", SESSION_ID).await }
-            });
-            settle_io().await;
-            assert!(!release.is_finished());
+            let mut release = std::pin::pin!(runtime.release_session("chat-1", SESSION_ID));
+            assert!(futures::poll!(&mut release).is_pending());
 
             fake.close(143).await;
-            joined(release).await.unwrap();
+            timeout(WAIT, release).await.unwrap().unwrap();
             fake.wait_disconnected().await;
             assert_eq!(fake.signals(), ["SIGTERM"]);
             runtime.shutdown().await.unwrap();
