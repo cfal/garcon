@@ -71,6 +71,7 @@
 	}: SidebarVirtualSortableChatRowProps = $props();
 
 	let rowEl = $state<HTMLElement | null>(null);
+	const contentInset = $derived(sidebarChatInset(row, displayOptions.chatItemLayout));
 	const reorderIndex = $derived(reorderEnabled ? row.reorderScopeIds.indexOf(row.chat.id) : -1);
 	const canMoveEarlier = $derived(reorderIndex > 0);
 	const canMoveLater = $derived(reorderIndex >= 0 && reorderIndex < row.reorderScopeIds.length - 1);
@@ -184,7 +185,7 @@
 					isPinned={row.isPinned}
 					isArchived={row.isArchived}
 					{displayOptions}
-					depth={row.depth}
+					{contentInset}
 					delegationDepth={row.tree?.delegationDepth ?? 0}
 					branch={row.branch}
 					onToggleDelegatedChats={row.branch?.collapsible && onToggleBranch
@@ -211,7 +212,7 @@
 				{#snippet failed()}
 					<div
 						class="flex h-full items-center pr-3 text-sm text-muted-foreground"
-						style={`padding-left:${sidebarChatInset(row.depth)}px;`}
+						style={`padding-left:${contentInset}px;`}
 						data-sidebar-virtual-row-error={row.chat.id}
 					>
 						{row.chat.title || m.sidebar_chats_unnamed()}

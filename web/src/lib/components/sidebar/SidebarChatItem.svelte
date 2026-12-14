@@ -21,7 +21,6 @@
 		type SidebarDisplayOptions,
 	} from '../../sidebar/display/sidebar-display-options';
 	import SidebarChatMenu from './SidebarChatMenu.svelte';
-	import { sidebarChatInset } from '../../sidebar/display/sidebar-virtual-chat-list';
 	import type { ChatSessionRecord } from '$lib/chat/sessions/chat-session-types';
 	import type { WorkspaceWindowEdge } from '$lib/workspace/surface-types.js';
 	import type { WorkspaceSplitAdmissions } from '$lib/workspace/window-geometry-policy.js';
@@ -43,7 +42,7 @@
 		isMultiSelectMode?: boolean;
 		isMultiSelected?: boolean;
 		displayOptions?: SidebarDisplayOptions;
-		depth?: number;
+		contentInset: number;
 		executorGrouped?: boolean;
 		inArchivedSection?: boolean;
 		enableNativeDrag?: boolean;
@@ -85,7 +84,7 @@
 		isMultiSelectMode = false,
 		isMultiSelected = false,
 		displayOptions = DEFAULT_SIDEBAR_DISPLAY_OPTIONS,
-		depth = 0,
+		contentInset,
 		executorGrouped = false,
 		inArchivedSection = false,
 		enableNativeDrag = true,
@@ -125,7 +124,6 @@
 	let canNativeDrag = $derived(enableNativeDrag && !isMultiSelectMode);
 	let isSingleLineLayout = $derived(displayOptions.chatItemLayout === 'single-line');
 	let showDelegationArrow = $derived(delegationDepth > 0 && !isSingleLineLayout);
-	let contentInset = $derived(sidebarChatInset(depth));
 	let hasAdditionalLines = $derived(
 		!isSingleLineLayout || (displayOptions.showProjectPath && Boolean(session.projectPath?.trim())),
 	);

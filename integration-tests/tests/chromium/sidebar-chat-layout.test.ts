@@ -54,6 +54,25 @@ function virtualItem(element: Locator): Locator {
   return element.locator('xpath=ancestor::*[@data-sidebar-virtual-item]');
 }
 
+async function expectAlignedWithGroup(button: Locator): Promise<void> {
+  const header = virtualItem(button).locator('xpath=preceding-sibling::*[1]');
+  const chevron = header.locator('[data-sidebar-group-header] button > svg').first();
+  const content = button.locator('[data-slot="sidebar-chat-summary"]');
+  expect((await content.boundingBox())!.x).toBe((await chevron.boundingBox())!.x);
+}
+
+async function expectConnectedGroupRails(page: Page): Promise<void> {
+  const outgoing = page.locator('[data-sidebar-tree-outgoing]');
+  await browserExpect(outgoing).toHaveCount(4);
+  for (const rail of await outgoing.all()) {
+    const next = virtualItem(rail).locator('xpath=following-sibling::*[1]');
+    const from = (await rail.boundingBox())!;
+    const to = (await next.locator('[data-sidebar-tree-incoming]').boundingBox())!;
+    expect(to.x).toBe(from.x);
+    expect(to.y).toBe(from.y + from.height);
+  }
+}
+
 async function expectRowGeometry(row: Locator, showProjectPath: boolean): Promise<void> {
   await browserExpect.poll(() => row.evaluate((element) => {
     const rowBounds = element.getBoundingClientRect();
@@ -150,7 +169,7 @@ test('row-menu Escape returns focus to the same trigger after hovering from the 
   });
 });
 
-test('inherited groups omit headers while differing groups retain full internal indentation', async () => {
+test('chats align with the innermost chevron and inherited groups only indent delegates', async () => {
   await withChromiumFixture('sidebar-inherited-groups', async ({ page, integration, assertNoBrowserErrors }) => {
     const { a, a1 } = await createSidebarDelegationFixture(integration);
     const snapshot = await integration.client.listChats();
@@ -180,8 +199,8 @@ test('inherited groups omit headers while differing groups retain full internal 
         await openSidebar(page);
         const parent = page.locator(`[data-sidebar-virtual-row="${a}"] .chat-item-root button`).first();
         const child = page.locator(`[data-sidebar-virtual-row="${a1}"] .chat-item-root button`).first();
-        const childPaddingLeft = mixed ? 120 : 72;
-        await browserExpect(parent).toHaveCSS('padding-left', '60px');
+        const childPaddingLeft = mixed ? 102 : 54;
+        await browserExpect(parent).toHaveCSS('padding-left', '42px');
         await browserExpect(child).toHaveCSS('padding-left', `${childPaddingLeft}px`);
         await browserExpect(child).toHaveCSS('padding-right', '8px');
         const bounds = await child.boundingBox();
@@ -189,7 +208,8 @@ test('inherited groups omit headers while differing groups retain full internal 
         expect(bounds!.x).toBe(parentBounds!.x);
         expect(bounds!.width).toBe(parentBounds!.width);
         await expectRowGeometry(page.locator(`[data-sidebar-virtual-row="${a1}"]`), false);
-        const guide = child.locator('xpath=ancestor::*[@data-sidebar-virtual-item]').locator('[data-sidebar-tree-guides]');
+        await expectAlignedWithGroup(parent);
+        const guide = virtualItem(child).locator('[data-sidebar-tree-guides]');
         const incoming = guide.locator('[data-sidebar-tree-incoming]');
         await browserExpect(guide).toHaveCount(1);
         await browserExpect(guide).toHaveCSS('pointer-events', 'none');
@@ -198,7 +218,13 @@ test('inherited groups omit headers while differing groups retain full internal 
         const guideBounds = await guide.boundingBox();
         const incomingBounds = await incoming.boundingBox();
         expect(incomingBounds!.y).toBe(guideBounds!.y);
-        expect(incomingBounds!.x).toBe(guideBounds!.x + childPaddingLeft - 12);
+        if (mixed) {
+          await expectAlignedWithGroup(child);
+          await expectConnectedGroupRails(page);
+        } else {
+          const parentContent = parent.locator('[data-slot="sidebar-chat-summary"]');
+          expect(incomingBounds!.x).toBe((await parentContent.boundingBox())!.x);
+        }
         const artifacts = join(import.meta.dirname, '../../artifacts/chromium');
         await mkdir(artifacts, { recursive: true });
         await page.screenshot({ path: join(artifacts, `sidebar-inherited-${mixed ? 'mixed' : 'same'}-${width}.png`) });

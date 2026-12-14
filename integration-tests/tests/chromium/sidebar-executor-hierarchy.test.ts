@@ -138,7 +138,7 @@ test('sidebar executor hierarchy separates executors, sections, projects, and ch
     const [projectInset] = await rowInsets(page, `[data-sidebar-project-header="${gatewayPath}"]`);
     const [chatInset] = await rowInsets(page, `[data-sidebar-virtual-row="${selectedId}"]`);
     expect(projectInset!).toBeGreaterThan(executorInset!);
-    expect(chatInset!).toBeGreaterThan(projectInset!);
+    expect(chatInset!).toBe(projectInset!);
 
     await page.mouse.move(1400, 1000);
     await page.screenshot({ path: join(artifacts, 'desktop.png') });

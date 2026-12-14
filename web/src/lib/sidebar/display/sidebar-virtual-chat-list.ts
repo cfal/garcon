@@ -21,8 +21,19 @@ export function sidebarHeaderInset(depth: number): number {
 	return SIDEBAR_HEADER_BASE_INSET + depth * SIDEBAR_NESTING_STEP;
 }
 
-export function sidebarChatInset(depth: number): number {
+function groupContentInset(depth: number): number {
+	return depth === 0 ? SIDEBAR_CHAT_BASE_INSET : sidebarHeaderInset(depth - 1);
+}
+
+export function sidebarTreeInset(row: SidebarVirtualRow, depth = row.depth): number {
+	const hasGroupHeader = row.depth > (row.tree?.delegationDepth ?? 0);
+	if (hasGroupHeader) return groupContentInset(depth);
 	return SIDEBAR_CHAT_BASE_INSET + depth * SIDEBAR_NESTING_STEP;
+}
+
+export function sidebarChatInset(row: SidebarVirtualChatRow, layout: ChatItemLayout): number {
+	if (layout === 'single-line') return sidebarTreeInset(row);
+	return groupContentInset(row.depth);
 }
 
 export interface SidebarTreeContinuation {
@@ -114,6 +125,15 @@ export type SidebarVirtualRow =
 	| SidebarVirtualSectionHeaderRow
 	| SidebarVirtualChatRow;
 
+export type SidebarTreeRow = SidebarVirtualRow & { tree: SidebarTreeGuide };
+
+export function showsSidebarTreeGuides(
+	row: SidebarVirtualRow,
+	layout: ChatItemLayout,
+): row is SidebarTreeRow {
+	return layout === 'single-line' && Boolean(row.tree);
+}
+
 export type SidebarChatOrderMap = Record<PersistedChatOrderGroup, string[]>;
 
 export interface SidebarRowModel {
@@ -200,7 +220,7 @@ export function computeSidebarSeparatorItems(
 			return {
 				key: row.key,
 				top,
-				left: sidebarChatInset(row.depth),
+				left: groupContentInset(row.depth),
 				height: separatorLineHeight,
 			};
 		});

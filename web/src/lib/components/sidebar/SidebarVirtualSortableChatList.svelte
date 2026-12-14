@@ -14,6 +14,7 @@
 	import {
 		CHAT_ROW_SEPARATOR_SLOT_HEIGHT,
 		computeSidebarSeparatorItems,
+		showsSidebarTreeGuides,
 		sidebarDisplayRows,
 		DEFAULT_CHAT_ROW_OVERSCAN,
 		type SidebarVirtualChatRow,
@@ -639,13 +640,8 @@
 						moveBoundaryLabels={row.tree ? delegatedMoveBoundaryLabels : moveBoundaryLabels}
 					/>
 				{/if}
-				{#if row.tree && displayOptions.chatItemLayout === 'single-line'}
-					<SidebarTreeGuides
-						{row}
-						guide={row.tree}
-						contentHeight={virtualItem.size}
-						width={listWidth}
-					/>
+				{#if showsSidebarTreeGuides(row, displayOptions.chatItemLayout)}
+					<SidebarTreeGuides {row} contentHeight={virtualItem.size} width={listWidth} />
 				{/if}
 				{#if virtualItem.index === indicatorIndex}
 					<div

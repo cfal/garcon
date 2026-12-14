@@ -109,6 +109,7 @@
 </script>
 
 <SidebarChatItem
+	contentInset={12}
 	{session}
 	{selectedChatId}
 	{currentTime}
