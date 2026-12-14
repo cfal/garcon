@@ -3,7 +3,10 @@ use std::rc::Rc;
 
 use garcon_cases::{markers::expand_repeats, unknown};
 use garcon_contract::{executors::parse_executor_id, git::GIT_METHODS};
-use http::{Method, Request, StatusCode};
+use garcon_interface::errors::{
+    AgentDeliveryOutcome, executor_disconnect::ExecutorSessionLostError,
+};
+use http::{HeaderMap, Method, Request, StatusCode, header::CONTENT_TYPE};
 use serde_json::{Map, json};
 use tokio::task::LocalSet;
 use tokio_util::sync::CancellationToken;
@@ -12,7 +15,7 @@ use super::super::create_git_routes_with;
 use super::*;
 use crate::{
     http_route::invoke_raw_route,
-    http_route_types::{HttpRouteContext, RouteBody},
+    http_route_types::{HttpRouteContext, RouteBody, RouteResult},
     json_route::json_response,
     listener::RequestBody,
 };
@@ -780,6 +783,118 @@ async fn git_body_routes_dispatch_typed_requests_and_refuse_through_the_family_e
                 assert_eq!(actual.as_u16(), status, "{path}: {reply}");
                 assert_eq!(reply["errorCode"], code, "{path}");
                 assert!(calls.is_empty(), "{path}");
+            }
+        })
+        .await;
+}
+
+const LOST_GIT_CALL: &str = "synthetic session lost during the Git call";
+
+fn lost_git_call() -> RouteResult {
+    Err(ExecutorSessionLostError::new(AgentDeliveryOutcome::Unknown, LOST_GIT_CALL).into())
+}
+
+struct GitRefusal {
+    method: Method,
+    path: &'static str,
+    query: String,
+    body: Value,
+    targets: &'static [&'static str],
+    status: StatusCode,
+    reply: &'static str,
+}
+
+async fn refusal_reply(case: &GitRefusal) -> (StatusCode, HeaderMap, String, Vec<String>) {
+    let targets = Rc::new(RefCell::new(Vec::new()));
+    let routes = create_git_routes_with({
+        let targets = targets.clone();
+        async move |executor: &str, _: &CancellationToken, _| {
+            targets.borrow_mut().push(executor.to_owned());
+            lost_git_call()
+        }
+    });
+    let url = url::Url::parse(&format!(
+        "http://localhost/api/v1/git/{}{}",
+        case.path, case.query
+    ))
+    .unwrap();
+    let response = invoke_raw_route(
+        &routes[url.path()][&case.method],
+        Request::builder()
+            .method(case.method.clone())
+            .uri(url.as_str())
+            .header(CONTENT_TYPE, "application/json")
+            .body(RequestBody::buffered(
+                serde_json::to_vec(&case.body).unwrap().into(),
+                CancellationToken::new(),
+            ))
+            .unwrap(),
+        url,
+        HttpRouteContext::new(None, ([127, 0, 0, 1], 0).into()),
+    )
+    .await
+    .unwrap();
+    let RouteBody::Buffered(Some(reply)) = response.body() else {
+        panic!("expected a JSON response");
+    };
+    let reply = String::from_utf8(reply.to_vec()).unwrap();
+    (
+        response.status(),
+        response.headers().clone(),
+        reply,
+        targets.take(),
+    )
+}
+
+#[tokio::test]
+async fn git_input_refusals_keep_their_reply_bytes_status_headers_and_executor() {
+    LocalSet::new()
+        .run_until(async {
+            let cases = [
+                GitRefusal {
+                    method: Method::GET,
+                    path: "status",
+                    query: format!("?executorId={REMOTE}"),
+                    body: Value::Null,
+                    targets: &[],
+                    status: StatusCode::BAD_REQUEST,
+                    reply: r#"{"success":false,"error":"Missing required parameter: project.","errorCode":"VALIDATION_FAILED","retryable":false}"#,
+                },
+                GitRefusal {
+                    method: Method::GET,
+                    path: "graph",
+                    query: format!("?executorId={REMOTE}&project=/repo&limit=0"),
+                    body: Value::Null,
+                    targets: &[],
+                    status: StatusCode::BAD_REQUEST,
+                    reply: r#"{"success":false,"error":"Invalid limit. Expected an integer between 1 and 500.","errorCode":"VALIDATION_FAILED","retryable":false}"#,
+                },
+                GitRefusal {
+                    method: Method::POST,
+                    path: "commit-index",
+                    query: String::new(),
+                    body: json!({"project": "/repo", "executorId": REMOTE}),
+                    targets: &[],
+                    status: StatusCode::BAD_REQUEST,
+                    reply: r#"{"success":false,"error":"Missing required parameters: project and message.","errorCode":"VALIDATION_FAILED","retryable":false}"#,
+                },
+                GitRefusal {
+                    method: Method::POST,
+                    path: "commit-index",
+                    query: String::new(),
+                    body: json!({"project": "/repo", "executorId": REMOTE, "message": "synthetic commit"}),
+                    targets: &[REMOTE],
+                    status: StatusCode::SERVICE_UNAVAILABLE,
+                    reply: r#"{"success":false,"error":"synthetic session lost during the Git call","errorCode":"OUTCOME_UNKNOWN","retryable":false}"#,
+                },
+            ];
+            for case in &cases {
+                let (status, headers, reply, targets) = refusal_reply(case).await;
+                assert_eq!(targets, case.targets, "{}: {reply}", case.path);
+                assert_eq!(status, case.status, "{}: {reply}", case.path);
+                assert_eq!(headers.len(), 1, "{headers:?}");
+                assert_eq!(headers[CONTENT_TYPE], "application/json;charset=utf-8");
+                assert_eq!(reply, case.reply);
             }
         })
         .await;
