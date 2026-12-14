@@ -11,7 +11,9 @@ use serde_json::{Map, Value};
 use crate::{
     agents::{AgentId, is_agent_id},
     executors::{ExecutorId, LOCAL_EXECUTOR_ID, parse_executor_id},
+    js_safe_u64::JsSafeU64,
     snippets::is_snippet_short_name,
+    strict_json,
     tags::normalize_tag_slug,
     template_tokens::{
         RUNTIME_TEMPLATE_VARIABLES, RuntimeTemplateValues, TemplateExpansionError, expand_template,
@@ -556,11 +558,9 @@ pub fn normalize_preamble(value: &Value) -> Option<Preamble> {
     }) {
         return None;
     }
-    let id = raw
-        .get("id")
-        .filter(|value| is_preamble_id(value))?
-        .as_str()?
-        .to_owned();
+    let id = strict_json::decode::<PreambleUuid>(raw.get("id")?)
+        .ok()?
+        .into_string();
     let definition = normalize_preamble_definition(raw)?;
     let created_at = timestamp(raw.get("createdAt")?)?;
     let updated_at = timestamp(raw.get("updatedAt")?)?;
@@ -572,13 +572,17 @@ pub fn normalize_preamble(value: &Value) -> Option<Preamble> {
     })
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PreambleCatalog {
+    revision: JsSafeU64,
+    #[serde(rename = "preambles")]
+    _preambles: serde::de::IgnoredAny,
+}
+
 pub fn normalize_preambles_snapshot(value: &Value) -> Option<PreamblesSnapshot> {
-    let raw = value.as_object()?;
-    if !has_only_keys(raw, &["revision", "preambles"]) {
-        return None;
-    }
-    let revision = non_negative_safe_integer(raw.get("revision")?)?;
-    let items = raw.get("preambles")?.as_array()?;
+    let catalog: PreambleCatalog = strict_json::decode(value).ok()?;
+    let items = value["preambles"].as_array()?;
     if items.len() > PREAMBLE_MAX_COUNT {
         return None;
     }
@@ -599,7 +603,7 @@ pub fn normalize_preambles_snapshot(value: &Value) -> Option<PreamblesSnapshot> 
         preambles.push(preamble);
     }
     Some(PreamblesSnapshot {
-        revision,
+        revision: catalog.revision.get(),
         preambles,
     })
 }
@@ -608,6 +612,28 @@ pub fn normalize_preambles_snapshot(value: &Value) -> Option<PreamblesSnapshot> 
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn catalog_requires_a_closed_header_and_unique_preamble_ids() {
+        let at = "2026-01-01T00:00:00.000Z";
+        let item = json!({"id":"11111111-1111-4111-8111-111111111111", "createdAt":at, "updatedAt":at,
+            "enabled":true,"title":" Synthetic ","content":"Synthetic text","scope":{"type":"global"}});
+        let mut catalog = json!({"revision":2.0,"preambles":[item]});
+        let snapshot = normalize_preambles_snapshot(&catalog).unwrap();
+        assert_eq!(snapshot.revision, 2);
+        assert_eq!(snapshot.preambles[0].definition.title, "Synthetic");
+        for (key, value) in [
+            ("revision", json!(2.5)),
+            ("extra", Value::Null),
+            ("preambles", json!([item, item])),
+        ] {
+            let mut bad = catalog.clone();
+            bad[key] = value;
+            assert!(normalize_preambles_snapshot(&bad).is_none(), "{key}");
+        }
+        catalog["preambles"][0]["id"] = json!("invalid");
+        assert!(normalize_preambles_snapshot(&catalog).is_none());
+    }
 
     #[test]
     fn preamble_uuids_read_lowercase_v4_uuids_and_round_trip() {
