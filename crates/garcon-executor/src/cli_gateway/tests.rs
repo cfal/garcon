@@ -244,6 +244,11 @@ async fn dispatch_panic_returns_503_cli_outcome_unknown() {
             let reply = f.request(CONTEXT, "", b"").await;
             reply.assert_error(503, "CLI_OUTCOME_UNKNOWN");
             assert_eq!(reply.body["retryable"], false);
+            assert!(
+                reply
+                    .headers
+                    .contains("content-type: application/json;charset=utf-8")
+            );
             assert!(reply.headers.contains("cache-control: no-store"));
             assert!(reply.headers.contains("connection: close"));
         }
@@ -537,14 +542,14 @@ async fn refuses_lone_surrogates_as_the_controller_does_without_forwarding() {
         }))
         .await;
         let refusal: Value = json::from_slice(
-            json_error(
+            &HttpErrorResponse::for_status(
                 MalformedJsonError::LoneSurrogate.message(),
-                StatusCode::BAD_REQUEST,
+                StatusCode::BAD_REQUEST.as_u16(),
                 None,
                 None,
                 None,
             )
-            .body(),
+            .to_json(),
         )
         .unwrap();
         let headers = |body: &str| {
