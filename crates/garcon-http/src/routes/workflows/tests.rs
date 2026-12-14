@@ -529,7 +529,7 @@ async fn refuses_every_route_to_the_private_cli_and_delegated_executors() {
     let contexts = || {
         [
             HttpRouteContext::private_cli(None),
-            HttpRouteContext::delegated("executor-a".into(), peer(), || Ok(())),
+            HttpRouteContext::delegated("executor-a".into(), || Ok(())),
             HttpRouteContext::new(None, peer()),
         ]
     };

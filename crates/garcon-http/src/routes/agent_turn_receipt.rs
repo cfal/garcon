@@ -262,8 +262,7 @@ mod tests {
         principal: Option<ServerPrincipal>,
     ) -> (StatusCode, String) {
         use crate::{
-            http_route::invoke_shared_route,
-            http_route_types::{ForwardedDispatch, HttpRouteContext},
+            http_route::invoke_shared_route, http_route_types::HttpRouteContext,
             route_request::ForwardedCall,
         };
         let url = url::Url::parse(&format!(
@@ -279,7 +278,7 @@ mod tests {
             body: Opaque::from_value(Value::Null),
             signal: Default::default(),
         };
-        let ForwardedDispatch::Shared(reply) = routes[PATH][&Method::GET].handle_forwarded(
+        let Some(reply) = routes[PATH][&Method::GET].handle_forwarded(
             call,
             HttpRouteContext::new(principal, ([127, 0, 0, 1], 0).into()),
         ) else {

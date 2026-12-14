@@ -7,7 +7,7 @@ use url::Url;
 use crate::{
     controller_cli_routes::tests::cli_route_failure,
     http_route::{invoke_raw_route, invoke_shared_route},
-    http_route_types::{ForwardedDispatch, HttpRouteContext, RouteBody},
+    http_route_types::{HttpRouteContext, RouteBody},
     listener::RequestBody,
     route_request::ForwardedCall,
 };
@@ -58,7 +58,7 @@ async fn forwarded(route: &Route, body: &Value, signal: CancellationToken) -> (S
         body: garcon_js::json::Opaque::from_value(body.clone()),
         signal,
     };
-    let ForwardedDispatch::Shared(reply) = route.handle_forwarded(call, context()) else {
+    let Some(reply) = route.handle_forwarded(call, context()) else {
         panic!("the catalog route must be a shared route");
     };
     let reply = invoke_shared_route(reply)

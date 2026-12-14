@@ -10,7 +10,6 @@ use tokio::{
     time::timeout,
 };
 use tokio_util::sync::CancellationToken;
-use url::Url;
 
 use super::{CliListener, CliListenerOptions};
 use crate::{
@@ -24,12 +23,12 @@ const TEST: &str = "cli_listener::tests::a_panicking_local_route_is_reported_onc
 const CONTROLLER: &str = "synthetic-controller";
 const PANIC: &str = "synthetic CLI route panic";
 
-async fn panicking(_: Url) -> RouteResult {
+async fn panicking() -> RouteResult {
     panic!("{PANIC}")
 }
 
 fn routes() -> HttpControllerCliRoutes {
-    let route = Route::new(RouteMetadata::default(), |_, url, _| panicking(url));
+    let route = Route::shared(RouteMetadata::default(), |_, _| panicking());
     HttpControllerCliRoutes::new(&RouteMap::from([(
         "/api/v1/chats".into(),
         [(Method::GET, route)].into(),

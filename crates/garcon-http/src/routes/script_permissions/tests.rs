@@ -142,7 +142,7 @@ async fn every_policy_action_requires_browser_ingress_before_validation() {
         for method in methods.keys() {
             for context in [
                 HttpRouteContext::private_cli(None),
-                HttpRouteContext::delegated(remote_id.into(), peer, || Ok(())),
+                HttpRouteContext::delegated(remote_id.into(), || Ok(())),
                 HttpRouteContext::new(None, peer),
             ] {
                 let (status, body) =

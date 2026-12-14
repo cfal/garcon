@@ -1,16 +1,6 @@
-use std::{
-    cell::{Cell, RefCell},
-    convert::Infallible,
-    error::Error,
-    future::ready,
-    net::SocketAddr,
-    pin::Pin,
-    rc::Rc,
-    task::{Context, Poll},
-};
+use std::{cell::RefCell, error::Error, future::ready, rc::Rc};
 
 use async_trait::async_trait;
-use bytes::Bytes;
 use futures::{StreamExt, stream};
 use garcon_base::{
     event_loop_stalls::ActivityTracker,
@@ -30,24 +20,20 @@ use garcon_link::cli_protocol::{
 use garcon_remote_client::remote_client::cli_dispatcher::{
     CliRouteResponse, ControllerCliRoutes, DelegatedCliContext,
 };
-use http::{
-    Method, Request,
-    header::{ACCEPT, CONTENT_TYPE, RETRY_AFTER},
-};
-use http_body_util::Full;
-use hyper::body::{Body, Frame, SizeHint};
+use http::{Method, header::RETRY_AFTER};
 use tokio_util::sync::CancellationToken;
 use url::Url;
 
 use crate::{
     compose_routes::RouteMap,
-    http_route::{into_http, invoke_raw_route, invoke_shared_route, unhandled_route_error},
+    http_route::{into_http, invoke_shared_route, unhandled_route_error},
     http_route_types::{
-        ForwardedDispatch, HttpRouteContext, Route, RouteBody, RouteResponse, WorkspaceWriteFence,
+        HttpRouteContext, Route, RouteMetadata, RouteResponse, SharedRouteHandler,
+        WorkspaceWriteFence,
     },
-    listener::{HttpRequest, HttpResponse, RequestBody},
+    listener::{HttpRequest, HttpResponse},
     route_error::{RouteError, cli_target_changed, internal_server_error},
-    route_request::ForwardedCall,
+    route_request::{ForwardedCall, RouteRequest},
 };
 
 pub struct HttpControllerCliRoutes {
@@ -77,7 +63,10 @@ impl HttpControllerCliRoutes {
         self
     }
 
-    pub(crate) fn local_route(&self, request: &HttpRequest) -> Option<(&'static str, &Route)> {
+    pub(crate) fn local_route(
+        &self,
+        request: &HttpRequest,
+    ) -> Option<(&'static str, &RouteMetadata, &SharedRouteHandler)> {
         let pathname = request.uri().path();
         let cli = cli_route(request.method().as_str(), pathname).ok()?;
         let (_, template) = cli.operation.as_str().split_once(' ')?;
@@ -85,12 +74,16 @@ impl HttpControllerCliRoutes {
             return None;
         }
         let route = self.routes.get(template)?.get(request.method())?;
-        Some((cli.operation.as_str(), route))
+        Some((
+            cli.operation.as_str(),
+            &route.metadata,
+            route.shared_handler()?,
+        ))
     }
 
     pub(crate) async fn invoke_local(
         &self,
-        (activity, route): (&str, &Route),
+        (activity, metadata, handler): (&str, &RouteMetadata, &SharedRouteHandler),
         mut request: HttpRequest,
         web_origin: &Url,
         activities: &Rc<ActivityTracker>,
@@ -100,20 +93,12 @@ impl HttpControllerCliRoutes {
         url.set_query(request.uri().query());
         request.headers_mut().remove(http::header::HOST);
         let context = HttpRouteContext::private_cli(self.workspace_writes.clone());
-        let response = activities
-            .with_activity(activity, invoke_raw_route(route, request, url, context))
-            .await;
-        let mut response = match response {
-            Ok(response) => match response.into_parts() {
-                (parts, RouteBody::Buffered(body)) => http::Response::from_parts(parts, body),
-                _ => unhandled_route_error(
-                    &self.logger,
-                    &std::io::Error::other("Local CLI routes must return buffered JSON"),
-                ),
-            },
-            Err(error) => self.route_failure(error.as_ref()),
-        };
-        for (name, value) in &route.metadata.response_headers {
+        let reply = handler(RouteRequest::http(request, url), context);
+        let mut response = activities
+            .with_activity(activity, invoke_shared_route(reply))
+            .await
+            .unwrap_or_else(|error| self.route_failure(error.as_ref()));
+        for (name, value) in &metadata.response_headers {
             response.headers_mut().insert(name.clone(), value.clone());
         }
         into_http(response)
@@ -148,85 +133,10 @@ impl HttpControllerCliRoutes {
             body: request.body,
             signal,
         };
-        match route.handle_forwarded(call, context) {
-            ForwardedDispatch::Shared(reply) => invoke_shared_route(reply).await.map(Some),
-            ForwardedDispatch::Http(call, context) => {
-                Self::dispatch_synthetic(route, method, call, *context).await
-            }
-        }
-    }
-
-    async fn dispatch_synthetic(
-        route: &Route,
-        method: Method,
-        call: ForwardedCall,
-        context: HttpRouteContext,
-    ) -> Result<Option<RouteResponse>, Box<dyn Error>> {
-        let mut url = Url::parse("http://controller.invalid")?;
-        url.set_path(&call.path);
-        if !call.query.is_empty() {
-            url.query_pairs_mut()
-                .extend_pairs(call.query.iter().map(|[name, value]| (name, value)));
-        }
-        let body = if call.body.is_null() {
-            Bytes::new()
-        } else {
-            Bytes::from(garcon_js::json::to_vec(&call.body)?)
+        let Some(reply) = route.handle_forwarded(call, context) else {
+            return Ok(None);
         };
-        let http = Request::builder()
-            .method(method)
-            .uri(url.as_str())
-            .header(ACCEPT, "application/json")
-            .header(CONTENT_TYPE, "application/json")
-            .body(RequestBody::new(DeferredBody::new(body), call.signal))?;
-        let (parts, body) = invoke_raw_route(route, http, url, context)
-            .await?
-            .into_parts();
-        match body {
-            RouteBody::Buffered(body) => Ok(Some(http::Response::from_parts(parts, body))),
-            RouteBody::Cached(..) | RouteBody::File(_) => {
-                Err("Forwarded CLI routes must return buffered JSON".into())
-            }
-        }
-    }
-}
-
-struct DeferredBody {
-    body: Full<Bytes>,
-    arrived: Cell<bool>,
-}
-
-impl DeferredBody {
-    fn new(body: Bytes) -> Self {
-        Self {
-            body: Full::new(body),
-            arrived: Cell::new(false),
-        }
-    }
-}
-
-impl Body for DeferredBody {
-    type Data = Bytes;
-    type Error = Infallible;
-
-    fn poll_frame(
-        self: Pin<&mut Self>,
-        cx: &mut Context<'_>,
-    ) -> Poll<Option<Result<Frame<Bytes>, Self::Error>>> {
-        let this = self.get_mut();
-        if !this.arrived.replace(true) {
-            cx.waker().wake_by_ref();
-            return Poll::Pending;
-        }
-        Pin::new(&mut this.body).poll_frame(cx)
-    }
-
-    fn is_end_stream(&self) -> bool {
-        self.arrived.get() && self.body.is_end_stream()
-    }
-
-    fn size_hint(&self) -> SizeHint {
-        self.body.size_hint()
+        invoke_shared_route(reply).await.map(Some)
     }
 }
 
@@ -279,17 +189,16 @@ impl ControllerCliRoutes for HttpControllerCliRoutes {
                 Ok(())
             }
         });
-        let route_context =
-            HttpRouteContext::delegated(origin, SocketAddr::from(([127, 0, 0, 1], 0)), {
-                let context = context.clone();
-                let target_assertion = target_assertion.clone();
-                move || {
-                    context.assert_current()?;
-                    target_assertion()
-                }
-            })
-            .with_cli_permissions(permissions)
-            .with_workspace_writes(self.workspace_writes.clone());
+        let route_context = HttpRouteContext::delegated(origin, {
+            let context = context.clone();
+            let target_assertion = target_assertion.clone();
+            move || {
+                context.assert_current()?;
+                target_assertion()
+            }
+        })
+        .with_cli_permissions(permissions)
+        .with_workspace_writes(self.workspace_writes.clone());
         let dispatched = contain_future(
             "http.cli_route",
             self.dispatch(request, route_context, signal),
@@ -509,9 +418,12 @@ pub(crate) mod tests {
 
     use std::{
         cell::{Cell, RefCell},
+        net::SocketAddr,
         rc::Rc,
+        task::Poll,
     };
 
+    use bytes::Bytes;
     use garcon_base::http_body::MalformedJsonError;
     use garcon_contract::{
         ticket_query::{ticket_query_pairs, ticket_query_params},
@@ -521,15 +433,16 @@ pub(crate) mod tests {
     use garcon_link::cli_protocol::parse_controller_cli_request;
     use garcon_stores::tickets::{service::TicketServiceOptions, setup::initialize_tickets};
     use http::{
-        StatusCode,
-        header::{AUTHORIZATION, HOST, IF_NONE_MATCH},
+        Request, StatusCode,
+        header::{ACCEPT, CONTENT_TYPE, HOST, IF_NONE_MATCH},
     };
+    use http_body_util::Full;
     use serde_json::{Value, json};
 
     use crate::{
-        http_route_types::{RouteMetadata, RouteResult, ServerPrincipal},
-        json_route::read_json_body,
-        route_request::RouteRequest,
+        http_route::invoke_raw_route,
+        http_route_types::{RouteBody, RouteResult, ServerPrincipal},
+        listener::RequestBody,
         routes::{session_name::create_session_name_routes, tickets::create_ticket_routes},
         ticket_http::{read_ticket_body, ticket_error_response, ticket_json},
     };
@@ -544,9 +457,7 @@ pub(crate) mod tests {
     }
 
     fn context() -> HttpRouteContext {
-        HttpRouteContext::delegated(ORIGIN.into(), SocketAddr::from(([127, 0, 0, 1], 0)), || {
-            Ok(())
-        })
+        HttpRouteContext::delegated(ORIGIN.into(), || Ok(()))
     }
 
     fn request(operation: &str, query: Value, body: Value, target: Option<&str>) -> CliHttpRequest {
@@ -638,18 +549,15 @@ pub(crate) mod tests {
     #[tokio::test]
     async fn uses_only_exact_allowlisted_handlers_and_preserves_path_and_query() {
         let called = Rc::new(Cell::new(false));
-        let connection = Route::new(RouteMetadata::default(), {
+        let connection = Route::shared(RouteMetadata::default(), {
             let called = called.clone();
-            move |req, url, context| {
+            move |request, context| {
                 let called = called.clone();
                 async move {
-                    assert_eq!(req.method(), &Method::GET);
-                    assert_eq!(
-                        url.as_str(),
-                        format!("http://controller.invalid/api/v1/executors/{TARGET}/connection")
-                    );
-                    assert!(!req.headers().contains_key(AUTHORIZATION));
-                    assert!(!req.headers().contains_key(HOST));
+                    let target = format!("/api/v1/executors/{TARGET}/connection");
+                    assert_eq!(request.path(), target);
+                    assert_eq!(request.addressed_path(), target);
+                    assert_eq!(request.query_pairs().count(), 0);
                     assert_eq!(
                         context.principal,
                         Some(ServerPrincipal::Executor {
@@ -657,14 +565,15 @@ pub(crate) mod tests {
                             executor_id: ORIGIN.into()
                         })
                     );
+                    assert_eq!(context.peer_ip(), None);
                     context.assert_current()?;
                     called.set(true);
                     Ok(http::Response::new(Some(Bytes::from_static(b"{}"))))
                 }
             }
         });
-        let query = Route::new(RouteMetadata::default(), |_, url, _| async move {
-            let pairs: Vec<_> = url
+        let query = Route::shared(RouteMetadata::default(), |request, _| async move {
+            let pairs: Vec<_> = request
                 .query_pairs()
                 .map(|(key, value)| (key.into_owned(), value.into_owned()))
                 .collect();
@@ -677,12 +586,24 @@ pub(crate) mod tests {
             );
             Err(MalformedJsonError::Syntax.into())
         });
+        let http_called = Rc::new(Cell::new(false));
+        let http_only = Route::new(RouteMetadata::default(), {
+            let http_called = http_called.clone();
+            move |_, _, _| {
+                http_called.set(true);
+                async { Ok(http::Response::new(None)) }
+            }
+        });
         let router = HttpControllerCliRoutes::new(&RouteMap::from([
             (
                 "/api/v1/executors/:executorId/connection".into(),
                 [(Method::GET, connection)].into(),
             ),
             ("/api/v1/chats".into(), [(Method::GET, query)].into()),
+            (
+                "/api/v1/chats/steer".into(),
+                [(Method::POST, http_only)].into(),
+            ),
         ]));
         let response = router
             .dispatch(
@@ -719,15 +640,42 @@ pub(crate) mod tests {
             json::from_slice::<Value>(&response.into_body().unwrap()).unwrap(),
             json!({"success":false, "error":"Malformed JSON", "errorCode":"VALIDATION_FAILED", "retryable":false})
         );
-        let response = router
-            .dispatch(
-                request("POST /api/v1/chats/stop", json!([]), json!({}), None),
-                context(),
-                CancellationToken::new(),
-            )
-            .await
-            .unwrap();
-        assert!(response.is_none());
+        for operation in ["POST /api/v1/chats/stop", "POST /api/v1/chats/steer"] {
+            let response = router
+                .dispatch(
+                    request(operation, json!([]), json!({}), None),
+                    context(),
+                    CancellationToken::new(),
+                )
+                .await
+                .unwrap();
+            assert!(response.is_none(), "{operation}");
+        }
+        let local = |method: Method, uri: String| {
+            Request::builder()
+                .method(method)
+                .uri(uri)
+                .header(CONTENT_TYPE, "application/json")
+                .body(RequestBody::new(
+                    Full::new(Bytes::from_static(b"{}")),
+                    CancellationToken::new(),
+                ))
+                .unwrap()
+        };
+        assert!(
+            router
+                .local_route(&local(
+                    Method::GET,
+                    format!("/api/v1/executors/{TARGET}/connection")
+                ))
+                .is_some()
+        );
+        assert!(
+            router
+                .local_route(&local(Method::POST, "/api/v1/chats/steer".into()))
+                .is_none()
+        );
+        assert!(!http_called.get());
     }
 
     #[tokio::test]
@@ -911,23 +859,15 @@ pub(crate) mod tests {
         }
     }
 
-    fn ticket_body_routers(reads: &TicketBodyReads) -> [HttpControllerCliRoutes; 2] {
-        let synthetic = Route::new(RouteMetadata::default(), {
-            let reads = reads.clone();
-            move |request, url, _| {
-                ticket_body_reply(RouteRequest::http(request, url), reads.clone())
-            }
-        });
-        let shared = Route::shared(RouteMetadata::default(), {
+    fn ticket_body_router(reads: &TicketBodyReads) -> HttpControllerCliRoutes {
+        let route = Route::shared(RouteMetadata::default(), {
             let reads = reads.clone();
             move |request, _| ticket_body_reply(request, reads.clone())
         });
-        [synthetic, shared].map(|route| {
-            HttpControllerCliRoutes::new(&RouteMap::from([(
-                "/api/v1/tickets/mutate".into(),
-                [(Method::POST, route)].into(),
-            )]))
-        })
+        HttpControllerCliRoutes::new(&RouteMap::from([(
+            "/api/v1/tickets/mutate".into(),
+            [(Method::POST, route)].into(),
+        )]))
     }
 
     fn ticket_body_request(body: Value) -> CliHttpRequest {
@@ -935,23 +875,36 @@ pub(crate) mod tests {
     }
 
     async fn dispatch_ticket_body(
-        routers: &[HttpControllerCliRoutes; 2],
-        forwarded: impl Fn() -> CliHttpRequest,
-    ) -> Vec<TicketBodyReply> {
-        let mut replies = Vec::new();
-        for router in routers {
-            let reply = router
-                .dispatch(forwarded(), context(), CancellationToken::new())
-                .await
-                .unwrap()
-                .unwrap();
-            replies.push((reply.status(), reply.into_body()));
-        }
-        replies
+        router: &HttpControllerCliRoutes,
+        forwarded: CliHttpRequest,
+    ) -> TicketBodyReply {
+        let reply = router
+            .dispatch(forwarded, context(), CancellationToken::new())
+            .await
+            .unwrap()
+            .unwrap();
+        (reply.status(), reply.into_body())
     }
 
     fn ticket_refusal(reply: &TicketBodyReply) -> Value {
         json::from_slice(reply.1.as_deref().unwrap()).unwrap()
+    }
+
+    async fn ticket_body_read_over_http(wire: &[u8]) -> Vec<Vec<u8>> {
+        let reads = TicketBodyReads::default();
+        let url = Url::parse("http://localhost/api/v1/tickets/mutate").unwrap();
+        let direct = Request::post(url.as_str())
+            .header(CONTENT_TYPE, "application/json")
+            .body(RequestBody::new(
+                Full::new(Bytes::copy_from_slice(wire)),
+                Default::default(),
+            ))
+            .unwrap();
+        let reply = ticket_body_reply(RouteRequest::http(direct, url), reads.clone())
+            .await
+            .unwrap();
+        assert_eq!(reply.status(), StatusCode::OK);
+        reads.take()
     }
 
     async fn ticket_body_yields(
@@ -982,33 +935,26 @@ pub(crate) mod tests {
     #[tokio::test]
     async fn forwarded_ticket_body_refuses_a_cancelled_signal_before_and_after_the_yield() {
         let reads = TicketBodyReads::default();
-        let routers = ticket_body_routers(&reads);
-        let mut outcomes = Vec::new();
-        for router in &routers {
-            let cancelled = CancellationToken::new();
-            cancelled.cancel();
-            let early = ticket_body_yields(router, &cancelled, || {}).await;
-            let cancelling = CancellationToken::new();
-            let late = ticket_body_yields(router, &cancelling, || cancelling.cancel()).await;
-            let completed = ticket_body_yields(router, &CancellationToken::new(), || {}).await;
-            outcomes.push((early, late, completed));
-        }
+        let router = ticket_body_router(&reads);
+        let cancelled = CancellationToken::new();
+        cancelled.cancel();
+        let early = ticket_body_yields(&router, &cancelled, || {}).await;
+        let cancelling = CancellationToken::new();
+        let late = ticket_body_yields(&router, &cancelling, || cancelling.cancel()).await;
+        let completed = ticket_body_yields(&router, &CancellationToken::new(), || {}).await;
         let aborted: TicketBodyReply = (StatusCode::from_u16(499).unwrap(), None);
         let accepted: TicketBodyReply = (StatusCode::OK, Some(Bytes::from_static(b"{}")));
-        assert_eq!(outcomes[0], outcomes[1]);
         assert_eq!(
-            outcomes[0],
+            (early, late, completed),
             ((aborted.clone(), 0), (aborted, 1), (accepted, 1))
         );
-        let reads = reads.take();
-        assert_eq!(reads.len(), 2);
-        assert_eq!(reads[0], reads[1]);
+        assert_eq!(reads.take(), [json::to_vec(&json!({"a": "one"})).unwrap()]);
     }
 
     #[tokio::test]
     async fn forwarded_ticket_body_over_64_kib_is_too_large() {
         let reads = TicketBodyReads::default();
-        let routers = ticket_body_routers(&reads);
+        let router = ticket_body_router(&reads);
         let limit = TICKET_LIMITS.request_bytes;
         let zeros = |count: usize| json!({"items": vec![0; count]});
         let pad = |length: usize| json!({"pad": "x".repeat(length)});
@@ -1021,23 +967,21 @@ pub(crate) mod tests {
             (pad(limit - 10), limit, StatusCode::OK),
             (pad(limit - 9), limit + 1, StatusCode::PAYLOAD_TOO_LARGE),
         ] {
-            assert_eq!(
-                json::to_vec(&ticket_body_request(body.clone()).body)
-                    .unwrap()
-                    .len(),
-                encoded
-            );
-            let replies =
-                dispatch_ticket_body(&routers, || ticket_body_request(body.clone())).await;
-            assert_eq!(replies[0], replies[1], "{encoded} bytes");
-            assert_eq!(replies[0].0, expected, "{encoded} bytes");
+            let forwarded = ticket_body_request(body);
+            let wire = json::to_vec(&forwarded.body).unwrap();
+            assert_eq!(wire.len(), encoded);
+            let reply = dispatch_ticket_body(&router, forwarded).await;
+            assert_eq!(reply.0, expected, "{encoded} bytes");
             let reads = reads.take();
             if expected == StatusCode::OK {
-                assert_eq!(reads.len(), 2, "{encoded} bytes");
-                assert_eq!(reads[0], reads[1], "{encoded} bytes");
+                assert_eq!(
+                    reads,
+                    ticket_body_read_over_http(&wire).await,
+                    "{encoded} bytes"
+                );
             } else {
                 assert!(reads.is_empty(), "{encoded} bytes");
-                let refusal = ticket_refusal(&replies[0]);
+                let refusal = ticket_refusal(&reply);
                 assert_eq!(refusal["errorCode"], "TICKET_REQUEST_TOO_LARGE");
                 assert_eq!(
                     refusal["error"],
@@ -1050,11 +994,10 @@ pub(crate) mod tests {
     #[tokio::test]
     async fn forwarded_null_ticket_body_keeps_the_valid_utf8_message() {
         let reads = TicketBodyReads::default();
-        let routers = ticket_body_routers(&reads);
-        let replies = dispatch_ticket_body(&routers, || ticket_body_request(Value::Null)).await;
-        assert_eq!(replies[0], replies[1]);
-        assert_eq!(replies[0].0, StatusCode::BAD_REQUEST);
-        let refusal = ticket_refusal(&replies[0]);
+        let router = ticket_body_router(&reads);
+        let reply = dispatch_ticket_body(&router, ticket_body_request(Value::Null)).await;
+        assert_eq!(reply.0, StatusCode::BAD_REQUEST);
+        let refusal = ticket_refusal(&reply);
         assert_eq!(refusal["errorCode"], "TICKET_VALIDATION_FAILED");
         assert_eq!(refusal["error"], "A valid UTF-8 JSON body is required.");
         assert!(reads.take().is_empty());
@@ -1063,31 +1006,31 @@ pub(crate) mod tests {
     #[tokio::test]
     async fn forwarded_ticket_body_nested_past_the_depth_limit_is_invalid_json() {
         let reads = TicketBodyReads::default();
-        let routers = ticket_body_routers(&reads);
+        let router = ticket_body_router(&reads);
         for depth in [json::MAX_JSON_DEPTH, json::MAX_JSON_DEPTH + 1] {
             let pad = format!("{}{}", "[".repeat(depth - 1), "]".repeat(depth - 1));
             let frame = format!(
                 r#"{{"type":"request","id":"call-1","seq":1,"integrationId":"","method":"controllerCli.request","request":{{"expectedServerInstanceId":"fixture","http":{{"operation":"POST /api/v1/tickets/mutate","query":[],"body":{{"pad":{pad}}}}}}}}}"#
             );
             let frame: json::Opaque = json::from_str_in_transcript_envelope(&frame).unwrap();
-            let replies = dispatch_ticket_body(&routers, || {
-                parse_controller_cli_request(&frame["request"])
-                    .unwrap()
-                    .http
-            })
-            .await;
-            assert_eq!(replies[0], replies[1], "depth {depth}");
+            let forwarded = parse_controller_cli_request(&frame["request"])
+                .unwrap()
+                .http;
+            let reply = dispatch_ticket_body(&router, forwarded).await;
             let reads = reads.take();
             if depth > json::MAX_JSON_DEPTH {
-                assert_eq!(replies[0].0, StatusCode::BAD_REQUEST, "depth {depth}");
-                let refusal = ticket_refusal(&replies[0]);
+                assert_eq!(reply.0, StatusCode::BAD_REQUEST, "depth {depth}");
+                let refusal = ticket_refusal(&reply);
                 assert_eq!(refusal["errorCode"], "TICKET_VALIDATION_FAILED");
                 assert_eq!(refusal["error"], "A valid UTF-8 JSON body is required.");
                 assert!(reads.is_empty(), "depth {depth}");
             } else {
-                assert_eq!(replies[0].0, StatusCode::OK, "depth {depth}");
-                assert_eq!(reads.len(), 2, "depth {depth}");
-                assert_eq!(reads[0], reads[1], "depth {depth}");
+                assert_eq!(reply.0, StatusCode::OK, "depth {depth}");
+                assert_eq!(
+                    reads,
+                    [format!(r#"{{"pad":{pad}}}"#).into_bytes()],
+                    "depth {depth}"
+                );
             }
         }
     }
@@ -1151,61 +1094,8 @@ pub(crate) mod tests {
             .await;
     }
 
-    #[tokio::test]
-    async fn delegated_body_is_read_in_a_later_microtask() {
-        let reads = Rc::new(Cell::new(0));
-        let route = Route::new(RouteMetadata::default(), {
-            let reads = reads.clone();
-            move |request, _, _| {
-                let reads = reads.clone();
-                async move {
-                    let body = read_json_body(request).await?;
-                    assert_eq!(body["a"], "one");
-                    reads.set(reads.get() + 1);
-                    Ok::<_, Box<dyn Error>>(http::Response::new(Some(Bytes::from_static(b"{}"))))
-                }
-            }
-        });
-        let router = HttpControllerCliRoutes::new(&RouteMap::from([(
-            "/api/v1/chats/rows".into(),
-            [(Method::POST, route)].into(),
-        )]));
-        let mut dispatch = std::pin::pin!(router.dispatch(
-            request(
-                "POST /api/v1/chats/rows",
-                json!([]),
-                json!({"a": "one"}),
-                None
-            ),
-            context(),
-            CancellationToken::new(),
-        ));
-        let pending = futures::poll!(dispatch.as_mut()).is_pending();
-        assert_eq!(reads.get(), 0, "the handler read the delegated body inline");
-        assert!(
-            pending,
-            "a deferred body settled inside the handler's first read"
-        );
-        assert!(dispatch.await.unwrap().is_some());
-        assert_eq!(reads.get(), 1);
-    }
-
-    #[tokio::test]
-    async fn forwarded_body_reads_yield_once_like_the_deferred_body() {
-        let reads = Rc::new(Cell::new(0));
-        let synthetic = Route::new(RouteMetadata::default(), {
-            let reads = reads.clone();
-            move |request, _, _| {
-                let reads = reads.clone();
-                async move {
-                    let body = read_json_body(request).await?;
-                    assert_eq!(body["a"], "one");
-                    reads.set(reads.get() + 1);
-                    Ok::<_, Box<dyn Error>>(http::Response::new(Some(Bytes::from_static(b"{}"))))
-                }
-            }
-        });
-        let shared = Route::shared(RouteMetadata::default(), {
+    fn counting_body_route(reads: &Rc<Cell<usize>>) -> HttpControllerCliRoutes {
+        let route = Route::shared(RouteMetadata::default(), {
             let reads = reads.clone();
             move |mut request, _| {
                 let reads = reads.clone();
@@ -1217,38 +1107,62 @@ pub(crate) mod tests {
                 }
             }
         });
-        let mut yields = Vec::new();
-        for route in [synthetic, shared] {
-            let router = HttpControllerCliRoutes::new(&RouteMap::from([(
-                "/api/v1/chats/rows".into(),
-                [(Method::POST, route)].into(),
-            )]));
-            let before = reads.get();
-            let mut dispatch = std::pin::pin!(router.dispatch(
-                request(
-                    "POST /api/v1/chats/rows",
-                    json!([]),
-                    json!({"a": "one"}),
-                    None
-                ),
-                context(),
-                CancellationToken::new(),
-            ));
-            let mut pending = 0;
-            let response = loop {
-                match futures::poll!(dispatch.as_mut()) {
-                    Poll::Pending => {
-                        assert_eq!(reads.get(), before, "the handler read the body inline");
-                        pending += 1;
-                    }
-                    Poll::Ready(response) => break response,
+        HttpControllerCliRoutes::new(&RouteMap::from([(
+            "/api/v1/chats/rows".into(),
+            [(Method::POST, route)].into(),
+        )]))
+    }
+
+    fn counting_body_request() -> CliHttpRequest {
+        request(
+            "POST /api/v1/chats/rows",
+            json!([]),
+            json!({"a": "one"}),
+            None,
+        )
+    }
+
+    #[tokio::test]
+    async fn delegated_body_is_read_in_a_later_microtask() {
+        let reads = Rc::new(Cell::new(0));
+        let router = counting_body_route(&reads);
+        let mut dispatch = std::pin::pin!(router.dispatch(
+            counting_body_request(),
+            context(),
+            CancellationToken::new(),
+        ));
+        let pending = futures::poll!(dispatch.as_mut()).is_pending();
+        assert_eq!(reads.get(), 0, "the handler read the delegated body inline");
+        assert!(
+            pending,
+            "the forwarded body settled inside the handler's first read"
+        );
+        assert!(dispatch.await.unwrap().is_some());
+        assert_eq!(reads.get(), 1);
+    }
+
+    #[tokio::test]
+    async fn forwarded_body_reads_yield_once_like_the_deferred_body() {
+        let reads = Rc::new(Cell::new(0));
+        let router = counting_body_route(&reads);
+        let mut dispatch = std::pin::pin!(router.dispatch(
+            counting_body_request(),
+            context(),
+            CancellationToken::new(),
+        ));
+        let mut pending = 0;
+        let response = loop {
+            match futures::poll!(dispatch.as_mut()) {
+                Poll::Pending => {
+                    assert_eq!(reads.get(), 0, "the handler read the body inline");
+                    pending += 1;
                 }
-            };
-            assert!(response.unwrap().is_some());
-            assert_eq!(reads.get(), before + 1);
-            yields.push(pending);
-        }
-        assert_eq!(yields, [1, 1]);
+                Poll::Ready(response) => break response,
+            }
+        };
+        assert!(response.unwrap().is_some());
+        assert_eq!(reads.get(), 1);
+        assert_eq!(pending, 1);
     }
 
     #[derive(Debug, PartialEq)]

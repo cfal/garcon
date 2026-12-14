@@ -410,8 +410,7 @@ mod tests {
 
     use super::*;
     use crate::{
-        http_route_types::ForwardedDispatch, json_route::deserialize_request,
-        listener::RequestBody, route_request::ForwardedCall,
+        json_route::deserialize_request, listener::RequestBody, route_request::ForwardedCall,
     };
 
     fn route_errors() -> [fn() -> Box<dyn Error>; 5] {
@@ -460,14 +459,14 @@ mod tests {
                         .map_err(|error| error.to_string());
                 direct.push(reply);
             }
-            let ForwardedDispatch::Shared(reply) = shared.handle_forwarded(
+            let Some(reply) = shared.handle_forwarded(
                 ForwardedCall {
                     path: "/api/v1/synthetic".into(),
                     query: Vec::new(),
                     body: garcon_js::json::Opaque::default(),
                     signal: CancellationToken::new(),
                 },
-                HttpRouteContext::delegated("executor-fixture".into(), peer, || Ok(())),
+                HttpRouteContext::delegated("executor-fixture".into(), || Ok(())),
             ) else {
                 panic!("a shared route answers forwarded calls itself");
             };
