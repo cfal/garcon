@@ -423,3 +423,53 @@ fn failed_title_write_is_reported_once() {
         );
     });
 }
+
+const MISSING_SESSION: &str = r#"{"success":false,"error":"Session not found","errorCode":"SESSION_NOT_FOUND","retryable":false}"#;
+
+async fn missing_session_rename(f: &Fixture) -> (StatusCode, http::HeaderMap, Bytes) {
+    f.exchange(
+        RequestBody::buffered(
+            Bytes::from(json!({"chatId":"not-a-registry-id","title":"Valid"}).to_string()),
+            Default::default(),
+        ),
+        WorkspaceWriteFence::default(),
+    )
+    .await
+}
+
+#[tokio::test]
+async fn a_missing_session_keeps_its_reply_bytes_status_and_headers() {
+    LocalSet::new()
+        .run_until(async {
+            let f = Fixture::new().await;
+            let (status, headers, body) = missing_session_rename(&f).await;
+            let body = String::from_utf8(body.to_vec()).unwrap();
+            assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
+            assert_eq!(headers.len(), 1, "{headers:?}");
+            assert_eq!(
+                headers[http::header::CONTENT_TYPE],
+                "application/json;charset=utf-8"
+            );
+            assert_eq!(body, MISSING_SESSION);
+            assert!(!f.settings_path().exists());
+        })
+        .await;
+}
+
+#[test]
+fn a_missing_session_is_never_reported_as_unhandled() {
+    if let Some(stderr) = panic_child::stderr_of(
+        "routes::session_name::tests::a_missing_session_is_never_reported_as_unhandled",
+    ) {
+        assert_eq!(
+            stderr.matches("Unhandled route error").count(),
+            0,
+            "{stderr}"
+        );
+        return;
+    }
+    panic_child::run_local(async {
+        let f = Fixture::new().await;
+        missing_session_rename(&f).await;
+    });
+}
