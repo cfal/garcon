@@ -38,12 +38,13 @@ pub fn create_chat_steer_routes(
     queries: Rc<dyn ChatExecutionQueries>,
 ) -> RouteMap<Route> {
     let inline = commands.clone();
-    let steer = Route::new(Default::default(), move |request, _, _| {
+    let steer = Route::shared(Default::default(), move |mut request, _| {
         let registry = registry.clone();
         let commands = inline.clone();
         async move {
-            let input: SteerCommandRequest =
-                read_json_request(request, ErrorCode::VALIDATION_FAILED.as_str()).await?;
+            let input: SteerCommandRequest = request
+                .read_json_request(ErrorCode::VALIDATION_FAILED.as_str())
+                .await?;
             let chat_id = input.chat_id.clone();
             let response = match commands.submit(input).await {
                 Ok(response) => response,
