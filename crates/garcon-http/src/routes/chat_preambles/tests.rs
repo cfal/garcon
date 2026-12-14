@@ -1,6 +1,5 @@
 use std::time::Duration;
 
-use garcon_base::http_error::json_error;
 use garcon_contract::chat_preamble_selection_contracts::{
     PreambleSelectionCommittedState, PreambleSelectionPartialErrorBody,
 };
@@ -16,6 +15,7 @@ use crate::{
     file_response::buffered_body,
     http_route_types::RouteResponse,
     listener::{Listener, RequestBody},
+    route_error::json_error,
 };
 
 use super::*;

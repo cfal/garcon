@@ -7,7 +7,7 @@ use std::time::Duration;
 use bytes::Bytes;
 use garcon_base::event_loop_stalls::{ActivityTracker, EventLoopStallOptions};
 use garcon_base::http_body::{MalformedJsonError, get_token_from_request};
-use garcon_base::http_error::json_error;
+use garcon_contract::http_error::HttpErrorResponse;
 use garcon_contract::server_runtime::CLI_SERVER_INSTANCE_HEADER;
 use garcon_execution::execution_errors::server_shutting_down_error;
 use garcon_http::compose_routes;
@@ -39,14 +39,17 @@ impl AuthenticateHttpRequest for FixtureAuth {
                 Ok(ServerPrincipal::Local)
             } else {
                 Err(Box::new(
-                    json_error(
-                        "Invalid token",
+                    json_response(
                         StatusCode::UNAUTHORIZED,
-                        Some("AUTH_SESSION_INVALID"),
-                        None,
-                        None,
+                        &HttpErrorResponse::for_status(
+                            "Invalid token",
+                            StatusCode::UNAUTHORIZED.as_u16(),
+                            Some("AUTH_SESSION_INVALID"),
+                            None,
+                            None,
+                        ),
                     )
-                    .map(Some),
+                    .unwrap(),
                 ))
             }
         })

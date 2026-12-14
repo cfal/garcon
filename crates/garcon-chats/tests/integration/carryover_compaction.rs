@@ -9,9 +9,7 @@ use std::{
 };
 
 use async_trait::async_trait;
-use garcon_base::{
-    errors::ErrorInput, http_error::json_error_from_unknown, keyed_lock::LockAborted,
-};
+use garcon_base::keyed_lock::LockAborted;
 use garcon_chats::{
     carryover::{
         compaction::{
@@ -373,13 +371,11 @@ async fn tlv5_compaction_failure_keeps_provider_prompt_and_cause_out_of_http_and
                 })
                 .await
                 .unwrap_err();
-            let reply =
-                json_error_from_unknown(ErrorInput::Error(error.as_ref()), None, None, None);
-            assert_eq!(reply.status().as_u16(), 502);
-            let body: Value = json::from_slice(reply.body()).unwrap();
-            assert_eq!(body["errorCode"], "CARRYOVER_COMPACTION_FAILED");
-            assert_eq!(body["retryable"], true);
-            assert!(!body.to_string().contains("synthetic-private-compaction"));
+            let domain = as_domain_error(error.as_ref()).unwrap();
+            assert_eq!(domain.status, 502);
+            assert_eq!(domain.code.as_str(), "CARRYOVER_COMPACTION_FAILED");
+            assert!(domain.retryable);
+            assert!(!domain.message.contains("synthetic-private-compaction"));
             assert!(
                 error.source().is_none(),
                 "the public error must not carry tainted sources"

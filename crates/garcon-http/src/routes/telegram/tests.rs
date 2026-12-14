@@ -495,7 +495,9 @@ fn refused(error: &str, code: &str) -> Value {
 
 #[test]
 fn the_test_reply_picks_its_status_from_the_cause_and_follows_the_policy() {
-    use garcon_base::{errors::ErrorInput, http_error::json_error_from_unknown};
+    use garcon_base::errors::ErrorInput;
+
+    use crate::route_error::json_error_from_unknown;
 
     type Case = (fn() -> std::io::Error, StatusCode);
     let cases: [Case; 4] = [
@@ -538,9 +540,9 @@ fn the_test_reply_picks_its_status_from_the_cause_and_follows_the_policy() {
 
 #[tokio::test]
 async fn a_corrupt_stored_file_is_reported_and_any_other_failure_takes_the_400_hint() {
-    use garcon_base::{
-        errors::ErrorInput, http_error::json_error_from_unknown, json_file_store::JsonFileStore,
-    };
+    use garcon_base::{errors::ErrorInput, json_file_store::JsonFileStore};
+
+    use crate::route_error::json_error_from_unknown;
 
     let root = tempfile::tempdir().unwrap();
     let file = root.path().join("telegram.json");

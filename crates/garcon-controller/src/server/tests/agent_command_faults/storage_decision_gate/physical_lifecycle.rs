@@ -2,14 +2,15 @@ pub(super) mod collector;
 mod idle_delete;
 
 use garcon_base::{
-    errors::ErrorInput,
-    http_error::json_error_from_unknown,
     panic_containment::test_fault,
     workspace_lease::{AcquireWorkspaceLeaseError, WorkspaceLeaseOptions, acquire_workspace_lease},
 };
 use garcon_chats::store::ChatRegistry;
 use garcon_contract::chat_activity::ChatRunOutcome;
 use garcon_http::server_event_wiring::ServerEventWiring;
+use garcon_interface::{
+    domain_error::as_domain_error, errors::executor_disconnect::as_agent_call_error,
+};
 use garcon_ledger::{
     errors::{LedgerError, safe_fence_diagnostic},
     fault_points,
@@ -454,12 +455,8 @@ async fn pin_close_failure_keeps_generic_and_row_error_responses_distinct() {
                 safe_fence_diagnostic(erased.as_ref()).cause_code,
                 "SQLITE_BUSY"
             );
-            let response =
-                json_error_from_unknown(ErrorInput::Error(erased.as_ref()), None, None, None);
-            let body: Value = garcon_js::json::from_slice(response.body()).unwrap();
-            assert_eq!(response.status().as_u16(), 500);
-            assert_eq!(body["errorCode"], "INTERNAL_ERROR");
-            assert_eq!(body["error"], "Internal server error");
+            assert!(as_agent_call_error(erased.as_ref()).is_none());
+            assert!(as_domain_error(erased.as_ref()).is_none());
 
             let (status, body) = gate
                 .client

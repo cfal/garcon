@@ -3,7 +3,6 @@ use std::error::Error;
 use bytes::{Buf, Bytes};
 use garcon_base::{
     http_body::{JsonBodyError, parse_json_body},
-    http_error::json_error,
     log::{Logger, create_logger},
 };
 use garcon_contract::strict_json;
@@ -16,7 +15,7 @@ use serde::{Serialize, de::DeserializeOwned};
 use serde_json::Value;
 
 use super::http_route_types::{RouteResponse, WorkspaceWriteFence};
-use super::route_error::internal_server_error;
+use super::route_error::{internal_server_error, json_error};
 const DEEP_REQUEST_DEPTH: usize = 128;
 const DEEP_REQUEST_STACK_BYTES: usize = 16 * 1024 * 1024;
 

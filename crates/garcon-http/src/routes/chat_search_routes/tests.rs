@@ -319,7 +319,7 @@ fn a_settings_refusal_answers_its_envelope_and_every_other_rebuild_failure_is_re
     })
     .unwrap();
     assert_eq!(response.status(), StatusCode::INTERNAL_SERVER_ERROR);
-    let hand_built = garcon_base::http_error::json_error(
+    let hand_built = crate::route_error::json_error(
         "Synthetic settings refusal",
         StatusCode::INTERNAL_SERVER_ERROR,
         Some("SYNTHETIC_SETTING"),

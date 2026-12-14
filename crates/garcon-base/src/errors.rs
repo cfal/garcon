@@ -49,7 +49,7 @@ pub enum ErrorInput<'a> {
 }
 
 impl<'a> ErrorInput<'a> {
-    pub(crate) fn as_error(self) -> Option<&'a (dyn Error + 'static)> {
+    pub fn as_error(self) -> Option<&'a (dyn Error + 'static)> {
         match self {
             Self::Error(error) => Some(error),
             Self::Diagnostic(error) => Some(error),

@@ -788,7 +788,7 @@ pub(crate) mod tests {
         let RouteBody::Buffered(Some(body)) = body else {
             panic!("expected a buffered refusal");
         };
-        let refusal = garcon_base::http_error::json_error(
+        let refusal = crate::route_error::json_error(
             MalformedJsonError::LoneSurrogate.message(),
             StatusCode::BAD_REQUEST,
             None,

@@ -5,10 +5,7 @@ use std::{
 };
 
 use async_trait::async_trait;
-use garcon_base::{
-    errors::{ErrorInput, abort_error_with_message, share_error},
-    http_error::json_error_from_unknown,
-};
+use garcon_base::errors::{abort_error_with_message, share_error};
 use garcon_contract::{
     agent_cli_update::AgentCliUpdateStatus,
     error_codes::ErrorCode,
@@ -28,6 +25,7 @@ use garcon_interface::{
     domain_error::{DomainError, as_domain_error},
     errors::{
         AgentCallError, AgentDeliveryOutcome, AgentIntegrationError, AgentIntegrationErrorCode,
+        executor_disconnect::as_agent_call_error,
     },
     usage_history::{AgentUsageHistory, AgentUsageReadRequest},
 };
@@ -584,7 +582,7 @@ impl CliUpdateExecutors for StartRefusals {
 }
 
 #[tokio::test(start_paused = true)]
-async fn rejects_unknown_agents_and_reports_refusals_with_their_http_status() {
+async fn rejects_unknown_agents_and_reports_refusals_as_typed_errors() {
     LocalSet::new()
         .run_until(async {
             let service = AgentCliUpdateService {
@@ -594,16 +592,26 @@ async fn rejects_unknown_agents_and_reports_refusals_with_their_http_status() {
             for (agent, status, code) in [
                 ("missing", 400, "UNSUPPORTED_AGENT"),
                 ("shell", 422, "OPERATION_UNSUPPORTED"),
-                ("claude", 422, "OPERATION_UNSUPPORTED"),
-                ("codex", 501, "OPERATION_UNSUPPORTED"),
             ] {
                 let error = service.start("local", agent).await.unwrap_err();
-                let response =
-                    json_error_from_unknown(ErrorInput::Error(error.as_ref()), None, None, None);
-                assert_eq!(response.status().as_u16(), status, "{agent}");
-                let body: serde_json::Value = garcon_js::json::from_slice(response.body()).unwrap();
-                assert_eq!(body["errorCode"], code, "{agent}");
+                let domain = as_domain_error(error.as_ref()).unwrap();
+                assert_eq!(domain.status, status, "{agent}");
+                assert_eq!(domain.code.as_str(), code, "{agent}");
             }
+            let error = service.start("local", "claude").await.unwrap_err();
+            assert_eq!(
+                error
+                    .downcast_ref::<AgentIntegrationError>()
+                    .unwrap()
+                    .code
+                    .as_str(),
+                "OPERATION_UNSUPPORTED"
+            );
+            let error = service.start("local", "codex").await.unwrap_err();
+            assert_eq!(
+                as_agent_call_error(error.as_ref()).unwrap().code.as_str(),
+                "OPERATION_UNSUPPORTED"
+            );
         })
         .await;
 }

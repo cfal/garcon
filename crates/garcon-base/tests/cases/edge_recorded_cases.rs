@@ -1,31 +1,13 @@
-use std::error::Error;
-
 use bytes::Bytes;
 use garcon_base::errors::{ErrorInput, NamedError};
-use garcon_base::{errors, http_body, http_error};
+use garcon_base::{errors, http_body};
 use garcon_cases::{CaseError, markers, replay, round_tripped, text, unknown};
-use garcon_contract::error_codes::is_error_code;
-use garcon_interface::{
-    domain_error::DomainError,
-    errors::{
-        AgentCallError, AgentDeliveryOutcome, AgentIntegrationError,
-        is_agent_integration_error_code,
-    },
-};
-use http::{Request, Response, StatusCode, header};
+use http::{Request, header};
 use http_body_util::Full;
 use serde_json::{Value, json};
 
 fn required_text<'a>(function: &str, value: Option<&'a Value>) -> Result<&'a str, CaseError> {
     text(function, value)?.ok_or_else(|| CaseError::unhandled(function))
-}
-
-fn status(function: &str, value: Option<&Value>) -> Result<StatusCode, CaseError> {
-    value
-        .and_then(Value::as_u64)
-        .and_then(|status| u16::try_from(status).ok())
-        .and_then(|status| StatusCode::from_u16(status).ok())
-        .ok_or_else(|| CaseError::unhandled(function))
 }
 
 fn duplicate_header_values(
@@ -78,85 +60,6 @@ fn errors_cases_match() {
     );
     assert_eq!(stats.passed, stats.total);
     assert_eq!(stats.with_wildcards, 0);
-}
-
-fn http_response(function: &str, response: Response<Bytes>) -> Result<Value, CaseError> {
-    let field = |key| {
-        response
-            .headers()
-            .get(key)
-            .and_then(|value| value.to_str().ok())
-    };
-    let text = std::str::from_utf8(response.body()).map_err(|_| CaseError::unhandled(function))?;
-    Ok(json!({
-        "status": response.status().as_u16(),
-        "contentType": field(header::CONTENT_TYPE),
-        "cacheControl": field(header::CACHE_CONTROL),
-        "body": text,
-    }))
-}
-
-fn dispatch_unknown_http_error(function: &str, args: &[Value]) -> Result<Value, CaseError> {
-    let spec = unknown(function, args.first())?;
-    let kind = required_text(function, spec.get("kind"))?;
-    let status = args
-        .get(1)
-        .map(|arg| status(function, Some(arg)))
-        .transpose()?;
-    let error: Box<dyn Error> = match kind {
-        "unknown" => {
-            let response = http_error::json_error_from_unknown(
-                ErrorInput::Json(&spec["value"]),
-                status,
-                None,
-                None,
-            );
-            return http_response(function, response);
-        }
-        "call" | "integration" => {
-            let code = is_agent_integration_error_code(&spec["code"])
-                .ok_or_else(|| CaseError::unhandled(function))?;
-            let message = required_text(function, spec.get("message"))?;
-            if kind == "call" {
-                let outcome = match spec["outcome"].as_str() {
-                    Some("not-dispatched") => AgentDeliveryOutcome::NotDispatched,
-                    Some("rejected") => AgentDeliveryOutcome::Rejected,
-                    Some("unknown") => AgentDeliveryOutcome::Unknown,
-                    _ => return Err(CaseError::unhandled(function)),
-                };
-                Box::new(AgentCallError::with_code(outcome, message, code))
-            } else {
-                let retryable = spec["retryable"]
-                    .as_bool()
-                    .ok_or_else(|| CaseError::unhandled(function))?;
-                Box::new(AgentIntegrationError::new(code, message, retryable, None))
-            }
-        }
-        "domain" => {
-            let code =
-                is_error_code(&spec["code"]).ok_or_else(|| CaseError::unhandled(function))?;
-            let status = spec["status"]
-                .as_u64()
-                .and_then(|value| u16::try_from(value).ok())
-                .ok_or_else(|| CaseError::unhandled(function))?;
-            let retryable = spec["retryable"]
-                .as_bool()
-                .ok_or_else(|| CaseError::unhandled(function))?;
-            Box::new(DomainError::new(
-                code,
-                required_text(function, spec.get("message"))?,
-                status,
-                retryable,
-            ))
-        }
-        "error" => Box::new(std::io::Error::other(
-            required_text(function, spec.get("message"))?.to_owned(),
-        )),
-        _ => return Err(CaseError::unhandled(function)),
-    };
-    let response =
-        http_error::json_error_from_unknown(ErrorInput::Error(error.as_ref()), status, None, None);
-    http_response(function, response)
 }
 
 #[test]
@@ -232,21 +135,10 @@ fn edge_parity_cases_match() {
                     .map_err(|error| CaseError::new("Error", error.to_string()))?;
                 Ok(json!(http_body::get_token_from_request(&request)))
             }
-            "jsonErrorFixture" => {
-                let response = http_error::json_error(
-                    required_text(function, args.first())?,
-                    status(function, args.get(1))?,
-                    text(function, args.get(2))?,
-                    args.get(3).and_then(Value::as_bool),
-                    text(function, args.get(4))?.map(str::to_owned),
-                );
-                http_response(function, response)
-            }
-            "unknownHttpErrorFixture" => dispatch_unknown_http_error(function, args),
             _ => Err(CaseError::unhandled(function)),
         },
     );
-    assert_eq!(stats.total, 36);
+    assert_eq!(stats.total, 23);
     assert_eq!(stats.passed, stats.total);
     assert_eq!(stats.with_wildcards, 0);
 }
