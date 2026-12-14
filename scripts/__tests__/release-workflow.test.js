@@ -34,6 +34,17 @@ test('release assembly depends on same-run server and native gates, with distinc
   expect(download.with['run-id']).toBeUndefined();
 });
 
+test('Node 24 is pinned only for the release checks that run Vitest', () => {
+  const { web } = workflow('build-exe').jobs;
+  const setup = web.steps.find(step => step.uses?.startsWith('actions/setup-node@'));
+  const vitest = web.steps.find(step => step.run === 'bun run --cwd web test');
+  expect(setup.with['node-version']).toBe(24);
+  expect(setup.if).toBe("startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'");
+  expect(vitest.if).toBe(setup.if);
+  expect(web.steps.indexOf(setup)).toBeLessThan(web.steps.indexOf(vitest));
+  expect(web.steps.find(step => step.run === 'bun run build').if).toBeUndefined();
+});
+
 test('the release job smokes and uploads exactly the Linux Rust release inputs', () => {
   const { web, 'build-exe': build } = workflow('build-exe').jobs;
   expect(web.steps.filter(step => step.run === 'bun run build')).toHaveLength(1);
@@ -130,7 +141,7 @@ test('canary publication runs only on the schedule or a publish dispatch, behind
     type: 'choice', options: ['none', 'dry-run', 'publish'], default: 'none',
   });
   expect(build.concurrency).toEqual({
-    group: "build-exe-${{ github.ref }}${{ (github.event_name == 'schedule' || inputs.canary == 'publish') && '-canary' || '' }}",
+    group: "build-exe-${{ github.ref }}-${{ (github.event_name == 'schedule' || inputs.canary == 'publish') && 'canary' || github.event_name }}",
     'cancel-in-progress': '${{ github.event_name == \'pull_request\' }}',
   });
   expect(gate.needs).toBeUndefined();
@@ -199,6 +210,7 @@ test('only canonical main pushes publish main-build after archive and distributi
   expect(publish.needs).toEqual(['canary-gate', 'canary-verify', 'rust-dist']);
   expect(publish.permissions).toEqual({ contents: 'write' });
   expect(publish.env).toEqual({ PUBLISH_MODE: 'publish-main' });
+  expect(publish.concurrency).toEqual({ group: 'garcon-main-build-publish', 'cancel-in-progress': false });
   expect(publish.steps).toEqual(jobs.canary.steps);
 });
 

@@ -7,7 +7,7 @@ die() {
 }
 
 download() {
-  curl -qfsSL --proto '=https' --proto-redir '=https' --retry 3 "$1" > "$2" ||
+  curl -q -fsSL --proto '=https' --proto-redir '=https' --retry 3 "$1" > "$2" ||
     die "Could not download $1"
 }
 
@@ -57,8 +57,9 @@ install_garcon() {
   else
     pattern='garcon-linux_x86_64-[0-9a-f]{8}'
   fi
-  matches=$(LC_ALL=C grep -E "^[0-9a-f]{64}  $pattern-$libc[.]tar[.]gz$" "$stage/SHA256SUMS") ||
+  matches=$(LC_ALL=C grep -E "^[0-9a-f]{64}  $pattern-${libc}[.]tar[.]gz$" "$stage/SHA256SUMS") ||
     die "No Linux x86-64 $libc bundle available for $channel."
+  # shellcheck disable=SC2086 # Splits the validated fields to reject multiple matches.
   set -- $matches
   [ "$#" -eq 2 ] || die "Ambiguous $channel checksums for $libc."
   digest=$1
@@ -94,7 +95,7 @@ install_garcon() {
   echo "Installed ${archive%.tar.gz} ($channel)"
   case ":${PATH}:" in
     *:"$bin":*) ;;
-    *) echo 'export PATH="$HOME/.local/bin:$PATH"' ;;
+    *) echo "export PATH=\"\$HOME/.local/bin:\$PATH\"" ;;
   esac
   echo 'garcon-controller --project-base-dir ~/repos'
 }

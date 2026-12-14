@@ -35,7 +35,7 @@ Requirements: Git (2.29 or newer for Workbench Push), a modern browser, and at l
 Install the latest stable bundle and start the controller. Replace `~/repos` with your projects folder.
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/cfal/garcon/main/install.sh | sh
+curl -q -fsSL https://raw.githubusercontent.com/cfal/garcon/main/install.sh | sh
 export PATH="$HOME/.local/bin:$PATH"
 garcon-controller --project-base-dir ~/repos
 ```
@@ -44,9 +44,9 @@ To try a rolling build, choose one of these commands.
 
 ```sh
 # Daily canary
-curl -fsSL https://raw.githubusercontent.com/cfal/garcon/main/install.sh | sh -s -- canary
+curl -q -fsSL https://raw.githubusercontent.com/cfal/garcon/main/install.sh | sh -s -- canary
 # Latest main push that passed the Linux build and distribution checks
-curl -fsSL https://raw.githubusercontent.com/cfal/garcon/main/install.sh | sh -s -- main
+curl -q -fsSL https://raw.githubusercontent.com/cfal/garcon/main/install.sh | sh -s -- main
 ```
 
 The [installer](install.sh) uses `curl`, `tar`, and `sha256sum`. It defaults to glibc and detects musl via `ldd`. To override detection, pass the libc after the channel, for example `sh -s -- stable musl`. Rerun to update or switch channels, then restart Garcon. The installer leaves running processes, shell profiles and `~/.garcon` untouched. See [installation details](docs/releases.md#linux-installer).

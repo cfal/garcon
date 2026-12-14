@@ -181,6 +181,20 @@ test('main builds advance independently, preserve canary drafts and ignore dupli
   expect(world.mutations).toEqual([]);
 });
 
+test.each([
+  ['workflow_dispatch', 'refs/heads/main', 'cfal/garcon', 'requires a push to main'],
+  ['schedule', 'refs/heads/main', 'cfal/garcon', 'requires a push to main'],
+  ['push', 'refs/heads/topic', 'cfal/garcon', 'requires a push to main'],
+  ['push', 'refs/heads/main', 'fork/garcon', 'Expected the canonical repository'],
+])('publish-main rejects %s on %s in %s before opening artifacts', (event, ref, repo, error) => {
+  const result = Bun.spawnSync([process.execPath, join(import.meta.dir, '../release-canary.js'), 'publish-main', 'absent'], {
+    env: { GITHUB_REPOSITORY: repo, GITHUB_EVENT_NAME: event, GITHUB_REF: ref,
+      GITHUB_SHA: NEW, GITHUB_RUN_ID: '123', GH_TOKEN: 'unused' },
+  });
+  expect(result.exitCode).not.toBe(0);
+  expect(result.stderr.toString()).toContain(error);
+});
+
 test('replacement uploads to a fresh draft and leaves no published canary only from deletion to publication', async () => {
   const { world, github } = fakeGitHub({ releases: [completeRelease(1, OLD)], tag: OLD });
   const before = world.view();

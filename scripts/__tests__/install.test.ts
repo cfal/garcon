@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, test } from 'bun:test';
-import { mkdir, mkdtemp, readFile, readdir, readlink, realpath, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, readdir, readlink, realpath, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { canaryArchive } from '../canary-assets.js';
@@ -17,7 +17,9 @@ beforeEach(async () => {
   await mkdir(bin, { recursive: true });
   await writeFile(join(home, 'curl'), `#!/bin/sh
 set -eu
-for url do :; done
+test "$1" = -q
+test "$3 $4 $5 $6 $7 $8" = '--proto =https --proto-redir =https --retry 3'
+url=$9
 echo "$url" >> requests
 cat "$HOME/releases/\${url#https://github.com/cfal/garcon/releases/}"
 `, { mode: 0o755 });
@@ -50,10 +52,12 @@ async function bundle(channel: string, libc: string) {
   await mkdir(join(root, 'bin/garcon-cli-only'), { recursive: true });
   await mkdir(join(root, 'web/build'), { recursive: true });
   await writeFile(join(root, 'web/build/index.html'), channel);
-  for (const name of [...rustBundleBinaries, 'garcon-cli-only/garcon-cli']) {
-    await writeFile(join(root, 'bin', name), archive, { mode: 0o755 });
+  const binaries = [...rustBundleBinaries, 'garcon-cli-only/garcon-cli'].map(name => `bin/${name}`);
+  for (const name of binaries) {
+    await writeFile(join(root, name), archive, { mode: 0o755 });
   }
-  const tar = Bun.spawnSync(['tar', '-czf', path, '-C', source, folder]);
+  const files = stable ? [folder] : [...binaries, 'web/build/index.html'];
+  const tar = Bun.spawnSync(['tar', '-czf', path, '-C', source, ...files]);
   expect(tar.exitCode).toBe(0);
   const sum = `${await sha256File(path)}  ${archive}\n`;
   await writeFile(manifest, sum.replace('garcon-', 'garcon-executor-') + sum);
@@ -63,6 +67,7 @@ async function bundle(channel: string, libc: string) {
 const linux = test.skipIf(process.platform !== 'linux' || process.arch !== 'x64');
 
 linux('installs stable by default and switches the full bundle together across channels', async () => {
+  const retained = new Map<string, string>();
   for (const channel of ['stable', 'canary', 'main']) {
     const { archive } = await bundle(channel, 'glibc');
     const args = channel === 'stable' ? [] : [channel];
@@ -76,8 +81,15 @@ linux('installs stable by default and switches the full bundle together across c
     }
     expect(await readFile(join(current, 'web/build/index.html'), 'utf8')).toBe(channel);
     const target = await readlink(current);
+    retained.set(target, channel);
+    const requests = join(home, 'requests');
+    const previous = await readFile(requests, 'utf8');
     expect(install(args).exitCode).toBe(0);
     expect(await readlink(current)).toBe(target);
+    expect((await readFile(requests, 'utf8')).slice(previous.length)).toMatch(/^https:\/\/[^\n]+\/SHA256SUMS\n$/);
+  }
+  for (const [target, channel] of retained) {
+    expect(await readFile(join(target, 'web/build/index.html'), 'utf8')).toBe(channel);
   }
 });
 
@@ -115,6 +127,8 @@ linux('rejects the old stable format and incomplete cached bundles', async () =>
   expect(install(['main']).exitCode).toBe(0);
   await rm(join(old, 'web/build/index.html'));
   expect(install().stderr.toString()).toContain('Missing web app');
+  await rm(join(old, 'bin/garcon-cli-only/garcon-cli'));
+  expect(install().stderr.toString()).toContain('Missing executable bin/garcon-cli-only/garcon-cli');
   expect(await readFile(join(current, 'web/build/index.html'), 'utf8')).toBe('main');
 });
 
@@ -128,5 +142,26 @@ linux('refuses to overwrite commands outside the installation', async () => {
   await writeFile(join(bin, 'garcon-cli'), 'existing');
   expect(install().stderr.toString()).toContain('garcon-cli');
   expect(await readFile(join(bin, 'garcon-cli'), 'utf8')).toBe('existing');
+  await symlink('elsewhere', join(bin, 'garcon-controller'));
+  expect(install().stderr.toString()).toContain('garcon-controller');
+  expect(await readlink(join(bin, 'garcon-controller'))).toBe('elsewhere');
+  expect(await Bun.file(join(home, 'requests')).exists()).toBe(false);
+});
+
+linux('preserves unmanaged paths at the activation point', async () => {
+  const root = join(home, '.local/share/garcon');
+  const current = join(root, 'current');
+  await mkdir(root, { recursive: true });
+  await symlink('elsewhere', current);
+  expect(install().stderr.toString()).toContain(current);
+  expect(await readlink(current)).toBe('elsewhere');
+  await rm(current);
+  await writeFile(current, 'existing');
+  expect(install().stderr.toString()).toContain(current);
+  expect(await readFile(current, 'utf8')).toBe('existing');
+  await rm(current);
+  await mkdir(current);
+  expect(install().stderr.toString()).toContain(current);
+  expect(await readdir(current)).toEqual([]);
   expect(await Bun.file(join(home, 'requests')).exists()).toBe(false);
 });

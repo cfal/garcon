@@ -145,7 +145,7 @@ supports Linux x86-64 and needs a POSIX shell, curl, tar with gzip support,
 sha256sum and standard Linux utilities. No GitHub login is required.
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/cfal/garcon/main/install.sh -o install.sh
+curl -q -fsSL https://raw.githubusercontent.com/cfal/garcon/main/install.sh -o install.sh
 sh install.sh                 # Latest stable release
 sh install.sh canary          # Daily prerelease
 sh install.sh main            # Latest tested main build

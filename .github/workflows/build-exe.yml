@@ -28,8 +28,8 @@ permissions:
   contents: read
 
 concurrency:
-  # Publishing runs queue apart from pushes, which would otherwise replace a pending scheduled run.
-  group: build-exe-${{ github.ref }}${{ (github.event_name == 'schedule' || inputs.canary == 'publish') && '-canary' || '' }}
+  # Manual checks must not replace a pending main push or canary publication.
+  group: build-exe-${{ github.ref }}-${{ (github.event_name == 'schedule' || inputs.canary == 'publish') && 'canary' || github.event_name }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
@@ -107,6 +107,12 @@ jobs:
           for cli in claude codex opencode pi; do
             test -x "integration-tests/node_modules/.bin/${cli}"
           done
+
+      - name: Set up Node for release validation with Vitest
+        if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 24
 
       - name: Compile Paraglide messages for release validation
         if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
@@ -362,6 +368,9 @@ jobs:
     timeout-minutes: 10
     permissions:
       contents: write
+    concurrency:
+      group: garcon-main-build-publish
+      cancel-in-progress: false
     env:
       PUBLISH_MODE: publish-main
     steps: *publish-rolling
