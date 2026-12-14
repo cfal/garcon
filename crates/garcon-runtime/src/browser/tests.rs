@@ -1185,6 +1185,41 @@ async fn static_overflow_restarts_at_lower_quality_then_smaller_dimensions() {
     }).await;
 }
 
+async fn start_preview(
+    runtime: &BrowserRuntime,
+    tab: &super::tab::Tab,
+    reader: &mut tokio::io::DuplexStream,
+    writer: &mut tokio::io::DuplexStream,
+) -> Rc<RecordingSink> {
+    let sink = Rc::new(RecordingSink::default());
+    let watch = runtime.watch(
+        BrowserWatchRequest {
+            target: target(&tab.snapshot()),
+            watching: true,
+        },
+        sink.clone(),
+    );
+    let start = async {
+        let request = read_message(reader).await;
+        assert_eq!(request["method"], "Page.startScreencast");
+        reply(writer, json!({"id": request["id"], "result": {}})).await;
+    };
+    let (watched, ()) = tokio::join!(watch, start);
+    watched.unwrap();
+    sink
+}
+
+fn resize_request(tab: &super::tab::Tab) -> garcon_contract::browser::BrowserResizeRequest {
+    garcon_contract::browser::BrowserResizeRequest {
+        target: target(&tab.snapshot()),
+        viewport: garcon_contract::browser::BrowserViewport {
+            width: 800,
+            height: 600,
+            device_scale_factor: 1.0,
+        },
+    }
+}
+
 #[tokio::test(start_paused = true)]
 async fn identical_resize_retries_restore_frames_after_failed_screencast_stop() {
     LocalSet::new()
@@ -1192,24 +1227,8 @@ async fn identical_resize_retries_restore_frames_after_failed_screencast_stop() 
             let runtime = BrowserRuntime::new(BrowserRuntimeOptions::new("resize-retry"));
             let (connection, mut reader, mut writer) = testing::connected();
             let tab = super::runtime::testing::install_browser(&runtime, connection, "target", "session");
-            let sink = Rc::new(RecordingSink::default());
-            let watch = runtime.watch(
-                BrowserWatchRequest { target: target(&tab.snapshot()), watching: true },
-                sink.clone(),
-            );
-            let start = async {
-                let request = read_message(&mut reader).await;
-                assert_eq!(request["method"], "Page.startScreencast");
-                reply(&mut writer, json!({"id":request["id"],"result":{}})).await;
-            };
-            let (watched, ()) = tokio::join!(watch, start);
-            watched.unwrap();
-            let resize = || runtime.resize(garcon_contract::browser::BrowserResizeRequest {
-                target: target(&tab.snapshot()),
-                viewport: garcon_contract::browser::BrowserViewport {
-                    width: 800, height: 600, device_scale_factor: 1.0,
-                },
-            });
+            let sink = start_preview(&runtime, &tab, &mut reader, &mut writer).await;
+            let resize = || runtime.resize(resize_request(&tab));
             let fail_stop = async {
                 let metrics = read_message(&mut reader).await;
                 assert_eq!(metrics["method"], "Emulation.setDeviceMetricsOverride");
@@ -1258,24 +1277,8 @@ async fn resize_retries_when_loading_stops_before_renderer_rejects_capture() {
             let runtime = BrowserRuntime::new(BrowserRuntimeOptions::new("resize-swap"));
             let (connection, mut reader, mut writer) = testing::connected();
             let tab = super::runtime::testing::install_browser(&runtime, connection, "target", "session");
-            let sink = Rc::new(RecordingSink::default());
-            let watch = runtime.watch(
-                BrowserWatchRequest { target: target(&tab.snapshot()), watching: true },
-                sink.clone(),
-            );
-            let start = async {
-                let request = read_message(&mut reader).await;
-                assert_eq!(request["method"], "Page.startScreencast");
-                reply(&mut writer, json!({"id":request["id"],"result":{}})).await;
-            };
-            let (watched, ()) = tokio::join!(watch, start);
-            watched.unwrap();
-            let resize = || runtime.resize(garcon_contract::browser::BrowserResizeRequest {
-                target: target(&tab.snapshot()),
-                viewport: garcon_contract::browser::BrowserViewport {
-                    width: 800, height: 600, device_scale_factor: 1.0,
-                },
-            });
+            let sink = start_preview(&runtime, &tab, &mut reader, &mut writer).await;
+            let resize = || runtime.resize(resize_request(&tab));
             let swap = async {
                 for method in ["Emulation.setDeviceMetricsOverride", "Page.stopScreencast"] {
                     let call = read_message(&mut reader).await;

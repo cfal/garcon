@@ -1616,6 +1616,49 @@ impl BrowserRuntime {
         }
     }
 
+    async fn wait_for_user_control(
+        &self,
+        tab: &Tab,
+        connection: &CdpConnection,
+    ) -> ExecutorResult<()> {
+        let wait = async {
+            loop {
+                if let Some(dialog) = tab.snapshot().dialog
+                    && connection.blocks_execution(&tab.session_id, &dialog.dialog_id)
+                    && !connection.answering(&dialog.dialog_id)
+                {
+                    connection
+                        .answer_dialog(
+                            &tab.session_id,
+                            &dialog.dialog_id,
+                            json!({"accept": false}),
+                            true,
+                        )
+                        .await
+                        .map_err(errors::from_cdp)?;
+                    if tab.snapshot().dialog.as_ref() == Some(&dialog) && tab.set_dialog(None) {
+                        self.emit_tab(tab);
+                    }
+                    continue;
+                }
+
+                tokio::select! {
+                    () = connection.execution_changed() => {}
+                    _guard = tab.automation.lock(), if !connection.executing(&tab.session_id) => {
+                        if !connection.executing(&tab.session_id) {
+                            return Ok(());
+                        }
+                    }
+                }
+            }
+        };
+        tokio::time::timeout(Duration::from_secs(5), wait)
+            .await
+            .map_err(|_| errors::action_failed(
+                "Browser work is still running. Try taking control again after it finishes or close the tab.",
+            ))?
+    }
+
     fn can_claim(&self, tab: &Tab, actor: &BrowserActor) -> Result<(), DomainError> {
         tab.can_claim(actor)?;
         if !actor.is_agent() && self.connection(tab)?.executing(&tab.session_id) {
@@ -2050,32 +2093,7 @@ impl ExecutionBrowserService for BrowserRuntime {
             });
             let epoch = tab.control_epoch.get() + 1;
             tab.control_epoch.set(epoch);
-            cancellable(&options,async {
-                tokio::time::timeout(Duration::from_secs(5),async {
-                    loop {
-                        if let Some(dialog) = tab.snapshot().dialog
-                            && connection.blocks_execution(&tab.session_id, &dialog.dialog_id)
-                            && !connection.answering(&dialog.dialog_id)
-                        {
-                            connection.answer_dialog(&tab.session_id, &dialog.dialog_id, json!({"accept":false}),true).await.map_err(errors::from_cdp)?;
-                            if tab.snapshot().dialog.as_ref() == Some(&dialog) && tab.set_dialog(None) {
-                                self.emit_tab(&tab);
-                            }
-                            continue;
-                        }
-                        tokio::select! {
-                            () = connection.execution_changed() => {}
-                            _guard = tab.automation.lock(), if !connection.executing(&tab.session_id) => {
-                                if !connection.executing(&tab.session_id) {
-                                    break;
-                                }
-                            }
-                        }
-                    }
-                    Ok::<_, DomainError>(())
-                }).await.map_err(|_|errors::action_failed("Browser work is still running. Try taking control again after it finishes or close the tab."))??;
-                Ok(())
-            }).await?;
+            cancellable(&options, self.wait_for_user_control(&tab, &connection)).await?;
             if tab.closed.get() || connection.is_closed() || epoch != tab.control_epoch.get() {
                 return Err(errors::tab_not_found(&tab.id).into());
             }
