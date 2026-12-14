@@ -209,6 +209,8 @@ async fn pr_browser_and_trigger_routes_require_browser_ingress_before_validation
                 let (status, body) = call(&routes, method.clone(), path, &[], "{", context).await;
                 assert_eq!(status, StatusCode::FORBIDDEN, "{method} {path}: {body}");
                 assert_eq!(body["error"], "A browser session is required");
+                assert_eq!(body["errorCode"], "VALIDATION_FAILED");
+                assert_eq!(body["retryable"], false);
             }
         }
     }

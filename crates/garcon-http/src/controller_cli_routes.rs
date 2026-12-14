@@ -46,7 +46,7 @@ use crate::{
         ForwardedDispatch, HttpRouteContext, Route, RouteBody, RouteResponse, WorkspaceWriteFence,
     },
     listener::{HttpRequest, HttpResponse, RequestBody},
-    route_error::internal_server_error,
+    route_error::{RouteError, cli_target_changed, internal_server_error},
     route_request::ForwardedCall,
 };
 
@@ -304,12 +304,7 @@ impl ControllerCliRoutes for HttpControllerCliRoutes {
         };
         if publication().is_err() {
             return Some(cli_response(if mutation {
-                route_error(
-                    "CLI target changed after dispatch; inspect the result before retrying",
-                    StatusCode::CONFLICT,
-                    Some(ErrorCode::CLI_OUTCOME_UNKNOWN.as_str()),
-                    None,
-                )
+                cli_target_changed()
             } else {
                 self.route_failure(&scope_denied())
             }));
@@ -333,19 +328,17 @@ type CheckTarget = dyn Fn() -> Result<(), DomainError>;
 
 impl HttpControllerCliRoutes {
     fn route_failure(&self, error: &(dyn Error + 'static)) -> RouteResponse {
-        as_domain_error(error).map_or_else(
-            || unhandled_route_error(&self.logger, error),
-            |error| {
-                garcon_base::http_error::json_error(
-                    error.message.clone(),
-                    garcon_base::http_error::status_code(error.status),
-                    Some(error.code.as_str()),
-                    Some(error.retryable),
-                    None,
-                )
-                .map(Some)
-            },
+        let Some(domain) = as_domain_error(error) else {
+            return unhandled_route_error(&self.logger, error);
+        };
+        RouteError::envelope(
+            garcon_base::http_error::status_code(domain.status),
+            domain.code.as_str(),
+            &domain.message,
+            domain.retryable,
         )
+        .into_response()
+        .unwrap_or_else(|error| unhandled_route_error(&self.logger, error.as_ref()))
     }
 
     fn target_assertion(

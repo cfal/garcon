@@ -1,7 +1,7 @@
 use std::{cell::OnceCell, rc::Rc};
 
-use futures::TryFutureExt;
 pub use crate::inter_agent_message_composition::InterAgentMessageComposition;
+use futures::TryFutureExt;
 use garcon_base::{
     keyed_lock::KeyedLock,
     log::{Logger, create_logger},

@@ -19,10 +19,10 @@ use url::Url;
 
 use crate::{
     compose_routes::RouteMap,
-    http_route::route_error,
     http_route_types::{Route, RouteMetadata, RouteResult},
     json_route::{json_response, read_json_request},
     listener::HttpRequest,
+    route_error::RouteError,
 };
 
 use super::{git, pull_request_reviews_worker::ReviewRequest};
@@ -107,12 +107,13 @@ pub(super) fn review_browser_route(
             let Some(access) =
                 ReviewRequest::browser(context, request.body().cancellation().clone(), mutation)
             else {
-                return Ok(route_error(
-                    "A browser session is required",
+                return RouteError::envelope(
                     StatusCode::FORBIDDEN,
-                    None,
-                    None,
-                ));
+                    ErrorCode::VALIDATION_FAILED.as_str(),
+                    "A browser session is required",
+                    false,
+                )
+                .into_response();
             };
             handler(request, url, access).await
         }

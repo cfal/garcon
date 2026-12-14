@@ -418,6 +418,7 @@ fn a_hint_of_500_hides_the_cause_and_logs_it_once_and_a_hint_of_400_shows_it_wit
 
 const SHUTTING_DOWN_REPLY: &str = r#"{"success":false,"error":"The server is shutting down","errorCode":"SERVER_SHUTTING_DOWN","retryable":true}"#;
 const CONTROLLER_CHANGED_REPLY: &str = r#"{"success":false,"error":"Garcon restarted; start a new CLI invocation","errorCode":"CLI_CONTROLLER_CHANGED","retryable":false}"#;
+const TARGET_CHANGED_REPLY: &str = r#"{"success":false,"error":"CLI target changed after dispatch; inspect the result before retrying","errorCode":"CLI_OUTCOME_UNKNOWN","retryable":false}"#;
 const MALFORMED_JSON_REPLY: &str = r#"{"success":false,"error":"Malformed JSON","errorCode":"VALIDATION_FAILED","retryable":false}"#;
 const LONE_SURROGATE_REPLY: &str = r#"{"success":false,"error":"Request body is not well-formed Unicode.","errorCode":"VALIDATION_FAILED","retryable":false}"#;
 const INTERNAL_ERROR_REPLY: &str = r#"{"success":false,"error":"Internal server error","errorCode":"INTERNAL_ERROR","retryable":true}"#;
@@ -436,7 +437,7 @@ fn named_fixed_replies_keep_their_bytes_status_and_headers() {
         503,
         true,
     );
-    let replies: [(&str, RouteResponse, StatusCode, &str); 11] = [
+    let replies = [
         (
             "shutting down",
             shutting_down(),
@@ -454,6 +455,12 @@ fn named_fixed_replies_keep_their_bytes_status_and_headers() {
             cli_controller_changed(),
             StatusCode::CONFLICT,
             CONTROLLER_CHANGED_REPLY,
+        ),
+        (
+            "target changed after dispatch",
+            cli_target_changed(),
+            StatusCode::CONFLICT,
+            TARGET_CHANGED_REPLY,
         ),
         (
             "malformed JSON",
