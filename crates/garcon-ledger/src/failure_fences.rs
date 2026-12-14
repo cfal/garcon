@@ -83,9 +83,7 @@ impl LedgerFailureFences {
         let entry = available()?;
         match work(entry) {
             Ok(result) => Ok(result),
-            Err(error) if is_domain_error(error.as_ref()) && !is_query_failure(error.as_ref()) => {
-                Err(error)
-            }
+            Err(error) if is_domain_error(error.as_ref()) => Err(error),
             Err(error) => {
                 let failure = SharedLedgerFailure::new(as_error(error));
                 self.read_failures.insert(chat_id.into(), failure.clone());
@@ -212,7 +210,7 @@ fn classify_write_error(
     let read_unsafe =
         is_read_unsafe_failure(error.as_ref()) || rollback.is_some_and(is_read_unsafe_failure);
     let in_transaction = !entry.db.is_autocommit();
-    if is_domain_error(error.as_ref()) && !read_unsafe && rollback.is_none() && !in_transaction {
+    if is_domain_error(error.as_ref()) && !in_transaction {
         return Err(error);
     }
     let read = if read_unsafe || in_transaction {
