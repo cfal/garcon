@@ -14,6 +14,7 @@ use tokio::{
     task::LocalSet,
 };
 use tokio_util::sync::CancellationToken;
+use url::Url;
 
 use crate::{
     file_response::buffered_body,
@@ -428,6 +429,49 @@ async fn rejects_duplicate_unknown_query_fields_invalid_body_bytes_and_over_budg
                     .items
                     .is_empty()
             );
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn reads_a_second_leading_question_mark_as_part_of_the_first_query_name() {
+    LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let runtime = runtime(root.path()).await;
+            let routes = create_ticket_routes(&runtime);
+            let route = &routes["/api/v1/tickets"][&Method::GET];
+            let mut replies = Vec::new();
+            for path in [
+                "/api/v1/tickets??limit=1",
+                "/api/v1/tickets?%3Flimit=1",
+                "/api/v1/tickets?limit=1",
+            ] {
+                replies.push(
+                    call(
+                        route,
+                        Method::GET,
+                        path,
+                        Bytes::new(),
+                        Some(ServerPrincipal::Local),
+                        None,
+                    )
+                    .await,
+                );
+            }
+            let [doubled, encoded, single] = <[_; 3]>::try_from(replies).unwrap();
+            assert_eq!(doubled.0, StatusCode::BAD_REQUEST);
+            assert_eq!(
+                garcon_js::json::from_slice::<Value>(&doubled.1).unwrap(),
+                json!({
+                    "success": false,
+                    "error": "Unexpected ticket field.",
+                    "errorCode": "TICKET_VALIDATION_FAILED",
+                    "retryable": false
+                })
+            );
+            assert_eq!(doubled, encoded);
+            assert_eq!(single.0, StatusCode::OK);
         })
         .await;
 }
