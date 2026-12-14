@@ -150,7 +150,10 @@ impl ChatListProjector {
         session: &ChatRegistryEntry,
         metadata: Option<&ChatMetadata>,
     ) -> Result<ChatSummaryProjection, ChatListProjectionError> {
-        let inferred_created_at = to_iso_string(chat_id_created_at(chat_id)?)?;
+        let created_at = creation_timestamp(
+            metadata.and_then(|entry| entry.created_at.as_deref()),
+            || Ok(to_iso_string(chat_id_created_at(chat_id)?)?),
+        )?;
         let override_title = self.0.settings.chat_name(chat_id);
         let title = resolve_chat_title(
             override_title.as_deref(),
@@ -193,10 +196,7 @@ impl ChatListProjector {
                     chat_id, session,
                 ),
                 activity: ChatSnapshotActivity {
-                    created_at: Some(
-                        nonempty(metadata.and_then(|entry| entry.created_at.as_deref()))
-                            .map_or(inferred_created_at, str::to_owned),
-                    ),
+                    created_at: Some(created_at),
                     last_activity_at: metadata.and_then(|entry| entry.last_activity.clone()),
                 },
             }),
@@ -299,4 +299,38 @@ fn nullable<T>(value: Option<T>) -> OptionalNullable<T> {
 
 fn nonempty(value: Option<&str>) -> Option<&str> {
     value.filter(|value| !value.is_empty())
+}
+
+fn creation_timestamp(
+    stored: Option<&str>,
+    infer: impl FnOnce() -> Result<String, ChatListProjectionError>,
+) -> Result<String, ChatListProjectionError> {
+    match nonempty(stored) {
+        Some(timestamp) => Ok(timestamp.to_owned()),
+        None => infer(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_missing_or_empty_creation_timestamps_invoke_the_formatter() {
+        for (stored, expected, calls) in [
+            (Some("stored"), "stored", 0),
+            (Some(" "), " ", 0),
+            (Some(""), "1970-01-01T00:00:00.001Z", 1),
+            (None, "1970-01-01T00:00:00.001Z", 1),
+        ] {
+            let mut formatted = 0;
+            let actual = creation_timestamp(stored, || {
+                formatted += 1;
+                Ok(to_iso_string(1)?)
+            })
+            .unwrap();
+            assert_eq!(actual, expected);
+            assert_eq!(formatted, calls);
+        }
+    }
 }
