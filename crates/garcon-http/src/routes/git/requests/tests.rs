@@ -70,6 +70,7 @@ fn base(method: GitMethod) -> Value {
     use GitMethod::*;
     let mut body = json!({ "project": "/repo", "executorId": "local" });
     let fields = match method {
+        RemoveWorktree => json!({"worktreePath":"../wt", "force":true}),
         CommitIndex => json!({"message":"Synthetic commit"}),
         Commit => json!({ "message": "Synthetic commit", "files": ["a.txt"] }),
         Checkout => json!({ "ref": "main", "refKind": "local-branch" }),
@@ -188,7 +189,7 @@ fn generated(method: GitMethod) -> Vec<Value> {
 #[test]
 fn every_typed_method_reads_its_fully_populated_body() {
     let methods = typed_methods();
-    assert_eq!(methods.len(), 19);
+    assert_eq!(methods.len(), 20);
     for method in methods {
         let (executor, call) = typed(method, &base(method)).unwrap();
         assert_eq!(executor, "local");
@@ -475,6 +476,7 @@ fn recorded_expected_http_refusal(
         || match method {
             GitMethod::Checkout => !nonempty("ref") && !nonempty("branch"),
             GitMethod::CreateBranch => !nonempty("branch"),
+            GitMethod::RemoveWorktree => !nonempty("worktreePath"),
             GitMethod::CommitIndex => !nonempty("message"),
             GitMethod::Commit => {
                 !nonempty("message")
@@ -543,12 +545,15 @@ fn typed_git_bodies_match_the_recorded_worker_corpus_under_http_normalization() 
             }
         }
         let mut normalized = worker.clone();
-        if method == GitMethod::CreateStash
-            && let Some(fields) = normalized.as_object_mut()
-        {
-            fields
-                .entry("includeUntracked")
-                .or_insert(Value::Bool(false));
+        if let Some(fields) = normalized.as_object_mut() {
+            let flag = match method {
+                GitMethod::CreateStash => Some("includeUntracked"),
+                GitMethod::RemoveWorktree => Some("force"),
+                _ => None,
+            };
+            if let Some(key) = flag {
+                fields.entry(key).or_insert(Value::Bool(false));
+            }
         }
         let empty_base_ref = method == GitMethod::CreateBranch && worker["baseRef"] == "";
         if empty_base_ref {
@@ -570,10 +575,10 @@ fn typed_git_bodies_match_the_recorded_worker_corpus_under_http_normalization() 
     }
     assert_eq!(
         (worker_accepted, worker_refused, normalized_acceptance),
-        (102, 487, 1)
+        (109, 518, 1)
     );
     println!(
-        "589 Git corpus rows: {worker_accepted} worker accepts, {worker_refused} worker refusals; {normalized_acceptance} edge normalization acceptance, {edge_validation} HTTP validation refusals"
+        "627 Git corpus rows: {worker_accepted} worker accepts, {worker_refused} worker refusals; {normalized_acceptance} edge normalization acceptance, {edge_validation} HTTP validation refusals"
     );
 }
 
@@ -661,6 +666,48 @@ async fn send(
     let reply = garcon_js::json::from_slice(reply).unwrap();
     let calls = calls.borrow().clone();
     (response.status(), reply, calls)
+}
+
+#[tokio::test]
+async fn remove_worktree_dispatches_an_explicit_force_flag_only_for_valid_requests() {
+    let path = "worktrees/remove";
+    let base = json!({"project":"/repo", "worktreePath":"../wt", "executorId":REMOTE});
+    for (force, expected) in [(None, false), (Some(false), false), (Some(true), true)] {
+        let mut body = base.clone();
+        if let Some(force) = force {
+            body["force"] = json!(force);
+        }
+        let (status, _, calls) = send(path, "", body).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(
+            calls,
+            vec![(
+                REMOTE.to_owned(),
+                GitRequests::RemoveWorktree(RemoveWorktreeOptions {
+                    project_path: "/repo".to_owned(),
+                    worktree_path: "../wt".to_owned(),
+                    force: Some(expected),
+                })
+            )]
+        );
+    }
+    for force in [Value::Null, json!("true"), json!(1)] {
+        let mut body = base.clone();
+        body["force"] = force;
+        let (status, reply, calls) = send(path, "", body).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        assert_eq!(reply["errorCode"], "GIT_INVALID_INPUT");
+        assert_eq!(reply["error"], "Invalid force");
+        assert!(calls.is_empty());
+    }
+    let (status, reply, calls) = send(path, "", json!({"project":"/repo"})).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(reply["errorCode"], "VALIDATION_FAILED");
+    assert_eq!(
+        reply["error"],
+        "Missing required parameters: project and worktreePath."
+    );
+    assert!(calls.is_empty());
 }
 
 #[tokio::test]
