@@ -1,8 +1,10 @@
 use crate::{
-    http_request::request_url, http_route::invoke_raw_route, http_route_types::RouteBody,
-    listener::RequestBody,
+    http_request::request_url,
+    http_route::invoke_raw_route,
+    http_route_types::RouteBody,
+    listener::{RequestBody, panic_child},
 };
-use std::{borrow::Cow, fmt::Debug, path::Path};
+use std::{borrow::Cow, cell::Cell, fmt::Debug, path::Path};
 
 use garcon_base::{executor_connection_url::executor_connection_url, log::create_logger};
 use garcon_cases::{markers::expand_repeats, round_tripped};
@@ -14,11 +16,12 @@ use garcon_contract::{
     strict_json,
 };
 use garcon_remote_client::{
-    executor_manager::ExecutorManagerOptions, remote_client::RemoteExecutorClientFactory,
+    executor_manager::{ExecutorConfigGuards, ExecutorManagerOptions},
+    remote_client::RemoteExecutorClientFactory,
 };
 use garcon_stores::executors::public_url::executor_public_url;
 use garcon_test_doubles::RuntimeFake;
-use http::{Request, header};
+use http::{HeaderMap, Request, header};
 use serde_json::json;
 use tokio::task::LocalSet;
 
@@ -851,4 +854,224 @@ async fn executor_routes_read_creations_and_updates_through_the_request_reader()
             f.dispose().await;
         })
         .await;
+}
+
+const GUARD_FAILURE: &str = "synthetic executor guard failure";
+
+type Refusal = Rc<Cell<Option<fn() -> Box<dyn Error>>>>;
+
+fn durability_unknown() -> Box<dyn Error> {
+    DomainError::new(
+        ErrorCode::EXECUTOR_UNAVAILABLE,
+        "Executor configuration durability is unknown. Restart the controller before changing executors.",
+        503,
+        false,
+    )
+    .into()
+}
+
+fn guard_failure() -> Box<dyn Error> {
+    GUARD_FAILURE.into()
+}
+
+fn refuse_removal(manager: &ExecutorManager) -> Refusal {
+    let refusal: Refusal = Rc::default();
+    let guard = refusal.clone();
+    manager.set_guards(ExecutorConfigGuards {
+        assert_removable: Rc::new(move |_: &str| guard.get().map_or(Ok(()), |error| Err(error()))),
+        ..Default::default()
+    });
+    refusal
+}
+
+fn principal(executor_id: &str) -> HttpRouteContext {
+    HttpRouteContext::new(
+        Some(ServerPrincipal::Executor {
+            key: "synthetic-principal".into(),
+            executor_id: executor_id.into(),
+        }),
+        ([127, 0, 0, 1], 0).into(),
+    )
+}
+
+async fn manage(
+    manager: &Rc<ExecutorManager>,
+    operation: ExecutorManagementOperation,
+    id: &str,
+    ctx: HttpRouteContext,
+) -> (StatusCode, HeaderMap, Vec<u8>) {
+    let routes = ExecutorManagementRoutes::new(manager.clone(), None, String::new());
+    let url = Url::parse(&format!("{CONTROLLER}{ROUTE}/{id}")).unwrap();
+    let reply = routes
+        .handle(operation, json!({"label": "Renamed"}), &url, None, ctx)
+        .await
+        .unwrap();
+    (
+        reply.status(),
+        reply.headers().clone(),
+        reply.body().as_deref().unwrap().to_vec(),
+    )
+}
+
+async fn http_raw(
+    routes: &RouteMap<Route>,
+    pattern: &str,
+    method: Method,
+    path: &str,
+) -> (StatusCode, HeaderMap, Vec<u8>) {
+    let url = Url::parse(&format!("{CONTROLLER}{path}")).unwrap();
+    let request = Request::builder()
+        .method(method.clone())
+        .uri(url.as_str())
+        .body(RequestBody::buffered(
+            Default::default(),
+            Default::default(),
+        ))
+        .unwrap();
+    let reply = invoke_raw_route(&routes[pattern][&method], request, url, context(false))
+        .await
+        .unwrap();
+    let RouteBody::Buffered(Some(bytes)) = reply.body() else {
+        panic!("expected JSON");
+    };
+    (reply.status(), reply.headers().clone(), bytes.to_vec())
+}
+
+fn assert_reply(reply: (StatusCode, HeaderMap, Vec<u8>), status: StatusCode, body: &str) {
+    let (actual, headers, bytes) = reply;
+    assert_eq!(actual, status, "{body}");
+    assert_eq!(headers.len(), 2, "{headers:?}");
+    assert_eq!(
+        headers[header::CONTENT_TYPE],
+        "application/json;charset=utf-8"
+    );
+    assert_eq!(headers[header::CACHE_CONTROL], "no-store");
+    assert_eq!(String::from_utf8(bytes).unwrap(), body);
+}
+
+#[tokio::test]
+async fn management_failures_keep_their_reply_bytes_status_headers_and_target() {
+    LocalSet::new()
+        .run_until(async {
+            let f = Fixture::open().await;
+            let (status, created) = f
+                .create(None, CONTROLLER, context(false), input("Worker"))
+                .await;
+            assert_eq!(status, StatusCode::OK);
+            let worker = created["id"].as_str().unwrap().to_owned();
+            let refusal = refuse_removal(&f.manager);
+            let not_found = r#"{"success":false,"error":"Executor not found","errorCode":"EXECUTOR_NOT_FOUND","retryable":false}"#;
+            assert_reply(
+                manage(
+                    &f.manager,
+                    ExecutorManagementOperation::Update,
+                    REMOTE,
+                    context(false),
+                )
+                .await,
+                StatusCode::NOT_FOUND,
+                not_found,
+            );
+            refusal.set(Some(durability_unknown));
+            assert_reply(
+                manage(
+                    &f.manager,
+                    ExecutorManagementOperation::Remove,
+                    &worker,
+                    context(false),
+                )
+                .await,
+                StatusCode::SERVICE_UNAVAILABLE,
+                r#"{"success":false,"error":"Executor configuration durability is unknown. Restart the controller before changing executors.","errorCode":"EXECUTOR_UNAVAILABLE","retryable":false}"#,
+            );
+            refusal.set(Some(guard_failure));
+            assert_reply(
+                manage(
+                    &f.manager,
+                    ExecutorManagementOperation::Remove,
+                    &worker,
+                    context(false),
+                )
+                .await,
+                StatusCode::INTERNAL_SERVER_ERROR,
+                r#"{"success":false,"error":"Internal server error","errorCode":"INTERNAL_ERROR","retryable":true}"#,
+            );
+            refusal.set(None);
+            assert_reply(
+                manage(
+                    &f.manager,
+                    ExecutorManagementOperation::Remove,
+                    &worker,
+                    principal(&worker),
+                )
+                .await,
+                StatusCode::FORBIDDEN,
+                r#"{"success":false,"error":"Delete this executor through another executor or the controller","errorCode":"CLI_ACCESS_DENIED","retryable":false}"#,
+            );
+            let management = create_executor_management_routes(&f.manager, None, String::new());
+            assert_reply(
+                http_raw(
+                    &management,
+                    "/api/v1/executors/:executorId",
+                    Method::DELETE,
+                    &format!("{ROUTE}/{REMOTE}"),
+                )
+                .await,
+                StatusCode::NOT_FOUND,
+                not_found,
+            );
+            let connections =
+                create_executor_connection_routes(&f.manager.config, None, String::new());
+            assert_reply(
+                http_raw(
+                    &connections,
+                    "/api/v1/executors/:executorId/connection",
+                    Method::GET,
+                    &format!("{ROUTE}/{REMOTE}/connection"),
+                )
+                .await,
+                StatusCode::NOT_FOUND,
+                not_found,
+            );
+            let configured = f.manager.config.list();
+            assert_eq!(configured.len(), 1);
+            assert_eq!(configured[0].id, worker);
+            assert_eq!(configured[0].label, "Worker");
+            f.dispose().await;
+        })
+        .await;
+}
+
+#[test]
+fn management_reports_an_unexpected_failure_once() {
+    if let Some(stderr) = panic_child::stderr_of(
+        "routes::executors::tests::management_reports_an_unexpected_failure_once",
+    ) {
+        let expected = format!("[http:error] Unhandled route error: {GUARD_FAILURE}");
+        assert_eq!(stderr.matches(&expected).count(), 1, "{stderr}");
+        assert_eq!(
+            stderr.matches("Unhandled route error").count(),
+            1,
+            "{stderr}"
+        );
+        return;
+    }
+    panic_child::run_local(async {
+        let f = Fixture::open().await;
+        let (_, created) = f
+            .create(None, CONTROLLER, context(false), input("Worker"))
+            .await;
+        let worker = created["id"].as_str().unwrap().to_owned();
+        refuse_removal(&f.manager).set(Some(guard_failure));
+        let (status, _, _) = manage(
+            &f.manager,
+            ExecutorManagementOperation::Remove,
+            &worker,
+            context(false),
+        )
+        .await;
+        assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
+        assert!(f.manager.config.get(&worker).is_some());
+        f.dispose().await;
+    });
 }
