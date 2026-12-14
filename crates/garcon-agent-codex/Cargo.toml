@@ -47,4 +47,5 @@ garcon-interface = { workspace = true, features = ["test-support"] }
 garcon-agents-common = { workspace = true, features = ["test-support"] }
 garcon-cases.workspace = true
 garcon-test-doubles.workspace = true
+proptest.workspace = true
 tokio = { workspace = true, features = ["test-util"] }

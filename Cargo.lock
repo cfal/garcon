@@ -1180,6 +1180,7 @@ dependencies = [
  "oxc_semantic",
  "oxc_span",
  "portable-pty",
+ "proptest",
  "regex",
  "serde",
  "serde_json",
