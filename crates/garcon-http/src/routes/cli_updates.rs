@@ -1,12 +1,12 @@
 use std::rc::Rc;
 
-use garcon_base::domain_error::DomainError;
 use garcon_contract::{
     agent_cli_update::AgentCliUpdateRequest,
     error_codes::ErrorCode,
     executors::{LOCAL_EXECUTOR_ID, is_executor_id_text, parse_executor_id},
 };
 use garcon_execution::cli_update_service::AgentCliUpdateService;
+use garcon_interface::domain_error::DomainError;
 use garcon_js::json::drop_value;
 use http::{Method, Response, StatusCode};
 use serde_json::Value;

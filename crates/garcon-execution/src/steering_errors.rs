@@ -1,10 +1,8 @@
 use std::error::Error;
 
-use garcon_base::{
-    domain_error::DomainError,
-    errors::{DiagnosticError, ErrorMetadata},
-};
+use garcon_base::errors::{DiagnosticError, ErrorMetadata};
 use garcon_contract::error_codes::ErrorCode;
+use garcon_interface::domain_error::DomainError;
 use serde::{Deserialize, Serialize};
 
 pub const STEER_NOT_DELIVERED_MESSAGE: &str = "Steering input was not delivered.";

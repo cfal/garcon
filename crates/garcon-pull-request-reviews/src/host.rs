@@ -1,7 +1,6 @@
 use garcon_base::reference_retention::ReferenceLease;
 use std::rc::Rc;
 
-use garcon_base::domain_error::DomainError;
 use garcon_chats::store::ChatRegistry;
 use garcon_contract::{
     agent_integration::AgentDescriptor,
@@ -11,7 +10,7 @@ use garcon_contract::{
     scheduled_prompts::NewChatScheduledPromptTarget,
 };
 use garcon_execution::session_settings_service::validate_selection_effort;
-use garcon_interface::resources::ExecutorResult;
+use garcon_interface::{domain_error::DomainError, resources::ExecutorResult};
 use garcon_remote_client::directory::AgentDirectory;
 use garcon_stores::{
     api_providers::{

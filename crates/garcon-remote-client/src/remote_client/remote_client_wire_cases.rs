@@ -1,13 +1,13 @@
 use std::{cell::RefCell, rc::Rc};
 
 use futures::StreamExt;
-use garcon_base::domain_error::as_domain_error;
 use garcon_cases::{CaseError, replay, unknown};
 use garcon_contract::{
     agent_integration::AgentSettingsEnvelope,
     file_contracts::{FileSaveConflictResolution, SaveTextRequest},
 };
 use garcon_interface::{
+    domain_error::as_domain_error,
     errors::{AgentCallError, AgentDeliveryOutcome},
     execution_runtime::{ExecutorAvailability, ExecutorInfo, ExecutorServices},
     files::{

@@ -1,13 +1,14 @@
 use std::cell::RefCell;
 
-use garcon_base::{domain_error::DomainError, errors::abort_error};
+use garcon_base::errors::abort_error;
 use garcon_chats::store::{ChatRegistryPatch, NewChatRegistryEntry};
 use garcon_contract::{
     chat_id::ChatId, error_codes::ErrorCode, preambles::ChatPreambleSelection,
     project_resolution::ProjectUnavailableReason,
 };
-use garcon_interface::errors::{
-    AgentCallError, AgentDeliveryOutcome, executor_disconnect::ExecutorSessionLostError,
+use garcon_interface::{
+    domain_error::DomainError,
+    errors::{AgentCallError, AgentDeliveryOutcome, executor_disconnect::ExecutorSessionLostError},
 };
 use http::Request;
 use tokio::task::LocalSet;

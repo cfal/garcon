@@ -7,7 +7,7 @@ use std::{cell::Cell, rc::Rc};
 
 use async_trait::async_trait;
 use futures::future::LocalBoxFuture;
-use garcon_base::{domain_error::DomainError, log::Logger};
+use garcon_base::log::Logger;
 use garcon_chats::{
     agent_ownership_journal::AgentOwnershipJournal,
     chat_list_projector::ProjectedChatListEntry,
@@ -32,7 +32,10 @@ use garcon_contract::{
     user_message_presentation::UserMessagePresentation,
     ws_requests::AgentCommandImage,
 };
-use garcon_interface::errors::{AgentIntegrationError, AgentIntegrationErrorCode};
+use garcon_interface::{
+    domain_error::DomainError,
+    errors::{AgentIntegrationError, AgentIntegrationErrorCode},
+};
 use garcon_js::{OptionalNullable, json::Opaque, trim};
 use garcon_ledger::{
     service::TranscriptLedgerService,

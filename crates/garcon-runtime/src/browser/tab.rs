@@ -3,13 +3,12 @@ use std::collections::HashMap;
 use std::rc::Rc;
 use std::time::Duration;
 
-use garcon_base::domain_error::DomainError;
 use garcon_contract::browser::{
     BROWSER_MAX_TAB_DOWNLOADS, BrowserActor, BrowserAgentPolicy, BrowserControlAction,
     BrowserDialog, BrowserDownload, BrowserFrame, BrowserHolder, BrowserInputEvent, BrowserOpener,
     BrowserTab, BrowserViewport,
 };
-use garcon_interface::browser::BrowserFrameSink;
+use garcon_interface::{browser::BrowserFrameSink, domain_error::DomainError};
 use indexmap::{IndexMap, IndexSet};
 use tokio::sync::mpsc;
 

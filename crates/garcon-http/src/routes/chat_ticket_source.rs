@@ -1,10 +1,10 @@
 use std::{error::Error, rc::Rc};
 
-use garcon_base::domain_error::DomainError;
 use garcon_chats::{chat_message_reader::TicketSourceReader, store::ChatRegistry};
 use garcon_contract::{
     error_codes::ErrorCode, ticket_validation::ticket_source, tickets::TicketSource,
 };
+use garcon_interface::domain_error::DomainError;
 use http::{HeaderValue, Method, StatusCode, header::CACHE_CONTROL};
 use serde_json::{Map, Value};
 use tokio_util::sync::CancellationToken;

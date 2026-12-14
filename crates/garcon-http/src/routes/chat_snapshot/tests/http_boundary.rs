@@ -1,4 +1,3 @@
-use garcon_base::domain_error::TRANSCRIPT_TEMPORARILY_UNAVAILABLE_MESSAGE;
 use garcon_chats::{
     chat_list_projector::{ChatListProjectorDeps, ChatListSettings},
     metadata_store::{ExistingTranscriptPreview, MetadataIndex, MetadataTranscriptSource},
@@ -13,6 +12,7 @@ use garcon_execution::{
     },
     types::ExecutionOperationResult,
 };
+use garcon_interface::domain_error::TRANSCRIPT_TEMPORARILY_UNAVAILABLE_MESSAGE;
 use http::Request;
 use serde_json::{Value, json};
 

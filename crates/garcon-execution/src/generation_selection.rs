@@ -1,10 +1,10 @@
 use std::{future::Future, rc::Rc};
 
 use async_trait::async_trait;
-use garcon_base::domain_error::DomainError;
 use garcon_base::errors::abort_error;
 use garcon_chats::carryover::compaction::{CarryOverCompactionAgents, CompactionSelection};
 use garcon_contract::settings::GenerationSelectionUiSettings;
+use garcon_interface::domain_error::DomainError;
 use tokio_util::sync::CancellationToken;
 
 use crate::{

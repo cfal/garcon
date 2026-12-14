@@ -1,6 +1,5 @@
 use async_trait::async_trait;
 use futures::future::LocalBoxFuture;
-use garcon_base::domain_error::DomainError;
 use garcon_contract::{
     chat_view::{ResendCandidate, TranscriptPage, TranscriptReadPurpose},
     error_codes::ErrorCode,
@@ -8,7 +7,7 @@ use garcon_contract::{
     tickets::TicketSource,
     transcript_anchor_page::TranscriptAnchorRequest,
 };
-use garcon_interface::resources::ExecutorResult;
+use garcon_interface::{domain_error::DomainError, resources::ExecutorResult};
 use garcon_js::Number;
 use garcon_ledger::{
     store::{LedgerAdmissionError, TranscriptReadSignal},

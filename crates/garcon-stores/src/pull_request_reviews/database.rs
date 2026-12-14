@@ -1,10 +1,8 @@
 use std::{collections::HashMap, path::Path, sync::Arc};
 
-use garcon_base::{
-    domain_error::{DomainError, DomainErrorKind},
-    errors::abort_error,
-};
+use garcon_base::errors::abort_error;
 use garcon_contract::error_codes::ErrorCode;
+use garcon_interface::domain_error::{DomainError, DomainErrorKind};
 use garcon_js::clock::to_iso_string;
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 use tokio_util::sync::CancellationToken;

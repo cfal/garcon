@@ -2,7 +2,6 @@ use std::rc::Rc;
 
 use async_trait::async_trait;
 use base64::{Engine, engine::general_purpose::STANDARD};
-use garcon_base::domain_error::DomainError;
 use garcon_contract::{
     error_codes::ErrorCode,
     file_contracts::{
@@ -12,6 +11,7 @@ use garcon_contract::{
     },
 };
 use garcon_interface::{
+    domain_error::DomainError,
     files::{
         ExecutionDirectoryCreation, ExecutionDirectoryRequest, ExecutionFileEntry,
         ExecutionFileList, ExecutionFileListRequest, ExecutionFileRead, ExecutionFileSave,

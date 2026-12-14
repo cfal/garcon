@@ -13,16 +13,17 @@ pub use garcon_interface::diagnostics::{
     abort_error_with_message,
 };
 use garcon_interface::{
+    domain_error::{DomainError, TranscriptHistoryUnavailableError},
     errors::{
         AgentCallError, AgentIntegrationError, executor_disconnect::ExecutorSessionLostError,
     },
     model_discovery_error::ModelDiscoveryUnavailableError,
+    ticket_error::TicketDomainError,
 };
 use garcon_js::{InvalidTimeValue, json::to_js_string};
 use serde_json::Value;
 
 use crate::{
-    domain_error::{DomainError, TranscriptHistoryUnavailableError},
     http_body::MalformedJsonError,
     json_file_store::{
         AtomicJsonWriteError, CorruptStateFileError, ReadJsonStateError, WriteFileError,
@@ -30,7 +31,6 @@ use crate::{
     keyed_lock::LockAborted,
     path_boundary::{ProjectBoundaryError, ProjectPathError},
     stored_json::MalformedStoredJsonError,
-    ticket_error::TicketDomainError,
     workspace_lease::{
         AcquireWorkspaceLeaseError, LockHeldError, WorkspaceInUseError, WorkspaceLeaseCompromised,
     },

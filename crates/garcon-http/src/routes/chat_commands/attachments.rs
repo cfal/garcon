@@ -1,6 +1,5 @@
 use std::sync::LazyLock;
 
-use garcon_base::domain_error::DomainError;
 use garcon_contract::{
     attachments::{
         MAX_CHAT_ATTACHMENT_COUNT, MAX_CHAT_ATTACHMENT_FILE_BYTES, MAX_CHAT_ATTACHMENT_NAME_BYTES,
@@ -10,6 +9,7 @@ use garcon_contract::{
     error_codes::ErrorCode,
     ws_requests::AgentCommandImage,
 };
+use garcon_interface::domain_error::DomainError;
 use garcon_js::trim;
 use regex::Regex;
 

@@ -1,6 +1,5 @@
 use std::{cell::Cell, time::Duration};
 
-use garcon_base::domain_error::DomainError;
 use garcon_contract::error_codes::ErrorCode;
 use garcon_http::{
     compose_routes::RouteMap,
@@ -10,6 +9,7 @@ use garcon_http::{
         PullRequestReviewRoutes, create_pull_request_review_routes,
     },
 };
+use garcon_interface::domain_error::DomainError;
 use garcon_js::{Number, clock::ManualClock};
 use tokio::time::timeout;
 use tokio_util::sync::CancellationToken;

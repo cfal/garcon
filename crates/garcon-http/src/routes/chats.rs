@@ -1,12 +1,12 @@
 use std::{collections::HashMap, rc::Rc};
 
-use garcon_base::domain_error::DomainError;
 use garcon_chats::{
     chat_list_projector::{ChatListProjector, ChatListSettings, ProjectedChatListEntry},
     last_selected_chat_state::InMemoryLastSelectedChatState,
     store::ChatRegistry,
 };
 use garcon_contract::{chat_list::ChatOrderGroup, error_codes::ErrorCode};
+use garcon_interface::domain_error::DomainError;
 use garcon_js::{collation::Collation, trim};
 use http::{Method, StatusCode};
 use serde::Serialize;

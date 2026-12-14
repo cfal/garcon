@@ -11,7 +11,6 @@ use std::{
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use garcon_base::{
     KeyedLock,
-    domain_error::DomainError,
     json_file_store::{FileAccess, JsonFileStore, JsonWriteOptions, WriteFileError},
     log::{Logger, ScopedLogger, create_logger},
     private_file::{self, OwnerOnly},
@@ -19,6 +18,7 @@ use garcon_base::{
     task_worker::TaskWorkerResult,
 };
 use garcon_contract::{chat_id::ChatId, error_codes::ErrorCode, share_types::SharedChatOrigin};
+use garcon_interface::domain_error::DomainError;
 use garcon_js::{
     clock::{Clock, SystemClock},
     utf16,

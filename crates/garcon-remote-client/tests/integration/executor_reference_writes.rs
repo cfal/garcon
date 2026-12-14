@@ -1,9 +1,9 @@
 use std::{cell::RefCell, collections::HashMap, error::Error, path::Path, rc::Rc, time::Duration};
 
-use garcon_base::domain_error::{DomainError, as_domain_error};
 use garcon_base::reference_retention::ReferenceLease;
 use garcon_cases::{CaseError, replay, unknown};
 use garcon_contract::{error_codes::ErrorCode, executors::effective_executor_id};
+use garcon_interface::domain_error::{DomainError, as_domain_error};
 use garcon_remote_client::operation_result::ExecutionOperationResult;
 use garcon_remote_client::reference_writes::ExecutorReferenceWrites;
 use serde_json::{Value, json};

@@ -1,9 +1,6 @@
 use std::{error::Error, rc::Rc};
 
-use garcon_base::{
-    domain_error::{DomainError, as_domain_error},
-    http_body::{fetch_header_value, parse_request_json},
-};
+use garcon_base::http_body::{fetch_header_value, parse_request_json};
 use garcon_chats::chat_row_service::ChatRowService;
 use garcon_contract::{
     chat_id::ChatId,
@@ -11,7 +8,10 @@ use garcon_contract::{
         AddChatRowRequest, AddChatRowResponse, ChatRowTargetResponse, parse_add_chat_row_request,
     },
 };
-use garcon_interface::resources::ExecutorResult;
+use garcon_interface::{
+    domain_error::{DomainError, as_domain_error},
+    resources::ExecutorResult,
+};
 use http::{
     HeaderValue, Method, StatusCode,
     header::{CACHE_CONTROL, CONTENT_TYPE},

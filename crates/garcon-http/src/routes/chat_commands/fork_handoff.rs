@@ -198,7 +198,6 @@ fn accepted(result: ForkRunCommandResponse) -> RouteResult {
 
 #[cfg(test)]
 mod tests {
-    use garcon_base::domain_error::DomainError;
     use garcon_cases::{CaseError, replay, text};
     use garcon_contract::error_codes::ErrorCode;
     use garcon_execution::{
@@ -206,8 +205,11 @@ mod tests {
         control_state::empty_stored_chat_execution_control,
         session_commands::CommandExecutionControlError,
     };
-    use garcon_interface::errors::{
-        AgentCallError, AgentDeliveryOutcome, AgentIntegrationError, AgentIntegrationErrorCode,
+    use garcon_interface::{
+        domain_error::DomainError,
+        errors::{
+            AgentCallError, AgentDeliveryOutcome, AgentIntegrationError, AgentIntegrationErrorCode,
+        },
     };
     use http::Request;
     use serde_json::{Value, json};

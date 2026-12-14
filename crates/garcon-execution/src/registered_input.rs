@@ -1,7 +1,7 @@
 use std::{collections::HashSet, error::Error, rc::Rc};
 
 use async_trait::async_trait;
-use garcon_base::{domain_error::DomainError, errors::NamedError, keyed_lock::KeyedLock};
+use garcon_base::{errors::NamedError, keyed_lock::KeyedLock};
 use garcon_chats::{
     registry_contracts::ChatRegistryEntry,
     store::{ChatRegistry, ChatRegistryPatch},
@@ -15,6 +15,7 @@ use garcon_contract::{
     preambles::{PendingPreambleBoundary, Preamble, same_preamble_boundary},
     ws_requests::AgentCommandImage,
 };
+use garcon_interface::domain_error::DomainError;
 use garcon_js::{is_safe_integer, trim_start};
 use garcon_ledger::{
     contracts::{LedgerUserInputDetail, TranscriptViewId, transcript_view_id},

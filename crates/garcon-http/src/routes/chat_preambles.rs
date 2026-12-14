@@ -3,10 +3,7 @@ mod tests;
 
 use std::{error::Error, rc::Rc};
 
-use garcon_base::{
-    domain_error::DomainError,
-    http_body::{MalformedJsonError, fetch_header_value, parse_request_json},
-};
+use garcon_base::http_body::{MalformedJsonError, fetch_header_value, parse_request_json};
 use garcon_contract::{
     chat_id::ChatId,
     chat_preamble_selection_contracts::{
@@ -21,6 +18,7 @@ use garcon_contract::{
 use garcon_execution::chat_selection_service::{
     ChatPreambleSelectionPartialError, ChatPreambleSelectionService,
 };
+use garcon_interface::domain_error::DomainError;
 use garcon_js::{OptionalNullable, string_to_number};
 use garcon_ledger::store::TranscriptReadSignal;
 use garcon_stores::preambles::{

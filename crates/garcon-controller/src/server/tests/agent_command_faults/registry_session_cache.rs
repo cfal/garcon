@@ -1,6 +1,6 @@
-use garcon_base::domain_error::as_domain_error;
 use garcon_chats::store::ChatRegistryPatch;
 use garcon_contract::error_codes::ErrorCode;
+use garcon_interface::domain_error::as_domain_error;
 
 use super::*;
 

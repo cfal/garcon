@@ -1,10 +1,7 @@
 use std::{collections::VecDeque, error::Error, rc::Rc};
 
 use bytes::Bytes;
-use garcon_base::{
-    domain_error::as_domain_error,
-    errors::{DiagnosticError, ErrorMetadata},
-};
+use garcon_base::errors::{DiagnosticError, ErrorMetadata};
 use garcon_chats::{
     chat_message_reader::ResendCandidates, chat_processing_activity::ChatProcessingActivity,
     chat_transient_feed::ChatTransientFeedStore, store::ChatRegistry,
@@ -15,6 +12,7 @@ use garcon_contract::{
     ws_events::{ChatSubscribedMessage, ClientRequestErrorCode, ClientRequestErrorMessage},
     ws_requests::ChatSubscribeRequest,
 };
+use garcon_interface::domain_error::as_domain_error;
 use garcon_js::Number;
 use garcon_ledger::{
     contracts::transcript_view_id, errors::LedgerError, view_reader::TranscriptViewReader,
@@ -347,7 +345,7 @@ mod tests {
 
     #[test]
     fn reports_a_fenced_replay_with_a_fixed_non_retryable_error() {
-        let error = garcon_base::domain_error::TranscriptHistoryUnavailableError::new(
+        let error = garcon_interface::domain_error::TranscriptHistoryUnavailableError::new(
             "LEDGER_FENCED",
             false,
             Some("/synthetic-private/ledger.sqlite".into()),

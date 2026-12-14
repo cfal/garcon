@@ -1,12 +1,12 @@
 use std::{error::Error, rc::Rc};
 
-use garcon_base::domain_error::DomainError;
 use garcon_chats::handoff_artifact::HandoffArtifactService;
 use garcon_contract::{
     chat_handoff_artifact_contracts::ChatHandoffArtifactRequest,
     chat_id::ChatId,
     handoff_sizing::{HANDOFF_CONTEXT_WINDOW_MAX_TOKENS, HANDOFF_CONTEXT_WINDOW_MIN_TOKENS},
 };
+use garcon_interface::domain_error::DomainError;
 use http::{
     HeaderValue, Method, StatusCode,
     header::{CACHE_CONTROL, CONTENT_TYPE},

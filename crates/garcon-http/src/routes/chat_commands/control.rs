@@ -1,6 +1,5 @@
 use std::rc::Rc;
 
-use garcon_base::domain_error::DomainError;
 use garcon_chats::{
     agent_ownership_journal::AgentOwnershipJournal, chat_transient_feed::ChatTransientFeedStore,
     last_selected_chat_state::InMemoryLastSelectedChatState, store::ChatRegistry,
@@ -19,6 +18,7 @@ use garcon_execution::{
     runtime_router::RegisteredTurnRunner,
     session_commands::{PermissionCommandRouter, SessionCommands, StopCommandResponse},
 };
+use garcon_interface::domain_error::DomainError;
 use garcon_js::trim;
 use garcon_stores::settings::SettingsStore;
 use http::{Method, StatusCode};

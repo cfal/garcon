@@ -6,8 +6,8 @@ use garcon_contract::{
     tickets::{Ticket, TicketComment, TicketErrorCode},
 };
 
+use crate::diagnostics::{DiagnosticError, ErrorMetadata};
 use crate::domain_error::DomainError;
-use crate::errors::{DiagnosticError, ErrorMetadata};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
 pub struct TicketErrorPolicy {

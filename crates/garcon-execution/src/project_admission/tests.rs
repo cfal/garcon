@@ -1,8 +1,8 @@
 use std::cell::RefCell;
 
-use garcon_base::domain_error::{DomainErrorKind, as_domain_error};
 use garcon_cases::{CaseError, replay, text};
 use garcon_contract::project_resolution::ProjectUnavailableReason;
+use garcon_interface::domain_error::{DomainErrorKind, as_domain_error};
 use serde_json::{Value, json};
 
 use super::*;

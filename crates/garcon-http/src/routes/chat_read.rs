@@ -1,6 +1,5 @@
 use std::rc::Rc;
 
-use garcon_base::domain_error::DomainError;
 use garcon_chats::store::{ChatRegistry, ChatRegistryPatch};
 use garcon_contract::{
     chat_id::ChatId,
@@ -8,6 +7,7 @@ use garcon_contract::{
     error_codes::ErrorCode,
     request_json::RequestJson,
 };
+use garcon_interface::domain_error::DomainError;
 use garcon_js::{
     Clock, OptionalNullable, clock::to_iso_string, json::as_number, number_to_string, trim, utf16,
 };

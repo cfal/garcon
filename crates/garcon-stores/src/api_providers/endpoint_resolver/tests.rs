@@ -1,7 +1,8 @@
 use garcon_base::reference_retention::{ReferenceLease, RetainReferences};
 
-use garcon_base::{domain_error::as_domain_error, errors::error_metadata};
+use garcon_base::errors::error_metadata;
 use garcon_cases::{CaseError, markers, replay};
+use garcon_interface::domain_error::as_domain_error;
 use garcon_js::SystemClock;
 use serde_json::{Value, json};
 use tokio::{fs, task::LocalSet};

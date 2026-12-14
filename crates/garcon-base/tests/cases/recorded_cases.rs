@@ -1,5 +1,5 @@
-use garcon_base::domain_error::transcript_unavailable_message;
 use garcon_cases::{CaseError, Stats, replay};
+use garcon_interface::domain_error::transcript_unavailable_message;
 use serde_json::{Value, json};
 
 fn assert_all_match(module: &str, stats: Stats) {

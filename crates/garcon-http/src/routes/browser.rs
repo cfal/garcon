@@ -1,7 +1,6 @@
 use std::error::Error;
 use std::rc::Rc;
 
-use garcon_base::domain_error::DomainError;
 use garcon_contract::browser::{
     BrowserActor, BrowserAutomateHttpRequest, BrowserAutomationRequest, BrowserCloseHttpRequest,
     BrowserCloseRequest, BrowserControlHttpRequest, BrowserControlRequest,
@@ -10,6 +9,7 @@ use garcon_contract::browser::{
 };
 use garcon_contract::error_codes::ErrorCode;
 use garcon_contract::executors::parse_executor_id;
+use garcon_interface::domain_error::DomainError;
 use garcon_stores::browser_policy_store::BrowserPolicyStore;
 use http::{Method, StatusCode};
 use serde::de::DeserializeOwned;

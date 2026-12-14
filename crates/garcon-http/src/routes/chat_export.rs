@@ -1,6 +1,5 @@
 use std::rc::Rc;
 
-use garcon_base::domain_error::DomainError;
 use garcon_chats::transcript_export::{TranscriptExportRequest, TranscriptExportService};
 use garcon_contract::{
     chat_export_contracts::{
@@ -9,6 +8,7 @@ use garcon_contract::{
     },
     chat_id::ChatId,
 };
+use garcon_interface::domain_error::DomainError;
 use http::{
     HeaderValue, Method, StatusCode,
     header::{CACHE_CONTROL, CONTENT_TYPE},

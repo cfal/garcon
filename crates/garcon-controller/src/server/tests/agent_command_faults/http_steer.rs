@@ -1,6 +1,6 @@
-use garcon_base::domain_error::as_domain_error;
 use garcon_contract::error_codes::ErrorCode;
 use garcon_execution::types::AgentTurnRunnerPort;
+use garcon_interface::domain_error::as_domain_error;
 
 use super::{
     http_queue::{control, enqueue, start_held_run},

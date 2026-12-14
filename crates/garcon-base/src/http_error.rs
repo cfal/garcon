@@ -1,12 +1,14 @@
 use bytes::Bytes;
 use garcon_contract::http_error::HttpErrorResponse;
-use garcon_interface::errors::{
-    AgentDeliveryOutcome, AgentIntegrationError, AgentIntegrationErrorCode,
-    executor_disconnect::as_agent_call_error,
+use garcon_interface::{
+    domain_error::{as_domain_error, transcript_unavailable_message},
+    errors::{
+        AgentDeliveryOutcome, AgentIntegrationError, AgentIntegrationErrorCode,
+        executor_disconnect::as_agent_call_error,
+    },
 };
 use http::{HeaderValue, Response, StatusCode, header};
 
-use crate::domain_error::{as_domain_error, transcript_unavailable_message};
 use crate::errors::{ErrorInput, js_string};
 use crate::log::{Logger, ScopedLogger, create_logger};
 
@@ -139,8 +141,8 @@ pub fn json_error_from_unknown(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::domain_error::DomainError;
     use garcon_contract::error_codes::ErrorCode;
+    use garcon_interface::domain_error::DomainError;
     use garcon_js::json::from_slice;
     use serde_json::{Value, json};
 

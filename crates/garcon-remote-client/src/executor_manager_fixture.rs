@@ -39,7 +39,7 @@ use crate::{
     },
 };
 
-pub fn browser_unsupported() -> garcon_base::domain_error::DomainError {
+pub fn browser_unsupported() -> garcon_interface::domain_error::DomainError {
     crate::remote_client::executor_client::browser_unsupported()
 }
 
