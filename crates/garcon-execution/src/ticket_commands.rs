@@ -14,8 +14,9 @@ use garcon_contract::{
     executors::effective_executor_id,
     garcon_ticket_command::GarconTicketCommand,
     garcon_ticket_result::{
-        garcon_ticket_result_content, parse_ticket_command_outcome, parse_ticket_command_result,
-        ticket_command_context, ticket_command_outcome, ticket_mutation_receipt,
+        GarconTicketResult, garcon_ticket_result_content, parse_ticket_command_outcome,
+        parse_ticket_command_result, ticket_command_context, ticket_command_outcome,
+        ticket_mutation_receipt,
     },
     ticket_command_notice::ticket_command_notice_text,
     ticket_commands::{TicketMutationPayload, parse_ticket_mutation_payload},
@@ -408,6 +409,38 @@ fn identity(source: &AgentCommandSource, command: &Value) -> LedgerResult<Value>
     value["requestViewId"] = json!(source.view_id.as_str());
     value["requestOrdinal"] = json!(source.request_ordinal);
     Ok(value)
+}
+
+pub fn project_script_ticket_outcome(
+    source: &AgentCommandSource,
+    command: &GarconTicketCommand,
+    outcome: Result<garcon_contract::script::ScriptCallResult, (ErrorCode, &str)>,
+) -> LedgerResult<GarconTicketResult> {
+    use garcon_contract::script::ScriptCallResult;
+
+    let mut result = identity(source, &serde_json::to_value(command)?)?;
+    match outcome {
+        Ok(ScriptCallResult::TicketWrite(receipt)) => {
+            result["ticketId"] = json!(receipt.ticket_id);
+            result = success(&result, serde_json::to_value(receipt)?);
+        }
+        Ok(ScriptCallResult::TicketList(page)) => {
+            result = success(&result, serde_json::to_value(page)?);
+        }
+        Ok(ScriptCallResult::TicketRead(detail)) => {
+            result = success(&result, serde_json::to_value(detail)?);
+        }
+        Ok(ScriptCallResult::TicketHistory(page)) => {
+            result = success(&result, serde_json::to_value(page)?);
+        }
+        Err((code, message)) => {
+            result["status"] = json!("error");
+            result["errorCode"] = json!(code.as_str());
+            result["message"] = json!(message);
+        }
+        _ => return Err("Unexpected script ticket result".into()),
+    }
+    Ok(parse_ticket_command_result(&result)?)
 }
 
 fn success(identity: &Value, data: Value) -> Value {

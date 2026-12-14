@@ -2,9 +2,11 @@
 	import type { ConversationFeedPresentationPort } from '$lib/chat/transcript/conversation-feed-presentation-port.js';
 	import type { ConversationViewportPort } from '$lib/chat/transcript/conversation-viewport-port.js';
 	import type { ConversationMessageChatContext } from '$lib/chat/transcript/conversation-message-context.js';
+	import type { LiveScriptPolicyTarget } from '$lib/chat/conversation/script-policy-session.svelte.js';
 
 	let {
 		chatContext,
+		scriptPolicyTarget,
 		scrollContainer = $bindable<HTMLDivElement | null>(null),
 		announcementsEnabled = false,
 		reserveComposerCapSpace = false,
@@ -15,6 +17,7 @@
 		onPresentationPortChange,
 	}: {
 		chatContext: ConversationMessageChatContext;
+		scriptPolicyTarget?: LiveScriptPolicyTarget;
 		scrollContainer?: HTMLDivElement | null;
 		announcementsEnabled?: boolean;
 		reserveComposerCapSpace?: boolean;
@@ -70,6 +73,7 @@
 	bind:this={scrollContainer}
 	data-conversation-feed-stub
 	data-chat-context={JSON.stringify(chatContext)}
+	data-script-policy-target={JSON.stringify(scriptPolicyTarget)}
 	data-announcements-enabled={announcementsEnabled}
 	data-reserve-composer-cap-space={reserveComposerCapSpace}
 >

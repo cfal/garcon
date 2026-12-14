@@ -100,6 +100,7 @@ impl ChatExecutionQueries for Calls {
                 client_message_id: "private-message".into(),
                 transcript_view_id: VIEW.into(),
                 excluded_resend_ordinals: None,
+                script_profile: Default::default(),
             }),
         });
         control.applied_commands.push(StoredAppliedQueueCommand {

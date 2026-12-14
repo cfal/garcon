@@ -5,7 +5,6 @@ import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { withChromiumFixture } from '../../support/chromium-fixture.js';
 import { initializeFixtureRepository, runFixtureGit } from '../../support/git-fixture.js';
-import { clickWorkspaceWindowAddAction } from '../../support/chromium-workspace.js';
 
 for (const executionBackend of ['local', 'remote-controller-dials', 'remote-executor-dials'] as const) {
   test(`shared New Chat surfaces validate explicit paths once before debounce (${executionBackend})`, async () => {
@@ -46,8 +45,10 @@ for (const executionBackend of ['local', 'remote-controller-dials', 'remote-exec
             .getByRole('button', { name: 'Add Prompt', exact: true }).click();
           editor = page.getByRole('dialog', { name: 'Add Scheduled Prompt', exact: true });
         } else {
-          await clickWorkspaceWindowAddAction(page, 'Open Pull Requests');
-          await page.locator('[data-pr-inbox-connect]').click();
+          await page.getByRole('button', { name: 'More actions', exact: true }).click();
+          await page.getByRole('menuitem', { name: 'Settings', exact: true }).click();
+          await page.getByRole('dialog', { name: 'Settings', exact: true }).getByRole('tab', { name: 'GitHub', exact: true }).click();
+          await page.locator('[data-pr-connect-repository]').click();
           editor = page.locator('[data-pr-repository-dialog]');
         }
         if (client.executorId !== 'local') {
@@ -135,7 +136,7 @@ for (const executionBackend of ['local', 'remote-controller-dials', 'remote-exec
         } else if (executionBackend === 'local') {
           phase('capturing the mobile repository configuration');
           await page.setViewportSize({ width: 390, height: 900 });
-          await page.locator('[data-pr-inbox-connect]').click();
+          await page.locator('[data-pr-connect-repository]').click();
           await browserExpect(editor).toBeVisible();
           await browserExpect(success).toBeVisible();
           await page.screenshot({ path: join(import.meta.dirname, '../../artifacts/chromium/shared-path-validation-pull-request-390.png'), animations: 'disabled' });

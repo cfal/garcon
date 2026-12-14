@@ -7,6 +7,7 @@ use garcon_contract::chat_order_contracts::{
     ReorderChatErrorCode, ReorderChatRequest, ReorderChatResponse, SetChatOrderStateResponse,
 };
 use garcon_contract::chat_order_sort::ChatOrderIdComparator;
+use garcon_interface::domain_error::AssertAuthority;
 use garcon_js::{collation::Collation, json, utf16};
 use serde::Serialize;
 
@@ -125,7 +126,21 @@ impl SettingsStore {
         is_archived: bool,
         is_known_chat: impl Fn(&str) -> bool + 'static,
     ) -> StoreResult<ChatOrderStateMutationResult> {
+        self.set_archived_with_authority(chat_id, is_archived, is_known_chat, None)
+            .await
+    }
+
+    pub async fn set_archived_with_authority(
+        self: &Rc<Self>,
+        chat_id: String,
+        is_archived: bool,
+        is_known_chat: impl Fn(&str) -> bool + 'static,
+        authority: Option<AssertAuthority>,
+    ) -> StoreResult<ChatOrderStateMutationResult> {
         self.mutate_detached(move |settings| {
+            if let Some(check) = authority {
+                check()?;
+            }
             let chat_id = chat_id.as_str();
             if !is_known_chat(chat_id) {
                 return Ok(Mutation::Unchanged(session_not_found()));
@@ -168,7 +183,21 @@ impl SettingsStore {
         is_pinned: bool,
         is_known_chat: impl Fn(&str) -> bool + 'static,
     ) -> StoreResult<ChatOrderStateMutationResult> {
+        self.set_pinned_with_authority(chat_id, is_pinned, is_known_chat, None)
+            .await
+    }
+
+    pub async fn set_pinned_with_authority(
+        self: &Rc<Self>,
+        chat_id: String,
+        is_pinned: bool,
+        is_known_chat: impl Fn(&str) -> bool + 'static,
+        authority: Option<AssertAuthority>,
+    ) -> StoreResult<ChatOrderStateMutationResult> {
         self.mutate_detached(move |settings| {
+            if let Some(check) = authority {
+                check()?;
+            }
             if !is_known_chat(&chat_id) {
                 return Ok(Mutation::Unchanged(session_not_found()));
             }

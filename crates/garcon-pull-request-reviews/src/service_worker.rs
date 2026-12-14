@@ -50,6 +50,10 @@ pub(crate) struct PullRequestReviewRepositoriesDeps {
 pub(crate) struct PullRequestReviewRepositories(PullRequestReviewRepositoriesDeps);
 
 impl PullRequestReviewRepositories {
+    pub(super) fn dependencies(&self) -> &PullRequestReviewRepositoriesDeps {
+        &self.0
+    }
+
     pub(crate) fn new(deps: PullRequestReviewRepositoriesDeps) -> Self {
         Self(deps)
     }

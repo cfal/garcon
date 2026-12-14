@@ -15,6 +15,8 @@ use garcon_contract::{
     garcon_ticket_result::{
         parse_garcon_ticket_result, parse_ticket_command_outcome, ticket_command_outcome,
     },
+    script_frame::extract_script,
+    script_result::{parse_script_child_result_notice, parse_script_result_notice},
     ticket_command_notice::ticket_command_notice_text,
 };
 use garcon_js::json::Opaque;
@@ -23,7 +25,7 @@ use serde_json::{Value, json};
 use crate::{
     contracts::{LedgerRowData, LedgerRowDraft, LedgerUserInputDetail},
     garcon_command_publication::message_timestamp,
-    garcon_command_request::{notice, request_notice},
+    garcon_command_request::{notice, request_notice, script_request_notice},
     sqlite_operations::LedgerResult,
     store::TranscriptReadSignal,
 };
@@ -73,6 +75,20 @@ fn imported_draft_for(
     let user_input = matches!(&message, ChatMessage::User(user) if is_literal(user))
         || (matches!(message, ChatMessage::User(_)) && preamble_application.is_some());
     if !user_input && content.is_some_and(|content| content.contains(GARCON_ELEMENT_PREFIX)) {
+        if let ChatMessage::Assistant(assistant) = &message
+            && let Some(frame) = extract_script(assistant)
+        {
+            let mut drafts = Vec::new();
+            if let Some(remaining) = frame.remaining_message(assistant) {
+                drafts.push(provider_draft(
+                    &at,
+                    ChatMessage::Assistant(remaining),
+                    provider_meta,
+                ));
+            }
+            drafts.push(script_request_notice(&at));
+            return Ok(drafts);
+        }
         if let Some(transform) = extract_garcon_commands(&message) {
             let mut drafts = Vec::new();
             if let Some(message) = transform.message {
@@ -148,6 +164,14 @@ fn imported_control_input(
                 })
                 .collect(),
         ));
+    }
+    if let Some((summary, outcome)) =
+        parse_script_result_notice(content).or_else(|| parse_script_child_result_notice(content))
+    {
+        let mut detail = serde_json::to_value(outcome)?;
+        detail["nativeResultInput"] = Value::Bool(true);
+        detail["title"] = json!("Script");
+        return Ok(Some(vec![notice(at, summary, detail)]));
     }
     if let Some(result) = parse_garcon_ticket_result(content) {
         let outcome = ticket_command_outcome(&serde_json::to_value(result)?);

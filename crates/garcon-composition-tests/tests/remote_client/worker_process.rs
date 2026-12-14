@@ -36,7 +36,14 @@ const SECOND: &str = "33333333-3333-4333-8333-333333333333";
 const LIMIT: Duration = Duration::from_secs(30);
 
 fn worker_command(root: &Path) -> Command {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_garcon-composition-executor"));
+    worker_command_at(
+        root,
+        Path::new(env!("CARGO_BIN_EXE_garcon-composition-executor")),
+    )
+}
+
+fn worker_command_at(root: &Path, executable: &Path) -> Command {
+    let mut command = Command::new(executable);
     command
         .env_clear()
         .env("PATH", std::env::var_os("PATH").unwrap())
@@ -58,8 +65,12 @@ struct Worker {
 
 impl Worker {
     async fn start(root: &Path) -> Self {
+        Self::start_with(root, worker_command(root)).await
+    }
+
+    async fn start_with(root: &Path, mut command: Command) -> Self {
         let config = root.join("config");
-        let mut child = worker_command(root)
+        let mut child = command
             .args(["--listen", "0", "--bind-address", "127.0.0.1", "--no-tls"])
             .arg("--config-dir")
             .arg(&config)
@@ -177,6 +188,64 @@ async fn a_connected_worker_shuts_down_cleanly_and_a_forced_exit_is_not_a_shutdo
                 .await
                 .expect("worker lifecycle case timed out");
             }
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn evaluator_removal_and_restoration_are_visible_without_restarting_the_executor() {
+    LocalSet::new()
+        .run_until(async {
+            timeout(LIMIT, async {
+                let root = tempfile::tempdir().unwrap();
+                let binaries = tempfile::tempdir().unwrap();
+                let source = Path::new(env!("CARGO_BIN_EXE_garcon-composition-executor"));
+                let executable = binaries.path().join("garcon-executor");
+                let evaluator = binaries.path().join("garcon-monty-worker");
+                let parked = binaries.path().join("parked");
+                tokio::fs::copy(source, &executable).await.unwrap();
+                tokio::fs::copy(source.with_file_name("garcon-monty-worker"), &evaluator)
+                    .await
+                    .unwrap();
+                let mut worker =
+                    Worker::start_with(root.path(), worker_command_at(root.path(), &executable))
+                        .await;
+                let link = worker.controller(FIRST);
+                let client = remote_client(link.clone(), FIRST, Rc::new(|error| panic!("{error}")));
+                let ready = Rc::new(Notify::new());
+                let _bulk = client.on_bulk_changed(Rc::new({
+                    let ready = ready.clone();
+                    move |status| {
+                        if status.availability
+                            == garcon_contract::executors::ExecutorBulkAvailability::Ready
+                        {
+                            ready.notify_one();
+                        }
+                    }
+                }));
+                link.dial(&worker.url).unwrap();
+                worker.connected().await;
+                ready.notified().await;
+                let initial = client.get_info(None).await.unwrap();
+                assert!(initial.services.script_evaluation);
+                tokio::fs::rename(&evaluator, &parked).await.unwrap();
+                assert_eq!(client.refresh_script_evaluation().await, Some(false));
+                assert!(
+                    !client
+                        .get_info(None)
+                        .await
+                        .unwrap()
+                        .services
+                        .script_evaluation
+                );
+                tokio::fs::rename(&parked, &evaluator).await.unwrap();
+                assert_eq!(client.refresh_script_evaluation().await, Some(true));
+                assert_eq!(client.get_info(None).await.unwrap(), initial);
+                client.dispose().await.unwrap();
+                link.dispose().await;
+            })
+            .await
+            .expect("evaluator refresh timed out");
         })
         .await;
 }

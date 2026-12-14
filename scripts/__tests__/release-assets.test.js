@@ -3,8 +3,12 @@ import { lstat, mkdir, mkdtemp, readFile, readdir, rename, rm, symlink, writeFil
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { assembleRelease, releaseInputs, verifyRelease } from '../release-assets.js';
-import { rustBundleBinaries, sha256File, shippedRustProfile, staticExecutorName as executorName } from '../rust-packaging.js';
+import { rustBundleBinaries, sha256File, shippedRustProfile, staticBinaries } from '../rust-packaging.js';
 import { inspectArtifact, targets } from '../../native/scripts/distribution.js';
+
+const staticNames = staticBinaries('musl');
+const [staticExecutorName, staticWorkerName] = staticNames;
+const staticInventory = staticNames.flatMap(name => [name, `${name}.sha256`]);
 
 function command(args, cwd) {
   const result = Bun.spawnSync(args, { cwd, stdout: 'pipe', stderr: 'pipe' });
@@ -32,8 +36,6 @@ const bundleFiles = {
   'web/build/_app/app.js': 'synthetic asset',
 };
 
-const staticExecutorName = executorName('musl');
-
 async function writeStaticSum(folder, name = staticExecutorName) {
   const digest = await sha256File(join(folder, name));
   await writeFile(join(folder, `${name}.sha256`), `${digest}  ${name}\n`);
@@ -60,9 +62,10 @@ async function fixture(run) {
       }
       if (entry.kind === 'static-executor') {
         const folder = join(input, entry.artifact);
-        const name = executorName(entry.libc);
-        await writeFiles(folder, { [name]: 'synthetic static executor' });
-        await writeStaticSum(folder, name);
+        for (const name of staticBinaries(entry.libc)) {
+          await writeFiles(folder, { [name]: `synthetic ${name}` });
+          await writeStaticSum(folder, name);
+        }
         continue;
       }
       const folder = join(input, entry.artifact, 'nested');
@@ -117,7 +120,7 @@ test('assembles exact archives, preserves preview manifests, and checksums final
   expect(source).not.toContain('input/');
   for (const libc of ['glibc', 'musl']) {
     const [linux, staticExecutor] = releaseInputs('0.4.0').filter(entry => entry.libc === libc);
-    const name = executorName(libc);
+    const names = staticBinaries(libc);
     const extracted = join(options.directory, libc);
     await mkdir(extracted);
     for (const entry of [linux, staticExecutor]) {
@@ -128,9 +131,11 @@ test('assembles exact archives, preserves preview manifests, and checksums final
     command(['sha256sum', '--check', '--strict', 'SHA256SUMS'], bundle);
     expect(await readFile(join(bundle, 'LICENSE'), 'utf8')).toBe('Synthetic license\n');
     const executor = join(extracted, staticExecutor.artifact);
-    expect((await lstat(join(executor, name))).mode & 0o777).toBe(0o755);
-    command(['sha256sum', '--check', '--strict', `${name}.sha256`], executor);
-    expect((await readdir(executor)).sort()).toEqual(['LICENSE', name, `${name}.sha256`].sort());
+    for (const name of names) {
+      expect((await lstat(join(executor, name))).mode & 0o777).toBe(0o755);
+      command(['sha256sum', '--check', '--strict', `${name}.sha256`], executor);
+    }
+    expect((await readdir(executor)).sort()).toEqual(['LICENSE', ...names.flatMap(name => [name, `${name}.sha256`])].sort());
   }
   for (const mismatch of [{ sourceCommit: 'b'.repeat(40) }, { repository: 'another/project' }, { version: '0.4.1' }]) {
     await expect(verifyRelease(options.output, { ...options, ...mismatch })).rejects.toThrow('inventory or source');
@@ -175,16 +180,19 @@ test.each([
   }
   expect(result.stderr.toString()).toBe('');
   expect(result.exitCode).toBe(0);
-  expect((await readdir(hostDir)).sort()).toEqual([...rustBundleBinaries, 'examples'].sort());
+  expect((await readdir(hostDir)).sort()).toEqual([...rustBundleBinaries, 'examples', 'garcon-cli-only'].sort());
+  expect(await readdir(join(hostDir, 'garcon-cli-only'))).toEqual(['garcon-cli']);
+  expect(await readFile(join(hostDir, 'garcon-cli-only/garcon-cli'))).toEqual(await readFile(join(hostDir, 'garcon-cli')));
   expect(await readFile(join(hostDir, 'examples/ipc-restart-probe'), 'utf8')).toBe('prebuilt probe');
   for (const name of rustBundleBinaries) {
     expect(await readFile(join(hostDir, name))).toEqual(await readFile(join(bundle, 'bin', name)));
     expect((await lstat(join(hostDir, name))).mode & 0o777).toBe(0o755);
   }
-  expect((await readdir(executorDir)).sort()).toEqual([staticExecutorName, `${staticExecutorName}.sha256`]);
-  for (const name of [staticExecutorName, `${staticExecutorName}.sha256`]) {
+  expect((await readdir(executorDir)).sort()).toEqual(staticInventory);
+  for (const name of staticInventory) {
     expect(await readFile(join(executorDir, name))).toEqual(await readFile(join(executor, name)));
   }
+  expect((await lstat(join(executorDir, staticWorkerName))).mode & 0o777).toBe(0o755);
   expect((await lstat(join(executorDir, staticExecutorName))).mode & 0o777).toBe(0o755);
 }));
 
@@ -222,6 +230,8 @@ test.each([
 }));
 
 test.each([
+  ['a missing worker', 'Invalid static executor artifact', async folder => rm(join(folder, staticWorkerName))],
+  ['a stale worker', 'Static executor checksum mismatch', async folder => writeFile(join(folder, staticWorkerName), 'changed')],
   ['a renamed binary', 'Invalid static executor artifact', async folder => {
     await rename(join(folder, staticExecutorName), join(folder, 'garcon-executor'));
   }],

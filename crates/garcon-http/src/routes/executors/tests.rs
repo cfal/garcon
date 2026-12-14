@@ -312,6 +312,87 @@ async fn inherited_connection_urls_enforce_the_complete_url_limit_before_saving_
 }
 
 #[tokio::test]
+async fn forwarded_executor_grant_changes_never_reach_configuration_storage() {
+    LocalSet::new()
+        .run_until(async {
+            let f = Fixture::open().await;
+            let file = f.root.path().join("executors.json");
+            let public_url = "https://public.test";
+            let ctx = || {
+                HttpRouteContext::delegated(ORIGIN.into(), ([127, 0, 0, 1], 0).into(), || Ok(()))
+            };
+            let keys = ["allowControllerCli", "allowExecutorManagement"];
+            let assert_denied = |status, body: Value, key| {
+                assert_eq!(status, StatusCode::FORBIDDEN, "{key}");
+                assert_eq!(body["errorCode"], "CLI_ACCESS_DENIED", "{key}");
+                assert_eq!(
+                    body["error"], "A forwarded executor request cannot change CLI grants",
+                    "{key}"
+                );
+            };
+            for key in keys {
+                let mut request = input("Forbidden synthetic worker");
+                request[key] = json!(true);
+                let (status, body) = f.create(Some(public_url), CONTROLLER, ctx(), request).await;
+                assert_denied(status, body, key);
+                assert!(f.manager.config.list().is_empty());
+                assert!(!tokio::fs::try_exists(&file).await.unwrap());
+            }
+
+            let routes = ExecutorManagementRoutes::new(
+                f.manager.clone(),
+                Some(public_url.into()),
+                String::new(),
+            );
+            for value in [true, false] {
+                let mut seed = input(if value {
+                    "Synthetic ungranted worker"
+                } else {
+                    "Synthetic granted worker"
+                });
+                for key in keys {
+                    seed[key] = json!(!value);
+                }
+                let existing = f
+                    .manager
+                    .create(seed, Some(public_url.into()), None)
+                    .await
+                    .unwrap();
+                assert_ne!(existing.id, ORIGIN);
+                let url = Url::parse(&format!("{CONTROLLER}{ROUTE}/{}", existing.id)).unwrap();
+                let before = tokio::fs::read(&file).await.unwrap();
+                for key in keys {
+                    let mut request = json!({"label":"Refused update"});
+                    request[key] = json!(value);
+                    let reply = routes
+                        .handle(
+                            ExecutorManagementOperation::Update,
+                            request,
+                            &url,
+                            None,
+                            ctx(),
+                        )
+                        .await
+                        .unwrap();
+                    let body =
+                        garcon_js::json::from_slice(reply.body().as_deref().unwrap()).unwrap();
+                    assert_denied(reply.status(), body, key);
+                    let current = f.manager.config.require(&existing.id).unwrap();
+                    assert_eq!(current.label, existing.label);
+                    assert_eq!(current.allow_controller_cli, !value);
+                    assert_eq!(current.allow_executor_management, !value);
+                    assert!(
+                        tokio::fs::read(&file).await.unwrap() == before,
+                        "{key}: rejected PATCH changed the saved configuration"
+                    );
+                }
+            }
+            f.dispose().await;
+        })
+        .await;
+}
+
+#[tokio::test]
 async fn forwarded_onboarding_rejects_missing_public_configuration_before_saving() {
     LocalSet::new()
         .run_until(async {

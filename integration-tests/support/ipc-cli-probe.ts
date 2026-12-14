@@ -10,12 +10,12 @@ type Outcome = { kind: 'success' } | { kind: 'beforeDispatch'; generationMismatc
   | { kind: 'http'; status: number; errorCode: string | null; message: string } | { kind: 'other'; message: string };
 type ProbeEvent = Pinned | { event: 'result'; outcome: Outcome };
 
-type SharedOperation = 'handoff' | 'export' | 'receipt' | 'stop' | 'fork' | 'ticket-bootstrap' | 'ticket-mutate'
+type SharedOperation = 'handoff' | 'export' | 'receipt' | 'steer' | 'stop' | 'fork' | 'ticket-bootstrap' | 'ticket-mutate'
   | 'browser-list'
   | 'stale-schedule-delete' | 'malformed-ticket' | 'invalid-executor-create' | 'unlisted-password-change'
   | 'unlisted-effective-generation' | 'raw-fork' | 'raw-fork-run';
 
-export async function invokeCliProbe<T>(configDir: string, role: Role, operation: SharedOperation, input: unknown): Promise<T> {
+export async function invokeCliProbe<T>(configDir: string, role: Role, operation: SharedOperation, input: unknown, timeoutMs = 60_000): Promise<T> {
   if (!probeBinary) throw new Error('Build ipc-restart-probe and set GARCON_TEST_RUST_CLI_PROBE');
   const probe = Bun.spawn([probeBinary, configDir, role, `invoke:${operation}`, JSON.stringify(input)], {
     stdin: 'ignore', stdout: 'pipe', stderr: 'pipe',
@@ -23,7 +23,7 @@ export async function invokeCliProbe<T>(configDir: string, role: Role, operation
   try {
     const [code, stdout, stderr] = await withTimeout(Promise.all([
       probe.exited, new Response(probe.stdout).text(), new Response(probe.stderr).text(),
-    ]), 60_000, () => `IPC probe timed out: ${operation}`);
+    ]), timeoutMs, () => `IPC probe timed out: ${operation}`);
     if (code !== 0) throw new Error(`IPC probe failed (${operation}, ${code}): ${stderr}`);
     return JSON.parse(stdout) as T;
   } finally {

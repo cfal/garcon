@@ -101,6 +101,7 @@ pub(super) fn backing(rpc: Rc<ExecutorRpc>, instance: &str) -> Rc<RemoteSessionB
                 terminals: true,
                 directory_creation: true,
                 browser: false,
+                script_evaluation: true,
             },
         }),
     })

@@ -34,6 +34,7 @@ pub(super) async fn invoke(
 ) -> Result<()> {
     let raw_operation = match operation {
         "browser-list" => Some((Method::GET, "/api/v1/browser/tabs")),
+        "steer" => Some((Method::POST, "/api/v1/chats/steer")),
         "stale-schedule-delete" => Some((Method::DELETE, "/api/v1/scheduled-prompts")),
         "malformed-ticket" => Some((Method::POST, "/api/v1/tickets/mutate")),
         "invalid-executor-create" => Some((Method::POST, "/api/v1/executors")),
@@ -43,23 +44,7 @@ pub(super) async fn invoke(
         "unlisted-effective-generation" => Some((Method::GET, "/api/v1/app/generation/effective")),
         _ => None,
     };
-    let raw_endpoint = if raw_operation.is_some() {
-        let endpoint = Endpoint::resolve(Path::new(config), kind).await?;
-        let generation = endpoint.connect(None).await?.generation;
-        Some((endpoint, generation))
-    } else {
-        None
-    };
-    let discovered = discover_runtime(RuntimeDiscoveryOptions {
-        config_dir: config,
-        runtime,
-        signal: None,
-    })
-    .await?;
-    let client = GarconClient::new(discovered.connection);
-    let value = if let (Some((method, path)), Some((endpoint, generation))) =
-        (raw_operation, raw_endpoint)
-    {
+    let value = if let Some((method, path)) = raw_operation {
         let (path, input) = if operation == "browser-list" {
             #[derive(Deserialize)]
             #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -80,23 +65,32 @@ pub(super) async fn invoke(
         } else {
             (path.to_owned(), from_str::<RawBody>(input)?)
         };
-        raw_request(
-            &endpoint,
-            generation,
-            method,
-            &path,
-            input
-                .instance
-                .as_deref()
-                .unwrap_or(client.server_instance_id()),
-            input.body,
-        )
-        .await?
+        let endpoint = Endpoint::resolve(Path::new(config), kind).await?;
+        let generation = endpoint.connect(None).await?.generation;
+        let instance = match (operation, input.instance) {
+            ("steer", Some(instance)) => instance,
+            (_, instance) => {
+                let client = discover_client(config, runtime).await?;
+                instance.unwrap_or_else(|| client.server_instance_id().to_owned())
+            }
+        };
+        raw_request(&endpoint, generation, method, &path, &instance, input.body).await?
     } else {
+        let client = discover_client(config, runtime).await?;
         shipped_operation(&client, operation, input).await?
     };
     super::report(value)?;
     Ok(())
+}
+
+async fn discover_client(config: &str, runtime: RuntimeSelection) -> Result<GarconClient> {
+    let discovered = discover_runtime(RuntimeDiscoveryOptions {
+        config_dir: config,
+        runtime,
+        signal: None,
+    })
+    .await?;
+    Ok(GarconClient::new(discovered.connection))
 }
 
 fn response(value: impl Serialize) -> Result<Value> {

@@ -18,6 +18,7 @@ use crate::{
     chat_modes::{PermissionMode, ThinkingMode, is_permission_mode, is_thinking_mode},
     chat_title_contracts::{CHAT_TITLE_MAX_BYTES, is_chat_title_within_limit},
     executors::{ExecutorId, LOCAL_EXECUTOR_ID, parse_executor_id},
+    js_safe_u64::JsSafeU64,
     json::stable_json_stringify,
     preambles::{PreambleSelectionChoice, normalize_preamble_selection_choice},
     tags::normalize_tags,
@@ -25,6 +26,7 @@ use crate::{
         CHAT_ID_TEMPLATE_TOKEN, RUNTIME_TEMPLATE_VARIABLES, RuntimeTemplateValues,
         TEMPLATE_VALIDATION_VALUES, TemplateExpansionError, expand_template,
     },
+    workflows::{WorkflowBudget, WorkflowData, WorkflowPreviewResponse, WorkflowTarget, read_data},
 };
 
 pub(crate) const SCHEDULED_PROMPT_INTERVAL_MINUTES_MIN: u64 = 1;
@@ -36,6 +38,8 @@ pub const SCHEDULED_PROMPT_LABEL_MAX_LENGTH: usize = 200;
 pub const SCHEDULED_PROMPT_MAX_COUNT: usize = 500;
 pub(crate) const SCHEDULED_PROMPT_NAME_MAX_CODE_POINTS: usize = 120;
 pub const SCHEDULED_PROMPT_CHAT_ID_TOKEN: &str = CHAT_ID_TEMPLATE_TOKEN;
+pub const MAX_WORKFLOW_SCHEDULE_FIRINGS: u32 = 1000;
+pub const MAX_WORKFLOW_SCHEDULE_INPUT_BYTES: usize = 8 * 1024;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(
@@ -130,6 +134,7 @@ pub struct ScheduledPromptExecutionSelection {
 pub enum ScheduledPromptTarget {
     NewChat(Box<NewChatScheduledPromptTarget>),
     ExistingChat(ExistingChatScheduledPromptTarget),
+    PublishedWorkflow(Box<PublishedWorkflowScheduledPromptTarget>),
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -188,6 +193,7 @@ impl Serialize for ScheduledPrompt {
 #[serde(rename_all = "kebab-case")]
 pub enum ScheduledPromptRunOutcome {
     CreatedChat,
+    StartedWorkflow,
     Sent,
     Queued,
     SkippedBusy,
@@ -203,6 +209,8 @@ pub struct ScheduledPromptRunLogEntry {
     pub prompt_label: Option<String>,
     pub outcome: ScheduledPromptRunOutcome,
     pub chat_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub workflow_run_id: Option<String>,
     pub message: String,
 }
 
@@ -215,13 +223,13 @@ pub struct ScheduledPromptsSnapshot {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct OneOffScheduleInput {
     pub run_at_utc: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct RecurringScheduleInput {
     pub first_run_at_utc: String,
     pub interval_minutes: u64,
@@ -233,6 +241,48 @@ pub struct RecurringScheduleInput {
 pub enum ScheduledPromptScheduleInput {
     Once(OneOffScheduleInput),
     Recurring(RecurringScheduleInput),
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct WorkflowScheduleConfig {
+    pub definition_id: String,
+    pub revision: u32,
+    pub target: WorkflowTarget,
+    #[serde(deserialize_with = "read_data")]
+    pub inputs: WorkflowData,
+    pub budget: WorkflowBudget,
+    pub schedule: ScheduledPromptScheduleInput,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    pub max_firings: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct WorkflowSchedulePreviewResponse {
+    pub config_digest: String,
+    pub preview: WorkflowPreviewResponse,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct CreateWorkflowScheduleRequest {
+    pub config: WorkflowScheduleConfig,
+    pub config_digest: String,
+    pub expected_revision: JsSafeU64,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PublishedWorkflowScheduledPromptTarget {
+    pub definition_id: String,
+    pub revision: u32,
+    pub target: WorkflowTarget,
+    #[serde(deserialize_with = "read_data")]
+    pub inputs: WorkflowData,
+    pub budget: WorkflowBudget,
+    pub remaining_firings: u32,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -539,6 +589,22 @@ pub fn normalize_scheduled_prompt_target(value: &Value) -> Option<ScheduledPromp
         "new-chat" => Some(ScheduledPromptTarget::NewChat(Box::new(
             normalize_new_chat_target(raw)?,
         ))),
+        "published-workflow" => {
+            let mut fields = raw.clone();
+            fields.remove("type");
+            let target: PublishedWorkflowScheduledPromptTarget =
+                garcon_js::json::from_str(&garcon_js::json::stringify(&Value::Object(fields)))
+                    .ok()?;
+            if target.definition_id.is_empty()
+                || target.revision == 0
+                || target.remaining_firings > MAX_WORKFLOW_SCHEDULE_FIRINGS
+                || serde_json::to_string(&target.inputs).ok()?.len()
+                    > MAX_WORKFLOW_SCHEDULE_INPUT_BYTES
+            {
+                return None;
+            }
+            Some(ScheduledPromptTarget::PublishedWorkflow(Box::new(target)))
+        }
         "existing-chat" => {
             if raw.contains_key("preambleChoice") || raw.contains_key("chatTitleTemplate") {
                 return None;
@@ -614,6 +680,11 @@ pub fn normalize_scheduled_prompt(value: &Value) -> Option<ScheduledPrompt> {
         None => true,
         Some(value) => value.as_bool()?,
     };
+    if enabled
+        && matches!(&target, ScheduledPromptTarget::PublishedWorkflow(target) if target.remaining_firings == 0)
+    {
+        return None;
+    }
     if utf16::len(prompt) > SCHEDULED_PROMPT_MAX_LENGTH {
         return None;
     }
@@ -645,6 +716,9 @@ pub fn normalize_scheduled_prompt_definition_input(
         return None;
     }
     let target = normalize_scheduled_prompt_target(raw.get("target")?)?;
+    if matches!(target, ScheduledPromptTarget::PublishedWorkflow(_)) {
+        return None;
+    }
     let prompt = prompt_source(raw.get("prompt")?)?;
     if utf16::len(prompt) > SCHEDULED_PROMPT_MAX_LENGTH {
         return None;
@@ -734,6 +808,7 @@ pub fn normalize_scheduled_prompt_run_log_entry(
     parse_iso_timestamp(at)?;
     let outcome = match raw.get("outcome")?.as_str()? {
         "created-chat" => ScheduledPromptRunOutcome::CreatedChat,
+        "started-workflow" => ScheduledPromptRunOutcome::StartedWorkflow,
         "sent" => ScheduledPromptRunOutcome::Sent,
         "queued" => ScheduledPromptRunOutcome::Queued,
         "skipped-busy" => ScheduledPromptRunOutcome::SkippedBusy,
@@ -744,6 +819,13 @@ pub fn normalize_scheduled_prompt_run_log_entry(
     let message = raw.get("message")?.as_str()?.to_owned();
     let scheduled_prompt_id = nullable_string(raw.get("scheduledPromptId")?)?;
     let chat_id = nullable_string(raw.get("chatId")?)?;
+    let workflow_run_id = match (outcome, raw.get("workflowRunId")) {
+        (ScheduledPromptRunOutcome::StartedWorkflow, Some(value)) if chat_id.is_none() => {
+            Some(required_string(value)?.to_owned())
+        }
+        (ScheduledPromptRunOutcome::StartedWorkflow, _) | (_, Some(_)) => return None,
+        (_, None) => None,
+    };
     let label = raw.get("promptLabel")?;
     let prompt_label = if scheduled_prompt_id.is_none() {
         if !label.is_null() {
@@ -764,6 +846,7 @@ pub fn normalize_scheduled_prompt_run_log_entry(
         prompt_label,
         outcome,
         chat_id,
+        workflow_run_id,
         message,
     })
 }
@@ -772,6 +855,43 @@ pub fn normalize_scheduled_prompt_run_log_entry(
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn workflow_projection_reads_javascript_numbers_and_requires_exhausted_rows_to_be_disabled() {
+        let mut row = garcon_js::json::parse(
+            r#"{
+            "id":"synthetic-schedule","enabled":false,"prompt":"Published workflow",
+            "target":{"type":"published-workflow","definitionId":"synthetic","revision":1,
+                "target":{"executorId":"local","agentId":"shell","projectPath":"/synthetic"},
+                "inputs":{"number":1},"budget":{"maxLaunches":1},"remainingFirings":0},
+            "schedule":{"type":"once","nextRunAt":"2030-01-01T09:00:00.000Z"},
+            "createdAt":"2030-01-01T08:00:00.000Z","updatedAt":"2030-01-01T08:00:00.000Z"
+        }"#,
+        )
+        .unwrap();
+        let prompt = normalize_scheduled_prompt(&row).unwrap();
+        assert!(!prompt.enabled);
+        assert!(
+            matches!(prompt.target, ScheduledPromptTarget::PublishedWorkflow(target) if target.remaining_firings == 0 && target.inputs["number"].as_f64() == Some(1.0))
+        );
+        row["enabled"] = json!(true);
+        assert!(normalize_scheduled_prompt(&row).is_none());
+    }
+
+    #[test]
+    fn workflow_schedule_requests_do_not_accept_hidden_grant_fields() {
+        let config = json!({
+            "definitionId": "synthetic", "revision": 1,
+            "target": {"executorId": "local", "agentId": "codex", "projectPath": "/synthetic"},
+            "inputs": {"topic": "synthetic"}, "budget": {"maxLaunches": 1},
+            "schedule": {"type": "once", "runAtUtc": "2030-01-01T09:00:00.000Z"}, "maxFirings": 1
+        });
+        let valid: WorkflowScheduleConfig = serde_json::from_value(config.clone()).unwrap();
+        assert_eq!(serde_json::to_value(valid).unwrap(), config);
+        let mut extra = config;
+        extra["approvedBy"] = json!("invented");
+        assert!(serde_json::from_value::<WorkflowScheduleConfig>(extra).is_err());
+    }
 
     #[test]
     fn bounds_source_and_rendered_titles_in_utf8_bytes() {

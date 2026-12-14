@@ -95,7 +95,14 @@ pub fn create_fork_handoff_routes(commands: ForkHandoffRoutes) -> RouteMap<Route
                         Input::Fork(input) => {
                             request.disable_idle_timeout();
                             context.assert_current()?;
-                            let result = commands.fork.fork_chat(input, signal).await?;
+                            let result = commands
+                                .fork
+                                .fork_chat_with_authority(
+                                    input,
+                                    signal,
+                                    context.executor_authority(),
+                                )
+                                .await?;
                             Ok(json_response(
                                 StatusCode::OK,
                                 &ForkChat {
@@ -108,7 +115,15 @@ pub fn create_fork_handoff_routes(commands: ForkHandoffRoutes) -> RouteMap<Route
                             request.disable_idle_timeout();
                             validate_attachments(&mut input.images)?;
                             context.assert_current()?;
-                            accepted(commands.fork.submit_fork_run(input).await?)
+                            accepted(
+                                commands
+                                    .fork
+                                    .submit_fork_run_with_authority(
+                                        input,
+                                        context.executor_authority(),
+                                    )
+                                    .await?,
+                            )
                         }
                         Input::Continue(mut input) => {
                             validate_attachments(&mut input.images)?;

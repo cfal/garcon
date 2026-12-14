@@ -35,7 +35,7 @@ use garcon_interface::{
     execution::{AgentExecutionAdmission, AgentRunningSession},
     execution_v5::{
         AgentExecutionContextV5, AgentExecutionHandle, AgentExecutionKind, AgentExecutionV5,
-        AgentResumeRequestV5, AgentStartRequestV5,
+        AgentResumeRequestV5, AgentStartRequestV5, WorkflowInputJson,
     },
     host::{AgentEnvironmentReader, AgentLogger},
     native_history::AgentHistoryStream,
@@ -113,6 +113,7 @@ struct Command {
     source: String,
     format: CommandOutputFormat,
     shell: DiscoveredShell,
+    workflow_input: Option<WorkflowInputJson>,
 }
 
 impl ShellExecution {
@@ -178,6 +179,20 @@ impl ShellExecution {
             )
             .into());
         }
+        let workflow_input = request
+            .context
+            .submission
+            .as_ref()
+            .and_then(|submission| submission.workflow_input_json.clone());
+        if workflow_input.is_some() && is_notes_mode(&request.context.model) {
+            return Err(AgentIntegrationError::new(
+                AgentIntegrationErrorCode::INVALID_SETTINGS,
+                "Notes do not accept workflow input data; select a shell mode.",
+                false,
+                None,
+            )
+            .into());
+        }
         let chat = &request.context.chat_id;
         if let Some(active) = self
             .0
@@ -201,6 +216,7 @@ impl ShellExecution {
                 format,
                 shell: require_shell_async(self.0.environment.as_ref(), &request.context.model)
                     .await?,
+                workflow_input,
             })
         };
         assert_open()?;
@@ -578,6 +594,7 @@ impl State {
                 temporary_root: self.store.directory().await?,
                 signal: &invocation.cancellation,
                 environment: None,
+                workflow_input: command.workflow_input.as_ref(),
                 output: &mut |channel, content| {
                     test_fault::maybe_panic("shell_execution.output");
                     let (index, format) = if channel == CommandOutputChannel::Stdout {

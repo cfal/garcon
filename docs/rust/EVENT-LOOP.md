@@ -127,7 +127,7 @@ assumes managed residency.
 | `last_run_outcome` | Read-only activity worker (`crates/garcon-ledger/src/store/activity.rs`) | Blocking pool, indexed marker lookup on v4, 256-row pages on legacy |
 | Handoff `rows_after` | `scan_rows_after` on the pinned warm connection | Loop, in bounded pages with a yield between pages |
 | Resend candidates and input composition | Connection-local resend cache (`crates/garcon-ledger/src/input_composition.rs`) | Loop on a cache hit; the exact SQL scan on a miss |
-| `tickets.sqlite` and pull-request reviews | Private SQLite worker (`crates/garcon-stores/src/private_sqlite/worker.rs`) on `OwnedWorker` (`crates/garcon-base/src/owned_worker.rs`) | One FIFO thread per database |
+| `tickets.sqlite`, pull-request reviews and `workflow-journal.sqlite` | Private SQLite worker (`crates/garcon-stores/src/private_sqlite/worker.rs`) on `OwnedWorker` (`crates/garcon-base/src/owned_worker.rs`) | One FIFO thread per database |
 | Derived search index | `garcon-search` | Search workers |
 | Provider native SQLite logs, such as `ShellNativeStore` (`crates/garcon-agent-shell/src/native_store.rs`) | Off-loop worker, under the same rule as the controller stores | Worker thread |
 | Pure CPU or serialization transform of stored rows or large payloads | `TaskWorker` (`crates/garcon-base/src/task_worker.rs`) | Its own thread |

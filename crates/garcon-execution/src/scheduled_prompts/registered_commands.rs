@@ -3,11 +3,15 @@ use std::rc::Rc;
 use async_trait::async_trait;
 use garcon_contract::chat_id::ChatId;
 use garcon_interface::resources::ExecutorResult;
+use garcon_stores::scheduled_prompts::store::WorkflowPromptGrant;
 
 use crate::{
-    queue_commands::QueueCommands, scheduled_send_commands::ScheduledSendCommands,
-    scheduled_start_commands::submit_scheduled_start, session_commands::SessionCommands,
+    queue_commands::QueueCommands,
+    scheduled_send_commands::ScheduledSendCommands,
+    scheduled_start_commands::submit_scheduled_start,
+    session_commands::SessionCommands,
     start_commands::StartCommands,
+    workflow_control::{WorkflowControlFence, WorkflowControlIdentity, WorkflowControlTarget},
 };
 
 use super::dispatcher::{
@@ -27,9 +31,32 @@ impl RegisteredScheduledPromptCommands {
         session: Rc<SessionCommands>,
     ) -> Rc<Self> {
         Rc::new(Self {
-            start,
-            send: Rc::new(ScheduledSendCommands { queue, session }),
+            start: start.clone(),
+            send: Rc::new(ScheduledSendCommands {
+                queue,
+                session,
+                start,
+            }),
         })
+    }
+
+    pub fn workflow_prompt_grant(
+        &self,
+        caller: WorkflowControlIdentity,
+        target: &WorkflowControlTarget,
+        fence: &WorkflowControlFence,
+    ) -> ExecutorResult<WorkflowPromptGrant> {
+        self.send.workflow_prompt_grant(caller, target, fence)
+    }
+
+    pub fn check_workflow_prompt(
+        &self,
+        grant: &WorkflowPromptGrant,
+        target: &WorkflowControlTarget,
+        fence: &WorkflowControlFence,
+    ) -> ExecutorResult<()> {
+        self.send
+            .check_workflow_prompt(grant, &target.executor_instance_id, fence)
     }
 }
 

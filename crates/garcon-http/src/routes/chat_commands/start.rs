@@ -2,7 +2,7 @@ use std::rc::Rc;
 
 use garcon_base::http_body::MalformedJsonError;
 use garcon_contract::chat_command_contracts::{
-    PartialChatRelationships, StartChatBody, StartChatCommandRequest,
+    ClientChatStartOrigin, PartialChatRelationships, StartChatBody, StartChatCommandRequest,
 };
 use garcon_execution::start_commands::{StartChatResponse, StartCommands};
 use garcon_stores::api_providers::endpoint_resolver::ModelSelectionError;
@@ -41,9 +41,14 @@ pub fn create_chat_start_routes(commands: Rc<StartCommands>) -> RouteMap<Route> 
                     };
                 garcon_js::json::drop_value(body);
                 let mut input = StartChatCommandRequest::try_from(decoded?).map_err(validation)?;
+                if context.browser_principal().is_none() {
+                    input.origin = ClientChatStartOrigin::Cli;
+                }
                 validate_attachments(&mut input.images)?;
                 context.assert_current()?;
-                let result = commands.submit_start(input.into()).await?;
+                let mut result = commands
+                    .submit_start_with_authority(input.into(), context.executor_authority())
+                    .await?;
                 let relationships = PartialChatRelationships {
                     parent_chat_id: result
                         .chat
@@ -56,6 +61,9 @@ pub fn create_chat_start_routes(commands: Rc<StartCommands>) -> RouteMap<Route> 
                         .and_then(|chat| chat.0.lineage.clone())
                         .into(),
                 };
+                if context.is_forwarded_cli() && !context.chat_list_access().transcript_previews {
+                    result.chat = None;
+                }
                 let location =
                     receipt_location(request.addressed_path(), &result.chat_id, &result.turn_id)?;
                 let mut reply = json_response(

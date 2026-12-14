@@ -27,7 +27,8 @@ use garcon_contract::{
     error_codes::ErrorCode,
     queue_state::AutomaticQueuePauseKind,
 };
-use garcon_interface::{domain_error::DomainError, execution::AgentExecutionAdmission};
+use garcon_interface::domain_error::DomainError;
+use garcon_interface::{execution::AgentExecutionAdmission, producer::AgentRunFailureDetail};
 use garcon_js::clock::Clock;
 use indexmap::IndexMap;
 use tokio::sync::{oneshot, watch};
@@ -61,6 +62,7 @@ use crate::{
         chat_not_found_error, control_input_blocked_error, server_shutting_down_error,
     },
     execution_ownership::{AdmissionAbortReason, ExecutionOwnership},
+    managed_operation::{DirectDispatchCertainty, ManagedStopOutcome},
     queue_drainer::{
         QueueDispatchCallbacks, QueueDispatchDeps, QueueDrainLedger, QueueDrainOptionsResolver,
         QueueDrainer,
@@ -182,6 +184,7 @@ pub enum ProcessingInvalidation {
 
 enum CoordinatorEvent<'a> {
     ExecutionControlUpdated(&'a str, &'a StoredChatExecutionControlState),
+    StopRequested(&'a str),
     SessionStopped(
         &'a str,
         ChatStopOutcome,
@@ -191,6 +194,12 @@ enum CoordinatorEvent<'a> {
     ChatIdle(&'a str),
     ProjectUnavailable(&'a str, &'a DomainError),
     TurnFailed(&'a str, &'a str, &'a RunAgentTurnOptions),
+    DirectDispatchFailed(
+        &'a str,
+        &'a TurnIdentity,
+        DirectDispatchCertainty,
+        &'a AgentRunFailureDetail,
+    ),
     TurnSettled(&'a str, &'a TurnIdentity),
     ProcessingInvalidated(&'a str, ProcessingInvalidation),
     InputAccepted(&'a str, Option<&'a str>),
@@ -518,6 +527,15 @@ impl ChatExecutionCoordinator {
         })
     }
 
+    pub fn on_stop_requested(&self, callback: impl Fn(&str) + 'static) -> Subscription {
+        self.listen(move |event| {
+            if let CoordinatorEvent::StopRequested(chat) = event {
+                callback(chat);
+            }
+            Ok(())
+        })
+    }
+
     pub fn on_chat_idle(
         &self,
         callback: impl Fn(&str) -> ExecutionOperationResult<()> + 'static,
@@ -551,6 +569,25 @@ impl ChatExecutionCoordinator {
         self.listen(move |event| {
             if let CoordinatorEvent::TurnFailed(chat, message, options) = event {
                 callback(chat, message, options)
+            } else {
+                Ok(())
+            }
+        })
+    }
+
+    pub fn on_direct_dispatch_failed(
+        &self,
+        callback: impl Fn(
+            &str,
+            &TurnIdentity,
+            DirectDispatchCertainty,
+            &AgentRunFailureDetail,
+        ) -> ExecutionOperationResult<()>
+        + 'static,
+    ) -> Subscription {
+        self.listen(move |event| {
+            if let CoordinatorEvent::DirectDispatchFailed(chat, turn, certainty, failure) = event {
+                callback(chat, turn, certainty, failure)
             } else {
                 Ok(())
             }

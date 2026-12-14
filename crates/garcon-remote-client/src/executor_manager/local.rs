@@ -75,6 +75,13 @@ impl LocalSlot {
         }
     }
 
+    pub(super) fn managed_executor(&self) -> Option<Rc<dyn ManagedRemoteExecutor>> {
+        match self.runtime.borrow().as_ref() {
+            Some(LocalRuntime::Managed { executor, .. }) => Some(executor.clone()),
+            _ => None,
+        }
+    }
+
     pub(super) fn availability(&self) -> Option<ExecutorAvailability> {
         self.runtime().map(|runtime| runtime.availability())
     }
@@ -167,6 +174,17 @@ impl ExecutorManager {
             previous_inventory: None,
             logger: self.logger.clone(),
         })?;
+        let owner = Rc::downgrade(self);
+        let bulk = executor.on_bulk_changed(Rc::new(move |_| {
+            if let Some(manager) = owner.upgrade().filter(|manager| !manager.disposed.get()) {
+                manager.changed();
+            }
+        }));
+        let scripts = self.observe_script_failures(LOCAL_EXECUTOR_ID, &executor);
+        self.local
+            .subscriptions
+            .borrow_mut()
+            .extend([bulk, scripts]);
         self.local
             .runtime
             .replace(Some(LocalRuntime::Managed { executor, link }));

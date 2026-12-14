@@ -21,6 +21,11 @@ allow = [
   "Zlib",
 ]
 exceptions = [
+  { crate = "minicbor@2.3.1", allow = ["BlueOak-1.0.0"] },
+  { crate = "minicbor-serde@0.7.2", allow = ["BlueOak-1.0.0"] },
+  { crate = "monty@1.7.0", allow = ["Python-2.0.1"] },
+  { crate = "ruff_unicode_names2@0.0.21", allow = ["Unicode-DFS-2016"] },
+  { crate = "unicode_names2@4.0.0", allow = ["Unicode-DFS-2016"] },
   # Weak file-level copyleft, compatible with GPL-3.0 under MPL-2.0 section 3.3.
   { crate = "yawc", allow = ["MPL-2.0"] },
 ]

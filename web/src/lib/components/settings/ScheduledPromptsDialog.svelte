@@ -38,6 +38,7 @@
 		<div class="min-h-0 flex-1 overflow-y-auto px-4 py-4 sm:px-6 sm:py-5">
 			<ScheduledPromptsSection
 				active={appShell.showScheduledPrompts}
+				focusPromptId={appShell.scheduledPromptFocusId}
 				onOpenChat={openChat}
 				onOpenInNewChat={openInNewChat}
 				newChatRequestId={appShell.newChatDialogRequestId}

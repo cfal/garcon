@@ -75,6 +75,7 @@ fn submission(value: &Value) -> Result<StoredQueueSubmissionIdentity, CaseError>
         excluded_resend_ordinals: optional(&value["excludedResendOrdinals"], |ordinals| {
             list(ordinals, |ordinal| typed(ordinal).map(Number))
         })?,
+        script_profile: Default::default(),
     })
 }
 
@@ -153,6 +154,8 @@ fn control(value: &Value) -> Result<StoredChatExecutionControlState, CaseError> 
         control_entries: list(&value["controlEntries"], |entry| {
             Ok(StoredControlInputEntry {
                 id: typed(&entry["id"])?,
+                script_guard: None,
+                workflow_guard: None,
                 input: control_input(entry)?,
             })
         })?,

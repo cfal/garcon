@@ -5,6 +5,7 @@ use garcon_contract::{
     chat_title_contracts::{UpdateChatTitleRequest, UpdateChatTitleResponse},
     error_codes::ErrorCode,
 };
+use garcon_interface::domain_error::AssertAuthority;
 use garcon_stores::settings::SettingsStore;
 use http::{Method, StatusCode};
 
@@ -30,9 +31,10 @@ pub fn create_session_name_routes(
                 Err(error) if !error.is::<InvalidRequestBody>() => return Err(error),
                 parsed => parsed,
             };
+            let authority = context.executor_authority();
             context
                 .workspace_write(async move {
-                    match rename(&settings, &registry, parsed?).await {
+                    match rename(&settings, &registry, parsed?, authority).await {
                         Ok(response) => Ok(response),
                         Err(error) => RouteError::reported(error).into_response(),
                     }
@@ -51,6 +53,7 @@ async fn rename(
     settings: &SettingsStore,
     registry: &ChatRegistry,
     request: UpdateChatTitleRequest,
+    authority: Option<AssertAuthority>,
 ) -> RouteResult {
     if registry.get_chat(&request.chat_id).is_none() {
         return RouteError::envelope(
@@ -62,7 +65,7 @@ async fn rename(
         .into_response();
     }
     let update = settings
-        .set_session_name(&request.chat_id, &request.title)
+        .set_session_name_with_authority(&request.chat_id, &request.title, authority)
         .await?;
     Ok(json_response(
         StatusCode::OK,

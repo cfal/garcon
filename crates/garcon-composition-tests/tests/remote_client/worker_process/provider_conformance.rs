@@ -85,6 +85,7 @@ fn expected_roster() -> Vec<Reported> {
             literal_execution: Some(AgentLiteralExecution {
                 selection_label: "Mode".into(),
                 input_format_by_model: json!({ "notes-markdown": "markdown" }).into(),
+                command_models: ["sh", "bash", "zsh", "fish"].map(String::from).into(),
             }),
             readiness: true,
             generation: None,
@@ -102,6 +103,7 @@ async fn assert_conforms(executor: &dyn ExecutionRuntimeApi) -> Vec<Reported> {
             git: true,
             gh: true,
             terminals: true,
+            script_evaluation: true,
             directory_creation:
                 garcon_runtime::files::directory_creation::descriptor_paths_directory().is_some(),
             browser: cfg!(unix),

@@ -16,7 +16,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::rpc_lane::RpcLane;
 
-pub const EXECUTOR_PROTOCOL_REVISION: u32 = 86;
+pub const EXECUTOR_PROTOCOL_REVISION: u32 = 110;
 
 pub const NULLABLE_AGENT_FACETS: &[&str] = &[
     "readiness",
@@ -229,6 +229,7 @@ declare_rpc_methods! {
     HistoryNext = "history.next", Session, Fixed(Bulk);
     HistoryClose = "history.close", Session, Fixed(Bulk);
     NativeAvailabilityCheck = "nativeAvailability.check", Session, Fixed(Bulk);
+    ScriptStep = "script.step", Session, Fixed(Bulk);
     NativeActivityLastActivity = "nativeActivity.lastActivity", Journaled, Fixed(Primary);
     NativeSessionsResolveNativeSession = "nativeSessions.resolveNativeSession", Journaled, Fixed(Primary);
     NativeSessionsDescribeSource = "nativeSessions.describeSource", Journaled, Fixed(Primary);

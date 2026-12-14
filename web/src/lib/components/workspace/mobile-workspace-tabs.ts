@@ -2,8 +2,9 @@ import MessageSquare from '@lucide/svelte/icons/message-square';
 import FolderOpen from '@lucide/svelte/icons/folder-open';
 import Terminal from '@lucide/svelte/icons/terminal';
 import GitBranch from '@lucide/svelte/icons/git-branch';
+import Workflow from '@lucide/svelte/icons/workflow';
 import * as m from '$lib/paraglide/messages.js';
-export type MobileWorkspaceTabId = 'chat' | 'files' | 'terminal' | 'git';
+export type MobileWorkspaceTabId = 'chat' | 'files' | 'terminal' | 'git' | 'workflows';
 
 export type MobileWorkspaceTabDefinition = {
 	id: MobileWorkspaceTabId;
@@ -16,4 +17,5 @@ export const MOBILE_WORKSPACE_TABS: MobileWorkspaceTabDefinition[] = [
 	{ id: 'git', label: m.sidebar_navigation_git, icon: GitBranch },
 	{ id: 'files', label: m.sidebar_navigation_files, icon: FolderOpen },
 	{ id: 'terminal', label: m.sidebar_navigation_terminal, icon: Terminal },
+	{ id: 'workflows', label: m.workflow_sidebar_title, icon: Workflow },
 ];

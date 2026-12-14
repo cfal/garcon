@@ -233,6 +233,7 @@ impl ExecutionRuntimeApi for Runtime {
                 terminals: false,
                 directory_creation: false,
                 browser: true,
+                script_evaluation: false,
             },
         })
     }

@@ -43,6 +43,7 @@ use garcon_execution::{
     command_chat_projection::CommandChatProjection,
     command_support::CommandSupport,
     preamble_selection::StoredPreambleSelection,
+    session_commands::ChatDeletionGuard,
     session_settings_service::SettingsCommitCallback,
 };
 use garcon_http::browser_hub::BrowserHub;
@@ -70,7 +71,7 @@ use garcon_stores::{
     api_providers::service::ApiProviderService,
     chat_boards::{service::ChatBoardService, setup::initialize_chat_board_service},
     executors::config_store::ExecutorConfigStore,
-    preambles::store::PreambleStore,
+    preambles::{setup::install_opt_in_script_preamble, store::PreambleStore},
     settings::SettingsStore,
     tickets::setup::TicketRuntime,
 };
@@ -136,6 +137,7 @@ pub(crate) struct ChatSurfaceOptions<'a> {
     pub(crate) search_opened: Box<dyn FnOnce(Rc<TranscriptSearchController>) + 'a>,
     pub(crate) bind_browser: Box<BindBrowser>,
     pub(crate) ledger_store: TranscriptLedgerStoreOptions,
+    pub(crate) deletion_guard: Rc<ChatDeletionGuard>,
 }
 
 pub(crate) struct StartedChatSurface {
@@ -150,6 +152,7 @@ pub(crate) struct StartedChatSurface {
     pub(crate) execution: ExecutionHandles,
     pub(crate) parents: Rc<ChatParentMutationService>,
     pub(crate) preamble_selection: Rc<ChatPreambleSelectionService>,
+    pub(crate) script_permissions: Rc<crate::script_permissions::ScriptPermissionService>,
     chats: Rc<ChatRegistry>,
     pub(crate) ownership: Rc<AgentOwnershipJournal>,
     ledger: Rc<TranscriptLedgerService>,
@@ -203,6 +206,7 @@ pub(crate) async fn start_chat_surface(
         search_opened,
         bind_browser,
         ledger_store,
+        deletion_guard,
     } = options;
     let artifacts = Rc::new(
         TranscriptArtifactRoutes::open(
@@ -215,7 +219,6 @@ pub(crate) async fn start_chat_surface(
         .await?,
     );
     let provider_access = providers.access();
-    let preambles = Rc::new(StoredPreambleSelection(preambles));
     let events = Rc::new(ChatSurfaceEvents::default());
     let notify_operational_notice: Rc<OperationalNotice> = Rc::new({
         let events = events.clone();
@@ -265,6 +268,27 @@ pub(crate) async fn start_chat_surface(
             return Err(error);
         }
     };
+    let settings = opened.storage.settings.clone();
+    let configured = settings
+        .script_policy()
+        .is_some_and(|policy| policy.master_enabled && policy.scripts_enabled);
+    if let Err(error) = install_opt_in_script_preamble(
+        &preambles,
+        clock.as_ref(),
+        configured,
+        Some(foundation.retain_executor_references.clone()),
+    )
+    .await
+    {
+        unwind_failed_execution(&foundation, &artifacts, &opened, workspace, logger.as_ref()).await;
+        return Err(error.into());
+    }
+    let preambles = Rc::new(
+        StoredPreambleSelection::new(preambles).with_script_guidance({
+            let commands = Rc::downgrade(&agent_commands);
+            move |chat_id, profile| commands.upgrade()?.script_guidance(chat_id, profile)
+        }),
+    );
     let (runtime, compaction) = runtime_bindings(
         &foundation,
         RuntimeBindingOptions {
@@ -402,13 +426,26 @@ pub(crate) async fn start_chat_surface(
         adoption: execution.adoption.clone(),
         ledger: ledger.clone(),
         transcripts: store.clone(),
-        preambles: preambles.0.clone(),
+        preambles: preambles.store.clone(),
         ownership: opened.ownership.clone(),
         chat_mutation_lock: opened.chat_mutation_lock.clone(),
         selection_admission_lock,
         on_selection_committed: super::preamble_changes::publish_partial(&wiring),
         clock: clock.clone(),
     });
+    let script_permissions = crate::script_permissions::ScriptPermissionService::new(
+        crate::script_permissions::ScriptPermissionServiceDeps {
+            chats: chats.clone(),
+            settings: settings.clone(),
+            executors: execution.manager.clone(),
+            transcripts: store.clone(),
+            ledger: &ledger,
+            wiring: &wiring,
+            chat_lock: opened.chat_mutation_lock.clone(),
+            clock: clock.clone(),
+        },
+    );
+    let checkpoint_chats = Rc::new(garcon_base::reference_retention::ReferenceWrites::default());
     let commands = CommandSurface {
         support: CommandSupport {
             chats: chats.clone(),
@@ -451,6 +488,20 @@ pub(crate) async fn start_chat_surface(
                 }
             }),
         },
+        deletion_guard: Rc::new({
+            let checkpoint_chats = checkpoint_chats.clone();
+            move |chat| {
+                if checkpoint_chats.contains(chat) {
+                    return Err(garcon_interface::domain_error::DomainError::new(
+                        garcon_contract::error_codes::ErrorCode::SESSION_BUSY,
+                        "A workflow checkpoint is being recorded for this chat.",
+                        409,
+                        true,
+                    ));
+                }
+                deletion_guard(chat)
+            }
+        }),
     };
     let execution = execution.bind_commands(commands);
     let clear = chat_clear_service(
@@ -504,6 +555,7 @@ pub(crate) async fn start_chat_surface(
         metadata: surface.metadata.clone(),
         ownership: opened.ownership.clone(),
         clock,
+        checkpoint_chats,
     });
     let settings_changes = super::settings_changes::wire_settings_changes(&settings, &sockets);
     let metadata_changes = super::metadata_changes::wire_metadata_changes(&chats, &wiring);
@@ -519,6 +571,7 @@ pub(crate) async fn start_chat_surface(
         execution,
         parents,
         preamble_selection,
+        script_permissions,
         chats,
         ownership: opened.ownership,
         ledger,
@@ -547,6 +600,11 @@ pub(crate) async fn start_chat_surface(
 }
 
 impl StartedChatSurface {
+    pub(crate) fn inter_agent_messages(
+        &self,
+    ) -> &garcon_chats::agent_command_composition::InterAgentMessageComposition {
+        self.agent_commands.inter_agent_messages()
+    }
     pub(crate) fn bind_agent_commands(
         &mut self,
         clock: Rc<dyn Clock>,
@@ -567,6 +625,8 @@ impl StartedChatSurface {
                 scheduled,
                 tickets,
                 providers,
+                script_approvals: self.script_permissions.broker.clone(),
+                script_search: self.search.index.clone(),
             })?);
         Ok(())
     }
@@ -593,6 +653,7 @@ impl StartedChatSurface {
     }
 
     pub(crate) fn quiesce_execution(&self) -> QuiescedChatSurface {
+        self.script_permissions.close();
         self.execution.start_commands.cancel_title_generation();
         self.agent_commands.shutdown();
         self.http_workspace_writes.close();
@@ -632,6 +693,12 @@ impl StartedChatSurface {
 
     pub(crate) fn transcript_reader(&self) -> Rc<TranscriptViewReader> {
         self.reader.clone()
+    }
+
+    pub(crate) fn workflow_search_index(
+        &self,
+    ) -> Rc<dyn garcon_chats::workspace_reads::ChatSearchDep> {
+        self.search.index.clone()
     }
 
     pub(crate) fn repair_metadata(&self, workspace: &Path) {

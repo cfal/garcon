@@ -20,7 +20,7 @@ use garcon_contract::{
     error_codes::{ErrorCode, is_error_code},
     queue_state::QueueEntryKind,
 };
-use garcon_interface::domain_error::DomainError;
+use garcon_interface::domain_error::{AssertAuthority, DomainError};
 use garcon_js::json::Opaque;
 use garcon_ledger::store::TranscriptLedgerStore;
 use serde::Serialize;
@@ -119,6 +119,17 @@ impl SteerCommands {
         self: &Rc<Self>,
         input: SteerCommandRequest,
     ) -> ExecutionOperationResult<SteerResponse> {
+        self.submit_with_authority(input, None).await
+    }
+
+    pub async fn submit_with_authority(
+        self: &Rc<Self>,
+        input: SteerCommandRequest,
+        authority: Option<AssertAuthority>,
+    ) -> ExecutionOperationResult<SteerResponse> {
+        if let Some(check) = &authority {
+            check()?;
+        }
         assert_content(&input.content, None)?;
         let request = require_request_id(&input.client_request_id)?.to_owned();
         let message = require_message_id(&input.client_message_id)?.to_owned();
@@ -130,7 +141,7 @@ impl SteerCommands {
             .tasks
             .spawn_local(async move {
                 owner
-                    .prepare_and_submit(input, request, message, initial_chat, deadline)
+                    .prepare_and_submit(input, request, message, initial_chat, deadline, authority)
                     .await
             })
             .await?
@@ -143,7 +154,11 @@ impl SteerCommands {
         message_id: String,
         initial_chat: Option<ChatRegistryEntry>,
         deadline: f64,
+        authority: Option<AssertAuthority>,
     ) -> ExecutionOperationResult<SteerResponse> {
+        if let Some(check) = &authority {
+            check()?;
+        }
         let chat = input.chat_id.to_string();
         let key = format!("chat:{chat}");
         let observed = if initial_chat.is_some() {
@@ -185,7 +200,7 @@ impl SteerCommands {
                         deadline,
                     })
                 },
-                |command| self.submit_locked(command, &mut outcome_turn),
+                |command| self.submit_locked(command, &mut outcome_turn, authority.as_ref()),
             )
             .await;
         self.log_outcome(
@@ -236,7 +251,11 @@ impl SteerCommands {
         &self,
         steer: InlineSteer,
         outcome_turn: &mut Option<String>,
+        authority: Option<&AssertAuthority>,
     ) -> ExecutionOperationResult<SteerResponse> {
+        if let Some(check) = authority {
+            check()?;
+        }
         let InlineSteer {
             input,
             initial_chat,
@@ -305,6 +324,9 @@ impl SteerCommands {
             )
             .into());
         }
+        if let Some(check) = authority {
+            check()?;
+        }
         let accepted = match self.options.ledger.accept(&acceptance).await {
             Err(CommandLedgerError::SteerIdentityCapacity(_)) => {
                 return Err(
@@ -337,6 +359,12 @@ impl SteerCommands {
         } else {
             self.current_target(chat, observed, deadline).await
         };
+        let result = result.and_then(|target| {
+            if let Some(check) = authority {
+                check()?;
+            }
+            Ok(target)
+        });
         let target = match result {
             Ok(target) => target,
             Err(error) => {

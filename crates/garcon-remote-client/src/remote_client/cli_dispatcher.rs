@@ -1,4 +1,4 @@
-use std::{error::Error, future::pending, pin::pin, rc::Rc, time::Duration};
+use std::{cell::RefCell, error::Error, future::pending, pin::pin, rc::Rc, time::Duration};
 
 use async_trait::async_trait;
 use bytes::Bytes;
@@ -8,14 +8,17 @@ use garcon_base::{
     event_loop::{microtask_hop, spawn_started},
     event_loop_stalls::ActivityTracker,
 };
-use garcon_contract::{error_codes::ErrorCode, server_runtime::CliContext};
-use garcon_interface::domain_error::{DomainError, as_domain_error};
+use garcon_contract::{
+    error_codes::ErrorCode, script_permissions::EffectiveCliPermissions, server_runtime::CliContext,
+};
+use garcon_interface::domain_error::{AssertAuthority, DomainError, as_domain_error};
 use garcon_js::json::{Opaque, from_str_in_transcript_envelope, to_vec};
 use garcon_link::{
     cli_admission::CliAdmission,
     cli_protocol::{
         CLI_ENVELOPE_BYTES, CLI_REPLY_BYTES, CLI_SMALL_REPLY_BYTES, CliHttpRequest, CliPolicy,
-        CliPool, cli_policy, cli_reply_bytes, parse_controller_cli_request,
+        CliPool, assert_cli_grants, assert_cli_management, cli_policy, cli_reply_bytes,
+        parse_controller_cli_request,
     },
     message_session::SessionError,
     rpc::{ExecutorRpc, GuardRpcReply},
@@ -32,27 +35,25 @@ use tokio_util::sync::CancellationToken;
 
 type BoxError = Box<dyn Error>;
 type Assertion = dyn Fn() -> Result<(), DomainError>;
+type Permissions = dyn Fn() -> Result<EffectiveCliPermissions, DomainError>;
 
 #[derive(Clone)]
 pub struct CliDispatchAccess {
     transport: Rc<SessionTransport>,
     signal: CancellationToken,
-    assert_current: Rc<Assertion>,
-    assert_management: Rc<Assertion>,
+    current_permissions: Rc<Permissions>,
 }
 
 impl CliDispatchAccess {
     pub fn from_rpc(
         rpc: &ExecutorRpc,
         signal: CancellationToken,
-        assert_current: Rc<Assertion>,
-        assert_management: Rc<Assertion>,
+        current_permissions: Rc<Permissions>,
     ) -> Self {
         Self {
             transport: rpc.transport.clone(),
             signal,
-            assert_current,
-            assert_management,
+            current_permissions,
         }
     }
 }
@@ -62,6 +63,8 @@ pub struct DelegatedCliContext {
     executor_id: String,
     signal: CancellationToken,
     assert_current: Rc<Assertion>,
+    permissions: EffectiveCliPermissions,
+    reply_authority: Rc<RefCell<Option<AssertAuthority>>>,
 }
 
 impl DelegatedCliContext {
@@ -75,6 +78,14 @@ impl DelegatedCliContext {
 
     pub fn assert_current(&self) -> Result<(), DomainError> {
         (self.assert_current)()
+    }
+
+    pub fn permissions(&self) -> &EffectiveCliPermissions {
+        &self.permissions
+    }
+
+    pub fn fence_reply(&self, authority: AssertAuthority) {
+        self.reply_authority.replace(Some(authority));
     }
 }
 
@@ -138,7 +149,11 @@ impl ControllerCliDispatcher {
         let assert = {
             let access = access.clone();
             let shutting_down = self.is_shutting_down.clone();
-            move |_| assert_admission(&access, &*shutting_down).map_err(shared_error)
+            move |_| {
+                assert_admission(&access, &*shutting_down)
+                    .map(|_| ())
+                    .map_err(shared_error)
+            }
         };
         guard_reply(Rc::new(assert));
         let _lease = self.admission.acquire(
@@ -159,7 +174,7 @@ impl ControllerCliDispatcher {
         access: &CliDispatchAccess,
         guard_reply: &GuardRpcReply,
     ) -> Result<CliDispatchReply, BoxError> {
-        assert_admission(access, &*self.is_shutting_down)?;
+        let permissions = assert_admission(access, &*self.is_shutting_down)?;
         let request = parse_controller_cli_request(value)?;
         if request.expected_server_instance_id != self.server_instance_id {
             return Err(DomainError::new(
@@ -180,13 +195,23 @@ impl ControllerCliDispatcher {
             )
             .into());
         }
+        assert_cli_grants(&request.http, &permissions)?;
         let assert = {
             let access = access.clone();
             let shutting_down = self.is_shutting_down.clone();
+            let admitted_permissions = permissions.clone();
             Rc::new(move || {
-                assert_admission(&access, &*shutting_down)?;
+                let current = assert_admission(&access, &*shutting_down)?;
                 if policy.management {
-                    (access.assert_management)()?;
+                    assert_cli_management(&current)?;
+                }
+                if current != admitted_permissions {
+                    return Err(DomainError::new(
+                        ErrorCode::CLI_ACCESS_DENIED,
+                        "CLI permissions changed during the request",
+                        403,
+                        false,
+                    ));
                 }
                 Ok(())
             }) as Rc<Assertion>
@@ -196,10 +221,24 @@ impl ControllerCliDispatcher {
             self.admission
                 .acquire(&access.transport.executor_id, policy.pool, policy.lane)?;
         let signal = access.signal.child_token();
+        let reply_authority = Rc::<RefCell<Option<AssertAuthority>>>::default();
         let publication = {
             let signal = signal.clone();
             let assert = assert.clone();
-            Rc::new(move || assert_publication(&signal, &*assert, policy))
+            let reply_authority = reply_authority.clone();
+            Rc::new(move || {
+                assert_publication(&signal, &*assert, policy)?;
+                if let Some(check) = reply_authority.borrow().as_ref() {
+                    check().map_err(|error| {
+                        if policy.mutation {
+                            interrupted(policy)
+                        } else {
+                            error
+                        }
+                    })?;
+                }
+                Ok(())
+            })
         };
         guard_reply(Rc::new({
             let transport = access.transport.clone();
@@ -213,6 +252,8 @@ impl ControllerCliDispatcher {
         let context = DelegatedCliContext {
             executor_id: access.transport.executor_id.clone(),
             signal: signal.clone(),
+            permissions,
+            reply_authority,
             assert_current: Rc::new({
                 let signal = signal.clone();
                 let assert = assert.clone();
@@ -309,8 +350,8 @@ async fn encode_response(
 fn assert_admission(
     access: &CliDispatchAccess,
     shutting_down: &dyn Fn() -> bool,
-) -> Result<(), DomainError> {
-    (access.assert_current)()?;
+) -> Result<EffectiveCliPermissions, DomainError> {
+    let permissions = (access.current_permissions)()?;
     if shutting_down() {
         return Err(DomainError::new(
             ErrorCode::SERVER_SHUTTING_DOWN,
@@ -327,7 +368,7 @@ fn assert_admission(
             true,
         ));
     }
-    Ok(())
+    Ok(permissions)
 }
 
 fn assert_publication(

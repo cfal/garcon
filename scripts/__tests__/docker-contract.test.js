@@ -89,7 +89,7 @@ describe('Docker contract', () => {
       'COPY --from=build /app/web/build/ web/build/',
       'COPY --from=rust-build /app/dist/rust/bin/ /usr/local/bin/',
     ]);
-    expect(runtime).toContain('RUN garcon-cli --help > /dev/null');
+    expect(runtime).toContain('RUN garcon-cli --help > /dev/null && garcon-monty-worker --licenses > /dev/null');
     expect(runtime).toMatch(/^ENV GARCON_WEB_BUILD_DIR=\/app\/web\/build$/m);
     const build = stages.find(stage => stage.startsWith('base AS build\n')) ?? '';
     expect(copies(build.slice(build.indexOf('RUN bun install')))).toEqual([
@@ -104,14 +104,15 @@ describe('Docker contract', () => {
     const stages = dockerfile.split(/^FROM /m);
     const rustBuild = stages.find(stage => stage.startsWith('--platform=$BUILDPLATFORM ${RUST_IMAGE} AS rust-build\n')) ?? '';
     expect([...rustBuild.matchAll(/^COPY .+$/gm)].map(match => match[0])).toEqual([
-      'COPY Cargo.toml Cargo.lock rust-toolchain.toml clippy.toml ./',
+      'COPY Cargo.toml Cargo.lock rust-toolchain.toml clippy.toml THIRD_PARTY_NOTICES.txt ./',
       'COPY crates/ crates/',
     ]);
     expect(rustBuild).not.toMatch(/\bbun\b/);
     expect(rustBuild).toMatch(/^ARG CARGO_BUILD_JOBS$/m);
     expect(rustBuild).toContain('CARGO_BUILD_TARGET=aarch64-unknown-linux-gnu');
     expect(rustBuild).toContain('CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER=aarch64-linux-gnu-gcc');
-    expect(rustBuild).toContain('cargo build --locked --profile dist --bin garcon-controller --bin garcon-executor --bin garcon-cli');
+    expect(rustBuild).toContain('cargo build --locked --profile dist --bin garcon-controller --bin garcon-executor --bin garcon-cli --bin garcon-monty-worker');
+    expect(rustBuild).toContain('install "$bin/garcon-controller" "$bin/garcon-executor" "$bin/garcon-cli" "$bin/garcon-monty-worker" dist/rust/bin/');
     expect(rustBuild).toContain('install "$bin/garcon-cli" dist/rust/bin/garcon-cli-only/');
   });
 

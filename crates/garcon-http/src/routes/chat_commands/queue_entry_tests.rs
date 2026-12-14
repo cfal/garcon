@@ -24,6 +24,15 @@ async fn post(route: &Route, images: Value) -> (StatusCode, Value) {
 }
 
 async fn post_body(route: &Route, body: Value) -> (StatusCode, Value) {
+    post_from(
+        route,
+        body,
+        HttpRouteContext::new(None, ([127, 0, 0, 1], 0).into()),
+    )
+    .await
+}
+
+async fn post_from(route: &Route, body: Value, context: HttpRouteContext) -> (StatusCode, Value) {
     let url = Url::parse("http://localhost/api/v1/chats/queue/entries").unwrap();
     let request = Request::post(url.as_str())
         .header(http::header::CONTENT_TYPE, "application/json")
@@ -32,14 +41,9 @@ async fn post_body(route: &Route, body: Value) -> (StatusCode, Value) {
             CancellationToken::new(),
         ))
         .unwrap();
-    let reply = invoke_raw_route(
-        route,
-        request,
-        url,
-        HttpRouteContext::new(None, ([127, 0, 0, 1], 0).into()),
-    )
-    .await
-    .unwrap();
+    let reply = invoke_raw_route(route, request, url, context)
+        .await
+        .unwrap();
     let RouteBody::Buffered(Some(body)) = reply.body() else {
         panic!("expected a JSON reply");
     };
@@ -50,7 +54,8 @@ async fn post_body(route: &Route, body: Value) -> (StatusCode, Value) {
 async fn post_queue_entries_validates_attachments_with_the_direct_send_rules() {
     let calls = Rc::new(Cell::new(0));
     let dispatched = calls.clone();
-    let route = queue_entry_create_route(async move |input| {
+    let route = queue_entry_create_route(async move |input, profile| {
+        assert_eq!(profile, ScriptTurnProfile::Unattended);
         dispatched.set(dispatched.get() + 1);
         assert_eq!(input.chat_id.as_str(), CHAT);
         assert_eq!(input.content, "");
@@ -102,7 +107,7 @@ async fn post_queue_entries_validates_attachments_with_the_direct_send_rules() {
 
 #[tokio::test]
 async fn post_queue_entries_refuses_invalid_bodies_before_dispatch() {
-    let route = queue_entry_create_route(async |_| panic!("an invalid body reached the queue"));
+    let route = queue_entry_create_route(async |_, _| panic!("an invalid body reached the queue"));
     let image = json!([{"data":"data:image/png;base64,iVBORw0K"}]);
     for (field, value) in [
         ("images", json!([])),
@@ -122,6 +127,37 @@ async fn post_queue_entries_refuses_invalid_bodies_before_dispatch() {
         assert_eq!(status, 400, "{field}");
         assert_eq!(error["errorCode"], "VALIDATION_FAILED", "{field}");
     }
+}
+
+#[tokio::test]
+async fn queue_profile_comes_from_browser_ingress_not_the_local_principal_alone() {
+    use crate::http_route_types::ServerPrincipal;
+
+    let recorded = Rc::new(std::cell::RefCell::new(Vec::new()));
+    let profiles = recorded.clone();
+    let route = queue_entry_create_route(async move |_, profile| {
+        profiles.borrow_mut().push(profile);
+        Err(DomainError::new_validation("Synthetic queue refusal").into())
+    });
+    let peer = ([127, 0, 0, 1], 0).into();
+    for context in [
+        HttpRouteContext::new(Some(ServerPrincipal::Local), peer),
+        HttpRouteContext::private_cli(None),
+        HttpRouteContext::delegated("synthetic-executor".into(), peer, || Ok(())),
+    ] {
+        let mut body = create_body(json!([{"data":"data:image/png;base64,iVBORw0K"}]));
+        body["content"] = json!("Synthetic prompt");
+        body["scriptProfile"] = json!("interactive");
+        assert_eq!(post_from(&route, body, context).await.0, 400);
+    }
+    assert_eq!(
+        recorded.borrow().as_slice(),
+        [
+            ScriptTurnProfile::Interactive,
+            ScriptTurnProfile::Unattended,
+            ScriptTurnProfile::Unattended,
+        ]
+    );
 }
 
 #[test]
