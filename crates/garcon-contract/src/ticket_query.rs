@@ -1,3 +1,5 @@
+use std::borrow::Cow;
+
 use garcon_js::json::{self, Opaque};
 use serde::Serialize;
 use serde_json::{Value, json};
@@ -159,9 +161,16 @@ pub fn parse_ticket_history_query(
 }
 
 pub fn ticket_query_params(params: &str) -> Result<Opaque, TicketValidationError> {
+    ticket_query_pairs(form_urlencoded::parse(
+        params.strip_prefix('?').unwrap_or(params).as_bytes(),
+    ))
+}
+
+pub fn ticket_query_pairs<'a>(
+    pairs: impl IntoIterator<Item = (Cow<'a, str>, Cow<'a, str>)>,
+) -> Result<Opaque, TicketValidationError> {
     let mut raw = JsonObject::new();
-    for (key, text) in form_urlencoded::parse(params.strip_prefix('?').unwrap_or(params).as_bytes())
-    {
+    for (key, text) in pairs {
         if raw.contains_key(key.as_ref()) {
             return ticket_invalid("Duplicate query parameter.");
         }

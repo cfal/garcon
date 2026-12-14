@@ -513,6 +513,10 @@ mod tests {
     };
 
     use garcon_base::http_body::MalformedJsonError;
+    use garcon_contract::{
+        ticket_query::{ticket_query_pairs, ticket_query_params},
+        tickets::TICKET_LIMITS,
+    };
     use garcon_js::{SystemClock, json};
     use garcon_link::cli_protocol::parse_controller_cli_request;
     use garcon_stores::tickets::{service::TicketServiceOptions, setup::initialize_tickets};
@@ -523,9 +527,11 @@ mod tests {
     use serde_json::{Value, json};
 
     use crate::{
-        http_route_types::{RouteMetadata, ServerPrincipal},
+        http_route_types::{RouteMetadata, RouteResult, ServerPrincipal},
         json_route::read_json_body,
+        route_request::RouteRequest,
         routes::{session_name::create_session_name_routes, tickets::create_ticket_routes},
+        ticket_http::{read_ticket_body, ticket_error_response, ticket_json},
     };
 
     const ORIGIN: &str = "11111111-1111-4111-8111-111111111111";
@@ -774,10 +780,10 @@ mod tests {
             json!({"kind":"executor", "executorId":ORIGIN, "declaredChatId":null})
         );
         assert_eq!(object["ticket"]["title"], "real \u{fffd}");
-        let url = Url::parse("http://controller.invalid/api/v1/tickets/mutate").unwrap();
+        let url = Url::parse("http://localhost/api/v1/tickets/mutate").unwrap();
         let direct = Request::builder()
             .method(Method::POST)
-            .uri(url.as_str())
+            .uri(url.path())
             .header(CONTENT_TYPE, "application/json")
             .body(RequestBody::new(http_body_util::Full::new(Bytes::from(raw(r"bad \ud800"))), Default::default()))
             .unwrap();
@@ -806,6 +812,280 @@ mod tests {
         );
         tickets.close().await;
         }).await;
+    }
+
+    #[tokio::test]
+    async fn forwarded_ticket_queries_match_the_synthetic_request() {
+        tokio::task::LocalSet::new()
+            .run_until(async {
+                let workspace = tempfile::tempdir().unwrap();
+                let tickets = Rc::new(
+                    initialize_tickets(
+                        workspace.path(),
+                        TicketServiceOptions {
+                            chat_exists: Rc::new(|_| false),
+                            commands_enabled: Rc::new(|| false),
+                            on_invalidated: None,
+                            clock: Rc::new(SystemClock),
+                        },
+                    )
+                    .await,
+                );
+                let routes = create_ticket_routes(&tickets);
+                let router = HttpControllerCliRoutes::new(&routes);
+                let route = &routes["/api/v1/tickets"][&Method::GET];
+                for (query, expected) in [
+                    (json!([["limit", "1"]]), StatusCode::OK),
+                    (json!([["?limit", "1"]]), StatusCode::BAD_REQUEST),
+                    (
+                        json!([["limit", "1"], ["limit", "2"]]),
+                        StatusCode::BAD_REQUEST,
+                    ),
+                    (json!([]), StatusCode::OK),
+                ] {
+                    let forwarded = router
+                        .dispatch(
+                            request("GET /api/v1/tickets", query.clone(), Value::Null, None),
+                            context(),
+                            CancellationToken::new(),
+                        )
+                        .await
+                        .unwrap()
+                        .unwrap();
+                    let pairs: Vec<[String; 2]> = serde_json::from_value(query.clone()).unwrap();
+                    let mut url = Url::parse("http://controller.invalid/api/v1/tickets").unwrap();
+                    if !pairs.is_empty() {
+                        url.query_pairs_mut()
+                            .extend_pairs(pairs.iter().map(|[name, value]| (name, value)));
+                    }
+                    let text = ticket_query_params(url.query().unwrap_or(""))
+                        .map(json::Opaque::into_value)
+                        .map_err(|error| error.to_string());
+                    let decoded = ticket_query_pairs(url.query_pairs())
+                        .map(json::Opaque::into_value)
+                        .map_err(|error| error.to_string());
+                    assert_eq!(text, decoded, "{query}");
+                    let synthetic = Request::builder()
+                        .method(Method::GET)
+                        .uri(url.as_str())
+                        .header(ACCEPT, "application/json")
+                        .header(CONTENT_TYPE, "application/json")
+                        .body(RequestBody::new(
+                            Full::new(Bytes::new()),
+                            CancellationToken::new(),
+                        ))
+                        .unwrap();
+                    let (parts, RouteBody::Buffered(body)) =
+                        invoke_raw_route(route, synthetic, url, context())
+                            .await
+                            .unwrap()
+                            .into_parts()
+                    else {
+                        panic!("expected a buffered ticket reply");
+                    };
+                    assert_eq!(forwarded.status(), expected, "{query}");
+                    assert_eq!(forwarded.status(), parts.status, "{query}");
+                    assert_eq!(forwarded.body(), &body, "{query}");
+                }
+                tickets.close().await;
+            })
+            .await;
+    }
+
+    type TicketBodyReads = Rc<RefCell<Vec<Vec<u8>>>>;
+
+    type TicketBodyReply = (StatusCode, Option<Bytes>);
+
+    async fn ticket_body_reply(mut request: RouteRequest, reads: TicketBodyReads) -> RouteResult {
+        match read_ticket_body(&mut request).await {
+            Ok(body) => {
+                reads.borrow_mut().push(json::to_vec(&body)?);
+                json::drop_value(body);
+                ticket_json(&json!({}), StatusCode::OK)
+            }
+            Err(error) => ticket_error_response(error),
+        }
+    }
+
+    fn ticket_body_routers(reads: &TicketBodyReads) -> [HttpControllerCliRoutes; 2] {
+        let synthetic = Route::new(RouteMetadata::default(), {
+            let reads = reads.clone();
+            move |request, url, _| {
+                ticket_body_reply(RouteRequest::http(request, url), reads.clone())
+            }
+        });
+        let shared = Route::shared(RouteMetadata::default(), {
+            let reads = reads.clone();
+            move |request, _| ticket_body_reply(request, reads.clone())
+        });
+        [synthetic, shared].map(|route| {
+            HttpControllerCliRoutes::new(&RouteMap::from([(
+                "/api/v1/tickets/mutate".into(),
+                [(Method::POST, route)].into(),
+            )]))
+        })
+    }
+
+    fn ticket_body_request(body: Value) -> CliHttpRequest {
+        request("POST /api/v1/tickets/mutate", json!([]), body, None)
+    }
+
+    async fn dispatch_ticket_body(
+        routers: &[HttpControllerCliRoutes; 2],
+        forwarded: impl Fn() -> CliHttpRequest,
+    ) -> Vec<TicketBodyReply> {
+        let mut replies = Vec::new();
+        for router in routers {
+            let reply = router
+                .dispatch(forwarded(), context(), CancellationToken::new())
+                .await
+                .unwrap()
+                .unwrap();
+            replies.push((reply.status(), reply.into_body()));
+        }
+        replies
+    }
+
+    fn ticket_refusal(reply: &TicketBodyReply) -> Value {
+        json::from_slice(reply.1.as_deref().unwrap()).unwrap()
+    }
+
+    async fn ticket_body_yields(
+        router: &HttpControllerCliRoutes,
+        signal: &CancellationToken,
+        on_yield: impl Fn(),
+    ) -> (TicketBodyReply, usize) {
+        let mut dispatch = std::pin::pin!(router.dispatch(
+            ticket_body_request(json!({"a": "one"})),
+            context(),
+            signal.clone()
+        ));
+        let mut yields = 0;
+        loop {
+            match futures::poll!(dispatch.as_mut()) {
+                Poll::Pending => {
+                    yields += 1;
+                    on_yield();
+                }
+                Poll::Ready(reply) => {
+                    let reply = reply.unwrap().unwrap();
+                    return ((reply.status(), reply.into_body()), yields);
+                }
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn forwarded_ticket_body_refuses_a_cancelled_signal_before_and_after_the_yield() {
+        let reads = TicketBodyReads::default();
+        let routers = ticket_body_routers(&reads);
+        let mut outcomes = Vec::new();
+        for router in &routers {
+            let cancelled = CancellationToken::new();
+            cancelled.cancel();
+            let early = ticket_body_yields(router, &cancelled, || {}).await;
+            let cancelling = CancellationToken::new();
+            let late = ticket_body_yields(router, &cancelling, || cancelling.cancel()).await;
+            let completed = ticket_body_yields(router, &CancellationToken::new(), || {}).await;
+            outcomes.push((early, late, completed));
+        }
+        let aborted: TicketBodyReply = (StatusCode::from_u16(499).unwrap(), None);
+        let accepted: TicketBodyReply = (StatusCode::OK, Some(Bytes::from_static(b"{}")));
+        assert_eq!(outcomes[0], outcomes[1]);
+        assert_eq!(
+            outcomes[0],
+            ((aborted.clone(), 0), (aborted, 1), (accepted, 1))
+        );
+        let reads = reads.take();
+        assert_eq!(reads.len(), 2);
+        assert_eq!(reads[0], reads[1]);
+    }
+
+    #[tokio::test]
+    async fn forwarded_ticket_body_over_64_kib_is_too_large() {
+        let reads = TicketBodyReads::default();
+        let routers = ticket_body_routers(&reads);
+        let limit = TICKET_LIMITS.request_bytes;
+        let zeros = |count: usize| json!({"items": vec![0; count]});
+        let pad = |length: usize| json!({"pad": "x".repeat(length)});
+        let accepted = ticket_body_request(zeros(20_000)).body;
+        assert_eq!(json::to_vec(&accepted).unwrap().len(), 40_011);
+        assert!(serde_json::to_vec(&accepted.into_value()).unwrap().len() > limit);
+        for (body, encoded, expected) in [
+            (zeros(20_000), 40_011, StatusCode::OK),
+            (zeros(40_000), 80_011, StatusCode::PAYLOAD_TOO_LARGE),
+            (pad(limit - 10), limit, StatusCode::OK),
+            (pad(limit - 9), limit + 1, StatusCode::PAYLOAD_TOO_LARGE),
+        ] {
+            assert_eq!(
+                json::to_vec(&ticket_body_request(body.clone()).body)
+                    .unwrap()
+                    .len(),
+                encoded
+            );
+            let replies =
+                dispatch_ticket_body(&routers, || ticket_body_request(body.clone())).await;
+            assert_eq!(replies[0], replies[1], "{encoded} bytes");
+            assert_eq!(replies[0].0, expected, "{encoded} bytes");
+            let reads = reads.take();
+            if expected == StatusCode::OK {
+                assert_eq!(reads.len(), 2, "{encoded} bytes");
+                assert_eq!(reads[0], reads[1], "{encoded} bytes");
+            } else {
+                assert!(reads.is_empty(), "{encoded} bytes");
+                let refusal = ticket_refusal(&replies[0]);
+                assert_eq!(refusal["errorCode"], "TICKET_REQUEST_TOO_LARGE");
+                assert_eq!(
+                    refusal["error"],
+                    "Encoded ticket request exceeds 64 KiB. Reduce the submitted body."
+                );
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn forwarded_null_ticket_body_keeps_the_valid_utf8_message() {
+        let reads = TicketBodyReads::default();
+        let routers = ticket_body_routers(&reads);
+        let replies = dispatch_ticket_body(&routers, || ticket_body_request(Value::Null)).await;
+        assert_eq!(replies[0], replies[1]);
+        assert_eq!(replies[0].0, StatusCode::BAD_REQUEST);
+        let refusal = ticket_refusal(&replies[0]);
+        assert_eq!(refusal["errorCode"], "TICKET_VALIDATION_FAILED");
+        assert_eq!(refusal["error"], "A valid UTF-8 JSON body is required.");
+        assert!(reads.take().is_empty());
+    }
+
+    #[tokio::test]
+    async fn forwarded_ticket_body_nested_past_the_depth_limit_is_invalid_json() {
+        let reads = TicketBodyReads::default();
+        let routers = ticket_body_routers(&reads);
+        for depth in [json::MAX_JSON_DEPTH, json::MAX_JSON_DEPTH + 1] {
+            let pad = format!("{}{}", "[".repeat(depth - 1), "]".repeat(depth - 1));
+            let frame = format!(
+                r#"{{"type":"request","id":"call-1","seq":1,"integrationId":"","method":"controllerCli.request","request":{{"expectedServerInstanceId":"fixture","http":{{"operation":"POST /api/v1/tickets/mutate","query":[],"body":{{"pad":{pad}}}}}}}}}"#
+            );
+            let frame: json::Opaque = json::from_str_in_transcript_envelope(&frame).unwrap();
+            let replies = dispatch_ticket_body(&routers, || {
+                parse_controller_cli_request(&frame["request"])
+                    .unwrap()
+                    .http
+            })
+            .await;
+            assert_eq!(replies[0], replies[1], "depth {depth}");
+            let reads = reads.take();
+            if depth > json::MAX_JSON_DEPTH {
+                assert_eq!(replies[0].0, StatusCode::BAD_REQUEST, "depth {depth}");
+                let refusal = ticket_refusal(&replies[0]);
+                assert_eq!(refusal["errorCode"], "TICKET_VALIDATION_FAILED");
+                assert_eq!(refusal["error"], "A valid UTF-8 JSON body is required.");
+                assert!(reads.is_empty(), "depth {depth}");
+            } else {
+                assert_eq!(replies[0].0, StatusCode::OK, "depth {depth}");
+                assert_eq!(reads.len(), 2, "depth {depth}");
+                assert_eq!(reads[0], reads[1], "depth {depth}");
+            }
+        }
     }
 
     #[tokio::test]
