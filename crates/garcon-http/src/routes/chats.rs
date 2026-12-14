@@ -1,7 +1,9 @@
 use std::rc::Rc;
 
 use garcon_chats::{
-    chat_list_projector::{ChatListProjector, ChatListSettings, ProjectedChatListEntry},
+    chat_list_projector::{
+        ChatListMembershipSnapshot, ChatListProjector, ChatListSettings, ProjectedChatListEntry,
+    },
     last_selected_chat_state::InMemoryLastSelectedChatState,
     store::ChatRegistry,
     workspace_reads::chat_catalog,
@@ -87,10 +89,13 @@ pub fn create_chat_list_routes(deps: &Rc<ChatListRoutes>) -> RouteMap<Route> {
 impl ChatListRoutes {
     fn list(&self) -> RouteResult {
         let sessions = self.registry.list_all_chats();
-        let pinned = self.settings.pinned_chat_ids();
-        let normal = self.settings.normal_chat_ids();
-        let archived = self.settings.archived_chat_ids();
-        let entries = self.projector.build_many(&sessions)?;
+        let order = ChatListMembershipSnapshot::capture(self.settings.as_ref());
+        let entries = self.projector.build_many_with_order(&sessions, &order)?;
+        let ChatListMembershipSnapshot {
+            pinned,
+            normal,
+            archived,
+        } = order;
         let ordered = |ids: Vec<String>, group| {
             let entries = &entries;
             ids.into_iter().filter_map(move |id| {
@@ -224,6 +229,7 @@ mod tests {
     }
 
     struct Groups {
+        reads: std::cell::Cell<usize>,
         pinned: Vec<String>,
         normal: Vec<String>,
         archived: Vec<String>,
@@ -231,14 +237,17 @@ mod tests {
 
     impl ChatListSettings for Groups {
         fn pinned_chat_ids(&self) -> Vec<String> {
+            self.reads.set(self.reads.get() + 1);
             self.pinned.clone()
         }
 
         fn normal_chat_ids(&self) -> Vec<String> {
+            self.reads.set(self.reads.get() + 1);
             self.normal.clone()
         }
 
         fn archived_chat_ids(&self) -> Vec<String> {
+            self.reads.set(self.reads.get() + 1);
             self.archived.clone()
         }
 
@@ -516,11 +525,13 @@ mod tests {
         ] {
             let dir = tempfile::tempdir().unwrap();
             let settings = Rc::new(Groups {
+                reads: Default::default(),
                 pinned,
                 normal,
                 archived,
             });
-            let reply = request(configure(dir.path(), settings, &[]).await).await;
+            let reply = request(configure(dir.path(), settings.clone(), &[]).await).await;
+            assert_eq!(settings.reads.get(), 3);
             let read = parse_chat_list_response(&reply).unwrap();
             let sessions = reply["sessions"].as_array().unwrap();
             assert_eq!(read.sessions.len(), sessions.len());
