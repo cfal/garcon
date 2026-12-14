@@ -2,6 +2,7 @@ use std::rc::Rc;
 
 use garcon_chats::store::ChatRegistry;
 use garcon_contract::{
+    error_codes::ErrorCode,
     project_resolution::ProjectResolution,
     slash_commands::{SlashCommand, SlashCommandsResponse},
 };
@@ -14,7 +15,6 @@ use tokio_util::sync::CancellationToken;
 
 use crate::{
     compose_routes::RouteMap,
-    http_route::route_error,
     http_route_types::{Route, RouteResult},
     json_route::json_response,
     route_error::RouteError,
@@ -87,12 +87,13 @@ fn commands_routes(
                 let agent = query_value(&url, "agent");
                 let Some(agent) = agent.as_deref().map(trim).filter(|agent| !agent.is_empty())
                 else {
-                    return Ok(route_error(
-                        "agent is required",
+                    return RouteError::envelope(
                         StatusCode::BAD_REQUEST,
-                        None,
-                        None,
-                    ));
+                        ErrorCode::VALIDATION_FAILED.as_str(),
+                        "agent is required",
+                        false,
+                    )
+                    .into_response();
                 };
                 let commands = discover(agent, &project_path, &target.executor_id).await?;
                 Ok(json_response(
