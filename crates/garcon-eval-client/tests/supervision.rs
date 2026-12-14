@@ -1,6 +1,7 @@
 use garcon_eval_client::{confine, open, probe, probe_with_cancel};
 use garcon_eval_protocol::*;
 use std::{
+    ffi::OsStr,
     fs,
     io::{self, Read, Write},
     net::{TcpListener, TcpStream},
@@ -55,6 +56,8 @@ fn main() {
                     .success()
             );
             listener.accept().unwrap();
+            #[cfg(unix)]
+            check_worker_startup(&binary("garcon-monty-worker"), temp.path());
             assert!(
                 process::Command::new(binary("driver"))
                     .env("GARCON_TEST_EVALUATOR_PARENT", "synthetic")
@@ -71,6 +74,25 @@ fn main() {
         }
     }
 }
+#[cfg(unix)]
+fn check_worker_startup(exe: &Path, temp: &Path) {
+    for attempt in 1..=100 {
+        let output = process::Command::new(exe)
+            .arg("startup")
+            .env_clear()
+            .env("EVAL_PARENT", process::id().to_string())
+            .current_dir(temp)
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "worker startup {attempt} exited with {}: {}",
+            output.status,
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+}
+
 fn parent_loss(exe: &Path, temp: &Path) {
     #[cfg(target_os = "linux")]
     // SAFETY: This test process becomes the reaper for its own orphaned probe.
@@ -366,7 +388,8 @@ fn worker(exe: &Path) {
         .unwrap()
         .parse::<u16>()
         .unwrap();
-    let control = std::env::args_os().nth(1).is_some();
+    let mode = std::env::args_os().nth(1);
+    let control = mode.as_deref() == Some(OsStr::new("control"));
     if !control {
         confine().unwrap();
     }
@@ -404,6 +427,9 @@ fn worker(exe: &Path) {
                 _ => panic!(),
             }
         }
+    }
+    if mode.as_deref() == Some(OsStr::new("startup")) {
+        return;
     }
     let mut input = io::stdin().lock();
     let mut output = io::stdout().lock();
