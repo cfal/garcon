@@ -117,7 +117,7 @@ pub struct BrowserSockets {
     pub(super) options: BrowserSocketOptions,
     pub(super) auth: BrowserAuth,
     pub(super) admission: Rc<WebSocketAdmissionController>,
-    pub(super) bulk_admission: Rc<WebSocketAdmissionController>,
+    pub(super) browser_preview_admission: Rc<WebSocketAdmissionController>,
     pub(super) delivery: PrimarySocketDelivery,
     primary: Rc<dyn PrimaryRequests>,
     pub(super) pending_upgrades: CancellationToken,
@@ -170,7 +170,7 @@ impl BrowserSockets {
                 disabled: options.auth_disabled,
             },
             delivery: PrimarySocketDelivery::new(options.limits.backpressure_bytes),
-            bulk_admission: WebSocketAdmissionController::new(options.max_clients)?,
+            browser_preview_admission: WebSocketAdmissionController::new(options.max_clients)?,
             options,
             admission,
             primary,
@@ -796,7 +796,7 @@ mod tests {
     const HANDSHAKE: &str =
         "Sec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n";
 
-    mod bulk;
+    mod browser_preview;
 
     #[tokio::test]
     async fn edge_review_closes_a_handshake_with_an_unsupported_version() {

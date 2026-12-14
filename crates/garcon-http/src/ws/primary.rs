@@ -9,7 +9,7 @@ use garcon_contract::ws_events::{
     ClientRequestErrorCode, ClientRequestErrorMessage, SessionWsMessage, WsFaultMessage,
     WsPongMessage,
 };
-use garcon_contract::ws_protocol::{BulkControlClientMessage, BulkControlServerMessage};
+use garcon_contract::ws_protocol::BrowserPreviewControlClientMessage;
 use garcon_contract::ws_requests::{
     ChatReloadCancelRequest, ChatReloadRequest, ChatSubscribeRequest, ClientWsMessage,
     parse_client_ws_message,
@@ -163,17 +163,16 @@ impl PrimaryHandler {
     }
 
     async fn handle_raw(&self, peer: &Rc<PrimaryPeer>, raw: &Value) -> Option<Reply> {
-        if raw["type"] == "bulk-ticket-request" {
-            let Ok(BulkControlClientMessage::BulkTicketRequest { request_id }) =
-                BulkControlClientMessage::deserialize(raw)
+        if raw["type"] == "browser-preview-ticket-request" {
+            let Ok(BrowserPreviewControlClientMessage::BrowserPreviewTicketRequest { request_id }) =
+                BrowserPreviewControlClientMessage::deserialize(raw)
             else {
-                return Some(Reply::fault("Invalid bulk ticket request"));
+                return Some(Reply::fault("Invalid browser preview ticket request"));
             };
             if !garcon_contract::browser::is_valid_browser_id(&request_id) {
-                return Some(Reply::fault("Invalid bulk ticket request"));
+                return Some(Reply::fault("Invalid browser preview ticket request"));
             }
-            let ticket = peer.issue_ticket(&request_id)?;
-            let message = BulkControlServerMessage::BulkTicket { request_id, ticket };
+            let message = peer.issue_ticket(&request_id)?;
             return serde_json::to_vec(&message)
                 .ok()
                 .map(|bytes| Reply::encoded(bytes.into()));

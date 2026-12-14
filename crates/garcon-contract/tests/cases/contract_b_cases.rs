@@ -247,7 +247,9 @@ fn ws_protocol_recordings() {
                         PrimaryWsClientMessage::Client(value) => client_ws_message_record(value),
                         PrimaryWsClientMessage::Terminal(value) => serialized_record(value),
                         PrimaryWsClientMessage::Browser(value) => serialized_record(value),
-                        PrimaryWsClientMessage::BulkControl(value) => serialized_record(value),
+                        PrimaryWsClientMessage::BrowserPreviewControl(value) => {
+                            serialized_record(value)
+                        }
                     })
                 })
                 .map_err(null_client_message),
@@ -257,7 +259,9 @@ fn ws_protocol_recordings() {
                         PrimaryWsServerMessage::Server(value) => server_ws_record(value),
                         PrimaryWsServerMessage::Terminal(value) => serialized_record(value),
                         PrimaryWsServerMessage::Browser(value) => serialized_record(value),
-                        PrimaryWsServerMessage::BulkControl(value) => serialized_record(value),
+                        PrimaryWsServerMessage::BrowserPreviewControl(value) => {
+                            serialized_record(value)
+                        }
                     })
                 })
                 .map_err(server_ws_case_error),

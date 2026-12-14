@@ -4,10 +4,12 @@ use std::rc::Rc;
 use std::time::{Duration, SystemTime};
 
 use super::server_sockets::{IdleAction, IdleTimer};
+use super::transport::PreviewTransport;
+use crate::browser_hub::PreviewFrame;
 use garcon_base::event_loop::yield_to_event_loop;
-use garcon_contract::browser::{BulkClientMessage, EncodedBrowserFrame};
+use garcon_contract::browser::BrowserPreviewClientMessage;
 use garcon_contract::ws_auth::{AUTH_REVOKED_CLOSE_CODE, AUTH_REVOKED_CLOSE_REASON};
-use garcon_contract::ws_protocol::BulkControlServerMessage;
+use garcon_contract::ws_protocol::BrowserPreviewControlServerMessage;
 use hyper::upgrade::OnUpgrade;
 use hyper_util::rt::TokioIo;
 use indexmap::IndexMap;
@@ -37,11 +39,11 @@ const EXPIRED: BrowserClose = BrowserClose {
 };
 const INVALID: BrowserClose = BrowserClose {
     code: 1008,
-    reason: "Invalid bulk message",
+    reason: "Invalid browser preview message",
 };
 const TOO_LARGE: BrowserClose = BrowserClose {
     code: 1009,
-    reason: "Bulk message too large",
+    reason: "Browser preview message too large",
 };
 const STALLED: BrowserClose = BrowserClose {
     code: 1013,
@@ -49,8 +51,8 @@ const STALLED: BrowserClose = BrowserClose {
 };
 
 #[derive(Default)]
-pub(crate) struct BulkPair {
-    ticket: RefCell<Option<BulkTicket>>,
+pub(crate) struct BrowserPreviewPair {
+    ticket: RefCell<Option<BrowserPreviewTicket>>,
     requests: RefCell<std::collections::VecDeque<Instant>>,
     epoch: RefCell<CancellationToken>,
     child: RefCell<Option<Rc<dyn PrimaryTransport>>>,
@@ -58,7 +60,7 @@ pub(crate) struct BulkPair {
     changed: Notify,
 }
 
-struct BulkTicket {
+struct BrowserPreviewTicket {
     value: String,
     request_id: String,
     deadline: Instant,
@@ -66,24 +68,24 @@ struct BulkTicket {
 
 struct Credit {
     watch_id: String,
-    latest: Rc<RefCell<Option<EncodedBrowserFrame>>>,
+    latest: Rc<RefCell<Option<PreviewFrame>>>,
     sent: Option<u64>,
     deadline: Option<Instant>,
 }
 
-pub(super) struct BulkUpgrade {
+pub(super) struct BrowserPreviewUpgrade {
     request_id: String,
     deadline: Instant,
     parent: Rc<PrimaryPeer>,
     epoch: CancellationToken,
 }
 
-impl Drop for BulkUpgrade {
+impl Drop for BrowserPreviewUpgrade {
     fn drop(&mut self) {
         if !self.epoch.is_cancelled() {
-            self.parent.bulk.child.take();
+            self.parent.browser_preview.child.take();
             if self.parent.is_open() && !self.parent.principal_expired() {
-                let message = BulkControlServerMessage::BulkRetired {
+                let message = BrowserPreviewControlServerMessage::BrowserPreviewRetired {
                     request_id: std::mem::take(&mut self.request_id),
                 };
                 if let Ok(bytes) = serde_json::to_vec(&message) {
@@ -95,32 +97,48 @@ impl Drop for BulkUpgrade {
 }
 
 impl PrimaryPeer {
-    pub(super) fn issue_ticket(&self, request_id: &str) -> Option<String> {
+    pub(super) fn issue_ticket(
+        &self,
+        request_id: &str,
+    ) -> Option<BrowserPreviewControlServerMessage> {
         if !self.is_open() || self.principal_expired() {
             return None;
         }
-        let mut requests = self.bulk.requests.borrow_mut();
-        requests.retain(|time| time.elapsed() < Duration::from_secs(1));
+        let mut requests = self.browser_preview.requests.borrow_mut();
+        let now = Instant::now();
+        requests.retain(|time| now.duration_since(*time) < Duration::from_secs(1));
         if requests.len() >= 8 {
-            return None;
+            let remaining = (*requests.front()? + Duration::from_secs(1)) - now;
+            let retry_after_ms = u16::try_from(remaining.as_nanos().div_ceil(1_000_000)).ok()?;
+            return Some(
+                BrowserPreviewControlServerMessage::BrowserPreviewTicketRefused {
+                    request_id: request_id.to_owned(),
+                    retry_after_ms,
+                },
+            );
         }
-        requests.push_back(Instant::now());
-        self.bulk.retire(PARENT_GONE);
-        self.bulk.epoch.replace(CancellationToken::new());
+        requests.push_back(now);
+        self.browser_preview.retire(PARENT_GONE);
+        self.browser_preview.epoch.replace(CancellationToken::new());
         let ticket = Uuid::new_v4().to_string();
-        self.bulk.ticket.replace(Some(BulkTicket {
-            value: ticket.clone(),
+        self.browser_preview
+            .ticket
+            .replace(Some(BrowserPreviewTicket {
+                value: ticket.clone(),
+                request_id: request_id.to_owned(),
+                deadline: Instant::now() + PAIR_TIMEOUT,
+            }));
+        Some(BrowserPreviewControlServerMessage::BrowserPreviewTicket {
             request_id: request_id.to_owned(),
-            deadline: Instant::now() + PAIR_TIMEOUT,
-        }));
-        Some(ticket)
+            ticket,
+        })
     }
 
     pub(super) fn consume_ticket(
         self: &Rc<Self>,
         ticket: &str,
         principal: &BrowserPrincipal,
-    ) -> Option<BulkUpgrade> {
+    ) -> Option<BrowserPreviewUpgrade> {
         let matches = match (&self.principal, principal) {
             (BrowserPrincipal::Local, BrowserPrincipal::Local) => true,
             (BrowserPrincipal::Authenticated(parent), BrowserPrincipal::Authenticated(child)) => {
@@ -132,20 +150,20 @@ impl PrimaryPeer {
             return None;
         }
         let issued = self
-            .bulk
+            .browser_preview
             .ticket
             .borrow_mut()
             .take_if(|issued| issued.value == ticket && Instant::now() < issued.deadline)?;
-        Some(BulkUpgrade {
+        Some(BrowserPreviewUpgrade {
             request_id: issued.request_id,
             deadline: issued.deadline,
             parent: self.clone(),
-            epoch: self.bulk.epoch.borrow().clone(),
+            epoch: self.browser_preview.epoch.borrow().clone(),
         })
     }
 }
 
-impl BulkPair {
+impl BrowserPreviewPair {
     pub(super) fn retire(&self, reason: BrowserClose) {
         self.ticket.take();
         self.epoch.borrow().cancel();
@@ -166,7 +184,7 @@ impl BulkPair {
         &self,
         key: (String, String),
         watch_id: String,
-        latest: Rc<RefCell<Option<EncodedBrowserFrame>>>,
+        latest: Rc<RefCell<Option<PreviewFrame>>>,
     ) {
         self.watches.borrow_mut().insert(
             key,
@@ -197,8 +215,8 @@ impl BulkPair {
         }
     }
 
-    pub(crate) fn ack(&self, message: BulkClientMessage) {
-        let BulkClientMessage::BrowserFrameAck {
+    pub(crate) fn ack(&self, message: BrowserPreviewClientMessage) {
+        let BrowserPreviewClientMessage::BrowserFrameAck {
             executor_id,
             runtime_id,
             tab_id,
@@ -220,7 +238,7 @@ impl BulkPair {
 
     pub(crate) fn drain(
         &self,
-        wire: &dyn PrimaryTransport,
+        wire: &dyn PreviewTransport,
     ) -> Result<Option<Instant>, BrowserClose> {
         let mut watches = self.watches.borrow_mut();
         let mut deadline = watches.values().filter_map(|credit| credit.deadline).min();
@@ -241,11 +259,9 @@ impl BulkPair {
             if wire.buffered_amount() != 0 {
                 break;
             }
-            let payload = frame
-                .for_watch(executor, &credit.watch_id)
-                .map_err(|_| INVALID)?;
+            let payload = frame.for_watch(executor, &credit.watch_id).ok_or(INVALID)?;
             if payload.len() > WRITE_LIMIT - HEADER
-                || wire.send(payload.into()) == SendResult::Dropped
+                || wire.send_binary(payload.into()) == SendResult::Dropped
             {
                 return Err(STALLED);
             }
@@ -271,11 +287,11 @@ async fn wait_until(deadline: Option<Instant>) {
 }
 
 impl BrowserSockets {
-    pub(super) fn begin_bulk(
+    pub(super) fn begin_browser_preview(
         self: &Rc<Self>,
         upgrade: OnUpgrade,
         reservation: Reservation,
-        pairing: BulkUpgrade,
+        pairing: BrowserPreviewUpgrade,
     ) {
         let sockets = self.clone();
         self.tasks.spawn_local(async move {
@@ -285,9 +301,9 @@ impl BrowserSockets {
                 () = pairing.epoch.cancelled() => return,
                 () = sockets.pending_upgrades.cancelled() => return,
             };
-            let Ok(wire) = BrowserTransport::bulk(TokioIo::new(socket), ACK_LIMIT, WRITE_LIMIT) else { return; };
+            let Ok(wire) = BrowserTransport::browser_preview(TokioIo::new(socket), ACK_LIMIT, WRITE_LIMIT) else { return; };
             let peer = &pairing.parent;
-            let pair = &peer.bulk;
+            let pair = &peer.browser_preview;
             let expiry = match &peer.principal {
                 BrowserPrincipal::Local => None,
                 BrowserPrincipal::Authenticated(claims) => {
@@ -301,9 +317,9 @@ impl BrowserSockets {
             else {
                 pair.attach(wire.clone());
                 let session = pairing.drive(wire.as_ref(), expiry, sockets.options.limits.idle_timeout);
-                if let Err(report) = garcon_base::panic_containment::contain_future("ws.bulk.session", session).await {
+                if let Err(report) = garcon_base::panic_containment::contain_future("ws.browser_preview.session", session).await {
                     wire.terminate();
-                    report.log(&sockets.logger, "Bulk WebSocket session failed");
+                    report.log(&sockets.logger, "Browser preview WebSocket session failed");
                 }
             }
             pairing.finish(wire.as_ref()).await;
@@ -312,7 +328,7 @@ impl BrowserSockets {
     }
 }
 
-impl BulkUpgrade {
+impl BrowserPreviewUpgrade {
     async fn finish<S>(self, wire: &BrowserTransport<S>)
     where
         S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin,
@@ -330,7 +346,7 @@ impl BulkUpgrade {
         S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin,
     {
         let peer = &self.parent;
-        let pair = &peer.bulk;
+        let pair = &peer.browser_preview;
         let mut idle = IdleTimer::new(idle_timeout, wire.last_input());
         let mut blocked = None;
         while !self.epoch.is_cancelled() {

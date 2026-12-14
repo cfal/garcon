@@ -2,10 +2,10 @@ use super::*;
 use serde_json::json;
 
 #[test]
-fn primary_control_and_bulk_credit_are_disjoint() {
+fn primary_control_and_browser_preview_credit_are_disjoint() {
     use crate::ws_protocol::{parse_primary_ws_client_message, parse_primary_ws_server_message};
     for data in [
-        json!({"type":"bulk-ticket-request","requestId":"r"}),
+        json!({"type":"browser-preview-ticket-request","requestId":"r"}),
         json!({"type":"browser-watch","watchId":"w","executorId":"local","runtimeId":"r","tabId":"t"}),
         json!({"type":"browser-unwatch","watchId":"w","executorId":"local","tabId":"t"}),
         json!({"type":"browser-resize","resizeId":"i","executorId":"local","runtimeId":"r","tabId":"t","viewport":{"width":800,"height":600,"deviceScaleFactor":1.0}}),
@@ -17,11 +17,12 @@ fn primary_control_and_bulk_credit_are_disjoint() {
             .expect("valid wire fixture"),
             data
         );
-        assert!(BulkClientMessage::deserialize(&data).is_err());
+        assert!(BrowserPreviewClientMessage::deserialize(&data).is_err());
     }
     for data in [
-        json!({"type":"bulk-ticket","requestId":"r","ticket":"test"}),
-        json!({"type":"bulk-retired","requestId":"r"}),
+        json!({"type":"browser-preview-ticket","requestId":"r","ticket":"test"}),
+        json!({"type":"browser-preview-ticket-refused","requestId":"r","retryAfterMs":250}),
+        json!({"type":"browser-preview-retired","requestId":"r"}),
         json!({"type":"browser-resize-result","executorId":"local","runtimeId":"r","tabId":"t","resizeId":"i","ok":true,"code":null,"message":null,"retryable":false}),
     ] {
         assert_eq!(
@@ -31,7 +32,7 @@ fn primary_control_and_bulk_credit_are_disjoint() {
             .expect("valid wire fixture"),
             data
         );
-        assert!(BulkServerMessage::deserialize(&data).is_err());
+        assert!(BrowserPreviewHeader::deserialize(&data).is_err());
     }
     let mut ack = json!({"type":"browser-frame-ack","executorId":"local","runtimeId":"r","tabId":"t","watchId":"w","seq":1});
     assert!(
@@ -40,19 +41,21 @@ fn primary_control_and_bulk_credit_are_disjoint() {
             .is_none()
     );
     assert_eq!(
-        serde_json::to_value(BulkClientMessage::deserialize(&ack).expect("valid wire fixture"))
-            .expect("valid wire fixture"),
+        serde_json::to_value(
+            BrowserPreviewClientMessage::deserialize(&ack).expect("valid wire fixture")
+        )
+        .expect("valid wire fixture"),
         ack
     );
     ack["seq"] = json!(1_u64 << 53);
-    assert!(BulkClientMessage::deserialize(&ack).is_err());
-    let mut frame = json!({"type":"browser-frame","executorId":"local","runtimeId":"\u{0001}".repeat(128),"tabId":"\u{0001}".repeat(128),"watchId":"\u{0001}".repeat(128),"seq":9_007_199_254_740_991_u64,"width":3840,"height":2400,"viewportWidth":3840.0,"viewportHeight":2400.0,"dataBase64":"A".repeat(BROWSER_MAX_FRAME_BASE64_BYTES)});
+    assert!(BrowserPreviewClientMessage::deserialize(&ack).is_err());
+    let mut frame = json!({"type":"browser-frame","executorId":"local","runtimeId":"\u{0001}".repeat(128),"tabId":"\u{0001}".repeat(128),"watchId":"\u{0001}".repeat(128),"seq":9_007_199_254_740_991_u64,"width":3840,"height":2400,"viewportWidth":3840.0,"viewportHeight":2400.0});
     assert!(
         parse_primary_ws_server_message(&frame)
             .expect("valid wire fixture")
             .is_none()
     );
-    let parsed = BulkServerMessage::deserialize(&frame).expect("valid wire fixture");
+    let parsed = BrowserPreviewHeader::deserialize(&frame).expect("valid wire fixture");
     assert!(
         serde_json::to_vec(&parsed)
             .expect("valid wire fixture")
@@ -65,7 +68,7 @@ fn primary_control_and_bulk_credit_are_disjoint() {
         frame
     );
     frame["watchId"] = json!("é".repeat(65));
-    assert!(BulkServerMessage::deserialize(&frame).is_err());
+    assert!(BrowserPreviewHeader::deserialize(&frame).is_err());
 }
 
 #[test]
@@ -81,9 +84,9 @@ fn rejects_invalid_browser_envelopes() {
         &"A".repeat(BROWSER_MAX_FRAME_BASE64_BYTES + 4)
     ));
     for data in [
-        json!({"type":"bulk-ticket-request","requestId":"é".repeat(65)}),
+        json!({"type":"browser-preview-ticket-request","requestId":"é".repeat(65)}),
         json!({"type":"browser-watch","executorId":"local","tabId":"t"}),
-        json!({"type":"bulk-ticket-request","requestId":"r","extra":true}),
+        json!({"type":"browser-preview-ticket-request","requestId":"r","extra":true}),
     ] {
         assert!(
             parse_primary_ws_client_message(&data)
@@ -456,4 +459,53 @@ fn viewports_stay_within_the_physical_pixel_budget() {
         device_scale_factor: 2.0,
     };
     assert!(scaled.validate().is_ok());
+}
+
+#[test]
+fn binary_preview_fixture_and_bounds() {
+    let wire = include_bytes!("../../../../contract/fixtures/browser-preview-frame.bin");
+    let (header, jpeg) = BrowserPreviewHeader::decode(wire).unwrap();
+    assert_eq!(jpeg, [255, 216, 0, 128, 255, 217]);
+    assert!(matches!(
+        header,
+        BrowserPreviewHeader::BrowserFrame { seq: 42, .. }
+    ));
+    let encoded = header.encode(jpeg).unwrap();
+    assert_eq!(
+        BrowserPreviewHeader::decode(&encoded),
+        Some((header.clone(), jpeg))
+    );
+    assert!(
+        BrowserPreviewClientMessage::deserialize(serde_json::to_value(&header).unwrap()).is_err()
+    );
+    for end in 0..=wire.len() - jpeg.len() {
+        assert!(BrowserPreviewHeader::decode(&wire[..end]).is_none());
+    }
+    for size in [0u32, 4097, u32::MAX] {
+        let mut bad = wire.to_vec();
+        bad[..4].copy_from_slice(&size.to_be_bytes());
+        assert!(BrowserPreviewHeader::decode(&bad).is_none());
+    }
+    let mut bad = wire.to_vec();
+    bad[5] = 255;
+    assert!(BrowserPreviewHeader::decode(&bad).is_none());
+    let mut oversized = wire.to_vec();
+    oversized.resize(wire.len() - jpeg.len() + BROWSER_MAX_JPEG_BYTES + 1, 0);
+    assert!(BrowserPreviewHeader::decode(&oversized).is_none());
+    for (field, value) in [
+        ("type", json!("browser-frame-ack")),
+        ("extra", json!(true)),
+        ("watchId", json!("")),
+        ("width", json!(-1)),
+        ("viewportHeight", json!(-1)),
+        ("seq", json!(9007199254740992u64)),
+    ] {
+        let mut data = serde_json::to_value(&header).unwrap();
+        data[field] = value;
+        let raw = serde_json::to_vec(&data).unwrap();
+        let mut bytes = u32::try_from(raw.len()).unwrap().to_be_bytes().to_vec();
+        bytes.extend(raw);
+        bytes.extend(jpeg);
+        assert!(BrowserPreviewHeader::decode(&bytes).is_none());
+    }
 }

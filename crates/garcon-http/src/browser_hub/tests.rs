@@ -1,3 +1,4 @@
+use garcon_contract::browser::BrowserPreviewHeader;
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::time::Duration;
@@ -33,7 +34,7 @@ use tokio::task::LocalSet;
 
 use super::BrowserHub;
 use crate::ws::primary_delivery::testing;
-use garcon_contract::browser::BulkClientMessage;
+use garcon_contract::browser::BrowserPreviewClientMessage;
 
 #[derive(Default)]
 struct FakeBrowser {
@@ -394,9 +395,9 @@ async fn retryable_watch_recovers_without_reconnect_and_cannot_revive_retired_de
                     let retry = browser.frames.borrow().clone().unwrap();
                     assert!(Rc::ptr_eq(&initial, &retry));
                     retry.offer_frame(&frame(1));
-                    let bulk = testing::RecordingWire::default();
-                    peer.bulk.drain(&bulk).unwrap();
-                    assert_eq!(frame_seqs(&bulk.deliveries.borrow()), [1]);
+                    let browser_preview = testing::RecordingWire::default();
+                    peer.browser_preview.drain(&browser_preview).unwrap();
+                    assert_eq!(frame_seqs(&browser_preview.deliveries.borrow()), [1]);
                 }
             }
         })
@@ -463,20 +464,29 @@ async fn reconnect_keeps_credit_and_static_latest_until_runtime_or_tab_replaceme
                 let (peer, _) = testing::peer(4096);
                 hub.message(&peer, Some(watch("t1"))).await;
                 let sink = browser.frames.borrow().clone().unwrap();
-                let bulk = Rc::new(testing::RecordingWire::default());
-                peer.bulk.attach(bulk.clone());
+                let browser_preview = Rc::new(testing::RecordingWire::default());
+                peer.browser_preview.attach(browser_preview.clone());
                 sink.offer_frame(&frame(1));
-                let deadline = peer.bulk.drain(bulk.as_ref()).unwrap().unwrap();
+                let deadline = peer
+                    .browser_preview
+                    .drain(browser_preview.as_ref())
+                    .unwrap()
+                    .unwrap();
                 sink.offer_frame(&frame(2));
                 hub.availability_changed(LOCAL_EXECUTOR_ID, ExecutorAvailability::Reconnecting);
                 sink.offer_frame(&frame(3));
-                bulk.buffered.set(0);
-                assert_eq!(peer.bulk.drain(bulk.as_ref()).unwrap(), Some(deadline));
-                assert_eq!(frame_seqs(&bulk.deliveries.borrow()), [1]);
+                browser_preview.buffered.set(0);
+                assert_eq!(
+                    peer.browser_preview
+                        .drain(browser_preview.as_ref())
+                        .unwrap(),
+                    Some(deadline)
+                );
+                assert_eq!(frame_seqs(&browser_preview.deliveries.borrow()), [1]);
                 hub.service(LOCAL_EXECUTOR_ID).await.unwrap();
                 let new = Rc::new(testing::RecordingWire::default());
-                peer.bulk.attach(new.clone());
-                peer.bulk.drain(new.as_ref()).unwrap();
+                peer.browser_preview.attach(new.clone());
+                peer.browser_preview.drain(new.as_ref()).unwrap();
                 assert_eq!(frame_seqs(&new.deliveries.borrow()), [2]);
                 hub.availability_changed(LOCAL_EXECUTOR_ID, ExecutorAvailability::Offline);
                 if replaced {
@@ -486,7 +496,7 @@ async fn reconnect_keeps_credit_and_static_latest_until_runtime_or_tab_replaceme
                 }
                 hub.service(LOCAL_EXECUTOR_ID).await.unwrap();
                 assert!(hub.viewer(&peer).tabs.borrow().is_empty());
-                assert!(peer.bulk.drain(new.as_ref()).unwrap().is_none());
+                assert!(peer.browser_preview.drain(new.as_ref()).unwrap().is_none());
             }
         })
         .await;
@@ -839,9 +849,8 @@ fn frame(seq: u64) -> BrowserFrame {
 fn frame_seqs(deliveries: &[bytes::Bytes]) -> Vec<u64> {
     deliveries
         .iter()
-        .filter_map(|bytes| garcon_js::json::from_slice::<Value>(bytes).ok())
-        .filter(|message| message["type"] == "browser-frame")
-        .filter_map(|message| message["seq"].as_u64())
+        .filter_map(|bytes| BrowserPreviewHeader::decode(bytes))
+        .map(|(BrowserPreviewHeader::BrowserFrame { seq, .. }, _)| seq)
         .collect()
 }
 
@@ -872,36 +881,47 @@ async fn watches_are_bounded_fair_and_ignore_stale_unwatch_and_oversize_frames()
             .await;
             assert_eq!(browser.watches.borrow().len(), 8);
             let sink = browser.frames.borrow().clone().unwrap();
-            let bulk = testing::RecordingWire::default();
+            let browser_preview = testing::RecordingWire::default();
             let mut first = frame(1);
             first.data_base64 =
                 "A".repeat(garcon_contract::browser::BROWSER_MAX_FRAME_BASE64_BYTES + 4);
             sink.offer_frame(&first);
-            assert!(peer.bulk.drain(&bulk).unwrap().is_none());
+            assert!(
+                peer.browser_preview
+                    .drain(&browser_preview)
+                    .unwrap()
+                    .is_none()
+            );
             first
                 .data_base64
                 .truncate(garcon_contract::browser::BROWSER_MAX_FRAME_BASE64_BYTES);
             sink.offer_frame(&first);
-            peer.bulk.drain(&bulk).unwrap();
-            let delivered: Value =
-                garcon_js::json::from_slice(&bulk.deliveries.borrow()[0]).unwrap();
-            assert_eq!(delivered["watchId"], "next");
+            peer.browser_preview.drain(&browser_preview).unwrap();
+            let BrowserPreviewHeader::BrowserFrame { watch_id, .. } =
+                BrowserPreviewHeader::decode(&browser_preview.deliveries.borrow()[0])
+                    .unwrap()
+                    .0;
+            assert_eq!(watch_id, "next");
             sink.offer_frame(&frame(2));
             let mut other = frame(3);
             other.tab_id = "t2".into();
             sink.offer_frame(&other);
-            peer.bulk.ack(BulkClientMessage::BrowserFrameAck {
-                executor_id: LOCAL_EXECUTOR_ID.into(),
-                runtime_id: "runtime".into(),
-                tab_id: "t1".into(),
-                watch_id: "next".into(),
-                seq: 1,
-            });
+            peer.browser_preview
+                .ack(BrowserPreviewClientMessage::BrowserFrameAck {
+                    executor_id: LOCAL_EXECUTOR_ID.into(),
+                    runtime_id: "runtime".into(),
+                    tab_id: "t1".into(),
+                    watch_id: "next".into(),
+                    seq: 1,
+                });
             for _ in 0..2 {
-                bulk.buffered.set(0);
-                peer.bulk.drain(&bulk).unwrap();
+                browser_preview.buffered.set(0);
+                peer.browser_preview.drain(&browser_preview).unwrap();
             }
-            assert_eq!(frame_seqs(&bulk.deliveries.borrow()), vec![1, 3, 2]);
+            assert_eq!(
+                frame_seqs(&browser_preview.deliveries.borrow()),
+                vec![1, 3, 2]
+            );
         })
         .await;
 }
@@ -1078,9 +1098,9 @@ async fn first_watch_survives_busy_subscription() {
             let sink = browser.frames.borrow().clone().expect("watch restored");
             sink.offer_frame(&frame(1));
             assert!(frame_seqs(&wire.deliveries.borrow()).is_empty());
-            let bulk = testing::RecordingWire::default();
-            peer.bulk.drain(&bulk).unwrap();
-            assert_eq!(frame_seqs(&bulk.deliveries.borrow()), vec![1]);
+            let browser_preview = testing::RecordingWire::default();
+            peer.browser_preview.drain(&browser_preview).unwrap();
+            assert_eq!(frame_seqs(&browser_preview.deliveries.borrow()), vec![1]);
         })
         .await;
 }
@@ -1402,14 +1422,14 @@ async fn passive_viewer_loses_demand_at_claim_expiry() {
             hub.message(&peer, Some(watch("t1"))).await;
             let sink = browser.frames.borrow().clone().expect("watch");
             sink.offer_frame(&frame(1));
-            let bulk = testing::RecordingWire::default();
-            peer.bulk.drain(&bulk).unwrap();
+            let browser_preview = testing::RecordingWire::default();
+            peer.browser_preview.drain(&browser_preview).unwrap();
             tokio::time::sleep(Duration::from_secs(6)).await;
             sink.offer_frame(&frame(2));
             assert!(frame_seqs(&wire.deliveries.borrow()).is_empty());
-            bulk.buffered.set(0);
-            peer.bulk.drain(&bulk).unwrap();
-            assert_eq!(frame_seqs(&bulk.deliveries.borrow()), vec![1]);
+            browser_preview.buffered.set(0);
+            peer.browser_preview.drain(&browser_preview).unwrap();
+            assert_eq!(frame_seqs(&browser_preview.deliveries.borrow()), vec![1]);
             assert_eq!(browser.watches.borrow().last(), Some(&("t1".into(), false)));
         })
         .await;
@@ -1422,10 +1442,12 @@ async fn fresh_demand_before_deferred_unwatch_gets_the_static_frame() {
             let (_root, hub, browser) = hub().await;
             let (first, _first_wire) = testing::peer(1024 * 1024);
             let (second, _second_wire) = testing::peer(1024 * 1024);
-            let first_bulk = Rc::new(testing::RecordingWire::default());
-            let second_bulk = Rc::new(testing::RecordingWire::default());
-            first.bulk.attach(first_bulk.clone());
-            second.bulk.attach(second_bulk.clone());
+            let first_browser_preview = Rc::new(testing::RecordingWire::default());
+            let second_browser_preview = Rc::new(testing::RecordingWire::default());
+            first.browser_preview.attach(first_browser_preview.clone());
+            second
+                .browser_preview
+                .attach(second_browser_preview.clone());
             hub.message(&first, Some(watch("t1"))).await;
             browser.last_frame.replace(Some(frame(1)));
             browser
@@ -1434,13 +1456,25 @@ async fn fresh_demand_before_deferred_unwatch_gets_the_static_frame() {
                 .as_ref()
                 .unwrap()
                 .offer_frame(&frame(1));
-            first.bulk.drain(first_bulk.as_ref()).unwrap();
-            assert_eq!(frame_seqs(&first_bulk.deliveries.borrow()), vec![1]);
+            first
+                .browser_preview
+                .drain(first_browser_preview.as_ref())
+                .unwrap();
+            assert_eq!(
+                frame_seqs(&first_browser_preview.deliveries.borrow()),
+                vec![1]
+            );
             hub.closed(&first);
             hub.message(&second, Some(watch("t1"))).await;
             tokio::task::yield_now().await;
-            second.bulk.drain(second_bulk.as_ref()).unwrap();
-            assert_eq!(frame_seqs(&second_bulk.deliveries.borrow()), vec![1]);
+            second
+                .browser_preview
+                .drain(second_browser_preview.as_ref())
+                .unwrap();
+            assert_eq!(
+                frame_seqs(&second_browser_preview.deliveries.borrow()),
+                vec![1]
+            );
             assert_eq!(
                 browser.watches.borrow().as_slice(),
                 &[("t1".into(), true), ("t1".into(), true)]
@@ -1450,7 +1484,7 @@ async fn fresh_demand_before_deferred_unwatch_gets_the_static_frame() {
 }
 
 #[tokio::test(flavor = "current_thread", start_paused = true)]
-async fn only_exact_bulk_acks_release_credit_and_reattach_reoffers_latest() {
+async fn only_exact_browser_preview_acks_release_credit_and_reattach_reoffers_latest() {
     LocalSet::new()
         .run_until(async {
             let (_root, hub, browser) = hub().await;
@@ -1459,36 +1493,61 @@ async fn only_exact_bulk_acks_release_credit_and_reattach_reoffers_latest() {
             let sink = browser.frames.borrow().clone().expect("watched");
             sink.offer_frame(&frame(1));
             sink.offer_frame(&frame(2));
-            let bulk = Rc::new(testing::RecordingWire::default());
-            peer.bulk.attach(bulk.clone());
-            peer.bulk.drain(bulk.as_ref()).unwrap();
-            assert_eq!(frame_seqs(&bulk.deliveries.borrow()), vec![2]);
+            let browser_preview = Rc::new(testing::RecordingWire::default());
+            peer.browser_preview.attach(browser_preview.clone());
+            peer.browser_preview
+                .drain(browser_preview.as_ref())
+                .unwrap();
+            assert_eq!(frame_seqs(&browser_preview.deliveries.borrow()), vec![2]);
             sink.offer_frame(&frame(3));
             sink.offer_frame(&frame(4));
+            for data in ["", "AB==", "AAAA!"] {
+                let mut invalid = frame(5);
+                invalid.data_base64 = data.into();
+                sink.offer_frame(&invalid);
+            }
+            for value in [-1., f64::INFINITY, f64::NAN] {
+                let mut invalid = frame(5);
+                invalid.viewport_width = value;
+                sink.offer_frame(&invalid);
+                invalid.viewport_width = 1.;
+                invalid.viewport_height = value;
+                sink.offer_frame(&invalid);
+            }
             sink.offer_frame(&frame(1));
-            let ack = |seq, id: &str| BulkClientMessage::BrowserFrameAck {
+            let ack = |seq, id: &str| BrowserPreviewClientMessage::BrowserFrameAck {
                 executor_id: LOCAL_EXECUTOR_ID.into(),
                 runtime_id: "runtime".into(),
                 tab_id: "t1".into(),
                 watch_id: id.into(),
                 seq,
             };
-            bulk.buffered.set(0);
+            browser_preview.buffered.set(0);
             for stale in [ack(3, "watch"), ack(2, "old"), ack(1, "watch")] {
-                peer.bulk.ack(stale);
-                peer.bulk.drain(bulk.as_ref()).unwrap();
+                peer.browser_preview.ack(stale);
+                peer.browser_preview
+                    .drain(browser_preview.as_ref())
+                    .unwrap();
             }
-            assert_eq!(frame_seqs(&bulk.deliveries.borrow()), vec![2]);
-            peer.bulk.ack(ack(2, "watch"));
-            peer.bulk.drain(bulk.as_ref()).unwrap();
-            assert_eq!(frame_seqs(&bulk.deliveries.borrow()), vec![2, 4]);
+            assert_eq!(frame_seqs(&browser_preview.deliveries.borrow()), vec![2]);
+            peer.browser_preview.ack(ack(2, "watch"));
+            peer.browser_preview
+                .drain(browser_preview.as_ref())
+                .unwrap();
+            assert_eq!(frame_seqs(&browser_preview.deliveries.borrow()), vec![2, 4]);
             tokio::time::sleep(Duration::from_secs(15)).await;
-            assert_eq!(peer.bulk.drain(bulk.as_ref()).unwrap_err().code, 1013);
+            assert_eq!(
+                peer.browser_preview
+                    .drain(browser_preview.as_ref())
+                    .unwrap_err()
+                    .code,
+                1013
+            );
             assert!(peer.is_open());
             assert!(wire.deliveries.borrow().is_empty());
             let replacement = Rc::new(testing::RecordingWire::default());
-            peer.bulk.attach(replacement.clone());
-            peer.bulk.drain(replacement.as_ref()).unwrap();
+            peer.browser_preview.attach(replacement.clone());
+            peer.browser_preview.drain(replacement.as_ref()).unwrap();
             assert_eq!(frame_seqs(&replacement.deliveries.borrow()), vec![4]);
         })
         .await;

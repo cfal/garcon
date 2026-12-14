@@ -135,7 +135,7 @@ impl HttpRouter {
                 && let Some(target) = upgrade_target(&request, path)
             {
                 match target {
-                    UpgradeTarget::Browser | UpgradeTarget::Bulk => {
+                    UpgradeTarget::Browser | UpgradeTarget::BrowserPreview => {
                         if let Some(sockets) = &self.browser_sockets {
                             return into_http(
                                 sockets

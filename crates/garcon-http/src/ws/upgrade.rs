@@ -66,9 +66,9 @@ impl BrowserSockets {
                 "Unauthorized",
             ));
         };
-        let bulk = target == UpgradeTarget::Bulk;
-        let admission = if bulk {
-            &self.bulk_admission
+        let browser_preview = target == UpgradeTarget::BrowserPreview;
+        let admission = if browser_preview {
+            &self.browser_preview_admission
         } else {
             &self.admission
         };
@@ -103,7 +103,7 @@ impl BrowserSockets {
                 return Ok(response);
             }
         };
-        if bulk {
+        if browser_preview {
             if self.auth.rejection(&principal).is_some() {
                 return Ok(text_response(
                     method,
@@ -111,13 +111,13 @@ impl BrowserSockets {
                     "Unauthorized",
                 ));
             }
-            let Some(parent) = bulk_ticket(&request)
+            let Some(parent) = browser_preview_ticket(&request)
                 .and_then(|ticket| self.delivery.consume_ticket(&ticket, &principal))
             else {
                 return Ok(text_response(method, StatusCode::FORBIDDEN, "Forbidden"));
             };
             handshake.deflate = false;
-            self.begin_bulk(hyper::upgrade::on(&mut request), reservation, parent);
+            self.begin_browser_preview(hyper::upgrade::on(&mut request), reservation, parent);
             return Ok(handshake.response());
         }
         self.begin_upgrade(
@@ -130,7 +130,7 @@ impl BrowserSockets {
     }
 }
 
-fn bulk_ticket<B>(request: &Request<B>) -> Option<String> {
+fn browser_preview_ticket<B>(request: &Request<B>) -> Option<String> {
     use garcon_contract::ws_auth::{GARCON_WS_PROTOCOL, parse_web_socket_protocol_header};
     let offered = fetch_header_value(request.headers(), &SEC_WEBSOCKET_PROTOCOL)?;
     let protocols = parse_web_socket_protocol_header(Some(&offered));
@@ -139,7 +139,7 @@ fn bulk_ticket<B>(request: &Request<B>) -> Option<String> {
     }
     let mut tickets = protocols
         .iter()
-        .filter_map(|protocol| protocol.strip_prefix("garcon-bulk."));
+        .filter_map(|protocol| protocol.strip_prefix("garcon-browser-preview."));
     let ticket = tickets.next()?;
     tickets.next().is_none().then(|| ticket.to_owned())
 }
@@ -180,7 +180,7 @@ impl ExecutorSockets {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum UpgradeTarget<'a> {
     Browser,
-    Bulk,
+    BrowserPreview,
     Executor(&'a str),
 }
 
@@ -196,8 +196,8 @@ pub(crate) fn upgrade_target<'a, B>(
     if path == "/ws" {
         return Some(UpgradeTarget::Browser);
     }
-    if path == "/ws/bulk" {
-        return Some(UpgradeTarget::Bulk);
+    if path == "/ws/browser-preview" {
+        return Some(UpgradeTarget::BrowserPreview);
     }
     let id = path.strip_prefix("/executor/")?;
     (!id.is_empty()
@@ -289,11 +289,16 @@ mod tests {
             Some(UpgradeTarget::Browser)
         );
         assert_eq!(
+            upgrade_target(&request, "/ws/browser-preview"),
+            Some(UpgradeTarget::BrowserPreview)
+        );
+        assert_eq!(
             upgrade_target(&request, "/executor/123-abc"),
             Some(UpgradeTarget::Executor("123-abc"))
         );
         for path in [
             "/ws/",
+            "/ws/bulk",
             "/somewhere/ws",
             "/executor/",
             "/executor/A",
