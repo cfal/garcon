@@ -72,11 +72,22 @@ fn agent_model_option_cases_match() {
 #[test]
 fn canvas_cases_match() {
     use chat_canvas::*;
-    run("chat-canvas", |function, args| {
+    run_with_refusal_wildcards("chat-canvas", 16, |function, args| {
         let value = unknown(function, args.first())?;
-        let error = |error: CanvasValidationError| match error {
-            CanvasValidationError::InvalidChatId(error) => invalid_chat_id(error),
-            _ => CaseError::new("Error", error.to_string()),
+        let error = |error: CanvasValidationError| {
+            let variant = match error {
+                CanvasValidationError::InvalidChatId(error) => return invalid_chat_id(error),
+                CanvasValidationError::TitleOrCount => "TitleOrCount",
+                CanvasValidationError::Node => "Node",
+                CanvasValidationError::NodeContent => "NodeContent",
+                CanvasValidationError::UnknownBox => "UnknownBox",
+                CanvasValidationError::Connection => "Connection",
+                CanvasValidationError::Document => "Document",
+                CanvasValidationError::List => "List",
+                CanvasValidationError::Summary => "Summary",
+                CanvasValidationError::UnavailableId => "UnavailableId",
+            };
+            CaseError::new("Error", error.to_string()).with_property("variant", variant)
         };
         match function {
             "parseCanvasContent" => parse_canvas_content(&value).map(json_value).map_err(error),
