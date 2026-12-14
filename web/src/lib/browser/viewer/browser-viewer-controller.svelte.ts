@@ -486,6 +486,7 @@ export class BrowserViewerController {
 	}
 
 	async #drawFrame(frame: ViewerFrame): Promise<void> {
+		let retryTimedOut = false;
 		try {
 			if (!frame.isCurrent()) return;
 			const controller = new AbortController();
@@ -498,6 +499,7 @@ export class BrowserViewerController {
 				if (!this.#pendingFrame && this.#unfinished < MAX_UNFINISHED_DECODES) {
 					active.retry = true;
 					image = await this.#decode(frame, signal);
+					retryTimedOut = !image && !signal.aborted && frame.isCurrent();
 				}
 			}
 			if (!image) return;
@@ -517,7 +519,7 @@ export class BrowserViewerController {
 		} finally {
 			this.#activeDecode = null;
 			frame.consume();
-			if (this.#unfinished >= MAX_UNFINISHED_DECODES) {
+			if (retryTimedOut || this.#unfinished >= MAX_UNFINISHED_DECODES) {
 				this.decodePaused = true;
 				this.#stop?.();
 			}
