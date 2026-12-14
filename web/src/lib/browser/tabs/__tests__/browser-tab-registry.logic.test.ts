@@ -258,11 +258,14 @@ describe('BrowserTabRegistry', () => {
 		await registry.list('local');
 		const first = vi.fn();
 		const second = vi.fn();
+		const detachBroken = registry.attachViewer(localRef, () => {
+			throw new Error('Failed sink');
+		});
 		const detachFirst = registry.attachViewer(localRef, first);
 		const detachSecond = registry.attachViewer(localRef, second);
 		expect(connection.sent.filter((message) => message.type === 'browser-watch')).toHaveLength(1);
 		vi.stubGlobal('WebSocket', { OPEN: 1 });
-		const socket = connection.attachBulk();
+		const socket = connection.attachBrowserPreview();
 		socket.receive({
 			type: 'browser-frame',
 			watchId: connection.sent.find((message) => message.type === 'browser-watch')!.watchId,
@@ -270,7 +273,7 @@ describe('BrowserTabRegistry', () => {
 			runtimeId: 'runtime-1',
 			tabId: 'tab-1',
 			seq: 7,
-			dataBase64: 'AAAA',
+			jpeg: new Uint8Array([1]),
 			width: 10,
 			height: 10,
 			viewportWidth: 10,
@@ -280,12 +283,14 @@ describe('BrowserTabRegistry', () => {
 		expect(second).toHaveBeenCalledOnce();
 		first.mock.calls[0][0].consume();
 		expect(socket.sent).toHaveLength(0);
+		detachSecond();
+		expect(socket.sent).toHaveLength(1);
 		second.mock.calls[0][0].consume();
 		expect(socket.sent).toHaveLength(1);
 		vi.unstubAllGlobals();
 		detachFirst();
 		expect(connection.sent.some((message) => message.type === 'browser-unwatch')).toBe(false);
-		detachSecond();
+		detachBroken();
 		expect(connection.sent.at(-1)).toEqual({
 			type: 'browser-unwatch',
 			watchId: expect.any(String),

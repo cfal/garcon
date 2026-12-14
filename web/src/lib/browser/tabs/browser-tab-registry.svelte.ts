@@ -55,6 +55,7 @@ export type BrowserFrameSink = (frame: ViewerFrame) => void;
 type ResizeListener = (result: ResizeResult | null) => boolean;
 interface Viewer {
 	sink: BrowserFrameSink;
+	release?: () => void;
 	resized?: ResizeListener;
 	refreshed?: (viewport: BrowserViewport) => void;
 }
@@ -68,7 +69,7 @@ export interface BrowserViewerPort {
 
 export type BrowserTransportPort = Pick<
 	BrowserTransport,
-	'connected' | 'watch' | 'unwatch' | 'forgetWatches' | 'sendInput' | 'resize' | 'destroy'
+	'connected' | 'previewStatus' | 'watch' | 'unwatch' | 'forgetWatches' | 'sendInput' | 'resize' | 'destroy'
 >;
 
 export interface BrowserTabRegistryDeps {
@@ -152,6 +153,10 @@ export class BrowserTabRegistry implements ExecutorHostChoices, BrowserViewerPor
 
 	get orderedTabs(): readonly BrowserTabEntry[] {
 		return this.#orderedTabs;
+	}
+
+	get previewStatus() {
+		return this.#transport.previewStatus;
 	}
 
 	get streamConnected(): boolean {
@@ -287,14 +292,16 @@ export class BrowserTabRegistry implements ExecutorHostChoices, BrowserViewerPor
 			this.#sinks.set(key, sinks);
 			this.#transport.watch(ref);
 		}
-		const viewer = { sink, resized, refreshed };
+		const viewer: Viewer = { sink, resized, refreshed };
 		sinks.add(viewer);
 		let attached = true;
 		return () => {
 			if (!attached) return;
 			attached = false;
 			const current = this.#sinks.get(key);
-			if (!current?.delete(viewer) || current.size > 0) return;
+			if (!current?.delete(viewer)) return;
+			viewer.release?.();
+			if (current.size > 0) return;
 			this.#sinks.delete(key);
 			this.#transport.unwatch(ref.executorId, ref.tabId);
 		};
@@ -322,7 +329,7 @@ export class BrowserTabRegistry implements ExecutorHostChoices, BrowserViewerPor
 		this.#destroyed = true;
 		this.#stopExecutorBinding();
 		this.#transport.destroy();
-		this.#sinks.clear();
+		for (const key of this.#sinks.keys()) this.#releaseViewers(key);
 		this.#listRequests.clear();
 		this.#tabMutations.clear();
 		this.#pendingVersions.clear();
@@ -507,14 +514,28 @@ export class BrowserTabRegistry implements ExecutorHostChoices, BrowserViewerPor
 		);
 		if (!sinks?.size) return frame.consume();
 		const pending = new Set(sinks);
-		for (const viewer of sinks)
-			viewer.sink({
-				...frame,
-				isCurrent: () => sinks.has(viewer) && frame.isCurrent(),
-				consume: () => {
-					if (pending.delete(viewer) && !pending.size) frame.consume();
-				},
-			});
+		for (const viewer of pending) {
+			viewer.release?.();
+			const consume = () => {
+				if (!pending.delete(viewer)) return;
+				if (viewer.release === consume) viewer.release = undefined;
+				if (!pending.size) frame.consume();
+			};
+			if (!sinks.has(viewer)) {
+				consume();
+				continue;
+			}
+			viewer.release = consume;
+			try {
+				viewer.sink({
+					...frame,
+					isCurrent: () => viewer.release === consume && frame.isCurrent(),
+					consume,
+				});
+			} catch {
+				consume();
+			}
+		}
 	}
 
 	#adoptRuntime(executorId: string, runtimeId: string): void {
@@ -572,8 +593,17 @@ export class BrowserTabRegistry implements ExecutorHostChoices, BrowserViewerPor
 		this.#detachViewers(ref);
 	}
 
+	#releaseViewers(key: string): boolean {
+		const viewers = this.#sinks.get(key);
+		if (!viewers) return false;
+		this.#sinks.delete(key);
+		for (const viewer of viewers) viewer.release?.();
+		viewers.clear();
+		return true;
+	}
+
 	#detachViewers(ref: BrowserTabRef): void {
-		if (!this.#sinks.delete(browserTabKey(ref))) return;
+		if (!this.#releaseViewers(browserTabKey(ref))) return;
 		this.#transport.unwatch(ref.executorId, ref.tabId);
 	}
 
@@ -650,7 +680,7 @@ export class BrowserTabRegistry implements ExecutorHostChoices, BrowserViewerPor
 		this.#listRequests.delete(executorId);
 		for (const key of [...this.#tabMutations.keys()])
 			if (key.startsWith(prefix)) this.#tabMutations.delete(key);
-		for (const key of [...this.#sinks.keys()]) if (key.startsWith(prefix)) this.#sinks.delete(key);
+		for (const key of [...this.#sinks.keys()]) if (key.startsWith(prefix)) this.#releaseViewers(key);
 		this.#transport.forgetWatches((target) => target.executorId === executorId);
 	}
 }
