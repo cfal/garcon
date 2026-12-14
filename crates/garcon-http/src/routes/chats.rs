@@ -1,4 +1,4 @@
-use std::{collections::HashMap, rc::Rc};
+use std::rc::Rc;
 
 use garcon_chats::{
     chat_list_projector::{ChatListProjector, ChatListSettings, ProjectedChatListEntry},
@@ -91,16 +91,11 @@ impl ChatListRoutes {
         let normal = self.settings.normal_chat_ids();
         let archived = self.settings.archived_chat_ids();
         let entries = self.projector.build_many(&sessions)?;
-        let by_id: HashMap<_, _> = entries
-            .iter()
-            .map(|(id, entry)| (id.as_str(), entry))
-            .collect();
         let ordered = |ids: Vec<String>, group| {
-            let by_id = &by_id;
+            let entries = &entries;
             ids.into_iter().filter_map(move |id| {
-                by_id
+                entries
                     .get(id.as_str())
-                    .copied()
                     .filter(|entry| entry.order_group == group)
             })
         };

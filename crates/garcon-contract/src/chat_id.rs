@@ -1,3 +1,4 @@
+use std::borrow::Borrow;
 use std::fmt;
 use std::ops::Deref;
 use std::str::FromStr;
@@ -44,6 +45,12 @@ impl Deref for ChatId {
 
     fn deref(&self) -> &str {
         &self.0
+    }
+}
+
+impl Borrow<str> for ChatId {
+    fn borrow(&self) -> &str {
+        self.as_str()
     }
 }
 
@@ -170,6 +177,21 @@ mod tests {
     use super::*;
     use garcon_js::to_iso_string;
     use serde_json::json;
+
+    #[test]
+    fn borrowed_chat_ids_preserve_string_hash_and_equality() {
+        use std::hash::{BuildHasher, RandomState};
+
+        let hashes = RandomState::new();
+        let id = ChatId::parse_str("1783725900000123").unwrap();
+        let borrowed: &str = id.borrow();
+        assert_eq!(borrowed, id.as_str());
+        assert_eq!(hashes.hash_one(&id), hashes.hash_one(borrowed));
+        for text in ["1783725900000123", "1783725900000124"] {
+            let other = ChatId::parse_str(text).unwrap();
+            assert_eq!(id == other, borrowed == text);
+        }
+    }
 
     #[test]
     fn created_at_ms_truncates_validated_microseconds_at_both_limits() {
