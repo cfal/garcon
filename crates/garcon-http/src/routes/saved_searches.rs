@@ -201,7 +201,7 @@ async fn mutate(
             {
                 return RouteError::envelope(
                     StatusCode::BAD_REQUEST,
-                    "ORDER_INVALID_INPUT",
+                    ErrorCode::ORDER_INVALID_INPUT.as_str(),
                     message,
                     false,
                 )
