@@ -198,13 +198,13 @@ async fn evaluator_removal_and_restoration_are_visible_without_restarting_the_ex
         .run_until(async {
             timeout(LIMIT, async {
                 let root = tempfile::tempdir().unwrap();
-                let binaries = tempfile::tempdir().unwrap();
                 let source = Path::new(env!("CARGO_BIN_EXE_garcon-composition-executor"));
+                let binaries = tempfile::tempdir_in(source.parent().unwrap()).unwrap();
                 let executable = binaries.path().join("garcon-executor");
                 let evaluator = binaries.path().join("garcon-monty-worker");
                 let parked = binaries.path().join("parked");
-                tokio::fs::copy(source, &executable).await.unwrap();
-                tokio::fs::copy(source.with_file_name("garcon-monty-worker"), &evaluator)
+                tokio::fs::hard_link(source, &executable).await.unwrap();
+                tokio::fs::hard_link(source.with_file_name("garcon-monty-worker"), &evaluator)
                     .await
                     .unwrap();
                 let mut worker =
