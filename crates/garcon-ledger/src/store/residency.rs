@@ -222,6 +222,45 @@ impl From<CurrentViewError> for Box<dyn Error> {
     }
 }
 
+#[derive(Debug)]
+pub enum WritablePinError {
+    Acquire(PinAcquireError),
+    View(CurrentViewError),
+    LegacyUpgrade(Box<dyn Error>),
+}
+
+impl fmt::Display for WritablePinError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Acquire(error) => fmt::Display::fmt(error, formatter),
+            Self::View(error) => fmt::Display::fmt(error, formatter),
+            Self::LegacyUpgrade(error) => fmt::Display::fmt(error, formatter),
+        }
+    }
+}
+
+impl From<PinAcquireError> for WritablePinError {
+    fn from(error: PinAcquireError) -> Self {
+        Self::Acquire(error)
+    }
+}
+
+impl From<CurrentViewError> for WritablePinError {
+    fn from(error: CurrentViewError) -> Self {
+        Self::View(error)
+    }
+}
+
+impl From<WritablePinError> for Box<dyn Error> {
+    fn from(error: WritablePinError) -> Self {
+        match error {
+            WritablePinError::Acquire(error) => error.into(),
+            WritablePinError::View(error) => error.into(),
+            WritablePinError::LegacyUpgrade(error) => error,
+        }
+    }
+}
+
 pub(super) mod checkout;
 pub(in crate::store) use checkout::{CheckoutReason, DrainMode};
 mod prospect;
@@ -630,10 +669,12 @@ impl TranscriptLedgerStore {
         self: &Rc<Self>,
         key: &LedgerKey,
         mode: OpenMode,
-    ) -> LedgerResult<Option<LedgerPin>> {
+    ) -> Result<Option<LedgerPin>, WritablePinError> {
         let format = |pin: &LedgerPin| match mode {
             OpenMode::AcquireOrCreate => self.ledger_format_for_pin(key, pin),
-            OpenMode::ProbeExisting => self.installed_format(key),
+            OpenMode::ProbeExisting => self
+                .installed_format(key)
+                .map_err(CurrentViewError::Admission),
         };
         let Some(pin) = self.acquire_pinned(key, mode).await? else {
             return Ok(None);
@@ -642,23 +683,27 @@ impl TranscriptLedgerStore {
             return Ok(Some(pin));
         }
         drop(pin);
-        self.upgrade_legacy_ledger(key).await?;
+        self.upgrade_legacy_ledger(key)
+            .await
+            .map_err(WritablePinError::LegacyUpgrade)?;
         let Some(pin) = self.acquire_pinned(key, mode).await? else {
             return Ok(None);
         };
         if format(&pin)? == LedgerFormat::V4 {
             return Ok(Some(pin));
         }
-        Err(super::legacy_upgrade::legacy_ledger_unavailable(key))
+        Err(WritablePinError::LegacyUpgrade(
+            super::legacy_upgrade::legacy_ledger_unavailable(key),
+        ))
     }
 
     pub fn ledger_format_for_pin(
         &self,
         key: &LedgerKey,
         pin: &LedgerPin,
-    ) -> LedgerResult<LedgerFormat> {
+    ) -> Result<LedgerFormat, CurrentViewError> {
         self.current_view_for_pin(key, pin)?;
-        self.installed_format(key)
+        Ok(self.installed_format(key)?)
     }
 
     pub async fn probe_existing_pinned(
@@ -668,7 +713,7 @@ impl TranscriptLedgerStore {
         self.acquire_pinned(key, OpenMode::ProbeExisting).await
     }
 
-    pub(super) fn installed_format(&self, key: &LedgerKey) -> LedgerResult<LedgerFormat> {
+    pub(super) fn installed_format(&self, key: &LedgerKey) -> Result<LedgerFormat, Admission> {
         let state = self.state.borrow();
         let cache = &state.connections;
         cache.residency.slot(key)?;
@@ -676,7 +721,7 @@ impl TranscriptLedgerStore {
             .entries
             .get(key.chat_id())
             .map(|entry| entry.format)
-            .ok_or_else(|| Admission::NotInstalled.into())
+            .ok_or(Admission::NotInstalled)
     }
 
     async fn acquire_pinned(

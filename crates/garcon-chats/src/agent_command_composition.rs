@@ -1,5 +1,6 @@
 use std::{cell::OnceCell, rc::Rc};
 
+use futures::TryFutureExt;
 use garcon_base::{
     keyed_lock::KeyedLock,
     log::{Logger, create_logger},
@@ -91,7 +92,7 @@ impl AgentCommandNotices for AgentCommandLedgerNotices {
         &'a self,
         key: &'a LedgerKey,
     ) -> futures::future::LocalBoxFuture<'a, LedgerResult<Option<LedgerPin>>> {
-        Box::pin(self.store.probe_existing_writable_pinned(key))
+        Box::pin(self.store.probe_existing_writable_pinned(key).err_into())
     }
 
     fn existing_current_view(&self, chat_id: &str) -> LedgerResult<Option<TranscriptViewId>> {
