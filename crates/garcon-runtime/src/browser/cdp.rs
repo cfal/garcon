@@ -101,17 +101,25 @@ impl CdpConnection {
         self.settled.notified().await;
     }
 
-    pub(super) fn retire_execution(&self, session: &str, context: Option<&str>) {
+    pub(super) fn retire_session(&self, session: &str) {
+        self.pending
+            .borrow_mut()
+            .retain(|_, call| call.execution.as_deref() != Some(session));
+        self.settled.notify_waiters();
+    }
+
+    pub(super) fn retire_evaluations(&self, session: &str, context: Option<&str>) {
         for (_, call) in self.pending.borrow_mut().extract_if(|_, call| {
             call.execution.as_deref() == Some(session)
-                && context.is_none_or(|id| call.context.as_deref() == Some(id))
+                && call
+                    .context
+                    .as_deref()
+                    .is_some_and(|id| context.is_none_or(|expected| id == expected))
         }) {
-            if context.is_some() {
-                let _ = call.sender.send(Err(CdpError::Protocol {
-                    code: -32000,
-                    message: "The browser document changed during evaluation.".into(),
-                }));
-            }
+            let _ = call.sender.send(Err(CdpError::Protocol {
+                code: -32000,
+                message: "The browser document changed during evaluation.".into(),
+            }));
         }
         self.settled.notify_waiters();
     }

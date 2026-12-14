@@ -4520,6 +4520,40 @@ async fn takeover_dismisses_confirm_blocking_disconnected_agent() {
     }).await;
 }
 
+#[tokio::test(start_paused = true)]
+async fn context_loss_retires_only_the_evaluation_when_chromium_never_replies() {
+    LocalSet::new().run_until(async {
+        for numeric in [false, true] {
+            let runtime = BrowserRuntime::new(BrowserRuntimeOptions::new("context-loss"));
+            let (connection, mut reader, mut writer) = testing::connected();
+            let tab = super::runtime::testing::install_browser(&runtime, connection.clone(), "target", "session");
+            tab.main_context.replace(Some("first".into()));
+            tab.context_number.set(Some(7));
+            let timeout = Duration::from_secs(10);
+            let evaluation = connection.agent_call("session", "session", "Runtime.evaluate", json!({"uniqueContextId":"first"}), timeout);
+            let navigate = connection.agent_call("session", "session", "Page.navigate", json!({}), timeout);
+            let peer = async {
+                let first = read_message(&mut reader).await;
+                let second = read_message(&mut reader).await;
+                let navigation = if first["method"] == "Page.navigate" { first } else { second };
+                assert_eq!(navigation["method"], "Page.navigate");
+                if numeric {
+                    reply(&mut writer, json!({"sessionId":"session","method":"Runtime.executionContextDestroyed","params":{"executionContextId":7}})).await;
+                } else {
+                    reply(&mut writer, json!({"sessionId":"session","method":"Page.frameNavigated","params":{"frame":{"id":"target","url":"about:blank"}}})).await;
+                    reply(&mut writer, json!({"sessionId":"session","method":"Runtime.executionContextsCleared","params":{}})).await;
+                }
+                reply(&mut writer, json!({"id":navigation["id"],"result":{}})).await;
+            };
+            let (evaluated, navigated, ()) = tokio::join!(evaluation, navigate, peer);
+            assert!(matches!(evaluated, Err(CdpError::Protocol { .. })));
+            navigated.unwrap();
+            assert!(!connection.executing("session"));
+            runtime.shutdown();
+        }
+    }).await;
+}
+
 #[tokio::test]
 async fn text_wait_reauthorizes_after_context_destruction() {
     LocalSet::new().run_until(async {

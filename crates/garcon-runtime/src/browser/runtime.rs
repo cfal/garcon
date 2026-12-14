@@ -549,7 +549,7 @@ impl BrowserRuntime {
         if let Some(browser) = self.browser()
             && browser.generation == tab.browser_generation
         {
-            browser.connection.retire_execution(&tab.session_id, None);
+            browser.connection.retire_session(&tab.session_id);
         }
         self.0.sessions.borrow_mut().remove(&tab.session_id);
         downloads::forget_tab(self, &tab.id);
@@ -915,23 +915,32 @@ impl BrowserRuntime {
             }
             "Runtime.executionContextDestroyed" => {
                 let unique = params["executionContextUniqueId"].as_str();
-                if let Some(id) = unique
-                    && let Ok(connection) = self.connection(tab)
-                {
-                    connection.retire_execution(&tab.session_id, Some(id));
-                }
-                if unique.map_or_else(
-                    || params["executionContextId"].as_i64() == tab.context_number.get(),
+                let current = unique.map_or_else(
+                    || {
+                        tab.context_number
+                            .get()
+                            .is_some_and(|id| params["executionContextId"] == id)
+                    },
                     |id| tab.main_context.borrow().as_deref() == Some(id),
-                ) {
-                    tab.main_context.take();
+                );
+                if unique.is_none() && !current {
+                    return;
+                }
+                let retired = if current {
+                    tab.context_number.take();
+                    tab.main_context.take()
+                } else {
+                    None
+                };
+                if let Ok(connection) = self.connection(tab) {
+                    connection.retire_evaluations(&tab.session_id, unique.or(retired.as_deref()));
                 }
             }
             "Runtime.executionContextsCleared" => {
-                if let Some(context) = tab.main_context.take()
-                    && let Ok(connection) = self.connection(tab)
-                {
-                    connection.retire_execution(&tab.session_id, Some(&context));
+                tab.context_number.take();
+                tab.main_context.take();
+                if let Ok(connection) = self.connection(tab) {
+                    connection.retire_evaluations(&tab.session_id, None);
                 }
             }
             "Page.screencastFrame" => self.on_frame(tab, params),
