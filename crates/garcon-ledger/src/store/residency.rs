@@ -229,6 +229,19 @@ pub enum WritablePinError {
     LegacyUpgrade(LegacyUpgradeRefusal),
 }
 
+impl WritablePinError {
+    pub fn chat_is_gone(&self) -> bool {
+        matches!(
+            self,
+            Self::Acquire(PinAcquireError::Admission(
+                Admission::UnknownChat | Admission::Retired
+            )) | Self::View(CurrentViewError::Admission(
+                Admission::UnknownChat | Admission::Retired
+            ))
+        )
+    }
+}
+
 impl fmt::Display for WritablePinError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
