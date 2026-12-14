@@ -1,4 +1,4 @@
-mod opencode_auth;
+mod auth;
 mod operation_routes;
 mod permissions;
 mod prompt;

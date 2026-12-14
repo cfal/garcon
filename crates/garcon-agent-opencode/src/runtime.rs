@@ -35,6 +35,7 @@ use tokio_util::task::TaskTracker;
 
 use self::state::{Cooldown, RuntimeLifecycle, RuntimeState, ServerState};
 use super::{
+    auth::OpenCodeAuthRuntime,
     endpoint_coordinator::{
         OpenCodeEndpointCoordinator, OpenCodeEndpointCoordinatorOptions, OpenCodeEndpointRequest,
         OpenCodeRequestControl, OpenCodeRequestTimeout,
@@ -47,7 +48,6 @@ use super::{
     },
     model_catalog::OpenCodeModelOption,
     model_discovery::{OpenCodeModelDiscovery, OpenCodeModelDiscoveryOptions},
-    opencode_auth::OpenCodeAuthRuntime,
     operation_routes::OpenCodeOperationRoutes,
     permissions::{OpenCodeDecisionController, OpenCodeDecisionControllerOptions},
     request_control::{OpenCodeTimeoutError, await_promise, with_abortable_timeout},
