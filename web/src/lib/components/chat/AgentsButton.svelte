@@ -34,12 +34,11 @@
 	let trigger = $state<HTMLButtonElement | null>(null);
 	let input = $state<HTMLInputElement | null>(null);
 	let owner = $state<{ id: string; mobile: boolean } | null>(null);
-	const native = $derived(subagents.filter((entry) => entry.kind === 'subagent'));
 	const children = $derived(sessions.childrenByParent.get(parentChatId) ?? []);
-	const total = $derived(children.length + native.length);
+	const total = $derived(children.length + subagents.length);
 	const running = $derived(
 		children.filter((chat) => chat.isProcessing).length +
-			native.filter((entry) => entry.status === 'running').length,
+			subagents.filter((entry) => entry.status === 'running').length,
 	);
 	const counts = $derived(m.chat_agents_counts({ active: running, total }));
 	const open = $derived(total > 0 && owner?.id === parentChatId && owner.mobile === isMobile);
@@ -55,7 +54,7 @@
 				)
 			: [],
 	);
-	const sections = $derived(open ? agentSections(sorted, native, query) : []);
+	const sections = $derived(open ? agentSections(sorted, subagents, query) : []);
 	const rows = $derived(sections.flatMap((section) => section.rows));
 	const choices = $derived(rows.filter(canNavigate));
 	const index = $derived(choices.findIndex((row) => row.key === selected));
@@ -101,7 +100,7 @@
 			if (sessions.byId[row.chat.id]?.parentChatId === source) onSelect(row.chat.id);
 		} else if (
 			anchorId &&
-			native.some((entry) => entry.id === row.subagent.id && entry.anchorId === anchorId)
+			subagents.some((entry) => entry.id === row.subagent.id && entry.anchorId === anchorId)
 		) {
 			jumpToTool(anchorId);
 			if (

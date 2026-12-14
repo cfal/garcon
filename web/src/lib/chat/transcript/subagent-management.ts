@@ -10,7 +10,6 @@ import {
 } from '$shared/chat-types';
 
 export type SubagentManagementStatus =
-	| 'idle'
 	| 'running'
 	| 'waiting'
 	| 'interrupted'
@@ -21,7 +20,6 @@ export type SubagentManagementStatus =
 
 export interface SubagentManagementEntry {
 	id: string;
-	kind: 'root' | 'subagent';
 	name: string;
 	status: SubagentManagementStatus;
 	statusLabel: string;
@@ -33,13 +31,10 @@ export interface SubagentManagementEntry {
 }
 
 export interface SubagentManagementModel {
-	entries: SubagentManagementEntry[];
 	subagents: SubagentManagementEntry[];
 }
 
 export interface BuildSubagentManagementOptions {
-	rootTitle?: string;
-	rootModel?: string | null;
 	rootStatus?: 'idle' | 'running';
 }
 
@@ -54,17 +49,8 @@ export function buildSubagentManagementModel(
 	options: BuildSubagentManagementOptions = {},
 ): SubagentManagementModel {
 	const rootStatus = options.rootStatus ?? 'idle';
-	const rootEntry: SubagentManagementEntry = {
-		id: 'root',
-		kind: 'root',
-		name: options.rootTitle || 'Root',
-		model: options.rootModel ?? undefined,
-		status: rootStatus,
-		statusLabel: statusLabelFor(rootStatus),
-	};
-
 	if (!messages.some((message) => message instanceof CodexSubagentToolUseMessage)) {
-		return { entries: [rootEntry], subagents: [] };
+		return { subagents: [] };
 	}
 	const resultsByToolId = new Map<string, ToolResultMessage>();
 	for (const message of messages) {
@@ -140,10 +126,7 @@ export function buildSubagentManagementModel(
 		}
 	}
 
-	return {
-		entries: [rootEntry, ...orderedSubagents],
-		subagents: orderedSubagents,
-	};
+	return { subagents: orderedSubagents };
 }
 
 function collectKnownAliases(
@@ -216,7 +199,6 @@ function createSubagentEntry(
 ): SubagentManagementEntry {
 	return {
 		id: key,
-		kind: 'subagent',
 		name: displayNameFor(details, message.toolId),
 		path: preferredPath(details),
 		model: details.model,
@@ -545,8 +527,6 @@ function statusLabelForAgentState(agentState: CodexSubagentState): string {
 
 function statusLabelFor(status: SubagentManagementStatus): string {
 	switch (status) {
-		case 'idle':
-			return 'Idle';
 		case 'running':
 			return 'Running';
 		case 'waiting':

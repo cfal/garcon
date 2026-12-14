@@ -242,7 +242,6 @@ function agent(
 ): SubagentManagementEntry {
 	return {
 		id,
-		kind: 'subagent',
 		name: 'Scout',
 		status: 'running',
 		statusLabel: 'Running',
@@ -257,7 +256,6 @@ it.each([false, true])(
 	'counts both sources and searches names without changing the totals, mobile=%s',
 	async (mobile) => {
 		const { trigger, onJumpToTool, onSelect } = setup(mobile, [
-			agent('root', { kind: 'root' }),
 			agent('a'),
 			agent('done', { name: 'Reviewer', status: 'completed', statusLabel: 'Completed' }),
 			agent('paused', { name: 'Editor', status: 'interrupted', statusLabel: 'Interrupted' }),
@@ -335,7 +333,7 @@ it.each([false, true])(
 		await fireEvent.keyDown(input, { key: 'Enter' });
 		expect(onJumpToTool).not.toHaveBeenCalled();
 		const focus = vi.spyOn(trigger, 'focus');
-		await view.rerender({ ...props, subagents: [agent('root', { kind: 'root' })] });
+		await view.rerender({ ...props, subagents: [] });
 		await waitFor(() => expect(screen.queryByRole('combobox')).toBeNull());
 		expect(screen.queryByRole('button', { name: 'Agents' })).toBeNull();
 		expect(focus).not.toHaveBeenCalled();

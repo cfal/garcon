@@ -18,24 +18,6 @@ describe('buildSubagentManagementModel', () => {
 		if (withSubagent) messages.push(new CodexSubagentToolUseMessage(TS, 'spawn', 'spawn_agent', { taskName: 'synthetic' }));
 		const model = buildSubagentManagementModel(messages, { rootStatus: 'running' });
 		expect(model.subagents).toHaveLength(withSubagent ? 1 : 0);
-		expect(model.entries[0].status).toBe('running');
-	});
-
-	it('returns only the root entry when no subagents are present', () => {
-		const model = buildSubagentManagementModel([], {
-			rootTitle: 'Main chat',
-			rootModel: 'gpt-5',
-			rootStatus: 'idle',
-		});
-
-		expect(model.entries).toHaveLength(1);
-		expect(model.subagents).toHaveLength(0);
-		expect(model.entries[0]).toMatchObject({
-			kind: 'root',
-			name: 'Main chat',
-			model: 'gpt-5',
-			statusLabel: 'Idle',
-		});
 	});
 
 	it('creates a subagent entry from a spawn tool event', () => {
@@ -49,9 +31,8 @@ describe('buildSubagentManagementModel', () => {
 
 		const model = buildSubagentManagementModel(messages, { rootStatus: 'running' });
 
-		expect(model.entries).toHaveLength(2);
+		expect(model.subagents).toHaveLength(1);
 		expect(model.subagents[0]).toMatchObject({
-			kind: 'subagent',
 			name: 'review-auth',
 			model: 'gpt-5.5',
 			message: 'Review auth boundaries',

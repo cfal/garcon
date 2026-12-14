@@ -41,7 +41,6 @@ it('uses visible prompts for legacy correlation and the panel turn for native ac
 		delivery: 'pending',
 	});
 	expect(panelSubagents(transcript, true)).toMatchObject([{
-		kind: 'subagent',
 		status: 'running',
 		anchorId: 'tool-input-spawn',
 	}]);
