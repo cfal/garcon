@@ -237,6 +237,9 @@ mod grants_tests {
                 | "POST /api/v1/tickets/project-default" => json!({"executorId":"local"}),
                 operation if operation.starts_with("POST /api/v1/chats/") => json!({}),
                 "GET /api/v1/browser/tabs" => Value::Null,
+                "POST /api/v1/browser/tabs/dialog" => {
+                    json!({"executorId":"local","dialogId":"opening"})
+                }
                 operation if operation.contains(" /api/v1/browser/tabs") => {
                     json!({"executorId":"local"})
                 }
