@@ -327,13 +327,23 @@ mod cases {
         let gate = RefCell::new(Some(gate));
         let reading = Rc::new(Deferred::new());
         let observed = Rc::new(Deferred::new());
+        let script = REPLYING_CHILD.replacen("TERMINATE", "exit 7", 1);
+        let spec = child_spec("sh", &["-c", &script]);
+        let child = RefCell::new(Some(
+            pipe::prepare(&spec)
+                .await
+                .unwrap()
+                .activate()
+                .await
+                .unwrap(),
+        ));
         let transport = AcpTransport::new(AcpTransportOptions {
             spawn: Some(Rc::new({
                 let reading = Rc::clone(&reading);
                 let observed = Rc::clone(&observed);
-                move |spec| {
+                move |_| {
                     Ok(Box::new(ChildWithHeldStdout {
-                        process: pipe::from_child(pipe::spawn_child(spec)?),
+                        process: pipe::from_child(child.borrow_mut().take().unwrap()),
                         gate: gate.borrow_mut().take(),
                         reading: Rc::clone(&reading),
                         observed: Rc::clone(&observed),
@@ -342,11 +352,7 @@ mod cases {
             })),
             request_timeout_ms: Some(1500.0),
         });
-        let script = REPLYING_CHILD.replacen("TERMINATE", "exit 7", 1);
-        transport
-            .connect(&child_spec("sh", &["-c", &script]))
-            .await
-            .unwrap();
+        transport.connect(&spec).await.unwrap();
         within(reading.shared()).await.unwrap();
         let unanswered = transport.request("unanswered", None, AcpRequestOptions::default());
         let finish = transport.request("finish", None, AcpRequestOptions::default());
@@ -1046,7 +1052,9 @@ setInterval(() => {}, 10000);
             ],
             1000.0,
         );
-        let mut process = pipe::spawn(&spec).await.unwrap();
+        let mut process = pipe::activate(&spec, pipe::prepare(&spec).await.unwrap())
+            .await
+            .unwrap();
         let stdin = process.stdin().unwrap();
         let written = stdin
             .borrow_mut()
@@ -1356,16 +1364,16 @@ setInterval(() => {}, 10000);
 
     pub(super) async fn a_panicking_exit_observation_fails_every_waiter_and_spares_the_next_command()
      {
-        let spawn = |script| {
+        let spawn = async |script: &str| {
             let mut command = Command::new("sh");
             command
                 .args(["-c", script])
                 .stdin(std::process::Stdio::piped())
                 .stdout(std::process::Stdio::null())
                 .stderr(std::process::Stdio::null());
-            AcpCommand::spawn(&mut command, None, Into::into).unwrap()
+            AcpCommand::spawn(command, None, Into::into).await.unwrap()
         };
-        let failing = spawn("read -r release && exit 3");
+        let failing = spawn("read -r release && exit 3").await;
         let fault = garcon_base::panic_containment::test_fault::arm_once("acp.transport.exit");
         let mut first = failing.wait();
         assert!(futures::poll!(&mut first).is_pending());
@@ -1383,7 +1391,7 @@ setInterval(() => {}, 10000);
                 "acp.transport.exit panicked: test fault at acp.transport.exit"
             );
         }
-        assert_eq!(within(spawn("exit 3").wait()).await.unwrap(), 3);
+        assert_eq!(within(spawn("exit 3").await.wait()).await.unwrap(), 3);
     }
 
     pub(super) async fn dropping_a_command_whose_exit_observation_failed_still_terminates_it() {
@@ -1399,7 +1407,9 @@ setInterval(() => {}, 10000);
             .stderr(std::process::Stdio::null());
         let fault =
             garcon_base::panic_containment::test_fault::arm_once("acp.transport.exit.observe");
-        let running = AcpCommand::spawn(&mut command, Some(&shutdown), Into::into).unwrap();
+        let running = AcpCommand::spawn(command, Some(&shutdown), Into::into)
+            .await
+            .unwrap();
         assert_eq!(
             within(running.wait()).await.unwrap_err().to_string(),
             "acp.transport.exit panicked: test fault at acp.transport.exit.observe"
@@ -1653,4 +1663,73 @@ local_tests! {
         closes_only_its_generation_when_a_reader_callback_panics,
         a_panicking_exit_observation_fails_every_waiter_and_spares_the_next_command,
         dropping_a_command_whose_exit_observation_failed_still_terminates_it,
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn sealed_scope_rejects_prepared_connect_and_command() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let shutdown = AcpShutdown::default();
+            let admission = shutdown.admit().unwrap();
+            let (transport, mut spec) = shell_transport("echo started > marker", 1000.0);
+            spec.cwd = root.path().to_str().unwrap().to_owned();
+            let transport = transport.with_shutdown(shutdown.clone());
+            let generation = transport.0.generation();
+            let connection = pipe::prepare(&spec).await.unwrap();
+            let command = pipe::prepare(&spec).await.unwrap();
+            shutdown.seal();
+            let error = transport
+                .connect_prepared(&spec, generation, connection)
+                .await
+                .unwrap_err();
+            assert_eq!(error.to_string(), "ACP integration is shutting down.");
+            let error = AcpCommand::activate(command, Some(&shutdown), Into::into)
+                .await
+                .err()
+                .unwrap();
+            assert_eq!(error.to_string(), "ACP integration is shutting down.");
+            assert!(!transport.is_connected());
+            drop(admission);
+            within(shutdown.drain()).await.unwrap();
+            assert!(!root.path().join("marker").exists());
+        })
+        .await;
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn overlapping_connect_publishes_only_one_child() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let shutdown = AcpShutdown::default();
+            let (transport, spec) = shell_transport("read -r pending", 1000.0);
+            let transport = transport.with_shutdown(shutdown.clone());
+            let generation = transport.0.generation();
+            let first = pipe::prepare(&spec).await.unwrap();
+            let second = pipe::prepare(&spec).await.unwrap();
+            transport
+                .connect_prepared(&spec, generation, first)
+                .await
+                .unwrap();
+            transport
+                .connect_prepared(&spec, generation, second)
+                .await
+                .unwrap();
+            assert_eq!(transport.0.generation(), generation + 1);
+            transport.close();
+            let generation = transport.0.generation();
+            let late = pipe::prepare(&spec).await.unwrap();
+            transport.close();
+            assert!(
+                transport
+                    .connect_prepared(&spec, generation, late)
+                    .await
+                    .is_err()
+            );
+            shutdown.seal();
+            within(shutdown.drain()).await.unwrap();
+        })
+        .await;
 }

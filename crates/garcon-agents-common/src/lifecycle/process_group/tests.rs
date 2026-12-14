@@ -8,7 +8,11 @@ use crate::test_support::{GrandchildTerm, OwnedGrandchild};
 
 const LIMIT: Duration = Duration::from_secs(10);
 
-fn leader(grandchild: &OwnedGrandchild, term: GrandchildTerm, then: &str) -> ProcessGroupChild {
+async fn leader(
+    grandchild: &OwnedGrandchild,
+    term: GrandchildTerm,
+    then: &str,
+) -> ProcessGroupChild {
     let path = std::env::var_os("PATH");
     ProcessGroupChild::spawn_with_child_path("sh", path.as_deref(), |command| {
         command
@@ -19,13 +23,14 @@ fn leader(grandchild: &OwnedGrandchild, term: GrandchildTerm, then: &str) -> Pro
             .stderr(Stdio::piped())
             .kill_on_drop(true);
     })
+    .await
     .unwrap()
 }
 
 #[tokio::test]
 async fn a_child_path_launch_leads_its_own_session() {
     let grandchild = OwnedGrandchild::default();
-    let mut child = leader(&grandchild, GrandchildTerm::Default, "exec sleep 30");
+    let mut child = leader(&grandchild, GrandchildTerm::Default, "exec sleep 30").await;
     let pid = Pid::from_raw(i32::try_from(child.pid()).unwrap());
     assert_eq!(nix::unistd::getsid(Some(pid)), Ok(pid));
     assert_eq!(nix::unistd::getpgid(Some(pid)), Ok(pid));
@@ -53,6 +58,7 @@ async fn a_child_path_launch_keeps_the_strict_exec_check() {
             command.current_dir(directory.path());
         },
     )
+    .await
     .err()
     .unwrap();
     assert_eq!(error.raw_os_error(), Some(libc::ENOEXEC));
@@ -62,7 +68,7 @@ async fn a_child_path_launch_keeps_the_strict_exec_check() {
 #[tokio::test]
 async fn the_leader_exit_sweeps_a_term_ignoring_grandchild() {
     let grandchild = OwnedGrandchild::default();
-    let mut child = leader(&grandchild, GrandchildTerm::Ignore, "exit 3");
+    let mut child = leader(&grandchild, GrandchildTerm::Ignore, "exit 3").await;
     let status = timeout(LIMIT, child.reap(warn_sweep_failure))
         .await
         .unwrap()
@@ -74,7 +80,7 @@ async fn the_leader_exit_sweeps_a_term_ignoring_grandchild() {
 #[tokio::test]
 async fn dropping_an_unreaped_leader_kills_its_group() {
     let grandchild = OwnedGrandchild::default();
-    let child = leader(&grandchild, GrandchildTerm::Ignore, "exec sleep 30");
+    let child = leader(&grandchild, GrandchildTerm::Ignore, "exec sleep 30").await;
     grandchild.assert_running().await;
     drop(child);
     grandchild.assert_gone().await;
@@ -87,7 +93,8 @@ async fn output_completes_while_a_grandchild_holds_the_pipes() {
         &grandchild,
         GrandchildTerm::Ignore,
         "printf out; printf err >&2; exit 4",
-    );
+    )
+    .await;
     let output = timeout(LIMIT, child.wait_with_output(warn_sweep_failure))
         .await
         .expect("a grandchild kept the output open")
@@ -101,7 +108,7 @@ async fn output_completes_while_a_grandchild_holds_the_pipes() {
 #[tokio::test]
 async fn cancelling_output_collection_kills_the_group() {
     let grandchild = OwnedGrandchild::default();
-    let child = leader(&grandchild, GrandchildTerm::Ignore, "exec sleep 30");
+    let child = leader(&grandchild, GrandchildTerm::Ignore, "exec sleep 30").await;
     grandchild.assert_running().await;
     let collected = timeout(
         Duration::from_millis(200),

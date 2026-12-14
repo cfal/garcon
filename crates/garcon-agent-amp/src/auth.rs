@@ -22,9 +22,11 @@ pub async fn get_amp_auth_status(config: &AmpConfig) -> AgentAuthStatus {
             .arg("usage")
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .kill_on_drop(true);
-        ProcessGroupChild::spawn(&mut command)
+            .stderr(Stdio::piped());
+        #[cfg(unix)]
+        command.kill_on_drop(true);
+        ProcessGroupChild::spawn(command)
+            .await
             .ok()?
             .wait_with_output(warn_sweep_failure)
             .await

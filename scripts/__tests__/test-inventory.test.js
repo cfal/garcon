@@ -136,6 +136,22 @@ test('native Linux and Windows CI require the three workspace-write shutdown top
   }
 });
 
+test('native Windows CI runs all seven provider job witnesses', () => {
+  const { jobs } = Bun.YAML.parse(readFileSync(resolve(root, '.github/workflows/rust-windows.yml'), 'utf8'));
+  const commands = String.raw`set -o pipefail
+cargo test --locked -p garcon-agents-common --lib lifecycle::process_group::windows_tests:: -- --show-output 2>&1 | tee "$RUNNER_TEMP/provider-jobs.log"
+grep -Fxq 'test lifecycle::process_group::windows_tests::both_constructors_assign_before_resume ... ok' "$RUNNER_TEMP/provider-jobs.log"
+grep -Fxq 'test lifecycle::process_group::windows_tests::assignment_denied_never_runs_provider ... ok' "$RUNNER_TEMP/provider-jobs.log"
+grep -Fxq 'test lifecycle::process_group::windows_tests::cancelled_launch_never_resumes ... ok' "$RUNNER_TEMP/provider-jobs.log"
+grep -Fxq 'test lifecycle::process_group::windows_tests::cancel_drop_and_reader_unwind_close_the_job ... ok' "$RUNNER_TEMP/provider-jobs.log"
+grep -Fxq 'test lifecycle::process_group::windows_tests::leader_exit_sweeps_pipe_holder ... ok' "$RUNNER_TEMP/provider-jobs.log"
+grep -Fxq 'test lifecycle::process_group::windows_tests::nested_job_preserves_outer_sibling ... ok' "$RUNNER_TEMP/provider-jobs.log"
+grep -Fxq 'test lifecycle::process_group::windows_tests::worker_exit_closes_last_handle ... ok' "$RUNNER_TEMP/provider-jobs.log"
+grep -q '^test result: ok\. 7 passed; 0 failed; 0 ignored;' "$RUNNER_TEMP/provider-jobs.log"`;
+  expect(jobs['windows-smoke'].steps.filter(step => step.if === undefined
+    && step.shell === 'bash' && step.run?.trimEnd() === commands)).toHaveLength(1);
+});
+
 test('native Windows CI runs the Codex app-server reaper witness', () => {
   const { jobs } = Bun.YAML.parse(readFileSync(resolve(root, '.github/workflows/rust-windows.yml'), 'utf8'));
   const commands = String.raw`set -o pipefail

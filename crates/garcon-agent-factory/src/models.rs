@@ -93,9 +93,11 @@ async fn read_factory_help_output(config: &FactoryConfig) -> ExecutorResult<Stri
         .envs(build_factory_cli_env(false, None))
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .kill_on_drop(true);
-    let output = ProcessGroupChild::spawn(&mut command)?
+        .stderr(Stdio::piped());
+    #[cfg(unix)]
+    command.kill_on_drop(true);
+    let output = ProcessGroupChild::spawn(command)
+        .await?
         .wait_with_output(warn_sweep_failure)
         .await?;
     let stdout = String::from_utf8_lossy(&output.stdout);
