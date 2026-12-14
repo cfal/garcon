@@ -6,6 +6,7 @@ mod panic_sites;
 mod path_modules;
 mod providers;
 mod roles;
+mod route_errors;
 mod syntax;
 mod test_seams;
 mod transcript;
