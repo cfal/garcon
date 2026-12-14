@@ -284,7 +284,7 @@ async fn answers_missing_malformed_and_unknown_tokens_identically_through_the_re
         assert_eq!(missing.status, 404);
         assert_eq!(
             garcon_js::json::from_str::<Value>(&missing.body).unwrap(),
-            json!({"success":false,"error":"Share not found","errorCode":"VALIDATION_FAILED","retryable":false}),
+            json!({"success":false,"error":"Share not found","errorCode":"SHARE_NOT_FOUND","retryable":false}),
         );
         for invalid in [
             String::new(), "..%2F..%2Fsynthetic".into(), "__proto__".into(),

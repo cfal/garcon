@@ -93,6 +93,7 @@ impl ErrorCode {
     pub const TRANSCRIPT_WORK_BUSY: ErrorCode = ErrorCode("TRANSCRIPT_WORK_BUSY");
     pub const TRANSCRIPT_READ_INTERRUPTED: ErrorCode = ErrorCode("TRANSCRIPT_READ_INTERRUPTED");
     pub const SHARE_STORAGE_UNAVAILABLE: ErrorCode = ErrorCode("SHARE_STORAGE_UNAVAILABLE");
+    pub const SHARE_NOT_FOUND: ErrorCode = ErrorCode("SHARE_NOT_FOUND");
     pub const TRANSCRIPT_DEFERRED: ErrorCode = ErrorCode("TRANSCRIPT_DEFERRED");
     pub const TRANSCRIPT_NOT_YET_PERSISTED: ErrorCode = ErrorCode("TRANSCRIPT_NOT_YET_PERSISTED");
     pub const STALE_TRANSCRIPT_VIEW: ErrorCode = ErrorCode("STALE_TRANSCRIPT_VIEW");
@@ -380,6 +381,7 @@ pub const ERROR_CODES: &[ErrorCode] = &[
     ErrorCode::TRANSCRIPT_WORK_BUSY,
     ErrorCode::TRANSCRIPT_READ_INTERRUPTED,
     ErrorCode::SHARE_STORAGE_UNAVAILABLE,
+    ErrorCode::SHARE_NOT_FOUND,
     ErrorCode::TRANSCRIPT_DEFERRED,
     ErrorCode::TRANSCRIPT_NOT_YET_PERSISTED,
     ErrorCode::STALE_TRANSCRIPT_VIEW,

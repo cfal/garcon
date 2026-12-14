@@ -504,7 +504,7 @@ fn share_refusal_cases() -> Vec<ShareRefusal> {
     let unstored: &'static [(&'static str, &'static str)] =
         &[("content-type", JSON), ("cache-control", NO_STORE_HEADER)];
     let required = r#"{"success":false,"error":"chatId query parameter is required","errorCode":"VALIDATION_FAILED","retryable":false}"#;
-    let missing_share = r#"{"success":false,"error":"Share not found","errorCode":"VALIDATION_FAILED","retryable":false}"#;
+    let missing_share = r#"{"success":false,"error":"Share not found","errorCode":"SHARE_NOT_FOUND","retryable":false}"#;
     vec![
         refusal(
             SHARE_PATH,
@@ -522,7 +522,7 @@ fn share_refusal_cases() -> Vec<ShareRefusal> {
             json!({"chatId": SHARE_UNKNOWN_CHAT}).to_string(),
             StatusCode::NOT_FOUND,
             plain,
-            r#"{"success":false,"error":"Session not found","errorCode":"VALIDATION_FAILED","retryable":false}"#,
+            r#"{"success":false,"error":"Session not found","errorCode":"SESSION_NOT_FOUND","retryable":false}"#,
         ),
         refusal(
             SHARE_PATH,
@@ -909,7 +909,7 @@ async fn codes_a_missing_share_on_revocation() {
         let response = f.call(SHARE_PATH, &format!("{SHARE_PATH}?chatId={CHAT}"), Method::DELETE).await;
         assert_eq!(response.status(), StatusCode::NOT_FOUND);
         assert_eq!(json_body(&response), json!({
-            "success":false, "error":"Share not found", "errorCode":"VALIDATION_FAILED", "retryable":false,
+            "success":false, "error":"Share not found", "errorCode":"SHARE_NOT_FOUND", "retryable":false,
         }));
         f.close().await;
     }).await;
