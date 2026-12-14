@@ -2,6 +2,7 @@ use std::borrow::Cow;
 use std::rc::Rc;
 
 use crate::support::*;
+use garcon_agent_opencode::auth::{OpenCodeAuthRuntime, get_open_code_auth_status};
 use garcon_agent_opencode::compaction_routing::{
     OpenCodeCompactionPartRouteInput, adopt_open_code_compaction_part_route,
     compaction_boundary_row, compaction_event_trigger,
@@ -10,7 +11,6 @@ use garcon_agent_opencode::jsonc;
 use garcon_agent_opencode::model_catalog::{
     configured_providers_from_result, connected_providers_from_list_result, models_from_providers,
 };
-use garcon_agent_opencode::opencode_auth::{OpenCodeAuthRuntime, get_open_code_auth_status};
 use garcon_agent_opencode::operation_routes::OpenCodeOperationRoutes;
 use garcon_agent_opencode::permission_tool_converter::convert_opencode_permission_tool;
 use garcon_agent_opencode::permissions::{
