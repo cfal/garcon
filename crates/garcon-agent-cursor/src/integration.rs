@@ -48,17 +48,17 @@ use serde_json::{Value, json};
 use tokio_util::sync::CancellationToken;
 
 use crate::{
+    acp_event_converter::CursorAcpEventConverter,
+    acp_policy::create_cursor_acp_policy,
+    auth::get_cursor_auth_status,
     config::CursorConfig,
-    cursor_acp_event_converter::CursorAcpEventConverter,
-    cursor_acp_policy::create_cursor_acp_policy,
-    cursor_auth::get_cursor_auth_status,
-    cursor_models::get_cursor_models,
-    cursor_native_path::{
+    models::get_cursor_models,
+    native_path::{
         CURSOR_AGENT_ID, create_cursor_acp_native_path,
         get_cursor_agent_session_id_from_native_path,
     },
-    cursor_transcript_source::{CursorTranscriptReference, CursorTranscriptSource},
     run_single_query::run_single_query,
+    transcript_source::{CursorTranscriptReference, CursorTranscriptSource},
 };
 
 pub struct CursorAgentIntegration;

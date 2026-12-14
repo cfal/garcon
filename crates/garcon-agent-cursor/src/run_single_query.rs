@@ -17,9 +17,9 @@ use garcon_interface::{
 use serde_json::{Value, json};
 
 use crate::{
+    acp_model_config::configure_cursor_acp_session_options,
+    acp_policy::{CURSOR_AUTH_METHOD, cursor_capabilities, cursor_child_env},
     config::CursorConfig,
-    cursor_acp_model_config::configure_cursor_acp_session_options,
-    cursor_acp_policy::{CURSOR_AUTH_METHOD, cursor_capabilities, cursor_child_env},
 };
 
 pub(crate) async fn run_single_query(

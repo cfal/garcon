@@ -421,3 +421,52 @@ async fn reads_a_turn_receipt_and_refuses_an_invalid_one() {
         )
     );
 }
+
+#[tokio::test]
+async fn reads_settled_turn_receipts_by_state_and_refuses_those_that_break_its_rules() {
+    let failed = json!({
+        "chatId": CHAT_ID,
+        "turnId": "turn 1",
+        "clientRequestId": "request-1",
+        "acceptedAt": TIMESTAMP,
+        "updatedAt": TIMESTAMP,
+        "state": "failed",
+        "settledAt": TIMESTAMP,
+        "error": "the provider failed",
+        "errorCode": "INTERNAL_ERROR",
+        "output": { "availability": "unavailable", "reason": "no-final-response" },
+    });
+    let mut runtime = FakeRuntime::start().await;
+    let client = runtime.client().await;
+    let (result, _) = runtime
+        .serve(
+            [Reply::ok(failed.clone())],
+            client.get_turn_receipt(CHAT_ID, "turn 1", None),
+        )
+        .await;
+    assert!(matches!(result.unwrap(), AgentTurnReceipt::Failed(_)));
+
+    let exposed = json!({ "availability": "available", "completeness": "complete", "text": "" });
+    for reply in [
+        amended(&failed, "/output", Some(exposed)),
+        amended(&failed, "/errorCode", Some(json!("NOT_A_REGISTERED_CODE"))),
+        amended(&failed, "/settledAt", Some(json!(""))),
+        amended(&failed, "/state", Some(json!("interrupted"))),
+        amended(&failed, "/output/availability", Some(json!("partial"))),
+    ] {
+        let (result, _) = runtime
+            .serve(
+                [Reply::ok(reply)],
+                client.get_turn_receipt(CHAT_ID, "turn 1", None),
+            )
+            .await;
+        assert_eq!(
+            failure(result),
+            (
+                CliErrorPhase::ReceiptPolling,
+                "server returned an invalid turn receipt".into(),
+                CliExitCode::ConnectionFailure
+            )
+        );
+    }
+}
