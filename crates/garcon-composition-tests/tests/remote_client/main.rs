@@ -6,6 +6,7 @@ mod auth;
 mod bulk_status;
 mod callback_worker;
 mod cli_allowlist;
+mod cli_command_refusals;
 mod cli_fixed_replies;
 mod cli_mutations;
 mod cli_response_limits;
