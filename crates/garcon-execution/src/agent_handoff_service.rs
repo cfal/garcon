@@ -43,8 +43,8 @@ use garcon_ledger::{
     projection::frozen_conversation_drafts,
     service::TranscriptLedgerService,
     store::{
-        InitializeViewInput, LedgerAdmissionError, LedgerKey, LedgerPin, ProspectiveLedger,
-        TranscriptLedgerStore, TranscriptReadSignal, TranscriptWatermark,
+        InitializeViewInput, LedgerAdmissionError, LedgerKey, LedgerPin, ProspectReservationError,
+        ProspectiveLedger, TranscriptLedgerStore, TranscriptReadSignal, TranscriptWatermark,
     },
 };
 use garcon_stores::api_providers::endpoint_resolver::ModelSelectionInput;
