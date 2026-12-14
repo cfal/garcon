@@ -156,7 +156,7 @@ async fn controller_cli_listener_replies() {
     }
     exchange(&endpoint, "/api/v1/chats?fail=panic", CONTROLLER)
         .await
-        .assert("panic", 500, INTERNAL_ERROR_REPLY, &[JSON]);
+        .assert("panic", 500, INTERNAL_ERROR_REPLY, &[JSON, NO_STORE]);
     exchange(&endpoint, "/api/v1/chats?fail=malformed", "obsolete")
         .await
         .assert(
