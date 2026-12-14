@@ -1,5 +1,6 @@
 import type { ApiProtocol } from './api-providers.js';
-import { stableJsonStringify } from './json.js';
+import type { WorkflowBudget, WorkflowPreviewResponse, WorkflowTarget } from './workflow-types.js';
+import { stableJsonStringify, type JsonObject } from './json.js';
 import { parseExecutorId, LOCAL_EXECUTOR_ID } from './executors.js';
 import {
   isPermissionMode,
@@ -27,6 +28,8 @@ export const SCHEDULED_PROMPT_RUN_LOG_LIMIT = 200;
 export const SCHEDULED_PROMPT_LABEL_MAX_LENGTH = 200;
 export const SCHEDULED_PROMPT_MAX_COUNT = 500;
 export const SCHEDULED_PROMPT_NAME_MAX_CODE_POINTS = 120;
+export const MAX_WORKFLOW_SCHEDULE_FIRINGS = 1000;
+export const MAX_WORKFLOW_SCHEDULE_INPUT_BYTES = 8 * 1024;
 
 export type ScheduleForChatFirstRun =
   | { readonly type: 'after'; readonly minutes: number }
@@ -89,7 +92,8 @@ export interface ScheduledPromptExecutionSelection {
   model: string | null;
 }
 
-export type ScheduledPromptTarget = NewChatScheduledPromptTarget | ExistingChatScheduledPromptTarget;
+export type ChatScheduledPromptTarget = NewChatScheduledPromptTarget | ExistingChatScheduledPromptTarget;
+export type ScheduledPromptTarget = ChatScheduledPromptTarget | PublishedWorkflowScheduledPromptTarget;
 
 export interface ScheduledPrompt {
   id: string;
@@ -104,6 +108,7 @@ export interface ScheduledPrompt {
 
 export const SCHEDULED_PROMPT_RUN_OUTCOMES = [
   'created-chat',
+  'started-workflow',
   'sent',
   'queued',
   'skipped-busy',
@@ -119,6 +124,7 @@ export interface ScheduledPromptRunLogEntry {
   promptLabel: string | null;
   outcome: ScheduledPromptRunOutcome;
   chatId: string | null;
+  workflowRunId?: string;
   message: string;
 }
 
@@ -142,10 +148,42 @@ export interface RecurringScheduleInput {
 
 export type ScheduledPromptScheduleInput = OneOffScheduleInput | RecurringScheduleInput;
 
+export interface WorkflowScheduleConfig {
+  definitionId: string;
+  revision: number;
+  target: WorkflowTarget;
+  inputs: JsonObject;
+  budget: WorkflowBudget;
+  schedule: ScheduledPromptScheduleInput;
+  name?: string;
+  maxFirings: number;
+}
+
+export interface WorkflowSchedulePreviewResponse {
+  configDigest: string;
+  preview: WorkflowPreviewResponse;
+}
+
+export interface CreateWorkflowScheduleRequest {
+  config: WorkflowScheduleConfig;
+  configDigest: string;
+  expectedRevision: number;
+}
+
+export interface PublishedWorkflowScheduledPromptTarget {
+  type: 'published-workflow';
+  definitionId: string;
+  revision: number;
+  target: WorkflowTarget;
+  inputs: JsonObject;
+  budget: WorkflowBudget;
+  remainingFirings: number;
+}
+
 export interface ScheduledPromptDefinitionInput {
   name?: string;
   schedule: ScheduledPromptScheduleInput;
-  target: ScheduledPromptTarget;
+  target: ChatScheduledPromptTarget;
   prompt: string;
 }
 
@@ -406,6 +444,22 @@ export function normalizeScheduledPromptTarget(value: unknown): ScheduledPromptT
   const raw = asRecord(value);
   if (!raw) return null;
   if (raw.type === 'new-chat') return normalizeNewChatTarget(raw);
+  if (raw.type === 'published-workflow') {
+    const definitionId = requiredString(raw.definitionId);
+    const target = asRecord(raw.target);
+    const budget = asRecord(raw.budget);
+    const inputs = asRecord(raw.inputs);
+    if (!definitionId || typeof raw.revision !== 'number' || !Number.isSafeInteger(raw.revision) || raw.revision < 1 ||
+        typeof raw.remainingFirings !== 'number' || !Number.isSafeInteger(raw.remainingFirings) ||
+        raw.remainingFirings < 0 || raw.remainingFirings > MAX_WORKFLOW_SCHEDULE_FIRINGS ||
+        !target || typeof target.executorId !== 'string' || typeof target.agentId !== 'string' || typeof target.projectPath !== 'string' ||
+        !budget || typeof budget.maxLaunches !== 'number' || !Number.isSafeInteger(budget.maxLaunches) || budget.maxLaunches < 0 || !inputs) return null;
+    return {
+      type: raw.type, definitionId, revision: raw.revision, remainingFirings: raw.remainingFirings,
+      target: { executorId: target.executorId, projectPath: target.projectPath, agentId: target.agentId },
+      budget: { maxLaunches: budget.maxLaunches }, inputs: inputs as JsonObject,
+    };
+  }
   if (raw.type !== 'existing-chat') return null;
   if ('preambleChoice' in raw || 'chatTitleTemplate' in raw) return null;
   const chatId = requiredString(raw.chatId);
@@ -449,6 +503,7 @@ export function normalizeScheduledPrompt(value: unknown): ScheduledPrompt | null
     prompt.length > SCHEDULED_PROMPT_MAX_LENGTH ||
     !schedule ||
     !target ||
+    (target.type === 'published-workflow' && target.remainingFirings === 0 && raw.enabled !== false) ||
     typeof raw.createdAt !== 'string' ||
     Number.isNaN(Date.parse(raw.createdAt)) ||
     typeof raw.updatedAt !== 'string' ||
@@ -480,6 +535,7 @@ export function normalizeScheduledPromptDefinitionInput(value: unknown): Schedul
     'intervalHours' in schedule ||
     'intervalDays' in schedule ||
     !target ||
+    target.type === 'published-workflow' ||
     !prompt ||
     prompt.length > SCHEDULED_PROMPT_MAX_LENGTH
   )
@@ -553,5 +609,8 @@ export function normalizeScheduledPromptRunLogEntry(value: unknown): ScheduledPr
   if (scheduledPromptId === undefined || chatId === undefined) return null;
   const promptLabel = raw.promptLabel;
   if (!isRunLogPromptLabel(promptLabel, scheduledPromptId)) return null;
-  return { at: raw.at, scheduledPromptId, promptLabel, outcome: raw.outcome, chatId, message: raw.message };
+  const workflowRunId = raw.outcome === 'started-workflow' ? requiredString(raw.workflowRunId) : undefined;
+  if (raw.outcome === 'started-workflow' ? !workflowRunId || chatId !== null : raw.workflowRunId !== undefined) return null;
+  return { at: raw.at, scheduledPromptId, promptLabel, outcome: raw.outcome, chatId,
+    ...(workflowRunId ? { workflowRunId } : {}), message: raw.message };
 }

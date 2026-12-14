@@ -137,9 +137,28 @@ impl ExecutorManagementRoutes {
         let principal = context.principal.as_ref();
         let own_executor = matches!(principal, Some(ServerPrincipal::Executor { executor_id, .. }) if executor_id == id);
         match operation {
-            ExecutorManagementOperation::List => {}
+            ExecutorManagementOperation::List => {
+                if let Some(origin) = context.forwarded_cli_origin()
+                    && !context.cli_has_workspace_read()
+                {
+                    self.manager.refresh_script_catalog(Some(origin));
+                    return Ok(json_response(
+                        StatusCode::OK,
+                        &ExecutorList {
+                            executors: self.manager.list_wire_for_executor(origin),
+                        },
+                    )?);
+                }
+                self.manager.refresh_script_catalog(None);
+            }
             ExecutorManagementOperation::Create => {
                 let request: CreateExecutorRequest = executor_request(&body)?;
+                if matches!(principal, Some(ServerPrincipal::Executor { .. }))
+                    && (request.allow_controller_cli == Some(true)
+                        || request.allow_executor_management == Some(true))
+                {
+                    return Err(browser_grant_required().into());
+                }
                 let public_base = if matches!(
                     &request.target,
                     ExecutorConnectionTarget::ExecutorConnects {
@@ -181,6 +200,12 @@ impl ExecutorManagementRoutes {
             }
             ExecutorManagementOperation::Update => {
                 let request: UpdateExecutorRequest = executor_request(&body)?;
+                if matches!(principal, Some(ServerPrincipal::Executor { .. }))
+                    && (request.allow_controller_cli.is_some()
+                        || request.allow_executor_management.is_some())
+                {
+                    return Err(browser_grant_required().into());
+                }
                 if own_executor
                     && (request.enabled.is_some()
                         || request.connection.is_some()
@@ -220,6 +245,15 @@ impl ExecutorManagementRoutes {
             },
         )?)
     }
+}
+
+fn browser_grant_required() -> DomainError {
+    DomainError::new(
+        ErrorCode::CLI_ACCESS_DENIED,
+        "A forwarded executor request cannot change CLI grants",
+        403,
+        false,
+    )
 }
 
 fn executor_request<T: DeserializeOwned>(body: &Value) -> Result<T, Box<dyn Error>> {

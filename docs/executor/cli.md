@@ -240,7 +240,27 @@ An entirely unmodified CLI is not a safe target: it would interpret the gateway 
 
 ## Delegated Authority
 
-Add `allowControllerCli: boolean` on controller-owned remote-executor configuration, default false, exposed explicitly in the executor editor. Enabling it grants the trusted worker OS account allowlisted workspace-wide authority, including agent execution and permission responses on Local and other hosts. State that command-execution authority plainly in the permission UI. Missing saved values default false; grant-only updates neither require idleness nor replace the connector.
+Controller-owned CLI permissions are Off, Global, Full, or Custom. Off is the
+default for a new executor. Global follows separate CLI defaults. Full allows
+ordinary workspace operations on all executors; management still needs its own
+explicit grant. Custom resolves each rule against the CLI defaults and defaults
+to this executor only. Old settings migrate missing or false `allowControllerCli`
+to Off and true to Full. Grant changes neither require idleness nor replace the
+connector. Only the controller operator may change grants; no CLI route can
+change another executor's grants or its own.
+
+Chat catalog and filtered search restrict candidates before computing totals or
+coverage. Cross-executor pages require both all-executor scope and the workspace
+read rule; legacy unscoped transcript and schedule collections require both, or
+the call is denied. Existing-chat operations check the current executor binding
+against the authenticated origin, including fork sources, parents, and handoff
+destinations. A nested operation needs its own grant even when its enclosing
+HTTP operation is allowlisted. An unavailable or unconfirmed policy denies
+instead of falling back to Local or the previous grant.
+
+Renaming, pinning, archiving, tag updates/recovery, and changing delegation
+parents require both chat metadata and maintenance. The current parent and any
+new parent must also be in scope when changing a relationship.
 
 Every reverse call checks the current executor entry, link/session ownership, readiness, CLI grant, and controller lifecycle before dispatch. Use `integrationId: ''` for this executor-level reverse service; do not treat it as an individual provider facet. Install the dispatcher only after its application dependencies exist, without making remote connection readiness block startup.
 
@@ -290,9 +310,17 @@ Dispatch is concurrent and asynchronous. A start or catalog request can require 
 `CLI_OPERATIONS` in `crates/garcon-link/src/cli_protocol.rs` is the authoritative
 method/path registry. `crates/garcon-composition-tests/tests/remote_client/cli_allowlist.rs`
 checks it against the HTTP operations emitted by the client. Every entry declares
-its lane, mutation semantics, deadline, and management permission. Additions
+its lane, mutation semantics, deadline, target check, and required grants. Additions
 require explicit contract and authorization tests; a route prefix never grants
 access to all routes beneath it.
+
+`POST /api/v1/chats/catalog`, `POST /api/v1/chats/search-page`, and
+`POST /api/v1/chats/read-window` carry one typed request for a bounded catalog page,
+filtered search page, or view-fenced transcript window. Each uses the Bulk lane
+and short pool, with a 30-second deadline and a 64 KiB application body limit
+inside the normal transport bounds. These calls do not evaluate scripts. The
+private controller listener and gateway use the same route. Legacy browser
+chat list, search, and history contracts remain unchanged.
 
 Ordinary workspace CLI access covers chat commands, catalogs, search, metadata,
 tickets, scheduled prompts, and redacted executor listing. Executor administration, connection
@@ -301,6 +329,21 @@ separate default-off `allowExecutorManagement` grant. Provider credential
 administration, authentication/account routes, and Files/Git/Terminal APIs remain
 excluded. `PUT app/settings` accepts only the exact transcript-search-enabled
 boolean patch. Broad endpoint allowlisting never replaces nested payload validation.
+
+The delegated settings read returns execution defaults only. A transcript-search
+toggle returns only the resulting search setting and settings version. The full
+preamble catalog requires All Executors and Workspace Read. Turn receipts retain
+their status and correlation IDs without Transcripts, but not agent output.
+Forwarded starts must identify as CLI starts, and a new turn cannot inherit a
+saved bypass mode without explicit permission selection. A fresh direct Run
+that would otherwise be denied inherited bypass reports `SESSION_BUSY` when
+execution is already owned, so the CLI can request a separately authorized
+Steer without starting a new turn. Forwarded Steer requires Control and cannot
+request `whenTurnUnavailable: "queue"`, even with Execution or Full access.
+The controller denies that option before dispatch, independently of the chat's
+current turn state. Structured question replies are not forwarded. Adding tags
+to an existing chat during a run requires Chat Metadata and Maintenance in
+addition to the run's grants.
 
 CLI tag replacement uses `GET chats/tags` for durability recovery and
 `PUT chats/tags` for an atomic desired-state write. Browser optimistic PATCH is
@@ -340,11 +383,17 @@ or gateway replay. Full snapshots retain the 8 MiB reply bound; an oversized
 mutation acknowledgement is an unknown outcome, not proof of rejection. History
 is only the latest 200 process-local dispatch outcomes. See
 [Scheduled Prompts](../cli.md#scheduled-prompts) for inputs and recovery rules.
+The [Python evaluator](../cli.md#python-evaluator) is private to its host. CLI forwarding grants no script permissions and exposes no evaluator endpoint.
+
+The published workflow schedule preview and enrollment routes are browser-only and are not forwarded. The existing enable route requires active browser authority to re-enable a workflow grant; CLI reads can still report those schedules and their workflow run IDs.
 
 Browser automation forwards exactly `GET`, `POST`, and `DELETE`
 `/api/v1/browser/tabs` plus `POST /api/v1/browser/tabs/navigate`, `/control`,
 `/dialog`, and `/automate`, with ordinary workspace CLI authority
-(`management:false`) on bulk. The list is a short-pool read. Close, control,
+(`management:false`) on bulk. All seven operations require the `Execution`
+grant and use the `Targeted` check. Under `ThisExecutor`, the dispatcher
+rejects any target other than the authenticated originating executor.
+The list is a short-pool read. Close, control,
 and dialog are short-pool mutations with a 30-second deadline. Open, navigate,
 and automate are long-pool mutations with a 120-second deadline, because they
 can launch Chromium, wait for a page or a 30-second agent wait, and return
@@ -397,6 +446,7 @@ directory beside the running executor before capturing the child environment.
 It must contain only a regular executable identical to the adjacent public
 `garcon-cli` (`garcon-cli.exe` on Windows). Install both in the same trusted
 package tree; workers never stage executables in temporary storage.
+Keep `garcon-monty-worker` beside the executor, outside `garcon-cli-only`.
 Git and other tools retain their search order. Leave `PATH` alone for incomplete
 or stale bundles, extra directory entries, executor-only installs,
 non-UTF-8 bundle directories, setup failures, or when `GARCON_CLI_USE_PATH=1`.

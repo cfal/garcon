@@ -7,7 +7,7 @@ use garcon_stores::{chat_boards::errors::ChatBoardDomainError, diagnostics::stor
 
 use crate::{chat_transient_feed::TransientControlActionError, store::RegistryError};
 
-pub(crate) fn transcript_work_busy(label: &str) -> Box<dyn Error> {
+pub fn transcript_work_busy(label: &str) -> Box<dyn Error> {
     DomainError::new(
         ErrorCode::TRANSCRIPT_WORK_BUSY,
         format!("{label} capacity is full. Try again later."),

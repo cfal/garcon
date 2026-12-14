@@ -38,9 +38,12 @@ pub mod preambles;
 mod project_path_resolver;
 pub mod project_resolution;
 pub mod prompt_refinement;
+pub mod pull_request_browser;
 pub mod pull_request_reviews_worker;
+pub mod pull_request_triggers;
 pub mod saved_searches;
 pub mod scheduled_prompts;
+pub mod script_permissions;
 pub mod session_name;
 pub mod shares;
 pub mod snippets;
@@ -52,11 +55,32 @@ pub mod tickets;
 pub mod title_generation;
 mod transcript_history_error;
 pub mod usage;
+pub mod workflow_approval;
+pub mod workflows;
+mod workspace_reads;
 
-use std::rc::Rc;
+use std::{error::Error, rc::Rc};
+
+use garcon_base::http_body::MalformedJsonError;
+use garcon_contract::error_codes::ErrorCode;
+use garcon_interface::domain_error::DomainError;
 
 use super::compose_routes::{DuplicateRoute, RouteMap, compose_routes};
-use super::http_route_types::Route;
+use super::http_route_types::{Route, RouteResult};
+use super::json_route::InvalidRequestBody;
+use super::route_error::RouteError;
+
+fn browser_error_response(error: Box<dyn Error>) -> RouteResult {
+    if error.is::<InvalidRequestBody>()
+        || error.is::<MalformedJsonError>()
+        || error
+            .downcast_ref::<DomainError>()
+            .is_some_and(|error| error.code == ErrorCode::SERVER_SHUTTING_DOWN)
+    {
+        return Err(error);
+    }
+    RouteError::reported(error).into_response()
+}
 
 pub fn create_edge_routes(
     static_routes: r#static::StaticRoutes,

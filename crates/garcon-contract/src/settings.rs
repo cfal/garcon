@@ -359,7 +359,7 @@ pub fn parse_executor_project_preferences(
         .collect()
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TranscriptSearchFeatureSettings {
     pub enabled: bool,
 }
@@ -378,6 +378,10 @@ pub const AGENT_COMMAND_SETTING_KEYS: [&str; 7] = [
 #[serde(rename_all = "camelCase")]
 pub struct AgentCommandsFeatureSettings {
     pub enabled: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub scripts_enabled: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub script_policy_configured: bool,
     pub chat_id_discovery: bool,
     pub send_message: bool,
     pub start_agent: bool,
@@ -397,6 +401,8 @@ pub const DEFAULT_REMOTE_FEATURE_SETTINGS: RemoteFeatureSettings = RemoteFeature
     transcript_search: TranscriptSearchFeatureSettings { enabled: false },
     agent_commands: AgentCommandsFeatureSettings {
         enabled: true,
+        scripts_enabled: false,
+        script_policy_configured: false,
         chat_id_discovery: true,
         send_message: true,
         start_agent: true,
@@ -442,6 +448,25 @@ pub struct ExecutionDefaultsPatch {
 pub struct RemoteExecutionDefaults {
     pub global: ExecutionDefaults,
     pub by_agent: IndexMap<AgentId, ExecutionDefaultsPatch>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CliExecutionSettings {
+    pub execution_defaults: RemoteExecutionDefaults,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CliSearchSettings {
+    pub version: u64,
+    pub features: CliSearchFeatures,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CliSearchFeatures {
+    pub transcript_search: TranscriptSearchFeatureSettings,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -837,6 +862,14 @@ pub fn normalize_remote_feature_settings(value: &Value) -> RemoteFeatureSettings
         },
         agent_commands: AgentCommandsFeatureSettings {
             enabled: enabled("enabled"),
+            scripts_enabled: agent_commands
+                .and_then(|commands| commands.get("scriptsEnabled"))
+                .and_then(Value::as_bool)
+                .unwrap_or_default(),
+            script_policy_configured: agent_commands
+                .and_then(|commands| commands.get("scriptPolicyConfigured"))
+                .and_then(Value::as_bool)
+                .unwrap_or_default(),
             chat_id_discovery: chat_id_discovery.and_then(Value::as_bool).unwrap_or(true),
             send_message: enabled("sendMessage"),
             start_agent: enabled("startAgent"),
@@ -1092,6 +1125,24 @@ mod tests {
             assert_eq!(commands.resume_agent, value.as_bool().unwrap_or(true));
             assert!(!commands.start_agent);
             assert!(!commands.send_message);
+        }
+    }
+
+    #[test]
+    fn projects_script_policy_configuration_even_when_lua_is_disabled() {
+        for flag in [json!(true), json!(false), json!("true"), Value::Null] {
+            let projection = normalize_remote_feature_settings(&json!({
+                "agentCommands": { "scriptPolicyConfigured": flag },
+            }));
+            assert!(!projection.agent_commands.scripts_enabled);
+            assert_eq!(
+                projection.agent_commands.script_policy_configured,
+                flag.as_bool() == Some(true)
+            );
+            assert_eq!(
+                json!(projection)["agentCommands"].get("scriptPolicyConfigured"),
+                (flag.as_bool() == Some(true)).then_some(&Value::Bool(true))
+            );
         }
     }
 

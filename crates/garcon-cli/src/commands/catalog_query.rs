@@ -6,7 +6,7 @@ use garcon_contract::{
         execution_defaults_for_agent, normalize_supported_permission_mode,
         normalize_supported_thinking_mode,
     },
-    settings::RemoteSettingsSnapshot,
+    settings::CliExecutionSettings,
 };
 use serde::Serialize;
 use serde_json::{Value, json};
@@ -156,7 +156,7 @@ fn require_compatible(
 pub fn catalog_listing(
     command: &ListCliCommand,
     catalog: &Value,
-    settings: Option<&RemoteSettingsSnapshot>,
+    settings: Option<&CliExecutionSettings>,
 ) -> Result<Value, CliError> {
     let agent = command
         .agent_id

@@ -214,6 +214,7 @@ export class ScheduledPromptFormState {
 	}
 
 	async initialize(scheduledPrompt: ScheduledPrompt | null): Promise<void> {
+		if (scheduledPrompt?.target.type === 'published-workflow') return;
 		this.error = null;
 		this.saving = false;
 		const defaultRunAt = nextLocalTimeUtcIso(this.time);

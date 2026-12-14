@@ -8,5 +8,6 @@ export function scheduledPromptExecutorId(
 	if (scheduledPrompt.target.type === 'new-chat') {
 		return effectiveExecutorId(scheduledPrompt.target.executorId);
 	}
+	if (scheduledPrompt.target.type === 'published-workflow') return scheduledPrompt.target.target.executorId;
 	return existingChat ? effectiveExecutorId(existingChat.executorId) : null;
 }

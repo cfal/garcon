@@ -906,6 +906,7 @@ async fn queues_a_steer_ahead_of_queued_turns_and_publishes_it_once() {
         client_message_id: "message-steer".into(),
         transcript_view_id: "view".into(),
         excluded_resend_ordinals: None,
+        script_profile: Default::default(),
     };
     let first = ops
         .create_steer("chat", "guidance", &command, &submission)

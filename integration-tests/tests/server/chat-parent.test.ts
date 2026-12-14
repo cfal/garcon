@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import type { SetChatParentResponse } from '../../../contract/chat-parent-contracts.js';
 import type { ForkRunCommandResponse } from '../../../contract/chat-command-contracts.js';
 import type { ChatListRefreshRequestedMessage } from '../../../contract/ws-events.js';
-import { runCli, withCliFixture } from '../../support/cli-fixture.js';
+import { runCli, withCliFixture, setExecutorCliPolicy } from '../../support/cli-fixture.js';
 
 test('parent edits persist, broadcast, and converge through real CLI processes without changing transcripts or order', async () => {
   await withCliFixture('chat-parent', async (fixture) => {
@@ -44,7 +44,7 @@ test('parent edits persist, broadcast, and converge through real CLI processes w
     expect(cleared, cleared.stderr).toMatchObject({ exitCode: 0 });
     expect(JSON.parse(cleared.stdout)).toMatchObject({ parentChatId: null, changed: true });
     if (fixture.client.executorId !== 'local') {
-      await fixture.client.patch(`/api/v1/executors/${fixture.client.executorId}`, { allowControllerCli: false });
+      await setExecutorCliPolicy(fixture.client, fixture.client.executorId, { mode: 'off' });
       const denied = await runCli(fixture, ['set-parent', child, parent]);
       expect(denied.exitCode).not.toBe(0);
       expect((await fixture.client.listChats()).sessions.find((chat) => chat.id === child)?.parentChatId).toBeNull();

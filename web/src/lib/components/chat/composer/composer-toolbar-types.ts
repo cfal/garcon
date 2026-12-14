@@ -21,6 +21,11 @@ export interface ComposerModeSelection<T extends string> {
 
 export interface ComposerToolbarSettings {
 	permission: ComposerModeSelection<PermissionMode>;
+	scriptPermission?: {
+		modeLabel: string;
+		bypass: boolean;
+		onOpen: (origin: HTMLElement) => void;
+	};
 	effort: ComposerModeSelection<ThinkingMode>;
 	agentSettings?: ComposerAgentSettings;
 	model?: Pick<

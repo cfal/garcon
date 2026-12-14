@@ -13,6 +13,7 @@ use garcon_contract::{
 use garcon_execution::{
     agent_registry::{AgentRegistry, AgentRegistryOptions},
     execution_aborts::{ExecutionAbortDirectory, ExecutionAborts},
+    managed_operation::{ManagedStopOutcome, ManagedTurnKey},
     producer_bindings::{
         LaunchSettledEvent, ProducerBindingEvents, ProducerBindings, TranscriptProducerLease,
     },
@@ -38,6 +39,7 @@ use garcon_ledger::{
 use garcon_remote_client::directory::{AgentDirectory, ExecutionIntegrationDirectory};
 use serde_json::{Value, json};
 use tokio::task::LocalSet;
+use tokio_util::sync::CancellationToken;
 
 const REMOTE: &str = "11111111-1111-4111-8111-111111111111";
 const OTHER: &str = "22222222-2222-4222-8222-222222222222";
@@ -328,7 +330,9 @@ async fn executor_loss_closes_every_producer_even_when_one_chat_cannot_commit_it
 #[derive(Default)]
 struct CapturedAborts {
     available: Cell<bool>,
+    stall: Cell<bool>,
     attempts: RefCell<Vec<(String, AgentExecutionHandle)>>,
+    signals: RefCell<Vec<CancellationToken>>,
 }
 
 impl ExecutionAbortDirectory for CapturedAborts {
@@ -340,12 +344,19 @@ impl ExecutionAbortDirectory for CapturedAborts {
         &self,
         agent_id: &str,
         handle: &AgentExecutionHandle,
+        options: Option<garcon_interface::resources::ExecutorCallOptions>,
     ) -> ExecutionOperationResult<LocalExecutionFuture<'static, bool>> {
         self.attempts
             .borrow_mut()
             .push((agent_id.into(), handle.clone()));
         if !self.is_ready(&handle.scope.executor_id) {
             return Err("synthetic executor offline".into());
+        }
+        if let Some(signal) = options.and_then(|options| options.signal) {
+            self.signals.borrow_mut().push(signal);
+        }
+        if self.stall.get() {
+            return Ok(Box::pin(std::future::pending()));
         }
         Ok(Box::pin(async { Ok(true) }))
     }
@@ -399,6 +410,45 @@ async fn resumption_retries_an_interrupted_runs_captured_executor_and_handle() {
                 },
             };
             sessions.retain_or_abort_handle(TARGET, "test", &run, handle.clone());
+            let turn = ManagedTurnKey {
+                chat_id: TARGET.parse().unwrap(),
+                turn_id: run.clone(),
+            };
+            let stale = ManagedTurnKey {
+                turn_id: "stale".into(),
+                ..turn.clone()
+            };
+            assert_eq!(
+                sessions.interrupt_managed_turn(&stale).await.unwrap(),
+                ManagedStopOutcome::NotCurrent,
+            );
+            assert!(port.attempts.borrow().is_empty());
+            assert!(sessions.interrupt_managed_turn(&turn).await.is_err());
+            assert!(ledger.is_run_active(TARGET, Some(&run)));
+            port.available.set(true);
+            port.stall.set(true);
+            let mut stalled = Box::pin(sessions.interrupt_managed_turn(&turn));
+            assert!(futures::poll!(&mut stalled).is_pending());
+            let signal = port.signals.borrow()[0].clone();
+            assert!(!signal.is_cancelled());
+            drop(stalled);
+            assert!(signal.is_cancelled());
+            port.stall.set(false);
+            assert_eq!(
+                sessions.interrupt_managed_turn(&turn).await.unwrap(),
+                ManagedStopOutcome::InterruptRequested,
+            );
+            assert!(ledger.is_run_active(TARGET, Some(&run)));
+            assert_eq!(
+                *port.attempts.borrow(),
+                [
+                    ("test".into(), handle.clone()),
+                    ("test".into(), handle.clone()),
+                    ("test".into(), handle.clone())
+                ]
+            );
+            port.attempts.borrow_mut().clear();
+            port.available.set(false);
             assert!(sessions.abort_session(TARGET).unwrap());
             assert!(!ledger.is_run_active(TARGET, None));
             assert_eq!(port.attempts.borrow().len(), 1);

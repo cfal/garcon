@@ -18,6 +18,7 @@ futures.workspace = true
 garcon-base.workspace = true
 garcon-chats.workspace = true
 garcon-contract.workspace = true
+garcon-eval-client.workspace = true
 garcon-execution.workspace = true
 garcon-http.workspace = true
 garcon-interface.workspace = true
@@ -29,9 +30,11 @@ garcon-pull-request-reviews.workspace = true
 garcon-remote-client.workspace = true
 garcon-search.workspace = true
 garcon-stores.workspace = true
+garcon-workflows.workspace = true
 indexmap.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+sha2.workspace = true
 thiserror.workspace = true
 tokio.workspace = true
 tokio-util.workspace = true
@@ -60,7 +63,6 @@ garcon-remote-client = { workspace = true, features = ["test-support"] }
 garcon-stores = { workspace = true, features = ["test-support"] }
 garcon-test-doubles.workspace = true
 rusqlite.workspace = true
-sha2.workspace = true
 tempfile.workspace = true
 tokio = { workspace = true, features = ["test-util"] }
 

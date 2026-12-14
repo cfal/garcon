@@ -5,7 +5,7 @@ import type { TerminalCreateResponse, TerminalListResponse } from '../../../cont
 import type { PrimaryWsServerMessage } from '../../../contract/ws-protocol.js';
 import type { TicketBootstrap, TicketDetail, TicketWriteResult } from '../../../contract/tickets.js';
 import { webSocketProtocolsForAuth } from '../../../contract/ws-auth.js';
-import { cliConfigDir, cliRuntime, runCli } from '../../support/cli-fixture.js';
+import { cliConfigDir, cliRuntime, runCli, setExecutorCliPolicy } from '../../support/cli-fixture.js';
 import { withIntegrationFixture } from '../../support/integration-fixture.js';
 import { GarconTestClient } from '../../support/garcon-client.js';
 import { GarconProcess } from '../../support/garcon-process.js';
@@ -33,7 +33,7 @@ for (const backend of ['local', 'remote-controller-dials', 'remote-executor-dial
         payload: { action: 'comment', ticketId: created.ticket.id, body: 'Synthetic retained comment' } });
 
       const executorId = fixture.client.executorId;
-      if (executorId !== 'local') await fixture.client.patch(`/api/v1/executors/${executorId}`, { allowControllerCli: true });
+      if (executorId !== 'local') await setExecutorCliPolicy(fixture.client, executorId, { mode: 'full' });
       const inventory = await fixture.client.get<TerminalListResponse>(`/api/v1/terminals?executorId=${executorId}`);
       const { terminal } = await fixture.client.post<TerminalCreateResponse>('/api/v1/terminals', {
         executorId, expectedTerminalRuntimeId: inventory.terminalRuntimeId,

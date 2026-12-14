@@ -46,6 +46,7 @@ pub(crate) fn read_provider_activity_watermark(
         AND (
           json_extract(payload_json, '$.value.detail.type') IN (
             'chat-id-request',
+            'script-request',
             'chat-id-disclosure',
             'inter-agent-send-request',
             'agent-start-request',
@@ -57,7 +58,10 @@ pub(crate) fn read_provider_activity_watermark(
             'inter-agent-message-received'
           )
           OR (
-            json_extract(payload_json, '$.value.detail.type') IN ('agent-start-outcome', 'agent-resume-outcome', 'agent-schedule-outcome', 'ticket-command-outcome')
+            json_extract(payload_json, '$.value.detail.type') IN (
+              'agent-start-outcome', 'agent-resume-outcome', 'agent-schedule-outcome',
+              'ticket-command-outcome', 'script-outcome'
+            )
             AND json_type(payload_json, '$.value.detail.nativeResultInput') = 'true'
           )
           OR (
@@ -72,10 +76,12 @@ pub(crate) fn read_provider_activity_watermark(
         )?
         .query_row(
             params![view_id.as_str(), bind_ordinal(content_start_ordinal)],
-            |row| Ok(NativeActivityProviderWatermark {
-                ordinal: non_negative_integer(row.get(0)?, 0)?,
-                at: row.get(1)?,
-            }),
+            |row| {
+                Ok(NativeActivityProviderWatermark {
+                    ordinal: non_negative_integer(row.get(0)?, 0)?,
+                    at: row.get(1)?,
+                })
+            },
         )
         .optional()
     })

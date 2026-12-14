@@ -29,6 +29,13 @@ use crate::transcript::AgentNativeSessionRef;
 pub struct AgentLiteralExecution {
     pub selection_label: String,
     pub input_format_by_model: InputFormatByModel,
+    pub command_models: Vec<String>,
+}
+
+impl AgentLiteralExecution {
+    pub fn runs_commands(&self, model: &str) -> bool {
+        self.command_models.iter().any(|command| command == model)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

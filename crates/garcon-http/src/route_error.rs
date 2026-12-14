@@ -145,6 +145,15 @@ pub(crate) fn cli_controller_changed() -> RouteResponse {
     )
 }
 
+pub(crate) fn cli_target_changed() -> RouteResponse {
+    fixed_reply(
+        StatusCode::CONFLICT,
+        ErrorCode::CLI_OUTCOME_UNKNOWN,
+        "CLI target changed after dispatch; inspect the result before retrying",
+        false,
+    )
+}
+
 pub fn malformed_json_response(error: MalformedJsonError) -> RouteResponse {
     fixed_reply(
         StatusCode::BAD_REQUEST,

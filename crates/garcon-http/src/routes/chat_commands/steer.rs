@@ -38,7 +38,7 @@ pub fn create_chat_steer_routes(
     queries: Rc<dyn ChatExecutionQueries>,
 ) -> RouteMap<Route> {
     let inline = commands.clone();
-    let steer = Route::shared(Default::default(), move |mut request, _| {
+    let steer = Route::shared(Default::default(), move |mut request, context| {
         let registry = registry.clone();
         let commands = inline.clone();
         async move {
@@ -46,7 +46,10 @@ pub fn create_chat_steer_routes(
                 .read_json_request(ErrorCode::VALIDATION_FAILED.as_str())
                 .await?;
             let chat_id = input.chat_id.clone();
-            let response = match commands.submit(input).await {
+            let response = match commands
+                .submit_with_authority(input, context.executor_authority())
+                .await
+            {
                 Ok(response) => response,
                 Err(error) => return inline_steer_error(error),
             };
@@ -56,13 +59,19 @@ pub fn create_chat_steer_routes(
                     response.relationships = relationships;
                     json_response(StatusCode::ACCEPTED, &response)?
                 }
-                SteerResponse::Queued(response) => json_response(
-                    StatusCode::ACCEPTED,
-                    &QueuedSteer {
-                        response,
-                        relationships,
-                    },
-                )?,
+                SteerResponse::Queued(mut response) => {
+                    if !context.chat_list_access().transcript_previews {
+                        response.control.0.queue =
+                            garcon_contract::queue_state::empty_chat_queue_state();
+                    }
+                    json_response(
+                        StatusCode::ACCEPTED,
+                        &QueuedSteer {
+                            response,
+                            relationships,
+                        },
+                    )?
+                }
             })
         }
     })

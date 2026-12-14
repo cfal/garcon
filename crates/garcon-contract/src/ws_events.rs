@@ -539,6 +539,9 @@ chat_event_messages! {
         chat_id: String,
         revision: u64,
     }
+    ChatScriptPermissionsInvalidatedMessage(ChatScriptPermissionsInvalidated, "chat-script-permissions-invalidated") {
+        chat_id: String,
+    }
 }
 
 impl Default for ApiProvidersInvalidatedMessage {
@@ -978,6 +981,11 @@ pub fn parse_server_ws_message(
             Message::ChatPreamblesInvalidated(ChatPreamblesInvalidatedMessage::new(
                 take!(canonical_chat_id(&data["chatId"])).to_string(),
                 take!(nonnegative("revision")),
+            ))
+        }
+        ChatScriptPermissionsInvalidatedMessage::TYPE => {
+            Message::ChatScriptPermissionsInvalidated(ChatScriptPermissionsInvalidatedMessage::new(
+                take!(canonical_chat_id(&data["chatId"])).to_string(),
             ))
         }
         _ => return Ok(None),

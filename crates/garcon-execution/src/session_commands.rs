@@ -29,7 +29,7 @@ use garcon_contract::{
     execution_defaults::{is_permission_mode_supported, is_thinking_mode_supported},
     user_message_presentation::UserMessagePresentation,
 };
-use garcon_interface::domain_error::{DomainError, as_domain_error};
+use garcon_interface::domain_error::{AssertAuthority, DomainError, as_domain_error};
 use garcon_js::{OptionalNullable, json::Opaque};
 use garcon_ledger::store::TranscriptLedgerStore;
 use garcon_stores::{
@@ -38,7 +38,9 @@ use garcon_stores::{
 };
 
 use crate::{
-    agent_run_command_input::{agent_run_command_payload, run_exclusions, run_options_for_command},
+    agent_run_command_input::{
+        agent_run_command_payload, attributed_run_payload, run_exclusions, run_options_for_command,
+    },
     attachment_admission::{
         AttachmentSupportInput, CatalogCapabilities, assert_attachments_supported,
     },
@@ -60,6 +62,7 @@ use crate::{
         AcceptedDirectInput, AcceptedExecutionCommand, ChatExecutionCommands,
         DirectInputPreparation, DirectInputScheduleOutcome, ExecutionOperationResult,
     },
+    workflow_control::{WorkflowControlCheck, WorkflowControlIdentity, WorkflowControlTarget},
 };
 use garcon_remote_client::directory::AgentDirectory;
 
@@ -94,6 +97,23 @@ pub struct ScheduleAcceptedHttpRun {
     pub handoff: bool,
 }
 
+pub type ChatDeletionGuard = dyn Fn(&str) -> Result<(), DomainError>;
+
+enum DirectRunOrigin<'a> {
+    Interactive,
+    Cli(&'a AssertAuthority),
+    Unattended,
+    ScheduledWorkflow(WorkflowControlCheck),
+    Workflow(
+        (&'a WorkflowControlIdentity, &'a WorkflowControlTarget),
+        WorkflowControlCheck,
+    ),
+    Script(
+        crate::control_state::ScriptControlCheck,
+        Box<dyn FnOnce(&str) + 'a>,
+    ),
+}
+
 pub struct SessionCommands {
     pub support: CommandSupport,
     pub queue: Rc<dyn ChatExecutionCommands>,
@@ -104,6 +124,7 @@ pub struct SessionCommands {
     pub transcripts: Rc<TranscriptLedgerStore>,
     pub tags: Rc<ChatTagMutationService>,
     pub new_id: Rc<dyn Fn() -> String>,
+    pub deletion_guard: Rc<ChatDeletionGuard>,
 }
 
 impl SessionCommands {
@@ -127,12 +148,95 @@ impl SessionCommands {
         input: AgentRunCommandRequest,
         deadline: f64,
     ) -> ExecutionOperationResult<AgentTurnCommandResponse> {
+        self.submit_direct_run_locked_with(input, deadline, DirectRunOrigin::Unattended)
+            .await
+    }
+
+    pub async fn submit_browser_run_locked(
+        &self,
+        input: AgentRunCommandRequest,
+        deadline: f64,
+    ) -> ExecutionOperationResult<AgentTurnCommandResponse> {
+        self.submit_direct_run_locked_with(input, deadline, DirectRunOrigin::Interactive)
+            .await
+    }
+
+    pub async fn submit_cli_run_locked(
+        &self,
+        input: AgentRunCommandRequest,
+        deadline: f64,
+        authority: &AssertAuthority,
+    ) -> ExecutionOperationResult<AgentTurnCommandResponse> {
+        authority()?;
+        self.submit_direct_run_locked_with(input, deadline, DirectRunOrigin::Cli(authority))
+            .await
+    }
+
+    pub(crate) async fn submit_workflow_resume_locked(
+        &self,
+        input: AgentRunCommandRequest,
+        deadline: f64,
+        workflow: (&WorkflowControlIdentity, &WorkflowControlTarget),
+        guard: WorkflowControlCheck,
+    ) -> ExecutionOperationResult<AgentTurnCommandResponse> {
+        self.submit_direct_run_locked_with(
+            input,
+            deadline,
+            DirectRunOrigin::Workflow(workflow, guard),
+        )
+        .await
+    }
+
+    pub(crate) async fn submit_scheduled_workflow_prompt_locked(
+        &self,
+        input: AgentRunCommandRequest,
+        deadline: f64,
+        guard: WorkflowControlCheck,
+    ) -> ExecutionOperationResult<AgentTurnCommandResponse> {
+        self.submit_direct_run_locked_with(
+            input,
+            deadline,
+            DirectRunOrigin::ScheduledWorkflow(guard),
+        )
+        .await
+    }
+
+    pub(crate) async fn submit_direct_script_run_locked(
+        &self,
+        input: AgentRunCommandRequest,
+        deadline: f64,
+        guard: crate::control_state::ScriptControlCheck,
+        before_dispatch: Box<dyn FnOnce(&str) + '_>,
+    ) -> ExecutionOperationResult<AgentTurnCommandResponse> {
+        self.submit_direct_run_locked_with(
+            input,
+            deadline,
+            DirectRunOrigin::Script(guard, before_dispatch),
+        )
+        .await
+    }
+
+    async fn submit_direct_run_locked_with(
+        &self,
+        input: AgentRunCommandRequest,
+        deadline: f64,
+        origin: DirectRunOrigin<'_>,
+    ) -> ExecutionOperationResult<AgentTurnCommandResponse> {
         if input.handoff.is_some() {
             return Err(RunRequiresHandoff.into());
         }
         let chat_id = input.chat_id.as_str();
-        let persistent = if let Some(chat) = self.persistent_run_chat(&input) {
-            let (request, message, payload) = run_payload(&input)?;
+        let request = require_request_id(&input.client_request_id)?;
+        let message = require_message_id(&input.client_message_id)?;
+        let payload = attributed_run_payload(
+            &input,
+            message,
+            match &origin {
+                DirectRunOrigin::Workflow(identity, _) => Some(*identity),
+                _ => None,
+            },
+        )?;
+        if self.persistent_run_chat(&input).is_some() {
             let existing = self
                 .ledger
                 .get_record(&command_ledger_key("agent-run", chat_id, request))
@@ -142,12 +246,9 @@ impl SessionCommands {
                     .as_ref()
                     .is_none_or(|record| record.public_terminal_at().is_none())
             {
-                self.assert_run_selection(&chat, &input, &run_options_for_command(&input))?;
+                self.assert_run_selection(&input, &origin)?;
             }
-            Some((request, message, payload))
-        } else {
-            None
-        };
+        }
         self.support
             .assert_current_transcript_view(chat_id, &input.transcript_view_id)
             .await?;
@@ -164,29 +265,64 @@ impl SessionCommands {
             },
         )
         .await?;
-        let (request, message, payload) = match persistent {
-            Some(prepared) => prepared,
-            None => run_payload(&input)?,
-        };
         let existing = self
             .ledger
             .get_record(&command_ledger_key("agent-run", chat_id, request))
             .await;
-        let run = direct_http_run(&input, message, Some(deadline));
+        match &origin {
+            DirectRunOrigin::Cli(check) => check()?,
+            DirectRunOrigin::Workflow(_, guard) | DirectRunOrigin::ScheduledWorkflow(guard) => {
+                guard.check()?
+            }
+            DirectRunOrigin::Script(guard, _) => guard.check()?,
+            DirectRunOrigin::Interactive | DirectRunOrigin::Unattended => {}
+        }
         let accepted = if let Some(record) = replay_direct(&self.support, existing, &payload)? {
             if record.status == CommandLedgerStatus::Accepted
-                && let Some(chat) = self.persistent_run_chat(&input)
+                && self.persistent_run_chat(&input).is_some()
             {
-                self.assert_run_selection(&chat, &input, &run.options)?;
+                self.assert_run_selection(&input, &origin)?;
             }
             LedgerAcceptResult::Duplicate { record }
         } else {
-            let chat = self.support.chats.get_chat(chat_id).ok_or_else(|| {
-                validation(ErrorCode::SESSION_NOT_FOUND, "Session not found", 404)
-            })?;
-            self.assert_run_selection(&chat, &input, &run.options)?;
+            self.assert_run_selection(&input, &origin)?;
             self.accept_http_run(&input, request, payload).await?
         };
+        let mut run = direct_http_run(&input, message, Some(deadline));
+        let cli_authority = match &origin {
+            DirectRunOrigin::Cli(check) => Some((*check).clone()),
+            _ => None,
+        };
+        run.options.cli_authority = cli_authority.clone();
+        match origin {
+            DirectRunOrigin::Unattended => {}
+            DirectRunOrigin::Interactive => {
+                run.options.script_profile =
+                    garcon_contract::script_permissions::ScriptTurnProfile::Interactive;
+            }
+            DirectRunOrigin::Cli(check) => check()?,
+            DirectRunOrigin::Workflow(_, guard) | DirectRunOrigin::ScheduledWorkflow(guard) => {
+                run.options.managed_script_origin = true;
+                run.options.workflow_control_guard = Some(guard);
+            }
+            DirectRunOrigin::Script(guard, before_dispatch) => {
+                let record = match &accepted {
+                    LedgerAcceptResult::Accepted { record }
+                    | LedgerAcceptResult::Duplicate { record } => record,
+                    _ => {
+                        return Err(
+                            "The delegated resume did not obtain an exact turn identity".into()
+                        );
+                    }
+                };
+                let turn_id = record
+                    .turn_id
+                    .as_deref()
+                    .ok_or("The delegated resume has no turn identity")?;
+                before_dispatch(turn_id);
+                run.options.script_control_guard = Some(guard);
+            }
+        }
         let accepted = self
             .schedule_accepted_http_run_locked(accepted, run)
             .await?;
@@ -195,7 +331,9 @@ impl SessionCommands {
             relationships: Default::default(),
             chat: OptionalNullable::ABSENT,
         };
-        Ok(self.apply_post_admission_tags(response, &input).await)
+        Ok(self
+            .apply_post_admission_tags(response, &input, cli_authority)
+            .await)
     }
 
     pub async fn submit_http_run_locked(
@@ -329,10 +467,14 @@ impl SessionCommands {
 
     fn assert_run_selection(
         &self,
-        chat: &ChatRegistryEntry,
         input: &AgentRunCommandRequest,
-        options: &RunAgentTurnOptions,
+        origin: &DirectRunOrigin<'_>,
     ) -> ExecutionOperationResult<()> {
+        let chat = self
+            .support
+            .chats
+            .get_chat(input.chat_id.as_str())
+            .ok_or_else(|| validation(ErrorCode::SESSION_NOT_FOUND, "Session not found", 404))?;
         assert_content(&input.command, input.images.as_deref())?;
         if input
             .expected_agent_ownership_epoch
@@ -356,7 +498,8 @@ impl SessionCommands {
             )
             .into());
         }
-        let selection = options.model_selection(chat);
+        let options = run_options_for_command(input);
+        let selection = options.model_selection(&chat);
         if input.model.as_deref().is_none_or(str::is_empty) && chat.model.is_empty() {
             return Err(validation(
                 ErrorCode::INCOMPLETE_EXECUTION_CONFIG,
@@ -372,18 +515,22 @@ impl SessionCommands {
                 api_provider_id: selection.api_provider_id,
                 model_endpoint_id: selection.model_endpoint_id,
                 ..AttachmentSupportInput::from_chat(
-                    chat,
+                    &chat,
                     input.images.as_deref().unwrap_or_default(),
                 )
             },
         )?;
-        if input.permission_fallback_policy == Some(PermissionFallbackPolicy::RequireExplicitBypass)
+        let requires_explicit_bypass = input.permission_fallback_policy
+            == Some(PermissionFallbackPolicy::RequireExplicitBypass)
             && input.permission_mode.is_none()
             && matches!(
                 chat.permission_mode,
                 PermissionMode::ManualBypass | PermissionMode::BypassPermissions
-            )
-        {
+            );
+        let delegated_busy = requires_explicit_bypass
+            && matches!(origin, DirectRunOrigin::Cli(_))
+            && self.queue.owns_execution(input.chat_id.as_str());
+        if requires_explicit_bypass && !delegated_busy {
             return Err(validation(
                 ErrorCode::EXPLICIT_BYPASS_REQUIRED,
                 format!(
@@ -419,8 +566,17 @@ impl SessionCommands {
             )
             .into());
         }
-        self.assert_execution_modes(chat, input)?;
-        self.assert_execution_effort(chat, options)
+        self.assert_execution_modes(&chat, input)?;
+        if delegated_busy {
+            return Err(DomainError::new(
+                ErrorCode::SESSION_BUSY,
+                "Another chat turn already owns execution",
+                409,
+                true,
+            )
+            .into());
+        }
+        self.assert_execution_effort(&chat, &options)
     }
 
     pub(crate) fn assert_execution_effort(
@@ -491,17 +647,21 @@ impl SessionCommands {
         &self,
         mut response: AgentTurnCommandResponse,
         input: &AgentRunCommandRequest,
+        authority: Option<AssertAuthority>,
     ) -> AgentTurnCommandResponse {
         let Some(tags) = input.tags_to_add.as_ref().filter(|tags| !tags.is_empty()) else {
             return response;
         };
         let outcome = self
             .tags
-            .apply_delta_while_chat_locked(ApplyChatTagDeltaRequest {
-                chat_id: input.chat_id.to_string(),
-                add_tags: Some(tags.clone()),
-                remove_tags: None,
-            })
+            .apply_delta_while_chat_locked_with_authority(
+                ApplyChatTagDeltaRequest {
+                    chat_id: input.chat_id.to_string(),
+                    add_tags: Some(tags.clone()),
+                    remove_tags: None,
+                },
+                authority,
+            )
             .await;
         response.accepted.tag_mutation = Some(match outcome {
             Ok(outcome) => CommandTagMutationOutcome::Applied {

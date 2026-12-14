@@ -83,7 +83,7 @@ export function ticketMutationReceipt(result: TicketWriteResult): TicketMutation
     ...(result.relatedTicket ? { relatedTicket: { id: result.relatedTicket.id, revision: result.relatedTicket.revision } } : {}) };
 }
 
-function parseReceipt(value: unknown): TicketMutationReceipt {
+export function parseTicketMutationReceipt(value: unknown): TicketMutationReceipt {
   const raw = ticketRecord(value, ['storeId', 'ticketId', 'revision', 'status', 'collectionRevision', 'comment', 'relatedTicket']);
   const reference = (value: unknown, kind: 'comment' | 'ticket') => {
     const raw = ticketRecord(value, ['id', 'revision']);
@@ -135,7 +135,7 @@ export function parseTicketCommandResult(value: unknown): GarconTicketResult {
       if (data.items.some((entry) => entry.ticketId !== identity.ticketId)) return ticketInvalid('History result targets another ticket.');
       break;
     default:
-      data = parseReceipt(raw.data);
+      data = parseTicketMutationReceipt(raw.data);
       if (data.ticketId !== identity.ticketId) return ticketInvalid('Mutation result targets another ticket.');
   }
   return { ...identity, status: 'ok', data } as GarconTicketResult;

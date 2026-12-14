@@ -165,6 +165,7 @@ pub struct CommandLedgerRecord {
     pub updated_at: String,
     pub turn_id: Option<String>,
     pub entry_id: Option<String>,
+    pub(crate) reached_scheduled: bool,
     pub(super) details: Vec<CommandLedgerDetail>,
     pub(super) payload_at_end: bool,
 }
@@ -249,7 +250,10 @@ impl CommandLedgerChange {
             Self::ClientRequestId(value) => record.client_request_id = value,
             Self::PayloadHash(value) => record.payload_hash = value,
             Self::Payload(value) => record.payload = value,
-            Self::Status(value) => record.status = value,
+            Self::Status(value) => {
+                record.reached_scheduled |= value == CommandLedgerStatus::Scheduled;
+                record.status = value;
+            }
             Self::AcceptedAt(value) => record.accepted_at = value,
             Self::TurnId(value) => record.turn_id = value,
             Self::EntryId(value) => record.entry_id = value,

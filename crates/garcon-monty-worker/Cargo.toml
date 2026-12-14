@@ -1,0 +1,18 @@
+[package]
+name = "garcon-monty-worker"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+[lints]
+workspace = true
+[dependencies]
+serde_json.workspace = true
+garcon-eval-protocol.workspace = true
+monty.workspace = true
+monty-types.workspace = true
+monty-alloc.workspace = true
+ruff_python_parser.workspace = true
+ruff_python_ast.workspace = true
+garcon-eval-client.workspace = true
+ruff_text_size = "=0.0.21"

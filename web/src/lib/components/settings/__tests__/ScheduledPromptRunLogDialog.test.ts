@@ -35,6 +35,12 @@ function entryTexts(): string[] {
 }
 
 describe('ScheduledPromptRunLogDialog', () => {
+	it('links a workflow receipt to the workflow run rather than a chat', () => {
+		renderLog([entry({ outcome: 'started-workflow', chatId: null, workflowRunId: 'run-synthetic' })]);
+		expect(screen.getByText('Started workflow')).toBeTruthy();
+		expect(screen.getByRole('link', { name: 'Open workflow run' }).getAttribute('href')).toContain('?workflowRun=run-synthetic');
+		expect(screen.queryByRole('button', { name: 'Open chat' })).toBeNull();
+	});
 	it('lists outcomes newest first under the label each run was recorded with', () => {
 		renderLog([
 			entry({ at: new Date(2030, 0, 1, 9, 0, 0, 0).toISOString(), outcome: 'skipped-busy' }),

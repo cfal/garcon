@@ -89,6 +89,20 @@ impl ApiProviderService {
         }
     }
 
+    pub fn endpoint_revision_is_current(
+        &self,
+        executor: &str,
+        provider: &str,
+        endpoint: &str,
+        expected_revision: i64,
+    ) -> bool {
+        !endpoint.is_empty()
+            && self
+                .access
+                .require(executor, provider, Some(endpoint), Some(expected_revision))
+                .is_ok()
+    }
+
     pub async fn assign(
         self: &Rc<Self>,
         executor: String,

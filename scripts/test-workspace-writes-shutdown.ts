@@ -1,8 +1,11 @@
+import { copyFileSync } from 'node:fs';
+
 const directory = process.argv[2];
 if (!directory) throw new Error('Usage: bun scripts/test-workspace-writes-shutdown.ts <cargo profile directory>');
 
 const suffix = process.platform === 'win32' ? '.exe' : '';
 const runtime = (name: string) => `${directory}/${name}${suffix}`;
+copyFileSync(runtime('garcon-monty-worker'), runtime('examples/garcon-monty-worker'));
 const result = Bun.spawnSync([process.execPath, 'test', '--max-concurrency=1',
   'integration-tests/tests/server/workspace-writes-shutdown.test.ts'], {
   env: {

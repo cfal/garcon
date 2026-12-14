@@ -50,6 +50,9 @@ jobs:
       - name: Install pinned scripted CLI fixtures
         run: bun install --cwd integration-tests --frozen-lockfile
 
+      - name: Stage the worker beside Rust test executables
+        run: bun scripts/stage-rust-test-worker.js ci-test
+
       - name: Run Rust unit tests
         shell: bash
         env:

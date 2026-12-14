@@ -5,31 +5,63 @@ import type { TerminalClientSession } from '$lib/terminal/sessions/terminal-regi
 import type { SingletonSurfaceRegistry } from './singleton-surfaces.svelte.js';
 import type { CommitController } from '$lib/git/commit/commit-controller.svelte.js';
 import type { CanvasController } from '$lib/chat-canvas/canvas-controller.svelte.js';
+import type { WorkflowWorkspace } from '$lib/workflows/workflow-workspace.svelte.js';
 import type { BrowserTabRegistry } from '$lib/browser/tabs/browser-tab-registry.svelte.js';
 
 type PlacedTerminalSession = Pick<TerminalClientSession, 'metadata' | 'attachmentState'>;
-export type WorkspaceTerminals = Pick<TerminalRegistry,
-	'create' | 'list' | 'displayName' | 'executorIdFor' | 'requestTermination' |
-	'disposeTerminatedSession' | 'prepareRendererTransfer' | 'executorInventories'
+export type WorkspaceTerminals = Pick<
+	TerminalRegistry,
+	| 'create'
+	| 'list'
+	| 'displayName'
+	| 'executorIdFor'
+	| 'requestTermination'
+	| 'disposeTerminatedSession'
+	| 'prepareRendererTransfer'
+	| 'executorInventories'
 > & {
 	readonly sessions: Readonly<Record<string, PlacedTerminalSession>>;
 	readonly orderedSessions: readonly PlacedTerminalSession[];
-	readonly pendingCreates: Readonly<Record<string, Pick<TerminalRegistry['pendingCreates'][string],
-		'requestedInitialWorkingDirectory' | 'executorId'
-	>>>;
+	readonly pendingCreates: Readonly<
+		Record<
+			string,
+			Pick<
+				TerminalRegistry['pendingCreates'][string],
+				'requestedInitialWorkingDirectory' | 'executorId'
+			>
+		>
+	>;
 };
 
 export type WorkspaceFiles = Pick<FileSessionRegistry, 'destroy' | 'prepareDestructiveViews'> & {
-	get(sessionId: string): (Pick<FileViewSession, 'mutationGuarded'> & {
-		readonly editor: Pick<NonNullable<FileViewSession['editor']>, 'prepareRendererTransfer'> | null;
-	}) | null;
+	get(sessionId: string):
+		| (Pick<FileViewSession, 'mutationGuarded'> & {
+				readonly editor: Pick<
+					NonNullable<FileViewSession['editor']>,
+					'prepareRendererTransfer'
+				> | null;
+		  })
+		| null;
 };
 
-export type WorkspaceSingletons = Pick<SingletonSurfaceRegistry,
+export type WorkspaceSingletons = Pick<
+	SingletonSurfaceRegistry,
 	'tickets' | 'ticketsIfPresent' | 'disposeSurface' | 'setPresentationVisible'
 > & {
-	commitIfPresent(): Pick<CommitController, 'canClose' | 'retainedDraftCount' | 'discardDrafts'> | null;
+	commitIfPresent(): Pick<
+		CommitController,
+		'canClose' | 'retainedDraftCount' | 'discardDrafts'
+	> | null;
 	chatCanvasIfPresent(): Pick<CanvasController, 'prepareClose'> | null;
 };
 
+type TransferableRenderer = { prepareRendererTransfer(): void };
+
+export type WorkspaceWorkflows = Pick<
+	WorkflowWorkspace,
+	'needsCloseConfirmation' | 'disposeSurface'
+> & {
+	draft(draftId: string): { readonly view: TransferableRenderer } | null;
+	run(runId: string): { readonly sourceView: TransferableRenderer | null } | null;
+};
 export type WorkspaceBrowserTabs = Pick<BrowserTabRegistry, 'open' | 'close' | 'release'>;

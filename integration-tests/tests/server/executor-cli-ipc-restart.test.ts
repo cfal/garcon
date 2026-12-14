@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test';
 import { parseTicketWriteResult } from '../../../contract/ticket-records.js';
-import { runCli } from '../../support/cli-fixture.js';
+import { runCli, setExecutorCliPolicy } from '../../support/cli-fixture.js';
 import { backendsForTrace } from '../../support/execution-backend.js';
 import { withIntegrationFixture } from '../../support/integration-fixture.js';
 import { holdOperation, probeBinary } from '../../support/ipc-cli-probe.js';
@@ -18,7 +18,7 @@ for (const executionBackend of backendsForTrace(['remote-controller-dials', 'rem
         await withIntegrationFixture('cli-ipc-replacement', async fixture => {
           const executorId = fixture.client.executorId;
           const controllerPid = fixture.garcon.pid;
-          await fixture.client.patch(`/api/v1/executors/${executorId}`, { allowControllerCli: true });
+          await setExecutorCliPolicy(fixture.client, executorId, { mode: 'full' });
           const probes: RestartProbe[] = [];
           const hold = async (role: Role, operation: Operation) => {
             const held = await holdOperation(fixture, role, operation, project);

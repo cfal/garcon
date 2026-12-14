@@ -10,7 +10,9 @@ use garcon_contract::{
     chat_title_contracts::UpdateChatTitleResponse,
     cli_presentation::{CliCustomStyle, CliPresentation},
     native_session_lookup::NativeSessionLookupResponse,
+    script::ScriptCallResult,
     strict_json,
+    workflow_workspace::WorkflowWorkspaceResult,
 };
 use serde::{Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
@@ -561,6 +563,30 @@ fn search_rejected(case: impl std::fmt::Display, request: &ChatSearchRequest, bo
                 .map_err(|error| CaseError::new("Error", error.to_string()))
         });
     rejected(case, response);
+}
+
+#[test]
+fn extra_search_fields_are_allowed_only_on_cli_responses() {
+    for pointer in ["", "/results/0", "/results/0/snippets/0", "/index", "/page"] {
+        let mut page = search_page();
+        let workspace = |page: &Value| {
+            serde_json::from_value::<WorkflowWorkspaceResult>(
+                json!({"kind": "searchTranscripts", "page": page}),
+            )
+        };
+        let script = |page: &Value| {
+            let mut body = page.clone();
+            body["kind"] = json!("search_transcripts");
+            serde_json::from_value::<ScriptCallResult>(body)
+        };
+        workspace(&page).unwrap();
+        script(&page).unwrap();
+        page.pointer_mut(pointer).unwrap()["extra"] = json!(true);
+        let cli: ChatSearchResponse = decode_response(pointer, &page).unwrap();
+        cli.validate_for(&search_request()).unwrap();
+        assert!(workspace(&page).is_err(), "{pointer}");
+        assert!(script(&page).is_err(), "{pointer}");
+    }
 }
 
 #[test]

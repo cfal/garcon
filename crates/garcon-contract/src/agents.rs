@@ -18,6 +18,15 @@ pub const DIRECT_OPENAI_RESPONSES_COMPATIBLE_AGENT_LABEL: &str = "Direct (Respon
 pub const DIRECT_ANTHROPIC_COMPATIBLE_AGENT_LABEL: &str = "Direct (Anthropic)";
 pub const DEFAULT_AGENT_ID: &str = "claude";
 
+pub fn direct_api_agent_protocol(agent_id: &str) -> Option<ApiProtocol> {
+    match agent_id {
+        DIRECT_OPENAI_CHAT_COMPLETIONS_COMPATIBLE_AGENT_ID
+        | DIRECT_OPENAI_RESPONSES_COMPATIBLE_AGENT_ID => Some(ApiProtocol::OpenAiCompatible),
+        DIRECT_ANTHROPIC_COMPATIBLE_AGENT_ID => Some(ApiProtocol::AnthropicMessages),
+        _ => None,
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(transparent)]
 pub struct AgentId(String);

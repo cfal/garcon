@@ -387,6 +387,7 @@ impl CommandLedger {
                 state.captured_chat_deletion_receipts.shift_remove(&key);
                 record.payload = payload;
                 record.status = CommandLedgerStatus::Accepted;
+                record.reached_scheduled = false;
                 record.accepted_at = now.clone();
                 record.updated_at = now;
                 record.turn_id.clone_from(&input.turn_id);
@@ -436,6 +437,7 @@ impl CommandLedger {
             updated_at: now,
             turn_id: input.turn_id.clone(),
             entry_id: input.entry_id.clone(),
+            reached_scheduled: false,
             details: Vec::new(),
             payload_at_end: false,
         };

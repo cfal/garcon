@@ -25,7 +25,7 @@ describe('executor-owned workspace files', () => {
 		}
 		const remote = {
 			...remoteExecutor,
-			executorServices: { files: true, git: false, gh: false, terminals: false, directoryCreation: true, browser: false },
+			executorServices: { files: true, git: false, gh: false, terminals: false, directoryCreation: true, browser: false, scriptEvaluation: true },
 		};
 		const executors = new ExecutorsStore(async () => [localExecutor, remote]);
 		executors.applySnapshot([localExecutor, remote]);

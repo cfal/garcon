@@ -45,6 +45,7 @@ impl Worker {
                 terminals: true,
                 directory_creation: true,
                 browser: false,
+                script_evaluation: true,
             },
             answer,
         )

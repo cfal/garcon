@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { chmod, copyFile, cp, lstat, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, join, relative, resolve } from 'node:path';
-import { canaryArchive, canaryArchives, canaryChecksums, canaryRoleBinaries, canaryRoleFiles, canaryRoles, checksumName, verifyCanaryAssets } from './canary-assets.js';
+import { canaryArchive, canaryArchives, canaryBinaryChecksum, canaryChecksums, canaryRoleBinaries, canaryRoleFiles, canaryRoles, checksumName, verifyCanaryAssets } from './canary-assets.js';
 import { bundleFiles } from './release-assets.js';
 import { linuxLibcs, sha256File } from './rust-packaging.js';
 import { runSmokeCommand, smokeCanaryRole } from './smoke-canary.js';
@@ -49,13 +49,11 @@ export async function packageCanaryRole({ role, commit, bundle, libc, inputs, ar
     const binary = join(stage, path);
     await copyFile(source, binary);
     await chmod(binary, 0o755);
+    await writeFile(join(stage, canaryBinaryChecksum(path)), `${await sha256File(binary)}  ${path}\n`);
   }
   await copyFile(license, join(stage, 'LICENSE'));
   await writeFile(join(stage, manifestName), `${JSON.stringify(manifest, null, 2)}\n`);
-  if (role === 'executor') {
-    const binary = 'bin/garcon-executor';
-    await writeFile(join(stage, 'garcon-executor.sha256'), `${await sha256File(join(stage, binary))}  ${binary}\n`);
-  } else {
+  if (role === 'controller') {
     await mkdir(join(stage, 'web'));
     await cp(join(bundle, 'web/build'), join(stage, 'web/build'), { recursive: true });
   }

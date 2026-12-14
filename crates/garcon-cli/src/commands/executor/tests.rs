@@ -28,6 +28,7 @@ fn services(available: bool) -> Value {
         "terminals": available,
         "directoryCreation": available,
         "browser": available,
+        "scriptEvaluation": available,
     })
 }
 
@@ -612,7 +613,12 @@ fn assert_invalid_reply(outcome: Run, case: &str) {
 async fn refuses_listings_the_snapshot_rules_refuse_and_prints_the_rest_as_received() {
     let ready = worker("ready");
     let bulk = json!({ "availability": "ready", "lastError": null });
-    let services = json!([true, true, true, true, true, true]);
+    let positional_services = services(true)
+        .as_object()
+        .unwrap()
+        .values()
+        .cloned()
+        .collect::<Vec<_>>();
     for (case, executors) in [
         ("duplicate", json!([local(), local()])),
         ("keyed", json!({ "local": local() })),
@@ -622,7 +628,11 @@ async fn refuses_listings_the_snapshot_rules_refuse_and_prints_the_rest_as_recei
         ),
         (
             "positional services",
-            json!([amended(&ready, "/executorServices", Some(services))]),
+            json!([amended(
+                &ready,
+                "/executorServices",
+                Some(Value::Array(positional_services))
+            )]),
         ),
         (
             "object-form availability",

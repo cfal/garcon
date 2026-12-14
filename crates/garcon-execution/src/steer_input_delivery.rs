@@ -89,6 +89,26 @@ impl SteerInputDelivery {
         Some(captured)
     }
 
+    pub(crate) async fn capture_script_target(
+        &self,
+        chat: &str,
+        run: &str,
+        deadline: f64,
+    ) -> Option<CapturedSteerTarget> {
+        let mut target = self.capture_attempt(chat, Some(deadline))?;
+        if target.turn_id != run {
+            return None;
+        }
+        target.provider_target = self
+            .options
+            .turn_runner
+            .capture_steer_target(chat, Some(deadline))
+            .await
+            .ok()
+            .flatten();
+        Some(target)
+    }
+
     fn capture_attempt(&self, chat_id: &str, deadline: Option<f64>) -> Option<CapturedSteerTarget> {
         let attempt = self.options.ownership.attempt(chat_id)?;
         let identity = attempt.identity();
@@ -143,7 +163,7 @@ impl SteerInputDelivery {
                 .await?;
             if inserted {
                 after_pending_registered(target.turn_id.clone()).await?;
-                self.deliver_to_provider(chat_id, provider_content, &options, target)
+                self.deliver_to_provider(chat_id, provider_content, &options, target, None)
                     .await?;
             }
             Ok(AcceptedSteerOutcome {
@@ -197,6 +217,32 @@ impl SteerInputDelivery {
                 transcript_view_id: transcript_view_id.into(),
             },
             target,
+            None,
+        )
+        .await
+    }
+
+    pub(crate) async fn deliver_script_control(
+        &self,
+        chat_id: &str,
+        content: &str,
+        transcript_view_id: &str,
+        target: &CapturedSteerTarget,
+        guard: &crate::control_state::ScriptControlCheck,
+    ) -> ExecutionOperationResult<()> {
+        guard.check()?;
+        let client_message_id = (self.new_id)();
+        self.deliver_to_provider(
+            chat_id,
+            content,
+            &AgentSteerOptions {
+                question_reply: None,
+                client_request_id: client_message_id.clone(),
+                client_message_id,
+                transcript_view_id: transcript_view_id.into(),
+            },
+            target,
+            Some(guard),
         )
         .await
     }
@@ -207,6 +253,7 @@ impl SteerInputDelivery {
         content: &str,
         options: &AgentSteerOptions,
         target: &CapturedSteerTarget,
+        guard: Option<&crate::control_state::ScriptControlCheck>,
     ) -> ExecutionOperationResult<()> {
         self.assert_target(chat_id, target)?;
         let prepared = Cell::new(false);
@@ -221,6 +268,9 @@ impl SteerInputDelivery {
                 Box::new(|| {
                     Box::pin(async {
                         self.assert_target(chat_id, target)?;
+                        if let Some(guard) = guard {
+                            guard.check()?;
+                        }
                         prepared.set(true);
                         Ok(())
                     })

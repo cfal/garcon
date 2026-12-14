@@ -31,6 +31,19 @@ describe('generation settings contracts', () => {
       expect(commands.schedule).toBe(false);
     }
   });
+  it('reads the script rollout gate only when the controller explicitly enabled it', () => {
+    for (const scriptsEnabled of [false, true, null, 'true', 1]) {
+      const commands = normalizeRemoteFeatureSettings({ agentCommands: { scriptsEnabled } }).agentCommands;
+      expect(commands.scriptsEnabled).toBe(scriptsEnabled === true ? true : undefined);
+    }
+  });
+  it('keeps configured legacy policy visible with Python disabled', () => {
+    for (const scriptPolicyConfigured of [false, true, null, 'true', 1]) {
+      const commands = normalizeRemoteFeatureSettings({ agentCommands: { scriptsEnabled: false, scriptPolicyConfigured } }).agentCommands;
+      expect(commands.scriptPolicyConfigured).toBe(scriptPolicyConfigured === true ? true : undefined);
+      expect(commands.scriptsEnabled).toBeUndefined();
+    }
+  });
   it('normalizes the independent resume gate without changing start or send authority', () => {
     for (const resumeAgent of [false, true, null, 'false', 0]) {
       const commands = normalizeRemoteFeatureSettings({ agentCommands: { resumeAgent, startAgent: false, sendMessage: false } }).agentCommands;

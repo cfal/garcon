@@ -1,6 +1,7 @@
 use garcon_contract::{
     chat_search::{ChatSearchRequest, TranscriptSearchPhase},
     native_session_lookup::NativeSessionLookupRequest,
+    workspace_reads::{CHAT_SEARCH_PAGE_PATH, SearchTranscriptsRequest},
 };
 use http::Method;
 use serde_json::{Value, json};
@@ -204,6 +205,41 @@ async fn reports_an_unconfirmed_rebuild_once_as_an_unknown_outcome() {
         (
             CliErrorPhase::ChatSearch,
             UNKNOWN_OUTCOME.into(),
+            CliExitCode::ConnectionFailure,
+        )
+    );
+    assert_eq!(requests.len(), 1);
+}
+
+#[tokio::test]
+async fn filtered_search_validates_the_page_against_its_index_request() {
+    let mut runtime = FakeRuntime::start().await;
+    let client = runtime.client().await;
+    let request: SearchTranscriptsRequest = serde_json::from_value(json!({
+        "query": "needle", "sort": "activity", "limit": 20, "offset": 0, "snippetLimit": 3
+    }))
+    .unwrap();
+    let mut reply = json!({"search": search_page(), "candidateChatCount": 1, "metadata": []});
+    let (result, requests) = runtime
+        .serve(
+            [Reply::ok(reply.clone())],
+            client.search_transcripts(&request, None),
+        )
+        .await;
+    assert_eq!(result.unwrap().candidate_chat_count, 1);
+    assert_eq!(requests[0].path(), CHAT_SEARCH_PAGE_PATH);
+    reply["search"]["query"] = json!("other");
+    let (result, requests) = runtime
+        .serve(
+            [Reply::ok(reply)],
+            client.search_transcripts(&request, None),
+        )
+        .await;
+    assert_eq!(
+        failure(result),
+        (
+            CliErrorPhase::ChatSearch,
+            "server returned an invalid filtered search page".into(),
             CliExitCode::ConnectionFailure,
         )
     );

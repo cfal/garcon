@@ -1,0 +1,309 @@
+use garcon_contract::{
+    error_codes::ErrorCode,
+    js_safe_u64::JsSafeU64,
+    workflows::{
+        WorkflowAction, WorkflowActionKind, WorkflowBudgetUsage, WorkflowDefinition,
+        WorkflowObservationKind, WorkflowOperationKind, WorkflowOperationStatus,
+        WorkflowPendingFixture, WorkflowPublishedIdentity, WorkflowRun, WorkflowRunAdditions,
+        WorkflowRunDetail, WorkflowRunOutstanding, WorkflowRunStatus, WorkflowTraceAttempt,
+        WorkflowTraceOperation,
+    },
+};
+use garcon_interface::domain_error::DomainError;
+use garcon_stores::workflows::{
+    identity::checkpoint_source,
+    records::{
+        AttemptRecord, AttemptStatus, BudgetUsage, Cursor, DefinitionSummary, JournalEvent,
+        JournalEventKind, LinkedOperation, OperationRecord, PendingDecision, PublishedRevision,
+        RunOutstanding, RunPageRecord, RunStatus, RunSummary, RunTerminal,
+    },
+};
+use serde_json::{Map, Value, json};
+
+const MAX_CURSOR_DIGITS: usize = 16;
+
+pub(crate) fn encode_cursor(cursor: Cursor) -> String {
+    cursor.to_string()
+}
+
+pub(crate) fn decode_cursor(text: &str) -> Result<Cursor, DomainError> {
+    let canonical = !text.is_empty()
+        && text.len() <= MAX_CURSOR_DIGITS
+        && !text.starts_with('0')
+        && text.bytes().all(|byte| byte.is_ascii_digit());
+    canonical
+        .then(|| text.parse::<u64>().ok())
+        .flatten()
+        .filter(|cursor| *cursor <= JsSafeU64::MAX.get())
+        .ok_or_else(|| {
+            DomainError::new(
+                ErrorCode::WORKFLOW_VALIDATION_FAILED,
+                "The page cursor is not valid.",
+                400,
+                false,
+            )
+        })
+}
+
+pub(crate) fn definition_view(revision: &PublishedRevision) -> WorkflowDefinition {
+    WorkflowDefinition {
+        definition_id: revision.definition_id.clone(),
+        name: revision.name.clone(),
+        revision: revision.revision,
+        bundle_digest: revision.bundle_digest.clone(),
+    }
+}
+
+pub(crate) fn definition_summary_view(summary: &DefinitionSummary) -> WorkflowDefinition {
+    WorkflowDefinition {
+        definition_id: summary.id.clone(),
+        name: summary.name.clone(),
+        revision: summary.head_revision,
+        bundle_digest: summary.bundle_digest.clone(),
+    }
+}
+
+pub(crate) fn run_view(summary: &RunSummary) -> WorkflowRun {
+    WorkflowRun {
+        run_id: summary.id.clone(),
+        origin: summary.origin.clone(),
+        published: summary.definition_id.clone().zip(summary.revision).map(
+            |(definition_id, revision)| WorkflowPublishedIdentity {
+                definition_id,
+                revision,
+            },
+        ),
+        name: summary.name.clone(),
+        status: run_status(summary),
+        archived: summary.archived_at.is_some(),
+        bundle_digest: summary.bundle_digest.clone(),
+        journal_version: JsSafeU64::saturating_from_u64(summary.journal_version),
+        is_draft_test: summary.definition_id.is_none(),
+        created_at: summary.created_at.clone(),
+        updated_at: summary.updated_at.clone(),
+    }
+}
+
+pub(crate) fn outstanding_view(outstanding: &RunOutstanding) -> WorkflowRunOutstanding {
+    WorkflowRunOutstanding {
+        claimed_attempts: outstanding.claimed_attempts,
+        unknown_attempts: outstanding.unknown_attempts,
+        can_archive: outstanding.can_archive,
+        can_abandon: outstanding.can_abandon,
+    }
+}
+
+pub(crate) fn budget_view(usage: &BudgetUsage) -> WorkflowBudgetUsage {
+    WorkflowBudgetUsage {
+        launches_used: usage.launches_used,
+        max_launches: usage.launch_limit,
+    }
+}
+
+pub(crate) fn run_page_view(page: RunPageRecord) -> WorkflowRunDetail {
+    let RunPageRecord {
+        detail,
+        mut operations,
+        pending_decisions: decisions,
+        pending_truncated,
+        next_cursor,
+    } = page;
+    let summary = &detail.summary;
+    let admitting = summary.status == RunStatus::Active && summary.archived_at.is_none();
+    let (pending, additions) = if admitting {
+        let actions = detail.snapshot.program.actions;
+        let pending = pending_decisions(decisions, &actions);
+        (pending, Some(run_additions(actions, &mut operations)))
+    } else {
+        (Vec::new(), None)
+    };
+    let (diagnostic, result) = match detail.terminal {
+        Some(RunTerminal::Blocked { diagnostic } | RunTerminal::Failed { diagnostic }) => {
+            (Some(diagnostic), None)
+        }
+        Some(RunTerminal::Completed { result }) => (None, Some(result)),
+        None => (None, None),
+    };
+    WorkflowRunDetail {
+        run: run_view(summary),
+        budget: budget_view(&summary.budget),
+        outstanding: outstanding_view(&detail.outstanding),
+        diagnostic,
+        inputs: detail.snapshot.inputs,
+        trace: operations.into_iter().map(trace_operation).collect(),
+        pending,
+        pending_truncated: admitting && pending_truncated,
+        additions,
+        next_cursor: next_cursor.map(encode_cursor),
+        result,
+    }
+}
+
+fn run_additions(
+    actions: Vec<WorkflowAction>,
+    operations: &mut [LinkedOperation],
+) -> WorkflowRunAdditions {
+    WorkflowRunAdditions {
+        action_ids: actions
+            .into_iter()
+            .filter(|action| {
+                matches!(
+                    action.kind,
+                    WorkflowActionKind::Agent | WorkflowActionKind::Shell
+                )
+            })
+            .map(|action| action.id)
+            .collect(),
+        open_signals: operations
+            .iter_mut()
+            .filter(|linked| !linked.open_signals.is_empty())
+            .map(|linked| {
+                (
+                    linked.record.id.clone(),
+                    std::mem::take(&mut linked.open_signals),
+                )
+            })
+            .collect(),
+    }
+}
+
+fn run_status(summary: &RunSummary) -> WorkflowRunStatus {
+    let attention = &summary.attention;
+    match summary.status {
+        RunStatus::Completed => WorkflowRunStatus::Completed,
+        RunStatus::Failed => WorkflowRunStatus::Failed,
+        RunStatus::Stopped => WorkflowRunStatus::Stopped,
+        RunStatus::Abandoned => WorkflowRunStatus::Abandoned,
+        RunStatus::Blocked => WorkflowRunStatus::NeedsAttention,
+        RunStatus::Active
+            if attention.unknown > 0 || attention.failed > 0 || attention.budget_limited > 0 =>
+        {
+            WorkflowRunStatus::NeedsAttention
+        }
+        RunStatus::Active if attention.awaiting_decision > 0 && attention.running == 0 => {
+            WorkflowRunStatus::AwaitingDecision
+        }
+        RunStatus::Active => WorkflowRunStatus::Running,
+    }
+}
+
+fn trace_operation(linked: LinkedOperation) -> WorkflowTraceOperation {
+    let LinkedOperation {
+        record: operation,
+        mut attempts,
+        result: evidence,
+        ..
+    } = linked;
+    attempts.sort_by_key(|attempt| attempt.number);
+    let result = operation_result(&operation, &attempts, evidence);
+    WorkflowTraceOperation {
+        id: operation.id,
+        kind: operation.kind,
+        branch_path: operation.branch_path,
+        action_id: operation.action_id,
+        occurrence: operation.occurrence,
+        status: operation.status,
+        data: operation.data,
+        result,
+        attempts: attempts
+            .into_iter()
+            .map(|attempt| WorkflowTraceAttempt {
+                number: attempt.number,
+                status: attempt_status(attempt.status),
+                outstanding_unknown: Some(
+                    attempt.status == AttemptStatus::Unknown && attempt.late_outcome.is_none(),
+                ),
+                chat_id: attempt
+                    .reservation
+                    .filter(|_| attempt.chat_confirmed)
+                    .and_then(|reservation| reservation.chat_id),
+                reason: attempt.reason,
+            })
+            .collect(),
+        causes: operation.causes,
+        fork_from: operation
+            .fork_source
+            .as_deref()
+            .and_then(checkpoint_source)
+            .map(|(source, _)| source.to_owned()),
+        source: operation.source,
+    }
+}
+
+fn operation_result(
+    operation: &OperationRecord,
+    attempts: &[AttemptRecord],
+    evidence: Option<JournalEvent>,
+) -> Option<Value> {
+    match operation.status {
+        WorkflowOperationStatus::Completed => match evidence
+            .filter(|event| Some(event.sequence) == operation.result_sequence)?
+            .event
+        {
+            JournalEventKind::Succeeded {
+                operation_id,
+                result,
+                ..
+            } if operation_id == operation.id => Some(result),
+            JournalEventKind::TimerFired {
+                operation_id,
+                due_at_ms,
+            } if operation_id == operation.id => Some(json!({ "dueAtMs": due_at_ms })),
+            JournalEventKind::Decided {
+                operation_id,
+                choice_id,
+                fields,
+                ..
+            } if operation_id == operation.id => {
+                let mut answer = Map::new();
+                answer.insert("choice".to_owned(), Value::String(choice_id));
+                answer.extend(fields);
+                Some(Value::Object(answer))
+            }
+            _ => None,
+        },
+        WorkflowOperationStatus::Failed | WorkflowOperationStatus::Unknown => attempts
+            .last()
+            .and_then(|attempt| attempt.reason.as_ref())
+            .map(|message| json!({ "message": message })),
+        WorkflowOperationStatus::Pending
+        | WorkflowOperationStatus::Running
+        | WorkflowOperationStatus::Stopped
+        | WorkflowOperationStatus::BudgetLimited => None,
+    }
+}
+
+fn attempt_status(status: AttemptStatus) -> WorkflowOperationStatus {
+    match status {
+        AttemptStatus::Claimed => WorkflowOperationStatus::Running,
+        AttemptStatus::Succeeded => WorkflowOperationStatus::Completed,
+        AttemptStatus::Failed => WorkflowOperationStatus::Failed,
+        AttemptStatus::Unknown => WorkflowOperationStatus::Unknown,
+    }
+}
+
+fn pending_decisions(
+    pending: Vec<PendingDecision>,
+    actions: &[WorkflowAction],
+) -> Vec<WorkflowPendingFixture> {
+    pending
+        .into_iter()
+        .filter_map(|decision| {
+            let action = actions.iter().find(|action| {
+                action.id == decision.action_id && action.kind == WorkflowActionKind::UserDecision
+            })?;
+            Some(WorkflowPendingFixture {
+                operation_id: decision.operation_id,
+                branch_path: decision.branch_path,
+                action_id: decision.action_id,
+                occurrence: decision.occurrence,
+                kind: WorkflowOperationKind::UserDecision,
+                choices: action.choices.clone(),
+                accepts: vec![WorkflowObservationKind::Decision],
+            })
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod tests;

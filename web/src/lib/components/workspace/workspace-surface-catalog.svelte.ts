@@ -1,6 +1,7 @@
 import {
 	getChatSessions,
 	getFileSessions,
+	getWorkflowWorkspace,
 	getBrowserTabs,
 	getModelCatalog,
 	getTerminalRegistry,
@@ -18,6 +19,7 @@ export function createWorkspaceSurfaceCatalog(
 	const workspace = getWorkspaceCoordinator();
 	const terminals = getTerminalRegistry();
 	const fileSessions = getFileSessions();
+	const workflows = getWorkflowWorkspace();
 	const browserTabs = getBrowserTabs();
 
 	const singletonLabels = $derived({
@@ -32,6 +34,7 @@ export function createWorkspaceSurfaceCatalog(
 		'chat-board': m.workspace_surface_chat_board(),
 		tickets: m.tickets_title(),
 		usage: m.workspace_surface_usage(),
+		workflows: m.workflow_sidebar_title(),
 	});
 
 	function label(surfaceId: string): string {
@@ -57,6 +60,15 @@ export function createWorkspaceSurfaceCatalog(
 			return tab ? browserTabLabel(tab) : m.workspace_surface_browser();
 		}
 		if (surface.type === 'terminal-launcher') return m.workspace_surface_terminal();
+		if (surface.type === 'workflow-editor') {
+			const draft = workflows.draft(surface.draftId);
+			const name = draft?.displayName || m.workflow_untitled();
+			return draft?.dirty ? `${name} *` : name;
+		}
+		if (surface.type === 'workflow-run') {
+			const run = workflows.run(surface.runId)?.run;
+			return run ? m.workflow_run_tab({ name: run.name }) : m.workflow_run_surface();
+		}
 		return singletonLabels[surface.kind];
 	}
 
