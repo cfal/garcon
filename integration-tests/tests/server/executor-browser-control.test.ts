@@ -28,7 +28,8 @@ test.skipIf(!browserExecutablePath)(`disconnecting HTTP Take while agent work is
           const request = new XMLHttpRequest();
           request.open('GET', '/hold', false);
           request.send();
-        };</script>`, { headers: { 'content-type': 'text/html' } });
+        };
+        document.title = 'Ready';</script>`, { headers: { 'content-type': 'text/html' } });
     },
   });
   try {
@@ -36,6 +37,9 @@ test.skipIf(!browserExecutablePath)(`disconnecting HTTP Take while agent work is
       const executorId = client.executorId;
       const opened = await client.post<BrowserTabResponse>('/api/v1/browser/tabs', { executorId, url: server.url.href });
       const target = { executorId, runtimeId: opened.runtimeId, tabId: opened.tab.tabId };
+      await client.waitForEvent(browserEvent('browser-tab-updated', message =>
+        message.executorId === target.executorId && message.runtimeId === target.runtimeId &&
+        message.tab.tabId === target.tabId && message.tab.title === 'Ready'), 'fruit selector ready');
       await client.post(control, { ...target, action: 'release' });
       const snapshot = () => client.post<{ result: { text: string } }>(automate, { ...target, action: 'snapshot' });
       const ref = (await snapshot()).result.text.split('\n').find(line => line.includes('"Fruit"'))?.match(/\[ref=(e\d+)\]/)?.[1];
