@@ -726,25 +726,11 @@ describe('SidebarVirtualSortableChatList', () => {
 		expect(screen.getByText('Chat 0').closest('button')?.hasAttribute('draggable')).toBe(false);
 	});
 
-	it.each([
-		['manual', true],
-		['recent', false],
-	] as const)('shows preset reordering in %s mode: %s', async (sortMode, isVisible) => {
-		render(SidebarVirtualSortableChatListHost, {
-			rows: makeRows(1),
-			displayOptions: {
-				groupingFields: [],
-				nestDelegatedChats: false,
-				groupNestedProjectPaths: false,
-				chatItemLayout: 'detailed',
-				sortMode,
-			},
-			onSortChatOrder: vi.fn(),
-		});
-
+	it('keeps global reordering out of manual chat actions', async () => {
+		render(SidebarVirtualSortableChatListHost, { rows: makeRows(1), rowHeight });
 		await fireEvent.click(screen.getByRole('button', { name: 'Chat actions' }));
-
-		expect(Boolean(screen.queryByRole('menuitem', { name: 'Reorder all chats' }))).toBe(isVisible);
+		expect(await screen.findByRole('menuitem', { name: 'Pin' })).toBeTruthy();
+		expect(screen.queryByRole('menuitem', { name: 'Reorder chats' })).toBeNull();
 	});
 
 	it('renders mixed project header rows inside the virtual list', () => {

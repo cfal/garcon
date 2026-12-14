@@ -26,10 +26,7 @@
 	import { addTagToQuery } from '$shared/chat-filter-query';
 	import type { SidebarChatListProjection } from '../../sidebar/display/sidebar-row-model';
 	import { sidebarDisplayOptions } from '$lib/sidebar/display/sidebar-display-options';
-	import {
-		sidebarCollapsesDelegatedChatsByDefault,
-		type IdleDelegateVisibility,
-	} from '$lib/sidebar/display/sidebar-idle-delegated-chats';
+	import { sidebarCollapsesDelegatedChatsByDefault } from '$lib/sidebar/display/sidebar-idle-delegated-chats';
 	import type { SidebarSortMode } from '$lib/stores/local-settings.svelte';
 	import * as Dialog from '$lib/components/ui/dialog';
 	import { Button } from '$lib/components/ui/button';
@@ -170,17 +167,13 @@
 			pinnedInsertPosition: remoteSettings.snapshot?.ui?.pinnedInsertPosition ?? 'top',
 		}),
 	);
-	const idleDelegateMenu = $derived.by(() => {
-		if (!displayOptions.nestDelegatedChats) return undefined;
-		return {
-			hideIdle: displayOptions.hideIdleDelegatedChats,
-			visibility: displayOptions.idleDelegateVisibility,
-			onHideIdleChange: (hidden: boolean) =>
-				localSettings.set('sidebarHideIdleDelegatedChats', hidden),
-			onVisibilityChange: (mode: IdleDelegateVisibility) =>
-				localSettings.set('sidebarIdleDelegateVisibility', mode),
-		};
-	});
+	const canApplySortPreset = $derived(
+		displayOptions.sortMode === 'manual' &&
+			!reorder.busy &&
+			!isLoading &&
+			!selection.isActive &&
+			chats.length > 0,
+	);
 	let collapseDelegatedChatsByDefault = $derived(
 		sidebarCollapsesDelegatedChatsByDefault({
 			...displayOptions,
@@ -220,7 +213,7 @@
 		onNewProjectChat(project);
 	}
 
-	async function handleSortChatOrder(sortKey: ChatOrderSortKey): Promise<void> {
+	async function handleApplySortPreset(sortKey: ChatOrderSortKey): Promise<void> {
 		if (await reorder.sort(sortKey)) {
 			notifications.info(m.notifications_reorder_chats_applied());
 			appShell.requestSidebarRecenterToSelected();
@@ -423,7 +416,7 @@
 				void handleMarkAllRead();
 			}}
 			onSetSortMode={handleSetSortMode}
-			{idleDelegateMenu}
+			onApplySortPreset={canApplySortPreset ? handleApplySortPreset : undefined}
 			onApplySidebarMenuSearch={handleApplySidebarMenuSearch}
 			onApplyPillSearch={handleApplySidebarPillSearch}
 			onClearActiveQuery={handleClearActiveQuery}
@@ -467,7 +460,6 @@
 			onNewProjectChat={handleNewProjectChat}
 			actions={rowActions}
 			{newWindowEdges}
-			onSortChatOrder={handleSortChatOrder}
 		/>
 	</div>
 

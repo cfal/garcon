@@ -26,7 +26,6 @@
 	import type { WorkspaceWindowEdge } from '$lib/workspace/surface-types.js';
 	import type { WorkspaceSplitAdmissions } from '$lib/workspace/window-geometry-policy.js';
 	import { WORKSPACE_DRAG_MIME } from '$lib/workspace/window-dnd.svelte.js';
-	import type { ChatOrderSortKey } from '$shared/chat-order-sort';
 	import { chatActivityTimeMs } from '$shared/chat-order-sort';
 
 	interface SidebarChatItemProps {
@@ -67,7 +66,6 @@
 		moveBoundaryLabels?: { first: string; last: string };
 		onMoveToTop?: () => void;
 		onMoveToBottom?: () => void;
-		onSortChatOrder?: (sortKey: ChatOrderSortKey) => void;
 		onOpenInNewWindow?: (chatId: string, edge?: WorkspaceWindowEdge) => void;
 		newWindowEdges: WorkspaceSplitAdmissions;
 	}
@@ -110,7 +108,6 @@
 		moveBoundaryLabels,
 		onMoveToTop,
 		onMoveToBottom,
-		onSortChatOrder,
 		onOpenInNewWindow,
 		newWindowEdges,
 	}: SidebarChatItemProps = $props();
@@ -459,7 +456,6 @@
 							{moveBoundaryLabels}
 							{onMoveToTop}
 							{onMoveToBottom}
-							{onSortChatOrder}
 							{onOpenInNewWindow}
 							{newWindowEdges}
 							{hasChatPlacement}

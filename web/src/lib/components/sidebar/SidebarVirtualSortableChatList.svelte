@@ -46,7 +46,6 @@
 		type SidebarPointDropContext,
 	} from './sidebar-drop-targets';
 	import type { PersistedChatOrderGroup } from '$shared/chat-order-contracts';
-	import type { ChatOrderSortKey } from '$shared/chat-order-sort';
 	import type { WorkspaceSplitAdmissions } from '$lib/workspace/window-geometry-policy.js';
 	import { SidebarVirtualChatListController } from './SidebarVirtualChatListController.js';
 	import { SidebarWorkspaceChatDragBridge } from './sidebar-workspace-chat-drag-bridge.js';
@@ -72,7 +71,6 @@
 		overscan?: number;
 		reorder: SidebarOrderController;
 		onPersistReorder: (request: SidebarChatReorderRequest) => void;
-		onSortChatOrder: (sortKey: ChatOrderSortKey) => void;
 		newWindowEdges: WorkspaceSplitAdmissions;
 		onToggleProjectCollapsed?: (projectKey: string) => void;
 		onNewProjectChat?: (project: NewChatProjectTarget) => void;
@@ -94,7 +92,6 @@
 		overscan = DEFAULT_CHAT_ROW_OVERSCAN,
 		reorder,
 		onPersistReorder,
-		onSortChatOrder,
 		newWindowEdges,
 		onToggleProjectCollapsed,
 		onNewProjectChat,
@@ -640,9 +637,6 @@
 						onMoveToBoundary={moveToBoundary}
 						onMoveAdjacent={moveAdjacent}
 						moveBoundaryLabels={row.tree ? delegatedMoveBoundaryLabels : moveBoundaryLabels}
-						onSortChatOrder={displayOptions.sortMode === 'manual' && !reorder.busy
-							? onSortChatOrder
-							: undefined}
 					/>
 				{/if}
 				{#if row.tree && displayOptions.chatItemLayout === 'single-line'}

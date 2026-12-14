@@ -17,7 +17,6 @@
 		RelativeChatOrderPlacement,
 	} from '$shared/chat-order-contracts';
 	import type { ChatSessionRecord } from '$lib/chat/sessions/chat-session-types';
-	import type { ChatOrderSortKey } from '$shared/chat-order-sort';
 	import { workspaceSplitAdmissions } from '$lib/workspace/__tests__/workspace-geometry-test-fixtures.js';
 
 	interface SidebarChatListHostProps {
@@ -38,7 +37,6 @@
 			onSuccess?: () => void,
 			onFailure?: () => void,
 		) => void;
-		onSortChatOrder?: (sortKey: ChatOrderSortKey) => void;
 	}
 
 	let {
@@ -53,7 +51,6 @@
 		collapsedProjectKeys = new Set<string>(),
 		onToggleProjectCollapsed,
 		onQuickMove = () => {},
-		onSortChatOrder = () => {},
 	}: SidebarChatListHostProps = $props();
 	const executorStore = untrack(() => setExecutorsTestContext(executors ?? [localExecutor]));
 
@@ -138,10 +135,7 @@
 				);
 			}),
 		refresh: async () => true,
-		sort: async (key) => {
-			onSortChatOrder(key);
-			return { changed: false };
-		},
+		sort: async () => ({ changed: false }),
 		onError: () => {},
 	});
 </script>
@@ -174,7 +168,6 @@
 			onShareChat: () => {},
 		}}
 		{reorder}
-		{onSortChatOrder}
 		newWindowEdges={workspaceSplitAdmissions()}
 	/>
 </div>

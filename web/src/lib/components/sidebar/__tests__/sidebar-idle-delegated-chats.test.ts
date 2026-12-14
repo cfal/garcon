@@ -11,18 +11,27 @@ afterEach(() => {
 });
 
 const working = { isProcessing: true, processingPhase: 'running' } as const;
-const menuLabel = 'Hide idle delegated chats';
+const hideIdleLabel = 'Hide idle delegated chats';
 
 function row(container: HTMLElement, id: string): HTMLElement | null {
 	return container.querySelector<HTMLElement>(`[data-sidebar-virtual-row="${id}"]`);
 }
 
-async function openMoreActions(): Promise<void> {
-	await fireEvent.click(screen.getAllByRole('button', { name: 'More actions' })[0]);
-	await waitFor(() => expect(screen.getByRole('menu')).toBeTruthy());
+async function openDisplay(): Promise<void> {
+	await fireEvent.click(screen.getByRole('button', { name: 'More actions' }));
+	const menu = within(await screen.findByRole('menu'));
+	expect(menu.queryByRole('menuitemcheckbox', { name: hideIdleLabel })).toBeNull();
+	expect(menu.queryByRole('menuitemradio', { name: 'Unread with errors' })).toBeNull();
+	await fireEvent.click(menu.getByRole('menuitem', { name: 'Configure sidebar' }));
+	await screen.findByRole('dialog');
 }
 
-it('hides idle delegates but keeps idle top-level chats, toggled from the menu', async () => {
+async function applyDisplay(): Promise<void> {
+	await fireEvent.click(screen.getByRole('button', { name: 'Apply' }));
+	await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+}
+
+it('hides idle delegates but keeps idle top-level chats, toggled from Sidebar display', async () => {
 	const { container } = render(SidebarHost, {
 		chats: [
 			chat('parent'),
@@ -40,22 +49,23 @@ it('hides idle delegates but keeps idle top-level chats, toggled from the menu',
 	expect(row(container, 'solo')).toBeTruthy();
 	expect(row(container, 'working')).toBeTruthy();
 	expect(row(container, 'idle')).toBeNull();
-	await openMoreActions();
-	const toggle = screen.getByRole('menuitemcheckbox', { name: menuLabel });
-	expect(toggle.getAttribute('aria-checked')).toBe('true');
+	await openDisplay();
+	const toggle = screen.getByRole('checkbox', { name: hideIdleLabel });
+	expect(toggle).toHaveProperty('checked', true);
 	await fireEvent.click(toggle);
+	await applyDisplay();
 	await waitFor(() => expect(row(container, 'idle')).toBeTruthy());
-	await openMoreActions();
-	const unread = screen.getByRole('menuitemradio', { name: 'Unread' });
-	expect(unread.getAttribute('aria-disabled')).toBe('true');
-	expect(unread.getAttribute('aria-checked')).toBe('true');
-	await fireEvent.click(screen.getByRole('menuitemradio', { name: 'Never' }));
-	await fireEvent.click(screen.getByRole('menuitemcheckbox', { name: menuLabel }));
+	await openDisplay();
+	const unread = screen.getByRole('radio', { name: 'Unread' });
+	expect(unread).toHaveProperty('disabled', true);
+	expect(unread).toHaveProperty('checked', true);
+	await fireEvent.click(screen.getByRole('checkbox', { name: hideIdleLabel }));
+	await applyDisplay();
 	await waitFor(() => expect(row(container, 'idle')).toBeNull());
 	expect(row(container, 'finished')).toBeTruthy();
 });
 
-it('changes which unread delegates are listed from More actions', async () => {
+it('changes which unread delegates are listed from Sidebar display', async () => {
 	const { container } = render(SidebarHost, {
 		chats: [
 			chat('parent'),
@@ -69,15 +79,15 @@ it('changes which unread delegates are listed from More actions', async () => {
 	});
 	expect(row(container, 'failed')?.querySelector('[data-status="error"]')).toBeTruthy();
 	expect(row(container, 'finished')).toBeNull();
-	await openMoreActions();
-	await fireEvent.click(screen.getByRole('menuitemradio', { name: 'Unread' }));
+	await openDisplay();
+	await fireEvent.click(screen.getByRole('radio', { name: 'Unread' }));
+	await applyDisplay();
 	await waitFor(() => expect(row(container, 'finished')).toBeTruthy());
 	expect(row(container, 'failed')).toBeTruthy();
-	await openMoreActions();
-	expect(screen.getByRole('menuitemradio', { name: 'Unread' }).getAttribute('aria-checked')).toBe(
-		'true',
-	);
-	await fireEvent.click(screen.getByRole('menuitemradio', { name: 'Never' }));
+	await openDisplay();
+	expect(screen.getByRole('radio', { name: 'Unread' })).toHaveProperty('checked', true);
+	await fireEvent.click(screen.getByRole('radio', { name: 'Never' }));
+	await applyDisplay();
 	await waitFor(() => expect(row(container, 'failed')).toBeNull());
 	expect(row(container, 'finished')).toBeNull();
 	expect(row(container, 'working')).toBeTruthy();
@@ -86,16 +96,15 @@ it('changes which unread delegates are listed from More actions', async () => {
 	).toContain('2 unread');
 });
 
-it('omits the menu toggle without the nested layout', async () => {
+it('disables the display toggle without the nested layout', async () => {
 	const { container } = render(SidebarHost, {
 		chats: [chat('parent'), delegated('idle', 'parent')],
 		sidebarHideIdleDelegatedChats: true,
 		autoLoadSavedSearches: false,
 	});
 	expect(row(container, 'idle')).toBeTruthy();
-	await openMoreActions();
-	expect(screen.queryByRole('menuitemcheckbox', { name: menuLabel })).toBeNull();
-	expect(screen.queryByRole('menuitemradio', { name: 'Unread with errors' })).toBeNull();
+	await openDisplay();
+	expect(screen.getByRole('checkbox', { name: hideIdleLabel })).toHaveProperty('disabled', true);
 });
 
 it('disables the branch toggle when every delegated chat is hidden', async () => {

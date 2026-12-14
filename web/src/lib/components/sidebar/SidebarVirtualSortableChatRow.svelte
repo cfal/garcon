@@ -23,7 +23,6 @@
 	} from '../../sidebar/display/sidebar-virtual-chat-list';
 	import type { SidebarDisplayOptions } from '../../sidebar/display/sidebar-display-options';
 	import type { WorkspaceSplitAdmissions } from '$lib/workspace/window-geometry-policy.js';
-	import type { ChatOrderSortKey } from '$shared/chat-order-sort';
 
 	interface SidebarVirtualSortableChatRowProps {
 		actions: SidebarRowActions;
@@ -45,7 +44,6 @@
 		onMoveAdjacent: (row: SidebarVirtualChatRow, offset: -1 | 1) => void;
 		moveBoundaryLabels?: { first: string; last: string };
 		onMoveToBoundary: (row: SidebarVirtualChatRow, boundary: 'start' | 'end') => void;
-		onSortChatOrder?: (sortKey: ChatOrderSortKey) => void;
 		newWindowEdges: WorkspaceSplitAdmissions;
 	}
 
@@ -69,7 +67,6 @@
 		onMoveAdjacent,
 		moveBoundaryLabels,
 		onMoveToBoundary,
-		onSortChatOrder,
 		newWindowEdges,
 	}: SidebarVirtualSortableChatRowProps = $props();
 
@@ -209,7 +206,6 @@
 					{moveBoundaryLabels}
 					onMoveToTop={canMoveEarlier ? moveToTop : undefined}
 					onMoveToBottom={canMoveLater ? moveToBottom : undefined}
-					{onSortChatOrder}
 					{newWindowEdges}
 				/>
 				{#snippet failed()}

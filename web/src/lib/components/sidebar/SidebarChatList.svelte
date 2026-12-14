@@ -13,7 +13,6 @@
 	} from '../../sidebar/display/sidebar-display-options';
 	import type { SidebarChatListProjection } from '../../sidebar/display/sidebar-row-model';
 	import type { WorkspaceSplitAdmissions } from '$lib/workspace/window-geometry-policy.js';
-	import type { ChatOrderSortKey } from '$shared/chat-order-sort';
 
 	interface SidebarChatListProps {
 		actions: SidebarRowActions;
@@ -33,7 +32,6 @@
 		onToggleProjectCollapsed?: (projectKey: string) => void;
 		onNewProjectChat?: (project: NewChatProjectTarget) => void;
 		newWindowEdges: WorkspaceSplitAdmissions;
-		onSortChatOrder: (sortKey: ChatOrderSortKey) => void;
 	}
 
 	let {
@@ -54,7 +52,6 @@
 		onToggleProjectCollapsed,
 		onNewProjectChat,
 		newWindowEdges,
-		onSortChatOrder,
 	}: SidebarChatListProps = $props();
 	let isFiltered = $derived(searchFilter.trim().length > 0);
 	let showChats = $derived(!isLoading && projection.rowModel.matchingChatIds.length > 0);
@@ -123,6 +120,5 @@
 		onPersistReorder={(request) => reorder.submit(request)}
 		{actions}
 		{newWindowEdges}
-		{onSortChatOrder}
 	/>
 {/if}

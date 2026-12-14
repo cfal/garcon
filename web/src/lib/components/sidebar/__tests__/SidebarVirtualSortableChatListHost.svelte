@@ -19,7 +19,6 @@
 		workspaceSplitAdmissions,
 	} from '$lib/workspace/__tests__/workspace-geometry-test-fixtures.js';
 	import { createWorkspaceLayoutStore } from '$lib/workspace/workspace-layout.svelte.js';
-	import type { ChatOrderSortKey } from '$shared/chat-order-sort';
 	import type { ExecutorSnapshot } from '$shared/executors';
 
 	interface SidebarVirtualSortableChatListHostProps {
@@ -41,7 +40,6 @@
 		onWorkspaceDragEnd?: (chatId: string) => void;
 		onRegisterWindowDnd?: (windowDnd: WorkspaceWindowDndController) => void;
 		onToggleProjectCollapsed?: (projectKey: string) => void;
-		onSortChatOrder?: (sortKey: ChatOrderSortKey) => void;
 		onEnterMultiSelect?: (chatId: string) => void;
 		onChatSelect?: (chatId: string) => void;
 	}
@@ -65,7 +63,6 @@
 		onWorkspaceDragEnd,
 		onRegisterWindowDnd,
 		onToggleProjectCollapsed,
-		onSortChatOrder = () => {},
 		onEnterMultiSelect,
 		onChatSelect = () => {},
 	}: SidebarVirtualSortableChatListHostProps = $props();
@@ -154,7 +151,6 @@
 		{rowHeight}
 		{reorder}
 		{onPersistReorder}
-		{onSortChatOrder}
 		{onToggleProjectCollapsed}
 		newWindowEdges={workspaceSplitAdmissions()}
 		actions={{

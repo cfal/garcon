@@ -254,30 +254,14 @@ export class SpaDriver {
     const isActive = await this.recentActivitySortActive();
     if (isActive !== enabled) {
       await this.clickButton('More actions');
-      await this.#page.waitForFunction(
-        (expected) =>
-          [...document.querySelectorAll<HTMLElement>('[role="menuitemradio"]')].some(
-            (element) =>
-              (element.getAttribute('aria-label') || element.textContent?.trim()) ===
-              (expected ? 'Recent activity' : 'Manual'),
-          ),
-        { timeout: 20_000 },
-        enabled,
-      );
-      await this.#page.evaluate(
-        (expected) => {
-          const item = [...document.querySelectorAll<HTMLElement>('[role="menuitemradio"]')].find(
-            (element) =>
-              (element.getAttribute('aria-label') || element.textContent?.trim()) ===
-              (expected ? 'Recent activity' : 'Manual'),
-          );
-          if (!item) {
-            throw new Error(`Missing ${expected ? 'Recent activity' : 'Manual'} sort menu item.`);
-          }
-          item.click();
-        },
-        enabled,
-      );
+      await this.#page.waitForSelector('[role="menuitemcheckbox"]', { timeout: 20_000 });
+      await this.#page.evaluate(() => {
+        const toggle = [...document.querySelectorAll<HTMLElement>('[role="menuitemcheckbox"]')].find(
+          (item) => item.textContent?.trim() === 'Sort by activity',
+        );
+        if (!toggle) throw new Error('Missing Sort by activity menu item.');
+        toggle.click();
+      });
     }
     await this.#page.waitForFunction(
       (expected) => {

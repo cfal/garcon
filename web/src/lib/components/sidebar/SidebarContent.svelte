@@ -15,7 +15,6 @@
 	} from '../../sidebar/display/sidebar-display-options';
 	import { registerNativeWorkspaceScrollRegion } from '$lib/workspace/workspace-scroll-region.js';
 	import type { WorkspaceSplitAdmissions } from '$lib/workspace/window-geometry-policy.js';
-	import type { ChatOrderSortKey } from '$shared/chat-order-sort';
 
 	interface SidebarContentProps {
 		actions: SidebarRowActions;
@@ -33,7 +32,6 @@
 		onToggleProjectCollapsed?: (projectKey: string) => void;
 		onNewProjectChat?: (project: NewChatProjectTarget) => void;
 		newWindowEdges: WorkspaceSplitAdmissions;
-		onSortChatOrder: (sortKey: ChatOrderSortKey) => void;
 	}
 
 	let {
@@ -52,7 +50,6 @@
 		onToggleProjectCollapsed,
 		onNewProjectChat,
 		newWindowEdges,
-		onSortChatOrder,
 	}: SidebarContentProps = $props();
 
 	let viewportRef = $state<HTMLElement | null>(null);
@@ -147,6 +144,5 @@
 		{actions}
 		{newWindowEdges}
 		{reorder}
-		{onSortChatOrder}
 	/>
 </ScrollArea>

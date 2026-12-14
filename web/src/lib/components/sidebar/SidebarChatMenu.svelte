@@ -16,9 +16,6 @@
 	import CheckSquare from '@lucide/svelte/icons/check-square';
 	import PanelRight from '@lucide/svelte/icons/panel-right';
 	import PanelTop from '@lucide/svelte/icons/panel-top';
-	import ArrowUpDown from '@lucide/svelte/icons/arrow-up-down';
-	import CalendarClock from '@lucide/svelte/icons/calendar-clock';
-	import History from '@lucide/svelte/icons/history';
 	import ListTree from '@lucide/svelte/icons/list-tree';
 	import {
 		DropdownMenuItem,
@@ -34,7 +31,6 @@
 	} from '$lib/workspace/surface-types.js';
 	import type { WorkspaceSplitAdmissions } from '$lib/workspace/window-geometry-policy.js';
 	import { workspaceSplitBlockMessage } from '$lib/workspace/workspace-split-blocked-error.js';
-	import type { ChatOrderSortKey } from '$shared/chat-order-sort';
 
 	interface SidebarChatMenuProps {
 		delegatedChatsCollapsed?: boolean;
@@ -50,7 +46,6 @@
 		moveBoundaryLabels?: { first: string; last: string };
 		onMoveToTop?: () => void;
 		onMoveToBottom?: () => void;
-		onSortChatOrder?: (sortKey: ChatOrderSortKey) => void;
 		onOpenInNewWindow?: (chatId: string, edge?: WorkspaceWindowEdge) => void;
 		newWindowEdges: WorkspaceSplitAdmissions;
 		hasChatPlacement?: boolean;
@@ -79,7 +74,6 @@
 		moveBoundaryLabels,
 		onMoveToTop,
 		onMoveToBottom,
-		onSortChatOrder,
 		onOpenInNewWindow,
 		newWindowEdges,
 		hasChatPlacement = false,
@@ -95,14 +89,7 @@
 	}: SidebarChatMenuProps = $props();
 
 	const hasSidebarActions = $derived(
-		Boolean(
-			onEnterMultiSelect ||
-			onMoveUp ||
-			onMoveDown ||
-			onMoveToTop ||
-			onMoveToBottom ||
-			onSortChatOrder,
-		),
+		Boolean(onEnterMultiSelect || onMoveUp || onMoveDown || onMoveToTop || onMoveToBottom),
 	);
 	const canOpenInNewWindow = $derived(
 		WORKSPACE_WINDOW_EDGES.some((edge) => newWindowEdges[edge]?.allowed === true),
@@ -164,24 +151,6 @@
 			<ArrowDownToLine />
 			{moveBoundaryLabels?.last ?? m.sidebar_chats_move_to_bottom()}
 		</DropdownMenuItem>
-	{/if}
-	{#if onSortChatOrder}
-		<DropdownMenuSub>
-			<DropdownMenuSubTrigger>
-				<ArrowUpDown />
-				{m.sidebar_chats_reorder()}
-			</DropdownMenuSubTrigger>
-			<DropdownMenuSubContent class="w-56">
-				<DropdownMenuItem onclick={() => onSortChatOrder?.('created')}>
-					<CalendarClock />
-					{m.sidebar_chats_reorder_by_creation()}
-				</DropdownMenuItem>
-				<DropdownMenuItem onclick={() => onSortChatOrder?.('activity')}>
-					<History />
-					{m.sidebar_chats_reorder_by_activity()}
-				</DropdownMenuItem>
-			</DropdownMenuSubContent>
-		</DropdownMenuSub>
 	{/if}
 	<DropdownMenuSeparator />
 {/if}
