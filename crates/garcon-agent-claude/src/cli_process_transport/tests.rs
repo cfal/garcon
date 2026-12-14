@@ -875,7 +875,7 @@ mod owned_grandchild {
         let mut process = spawn_leader(
             &grandchild,
             GrandchildTerm::Default,
-            "trap '' TERM; echo ready; exec sleep 30",
+            r#"trap 'echo received' TERM; echo ready; wait "$!" || wait "$!""#,
         )
         .await;
         let mut stdout = BufReader::new(process.stdout.take().unwrap());
@@ -886,7 +886,12 @@ mod owned_grandchild {
             .unwrap();
         assert_eq!(ready, "ready\n");
         (process.kill)(ClaudeProcessSignal::Sigterm).unwrap();
-        tokio::time::sleep(Duration::from_millis(100)).await;
+        let mut received = String::new();
+        tokio::time::timeout(LIMIT, stdout.read_line(&mut received))
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(received, "received\n");
         grandchild.assert_running().await;
         assert!(futures::poll!(&mut process.exited).is_pending());
         (process.kill)(ClaudeProcessSignal::Sigkill).unwrap();
