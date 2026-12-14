@@ -123,6 +123,46 @@ describe('ApiProviderProtocolPanel', () => {
 		expect(screen.getByRole('button', { name: 'Fetch models' }).hasAttribute('disabled')).toBe(false);
 	});
 
+	it('applies a proxy draft at the bottom of the editor and writes only on parent Save', async () => {
+		const profile = {
+			...workerProfile,
+			endpoints: [{
+				...workerProfile.endpoints[0],
+				models: [{ value: 'synthetic-model', label: 'Synthetic Model', isLocal: true, supportsImages: true }],
+			}],
+			proxy: { mode: 'custom' as const, httpProxy: 'http://original', noProxy: '' },
+		};
+		render(ApiProviderProtocolPanelTestHost, {
+			protocol: 'openai-compatible', title: 'OpenAI Providers', description: '', addLabel: 'Add provider',
+			apiProviderCatalog: [profile], executors: [localExecutor, offlineWorker],
+			assignments: { [offlineWorker.id]: [profile.id] },
+		});
+		expect(screen.queryByRole('button', { name: /Proxy ·/ })).toBeNull();
+
+		for (const action of ['Cancel', 'Save']) {
+			await fireEvent.click(screen.getByRole('button', { name: 'Edit Worker endpoint' }));
+			const proxy = await screen.findByRole('button', { name: 'Proxy · Custom' });
+			const models = screen.getByLabelText('Models');
+			const parentAction = screen.getByRole('button', { name: action });
+			expect(models.compareDocumentPosition(proxy) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+			expect(proxy.compareDocumentPosition(parentAction) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+			await fireEvent.click(proxy);
+			const address = await screen.findByLabelText<HTMLInputElement>('Proxy for HTTP destinations');
+			expect(address.value).toBe('http://original');
+			await fireEvent.input(address, { target: { value: 'http://updated' } });
+			await fireEvent.click(screen.getByRole('button', { name: 'Apply' }));
+			await waitFor(() => expect(screen.queryByLabelText('Proxy for HTTP destinations')).toBeNull());
+			expect(updateApiProvider).not.toHaveBeenCalled();
+			await fireEvent.click(parentAction);
+			await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+		}
+		expect(updateApiProvider).toHaveBeenCalledOnce();
+		expect(vi.mocked(updateApiProvider).mock.calls[0]).toStrictEqual([profile.id, {
+			revision: profile.revision,
+			proxy: { ...profile.proxy, httpProxy: 'http://updated' },
+		}]);
+	});
+
 	it('keeps create, duplicate, and edit requests independent across dialog openings', async () => {
 		render(ApiProviderProtocolPanelTestHost, {
 			protocol: 'openai-compatible',
@@ -137,6 +177,7 @@ describe('ApiProviderProtocolPanel', () => {
 		await fireEvent.click(screen.getByRole('button', { name: 'Add provider' }));
 		await fireEvent.click(await screen.findByRole('menuitem', { name: 'Add Ollama' }));
 		expect((await screen.findByLabelText<HTMLInputElement>('Display name')).value).toBe('Ollama');
+		expect(screen.getByRole('button', { name: 'Proxy · Inherit' })).toBeTruthy();
 		expect(screen.getByRole<HTMLSelectElement>('combobox', { name: 'Test from' }).value).toBe('local');
 		await fireEvent.input(screen.getByLabelText('API key or token'), { target: { value: 'synthetic-draft-key' } });
 		await fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
@@ -144,6 +185,7 @@ describe('ApiProviderProtocolPanel', () => {
 
 		await fireEvent.click(screen.getByRole('button', { name: 'Duplicate Worker endpoint' }));
 		expect((await screen.findByLabelText<HTMLInputElement>('Display name')).value).toBe('Worker endpoint copy');
+		expect(screen.getByRole('button', { name: 'Proxy · Inherit' })).toBeTruthy();
 		expect(screen.getByRole<HTMLSelectElement>('combobox', { name: 'Test from' }).value).toBe(remoteExecutor.id);
 		expect(screen.getByLabelText<HTMLInputElement>('API key or token').value).toBe('');
 		expect(screen.getByRole('button', { name: 'Save' }).hasAttribute('disabled')).toBe(true);

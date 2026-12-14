@@ -119,12 +119,6 @@
 						>{m.settings_api_provider_dialog_display_name()}</label
 					>
 					<Input id="api-provider-label" bind:value={dialog.label} />
-					<ProviderProxyDialog target={{
-						label: [dialog.label, ...dialog.executorIds.map(id => executors.label(id))].join(' · '),
-						policy: dialog.proxy,
-						kind: 'draft',
-						save: policy => dialog.applyProxy(policy),
-					}} />
 				</div>
 
 				<div class="grid gap-2">
@@ -318,6 +312,15 @@
 						{dialog.testMessage}
 					</div>
 				{/if}
+
+				<div>
+					<ProviderProxyDialog target={{
+						label: [dialog.label, ...dialog.executorIds.map(id => executors.label(id))].join(' · '),
+						policy: dialog.proxy,
+						kind: 'draft',
+						save: policy => dialog.applyProxy(policy),
+					}} />
+				</div>
 
 				<Dialog.Footer>
 					<Button type="button" variant="outline" onclick={requestClose}

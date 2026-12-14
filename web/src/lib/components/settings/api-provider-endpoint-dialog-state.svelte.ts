@@ -55,7 +55,8 @@ export class ApiProviderEndpointDialogState {
 	revision = $state<number | undefined>();
 	executorIds = $state<string[]>([]);
 	#savedExecutorIds: string[] = [];
-	#savedDraft = '';
+	#savedProfile = '';
+	#savedProxy: ProviderProxyPolicy = { mode: 'inherit' };
 	#saveUnconfirmed = $state(false);
 	#duplicateRequiresApiKey = $state(false);
 	#savedEndpointId: string | null = null;
@@ -223,7 +224,7 @@ export class ApiProviderEndpointDialogState {
 			this.#savedExecutorIds = [];
 			this.executorIds = [this.options.modelCatalog.executorId];
 		}
-		this.#savedDraft = JSON.stringify(this.payload());
+		this.#rememberProfile();
 	}
 
 	dispose(): void {
@@ -270,7 +271,8 @@ export class ApiProviderEndpointDialogState {
 		this.revision = undefined;
 		this.executorIds = [this.options.modelCatalog.executorId];
 		this.#savedExecutorIds = [];
-		this.#savedDraft = '';
+		this.#savedProfile = '';
+		this.#savedProxy = this.proxy;
 		this.templateId = template.id;
 		this.label = template.label;
 		this.baseUrl = template.baseUrl;
@@ -342,6 +344,20 @@ export class ApiProviderEndpointDialogState {
 		};
 	}
 
+	#rememberProfile(): void {
+		this.#savedProfile = profileFields(this.payload());
+		this.#savedProxy = this.proxy;
+	}
+
+	#updatePatch(payload: ApiProviderInput, executorIds: string[]): Partial<ApiProviderInput> {
+		const patch: Partial<ApiProviderInput> = profileFields(payload) === this.#savedProfile
+			? { revision: this.revision }
+			: payload;
+		if (!sameProxy(this.proxy, this.#savedProxy)) patch.proxy = this.proxy;
+		if (!sameExecutorIds(executorIds, this.#savedExecutorIds)) patch.executorIds = executorIds;
+		return patch;
+	}
+
 	async save(): Promise<void> {
 		if (!this.canSave) return;
 		if (this.apiProviderId && !sameExecutorIds(this.#savedExecutorIds, this.options.providers.executorIdsFor(this.apiProviderId))) {
@@ -356,16 +372,15 @@ export class ApiProviderEndpointDialogState {
 		try {
 			const payload = this.payload();
 			const executorIds = [...this.executorIds];
-			const profilePatch = JSON.stringify(payload) === this.#savedDraft ? { revision: this.revision } : payload;
 			const saved = this.apiProviderId
-				? await updateApiProvider(this.apiProviderId, { ...profilePatch, executorIds })
+				? await updateApiProvider(this.apiProviderId, this.#updatePatch(payload, executorIds))
 				: await createApiProvider({ ...payload, executorIds });
 			receivedSave = true;
 			if (this.#contextVersion === version) {
 				this.apiProviderId = saved.id;
 				this.#savedEndpointId = saved.endpoints[0]?.id ?? null;
 				this.revision = saved.revision;
-				this.#savedDraft = JSON.stringify(this.payload());
+				this.#rememberProfile();
 				if (saved.assignment?.status === 'assigned') this.#savedExecutorIds = executorIds;
 				this.#saveUnconfirmed = saved.assignment?.status === 'unknown';
 			}
@@ -475,6 +490,15 @@ export class ApiProviderEndpointDialogState {
 			if (this.#isCurrent(catalog, version)) this.isTesting = false;
 		}
 	}
+}
+
+function profileFields({ templateId, label, endpoint }: ApiProviderInput): string {
+	return JSON.stringify({ templateId, label, endpoint });
+}
+
+function sameProxy(left: ProviderProxyPolicy, right: ProviderProxyPolicy): boolean {
+	if (left.mode !== 'custom' || right.mode !== 'custom') return left.mode === right.mode;
+	return left.httpProxy === right.httpProxy && left.httpsProxy === right.httpsProxy && left.noProxy === right.noProxy;
 }
 
 function sameExecutorIds(left: string[], right: string[]): boolean {

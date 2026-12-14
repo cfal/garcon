@@ -972,6 +972,7 @@ describe('Settings', () => {
 			appShell, remoteSettings: new RemoteSettingsStore(), executors: [localExecutor],
 		});
 		try {
+			await fireEvent.click(await screen.findByRole('button', { name: /Claude OAuth/ }));
 			await fireEvent.click(await screen.findByText('Proxy · Custom'));
 			const address = await screen.findByLabelText('Proxy for HTTP destinations');
 			await fireEvent.input(address, { target: { value: saved.httpProxy } });

@@ -24,6 +24,7 @@
 	<AgentCard
 		{agentId}
 		{offline}
+		proxyPlacement="details"
 		proxy={proxyFor?.(agentId, agentName)}
 		{agentName}
 		auth={settingsAuth.authFor(agentId)}

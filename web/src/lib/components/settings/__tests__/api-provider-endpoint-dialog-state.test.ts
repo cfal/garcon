@@ -847,7 +847,32 @@ describe('ApiProviderEndpointDialogState', () => {
 		});
 	});
 
-	it('retains a saved profile revision after partial edits and retries only executor access', async () => {
+	it('omits unchanged access on combined edits and only checks the revision on an unchanged save', async () => {
+		const provider: ApiProviderCatalogEntry = {
+			id: 'synthetic', revision: 4, label: 'Synthetic', createdAt: '', updatedAt: '',
+			endpoints: [{ id: 'synthetic_openai', protocol: 'openai-compatible', baseUrl: 'http://localhost:1234/v1',
+				defaultModel: 'model', models: [{ value: 'model', label: 'Model' }], supportsImages: false, hasApiKey: true }],
+		};
+		const ports = dialogPorts(makeModelCatalog({ apiProvider: provider, endpoint: provider.endpoints[0]! }));
+		const dialog = new ApiProviderEndpointDialogState({ ...ports, getProtocol: () => 'openai-compatible',
+			getEndpointId: () => 'synthetic_openai' });
+		await dialog.load();
+		dialog.baseUrl = 'https://updated.example/v1';
+		dialog.applyProxy({ mode: 'custom', httpProxy: 'http://proxy', noProxy: '' });
+		dialog.setExecutorSelected('local', false);
+		dialog.setExecutorSelected('local', true);
+		vi.mocked(updateApiProvider).mockResolvedValue({ ...provider, revision: 5 });
+		await dialog.save();
+		const patch = vi.mocked(updateApiProvider).mock.calls[0]![1];
+		expect(patch).toMatchObject({ revision: 4, proxy: dialog.proxy, endpoint: { baseUrl: dialog.baseUrl } });
+		expect(patch).not.toHaveProperty('executorIds');
+
+		dialog.applyProxy({ mode: 'custom', noProxy: '', httpProxy: 'http://proxy' });
+		await dialog.save();
+		expect(vi.mocked(updateApiProvider).mock.calls[1]).toStrictEqual([provider.id, { revision: 5 }]);
+	});
+
+	it.each(['proxy', 'profile'] as const)('retains a saved %s revision after partial edits and retries only executor access', async (edit) => {
 		const provider: ApiProviderCatalogEntry = {
 			id: 'synthetic', revision: 4, label: 'Synthetic', createdAt: '', updatedAt: '',
 			endpoints: [{ id: 'synthetic_openai', protocol: 'openai-compatible', baseUrl: 'http://localhost:1234/v1',
@@ -858,19 +883,24 @@ describe('ApiProviderEndpointDialogState', () => {
 		const dialog = new ApiProviderEndpointDialogState({ ...ports, getProtocol: () => 'openai-compatible',
 			getEndpointId: () => 'synthetic_openai', onSaved });
 		await dialog.load();
-		dialog.label = 'Changed label';
+		if (edit === 'profile') dialog.label = 'Changed label';
+		dialog.applyProxy({ mode: 'direct' });
 		dialog.setExecutorSelected('local', false);
 		expect(dialog.canProbe).toBe(true);
 		vi.mocked(updateApiProvider).mockResolvedValueOnce({ ...provider, revision: 5,
 			assignment: { executorIds: [], status: 'not-assigned', error: 'Access write failed' } });
 		await dialog.save();
+		const patch = vi.mocked(updateApiProvider).mock.calls[0]![1];
+		const changes = { revision: 4, proxy: { mode: 'direct' }, executorIds: [] };
+		if (edit === 'proxy') expect(patch).toStrictEqual(changes);
+		else expect(patch).toMatchObject({ ...changes, label: 'Changed label' });
 		expect(dialog.revision).toBe(5);
 		expect(dialog.error).toBe('Access write failed');
 		expect(onSaved).not.toHaveBeenCalled();
 		vi.mocked(updateApiProvider).mockResolvedValueOnce({ ...provider, revision: 5,
 			assignment: { executorIds: [], status: 'assigned' } });
 		await dialog.save();
-		expect(updateApiProvider).toHaveBeenLastCalledWith(provider.id, { revision: 5, executorIds: [] });
+		expect(vi.mocked(updateApiProvider).mock.calls[1]).toStrictEqual([provider.id, { revision: 5, executorIds: [] }]);
 		expect(onSaved).toHaveBeenCalledOnce();
 	});
 

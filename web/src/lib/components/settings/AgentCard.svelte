@@ -20,6 +20,7 @@
 
 	let {
 		proxy,
+		proxyPlacement = 'header',
 		offline = false,
 		agentId,
 		agentName,
@@ -36,6 +37,7 @@
 		noLogin = false,
 	}: {
 		proxy?: ProxyTarget | null;
+		proxyPlacement?: 'header' | 'details';
 		offline?: boolean;
 		agentId: AgentId;
 		agentName: string;
@@ -100,9 +102,10 @@
 	let readyLabel = $derived(
 		auth.authenticated ? auth.label || m.settings_agents_auth_status_connected() : 'Ready',
 	);
-	let expandable = $derived(
+	const showAuth = $derived(
 		!offline && !auth.loading && !noLogin && !(auth.authenticated && !auth.canReauth && !cliOnly),
 	);
+	const expandable = $derived(showAuth || (proxyPlacement === 'details' && proxy !== undefined));
 </script>
 
 {#snippet agentStatus()}
@@ -115,7 +118,7 @@
 		>
 			{readyLabel}
 		</Badge>
-	{:else if expandable}
+	{:else if showAuth}
 		<Badge class="text-xs bg-status-neutral text-status-neutral-foreground border-status-neutral-border">
 			{m.settings_agents_auth_status_disconnected()}
 		</Badge>
@@ -140,9 +143,11 @@
 		{:else}
 			{@render agentStatus()}
 		{/if}
-		{#if proxy !== undefined}<ProviderProxyDialog target={proxy} />{/if}
+		{#if proxyPlacement === 'header' && proxy !== undefined}
+			<ProviderProxyDialog target={proxy} />
+		{/if}
 
-		{#if expandable && !cliOnly && !auth.authenticated && !open && auth.canReauth && !deviceAuth}
+		{#if showAuth && !cliOnly && !auth.authenticated && !open && auth.canReauth && !deviceAuth}
 			<Button variant="outline" size="sm" onclick={onLogin} disabled={pending}>
 				{#if pending}
 					<LoaderIcon class="size-3.5 mr-1.5 animate-spin" />
@@ -155,7 +160,7 @@
 	</div>
 
 	{#if expandable}
-		<Collapsible.Content>
+		{#snippet authDetails()}
 			<div class="border-t border-border px-4 py-3 space-y-4">
 				{#if deviceAuth}
 					<div class="space-y-3">
@@ -297,6 +302,17 @@
 					<p class="break-words text-sm text-muted-foreground">{auth.detail}</p>
 				{/if}
 			</div>
+		{/snippet}
+
+		<Collapsible.Content>
+			{#if showAuth}
+				{@render authDetails()}
+			{/if}
+			{#if proxyPlacement === 'details' && proxy !== undefined}
+				<div class="border-t border-border px-4 py-3">
+					<ProviderProxyDialog target={proxy} />
+				</div>
+			{/if}
 		</Collapsible.Content>
 	{/if}
 </Collapsible.Root>

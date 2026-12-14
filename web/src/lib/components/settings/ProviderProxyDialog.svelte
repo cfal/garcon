@@ -4,7 +4,7 @@
 	export interface ProxyTarget {
 		label: string;
 		policy: ProviderProxyPolicy;
-		kind: 'agent' | 'opencode' | 'profile' | 'draft';
+		kind: 'agent' | 'opencode' | 'draft';
 		save: (policy: ProviderProxyPolicy) => Promise<void> | void;
 	}
 </script>
@@ -106,7 +106,7 @@
 				{/if}
 			</fieldset>
 			<p class="text-sm text-muted-foreground">
-				{active?.kind === 'profile' || active?.kind === 'draft' ? m.settings_proxy_shared() : m.settings_proxy_notice()}
+				{active?.kind === 'draft' ? m.settings_proxy_shared() : m.settings_proxy_notice()}
 				{#if active?.kind === 'opencode'}{m.settings_proxy_busy()}{/if}
 			</p>
 			{#if error}<p role="alert" class="text-destructive">{error}</p>{/if}

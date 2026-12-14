@@ -25,6 +25,8 @@ test.each(['remote-controller-dials', 'remote-executor-dials'] as const)('provid
     const row = settings.locator(`[data-api-provider-id="${profileId}"]`);
     await browserExpect(row.locator('[data-slot="api-provider-executor"]')).toHaveCount(1);
     await browserExpect(row.getByRole('checkbox')).toHaveCount(0);
+    await browserExpect(row.getByRole('button', { name: /^Proxy/ })).toHaveCount(0);
+    const edit = row.getByRole('button', { name: 'Edit Integration Fake OpenAI', exact: true });
     const artifacts = join(import.meta.dirname, '../../artifacts/chromium');
     await mkdir(artifacts, { recursive: true });
     const cdp = await context.newCDPSession(page);
@@ -32,7 +34,7 @@ test.each(['remote-controller-dials', 'remote-executor-dials'] as const)('provid
       phase(`provider editor at ${width}px`);
       await page.setViewportSize({ width, height: 900 });
       await cdp.send('Emulation.setTouchEmulationEnabled', { enabled: width < 640 });
-      await row.getByRole('button', { name: 'Edit Integration Fake OpenAI', exact: true }).click();
+      await edit.click();
       const editor = page.getByRole('dialog').filter({ has: page.locator('#api-provider-label') });
       const local = editor.getByRole('switch', { name: 'Local', exact: true });
       const worker = editor.getByRole('switch', { name: workerLabel, exact: true });
@@ -55,7 +57,7 @@ test.each(['remote-controller-dials', 'remote-executor-dials'] as const)('provid
       await browserExpect(editor).toHaveCount(0);
     }
     phase('save access with Enter');
-    await row.getByRole('button', { name: 'Edit Integration Fake OpenAI', exact: true }).click();
+    await edit.click();
     const editor = page.getByRole('dialog').filter({ has: page.locator('#api-provider-label') });
     await editor.getByRole('switch', { name: 'Local', exact: true }).click();
     await editor.getByRole('switch', { name: 'Offline worker', exact: true }).click();
@@ -73,7 +75,7 @@ test.each(['remote-controller-dials', 'remote-executor-dials'] as const)('provid
     await cdp.detach();
     await page.setViewportSize({ width: 1440, height: 900 });
     phase('edit the shared proxy draft without saving the profile');
-    await row.getByRole('button', { name: 'Edit Integration Fake OpenAI', exact: true }).click();
+    await edit.click();
     await editor.getByRole('button', { name: 'Proxy · Inherit' }).click();
     const proxy = page.getByRole('dialog', { name: 'Proxy settings', exact: true });
     await browserExpect(proxy).toContainText(workerLabel);
@@ -85,20 +87,37 @@ test.each(['remote-controller-dials', 'remote-executor-dials'] as const)('provid
     await browserExpect(editor.getByRole('button', { name: 'Proxy · Custom' })).toBeVisible();
     await editor.getByRole('button', { name: 'Cancel', exact: true }).click();
     expect(saves).toBe(1);
-    await browserExpect(row.getByRole('button', { name: 'Proxy · Inherit' })).toBeVisible();
+    await browserExpect(editor).toHaveCount(0);
 
-    phase('save a shared proxy without changing executor access');
-    await row.getByRole('button', { name: 'Proxy · Inherit' }).click();
+    phase('save a shared proxy without reinstating revoked executor access');
+    await edit.click();
+    await editor.getByRole('button', { name: 'Proxy · Inherit' }).click();
     await browserExpect(proxy).toContainText('Offline worker');
     await proxy.getByLabel('Mode', { exact: true }).click();
     await page.getByRole('option', { name: 'Direct', exact: true }).click();
-    await proxy.getByRole('button', { name: 'Save', exact: true }).click();
-    await browserExpect(row.getByRole('button', { name: 'Proxy · Direct' })).toBeVisible();
-    await browserExpect(row.locator('[data-slot="api-provider-executor"]')).toHaveCount(3);
+    await proxy.getByRole('button', { name: 'Apply', exact: true }).click();
+    await browserExpect(editor.getByRole('button', { name: 'Proxy · Direct' })).toBeVisible();
+    expect(saves).toBe(1);
+    await page.route(url => url.pathname === '/api/v1/api-providers' && url.searchParams.get('id') === profileId, async route => {
+      await client.delete(`/api/v1/api-provider-assignments?executorId=${offline.id}&apiProviderId=${profileId}`);
+      await route.continue();
+    }, { times: 1 });
+    await editor.getByRole('button', { name: 'Save', exact: true }).click();
+    await browserExpect(editor).toHaveCount(0);
+    expect(saves).toBe(2);
+    const access = await savedAccess();
+    expect(access[offline.id] ?? []).not.toContain(profileId);
+    for (const id of ['local', client.executorId]) expect(access[id]).toContain(profileId);
+    await edit.click();
+    await browserExpect(editor.getByRole('button', { name: 'Proxy · Direct' })).toBeVisible();
+    await editor.getByRole('button', { name: 'Cancel', exact: true }).click();
+    await browserExpect(row.locator('[data-slot="api-provider-executor"]')).toHaveCount(2);
 
     phase('reject stale offline edits across browser tabs');
     const offlineSection = settings.getByRole('region', { name: 'Offline worker', exact: true });
-    await offlineSection.getByRole('button', { name: 'Proxy · Inherit' }).first().click();
+    await browserExpect(offlineSection.getByRole('button', { name: /^Proxy/ })).toHaveCount(0);
+    await offlineSection.getByRole('button', { name: /Claude OAuth/ }).click();
+    await offlineSection.getByRole('button', { name: 'Proxy · Inherit' }).click();
     const second = await context.newPage();
     try {
       await second.goto(integration.garcon.baseUrl);
@@ -106,7 +125,8 @@ test.each(['remote-controller-dials', 'remote-executor-dials'] as const)('provid
       await second.getByRole('menuitem', { name: 'Settings', exact: true }).click();
       await second.getByRole('tab', { name: 'Providers', exact: true }).click();
       const remote = second.getByRole('region', { name: 'Offline worker', exact: true });
-      await remote.getByRole('button', { name: 'Proxy · Inherit' }).first().click();
+      await remote.getByRole('button', { name: /Claude OAuth/ }).click();
+      await remote.getByRole('button', { name: 'Proxy · Inherit' }).click();
       const otherProxy = second.getByRole('dialog', { name: 'Proxy settings', exact: true });
       await otherProxy.getByLabel('Mode', { exact: true }).click();
       await second.getByRole('option', { name: 'Direct', exact: true }).click();
@@ -121,8 +141,10 @@ test.each(['remote-controller-dials', 'remote-executor-dials'] as const)('provid
     });
     await proxy.getByRole('button', { name: 'Cancel', exact: true }).click();
     await browserExpect(offlineSection.getByRole('button', { name: 'Proxy · Direct' })).toBeVisible();
-    await browserExpect(settings.getByRole('region', { name: 'Local', exact: true })
-      .getByRole('button', { name: 'Proxy · Inherit' })).toHaveCount(3);
+    const localSection = settings.getByRole('region', { name: 'Local', exact: true });
+    await browserExpect(localSection.getByRole('button', { name: /^Proxy/ })).toHaveCount(0);
+    await localSection.getByRole('button', { name: /Claude OAuth/ }).click();
+    await browserExpect(localSection.getByRole('button', { name: 'Proxy · Inherit' })).toBeVisible();
     assertNoBrowserErrors();
   }, undefined, { executionBackend });
 }, 120_000);

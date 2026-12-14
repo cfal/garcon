@@ -252,13 +252,13 @@ describe('AgentCard', () => {
 	});
 });
 
-it('keeps offline proxy settings editable without login actions', async () => {
+it('keeps the header proxy editable offline for Other Agents', async () => {
 	render(AgentCard, {
-		agentId: 'claude', agentName: 'Claude', offline: true,
+		agentId: 'amp', agentName: 'Amp', offline: true,
 		auth: { authenticated: false, canReauth: true, label: '', loading: false, error: null },
-		proxy: { kind: 'agent', label: 'Claude · Remote', policy: { mode: 'inherit' }, save: vi.fn() },
+		proxy: { kind: 'agent', label: 'Amp · Remote', policy: { mode: 'inherit' }, save: vi.fn() },
 	});
 	expect(screen.getAllByRole('button')).toHaveLength(1);
 	await fireEvent.click(screen.getByText('Proxy · Inherit'));
-	expect(await screen.findByText('Claude · Remote')).toBeTruthy();
+	expect(await screen.findByText('Amp · Remote')).toBeTruthy();
 });
