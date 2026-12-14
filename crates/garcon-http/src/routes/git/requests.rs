@@ -2,10 +2,11 @@ use garcon_contract::{
     error_codes::ErrorCode,
     git::{
         BranchOptions, CheckoutOptions, CommitIndexOptions, CommitOptions, ConflictAcceptOptions,
-        CreateWorktreeOptions, FileOptions, GIT_REVIEW_DOCUMENT_LIMITS, GitConflictSide,
-        GitHistoryCommitListOptions, GitMethod, GitRefKind, GitRequests, GitReviewBodyPurpose,
-        GitStageMode, ProjectOptions, PushOptions, RemoveWorktreeOptions, RevertCommitOptions,
-        StagePathsOptions, StashCreateOptions, StashRefOptions,
+        CreateWorktreeOptions, FileOptions, GIT_DIFF_LIMITS, GIT_REVIEW_DOCUMENT_LIMITS,
+        GitCommitSnapshotOptions, GitConflictSide, GitHistoryCommitListOptions, GitMethod,
+        GitRefKind, GitRequests, GitReviewBodyPurpose, GitStageMode, ProjectOptions, PushOptions,
+        RemoveWorktreeOptions, RevertCommitOptions, StagePathsOptions, StashCreateOptions,
+        StashRefOptions,
     },
     git_error::{GitServiceError, GitServiceErrorCode},
     git_execution::{
@@ -61,6 +62,7 @@ pub(super) fn typed_reader(method: GitMethod) -> Option<TypedRead> {
         StagePaths => read_stage_paths,
         GetReviewDocumentFileBodies => read_review_files,
         GetHistoryCommits => read_history_commits,
+        GetCommitSnapshot => read_commit_snapshot,
         Commit => |body| read_as::<CommitBody, _>(body, GitRequests::Commit),
         Checkout => |body| read_as::<CheckoutBody, _>(body, GitRequests::Checkout),
         CreateBranch => |body| read_as::<CreateBranchBody, _>(body, GitRequests::CreateBranch),
@@ -114,6 +116,7 @@ fn typed_input(
             | GitMethod::StagePaths
             | GitMethod::GetReviewDocumentFileBodies
             | GitMethod::GetHistoryCommits
+            | GitMethod::GetCommitSnapshot
     ) {
         validate_fields(method, body, &[])?
     } else {
@@ -268,6 +271,53 @@ fn required_body<T: DeserializeOwned>(
             GitInputError::Validation(missing)
         }
     })
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct CommitSnapshotBody {
+    project: RequiredText,
+    commit: RequiredText,
+    #[serde(default)]
+    parent: OptionalText,
+    context: Option<RequestJson>,
+    body_candidate_count: Option<RequestJson>,
+    #[serde(default, rename = "executorId")]
+    _executor_id: Option<IgnoredAny>,
+}
+
+fn read_commit_snapshot(body: &Value) -> Result<ExecutionGitRequests, GitInputError> {
+    let input: CommitSnapshotBody =
+        required_body(body, "Missing required parameters: project and commit.")?;
+    let count = |value: Option<RequestJson>, default, min, max: usize| {
+        number_in_range(
+            value.as_ref().map_or(&Value::Null, RequestJson::as_value),
+            default,
+            min,
+            max as u32,
+        )
+        .and_then(|n| u8::try_from(n).ok())
+        .ok_or(GitInputError::Validation(
+            "Invalid commit snapshot parameters.",
+        ))
+    };
+    Ok(GitRequests::GetCommitSnapshot(GitCommitSnapshotOptions {
+        project_path: input.project.0,
+        commit: input.commit.0,
+        parent: input.parent.non_empty().map(str::to_owned).into(),
+        context: Some(count(
+            input.context,
+            5,
+            0,
+            GIT_DIFF_LIMITS.max_context_lines,
+        )?),
+        body_candidate_count: Some(count(
+            input.body_candidate_count,
+            8,
+            1,
+            GIT_REVIEW_DOCUMENT_LIMITS.max_body_batch_files,
+        )?),
+    }))
 }
 
 #[derive(Deserialize)]
