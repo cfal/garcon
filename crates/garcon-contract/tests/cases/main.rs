@@ -17,6 +17,7 @@ mod command_request_validation;
 mod contract_b_cases;
 mod contract_leaf_cases;
 mod domain_wire;
+mod error_codes;
 mod file_contracts;
 mod gh_identity;
 mod git_error;
