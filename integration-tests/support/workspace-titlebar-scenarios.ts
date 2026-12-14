@@ -166,3 +166,8 @@ export const FILE_BREADCRUMBS_RESIZE: SameFrameResize = {
   target: '[data-file-tree-breadcrumbs]',
   style: { 'padding-right': '1px' },
 };
+
+export const SURFACE_ACTIONS_RESIZE: SameFrameResize = {
+  target: '[data-responsive-surface-actions]',
+  style: { 'padding-right': '1px' },
+};

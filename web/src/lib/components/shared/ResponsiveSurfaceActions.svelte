@@ -9,6 +9,7 @@
 		DropdownMenuTrigger,
 	} from '$lib/components/ui/dropdown-menu';
 	import { cn } from '$lib/utils/cn';
+	import { createAnimationFrameResizeObserver } from '$lib/utils/animation-frame-resize-observer.js';
 	import { buttonVariants } from '$lib/components/ui/button';
 	import { selectVisibleSurfaceActionIds } from './responsive-surface-actions.js';
 
@@ -122,7 +123,7 @@
 		const refresh = () => {
 			if (!disposed) recompute();
 		};
-		const observer = new ResizeObserver(refresh);
+		const observer = createAnimationFrameResizeObserver(refresh);
 		observer.observe(actionRoot);
 		observer.observe(rail);
 		for (const element of rail.querySelectorAll<HTMLElement>(

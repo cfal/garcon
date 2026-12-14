@@ -13,6 +13,10 @@ import { remoteExecutor } from '$lib/executors/__tests__/fixtures';
 const { copyToClipboard } = vi.hoisted(() => ({ copyToClipboard: vi.fn(async () => true) }));
 vi.mock('$lib/utils/clipboard', () => ({ copyToClipboard }));
 
+function animationFrame(): Promise<void> {
+	return new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+}
+
 afterEach(cleanup);
 
 describe('FileSurface', () => {
@@ -120,6 +124,7 @@ describe('FileSurface', () => {
 			async function setWidth(width: number): Promise<void> {
 				availableWidth = width;
 				ResizeObserverHarness.emit(root, availableWidth);
+				await animationFrame();
 				await tick();
 			}
 

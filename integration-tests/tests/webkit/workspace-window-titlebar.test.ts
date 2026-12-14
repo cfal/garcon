@@ -9,6 +9,7 @@ import {
   adaptTitlebarControlsWhileStylesheetLoads,
   FILE_BREADCRUMBS_RESIZE,
   resizeFilesWindowWhileTitlebarTriggerIsWithheld,
+  SURFACE_ACTIONS_RESIZE,
 } from '../../support/workspace-titlebar-scenarios.js';
 
 async function expectNoWebKitErrors(
@@ -42,5 +43,12 @@ test('WebKit measures file breadcrumbs outside the ResizeObserver delivery while
   await expectNoWebKitErrors(
     'webkit-file-breadcrumbs-held-stylesheet',
     (page, integration) => resizeFilesWindowWhileTitlebarTriggerIsWithheld(page, integration, FILE_BREADCRUMBS_RESIZE),
+  );
+}, 120_000);
+
+test('WebKit measures surface actions outside the ResizeObserver delivery while a stylesheet loads', async () => {
+  await expectNoWebKitErrors(
+    'webkit-surface-actions-held-stylesheet',
+    (page, integration) => resizeFilesWindowWhileTitlebarTriggerIsWithheld(page, integration, SURFACE_ACTIONS_RESIZE),
   );
 }, 120_000);
