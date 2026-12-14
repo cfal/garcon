@@ -14,12 +14,9 @@ use garcon_contract::{
     git_refs::is_git_ref_kind,
     git_request_validation::git_request_fields,
 };
-use garcon_js::{
-    json::{is_truthy, stringify},
-    string_to_number,
-};
+use garcon_js::{json::stringify, string_to_number};
 use http::StatusCode;
-use serde_json::{Map, Value, json};
+use serde_json::{Map, Value};
 use url::Url;
 
 use crate::{
@@ -193,66 +190,4 @@ pub(super) fn number_in_range(value: &Value, default: u32, min: u32, max: u32) -
     };
     (number.fract() == 0.0 && (f64::from(min)..=f64::from(max)).contains(&number))
         .then_some(number as u32)
-}
-
-pub(super) fn worktree_mutation(
-    method: GitMethod,
-    fields: &Map<String, Value>,
-    put: &mut impl FnMut(&str, Value),
-) -> Result<(), GitInputError> {
-    let text = |key| {
-        fields
-            .get(key)
-            .and_then(Value::as_str)
-            .filter(|value| !value.is_empty())
-    };
-    match method {
-        GitMethod::CreateWorktree => {
-            let path = text("worktreePath").ok_or(GitInputError::Validation(
-                "Missing required parameters: project and worktreePath.",
-            ))?;
-            put("worktreePath", json!(path));
-            for key in ["branch", "newBranch", "baseRef", "detach"] {
-                if let Some(value) = fields.get(key) {
-                    put(key, value.clone());
-                }
-            }
-        }
-        GitMethod::StagePaths => {
-            let mode = fields.get("mode").filter(|mode| is_truthy(mode));
-            let (Some(paths), Some(mode)) = (fields.get("paths"), mode) else {
-                return Err(GitInputError::Validation(
-                    "Missing required parameters: project, paths, and mode.",
-                ));
-            };
-            let paths = paths
-                .as_array()
-                .filter(|paths| {
-                    !paths.is_empty()
-                        && paths
-                            .iter()
-                            .all(|path| path.as_str().is_some_and(|path| !path.is_empty()))
-                })
-                .ok_or(GitInputError::Validation(
-                    "Invalid paths. Expected a non-empty array of non-empty strings.",
-                ))?;
-            if !matches!(mode.as_str(), Some("stage" | "unstage")) {
-                return Err(GitInputError::Validation(
-                    "Invalid mode. Expected one of: stage, unstage.",
-                ));
-            }
-            if paths
-                .iter()
-                .any(|path| path.as_str().is_some_and(|path| path.contains('\0')))
-            {
-                return Err(GitInputError::Validation(
-                    "Invalid paths. Pathspecs cannot contain NUL bytes.",
-                ));
-            }
-            put("paths", json!(paths));
-            put("mode", mode.clone());
-        }
-        _ => return Err(invalid("Invalid Git route operation")),
-    }
-    Ok(())
 }

@@ -3,16 +3,16 @@ use garcon_contract::{
     error_codes::ErrorCode,
     git::{
         BranchOptions, CheckoutOptions, CommitIndexOptions, CommitOptions, ConflictAcceptOptions,
-        FileOptions, GitConflictSide, GitMethod, GitRefKind, GitRequests, ProjectOptions,
-        PushOptions, RemoveWorktreeOptions, RevertCommitOptions, StashCreateOptions,
-        StashRefOptions,
+        CreateWorktreeOptions, FileOptions, GitConflictSide, GitMethod, GitRefKind, GitRequests,
+        GitStageMode, ProjectOptions, PushOptions, RemoveWorktreeOptions, RevertCommitOptions,
+        StagePathsOptions, StashCreateOptions, StashRefOptions,
     },
     git_error::{GitServiceError, GitServiceErrorCode},
     git_execution::{ExecutionGitRequests, GIT_MAX_REQUEST_BYTES},
     git_request_validation::validate_git_request,
     request_json::RequestJson,
 };
-use garcon_js::json::{drop_value, stringify};
+use garcon_js::json::{clone_value, drop_value, is_truthy, stringify};
 use serde::{
     Deserialize, Deserializer,
     de::{DeserializeOwned, IgnoredAny},
@@ -50,8 +50,10 @@ pub(super) fn typed_reader(method: GitMethod) -> Option<TypedRead> {
             |body| read_as::<ProjectBody, _>(body, GitRequests::GetWorkingTreeFingerprint)
         }
         GetQuickSummary => |body| read_as::<ProjectBody, _>(body, GitRequests::GetQuickSummary),
+        CreateWorktree => read_create_worktree,
         RemoveWorktree => read_remove_worktree,
         CommitIndex => read_commit_index,
+        StagePaths => read_stage_paths,
         Commit => |body| read_as::<CommitBody, _>(body, GitRequests::Commit),
         Checkout => |body| read_as::<CheckoutBody, _>(body, GitRequests::Checkout),
         CreateBranch => |body| read_as::<CreateBranchBody, _>(body, GitRequests::CreateBranch),
@@ -97,7 +99,13 @@ fn typed_input(
     method: GitMethod,
     body: &Value,
 ) -> Result<(String, ExecutionGitRequests), GitInputError> {
-    let executor_id = if matches!(method, GitMethod::CommitIndex | GitMethod::RemoveWorktree) {
+    let executor_id = if matches!(
+        method,
+        GitMethod::CommitIndex
+            | GitMethod::CreateWorktree
+            | GitMethod::RemoveWorktree
+            | GitMethod::StagePaths
+    ) {
         validate_fields(method, body, &[])?
     } else {
         if stringify(body).len() > GIT_MAX_REQUEST_BYTES {
@@ -254,6 +262,103 @@ fn required_body<T: DeserializeOwned>(
 }
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct StagePathsBody {
+    project: RequiredText,
+    paths: Vec<RequiredText>,
+    mode: GitStageMode,
+    #[serde(default, rename = "executorId")]
+    _executor_id: Option<IgnoredAny>,
+}
+
+fn read_stage_paths(body: &Value) -> Result<ExecutionGitRequests, GitInputError> {
+    const INVALID_PATHS: &str = "Invalid paths. Expected a non-empty array of non-empty strings.";
+    let input = deserialize_request::<StagePathsBody>(body, ErrorCode::VALIDATION_FAILED.as_str())
+        .map_err(|error| {
+            if error.is_unsupported_shape() {
+                return GitInputError::Failure(error.into());
+            }
+            if body["project"].as_str().is_none_or(str::is_empty)
+                || body.get("paths").is_none()
+                || !is_truthy(&body["mode"])
+            {
+                return GitInputError::Validation(
+                    "Missing required parameters: project, paths, and mode.",
+                );
+            }
+            if body["paths"].as_array().is_none_or(|paths| {
+                paths.is_empty()
+                    || paths
+                        .iter()
+                        .any(|path| path.as_str().is_none_or(str::is_empty))
+            }) {
+                return GitInputError::Validation(INVALID_PATHS);
+            }
+            GitInputError::Validation("Invalid mode. Expected one of: stage, unstage.")
+        })?;
+    if input.paths.is_empty() {
+        return Err(GitInputError::Validation(INVALID_PATHS));
+    }
+    if input.paths.iter().any(|path| path.0.contains('\0')) {
+        return Err(GitInputError::Validation(
+            "Invalid paths. Pathspecs cannot contain NUL bytes.",
+        ));
+    }
+    Ok(GitRequests::StagePaths(StagePathsOptions {
+        project_path: input.project.0,
+        paths: input.paths.into_iter().map(|path| path.0).collect(),
+        mode: input.mode,
+    }))
+}
+
+const MISSING_WORKTREE: &str = "Missing required parameters: project and worktreePath.";
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct CreateWorktreeBody {
+    project: RequiredText,
+    worktree_path: RequiredText,
+    #[serde(default)]
+    branch: OptionalText,
+    #[serde(default)]
+    new_branch: OptionalText,
+    #[serde(default)]
+    base_ref: OptionalText,
+    detach: Option<bool>,
+    #[serde(default, rename = "executorId")]
+    _executor_id: Option<IgnoredAny>,
+}
+
+fn read_create_worktree(body: &Value) -> Result<ExecutionGitRequests, GitInputError> {
+    let input: CreateWorktreeBody = required_body(body, MISSING_WORKTREE)?;
+    let reference = |field| match field {
+        OptionalText::Absent => Ok(None),
+        OptionalText::Text(text) => Ok(Some(text)),
+        OptionalText::Null | OptionalText::WrongKind => {
+            let mut payload = clone_value(body);
+            if let Some(fields) = payload.as_object_mut() {
+                fields.shift_remove("executorId");
+                if let Some(project) = fields.shift_remove("project") {
+                    fields.insert("projectPath".into(), project);
+                }
+            }
+            let result = validate_git_request(GitMethod::CreateWorktree, &payload);
+            drop_value(payload);
+            result?;
+            Err(invalid("Invalid Git createWorktree request"))
+        }
+    };
+    Ok(GitRequests::CreateWorktree(CreateWorktreeOptions {
+        project_path: input.project.0,
+        worktree_path: input.worktree_path.0,
+        branch: reference(input.branch)?,
+        new_branch: reference(input.new_branch)?,
+        base_ref: reference(input.base_ref)?,
+        detach: input.detach,
+    }))
+}
+
+#[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct RemoveWorktreeBody {
     project: RequiredText,
@@ -265,10 +370,7 @@ struct RemoveWorktreeBody {
 }
 
 fn read_remove_worktree(body: &Value) -> Result<ExecutionGitRequests, GitInputError> {
-    let input: RemoveWorktreeBody = required_body(
-        body,
-        "Missing required parameters: project and worktreePath.",
-    )?;
+    let input: RemoveWorktreeBody = required_body(body, MISSING_WORKTREE)?;
     Ok(GitRequests::RemoveWorktree(RemoveWorktreeOptions {
         project_path: input.project.0,
         worktree_path: input.worktree_path.0,
