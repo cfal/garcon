@@ -8,8 +8,8 @@ use bytes::Bytes;
 use garcon_base::subscription::Subscription;
 use garcon_contract::browser::is_valid_browser_id as valid_id;
 use garcon_contract::browser::{
-    BROWSER_MAX_FRAME_BASE64_BYTES, BROWSER_MAX_JPEG_BYTES, BrowserEvent, BrowserFrame,
-    BrowserHolder, BrowserInputEvent, BrowserInputRequest, BrowserMouseAction,
+    BROWSER_MAX_FRAME_BASE64_BYTES, BROWSER_MAX_FRAME_SEQ, BROWSER_MAX_JPEG_BYTES, BrowserEvent,
+    BrowserFrame, BrowserHolder, BrowserInputEvent, BrowserInputRequest, BrowserMouseAction,
     BrowserPreviewHeader, BrowserResizeRequest, BrowserStreamClientMessage,
     BrowserStreamServerMessage, BrowserTabTarget, BrowserWatchRequest,
 };
@@ -141,6 +141,19 @@ impl WatchDemand {
 }
 
 impl ExecutorEntry {
+    fn pending_watch(
+        &self,
+        tab_id: &str,
+        attempt: &Rc<()>,
+    ) -> Option<(BrowserWatchRequest, Rc<HubSink>)> {
+        let watched = self.watched.borrow();
+        let demand = watched
+            .get(tab_id)
+            .filter(|demand| demand.is_pending(attempt))?;
+        let request = watch_request(tab_id, demand.runtime_id.clone(), true);
+        Some((request, demand.frames.clone()))
+    }
+
     fn rejects_watch(&self, tab_id: &str, requested: Option<&str>) -> bool {
         let Some(requested) = requested else {
             return false;
@@ -499,17 +512,9 @@ impl BrowserHub {
                     if entry.generation.get() != generation {
                         break;
                     }
-                    let Some((runtime_id, frames)) = entry
-                        .watched
-                        .borrow()
-                        .get(&tab_id)
-                        .filter(|demand| demand.is_pending(&attempt))
-                        .map(|demand| (demand.runtime_id.clone(), demand.frames.clone()))
-                    else {
+                    let Some((mut request, frames)) = entry.pending_watch(&tab_id, &attempt) else {
                         continue;
                     };
-                    let mut request = watch_request(&tab_id, true);
-                    request.target.runtime_id = runtime_id;
                     let rewatched = service.watch(request.clone(), frames).await;
                     if entry.generation.get() != generation {
                         break;
@@ -701,7 +706,7 @@ impl BrowserHub {
         };
         if demand.runtime_id.as_deref() != Some(&frame.runtime_id)
             || entry.runtime_id.borrow().as_deref() != Some(&frame.runtime_id)
-            || frame.seq > 9_007_199_254_740_991
+            || frame.seq > BROWSER_MAX_FRAME_SEQ
             || demand
                 .latest
                 .borrow()
@@ -737,98 +742,27 @@ impl BrowserHub {
             return;
         }
         let Some(message) = message else {
-            send(
+            send_stream_error(
                 socket,
-                &BrowserStreamServerMessage::BrowserError {
-                    executor_id: None,
-                    tab_id: None,
-                    code: ErrorCode::VALIDATION_FAILED.as_str().to_owned(),
-                    message: "Invalid browser stream message.".to_owned(),
-                },
+                ErrorCode::VALIDATION_FAILED,
+                "Invalid browser stream message.",
             );
             return;
         };
         if socket.principal_expired() {
             self.closed(socket);
-            send(
+            send_stream_error(
                 socket,
-                &BrowserStreamServerMessage::BrowserError {
-                    executor_id: None,
-                    tab_id: None,
-                    code: ErrorCode::AUTH_SESSION_INVALID.as_str().to_owned(),
-                    message: "The browser session expired. Sign in again to use browser tabs."
-                        .to_owned(),
-                },
+                ErrorCode::AUTH_SESSION_INVALID,
+                "The browser session expired. Sign in again to use browser tabs.",
             );
             return;
         }
-        if let BrowserStreamClientMessage::BrowserResize {
-            executor_id,
-            runtime_id,
-            tab_id,
-            resize_id,
-            viewport,
-        } = message
-        {
-            let target = BrowserTabTarget {
-                runtime_id: runtime_id.clone(),
-                tab_id: tab_id.clone(),
-            };
-            if !valid_executor_id(&executor_id)
-                || !valid_id(&resize_id)
-                || target.validate().is_err()
-            {
-                send(
-                    socket,
-                    &BrowserStreamServerMessage::BrowserError {
-                        executor_id: None,
-                        tab_id: None,
-                        code: ErrorCode::VALIDATION_FAILED.as_str().into(),
-                        message: "Invalid browser resize target.".into(),
-                    },
-                );
-                return;
-            }
-            let viewer = self.viewer(socket);
-            let watch = viewer
-                .tabs
-                .borrow()
-                .get(&(executor_id.clone(), tab_id))
-                .map(|slot| Rc::downgrade(&slot.generation));
-            self.resize(
-                socket,
-                &viewer,
-                Resize {
-                    executor_id,
-                    resize_id,
-                    request: BrowserResizeRequest { target, viewport },
-                    watch,
-                },
-            )
-            .await;
+        if let Err(reason) = validate_message_target(&message) {
+            send_stream_error(socket, ErrorCode::VALIDATION_FAILED, reason);
             return;
         }
-        let (executor_id, tab_id) = message_target(&message);
-        if !valid_executor_id(executor_id)
-            || (BrowserTabTarget {
-                runtime_id: None,
-                tab_id: tab_id.to_owned(),
-            })
-            .validate()
-            .is_err()
-        {
-            send(
-                socket,
-                &BrowserStreamServerMessage::BrowserError {
-                    executor_id: None,
-                    tab_id: None,
-                    code: ErrorCode::VALIDATION_FAILED.as_str().to_owned(),
-                    message: "The browser stream message names no valid executor and tab."
-                        .to_owned(),
-                },
-            );
-            return;
-        }
+
         let viewer = self.viewer(socket);
         match message {
             BrowserStreamClientMessage::BrowserWatch {
@@ -924,7 +858,27 @@ impl BrowserHub {
                     }
                 }
             }
-            BrowserStreamClientMessage::BrowserResize { .. } => {}
+            BrowserStreamClientMessage::BrowserResize {
+                executor_id,
+                runtime_id,
+                tab_id,
+                resize_id,
+                viewport,
+            } => {
+                let watch = viewer
+                    .tabs
+                    .borrow()
+                    .get(&(executor_id.clone(), tab_id.clone()))
+                    .map(|slot| Rc::downgrade(&slot.generation));
+                let target = BrowserTabTarget { runtime_id, tab_id };
+                let resize = Resize {
+                    executor_id,
+                    resize_id,
+                    request: BrowserResizeRequest { target, viewport },
+                    watch,
+                };
+                self.resize(socket, &viewer, resize).await;
+            }
         }
     }
 
@@ -1181,8 +1135,7 @@ impl BrowserHub {
             }
             demand.frames.clone()
         };
-        let mut request = watch_request(&tab_id, true);
-        request.target.runtime_id = runtime_id;
+        let request = watch_request(&tab_id, runtime_id, true);
         let generation = entry.generation.get();
         let result = service.watch(request, frames.clone()).await;
         if socket.principal_expired() || !socket.is_open() {
@@ -1192,7 +1145,9 @@ impl BrowserHub {
             return;
         }
         if !entry.watched.borrow().contains_key(&tab_id) {
-            let _ = service.watch(watch_request(&tab_id, false), frames).await;
+            let _ = service
+                .watch(watch_request(&tab_id, None, false), frames)
+                .await;
             return;
         }
         self.settle_watch(&executor_id, &tab_id, &attempt, result, None);
@@ -1265,20 +1220,12 @@ impl BrowserHub {
                     if entry.generation.get() != generation {
                         return;
                     }
-                    let Some((runtime, frames)) = entry
-                        .watched
-                        .borrow()
-                        .get(&tab_id)
-                        .filter(|demand| demand.is_pending(&next))
-                        .map(|demand| (demand.runtime_id.clone(), demand.frames.clone()))
-                    else {
+                    let Some((request, frames)) = entry.pending_watch(&tab_id, &next) else {
                         return;
                     };
                     let Some(service) = entry.service.borrow().clone() else {
                         return;
                     };
-                    let mut request = watch_request(&tab_id, true);
-                    request.target.runtime_id = runtime;
                     let result = service.watch(request, frames).await;
                     if entry.generation.get() != generation {
                         return;
@@ -1349,7 +1296,9 @@ impl BrowserHub {
         let service = entry.service.borrow().clone();
         let frames = entry.sink.borrow().clone();
         if let (Some(service), Some(frames)) = (service, frames) {
-            let _ = service.watch(watch_request(tab_id, false), frames).await;
+            let _ = service
+                .watch(watch_request(tab_id, None, false), frames)
+                .await;
         }
     }
 
@@ -1359,29 +1308,17 @@ impl BrowserHub {
                 .borrow_mut()
                 .entry(Rc::as_ptr(socket))
                 .or_insert_with(|| {
-                    let expiry = match &socket.principal {
-                        crate::websocket_auth::BrowserPrincipal::Local => None,
-                        crate::websocket_auth::BrowserPrincipal::Authenticated(claims) => {
-                            let now = std::time::SystemTime::now()
-                                .duration_since(std::time::UNIX_EPOCH)
-                                .unwrap_or_default();
-                            let delay =
-                                Duration::from_millis(claims.expires_at_ms).saturating_sub(now);
-                            let weak = Rc::downgrade(self);
-                            let peer = Rc::downgrade(socket);
-                            Some(
-                                spawn_local(async move {
-                                    tokio::time::sleep(delay).await;
-                                    if let (Some(hub), Some(socket)) =
-                                        (weak.upgrade(), peer.upgrade())
-                                    {
-                                        hub.closed(&socket);
-                                    }
-                                })
-                                .abort_handle(),
-                            )
-                        }
-                    };
+                    let expiry = socket.principal_remaining().map(|delay| {
+                        let weak = Rc::downgrade(self);
+                        let peer = Rc::downgrade(socket);
+                        spawn_local(async move {
+                            tokio::time::sleep(delay).await;
+                            if let (Some(hub), Some(socket)) = (weak.upgrade(), peer.upgrade()) {
+                                hub.closed(&socket);
+                            }
+                        })
+                        .abort_handle()
+                    });
                     Rc::new(Viewer {
                         resizes: RefCell::default(),
                         expiry,
@@ -1426,10 +1363,10 @@ impl Drop for Viewer {
     }
 }
 
-fn watch_request(tab_id: &str, watching: bool) -> BrowserWatchRequest {
+fn watch_request(tab_id: &str, runtime_id: Option<String>, watching: bool) -> BrowserWatchRequest {
     BrowserWatchRequest {
         target: BrowserTabTarget {
-            runtime_id: None,
+            runtime_id,
             tab_id: tab_id.to_owned(),
         },
         watching,
@@ -1454,7 +1391,7 @@ fn valid_executor_id(executor_id: &str) -> bool {
     parse_executor_id(&serde_json::Value::String(executor_id.to_owned())).is_some()
 }
 
-fn message_target(message: &BrowserStreamClientMessage) -> (&str, &str) {
+fn validate_message_target(message: &BrowserStreamClientMessage) -> Result<(), &'static str> {
     match message {
         BrowserStreamClientMessage::BrowserWatch {
             executor_id,
@@ -1470,13 +1407,40 @@ fn message_target(message: &BrowserStreamClientMessage) -> (&str, &str) {
             executor_id,
             tab_id,
             ..
+        } => {
+            if !valid_executor_id(executor_id) || !valid_id(tab_id) {
+                return Err("The browser stream message names no valid executor and tab.");
+            }
         }
-        | BrowserStreamClientMessage::BrowserResize {
+        BrowserStreamClientMessage::BrowserResize {
             executor_id,
+            runtime_id,
             tab_id,
+            resize_id,
             ..
-        } => (executor_id, tab_id),
+        } => {
+            if !valid_executor_id(executor_id)
+                || !valid_id(resize_id)
+                || !valid_id(tab_id)
+                || runtime_id.as_deref().is_some_and(|id| !valid_id(id))
+            {
+                return Err("Invalid browser resize target.");
+            }
+        }
     }
+    Ok(())
+}
+
+fn send_stream_error(socket: &PrimaryPeer, code: ErrorCode, message: &str) {
+    send(
+        socket,
+        &BrowserStreamServerMessage::BrowserError {
+            executor_id: None,
+            tab_id: None,
+            code: code.as_str().to_owned(),
+            message: message.to_owned(),
+        },
+    );
 }
 
 fn send_error(

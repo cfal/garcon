@@ -1,6 +1,7 @@
 use std::cell::{Cell, RefCell};
 use std::collections::HashSet;
 use std::rc::Rc;
+use std::time::{Duration, SystemTime};
 
 use bytes::Bytes;
 use indexmap::IndexMap;
@@ -72,6 +73,16 @@ impl PrimaryPeer {
         }
         self.browser_preview.retire(close);
         true
+    }
+
+    pub(crate) fn principal_remaining(&self) -> Option<Duration> {
+        let BrowserPrincipal::Authenticated(claims) = &self.principal else {
+            return None;
+        };
+        let now = SystemTime::now()
+            .duration_since(SystemTime::UNIX_EPOCH)
+            .unwrap_or_default();
+        Some(Duration::from_millis(claims.expires_at_ms).saturating_sub(now))
     }
 
     pub(crate) fn principal_expired(&self) -> bool {

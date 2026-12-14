@@ -193,19 +193,32 @@ impl RemoteBrowserService {
             target,
             watching: true,
         };
-        match self.start_watch(bulk, &request, &generation).await {
-            Ok(()) => {
-                self.confirm(tab_id, &generation, bulk);
+        let result = self.start_watch(bulk, &request, &generation).await;
+        let _ = self.settle_watch(tab_id, &generation, result.map(|()| Rc::clone(bulk)));
+    }
+
+    fn settle_watch(
+        &self,
+        tab_id: &str,
+        generation: &uuid::Uuid,
+        result: ExecutorResult<Rc<ExecutorRpc>>,
+    ) -> ExecutorResult<()> {
+        match result {
+            Ok(bulk) => {
+                self.confirm(tab_id, generation, &bulk);
+                Ok(())
             }
-            Err(error)
+            Err(error) => {
                 if as_domain_error(error.as_ref()).is_some_and(|error| {
-                    error.code == ErrorCode::BROWSER_TAB_NOT_FOUND
-                        || error.code == ErrorCode::BROWSER_RUNTIME_CHANGED
-                }) =>
-            {
-                self.forget(tab_id, &generation);
+                    matches!(
+                        error.code,
+                        ErrorCode::BROWSER_TAB_NOT_FOUND | ErrorCode::BROWSER_RUNTIME_CHANGED
+                    )
+                }) {
+                    self.forget(tab_id, generation);
+                }
+                Err(error)
             }
-            Err(_) => {}
         }
     }
 
@@ -671,21 +684,7 @@ impl ExecutionBrowserService for RemoteBrowserService {
                 .map(|()| bulk)
         }
         .await;
-        match sent {
-            Ok(bulk) => {
-                self.confirm(&tab_id, &generation, &bulk);
-                Ok(())
-            }
-            Err(error) => {
-                if as_domain_error(error.as_ref()).is_some_and(|error| {
-                    error.code == ErrorCode::BROWSER_TAB_NOT_FOUND
-                        || error.code == ErrorCode::BROWSER_RUNTIME_CHANGED
-                }) {
-                    self.forget(&tab_id, &generation);
-                }
-                Err(error)
-            }
-        }
+        self.settle_watch(&tab_id, &generation, sent)
     }
 
     fn end_frames(&self, route_id: &str) {

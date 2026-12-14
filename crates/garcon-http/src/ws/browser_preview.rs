@@ -1,11 +1,8 @@
 use std::cell::RefCell;
 use std::future::poll_fn;
 use std::rc::Rc;
-use std::time::{Duration, SystemTime};
+use std::time::Duration;
 
-use super::server_sockets::{IdleAction, IdleTimer};
-use super::transport::PreviewTransport;
-use crate::browser_hub::PreviewFrame;
 use garcon_base::event_loop::yield_to_event_loop;
 use garcon_contract::browser::BrowserPreviewClientMessage;
 use garcon_contract::ws_auth::{AUTH_REVOKED_CLOSE_CODE, AUTH_REVOKED_CLOSE_REASON};
@@ -19,11 +16,17 @@ use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 use yawc::OpCode;
 
-use super::transport::{BrowserRead, BrowserTransport, PrimaryTransport, SendResult};
+use super::server_sockets::{IdleAction, IdleTimer};
+use super::transport::{
+    BrowserRead, BrowserTransport, PreviewTransport, PrimaryTransport, SendResult,
+};
 use super::{BrowserSockets, PrimaryPeer};
+use crate::browser_hub::PreviewFrame;
 use crate::websocket_auth::{BrowserClose, BrowserPrincipal};
 use crate::websocket_capacity::Reservation;
 
+const TICKET_WINDOW: Duration = Duration::from_secs(1);
+const TICKETS_PER_WINDOW: usize = 8;
 const PAIR_TIMEOUT: Duration = Duration::from_secs(10);
 const ACK_TIMEOUT: Duration = Duration::from_secs(15);
 const WRITE_LIMIT: usize = 2 * 1024 * 1024;
@@ -106,9 +109,9 @@ impl PrimaryPeer {
         }
         let mut requests = self.browser_preview.requests.borrow_mut();
         let now = Instant::now();
-        requests.retain(|time| now.duration_since(*time) < Duration::from_secs(1));
-        if requests.len() >= 8 {
-            let remaining = (*requests.front()? + Duration::from_secs(1)) - now;
+        requests.retain(|time| now.duration_since(*time) < TICKET_WINDOW);
+        if requests.len() >= TICKETS_PER_WINDOW {
+            let remaining = (*requests.front()? + TICKET_WINDOW) - now;
             let retry_after_ms = u16::try_from(remaining.as_nanos().div_ceil(1_000_000)).ok()?;
             return Some(
                 BrowserPreviewControlServerMessage::BrowserPreviewTicketRefused {
@@ -245,6 +248,9 @@ impl BrowserPreviewPair {
         if deadline.is_some_and(|due| due <= Instant::now()) {
             return Err(STALLED);
         }
+        if wire.buffered_amount() != 0 {
+            return Ok(deadline);
+        }
         for index in 0..watches.len() {
             let Some(((executor, _), credit)) = watches.get_index_mut(index) else {
                 break;
@@ -255,9 +261,6 @@ impl BrowserPreviewPair {
             };
             if credit.deadline.is_some() || credit.sent == Some(frame.seq) {
                 continue;
-            }
-            if wire.buffered_amount() != 0 {
-                break;
             }
             let payload = frame.for_watch(executor, &credit.watch_id).ok_or(INVALID)?;
             if payload.len() > WRITE_LIMIT - HEADER
@@ -293,42 +296,61 @@ impl BrowserSockets {
         reservation: Reservation,
         pairing: BrowserPreviewUpgrade,
     ) {
-        let sockets = self.clone();
+        let sockets = Rc::clone(self);
         self.tasks.spawn_local(async move {
-            let socket = tokio::select! {
-                biased;
-                result = timeout_at(pairing.deadline, upgrade) => match result { Ok(Ok(socket)) => socket, _ => return },
-                () = pairing.epoch.cancelled() => return,
-                () = sockets.pending_upgrades.cancelled() => return,
-            };
-            let Ok(wire) = BrowserTransport::browser_preview(TokioIo::new(socket), ACK_LIMIT, WRITE_LIMIT) else { return; };
-            let peer = &pairing.parent;
-            let pair = &peer.browser_preview;
-            let expiry = match &peer.principal {
-                BrowserPrincipal::Local => None,
-                BrowserPrincipal::Authenticated(claims) => {
-                    let now = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).unwrap_or_default();
-                    crate::listener::timer_deadline(Instant::now(), Duration::from_millis(claims.expires_at_ms).saturating_sub(now))
-                }
-            };
-            if let Some(close) = sockets.auth.rejection(&peer.principal) { wire.close(close); }
-            else if pairing.epoch.is_cancelled() || !peer.is_open() || sockets.options.shutting_down.get() || reservation.confirm().is_err() || Instant::now() >= pairing.deadline { wire.close(PARENT_GONE); }
-            else if peer.principal_expired() { wire.close(EXPIRED); }
-            else {
-                pair.attach(wire.clone());
-                let session = pairing.drive(wire.as_ref(), expiry, sockets.options.limits.idle_timeout);
-                if let Err(report) = garcon_base::panic_containment::contain_future("ws.browser_preview.session", session).await {
-                    wire.terminate();
-                    report.log(&sockets.logger, "Browser preview WebSocket session failed");
-                }
-            }
-            pairing.finish(wire.as_ref()).await;
-            drop(reservation);
+            pairing.accept(&sockets, upgrade, reservation).await;
         });
     }
 }
 
 impl BrowserPreviewUpgrade {
+    async fn accept(self, sockets: &BrowserSockets, upgrade: OnUpgrade, reservation: Reservation) {
+        let socket = tokio::select! {
+            biased;
+            result = timeout_at(self.deadline, upgrade) => match result {
+                Ok(Ok(socket)) => socket,
+                _ => return,
+            },
+            () = self.epoch.cancelled() => return,
+            () = sockets.pending_upgrades.cancelled() => return,
+        };
+        let Ok(wire) =
+            BrowserTransport::browser_preview(TokioIo::new(socket), ACK_LIMIT, WRITE_LIMIT)
+        else {
+            return;
+        };
+        let expiry = self
+            .parent
+            .principal_remaining()
+            .and_then(|remaining| crate::listener::timer_deadline(Instant::now(), remaining));
+        if let Some(close) = sockets.auth.rejection(&self.parent.principal) {
+            wire.close(close);
+        } else if self.epoch.is_cancelled()
+            || !self.parent.is_open()
+            || sockets.options.shutting_down.get()
+            || reservation.confirm().is_err()
+            || Instant::now() >= self.deadline
+        {
+            wire.close(PARENT_GONE);
+        } else if self.parent.principal_expired() {
+            wire.close(EXPIRED);
+        } else {
+            self.parent.browser_preview.attach(wire.clone());
+            let session = self.drive(wire.as_ref(), expiry, sockets.options.limits.idle_timeout);
+            if let Err(report) = garcon_base::panic_containment::contain_future(
+                "ws.browser_preview.session",
+                session,
+            )
+            .await
+            {
+                wire.terminate();
+                report.log(&sockets.logger, "Browser preview WebSocket session failed");
+            }
+        }
+        self.finish(wire.as_ref()).await;
+        drop(reservation);
+    }
+
     async fn finish<S>(self, wire: &BrowserTransport<S>)
     where
         S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin,
@@ -372,10 +394,14 @@ impl BrowserPreviewUpgrade {
             if wire.buffered_amount() != 0 {
                 blocked.get_or_insert_with(|| Instant::now() + ACK_TIMEOUT);
             }
+            let stall_deadline = blocked.into_iter().chain(deadline).min();
             let read = tokio::select! {
                 () = self.epoch.cancelled() => break,
                 () = wait_until(expiry) => continue,
-                () = wait_until(blocked) => { wire.close(STALLED); break; },
+                () = wait_until(stall_deadline) => {
+                    wire.close(STALLED);
+                    break;
+                },
                 () = idle.wait() => {
                     idle.observe(wire.last_input());
                     match idle.tick(Instant::now()) {
@@ -385,8 +411,10 @@ impl BrowserPreviewUpgrade {
                     }
                     continue;
                 },
-                () = wait_until(deadline) => { wire.close(STALLED); break; },
-                () = pair.changed.notified() => { yield_to_event_loop().await; continue; },
+                () = pair.changed.notified() => {
+                    yield_to_event_loop().await;
+                    continue;
+                },
                 read = poll_fn(|cx| {
                     let pending = wire.buffered_amount() > 0;
                     let result = wire.poll_frame(cx);
