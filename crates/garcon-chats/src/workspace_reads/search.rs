@@ -10,11 +10,13 @@ use garcon_contract::{
         compile_chat_search_query,
     },
     error_codes::ErrorCode,
+    strict_json,
     workspace_reads::{SearchTranscriptsPage, SearchTranscriptsRequest},
 };
 use garcon_interface::domain_error::DomainError;
 use garcon_interface::resources::ExecutorResult;
-use garcon_js::{is_safe_integer, json::as_number, trim, utf16};
+use garcon_js::{trim, utf16};
+use serde::{Deserialize, Deserializer};
 use serde_json::Value;
 use tokio_util::sync::CancellationToken;
 
@@ -43,142 +45,175 @@ pub struct NormalizedChatSearchRequest {
     pub snippet_limit: usize,
 }
 
-pub fn parse_search_request(body: &Value) -> Result<NormalizedChatSearchRequest, DomainError> {
-    let text_tokens = optional_bounded_string_array(
-        body.get("textTokens"),
-        "textTokens",
-        MAX_SEARCH_TEXT_CHARS,
-        MAX_SEARCH_TEXT_TOKEN_CHARS,
-        MAX_SEARCH_TEXT_CHARS,
-    )?;
-    let raw_query = body["query"].as_str().unwrap_or_default();
-    if utf16::len(raw_query) > MAX_SEARCH_QUERY_CHARS {
-        return Err(DomainError::new_validation(format!(
-            "query must be at most {MAX_SEARCH_QUERY_CHARS} characters"
-        )));
+#[derive(Default)]
+enum Field<T> {
+    #[default]
+    Missing,
+    Invalid,
+    Valid(T),
+}
+
+impl<'de, T: Deserialize<'de>> Deserialize<'de> for Field<T> {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        Ok(T::deserialize(deserializer).map_or(Self::Invalid, Self::Valid))
     }
-    let normalized_query = trim(raw_query);
-    let token_query;
-    let effective_query = if normalized_query.is_empty() {
-        token_query = text_tokens
-            .as_ref()
-            .map_or_else(String::new, |tokens| tokens.join(" "));
-        token_query.as_str()
-    } else {
-        normalized_query
-    };
-    if effective_query.is_empty() {
-        return Err(DomainError::new_validation("query is required"));
-    }
-    let compiled = compile_chat_search_query(effective_query, text_tokens.as_deref());
-    if compiled.clauses.len() > CHAT_SEARCH_MAX_TERMS {
-        return Err(DomainError::new_validation(format!(
-            "search must contain at most {CHAT_SEARCH_MAX_TERMS} terms"
-        )));
-    }
-    let words: usize = compiled
-        .clauses
-        .iter()
-        .map(|clause| clause.tokens().len())
-        .sum();
-    if words > CHAT_SEARCH_MAX_WORDS {
-        return Err(DomainError::new_validation(format!(
-            "search must contain at most {CHAT_SEARCH_MAX_WORDS} words"
-        )));
-    }
-    let compiled_bytes = serde_json::to_vec(&compiled)
-        .map_err(|_| DomainError::new_validation("search query cannot be encoded"))?
-        .len();
-    if compiled_bytes > CHAT_SEARCH_MAX_COMPILED_QUERY_BYTES {
-        return Err(DomainError::new_validation("search query is too large"));
-    }
-    let mode = match body.get("mode").map(Value::as_str) {
-        None | Some(Some("page")) => ChatSearchResultMode::Page,
-        Some(Some("prefix")) => ChatSearchResultMode::Prefix,
-        _ => return Err(DomainError::new_validation("mode must be page or prefix")),
-    };
-    let offset =
-        optional_integer(body.get("offset"), "offset", 0, CHAT_SEARCH_MAX_OFFSET)?.unwrap_or(0);
-    let snippet_limit = optional_integer(
-        body.get("snippetLimit"),
-        "snippetLimit",
-        1,
-        CHAT_SEARCH_MAX_SNIPPETS_PER_CHAT as u64,
-    )?
-    .map_or(CHAT_SEARCH_MAX_SNIPPETS_PER_CHAT, |number| number as usize);
-    if mode == ChatSearchResultMode::Prefix && (offset != 0 || snippet_limit != 1) {
-        return Err(DomainError::new_validation(
-            "prefix mode requires offset 0 and snippetLimit 1",
-        ));
-    }
-    let chat_ids = optional_bounded_string_array(
-        body.get("chatIds"),
-        "chatIds",
-        CHAT_SEARCH_MAX_CHAT_IDS,
-        MAX_SEARCH_CHAT_ID_CHARS,
-        CHAT_SEARCH_MAX_CHAT_IDS * MAX_SEARCH_CHAT_ID_CHARS,
-    )?;
-    let sort = match body.get("sort").map(Value::as_str) {
-        None | Some(Some("relevance")) => ChatSearchSort::Relevance,
-        Some(Some("activity")) => ChatSearchSort::Activity,
-        Some(Some("created")) => ChatSearchSort::Created,
-        _ => {
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+struct SearchQuery {
+    query: Field<String>,
+    text_tokens: Field<Vec<String>>,
+    chat_ids: Field<Vec<String>>,
+    mode: Field<ChatSearchResultMode>,
+    sort: Field<ChatSearchSort>,
+    offset: Field<u64>,
+    snippet_limit: Field<u64>,
+    limit: Field<u64>,
+}
+
+impl NormalizedChatSearchRequest {
+    pub fn decode(body: &Value) -> Result<Self, DomainError> {
+        let input = strict_json::decode::<SearchQuery>(body)
+            .map_err(|_| DomainError::new_validation("query is required"))?;
+        let text_tokens = optional_bounded_string_array(
+            input.text_tokens,
+            "textTokens",
+            MAX_SEARCH_TEXT_CHARS,
+            MAX_SEARCH_TEXT_TOKEN_CHARS,
+            MAX_SEARCH_TEXT_CHARS,
+        )?;
+        let raw_query = match input.query {
+            Field::Valid(query) => query,
+            _ => String::new(),
+        };
+        if utf16::len(&raw_query) > MAX_SEARCH_QUERY_CHARS {
+            return Err(DomainError::new_validation(format!(
+                "query must be at most {MAX_SEARCH_QUERY_CHARS} characters"
+            )));
+        }
+        let normalized_query = trim(&raw_query);
+        let token_query;
+        let effective_query = if normalized_query.is_empty() {
+            token_query = text_tokens
+                .as_ref()
+                .map_or_else(String::new, |tokens| tokens.join(" "));
+            token_query.as_str()
+        } else {
+            normalized_query
+        };
+        if effective_query.is_empty() {
+            return Err(DomainError::new_validation("query is required"));
+        }
+        let compiled = compile_chat_search_query(effective_query, text_tokens.as_deref());
+        if compiled.clauses.len() > CHAT_SEARCH_MAX_TERMS {
+            return Err(DomainError::new_validation(format!(
+                "search must contain at most {CHAT_SEARCH_MAX_TERMS} terms"
+            )));
+        }
+        let words: usize = compiled
+            .clauses
+            .iter()
+            .map(|clause| clause.tokens().len())
+            .sum();
+        if words > CHAT_SEARCH_MAX_WORDS {
+            return Err(DomainError::new_validation(format!(
+                "search must contain at most {CHAT_SEARCH_MAX_WORDS} words"
+            )));
+        }
+        let compiled_bytes = serde_json::to_vec(&compiled)
+            .map_err(|_| DomainError::new_validation("search query cannot be encoded"))?
+            .len();
+        if compiled_bytes > CHAT_SEARCH_MAX_COMPILED_QUERY_BYTES {
+            return Err(DomainError::new_validation("search query is too large"));
+        }
+        let mode = match input.mode {
+            Field::Missing => ChatSearchResultMode::Page,
+            Field::Valid(value) => value,
+            Field::Invalid => {
+                return Err(DomainError::new_validation("mode must be page or prefix"));
+            }
+        };
+        let offset =
+            optional_integer(input.offset, "offset", 0, CHAT_SEARCH_MAX_OFFSET)?.unwrap_or(0);
+        let snippet_limit = optional_integer(
+            input.snippet_limit,
+            "snippetLimit",
+            1,
+            CHAT_SEARCH_MAX_SNIPPETS_PER_CHAT as u64,
+        )?
+        .map_or(CHAT_SEARCH_MAX_SNIPPETS_PER_CHAT, |number| number as usize);
+        if mode == ChatSearchResultMode::Prefix && (offset != 0 || snippet_limit != 1) {
             return Err(DomainError::new_validation(
-                "sort must be relevance, activity, or created",
+                "prefix mode requires offset 0 and snippetLimit 1",
             ));
         }
-    };
-    let max_limit = match mode {
-        ChatSearchResultMode::Prefix => CHAT_SEARCH_MAX_PREFIX_SIZE,
-        ChatSearchResultMode::Page => CHAT_SEARCH_MAX_PAGE_SIZE,
-    };
-    let limit = optional_integer(body.get("limit"), "limit", 1, max_limit)?;
-    Ok(NormalizedChatSearchRequest {
-        query: raw_query.into(),
-        effective_query: effective_query.into(),
-        text_tokens,
-        chat_ids,
-        sort,
-        mode,
-        offset,
-        limit,
-        snippet_limit,
-    })
+        let chat_ids = optional_bounded_string_array(
+            input.chat_ids,
+            "chatIds",
+            CHAT_SEARCH_MAX_CHAT_IDS,
+            MAX_SEARCH_CHAT_ID_CHARS,
+            CHAT_SEARCH_MAX_CHAT_IDS * MAX_SEARCH_CHAT_ID_CHARS,
+        )?;
+        let sort = match input.sort {
+            Field::Missing => ChatSearchSort::Relevance,
+            Field::Valid(value) => value,
+            Field::Invalid => {
+                return Err(DomainError::new_validation(
+                    "sort must be relevance, activity, or created",
+                ));
+            }
+        };
+        let max_limit = match mode {
+            ChatSearchResultMode::Prefix => CHAT_SEARCH_MAX_PREFIX_SIZE,
+            ChatSearchResultMode::Page => CHAT_SEARCH_MAX_PAGE_SIZE,
+        };
+        let limit = optional_integer(input.limit, "limit", 1, max_limit)?;
+        Ok(NormalizedChatSearchRequest {
+            effective_query: effective_query.into(),
+            query: raw_query,
+            text_tokens,
+            chat_ids,
+            sort,
+            mode,
+            offset,
+            limit,
+            snippet_limit,
+        })
+    }
 }
 
 fn optional_integer(
-    value: Option<&Value>,
+    value: Field<u64>,
     field: &str,
     min: u64,
     max: u64,
 ) -> Result<Option<u64>, DomainError> {
-    let Some(value) = value else {
-        return Ok(None);
-    };
-    let number = as_number(value)
-        .filter(|&number| is_safe_integer(number) && (min as f64..=max as f64).contains(&number))
-        .ok_or_else(|| {
-            DomainError::new_validation(format!("{field} must be an integer from {min} to {max}"))
-        })?;
-    Ok(Some(number as u64))
+    match value {
+        Field::Missing => Ok(None),
+        Field::Valid(number) if (min..=max).contains(&number) => Ok(Some(number)),
+        _ => Err(DomainError::new_validation(format!(
+            "{field} must be an integer from {min} to {max}"
+        ))),
+    }
 }
 
 fn optional_bounded_string_array(
-    value: Option<&Value>,
+    value: Field<Vec<String>>,
     field: &str,
     max_items: usize,
     max_item_chars: usize,
     max_total_chars: usize,
 ) -> Result<Option<Vec<String>>, DomainError> {
-    let Some(value) = value else {
-        return Ok(None);
+    let values = match value {
+        Field::Missing => return Ok(None),
+        Field::Valid(values) => values,
+        Field::Invalid => {
+            return Err(DomainError::new_validation(format!(
+                "{field} must be an array of strings"
+            )));
+        }
     };
-    let values = value
-        .as_array()
-        .filter(|entries| entries.iter().all(Value::is_string))
-        .ok_or_else(|| {
-            DomainError::new_validation(format!("{field} must be an array of strings"))
-        })?;
     if values.len() > max_items {
         return Err(DomainError::new_validation(format!(
             "{field} must contain at most {max_items} items"
@@ -186,7 +221,7 @@ fn optional_bounded_string_array(
     }
     let mut total_chars = 0;
     let mut normalized = Vec::with_capacity(values.len());
-    for value in values.iter().filter_map(Value::as_str) {
+    for value in &values {
         let chars = utf16::len(value);
         if chars > max_item_chars {
             return Err(DomainError::new_validation(format!(
@@ -227,7 +262,8 @@ pub async fn search_transcripts(
     signal: &CancellationToken,
 ) -> ExecutorResult<SearchTranscriptsPage> {
     let filter = checked_chat_filter(request.filter.as_deref())?;
-    let normalized = parse_search_request(&serde_json::to_value(request.index_request())?)?;
+    let normalized =
+        NormalizedChatSearchRequest::decode(&serde_json::to_value(request.index_request())?)?;
     let order = match normalized.sort {
         ChatSearchSort::Relevance => ChatMatchOrder::Registry,
         ChatSearchSort::Activity => ChatMatchOrder::Activity,
