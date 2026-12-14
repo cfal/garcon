@@ -17,7 +17,7 @@ use indexmap::IndexMap;
 
 use super::{
     transcript_usage_scanner::check_abort,
-    usage_pricing::price_usage_record,
+    usage_pricing::PriceCache,
     usage_record::{NativeUsageTokenTotals, UsageRecord, merge_usage_copies},
 };
 
@@ -137,6 +137,7 @@ impl UsageAggregator {
     ) -> ExecutorResult<UsageAggregation> {
         let mut buckets = IndexMap::<(String, String), MutableBucket>::new();
         let mut sessions = HashSet::new();
+        let mut prices = PriceCache::default();
         let mut accumulate = |record: &UsageRecord| -> ExecutorResult<()> {
             check_abort(signal)?;
             let day = self.to_day.format(record.timestamp_ms)?;
@@ -163,7 +164,7 @@ impl UsageAggregator {
                 *total += count;
             }
             bucket.records += 1;
-            if let Some(priced) = price_usage_record(record) {
+            if let Some(priced) = prices.price(record) {
                 bucket.cost_usd += priced.cost_usd.0;
                 bucket.cache_savings_usd += priced.cache_savings_usd.0;
                 bucket.category_cost_usd.input.0 += priced.category_cost_usd.input.0;
