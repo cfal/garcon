@@ -1,4 +1,5 @@
 use std::cell::RefCell;
+use std::time::Duration;
 
 use garcon_contract::git::{GitQuickSummaryDiffStats, GitQuickSummaryResponse};
 use garcon_contract::js_safe_u64::JsSafeU64;
@@ -12,7 +13,7 @@ use super::porcelain_status::parse_porcelain_v1_z;
 use super::run::{directory_accessible, read_only_git_options, run_git_traced_shared};
 use super::types::{GitCommandOptions, GitCommandResult, GitCommandTrace};
 
-const DIFF_STATS_TIMEOUT_MS: f64 = 2_000.0;
+const DIFF_STATS_TIMEOUT: Duration = Duration::from_secs(2);
 const DIFF_STATS_MAX_BYTES: usize = 1024 * 1024;
 
 pub fn not_repository_quick_summary(project_path: &str) -> GitQuickSummaryResponse {
@@ -196,7 +197,7 @@ async fn collect_diff_stats(
 ) -> ExecutorResult<Option<GitQuickSummaryDiffStats>> {
     let options = read_only_git_options(GitCommandOptions {
         signal: signal.cloned(),
-        timeout_ms: Some(DIFF_STATS_TIMEOUT_MS),
+        timeout_ms: Some(DIFF_STATS_TIMEOUT.as_millis() as f64),
         max_stdout_bytes: Some(DIFF_STATS_MAX_BYTES),
         ..Default::default()
     });

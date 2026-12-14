@@ -3,6 +3,7 @@ mod tests;
 
 use std::io::{self, ErrorKind};
 use std::sync::LazyLock;
+use std::time::Duration;
 
 use garcon_base::log::{Logger, create_logger};
 use garcon_contract::git::{
@@ -42,7 +43,7 @@ use super::types::{GitCommandOptions, GitCommandResult};
 
 const LOCAL_BRANCH_REF_PATTERN: &str = "refs/heads";
 const WHOLE_INDEX_COMMIT_STATE_REFS: [&str; 3] = ["MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD"];
-const NETWORK_GIT_DEFAULT_TIMEOUT_MS: f64 = 30_000.0;
+const NETWORK_GIT_DEFAULT_TIMEOUT: Duration = Duration::from_secs(30);
 const COMMIT_MESSAGE_DIFF_CONTEXT_LINES: usize = 10;
 const COMMIT_MESSAGE_MAX_CODE_UNITS: usize = 80_000;
 
@@ -59,7 +60,7 @@ fn readonly(signal: Option<&CancellationToken>) -> GitCommandOptions {
 
 fn network_git_options() -> GitCommandOptions {
     GitCommandOptions {
-        timeout_ms: Some(NETWORK_GIT_DEFAULT_TIMEOUT_MS),
+        timeout_ms: Some(NETWORK_GIT_DEFAULT_TIMEOUT.as_millis() as f64),
         env: Some([("GIT_TERMINAL_PROMPT".into(), Some("0".into()))].into()),
         ..Default::default()
     }
