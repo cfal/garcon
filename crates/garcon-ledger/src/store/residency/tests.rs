@@ -649,6 +649,68 @@ async fn a_refused_writable_probe_keeps_its_display_and_erased_identity() {
 }
 
 #[tokio::test]
+async fn a_writable_probe_finds_the_chat_gone_only_for_an_unknown_or_retired_admission() {
+    managed(async |root, store| {
+        let key = store.register_chat_key("blocked").unwrap();
+        std::fs::write(root.join("blocked"), b"synthetic").unwrap();
+        let Err(PinAcquireError::ProbeFailed(failure)) = store.probe_existing_pinned(&key).await
+        else {
+            panic!("a file at the chat directory must fail the probe");
+        };
+        let acquire_admission =
+            |admission| WritablePinError::Acquire(PinAcquireError::Admission(admission));
+        let view_admission =
+            |admission| WritablePinError::View(CurrentViewError::Admission(admission));
+        let gone = [
+            acquire_admission(Admission::UnknownChat),
+            acquire_admission(Admission::Retired),
+            view_admission(Admission::UnknownChat),
+            view_admission(Admission::Retired),
+        ];
+        let not_gone = [
+            acquire_admission(Admission::AlreadyRegistered),
+            acquire_admission(Admission::Sealed),
+            acquire_admission(Admission::Unprobed),
+            acquire_admission(Admission::NotInstalled),
+            acquire_admission(Admission::CheckoutBusy),
+            WritablePinError::Acquire(PinAcquireError::Fenced {
+                chat_id: "fenced".into(),
+                cause: Admission::Retired.into(),
+            }),
+            WritablePinError::Acquire(PinAcquireError::ProbeFailed(failure)),
+            WritablePinError::Acquire(PinAcquireError::InvalidChatId),
+            view_admission(Admission::AlreadyRegistered),
+            view_admission(Admission::Sealed),
+            view_admission(Admission::Unprobed),
+            view_admission(Admission::NotInstalled),
+            view_admission(Admission::CheckoutBusy),
+            WritablePinError::View(CurrentViewError::InvalidDirectoryName(
+                LedgerCodecError::Type("synthetic".into()),
+            )),
+            WritablePinError::View(CurrentViewError::StoreClosed),
+            WritablePinError::View(CurrentViewError::Fenced {
+                chat_id: "fenced".into(),
+                cause: Admission::Retired.into(),
+            }),
+            WritablePinError::LegacyUpgrade(LegacyUpgradeRefusal::Permanent {
+                chat_id: "legacy".into(),
+            }),
+            WritablePinError::LegacyUpgrade(LegacyUpgradeRefusal::Temporary {
+                chat_id: "legacy".into(),
+            }),
+        ];
+        let misclassified: Vec<String> = gone
+            .iter()
+            .filter(|refusal| !refusal.chat_is_gone())
+            .chain(not_gone.iter().filter(|refusal| refusal.chat_is_gone()))
+            .map(|refusal| format!("{refusal:?}"))
+            .collect();
+        assert_eq!(misclassified, Vec::<String>::new());
+    })
+    .await;
+}
+
+#[tokio::test]
 async fn a_read_fence_outranks_an_open_fence_when_probing() {
     managed(async |_, store| {
         let key = store.register_chat_key("target").unwrap();
