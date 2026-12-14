@@ -1,5 +1,6 @@
 use std::{path::Path, rc::Rc};
 
+use futures::future::LocalBoxFuture;
 use rusqlite::Connection;
 use serde_json::json;
 
@@ -7,7 +8,11 @@ use crate::{
     contracts::{LedgerNoticeDetail, LedgerRowData, LedgerRowDraft, transcript_view_id},
     directories::LEGACY_LEDGER_FILENAME,
     errors::LedgerError,
-    store::{TranscriptLedgerStore, TranscriptLedgerStoreOptions},
+    sqlite_operations::LedgerResult,
+    store::{
+        LedgerKey, LegacyLedgerUpgrade, TranscriptLedgerStore, TranscriptLedgerStoreOptions,
+        WritablePinError,
+    },
 };
 
 use super::legacy_fixture::{
@@ -270,11 +275,11 @@ async fn a_handoff_refuses_a_legacy_ledger_before_checkpointing_it() {
                 let before = std::fs::read(&path).unwrap();
                 let store = store(root.path());
                 let key = store.register_chat_key(CHAT).unwrap();
-                let refused = store
-                    .probe_existing_writable_pinned(&key)
-                    .await
-                    .err()
-                    .unwrap();
+                let Err(WritablePinError::LegacyUpgrade(refused)) =
+                    store.probe_existing_writable_pinned(&key).await
+                else {
+                    panic!("a legacy ledger without an upgrade must refuse a writable probe");
+                };
                 assert_legacy_ledger_unavailable(refused.as_ref());
                 let pin = probe_pin(&store, CHAT).await;
                 let watermark = store.high_watermark(CHAT).unwrap();
@@ -305,6 +310,42 @@ async fn a_handoff_refuses_a_legacy_ledger_before_checkpointing_it() {
                 store.close_for_test().await.unwrap();
                 assert_eq!(std::fs::read(&path).unwrap(), before, "wal {wal}");
             }
+        })
+        .await;
+}
+
+struct LeaveLegacy;
+
+impl LegacyLedgerUpgrade for LeaveLegacy {
+    fn upgrade<'a>(
+        &'a self,
+        _store: &'a Rc<TranscriptLedgerStore>,
+        _key: &'a LedgerKey,
+    ) -> LocalBoxFuture<'a, LedgerResult<()>> {
+        Box::pin(async { Ok(()) })
+    }
+}
+
+#[tokio::test]
+async fn an_upgrade_that_leaves_a_legacy_ledger_refuses_the_writable_probe() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            write_legacy_ledger(root.path(), CHAT, VIEW, &[notice(0)])
+                .close()
+                .unwrap();
+            let path = root.path().join(CHAT).join(LEGACY_LEDGER_FILENAME);
+            let store = store(root.path());
+            store.install_legacy_upgrade(Rc::new(LeaveLegacy));
+            let key = store.register_chat_key(CHAT).unwrap();
+            let Err(WritablePinError::LegacyUpgrade(refused)) =
+                store.probe_existing_writable_pinned(&key).await
+            else {
+                panic!("a ledger its upgrade left legacy must refuse a writable probe");
+            };
+            assert_legacy_ledger_unavailable(refused.as_ref());
+            assert!(path.is_file());
+            store.close_for_test().await.unwrap();
         })
         .await;
 }
