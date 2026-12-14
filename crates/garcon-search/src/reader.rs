@@ -32,7 +32,7 @@ pub fn reader_slot() -> ReaderSlot {
     )
 }
 
-pub fn spawn_reader(epoch: u64) -> std::io::Result<ReaderWorker> {
+pub(crate) fn spawn_reader(epoch: u64) -> std::io::Result<ReaderWorker> {
     SearchWorker::spawn(
         "garcon-transcript-search-reader",
         epoch,

@@ -253,7 +253,7 @@ fn ignore_missing(result: std::io::Result<()>) -> std::io::Result<()> {
     }
 }
 
-pub fn remove_search_database(db_path: &Path) -> std::io::Result<()> {
+pub(crate) fn remove_search_database(db_path: &Path) -> std::io::Result<()> {
     for file in database_files(db_path) {
         ignore_missing(fs::remove_file(file))?;
     }
