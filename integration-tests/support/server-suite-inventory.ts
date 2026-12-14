@@ -47,6 +47,7 @@ export const SINGLE_RUN_SUITES: Readonly<Record<string, string>> = Object.freeze
   'remote-provider-credential-release': 'Uses a controller without Local Direct Chat Completions in both remote dial directions.',
   'executor-scripted-worker-replacement': 'Exercises a pending scripted provider turn and a fresh worker in both dial directions.',
   'permission-delivery-cleanup-precedence': 'Exercises a claimed permission and a history read fence on a scripted remote worker.',
+  'web-build-replacement': 'The controller serves and reloads web archives without executor dispatch.',
   'runtime-base-path': 'Owns the root/nested mount and Local/remote transport matrix.',
   'codex-scripted-fork-projection-race': 'Coordinates two local Codex processes at the SQLite writer lock on a Local executor.',
   'pi-model-discovery': 'Discovers pinned Pi CLI models from isolated Local installations.',
