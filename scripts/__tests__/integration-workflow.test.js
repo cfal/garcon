@@ -250,6 +250,36 @@ test('stable Chromium gate always runs and rejects every non-success result', ()
   }
 });
 
+test.each([
+  ['server-integration-lane', 'Run server integration tests', '${{ matrix.suite.script }}'],
+  ['webkit-e2e', 'Run WebKit E2E', undefined],
+])('%s requires executable Chrome before running executor browser tests', (job, runName, condition) => {
+  const { steps } = workflow.jobs[job];
+  const setup = steps.find(step => step.name === 'Locate Chrome for executor browser tests');
+  expect(setup).toBeDefined();
+  expect(setup.if).toBe(condition);
+  expect(setup['continue-on-error']).toBeUndefined();
+  expect(steps.indexOf(setup)).toBeLessThan(steps.findIndex(step => step.name === runName));
+
+  const directory = mkdtempSync(join(tmpdir(), 'garcon-executor-chrome-'));
+  try {
+    const output = join(directory, 'env');
+    const chrome = join(directory, 'google-chrome');
+    const locate = () => Bun.spawnSync([Bun.which('bash'), '-e', '-c', setup.run], {
+      env: { PATH: directory, GITHUB_ENV: output },
+      stdout: 'pipe', stderr: 'pipe',
+    }).exitCode;
+    writeFileSync(output, '');
+    expect(locate()).not.toBe(0);
+    expect(readFileSync(output, 'utf8')).toBe('');
+    writeFileSync(chrome, '', { mode: 0o755 });
+    expect(locate()).toBe(0);
+    expect(readFileSync(output, 'utf8')).toBe(`GARCON_TEST_BROWSER_EXECUTABLE=${chrome}\n`);
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
 test('WebKit smoke runs independently with bounded setup, tests and diagnostics', () => {
   const webkit = workflow.jobs['webkit-e2e'];
   expect(webkit.name).toBe('WebKit E2E');
