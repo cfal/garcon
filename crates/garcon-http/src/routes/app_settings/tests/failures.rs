@@ -1,7 +1,7 @@
-use garcon_base::domain_error::DomainError;
 use garcon_contract::error_codes::ErrorCode;
-use garcon_interface::errors::{
-    AgentDeliveryOutcome, executor_disconnect::ExecutorSessionLostError,
+use garcon_interface::{
+    domain_error::DomainError,
+    errors::{AgentDeliveryOutcome, executor_disconnect::ExecutorSessionLostError},
 };
 use http::header::{CONTENT_TYPE, HOST};
 use http_body_util::BodyExt;

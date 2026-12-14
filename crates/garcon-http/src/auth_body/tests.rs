@@ -307,7 +307,7 @@ async fn refuses_a_lone_surrogate_in_any_field_and_keeps_replacement_text() {
     ] {
         let input = request(Full::new(Bytes::from_static(raw.as_bytes())));
         let error = readers.read(input, &signal).await.unwrap_err();
-        let error = garcon_base::domain_error::as_domain_error(error.as_ref()).unwrap();
+        let error = garcon_interface::domain_error::as_domain_error(error.as_ref()).unwrap();
         assert_eq!(
             (
                 error.code,

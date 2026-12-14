@@ -1,7 +1,6 @@
 use std::error::Error;
 
 use garcon_base::{
-    domain_error::DomainError,
     errors::{ErrorInput, js_string},
     http_body::MalformedJsonError,
 };
@@ -14,6 +13,7 @@ use garcon_contract::{
     git_refs::is_git_ref_kind,
     git_request_validation::git_request_fields,
 };
+use garcon_interface::domain_error::DomainError;
 use garcon_js::{json::stringify, string_to_number};
 use http::StatusCode;
 use serde_json::{Map, Value};

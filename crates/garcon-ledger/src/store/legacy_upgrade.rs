@@ -1,8 +1,8 @@
 use std::{error::Error, fmt, rc::Rc};
 
 use futures::future::LocalBoxFuture;
-use garcon_base::domain_error::{DomainError, transcript_unavailable_message};
 use garcon_contract::error_codes::ErrorCode;
+use garcon_interface::domain_error::{DomainError, transcript_unavailable_message};
 
 use crate::{blocking_store::OpenMode, directories::LedgerFormat, errors::LedgerError};
 

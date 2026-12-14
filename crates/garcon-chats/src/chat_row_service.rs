@@ -1,11 +1,6 @@
 use std::{error::Error, rc::Rc};
 
-use garcon_base::{
-    KeyedLock,
-    domain_error::{DomainError, TRANSCRIPT_UNAVAILABLE_MESSAGE},
-    keyed_lock::LockAborted,
-    log::Logger,
-};
+use garcon_base::{KeyedLock, keyed_lock::LockAborted, log::Logger};
 use garcon_contract::{
     chat_row_contracts::{
         AddChatRowRequest, AddChatRowResponse, AddChatRowStatus, ChatRowCommandType,
@@ -14,7 +9,10 @@ use garcon_contract::{
     cli_presentation::is_cli_presentation,
     error_codes::ErrorCode,
 };
-use garcon_interface::resources::ExecutorResult;
+use garcon_interface::{
+    domain_error::{DomainError, TRANSCRIPT_UNAVAILABLE_MESSAGE},
+    resources::ExecutorResult,
+};
 use garcon_ledger::{
     contracts::{LedgerNoticeDetail, LedgerRowData, TranscriptView, transcript_view_id},
     errors::{LedgerError, safe_fence_diagnostic},

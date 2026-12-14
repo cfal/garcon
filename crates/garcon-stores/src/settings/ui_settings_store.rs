@@ -1,8 +1,8 @@
-use garcon_base::domain_error::DomainError;
 use garcon_contract::settings::{
     ExecutorProjectPreferences, GENERATION_UI_SETTING_KEYS, generation_selection_executor_error,
     parse_executor_project_preferences, parse_executor_project_preferences_patch,
 };
+use garcon_interface::domain_error::DomainError;
 use garcon_js::json::Opaque;
 use serde_json::{Map, Value, json};
 

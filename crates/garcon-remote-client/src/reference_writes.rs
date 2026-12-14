@@ -1,10 +1,8 @@
 use std::rc::Rc;
 
-use garcon_base::{
-    domain_error::DomainError,
-    reference_retention::{ReferenceLease, ReferenceWrites, RetainReferences},
-};
+use garcon_base::reference_retention::{ReferenceLease, ReferenceWrites, RetainReferences};
 use garcon_contract::{error_codes::ErrorCode, executors::LOCAL_EXECUTOR_ID};
+use garcon_interface::domain_error::DomainError;
 use indexmap::IndexSet;
 
 use crate::operation_result::ExecutionOperationResult;

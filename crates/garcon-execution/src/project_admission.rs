@@ -1,13 +1,12 @@
 use std::{future::Future, rc::Rc};
 
 use async_trait::async_trait;
-use garcon_base::domain_error::DomainError;
 use garcon_base::performance_clock::performance_now_ms;
 use garcon_chats::store::ChatRegistry;
 use garcon_contract::{
     error_codes::ErrorCode, executors::effective_executor_id, project_resolution::ProjectResolution,
 };
-use garcon_interface::resources::ExecutorCallOptions;
+use garcon_interface::{domain_error::DomainError, resources::ExecutorCallOptions};
 use garcon_js::OptionalNullable;
 
 use crate::{

@@ -6,8 +6,8 @@ use std::{
 
 use async_trait::async_trait;
 use garcon_base::{
-    detached_failures::DetachedFailures, domain_error::DomainError,
-    interactive_deadline::interactive_deadline, keyed_lock::KeyedLock,
+    detached_failures::DetachedFailures, interactive_deadline::interactive_deadline,
+    keyed_lock::KeyedLock,
 };
 use garcon_chats::{
     registry_contracts::ChatRegistryEntry,
@@ -23,6 +23,7 @@ use garcon_contract::{
     trimmed_string::NonEmptyTrimmedString,
 };
 use garcon_interface::{
+    domain_error::DomainError,
     execution::{
         AgentConfigurationValidation, AgentSessionConfiguration, AgentSessionConfigurationUpdate,
         AgentSessionConfigurationUpdates,

@@ -1,6 +1,5 @@
 use std::collections::HashMap;
 
-use garcon_base::domain_error::DomainError;
 use garcon_contract::{
     error_codes::ErrorCode,
     preamble_prefix::render_preamble_prefix,
@@ -12,6 +11,7 @@ use garcon_contract::{
     },
     template_tokens::{RuntimeTemplateValues, TEMPLATE_VALIDATION_VALUES},
 };
+use garcon_interface::domain_error::DomainError;
 use garcon_js::utf16;
 use serde::Serialize;
 

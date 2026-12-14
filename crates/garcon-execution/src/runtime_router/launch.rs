@@ -7,7 +7,7 @@ use std::{
 
 use async_trait::async_trait;
 use garcon_base::{
-    domain_error::DomainError, event_loop::microtask_hop, keyed_lock::LockAborted, log::Logger,
+    event_loop::microtask_hop, keyed_lock::LockAborted, log::Logger,
     panic_containment::spawn_started_contained,
 };
 use garcon_chats::{
@@ -23,6 +23,7 @@ use garcon_contract::{
     transcript_notice_details::TranscriptNoticeDetail, trimmed_string::NonEmptyTrimmedString,
 };
 use garcon_interface::{
+    domain_error::DomainError,
     execution_v5::{
         AgentExecutionContextV5, AgentExecutionHandle, AgentResumeRequestV5, AgentStartRequestV5,
     },

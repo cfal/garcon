@@ -7,7 +7,6 @@ use std::{
 
 use futures::future::LocalBoxFuture;
 use garcon_base::{
-    domain_error::as_domain_error,
     keyed_lock::KeyedLock,
     listener_set::ListenerSet,
     log::{Logger, create_logger},
@@ -36,7 +35,7 @@ use garcon_contract::{
         scheduled_prompt_fits_rendered_limit, scheduled_prompt_selection_matches,
     },
 };
-use garcon_interface::resources::ExecutorResult;
+use garcon_interface::{domain_error::as_domain_error, resources::ExecutorResult};
 use garcon_js::{
     Clock, OptionalNullable,
     clock::{InvalidTimeValue, parse_iso_timestamp, to_iso_string},

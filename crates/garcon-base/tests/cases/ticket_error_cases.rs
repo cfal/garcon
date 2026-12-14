@@ -1,12 +1,11 @@
-use garcon_base::{
-    domain_error::is_domain_error,
-    errors::ErrorInput,
-    http_error::json_error_from_unknown,
-    ticket_error::{TicketDomainError, validate_ticket_input},
-};
+use garcon_base::{errors::ErrorInput, http_error::json_error_from_unknown};
 use garcon_cases::{CaseError, replay, round_tripped, text, unknown};
 use garcon_contract::{
     error_codes::is_error_code, ticket_validation::ticket_string, tickets::TicketErrorCode,
+};
+use garcon_interface::{
+    domain_error::is_domain_error,
+    ticket_error::{TicketDomainError, validate_ticket_input},
 };
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};

@@ -158,7 +158,6 @@ mod tests {
         use std::path::Path;
 
         use garcon_base::{
-            domain_error::{DomainError, TranscriptHistoryUnavailableError},
             errors::{NamedError, SharedDiagnosticError, abort_error, share_error, timeout_error},
             http_body::MalformedJsonError,
             json_file_store::{
@@ -168,7 +167,6 @@ mod tests {
             keyed_lock::LockAborted,
             path_boundary::{ProjectBoundaryError, ProjectPathError},
             stored_json::{MalformedStoredJsonError, parse_stored_json},
-            ticket_error::TicketDomainError,
             workspace_lease::{
                 AcquireWorkspaceLeaseError, LockHeldError, WorkspaceInUseError,
                 WorkspaceLeaseCompromised, WorkspaceLeaseOptions, acquire_workspace_lease,
@@ -185,7 +183,11 @@ mod tests {
             ticket_validation::TicketValidationError,
             tickets::TicketErrorCode,
         };
-        use garcon_interface::errors::executor_disconnect::ExecutorSessionLostError;
+        use garcon_interface::{
+            domain_error::{DomainError, TranscriptHistoryUnavailableError},
+            errors::executor_disconnect::ExecutorSessionLostError,
+            ticket_error::TicketDomainError,
+        };
         use garcon_interface::{
             errors::{
                 AgentCallError, AgentDeliveryOutcome, AgentIntegrationError,

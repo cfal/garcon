@@ -1,9 +1,10 @@
 use std::cell::Cell;
 
-use garcon_base::{domain_error::as_domain_error, path_boundary::resolve_real_within_base};
+use garcon_base::path_boundary::resolve_real_within_base;
 use garcon_contract::{error_codes::ErrorCode, file_contracts::FileTreeResponse};
-use garcon_interface::files::{
-    ExecutionDirectoryRequest, ExecutionFileTarget, ExecutionFilesService,
+use garcon_interface::{
+    domain_error::as_domain_error,
+    files::{ExecutionDirectoryRequest, ExecutionFileTarget, ExecutionFilesService},
 };
 use garcon_runtime::files::service::{FilesService, FilesServiceOptions};
 

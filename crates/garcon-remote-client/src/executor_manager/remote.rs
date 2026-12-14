@@ -4,12 +4,12 @@ use std::{
     time::Duration,
 };
 
-use garcon_base::domain_error::DomainError;
 use garcon_base::subscription::Subscription;
 use garcon_contract::{
     agent_execution::AgentCredentialReference, error_codes::ErrorCode, executors::ExecutorError,
 };
 use garcon_interface::{
+    domain_error::DomainError,
     errors::{AgentCallError, AgentDeliveryOutcome},
     execution_runtime::ExecutorAvailability,
     host::AgentResolveCredentialRequest,

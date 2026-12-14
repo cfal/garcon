@@ -13,7 +13,6 @@ use futures::{
     future::{LocalBoxFuture, Shared, join_all},
 };
 use garcon_base::{
-    domain_error::{DomainError, as_domain_error},
     event_loop::{EventLoopSteps, spawn_started},
     keyed_lock::LockAborted,
     log::{Logger, create_logger},
@@ -36,6 +35,7 @@ use garcon_contract::{
     chat_command_contracts::AgentHandoffRequest, error_codes::ErrorCode,
     executors::effective_executor_id,
 };
+use garcon_interface::domain_error::{DomainError, as_domain_error};
 use garcon_js::{OptionalNullable, json};
 use garcon_ledger::{
     contracts::{LedgerAgentSwitchDetail, LedgerRowData, TranscriptViewId, transcript_view_id},

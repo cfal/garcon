@@ -2,9 +2,11 @@ use std::cell::{Cell, RefCell};
 use std::time::Duration;
 
 use futures::channel::oneshot;
-use garcon_base::domain_error::DomainError;
 use garcon_contract::terminal_error::TerminalError;
-use garcon_interface::errors::{AgentCallError, AgentIntegrationErrorCode};
+use garcon_interface::{
+    domain_error::DomainError,
+    errors::{AgentCallError, AgentIntegrationErrorCode},
+};
 use garcon_js::json::parse;
 use serde_json::json;
 

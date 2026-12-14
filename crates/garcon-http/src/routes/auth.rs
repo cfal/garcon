@@ -3,7 +3,6 @@ use std::error::Error;
 use std::future::Future;
 use std::rc::Rc;
 
-use garcon_base::domain_error::DomainError;
 use garcon_base::event_loop::{microtask_hop, spawn_started};
 use garcon_base::http_body::get_token_from_request;
 use garcon_base::panic_containment::test_fault;
@@ -12,6 +11,7 @@ use garcon_contract::auth::{
     LogoutResponse,
 };
 use garcon_contract::error_codes::ErrorCode;
+use garcon_interface::domain_error::DomainError;
 use garcon_js::SystemClock;
 use garcon_stores::auth::service::{
     AuthService, CredentialOperation, invalid_principal, throw_if_aborted,

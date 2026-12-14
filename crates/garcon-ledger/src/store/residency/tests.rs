@@ -611,7 +611,8 @@ async fn a_refused_writable_probe_keeps_its_display_and_erased_identity() {
             let legacy = WritablePinError::LegacyUpgrade(refusal);
             assert_eq!(legacy.to_string(), message);
             let erased: Box<dyn std::error::Error> = legacy.into();
-            let Some(domain) = garcon_base::domain_error::as_domain_error(erased.as_ref()) else {
+            let Some(domain) = garcon_interface::domain_error::as_domain_error(erased.as_ref())
+            else {
                 panic!("a legacy upgrade refusal erased to the wrong type: {erased:?}");
             };
             assert_eq!(

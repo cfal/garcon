@@ -7,11 +7,11 @@ use std::{
 };
 
 use futures::FutureExt;
-use garcon_base::domain_error::as_domain_error;
 use garcon_base::workspace_lease::{
     AcquireWorkspaceLeaseError, WorkspaceLeaseOptions, acquire_workspace_lease,
 };
 use garcon_contract::{error_codes::ErrorCode, server_runtime::CLI_SERVER_INSTANCE_HEADER};
+use garcon_interface::domain_error::as_domain_error;
 use garcon_stores::tickets::setup::TicketRuntime;
 use tokio::{
     io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader},

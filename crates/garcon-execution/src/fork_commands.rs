@@ -1,7 +1,6 @@
 use std::{cell::RefCell, rc::Rc};
 
 use async_trait::async_trait;
-use garcon_base::domain_error::DomainError;
 use garcon_chats::registry_contracts::ChatRegistryEntry;
 use garcon_contract::{
     chat_command_contracts::{
@@ -11,6 +10,7 @@ use garcon_contract::{
     error_codes::ErrorCode,
     execution_defaults::{is_thinking_mode_supported, normalize_supported_thinking_mode},
 };
+use garcon_interface::domain_error::DomainError;
 use garcon_js::{OptionalNullable, json::Opaque};
 use garcon_ledger::store::TranscriptReadSignal;
 use serde_json::{Value, json};

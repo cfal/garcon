@@ -1,12 +1,12 @@
 use std::{borrow::Cow, error::Error, rc::Rc};
 
 use garcon_base::{
-    domain_error::DomainError,
     errors::ErrorInput,
     http_body::MalformedJsonError,
     http_error::{json_error, json_error_from_unknown},
 };
 use garcon_contract::{error_codes::ErrorCode, http_error::HttpErrorResponse};
+use garcon_interface::domain_error::DomainError;
 use garcon_js::json::Opaque;
 use http::StatusCode;
 use indexmap::IndexMap;

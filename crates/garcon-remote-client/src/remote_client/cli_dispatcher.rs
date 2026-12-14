@@ -5,11 +5,11 @@ use bytes::Bytes;
 use futures::stream::LocalBoxStream;
 use garcon_base::{
     bounded_text_stream::read_text_stream_with_limit,
-    domain_error::{DomainError, as_domain_error},
     event_loop::{microtask_hop, spawn_started},
     event_loop_stalls::ActivityTracker,
 };
 use garcon_contract::{error_codes::ErrorCode, server_runtime::CliContext};
+use garcon_interface::domain_error::{DomainError, as_domain_error};
 use garcon_js::json::{Opaque, from_str_in_transcript_envelope, to_vec};
 use garcon_link::{
     cli_admission::CliAdmission,

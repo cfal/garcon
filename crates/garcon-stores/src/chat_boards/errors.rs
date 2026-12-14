@@ -48,10 +48,8 @@ pub fn as_chat_board_error<'a>(
 
 #[cfg(test)]
 mod tests {
-    use garcon_base::{
-        domain_error::as_domain_error,
-        errors::{ErrorInput, diagnostic_error_code},
-    };
+    use garcon_base::errors::{ErrorInput, diagnostic_error_code};
+    use garcon_interface::domain_error::as_domain_error;
 
     use super::*;
     use crate::diagnostics::store_diagnostic;

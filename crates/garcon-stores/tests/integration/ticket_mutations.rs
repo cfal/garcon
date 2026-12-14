@@ -4,7 +4,6 @@ use std::{
     rc::Rc,
 };
 
-use garcon_base::ticket_error::{TicketDomainError, validate_ticket_input};
 use garcon_contract::{
     error_codes::ErrorCode,
     ticket_commands::{
@@ -17,6 +16,7 @@ use garcon_contract::{
         TicketResolution, TicketSource, TicketStatus, TicketWriteResult,
     },
 };
+use garcon_interface::ticket_error::{TicketDomainError, validate_ticket_input};
 use garcon_js::{ManualClock, date_parse::date_parse};
 use garcon_stores::tickets::{
     contracts::{

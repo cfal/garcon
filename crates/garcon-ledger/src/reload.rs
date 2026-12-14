@@ -3,7 +3,6 @@ use std::{error::Error, rc::Rc};
 use futures::future::LocalBoxFuture;
 use garcon_base::{
     detached_failures::DetachedFailures,
-    domain_error::DomainError,
     event_loop::EventLoopSteps,
     keyed_lock::KeyedLock,
     panic_containment::{PanicReport, contain_future},
@@ -14,8 +13,8 @@ use garcon_contract::{
     ws_events::{ChatReloadPhase, ChatReloadProgress},
 };
 use garcon_interface::{
-    native_history::AgentHistoryImport, producer::AgentEstablishedSession, services::AgentSettings,
-    transcript::AgentChatReference,
+    domain_error::DomainError, native_history::AgentHistoryImport,
+    producer::AgentEstablishedSession, services::AgentSettings, transcript::AgentChatReference,
 };
 use garcon_js::clock::{Clock, SystemClock, to_iso_string};
 use tokio_util::sync::CancellationToken;

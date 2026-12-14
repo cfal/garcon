@@ -1,8 +1,7 @@
 use std::{cell::Cell, error::Error, future::Future, rc::Rc};
 
 use futures::future::LocalBoxFuture;
-pub use garcon_base::domain_error::TranscriptHistoryUnavailableError;
-use garcon_base::{domain_error::DomainError, errors::NamedError, event_loop::EventLoopSteps};
+use garcon_base::{errors::NamedError, event_loop::EventLoopSteps};
 use garcon_contract::{
     chat_view::{
         CHAT_MESSAGES_MAX_LIMIT, TranscriptAppend, TranscriptMessage, TranscriptPage,
@@ -15,6 +14,8 @@ use garcon_contract::{
         TranscriptAnchorDirection, TranscriptAnchorPageStatus, TranscriptAnchorRequest,
     },
 };
+use garcon_interface::domain_error::DomainError;
+pub use garcon_interface::domain_error::TranscriptHistoryUnavailableError;
 use garcon_js::{Number, is_safe_integer};
 use serde::Serialize;
 

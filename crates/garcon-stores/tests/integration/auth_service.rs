@@ -4,9 +4,9 @@ use std::future::ready;
 use std::path::Path;
 use std::rc::Rc;
 
-use garcon_base::domain_error::DomainError;
 use garcon_base::json_file_store::JsonFileStore;
 use garcon_contract::error_codes::ErrorCode;
+use garcon_interface::domain_error::DomainError;
 use garcon_js::ManualClock;
 use garcon_stores::auth::passwords::Passwords;
 use garcon_stores::auth::service::{AuthService, CredentialOperation};

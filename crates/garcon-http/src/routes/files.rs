@@ -6,9 +6,7 @@ use std::{error::Error, rc::Rc};
 
 use bytes::Bytes;
 use garcon_base::{
-    domain_error::{DomainError, as_domain_error},
-    http_body::MalformedJsonError,
-    http_error::status_code,
+    http_body::MalformedJsonError, http_error::status_code,
     path_boundary::PROJECT_BOUNDARY_ERROR_CODE,
 };
 use garcon_chats::store::ChatRegistry;
@@ -22,6 +20,7 @@ use garcon_contract::{
     project_resolution::ProjectResolution,
 };
 use garcon_interface::{
+    domain_error::{DomainError, as_domain_error},
     execution_runtime::ExecutionProjectInspectRequest,
     files::{
         ExecutionDirectoryCreation, ExecutionDirectoryRequest, ExecutionFileListRequest,

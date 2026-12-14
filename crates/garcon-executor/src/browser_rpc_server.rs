@@ -1,11 +1,13 @@
 use std::cell::Cell;
 use std::rc::{Rc, Weak};
 
-use garcon_base::domain_error::DomainError;
 use garcon_contract::browser::{BrowserEvent, BrowserFrame};
 use garcon_contract::error_codes::ErrorCode;
-use garcon_interface::browser::{BrowserEventSink, BrowserFrameSink, ExecutionBrowserService};
 use garcon_interface::resources::ExecutorCallOptions;
+use garcon_interface::{
+    browser::{BrowserEventSink, BrowserFrameSink, ExecutionBrowserService},
+    domain_error::DomainError,
+};
 use garcon_link::browser_protocol::{BrowserFrameNotification, BrowserNotification};
 use garcon_link::rpc::{ExecutorRpc, RpcResult};
 use garcon_link::rpc_protocol::RpcMethod;

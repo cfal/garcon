@@ -1,6 +1,6 @@
 use std::{error::Error, rc::Rc};
 
-use garcon_base::{domain_error::DomainError, http_error::status_code};
+use garcon_base::http_error::status_code;
 use garcon_chats::{chat_list_projector::ProjectedChatListEntry, store::ChatRegistry};
 use garcon_contract::{
     chat_clear::{ClearChatRequest, ClearChatTarget},
@@ -27,7 +27,10 @@ use garcon_execution::{
         QueuePauseChangedError,
     },
 };
-use garcon_interface::errors::{AgentIntegrationError, AgentIntegrationErrorCode};
+use garcon_interface::{
+    domain_error::DomainError,
+    errors::{AgentIntegrationError, AgentIntegrationErrorCode},
+};
 use garcon_js::{OptionalNullable, json::drop_value};
 use garcon_ledger::clear::TranscriptClearService;
 use http::{

@@ -1,9 +1,10 @@
 use std::{cell::Cell, path::Path, rc::Rc, time::Duration};
 
 use futures::future::LocalBoxFuture;
-use garcon_base::{domain_error::DomainError, keyed_lock::KeyedLock};
+use garcon_base::keyed_lock::KeyedLock;
 use garcon_chats::store::{ChatRegistry, NewChatRegistryEntry};
 use garcon_contract::preambles::ChatPreambleSelection;
+use garcon_interface::domain_error::DomainError;
 use garcon_ledger::{
     contracts::{TranscriptView, TranscriptViewId, TranscriptViewStatus, transcript_view_id},
     store::InitializeViewInput,

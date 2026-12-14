@@ -1,6 +1,5 @@
 use std::rc::Rc;
 
-use garcon_base::domain_error::DomainError;
 use garcon_chats::store::ChatRegistry;
 use garcon_contract::{
     chat_id::ChatId,
@@ -8,7 +7,10 @@ use garcon_contract::{
     executors::effective_executor_id,
     project_resolution::{ProjectResolution, ProjectResolutionResponse, ProjectTarget},
 };
-use garcon_interface::resources::{ExecutorCallOptions, ExecutorResult};
+use garcon_interface::{
+    domain_error::DomainError,
+    resources::{ExecutorCallOptions, ExecutorResult},
+};
 use garcon_js::{OptionalNullable, trim};
 use garcon_remote_client::executor_manager::ExecutorManager;
 use http::{HeaderValue, Method, Response, StatusCode, header::CACHE_CONTROL};

@@ -1,11 +1,11 @@
 use std::borrow::Cow;
 
-use garcon_base::domain_error::DomainError;
 use garcon_chats::store::ChatRegistry;
 use garcon_contract::{
     error_codes::ErrorCode,
     executors::{ExecutorId, effective_executor_id, parse_executor_id},
 };
+use garcon_interface::domain_error::DomainError;
 use serde_json::Value;
 use url::Url;
 

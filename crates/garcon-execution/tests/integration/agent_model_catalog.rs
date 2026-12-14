@@ -6,10 +6,7 @@ use std::{
 
 use async_trait::async_trait;
 use garcon_base::{
-    detached_failures::DetachedFailures,
-    domain_error::{DomainError, as_domain_error},
-    errors::error_metadata,
-    log::create_logger,
+    detached_failures::DetachedFailures, errors::error_metadata, log::create_logger,
 };
 use garcon_cases::{CaseError, replay, text};
 use garcon_contract::{
@@ -30,7 +27,10 @@ use garcon_execution::{
     },
     types::ExecutionOperationResult,
 };
-use garcon_interface::errors::executor_disconnect::ExecutorSessionLostError;
+use garcon_interface::{
+    domain_error::{DomainError, as_domain_error},
+    errors::executor_disconnect::ExecutorSessionLostError,
+};
 use garcon_interface::{
     errors::{
         AgentCallError, AgentDeliveryOutcome, AgentIntegrationError, AgentIntegrationErrorCode,

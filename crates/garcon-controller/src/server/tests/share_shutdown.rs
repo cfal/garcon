@@ -1,7 +1,6 @@
 use std::{future::ready, io::ErrorKind, net::SocketAddr, time::Duration};
 
 use garcon_base::{
-    domain_error::DomainError,
     json_file_store::testing::hold_rename,
     workspace_lease::{
         AcquireWorkspaceLeaseError, WORKSPACE_LOCK_NAME, WorkspaceLeaseOptions,
@@ -13,7 +12,7 @@ use garcon_chats::{
     store::{ChatRemovalReason, RegistryError},
 };
 use garcon_contract::{error_codes::ErrorCode, share_types::SharedChatOrigin};
-use garcon_interface::resources::ExecutorResult;
+use garcon_interface::{domain_error::DomainError, resources::ExecutorResult};
 use garcon_ledger::store::InitializeViewInput;
 use garcon_stores::shares::{ShareIndexEntry, SharePublication};
 use tokio::{

@@ -6,7 +6,7 @@ use garcon_contract::{
     project_resolution::ProjectUnavailableReason,
 };
 
-use crate::errors::{DiagnosticError, ErrorMetadata};
+use crate::diagnostics::{DiagnosticError, ErrorMetadata};
 
 #[derive(Debug)]
 pub struct DomainError {

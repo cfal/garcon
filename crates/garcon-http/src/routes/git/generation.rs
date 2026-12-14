@@ -3,10 +3,7 @@ mod tests;
 
 use std::{error::Error, rc::Rc};
 
-use garcon_base::{
-    domain_error::DomainError,
-    log::{Logger, create_logger},
-};
+use garcon_base::log::{Logger, create_logger};
 use garcon_chats::generation_limits::{
     GENERATION_PROVIDER_TIMEOUT_MS, create_generation_request_signal,
 };
@@ -32,7 +29,9 @@ use garcon_execution::{
     title_model::resolve_on_demand_title_model_query,
     types::ExecutionOperationResult,
 };
-use garcon_interface::errors::executor_disconnect::as_agent_call_error;
+use garcon_interface::{
+    domain_error::DomainError, errors::executor_disconnect::as_agent_call_error,
+};
 use garcon_interface::{
     errors::{AgentIntegrationError, AgentIntegrationErrorCode},
     resources::ExecutorCallOptions,
