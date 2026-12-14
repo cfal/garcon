@@ -24,7 +24,9 @@ fn chat_order_sort_cases_match() {
     run("chat-order-sort", |function, args| {
         let first = unknown(function, args.first())?;
         match function {
-            "isChatOrderSortKey" => Ok(json!(is_chat_order_sort_key(&first).is_some())),
+            "isChatOrderSortKey" => Ok(json!(
+                strict_json::decode::<ChatOrderSortKey>(first.as_ref()).is_ok()
+            )),
             "chatActivityTimeMs" => Ok(json!(chat_activity_time_ms(&typed(function, &first)?))),
             "chatCreationTimeMs" => Ok(json!(chat_creation_time_ms(&typed(function, &first)?))),
             "compareChatOrderNewestFirst" => {
@@ -49,8 +51,12 @@ fn chat_order_contracts_cases_match() {
     run("chat-order-contracts", |function, args| {
         let value = unknown(function, args.first())?;
         Ok(match function {
-            "parseReorderChatRequest" => result(parse_reorder_chat_request(&value)),
-            "parseSortChatOrderRequest" => result(parse_sort_chat_order_request(&value)),
+            "parseReorderChatRequest" => {
+                result(strict_json::decode::<ReorderChatRequest>(value.as_ref()).ok())
+            }
+            "parseSortChatOrderRequest" => {
+                result(strict_json::decode::<SortChatOrderRequest>(value.as_ref()).ok())
+            }
             "parseSetChatPinnedRequest" => {
                 result(strict_json::decode::<SetChatPinnedRequest>(value.as_ref()).ok())
             }
@@ -92,4 +98,54 @@ fn desired_order_requests_round_trip_both_boolean_states() {
     let positional = json!(["1111111111111111", true]);
     assert!(strict_json::decode::<SetChatPinnedRequest>(&positional).is_err());
     assert!(strict_json::decode::<SetChatArchivedRequest>(&positional).is_err());
+}
+
+#[test]
+fn reorder_accepts_only_the_fields_of_the_selected_placement() {
+    use chat_order_contracts::*;
+    let relative = RelativeChatOrderPlacement::new("b".into(), ChatRelativePosition::After);
+    let boundary = BoundaryChatOrderPlacement::new(ChatOrderBoundary::Top);
+    for placement in [
+        ChatOrderPlacement::Relative(relative),
+        ChatOrderPlacement::Boundary(boundary),
+    ] {
+        let request = ReorderChatRequest {
+            chat_id: "a".into(),
+            placement,
+        };
+        assert_eq!(
+            strict_json::decode::<ReorderChatRequest>(&json!(request)).unwrap(),
+            request
+        );
+    }
+    for placement in [
+        json!({"kind":"relative","referenceChatId":" a ","position":"after"}),
+        json!({"kind":"relative","referenceChatId":"b","position":"before","boundary":null}),
+        json!({"kind":"boundary","boundary":"bottom","referenceChatId":null}),
+        json!({"kind":"boundary","boundary":"top","position":"after"}),
+        json!({"kind":"boundary","boundary":{"top":null}}),
+        json!({"kind":{"boundary":null},"boundary":"top"}),
+        json!(["boundary", "top"]),
+    ] {
+        let body = json!({"chatId":"a ","placement":placement});
+        assert!(
+            strict_json::decode::<ReorderChatRequest>(&body).is_err(),
+            "{body}"
+        );
+    }
+}
+
+#[test]
+fn sort_requires_a_string_key_and_round_trips_the_supported_keys() {
+    use chat_order_contracts::SortChatOrderRequest;
+    for &sort_key in chat_order_sort::CHAT_ORDER_SORT_KEYS {
+        let request = SortChatOrderRequest { sort_key };
+        assert_eq!(
+            strict_json::decode::<SortChatOrderRequest>(&json!(request)).unwrap(),
+            request
+        );
+    }
+    assert!(
+        strict_json::decode::<SortChatOrderRequest>(&json!({"sortKey":{"activity":null}})).is_err()
+    );
 }
