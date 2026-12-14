@@ -269,6 +269,18 @@ impl FakeAntigravityAgent {
         *self.script.borrow_mut() = Rc::new(script);
     }
 
+    pub(crate) fn probe_update_delivery(&self) {
+        self.send(json!({
+            "jsonrpc": "2.0",
+            "id": "after-updates",
+            "method": "test/after_updates",
+        }));
+    }
+
+    pub(crate) fn updates_acknowledged(&self) -> bool {
+        !self.answers("after-updates").is_empty()
+    }
+
     pub(crate) fn update(&self, session_id: &str, update: Value) {
         self.send(json!({
             "jsonrpc": "2.0",

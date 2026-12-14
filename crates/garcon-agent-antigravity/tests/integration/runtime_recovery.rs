@@ -659,10 +659,10 @@ async fn publishes_text_streamed_before_an_unanswered_stop_retires_the_process()
                     json!({ "sessionUpdate": update, "content": { "type": "text", "text": text } }),
                 );
             }
+            fake.probe_update_delivery();
         });
         let started = h.runtime.start_session(h.start()).await.unwrap();
-        wait_for_requests(&h.agent, "session/prompt", 1).await;
-        sleep(Duration::from_millis(10)).await;
+        wait_for(|| h.agent.updates_acknowledged()).await;
 
         h.runtime.abort(&started.agent_session_id);
         wait_for(|| !h.runtime.is_running(&started.agent_session_id)).await;
