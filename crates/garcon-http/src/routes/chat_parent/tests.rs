@@ -225,7 +225,11 @@ async fn preserves_s_errors() {
         .await;
 }
 
-const PARENT_REFUSALS: [(StatusCode, &str); 5] = [
+const PARENT_REFUSALS: [(StatusCode, &str); 6] = [
+    (
+        StatusCode::BAD_REQUEST,
+        r#"{"success":false,"error":"Valid chatId and parentChatId (or null) are required","errorCode":"VALIDATION_FAILED","retryable":false}"#,
+    ),
     (
         StatusCode::NOT_FOUND,
         r#"{"success":false,"error":"Session not found","errorCode":"SESSION_NOT_FOUND","retryable":false}"#,
@@ -259,7 +263,11 @@ async fn parent_refusal(
     child: &str,
     parent: Option<&str>,
 ) -> ParentRefusal {
-    let reply = exchange(routes, json!({"chatId":child,"parentChatId":parent})).await;
+    refusal(routes, json!({"chatId":child,"parentChatId":parent})).await
+}
+
+async fn refusal(routes: &RouteMap<Route>, body: Value) -> ParentRefusal {
+    let reply = exchange(routes, body).await;
     let RouteBody::Buffered(Some(body)) = reply.body() else {
         panic!("expected JSON");
     };
@@ -280,6 +288,7 @@ async fn parent_refusals(root: &Path) -> Vec<ParentRefusal> {
     let service = fixture(root, writer(false)).await;
     let routes = create_chat_parent_routes(service.clone());
     let mut refusals = vec![
+        refusal(&routes, json!({"chatId":CHILD})).await,
         parent_refusal(&routes, OTHER, Some(PARENT)).await,
         parent_refusal(&routes, CHILD, Some(OTHER)).await,
         parent_refusal(&routes, PARENT, Some(CHILD)).await,
@@ -331,6 +340,9 @@ fn parent_refusals_are_never_reported_as_unhandled() {
     }
     crate::listener::panic_child::run_local(async {
         let root = tempfile::tempdir().unwrap();
-        assert_eq!(parent_refusals(root.path()).await.len(), 5);
+        assert_eq!(
+            parent_refusals(root.path()).await.len(),
+            PARENT_REFUSALS.len()
+        );
     });
 }
