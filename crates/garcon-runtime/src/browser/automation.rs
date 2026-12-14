@@ -1119,12 +1119,16 @@ async fn validate_upload_target(page: &Page<'_>, reference: &str) -> Result<(), 
         .ok_or_else(|| errors::stale_ref(reference))?;
     if name == "input"
         && node["attributes"].as_array().is_some_and(|attributes| {
-            attributes.chunks_exact(2).any(|pair| {
-                pair[0] == "type"
-                    && pair[1]
-                        .as_str()
-                        .is_some_and(|value| value.eq_ignore_ascii_case("file"))
-            })
+            attributes
+                .as_chunks::<2>()
+                .0
+                .iter()
+                .any(|[attribute_name, attribute_value]| {
+                    attribute_name == "type"
+                        && attribute_value
+                            .as_str()
+                            .is_some_and(|value| value.eq_ignore_ascii_case("file"))
+                })
         })
     {
         Ok(())
