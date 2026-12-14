@@ -150,13 +150,14 @@ for (const backend of backendsForTrace(['remote-controller-dials', 'remote-execu
     });
   }, 30_000);
 
-  test(`set-tags replaces loaded duplicate or unsorted tags directly and through the gateway (${backend})`, async () => {
+  test(`set-tags replaces loaded non-canonical tags directly and through the gateway (${backend})`, async () => {
     await withIntegrationFixture(`execution-cli-stored-tags-${backend}`, async (fixture) => {
       await fixture.client.patch(`/api/v1/executors/${fixture.client.executorId}`, { allowControllerCli: true });
       const agent = fixture.directAgents.openAi;
       const cases = [
         { stored: ['ready', 'ready'], tags: ['ready'] },
         { stored: ['zeta', 'alpha'], tags: ['alpha', 'zeta'] },
+        { stored: ['Review'], tags: ['review'] },
       ].flatMap((shape) => (['controller', 'executor'] as const).map((runtime) => ({
         ...shape, runtime, chatId: fixture.newChatId(),
       })));
@@ -164,13 +165,26 @@ for (const backend of backendsForTrace(['remote-controller-dials', 'remote-execu
         chatId,
         { agentId: agent.agentId, model: agent.provider.model, tags: stored },
       ])));
+      const outcomes: unknown[] = [];
       for (const { chatId, tags, runtime } of cases) {
         const result = await runCli(fixture, [
           'set-tags', chatId, ...tags.flatMap((tag) => ['--tag', tag]), '--json',
         ], runtime);
-        expect(result, result.stderr).toMatchObject({ exitCode: 0, stderr: '' });
-        expect(JSON.parse(result.stdout)).toMatchObject({ chatId, tags });
+        outcomes.push({
+          chatId,
+          runtime,
+          exitCode: result.exitCode,
+          stderr: result.stderr,
+          reply: result.exitCode === 0 ? JSON.parse(result.stdout) : result.stdout,
+        });
       }
+      expect(outcomes).toEqual(cases.map(({ chatId, tags, runtime }) => ({
+        chatId,
+        runtime,
+        exitCode: 0,
+        stderr: '',
+        reply: expect.objectContaining({ chatId, tags, changed: false }),
+      })));
       const registry = JSON.parse(await readFile(join(fixture.dirs.workspace, 'chats.json'), 'utf8'));
       for (const { chatId, tags } of cases) expect(registry.sessions[chatId].tags).toEqual(tags);
     }, { executionBackend: backend, projectRoots: 'separate' });
