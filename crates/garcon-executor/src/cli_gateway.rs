@@ -9,11 +9,12 @@ use std::time::Duration;
 
 use bytes::Bytes;
 use garcon_base::http_body::{MalformedJsonError, fetch_header_value, parse_request_json};
-use garcon_base::http_error::{json_error, status_code};
+use garcon_base::http_error::status_code;
 use garcon_base::log::{Logger, create_logger};
 use garcon_base::panic_containment::{contain_future, contain_sync, test_fault};
 use garcon_contract::cli_endpoint::CliEndpointContext;
 use garcon_contract::error_codes::ErrorCode;
+use garcon_contract::http_error::HttpErrorResponse;
 use garcon_contract::server_runtime::{CLI_SERVER_INSTANCE_HEADER, parse_cli_context};
 use garcon_interface::errors::{AgentCallError, AgentDeliveryOutcome};
 use garcon_interface::resources::ExecutorResult;
@@ -459,23 +460,32 @@ fn gateway_error(error: &(dyn Error + 'static)) -> Response<Bytes> {
 }
 
 fn domain_response(error: &DomainError) -> Response<Bytes> {
-    json_error(
+    let status = status_code(error.status);
+    let envelope = HttpErrorResponse::for_status(
         &error.message,
-        status_code(error.status),
+        status.as_u16(),
         Some(error.code.as_str()),
         Some(error.retryable),
         None,
-    )
+    );
+    json_body_response(status, envelope.to_json())
 }
 
 fn json_response(status: StatusCode, value: &impl Serialize) -> GatewayResult<Response<Bytes>> {
-    let mut response = Response::new(Bytes::from(json::to_vec(value).map_err(shared_error)?));
+    Ok(json_body_response(
+        status,
+        json::to_vec(value).map_err(shared_error)?,
+    ))
+}
+
+fn json_body_response(status: StatusCode, body: Vec<u8>) -> Response<Bytes> {
+    let mut response = Response::new(Bytes::from(body));
     *response.status_mut() = status;
     response.headers_mut().insert(
         header::CONTENT_TYPE,
         HeaderValue::from_static("application/json;charset=utf-8"),
     );
-    Ok(response)
+    response
 }
 
 #[derive(Default)]
