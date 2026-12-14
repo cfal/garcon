@@ -116,6 +116,13 @@ jobs:
           test -x "$antigravity_bin"
           echo "ANTIGRAVITY_BIN=$antigravity_bin" >> "$GITHUB_ENV"
 
+      - name: Locate Chrome for executor browser tests
+        if: ${{ matrix.suite.script }}
+        run: |
+          chrome="$(command -v google-chrome)" || { echo "::error::Missing google-chrome for executor browser tests"; exit 1; }
+          test -x "$chrome"
+          echo "GARCON_TEST_BROWSER_EXECUTABLE=$chrome" >> "$GITHUB_ENV"
+
       - name: Run server integration tests
         working-directory: integration-tests
         env:
@@ -125,8 +132,6 @@ jobs:
           TEST_SCRIPT: ${{ matrix.suite.script }}
         run: |
           if [ -n "$TEST_SCRIPT" ]; then
-            GARCON_TEST_BROWSER_EXECUTABLE="$(command -v google-chrome)" || { echo "::error::Missing google-chrome for executor browser tests"; exit 1; }
-            export GARCON_TEST_BROWSER_EXECUTABLE
             bun run "$TEST_SCRIPT" --shard="$TEST_SHARD"
           else
             bun test --max-concurrency=1 --timeout="$TEST_TIMEOUT" --shard="$TEST_SHARD" "$TEST_PATH"
@@ -766,12 +771,15 @@ jobs:
         working-directory: integration-tests
         run: bunx playwright install --with-deps webkit
 
+      - name: Locate Chrome for executor browser tests
+        run: |
+          chrome="$(command -v google-chrome)" || { echo "::error::Missing google-chrome for executor browser tests"; exit 1; }
+          test -x "$chrome"
+          echo "GARCON_TEST_BROWSER_EXECUTABLE=$chrome" >> "$GITHUB_ENV"
+
       - name: Run WebKit E2E
         timeout-minutes: 5
-        run: |
-          GARCON_TEST_BROWSER_EXECUTABLE="$(command -v google-chrome)" || { echo "::error::Missing google-chrome for executor browser tests"; exit 1; }
-          export GARCON_TEST_BROWSER_EXECUTABLE
-          bun run test:integration:webkit
+        run: bun run test:integration:webkit
 
       - name: Verify native test launches
         run: bash scripts/verify-native-test-launches.sh
