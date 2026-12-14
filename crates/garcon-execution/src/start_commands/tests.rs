@@ -257,3 +257,37 @@ fn start_acceptance_fingerprints_raw_intent_like_bun() {
         },
     );
 }
+
+#[test]
+fn start_accepts_blank_routing_overrides_and_registers_native_selection() {
+    let input: ChatStartInput = parse_start_chat_command_request(&json!({
+        "origin": "interactive",
+        "chatId": "1783725900000000",
+        "agentId": "synthetic",
+        "projectPath": "/project",
+        "model": "synthetic-model",
+        "agentSettings": { "ownerId": "synthetic", "schemaVersion": 1, "values": {} },
+        "clientRequestId": "request",
+        "clientMessageId": "message",
+        "command": "synthetic prompt",
+        "apiProviderId": "",
+        "modelEndpointId": " \t ",
+    }))
+    .unwrap()
+    .into();
+    assert_eq!(input.routing.api_provider_id.as_deref(), Some(""));
+    assert_eq!(input.routing.model_endpoint_id.as_deref(), Some(""));
+    let mut entry = NewChatRegistryEntry::new(
+        input.chat_id,
+        input.agent_id,
+        input.model,
+        input.project_path,
+        ChatPreambleSelection {
+            revision: 0,
+            ordered_preamble_ids: vec![],
+        },
+    );
+    apply_start_routing(&mut entry, &input.routing);
+    assert!(entry.entry.api_provider_id.is_none());
+    assert!(entry.entry.model_endpoint_id.is_none());
+}

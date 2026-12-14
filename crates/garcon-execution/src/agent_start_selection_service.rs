@@ -114,12 +114,12 @@ pub fn resolve_agent_start_selection(
         agent_id: agent_id.to_owned(),
         model_selection: RequestedModelSelection {
             provider_id: OptionalNullable::from(if inherit_route {
-                parent.api_provider_id.clone()
+                parent.api_provider_id.as_deref().map(str::to_owned)
             } else {
                 command.provider_id.clone()
             }),
             endpoint_id: if inherit_route {
-                parent.model_endpoint_id.clone()
+                parent.model_endpoint_id.as_deref().map(str::to_owned)
             } else {
                 None
             },
@@ -136,8 +136,8 @@ pub fn resolve_agent_start_selection(
     let mut selection = resolve_start_selection(catalog, Some(defaults), &requested)?;
     let model = &selection.model_selection;
     if inherit_route
-        && (model.api_provider_id != parent.api_provider_id
-            || model.model_endpoint_id != parent.model_endpoint_id
+        && (model.api_provider_id.as_deref() != parent.api_provider_id.as_deref()
+            || model.model_endpoint_id.as_deref() != parent.model_endpoint_id.as_deref()
             || model.model_protocol != parent.model_protocol
             || (command.model.is_none() && model.model != parent.model))
     {
