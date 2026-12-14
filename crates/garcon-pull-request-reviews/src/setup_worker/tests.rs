@@ -91,7 +91,7 @@ async fn review_routes_recheck_revoked_authority_and_wake_queued_reads_and_write
         }
         let granted = Rc::new(Cell::new(true));
         let delegated = || {
-            HttpRouteContext::delegated(REMOTE.into(), ([127, 0, 0, 1], 0).into(), {
+            HttpRouteContext::delegated(REMOTE.into(), {
                 let granted = granted.clone();
                 move || {
                     if granted.get() {

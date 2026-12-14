@@ -3,7 +3,7 @@ use url::Url;
 
 use crate::{
     http_route::{invoke_raw_route, invoke_shared_route},
-    http_route_types::{ForwardedDispatch, HttpRouteContext, RouteBody},
+    http_route_types::{HttpRouteContext, RouteBody},
     listener::RequestBody,
     route_request::ForwardedCall,
 };
@@ -68,7 +68,7 @@ async fn forwarded(
         body: garcon_js::json::Opaque::from_value(body.clone()),
         signal,
     };
-    let ForwardedDispatch::Shared(reply) = route.handle_forwarded(call, peer_context()) else {
+    let Some(reply) = route.handle_forwarded(call, peer_context()) else {
         panic!("{path} must be a shared route");
     };
     let reply = invoke_shared_route(reply).await.unwrap();

@@ -14,7 +14,7 @@ use tokio::{sync::Notify, time::timeout};
 
 use crate::{
     http_route::{invoke_raw_route, invoke_shared_route},
-    http_route_types::{ForwardedDispatch, HttpRouteContext, RouteBody},
+    http_route_types::{HttpRouteContext, RouteBody},
     listener::RequestBody,
     route_request::ForwardedCall,
 };
@@ -196,7 +196,7 @@ impl Fixture {
             body: garcon_js::json::Opaque::from_value(Value::Null),
             signal,
         };
-        let ForwardedDispatch::Shared(reply) = self.routes[PATH][&Method::GET].handle_forwarded(
+        let Some(reply) = self.routes[PATH][&Method::GET].handle_forwarded(
             call,
             HttpRouteContext::new(None, ([127, 0, 0, 1], 0).into()),
         ) else {

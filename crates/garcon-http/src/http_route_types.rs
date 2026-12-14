@@ -60,7 +60,6 @@ impl HttpRouteContext {
 
     pub fn delegated(
         executor_id: String,
-        peer: SocketAddr,
         assert_current: impl Fn() -> Result<(), DomainError> + 'static,
     ) -> Self {
         Self {
@@ -68,7 +67,7 @@ impl HttpRouteContext {
                 key: executor_id.clone(),
                 executor_id,
             }),
-            peer: Some(peer),
+            peer: None,
             assert_executor_authority: Some(Box::new(assert_current)),
             workspace_writes: None,
             cli: true,
@@ -212,7 +211,7 @@ pub type FileRouteResult = Result<Response<RouteBody>, Box<dyn Error>>;
 pub type RouteFuture<'a, Output> = Pin<Box<dyn Future<Output = Output> + 'a>>;
 type HttpRouteHandler =
     Rc<dyn Fn(HttpRequest, Url, HttpRouteContext) -> RouteFuture<'static, FileRouteResult>>;
-type SharedRouteHandler =
+pub(crate) type SharedRouteHandler =
     Rc<dyn Fn(RouteRequest, HttpRouteContext) -> RouteFuture<'static, RouteResult>>;
 
 #[derive(Clone)]
@@ -241,11 +240,6 @@ pub struct Route {
     handler: RouteHandler,
 }
 
-pub(crate) enum ForwardedDispatch {
-    Shared(RouteFuture<'static, RouteResult>),
-    Http(ForwardedCall, Box<HttpRouteContext>),
-}
-
 impl Route {
     pub fn handle(
         &self,
@@ -262,17 +256,20 @@ impl Route {
         }
     }
 
+    pub(crate) fn shared_handler(&self) -> Option<&SharedRouteHandler> {
+        match &self.handler {
+            RouteHandler::Shared(handler) => Some(handler),
+            RouteHandler::Http(_) => None,
+        }
+    }
+
     pub(crate) fn handle_forwarded(
         &self,
         call: ForwardedCall,
         context: HttpRouteContext,
-    ) -> ForwardedDispatch {
-        match &self.handler {
-            RouteHandler::Shared(handler) => {
-                ForwardedDispatch::Shared(handler(RouteRequest::forwarded(call), context))
-            }
-            RouteHandler::Http(_) => ForwardedDispatch::Http(call, Box::new(context)),
-        }
+    ) -> Option<RouteFuture<'static, RouteResult>> {
+        self.shared_handler()
+            .map(|handler| handler(RouteRequest::forwarded(call), context))
     }
 
     pub fn workspace_mutation(mut self) -> Self {
@@ -514,7 +511,7 @@ mod tests {
         let peer = SocketAddr::from(([127, 0, 0, 1], 0));
         for context in [
             HttpRouteContext::new(Some(ServerPrincipal::Local), peer),
-            HttpRouteContext::delegated("executor-fixture".into(), peer, || Ok(())),
+            HttpRouteContext::delegated("executor-fixture".into(), || Ok(())),
         ] {
             let writes = WorkspaceWriteFence::default();
             let mutated = Rc::new(Cell::new(false));
@@ -555,9 +552,9 @@ mod tests {
         let writes = WorkspaceWriteFence::default();
         let mutated = Rc::new(Cell::new(false));
         let route = shared_body_mutation(Rc::default(), mutated.clone());
-        let ForwardedDispatch::Shared(mut reply) = route.handle_forwarded(
+        let Some(mut reply) = route.handle_forwarded(
             forwarded_call(),
-            HttpRouteContext::delegated("executor-fixture".into(), peer, || Ok(()))
+            HttpRouteContext::delegated("executor-fixture".into(), || Ok(()))
                 .with_workspace_writes(Some(writes.clone())),
         ) else {
             panic!("a shared route answers forwarded calls itself");
@@ -611,12 +608,9 @@ mod tests {
                     writes.close();
                 }
                 let mut reply: RouteFuture<'static, Result<(), Box<dyn Error>>> = if forwarded {
-                    let context =
-                        HttpRouteContext::delegated("executor-fixture".into(), peer, || Ok(()))
-                            .with_workspace_writes(Some(writes.clone()));
-                    let ForwardedDispatch::Shared(reply) =
-                        route.handle_forwarded(forwarded_call(), context)
-                    else {
+                    let context = HttpRouteContext::delegated("executor-fixture".into(), || Ok(()))
+                        .with_workspace_writes(Some(writes.clone()));
+                    let Some(reply) = route.handle_forwarded(forwarded_call(), context) else {
                         panic!("a shared route answers forwarded calls itself");
                     };
                     Box::pin(async move { reply.await.map(|_| ()) })
@@ -653,10 +647,37 @@ mod tests {
     }
 
     #[test]
+    fn only_shared_routes_answer_forwarded_calls() {
+        let peer = SocketAddr::from(([127, 0, 0, 1], 0));
+        let http_only = Route::new(Default::default(), |_, _, _| async {
+            Ok(Response::new(None))
+        });
+        assert!(http_only.shared_handler().is_none());
+        assert!(
+            http_only
+                .handle_forwarded(
+                    forwarded_call(),
+                    HttpRouteContext::delegated("executor-fixture".into(), || Ok(())),
+                )
+                .is_none()
+        );
+        let shared = shared_body_mutation(Rc::default(), Rc::default());
+        assert!(shared.shared_handler().is_some());
+        assert!(
+            shared
+                .handle_forwarded(
+                    forwarded_call(),
+                    HttpRouteContext::new(Some(ServerPrincipal::Local), peer),
+                )
+                .is_some()
+        );
+    }
+
+    #[test]
     fn rechecks_the_captured_executor_lease_without_reauthenticating_http() {
         let peer = SocketAddr::from(([127, 0, 0, 1], 0));
         let current = Rc::new(Cell::new(true));
-        let context = HttpRouteContext::delegated("executor-fixture".into(), peer, {
+        let context = HttpRouteContext::delegated("executor-fixture".into(), {
             let current = current.clone();
             move || {
                 if current.get() {
@@ -678,6 +699,7 @@ mod tests {
                 executor_id: "executor-fixture".into(),
             })
         );
+        assert_eq!(context.peer_ip(), None);
         assert!(context.assert_current().is_ok());
         current.set(false);
         assert_eq!(

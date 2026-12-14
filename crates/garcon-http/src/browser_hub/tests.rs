@@ -428,11 +428,9 @@ async fn missing_browser_service_is_definitive_for_private_and_forwarded_cli() {
             let routes = crate::routes::browser::create_browser_routes(hub, Rc::new(policy));
             for context in [
                 HttpRouteContext::private_cli(None),
-                HttpRouteContext::delegated(
-                    "11111111-1111-4111-8111-111111111111".into(),
-                    ([127, 0, 0, 1], 0).into(),
-                    || Ok(()),
-                ),
+                HttpRouteContext::delegated("11111111-1111-4111-8111-111111111111".into(), || {
+                    Ok(())
+                }),
             ] {
                 let url = url::Url::parse(
                     "http://controller.invalid/api/v1/browser/tabs?executorId=local",
@@ -1001,7 +999,6 @@ fn authenticated_contexts() -> [fn() -> crate::http_route_types::HttpRouteContex
         || {
             crate::http_route_types::HttpRouteContext::delegated(
                 "11111111-1111-4111-8111-111111111111".into(),
-                ([127, 0, 0, 1], 0).into(),
                 || Ok(()),
             )
         },
@@ -1169,9 +1166,7 @@ async fn forwarded_browser_reply(
         body,
         signal: Default::default(),
     };
-    let crate::http_route_types::ForwardedDispatch::Shared(reply) =
-        routes[url.path()][&method].handle_forwarded(call, context)
-    else {
+    let Some(reply) = routes[url.path()][&method].handle_forwarded(call, context) else {
         panic!("browser routes must be shared routes")
     };
     let response = crate::http_route::invoke_shared_route(reply)

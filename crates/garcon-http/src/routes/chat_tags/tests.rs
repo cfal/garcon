@@ -14,7 +14,7 @@ use url::Url;
 
 use crate::{
     http_route::{invoke_raw_route, invoke_shared_route},
-    http_route_types::{ForwardedDispatch, HttpRouteContext, RouteBody},
+    http_route_types::{HttpRouteContext, RouteBody},
     listener::{RequestBody, panic_child},
     route_request::ForwardedCall,
 };
@@ -649,7 +649,7 @@ async fn recover_forwarded(route: &Route, query: &[[&str; 2]]) -> (StatusCode, V
         body: garcon_js::json::Opaque::from_value(Value::Null),
         signal: Default::default(),
     };
-    let ForwardedDispatch::Shared(reply) = route.handle_forwarded(call, peer_context()) else {
+    let Some(reply) = route.handle_forwarded(call, peer_context()) else {
         panic!("tag recovery must be a shared route");
     };
     let reply = invoke_shared_route(reply).await.unwrap();

@@ -124,7 +124,6 @@ async fn saturated_ticket_routes_recheck_delegated_authority_and_wake_on_seal() 
                 let granted = granted.clone();
                 HttpRouteContext::delegated(
                     "11111111-1111-4111-8111-111111111111".into(),
-                    ([127, 0, 0, 1], 12345).into(),
                     move || {
                         if granted.get() {
                             Ok(())

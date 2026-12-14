@@ -8,6 +8,7 @@ mod callback_worker;
 mod cli_allowlist;
 mod cli_fixed_replies;
 mod cli_mutations;
+mod cli_registration;
 mod cli_response_limits;
 mod deadlines;
 mod execution_lifecycle;

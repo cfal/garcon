@@ -1,7 +1,7 @@
 use crate::{
     http_request::request_url,
     http_route::{invoke_raw_route, invoke_shared_route},
-    http_route_types::{ForwardedDispatch, RouteBody},
+    http_route_types::RouteBody,
     listener::{RequestBody, panic_child},
     route_request::ForwardedCall,
 };
@@ -443,15 +443,14 @@ async fn public_url_resolution_preserves_the_cli_admission_fence_before_creation
     LocalSet::new()
         .run_until(async {
             let f = Fixture::open().await;
-            let ctx =
-                HttpRouteContext::delegated(ORIGIN.into(), ([127, 0, 0, 1], 0).into(), || {
-                    Err(DomainError::new(
-                        ErrorCode::CLI_ACCESS_DENIED,
-                        "Synthetic revoked grant",
-                        403,
-                        false,
-                    ))
-                });
+            let ctx = HttpRouteContext::delegated(ORIGIN.into(), || {
+                Err(DomainError::new(
+                    ErrorCode::CLI_ACCESS_DENIED,
+                    "Synthetic revoked grant",
+                    403,
+                    false,
+                ))
+            });
             let (status, refusal) = f
                 .create(
                     Some("https://public.test"),
@@ -1149,7 +1148,7 @@ async fn forwarded_exchange(
         body,
         signal: Default::default(),
     };
-    let ForwardedDispatch::Shared(reply) = route.handle_forwarded(call, ctx) else {
+    let Some(reply) = route.handle_forwarded(call, ctx) else {
         panic!("executor routes must be shared routes");
     };
     let reply = invoke_shared_route(reply).await.unwrap();
@@ -1162,7 +1161,7 @@ async fn forwarded_exchange(
 }
 
 fn delegated(executor_id: &str) -> HttpRouteContext {
-    HttpRouteContext::delegated(executor_id.into(), ([127, 0, 0, 1], 0).into(), || Ok(()))
+    HttpRouteContext::delegated(executor_id.into(), || Ok(()))
 }
 
 #[tokio::test]
