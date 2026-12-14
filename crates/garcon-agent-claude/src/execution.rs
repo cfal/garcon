@@ -57,14 +57,14 @@ pub(crate) struct ClaudeLaunchProxy {
 }
 
 impl ClaudeLaunchProxy {
-    pub async fn resolve(
+    pub(crate) async fn resolve(
         &self,
         signal: &tokio_util::sync::CancellationToken,
     ) -> ExecutorResult<ProviderProxyPolicy> {
         launch_proxy(self.profile.as_ref(), self.native.as_ref(), signal).await
     }
 
-    pub async fn resolve_for_admission(
+    pub(crate) async fn resolve_for_admission(
         &self,
         admission: Option<&dyn AgentExecutionAdmission>,
     ) -> ExecutorResult<ProviderProxyPolicy> {
