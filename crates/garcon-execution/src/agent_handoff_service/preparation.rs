@@ -121,7 +121,7 @@ impl HandoffPreparation {
         if let Some(intent) = self.pending() {
             return self.complete_pending(intent).await;
         }
-        let chat = &input.chat_id;
+        let chat = input.chat_id.as_str();
         let target = &input.target;
         let check = || -> ExecutionOperationResult<()> {
             (context.assert_admission_active)()?;
@@ -157,7 +157,7 @@ impl HandoffPreparation {
             .probe_existing_pinned(&key)
             .await?
             .ok_or_else(|| LedgerError::ViewNotInitialized {
-                chat_id: chat.clone(),
+                chat_id: chat.to_owned(),
             })?;
         if checkpoint.view_id != watermark.view_id || checkpoint.ordinal != watermark.ordinal {
             return Err("Transcript changed while the handoff checkpoint was captured".into());
@@ -170,7 +170,7 @@ impl HandoffPreparation {
             self.service
                 .preparations
                 .borrow_mut()
-                .insert(chat.clone(), planning.clone());
+                .insert(chat.to_owned(), planning.clone());
             let _retire = PlanningGuard {
                 service: &self.service,
                 chat,
@@ -232,7 +232,7 @@ impl HandoffPreparation {
                         operation_id: self.operation_id.clone(),
                         client_request_id: input.client_request_id.clone(),
                         submitted_target_hash: self.submitted_target_hash.clone(),
-                        chat_id: chat.clone(),
+                        chat_id: chat.to_owned(),
                         source: HandoffSource {
                             executor_id: input.source.executor_id.clone(),
                             agent_id: input.source.agent_id.clone(),
@@ -264,7 +264,7 @@ impl HandoffPreparation {
         self.service.roll_forward(intent).await?;
         if let Some(result) = outcome {
             deps.prepared.deposit(PreparedCarryover {
-                chat_id: chat.clone(),
+                chat_id: chat.to_owned(),
                 transcript_view_id: checkpoint.view_id.as_str().into(),
                 target_agent_id: target.agent_id.clone(),
                 target_executor_id: effective_executor_id(target.executor_id.as_deref()),

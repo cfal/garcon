@@ -108,7 +108,7 @@ pub(crate) async fn prepare_agent_handoff_command(
     assert_agent_handoff_idle(&control, execution.owns_execution(input.chat_id))?;
     let options = resolved_run_options(&target);
     let preparation = service.create_preparation(HandoffPreparationInput {
-        chat_id: input.chat_id.to_string(),
+        chat_id: input.chat_id.clone(),
         client_request_id: input.client_request_id.into(),
         handoff: input.handoff.clone(),
         source: input.source.clone(),

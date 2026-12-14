@@ -454,7 +454,7 @@ fn managed_preparation(service: &Rc<AgentHandoffService>) -> HandoffPreparation 
         operation_id: operation_id(CHAT, "fixture"),
         submitted_target_hash: "a".repeat(64),
         input: HandoffPreparationInput {
-            chat_id: CHAT.into(),
+            chat_id: parse_chat_id(&json!(CHAT)).unwrap(),
             client_request_id: "fixture".into(),
             handoff: request.handoff,
             source: service.deps.registry.get_chat(CHAT).unwrap(),
@@ -1401,7 +1401,7 @@ async fn rejects_a_resumed_request_whose_target_differs_from_the_durable_decisio
             let mut target = intent.target.execution;
             target.model = "another-model".into();
             let preparation = service.create_preparation(HandoffPreparationInput {
-                chat_id: CHAT.into(), client_request_id: "fixture".into(), handoff: request.handoff,
+                chat_id: parse_chat_id(&json!(CHAT)).unwrap(), client_request_id: "fixture".into(), handoff: request.handoff,
                 source: service.deps.registry.get_chat(CHAT).unwrap(), target,
                 command: Some("Continue".into()), guard_decision: None,
             }).unwrap();
