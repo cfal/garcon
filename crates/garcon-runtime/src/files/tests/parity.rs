@@ -30,11 +30,13 @@ use tokio::task::LocalSet;
 use crate::projects::project_directory_service::inspect_project_directory;
 use crate::projects::project_service::ProjectService;
 
-use super::directory_creation::directory_creation_unsupported;
-use super::directory_reader::{file_breadcrumbs, relative_file_path};
-use super::errors::{directory_creation_error, file_operation_error, file_revision_conflict};
-use super::file_revision::{RevisionStat, revision_from_stat};
-use super::service::{FilesService, FilesServiceOptions};
+use super::super::directory_creation::directory_creation_unsupported;
+use super::super::directory_reader::{file_breadcrumbs, relative_file_path};
+use super::super::errors::{
+    directory_creation_error, file_operation_error, file_revision_conflict,
+};
+use super::super::file_revision::{RevisionStat, revision_from_stat};
+use super::super::service::{FilesService, FilesServiceOptions};
 
 fn serialized(value: impl Serialize) -> Value {
     from_slice(&serde_json::to_vec(&value).unwrap()).unwrap()
@@ -272,7 +274,7 @@ fn expected_snapshot(root: &str) -> Value {
             .trim_matches('"')
             .to_owned()
     };
-    let expected = include_str!("../../tests/fixtures/files-snapshot.json")
+    let expected = include_str!("../../../tests/fixtures/files-snapshot.json")
         .replace("<root>", &quote(root))
         .replace("<root-name>", &quote(name))
         .replace(
@@ -352,7 +354,7 @@ async fn typescript_and_rust_share_file_identity_metadata_and_order() {
             .arg(std::env::current_exe().unwrap())
             .args([
                 "--exact",
-                "files::parity_tests::typescript_and_rust_share_file_identity_metadata_and_order",
+                "files::tests::parity::typescript_and_rust_share_file_identity_metadata_and_order",
                 "--nocapture",
             ])
             .env("GARCON_FILES_WITHOUT_DAC", "1")
