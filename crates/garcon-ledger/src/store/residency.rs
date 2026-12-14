@@ -51,6 +51,15 @@ pub enum LedgerKeyError {
     Admission(LedgerAdmissionError),
 }
 
+impl LedgerKeyError {
+    pub fn chat_is_gone(&self) -> bool {
+        matches!(
+            self,
+            Self::Admission(Admission::UnknownChat | Admission::Retired)
+        )
+    }
+}
+
 impl fmt::Display for LedgerKeyError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {

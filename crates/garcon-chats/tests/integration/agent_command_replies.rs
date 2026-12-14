@@ -46,7 +46,8 @@ use garcon_ledger::{
     service::TranscriptLedgerService,
     sqlite_operations::LedgerResult,
     store::{
-        InitializeViewInput, LedgerAdmissionError, LedgerPin, StageViewInput, TranscriptLedgerStore,
+        InitializeViewInput, LedgerAdmissionError, LedgerKey, LedgerPin, StageViewInput,
+        TranscriptLedgerStore, WritablePinError,
     },
 };
 use serde_json::{Value, json};
@@ -126,6 +127,13 @@ impl Default for Fixture {
 }
 
 impl AgentCommandNotices for Fixture {
+    fn probe_existing_pinned<'a>(
+        &'a self,
+        _: &'a LedgerKey,
+    ) -> futures::future::LocalBoxFuture<'a, Result<Option<LedgerPin>, WritablePinError>> {
+        Box::pin(std::future::ready(Ok(None)))
+    }
+
     fn existing_current_view(&self, _: &str) -> LedgerResult<Option<TranscriptViewId>> {
         Ok(self.view.borrow().clone())
     }
@@ -682,6 +690,13 @@ struct ProgressWriteFailure {
 }
 
 impl AgentCommandNotices for ProgressWriteFailure {
+    fn probe_existing_pinned<'a>(
+        &'a self,
+        _: &'a LedgerKey,
+    ) -> futures::future::LocalBoxFuture<'a, Result<Option<LedgerPin>, WritablePinError>> {
+        Box::pin(std::future::ready(Ok(None)))
+    }
+
     fn existing_current_view(&self, _: &str) -> LedgerResult<Option<TranscriptViewId>> {
         Ok(Some(transcript_view_id(VIEW).unwrap()))
     }
