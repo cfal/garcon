@@ -34,7 +34,7 @@ rationale remain in the parent baseline, `b779f10007`.
 
 ## Native Benchmarks
 
-`bun run rust:bench` uses the production web build and dist-profile
+`bun run rust:bench` uses the production archive `garcon-web.tar` and dist-profile
 `garcon-controller` with its managed `garcon-executor`, and `garcon-bench`. It measures native startup
 and shutdown, HTTP, WebSocket, local stateful workloads, and remote file and
 terminal transfers. See `bun run rust:bench --help` for phases and output paths.

@@ -3,7 +3,7 @@
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { availableParallelism, cpus, hostname, release } from 'node:os';
-import { dirname, join, relative, resolve } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 import { AssistantMessage } from '../contract/chat-types.js';
 import { parseChatId } from '../contract/chat-id.js';
@@ -18,7 +18,7 @@ const repoRoot = resolve(import.meta.dir, '..');
 const binaryDir = join(resolve(repoRoot, process.env.CARGO_TARGET_DIR ?? 'target'), 'dist');
 const benchBinary = join(binaryDir, 'garcon-bench');
 const controllerBinary = join(binaryDir, 'garcon-controller');
-const webBuildDir = join(repoRoot, 'web/build');
+const webBuildFile = join(repoRoot, 'garcon-web.tar');
 const benchmarkChat = parseChatId('1000000000000001');
 const benchmarkView = '55555555-5555-4555-8555-555555555555';
 const at = '2026-01-03T12:00:00.000Z';
@@ -122,27 +122,22 @@ function processTree(...roots: number[]): ProcessStats {
   return { cpuMicros, rssMiB, pids: [...pids] };
 }
 
-function assets(): { large: string; largeBytes: number; small: string; smallBytes: number } {
-  const files: Array<{ path: string; size: number }> = [];
-  const walk = (directory: string) => {
-    for (const entry of readdirSync(directory, { withFileTypes: true })) {
-      const path = join(directory, entry.name);
-      if (entry.isDirectory()) walk(path);
-      else files.push({ path, size: statSync(path).size });
-    }
-  };
-  walk(join(webBuildDir, '_app/immutable'));
+async function assets() {
+  const archive = new Bun.Archive(await Bun.file(webBuildFile).arrayBuffer());
+  const files = [...await archive.files()]
+    .filter(([path]) => path.startsWith('_app/immutable/'))
+    .map(([path, file]) => ({ path, size: file.size }));
   const scripts = files.filter((file) => file.path.endsWith('.js')).sort((a, b) => b.size - a.size);
   const styles = files.filter((file) => file.path.endsWith('.css') && file.size >= 4096 && file.size <= 32768)
     .sort((a, b) => a.size - b.size);
-  if (!scripts[0] || !styles[0]) throw new Error('web/build has no matching immutable assets; run bun run build');
+  if (!scripts[0] || !styles[0]) throw new Error('garcon-web.tar has no matching immutable assets; run bun run build');
   return {
-    large: `/${relative(webBuildDir, scripts[0].path)}`, largeBytes: scripts[0].size,
-    small: `/${relative(webBuildDir, styles[0].path)}`, smallBytes: styles[0].size,
+    large: `/${scripts[0].path}`, largeBytes: scripts[0].size,
+    small: `/${styles[0].path}`, smallBytes: styles[0].size,
   };
 }
 
-function scenarios(asset: ReturnType<typeof assets>): Scenario[] {
+function scenarios(asset: Awaited<ReturnType<typeof assets>>): Scenario[] {
   const plan: Scenario[] = [];
   for (const clients of [1, 16]) {
     for (const size of ['large', 'small'] as const) {
@@ -281,13 +276,13 @@ if (phase !== 'core' && phase !== 'workloads' && phase !== 'all' && phase !== 'r
 if (phase === 'recheck' && !values.previous) throw new Error('--phase recheck requires the prior full run via --previous');
 if (!Number.isSafeInteger(repetitions) || repetitions < 1 || !Number.isFinite(seconds) || seconds <= 0
   || !Number.isFinite(warmup) || warmup < 0 || !Number.isFinite(idleSeconds) || idleSeconds <= 0) throw new Error('Invalid sample duration or count');
-for (const required of [benchBinary, controllerBinary, join(webBuildDir, 'index.html')]) {
+for (const required of [benchBinary, controllerBinary, webBuildFile]) {
   if (!existsSync(required)) throw new Error(`Missing ${required}; run bun run build and cargo build --locked --profile dist`);
 }
 const metadata = { machine: hostname(), cpu: cpus()[0]?.model ?? 'unknown', cores: availableParallelism(),
   kernel: release(), bun: Bun.version, rustc: commandOutput(['rustc', '--version'], repoRoot),
   commit: values.base ?? commandOutput(['git', 'rev-parse', 'HEAD']), repetitions, seconds, warmup, idleSeconds };
-const asset = assets();
+const asset = await assets();
 const plan = scenarios(asset);
 const load: Sample[] = [];
 const processes: ProcessSample[] = [];
@@ -295,7 +290,7 @@ const shutdownRechecks: ShutdownSample[] = [];
 const omissions: { name: string; configuration: string; clients: number; round: number; error: string }[] = [];
 const sizes = Object.fromEntries([controllerBinary, join(binaryDir, 'garcon-executor'), join(binaryDir, 'garcon-cli')]
   .filter(existsSync).map((path) => [path.split('/').at(-1)!, statSync(path).size]));
-const webBytes = Number(commandOutput(['du', '--apparent-size', '--block-size=1', '--summarize', webBuildDir]).split(/\s+/)[0]);
+const webBytes = statSync(webBuildFile).size;
 const workloads: WorkloadData = { samples: [], omissions: [] };
 const data = { version: BENCHMARK_RAW_VERSION, metadata, asset, sizes, webBytes, processes, shutdownRechecks, load, omissions, workloads };
 if (values.previous) {
@@ -317,7 +312,7 @@ await save();
 for (let round = 0; (phase === 'all' || phase === 'core') && round < repetitions; round++) {
   for (const profile of ['empty', 'small', 'large'] as const) {
     let startupCpuMicros = 0;
-    const server = await startServer(repoRoot, configuration.build, { webBuildDir,
+    const server = await startServer(repoRoot, configuration.build, { webBuildFile,
       prepare: (dirs) => prepareWorkspace(dirs, profile),
       onReady: (pid) => { startupCpuMicros = processTree(pid).cpuMicros; },
     });
@@ -361,7 +356,7 @@ for (let round = 0; (phase === 'all' || phase === 'core') && round < repetitions
 
 if (phase === 'recheck') {
   for (let round = 0; round < repetitions; round++) {
-    const server = await startServer(repoRoot, configuration.build, { webBuildDir });
+    const server = await startServer(repoRoot, configuration.build, { webBuildFile });
     let shutdownMs: number;
     try {
       await Bun.sleep(5_000);
@@ -376,7 +371,7 @@ if (phase === 'recheck') {
   }
 }
 
-if (phase !== 'core') await measureWorkloads({ repoRoot, binaryDir, webBuildDir, build: configuration, repetitions,
+if (phase !== 'core') await measureWorkloads({ repoRoot, binaryDir, webBuildFile, build: configuration, repetitions,
   processTree, record: save, data: workloads }, phase === 'recheck' ? 'remote' : 'all');
 
 function quantile(values: number[], q: number): number {
