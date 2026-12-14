@@ -201,13 +201,17 @@
 					separatorPixelRatio,
 				),
 	);
+	const selectedTarget = $derived(
+		selectedChatId ? sidebarScrollTargetForChat(rows, selectedChatId, 'nearest') : null,
+	);
+	const highlightedIndex = $derived(isMultiSelectMode ? undefined : selectedTarget?.index);
 	let selectedBackgroundItem = $derived.by(() => {
-		if (isMultiSelectMode || !selectedChatId) return null;
+		if (highlightedIndex === undefined) return null;
 		const separatorSlot =
 			displayOptions.chatItemLayout === 'single-line' ? 0 : CHAT_ROW_SEPARATOR_SLOT_HEIGHT;
 
 		for (const { row, virtualItem } of renderedItems) {
-			if (row.type !== 'chat' || row.chat.id !== selectedChatId) continue;
+			if (row.type !== 'chat' || virtualItem.index !== highlightedIndex) continue;
 
 			const top = virtualItem.start > 0 ? virtualItem.start - separatorSlot : virtualItem.start;
 			return {
@@ -245,7 +249,8 @@
 		return cleanup;
 	});
 	$effect(() => {
-		if (pendingRecenter && viewportRef && scrollChatIntoView(pendingRecenter))
+		if (!pendingRecenter) return;
+		if (pendingRecenter !== selectedChatId || (viewportRef && scrollSelectionIntoView()))
 			pendingRecenter = null;
 	});
 	const desktopViewport = $derived(isMobile ? null : viewportRef);
@@ -511,8 +516,8 @@
 		},
 	});
 
-	function scrollChatIntoView(chatId: string): boolean {
-		const target = sidebarScrollTargetForChat(rows, chatId);
+	function scrollSelectionIntoView(): boolean {
+		const target = selectedTarget;
 		if (!target) return false;
 		if (viewportRef) {
 			const targetEl = domMountedElementForScrollTarget(viewportRef, target);
@@ -539,7 +544,7 @@
 	onMount(() =>
 		appShell.onSidebarRecenterRequested(() => {
 			const chatId = selectedChatId;
-			pendingRecenter = chatId && !scrollChatIntoView(chatId) ? chatId : null;
+			pendingRecenter = chatId && !scrollSelectionIntoView() ? chatId : null;
 		}),
 	);
 
@@ -587,12 +592,7 @@
 			></div>
 		{/each}
 		{#each renderedItems as { row, virtualItem } (row.key)}
-			{@const containsSelectedChat = Boolean(
-				row.type !== 'chat' &&
-				row.isCollapsed &&
-				selectedChatId &&
-				row.containsChat(selectedChatId),
-			)}
+			{@const highlighted = virtualItem.index === highlightedIndex}
 			<div
 				data-sidebar-virtual-item={row.type}
 				class="absolute left-0 right-0 top-0"
@@ -602,20 +602,20 @@
 					<SidebarExecutorHeaderRow
 						{row}
 						separated={virtualItem.index > 0}
-						{containsSelectedChat}
+						containsSelectedChat={highlighted}
 						onToggle={isFiltered ? undefined : onToggleProjectCollapsed}
 					/>
 				{:else if row.type === 'project-header'}
 					<SidebarProjectHeaderRow
 						{row}
 						{onNewProjectChat}
-						{containsSelectedChat}
+						containsSelectedChat={highlighted}
 						onToggle={isFiltered ? undefined : onToggleProjectCollapsed}
 					/>
 				{:else if row.type === 'section-header'}
 					<SidebarSectionHeaderRow
 						{row}
-						{containsSelectedChat}
+						containsSelectedChat={highlighted}
 						onToggle={isFiltered ? undefined : onToggleProjectCollapsed}
 					/>
 				{:else}
@@ -624,6 +624,7 @@
 						index={virtualItem.index}
 						{instanceId}
 						{selectedChatId}
+						isActiveChat={highlighted || (row.contextOnly === true && row.chat.id === selectedChatId)}
 						{currentTime}
 						{isMobile}
 						isMultiSelectMode={isMultiSelectMode && !row.contextOnly}
