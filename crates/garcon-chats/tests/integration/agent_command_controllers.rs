@@ -1069,11 +1069,16 @@ async fn schedules_only_the_source_chat_and_preserves_the_unknown_outcome() {
 impl ChatIdDiscoveryExecution for Fixture {
     fn deliver_control_input(
         &self,
-        _: &ChatIdDiscoveryRequest,
-        _: String,
+        request: ChatIdDiscoveryRequest<ChatId>,
+        content: String,
         _: CancellationToken,
         on_control_run: Rc<dyn Fn(String)>,
     ) -> LedgerResult<LocalBoxFuture<'static, LedgerResult<()>>> {
+        assert_eq!(request.chat_id, id(SOURCE));
+        assert_eq!(
+            content,
+            garcon_contract::chat_id_discovery::chat_id_disclosure_content(&request.chat_id)
+        );
         self.discovery_deliveries
             .set(self.discovery_deliveries.get() + 1);
         on_control_run("control-run".into());
@@ -1116,6 +1121,31 @@ async fn tlv5_chat_id_discovery_06_records_one_disabled_notice_without_delivery(
             );
         })
         .await;
+}
+
+#[tokio::test]
+async fn discovery_checks_enablement_before_rejecting_an_invalid_chat_id() {
+    for (enabled, reason) in [(false, "disabled"), (true, "delivery-failed")] {
+        let fixture = Rc::new(Fixture::default());
+        let controller = ChatIdDiscoveryController::new(ChatIdDiscoveryControllerOptions {
+            execution: fixture.clone(),
+            notices: fixture.clone(),
+            is_enabled: Rc::new(move || enabled),
+            on_error: None,
+            tasks: Default::default(),
+        });
+        controller.request(ChatIdDiscoveryRequest {
+            chat_id: "invalid".into(),
+            view_id: transcript_view_id(VIEW).unwrap(),
+            run_id: None,
+            at: AT.into(),
+        });
+        assert_eq!(fixture.discovery_deliveries.get(), 0);
+        let events = fixture.events.borrow();
+        assert_eq!(events.len(), 1);
+        assert_eq!(events[0]["chatId"], "invalid");
+        assert_eq!(events[0]["detail"]["reason"], reason);
+    }
 }
 
 #[tokio::test]
