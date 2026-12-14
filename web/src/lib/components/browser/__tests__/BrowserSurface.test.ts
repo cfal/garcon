@@ -92,7 +92,7 @@ describe('BrowserSurface', () => {
 		}
 	});
 
-	it('shows decoder recovery and watches again only when a slot returns', async () => {
+	it.each([6000, null])('recovers after retry timeout with first decode settling at %s ms', async (firstAt) => {
 		const attach = vi.spyOn(BrowserTabRegistry.prototype, 'attachViewer');
 		let resolve!: (image: Pick<ImageBitmap, 'close'>) => void;
 		const decode = vi.fn(() => new Promise<Pick<ImageBitmap, 'close'>>((done) => (resolve = done)));
@@ -114,8 +114,18 @@ describe('BrowserSurface', () => {
 				isCurrent: () => true,
 				consume,
 			});
-			await vi.advanceTimersByTimeAsync(10000);
+			const first = resolve;
+			if (firstAt !== null) {
+				await vi.advanceTimersByTimeAsync(firstAt);
+				const closeFirst = vi.fn();
+				first({ close: closeFirst });
+				await vi.advanceTimersByTimeAsync(0);
+				expect(closeFirst).toHaveBeenCalledOnce();
+				expect(consume).not.toHaveBeenCalled();
+			}
+			await vi.advanceTimersByTimeAsync(10000 - (firstAt ?? 0));
 			expect(screen.getByText(/Preview paused/)).toBeTruthy();
+			await vi.advanceTimersByTimeAsync(30000);
 			expect(decode).toHaveBeenCalledTimes(2);
 			expect(consume).toHaveBeenCalledOnce();
 			expect(attach).toHaveBeenCalledOnce();
