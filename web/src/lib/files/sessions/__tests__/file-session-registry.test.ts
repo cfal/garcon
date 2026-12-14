@@ -1,13 +1,14 @@
 import { describe, expect, it, vi } from 'vitest';
 import { undoDepth } from '@codemirror/commands';
 import { EditorView } from '@codemirror/view';
-import type { CanonicalFileIdentity, FileRevisionResponse } from '$shared/file-contracts';
+import type { FileIdentityResponse, FileRevisionResponse } from '$shared/file-contracts';
 import type { FileRendererMode } from '$lib/files/sessions/file-view-session.svelte.js';
 import { resolveFileLinkTarget } from '$lib/chat/file-links/file-link-resolver.js';
 import type { DesktopPlacement, PresentationHostId } from '$lib/workspace/surface-types';
 import type {
 	FileOpenRequest,
 	FilePlacementPort,
+	FileSessionsDeps,
 } from '$lib/files/sessions/file-session-registry.svelte.js';
 import {
 	FILE_SESSION_SOFT_LIMIT,
@@ -33,8 +34,9 @@ import {
 const testEditorRuntime: FileEditorRuntimeModule =
 	await import('$lib/files/editor/code-editor-controller.svelte.js');
 
-function identity(path: string, executorId = 'local'): CanonicalFileIdentity {
+function identity(path: string, executorId = 'local'): FileIdentityResponse['identity'] {
 	return {
+		type: 'file',
 		executorId,
 		canonicalFileRootPath: '/workspace',
 		normalizedRelativePath: path,
@@ -89,7 +91,8 @@ function createHarness(
 		isMobile?: boolean;
 		placements?: Partial<Record<FileRendererMode, DesktopPlacement>>;
 		onOpenError?: (request: FileOpenRequest, error: unknown) => void;
-		onRecoveryError?: import('$lib/files/sessions/file-session-registry.svelte.js').FileSessionsDeps['onRecoveryError'];
+		onRecoveryError?: FileSessionsDeps['onRecoveryError'];
+		captureDirectoryOpen?: FileSessionsDeps['captureDirectoryOpen'];
 		onPublish?: (registry: FileSessionRegistry) => void | Promise<void>;
 		loadEditorRuntime?: () => Promise<FileEditorRuntimeModule>;
 		reloadApplication?: () => void;
@@ -148,6 +151,7 @@ function createHarness(
 	const onOpenError = options.onOpenError ?? vi.fn();
 	const registry = new FileSessionRegistry({
 		isExecutorAvailable: options.isExecutorAvailable,
+		captureDirectoryOpen: options.captureDirectoryOpen,
 		getIsMobile: () => options.isMobile ?? false,
 		getDefaultPlacement,
 		getEditorSettings: () => ({
@@ -737,6 +741,22 @@ describe('FileSessionRegistry', () => {
 
 		expect(harness.getDefaultPlacement).not.toHaveBeenCalled();
 		expect(harness.placementCalls[0]?.target).toBeUndefined();
+	});
+
+	it('keeps directory responses out of ordinary document opens and session restores', async () => {
+		const captureDirectoryOpen = vi.fn(() => async () => {});
+		const harness = createHarness({ captureDirectoryOpen });
+		for (const reason of ['user-open', 'responsive-restore'] as const) {
+			harness.resolveFileIdentity.mockResolvedValueOnce({
+				success: true,
+				identity: { ...identity('replaced.ts'), type: 'directory' },
+			});
+			await expect(harness.registry.open({ ...request('replaced.ts'), reason })).resolves.toBeNull();
+		}
+		expect(captureDirectoryOpen).not.toHaveBeenCalled();
+		expect(harness.onOpenError).toHaveBeenCalledTimes(2);
+		expect(harness.registry.sessionCount).toBe(0);
+		expect(harness.readText).not.toHaveBeenCalled();
 	});
 
 	it('reports identity failures without publishing a session', async () => {

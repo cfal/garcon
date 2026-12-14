@@ -5,7 +5,7 @@ use bytes::Bytes;
 use garcon_stores::tickets::{service::TicketServiceOptions, setup::initialize_tickets};
 use http::{
     Request,
-    header::{AUTHORIZATION, CACHE_CONTROL, CONTENT_LENGTH},
+    header::{AUTHORIZATION, CACHE_CONTROL, CONTENT_LENGTH, CONTENT_TYPE},
 };
 use serde_json::json;
 use tokio::{
@@ -640,11 +640,21 @@ fn ticket_requests_report_an_unsupported_request_shape_as_a_server_error() {
         raw: Value,
     }
 
-    for (body, status, code) in [
+    type Case = (
+        Box<dyn std::error::Error>,
+        StatusCode,
+        &'static str,
+        Option<&'static [u8]>,
+    );
+    let cases: [Case; 2] = [
         (
             ticket_request::<Shapeless>(&json!({"raw": 1})).unwrap_err(),
             StatusCode::INTERNAL_SERVER_ERROR,
             "TICKET_INTERNAL_ERROR",
+            Some(
+                br#"{"success":false,"error":"Ticket request could not be completed.","errorCode":"TICKET_INTERNAL_ERROR","retryable":false}"#
+                    .as_slice(),
+            ),
         ),
         (
             ticket_request::<TicketMutationBody>(&json!({}))
@@ -652,11 +662,21 @@ fn ticket_requests_report_an_unsupported_request_shape_as_a_server_error() {
                 .unwrap(),
             StatusCode::BAD_REQUEST,
             "TICKET_VALIDATION_FAILED",
+            None,
         ),
-    ] {
-        let reply = ticket_error_response(body.as_ref()).unwrap();
+    ];
+    for (body, status, code, expected) in cases {
+        let reply = ticket_error_response(body).unwrap();
         assert_eq!(reply.status(), status);
-        let reply: Value = garcon_js::json::from_slice(reply.body().as_ref().unwrap()).unwrap();
+        assert_eq!(reply.headers().len(), 2);
+        assert_eq!(reply.headers()[CONTENT_TYPE], "application/json");
+        assert_eq!(reply.headers()[CACHE_CONTROL], "no-store");
+        let bytes = reply.body().as_deref().unwrap();
+        if let Some(expected) = expected {
+            assert_eq!(bytes, expected);
+        }
+        let reply: Value = garcon_js::json::from_slice(bytes).unwrap();
         assert_eq!(reply["errorCode"], code);
+        assert_eq!(reply["retryable"], false);
     }
 }

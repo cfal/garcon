@@ -3,6 +3,7 @@ use serde::de::DeserializeOwned;
 use serde_json::json;
 
 const REMOTE_ID: &str = "22222222-2222-4222-8222-222222222222";
+const LETTERED_REMOTE_ID: &str = "aaaaaaaa-aaaa-4aaa-aaaa-aaaaaaaaaaaa";
 const BASE64URL_ALPHABET: &str = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
 
 fn base64url(bytes: &[u8]) -> String {
@@ -287,10 +288,10 @@ fn public_snapshots_exclude_credentials_and_preserve_unavailable_remote_targets(
     let remote = remote();
     assert_eq!(
         parse_executors(&json!([remote.clone()])),
-        Some(vec![parse_executor_snapshot(&remote).unwrap()])
+        Some(vec![snapshot(&remote).unwrap()])
     );
     assert_eq!(
-        serde_json::to_value(parse_executor_snapshot(&remote).unwrap()).unwrap(),
+        serde_json::to_value(snapshot(&remote).unwrap()).unwrap(),
         remote
     );
     let ready = json!({
@@ -304,7 +305,7 @@ fn public_snapshots_exclude_credentials_and_preserve_unavailable_remote_targets(
     reconnecting["availability"] = json!("reconnecting");
     assert_eq!(
         parse_executors(&json!([reconnecting.clone()])),
-        Some(vec![parse_executor_snapshot(&reconnecting).unwrap()])
+        Some(vec![snapshot(&reconnecting).unwrap()])
     );
     let mut resuming = ready.clone();
     resuming["availability"] = json!("resuming");
@@ -397,9 +398,9 @@ fn public_snapshots_exclude_credentials_and_preserve_unavailable_remote_targets(
     local_with_bulk["bulk"] = ready["bulk"].clone();
     assert_eq!(parse_executors(&json!([local_with_bulk])), None);
     assert_eq!(parse_executors(&json!(remote)), None);
-    assert_eq!(parse_executor_snapshot(&json!([])), None);
+    assert_eq!(snapshot(&json!([])), None);
     assert_eq!(
-        parse_executor_connection(
+        connection_reply(
             &json!({ "connectionUrl": "wss://worker.test", "noTls": true, "allowUnverifiedTls": false })
         ),
         Some(ExecutorConnection {
@@ -409,7 +410,7 @@ fn public_snapshots_exclude_credentials_and_preserve_unavailable_remote_targets(
         })
     );
     assert_eq!(
-        parse_executor_connection(&json!({ "connectionUrl": "wss://worker.test", "noTls": true })),
+        connection_reply(&json!({ "connectionUrl": "wss://worker.test", "noTls": true })),
         None
     );
 }
@@ -745,4 +746,241 @@ fn typed_executor_requests_serialize_to_bodies_the_stored_configuration_parsers_
         parse_update_executor_request(&serde_json::to_value(&request).unwrap()),
         Some(request)
     );
+}
+
+fn snapshot(value: &Value) -> Option<ExecutorSnapshot> {
+    strict_json::decode(value).ok()
+}
+
+fn connection_reply(value: &Value) -> Option<ExecutorConnection> {
+    strict_json::decode(value).ok()
+}
+
+fn reply_refusal<T: DeserializeOwned + std::fmt::Debug>(value: &Value) -> String {
+    strict_json::decode::<T>(value).unwrap_err().to_string()
+}
+
+fn local_snapshot() -> Value {
+    with(
+        &remote(),
+        json!({ "id": LOCAL_EXECUTOR_ID, "kind": "local", "direction": null, "bulk": null }),
+    )
+}
+
+#[test]
+fn typed_executor_snapshots_refuse_each_cross_field_rule() {
+    let bulk = remote()["bulk"].clone();
+    for (base, fields, rule) in [
+        (remote(), json!({ "id": "worker" }), INVALID_EXECUTOR_ID),
+        (
+            remote(),
+            json!({ "id": LETTERED_REMOTE_ID.to_uppercase() }),
+            INVALID_EXECUTOR_ID,
+        ),
+        (remote(), json!({ "label": " " }), INVALID_LABEL),
+        (remote(), json!({ "label": "L".repeat(101) }), INVALID_LABEL),
+        (remote(), json!({ "instanceId": "" }), INVALID_INSTANCE_ID),
+        (
+            remote(),
+            json!({ "instanceId": "x".repeat(129) }),
+            INVALID_INSTANCE_ID,
+        ),
+        (
+            remote(),
+            json!({ "instanceId": format!("{}x", "\u{10000}".repeat(64)) }),
+            INVALID_INSTANCE_ID,
+        ),
+        (
+            local_snapshot(),
+            json!({ "kind": "remote" }),
+            INVALID_LOCAL_SNAPSHOT,
+        ),
+        (
+            local_snapshot(),
+            json!({ "enabled": false }),
+            INVALID_LOCAL_SNAPSHOT,
+        ),
+        (
+            local_snapshot(),
+            json!({ "direction": "executor-connects" }),
+            INVALID_LOCAL_SNAPSHOT,
+        ),
+        (
+            local_snapshot(),
+            json!({ "bulk": bulk }),
+            INVALID_LOCAL_SNAPSHOT,
+        ),
+        (
+            remote(),
+            json!({ "kind": "local" }),
+            INVALID_REMOTE_SNAPSHOT,
+        ),
+        (
+            remote(),
+            json!({ "direction": null }),
+            INVALID_REMOTE_SNAPSHOT,
+        ),
+        (remote(), json!({ "bulk": null }), INVALID_REMOTE_SNAPSHOT),
+    ] {
+        assert_eq!(
+            reply_refusal::<ExecutorSnapshot>(&with(&base, fields.clone())),
+            rule,
+            "{fields}"
+        );
+    }
+    assert_eq!(
+        reply_refusal::<ExecutorSnapshots>(&json!([remote(), local_snapshot(), remote()])),
+        DUPLICATE_EXECUTOR_ID
+    );
+}
+
+#[test]
+fn typed_executor_snapshots_accept_what_each_cross_field_rule_allows() {
+    for fields in [
+        json!({ "id": LETTERED_REMOTE_ID }),
+        json!({ "label": " Worker " }),
+        json!({ "label": "L".repeat(100) }),
+        json!({ "enabled": false }),
+        json!({ "direction": "controller-connects" }),
+        json!({ "instanceId": "x".repeat(128) }),
+        json!({ "instanceId": "\u{10000}".repeat(64) }),
+        json!({ "projectBasePath": "" }),
+        json!({ "lastError": { "code": "", "message": "" } }),
+    ] {
+        let body = with(&remote(), fields.clone());
+        assert_eq!(
+            snapshot(&body).map(|read| serde_json::to_value(read).unwrap()),
+            Some(body),
+            "{fields}"
+        );
+    }
+    let local = local_snapshot();
+    assert_eq!(
+        serde_json::to_value(snapshot(&local).unwrap()).unwrap(),
+        local
+    );
+    assert_eq!(
+        parse_executors(&json!([local.clone(), remote()])).map(|executors| executors.len()),
+        Some(2)
+    );
+}
+
+#[test]
+fn typed_executor_snapshots_refuse_shapes_the_lenient_reader_would_take() {
+    let services = remote()["executorServices"]
+        .as_object()
+        .unwrap()
+        .values()
+        .cloned()
+        .collect::<Vec<_>>();
+    for fields in [
+        json!({ "executorServices": services }),
+        json!({ "bulk": ["offline", null] }),
+        json!({ "lastError": ["EXECUTOR_OFFLINE", "Synthetic failure"] }),
+        json!({ "availability": { "ready": null } }),
+        json!({ "direction": { "executor-connects": null } }),
+        json!({ "kind": { "remote": null } }),
+        json!({ "bulk": { "availability": { "offline": null }, "lastError": null } }),
+        json!({ "lastError": { "code": "EXECUTOR_OFFLINE", "message": "Synthetic", "detail": "hidden" } }),
+        json!({ "bulk": { "availability": "offline" } }),
+        json!({ "executorServices": with(&remote()["executorServices"], json!({ "secret": true })) }),
+    ] {
+        assert_eq!(snapshot(&with(&remote(), fields.clone())), None, "{fields}");
+    }
+    for missing in [
+        "direction",
+        "bulk",
+        "instanceId",
+        "projectBasePath",
+        "lastError",
+        "allowControllerCli",
+        "allowExecutorManagement",
+        "executorServices",
+    ] {
+        assert_eq!(snapshot(&without(&remote(), missing)), None, "{missing}");
+        assert_eq!(
+            snapshot(&without(&local_snapshot(), missing)),
+            None,
+            "{missing}"
+        );
+    }
+}
+
+#[test]
+fn created_executor_replies_read_a_remote_id_and_a_bounded_connection_and_write_back_unchanged() {
+    let created = json!({ "id": REMOTE_ID, "connectionUrl": URL, "noTls": false, "allowUnverifiedTls": true });
+    let reply: CreatedExecutor = strict_json::decode(&created).unwrap();
+    assert_eq!(
+        reply,
+        CreatedExecutor {
+            id: REMOTE_ID.to_owned(),
+            connection: ExecutorConnection {
+                connection_url: URL.to_owned(),
+                no_tls: false,
+                allow_unverified_tls: true,
+            },
+        }
+    );
+    assert_eq!(
+        serde_json::to_string(&reply).unwrap(),
+        serde_json::to_string(&created).unwrap()
+    );
+    assert_eq!(
+        strict_json::decode::<CreatedExecutor>(&with(&created, json!({ "label": "Worker" })))
+            .unwrap(),
+        reply
+    );
+    for id in [json!(LOCAL_EXECUTOR_ID), json!("worker")] {
+        assert_eq!(
+            reply_refusal::<CreatedExecutor>(&with(&created, json!({ "id": id }))),
+            INVALID_CREATED_EXECUTOR_ID
+        );
+    }
+    for url in [String::new(), "u".repeat(4097)] {
+        assert_eq!(
+            reply_refusal::<CreatedExecutor>(&with(&created, json!({ "connectionUrl": url }))),
+            INVALID_CONNECTION_URL
+        );
+    }
+    for missing in ["id", "connectionUrl", "noTls", "allowUnverifiedTls"] {
+        assert!(strict_json::decode::<CreatedExecutor>(&without(&created, missing)).is_err());
+    }
+    assert!(strict_json::decode::<CreatedExecutor>(&json!([REMOTE_ID, URL, false, true])).is_err());
+}
+
+#[test]
+fn executor_connection_replies_bound_the_url_and_ignore_other_members() {
+    let reply = json!({ "connectionUrl": URL, "noTls": true, "allowUnverifiedTls": false });
+    let expected = ExecutorConnection {
+        connection_url: URL.to_owned(),
+        no_tls: true,
+        allow_unverified_tls: false,
+    };
+    assert_eq!(connection_reply(&reply), Some(expected.clone()));
+    assert_eq!(
+        connection_reply(&with(&reply, json!({ "id": REMOTE_ID }))),
+        Some(expected)
+    );
+    let wide = "\u{10000}".repeat(2048);
+    assert!(connection_reply(&with(&reply, json!({ "connectionUrl": wide }))).is_some());
+    for url in [
+        json!(""),
+        json!("u".repeat(4097)),
+        json!(format!("{wide}u")),
+        Value::Null,
+        json!(3),
+    ] {
+        assert_eq!(
+            connection_reply(&with(&reply, json!({ "connectionUrl": url }))),
+            None
+        );
+    }
+    for (key, value) in [
+        ("noTls", Value::Null),
+        ("noTls", json!("true")),
+        ("allowUnverifiedTls", json!(0)),
+    ] {
+        assert_eq!(connection_reply(&with(&reply, json!({ key: value }))), None);
+    }
+    assert_eq!(connection_reply(&json!([URL, true, false])), None);
 }

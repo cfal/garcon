@@ -2,18 +2,17 @@ use std::rc::Rc;
 
 use garcon_chats::store::ChatRegistry;
 use garcon_contract::{
-    chat_title_contracts::{UpdateChatTitleResponse, parse_update_chat_title_request},
+    chat_title_contracts::{UpdateChatTitleRequest, UpdateChatTitleResponse},
     error_codes::ErrorCode,
 };
 use garcon_stores::settings::SettingsStore;
 use http::{Method, StatusCode};
-use serde_json::Value;
 
 use crate::{
     compose_routes::RouteMap,
     http_route::route_error,
     http_route_types::{Route, RouteResult},
-    json_route::{json_response, read_json_body, unknown_error_response},
+    json_route::{InvalidRequestBody, json_response, read_json_request, unknown_error_response},
 };
 
 pub fn create_session_name_routes(
@@ -24,10 +23,18 @@ pub fn create_session_name_routes(
     let route = Route::new(Default::default(), move |request, _, context| {
         let (settings, registry) = (settings.clone(), registry.clone());
         async move {
-            let body = read_json_body(request).await?;
+            let parsed = match read_json_request::<UpdateChatTitleRequest>(
+                request,
+                ErrorCode::VALIDATION_FAILED.as_str(),
+            )
+            .await
+            {
+                Err(error) if !error.is::<InvalidRequestBody>() => return Err(error),
+                parsed => parsed,
+            };
             context
                 .workspace_write(async move {
-                    match rename(&settings, &registry, &body).await {
+                    match rename(&settings, &registry, parsed?).await {
                         Ok(response) => Ok(response),
                         Err(error) => unknown_error_response(error.as_ref()),
                     }
@@ -42,15 +49,11 @@ pub fn create_session_name_routes(
     )])
 }
 
-async fn rename(settings: &SettingsStore, registry: &ChatRegistry, body: &Value) -> RouteResult {
-    let Some(request) = parse_update_chat_title_request(body) else {
-        return Ok(route_error(
-            "Invalid chat title request",
-            StatusCode::BAD_REQUEST,
-            Some(ErrorCode::VALIDATION_FAILED.as_str()),
-            Some(false),
-        ));
-    };
+async fn rename(
+    settings: &SettingsStore,
+    registry: &ChatRegistry,
+    request: UpdateChatTitleRequest,
+) -> RouteResult {
     if registry.get_chat(&request.chat_id).is_none() {
         return Ok(route_error(
             "Session not found",
@@ -72,3 +75,6 @@ async fn rename(settings: &SettingsStore, registry: &ChatRegistry, body: &Value)
         },
     )?)
 }
+
+#[cfg(test)]
+mod tests;

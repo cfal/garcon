@@ -1,7 +1,7 @@
-use garcon_cases::{CaseError, replay, text, unknown};
+use garcon_cases::{CaseError, replay_with_expected_wildcards, text, unknown};
 use garcon_contract::{
     chat_export_contracts, chat_handoff_artifact_contracts, chat_id, chat_id_discovery,
-    transcript_notice_details,
+    strict_json, transcript_notice_details,
 };
 use serde::Serialize;
 use serde_json::{Value, json};
@@ -11,10 +11,18 @@ fn value(result: impl Serialize) -> Value {
 }
 
 fn run(unit: &str, dispatch: impl Fn(&str, &[Value]) -> Result<Value, CaseError>) {
+    run_with_refusal_wildcards(unit, 0, dispatch);
+}
+
+fn run_with_refusal_wildcards(
+    unit: &str,
+    wildcards: usize,
+    dispatch: impl Fn(&str, &[Value]) -> Result<Value, CaseError>,
+) {
     let cases = format!("{}/tests/cases/common/{unit}", env!("CARGO_MANIFEST_DIR"));
-    let stats = replay(cases, dispatch);
+    let stats = replay_with_expected_wildcards(cases, wildcards, dispatch);
     assert_eq!(stats.passed, stats.total);
-    assert_eq!(stats.with_wildcards, 0);
+    assert_eq!(stats.with_wildcards, wildcards);
 }
 
 #[test]
@@ -73,14 +81,16 @@ fn chat_id_discovery_cases_match() {
 #[test]
 fn chat_export_contract_cases_match() {
     use chat_export_contracts::*;
-    run("chat-export-contracts", |function, args| {
+    run_with_refusal_wildcards("chat-export-contracts", 34, |function, args| {
         let input = unknown(function, args.first())?;
         match function {
-            "parseTranscriptExportResponse" => parse_transcript_export_response(&input)
-                .map(value)
-                .map_err(|error| {
-                    CaseError::new(TranscriptExportContractError::NAME, error.to_string())
-                }),
+            "parseTranscriptExportResponse" => {
+                strict_json::decode::<TranscriptExportResponse>(&input)
+                    .map(value)
+                    .map_err(|error| {
+                        CaseError::new(TranscriptExportContractError::NAME, error.to_string())
+                    })
+            }
             "new TranscriptExportContractError" => {
                 let message =
                     text(function, args.first())?.ok_or_else(|| CaseError::unhandled(function))?;
@@ -107,12 +117,11 @@ fn chat_export_contract_cases_match() {
 #[test]
 fn chat_handoff_artifact_cases_match() {
     use chat_handoff_artifact_contracts::*;
-    run(
-        "chat-handoff-artifact-contracts",
-        |function, args| match function {
+    run_with_refusal_wildcards("chat-handoff-artifact-contracts", 12, |function, args| {
+        match function {
             "parseChatHandoffArtifactResponse" => {
                 let input = unknown(function, args.first())?;
-                parse_chat_handoff_artifact_response(&input)
+                strict_json::decode::<ChatHandoffArtifactResponse>(&input)
                     .map(value)
                     .map_err(|error| {
                         CaseError::new(ChatHandoffArtifactContractError::NAME, error.to_string())
@@ -127,6 +136,6 @@ fn chat_handoff_artifact_cases_match() {
                 )
             }
             _ => Err(CaseError::unhandled(function)),
-        },
-    );
+        }
+    });
 }

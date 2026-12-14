@@ -4,7 +4,7 @@ use std::error::Error;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
-use garcon_base::persistence::{DetachedWrites, Persistence};
+use crate::persistence::{DetachedWrites, Persistence};
 use garcon_base::{
     errors::NamedError,
     event_loop::microtask_hop,

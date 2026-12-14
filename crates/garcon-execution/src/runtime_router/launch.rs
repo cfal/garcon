@@ -7,8 +7,8 @@ use std::{
 
 use async_trait::async_trait;
 use garcon_base::{
-    domain_error::DomainError, event_loop::microtask_hop, interactive_deadline::read_before,
-    keyed_lock::LockAborted, log::Logger, panic_containment::spawn_started_contained,
+    domain_error::DomainError, event_loop::microtask_hop, keyed_lock::LockAborted, log::Logger,
+    panic_containment::spawn_started_contained,
 };
 use garcon_chats::{
     carryover::{
@@ -47,6 +47,7 @@ use garcon_stores::api_providers::endpoint_resolver::{
 use crate::{
     agent_registry::AgentRegistry,
     file_mentions_port::ResolveFileMentions,
+    interactive_read::read_before,
     producer_bindings::{
         LaunchSettledEvent, ProducerBindingEvents, ProducerBindingOptions, ProducerBindingTarget,
         ProducerBindings, TranscriptProducerLease,

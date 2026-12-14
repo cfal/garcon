@@ -136,13 +136,17 @@ describe('ConversationMessage file links', () => {
 				fileRootPath: '/workspace',
 				relativePath: 'other/README.md',
 				origin: 'window-main',
-				reason: 'user-open',
+				reason: 'link',
 			}),
 		);
 		expect(openAuto.mock.calls[0]?.[0]).not.toHaveProperty('chatId');
 	});
 
 	it.each([
+		{ href: './assets/', role: 'link', relativePath: 'current/assets' },
+		{ href: '.', role: 'link', relativePath: 'current' },
+		{ href: 'file:///workspace/', relativePath: '.' },
+		{ href: 'file:///workspace/build.v1', relativePath: 'build.v1' },
 		{ href: 'file:///workspace/shared/preview%20one.png', relativePath: 'shared/preview one.png' },
 		{ href: 'FILE:///workspace/src/main.ts#L42', relativePath: 'src/main.ts', line: 42 },
 		{ href: 'file:///workspace/report%23v1%3F.md#L7', relativePath: 'report#v1?.md', line: 7 },
@@ -170,7 +174,7 @@ describe('ConversationMessage file links', () => {
 			if (role === 'button') expect(action.closest('a[href]')).toBeNull();
 			await fireEvent.click(action);
 			expect(openAuto).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
-				executorId: 'local', fileRootPath: root, relativePath, line, col, mode: 'auto',
+				executorId: 'local', fileRootPath: root, relativePath, line, col, mode: 'auto', reason: 'link',
 			}));
 		},
 	);
@@ -322,7 +326,7 @@ describe('ConversationMessage local images', () => {
 			relativePath: 'project/capture.png',
 			mode: 'auto',
 			origin: 'window-main',
-			reason: 'user-open',
+			reason: 'link',
 		}));
 	});
 

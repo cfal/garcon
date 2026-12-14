@@ -26,7 +26,7 @@ use crate::{
     errors::LedgerError,
     presentation::{ledger_row_to_message, ledger_rows_to_transcript_messages},
     sqlite_operations::LedgerResult,
-    store::{LedgerKey, LedgerPin, TranscriptLedgerStore, TranscriptReadSignal},
+    store::{LedgerKey, LedgerKeyError, LedgerPin, TranscriptLedgerStore, TranscriptReadSignal},
 };
 
 mod shutdown;
@@ -95,7 +95,7 @@ impl TranscriptViewReader {
         self.shutdown.close();
     }
 
-    pub fn capture_chat_key(&self, chat_id: &str) -> LedgerResult<LedgerKey> {
+    pub fn capture_chat_key(&self, chat_id: &str) -> Result<LedgerKey, LedgerKeyError> {
         self.store.capture_chat_key(chat_id)
     }
 

@@ -109,10 +109,12 @@ async fn wait_for_full_checkout(gate: &Gate<'_>, key: &garcon_ledger::store::Led
     loop {
         match gate.store.pin_installed(key) {
             Err(error) => {
-                assert_eq!(
-                    error.downcast_ref(),
-                    Some(&garcon_ledger::store::LedgerAdmissionError::CheckoutBusy)
-                );
+                assert!(matches!(
+                    error,
+                    garcon_ledger::store::PinInstalledError::Admission(
+                        garcon_ledger::store::LedgerAdmissionError::CheckoutBusy
+                    )
+                ));
                 return;
             }
             Ok(pin) => {

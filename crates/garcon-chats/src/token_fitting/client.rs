@@ -6,7 +6,10 @@ use garcon_contract::{chat_types::ChatMessage, transcript_seed::CarriedContext};
 use garcon_ledger::codec::StoredLedgerRow;
 use tokio_util::sync::CancellationToken;
 
-use crate::handoff_artifact::{HandoffRenderRequest, RenderedHandoffArtifact};
+use crate::{
+    diagnostics::transcript_work_busy,
+    handoff_artifact::{HandoffRenderRequest, RenderedHandoffArtifact},
+};
 
 use super::{
     carryover::{CarryoverAssessment, CompactionDestination, CompactionPromptFit},
@@ -56,6 +59,7 @@ impl TokenFittingWorker {
             worker: TaskWorker::new(
                 "garcon-token-fitting",
                 "Token fitting",
+                transcript_work_busy,
                 run_token_fitting_task,
             ),
         }

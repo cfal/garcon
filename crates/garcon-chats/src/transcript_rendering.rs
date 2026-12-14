@@ -1,18 +1,16 @@
 use std::{cell::OnceCell, path::PathBuf};
 
-use garcon_base::{
-    persistence::Persistence,
-    task_worker::{TaskFailure, TaskWorker, TaskWorkerResult},
-};
+use garcon_base::task_worker::{TaskFailure, TaskWorker, TaskWorkerResult};
 use garcon_ledger::codec::StoredLedgerRow;
+use garcon_stores::persistence::Persistence;
 use garcon_stores::shares::{
     RenderShareRows, RenderedShareSnapshot, ShareRendering, ShareSnapshotFormat,
     ShareSnapshotHeader,
 };
 use tokio_util::{sync::CancellationToken, task::TaskTracker};
 
-use crate::shares::upgrade_share;
 use crate::transcript_export::{TranscriptExportDocumentRequest, render_stored_export};
+use crate::{diagnostics::transcript_work_busy, shares::upgrade_share};
 
 pub struct TranscriptRenderingWorker {
     worker: TaskWorker<RenderTask, StoredLedgerRow, Rendered>,
@@ -54,6 +52,7 @@ impl TranscriptRenderingWorker {
             worker: TaskWorker::new(
                 "garcon-transcript-rendering",
                 "Transcript rendering",
+                transcript_work_busy,
                 render,
             ),
             share_reads: TaskTracker::new(),

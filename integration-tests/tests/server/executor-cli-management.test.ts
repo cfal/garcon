@@ -70,6 +70,13 @@ for (const executionBackend of ['local', 'remote-controller-dials', 'remote-exec
       expect(await invoke(['assign-provider', id, '--provider', provider])).toEqual({ executorId: id, providerId: provider, assigned: true });
       expect((await invoke(['providers'])).providers.find((entry: { id: string }) => entry.id === provider).executorIds).toContain(id);
       expect(await invoke(['unassign-provider', id, '--provider', provider])).toEqual({ executorId: id, providerId: provider, assigned: false });
+      if (origin !== 'local') {
+        for (const args of [['list'], ['show', id], ['providers'], ['connection', id]]) {
+          const direct = await runCli(fixture, ['executor', ...args, '--json'], 'controller');
+          expect(direct, direct.stderr).toMatchObject({ exitCode: 0, stderr: '' });
+          expect(await runCli(fixture, ['executor', ...args, '--json'], 'executor')).toEqual(direct);
+        }
+      }
       const { id: outbound } = await invoke(['create', '--label', 'Synthetic listener', '--direction', 'controller-connects',
         '--connection-url', `ws://127.0.0.1:9/executor#secret=${'A'.repeat(43)}`, '--no-tls', 'true']);
       const duplicateRename = await runCli(fixture, ['executor', 'update', outbound, '--label', 'SYNTHETIC RENAMED WORKER']);

@@ -79,12 +79,15 @@ fn reader(store: &Rc<TranscriptLedgerStore>) -> TranscriptViewReader {
 async fn stored_snapshot_uses_the_advanced_content_boundary_after_eviction() {
     tokio::task::LocalSet::new()
         .run_until(async {
-            use crate::store::LedgerAdmissionError;
+            use crate::store::{LedgerAdmissionError, PinInstalledError};
 
             let root = tempfile::tempdir().unwrap();
             let store = Rc::new(
-                TranscriptLedgerStore::new_managed(&root.path().to_string_lossy(), Default::default())
-                    .unwrap(),
+                TranscriptLedgerStore::new_managed(
+                    &root.path().to_string_lossy(),
+                    Default::default(),
+                )
+                .unwrap(),
             );
             let key = store.register_chat_key(CHAT_ID).unwrap();
             {
@@ -96,7 +99,9 @@ async fn stored_snapshot_uses_the_advanced_content_boundary_after_eviction() {
             store.evict_if_idle(&key).await.unwrap();
             assert!(matches!(
                 store.pin_installed(&key),
-                Err(error) if matches!(error.downcast_ref(), Some(LedgerAdmissionError::NotInstalled))
+                Err(PinInstalledError::Admission(
+                    LedgerAdmissionError::NotInstalled
+                ))
             ));
             let mirrored = store.existing_current_view(CHAT_ID).unwrap().unwrap();
             assert_eq!(mirrored.view_id.as_str(), VIEW);

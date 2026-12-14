@@ -462,5 +462,4 @@ pub fn assert_same_api_provider_boundary(
 }
 
 #[cfg(test)]
-#[path = "endpoint_resolver_tests.rs"]
 mod tests;

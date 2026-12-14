@@ -24,7 +24,8 @@ use crate::{
     garcon_command_request::notice,
     sqlite_operations::LedgerResult,
     store::{
-        InitializeViewInput, LedgerKey, LedgerPin, TranscriptLedgerStore, TranscriptReadSignal,
+        InitializeViewInput, LedgerKey, LedgerKeyError, LedgerPin, TranscriptLedgerStore,
+        TranscriptReadSignal,
     },
     view_reader::TranscriptViewAdoption,
 };
@@ -88,7 +89,7 @@ impl TranscriptAdoptionService {
         }
     }
 
-    pub fn capture_chat_key(&self, chat_id: &str) -> LedgerResult<LedgerKey> {
+    pub fn capture_chat_key(&self, chat_id: &str) -> Result<LedgerKey, LedgerKeyError> {
         self.options.store.capture_chat_key(chat_id)
     }
 

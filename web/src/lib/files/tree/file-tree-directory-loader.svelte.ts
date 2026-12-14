@@ -128,8 +128,11 @@ export class FileTreeDirectoryLoader {
 		return Boolean(homeDirectory && this.currentDirectoryPath === homeDirectory.path);
 	}
 
-	browseExecutor(executorId: string): void {
-		const directoryPath = this.retainedResponse?.directory.path ?? this.#projectPath ?? '';
+	browseExecutor(executorId: string, target?: FileTreeDirectoryTarget): void {
+		if (!target) {
+			const path = this.retainedResponse?.directory.path ?? this.#projectPath ?? '';
+			target = { path, label: path, breadcrumbs: [], reason: 'executor-switch' };
+		}
 		this.#resetBrowsingState();
 		this.#executorId = executorId;
 		this.#projectPath = null;
@@ -137,12 +140,7 @@ export class FileTreeDirectoryLoader {
 		this.#chatProjectBreadcrumbs = [];
 		this.#effectiveProjectKey = `executor:${executorId}`;
 		this.#projectRequestsAllowed = true;
-		void this.navigateTo({
-			path: directoryPath,
-			label: directoryPath,
-			breadcrumbs: [],
-			reason: 'executor-switch',
-		});
+		void this.navigateTo(target);
 	}
 
 	setExecutorAvailable(available: boolean): void {

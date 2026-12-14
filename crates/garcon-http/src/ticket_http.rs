@@ -8,10 +8,7 @@ use garcon_base::{
     log::{Logger, create_logger},
     ticket_error::TicketDomainError,
 };
-use garcon_contract::{
-    error_codes::ErrorCode,
-    tickets::{TICKET_LIMITS, Ticket, TicketComment},
-};
+use garcon_contract::{error_codes::ErrorCode, tickets::TICKET_LIMITS};
 use garcon_js::trim;
 use garcon_stores::tickets::errors::ticket_error;
 use http::{
@@ -21,12 +18,13 @@ use http::{
 use http_body_util::BodyExt;
 use hyper::body::Body;
 use serde::Serialize;
-use serde_json::{Value, json};
+use serde_json::Value;
 
 use crate::{
-    http_route::response,
-    http_route_types::{HttpRouteContext, RouteResult, ServerPrincipal},
+    http_route::{lone_surrogate_refusal, response},
+    http_route_types::{HttpRouteContext, RouteResponse, RouteResult, ServerPrincipal},
     listener::HttpRequest,
+    route_error::{Envelope, RouteError},
 };
 
 pub(super) fn require_ticket_principal(
@@ -40,13 +38,56 @@ pub(super) fn require_ticket_principal(
 pub(super) fn ticket_json(value: &impl Serialize, status: StatusCode) -> RouteResult {
     let body = garcon_js::json::to_vec(value)?;
     if body.len() > TICKET_LIMITS.http_bytes {
-        return Err(ticket_error(
-            ErrorCode::TICKET_RESULT_TOO_LARGE,
-            "Ticket response exceeds the transport limit. Request less content.",
-        )
-        .into());
+        return Err(result_too_large());
     }
-    let mut reply = response(status, Some(Bytes::from(body)));
+    ticket_headers(response(status, Some(Bytes::from(body))))
+}
+
+pub(super) fn ticket_error_response(error: Box<dyn Error>) -> RouteResult {
+    if is_abort_error(error.as_ref()) {
+        return Ok(response(StatusCode::from_u16(499)?, None));
+    }
+    let reply = ticket_route_failure(error)?;
+    if reply
+        .body()
+        .as_ref()
+        .is_some_and(|body| body.len() > TICKET_LIMITS.http_bytes)
+    {
+        return Err(result_too_large());
+    }
+    ticket_headers(reply)
+}
+
+fn ticket_route_failure(error: Box<dyn Error>) -> RouteResult {
+    let Some(domain) = as_domain_error(error.as_ref()) else {
+        create_logger("tickets").warn("Unexpected ticket request failure.");
+        return RouteError::envelope(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "TICKET_INTERNAL_ERROR",
+            "Ticket request could not be completed.",
+            false,
+        )
+        .into_response();
+    };
+    let conflict = error.downcast_ref::<TicketDomainError>();
+    let envelope = Envelope::new(
+        StatusCode::from_u16(domain.status)?,
+        domain.code.as_str(),
+        domain.message.clone(),
+        domain.retryable,
+    )
+    .with_field(
+        "currentTicket",
+        conflict.and_then(|error| error.current_ticket.as_ref()),
+    )?
+    .with_field(
+        "currentComment",
+        conflict.and_then(|error| error.current_comment.as_ref()),
+    )?;
+    RouteError::from(envelope).into_response()
+}
+
+fn ticket_headers(mut reply: RouteResponse) -> RouteResult {
     reply
         .headers_mut()
         .insert(CONTENT_TYPE, HeaderValue::from_static("application/json"));
@@ -56,42 +97,12 @@ pub(super) fn ticket_json(value: &impl Serialize, status: StatusCode) -> RouteRe
     Ok(reply)
 }
 
-pub(super) fn ticket_error_response(error: &(dyn Error + 'static)) -> RouteResult {
-    if is_abort_error(error) {
-        return Ok(response(StatusCode::from_u16(499)?, None));
-    }
-    if let Some(domain) = as_domain_error(error) {
-        #[derive(Serialize)]
-        #[serde(rename_all = "camelCase")]
-        struct TicketError<'a> {
-            success: bool,
-            error: &'a str,
-            error_code: &'static str,
-            retryable: bool,
-            #[serde(skip_serializing_if = "Option::is_none")]
-            current_ticket: Option<&'a Ticket>,
-            #[serde(skip_serializing_if = "Option::is_none")]
-            current_comment: Option<&'a TicketComment>,
-        }
-        let conflict = error.downcast_ref::<TicketDomainError>();
-        return ticket_json(
-            &TicketError {
-                success: false,
-                error: &domain.message,
-                error_code: domain.code.as_str(),
-                retryable: domain.retryable,
-                current_ticket: conflict.and_then(|error| error.current_ticket.as_ref()),
-                current_comment: conflict.and_then(|error| error.current_comment.as_ref()),
-            },
-            StatusCode::from_u16(domain.status)?,
-        );
-    }
-    create_logger("tickets").warn("Unexpected ticket request failure.");
-    ticket_json(
-        &json!({"success":false,"error":"Ticket request could not be completed.",
-        "errorCode":"TICKET_INTERNAL_ERROR","retryable":false}),
-        StatusCode::INTERNAL_SERVER_ERROR,
+fn result_too_large() -> Box<dyn Error> {
+    ticket_error(
+        ErrorCode::TICKET_RESULT_TOO_LARGE,
+        "Ticket response exceeds the transport limit. Request less content.",
     )
+    .into()
 }
 
 fn too_large() -> Box<dyn Error> {
@@ -151,7 +162,7 @@ fn parse_ticket_body(bytes: &[u8]) -> Result<Value, Box<dyn Error>> {
     let text = text.strip_prefix('\u{feff}').unwrap_or(text);
     parse_request_json(text).map_err(|error| match error {
         MalformedJsonError::Syntax => invalid_json(),
-        MalformedJsonError::LoneSurrogate => MalformedJsonError::lone_surrogate_refusal().into(),
+        MalformedJsonError::LoneSurrogate => lone_surrogate_refusal().into(),
     })
 }
 
@@ -159,6 +170,7 @@ fn parse_ticket_body(bytes: &[u8]) -> Result<Value, Box<dyn Error>> {
 mod tests {
     use super::*;
     use garcon_contract::ticket_commands::parse_ticket_mutation_payload;
+    use serde_json::json;
 
     #[test]
     fn refuses_any_lone_surrogate_with_the_shared_refusal() {
@@ -170,11 +182,12 @@ mod tests {
             let error = parse_ticket_body(body).unwrap_err();
             let error = as_domain_error(error.as_ref()).unwrap();
             assert_eq!(
-                (error.code, error.status, error.message.as_str()),
+                (error.code, error.status, error.message.as_str(), error.retryable),
                 (
                     ErrorCode::VALIDATION_FAILED,
                     400,
-                    "Request body is not well-formed Unicode."
+                    "Request body is not well-formed Unicode.",
+                    false,
                 )
             );
         }

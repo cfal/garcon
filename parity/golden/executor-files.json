@@ -460,7 +460,8 @@
             "identity": {
               "canonicalFileRootPath": "{{projectDir}}",
               "executorId": "local",
-              "normalizedRelativePath": "README.txt"
+              "normalizedRelativePath": "README.txt",
+              "type": "file"
             },
             "success": true
           }
@@ -488,7 +489,8 @@
             "identity": {
               "canonicalFileRootPath": "{{projectDir}}/nested",
               "executorId": "local",
-              "normalizedRelativePath": "sample.JS"
+              "normalizedRelativePath": "sample.JS",
+              "type": "file"
             },
             "success": true
           }

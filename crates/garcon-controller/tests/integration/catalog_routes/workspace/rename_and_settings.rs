@@ -42,7 +42,8 @@ async fn returns_400_when_title_is_whitespace_only() {
             let f = Workspace::seeded_with_chats(json!({}), &[CHAT]).await;
             let (status, body) = rename(&f, CHAT, "   ").await;
             assert_eq!(status, 400);
-            assert_eq!(body["error"], "Invalid chat title request");
+            assert_eq!(body["errorCode"], "VALIDATION_FAILED");
+            assert_eq!(body["retryable"], false);
             f.server.shutdown().await.unwrap();
         })
         .await;

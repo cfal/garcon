@@ -8,7 +8,8 @@ use tokio_util::sync::CancellationToken;
 
 use crate::{
     app_server::{
-        client::CodexAppServerClient, paginated_history_source::PaginatedCodexHistorySource,
+        paginated_history_source::PaginatedCodexHistorySource,
+        runtime::managed::CodexAppServerRuntime,
     },
     history_loader::load_codex_chat_messages,
     history_profile::{
@@ -17,7 +18,6 @@ use crate::{
 };
 
 pub struct CodexHistoryService {
-    pub create_client: Rc<dyn Fn() -> ExecutorResult<CodexAppServerClient>>,
     pub logger: Rc<dyn AgentLogger>,
 }
 
@@ -42,6 +42,7 @@ impl CodexHistoryService {
 
     pub async fn load(
         &self,
+        runtime: &CodexAppServerRuntime,
         native_path: Option<&str>,
         thread_id: Option<&str>,
         signal: &CancellationToken,
@@ -66,9 +67,8 @@ impl CodexHistoryService {
                     native_path,
                     thread_id: identity.thread_id,
                     created_at: identity.created_at,
-                    create_client: self.create_client.clone(),
                 }
-                .load(signal)
+                .load(runtime, signal)
                 .await
             }
         }

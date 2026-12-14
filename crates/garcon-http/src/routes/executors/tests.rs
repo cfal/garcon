@@ -7,27 +7,17 @@ use std::{borrow::Cow, fmt::Debug, path::Path};
 use garcon_base::{executor_connection_url::executor_connection_url, log::create_logger};
 use garcon_cases::{markers::expand_repeats, round_tripped};
 use garcon_contract::{
-    api_providers::ApiProviderModelDiscoveryResponse,
     executors::{
-        LOCAL_EXECUTOR_ID, parse_create_executor_request, parse_executor_connection,
+        CreatedExecutor, LOCAL_EXECUTOR_ID, parse_create_executor_request,
         parse_update_executor_request,
     },
-};
-use garcon_interface::{
-    execution_runtime::{
-        ApiProviderDiscoveryRequest, ExecutionProjectService, ExecutionRuntimeApi,
-        ExecutorAvailability, ExecutorInfo,
-    },
-    files::ExecutionFilesService,
-    git::{ExecutionGhService, ExecutionGitService},
-    integration::AgentIntegration,
-    resources::{ExecutorCallOptions, ExecutorResult},
-    terminals::ExecutionTerminalService,
+    strict_json,
 };
 use garcon_remote_client::{
     executor_manager::ExecutorManagerOptions, remote_client::RemoteExecutorClientFactory,
 };
 use garcon_stores::executors::public_url::executor_public_url;
+use garcon_test_doubles::RuntimeFake;
 use http::{Request, header};
 use serde_json::json;
 use tokio::task::LocalSet;
@@ -48,88 +38,6 @@ fn context(forwarded: bool) -> HttpRouteContext {
     )
 }
 
-struct OfflineLocal;
-
-#[async_trait::async_trait(?Send)]
-impl ExecutionRuntimeApi for OfflineLocal {
-    fn id(&self) -> &str {
-        LOCAL_EXECUTOR_ID
-    }
-
-    fn availability(&self) -> ExecutorAvailability {
-        ExecutorAvailability::Offline
-    }
-
-    async fn get_info(&self, _: Option<ExecutorCallOptions>) -> ExecutorResult<ExecutorInfo> {
-        Err("Local executor is offline".into())
-    }
-
-    async fn get_agent_integration(
-        &self,
-        _: &str,
-        _: Option<ExecutorCallOptions>,
-    ) -> ExecutorResult<Rc<AgentIntegration>> {
-        panic!("executor management does not resolve agents")
-    }
-
-    async fn get_project_service(
-        &self,
-        _: Option<ExecutorCallOptions>,
-    ) -> ExecutorResult<Rc<dyn ExecutionProjectService>> {
-        panic!("executor management does not resolve projects")
-    }
-
-    async fn discover_api_provider_models(
-        &self,
-        _: ApiProviderDiscoveryRequest,
-        _: Option<ExecutorCallOptions>,
-    ) -> ExecutorResult<ApiProviderModelDiscoveryResponse> {
-        panic!("executor management does not discover models")
-    }
-
-    async fn get_files_service(
-        &self,
-        _: Option<ExecutorCallOptions>,
-    ) -> ExecutorResult<Rc<dyn ExecutionFilesService>> {
-        panic!("executor management does not use Files")
-    }
-
-    async fn get_git_service(
-        &self,
-        _: Option<ExecutorCallOptions>,
-    ) -> ExecutorResult<Rc<dyn ExecutionGitService>> {
-        panic!("executor management does not use Git")
-    }
-
-    async fn get_gh_service(
-        &self,
-        _: Option<ExecutorCallOptions>,
-    ) -> ExecutorResult<Rc<dyn ExecutionGhService>> {
-        panic!("executor management does not use GitHub")
-    }
-
-    async fn get_terminal_service(
-        &self,
-        _: Option<ExecutorCallOptions>,
-    ) -> ExecutorResult<Rc<dyn ExecutionTerminalService>> {
-        panic!("executor management does not use terminals")
-    }
-    async fn get_browser_service(
-        &self,
-        _: Option<ExecutorCallOptions>,
-    ) -> ExecutorResult<Rc<dyn garcon_interface::browser::ExecutionBrowserService>> {
-        Err("unexpected browser service request".into())
-    }
-
-    fn on_availability_changed(&self, _: Rc<dyn Fn(ExecutorAvailability)>) -> Box<dyn Fn()> {
-        Box::new(|| {})
-    }
-
-    async fn dispose(&self) -> ExecutorResult<()> {
-        Ok(())
-    }
-}
-
 struct Fixture {
     root: tempfile::TempDir,
     manager: Rc<ExecutorManager>,
@@ -148,7 +56,10 @@ impl Fixture {
                 resolve_credential: Rc::new(|_, _, _| Box::pin(async { Ok(None) })),
                 logger: Rc::new(create_logger("executor-public-url-test")),
             },
-            Rc::new(OfflineLocal),
+            Rc::new(RuntimeFake::offline(
+                LOCAL_EXECUTOR_ID,
+                "Local executor is offline",
+            )),
         )
         .await
         .unwrap();
@@ -365,7 +276,13 @@ async fn inherited_connection_urls_enforce_the_complete_url_limit_before_saving_
             assert_eq!(status, StatusCode::OK, "{made}");
             let id = made["id"].as_str().unwrap();
             assert_eq!(connection(&made).len(), 4096);
-            assert!(parse_executor_connection(&made).is_some());
+            assert_eq!(
+                strict_json::decode::<CreatedExecutor>(&made)
+                    .ok()
+                    .map(|created| created.id)
+                    .as_deref(),
+                Some(id)
+            );
             assert!(matches!(
                 f.persisted(id).await,
                 RemoteExecutorConnection::ExecutorConnects {

@@ -176,8 +176,7 @@ fn create_integration(
         }
     });
     let new_id: Rc<dyn Fn() -> String> = Rc::new(|| uuid::Uuid::new_v4().to_string());
-    let mut runtime_options =
-        CodexAppServerRuntimeOptions::new(create_client.clone(), new_id.clone());
+    let mut runtime_options = CodexAppServerRuntimeOptions::new(create_client, new_id.clone());
     runtime_options.logger = logger.clone();
     let runtime = CodexAppServerRuntime::new(runtime_options);
     let login = Rc::new(create_login(config.clone(), logger.clone()));
@@ -202,7 +201,6 @@ fn create_integration(
     let evidence = Rc::new(CodexNativeEvidence {
         runtime: runtime.clone(),
         history: Rc::new(CodexHistoryService {
-            create_client: Rc::new(move || create_client(None, None)),
             logger: logger.clone(),
         }),
         native_sessions: native_sessions.clone(),

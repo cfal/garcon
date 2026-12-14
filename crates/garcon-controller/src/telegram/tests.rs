@@ -1,4 +1,5 @@
 use garcon_cases::{CaseError, replay, unknown};
+use garcon_test_doubles::{LogLevel, RecordingLogger};
 use serde::Deserialize;
 use serde_json::json;
 
@@ -193,20 +194,8 @@ async fn sends_with_the_token_captured_before_delivery_can_yield() {
 
 #[tokio::test]
 async fn bot_tokens_do_not_escape_the_connector_error_or_logs() {
-    #[derive(Default)]
-    struct Messages(RefCell<Vec<String>>);
-
-    impl Logger for Messages {
-        fn debug(&self, _: &str) {}
-        fn info(&self, _: &str) {}
-        fn warn(&self, message: &str) {
-            self.0.borrow_mut().push(message.to_owned());
-        }
-        fn error(&self, _: &str) {}
-    }
-
     let token = "123:synthetic-secret";
-    let logger = Rc::new(Messages::default());
+    let logger = Rc::new(RecordingLogger::default());
     let notifier = TelegramNotifier {
         logger: logger.clone(),
         transport: Rc::new(Script {
@@ -222,6 +211,6 @@ async fn bot_tokens_do_not_escape_the_connector_error_or_logs() {
     assert!(failure.to_string().contains("[redacted]"));
     assert!(!failure.to_string().contains(token));
     assert!(!notifier.send("1", "test", false).await);
-    assert_eq!(logger.0.borrow().len(), 1);
-    assert!(!logger.0.borrow()[0].contains(token));
+    assert_eq!(logger.messages(LogLevel::Warn).len(), 1);
+    assert!(!logger.messages(LogLevel::Warn)[0].contains(token));
 }

@@ -5,11 +5,11 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use crate::error::{StoreError, StoreResult};
+use crate::persistence::Persistence;
 use garcon_base::errors::NamedError;
 use garcon_base::json_file_store::{AtomicJsonWriter, JsonFileStore};
 use garcon_base::keyed_lock::KeyedLock;
 use garcon_base::listener_set::ListenerSet;
-use garcon_base::persistence::Persistence;
 use garcon_base::subscription::Subscription;
 use garcon_contract::settings::RemoteTelegramStatus;
 use garcon_js::clock::{parse_iso_timestamp, to_iso_string};

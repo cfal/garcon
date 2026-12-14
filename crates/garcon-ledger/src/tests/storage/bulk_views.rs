@@ -6,8 +6,8 @@ use crate::{
     },
     errors::{LedgerError, safe_fence_diagnostic},
     store::{
-        InitializeViewInput, LedgerPin, StageViewInput, TranscriptLedgerStore,
-        TranscriptLedgerStoreOptions,
+        InitializeViewInput, LedgerAdmissionError, LedgerPin, PinInstalledError, StageViewInput,
+        TranscriptLedgerStore, TranscriptLedgerStoreOptions,
     },
 };
 use futures::TryStreamExt;
@@ -155,8 +155,10 @@ async fn check_utf8_batches() {
     let other = store.capture_chat_key("other").unwrap();
     store.evict_if_idle(&other).await.unwrap();
     assert!(matches!(
-        store.pin_installed(&other).err().unwrap().downcast_ref(),
-        Some(crate::store::LedgerAdmissionError::NotInstalled)
+        store.pin_installed(&other),
+        Err(PinInstalledError::Admission(
+            LedgerAdmissionError::NotInstalled
+        ))
     ));
     let mut staged = stage.await.unwrap();
     assert_eq!(row_count(root, staging.as_str()), 8);

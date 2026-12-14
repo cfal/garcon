@@ -2,8 +2,8 @@ use std::cell::{Cell, RefCell};
 
 use garcon_contract::{
     agent_cli_update::{
-        AgentCliInstallMethod, AgentCliUpdateStatus, AgentCliVersionAdvisory,
-        IDLE_AGENT_CLI_UPDATE_RUN, parse_agent_cli_update_status, parse_agent_cli_updates_response,
+        AgentCliInstallMethod, AgentCliUpdateStatus, AgentCliUpdatesResponse,
+        AgentCliVersionAdvisory, IDLE_AGENT_CLI_UPDATE_RUN, parse_agent_cli_update_status,
     },
     error_codes::ErrorCode,
 };
@@ -164,7 +164,7 @@ async fn reads_statuses_for_the_requested_executor_and_refresh_mode() {
             )
             .await;
             assert_eq!(status, StatusCode::OK);
-            let response = parse_agent_cli_updates_response(&body).unwrap();
+            let response: AgentCliUpdatesResponse = serde_json::from_value(body).unwrap();
             assert_eq!(response.statuses.len(), 1);
             assert_eq!(response.statuses["codex"], status_fixture());
             assert_eq!(response.failures.len(), 1);
@@ -177,7 +177,7 @@ async fn reads_statuses_for_the_requested_executor_and_refresh_mode() {
             )
             .await;
             assert_eq!(status, StatusCode::OK);
-            let response = parse_agent_cli_updates_response(&body).unwrap();
+            let response: AgentCliUpdatesResponse = serde_json::from_value(body).unwrap();
             assert_eq!(response.statuses.len(), 1);
             assert!(response.failures.is_empty());
             assert_eq!(

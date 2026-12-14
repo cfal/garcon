@@ -469,6 +469,29 @@ async fn tag_durability_fences_even_noops_until_explicit_recovery() {
 }
 
 #[tokio::test]
+async fn tag_recovery_reports_loaded_duplicate_or_unsorted_tags_canonically() {
+    LocalSet::new()
+        .run_until(async {
+            let fixture = Fixture::new().await;
+            add(&fixture.registry, A, None, &["ready", "ready"]);
+            add(&fixture.registry, B, None, &["zeta", "alpha"]);
+            fixture.registry.flush().await.unwrap();
+            let loaded = ChatRegistry::open(fixture.workspace.path()).await.unwrap();
+            assert_eq!(loaded.get_chat(A).unwrap().tags, ["ready", "ready"]);
+            assert_eq!(loaded.get_chat(B).unwrap().tags, ["zeta", "alpha"]);
+            let service = ChatTagMutationService::new(
+                loaded,
+                fixture.lock.clone(),
+                Boards::new(ChatBoardMatchMode::All),
+                Rc::new(Archive::default()),
+            );
+            assert_eq!(service.recover(A).await.unwrap().tags, ["ready"]);
+            assert_eq!(service.recover(B).await.unwrap().tags, ["alpha", "zeta"]);
+        })
+        .await;
+}
+
+#[tokio::test]
 async fn cancelled_transition_keeps_the_catalog_and_chat_locks_until_the_write_settles() {
     LocalSet::new()
         .run_until(async {

@@ -180,7 +180,7 @@ impl ChatTagMutationService {
             Ok(RecoverChatTagsResponse {
                 success: true,
                 chat_id: id,
-                tags: current.tags,
+                tags: normalize(&current.tags),
             })
         })
         .await

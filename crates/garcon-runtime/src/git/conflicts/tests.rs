@@ -157,7 +157,7 @@ async fn rejects_nonregular_conflict_files_without_waiting_for_a_fifo_writer() {
                 let details = with_git_operation(
                     &request.project_path,
                     None,
-                    Some(1_000.0),
+                    Some(Duration::from_secs(1)),
                     false,
                     |signal| {
                         let request = &request;
@@ -170,7 +170,7 @@ async fn rejects_nonregular_conflict_files_without_waiting_for_a_fifo_writer() {
                 let error = with_git_operation(
                     &request.project_path,
                     None,
-                    Some(1_000.0),
+                    Some(Duration::from_secs(1)),
                     true,
                     |signal| {
                         let request = &request;

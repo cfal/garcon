@@ -14,6 +14,7 @@ use garcon_ledger::{
     fault_points::BLOCK_BLOB_READ,
     store::{InitializeViewInput, TranscriptLedgerStoreOptions},
 };
+use garcon_test_doubles::RecordingLogger;
 use serde::Deserialize;
 use std::path::{Path, PathBuf};
 use tokio::{sync::Notify, task::LocalSet};
@@ -199,28 +200,11 @@ impl Fixture {
     }
 }
 
-#[derive(Default)]
-struct IndexWarnings(RefCell<Vec<String>>);
-
-impl AgentLogger for IndexWarnings {
-    fn debug(&self, _: &str, _: Option<&indexmap::IndexMap<String, Opaque>>) {}
-    fn info(&self, _: &str, _: Option<&indexmap::IndexMap<String, Opaque>>) {}
-    fn warn(&self, message: &str, fields: Option<&indexmap::IndexMap<String, Opaque>>) {
-        if message == "Transcript search indexing job failed"
-            && let Some(code) = fields.and_then(|fields| fields.get("code"))
-            && let Some(code) = code.as_value().as_str()
-        {
-            self.0.borrow_mut().push(code.into());
-        }
-    }
-    fn error(&self, _: &str, _: Option<&indexmap::IndexMap<String, Opaque>>) {}
-}
-
 #[tokio::test]
 async fn a_transient_ledger_probe_logs_the_sqlite_code_without_fencing_search() {
     LocalSet::new()
         .run_until(async {
-            let logger = Rc::new(IndexWarnings::default());
+            let logger = Rc::new(RecordingLogger::default());
             let chat = "1111111111111123";
             let f = Fixture::with_logger(tempfile::tempdir().unwrap(), &[chat], logger.clone());
             seed(
@@ -243,7 +227,13 @@ async fn a_transient_ledger_probe_logs_the_sqlite_code_without_fencing_search() 
             tokio::time::timeout(CLOSE_TIMEOUT, resync.wait())
                 .await
                 .unwrap();
-            assert_eq!(logger.0.borrow().as_slice(), ["SQLITE_IOERR_READ"]);
+            let warnings = logger.warnings();
+            let codes: Vec<_> = warnings
+                .iter()
+                .filter(|(message, _)| message == "Transcript search indexing job failed")
+                .filter_map(|(_, fields)| fields["code"].as_str())
+                .collect();
+            assert_eq!(codes, ["SQLITE_IOERR_READ"]);
             assert!(!f.controller.admissions.borrow().fenced.contains_key(chat));
             f.controller.close(CLOSE_TIMEOUT).await.unwrap();
             f.store.close_for_test().await.unwrap();
@@ -940,6 +930,167 @@ async fn disabling_cancels_an_adoption_and_cleans_up_the_derived_index() {
                     ErrorCode::TRANSCRIPT_SEARCH_DISABLED
                 );
                 f.controller.close(CLOSE_TIMEOUT).await.unwrap();
+            })
+            .await
+            .unwrap();
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn disabling_prevents_fresh_adoption_before_probing() {
+    disable_parked_adoption(false).await;
+}
+
+#[tokio::test]
+async fn disabling_prevents_fresh_adoption_after_probing() {
+    disable_parked_adoption(true).await;
+}
+
+async fn disable_parked_adoption(after_probe: bool) {
+    use std::pin::pin;
+
+    use futures::poll;
+
+    LocalSet::new()
+        .run_until(async {
+            tokio::time::timeout(Duration::from_secs(15), async {
+                let f = Fixture::new(&["legacy"]);
+                let pacer = &f.controller.ingest_pacer.debt_ms;
+                let held = pacer.lock().await;
+                let resync = Rc::new(Notify::new());
+                let _listener = f.controller.on_status_changed(Rc::new({
+                    let resync = resync.clone();
+                    move |status| {
+                        if status.resync.is_some() {
+                            resync.notify_one();
+                        }
+                    }
+                }));
+                f.controller.initialize(true).await.unwrap();
+                resync.notified().await;
+                let tail = f.controller.resync_tail.borrow().clone().unwrap();
+                let held = if after_probe {
+                    let mut next = pin!(pacer.lock());
+                    assert!(poll!(next.as_mut()).is_pending());
+                    drop(held);
+                    let held = next.await;
+                    while !f.controller.admissions.borrow().adopting.contains("legacy") {
+                        tokio::task::yield_now().await;
+                    }
+                    held
+                } else {
+                    assert!(f.controller.admissions.borrow().adopting.is_empty());
+                    held
+                };
+                let mut disable = pin!(f.controller.disable_and_delete());
+                assert!(poll!(disable.as_mut()).is_pending());
+                if !after_probe {
+                    f.adoption.unavailable.set(true);
+                    f.adoption.gate.notify_one();
+                }
+                drop(held);
+                tail.wait().await;
+                let calls = f.adoption.calls.borrow().clone();
+                let (adopting, failures) = {
+                    let admissions = f.controller.admissions.borrow();
+                    (admissions.adopting.len(), admissions.adoption_failed.len())
+                };
+                let states = f.controller.deps.service.chat_states().await.unwrap();
+                disable.await.unwrap();
+                assert!(calls.is_empty(), "fresh adoption calls: {calls:?}");
+                assert_eq!(adopting, 0);
+                assert_eq!(failures, 0);
+                assert!(states.is_empty(), "{states:?}");
+                assert!(f.store.existing_current_view("legacy").unwrap().is_none());
+                assert!(!f._workspace.path().join("transcript-search").exists());
+                f.controller.close(CLOSE_TIMEOUT).await.unwrap();
+            })
+            .await
+            .unwrap();
+        })
+        .await;
+}
+
+#[derive(Default)]
+struct CloseOnWorkerAdmission(RefCell<Option<Box<dyn FnOnce()>>>);
+
+impl AgentLogger for CloseOnWorkerAdmission {
+    fn debug(&self, _: &str, _: Option<&indexmap::IndexMap<String, Opaque>>) {}
+
+    fn info(&self, message: &str, _: Option<&indexmap::IndexMap<String, Opaque>>) {
+        if message == "Transcript search enabled" {
+            let close = self.0.take();
+            if let Some(close) = close {
+                close();
+            }
+        }
+    }
+
+    fn warn(&self, _: &str, _: Option<&indexmap::IndexMap<String, Opaque>>) {}
+
+    fn error(&self, _: &str, _: Option<&indexmap::IndexMap<String, Opaque>>) {}
+}
+
+#[tokio::test]
+async fn closing_during_opening_rejects_late_worker_admission() {
+    use garcon_base::event_loop::spawn_started;
+    use garcon_contract::chat_search::TranscriptSearchPhase;
+
+    LocalSet::new()
+        .run_until(async {
+            tokio::time::timeout(Duration::from_secs(15), async {
+                let logger = Rc::new(CloseOnWorkerAdmission::default());
+                let f = Fixture::with_logger(tempfile::tempdir().unwrap(), &[], logger.clone());
+                let opening = Rc::new(Cell::new(false));
+                let _listener = f.controller.on_status_changed(Rc::new({
+                    let opening = opening.clone();
+                    move |status| {
+                        if status.phase == TranscriptSearchPhase::Opening {
+                            opening.set(true);
+                        }
+                    }
+                }));
+                let (closed, wait_closed) = tokio::sync::oneshot::channel();
+                logger.0.replace(Some(Box::new({
+                    let controller = Rc::downgrade(&f.controller);
+                    move || {
+                        assert!(opening.get());
+                        let controller = controller.upgrade().unwrap();
+                        assert!(!controller.enabled());
+                        let close = spawn_started(async move {
+                            controller.drain(CLOSE_TIMEOUT).await.unwrap();
+                            controller.release_index().await.unwrap();
+                        });
+                        assert!(closed.send(close).is_ok());
+                    }
+                })));
+                let admitted = f.controller.start().await;
+                wait_closed.await.unwrap().await.unwrap();
+                let has_resync = f.controller.resync_tail.borrow().is_some();
+                let error = f.search(&[], None).await.unwrap_err();
+                let error = error.downcast_ref::<DomainError>().unwrap();
+                assert_eq!(
+                    (error.status, error.code),
+                    (503, ErrorCode::SEARCH_INDEX_UNAVAILABLE)
+                );
+                assert!(!f.controller.enabled());
+
+                let database = f._workspace.path().join("transcript-search/index.sqlite");
+                assert!(database.is_file());
+                let service = TranscriptSearchService::new(
+                    garcon_search::transcript_search_service::TranscriptSearchServiceOptions {
+                        workspace_directory: f._workspace.path().into(),
+                        logger,
+                        reader_request_timeout: None,
+                    },
+                );
+                service.enable(&CancellationToken::new()).await.unwrap();
+                assert!(service.chat_states().await.unwrap().is_empty());
+                service.close().await.unwrap();
+
+                assert!(!has_resync, "late admission queued a resync after close");
+                assert!(admitted.is_err(), "opening reported success after close");
             })
             .await
             .unwrap();

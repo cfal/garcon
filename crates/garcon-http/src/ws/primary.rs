@@ -5,12 +5,10 @@ use garcon_base::event_loop_stalls::ActivityTracker;
 use garcon_base::log::{Logger, ScopedLogger, create_logger};
 use garcon_base::panic_containment::contain_sync;
 use garcon_contract::browser::{BrowserStreamClientMessage, is_browser_stream_client_message_type};
-use garcon_contract::terminal::parse_terminal_stream_client_message;
 use garcon_contract::ws_events::{
     ClientRequestErrorCode, ClientRequestErrorMessage, SessionWsMessage, WsFaultMessage,
     WsPongMessage,
 };
-use garcon_contract::ws_protocol::is_terminal_stream_client_message_type;
 use garcon_contract::ws_requests::{
     ChatReloadCancelRequest, ChatReloadRequest, ChatSubscribeRequest, ClientWsMessage,
     parse_client_ws_message,
@@ -20,6 +18,7 @@ use serde::Deserialize;
 use serde_json::Value;
 
 use super::server_sockets::{BrowserCloseDiagnostic, PrimaryRequests};
+use super::terminal_requests::read_browser_terminal_message;
 use super::terminal_stream::TerminalStreams;
 use super::{chat_session_state::BrowserChatServices, primary_delivery::PrimaryPeer};
 use crate::browser_hub::BrowserHub;
@@ -163,11 +162,19 @@ impl PrimaryHandler {
     }
 
     async fn handle_raw(&self, peer: &Rc<PrimaryPeer>, raw: &Value) -> Option<Reply> {
-        if is_terminal_stream_client_message_type(&raw["type"]) {
-            self.terminal_streams
-                .message(peer, parse_terminal_stream_client_message(raw))
-                .await;
-            return None;
+        match read_browser_terminal_message(raw) {
+            Ok(Some(message)) => {
+                self.terminal_streams.message(peer, Some(message)).await;
+                return None;
+            }
+            Ok(None) => {}
+            Err(error) if error.is_unsupported_shape() => {
+                return Some(Reply::fault("Internal server error"));
+            }
+            Err(_) => {
+                self.terminal_streams.message(peer, None).await;
+                return None;
+            }
         }
         if is_browser_stream_client_message_type(&raw["type"]) {
             if let Some(browser) = &self.browser {

@@ -1,12 +1,14 @@
 use garcon_cases::{CaseError, javascript_number, markers, replay, round_tripped, text, unknown};
 use garcon_contract::{
-    agent_turn_receipt, chat_canvas, chat_clear, chat_details, chat_id, chat_input_command_parsing,
+    agent_turn_receipt, chat_canvas, chat_details, chat_id, chat_input_command_parsing,
     chat_parent_contracts, chat_tags_contracts, command_request_validation,
     generation_test_contracts, git_name, handoff_timeouts, native_session_lookup, run_or_steer,
     runtime_shell, share_types, workspace_layout,
 };
 use serde::{Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
+
+use crate::helpers::{confirmed_response, decode_response, plain};
 
 fn json_value(result: impl Serialize) -> Value {
     garcon_js::json::from_str(&serde_json::to_string(&result).unwrap()).unwrap()
@@ -68,24 +70,10 @@ fn canvas_cases_match() {
         match function {
             "parseCanvasContent" => parse_canvas_content(&value).map(json_value).map_err(error),
             "parseChatCanvas" => parse_chat_canvas(&value).map(json_value).map_err(error),
-            "parseCanvasList" => parse_canvas_list(&value).map(json_value).map_err(error),
             "canvasSummary" => Ok(json_value(canvas_summary(&typed(function, &value)?))),
             "isCanvasId" => Ok(json!(is_canvas_id(&value))),
             "isCanvasRevision" => Ok(json!(is_canvas_revision(&value).is_some())),
             "isCanvasSide" => Ok(json!(is_canvas_side(&value).is_some())),
-            _ => Err(CaseError::unhandled(function)),
-        }
-    });
-}
-
-#[test]
-fn chat_clear_cases_match() {
-    run("chat-clear", |function, args| {
-        let value = unknown(function, args.first())?;
-        match function {
-            "parseClearChatResponse" => chat_clear::parse_clear_chat_response(&value)
-                .map(json_value)
-                .map_err(|error| CaseError::new(error.name(), error.to_string())),
             _ => Err(CaseError::unhandled(function)),
         }
     });
@@ -103,9 +91,15 @@ fn chat_parent_cases_match() {
             "parseSetChatParentRequest" => {
                 json_value(chat_parent_contracts::parse_set_chat_parent_request(&value))
             }
-            "parseSetChatParentResponse" => json_value(
-                chat_parent_contracts::parse_set_chat_parent_response(&value),
-            ),
+            "parseSetChatParentResponse" => {
+                json_value(
+                    garcon_contract::strict_json::decode::<
+                        chat_parent_contracts::SetChatParentResponse,
+                    >(value.as_ref())
+                    .ok()
+                    .filter(chat_parent_contracts::SetChatParentResponse::is_confirmation),
+                )
+            }
             _ => return Err(CaseError::unhandled(function)),
         })
     });
@@ -115,12 +109,16 @@ fn chat_parent_cases_match() {
 fn chat_tags_cases_match() {
     run("chat-tags-contracts", |function, args| {
         let value = unknown(function, args.first())?;
-        Ok(match function {
+        match function {
             "parseSetChatTagsResponse" => {
-                json_value(chat_tags_contracts::parse_set_chat_tags_response(&value))
+                confirmed_response::<chat_tags_contracts::SetChatTagsResponse>(
+                    function,
+                    &value,
+                    chat_tags_contracts::SetChatTagsResponse::is_confirmation,
+                )
             }
-            _ => return Err(CaseError::unhandled(function)),
-        })
+            _ => Err(CaseError::unhandled(function)),
+        }
     });
 }
 
@@ -129,9 +127,8 @@ fn native_session_lookup_cases_match() {
     use native_session_lookup::*;
     run("native-session-lookup", |function, args| {
         let value = unknown(function, args.first())?;
-        let error = |error: NativeSessionLookupValidationError| match error {
-            NativeSessionLookupValidationError::ChatId(error) => invalid_chat_id(error),
-            _ => CaseError::new("NativeSessionLookupValidationError", error.to_string()),
+        let error = |error: NativeSessionLookupValidationError| {
+            CaseError::new("NativeSessionLookupValidationError", error.to_string())
         };
         match function {
             "parseNativeSessionId" => parse_native_session_id(&value)
@@ -140,9 +137,9 @@ fn native_session_lookup_cases_match() {
             "parseNativeSessionLookupRequest" => parse_native_session_lookup_request(&value)
                 .map(json_value)
                 .map_err(error),
-            "parseNativeSessionLookupResponse" => parse_native_session_lookup_response(&value)
-                .map(json_value)
-                .map_err(error),
+            "parseNativeSessionLookupResponse" => Ok(plain(
+                decode_response::<NativeSessionLookupResponse>(function, &value).ok(),
+            )),
             "new NativeSessionLookupValidationError" => {
                 let error =
                     NativeSessionLookupValidationError::new(required_text(function, args.first())?);
@@ -243,41 +240,6 @@ fn contract_leaves_cases_match() {
         }
     });
 }
-mod clear_titles {
-    use garcon_contract::chat_clear::*;
-    use serde_json::{Value, json};
-
-    fn clear_response() -> Value {
-        json!({"success": true, "chatId": "1780000000000001", "transcriptViewId": "view-2"})
-    }
-
-    #[test]
-    fn validates_the_replacement_identity() {
-        let response = clear_response();
-        assert_eq!(
-            json!(parse_clear_chat_response(&response).unwrap()),
-            response
-        );
-    }
-
-    #[test]
-    fn rejects_malformed_replies() {
-        for response in [Value::Null, json!({})] {
-            assert!(parse_clear_chat_response(&response).is_err());
-        }
-        for (key, replacement) in [
-            ("success", json!(false)),
-            ("chatId", json!("bad")),
-            ("transcriptViewId", json!("")),
-            ("transcriptViewId", json!(" ")),
-        ] {
-            let mut response = clear_response();
-            response[key] = replacement;
-            assert!(parse_clear_chat_response(&response).is_err(), "{response}");
-        }
-    }
-}
-
 mod canvas_titles {
     use garcon_contract::chat_canvas::*;
     use serde_json::{Value, json};
@@ -292,37 +254,11 @@ mod canvas_titles {
     }
 
     #[test]
-    fn reports_unavailable_identities_and_rejects_malformed_or_overlapping_catalog_entries() {
-        let input = json!({"canvases": [], "unavailableIds": ["damaged"]});
-        assert_eq!(json!(parse_canvas_list(&input).unwrap()), input);
-        assert!(parse_canvas_list(&json!({"canvases": []})).is_err());
-        for ids in [
-            json!(["../outside"]),
-            json!(["duplicate", "duplicate"]),
-            json!(vec!["a"; 101]),
-        ] {
-            assert!(parse_canvas_list(&json!({"canvases": [], "unavailableIds": ids})).is_err());
-        }
-        assert!(
-            parse_canvas_list(
-                &json!({"canvases": [{"id": "a", "title": "Work", "revision": 1,
-            "updatedAt": "2026-09-07T00:00:00Z"}], "unavailableIds": ["a"]})
-            )
-            .is_err()
-        );
-    }
-
-    #[test]
     fn round_trips_references_order_coordinates_labels_and_document_revisions() {
         let at = "2026-09-07T00:00:00.000Z";
         let input = json!({"version": 1, "id": "canvas-a", "revision": 3, "updatedAt": at, "content": content()});
         let parsed = parse_chat_canvas(&input).unwrap();
         assert_eq!(super::json_value(parsed), input);
-        let list = parse_canvas_list(&json!({"unavailableIds": [], "canvases": [
-            {"id": "canvas-a", "title": "Work", "revision": 3, "updatedAt": at}
-        ]}))
-        .unwrap();
-        assert_eq!(list.canvases.len(), 1);
     }
 
     #[test]

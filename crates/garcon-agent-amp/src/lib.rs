@@ -1,9 +1,9 @@
-pub mod amp_auth;
-pub mod amp_cli;
-mod amp_message;
-pub mod amp_stream_input;
+pub mod auth;
+pub mod cli;
 pub mod config;
 pub mod history_loader;
+mod message;
+pub mod stream_input;
 pub mod tool_use_converter;
 
 use std::rc::Rc;
@@ -64,8 +64,8 @@ use serde_json::json;
 use tokio_util::sync::CancellationToken;
 
 use crate::{
-    amp_auth::get_amp_auth_status,
-    amp_cli::{AmpCliRuntime, AmpProtocol, run_single_query},
+    auth::get_amp_auth_status,
+    cli::{AmpCliRuntime, AmpProtocol, run_single_query},
     config::{AmpConfig, create_amp_config},
     history_loader::load_amp_chat_messages,
 };
@@ -348,19 +348,12 @@ mod auth_tests {
     use std::time::Duration;
 
     use garcon_base::errors::is_abort_error;
-    use garcon_interface::host::AgentEnvironmentReader;
     use tokio::{task::LocalSet, time::timeout};
 
     use super::*;
     use crate::config::create_amp_config;
 
-    struct Binary(String);
-
-    impl AgentEnvironmentReader for Binary {
-        fn get(&self, name: &str) -> ExecutorResult<Option<String>> {
-            Ok((name == "AMP_BINARY").then(|| self.0.clone()))
-        }
-    }
+    use garcon_test_doubles::TestEnvironment;
 
     #[tokio::test]
     async fn a_cancelled_status_read_ends_a_held_usage_probe() {
@@ -381,9 +374,9 @@ mod auth_tests {
                     0o700,
                 )
                 .unwrap();
-                let auth = AmpAuth(Rc::new(create_amp_config(Rc::new(Binary(
-                    binary.to_str().unwrap().to_owned(),
-                )))));
+                let auth = AmpAuth(Rc::new(create_amp_config(Rc::new(TestEnvironment::new([
+                    ("AMP_BINARY", binary.to_str().unwrap().to_owned()),
+                ])))));
                 let signal = CancellationToken::new();
                 let status = tokio::task::spawn_local({
                     let signal = signal.clone();

@@ -1,6 +1,6 @@
 use std::rc::Rc;
 
-use garcon_base::{http_body::MalformedJsonError, http_error::json_error};
+use garcon_base::http_body::MalformedJsonError;
 use garcon_contract::chat_command_contracts::{
     PartialChatRelationships, parse_start_chat_command_request,
 };
@@ -13,6 +13,7 @@ use crate::{
     compose_routes::RouteMap,
     http_route_types::{Route, RouteResult},
     json_route::{json_response, read_json_body},
+    route_error::RouteError,
 };
 
 use super::{attachments::validate_attachments, command_error, receipt_location, validation};
@@ -63,15 +64,14 @@ pub fn create_chat_start_routes(commands: Rc<StartCommands>) -> RouteMap<Route> 
             match result {
                 Ok(reply) => Ok(reply),
                 Err(error) if error.is::<MalformedJsonError>() => Err(error),
-                Err(error) if error.is::<ModelSelectionError>() => Ok(json_error(
-                    error.to_string(),
+                Err(error) if error.is::<ModelSelectionError>() => RouteError::envelope(
                     StatusCode::UNPROCESSABLE_ENTITY,
-                    None,
-                    None,
-                    None,
+                    "VALIDATION_FAILED",
+                    error.to_string(),
+                    false,
                 )
-                .map(Some)),
-                Err(error) => command_error(error.as_ref()),
+                .into_response(),
+                Err(error) => command_error(error),
             }
         }
     })

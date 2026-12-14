@@ -95,10 +95,14 @@ export async function bundleFiles(directory) {
     if (await sha256File(join(directory, file)) !== digest) throw new Error(`Rust bundle checksum mismatch: ${file}`);
   }
   const binaries = rustBundleBinaries.map(name => `bin/${name}`);
+  binaries.push('bin/garcon-cli-only/garcon-cli');
   if (!sameNames(files.filter(file => file.startsWith('bin/')), binaries) || !files.includes('web/build/index.html')) {
     throw new Error('Invalid Rust bundle layout');
   }
   for (const binary of binaries) await regularFileInfo(join(directory, binary));
+  if (listed.get('bin/garcon-cli') !== listed.get('bin/garcon-cli-only/garcon-cli')) {
+    throw new Error('Mismatched bundled CLI');
+  }
   return files;
 }
 

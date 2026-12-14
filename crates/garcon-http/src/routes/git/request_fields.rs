@@ -31,6 +31,7 @@ pub(super) struct GitInput {
     pub fields: Map<String, Value>,
 }
 
+#[derive(Debug)]
 pub(super) enum GitInputError {
     Validation(&'static str),
     Message(String),
@@ -111,16 +112,7 @@ pub(super) fn validate_fields(
     input: &Value,
     extra: &[&str],
 ) -> Result<String, GitInputError> {
-    let fields = input.as_object().ok_or_else(|| invalid_fields(method))?;
-    if fields.keys().any(|key| {
-        !matches!(key.as_str(), "executorId" | "project")
-            && !git_request_fields(method).contains(&key.as_str())
-            && !extra.contains(&key.as_str())
-            && !(method == GitMethod::Checkout && key == "branch")
-            && !(method == GitMethod::GetRefs && key == "direction")
-    }) {
-        return Err(invalid_fields(method));
-    }
+    let fields = allowed_fields(method, input, extra)?;
     if stringify(input).len() > GIT_MAX_REQUEST_BYTES {
         return Err(GitServiceError::new(
             GitServiceErrorCode::GIT_REQUEST_TOO_LARGE,
@@ -128,10 +120,12 @@ pub(super) fn validate_fields(
         )
         .into());
     }
-    let executor_id = parse_executor_id(fields.get("executorId").unwrap_or(&Value::Null))
-        .ok_or_else(|| {
-            GitInputError::Failure(DomainError::new_validation("Invalid executor ID").into())
-        })?;
+    let executor_id = read_executor_id(fields)?;
+    validate_field_shapes(fields)?;
+    Ok(executor_id)
+}
+
+pub(super) fn validate_field_shapes(fields: &Map<String, Value>) -> Result<(), GitInputError> {
     for key in ["force", "detach", "includeUntracked"] {
         if fields.get(key).is_some_and(|field| !field.is_boolean()) {
             return Err(invalid(format!("Invalid {key}")));
@@ -143,7 +137,31 @@ pub(super) fn validate_fields(
     {
         return Err(invalid("Invalid ref kind"));
     }
-    Ok(executor_id)
+    Ok(())
+}
+
+pub(super) fn allowed_fields<'a>(
+    method: GitMethod,
+    input: &'a Value,
+    extra: &[&str],
+) -> Result<&'a Map<String, Value>, GitInputError> {
+    let fields = input.as_object().ok_or_else(|| invalid_fields(method))?;
+    if fields.keys().any(|key| {
+        !matches!(key.as_str(), "executorId" | "project")
+            && !git_request_fields(method).contains(&key.as_str())
+            && !extra.contains(&key.as_str())
+            && !(method == GitMethod::Checkout && key == "branch")
+            && !(method == GitMethod::GetRefs && key == "direction")
+    }) {
+        return Err(invalid_fields(method));
+    }
+    Ok(fields)
+}
+
+pub(super) fn read_executor_id(fields: &Map<String, Value>) -> Result<String, GitInputError> {
+    parse_executor_id(fields.get("executorId").unwrap_or(&Value::Null)).ok_or_else(|| {
+        GitInputError::Failure(DomainError::new_validation("Invalid executor ID").into())
+    })
 }
 
 fn invalid(message: impl Into<String>) -> GitInputError {

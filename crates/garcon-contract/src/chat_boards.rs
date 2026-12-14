@@ -337,39 +337,6 @@ pub fn normalize_chat_board_catalog(value: &Value) -> Option<ChatBoardCatalog> {
     })
 }
 
-pub fn normalize_chat_board_mutation_response(value: &Value) -> Option<ChatBoardMutationResponse> {
-    let raw = value.as_object()?;
-    if !has_only_keys(raw, &["success", "catalog"]) || raw.get("success")?.as_bool() != Some(true) {
-        return None;
-    }
-    let catalog = normalize_chat_board_catalog(raw.get("catalog")?)?;
-    Some(ChatBoardMutationResponse {
-        success: true,
-        catalog,
-    })
-}
-
-pub fn normalize_create_chat_board_response(value: &Value) -> Option<CreateChatBoardResponse> {
-    let raw = value.as_object()?;
-    if !has_only_keys(raw, &["success", "catalog", "boardId"])
-        || raw.get("success")?.as_bool() != Some(true)
-    {
-        return None;
-    }
-    let catalog = normalize_chat_board_catalog(raw.get("catalog")?)?;
-    let board_id = raw.get("boardId")?;
-    if !is_chat_board_id(board_id) {
-        return None;
-    }
-    Some(CreateChatBoardResponse {
-        response: ChatBoardMutationResponse {
-            success: true,
-            catalog,
-        },
-        board_id: ChatBoardId::new(board_id.as_str()?),
-    })
-}
-
 pub fn chat_matches_board_column(chat_tags: &[String], column: &ChatBoardColumnRule) -> bool {
     tag_set_matches_board_column(&chat_tags.iter().map(String::as_str).collect(), column)
 }

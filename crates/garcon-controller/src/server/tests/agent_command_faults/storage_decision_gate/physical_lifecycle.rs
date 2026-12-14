@@ -8,10 +8,11 @@ use garcon_base::{
 use garcon_chats::store::ChatRegistry;
 use garcon_contract::chat_activity::ChatRunOutcome;
 use garcon_ledger::{
+    errors::{LedgerError, safe_fence_diagnostic},
     fault_points,
     sqlite_operations::LedgerResult,
     storage_gate::{IoKind, LoopIoCounts, StorageIoHold},
-    store::{LedgerAdmissionError, LedgerKey},
+    store::{LedgerAdmissionError, LedgerKey, LedgerKeyError, PinInstalledError},
 };
 use rusqlite::{Connection, OpenFlags};
 use std::{
@@ -233,7 +234,7 @@ pub(super) async fn fail_delete_at_trash_rename(gate: &Gate<'_>, id: &str) {
     assert!(gate.controller.chats().ownership.has_pending(id));
     assert!(matches!(
         gate.store.capture_chat_key(id),
-        Err(error) if matches!(error.downcast_ref(), Some(LedgerAdmissionError::Retired))
+        Err(LedgerKeyError::Admission(LedgerAdmissionError::Retired))
     ));
 }
 
@@ -424,6 +425,67 @@ async fn idle_eviction_retires_the_unpinned_writer_without_stalling_serving() {
 }
 
 #[tokio::test]
+async fn pin_close_failure_keeps_generic_and_row_error_responses_distinct() {
+    LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let _recorder = Recorder::install(root.path());
+            let controller = start_managed_controller(root.path(), 10).await;
+            let gate = serving_gate(&controller, root.path()).await;
+            let (key, view) = seed_writer(&gate, CHAT).await;
+            let pin = gate.store.pin_installed(&key).unwrap();
+            let statement = gate.store.hold_writer_statement_for_test(CHAT).unwrap();
+            drop(pin);
+            assert!(gate.ledger.close_managed_chat(CHAT).await.is_err());
+
+            assert!(matches!(
+                gate.ledger.pin_installed(&key),
+                Err(PinInstalledError::Fenced { chat_id, .. }) if chat_id == CHAT
+            ));
+            let erased = gate.ledger.open_producer(CHAT, AGENT).err().unwrap();
+            assert!(matches!(
+                erased.downcast_ref(),
+                Some(LedgerError::Fenced { chat_id, .. }) if chat_id == CHAT
+            ));
+            assert_eq!(
+                safe_fence_diagnostic(erased.as_ref()).cause_code,
+                "SQLITE_BUSY"
+            );
+            let response =
+                garcon_http::json_route::unknown_error_response(erased.as_ref()).unwrap();
+            let body: Value =
+                garcon_js::json::from_slice(response.body().as_ref().unwrap()).unwrap();
+            assert_eq!(response.status().as_u16(), 500);
+            assert_eq!(body["errorCode"], "INTERNAL_ERROR");
+            assert_eq!(body["error"], "Internal server error");
+
+            let (status, body) = gate
+                .client
+                .append_reply(CHAT, view.as_str(), "close-fence")
+                .await;
+            assert_eq!(status, 422, "{body}");
+            assert_eq!(body["errorCode"], "TRANSCRIPT_UNAVAILABLE");
+            assert_eq!(body["retryable"], false);
+
+            drop(statement);
+            gate.ledger.close_managed_chat(CHAT).await.unwrap();
+            assert!(matches!(
+                gate.ledger.pin_installed(&key),
+                Err(PinInstalledError::Admission(
+                    LedgerAdmissionError::NotInstalled
+                ))
+            ));
+            let erased = gate.ledger.open_producer(CHAT, AGENT).err().unwrap();
+            assert_eq!(
+                erased.downcast_ref(),
+                Some(&LedgerAdmissionError::NotInstalled)
+            );
+            controller.shutdown().await.unwrap();
+        })
+        .await;
+}
+
+#[tokio::test]
 async fn explicit_last_close_joins_after_its_waiter_is_cancelled() {
     LocalSet::new()
         .run_until(async {
@@ -454,13 +516,19 @@ async fn explicit_last_close_joins_after_its_waiter_is_cancelled() {
             assert!(futures::poll!(&mut reopened).is_pending());
             assert!(matches!(
                 gate.store.pin_installed(&key),
-                Err(error) if matches!(error.downcast_ref(), Some(LedgerAdmissionError::CheckoutBusy))
+                Err(PinInstalledError::Admission(
+                    LedgerAdmissionError::CheckoutBusy
+                ))
             ));
             checked.send(()).unwrap();
             let witness = witness.await.unwrap();
             let pin = timeout(WAIT, reopened).await.unwrap().unwrap().unwrap();
             assert_eq!(
-                gate.store.current_view_for_pin(&key, &pin).unwrap().unwrap().view_id,
+                gate.store
+                    .current_view_for_pin(&key, &pin)
+                    .unwrap()
+                    .unwrap()
+                    .view_id,
                 view,
             );
             drop(pin);

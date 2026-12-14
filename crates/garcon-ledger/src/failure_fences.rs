@@ -23,8 +23,12 @@ impl SharedLedgerFailure {
     pub(crate) fn fenced(&self, chat_id: &str) -> Box<dyn Error> {
         Box::new(LedgerError::Fenced {
             chat_id: chat_id.into(),
-            cause: Box::new(self.clone()),
+            cause: self.boxed_cause(),
         })
+    }
+
+    pub(crate) fn boxed_cause(&self) -> Box<dyn Error> {
+        Box::new(self.clone())
     }
 }
 
@@ -52,9 +56,12 @@ impl LedgerFailureFences {
     }
 
     pub(crate) fn read_failure(&self, chat_id: &str) -> Option<Box<dyn Error>> {
-        self.read_failures
-            .get(chat_id)
+        self.read_fence(chat_id)
             .map(|failure| failure.fenced(chat_id))
+    }
+
+    pub(crate) fn read_fence(&self, chat_id: &str) -> Option<&SharedLedgerFailure> {
+        self.read_failures.get(chat_id)
     }
 
     pub(crate) fn write_failure(&self, chat_id: &str) -> Option<Box<dyn Error>> {

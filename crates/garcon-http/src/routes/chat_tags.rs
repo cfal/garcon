@@ -2,7 +2,7 @@ use std::{error::Error, rc::Rc};
 
 use garcon_chats::chat_tag_mutation_service::ChatTagMutationService;
 use garcon_contract::{
-    chat_boards::{ChatBoardCatalog, ChatBoardColumnId, ChatBoardId, ChatBoardUuid},
+    chat_boards::{ChatBoardColumnId, ChatBoardId, ChatBoardUuid},
     chat_tag_mutations::{
         ApplyChatTagDeltaRequest, CHAT_TAG_ERROR_CODES, ChatTagTransitionTarget,
         ReplaceChatTagsRequest, TransitionChatTagsRequest,
@@ -21,8 +21,9 @@ use crate::{
     compose_routes::RouteMap,
     http_route::route_error,
     http_route_types::{Route, RouteResponse, RouteResult},
-    json_route::{json_response, read_json_request, unknown_error_response},
+    json_route::{json_response, read_json_request},
     listener::HttpRequest,
+    route_error::{Envelope, RouteError},
 };
 
 #[derive(Clone, Copy)]
@@ -283,42 +284,28 @@ fn validation_error(message: &'static str) -> RouteResponse {
     )
 }
 
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-struct TagError<'a> {
-    success: bool,
-    error: &'a str,
-    error_code: &'a str,
-    retryable: bool,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    current_tags: Option<&'a [String]>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    catalog: Option<&'a ChatBoardCatalog>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    recovery_required: Option<bool>,
+fn route_failure(error: Box<dyn Error>) -> RouteResult {
+    let Some(tag) = as_chat_board_error(error.as_ref()) else {
+        return RouteError::reported(error).into_response();
+    };
+    let recovery_required = (tag.code == CHAT_TAG_ERROR_CODES.save_unknown).then_some(true);
+    let envelope = Envelope::new(
+        StatusCode::from_u16(tag.status)?,
+        tag.code.clone(),
+        tag.message.clone(),
+        tag.retryable,
+    )
+    .with_field("currentTags", tag.current_tags.as_deref())?
+    .with_field("catalog", tag.catalog.as_ref())?
+    .with_field("recoveryRequired", recovery_required.as_ref())?;
+    RouteError::from(envelope).into_response()
 }
 
 fn reply(result: Result<impl Serialize, Box<dyn Error>>) -> RouteResult {
-    let error = match result {
-        Ok(value) => return Ok(json_response(StatusCode::OK, &value)?),
-        Err(error) => error,
-    };
-    if let Some(error) = as_chat_board_error(error.as_ref()) {
-        return Ok(json_response(
-            StatusCode::from_u16(error.status)?,
-            &TagError {
-                success: false,
-                error: &error.message,
-                error_code: &error.code,
-                retryable: error.retryable,
-                current_tags: error.current_tags.as_deref(),
-                catalog: error.catalog.as_ref(),
-                recovery_required: (error.code == CHAT_TAG_ERROR_CODES.save_unknown)
-                    .then_some(true),
-            },
-        )?);
+    match result {
+        Ok(value) => Ok(json_response(StatusCode::OK, &value)?),
+        Err(error) => route_failure(error),
     }
-    unknown_error_response(error.as_ref())
 }
 
 #[cfg(test)]

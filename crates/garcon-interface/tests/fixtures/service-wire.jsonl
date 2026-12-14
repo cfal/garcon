@@ -12,7 +12,7 @@
 {"key":"fixture-authority","expiresAtMs":null}
 {"key":"fixture-authority","expiresAtMs":1800000000000}
 {"type":"terminal-attach","terminalId":"fixture-terminal","clientId":"fixture-client","afterSequence":1e+21,"intent":"restore","attachmentEpoch":"fixture-epoch","attachmentId":"fixture-attachment"}
-{"executorId":"local","canonicalFileRootPath":"/work/app","normalizedRelativePath":"README.md"}
+{"executorId":"local","canonicalFileRootPath":"/work/app","normalizedRelativePath":"README.md","type":"file"}
 {"fileRootPath":"/work/app","homeDirectory":null,"directory":{"path":"/work/app","relativePath":"","parentPath":null,"breadcrumbs":[{"name":"app","path":"/work/app"}]},"entries":[{"name":"README.md","path":"/work/app/README.md","relativePath":"README.md","type":"file","size":42,"modified":"2026-01-01T00:00:00.000Z","permissionsRwx":"rw-r--r--"}]}
 {"status":"ready","revision":"v1:fixture"}
 {"status":"missing"}

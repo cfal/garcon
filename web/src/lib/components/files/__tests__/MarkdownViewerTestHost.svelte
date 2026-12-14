@@ -63,6 +63,7 @@
 		resolveFileIdentity: async ({ relativePath }) => ({
 			success: true,
 			identity: {
+				type: 'file' as const,
 				executorId: 'local',
 				canonicalFileRootPath: session.canonicalFileRootPath,
 				normalizedRelativePath: relativePath,

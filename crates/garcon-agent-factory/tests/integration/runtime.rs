@@ -10,10 +10,10 @@ use std::{
 use async_trait::async_trait;
 use garcon_agent_factory::{
     FactoryAgentIntegration,
+    cli::{FactoryCliRuntime, factory_cli_runtime, run_single_query},
     config::create_factory_config,
-    factory_cli::{FactoryCliRuntime, factory_cli_runtime, run_single_query},
-    factory_models::FactoryModelCatalogService,
     history_loader::load_factory_chat_messages,
+    models::FactoryModelCatalogService,
 };
 use garcon_agents_common::{
     cli_turn::request::{CliExecutionRequest, CliResumeRequest, CliStartRequest},
@@ -1535,7 +1535,7 @@ fn process_running(pid: i32) -> bool {
 #[cfg(target_os = "linux")]
 #[tokio::test]
 async fn the_kill_guard_alone_ends_a_turn_child_when_its_reader_panics() {
-    use garcon_agent_factory::factory_cli::FactoryRuntimeOptions;
+    use garcon_agent_factory::cli::FactoryRuntimeOptions;
     use garcon_agents_common::lifecycle::process_exit_fence::TerminationTimings;
     use garcon_base::panic_containment::test_fault;
 

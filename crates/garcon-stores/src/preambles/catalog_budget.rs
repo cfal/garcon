@@ -138,5 +138,4 @@ fn inherited_nested<'a>(
 }
 
 #[cfg(test)]
-#[path = "catalog_budget_tests.rs"]
 mod tests;

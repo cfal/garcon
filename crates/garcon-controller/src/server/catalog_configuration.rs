@@ -149,7 +149,7 @@ impl CatalogConfiguration {
         self.stores.preambles.drain().await;
     }
 
-    pub(crate) fn persistence(&self) -> [garcon_base::persistence::Persistence; 3] {
+    pub(crate) fn persistence(&self) -> [garcon_stores::persistence::Persistence; 3] {
         [
             self.short_names.persistence(),
             self.stores.snippets.persistence(),

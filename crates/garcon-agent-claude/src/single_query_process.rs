@@ -185,30 +185,18 @@ async fn read_bounded_output(
 
 #[cfg(test)]
 mod tests {
-    use std::{cell::RefCell, path::Path};
+    use garcon_test_doubles::RecordingLogger;
+    use std::path::Path;
 
     use garcon_base::errors::NamedError;
 
     use super::*;
 
-    #[derive(Default)]
-    struct Logger(RefCell<Vec<(String, IndexMap<String, Opaque>)>>);
-    impl AgentLogger for Logger {
-        fn debug(&self, _: &str, _: Option<&IndexMap<String, Opaque>>) {}
-        fn info(&self, _: &str, _: Option<&IndexMap<String, Opaque>>) {}
-        fn warn(&self, text: &str, fields: Option<&IndexMap<String, Opaque>>) {
-            self.0
-                .borrow_mut()
-                .push((text.to_owned(), fields.cloned().unwrap_or_default()));
-        }
-        fn error(&self, _: &str, _: Option<&IndexMap<String, Opaque>>) {}
-    }
-
     fn fixture<'a>(
         cwd: &Path,
         script: &str,
         signal: &'a CancellationToken,
-        logger: &'a Logger,
+        logger: &'a RecordingLogger,
     ) -> ClaudeSingleQueryProcessOptions<'a> {
         ClaudeSingleQueryProcessOptions {
             binary: "bun".into(),
@@ -225,7 +213,7 @@ mod tests {
     async fn returns_stdout_and_keeps_stderr_private_on_nonzero_exit() {
         let root = tempfile::tempdir().unwrap();
         let token = CancellationToken::new();
-        let log = Logger::default();
+        let log = RecordingLogger::default();
         let ran = run_claude_single_query_process(fixture(
             root.path(),
             "process.stdout.write('synthetic');",
@@ -249,9 +237,9 @@ mod tests {
                 .starts_with("Claude CLI exited with code 7 (stderr digest ")
         );
         assert!(!failed.to_string().contains("synthetic-private"));
-        let warned = log.0.borrow();
+        let warned = log.warnings();
         assert_eq!(warned.len(), 1);
-        assert_eq!(warned[0].1["stderrBytes"].as_value().as_f64(), Some(17.0));
+        assert_eq!(warned[0].1["stderrBytes"].as_f64(), Some(17.0));
         assert!(
             !serde_json::to_string(&warned[0].1)
                 .unwrap()
@@ -263,7 +251,7 @@ mod tests {
     async fn rejects_stdout_and_stderr_overflows_without_waiting_on_the_other_pipe() {
         let root = tempfile::tempdir().unwrap();
         let token = CancellationToken::new();
-        let log = Logger::default();
+        let log = RecordingLogger::default();
         for (pipe, cap) in [
             ("stdout", MAX_SINGLE_QUERY_STDOUT_BYTES),
             ("stderr", MAX_SINGLE_QUERY_STDERR_BYTES),
@@ -288,15 +276,17 @@ mod tests {
     #[cfg(unix)]
     #[tokio::test(start_paused = true)]
     async fn kills_and_reaps_a_process_after_oversized_output() {
+        use std::{cell::RefCell, rc::Rc};
+
+        use tokio::sync::{mpsc, oneshot};
+
         use crate::cli_process_transport::{
             ClaudeProcessSignal, ClaudeSubprocess, override_subprocess_spawn,
         };
-        use std::rc::Rc;
-        use tokio::sync::{mpsc, oneshot};
 
         let root = tempfile::tempdir().unwrap();
         let token = CancellationToken::new();
-        let log = Logger::default();
+        let log = RecordingLogger::default();
         let (exit, exited) = oneshot::channel();
         let (sent, mut signal) = mpsc::unbounded_channel();
         let process = RefCell::new(Some(ClaudeSubprocess {
@@ -333,7 +323,7 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let token = CancellationToken::new();
         token.cancel();
-        let log = Logger::default();
+        let log = RecordingLogger::default();
         let mut options = fixture(root.path(), "unknown", &token, &log);
         options.binary = root.path().join("does-not-exist").into_os_string();
         let error = run_claude_single_query_process(options).await.unwrap_err();
@@ -362,7 +352,7 @@ mod tests {
         "#
         );
         let token = CancellationToken::new();
-        let log = Logger::default();
+        let log = RecordingLogger::default();
         let observe_child = async {
             let (stream, _) = tokio::time::timeout(Duration::from_secs(3), listener.accept())
                 .await

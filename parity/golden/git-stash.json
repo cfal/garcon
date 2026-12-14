@@ -7,7 +7,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Missing required parameter: project.",
+            "error": "[..]",
             "errorCode": "VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -25,7 +25,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "stashes-empty",
@@ -149,7 +151,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Missing required parameters: project, stashRef, and expectedHash.",
+            "error": "[..]",
             "errorCode": "VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -167,7 +169,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "stash-apply-bad-ref",

@@ -52,6 +52,35 @@ fn change(content: &str) -> Value {
         "presentation":{"style":"info"},"format":"markdown","disclosure":"collapsed","title":"  Consultation status  ","content":content})
 }
 
+#[test]
+fn chat_row_failures_keep_their_original_envelopes_and_no_store() {
+    let root = tempfile::tempdir().unwrap();
+    let io = std::fs::read(root.path().join("missing")).unwrap_err();
+    let cases: [(Box<dyn Error>, StatusCode, &str); 3] = [
+        (
+            parse_chat_row_body("{}").unwrap_err(),
+            StatusCode::BAD_REQUEST,
+            r#"{"success":false,"error":"presentation is invalid","errorCode":"VALIDATION_FAILED","retryable":false}"#,
+        ),
+        (
+            Box::new(DomainError::new_ownership_transfer_pending()),
+            StatusCode::CONFLICT,
+            r#"{"success":false,"error":"This chat is completing an agent handoff. Try again shortly.","errorCode":"OWNERSHIP_TRANSFER_PENDING","retryable":true}"#,
+        ),
+        (
+            Box::new(io),
+            StatusCode::INTERNAL_SERVER_ERROR,
+            r#"{"success":false,"error":"Internal server error","errorCode":"INTERNAL_ERROR","retryable":true}"#,
+        ),
+    ];
+    for (error, status, expected) in cases {
+        let reply = no_store(Err(error)).unwrap();
+        assert_eq!(reply.status(), status);
+        assert_eq!(reply.headers()[CACHE_CONTROL], "no-store");
+        assert_eq!(reply.body().as_deref(), Some(expected.as_bytes()));
+    }
+}
+
 #[tokio::test]
 async fn returns_a_non_cacheable_lazy_target_without_using_a_history_reader() {
     let routes = chat_row_routes(

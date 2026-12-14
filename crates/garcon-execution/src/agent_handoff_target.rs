@@ -1,9 +1,7 @@
 use std::rc::Rc;
 
 use futures::future::LocalBoxFuture;
-use garcon_base::{
-    domain_error::DomainError, interactive_deadline::read_before, keyed_lock::LockAborted,
-};
+use garcon_base::{domain_error::DomainError, keyed_lock::LockAborted};
 use garcon_chats::{
     agent_ownership_journal_format::ResolvedAgentHandoffTarget,
     registry_contracts::ChatRegistryEntry,
@@ -30,6 +28,7 @@ use crate::{
     catalog_service::{AgentCatalogService, AgentModelQuery, CatalogQuerySignal},
     command_project_path::resolve_start_project_path,
     execution_planning::to_agent_endpoint_selection,
+    interactive_read::read_before,
     types::ExecutionOperationResult,
 };
 use garcon_remote_client::directory::AgentDirectory;

@@ -41,10 +41,8 @@ use url::Url;
 use crate::{
     compose_routes::RouteMap,
     http_route_types::{HttpRouteContext, Route, RouteResult},
-    json_route::{
-        deserialize_request, json_response, read_json_body, read_json_request,
-        unknown_error_response,
-    },
+    json_route::{deserialize_request, json_response, read_json_body, read_json_request},
+    route_error::{Envelope, RouteError},
 };
 
 mod attachments;
@@ -120,10 +118,8 @@ fn queue_write_route(write: impl AsyncFn(&Value) -> RouteResult + 'static) -> Ro
         async move {
             let body = read_json_body(request).await?;
             let reply = match context.assert_current() {
-                Ok(()) => write(&body)
-                    .await
-                    .or_else(|error| queue_error(error.as_ref())),
-                Err(error) => command_error(&error),
+                Ok(()) => write(&body).await.or_else(queue_error),
+                Err(error) => command_error(Box::new(error)),
             };
             drop_value(body);
             reply
@@ -286,7 +282,7 @@ pub fn create_chat_run_routes(
             .await;
             match result {
                 Ok(reply) => Ok(reply),
-                Err(error) => command_error_with_control(error.as_ref()),
+                Err(error) => command_error_with_control(error),
             }
         }
     })
@@ -406,7 +402,7 @@ fn clear_routes(
                 Ok(json_response(StatusCode::OK, &clear(input, signal).await?)?)
             }
             .await;
-            outcome.or_else(|error: Box<dyn Error>| unknown_error_response(error.as_ref()))
+            outcome.or_else(|error| RouteError::reported(error).into_response())
         }
     })
     .workspace_mutation();
@@ -415,6 +411,8 @@ fn clear_routes(
 
 #[cfg(test)]
 mod clear_tests;
+#[cfg(test)]
+mod error_tests;
 #[cfg(test)]
 mod object_form_tests;
 #[cfg(test)]
@@ -498,7 +496,7 @@ fn clear_request(body: ClearBody) -> Result<ClearChatRequest, DomainError> {
     })
 }
 
-fn command_error(error: &(dyn Error + 'static)) -> RouteResult {
+fn command_error(error: Box<dyn Error>) -> RouteResult {
     let validation = error
         .downcast_ref::<CommandValidationError>()
         .or_else(|| {
@@ -512,14 +510,13 @@ fn command_error(error: &(dyn Error + 'static)) -> RouteResult {
                 .map(|error| &error.validation)
         });
     if let Some(error) = validation {
-        return Ok(json_error(
-            &error.message,
+        return RouteError::envelope(
             status_code(error.status),
-            Some(error.code.as_str()),
-            Some(error.retryable),
-            None,
+            error.code.as_str(),
+            error.message.clone(),
+            error.retryable,
         )
-        .map(Some));
+        .into_response();
     }
     if let Some(error) = error.downcast_ref::<AgentIntegrationError>() {
         let status = match error.code {
@@ -529,20 +526,19 @@ fn command_error(error: &(dyn Error + 'static)) -> RouteResult {
             _ => None,
         };
         if let Some(status) = status {
-            return Ok(json_error(
-                &error.message,
+            return RouteError::envelope(
                 status,
-                Some(error.code.as_str()),
-                Some(error.retryable),
-                None,
+                error.code.as_str(),
+                error.message.clone(),
+                error.retryable,
             )
-            .map(Some));
+            .into_response();
         }
     }
-    unknown_error_response(error)
+    RouteError::reported(error).into_response()
 }
 
-fn command_error_with_control(error: &(dyn Error + 'static)) -> RouteResult {
+fn command_error_with_control(error: Box<dyn Error>) -> RouteResult {
     if let Some(error) = error.downcast_ref::<CommandExecutionControlError>() {
         control_error(
             &error.validation.message,
@@ -556,7 +552,7 @@ fn command_error_with_control(error: &(dyn Error + 'static)) -> RouteResult {
     }
 }
 
-fn queue_error(error: &(dyn Error + 'static)) -> RouteResult {
+fn queue_error(error: Box<dyn Error>) -> RouteResult {
     let with_control = error
         .downcast_ref::<QueueEntryMutationError>()
         .map(|err| (&err.domain, &err.control))
@@ -577,16 +573,6 @@ fn queue_error(error: &(dyn Error + 'static)) -> RouteResult {
     }
 }
 
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-struct ControlErrorResponse<'a> {
-    success: bool,
-    error: &'a str,
-    error_code: &'static str,
-    retryable: bool,
-    control: ClientChatExecutionControlState,
-}
-
 fn control_error(
     error: &str,
     error_code: ErrorCode,
@@ -594,14 +580,13 @@ fn control_error(
     retryable: bool,
     control: &StoredChatExecutionControlState,
 ) -> RouteResult {
-    Ok(json_response(
+    let control = to_client_chat_execution_control_state(control);
+    let envelope = Envelope::new(
         StatusCode::from_u16(status)?,
-        &ControlErrorResponse {
-            success: false,
-            error,
-            error_code: error_code.as_str(),
-            retryable,
-            control: to_client_chat_execution_control_state(control),
-        },
-    )?)
+        error_code.as_str(),
+        error,
+        retryable,
+    )
+    .with_field("control", Some(&control))?;
+    RouteError::from(envelope).into_response()
 }

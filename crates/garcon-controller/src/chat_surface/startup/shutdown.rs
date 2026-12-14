@@ -18,7 +18,6 @@ fn warn_snapshot_timeout(
     reported_phase: ShutdownFlushPhase,
     budget: Duration,
     elapsed: Duration,
-    retained: bool,
     metadata_close: Option<MetadataCloseTiming>,
 ) {
     let final_ms = sample.final_elapsed.map_or_else(
@@ -39,7 +38,7 @@ fn warn_snapshot_timeout(
         )
     });
     logger.warn(&format!(
-        "server: final snapshot timeout: store={store} phase=\"{reported_phase}\" writer_phase=\"{}\" stage={} stage_ms={} final_ms={final_ms} budget_ms={} observed_ms={} retained={retained}{close}",
+        "server: final snapshot timeout: store={store} phase=\"{reported_phase}\" writer_phase=\"{}\" stage={} stage_ms={} final_ms={final_ms} budget_ms={} observed_ms={} retained=true{close}",
         sample.phase,
         sample.stage,
         sample.stage_age.as_millis(),
@@ -195,7 +194,6 @@ impl StartedChatSurface {
                             phase,
                             timeout,
                             now.saturating_duration_since(started),
-                            true,
                             None,
                         );
                         Err(format!("server: chat registry drain timed out ({phase})").into())
@@ -207,7 +205,7 @@ impl StartedChatSurface {
         error.map_or(Ok(()), Err)
     }
 
-    pub(crate) fn persistence(&self) -> [garcon_base::persistence::Persistence; 2] {
+    pub(crate) fn persistence(&self) -> [garcon_stores::persistence::Persistence; 2] {
         [self.artifacts.persistence(), self.ownership.persistence()]
     }
 
@@ -258,7 +256,7 @@ pub(super) async fn flush_metadata_on_shutdown(
     let deadline = started + timeout;
     let closed = tokio::time::timeout_at(deadline, metadata_closed).await;
     let close_observed = Instant::now();
-    let timeout_message = |phase| format!("server: metadata drain timed out ({phase})");
+    let close_elapsed = closed.is_err();
     progress.set_phase(ShutdownFlushPhase::DrainingSaves);
     let mut flush = tokio::task::spawn_local({
         let metadata = metadata.clone();
@@ -278,41 +276,30 @@ pub(super) async fn flush_metadata_on_shutdown(
         waited: close_observed.saturating_duration_since(started),
         remaining_at_flush: deadline.saturating_duration_since(Instant::now()),
     };
-    let warn = |sample, phase, now: Instant, retained| {
-        warn_snapshot_timeout(
-            logger,
-            sample,
-            phase,
-            timeout,
-            now.saturating_duration_since(started),
-            retained,
-            Some(close_timing),
-        );
-    };
-    match tokio::time::timeout_at(deadline, &mut flush).await {
-        Ok(result) => {
-            closed.map_err(|_| {
-                let phase = ShutdownFlushPhase::JoiningMetadataClose;
-                let now = Instant::now();
-                warn(progress.sample(now), phase, now, false);
-                timeout_message(phase)
-            })??;
-            result?
-        }
-        Err(_) => {
-            let now = Instant::now();
-            let sample = progress.sample(now);
-            let phase = if closed.is_err() {
-                ShutdownFlushPhase::JoiningMetadataClose
-            } else {
-                sample.phase
-            };
-            metadata.cancel_save_waits();
-            flushes.push(flush);
-            warn(sample, phase, now, true);
-            Err(timeout_message(phase).into())
-        }
+    if let Ok(joined) = closed
+        && let Ok(result) = tokio::time::timeout_at(deadline, &mut flush).await
+    {
+        joined?;
+        return result?;
     }
+    let now = Instant::now();
+    let sample = progress.sample(now);
+    let phase = if close_elapsed {
+        ShutdownFlushPhase::JoiningMetadataClose
+    } else {
+        sample.phase
+    };
+    metadata.cancel_save_waits();
+    flushes.push(flush);
+    warn_snapshot_timeout(
+        logger,
+        sample,
+        phase,
+        timeout,
+        now.saturating_duration_since(started),
+        Some(close_timing),
+    );
+    Err(format!("server: metadata drain timed out ({phase})").into())
 }
 
 type ShutdownPhase<'a> = Pin<Box<dyn Future<Output = ExecutorResult<()>> + 'a>>;

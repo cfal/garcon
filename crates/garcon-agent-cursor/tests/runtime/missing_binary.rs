@@ -1,17 +1,12 @@
 #![cfg(unix)]
+use garcon_test_doubles::RecordingLogger;
 
-use std::{cell::RefCell, ffi::OsStr, os::unix::fs::PermissionsExt, rc::Rc};
+use std::{ffi::OsStr, os::unix::fs::PermissionsExt, rc::Rc};
 
 use garcon_agent_cursor::{
     config::CursorConfig, cursor_auth::get_cursor_auth_status, cursor_models::get_cursor_models,
 };
 use garcon_agents_common::test_support::assert_cli_probe_skipped;
-use garcon_interface::{
-    host::{AgentEnvironmentReader, AgentLogger},
-    resources::ExecutorResult,
-};
-use garcon_js::json::Opaque;
-use indexmap::IndexMap;
 use serde_json::{Value, json};
 use tokio::{fs, process::Command, task::LocalSet};
 
@@ -21,29 +16,7 @@ const REPORT: &str = "GARCON_CURSOR_UNLAUNCHABLE_OUTCOME ";
 const TEST: &str =
     "missing_binary::a_cli_that_cannot_be_started_is_reported_as_the_original_reports_it";
 
-struct Environment(String);
-
-impl AgentEnvironmentReader for Environment {
-    fn get(&self, name: &str) -> ExecutorResult<Option<String>> {
-        Ok((name == "GARCON_CURSOR_BINARY").then(|| self.0.clone()))
-    }
-}
-
-#[derive(Default)]
-struct Warnings(RefCell<Vec<String>>);
-
-impl AgentLogger for Warnings {
-    fn debug(&self, _message: &str, _fields: Option<&IndexMap<String, Opaque>>) {}
-    fn info(&self, _message: &str, _fields: Option<&IndexMap<String, Opaque>>) {}
-    fn error(&self, _message: &str, _fields: Option<&IndexMap<String, Opaque>>) {}
-    fn warn(&self, message: &str, fields: Option<&IndexMap<String, Opaque>>) {
-        assert_eq!(message, "Cursor model discovery failed");
-        let error = fields
-            .and_then(|fields| fields.get("error"))
-            .and_then(|error| error.as_str());
-        self.0.borrow_mut().push(error.unwrap_or("null").to_owned());
-    }
-}
+use garcon_test_doubles::TestEnvironment;
 
 fn unavailable(detail: &str) -> Value {
     json!({
@@ -54,11 +27,17 @@ fn unavailable(detail: &str) -> Value {
 }
 
 async fn port(binary: &str) -> Value {
-    let config = CursorConfig::new(Rc::new(Environment(binary.to_owned())));
-    let warnings = Warnings::default();
+    let config = CursorConfig::new(Rc::new(TestEnvironment::new([(
+        "GARCON_CURSOR_BINARY",
+        binary.to_owned(),
+    )])));
+    let warnings = RecordingLogger::default();
     let auth = get_cursor_auth_status(&config).await.unwrap();
     let models = get_cursor_models(&config, &warnings).await;
-    json!({ "auth": auth, "models": models, "warnings": warnings.0.into_inner() })
+    json!({ "auth": auth, "models": models, "warnings": warnings.warnings().into_iter().map(|(message, fields)| {
+        assert_eq!(message, "Cursor model discovery failed");
+        fields["error"].as_str().unwrap_or("null").to_owned()
+    }).collect::<Vec<_>>() })
 }
 
 #[tokio::test]

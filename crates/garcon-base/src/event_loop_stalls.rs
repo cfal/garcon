@@ -16,7 +16,7 @@ use crate::{
     subscription::SendSubscription,
 };
 
-const SAMPLE_INTERVAL_MS: f64 = 100.0;
+const SAMPLE_INTERVAL: Duration = Duration::from_millis(100);
 pub const STALL_REPORT_THRESHOLD_MS: f64 = 250.0;
 const RECENT_ACTIVITY_LIMIT: usize = 64;
 const REPORTED_ACTIVITY_LIMIT: usize = 8;
@@ -64,7 +64,7 @@ pub fn report_shared_slow_step(operation: &str, step_ms: f64) {
 
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct EventLoopStallOptions {
-    pub interval_ms: Option<f64>,
+    pub interval: Option<Duration>,
     pub threshold_ms: Option<f64>,
 }
 
@@ -185,12 +185,13 @@ impl ActivityTracker {
         on_stall: impl Fn(EventLoopStall) + 'static,
         options: EventLoopStallOptions,
     ) -> impl Fn() + 'static {
-        let interval_ms = options.interval_ms.unwrap_or(SAMPLE_INTERVAL_MS);
         let threshold_ms = options.threshold_ms.unwrap_or(STALL_REPORT_THRESHOLD_MS);
-        let interval = Duration::try_from_secs_f64(interval_ms / 1000.0)
-            .ok()
-            .filter(|interval| !interval.is_zero())
-            .unwrap_or(Duration::from_millis(1));
+        let interval = options.interval.unwrap_or(SAMPLE_INTERVAL);
+        let interval = if interval.is_zero() {
+            Duration::from_millis(1)
+        } else {
+            interval
+        };
         let interval_ms = interval.as_secs_f64() * 1000.0;
         let tracker = Rc::clone(self);
         let expected = Rc::new(Cell::new((self.now_ms)() + interval_ms));
@@ -372,7 +373,7 @@ mod tests {
                 let stop = tracker.monitor_event_loop_stalls(
                     record,
                     EventLoopStallOptions {
-                        interval_ms: Some(20.0),
+                        interval: Some(Duration::from_millis(20)),
                         threshold_ms: Some(10.0),
                     },
                 );
@@ -400,7 +401,7 @@ mod tests {
                 let stop = tracker.monitor_event_loop_stalls(
                     on_stall,
                     EventLoopStallOptions {
-                        interval_ms: Some(20.0),
+                        interval: Some(Duration::from_millis(20)),
                         threshold_ms: Some(10.0),
                     },
                 );
@@ -409,6 +410,32 @@ mod tests {
                 stop();
                 assert_eq!(stalls.borrow().len(), 1);
                 assert_eq!(stalls.borrow()[0].stall_ms, 30.0);
+            })
+            .await;
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn zero_sample_interval_uses_a_one_millisecond_period() {
+        tokio::task::LocalSet::new()
+            .run_until(async {
+                let now = Rc::new(Cell::new(0.0));
+                let clock = Rc::clone(&now);
+                let tracker = Rc::new(ActivityTracker::new(move || clock.get()));
+                let (stalls, on_stall) = recording_stalls();
+                let stop = tracker.monitor_event_loop_stalls(
+                    on_stall,
+                    EventLoopStallOptions {
+                        interval: Some(Duration::ZERO),
+                        threshold_ms: Some(10.0),
+                    },
+                );
+                now.set(50.0);
+                tokio::time::sleep(Duration::from_millis(5)).await;
+                stop();
+
+                let stalls = stalls.borrow();
+                assert_eq!(stalls.len(), 1);
+                assert_eq!(stalls[0].stall_ms, 49.0);
             })
             .await;
     }
@@ -439,7 +466,7 @@ mod tests {
                 let stop = tracker.monitor_event_loop_stalls(
                     on_stall,
                     EventLoopStallOptions {
-                        interval_ms: Some(20.0),
+                        interval: Some(Duration::from_millis(20)),
                         threshold_ms: Some(150.0),
                     },
                 );
@@ -467,7 +494,7 @@ mod tests {
                 let stop = tracker.monitor_event_loop_stalls(
                     on_stall,
                     EventLoopStallOptions {
-                        interval_ms: Some(20.0),
+                        interval: Some(Duration::from_millis(20)),
                         threshold_ms: Some(50.0),
                     },
                 );
@@ -492,7 +519,7 @@ mod tests {
                 let stop = tracker.monitor_event_loop_stalls(
                     on_stall,
                     EventLoopStallOptions {
-                        interval_ms: Some(20.0),
+                        interval: Some(Duration::from_millis(20)),
                         threshold_ms: Some(150.0),
                     },
                 );

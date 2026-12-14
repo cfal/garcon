@@ -273,36 +273,6 @@ pub fn parse_ticket_detail(value: &Value) -> Result<TicketDetail, TicketValidati
     })
 }
 
-pub fn parse_ticket_counts(value: &Value) -> Result<TicketCounts, TicketValidationError> {
-    const STATUSES: &[&str] = &["open", "in-progress", "in-review", "closed"];
-    ticket_record(value, &["storeId", "collectionRevision", "counts"])?;
-    let raw = &value["counts"];
-    ticket_record(raw, STATUSES)?;
-    let version = version(value)?;
-    let counts = TICKET_STATUSES
-        .iter()
-        .copied()
-        .zip(STATUSES)
-        .map(|(status, key)| {
-            let count = ticket_integer(&raw[*key], key, Some(0.0), None)?;
-            Ok((status, count as u64))
-        })
-        .collect::<Result<_, TicketValidationError>>()?;
-    Ok(TicketCounts { version, counts })
-}
-
-pub fn parse_ticket_facets(value: &Value) -> Result<TicketFacets, TicketValidationError> {
-    ticket_record(value, &["storeId", "collectionRevision", "values"])?;
-    Ok(TicketFacets {
-        version: version(value)?,
-        values: items(
-            &value["values"],
-            |v| ticket_project(v).map(str::to_owned),
-            50,
-        )?,
-    })
-}
-
 pub fn parse_ticket_project_default(
     value: &Value,
 ) -> Result<TicketProjectDefault, TicketValidationError> {

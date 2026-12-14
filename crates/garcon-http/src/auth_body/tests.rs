@@ -309,11 +309,17 @@ async fn refuses_a_lone_surrogate_in_any_field_and_keeps_replacement_text() {
         let error = readers.read(input, &signal).await.unwrap_err();
         let error = garcon_base::domain_error::as_domain_error(error.as_ref()).unwrap();
         assert_eq!(
-            (error.code, error.status, error.message.as_str()),
+            (
+                error.code,
+                error.status,
+                error.message.as_str(),
+                error.retryable
+            ),
             (
                 ErrorCode::VALIDATION_FAILED,
                 400,
-                "Request body is not well-formed Unicode."
+                "Request body is not well-formed Unicode.",
+                false,
             ),
             "{raw}"
         );

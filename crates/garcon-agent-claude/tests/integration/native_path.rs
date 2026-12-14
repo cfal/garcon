@@ -1,4 +1,4 @@
-use std::{cell::RefCell, path::Path, rc::Rc};
+use std::{path::Path, rc::Rc};
 
 use garcon_agent_claude::native_path::{
     ClaudeNativePathOptions, ClaudeNativePathSession, create_claude_native_path,
@@ -6,12 +6,9 @@ use garcon_agent_claude::native_path::{
     sanitize_claude_project_path,
 };
 use garcon_cases::{CaseError, replay, text};
-use garcon_interface::{
-    errors::{AgentIntegrationError, AgentIntegrationErrorCode},
-    host::AgentLogger,
-};
-use garcon_js::{json::Opaque, path::native as path};
-use indexmap::IndexMap;
+use garcon_interface::errors::{AgentIntegrationError, AgentIntegrationErrorCode};
+use garcon_js::path::native as path;
+use garcon_test_doubles::{LogLevel, RecordingLogger};
 use serde_json::{Value, json};
 use tokio::fs;
 
@@ -23,36 +20,13 @@ fn options(config: &str) -> ClaudeNativePathOptions<'_> {
     }
 }
 
-type LogFields = IndexMap<String, Opaque>;
-
-#[derive(Default)]
-struct Log {
-    warnings: RefCell<Vec<(String, LogFields)>>,
-    errors: RefCell<Vec<(String, LogFields)>>,
-}
-
-impl AgentLogger for Log {
-    fn debug(&self, _: &str, _: Option<&LogFields>) {}
-    fn info(&self, _: &str, _: Option<&LogFields>) {}
-    fn warn(&self, message: &str, fields: Option<&LogFields>) {
-        self.warnings
-            .borrow_mut()
-            .push((message.into(), fields.cloned().unwrap_or_default()));
-    }
-    fn error(&self, message: &str, fields: Option<&LogFields>) {
-        self.errors
-            .borrow_mut()
-            .push((message.into(), fields.cloned().unwrap_or_default()));
-    }
-}
-
-fn assert_logged(calls: &[(String, LogFields)], text: &str, field: &str, value: Value) {
+fn assert_logged(calls: &[(String, Value)], text: &str, field: &str, value: Value) {
     let (_, fields) = calls
         .iter()
         .find(|(message, _)| message == text)
         .unwrap_or_else(|| panic!("missing log: {text}"));
-    assert_eq!(fields["agentSessionId"].as_value(), "session-1");
-    assert_eq!(fields[field].as_value(), &value);
+    assert_eq!(fields["agentSessionId"], "session-1");
+    assert_eq!(fields[field], value);
 }
 
 async fn write_transcript(path: impl AsRef<Path>) {
@@ -129,7 +103,7 @@ async fn recovers_a_transcript_stored_under_claude_code_encoding() {
     let project = fixture.path().join("repo/.worktrees/synthetic");
     fs::create_dir_all(&project).await.unwrap();
     let project = project.to_str().unwrap();
-    let log = Rc::new(Log::default());
+    let log = Rc::new(RecordingLogger::default());
     let options = ClaudeNativePathOptions {
         logger: Some(log.clone()),
         ..options(config.to_str().unwrap())
@@ -151,7 +125,7 @@ async fn recovers_a_transcript_stored_under_claude_code_encoding() {
     .unwrap();
     assert_eq!(resolved.as_deref(), Some(expected.as_str()));
     assert_logged(
-        &log.warnings.borrow(),
+        &log.warnings(),
         "Claude stored transcript path is unavailable; using derived path",
         "derivedPath",
         json!(expected),
@@ -175,7 +149,7 @@ async fn recovers_within_a_custom_config_home_inferred_from_the_stored_path() {
         .join("projects")
         .join("stale")
         .join("session-1.jsonl");
-    let log = Rc::new(Log::default());
+    let log = Rc::new(RecordingLogger::default());
     let resolved = resolve_claude_native_path(
         ClaudeNativePathSession {
             project_path: project.to_str().unwrap(),
@@ -191,7 +165,7 @@ async fn recovers_within_a_custom_config_home_inferred_from_the_stored_path() {
     .unwrap();
     assert_eq!(resolved.as_deref(), Some(actual.as_str()));
     assert_logged(
-        &log.warnings.borrow(),
+        &log.warnings(),
         "Claude stored transcript path is unavailable; using derived path",
         "derivedPath",
         json!(actual),
@@ -205,7 +179,7 @@ async fn warns_and_searches_all_project_directories_when_derivation_misses() {
     let project = fixture.path().join("repo");
     fs::create_dir_all(&project).await.unwrap();
     let first = config.join("projects/other-one/session-1.jsonl");
-    let log = Rc::new(Log::default());
+    let log = Rc::new(RecordingLogger::default());
     let options = ClaudeNativePathOptions {
         logger: Some(log.clone()),
         ..options(config.to_str().unwrap())
@@ -221,7 +195,7 @@ async fn warns_and_searches_all_project_directories_when_derivation_misses() {
             .unwrap(),
         None
     );
-    log.warnings.borrow_mut().clear();
+    log.clear(LogLevel::Warn);
     write_transcript(&first).await;
     assert_eq!(
         resolve_claude_native_path(find_session(), &options)
@@ -230,7 +204,7 @@ async fn warns_and_searches_all_project_directories_when_derivation_misses() {
             .as_deref(),
         first.to_str()
     );
-    let warnings = log.warnings.borrow();
+    let warnings = log.warnings();
     assert_eq!(warnings.len(), 2);
     assert_logged(
         &warnings[..1],
@@ -256,7 +230,7 @@ async fn refuses_to_choose_between_duplicate_session_files() {
     let second = config.join("projects/second/session-1.jsonl");
     write_transcript(&first).await;
     write_transcript(&second).await;
-    let log = Rc::new(Log::default());
+    let log = Rc::new(RecordingLogger::default());
     let options = ClaudeNativePathOptions {
         logger: Some(log.clone()),
         ..options(config.to_str().unwrap())
@@ -281,7 +255,12 @@ async fn refuses_to_choose_between_duplicate_session_files() {
         "Multiple Claude native transcripts match the selected session"
     );
     assert_logged(
-        &log.errors.borrow(),
+        &log.calls()
+            .into_iter()
+            .filter_map(|(level, message, fields)| {
+                (level == LogLevel::Error).then_some((message, fields))
+            })
+            .collect::<Vec<_>>(),
         "Claude transcript search found multiple files and refused to choose",
         "matches",
         json!([first, second]),

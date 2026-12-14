@@ -1,4 +1,5 @@
 #![cfg(unix)]
+use garcon_test_doubles::{LogLevel, RecordingLogger};
 
 mod containment;
 mod fork;
@@ -58,7 +59,6 @@ use garcon_contract::{
     chat_modes::{PermissionMode, ThinkingMode},
 };
 use garcon_interface::errors::{AgentIntegrationError, AgentIntegrationErrorCode};
-use garcon_interface::host::AgentLogger;
 use garcon_interface::producer::{
     AgentFinalResponse, AgentProviderPermissionLifecycle, AgentRequestedPermission,
     AgentTerminalPermission,
@@ -66,7 +66,6 @@ use garcon_interface::producer::{
 use garcon_interface::services::{AgentSteerRejectionReason, AgentSteerResult};
 use garcon_js::clock::ManualClock;
 use garcon_js::json::{Opaque, from_str};
-use indexmap::IndexMap;
 use serde::Serialize;
 use serde_json::json;
 use tempfile::{TempDir, tempdir};
@@ -467,7 +466,7 @@ async fn interrupt_acknowledgements_coalesce_and_cannot_reopen_a_finished_turn()
                         Ok(())
                     }
                 }));
-                let logger = Rc::new(DiscoveryLogger::default());
+                let logger = Rc::new(RecordingLogger::default());
                 let reopened = Rc::new(Cell::new(false));
                 let first = interrupt.begin(client.clone(), "thread".into(), "turn".into(), logger.clone(), {
                     let reopened = reopened.clone();
@@ -486,7 +485,7 @@ async fn interrupt_acknowledgements_coalesce_and_cannot_reopen_a_finished_turn()
                     .filter(|frame| frame["method"] == "turn/interrupt").collect();
                 assert_eq!(frames.len(), 1);
                 assert_eq!(frames[0]["params"], json!({"threadId":"thread","turnId":"turn"}));
-                assert_eq!(logger.0.borrow().len(), usize::from(!accepted));
+                assert_eq!(logger.messages(LogLevel::Warn).len(), usize::from(!accepted));
             }
         })
         .await;
@@ -646,7 +645,7 @@ fn utility_fixture(
             );
             Ok(CodexAppServerClient::new(options))
         }),
-        Rc::new(DiscoveryLogger::default()),
+        Rc::new(RecordingLogger::default()),
         NativePathDiscoveryRefreshLimiter::default(),
     )
 }
@@ -656,7 +655,7 @@ async fn utility_rejects_unsupported_requests_and_denies_unowned_approvals() {
     LocalSet::new().run_until(async {
         let fixture = Rc::new(Fixture::new(FIXTURE));
         let mode = "utility-server-requests";
-        let logger = Rc::new(DiscoveryLogger::default());
+        let logger = Rc::new(RecordingLogger::default());
         let utility = CodexAppServerUtility::new(
             Rc::new({
                 let fixture = fixture.clone();
@@ -674,7 +673,7 @@ async fn utility_rejects_unsupported_requests_and_denies_unowned_approvals() {
             "id":"unsupported", "error":{"code":-32601,"message":"Unsupported Codex app-server request: synthetic/unknown"},
         })));
         assert!(frames.contains(&json!({"id":101,"result":{"decision":"cancel"}})));
-        let mut warnings = logger.0.borrow().clone();
+        let mut warnings = logger.messages(LogLevel::Warn);
         warnings.sort();
         assert_eq!(warnings, [
             "Codex app-server emitted invalid JSON.",
@@ -765,7 +764,7 @@ async fn utility_client_events_registration_lives_with_the_cached_client_and_end
     LocalSet::new()
         .run_until(async {
             let fixture = Rc::new(Fixture::new(FIXTURE));
-            let logger = Rc::new(DiscoveryLogger::default());
+            let logger = Rc::new(RecordingLogger::default());
             let created = Rc::new(RefCell::new(None));
             let utility = CodexAppServerUtility::new(
                 Rc::new({
@@ -856,7 +855,7 @@ async fn retires_an_exited_utility_client_and_never_respawns_after_shutdown() {
                         Ok(CodexAppServerClient::new(options))
                     }
                 }),
-                Rc::new(DiscoveryLogger::default()),
+                Rc::new(RecordingLogger::default()),
                 NativePathDiscoveryRefreshLimiter::default(),
             );
             let detached = utility
@@ -893,18 +892,6 @@ async fn retires_an_exited_utility_client_and_never_respawns_after_shutdown() {
         .await;
 }
 
-#[derive(Default)]
-struct DiscoveryLogger(RefCell<Vec<String>>);
-
-impl AgentLogger for DiscoveryLogger {
-    fn debug(&self, _: &str, _: Option<&IndexMap<String, Opaque>>) {}
-    fn info(&self, _: &str, _: Option<&IndexMap<String, Opaque>>) {}
-    fn warn(&self, message: &str, _: Option<&IndexMap<String, Opaque>>) {
-        self.0.borrow_mut().push(message.to_owned());
-    }
-    fn error(&self, _: &str, _: Option<&IndexMap<String, Opaque>>) {}
-}
-
 #[tokio::test]
 async fn coalesces_skills_and_command_probes_by_project_and_clears_the_cache() {
     LocalSet::new()
@@ -915,7 +902,7 @@ async fn coalesces_skills_and_command_probes_by_project_and_clears_the_cache() {
                     let fixture = fixture.clone();
                     move || Ok(CodexAppServerClient::new(fixture.options("")))
                 }),
-                Rc::new(DiscoveryLogger::default()),
+                Rc::new(RecordingLogger::default()),
             );
             let (commands, skills) =
                 tokio::join!(discovery.commands("/repo"), discovery.skill_refs("/repo"));
@@ -947,7 +934,7 @@ async fn clearing_a_pending_skill_probe_cannot_cache_its_empty_result() {
             let (release, gate) = oneshot::channel();
             let signal = Cell::new(Some(signal));
             let gate = Cell::new(Some(gate));
-            let logger = Rc::new(DiscoveryLogger::default());
+            let logger = Rc::new(RecordingLogger::default());
             let discovery = CodexSkillDiscovery::new(
                 Rc::new({
                     let fixture = fixture.clone();
@@ -983,7 +970,7 @@ async fn clearing_a_pending_skill_probe_cannot_cache_its_empty_result() {
             assert!(pending.await.unwrap().unwrap().is_empty());
             assert_eq!(discovery.commands("/repo").await.unwrap()[0].name, "verify");
             assert_eq!(
-                logger.0.borrow().as_slice(),
+                logger.messages(LogLevel::Warn).as_slice(),
                 ["Codex skills discovery failed"]
             );
         })

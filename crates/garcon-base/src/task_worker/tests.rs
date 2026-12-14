@@ -8,10 +8,13 @@ use std::{
 };
 
 use super::*;
-use crate::domain_error::as_domain_error;
 
 const LIMIT: Duration = Duration::from_secs(5);
 type Worker = TaskWorker<Request, String, (ThreadId, Vec<String>)>;
+
+fn busy_error(label: &str) -> Box<dyn Error> {
+    io::Error::new(io::ErrorKind::WouldBlock, label.to_owned()).into()
+}
 
 struct DropThread(Option<oneshot::Sender<ThreadId>>);
 
@@ -28,6 +31,7 @@ async fn dropping_an_unpolled_or_rejected_job_releases_its_payload_off_core() {
     let worker = TaskWorker::new(
         "garcon-task-worker-test",
         "Synthetic task",
+        busy_error,
         |(), _: Vec<DropThread>, _| Ok(()),
     );
     let (reply, unpolled_drop) = oneshot::channel();
@@ -85,6 +89,7 @@ fn worker() -> Worker {
     TaskWorker::new(
         "garcon-task-worker-test",
         "Synthetic task",
+        busy_error,
         |request, items, _| match request {
             Request::Hold => unreachable!(),
             Request::Echo => Ok((thread::current().id(), items)),
@@ -114,7 +119,7 @@ fn held_worker() -> HeldWorker {
     let notify = Mutex::new(Some(notify));
     let resume = Mutex::new(resume);
     let echoes = Arc::new(AtomicUsize::new(0));
-    let worker = TaskWorker::new("garcon-task-worker-test", "Synthetic task", {
+    let worker = TaskWorker::new("garcon-task-worker-test", "Synthetic task", busy_error, {
         let echoes = echoes.clone();
         move |request, items, token| {
             if matches!(request, Request::Hold) {
@@ -307,15 +312,9 @@ async fn bounds_the_queue_and_removes_aborted_waiters_before_they_get_a_slot() {
     }
 
     let busy = worker.run(Request::Echo, vec![], None).await.unwrap_err();
-    let busy = as_domain_error(busy.as_ref()).unwrap();
-    assert_eq!(
-        (busy.code, busy.status, busy.retryable),
-        (ErrorCode::TRANSCRIPT_WORK_BUSY, 503, true)
-    );
-    assert_eq!(
-        busy.message,
-        "Synthetic task capacity is full. Try again later."
-    );
+    let busy = busy.downcast_ref::<io::Error>().unwrap();
+    assert_eq!(busy.kind(), io::ErrorKind::WouldBlock);
+    assert_eq!(busy.to_string(), "Synthetic task");
     signals[3].cancel();
     let mut replacement = Box::pin(worker.run(Request::Echo, vec!["replacement".into()], None));
     assert!(futures::poll!(&mut replacement).is_pending());

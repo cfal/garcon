@@ -17,7 +17,6 @@ use garcon_base::{
     errors::{abort_error_with_message, diagnostic_error_code},
     json_file_store::{AtomicJsonWriter, JsonFileStore},
     log::{Logger, create_logger},
-    persistence::Persistence,
     stored_json::parse_stored_json,
 };
 use garcon_contract::{
@@ -33,6 +32,7 @@ use garcon_interface::{
     transcript::AgentChatReference,
 };
 use garcon_js::{Clock, SystemClock, json::stringify, to_iso_string};
+use garcon_stores::persistence::Persistence;
 use tokio::{
     sync::{Mutex, oneshot},
     task::JoinHandle,

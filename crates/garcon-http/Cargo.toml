@@ -52,5 +52,6 @@ garcon-base = { workspace = true, features = ["test-support"] }
 garcon-cases.workspace = true
 garcon-ledger = { workspace = true, features = ["test-support"] }
 garcon-remote-client = { workspace = true, features = ["test-support"] }
+garcon-test-doubles.workspace = true
 tempfile.workspace = true
 tokio = { workspace = true, features = ["rt-multi-thread", "test-util"] }

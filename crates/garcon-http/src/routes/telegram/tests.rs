@@ -482,6 +482,83 @@ fn refused(error: &str, code: &str) -> Value {
     serde_json::json!({"error": error, "errorCode": code, "retryable": false, "success": false})
 }
 
+#[test]
+fn the_test_reply_picks_its_status_from_the_cause_and_follows_the_policy() {
+    use garcon_base::{errors::ErrorInput, http_error::json_error_from_unknown};
+
+    type Case = (fn() -> std::io::Error, StatusCode);
+    let cases: [Case; 4] = [
+        (
+            || std::io::Error::other("Telegram rejected the request"),
+            StatusCode::BAD_REQUEST,
+        ),
+        (
+            || std::io::Error::other("the bot token was refused"),
+            StatusCode::BAD_REQUEST,
+        ),
+        (
+            || std::io::Error::other("upstream did not answer"),
+            StatusCode::INTERNAL_SERVER_ERROR,
+        ),
+        (
+            || {
+                let root = tempfile::tempdir().unwrap();
+                std::fs::read(root.path().join("missing")).unwrap_err()
+            },
+            StatusCode::INTERNAL_SERVER_ERROR,
+        ),
+    ];
+    for (make, status) in cases {
+        let direct = json_error_from_unknown(ErrorInput::Error(&make()), Some(status), None, None);
+        let reply = reply_to_test(Err(make().into())).unwrap();
+        assert_eq!(reply.status(), status);
+        assert_eq!(reply.headers(), direct.headers());
+        let policy_body: &[u8] = direct.body();
+        assert_eq!(reply.body().as_deref(), Some(policy_body));
+    }
+    let plain = RouteError::reported(Box::new(LoggedRouteFailure))
+        .into_response()
+        .unwrap();
+    let reply = reply_to_test(Err(Box::new(LoggedRouteFailure))).unwrap();
+    assert_eq!(reply.status(), StatusCode::INTERNAL_SERVER_ERROR);
+    assert_eq!(reply.body(), plain.body());
+    assert_eq!(reply.headers(), plain.headers());
+}
+
+#[tokio::test]
+async fn a_corrupt_stored_file_is_reported_and_any_other_failure_takes_the_400_hint() {
+    use garcon_base::{
+        errors::ErrorInput, http_error::json_error_from_unknown, json_file_store::JsonFileStore,
+    };
+
+    let root = tempfile::tempdir().unwrap();
+    let file = root.path().join("telegram.json");
+    tokio::fs::write(&file, "{broken").await.unwrap();
+    let corrupt = JsonFileStore::default()
+        .read_json_state_file(&file, || (), |_| Ok(()))
+        .await
+        .unwrap_err();
+    let reply = reply_or_corrupt(Err(corrupt.into())).unwrap();
+    assert_eq!(reply.status(), StatusCode::INTERNAL_SERVER_ERROR);
+    assert_eq!(
+        reply.body().as_deref(),
+        Some(br#"{"success":false,"error":"Internal server error","errorCode":"INTERNAL_ERROR","retryable":true}"#.as_slice())
+    );
+
+    let cause = std::fs::read(root.path().join("missing")).unwrap_err();
+    let direct = json_error_from_unknown(
+        ErrorInput::Error(&cause),
+        Some(StatusCode::BAD_REQUEST),
+        None,
+        None,
+    );
+    let reply = reply_or_corrupt(Err(cause.into())).unwrap();
+    assert_eq!(reply.status(), StatusCode::BAD_REQUEST);
+    assert_eq!(reply.headers(), direct.headers());
+    let policy_body: &[u8] = direct.body();
+    assert_eq!(reply.body().as_deref(), Some(policy_body));
+}
+
 #[tokio::test]
 async fn configured_routes_save_the_token_link_the_recipient_and_send_the_test_message() {
     LocalSet::new()

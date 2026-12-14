@@ -12,7 +12,7 @@ use crate::{
         LedgerNoticeDetail, LedgerRowData, LedgerRowDraft, TranscriptViewId, transcript_view_id,
     },
     input_submission::input_detail,
-    store::{InitializeViewInput, LedgerAdmissionError, StageViewInput},
+    store::{InitializeViewInput, LedgerAdmissionError, PinInstalledError, StageViewInput},
 };
 
 const AT: &str = "2026-12-01T00:00:00.000Z";
@@ -370,8 +370,10 @@ async fn sealing_keeps_the_resend_cache_and_warm_pragmas_and_waits_for_appends()
             let mut maintaining = Box::pin(store.maintain_if_idle(&key));
             assert!(futures::poll!(maintaining.as_mut()).is_pending());
             assert!(matches!(
-                store.pin_installed(&key).err().unwrap().downcast_ref(),
-                Some(LedgerAdmissionError::CheckoutBusy | LedgerAdmissionError::NotInstalled)
+                store.pin_installed(&key),
+                Err(PinInstalledError::Admission(
+                    LedgerAdmissionError::CheckoutBusy | LedgerAdmissionError::NotInstalled
+                ))
             ));
             let mut pinning = Box::pin(store.probe_existing_pinned(&key));
             assert!(futures::poll!(pinning.as_mut()).is_pending());

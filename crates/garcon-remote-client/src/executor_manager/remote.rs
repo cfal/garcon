@@ -39,8 +39,8 @@ use crate::{
 };
 
 use super::{
-    ExecutorManager, Integrations, ManagedRemote, RemoteExecutorConnection, describe_runtime,
-    same_connector,
+    ExecutorManager, Integrations, ManagedRemote, RemoteExecutorConnection, RemoteInstallation,
+    describe_runtime, same_connector,
 };
 use crate::operation_result::ExecutionOperationResult;
 
@@ -101,7 +101,7 @@ impl ExecutorManager {
             }
             entry.cli_lease.borrow().cancel();
             self.remotes.borrow_mut().shift_remove(id);
-            let executor = entry.executor.borrow().clone();
+            let executor = entry.executor();
             if let Some(executor) = executor {
                 executor.dispose().await?;
             }
@@ -138,7 +138,9 @@ impl ExecutorManager {
         options.allow_unverified_tls = config.allow_unverified_tls;
         options.socket_admission = Some(self.socket_admission.clone());
         let link = WebSocketLink::new(options)?;
-        entry.link.replace(Some(link.clone()));
+        entry
+            .installation
+            .replace(RemoteInstallation::LinkOnly(link.clone()));
         let captured = RemoteEntry::new(self, entry);
         entry
             .subscriptions
@@ -165,7 +167,11 @@ impl ExecutorManager {
             previous_inventory: entry.inventory.borrow().clone(),
             logger: self.logger.clone(),
         })?;
-        entry.executor.replace(Some(executor.clone()));
+        let previous = entry.installation.replace(RemoteInstallation::Installed {
+            executor: executor.clone(),
+            link: link.clone(),
+        });
+        drop(previous);
         let bulk = executor.on_bulk_changed({
             let captured = captured.clone();
             Rc::new(move |_| {
@@ -201,7 +207,7 @@ impl ExecutorManager {
     }
 
     async fn prepare(&self, entry: Rc<ManagedRemote>, preparation: Rc<()>) {
-        let executor = entry.executor.borrow().clone();
+        let executor = entry.executor();
         let Some(executor) = executor else {
             return;
         };
@@ -232,7 +238,11 @@ impl ExecutorManager {
                 if record_error(&entry.error, "Executor inventory could not be initialized") {
                     self.changed();
                 }
-                let transport = entry.link.borrow().as_ref().and_then(|link| link.current());
+                let transport = entry
+                    .installation
+                    .borrow()
+                    .link()
+                    .and_then(|link| link.current());
                 if let Some(transport) = transport {
                     transport.close(Some(Rc::new(std::io::Error::other(
                         "Executor inventory initialization failed",
@@ -280,9 +290,9 @@ fn observe_link(link: &WebSocketLink, captured: &RemoteEntry) -> [Subscription; 
             let unclassified_offline = failure.lane.is_none()
                 && availability == Some(ExecutorAvailability::Offline)
                 && entry
-                    .link
+                    .installation
                     .borrow()
-                    .as_ref()
+                    .link()
                     .is_some_and(|link| link.current().is_none());
             if availability != Some(ExecutorAvailability::Ready)
                 && (failure.lane == Some(RpcLane::Primary) || unclassified_offline)
@@ -297,9 +307,9 @@ fn observe_link(link: &WebSocketLink, captured: &RemoteEntry) -> [Subscription; 
             return;
         };
         let diagnostics = entry
-            .executor
+            .installation
             .borrow()
-            .as_ref()
+            .executor()
             .and_then(|executor| executor.diagnostics());
         manager.logger.warn(&format!(
             "Executor link closed: {} {closure:?} {diagnostics:?}",
@@ -380,7 +390,11 @@ fn bind_reverse_requests(rpc: &Rc<ExecutorRpc>, captured: &RemoteEntry) {
                     return dispatch_cli(&captured, &rpc, &call, signal, &guard_reply).await;
                 }
                 let (manager, entry) = captured.current().ok_or_else(credential_denied)?;
-                let primary = entry.link.borrow().as_ref().and_then(|link| link.current());
+                let primary = entry
+                    .installation
+                    .borrow()
+                    .link()
+                    .and_then(|link| link.current());
                 if call.method != RpcMethod::CredentialsResolve
                     || !rpc.is_some_and(|rpc| {
                         primary.is_some_and(|primary| Rc::ptr_eq(&primary, &rpc.transport))
@@ -503,7 +517,7 @@ fn assert_cli_current(
     has_integration: bool,
 ) -> Result<(), DomainError> {
     let (manager, entry) = captured.current().ok_or_else(cli_unavailable)?;
-    let link = entry.link.borrow().clone().ok_or_else(cli_unavailable)?;
+    let link = entry.link().ok_or_else(cli_unavailable)?;
     let primary = link.current();
     let lane = if transport.lane == RpcLane::Primary {
         primary.clone()

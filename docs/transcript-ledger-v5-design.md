@@ -946,7 +946,10 @@ Kind semantics:
 - `user-input`: appended when the input becomes outbound (7.1). `detail`
   records the `clientMessageId`, the attachment manifest, whether the input
   was a steer (display styling), and two server-private nullable preamble
-  fields. `preambleBoundary` is `{kind, ownershipEpoch}` and proves that this
+  fields. New writes omit the serialized attachment manifest only when it
+  can be reconstructed exactly, in order, from the message images. Migration
+  preserves the original payload bytes, including inline manifests.
+  `preambleBoundary` is `{kind, ownershipEpoch}` and proves that this
   input consumed the binding's pending boundary, including when zero entries
   matched. `preamblePrefixReceipt` is
   `{format: 'preamble-v1', codeUnitLength, sha256}` and proves
@@ -1116,9 +1119,8 @@ is forbidden because it would restore catalog order instead of chat order.
 
 ### 4.1 Authority and physical scope
 
-SQLite via `bun:sqlite` is the authoritative transcript ledger — the
-repository already depends on Bun, so this adds no dependency. One
-database per chat contains that chat's current view and, transiently,
+The Rust ledger uses SQLite through `rusqlite`. One database per chat
+contains that chat's current view and, transiently,
 `staging` views: a view being built by reload or large seeding, and a
 replaced view whose rows are still being deleted after reload cutover:
 
@@ -1133,25 +1135,22 @@ The file name selects the storage format (`crates/garcon-ledger/src/directories.
 A chat created by this server gets `ledger-v4.sqlite`. A non-empty
 `ledger-v4.sqlite` is authoritative whenever it exists. A chat that only has
 a non-empty legacy `ledger.sqlite` (schema versions 1 to 3, section 4.2.1) is
-served read-only: every read works against it unchanged, every write fails
-with `LegacyLedgerReadOnly` before touching it, and a mutating workflow first
-asks the installed `LegacyLedgerUpgrade` to rewrite the chat as
-`ledger-v4.sqlite`. The only change a legacy file ever receives from this
-server is the index-only upgrade of a version 1 or 2 file to version 3 at
-open, through a short writable connection; rows and views are never written.
-Every other legacy connection is opened read-only: the open changes neither
-the journal mode nor any setting stored in the file, and close runs no
-staging cleanup and no checkpoint, so a version 3 file, including one with
-uncheckpointed WAL frames, stays byte-identical, and its directory and file
-keep their permissions. A handoff, like every writer, is admitted through the
-upgrade seam before its producer closes; without an installed upgrade it fails
-with `LegacyLedgerReadOnly` and leaves reads unfenced. Nothing is ever written
-to both files.
+served read-only. Ordinary reads of a clean version 3 ledger preserve the
+file, its permissions and committed WAL frames. They change no persistent
+settings, clean up no staging views and do not checkpoint on close. A hot
+rollback journal or the index upgrade from version 1 or 2 requires a short
+writable connection before serving reads. Migration preparation can also
+repair permissions and checkpoint the WAL. None of these paths writes
+transcript rows or views to the legacy ledger.
+
+Mutating workflows first ask the installed `LegacyLedgerUpgrade` to migrate
+the chat. Handoff does this before closing its producer. Without an installed
+upgrade, writes fail with `422 TRANSCRIPT_UNAVAILABLE` caused by
+`LegacyLedgerReadOnly`, leaving reads unfenced. There is no dual writing.
 
 Per-chat databases align corruption and fencing with the chat boundary
-(L11), avoid cross-chat writer contention (`bun:sqlite` is a
-synchronous single writer per database, and Garcon runs many concurrent
-chats), and make deletion, export, and support per-file operations.
+(L11), avoid cross-chat writer contention and make deletion, export, and
+support per-file operations.
 Deleting a chat closes its LRU-held connection, then removes the
 directory. Connection-cache sizing is an implementation detail, not
 protocol. The storage-boundary paragraphs of both `AGENTS.md` and
@@ -1236,9 +1235,10 @@ CREATE TRIGGER transcript_view_storage_cleanup AFTER DELETE ON transcript_views 
   the layout once off the loop: one ordered pass over the view's block extents
   (metadata only, so its cost grows with the number of blocks, never with
   payloads) rejects any gap or overlap, the final block's frame must hold
-  exactly the rows its extent claims, and the first tail row must continue
-  the last sealed block. A layout that fails is refused before any page or
-  point read and before the append head is seeded, so a sealed ordinal is
+  exactly the rows its extent claims, and the hot tail must start immediately
+  after the sealed prefix and contain exactly one row per remaining ordinal.
+  An invalid layout is refused before any page or point read and before
+  the append head is seeded, so a sealed ordinal is
   never reissued. Warm reads and appends keep the cheap head check and never
   decompress for it. Block reads select extent metadata first and fetch a block's
   payload only when the request needs its rows; a skipped single-row block's
@@ -1256,8 +1256,9 @@ CREATE TRIGGER transcript_view_storage_cleanup AFTER DELETE ON transcript_views 
   Facts are derived from the typed row data with the same predicates the
   version 3 `json_extract` queries used, and a parity test checks each query
   against that SQL on the same rows. The current session, a submission, a
-  ticket outcome and a boundary proof are primary-key seeks that decode at
-  most one block; the provider watermark is a column read, and
+  ticket outcome and a boundary proof use indexed lookups and decode at
+  most one block to validate a hit. Selection revisions are filtered within
+  the ownership epoch. The provider watermark is a column read, and
   `last_run_outcome` is one indexed marker query at any watermark.
 - Deleting a view row deletes the view's remaining rows and blocks through the
   trigger. Every such delete either runs off the loop (open-time and
@@ -1273,19 +1274,21 @@ CREATE TRIGGER transcript_view_storage_cleanup AFTER DELETE ON transcript_views 
 - `next_ordinal` is not persisted. A cold open seeds the serialized append
   path's in-memory next ordinal from the validated layout: off the loop, it
   scans every block extent of the current view, peeks at the final block's
-  frame and checks where the tail starts, then the append path advances the
-  ordinal in memory. The loop stays responsive throughout, and cold-open
-  latency grows linearly with the number of blocks (about 3 ms and 6 MiB read
-  for 3,125 blocks). A durable counter would be a second source of truth and
+  frame and counts the hot tail, then the append path advances the ordinal
+  in memory. The tail aggregate also seeds idle maintenance. Layout validation
+  scales with block count and hot-tail length. A pending dual-file migration
+  can additionally require a full view scan (section 4.2.2).
+  A durable counter would be a second source of truth and
   is added only if measurement ever justifies it.
 - Creating a staging view refuses, in the transaction that creates it, a view
   sequence whose packed row or block range is already occupied, and the last
   staging batch requires the validated head to end exactly where its batches
   did, so a seed or replacement never publishes rows it was not given.
 - Work proportional to a whole view never runs as one synchronous pass.
-  Staging and seeding insert at most 500 rows or 2 MiB per transaction,
-  whole-view reads page by at most 1,000 rows or 4 MiB, and deletion
-  removes at most 2,000 tail rows and 32 blocks per transaction, with an
+  Managed staging and seeding batches stop at 500 rows or 2 MiB of UTF-8
+  payload, and whole-view read pages at 1,000 rows or 4 MiB. A single larger
+  row travels alone to guarantee progress. Deletion removes at most
+  2,000 tail rows and 32 blocks per transaction, with an
   event-loop turn between steps. Only a view's promotion to `current` is the
   atomic step readers observe. A generation counter fences each multi-step
   operation, so one abandoned by chat close or deletion cannot recreate the
@@ -1306,15 +1309,16 @@ activity worker. It is never appended to.
 `LedgerMigration` (`crates/garcon-ledger/src/migration.rs`) is the installed
 `LegacyLedgerUpgrade`. It rewrites each legacy chat as `ledger-v4.sqlite` and
 removes `ledger.sqlite` only after a verified, durable replacement exists. It
-is the one writer of a legacy file besides the index upgrade: under the
-chat's `Migrate` checkout it runs that same index upgrade and a
-`wal_checkpoint(TRUNCATE)` that must report no busy frames, so the rows it
-reads include every committed WAL frame. Rows and views are never written.
+uses the chat's `Migrate` checkout to recover the source, run any necessary
+index upgrade and perform a `wal_checkpoint(TRUNCATE)` that must report no
+busy frames, so the rows it reads include every committed WAL frame.
+Migration never edits legacy rows or views.
 
-Migration and recovery delete only two kinds of file: a legacy ledger proven
-redundant, with its sidecars, and the temporary files migration created. A
-non-empty `ledger-v4.sqlite` is never deleted, replaced or overwritten. The one
-exception is a zero-byte `ledger-v4.sqlite` with an empty WAL and rollback
+Migration and recovery remove redundant legacy ledgers with their sidecars
+and generated temporaries. Cutover can withdraw its own unconfirmed link
+after checking its identity. It never deletes, replaces or overwrites a
+pre-existing non-empty `ledger-v4.sqlite`. It can clear a zero-byte
+`ledger-v4.sqlite` with an empty WAL and rollback
 journal, which dispatch already treats as absent; under the `Migrate`
 checkout, sidecar removal is synced before the placeholder is unlinked, and
 the directory is synced again. Publication needs a clean final name: no main
@@ -1335,10 +1339,10 @@ generation checks.
    cancelled or closed. Prepare sweeps stale temporaries whose names match the
    generated `ledger-v4.sqlite.tmp.<uuid>` grammar, with their sidecars,
    recovers the WAL, and records the source
-   generation. On Unix that is the device, inode, size, modification and
-   change times, and the first 100 bytes of the database header; on Windows
-   the volume serial, file index, size and last write time. In both cases the
-   WAL and rollback journal must be empty.
+   generation: directory and file identity, size, modification time when
+   available and up to 100 header bytes. Unix uses device and inode and
+   additionally records change time. Windows uses volume serial and file
+   index. In both cases the WAL and rollback journal must be empty.
 2. **Build and verify** on the `ledger-migration` thread with no controller
    lock: reject a legacy file whose rows belong to no recorded view, or that
    has rows other than those of recorded staging views but no current view.
@@ -1370,9 +1374,11 @@ generation checks.
    invalid-function, not-supported and access denied while flushing an
    already open directory handle on Windows, mean directory sync is
    unsupported; that is logged once per process and treated as durable.
-   Open the published file by its final name on a fresh read-only connection
-   and confirm the verified receipt, view layout and row count; a mismatch
-   withdraws the publication and reports the chat.
+   Reject a nonempty WAL or rollback journal at the final name. Open the
+   published file on a fresh read-only connection and confirm the verified
+   receipt, view layout and row count. Rehash the published file against
+   the verified SHA-256. On mismatch keep the legacy ledger, report the
+   chat and withdraw the link only if its identity and sidecars allow it.
    Remove the temporary name. Immediately before retiring the legacy ledger,
    re-stat the published file's identity and
    the legacy generation: a replaced publication is reported and nothing is
@@ -1387,16 +1393,26 @@ generation checks.
 A startup scan, after a grace delay and on a blocking thread, unlinks nothing:
 it sorts and deduplicates the chats holding both files (recovery first) and the
 rest (largest first), and the loop admits them in batches of 256 and walks busy
-candidates in batches of 256 per turn. Recovery runs entirely under custody.
-It removes `ledger.sqlite` only when `ledger-v4.sqlite` passes `quick_check`
+candidates in batches of 256 per turn. Recovery runs entirely under custody
+and syncs the directory before validating the files. It removes
+`ledger.sqlite` only when `ledger-v4.sqlite` passes `quick_check`
 and carries a receipt, the legacy row digest recomputed now (with the same row
 ownership rules as the build) equals the receipt's, and the published current
 view passes the managed cold-open layout validation and is either a different,
 replaced view or the receipt's view whose first receipt-count rows hash to
-the same digest. A receipt naming a view with no
-current view keeps both files. After the directory barrier it re-stats the
-published file and the legacy generation before the unlink. Later appends and
-a replaced view are both fine. Anything else keeps both files.
+the same digest. The receipt view's content boundary cannot regress.
+Lookup facts and the provider watermark must match the entire current view,
+including later appends or a replacement view. If the receipt names a view
+but there is no current view, recovery keeps both files. Recovery rechecks
+the published file's identity and the legacy generation before unlinking
+the source.
+
+Before cleaning up staging views or admitting reads and writes, cold open
+rejects an invalid boundary or a missing current view when the receipt
+names one, even without a legacy copy. With both files present, it checks
+the same-view prefix and the full current view's facts and watermark
+without waiting for the startup scan. Valid later appends and view
+replacements remain usable.
 
 Only an observed divergence between source and target is a parity mismatch,
 which halts all migration for the process; a parity result while the source
@@ -1415,7 +1431,8 @@ without fencing reads: permanent refusals return a non-retryable `422` and
 temporary refusals return a retryable `503`. Releasing a chat for deletion
 never requeues it, and its release resolves only after the current item has
 returned, or in close after the driver and worker are joined. Progress totals
-equal migrated plus skipped plus failed. Closing the migration is the first
+equal migrated plus skipped plus failed. A parity halt counts abandoned
+migrations as skipped and does not announce completion. Closing the migration is the first
 step of ledger retirement on every exit path.
 Migration publishes no rows or views, so commit consumers, including the
 derived search index, see no change.
@@ -1500,13 +1517,14 @@ derived search index, see no change.
   operation pre-decision. It protects the sole cross-store dependency:
   the fsynced decision must not survive a power loss that the ledger
   prefix it depends on does not. No other checkpoint is protocol; the
-  passive checkpoint on connection close is housekeeping that keeps an
-  idle chat's WAL from growing unbounded.
-- Raw HTTP history paging (`GET /api/v1/chats/messages`) performs exactly one bounded raw-row keyset query on
-  the `(view_id, ordinal)` primary key per request; there is no offset,
+  passive checkpoints and best-effort truncation on eviction are
+  housekeeping to limit WAL growth.
+- Raw HTTP history paging (`GET /api/v1/chats/messages`) reads one bounded
+  raw-ordinal page per request. V4 traverses the hot tail and sealed blocks;
+  legacy uses the `(view_id, ordinal)` primary key. There is no offset,
   presentation-sized scan loop, or sidecar index. The request `limit` is a
   raw-row budget, not a promise to return that many rendered messages. The
-  newest page is
+  newest legacy page is
   `SELECT ... WHERE view_id = ? ORDER BY ordinal DESC LIMIT ?`; older pages
   are `SELECT ... WHERE view_id = ? AND ordinal < ? ORDER BY ordinal DESC
   LIMIT ?`. An expected `transcriptViewId` is checked before the high-watermark
@@ -1544,8 +1562,9 @@ derived search index, see no change.
   only that chat and never return a collected prefix. Projection and JSON
   serialization remain synchronous; response memory and latency are accepted
   interval-sized costs. Anchor-only/lazy payloads require workload evidence.
-- Submission idempotency is the `transcript_submission` partial unique
-  index plus canonical payload comparison on conflict: an insert that
+- Submission idempotency uses the `transcript_submission` unique index on
+  `transcript_submissions` (a partial index on legacy rows) plus canonical
+  payload comparison on conflict: an insert that
   conflicts re-reads the existing row; an identical user submission returns
   and never re-dispatches, while an identical presentation-only chat row
   returns the same ordinal and broadcasts nothing. A changed payload or a
@@ -1554,15 +1573,14 @@ derived search index, see no change.
 
 ### 4.4 Execution model, operations, and failure handling
 
-- Core uses `bun:sqlite` directly, synchronously, behind the ledger port
-  and the existing per-chat serialization. No Worker is introduced until
-  measured event-loop latency warrants one; the search Worker's
-  bulk-indexing rationale does not transfer to small per-event commits.
+- The Rust ledger keeps bounded reads and committed warm writes on the
+  controller loop. Cold opens, cleanup, sealing, checkpoints, migration and
+  close run off the loop. See [the storage boundaries](rust/EVENT-LOOP.md).
 - SQLite WAL recovery is normal startup behavior. There are no
   clean-shutdown markers and no routine `quick_check`; corruption
   surfaces lazily as `SQLITE_CORRUPT` (or another ledger failure) on
-  open or query and fences that chat only (L11). `quick_check` and
-  `.recover` are support tools, not protocol.
+  open or query and fences that chat only (L11). Migration verifies a newly
+  built ledger with `integrity_check`; dual-file recovery uses `quick_check`.
 - A commit failure or unknown commit outcome means no broadcast and the
   chat's ledger fences for writes; the producer holds nothing, and
   whatever the fence loses falls under accepted loss 1 (section 16).
@@ -2394,12 +2412,16 @@ One strict rule, single mode:
 
 The provider watermark is the latest native-evidence row for that session:
 `provider-row`, `session`, provider-origin `run-ended`, integration-emitted
-permission rows, imported provider inputs with no `clientMessageId`, and the
-chat-ID request, disclosure, or disabled notice. The request row carries the
-marker's provider timestamp; disclosure reconstructs a provider-native control
-input; disabled is synchronously anchored to the same request. Other user
-inputs and notices — including generic discovery failures — plus
-`permission-resolved` and core-origin `run-ended` are excluded, so they cannot
+permission rows, user inputs without a `clientMessageId`, and notices that
+record native activity. These include chat-ID requests, disclosures and
+disabled discovery, inter-agent sends and received messages, agent and
+ticket command requests, and command rejection inputs. Start, resume,
+schedule and ticket outcomes count only with `nativeResultInput: true`.
+The chat-ID request carries the marker's provider timestamp; disclosure
+reconstructs a provider-native control input; disabled discovery is
+synchronously anchored to the same request. Other user inputs and notices,
+including generic discovery failures, as well as `permission-resolved`
+and core-origin `run-ended`, are excluded, so they cannot
 hide missed native output behind unrelated activity. The watermark carries
 both row ordinal and timestamp: timestamp remains the native comparison value,
 while ordinal fences ledger changes whose timestamps collide. A version 4
@@ -3739,7 +3761,7 @@ Direct plan without requiring another implementation or migration.
    sole transcript representation of accepted control delivery.
 9. Submission idempotency uses the existing `clientMessageId` contract,
    scoped `(chatId, transcriptViewId, clientMessageId)` and enforced by
-   the partial unique index; stale-view submissions are rejected with a
+   the submission unique index; stale-view submissions are rejected with a
    typed error; `(transcriptViewId, ordinal)` is the canonical row
    address — there is no `rowUuid` and no origin provenance. The
    presentation-only chat-row surface shares that identity and mutation lock,
@@ -3768,11 +3790,11 @@ Direct plan without requiring another implementation or migration.
     native drift check for the current binding. No other read or execution
     path schedules it. Equal pending eligibility coalesces, changed exact
     eligibility supersedes it, and every result revalidates execution
-    ownership. The integration-emitted watermark is `(ordinal, at)` — user
-    inputs, notices, `permission-resolved`, and core-origin `run-ended` rows
-    never raise it because they do not evidence native provider history. It is
-    computed by a bounded descending scan with a payload predicate. A newer tail emits only a transient operational
-    warning; there is no ledger notice, persisted warning state, cache, or
+    ownership. The provider watermark is `(ordinal, at)` for the newest
+    evidence of native history, including imported inputs without a client ID
+    and qualifying notices. V4 stores the pair on the view; legacy reads it
+    by a descending scan (section 10.3). A newer tail emits only a transient
+    operational warning; there is no ledger notice, persisted warning state, cache, or
     cooldown. Ownership is concurrent-exclusive: non-concurrent external use
     is the reload product case, not a violation.
 13. Permission lifecycle is durable typed history with one
@@ -3789,14 +3811,13 @@ Direct plan without requiring another implementation or migration.
 14. Shares are self-contained snapshots copied at publish (the existing
     product behavior); they never read the ledger afterward, are
     unaffected by reload or view deletion, and L8 has no exceptions.
-15. Manual reload's cutover atomically deletes the replaced view in the
-    same transaction that promotes staging (user choice): no `retained`
+15. Manual reload atomically demotes the replaced view and promotes staging.
+    Bounded batches then delete the old rows off the loop. There is no `retained`
     status, no retained reads, no disk reporting, no GC policy, no undo;
     stale-view requests receive the same typed error either way; the
     same database file is reused — a fresh database per reload is
     rejected because it would resurrect pointer-file machinery — and
-    freed pages are reused, with optional post-cutover `VACUUM` as
-    housekeeping.
+    freed pages are reused or reclaimed by incremental vacuum.
 16. Handoff staging is an in-memory validated plan; the durable decision
     record contains the target identity/configuration and the captured
     `(transcriptViewId, ordinal)` watermark; carryover is recomputed
@@ -3814,19 +3835,19 @@ Direct plan without requiring another implementation or migration.
     requested exclusions or zero counts. Entry roles and types replace
     redundant rendered category and timestamp labels. A raw support export for
     explicit diagnostics is separate.
-18. The storage engine is SQLite via `bun:sqlite`: one database per chat
+18. The storage engine is SQLite via `rusqlite`: one database per chat
     holding the current view and transient staging; `transcript_views`
     is the sole current-view authority under a one-current partial
-    unique index; `content_start_ordinal` is the only normalized
-    view-level field; canonical JSON payloads over normalized query
+    unique index; the view stores `content_start_ordinal` and the provider
+    watermark; canonical JSON payloads over normalized query
     keys; WAL with `synchronous=NORMAL` (FULL is configuration); one
     transaction per event committed inside the synchronous append; one
     protocol checkpoint, verified, before the ownership-journal
     decision; `user_version` validated with lazy transactional
     migration; no persisted ordinal counter; no routine integrity scans,
     with lazy per-chat corruption fencing; backups via the backup API or
-    `VACUUM INTO`; direct synchronous use behind the ledger port with no
-    Worker; the ownership journal stays a separately synced file; the
+    `VACUUM INTO`; bounded warm operations on the controller loop and cold
+    work off it; the ownership journal stays a separately synced file; the
     workspace FTS search database stays separate, derived, and
     rebuildable, with replaced-view entries deletable and per-chat
     ordering between commits and view replacement.
@@ -3852,7 +3873,7 @@ Direct plan without requiring another implementation or migration.
     last, with unregistered-directory startup cleanup and fork-orphan
     provider artifacts as a named accepted loss.
 22. Raw HTTP history paging validates an expected view before reading, performs one
-    bounded raw-row keyset query, reports `pageNewestOrdinal` as the clamped raw
+    bounded raw-ordinal page read, reports `pageNewestOrdinal` as the clamped raw
     interval ceiling, and returns the oldest raw ordinal as
     `nextBeforeOrdinal` when more dense rows precede it, even when no messages
     render. The client owns visible-row demand: it validates every response and
@@ -3909,8 +3930,9 @@ Direct plan without requiring another implementation or migration.
     `ledger-v4.sqlite`, packed into blocks batch by batch, promote it in one
     transaction on the loop, delete the replaced view in bounded off-loop
     batches, and return the freed pages with bounded `incremental_vacuum`
-    steps until the freelist is below 64 pages. Building a fresh file and
-    renaming it over the ledger was rejected: it reclaims space at cutover
+    steps. A freelist above 64 pages independently triggers maintenance.
+    Building a fresh file and renaming it over the ledger was rejected:
+    it reclaims space at cutover
     instead of a few idle steps later and has the same peak disk use, but it
     needs a new tmp-file lifecycle (sweep, fsync, rename, directory fsync and
     rollback), a checkout that drains every pin and cold-reopens the writer on

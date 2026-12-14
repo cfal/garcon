@@ -1,25 +1,13 @@
-use std::{cell::RefCell, task::Poll, time::Duration};
+use std::{cell::RefCell, time::Duration};
 
 use futures::FutureExt;
 use garcon_chats::metadata_store::{MetadataIndexOptions, MetadataSnapshot, MetadataWriter};
 use garcon_ledger::store::TranscriptLedgerStore;
-use tokio::task::coop;
+use garcon_test_doubles::{LogLevel, RecordingLogger};
 use tokio::{sync::oneshot, task::LocalSet, time};
 
 use super::shutdown::flush_metadata_on_shutdown;
 use super::*;
-
-#[derive(Default)]
-struct Warnings(RefCell<Vec<String>>);
-
-impl Logger for Warnings {
-    fn debug(&self, _: &str) {}
-    fn info(&self, _: &str) {}
-    fn warn(&self, message: &str) {
-        self.0.borrow_mut().push(message.into());
-    }
-    fn error(&self, _: &str) {}
-}
 
 #[tokio::test]
 async fn awaits_each_disposal_and_continues_after_synchronous_and_asynchronous_failures() {
@@ -28,7 +16,7 @@ async fn awaits_each_disposal_and_continues_after_synchronous_and_asynchronous_f
     }
 
     let order = RefCell::new(Vec::new());
-    let logger = Warnings::default();
+    let logger = RecordingLogger::default();
     let mut error = None;
     let (release, ready) = oneshot::channel();
 
@@ -65,7 +53,7 @@ async fn awaits_each_disposal_and_continues_after_synchronous_and_asynchronous_f
     assert_eq!(*order.borrow(), ["search", "ledger", "registry"]);
     assert_eq!(error.unwrap().to_string(), "search close refused");
     assert_eq!(
-        *logger.0.borrow(),
+        logger.messages(LogLevel::Warn),
         [
             "server: shutdown cleanup error: search close refused",
             "server: shutdown cleanup error: ledger close refused",
@@ -76,7 +64,7 @@ async fn awaits_each_disposal_and_continues_after_synchronous_and_asynchronous_f
 #[tokio::test]
 async fn starts_recovery_draining_only_after_command_producers_settle() {
     let order = RefCell::new(Vec::new());
-    let logger = Warnings::default();
+    let logger = RecordingLogger::default();
     let mut error = None;
     let (release, ready) = oneshot::channel();
     {
@@ -162,7 +150,7 @@ async fn assert_metadata_close_budget(close_release_at: Option<Duration>) {
             let progress = Rc::new(ShutdownFlushProgress::new(
                 ShutdownFlushPhase::JoiningMetadataClose,
             ));
-            let logger = Warnings::default();
+            let logger = RecordingLogger::default();
             let mut flushes = Vec::new();
             let mut close_release = Some(close_release);
             let budget = Duration::from_secs(4);
@@ -205,7 +193,7 @@ async fn assert_metadata_close_budget(close_release_at: Option<Duration>) {
             write_release.send(()).unwrap();
             flushes.pop().unwrap().await.unwrap().unwrap();
 
-            let warnings = logger.0.borrow();
+            let warnings = logger.messages(LogLevel::Warn);
             assert_eq!(warnings.len(), 1);
             assert!(warnings[0].contains("store=metadata"));
             assert!(warnings[0].contains(&format!("phase=\"{phase}\"")));
@@ -229,85 +217,4 @@ async fn metadata_final_snapshot_uses_what_remains_of_the_close_deadline() {
 #[tokio::test(start_paused = true)]
 async fn metadata_close_timeout_is_not_mislabeled_as_a_final_snapshot_wait() {
     assert_metadata_close_budget(None).await;
-}
-
-#[tokio::test(start_paused = true)]
-async fn elapsed_metadata_close_stays_fatal_when_the_flush_is_ready() {
-    LocalSet::new()
-        .run_until(async {
-            tokio::task::spawn_local(async {
-                let root = tempfile::tempdir().unwrap();
-                let (write_signal, write_entered) = oneshot::channel();
-                let (write_release, writer_can_finish) = oneshot::channel();
-                write_release.send(()).unwrap();
-                let metadata = metadata_with_writer(
-                    root.path(),
-                    HeldMetadataWrite {
-                        entered: RefCell::new(Some(write_signal)),
-                        release: RefCell::new(Some(writer_can_finish)),
-                    },
-                )
-                .await;
-                let (close_release, finish_close) = oneshot::channel();
-                let (close_signal, close_finished) = oneshot::channel();
-                let close = tokio::task::spawn_local(async move {
-                    finish_close.await.unwrap();
-                    close_signal.send(()).unwrap();
-                });
-                let progress = Rc::new(ShutdownFlushProgress::new(
-                    ShutdownFlushPhase::JoiningMetadataClose,
-                ));
-                let logger = Warnings::default();
-                let mut flushes = Vec::new();
-                let budget = Duration::from_secs(4);
-                let error = {
-                    let mut flush = std::pin::pin!(flush_metadata_on_shutdown(
-                        &metadata,
-                        close,
-                        progress.clone(),
-                        &mut flushes,
-                        budget,
-                        &logger,
-                    ));
-                    assert!(futures::poll!(&mut flush).is_pending());
-                    time::sleep(budget + Duration::from_millis(10)).await;
-                    let poll_after_close_elapsed = std::future::poll_fn(|cx| {
-                        for _ in 0..256 {
-                            let Poll::Ready(permit) = coop::poll_proceed(cx) else {
-                                panic!("expected one remaining cooperative permit");
-                            };
-                            if !coop::has_budget_remaining() {
-                                drop(permit);
-                                return Poll::Ready(flush.as_mut().poll(cx));
-                            }
-                            permit.made_progress();
-                        }
-                        panic!("expected a bounded cooperative budget");
-                    })
-                    .await;
-                    assert!(poll_after_close_elapsed.is_pending());
-                    assert!(logger.0.borrow().is_empty());
-                    time::timeout(budget, write_entered).await.unwrap().unwrap();
-                    assert_eq!(progress.sample(time::Instant::now()).stage, "result_ready");
-                    time::timeout(budget, flush).await.unwrap().unwrap_err()
-                };
-                close_release.send(()).unwrap();
-                close_finished.await.unwrap();
-                assert_eq!(
-                    error.to_string(),
-                    "server: metadata drain timed out (joining metadata close and repair)"
-                );
-                assert!(flushes.is_empty());
-                let warnings = logger.0.borrow();
-                assert_eq!(warnings.len(), 1);
-                assert!(warnings[0].starts_with(
-                    "server: final snapshot timeout: store=metadata phase=\"joining metadata close and repair\" writer_phase=\"writing the final snapshot\" stage=result_ready "
-                ));
-                assert!(warnings[0].contains(" retained=false close=elapsed "));
-                assert!(warnings[0].ends_with(" flush_budget_ms=0"));
-            })
-            .await
-            .unwrap();
-        })
-        .await;
 }

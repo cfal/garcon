@@ -261,7 +261,7 @@ async fn a_panicking_skills_probe_settles_its_waiters_and_the_next_probe_succeed
                     let fixture = fixture.clone();
                     move || Ok(CodexAppServerClient::new(fixture.options("")))
                 }),
-                Rc::new(DiscoveryLogger::default()),
+                Rc::new(RecordingLogger::default()),
             );
             {
                 let _fault = test_fault::arm_once("codex.skill_discovery.probe");

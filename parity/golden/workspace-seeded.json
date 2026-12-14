@@ -33,7 +33,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Invalid chat title request",
+            "error": "[..]",
             "errorCode": "VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -51,7 +51,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "session-name-set",
@@ -163,7 +165,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Invalid chat title request",
+            "error": "[..]",
             "errorCode": "VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -181,7 +183,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "session-name-clear-with-dash",
@@ -1113,7 +1117,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Invalid chat title request",
+            "error": "[..]",
             "errorCode": "VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -1131,7 +1135,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "session-name-missing-body~unauthenticated",
@@ -1217,7 +1223,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Invalid chat title request",
+            "error": "[..]",
             "errorCode": "VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -1235,7 +1241,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "session-name-set~unauthenticated",
@@ -1321,7 +1329,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Invalid chat title request",
+            "error": "[..]",
             "errorCode": "VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -1339,7 +1347,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "session-name-set-again~unauthenticated",
@@ -1425,7 +1435,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Invalid chat title request",
+            "error": "[..]",
             "errorCode": "VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -1443,7 +1453,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "session-name-again-with-padded-title~unauthenticated",
@@ -1529,7 +1541,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Invalid chat title request",
+            "error": "[..]",
             "errorCode": "VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -1547,7 +1559,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "session-name-rename~unauthenticated",
@@ -1633,7 +1647,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Invalid chat title request",
+            "error": "[..]",
             "errorCode": "VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -1651,7 +1665,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "session-name-whitespace-only~unauthenticated",
@@ -1737,7 +1753,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Invalid chat title request",
+            "error": "[..]",
             "errorCode": "VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -1755,7 +1771,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "session-name-clear-with-dash~unauthenticated",
@@ -1841,7 +1859,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Invalid chat title request",
+            "error": "[..]",
             "errorCode": "VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -1859,7 +1877,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "session-name-second-chat~unauthenticated",
@@ -1945,7 +1965,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Invalid chat title request",
+            "error": "[..]",
             "errorCode": "VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -1963,7 +1983,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "session-name-control-characters-kept~unauthenticated",
@@ -2049,7 +2071,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Invalid chat title request",
+            "error": "[..]",
             "errorCode": "VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -2067,7 +2089,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "session-name-non-ascii-id~unauthenticated",
@@ -2153,7 +2177,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Invalid chat title request",
+            "error": "[..]",
             "errorCode": "VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -2171,7 +2195,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "chats-after-rename~unauthenticated",

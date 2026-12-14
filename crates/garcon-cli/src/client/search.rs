@@ -2,10 +2,9 @@ use garcon_contract::{
     chat_id::ChatId,
     chat_search::{
         ChatSearchRequest, ChatSearchResponse, TranscriptSearchRebuildResponse,
-        TranscriptSearchStatusResponse, parse_chat_search_response,
-        parse_transcript_search_rebuild_response, parse_transcript_search_status_response,
+        TranscriptSearchStatusResponse,
     },
-    native_session_lookup::{NativeSessionLookupRequest, parse_native_session_lookup_response},
+    native_session_lookup::{NativeSessionLookupRequest, NativeSessionLookupResponse},
     settings::{RemoteSettingsSnapshot, normalize_remote_settings_snapshot},
 };
 use garcon_js::json;
@@ -31,9 +30,9 @@ impl GarconClient {
         let body = serde_json::to_value(request)
             .map(json::Opaque::from)
             .map_err(|error| response_error(phase, message).with_cause(error))?;
-        let value = self
-            .request(
-                phase,
+        let response: ChatSearchResponse = self
+            .request_json(
+                response_error(phase, message),
                 Method::POST,
                 "/api/v1/chats/search",
                 Some(&body),
@@ -41,31 +40,28 @@ impl GarconClient {
                 Some(REQUEST_TIMEOUT),
             )
             .await?;
-        Ok(parse_chat_search_response(request, &value)
-            .map_err(|error| response_error(phase, message).with_cause(error))?)
+        response
+            .validate_for(request)
+            .map_err(|error| response_error(phase, message).with_cause(error))?;
+        Ok(response)
     }
 
     pub async fn get_transcript_search_status(
         &self,
         signal: Option<&CancellationToken>,
     ) -> Result<TranscriptSearchStatusResponse, GarconClientError> {
-        let phase = CliErrorPhase::ChatSearch;
-        let value = self
-            .request(
-                phase,
-                Method::GET,
-                "/api/v1/chats/search/status",
-                None,
-                signal,
-                Some(REQUEST_TIMEOUT),
-            )
-            .await?;
-        Ok(
-            parse_transcript_search_status_response(&value).map_err(|error| {
-                response_error(phase, "server returned an invalid transcript search status")
-                    .with_cause(error)
-            })?,
+        self.request_json(
+            response_error(
+                CliErrorPhase::ChatSearch,
+                "server returned an invalid transcript search status",
+            ),
+            Method::GET,
+            "/api/v1/chats/search/status",
+            None,
+            signal,
+            Some(REQUEST_TIMEOUT),
         )
+        .await
     }
 
     pub async fn rebuild_transcript_search(
@@ -73,10 +69,16 @@ impl GarconClient {
         signal: Option<&CancellationToken>,
     ) -> Result<TranscriptSearchRebuildResponse, GarconClientError> {
         let phase = CliErrorPhase::ChatSearch;
+        let invalid = || {
+            response_error(
+                phase,
+                "server returned an invalid transcript search rebuild response",
+            )
+        };
         one_shot_mutation(phase, signal, is_definitive_mutation_rejection, async {
-            let value = self
-                .request(
-                    phase,
+            let response: TranscriptSearchRebuildResponse = self
+                .request_json(
+                    invalid(),
                     Method::POST,
                     "/api/v1/chats/search/rebuild",
                     None,
@@ -84,15 +86,10 @@ impl GarconClient {
                     None,
                 )
                 .await?;
-            Ok(
-                parse_transcript_search_rebuild_response(&value).map_err(|error| {
-                    response_error(
-                        phase,
-                        "server returned an invalid transcript search rebuild response",
-                    )
-                    .with_cause(error)
-                })?,
-            )
+            if !response.success {
+                return Err(invalid().into());
+            }
+            Ok(response)
         })
         .await
     }
@@ -143,12 +140,10 @@ impl GarconClient {
         signal: Option<&CancellationToken>,
     ) -> Result<ChatId, GarconClientError> {
         let phase = CliErrorPhase::NativeSessionLookup;
-        let invalid = || {
-            response_error(
-                phase,
-                "server returned an invalid native session lookup response",
-            )
-        };
+        let invalid = response_error(
+            phase,
+            "server returned an invalid native session lookup response",
+        );
         let mut body = serde_json::json!({
             "executorId": request.executor_id.as_deref().unwrap_or(&self.default_executor_id),
             "nativeSessionId": request.native_session_id,
@@ -156,9 +151,9 @@ impl GarconClient {
         if let Some(agent) = &request.agent {
             body["agent"] = Value::String(agent.as_str().to_owned());
         }
-        let value = self
-            .request(
-                phase,
+        let response: NativeSessionLookupResponse = self
+            .request_json(
+                invalid,
                 Method::POST,
                 "/api/v1/chats/lookup-native-session",
                 Some(&body.into()),
@@ -166,12 +161,13 @@ impl GarconClient {
                 Some(REQUEST_TIMEOUT),
             )
             .await?;
-        Ok(parse_native_session_lookup_response(&value)
-            .map_err(|error| invalid().with_cause(error))?
-            .chat_id)
+        Ok(response.chat_id)
     }
 }
 
 fn response_error(phase: CliErrorPhase, message: &str) -> CliError {
     CliError::new(phase, message, CliExitCode::ConnectionFailure)
 }
+
+#[cfg(test)]
+mod tests;

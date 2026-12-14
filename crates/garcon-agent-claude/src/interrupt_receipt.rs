@@ -128,15 +128,9 @@ mod tests {
 
     use garcon_agents_common::execution::runtime_events::runtime_operation;
 
-    use super::*;
+    use garcon_test_doubles::SilentLogger;
 
-    struct Logger;
-    impl AgentLogger for Logger {
-        fn debug(&self, _: &str, _: Option<&IndexMap<String, Opaque>>) {}
-        fn info(&self, _: &str, _: Option<&IndexMap<String, Opaque>>) {}
-        fn warn(&self, _: &str, _: Option<&IndexMap<String, Opaque>>) {}
-        fn error(&self, _: &str, _: Option<&IndexMap<String, Opaque>>) {}
-    }
+    use super::*;
 
     #[test]
     fn receipts_follow_the_cli_queue_and_never_arm_a_replacement_turn() {
@@ -157,7 +151,7 @@ mod tests {
                 &turn,
                 &value,
                 ClaudeInterruptReceiptHandlers {
-                    logger: &Logger,
+                    logger: &SilentLogger,
                     finish: &|| calls.borrow_mut().push("finish"),
                     clear_abort_timer: &|| calls.borrow_mut().push("clear"),
                     arm_completion_fallback: &|| calls.borrow_mut().push("arm"),

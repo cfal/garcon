@@ -52,7 +52,6 @@ fn usage_cases_match() {
                     .map_or_else(range_error, |days| json!(days)),
                 "parseUsageReadRequest" => wire(parse_usage_read_request(input()?.as_ref())),
                 "parseAgentUsageReport" => wire(parse_agent_usage_report(input()?.as_ref())),
-                "parseUsageSummary" => wire(parse_usage_summary(input()?.as_ref())),
                 _ => return Err(CaseError::unhandled(function)),
             })
         },

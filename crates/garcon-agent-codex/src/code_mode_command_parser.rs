@@ -645,9 +645,7 @@ fn is_reserved_binding(name: &str) -> bool {
 }
 
 #[cfg(test)]
-#[path = "code_mode_command_parser_deep_input_tests.rs"]
 mod deep_input_tests;
 
 #[cfg(test)]
-#[path = "code_mode_command_parser_tests.rs"]
 mod tests;

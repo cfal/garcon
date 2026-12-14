@@ -71,37 +71,11 @@ fn scoped_fields(scope: &str, value: Option<&LoggerFields>) -> LoggerFields {
 
 #[cfg(test)]
 mod tests {
-    use std::cell::RefCell;
+    use garcon_test_doubles::RecordingLogger;
 
     use serde_json::json;
 
     use super::*;
-
-    #[derive(Default)]
-    struct Captured(RefCell<Vec<(&'static str, String, Option<LoggerFields>)>>);
-
-    impl AgentLogger for Captured {
-        fn debug(&self, message: &str, fields: Option<&LoggerFields>) {
-            self.0
-                .borrow_mut()
-                .push(("debug", message.to_owned(), fields.cloned()));
-        }
-        fn info(&self, message: &str, fields: Option<&LoggerFields>) {
-            self.0
-                .borrow_mut()
-                .push(("info", message.to_owned(), fields.cloned()));
-        }
-        fn warn(&self, message: &str, fields: Option<&LoggerFields>) {
-            self.0
-                .borrow_mut()
-                .push(("warn", message.to_owned(), fields.cloned()));
-        }
-        fn error(&self, message: &str, fields: Option<&LoggerFields>) {
-            self.0
-                .borrow_mut()
-                .push(("error", message.to_owned(), fields.cloned()));
-        }
-    }
 
     fn written(fields: &Option<LoggerFields>) -> String {
         fields
@@ -112,7 +86,7 @@ mod tests {
 
     #[test]
     fn every_level_carries_the_scope_before_the_caller_fields() {
-        let captured = Rc::new(Captured::default());
+        let captured = Rc::new(RecordingLogger::default());
         let logger = create_scoped_agent_logger(captured.clone(), "pi:session-1");
         let fields: LoggerFields = IndexMap::from_iter([
             ("sessionId".to_owned(), Opaque::from_value(json!("s-1"))),
@@ -124,18 +98,17 @@ mod tests {
         logger.error("e", None);
 
         let lines: Vec<String> = captured
-            .0
-            .borrow()
+            .calls()
             .iter()
-            .map(|(level, message, fields)| format!("{level} {message} {}", written(fields)))
+            .map(|(level, message, fields)| format!("{level:?} {message} {fields}"))
             .collect();
         assert_eq!(
             lines,
             [
-                r#"debug d {"scope":"inner","sessionId":"s-1"}"#,
-                r#"info i {"scope":"pi:session-1"}"#,
-                r#"warn w {"scope":"inner","sessionId":"s-1"}"#,
-                r#"error e {"scope":"pi:session-1"}"#,
+                r#"Debug d {"scope":"inner","sessionId":"s-1"}"#,
+                r#"Info i {"scope":"pi:session-1"}"#,
+                r#"Warn w {"scope":"inner","sessionId":"s-1"}"#,
+                r#"Error e {"scope":"pi:session-1"}"#,
             ]
         );
     }

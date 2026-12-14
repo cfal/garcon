@@ -1,4 +1,4 @@
-use std::{cell::Cell, rc::Rc};
+use std::{cell::Cell, error::Error, fmt, rc::Rc};
 
 use indexmap::IndexMap;
 use tokio::sync::Notify;
@@ -12,6 +12,7 @@ use crate::{
     connection_setup::LedgerSynchronous,
     contracts::TranscriptView,
     directories::LedgerFormat,
+    errors::LedgerCodecError,
     failure_fences::SharedLedgerFailure,
     sqlite_operations::LedgerResult,
     staging_views::StagingViews,
@@ -43,6 +44,73 @@ pub enum LedgerAdmissionError {
 }
 
 use LedgerAdmissionError as Admission;
+
+#[derive(Debug)]
+pub enum LedgerKeyError {
+    InvalidDirectoryName(LedgerCodecError),
+    Admission(LedgerAdmissionError),
+}
+
+impl fmt::Display for LedgerKeyError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::InvalidDirectoryName(error) => fmt::Display::fmt(error, formatter),
+            Self::Admission(error) => fmt::Display::fmt(error, formatter),
+        }
+    }
+}
+
+impl From<LedgerAdmissionError> for LedgerKeyError {
+    fn from(error: LedgerAdmissionError) -> Self {
+        Self::Admission(error)
+    }
+}
+
+impl From<LedgerKeyError> for Box<dyn Error> {
+    fn from(error: LedgerKeyError) -> Self {
+        match error {
+            LedgerKeyError::InvalidDirectoryName(error) => error.into(),
+            LedgerKeyError::Admission(error) => error.into(),
+        }
+    }
+}
+
+#[derive(Debug)]
+pub enum PinInstalledError {
+    Admission(LedgerAdmissionError),
+    Fenced {
+        chat_id: String,
+        cause: Box<dyn Error>,
+    },
+}
+
+impl fmt::Display for PinInstalledError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Admission(error) => fmt::Display::fmt(error, formatter),
+            Self::Fenced { chat_id, .. } => {
+                write!(formatter, "Transcript ledger is fenced for chat {chat_id}")
+            }
+        }
+    }
+}
+
+impl From<LedgerAdmissionError> for PinInstalledError {
+    fn from(error: LedgerAdmissionError) -> Self {
+        Self::Admission(error)
+    }
+}
+
+impl From<PinInstalledError> for Box<dyn Error> {
+    fn from(error: PinInstalledError) -> Self {
+        match error {
+            PinInstalledError::Admission(error) => error.into(),
+            PinInstalledError::Fenced { chat_id, cause } => {
+                crate::errors::LedgerError::Fenced { chat_id, cause }.into()
+            }
+        }
+    }
+}
 
 pub(super) mod checkout;
 pub(in crate::store) use checkout::{CheckoutReason, DrainMode};
@@ -421,8 +489,8 @@ impl TranscriptLedgerStore {
 }
 
 impl TranscriptLedgerStore {
-    pub fn register_chat_key(&self, chat_id: &str) -> LedgerResult<LedgerKey> {
-        validate_chat_directory_name(chat_id)?;
+    pub fn register_chat_key(&self, chat_id: &str) -> Result<LedgerKey, LedgerKeyError> {
+        validate_chat_directory_name(chat_id).map_err(LedgerKeyError::InvalidDirectoryName)?;
         let mut state = self.state.borrow_mut();
         let residency = &mut state.connections.residency;
         residency.require_admitting()?;
@@ -434,8 +502,8 @@ impl TranscriptLedgerStore {
         Ok(residency.insert(chat_id, Registration::Registered))
     }
 
-    pub fn capture_chat_key(&self, chat_id: &str) -> LedgerResult<LedgerKey> {
-        validate_chat_directory_name(chat_id)?;
+    pub fn capture_chat_key(&self, chat_id: &str) -> Result<LedgerKey, LedgerKeyError> {
+        validate_chat_directory_name(chat_id).map_err(LedgerKeyError::InvalidDirectoryName)?;
         let state = self.state.borrow();
         let residency = &state.connections.residency;
         residency.require_admitting()?;
@@ -605,7 +673,7 @@ impl TranscriptLedgerStore {
         Ok(waiter)
     }
 
-    pub fn pin_installed(&self, key: &LedgerKey) -> LedgerResult<LedgerPin> {
+    pub fn pin_installed(&self, key: &LedgerKey) -> Result<LedgerPin, PinInstalledError> {
         let StoreState {
             connections: cache,
             fences,
@@ -616,10 +684,13 @@ impl TranscriptLedgerStore {
         let slot = residency.slot(key)?;
         slot.require_live()?;
         if let Some(failure) = fences
-            .read_failure(chat_id)
-            .or_else(|| cache.open_failure(chat_id))
+            .read_fence(chat_id)
+            .or_else(|| cache.open_fence(chat_id))
         {
-            return Err(failure);
+            return Err(PinInstalledError::Fenced {
+                chat_id: chat_id.into(),
+                cause: failure.boxed_cause(),
+            });
         }
         let pin = slot.pin()?;
         cache.touch(chat_id);
