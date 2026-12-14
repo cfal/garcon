@@ -20,7 +20,7 @@ ctx.putImageData(image,0,0);
 ctx.fillStyle='red'; ctx.fillRect(0,0,100,100);
 </script>`;
 
-test.skipIf(!browserExecutablePath)('browser viewer repaints static page on automatic bulk replacement and clears on logout', async () => {
+test.skipIf(!browserExecutablePath)('browser viewer repaints static page on automatic preview replacement and clears on logout', async () => {
   const browser = await chromium.launch({ executablePath: browserExecutablePath });
   const server = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch: request => new Response(
     new URL(request.url).pathname === '/' ? detail : '<!doctype html><title>Static</title><body style="background:lime">',
@@ -28,7 +28,7 @@ test.skipIf(!browserExecutablePath)('browser viewer repaints static page on auto
   ) });
   let proxy: Awaited<ReturnType<typeof tcpLinkProxy>> | undefined;
   try {
-    await withChromiumFixture('browser-web-bulk', async ({ page, integration }) => {
+    await withChromiumFixture('browser-web-preview', async ({ page, integration }) => {
       const { client } = integration;
       const executorId = client.executorId;
       const url = `http://127.0.0.1:${server.port}/`;
@@ -42,13 +42,13 @@ test.skipIf(!browserExecutablePath)('browser viewer repaints static page on auto
         window.WebSocket = class extends WebSocket {
           constructor(url: string | URL, protocols?: string | string[]) {
             const target = new URL(url);
-            const bulk = target.pathname === '/tools/preview/ws/bulk';
-            if (bulk) target.port = port;
+            const preview = target.pathname === '/tools/preview/ws/browser-preview';
+            if (preview) target.port = port;
             super(target, protocols);
-            if (bulk) child = this;
+            if (preview) child = this;
             else if (target.pathname === '/tools/preview/ws') {
               this.addEventListener('message', event => {
-                if (JSON.parse(event.data).type === 'bulk-retired') {
+                if (JSON.parse(event.data).type === 'browser-preview-retired') {
                   Reflect.set(window, 'openAtRetirement', child?.readyState === WebSocket.OPEN);
                 }
               });
@@ -58,10 +58,29 @@ test.skipIf(!browserExecutablePath)('browser viewer repaints static page on auto
       }, new URL(proxy.url).port);
       const primary: ObservedSocket[] = [];
       const children: ObservedSocket[] = [];
+      const watches: string[] = [];
+      const released: string[] = [];
+      let primaryFrames = 0;
+      let binaryFrames = 0;
       page.on('websocket', socket => {
         const path = new URL(socket.url()).pathname;
-        if (path === '/tools/preview/ws') primary.push(socket);
-        if (path === '/tools/preview/ws/bulk') children.push(socket);
+        if (path === '/tools/preview/ws') {
+          primary.push(socket);
+          socket.on('framesent', ({ payload }) => {
+            const message = JSON.parse(payload.toString());
+            if (message.type === 'browser-watch') watches.push(message.watchId);
+            if (message.type === 'browser-unwatch') released.push(message.watchId);
+          });
+          socket.on('framereceived', ({ payload }) => {
+            if (typeof payload !== 'string' || JSON.parse(payload).type === 'browser-frame') primaryFrames++;
+          });
+        }
+        if (path === '/tools/preview/ws/browser-preview') {
+          children.push(socket);
+          socket.on('framereceived', ({ payload }) => {
+            if (Buffer.isBuffer(payload)) binaryFrames++;
+          });
+        }
       });
       await page.goto(`${integration.garcon.baseUrl}/`);
       await page.getByRole('button', { name: 'Browser tab actions', exact: true }).first().click();
@@ -90,6 +109,26 @@ test.skipIf(!browserExecutablePath)('browser viewer repaints static page on auto
       expect(primary).toHaveLength(1);
       expect(children).toHaveLength(2);
       original.disconnect();
+      const visibility = (hidden: boolean) => page.evaluate(hidden => {
+        Object.defineProperties(document, {
+          hidden: { configurable: true, value: hidden },
+          visibilityState: { configurable: true, value: hidden ? 'hidden' : 'visible' },
+        });
+        document.dispatchEvent(new Event('visibilitychange'));
+      }, hidden);
+      const previous = watches.at(-1);
+      expect(previous).toBeDefined();
+      await visibility(true);
+      await visible.poll(() => released.includes(previous!)).toBe(true);
+      await visible.poll(() => children[1]!.isClosed()).toBe(true);
+      await canvas.evaluate((node: HTMLCanvasElement) => node.getContext('2d')!.clearRect(0, 0, node.width, node.height));
+      await visibility(false);
+      await visible.poll(color, { timeout: 15_000 }).toBe('green');
+      expect(watches.at(-1)).not.toBe(previous);
+      expect(primary).toHaveLength(1);
+      expect(children).toHaveLength(3);
+      expect(primaryFrames).toBe(0);
+      expect(binaryFrames).toBeGreaterThanOrEqual(4);
       const beforeLogout = [...primary, ...children];
       expect(primary[0]!.isClosed()).toBe(false);
       expect(children.at(-1)!.isClosed()).toBe(false);

@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test';
 import type { BrowserCloseResponse, BrowserTabResponse } from '../../../contract/browser.js';
-import { BrowserBulk } from '../../support/browser-bulk.js';
+import { BrowserPreview } from '../../support/browser-preview.js';
 import { browserEnvironment, browserEvent, browserExecutablePath } from '../../support/browser-fixture.js';
 import { controllerToWorkerDirection, withBulkFixture } from '../../support/executor-bulk-fixture.js';
 import { remoteLaneBackends } from '../../support/execution-backend.js';
@@ -38,7 +38,7 @@ function serveFixture() {
 }
 
 async function receiveFrames(
-  child: BrowserBulk,
+  child: BrowserPreview,
   watchId: string,
   target: { executorId: string; tabId: string },
   count: number,
@@ -53,7 +53,7 @@ async function receiveFrames(
     expect(frame.executorId).toBe(target.executorId);
     expect(frame.seq).toBeGreaterThan(lastSeq);
     lastSeq = frame.seq;
-    bytes += frame.dataBase64.length;
+    bytes += frame.jpeg.byteLength;
     child.ack(frame);
   }
   return { lastSeq, bytes };
@@ -101,7 +101,7 @@ for (const backend of remoteLaneBackends()) {
         bulk.disconnect();
         await reconnect;
         const afterIndex = client.markEvents();
-        const child = await BrowserBulk.connect(client);
+        const child = await BrowserPreview.connect(client);
         const watchId = crypto.randomUUID();
         client.sendBrowser({ type: 'browser-watch', watchId, ...target, runtimeId: opened.runtimeId });
         const error = await client.waitForEvent(browserEvent('browser-error', message => message.tabId === target.tabId),
@@ -127,7 +127,7 @@ for (const backend of remoteLaneBackends()) {
         const fromWorker = controllerToWorkerDirection(backend) === 'toTarget' ? 'fromTarget' : 'toTarget';
         const opened = await client.post<BrowserTabResponse>('/api/v1/browser/tabs', { executorId, url: `${origin}/` });
         const target = { executorId, tabId: opened.tab.tabId };
-        const child = await BrowserBulk.connect(client);
+        const child = await BrowserPreview.connect(client);
         const watchId = crypto.randomUUID();
         client.sendBrowser({ type: 'browser-watch', watchId, ...target, runtimeId: opened.runtimeId });
         let { lastSeq } = await receiveFrames(child, watchId, target, 1, 0);
