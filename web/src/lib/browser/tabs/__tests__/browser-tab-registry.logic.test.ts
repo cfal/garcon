@@ -32,6 +32,17 @@ function deferred<T>() {
 
 const localRef = { executorId: 'local', runtimeId: 'runtime-1', tabId: 'tab-1' };
 
+const still = {
+	...localRef,
+	type: 'browser-frame',
+	seq: 7,
+	jpeg: new Uint8Array([1]),
+	width: 10,
+	height: 10,
+	viewportWidth: 10,
+	viewportHeight: 10,
+} as const;
+
 afterEach(() => {
 	for (const registry of registries.splice(0)) registry.destroy();
 });
@@ -252,6 +263,80 @@ describe('BrowserTabRegistry', () => {
 		await vi.waitFor(() => expect(api.list).toHaveBeenCalledWith(REMOTE_ID));
 	});
 
+	it.each(['idle', 'busy', 'detach'] as const)(
+		'coalesces late viewers into one static replay with peer %s',
+		(mode) => {
+			vi.stubGlobal('WebSocket', { OPEN: 1 });
+			try {
+				const { connection, registry } = setup();
+				const watches = () => connection.sent.filter((message) => message.type === 'browser-watch');
+				const peer = vi.fn();
+				const detach = registry.attachViewer(localRef, peer);
+				registry.attachViewer(localRef, (frame) => frame.consume());
+				expect(watches()).toHaveLength(1);
+				const socket = connection.attachBrowserPreview();
+				const original = watches()[0].watchId;
+				socket.receive({ ...still, watchId: original });
+				const first = peer.mock.calls[0][0];
+				if (mode === 'idle') first.consume();
+				const late = vi.fn();
+				registry.attachViewer(localRef, late);
+				registry.attachViewer(localRef, late);
+				if (mode !== 'idle') {
+					expect(watches()).toHaveLength(1);
+					expect(first.isCurrent()).toBe(true);
+					if (mode === 'detach') detach();
+					first.consume();
+				}
+				registry.attachViewer(localRef, late);
+				expect(socket.sent).toHaveLength(1);
+				expect(watches()).toHaveLength(2);
+				const watchId = watches()[1].watchId;
+				expect(watchId).not.toBe(original);
+				socket.receive({ ...still, watchId });
+				expect(late).toHaveBeenCalledTimes(3);
+				peer.mock.calls[1]?.[0].consume();
+				for (const [frame] of late.mock.calls) frame.consume();
+				expect(socket.sent).toHaveLength(2);
+				expect(socket.sent[1]).toMatchObject({ watchId, seq: still.seq });
+				expect(watches()).toHaveLength(2);
+			} finally {
+				vi.unstubAllGlobals();
+			}
+		},
+	);
+
+	it('defers replay through reentrant detach and skips the removed sink', () => {
+		vi.stubGlobal('WebSocket', { OPEN: 1 });
+		try {
+			const { connection, registry } = setup();
+			const watches = () => connection.sent.filter((message) => message.type === 'browser-watch');
+			const late = vi.fn();
+			const skipped = vi.fn();
+			const detach = registry.attachViewer(localRef, (frame) => {
+				frame.consume();
+				registry.attachViewer(localRef, late);
+				detachPeer();
+				detach();
+				frame.consume();
+			});
+			const detachPeer = registry.attachViewer(localRef, skipped);
+			const socket = connection.attachBrowserPreview();
+			socket.receive({ ...still, watchId: watches()[0].watchId });
+			expect(skipped).not.toHaveBeenCalled();
+			expect(late).not.toHaveBeenCalled();
+			expect(socket.sent).toHaveLength(1);
+			expect(watches()).toHaveLength(2);
+			expect(connection.sent.some((message) => message.type === 'browser-unwatch')).toBe(false);
+			socket.receive({ ...still, watchId: watches()[1].watchId });
+			expect(late).toHaveBeenCalledOnce();
+			late.mock.calls[0][0].consume();
+			expect(socket.sent).toHaveLength(2);
+		} finally {
+			vi.unstubAllGlobals();
+		}
+	});
+
 	it.each([false, true])('replays a static frame after shared decoder recovery with peer busy=%s', async (busy) => {
 		vi.useFakeTimers();
 		vi.stubGlobal('WebSocket', { OPEN: 1 });
@@ -279,16 +364,6 @@ describe('BrowserTabRegistry', () => {
 			const watches = () => connection.sent.filter((message) => message.type === 'browser-watch');
 			expect(watches()).toHaveLength(1);
 			const socket = connection.attachBrowserPreview();
-			const still = {
-				...localRef,
-				type: 'browser-frame',
-				seq: 7,
-				jpeg: new Uint8Array([1]),
-				width: 10,
-				height: 10,
-				viewportWidth: 10,
-				viewportHeight: 10,
-			} as const;
 			const original = watches()[0].watchId;
 			socket.receive({ ...still, watchId: original });
 			if (!busy) peer.mock.calls[0][0].consume();

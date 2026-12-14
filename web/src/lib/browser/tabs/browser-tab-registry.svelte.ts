@@ -52,7 +52,6 @@ export interface BrowserTabError {
 }
 
 export type BrowserFrameSink = (frame: ViewerFrame) => void;
-type ViewerOrigin = 'open' | 'decoder-recovery';
 type ResizeListener = (result: ResizeResult | null) => boolean;
 interface Viewer {
 	sink: BrowserFrameSink;
@@ -62,6 +61,10 @@ interface Viewer {
 	refreshed?: (viewport: BrowserViewport) => void;
 }
 
+class TabViewers extends Set<Viewer> {
+	delivery: 'idle' | 'waiting' | Set<Viewer> = 'idle';
+}
+
 export interface BrowserViewerPort {
 	readonly streamConnected: boolean;
 	attachViewer(
@@ -69,7 +72,6 @@ export interface BrowserViewerPort {
 		sink: BrowserFrameSink,
 		resized?: ResizeListener,
 		refreshed?: Viewer['refreshed'],
-		origin?: ViewerOrigin,
 	): () => void;
 	sendInput(ref: BrowserTabRef, event: BrowserInputEvent): boolean;
 	resize(ref: BrowserTabRef, viewport: BrowserViewport, resizeId: string): boolean;
@@ -100,7 +102,7 @@ export class BrowserTabRegistry implements ExecutorHostChoices, BrowserViewerPor
 	readonly #deps: BrowserTabRegistryDeps;
 	readonly #api: BrowserTabsApi;
 	readonly #transport: BrowserTransportPort;
-	readonly #sinks = new Map<string, Set<Viewer>>();
+	readonly #sinks = new Map<string, TabViewers>();
 	readonly #listRequests = new Map<string, Promise<void>>();
 	readonly #tabMutations = new Map<string, number>();
 	readonly #pendingVersions = new Map<string, Set<{ version: number }>>();
@@ -118,8 +120,10 @@ export class BrowserTabRegistry implements ExecutorHostChoices, BrowserViewerPor
 			onEvent: (message) => this.#handleEvent(message),
 			onFrame: (frame) => this.#handleFrame(frame),
 			onReconnected: () => {
-				for (const viewers of this.#sinks.values())
+				for (const viewers of this.#sinks.values()) {
+					viewers.delivery = 'waiting';
 					for (const viewer of viewers) viewer.resized?.(null);
+				}
 				this.#relistKnownExecutors();
 			},
 		});
@@ -297,20 +301,21 @@ export class BrowserTabRegistry implements ExecutorHostChoices, BrowserViewerPor
 		sink: BrowserFrameSink,
 		resized?: ResizeListener,
 		refreshed?: Viewer['refreshed'],
-		origin?: ViewerOrigin,
 	): () => void {
 		const key = browserTabKey(ref);
 		const viewer: Viewer = { sink, resized, refreshed };
 		let sinks = this.#sinks.get(key);
 		if (!sinks) {
-			sinks = new Set();
+			sinks = new TabViewers();
 			this.#sinks.set(key, sinks);
-			this.#transport.watch(ref);
-		} else if (origin === 'decoder-recovery') {
-			if ([...sinks].some((peer) => peer.release)) viewer.replay = ref;
-			else this.#transport.watch(ref);
 		}
 		sinks.add(viewer);
+		if (sinks.delivery === 'idle') {
+			sinks.delivery = 'waiting';
+			this.#transport.watch(ref);
+		} else if (sinks.delivery !== 'waiting') {
+			viewer.replay = ref;
+		}
 		let attached = true;
 		return () => {
 			if (!attached) return;
@@ -526,6 +531,7 @@ export class BrowserTabRegistry implements ExecutorHostChoices, BrowserViewerPor
 		const sinks = this.#sinks.get(key);
 		if (!sinks?.size) return frame.consume();
 		const pending = new Set(sinks);
+		sinks.delivery = pending;
 		for (const viewer of pending) {
 			viewer.replay = undefined;
 			viewer.release?.();
@@ -533,10 +539,13 @@ export class BrowserTabRegistry implements ExecutorHostChoices, BrowserViewerPor
 				if (!pending.delete(viewer)) return;
 				if (viewer.release === consume) viewer.release = undefined;
 				if (pending.size) return;
-				if (!frame.isCurrent() || this.#sinks.get(key) !== sinks) return frame.consume();
+				if (sinks.delivery !== pending || this.#sinks.get(key) !== sinks) return frame.consume();
+				sinks.delivery = frame.isCurrent() ? 'idle' : 'waiting';
 				frame.consume();
+				if (sinks.delivery !== 'idle') return;
 				for (const peer of sinks) {
 					if (!peer.replay) continue;
+					sinks.delivery = 'waiting';
 					this.#transport.watch(peer.replay);
 					break;
 				}
