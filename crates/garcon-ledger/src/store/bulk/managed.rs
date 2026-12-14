@@ -1,3 +1,4 @@
+use futures::TryFutureExt;
 use garcon_base::{
     event_loop::yield_to_event_loop,
     panic_containment::{contain_sync, test_fault},
@@ -200,8 +201,8 @@ impl Stage {
         let ticket = loop {
             self.check()?;
             check_work(signal, check)?;
-            let Some(pin) = until_cancelled(signal, store.probe_existing_pinned(&self.key)).await?
-            else {
+            let probe = store.probe_existing_pinned(&self.key).err_into();
+            let Some(pin) = until_cancelled(signal, probe).await? else {
                 return Ok(None);
             };
             self.check()?;
@@ -357,7 +358,7 @@ impl TranscriptLedgerStore {
                     }
                 }
             }
-            let pin = until_cancelled(signal, self.probe_existing_pinned(key))
+            let pin = until_cancelled(signal, self.probe_existing_pinned(key).err_into())
                 .await?
                 .ok_or_else(|| LedgerError::ViewNotInitialized {
                     chat_id: key.chat_id().into(),
@@ -377,7 +378,7 @@ impl TranscriptLedgerStore {
         drop(pin);
         let resend = receipt.stage()?.insert(input.rows, signal, &check).await?;
         let stage = receipt.stage()?;
-        let pin = until_cancelled(signal, self.probe_existing_pinned(key))
+        let pin = until_cancelled(signal, self.probe_existing_pinned(key).err_into())
             .await?
             .ok_or_else(|| stage.abandoned())?;
         stage.check()?;

@@ -26,7 +26,10 @@ use crate::{
     errors::LedgerError,
     presentation::{ledger_row_to_message, ledger_rows_to_transcript_messages},
     sqlite_operations::LedgerResult,
-    store::{LedgerKey, LedgerKeyError, LedgerPin, TranscriptLedgerStore, TranscriptReadSignal},
+    store::{
+        LedgerKey, LedgerKeyError, LedgerPin, PinAcquireError, TranscriptLedgerStore,
+        TranscriptReadSignal,
+    },
 };
 
 mod shutdown;
@@ -104,7 +107,7 @@ impl TranscriptViewReader {
             .store
             .probe_existing_pinned(key)
             .await
-            .map_err(translate_read_fence)?;
+            .map_err(translate_pin_fence)?;
         if let Some(pin) = &pin {
             self.store.prioritize_legacy_read(key, pin);
         }
@@ -460,7 +463,18 @@ fn translate_read_fence(error: Box<dyn Error>) -> Box<dyn Error> {
     if !matches!(error.downcast_ref(), Some(LedgerError::Fenced { .. })) {
         return error;
     }
-    TranscriptHistoryUnavailableError::new("LEDGER_FENCED", false, Some(error)).into()
+    fenced_history_unavailable(error)
+}
+
+fn translate_pin_fence(error: PinAcquireError) -> Box<dyn Error> {
+    match error {
+        fenced @ PinAcquireError::Fenced { .. } => fenced_history_unavailable(fenced.into()),
+        error => error.into(),
+    }
+}
+
+fn fenced_history_unavailable(fenced: Box<dyn Error>) -> Box<dyn Error> {
+    TranscriptHistoryUnavailableError::new("LEDGER_FENCED", false, Some(fenced)).into()
 }
 
 fn assert_expected_view(

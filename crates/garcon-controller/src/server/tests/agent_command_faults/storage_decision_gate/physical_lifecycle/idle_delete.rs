@@ -222,10 +222,10 @@ async fn exercise(refuse_close: bool) {
         let (successor, replacement) = seed_writer(&gate, CHAT).await;
         assert_ne!(successor, key);
         assert_ne!(replacement, view);
-        assert!(
-            matches!(gate.store.probe_existing_pinned(&key).await, Err(error)
-            if error.downcast_ref() == Some(&LedgerAdmissionError::Retired))
-        );
+        assert!(matches!(
+            gate.store.probe_existing_pinned(&key).await,
+            Err(PinAcquireError::Admission(LedgerAdmissionError::Retired))
+        ));
         let pin = gate
             .store
             .probe_existing_pinned(&successor)
@@ -306,10 +306,10 @@ async fn assert_prepared_reference(gate: &Gate<'_>) {
 }
 
 async fn assert_old_key_fenced(gate: &Gate<'_>, key: &LedgerKey) {
-    assert!(
-        matches!(gate.store.probe_existing_pinned(key).await, Err(error)
-        if error.downcast_ref() == Some(&LedgerAdmissionError::Retired))
-    );
+    assert!(matches!(
+        gate.store.probe_existing_pinned(key).await,
+        Err(PinAcquireError::Admission(LedgerAdmissionError::Retired))
+    ));
     assert!(gate.store.reserve_prospective_chat(CHAT).await.is_err());
     assert!(gate.store.register_chat_key(CHAT).is_err());
 }
