@@ -1,10 +1,11 @@
 use std::pin::pin;
 
 use futures::TryStreamExt;
-use garcon_base::{domain_error::DomainError, event_loop::EventLoopSteps};
+use garcon_base::event_loop::EventLoopSteps;
 use garcon_contract::{
     error_codes::ErrorCode, transcript_notice_details::is_preamble_application_notice_detail,
 };
+use garcon_interface::domain_error::DomainError;
 use garcon_js::json::as_number;
 use serde_json::json;
 

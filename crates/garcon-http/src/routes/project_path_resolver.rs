@@ -1,12 +1,10 @@
-use garcon_base::{
-    domain_error::DomainError,
-    path_boundary::{PROJECT_BOUNDARY_ERROR_CODE, PROJECT_BOUNDARY_ERROR_MESSAGE},
-};
+use garcon_base::path_boundary::{PROJECT_BOUNDARY_ERROR_CODE, PROJECT_BOUNDARY_ERROR_MESSAGE};
 use garcon_chats::store::ChatRegistry;
 use garcon_contract::{
     error_codes::ErrorCode, executors::effective_executor_id,
     project_resolution::ProjectUnavailableReason,
 };
+use garcon_interface::domain_error::DomainError;
 use http::StatusCode;
 use url::Url;
 

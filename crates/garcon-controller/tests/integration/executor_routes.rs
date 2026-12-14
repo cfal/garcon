@@ -88,7 +88,7 @@ async fn queued_executor_mutations_recheck_the_captured_delegated_grant() {
                         if current.get() {
                             Ok(())
                         } else {
-                            Err(garcon_base::domain_error::DomainError::new(
+                            Err(garcon_interface::domain_error::DomainError::new(
                                 garcon_contract::error_codes::ErrorCode::CLI_ACCESS_DENIED,
                                 "Delegated fixture lease retired",
                                 403,

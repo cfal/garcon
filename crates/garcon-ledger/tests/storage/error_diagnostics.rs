@@ -1,9 +1,12 @@
 use std::error::Error;
 
-use garcon_base::{domain_error::DomainError, errors::DiagnosticError};
+use garcon_base::errors::DiagnosticError;
 use garcon_contract::error_codes::ErrorCode;
-use garcon_interface::errors::{
-    AgentCallError, AgentDeliveryOutcome, AgentIntegrationError, AgentIntegrationErrorCode,
+use garcon_interface::{
+    domain_error::DomainError,
+    errors::{
+        AgentCallError, AgentDeliveryOutcome, AgentIntegrationError, AgentIntegrationErrorCode,
+    },
 };
 use garcon_ledger::{
     errors::{LedgerError, SafeFenceDiagnostic, TranscriptSinkClosedError, safe_fence_diagnostic},

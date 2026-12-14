@@ -7,11 +7,11 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use bytes::Bytes;
 use garcon_base::{
-    domain_error::DomainError,
     event_loop::spawn_started,
     panic_containment::{contain_future, test_fault},
 };
 use garcon_execution::execution_errors::server_shutting_down_error;
+use garcon_interface::domain_error::DomainError;
 use http::{HeaderMap, Response};
 use tokio_util::task::{TaskTracker, task_tracker::TaskTrackerToken};
 use url::Url;

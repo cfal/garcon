@@ -7,7 +7,6 @@ use std::rc::{Rc, Weak};
 use std::time::Duration;
 
 use async_trait::async_trait;
-use garcon_base::domain_error::DomainError;
 use garcon_contract::browser::{
     BROWSER_MAX_TABS, BrowserActor, BrowserAutomationAction, BrowserAutomationRequest,
     BrowserAutomationResponse, BrowserCloseReason, BrowserCloseRequest, BrowserCloseResponse,
@@ -18,10 +17,11 @@ use garcon_contract::browser::{
     BrowserTabResponse, BrowserTabTarget, BrowserViewport, BrowserWatchRequest,
     normalize_browser_url,
 };
-use garcon_interface::browser::{
-    BrowserCall, BrowserEventSink, BrowserFrameSink, ExecutionBrowserService,
-};
 use garcon_interface::resources::{ExecutorCallOptions, ExecutorResult};
+use garcon_interface::{
+    browser::{BrowserCall, BrowserEventSink, BrowserFrameSink, ExecutionBrowserService},
+    domain_error::DomainError,
+};
 use garcon_js::{Clock, clock::SystemClock};
 use indexmap::IndexMap;
 use serde_json::{Value, json};

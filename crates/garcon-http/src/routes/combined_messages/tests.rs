@@ -3,7 +3,7 @@ use std::{
     time::Duration,
 };
 
-use garcon_base::{domain_error::DomainError, errors::abort_error};
+use garcon_base::errors::abort_error;
 use garcon_chats::{
     chat_message_reader::TranscriptPageReader,
     chat_processing_activity::{RunningChatSource, TurnReservationSource},
@@ -19,7 +19,7 @@ use garcon_contract::{
         parse_transcript_anchor_response,
     },
 };
-use garcon_interface::resources::ExecutorResult;
+use garcon_interface::{domain_error::DomainError, resources::ExecutorResult};
 use garcon_js::Number;
 use garcon_ledger::{
     contracts::transcript_view_id, view_reader::TranscriptHistoryUnavailableError,

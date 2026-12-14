@@ -1,9 +1,11 @@
-use garcon_base::domain_error::DomainError;
 use garcon_contract::{
     error_codes::ErrorCode,
     git_error::{GIT_ERROR_STATUS, GitServiceError},
 };
-use garcon_interface::errors::{AgentCallError, AgentDeliveryOutcome, AgentIntegrationErrorCode};
+use garcon_interface::{
+    domain_error::DomainError,
+    errors::{AgentCallError, AgentDeliveryOutcome, AgentIntegrationErrorCode},
+};
 use http::StatusCode;
 use serde_json::{Value, json};
 

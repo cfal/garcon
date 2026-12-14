@@ -1,7 +1,7 @@
 use std::error::Error;
 use std::rc::Rc;
 
-use garcon_base::{errors::abort_error, ticket_error::validate_ticket_input};
+use garcon_base::errors::abort_error;
 use garcon_contract::{
     chat_id::ChatId,
     error_codes::ErrorCode,
@@ -12,6 +12,7 @@ use garcon_contract::{
     ticket_query::ticket_query_params,
     ticket_validation::{TicketUuid, ticket_record, ticket_string},
 };
+use garcon_interface::ticket_error::validate_ticket_input;
 use garcon_js::json::Opaque;
 use garcon_stores::tickets::{
     Facet,

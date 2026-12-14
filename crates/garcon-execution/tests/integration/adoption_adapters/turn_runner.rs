@@ -1,11 +1,8 @@
 use std::{cell::Cell, collections::BTreeMap};
 
 use futures::future::LocalBoxFuture;
-use garcon_base::{
-    domain_error::{DomainError, as_domain_error},
-    interactive_deadline::{
-        INTERACTIVE_EXECUTOR_WAIT_MS, SENT_READ_GRACE_MS, interactive_deadline,
-    },
+use garcon_base::interactive_deadline::{
+    INTERACTIVE_EXECUTOR_WAIT_MS, SENT_READ_GRACE_MS, interactive_deadline,
 };
 use garcon_chats::carryover::{
     context::CreateCarriedContextInput,
@@ -39,8 +36,9 @@ use garcon_execution::{
     },
     types::{AgentTurnRunnerPort, ExecutionOperationResult},
 };
-use garcon_interface::errors::executor_disconnect::{
-    as_agent_call_error, as_agent_integration_error,
+use garcon_interface::{
+    domain_error::{DomainError, as_domain_error},
+    errors::executor_disconnect::{as_agent_call_error, as_agent_integration_error},
 };
 use garcon_interface::{
     errors::{

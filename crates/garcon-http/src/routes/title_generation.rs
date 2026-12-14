@@ -1,11 +1,11 @@
 use std::rc::Rc;
 
-use garcon_base::domain_error::DomainError;
 use garcon_chats::store::ChatRegistry;
 use garcon_contract::{error_codes::ErrorCode, trimmed_string::NonEmptyTrimmedString};
 use garcon_execution::title_generator::{
     GenerateChatTitleResult, TitleGenerationError, TitleGenerator,
 };
+use garcon_interface::domain_error::DomainError;
 use garcon_js::{is_integer, json::drop_value};
 use http::{Method, StatusCode};
 use serde::{Deserialize, Deserializer, de::Error as _};

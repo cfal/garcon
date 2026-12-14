@@ -1,8 +1,11 @@
 use std::{error::Error, time::Duration};
 
-use garcon_base::{domain_error::TRANSCRIPT_TEMPORARILY_UNAVAILABLE_MESSAGE, errors::abort_error};
+use garcon_base::errors::abort_error;
 use garcon_chats::chat_processing_activity::{RunningChatSource, TurnReservationSource};
-use garcon_interface::errors::{AgentIntegrationError, AgentIntegrationErrorCode};
+use garcon_interface::{
+    domain_error::TRANSCRIPT_TEMPORARILY_UNAVAILABLE_MESSAGE,
+    errors::{AgentIntegrationError, AgentIntegrationErrorCode},
+};
 use garcon_js::Number;
 use garcon_ledger::{errors::LedgerError, view_reader::TranscriptHistoryUnavailableError};
 use http::{HeaderMap, Request, Response, header::CONTENT_TYPE};

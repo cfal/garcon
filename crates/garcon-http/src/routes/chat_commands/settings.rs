@@ -1,6 +1,5 @@
 use std::{error::Error, rc::Rc};
 
-use garcon_base::domain_error::DomainError;
 use garcon_chats::store::ChatRegistry;
 use garcon_contract::{
     agent_integration::AgentSettingsEnvelope,
@@ -16,7 +15,10 @@ use garcon_execution::{
     session_settings_service::AgentSessionSettingsService,
     session_types::AgentSessionSettingsPatch,
 };
-use garcon_interface::errors::{AgentIntegrationError, AgentIntegrationErrorCode};
+use garcon_interface::{
+    domain_error::DomainError,
+    errors::{AgentIntegrationError, AgentIntegrationErrorCode},
+};
 use garcon_js::{OptionalNullable, json::Opaque, trim};
 use garcon_remote_client::executor_manager::ExecutorManager;
 use garcon_stores::api_providers::endpoint_resolver::ModelSelectionError;

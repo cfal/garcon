@@ -5,7 +5,6 @@ use std::{
 
 use futures::future::LocalBoxFuture;
 use garcon_base::{
-    domain_error::DomainError,
     json_file_store::{FileAccess, JsonFileStore, WriteFileError},
     keyed_lock::KeyedLock,
 };
@@ -36,6 +35,7 @@ use garcon_contract::{
     start_selection::ResolvedStartSelection,
     ws_events::ChatProjectPathUpdatedPayload,
 };
+use garcon_interface::domain_error::DomainError;
 use garcon_js::{ManualClock, OptionalNullable};
 use garcon_ledger::{contracts::transcript_view_id, sqlite_operations::LedgerResult};
 use serde_json::{Value, json};

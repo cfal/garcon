@@ -8,10 +8,7 @@ use std::{
 };
 
 use async_trait::async_trait;
-use garcon_base::{
-    domain_error::{DomainError, as_domain_error},
-    errors::{ErrorInput, error_metadata},
-};
+use garcon_base::errors::{ErrorInput, error_metadata};
 use garcon_cases::{CaseError, replay, unknown};
 use garcon_contract::{
     async_user_questions::{AsyncQuestionReply, parse_async_question_reply},
@@ -34,7 +31,10 @@ use garcon_execution::{
         PrepareSteerDelivery, UserInputAdmissionOptions, execution_error_input,
     },
 };
-use garcon_interface::errors::executor_disconnect::ExecutorSessionLostError;
+use garcon_interface::{
+    domain_error::{DomainError, as_domain_error},
+    errors::executor_disconnect::ExecutorSessionLostError,
+};
 use garcon_interface::{
     errors::{AgentCallError, AgentDeliveryOutcome},
     resources::{AgentResourceRef, AgentResourceScope},

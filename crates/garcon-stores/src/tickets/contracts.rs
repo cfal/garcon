@@ -1,9 +1,9 @@
-use garcon_base::ticket_error::validate_ticket_input;
 use garcon_contract::{
     ticket_commands::MarkupTicketMutationPayload,
     ticket_validation::{TicketValidationError, ticket_actor, ticket_owner},
     tickets::{TicketActor, TicketChatProvenance, TicketOwner, TicketPrincipalMode, TicketSource},
 };
+use garcon_interface::ticket_error::validate_ticket_input;
 use serde::Serialize;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};

@@ -1,11 +1,11 @@
 use std::{error::Error, io};
 
 use garcon_base::{
-    domain_error::{DomainError, DomainErrorKind, as_domain_error},
     errors::{ErrorInput, error_metadata},
     http_error::json_error_from_unknown,
 };
 use garcon_cases::{CaseError, replay, text};
+use garcon_interface::domain_error::{DomainError, DomainErrorKind, as_domain_error};
 use serde_json::json;
 
 #[test]

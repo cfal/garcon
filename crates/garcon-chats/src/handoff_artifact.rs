@@ -5,7 +5,6 @@ pub mod xml;
 use std::rc::Rc;
 
 use garcon_base::{
-    domain_error::DomainError,
     errors::DiagnosticError,
     keyed_lock::LockAborted,
     task_worker::{TaskFailure, TaskWorkerResult},
@@ -23,6 +22,7 @@ use garcon_contract::{
         HANDOFF_CONTEXT_WINDOW_MIN_TOKENS,
     },
 };
+use garcon_interface::domain_error::DomainError;
 use garcon_js::clock::{Clock, to_iso_string};
 use garcon_ledger::{
     codec::{StoredLedgerRow, decode_stored_ledger_row},

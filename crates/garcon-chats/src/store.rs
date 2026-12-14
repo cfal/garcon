@@ -155,7 +155,7 @@ pub enum RegistryError {
     #[error("The chat registry has an unconfirmed save for {0}; reload before further changes.")]
     DurabilityUnknown(ChatId),
     #[error(transparent)]
-    Domain(#[from] garcon_base::domain_error::DomainError),
+    Domain(#[from] garcon_interface::domain_error::DomainError),
 }
 
 impl RegistryError {

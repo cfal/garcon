@@ -2,8 +2,8 @@ use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
 
-use garcon_base::domain_error::DomainError;
 use garcon_contract::error_codes::ErrorCode;
+use garcon_interface::domain_error::DomainError;
 
 use crate::cli_protocol::CliPool;
 use crate::rpc_lane::RpcLane;

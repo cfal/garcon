@@ -13,7 +13,6 @@ use std::{
 use async_trait::async_trait;
 use futures::future::{FutureExt, LocalBoxFuture, Shared};
 use garcon_base::{
-    domain_error::DomainError,
     errors::{abort_error_with_message, diagnostic_error_code},
     json_file_store::{AtomicJsonWriter, JsonFileStore},
     log::{Logger, create_logger},
@@ -24,6 +23,7 @@ use garcon_contract::{
     executors::{ExecutorId, LOCAL_EXECUTOR_ID},
 };
 use garcon_interface::{
+    domain_error::DomainError,
     native_history::{
         AgentHistoryImportRequest, AgentNativeSessionAccess, AgentNativeSessionReleaseReason,
         AgentNativeSessionReleaseRequest,

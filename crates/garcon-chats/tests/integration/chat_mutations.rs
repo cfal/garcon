@@ -10,12 +10,7 @@ use std::{
 
 use async_trait::async_trait;
 use futures::FutureExt;
-use garcon_base::{
-    domain_error::{DomainError, as_domain_error},
-    json_file_store::JsonFileStore,
-    keyed_lock::KeyedLock,
-    ticket_error::TicketDomainError,
-};
+use garcon_base::{json_file_store::JsonFileStore, keyed_lock::KeyedLock};
 use garcon_chats::{
     chat_parent_mutation_service::ChatParentMutationService,
     chat_tag_mutation_service::{
@@ -43,6 +38,10 @@ use garcon_contract::{
     preambles::ChatPreambleSelection,
     project_resolution::ProjectUnavailableReason,
     tickets::TicketErrorCode,
+};
+use garcon_interface::{
+    domain_error::{DomainError, as_domain_error},
+    ticket_error::TicketDomainError,
 };
 use garcon_stores::chat_boards::errors::ChatBoardDomainError;
 use serde_json::json;

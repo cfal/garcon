@@ -4,7 +4,6 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use base64::Engine;
-use garcon_base::domain_error::as_domain_error;
 use garcon_contract::browser::{
     BrowserActor, BrowserAgentPolicy, BrowserAutomationAction, BrowserAutomationRequest,
     BrowserAutomationResult, BrowserCloseReason, BrowserCloseRequest, BrowserControlAction,
@@ -13,7 +12,10 @@ use garcon_contract::browser::{
     BrowserNavigateRequest, BrowserNavigation, BrowserOpenRequest, BrowserPermission,
     BrowserSitePermissions, BrowserSiteRule, BrowserTab, BrowserTabTarget, BrowserWatchRequest,
 };
-use garcon_interface::browser::{BrowserEventSink, BrowserFrameSink, ExecutionBrowserService};
+use garcon_interface::{
+    browser::{BrowserEventSink, BrowserFrameSink, ExecutionBrowserService},
+    domain_error::as_domain_error,
+};
 use serde_json::{Value, json};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::task::LocalSet;

@@ -1,10 +1,8 @@
 use std::error::Error;
 
-use garcon_base::{
-    domain_error::DomainError,
-    errors::{DiagnosticError, ErrorMetadata},
-};
+use garcon_base::errors::{DiagnosticError, ErrorMetadata};
 use garcon_contract::chat_command_contracts::{CommandErrorCode, SteerDeliveryOutcome};
+use garcon_interface::domain_error::DomainError;
 
 use crate::control_state::{StoredChatExecutionControlState, clone_stored_chat_execution_control};
 

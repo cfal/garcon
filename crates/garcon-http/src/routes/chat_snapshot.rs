@@ -1,9 +1,6 @@
 use std::{error::Error, ops::Deref, rc::Rc};
 
-use garcon_base::{
-    domain_error::{DomainError, transcript_unavailable_message},
-    log::{Logger, create_logger},
-};
+use garcon_base::log::{Logger, create_logger};
 use garcon_chats::{
     chat_list_projector::ChatListProjector,
     chat_message_reader::TranscriptPageReader,
@@ -22,8 +19,11 @@ use garcon_contract::{
 use garcon_execution::{
     control_state::to_client_chat_execution_control_state, types::ChatExecutionQueries,
 };
-use garcon_interface::errors::executor_disconnect::as_agent_call_error;
 use garcon_interface::errors::{AgentIntegrationError, AgentIntegrationErrorCode};
+use garcon_interface::{
+    domain_error::{DomainError, transcript_unavailable_message},
+    errors::executor_disconnect::as_agent_call_error,
+};
 use garcon_js::{Clock, to_iso_string};
 use garcon_ledger::view_reader::TranscriptHistoryUnavailableError;
 use http::{HeaderValue, Method, StatusCode, header::CACHE_CONTROL};

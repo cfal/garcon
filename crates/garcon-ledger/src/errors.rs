@@ -1,7 +1,6 @@
 use std::{error::Error, fmt, io, sync::Arc};
 
 use garcon_base::{
-    domain_error::as_domain_error,
     errors::{DiagnosticError, ErrorMetadata, error_metadata},
     stored_json::MalformedStoredJsonError,
 };
@@ -9,8 +8,8 @@ use garcon_contract::{
     async_user_questions::InvalidAsyncQuestionReply, preamble_prefix::PreamblePrefixTooLong,
     template_tokens::TemplateExpansionError,
 };
-use garcon_interface::errors::AgentIntegrationError;
 use garcon_interface::errors::executor_disconnect::as_agent_call_error;
+use garcon_interface::{domain_error::as_domain_error, errors::AgentIntegrationError};
 use serde::Serialize;
 
 use crate::{

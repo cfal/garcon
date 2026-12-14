@@ -1,8 +1,8 @@
 use std::rc::Rc;
 
-use garcon_base::domain_error::DomainError;
 use garcon_chats::{agent_ownership_journal::AgentOwnershipJournal, store::ChatRegistry};
 use garcon_contract::{error_codes::ErrorCode, executors::effective_executor_id};
+use garcon_interface::domain_error::DomainError;
 
 use crate::types::ChatExecutionQueries;
 use garcon_remote_client::executor_manager::ExecutorConfigGuards;

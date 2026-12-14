@@ -1,11 +1,12 @@
 use futures::TryStreamExt;
-use garcon_base::{domain_error::DomainError, event_loop::EventLoopSteps};
+use garcon_base::event_loop::EventLoopSteps;
 use garcon_contract::{
     chat_types::ChatMessage,
     error_codes::ErrorCode,
     transcript_seed::{SanitizeCarriedContextResult, sanitize_recorded_carried_context},
 };
 use garcon_interface::{
+    domain_error::DomainError,
     native_history::{AgentHistoryImport, AgentHistoryImportRequest},
     transcript::AgentChatReference,
 };

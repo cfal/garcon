@@ -1,4 +1,3 @@
-use garcon_base::domain_error::DomainError;
 use garcon_contract::{
     error_codes::ErrorCode,
     git::{
@@ -16,6 +15,7 @@ use garcon_contract::{
     git_request_validation::{is_git_document_ref, validate_git_request},
     request_json::RequestJson,
 };
+use garcon_interface::domain_error::DomainError;
 use garcon_js::json::{clone_value, drop_value, is_truthy, stringify};
 use serde::{
     Deserialize, Deserializer,

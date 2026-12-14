@@ -1,7 +1,6 @@
 use garcon_contract::js_safe_u64::JsSafeU64;
 use std::rc::Rc;
 
-use garcon_base::domain_error::DomainError;
 use garcon_contract::{
     agent_execution::AgentCredentialReference,
     api_providers::{ApiProtocol, is_api_provider_id},
@@ -9,6 +8,7 @@ use garcon_contract::{
     executors::is_executor_id,
 };
 use garcon_interface::{
+    domain_error::DomainError,
     errors::{AgentCallError, AgentDeliveryOutcome, AgentIntegrationErrorCode},
     host::AgentResolvedCredential,
 };

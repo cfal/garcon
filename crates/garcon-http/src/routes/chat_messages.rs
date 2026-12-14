@@ -1,9 +1,6 @@
 use std::rc::Rc;
 
-use garcon_base::{
-    domain_error::DomainError,
-    log::{Logger, create_logger},
-};
+use garcon_base::log::{Logger, create_logger};
 use garcon_chats::{
     chat_message_reader::{CaptureResendRead, TranscriptPageReader},
     chat_processing_activity::ChatProcessingActivity,
@@ -16,6 +13,7 @@ use garcon_contract::{
     },
     error_codes::ErrorCode,
 };
+use garcon_interface::domain_error::DomainError;
 use garcon_js::{is_safe_integer, trim};
 use http::{Method, StatusCode};
 use serde::Serialize;

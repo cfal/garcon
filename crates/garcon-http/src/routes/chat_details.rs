@@ -1,7 +1,6 @@
 use std::rc::Rc;
 
 use async_trait::async_trait;
-use garcon_base::domain_error::DomainError;
 use garcon_chats::{
     carryover::segments::{archived_logical_count, carry_over_revision},
     metadata_store::{ChatMetadata, MetadataIndex},
@@ -16,7 +15,9 @@ use garcon_contract::{
     chat_id::ChatId,
     error_codes::ErrorCode,
 };
-use garcon_interface::{resources::ExecutorResult, transcript::AgentTranscriptSourceLocation};
+use garcon_interface::{
+    domain_error::DomainError, resources::ExecutorResult, transcript::AgentTranscriptSourceLocation,
+};
 use http::{Method, StatusCode};
 use url::Url;
 

@@ -12,7 +12,6 @@ use garcon_base::executor_connection_url::{
     parse_connection_url, validate_executor_socket_url,
 };
 use garcon_base::{
-    domain_error::DomainError,
     json_file_store::{AtomicJsonWriter, JsonFileStore, ReadJsonStateError},
     keyed_lock::KeyedLock,
     private_file::assert_private_file,
@@ -25,6 +24,7 @@ use garcon_contract::{
         parse_update_executor_request,
     },
 };
+use garcon_interface::domain_error::DomainError;
 use garcon_js::{trim, utf16};
 use serde::{Serialize, Serializer, ser::SerializeStruct};
 use serde_json::Value;
@@ -572,7 +572,7 @@ fn describe_open_error(path: &Path, error: ReadJsonStateError) -> StoreError {
 mod tests {
     use std::cell::Cell;
 
-    use garcon_base::domain_error::as_domain_error;
+    use garcon_interface::domain_error::as_domain_error;
     use serde_json::json;
     use tokio::{sync::Notify, task::LocalSet};
 

@@ -1,10 +1,12 @@
 use std::error::Error;
 
-use garcon_base::domain_error::DomainError;
 use garcon_contract::error_codes::ErrorCode;
 use garcon_contract::git::GitMethod;
 use garcon_contract::git_error::{GitServiceError, GitServiceErrorCode};
-use garcon_interface::errors::{AgentCallError, AgentDeliveryOutcome};
+use garcon_interface::{
+    domain_error::DomainError,
+    errors::{AgentCallError, AgentDeliveryOutcome},
+};
 use serde_json::Value;
 
 use crate::cli_protocol::{cli_policy, parse_controller_cli_request};
