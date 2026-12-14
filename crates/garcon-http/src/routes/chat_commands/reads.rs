@@ -24,7 +24,7 @@ use url::Url;
 use crate::{
     compose_routes::RouteMap,
     http_route_types::{Route, RouteResult},
-    json_route::{json_response, read_json_body},
+    json_route::json_response,
     route_error::RouteError,
     routes::executor_target::{capture_executor, query_value},
 };
@@ -80,11 +80,11 @@ fn native_session_lookup_route(
 ) -> Route {
     let supports_agent = Rc::new(supports_agent);
     let lookup = Rc::new(lookup);
-    Route::new(Default::default(), move |request, _, _| {
+    Route::shared(Default::default(), move |mut request, _| {
         let supports_agent = supports_agent.clone();
         let lookup = lookup.clone();
         async move {
-            let body = read_json_body(request).await?;
+            let body = request.read_json_body().await?;
             let input = match parse_native_session_lookup_request(&body) {
                 Ok(input) => input,
                 Err(error) => {
