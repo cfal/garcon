@@ -409,30 +409,89 @@ async fn stops_a_command_blocked_on_ordinary_stdin() {
     });
 }
 
+fn process_exists(pid: i32) -> bool {
+    // SAFETY: signal zero probes for the worker without touching it, and the
+    // pid is the one the command wrote.
+    unsafe { libc::kill(pid, 0) == 0 }
+}
+
+fn wait_for_shell_reap(pid: i32) -> bool {
+    let started = std::time::Instant::now();
+    while process_exists(pid) {
+        if started.elapsed() >= Duration::from_secs(10) {
+            return false;
+        }
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    true
+}
+
 #[tokio::test]
 async fn stops_a_blocked_command_with_a_term_it_can_handle_before_escalating() {
     each_family!(
         &[ShellFamily::Sh, ShellFamily::Bash, ShellFamily::Zsh],
         |family, executable, root| async {
             let cancellation = CancellationToken::new();
-            let source = "trap 'echo seen > term-seen; exit 0' TERM\ncat";
-            let command = run(family, &executable, &root, source, &cancellation);
+            let source =
+                "trap 'echo seen > term-seen; exit 0' TERM\necho $$ > shell.pid\ncat shell.pid -";
+            let (ready, waiting) = tokio::sync::oneshot::channel();
+            let mut ready = Some(ready);
+            let mut stdout = String::new();
+            let mut output = |channel, text: String| {
+                if channel == CommandOutputChannel::Stdout {
+                    stdout.push_str(&text);
+                    if let Some((line, _)) = stdout.split_once('\n')
+                        && let Some(sender) = ready.take()
+                    {
+                        sender.send(line.parse::<i32>().unwrap()).unwrap();
+                    }
+                }
+                Ok(())
+            };
+            let command = capture(
+                family,
+                &executable,
+                &root,
+                source,
+                &cancellation,
+                &mut output,
+            );
             tokio::pin!(command);
-            assert!(
-                timeout(Duration::from_secs(1), command.as_mut())
-                    .await
-                    .is_err(),
-                "{family:?}"
-            );
+            let pid = tokio::select! {
+                result = &mut command => {
+                    let result = result.unwrap();
+                    panic!("{family:?} exited before cat was ready: exit={:?} signal={:?} escalation=not requested", result.exit_code, result.signal);
+                }
+                ready = timeout(Duration::from_secs(10), waiting) => ready.expect("cat did not report the shell pid").unwrap(),
+            };
+            assert!(pid > 0);
+            tokio::time::pause();
+            let reap = tokio::task::spawn_blocking(move || wait_for_shell_reap(pid));
+            let start = tokio::time::Instant::now();
             cancellation.cancel();
-            assert!(command.await.unwrap().result.interrupted, "{family:?}");
-            assert_eq!(
-                fs::read_to_string(root.join("term-seen"))
-                    .await
-                    .unwrap_or_default(),
-                "seen\n",
-                "{family:?} stopped without a graceful TERM"
+            let (result, reaped) = tokio::join!(command, reap);
+            let elapsed = start.elapsed();
+            tokio::time::resume();
+            let result = result.unwrap();
+            let grace = Duration::from_millis(500);
+            let outcome = format!(
+                "{family:?} exit={:?} signal={:?} group KILL sent (inferred)={} shell killed={} elapsed={elapsed:?}",
+                result.exit_code,
+                result.signal,
+                result.interrupted && elapsed >= grace,
+                result.signal.as_deref() == Some("SIGKILL"),
             );
+            let marker = fs::read_to_string(root.join("term-seen"))
+                .await
+                .unwrap_or_else(|error| panic!("{outcome}: cannot read term-seen: {error}"));
+            assert_eq!(
+                marker, "seen\n",
+                "{outcome} stopped without a graceful TERM"
+            );
+            assert!(result.interrupted, "{outcome}");
+            assert_eq!(result.exit_code, Some(0), "{outcome}");
+            assert!(reaped.unwrap(), "{outcome}");
+            assert!(elapsed >= grace, "{outcome}");
         }
     );
 }
@@ -797,9 +856,7 @@ async fn disables_profile_job_control_so_stop_reaches_foreground_children() {
             fs::remove_file(&file).await.unwrap();
             let _ = fs::remove_file(&worker).await;
             assert!(result.result.interrupted);
-            // SAFETY: signal zero probes for the worker without touching it, and the
-            // pid is the one the command wrote.
-            assert_ne!(unsafe { libc::kill(pid, 0) }, 0, "the worker survived Stop");
+            assert!(!process_exists(pid), "the worker survived Stop");
         }
     );
 }
