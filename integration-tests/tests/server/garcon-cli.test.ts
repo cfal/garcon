@@ -3,6 +3,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { parseChatListResponse } from '../../../contract/chat-list.js';
 import { effectiveExecutorId } from '../../../contract/executors.js';
 import type { PreamblesSnapshot } from '../../../contract/preambles.js';
 import type { RemoteSettingsSnapshot } from '../../../contract/settings.js';
@@ -1214,10 +1215,32 @@ describe('garcon-cli', () => {
     }, { namedWorkspace: WORKSPACE });
   }, 20_000);
 
-  test('status rejects empty identity and routing fields projected from stored chats', async () => {
+  for (const field of ['apiProviderId', 'modelEndpointId'] as const) {
+    test(`status treats a stored blank ${field} as absent`, async () => {
+      await withCliFixture(`garcon-cli-status-blank-${field}`, async (fixture) => {
+        const agent = fixture.directAgents.openAi;
+        const chatId = fixture.newChatId();
+        await restartWithSeededChats(fixture, {
+          [chatId]: { agentId: agent.agentId, model: agent.provider.model, [field]: '' },
+        });
+        const status = await runCli(controlArguments(fixture, ['status', chatId, '--messages', '0']));
+        expect(status.exitCode).toBe(0);
+        expect(status.stderr).toBe('');
+        expect(status.stdout).toContain(`model: ${agent.provider.model}`);
+        expect(status.stdout).not.toMatch(/^(provider|endpoint):/m);
+        const list = parseChatListResponse(await fixture.client.listChats());
+        const snapshot = await fixture.client.getChatSnapshot(chatId, 0);
+        const native = { id: chatId, apiProviderId: null, modelEndpointId: null };
+        expect(list.sessions.find(chat => chat.id === chatId)).toMatchObject(native);
+        expect(snapshot.chat).toMatchObject(native);
+      });
+    }, 30_000);
+  }
+
+  test('status rejects empty identity fields projected from stored chats', async () => {
     await withCliFixture('garcon-cli-status-empty-fields', async (fixture) => {
       const agent = fixture.directAgents.openAi;
-      const fields = ['agentId', 'projectPath', 'apiProviderId', 'modelEndpointId'] as const;
+      const fields = ['agentId', 'projectPath'] as const;
       const cases = fields.map(field => ({ field, chatId: fixture.newChatId() }));
       const valid = fixture.newChatId();
       const entry = { agentId: agent.agentId, model: agent.provider.model };

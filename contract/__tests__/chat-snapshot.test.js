@@ -75,6 +75,13 @@ function snapshot(overrides = {}) {
 }
 
 describe('chat snapshot contract', () => {
+  test('accepts null routing ids after loading blank overrides in a chat snapshot', () => {
+    expect(parseChatSnapshotResponse(snapshot()).chat).toMatchObject({
+      apiProviderId: null,
+      modelEndpointId: null,
+    });
+  });
+
   test('validates the nullable chat activity status', () => {
     for (const activityStatus of [null, 'working', 'complete', 'error', 'pending-user-action']) {
       const value = snapshot();

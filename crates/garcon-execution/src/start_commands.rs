@@ -28,6 +28,7 @@ use garcon_contract::{
     executors::{ExecutorId, effective_executor_id, parse_executor_id},
     preambles::{ChatPreambleSelection, PreambleId},
     scheduled_prompts::normalize_scheduled_chat_title,
+    trimmed_string::NonEmptyTrimmedString,
     user_message_presentation::UserMessagePresentation,
     ws_requests::AgentCommandImage,
 };
@@ -461,13 +462,7 @@ impl StartCommands {
         );
         entry.entry.executor_id = OptionalNullable::some(start.executor_id.clone());
         entry.entry.tags = input.tags.clone();
-        entry.entry.api_provider_id = input.routing.api_provider_id.as_deref().map(str::to_owned);
-        entry.entry.model_endpoint_id = input
-            .routing
-            .model_endpoint_id
-            .as_deref()
-            .map(str::to_owned);
-        entry.entry.model_protocol = input.routing.model_protocol.as_option().copied();
+        apply_start_routing(&mut entry, &input.routing);
         entry.entry.permission_mode = input.permission_mode;
         entry.entry.thinking_mode = input.thinking_mode;
         entry
@@ -907,6 +902,18 @@ async fn assert_snapshot_target_empty(
         .into());
     }
     Ok(())
+}
+
+fn apply_start_routing(entry: &mut NewChatRegistryEntry, routing: &CommandRoutingOverrides) {
+    entry.entry.api_provider_id = routing
+        .api_provider_id
+        .as_deref()
+        .and_then(NonEmptyTrimmedString::new);
+    entry.entry.model_endpoint_id = routing
+        .model_endpoint_id
+        .as_deref()
+        .and_then(NonEmptyTrimmedString::new);
+    entry.entry.model_protocol = routing.model_protocol.as_option().copied();
 }
 
 fn requested_start_title(input: &ChatStartInput) -> Result<Option<String>, CommandValidationError> {
