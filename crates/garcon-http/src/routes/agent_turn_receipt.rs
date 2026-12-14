@@ -26,12 +26,12 @@ use crate::{
 };
 
 pub fn create_agent_turn_receipt_routes(ledger: Rc<CommandLedger>) -> RouteMap<Route> {
-    let get = Route::new(Default::default(), move |_, url, context| {
+    let get = Route::shared(Default::default(), move |request, context| {
         let ledger = ledger.clone();
         async move {
             let mut chat_id = None;
             let mut turn_id = None;
-            for (key, value) in url.query_pairs() {
+            for (key, value) in request.query_pairs() {
                 match key.as_ref() {
                     "chatId" if chat_id.is_none() => chat_id = Some(value),
                     "turnId" if turn_id.is_none() => turn_id = Some(value),
@@ -232,6 +232,41 @@ mod tests {
             status,
             garcon_js::json::from_slice(body.as_bytes()).unwrap(),
         )
+    }
+
+    async fn exchange_forwarded(
+        routes: &RouteMap<Route>,
+        chat: &str,
+        turn: &str,
+        principal: Option<ServerPrincipal>,
+    ) -> (StatusCode, String) {
+        use crate::{
+            http_route::invoke_shared_route,
+            http_route_types::{ForwardedDispatch, HttpRouteContext},
+            route_request::ForwardedCall,
+        };
+        let url = url::Url::parse(&format!(
+            "http://localhost{PATH}?chatId={chat}&turnId={turn}"
+        ))
+        .unwrap();
+        let call = ForwardedCall {
+            path: PATH.into(),
+            query: url
+                .query_pairs()
+                .map(|(key, value)| [key.into_owned(), value.into_owned()])
+                .collect(),
+            body: Opaque::from_value(Value::Null),
+            signal: Default::default(),
+        };
+        let ForwardedDispatch::Shared(reply) = routes[PATH][&Method::GET].handle_forwarded(
+            call,
+            HttpRouteContext::new(principal, ([127, 0, 0, 1], 0).into()),
+        ) else {
+            panic!("the turn receipt route must be a shared route");
+        };
+        let reply = invoke_shared_route(reply).await.unwrap();
+        let body = reply.body().as_deref().expect("expected a JSON receipt");
+        (reply.status(), String::from_utf8(body.to_vec()).unwrap())
     }
 
     #[tokio::test]
@@ -448,5 +483,48 @@ mod tests {
         let previous = full[..full.len() - tail.len()].chars().next_back().unwrap();
         output.text.insert(TRUNCATED.len(), previous);
         assert!(!fits(&receipt).unwrap());
+    }
+
+    #[tokio::test]
+    async fn forwarded_receipts_answer_like_http_receipts() {
+        let ledger = fixture(Default::default());
+        let routes = create_agent_turn_receipt_routes(ledger.clone());
+        let key = accept(&ledger, "chat", "turn", "request").await;
+        ledger
+            .settle_terminal(&key, CommandTerminalStatus::Finished, [])
+            .await
+            .unwrap();
+        ledger
+            .set_turn_result(
+                "chat",
+                "turn",
+                Some(&AgentFinalResponse::Text {
+                    text: "done".into(),
+                }),
+            )
+            .await
+            .unwrap();
+        let executor = ServerPrincipal::Executor {
+            key: "synthetic-origin".into(),
+            executor_id: "11111111-1111-4111-8111-111111111111".into(),
+        };
+        for principal in [None, Some(executor)] {
+            for (chat, turn, status) in [
+                ("chat", "turn", StatusCode::OK),
+                ("%20chat%20", "turn", StatusCode::OK),
+                ("chat&chatId=other", "turn", StatusCode::OK),
+                ("chat", "turn&turnId=other", StatusCode::OK),
+                ("chat", "missing", StatusCode::NOT_FOUND),
+                ("", "turn", StatusCode::BAD_REQUEST),
+            ] {
+                let (actual, _, body) = exchange(&routes, chat, turn, principal.clone()).await;
+                assert_eq!(actual, status, "{chat} {turn} {body}");
+                assert_eq!(
+                    exchange_forwarded(&routes, chat, turn, principal.clone()).await,
+                    (actual, body),
+                    "{chat} {turn}"
+                );
+            }
+        }
     }
 }
