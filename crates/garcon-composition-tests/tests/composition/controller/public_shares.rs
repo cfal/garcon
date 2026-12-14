@@ -71,12 +71,13 @@ async fn live(
         config.http_compression_enabled = false;
         config.trust_proxy_enabled = trust_proxy;
         config.public_url = Some("https://example.invalid/".into());
-        config.web_build_dir = root.path().join("web").to_str().unwrap().into();
-        fs::create_dir(&config.web_build_dir).await.unwrap();
-        fs::write(Path::new(&config.web_build_dir).join("index.html"), format!(
+        let build = root.path().join("web");
+        fs::create_dir(&build).await.unwrap();
+        fs::write(build.join("index.html"), format!(
             "<html><head><base href=\"{RUNTIME_BASE_PATH_TOKEN}/\"><title>Old</title><meta name=\"apple-mobile-web-app-title\" content=\"Old\" /></head><body></body></html>"
         )).await.unwrap();
 
+        config.web_build = garcon_controller::config::WebBuildSource::Directory(build);
         let workspace = Path::new(&config.workspace_dir);
         fs::create_dir_all(workspace).await.unwrap();
         open_workspace(workspace).await.unwrap();

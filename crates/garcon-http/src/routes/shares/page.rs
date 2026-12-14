@@ -1,4 +1,4 @@
-use std::{borrow::Cow, path::PathBuf, rc::Rc};
+use std::{borrow::Cow, rc::Rc};
 
 use garcon_base::http_body::fetch_header_value;
 use garcon_chats::shares::page::SharePage;
@@ -30,7 +30,7 @@ pub(crate) const SHARED_TEXT_PATH: &str = "/shared/llm/:token";
 
 #[derive(Clone)]
 pub struct SharedPageOptions {
-    pub web_build_dir: PathBuf,
+    pub web_build: crate::WebBuild,
     pub public_url: Option<String>,
 }
 
@@ -112,7 +112,7 @@ async fn page_or_transcript(
     method: &Method,
     accept: Option<&str>,
 ) -> FileRouteResult {
-    let shell = read_text(&options.web_build_dir, "/index.html")
+    let shell = read_text(&options.web_build, "/index.html")
         .await
         .map(|template| render_runtime_shell(&template, &deps.base_path))
         .transpose()?;

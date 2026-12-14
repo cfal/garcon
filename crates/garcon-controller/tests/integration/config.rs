@@ -6,7 +6,8 @@ use std::process::Command;
 
 use garcon_cases::{CaseError, replay, round_tripped};
 use garcon_controller::config::{
-    ConfigEnvironment, ConfigError, ServerConfig, is_help_requested, parse_server_config,
+    ConfigEnvironment, ConfigError, ServerConfig, WebBuildSource, is_help_requested,
+    parse_server_config,
 };
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
@@ -57,7 +58,25 @@ fn recorded_error(error: ConfigError) -> CaseError {
     }
 }
 
+#[test]
+fn archive_override_resolves_from_cwd_and_conflicts_with_directory() {
+    let file = ("GARCON_WEB_BUILD_FILE", "assets/garcon-web.tar");
+    let config = configure(&[], &[file, ("GARCON_WEB_BUILD_DIR", "")]).unwrap();
+    assert_eq!(
+        config.web_build,
+        WebBuildSource::Archive(std::env::current_dir().unwrap().join(file.1))
+    );
+    let error = configure(&[], &[file, ("GARCON_WEB_BUILD_DIR", "assets")]).unwrap_err();
+    assert!(
+        matches!(error, ConfigError::Invalid(message) if message.contains("GARCON_WEB_BUILD_FILE") && message.contains("GARCON_WEB_BUILD_DIR"))
+    );
+}
+
 fn recorded_config(config: &ServerConfig) -> Value {
+    let (key, path) = match &config.web_build {
+        WebBuildSource::Archive(path) => ("webBuildFile", path),
+        WebBuildSource::Directory(path) => ("webBuildDir", path),
+    };
     json!({
         "configDir": config.config_dir.to_string_lossy(),
         "workspaceDir": config.workspace_dir.to_string_lossy(),
@@ -81,7 +100,7 @@ fn recorded_config(config: &ServerConfig) -> Value {
         "authDisabled": config.auth_disabled,
         "trustProxyEnabled": config.trust_proxy_enabled,
         "httpCompressionEnabled": config.http_compression_enabled,
-        "webBuildDir": config.web_build_dir.to_string_lossy(),
+        (key): path.to_string_lossy(),
     })
 }
 

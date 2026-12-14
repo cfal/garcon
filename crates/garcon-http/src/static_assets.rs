@@ -1,5 +1,4 @@
 use std::path::{Path, PathBuf};
-use std::rc::Rc;
 
 use bytes::Bytes;
 use garcon_js::path::native;
@@ -8,8 +7,8 @@ use hyper::header::{
 };
 use hyper::{Response, StatusCode};
 
+use crate::WebBuild;
 use crate::app_title::{PublicAppTitle, apply_manifest_title, inject_app_title_into_shell};
-use crate::asset_cache::{AssetCache, CachedAsset, FileVersion};
 use crate::compression::BufferedResponse;
 use crate::file_response::FileResponseBody;
 use crate::http_route_types::RouteBody;
@@ -39,7 +38,7 @@ const CONTENT_TYPES: [(&str, &str); 21] = [
 ];
 
 const SERVICE_WORKER: &str = "/service-worker.js";
-const RUNTIME_BASE_PATH_TOKEN: &str = "__GARCON_RUNTIME_BASE_PATH__";
+pub(crate) const RUNTIME_BASE_PATH_TOKEN: &str = "__GARCON_RUNTIME_BASE_PATH__";
 
 fn content_type_for(pathname: &str) -> Option<&'static str> {
     let file_name = pathname.rsplit('/').next()?;
@@ -99,7 +98,10 @@ pub(crate) fn not_found() -> BufferedResponse {
     }
 }
 
-async fn resolve(build_dir: &Path, pathname: &str) -> Option<(PathBuf, std::fs::Metadata)> {
+pub(crate) async fn resolve(
+    build_dir: &Path,
+    pathname: &str,
+) -> Option<(PathBuf, std::fs::Metadata)> {
     let build_dir = build_dir.to_path_buf();
     let pathname = pathname.strip_prefix('/').unwrap_or(pathname).to_owned();
     tokio::task::spawn_blocking(move || {
@@ -142,14 +144,12 @@ fn file_headers(pathname: &str, content_type: &'static str, length: u64) -> Head
     headers
 }
 
-pub(crate) async fn read_path(build_dir: &Path, pathname: &str) -> Option<(PathBuf, Bytes)> {
-    let (path, _) = resolve(build_dir, pathname).await?;
-    let contents = tokio::fs::read(&path).await.ok()?;
-    Some((path, Bytes::from(contents)))
-}
-
-pub(crate) async fn read_text(build_dir: &Path, pathname: &str) -> Option<String> {
-    let (_, bytes) = read_path(build_dir, pathname).await?;
+pub(crate) async fn read_text(build: &WebBuild, pathname: &str) -> Option<String> {
+    let asset = build.lookup(pathname).await?;
+    let bytes = match asset.span {
+        Some(span) => span.read(0, span.length).await.ok()?,
+        None => Bytes::from(tokio::fs::read(asset.cached.version.path).await.ok()?),
+    };
     let text = String::from_utf8_lossy(&bytes);
     Some(match text.strip_prefix('\u{feff}') {
         Some(without_bom) => without_bom.to_owned(),
@@ -162,11 +162,11 @@ pub(crate) async fn read_text(build_dir: &Path, pathname: &str) -> Option<String
 pub(crate) struct UnmountableShell;
 
 pub(crate) async fn serve_shell(
-    build_dir: &Path,
+    build: &WebBuild,
     base_path: &str,
     app_title: &PublicAppTitle,
 ) -> Result<BufferedResponse, UnmountableShell> {
-    let Some(template) = read_text(build_dir, "/index.html").await else {
+    let Some(template) = read_text(build, "/index.html").await else {
         return Ok(not_found());
     };
     if !template.contains(RUNTIME_BASE_PATH_TOKEN) {
@@ -182,10 +182,10 @@ pub(crate) async fn serve_shell(
 }
 
 pub(crate) async fn serve_manifest(
-    build_dir: &Path,
+    build: &WebBuild,
     app_title: &PublicAppTitle,
 ) -> Result<BufferedResponse, serde_json::Error> {
-    let Some(template) = read_text(build_dir, "/site.webmanifest")
+    let Some(template) = read_text(build, "/site.webmanifest")
         .await
         .filter(|text| !text.is_empty())
     else {
@@ -200,9 +200,9 @@ pub(crate) async fn serve_manifest(
 }
 
 pub(crate) async fn serve_path(
-    build_dir: &Path,
+    build: &WebBuild,
     pathname: &str,
-    cache: Option<&Rc<AssetCache>>,
+    buffer: bool,
 ) -> Response<RouteBody> {
     let missing = || {
         let missing = not_found();
@@ -211,32 +211,36 @@ pub(crate) async fn serve_path(
         *response.headers_mut() = missing.headers;
         response
     };
-    let Some((path, metadata)) = resolve(build_dir, pathname).await else {
+    let Some(asset) = build.lookup(pathname).await else {
         return missing();
     };
-    let mut cached = None;
-    if let Some(cache) = cache {
-        let version = FileVersion::of(path.clone(), &metadata);
-        match cache.read_contents(&version).await {
-            Ok(Some(bytes)) => {
-                cached = Some((
-                    bytes,
-                    CachedAsset {
-                        cache: cache.clone(),
-                        version,
-                    },
-                ))
-            }
-            Ok(None) => {}
+    let path = asset.cached.version.path.clone();
+    let cached = if buffer {
+        match asset
+            .cached
+            .cache
+            .read_contents(&asset.cached.version, asset.span.as_ref())
+            .await
+        {
+            Ok(bytes) => bytes,
             Err(_) => return missing(),
         }
-    }
-    let (mut response, length) = if let Some((bytes, asset)) = cached {
-        let length = bytes.len() as u64;
-        (Response::new(RouteBody::Cached(bytes, asset)), length)
     } else {
-        let Ok(file) = FileResponseBody::open(&path).await else {
-            return missing();
+        None
+    };
+    let (mut response, length) = if let Some(bytes) = cached {
+        let length = bytes.len() as u64;
+        (
+            Response::new(RouteBody::Cached(bytes, asset.cached)),
+            length,
+        )
+    } else {
+        let file = match asset.span {
+            Some(span) => FileResponseBody::archive(span),
+            None => match FileResponseBody::open(&path).await {
+                Ok(file) => file,
+                Err(_) => return missing(),
+            },
         };
         let length = file.len();
         (Response::new(RouteBody::File(file)), length)
@@ -391,7 +395,13 @@ mod tests {
         )
         .unwrap();
         assert_eq!(
-            serve_path(&build, "/_app/leak.json", None).await.status(),
+            serve_path(
+                &WebBuild::directory(build.to_path_buf()),
+                "/_app/leak.json",
+                false
+            )
+            .await
+            .status(),
             StatusCode::NOT_FOUND
         );
     }
@@ -405,7 +415,12 @@ mod tests {
         std::fs::write(assets.join("no-extension"), "payload").unwrap();
         std::fs::write(assets.join("app.js"), "app()").unwrap();
         std::fs::write(assets.join("unicode-\u{fc}.txt"), "payload").unwrap();
-        let response = serve_path(root.path(), "/_app/immutable/no-extension", None).await;
+        let response = serve_path(
+            &WebBuild::directory(root.path().to_path_buf()),
+            "/_app/immutable/no-extension",
+            false,
+        )
+        .await;
         assert_eq!(response.status(), StatusCode::OK);
         assert_eq!(
             response.headers()[CONTENT_DISPOSITION],
@@ -427,7 +442,12 @@ mod tests {
                 .to_bytes(),
             "payload"
         );
-        let response = serve_path(root.path(), "/_app//immutable/app.js/", None).await;
+        let response = serve_path(
+            &WebBuild::directory(root.path().to_path_buf()),
+            "/_app//immutable/app.js/",
+            false,
+        )
+        .await;
         assert_eq!(response.status(), StatusCode::OK);
         assert_eq!(
             response.headers()[CONTENT_TYPE],
@@ -440,7 +460,9 @@ mod tests {
             "//_app/immutable/app.js",
         ] {
             assert_eq!(
-                serve_path(root.path(), path, None).await.status(),
+                serve_path(&WebBuild::directory(root.path().to_path_buf()), path, false)
+                    .await
+                    .status(),
                 StatusCode::NOT_FOUND
             );
         }
@@ -455,11 +477,11 @@ mod tests {
         let path = root.path().join("service-worker.js");
         let input = vec![b'x'; 2048];
         tokio::fs::write(&path, &input).await.unwrap();
-        let cache = Rc::new(AssetCache::new(1 << 20));
+        let build = WebBuild::directory(root.path().into());
         let mut request = HeaderMap::new();
         request.insert(ACCEPT_ENCODING, HeaderValue::from_static("gzip"));
         let get = || async {
-            let reply = serve_path(root.path(), name, Some(&cache)).await;
+            let reply = serve_path(&build, name, true).await;
             let (parts, RouteBody::Cached(contents, asset)) = reply.into_parts() else {
                 panic!("cacheable asset must be buffered");
             };
@@ -497,11 +519,9 @@ mod tests {
             crate::compression::Encoding::Gzip.decode(&latest).unwrap(),
             replacement
         );
-        let small = Rc::new(AssetCache::new(input.len() - 1));
+        let small = WebBuild::directory_with_budget(root.path().into(), input.len() - 1);
         assert!(matches!(
-            serve_path(root.path(), name, Some(&small))
-                .await
-                .into_body(),
+            serve_path(&small, name, true).await.into_body(),
             RouteBody::File(_)
         ));
     }
@@ -514,17 +534,18 @@ mod tests {
             version: 4,
         };
         let build = root.path();
+        let web = WebBuild::directory(build.into());
         assert_eq!(
-            serve_shell(build, "/tools", &title).await.unwrap().status,
+            serve_shell(&web, "/tools", &title).await.unwrap().status,
             StatusCode::NOT_FOUND
         );
         assert_eq!(
-            serve_manifest(build, &title).await.unwrap().status,
+            serve_manifest(&web, &title).await.unwrap().status,
             StatusCode::NOT_FOUND
         );
         std::fs::write(build.join("index.html"), "<head><title>Old</title></head>").unwrap();
         assert_eq!(
-            serve_shell(build, "/tools", &title)
+            serve_shell(&web, "/tools", &title)
                 .await
                 .err()
                 .unwrap()
@@ -535,7 +556,7 @@ mod tests {
             build.join("index.html"),
             r#"<head><title>Old</title><link href="__GARCON_RUNTIME_BASE_PATH__/site.webmanifest" /></head>"#,
         ).unwrap();
-        let shell = serve_shell(build, "/tools", &title).await.unwrap();
+        let shell = serve_shell(&web, "/tools", &title).await.unwrap();
         let html = std::str::from_utf8(&shell.body).unwrap();
         assert!(html.contains(r#"href="/tools/site.webmanifest""#));
         assert!(html.contains("<title>Notes &amp; Review</title>"));
@@ -547,7 +568,7 @@ mod tests {
             r#"{"name":"Old","start_url":"."}"#,
         )
         .unwrap();
-        let manifest = serve_manifest(build, &title).await.unwrap();
+        let manifest = serve_manifest(&web, &title).await.unwrap();
         assert_eq!(
             manifest.headers[CONTENT_TYPE],
             "application/manifest+json; charset=utf-8"
@@ -566,9 +587,12 @@ mod tests {
     async fn returns_not_found_for_an_empty_manifest() {
         let build = tempfile::tempdir().unwrap();
         std::fs::write(build.path().join("site.webmanifest"), "").unwrap();
-        let response = serve_manifest(build.path(), &PublicAppTitle::default())
-            .await
-            .unwrap();
+        let response = serve_manifest(
+            &WebBuild::directory(build.path().into()),
+            &PublicAppTitle::default(),
+        )
+        .await
+        .unwrap();
         assert_eq!(response.status, StatusCode::NOT_FOUND);
         assert_eq!(response.body, not_found().body);
     }
@@ -578,7 +602,12 @@ mod tests {
     async fn omits_content_disposition_when_the_filename_contains_a_quote() {
         let build = tempfile::tempdir().unwrap();
         std::fs::write(build.path().join("quoted\"filename.bin"), "fixture").unwrap();
-        let response = serve_path(build.path(), "/quoted\"filename.bin", None).await;
+        let response = serve_path(
+            &WebBuild::directory(build.path().to_path_buf()),
+            "/quoted\"filename.bin",
+            false,
+        )
+        .await;
         assert_eq!(response.status(), StatusCode::OK);
         assert_eq!(response.headers()[CONTENT_TYPE], "application/octet-stream");
         assert!(!response.headers().contains_key(CONTENT_DISPOSITION));

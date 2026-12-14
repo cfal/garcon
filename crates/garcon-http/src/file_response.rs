@@ -2,6 +2,7 @@ use std::{
     convert::Infallible,
     io::{self, Write},
     path::Path,
+    sync::Arc,
 };
 
 use bytes::Bytes;
@@ -27,8 +28,49 @@ pub fn buffered_body(bytes: Bytes) -> HttpResponseBody {
         .boxed_unsync()
 }
 
+#[derive(Clone)]
+pub(crate) struct ArchiveSpan {
+    pub file: Arc<std::fs::File>,
+    pub offset: u64,
+    pub length: u64,
+}
+
+impl ArchiveSpan {
+    pub(crate) async fn read(&self, start: u64, length: u64) -> io::Result<Bytes> {
+        let file = self.file.clone();
+        let offset = self.offset + start;
+        tokio::task::spawn_blocking(move || {
+            let mut bytes = vec![0; usize::try_from(length).map_err(io::Error::other)?];
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::FileExt;
+                file.read_exact_at(&mut bytes, offset)?;
+            }
+            #[cfg(windows)]
+            {
+                use std::os::windows::fs::FileExt;
+                let mut filled = 0;
+                while filled < bytes.len() {
+                    let count = file.seek_read(&mut bytes[filled..], offset + filled as u64)?;
+                    if count == 0 {
+                        return Err(io::ErrorKind::UnexpectedEof.into());
+                    }
+                    filled += count;
+                }
+            }
+            Ok(Bytes::from(bytes))
+        })
+        .await?
+    }
+}
+
+enum Source {
+    Disk(File),
+    Archive(ArchiveSpan),
+}
+
 pub struct FileResponseBody {
-    file: File,
+    source: Source,
     length: u64,
 }
 
@@ -44,9 +86,16 @@ impl FileResponseBody {
         }
         file.set_max_buf_size(FILE_CHUNK_BYTES);
         Ok(Self {
-            file,
+            source: Source::Disk(file),
             length: metadata.len(),
         })
+    }
+
+    pub(crate) fn archive(span: ArchiveSpan) -> Self {
+        Self {
+            length: span.length,
+            source: Source::Archive(span),
+        }
     }
 
     pub fn len(&self) -> u64 {
@@ -58,15 +107,36 @@ impl FileResponseBody {
     }
 
     pub(crate) async fn into_body(
-        mut self,
+        self,
         start: u64,
         length: u64,
         encoding: Option<Encoding>,
     ) -> io::Result<HttpResponseBody> {
-        if start != 0 {
-            self.file.seek(SeekFrom::Start(start)).await?;
-        }
-        let reader = self.file.take(length);
+        let reader: std::pin::Pin<Box<dyn AsyncRead + Send>> = match self.source {
+            Source::Disk(mut file) => {
+                if start != 0 {
+                    file.seek(SeekFrom::Start(start)).await?;
+                }
+                Box::pin(file.take(length))
+            }
+            Source::Archive(span) => {
+                if start > span.length || length > span.length - start {
+                    return Err(io::ErrorKind::InvalidInput.into());
+                }
+                let chunks = stream::try_unfold(
+                    (span, start, length),
+                    |(span, start, remaining)| async move {
+                        if remaining == 0 {
+                            return Ok::<_, io::Error>(None);
+                        }
+                        let count = remaining.min(FILE_CHUNK_BYTES as u64);
+                        let bytes = span.read(start, count).await?;
+                        Ok(Some((bytes, (span, start + count, remaining - count))))
+                    },
+                );
+                Box::pin(tokio_util::io::StreamReader::new(chunks))
+            }
+        };
         Ok(match encoding {
             Some(encoding) => compressed_body(reader, encoding),
             None => stream_body(reader),
@@ -195,7 +265,10 @@ mod tests {
         let path = dir.path().join("span.txt");
         tokio::fs::write(&path, b"0123456789").await.unwrap();
         let file = FileResponseBody::open(&path).await.unwrap();
-        let mut shared_cursor = file.file.try_clone().await.unwrap();
+        let Source::Disk(handle) = &file.source else {
+            panic!("expected a disk file");
+        };
+        let mut shared_cursor = handle.try_clone().await.unwrap();
         let mut body = file.into_body(4, 3, None).await.unwrap();
         assert_eq!(
             shared_cursor.stream_position().await.unwrap(),

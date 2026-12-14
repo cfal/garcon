@@ -1236,7 +1236,7 @@ async fn edge_routes(web_build_dir: PathBuf, config: &Path) -> compose_routes::R
     let auth = routes::auth::AuthRoutes::new(service, false, false).unwrap();
     routes::create_edge_routes(
         routes::r#static::StaticRoutes {
-            web_build_dir,
+            web_build: garcon_http::WebBuild::directory(web_build_dir),
             base_path: "/tools".into(),
             app_title: Rc::new(app_title::PublicAppTitle::default),
         },

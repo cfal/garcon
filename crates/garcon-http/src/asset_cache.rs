@@ -146,12 +146,21 @@ impl AssetCache {
         );
     }
 
-    pub(crate) async fn read_contents(&self, version: &FileVersion) -> io::Result<Option<Bytes>> {
+    pub(crate) async fn read_contents(
+        &self,
+        version: &FileVersion,
+        span: Option<&crate::file_response::ArchiveSpan>,
+    ) -> io::Result<Option<Bytes>> {
         if version.len > self.budget as u64 {
             return Ok(None);
         }
         if let Some(contents) = self.contents(version) {
             return Ok(Some(contents));
+        }
+        if let Some(span) = span {
+            let bytes = span.read(0, span.length).await?;
+            self.store_contents(version, &bytes);
+            return Ok(Some(bytes));
         }
         let path = version.path.clone();
         let limit = version.len.saturating_add(1);

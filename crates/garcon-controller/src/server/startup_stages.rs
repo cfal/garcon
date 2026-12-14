@@ -12,6 +12,7 @@ use crate::chat_surface::StartedChatSurface;
 use crate::workspace_features::WorkspaceFeatures;
 
 pub(super) struct StartupContext<'a> {
+    pub web_build: garcon_http::WebBuild,
     pub config: &'a ServerConfig,
     pub lease: &'a Rc<ControllerLease>,
     pub clock: &'a Rc<dyn Clock>,
@@ -152,6 +153,7 @@ pub(super) async fn start_chats<'r>(
         activities,
         shutting_down,
         instance_id,
+        ..
     } = *startup;
     let ChatSlots {
         chats,
@@ -177,7 +179,7 @@ pub(super) async fn start_chats<'r>(
             base_path: config.base_path.clone(),
             trust_proxy: config.trust_proxy_enabled,
             shared_page: garcon_http::routes::shares::SharedPageOptions {
-                web_build_dir: config.web_build_dir.clone(),
+                web_build: startup.web_build.clone(),
                 public_url: config.public_url.clone(),
             },
             instance_id: instance_id.to_owned(),
@@ -440,7 +442,7 @@ pub(super) fn build_routes(
     let title_settings = settings.clone();
     let edge = create_edge_routes(
         StaticRoutes {
-            web_build_dir: config.web_build_dir.clone(),
+            web_build: startup.web_build.clone(),
             base_path: config.base_path.clone(),
             app_title: Rc::new(move || {
                 let current = title_settings.snapshot();

@@ -166,7 +166,7 @@ impl Fixture {
         routes.extend(create_shared_page_routes(
             &deps,
             SharedPageOptions {
-                web_build_dir: root.path().into(),
+                web_build: crate::WebBuild::directory(root.path().into()),
                 public_url: None,
             },
         ));

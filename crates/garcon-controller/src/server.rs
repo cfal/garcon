@@ -92,7 +92,7 @@ use self::startup_stages::{
     start_local_executor,
 };
 use super::chat_surface::{ChatSurfaceOptions, start_chat_surface};
-use super::config::{ServerConfig, help_text};
+use super::config::{ServerConfig, WebBuildSource, help_text};
 use super::execution::LocalExecutor;
 use super::provider_configuration::{ProviderConfiguration, ProviderProfiles};
 use super::scheduled_prompts::{ScheduledPromptDeps, ScheduledPrompts};
@@ -451,6 +451,10 @@ async fn bind_controller(
     } = collaborators;
     let instance_id = uuid::Uuid::new_v4().to_string();
     let startup = StartupContext {
+        web_build: match &config.web_build {
+            WebBuildSource::Archive(path) => garcon_http::WebBuild::archive(path.clone()),
+            WebBuildSource::Directory(path) => garcon_http::WebBuild::directory(path.clone()),
+        },
         config,
         lease,
         clock: &clock,
@@ -1961,7 +1965,7 @@ mod tests {
             fs::create_dir(&build).await.unwrap();
             fs::write(build.join("index.html"), r#"<html><head><title>Default</title><link href="__GARCON_RUNTIME_BASE_PATH__/site.webmanifest"></head><body></body></html>"#).await.unwrap();
             fs::write(build.join("site.webmanifest"), r#"{"name":"Default","short_name":"Default"}"#).await.unwrap();
-            config.web_build_dir = build.clone();
+            config.web_build = crate::config::WebBuildSource::Directory(build);
 
             fs::create_dir_all(&config.workspace_dir).await.unwrap();
             open_workspace(Path::new(&config.workspace_dir)).await.unwrap();
