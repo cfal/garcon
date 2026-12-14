@@ -3,18 +3,6 @@ use serde_json::Value;
 
 use crate::{ticket_records::*, ticket_validation::*, tickets::*};
 
-fn version(value: &Value) -> Result<TicketCollectionVersion, TicketValidationError> {
-    Ok(TicketCollectionVersion {
-        store_id: ticket_uuid(&value["storeId"], "storeId")?.into(),
-        collection_revision: ticket_integer(
-            &value["collectionRevision"],
-            "collectionRevision",
-            Some(0.0),
-            None,
-        )? as u64,
-    })
-}
-
 fn items<T>(
     value: &Value,
     parse: impl Fn(&Value) -> Result<T, TicketValidationError>,
@@ -237,82 +225,56 @@ fn parse_link(value: &Value) -> Result<TicketLink, TicketValidationError> {
     })
 }
 
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct TicketDetailHeader {
+    store_id: String,
+    collection_revision: f64,
+    #[serde(rename = "ticket")]
+    _ticket: IgnoredAny,
+    #[serde(rename = "links")]
+    _links: IgnoredAny,
+    #[serde(rename = "comments")]
+    _comments: IgnoredAny,
+}
+
 pub fn parse_ticket_detail(value: &Value) -> Result<TicketDetail, TicketValidationError> {
-    ticket_record(
-        value,
-        &[
-            "storeId",
-            "collectionRevision",
-            "ticket",
-            "links",
-            "comments",
-        ],
-    )?;
-    let ticket_value = &value["ticket"];
-    let Some(raw) = ticket_value.as_object() else {
+    if !value["ticket"].is_object() {
         return ticket_invalid("Invalid ticket detail.");
-    };
-    let omitted = raw.get("description") == Some(&Value::Null);
-    let current = if omitted {
-        let mut raw = raw.clone();
-        raw.insert("description".into(), Value::String(String::new()));
-        parse_ticket(&Value::Object(raw))?
-    } else {
-        parse_ticket(ticket_value)?
-    };
-    let version = version(value)?;
+    }
+    let header: TicketDetailHeader = crate::strict_json::decode(value)
+        .map_err(|error| TicketValidationError::new(error.to_string()))?;
+    let ticket = parse_detail_ticket(&value["ticket"])?;
+    let version = page_version(header.store_id, header.collection_revision)?;
     let comments = parse_ticket_comments_page(&value["comments"])?;
     let links = items(&value["links"], parse_link, TICKET_LIMITS.links)?;
     if comments.version != version
         || comments
             .items
             .iter()
-            .any(|entry| entry.comment.ticket_id != current.id)
+            .any(|entry| entry.comment.ticket_id != ticket.id)
         || links
             .iter()
-            .any(|link| link.source_id != current.id && link.target_id != current.id)
+            .any(|link| link.source_id != ticket.id && link.target_id != ticket.id)
     {
         return ticket_invalid("Ticket detail projections disagree.");
     }
-    let Ticket {
-        id,
-        number,
-        revision,
-        title,
-        description,
-        project,
-        status,
-        resolution,
-        priority,
-        labels,
-        assignee,
-        parent_id,
-        created_at,
-        updated_at,
-        created_by,
-    } = current;
     Ok(TicketDetail {
         version,
-        ticket: Ticket {
-            id,
-            number,
-            revision,
-            title,
-            description: (!omitted).then_some(description),
-            project,
-            status,
-            resolution,
-            priority,
-            labels,
-            assignee,
-            parent_id,
-            created_at,
-            updated_at,
-            created_by,
-        },
+        ticket,
         links,
         comments,
     })
+}
+
+impl TicketReadQuery {
+    pub fn decode_response(&self, value: &Value) -> Result<TicketDetail, TicketValidationError> {
+        let detail = parse_ticket_detail(value)?;
+        if detail.ticket.id != self.ticket_id {
+            return ticket_invalid("Ticket ID disagrees with the request");
+        }
+        Ok(detail)
+    }
 }
 
 pub fn parse_ticket_project_default(
@@ -422,6 +384,69 @@ mod tests {
             "createdBy": {"kind":"user", "username":"local", "principalMode":"local", "declaredChatId":null},
             "blockedByCount": 0, "commentCount": 1
         })
+    }
+
+    fn detail() -> Value {
+        let mut ticket = summary(1);
+        let fields = ticket.as_object_mut().unwrap();
+        fields.shift_remove("blockedByCount");
+        fields.shift_remove("commentCount");
+        ticket["description"] = Value::Null;
+        let store = "11111111-1111-4111-8111-111111111111";
+        json!({
+            "storeId": store, "collectionRevision": 1.0, "ticket": ticket,
+            "links": [{"sourceId":"G-2", "targetId":"G-1", "kind":"related"}],
+            "comments": {"storeId": store, "collectionRevision": 1, "items": [], "nextBeforeSequence": null}
+        })
+    }
+
+    #[test]
+    fn ticket_detail_requires_a_description_key_but_allows_a_null_projection() {
+        let mut page = detail();
+        assert_eq!(parse_ticket_detail(&page).unwrap().ticket.description, None);
+        assert!(parse_ticket(&page["ticket"]).is_err(), "stored null");
+        for text in ["", "Synthetic description"] {
+            page["ticket"]["description"] = json!(text);
+            let parsed = parse_ticket_detail(&page).unwrap();
+            assert_eq!(parsed.ticket.description.as_deref(), Some(text));
+            assert_eq!(parse_ticket(&page["ticket"]).unwrap().description, text);
+            assert_eq!(
+                parse_ticket_detail(&serde_json::to_value(&parsed).unwrap()).unwrap(),
+                parsed
+            );
+        }
+        page["ticket"]["description"] = json!("x".repeat(TICKET_LIMITS.body_bytes + 1));
+        assert!(parse_ticket_detail(&page).is_err(), "oversized description");
+        page["ticket"]
+            .as_object_mut()
+            .unwrap()
+            .shift_remove("description");
+        assert!(parse_ticket_detail(&page).is_err(), "missing description");
+    }
+
+    #[test]
+    fn ticket_detail_checks_the_header_comment_version_and_link_endpoints() {
+        let mut page = detail();
+        page["links"][0] = json!({"sourceId":"G-1", "targetId":"G-2", "kind":"blocks"});
+        assert!(parse_ticket_detail(&page).is_ok());
+        for (key, value) in [
+            ("extra", Value::Null),
+            ("storeId", json!("invalid")),
+            ("collectionRevision", json!(1.5)),
+            ("links", json!({})),
+        ] {
+            let mut invalid = page.clone();
+            invalid[key] = value;
+            assert!(parse_ticket_detail(&invalid).is_err(), "invalid {key}");
+        }
+        let mut foreign = page.clone();
+        foreign["comments"]["storeId"] = json!("22222222-2222-4222-8222-222222222222");
+        assert!(parse_ticket_detail(&foreign).is_err(), "foreign store");
+        page["links"][0]["sourceId"] = json!("G-3");
+        assert!(parse_ticket_detail(&page).is_err(), "unrelated link");
+        page["links"][0]["sourceId"] = json!("G-1");
+        page["links"][0]["targetId"] = json!("G-1");
+        assert!(parse_ticket_detail(&page).is_err(), "self link");
     }
 
     #[test]

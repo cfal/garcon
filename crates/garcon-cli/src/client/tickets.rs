@@ -2,7 +2,6 @@ use garcon_contract::{
     ticket_commands::HttpTicketMutationRequest,
     ticket_query::ticket_search_params,
     ticket_records::parse_ticket_write_result,
-    ticket_responses::parse_ticket_detail,
     ticket_validation::{TicketValidationError, ticket_invalid},
     tickets::{
         TicketActivity, TicketBootstrap, TicketDetail, TicketHistoryQuery, TicketListQuery,
@@ -79,13 +78,7 @@ impl GarconClient {
             Method::GET,
             &format!("/detail?{params}"),
             None,
-            |value| {
-                let detail = parse_ticket_detail(value)?;
-                if detail.ticket.id != query.ticket_id {
-                    return ticket_invalid("Ticket ID disagrees with the request");
-                }
-                Ok(detail)
-            },
+            |value| query.decode_response(value),
             signal,
         )
         .await
@@ -177,6 +170,49 @@ mod tests {
 
     use super::*;
     use crate::client::fake_runtime::{FakeRuntime, Reply, failure};
+
+    #[tokio::test]
+    async fn ticket_detail_matches_the_requested_id_even_without_a_description() {
+        let mut runtime = FakeRuntime::start().await;
+        let client = runtime.client().await;
+        let mut query = TicketReadQuery {
+            ticket_id: "G-1".into(),
+            include_description: Some(false),
+            comment_limit: Some(0),
+            before_comment_sequence: None,
+            expected_collection_revision: None,
+        };
+        let store = "11111111-1111-4111-8111-111111111111";
+        let reply = json!({
+            "storeId": store, "collectionRevision": 1, "links": [],
+            "ticket": {
+                "id":"G-1", "number":1, "revision":1, "title":"Synthetic", "description":null,
+                "project":"Synthetic project", "status":"open", "resolution":null,
+                "priority":2, "labels":[], "assignee":null, "parentId":null,
+                "createdAt":"2026-01-01T00:00:00.000Z", "updatedAt":"2026-01-01T00:00:00.000Z",
+                "createdBy":{"kind":"user","username":"local","principalMode":"local","declaredChatId":null}
+            },
+            "comments": {"storeId":store,"collectionRevision":1,"items":[],"nextBeforeSequence":null}
+        });
+        let (result, requests) = runtime
+            .serve([Reply::ok(reply.clone())], client.read_ticket(&query, None))
+            .await;
+        assert!(result.unwrap().ticket.description.is_none());
+        assert_eq!(requests[0].path(), "/api/v1/tickets/detail");
+        assert_eq!(requests[0].param("ticketId").as_deref(), Some("G-1"));
+        query.ticket_id = "G-2".into();
+        let (result, _) = runtime
+            .serve([Reply::ok(reply)], client.read_ticket(&query, None))
+            .await;
+        assert_eq!(
+            failure(result),
+            (
+                CliErrorPhase::Tickets,
+                "server returned an invalid ticket response".into(),
+                CliExitCode::ConnectionFailure,
+            )
+        );
+    }
 
     #[tokio::test]
     async fn ticket_history_rejects_another_tickets_valid_page() {
