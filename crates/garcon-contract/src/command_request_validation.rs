@@ -202,7 +202,13 @@ pub fn required_command_correlation_id<'a>(
     body: &'a Map<String, Value>,
     field: &str,
 ) -> Result<&'a str, CommandRequestValidationError> {
-    let value = required_string(body, field)?;
+    validate_correlation_id(required_string(body, field)?, field)
+}
+
+pub(crate) fn validate_correlation_id<'a>(
+    value: &'a str,
+    field: &str,
+) -> Result<&'a str, CommandRequestValidationError> {
     if !is_command_correlation_id_within_limit(value) {
         return Err(CommandRequestValidationError::new(format!(
             "{field} must be at most {COMMAND_CORRELATION_ID_MAX_BYTES} bytes"
@@ -215,7 +221,13 @@ pub fn required_chat_id(
     body: &Map<String, Value>,
     field: &str,
 ) -> Result<ChatId, CommandRequestValidationError> {
-    let value = required_string(body, field)?;
+    validate_chat_id(required_string(body, field)?, field)
+}
+
+pub(crate) fn validate_chat_id(
+    value: &str,
+    field: &str,
+) -> Result<ChatId, CommandRequestValidationError> {
     ChatId::parse_str(value).map_err(|_| {
         CommandRequestValidationError::new(format!(
             "{field} must be a valid 16-digit Unix-microsecond timestamp"
@@ -237,8 +249,14 @@ pub fn required_content<'a>(
     body: &'a Map<String, Value>,
     field: &str,
 ) -> Result<&'a str, CommandRequestValidationError> {
-    body.get(field)
-        .and_then(Value::as_str)
+    validate_content(body.get(field).and_then(Value::as_str), field)
+}
+
+pub(crate) fn validate_content<'a>(
+    value: Option<&'a str>,
+    field: &str,
+) -> Result<&'a str, CommandRequestValidationError> {
+    value
         .filter(|value| !trim(value).is_empty())
         .ok_or_else(|| CommandRequestValidationError::new(format!("{field} is required")))
 }

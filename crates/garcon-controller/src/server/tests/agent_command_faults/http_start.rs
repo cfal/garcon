@@ -1,3 +1,4 @@
+use garcon_contract::chat_command_contracts::StartChatCommandRequest;
 use garcon_contract::chat_modes::{PermissionMode, ThinkingMode};
 use garcon_interface::resources::ExecutorResult;
 use garcon_stores::settings::SettingsStore;
@@ -13,11 +14,9 @@ async fn scheduled_start_of_an_unknown_agent_creates_no_chat() {
     with_chat(async |f| {
         let commands = &f.controller.chats().execution.start_commands;
         let mut input: garcon_execution::start_commands::ChatStartInput =
-            garcon_contract::chat_command_contracts::parse_start_chat_command_request(
-                &f.start_input(),
-            )
-            .unwrap()
-            .into();
+            garcon_contract::strict_json::decode::<StartChatCommandRequest>(&f.start_input())
+                .unwrap()
+                .into();
         input.origin = garcon_contract::chat_command_contracts::ChatStartOrigin::Scheduled;
         input.agent_id = "unknown-agent".into();
         let failure = commands.submit_start(input).await.unwrap_err();
@@ -1059,11 +1058,9 @@ async fn refused_scheduled_start_publishes_the_committed_terminal_row_before_com
             .set(Some(Box::new(|_| Err("synthetic launch refusal".into()))));
         let commands = &f.controller.chats().execution.start_commands;
         let mut input: garcon_execution::start_commands::ChatStartInput =
-            garcon_contract::chat_command_contracts::parse_start_chat_command_request(
-                &f.start_input(),
-            )
-            .unwrap()
-            .into();
+            garcon_contract::strict_json::decode::<StartChatCommandRequest>(&f.start_input())
+                .unwrap()
+                .into();
         input.origin = garcon_contract::chat_command_contracts::ChatStartOrigin::Scheduled;
         assert!(commands.submit_start(input).await.is_err());
         f.assert_child_not_created(CHILD);
@@ -1229,4 +1226,40 @@ async fn a_same_id_start_is_refused_until_the_deleted_chats_provider_release_set
             f.close().await;
         })
         .await;
+}
+
+#[tokio::test]
+async fn start_refusals_preserve_precedence_and_the_origin_envelope_before_admission() {
+    with_chat(async |f| {
+        let mut input =
+            json!({"origin":"scheduled","options":null,"executorId":false,"questionReply":null});
+        for (field, message) in [
+            (
+                "questionReply",
+                "Question replies require direct run or steer admission",
+            ),
+            ("executorId", "executorId is invalid"),
+            ("options", "options is not supported"),
+            ("origin", "origin must be interactive or cli"),
+        ] {
+            f.reject_start(input.clone(), 400, "VALIDATION_FAILED", Some(message))
+                .await;
+            input.as_object_mut().unwrap().remove(field);
+        }
+        f.reject_start(
+            input,
+            400,
+            "VALIDATION_FAILED",
+            Some("origin must be interactive or cli"),
+        )
+        .await;
+        f.reject_start(
+            json!([]),
+            400,
+            "VALIDATION_FAILED",
+            Some("request body must be an object"),
+        )
+        .await;
+    })
+    .await;
 }
