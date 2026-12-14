@@ -56,7 +56,7 @@ fn attach_pipes(mut child: std::process::Child) -> io::Result<Process> {
 const MEMORY_BUDGET: libc::rlim_t = 384 << 20;
 
 #[cfg(target_os = "macos")]
-fn address_space_limit() -> io::Result<libc::rlim_t> {
+fn address_space_limit(budget: libc::rlim_t) -> io::Result<libc::rlim_t> {
     use std::mem::MaybeUninit;
 
     let mut task = MaybeUninit::<libc::proc_taskinfo>::uninit();
@@ -76,15 +76,15 @@ fn address_space_limit() -> io::Result<libc::rlim_t> {
         task.assume_init().pti_virtual_size
     };
     mapped
-        .checked_add(MEMORY_BUDGET)
+        .checked_add(budget)
         .ok_or_else(|| io::ErrorKind::InvalidData.into())
 }
 
 pub fn confine() -> io::Result<()> {
-    #[cfg(target_os = "macos")]
-    let address_space = address_space_limit()?;
-    #[cfg(not(target_os = "macos"))]
-    let address_space = MEMORY_BUDGET;
+    confine_with_budget(MEMORY_BUDGET)
+}
+
+fn confine_with_budget(budget: libc::rlim_t) -> io::Result<()> {
     let parent = std::env::var("EVAL_PARENT")
         .ok()
         .and_then(|v| v.parse::<i32>().ok())
@@ -94,13 +94,7 @@ pub fn confine() -> io::Result<()> {
         if libc::getppid() != parent {
             return Err(io::ErrorKind::PermissionDenied.into());
         }
-        for (resource, max) in [
-            (libc::RLIMIT_CORE, 0),
-            (libc::RLIMIT_CPU, 11),
-            (libc::RLIMIT_NOFILE, 3),
-            (libc::RLIMIT_NPROC, 0),
-            (libc::RLIMIT_AS, address_space),
-        ] {
+        let set_limit = |resource, max| {
             if libc::setrlimit(
                 resource,
                 &libc::rlimit {
@@ -115,9 +109,23 @@ pub fn confine() -> io::Result<()> {
                     format!("setrlimit({resource}, {max}): {error}"),
                 ));
             }
+            Ok(())
+        };
+        set_limit(libc::RLIMIT_CORE, 0)?;
+        set_limit(libc::RLIMIT_CPU, 11)?;
+        set_limit(libc::RLIMIT_NOFILE, 3)?;
+        set_limit(libc::RLIMIT_NPROC, 0)?;
+        #[cfg(target_os = "macos")]
+        {
+            restrict(parent)?;
+            set_limit(libc::RLIMIT_AS, address_space_limit(budget)?)
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            set_limit(libc::RLIMIT_AS, budget)?;
+            restrict(parent)
         }
     }
-    restrict(parent)
 }
 
 #[cfg(target_os = "macos")]
@@ -138,7 +146,11 @@ fn restrict(parent: i32) -> io::Result<()> {
             "sandbox_init failed",
         ));
     }
+    let (ready, started) = std::sync::mpsc::sync_channel(0);
     std::thread::Builder::new().spawn(move || {
+        if ready.send(()).is_err() {
+            return;
+        }
         loop {
             // SAFETY: getppid takes no arguments.
             if unsafe { libc::getppid() } != parent {
@@ -147,7 +159,9 @@ fn restrict(parent: i32) -> io::Result<()> {
             std::thread::sleep(std::time::Duration::from_millis(25));
         }
     })?;
-    Ok(())
+    started
+        .recv_timeout(std::time::Duration::from_secs(1))
+        .map_err(io::Error::other)
 }
 
 #[cfg(target_os = "linux")]
@@ -220,6 +234,26 @@ fn restrict(_: i32) -> io::Result<()> {
 #[cfg(test)]
 pub(super) mod tests {
     use super::*;
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn confinement_setup_precedes_the_workload_budget() {
+        if std::env::var_os("GARCON_CONFINEMENT_CHILD").is_some() {
+            confine_with_budget(64 << 20).unwrap();
+            std::process::exit(42);
+        }
+        let output = Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "platform::tests::confinement_setup_precedes_the_workload_budget",
+            ])
+            .env_clear()
+            .env("EVAL_PARENT", std::process::id().to_string())
+            .env("GARCON_CONFINEMENT_CHILD", "1")
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(42), "{output:?}");
+    }
 
     pub(crate) fn assert_missing_either_pipe_reaps_the_child_before_returning() {
         for (input, output) in [
