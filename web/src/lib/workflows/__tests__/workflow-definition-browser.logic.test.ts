@@ -104,6 +104,27 @@ describe('workflow definition browser', () => {
 		expect(browser.ready).toBe(true);
 	});
 
+	it('ignores validation that finishes after switching definitions and returning to the same definition', async () => {
+		const started = deferred<AbortSignal>();
+		const reply = deferred<WorkflowValidateResponse>();
+		const browser = new WorkflowDefinitionBrowser(api({
+			validate: (_, signal) => {
+				started.resolve(signal);
+				return reply.promise;
+			},
+		}));
+		await browser.selectDefinition('a');
+		const pending = browser.selectRevision(revision('a', 1));
+		const signal = await started.promise;
+		await browser.selectDefinition('b');
+		await browser.selectDefinition('a');
+		expect(signal.aborted).toBe(true);
+		reply.resolve(validation({ topic: 'text' }));
+		await pending;
+		expect(browser.prepared).toBeNull();
+		expect(browser.preparing).toBe(false);
+	});
+
 	it('clears a prepared revision when another definition is selected', async () => {
 		const browser = new WorkflowDefinitionBrowser(api());
 		await browser.selectDefinition('a');

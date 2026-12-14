@@ -57,8 +57,6 @@ export class WorkflowDefinitionBrowser {
 	#listController: AbortController | null = null;
 	#selectionController: AbortController | null = null;
 	#revisionController: AbortController | null = null;
-	#selectionGeneration = 0;
-	#revisionGeneration = 0;
 	#disposed = false;
 
 	constructor(private readonly api: WorkflowDefinitionApi) {}
@@ -106,7 +104,6 @@ export class WorkflowDefinitionBrowser {
 
 	selectDefinition(definitionId: string): Promise<void> {
 		if (this.#disposed) return Promise.resolve();
-		const generation = ++this.#selectionGeneration;
 		this.#selectionController?.abort();
 		this.#cancelRevision();
 		this.selectedDefinitionId = definitionId;
@@ -115,23 +112,23 @@ export class WorkflowDefinitionBrowser {
 		this.selectedRevision = null;
 		this.prepared = null;
 		this.error = null;
-		return this.#loadRevisions(definitionId, generation);
+		return this.#loadRevisions(definitionId);
 	}
 
 	loadMoreRevisions(): Promise<void> {
 		const definitionId = this.selectedDefinitionId;
 		const cursor = this.revisionsCursor;
 		if (!definitionId || !cursor || this.loadingRevisions || this.#disposed) return Promise.resolve();
-		return this.#loadRevisions(definitionId, this.#selectionGeneration, cursor);
+		return this.#loadRevisions(definitionId, cursor);
 	}
 
-	async #loadRevisions(definitionId: string, generation: number, cursor?: string): Promise<void> {
+	async #loadRevisions(definitionId: string, cursor?: string): Promise<void> {
 		const controller = new AbortController();
 		this.#selectionController = controller;
 		this.loadingRevisions = true;
 		try {
 			const page = await this.api.detail(definitionId, cursor, controller.signal);
-			if (generation !== this.#selectionGeneration) return;
+			if (controller.signal.aborted) return;
 			if (cursor) {
 				this.revisions = mergeByKey(this.revisions, page.revisions, (revision) => String(revision.revision));
 			} else {
@@ -139,9 +136,9 @@ export class WorkflowDefinitionBrowser {
 			}
 			this.revisionsCursor = page.nextCursor ?? null;
 		} catch (error) {
-			if (generation === this.#selectionGeneration && !isAbortError(error)) this.error = message(error);
+			if (!controller.signal.aborted && !isAbortError(error)) this.error = message(error);
 		} finally {
-			if (generation === this.#selectionGeneration) {
+			if (!controller.signal.aborted) {
 				this.#selectionController = null;
 				this.loadingRevisions = false;
 			}
@@ -151,24 +148,20 @@ export class WorkflowDefinitionBrowser {
 	async selectRevision(revision: WorkflowDefinition): Promise<void> {
 		if (this.#disposed || revision.definitionId !== this.selectedDefinitionId) return;
 		this.#cancelRevision();
-		const selection = this.#selectionGeneration;
-		const generation = ++this.#revisionGeneration;
 		const controller = new AbortController();
 		this.#revisionController = controller;
 		this.selectedRevision = revision;
 		this.prepared = null;
 		this.error = null;
 		this.preparing = true;
-		const current = () =>
-			!this.#disposed && selection === this.#selectionGeneration && generation === this.#revisionGeneration;
 		try {
 			const bundle = await loadPinnedWorkflowBundle(this.api.bundle, revision.bundleDigest, controller.signal);
-			if (!current()) return;
+			if (controller.signal.aborted) return;
 			const validation = await this.api.validate(
 				{ draftRevision: revision.revision, bundle },
 				controller.signal,
 			);
-			if (!current()) return;
+			if (controller.signal.aborted) return;
 			this.prepared = {
 				revision,
 				bundle,
@@ -176,9 +169,9 @@ export class WorkflowDefinitionBrowser {
 				diagnostics: validation.diagnostics,
 			};
 		} catch (error) {
-			if (current() && !isAbortError(error)) this.error = message(error);
+			if (!controller.signal.aborted && !isAbortError(error)) this.error = message(error);
 		} finally {
-			if (generation === this.#revisionGeneration) {
+			if (this.#revisionController === controller) {
 				this.#revisionController = null;
 				this.preparing = false;
 			}
@@ -190,11 +183,9 @@ export class WorkflowDefinitionBrowser {
 		this.#listController?.abort();
 		this.#selectionController?.abort();
 		this.#cancelRevision();
-		this.#selectionGeneration += 1;
 	}
 
 	#cancelRevision(): void {
-		this.#revisionGeneration += 1;
 		this.#revisionController?.abort();
 		this.#revisionController = null;
 		this.preparing = false;

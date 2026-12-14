@@ -23,7 +23,6 @@ export class WorkflowBudgetExtension {
 	error = $state<string | null>(null);
 	#total = $state(0);
 	#controller: AbortController | null = null;
-	#generation = 0;
 
 	constructor(private readonly session: WorkflowBudgetSession) {
 		this.#total = this.#currentMax + DEFAULT_BUDGET_INCREASE;
@@ -36,7 +35,7 @@ export class WorkflowBudgetExtension {
 	set total(value: number) {
 		if (Object.is(value, this.#total)) return;
 		this.#total = value;
-		this.#fence();
+		this.cancel();
 	}
 
 	get totalValid(): boolean {
@@ -71,8 +70,7 @@ export class WorkflowBudgetExtension {
 	async runPreview(): Promise<void> {
 		const journalVersion = this.session.run?.journalVersion;
 		if (!this.canPreview || journalVersion === undefined) return;
-		this.#fence();
-		const generation = this.#generation;
+		this.cancel();
 		const controller = new AbortController();
 		this.#controller = controller;
 		const total = this.#total;
@@ -80,12 +78,12 @@ export class WorkflowBudgetExtension {
 		this.error = null;
 		try {
 			const response = await this.session.previewBudget(total, journalVersion, controller.signal);
-			if (generation === this.#generation) this.preview = { total, journalVersion, response };
+			if (!controller.signal.aborted) this.preview = { total, journalVersion, response };
 		} catch (failure) {
-			if (generation !== this.#generation || isAbortError(failure)) return;
+			if (controller.signal.aborted || isAbortError(failure)) return;
 			this.error = failure instanceof Error ? failure.message : String(failure);
 		} finally {
-			if (generation === this.#generation) {
+			if (this.#controller === controller) {
 				this.#controller = null;
 				this.previewing = false;
 			}
@@ -103,16 +101,11 @@ export class WorkflowBudgetExtension {
 		);
 	}
 
-	cancel(): void {
-		this.#fence();
-	}
-
 	get #currentMax(): number {
 		return this.session.detail?.budget.maxLaunches ?? 0;
 	}
 
-	#fence(): void {
-		this.#generation += 1;
+	cancel(): void {
 		this.#controller?.abort();
 		this.#controller = null;
 		this.previewing = false;
