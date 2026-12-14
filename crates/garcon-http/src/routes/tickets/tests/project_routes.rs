@@ -5,10 +5,13 @@ use garcon_contract::{
     executors::LOCAL_EXECUTOR_ID,
     ticket_records::parse_ticket_write_result,
     ticket_responses::{
-        parse_ticket_bootstrap, parse_ticket_comments_page, parse_ticket_detail,
-        parse_ticket_history_page, parse_ticket_page, parse_ticket_project_default,
+        parse_ticket_comments_page, parse_ticket_detail, parse_ticket_history_page,
+        parse_ticket_page, parse_ticket_project_default,
     },
-    tickets::{TicketCounts, TicketFacets, TicketProjectDefault, TicketProjectKind, TicketStatus},
+    tickets::{
+        TicketBootstrap, TicketCounts, TicketFacets, TicketProjectDefault, TicketProjectKind,
+        TicketStatus,
+    },
 };
 use garcon_interface::{
     abort_signal::AbortSignal,
@@ -261,7 +264,8 @@ async fn round_trips_typed_reads_and_principal_attributed_creation_without_probi
         let f = Fixture::start().await;
         let runtime = runtime(f.root.path()).await;
         let routes = compose_routes([&create_ticket_routes(&runtime), &f.project_routes()]).unwrap();
-        let bootstrap = parse_ticket_bootstrap(&get(&routes, &format!("{ROOT}/bootstrap")).await).unwrap();
+        let reply = get(&routes, &format!("{ROOT}/bootstrap")).await;
+        let bootstrap: TicketBootstrap = garcon_contract::strict_json::decode(&reply).unwrap();
         assert_eq!(bootstrap.version.store_id, runtime.service().unwrap().store_id());
         let (status, body) = mutate(&routes, &bootstrap.version.store_id, 1, json!({
             "action":"create","input":{"title":"Synthetic title","project":"Arbitrary <project>"}
