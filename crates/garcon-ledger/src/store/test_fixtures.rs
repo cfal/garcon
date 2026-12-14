@@ -290,7 +290,7 @@ fn read_view_rows(
 ) -> LedgerResult<Vec<LedgerRow>> {
     if database.format == LedgerFormat::V4 {
         return read_v4_rows(
-            database.db,
+            database,
             view_id,
             after,
             through,

@@ -34,7 +34,7 @@ pub fn read_submission(
 ) -> LedgerResult<Option<LedgerRow>> {
     run_query(database.db, |db| -> LedgerResult<_> {
         let stored = if database.format == LedgerFormat::V4 {
-            lookup_row(db, view_id.as_str(), |seq| {
+            lookup_row(database, view_id.as_str(), |seq| {
                 submission_ordinal(db, seq, client_message_id)
             })?
         } else {

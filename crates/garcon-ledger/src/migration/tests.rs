@@ -220,7 +220,7 @@ pub(crate) fn v4_rows(path: &Path) -> Vec<StoredLedgerRow> {
         )
         .unwrap();
     let mut rows = Vec::new();
-    ViewRows::open(&db, &view)
+    ViewRows::open(&db, &view, &crate::blocks::BlockDecoder::default())
         .unwrap()
         .unwrap()
         .ascending(0, u64::MAX, &mut |row| {
