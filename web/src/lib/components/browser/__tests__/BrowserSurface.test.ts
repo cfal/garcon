@@ -76,6 +76,40 @@ afterEach(() => {
 });
 
 describe('BrowserSurface', () => {
+	it.each([
+		['connecting', 'Connecting to preview...'],
+		['reconnecting', 'Reconnecting to preview...'],
+		['live', 'Waiting for the page...'],
+		['unavailable', /proxy.*ws\/browser-preview/],
+	] as const)('shows the %s preview state', async (status, message) => {
+		const preview = vi.spyOn(BrowserTabRegistry.prototype, 'previewStatus', 'get').mockReturnValue(status);
+		try {
+			await mount(browserTab());
+			expect(screen.getByText(message)).toBeTruthy();
+			if (status !== 'unavailable') expect(screen.queryByText(/proxy/)).toBeNull();
+		} finally {
+			preview.mockRestore();
+		}
+	});
+
+	it('releases demand while hidden and returns with a fresh watch', async () => {
+		const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden');
+		try {
+			await mount(browserTab());
+			const watches = () => connection.sent.filter((message) => message.type === 'browser-watch');
+			expect(watches()).toHaveLength(0);
+			for (const next of ['visible', 'hidden', 'visible'] as const) {
+				visibility.mockReturnValue(next);
+				await fireEvent(document, new Event('visibilitychange'));
+				if (next === 'hidden') expect(connection.sent.at(-1)?.type).toBe('browser-unwatch');
+			}
+			expect(watches()).toHaveLength(2);
+			expect(watches()[0].watchId).not.toBe(watches()[1].watchId);
+		} finally {
+			visibility.mockRestore();
+		}
+	});
+
 	it.each([null, ''])('accepts a prompt with response %j', async (promptText) => {
 		await mount(
 			browserTab({

@@ -70,7 +70,7 @@ function frame(seq: number, port: FakeViewerPort): ViewerFrame {
 		runtimeId: 'runtime-1',
 		tabId: 'tab-1',
 		seq,
-		dataBase64: `frame-${seq}`,
+		jpeg: new Uint8Array([seq]),
 		width: 1600,
 		height: 1200,
 		viewportWidth: 800,
@@ -124,7 +124,7 @@ function setup(
 		get tabViewport() {
 			return options.tabViewport;
 		},
-		decodeFrame: (data) => new Promise((resolve) => decodes.set(data, resolve)),
+		decodeFrame: (data) => new Promise((resolve) => decodes.set(`frame-${data[0]}`, resolve)),
 		devicePixelRatio: () => 1,
 		requestAnimationFrame: (callback) => {
 			animationFrames.push(callback);
@@ -156,6 +156,103 @@ afterEach(() => {
 });
 
 describe('BrowserViewerController', () => {
+	it('keeps a retained picture stale until a new frame paints', async () => {
+		const { controller, port, finishDecode } = setup();
+		const stop = controller.watch();
+		port.sink?.(frame(1, port));
+		finishDecode('frame-1');
+		await settle();
+		stop();
+		controller.watch();
+		port.sink?.(frame(2, port));
+		expect(controller.hasFrame).toBe(true);
+		expect(controller.stale).toBe(true);
+		finishDecode('frame-2');
+		await settle();
+		expect(controller.stale).toBe(false);
+	});
+
+	it('continues after a rejected decode and clears the deadline', async () => {
+		vi.useFakeTimers();
+		const port = new FakeViewerPort();
+		const decodeFrame = vi
+			.fn()
+			.mockRejectedValueOnce(new Error('Invalid JPEG'))
+			.mockResolvedValueOnce({ width: 1, height: 1, close: vi.fn() });
+		const controller = new BrowserViewerController({
+			port,
+			ref,
+			decodeFrame,
+			inputEnabled: false,
+			resizeAllowed: false,
+			tabViewport: null,
+		});
+		const draw = vi.fn();
+		controller.attachRenderer({ draw });
+		controller.watch();
+		const warning = vi.spyOn(console, 'warn').mockImplementation(() => {});
+		try {
+			port.sink?.(frame(1, port));
+			port.sink?.(frame(2, port));
+			await vi.advanceTimersByTimeAsync(0);
+			expect(port.acks).toEqual([1, 2]);
+			expect(draw).toHaveBeenCalledOnce();
+			expect(vi.getTimerCount()).toBe(0);
+		} finally {
+			warning.mockRestore();
+			controller.destroy();
+		}
+	});
+
+	it('aborts a stalled decode on detach and destroy without painting late results', async () => {
+		vi.useFakeTimers();
+		const { controller, port, finishDecode, drawn, closed } = setup();
+		const stop = controller.watch();
+		port.sink?.(frame(1, port));
+		stop();
+		controller.watch();
+		port.sink?.(frame(2, port));
+		await settle();
+		finishDecode('frame-2');
+		await settle();
+		expect(drawn).toEqual(['frame-2']);
+		port.sink?.(frame(3, port));
+		controller.destroy();
+		await settle();
+		expect(vi.getTimerCount()).toBe(0);
+		expect(port.acks).toEqual([1, 2, 3]);
+		finishDecode('frame-1');
+		finishDecode('frame-3');
+		await settle();
+		expect(closed).toEqual(['frame-2', 'frame-1', 'frame-3']);
+		expect(drawn).toEqual(['frame-2']);
+	});
+
+	it('releases credit at five seconds and bounds unfinished decodes until one settles', async () => {
+		vi.useFakeTimers();
+		const { controller, port, finishDecode, drawn, closed, decodes } = setup();
+		controller.watch();
+		port.sink?.(frame(1, port));
+		port.sink?.(frame(2, port));
+		await vi.advanceTimersByTimeAsync(4999);
+		expect(port.acks).toEqual([]);
+		await vi.advanceTimersByTimeAsync(1);
+		expect(port.acks).toEqual([1]);
+		await vi.advanceTimersByTimeAsync(5000);
+		port.sink?.(frame(3, port));
+		await settle();
+		expect(port.acks).toEqual([1, 2, 3]);
+		expect(decodes.size).toBe(2);
+		finishDecode('frame-1');
+		await settle();
+		port.sink?.(frame(4, port));
+		finishDecode('frame-4');
+		await settle();
+		expect(drawn).toEqual(['frame-4']);
+		expect(closed).toEqual(['frame-1', 'frame-4']);
+		expect(vi.getTimerCount()).toBe(0);
+	});
+
 	it('draws the newest waiting frame and acknowledges each drawn frame after drawing', async () => {
 		const { port, controller, decodes, drawn, closed, finishDecode } = setup();
 		const stop = controller.watch();

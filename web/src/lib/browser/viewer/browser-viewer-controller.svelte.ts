@@ -47,7 +47,7 @@ export interface BrowserViewerControllerOptions {
 	readonly inputEnabled: boolean;
 	readonly resizeAllowed: boolean;
 	readonly tabViewport: BrowserViewport | null;
-	decodeFrame?(dataBase64: string): Promise<DecodedBrowserFrame>;
+	decodeFrame?(jpeg: Uint8Array<ArrayBuffer>): Promise<DecodedBrowserFrame>;
 	devicePixelRatio?(): number;
 	requestAnimationFrame?(callback: () => void): () => void;
 	resizeDelayMs?: number;
@@ -56,15 +56,11 @@ export interface BrowserViewerControllerOptions {
 const DEFAULT_RESIZE_DELAY_MS = 150;
 const TAP_SLOP_PX = 8;
 
-function base64Bytes(dataBase64: string) {
-	const binary = atob(dataBase64);
-	const bytes = new Uint8Array(binary.length);
-	for (let index = 0; index < binary.length; index += 1) bytes[index] = binary.charCodeAt(index);
-	return bytes;
-}
+const MAX_UNFINISHED_DECODES = 2;
+const DECODE_TIMEOUT_MS = 5000;
 
-export function decodeJpegFrame(dataBase64: string): Promise<ImageBitmap> {
-	return createImageBitmap(new Blob([base64Bytes(dataBase64)], { type: 'image/jpeg' }));
+export function decodeJpegFrame(jpeg: Uint8Array<ArrayBuffer>): Promise<ImageBitmap> {
+	return createImageBitmap(new Blob([jpeg], { type: 'image/jpeg' }));
 }
 
 export function canvasFrameRenderer(canvas: HTMLCanvasElement): BrowserFrameRenderer {
@@ -85,6 +81,7 @@ function animationFrame(callback: () => void): () => void {
 
 export class BrowserViewerController {
 	hasFrame = $state(false);
+	stale = $state(false);
 	page = $state<PageSize | null>(null);
 
 	readonly #options: BrowserViewerControllerOptions;
@@ -93,6 +90,9 @@ export class BrowserViewerController {
 	readonly #pressedButtons = new Set<number>();
 	#renderer: BrowserFrameRenderer | null = null;
 	#decoding = false;
+	#unfinished = 0;
+	#activeDecode: AbortController | null = null;
+	#stop: (() => void) | null = null;
 	#pendingFrame: ViewerFrame | null = null;
 	#pendingMove: BrowserInputEvent | null = null;
 	#cancelMoveFlush: (() => void) | null = null;
@@ -129,6 +129,7 @@ export class BrowserViewerController {
 
 	watch(): () => void {
 		if (this.#destroyed) return () => {};
+		this.#stop?.();
 		const detach = this.#options.port.attachViewer(
 			this.#options.ref,
 			(frame) => this.#receiveFrame(frame),
@@ -143,13 +144,19 @@ export class BrowserViewerController {
 		);
 		this.#watching = true;
 		this.syncViewport();
-		return () => {
+		const stop = () => {
+			if (this.#stop !== stop) return;
+			this.#stop = null;
+			this.#activeDecode?.abort();
+			this.stale = this.hasFrame;
 			detach();
 			this.#watching = false;
 			this.#clearAttempt();
 			this.#pendingFrame?.consume();
 			this.#pendingFrame = null;
 		};
+		this.#stop = stop;
+		return stop;
 	}
 
 	observeSurfaceSize(width: number, height: number): void {
@@ -388,6 +395,7 @@ export class BrowserViewerController {
 
 	destroy(): void {
 		this.#destroyed = true;
+		this.#stop?.();
 		this.#clearAttempt();
 		this.#pendingFrame?.consume();
 		this.#cancelMoveFlush?.();
@@ -435,15 +443,50 @@ export class BrowserViewerController {
 		}
 	}
 
+	async #decode(frame: ViewerFrame, attempt: AbortController): Promise<DecodedBrowserFrame | null> {
+		const { signal } = attempt;
+		const decode = this.#options.decodeFrame ?? decodeJpegFrame;
+		const work = decode(frame.jpeg);
+		this.#unfinished++;
+		let expire!: () => void;
+		const deadline = new Promise<null>((resolve) => {
+			expire = () => resolve(null);
+		});
+		const timer = setTimeout(() => attempt.abort(), DECODE_TIMEOUT_MS);
+		signal.addEventListener('abort', expire, { once: true });
+		try {
+			const result = work.then(
+				(image) => {
+					this.#unfinished--;
+					if (!signal.aborted) return image;
+					image.close();
+					return null;
+				},
+				(error) => {
+					this.#unfinished--;
+					throw error;
+				},
+			);
+			return await Promise.race([result, deadline]);
+		} finally {
+			clearTimeout(timer);
+			signal.removeEventListener('abort', expire);
+		}
+	}
+
 	async #drawFrame(frame: ViewerFrame): Promise<void> {
 		try {
-			if (!frame.isCurrent()) return;
-			const image = await (this.#options.decodeFrame ?? decodeJpegFrame)(frame.dataBase64);
+			if (!frame.isCurrent() || this.#unfinished >= MAX_UNFINISHED_DECODES) return;
+			const attempt = new AbortController();
+			this.#activeDecode = attempt;
+			const image = await this.#decode(frame, attempt);
+			if (!image) return;
 			try {
-				if (!this.#destroyed && this.#watching && frame.isCurrent() && this.#renderer) {
+				if (!attempt.signal.aborted && this.#watching && frame.isCurrent() && this.#renderer) {
 					this.#renderer.draw(image);
 					this.page = { width: frame.viewportWidth, height: frame.viewportHeight };
 					this.hasFrame = true;
+					this.stale = false;
 				}
 			} finally {
 				image.close();
@@ -451,6 +494,7 @@ export class BrowserViewerController {
 		} catch {
 			console.warn('Failed to draw a browser frame');
 		} finally {
+			this.#activeDecode = null;
 			frame.consume();
 		}
 	}
