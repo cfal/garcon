@@ -3,8 +3,8 @@
 use std::{path::Path, rc::Rc};
 
 use garcon_agent_pi::{
-    config::create_pi_config, pi_auth::get_pi_auth_status, pi_cli::run_single_query,
-    pi_models::PiModelCatalogService,
+    auth::get_pi_auth_status, cli::run_single_query, config::create_pi_config,
+    models::PiModelCatalogService,
 };
 use serde_json::{Value, json};
 use tokio::task::LocalSet;

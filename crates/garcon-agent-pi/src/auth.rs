@@ -4,7 +4,7 @@ use garcon_contract::agent_execution::{AgentAuthSource, AgentAuthStatus};
 use garcon_interface::resources::ExecutorResult;
 use tokio_util::sync::CancellationToken;
 
-use crate::pi_models::PiModelCatalogService;
+use crate::models::PiModelCatalogService;
 
 pub async fn get_pi_auth_status(
     models: &PiModelCatalogService,
