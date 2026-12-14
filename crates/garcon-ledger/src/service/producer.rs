@@ -179,7 +179,7 @@ impl TranscriptLedgerService {
         self.store.capture_chat_key(chat)
     }
 
-    pub async fn ensure_open_pinned(&self, key: &LedgerKey) -> LedgerResult<LedgerPin> {
+    pub async fn ensure_open_pinned(&self, key: &LedgerKey) -> Result<LedgerPin, WritablePinError> {
         self.store.ensure_open_pinned(key).await
     }
 

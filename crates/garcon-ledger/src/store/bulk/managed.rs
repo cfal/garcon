@@ -343,7 +343,7 @@ impl TranscriptLedgerStore {
             Some(view) => view,
             None => self.new_view_id()?,
         };
-        let pin = until_cancelled(signal, self.ensure_open_pinned(key)).await?;
+        let pin = until_cancelled(signal, self.ensure_open_pinned(key).err_into()).await?;
         check_work(signal, &check)?;
         if self.current_view_for_pin(key, &pin)?.is_some() {
             drop(pin);

@@ -979,7 +979,10 @@ async fn low_disk_before_and_during_a_build_allows_explicit_retry() {
         let key = store.capture_chat_key(CHAT).unwrap();
         for reached_writer in [false, true] {
             free.store(reached_writer, Ordering::Release);
-            let error = store.ensure_open_pinned(&key).await.err().unwrap();
+            let Err(WritablePinError::LegacyUpgrade(error)) = store.ensure_open_pinned(&key).await
+            else {
+                panic!("a ledger still migrating must refuse a writer as unupgraded");
+            };
             let domain = garcon_base::domain_error::as_domain_error(error.as_ref()).unwrap();
             assert_eq!(domain.status, 503);
             assert!(domain.retryable);
