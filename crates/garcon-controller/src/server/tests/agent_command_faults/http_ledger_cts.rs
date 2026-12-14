@@ -90,14 +90,15 @@ async fn append_row(f: &Fixture, view: &TranscriptViewId) -> (u16, Value) {
     request
         .headers_mut()
         .insert("content-type", "application/json".parse().unwrap());
-    let handler = &f.controller.chats().routes[ROWS][request.method()].handler;
-    let reply = handler(
-        request,
-        url,
-        HttpRouteContext::new(None, ([127, 0, 0, 1], 0).into()),
-    )
-    .await
-    .unwrap();
+    let route = &f.controller.chats().routes[ROWS][request.method()];
+    let reply = route
+        .handle(
+            request,
+            url,
+            HttpRouteContext::new(None, ([127, 0, 0, 1], 0).into()),
+        )
+        .await
+        .unwrap();
     let RouteBody::Buffered(Some(body)) = reply.body() else {
         panic!("expected JSON row reply");
     };

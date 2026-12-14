@@ -648,8 +648,7 @@ fn create_request(routes: &RouteMap<Route>, body: &Value) -> RouteFuture<'static
         ))
         .unwrap();
     let url = request_url(&request).unwrap();
-    let handler = &routes["/api/v1/scheduled-prompts"][&Method::POST].handler;
-    handler.clone()(
+    routes["/api/v1/scheduled-prompts"][&Method::POST].handle(
         request,
         url,
         HttpRouteContext::new(Some(ServerPrincipal::Local), "127.0.0.1:1".parse().unwrap()),

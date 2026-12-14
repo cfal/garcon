@@ -7,19 +7,17 @@ use http::{Method, StatusCode};
 use crate::{
     compose_routes::RouteMap,
     http_route_types::Route,
-    json_route::{InvalidRequestBody, json_response, read_json_request},
+    json_route::{InvalidRequestBody, json_response},
     route_error::RouteError,
 };
 
 pub fn create_chat_parent_routes(service: Rc<ChatParentMutationService>) -> RouteMap<Route> {
-    let route = Route::new(Default::default(), move |request, _, context| {
+    let route = Route::shared(Default::default(), move |mut request, context| {
         let service = service.clone();
         async move {
-            let input = match read_json_request::<SetChatParentRequest>(
-                request,
-                ErrorCode::VALIDATION_FAILED.as_str(),
-            )
-            .await
+            let input = match request
+                .read_json_request::<SetChatParentRequest>(ErrorCode::VALIDATION_FAILED.as_str())
+                .await
             {
                 Ok(input) => input,
                 Err(error)

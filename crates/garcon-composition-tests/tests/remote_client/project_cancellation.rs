@@ -117,7 +117,7 @@ async fn http_cancellation(project: &str, fixture: &Fixture) {
         .await
         .unwrap();
     let routes = create_project_resolution_routes(registry, manager.clone());
-    let handler = &routes["/api/v1/projects/resolve"][&Method::GET].handler;
+    let route = &routes["/api/v1/projects/resolve"][&Method::GET];
     let (inspection, entry, cancelled_at_worker) = hold_inspection();
     let signal = CancellationToken::new();
     let mut url = Url::parse("http://127.0.0.1/api/v1/projects/resolve").unwrap();
@@ -129,7 +129,7 @@ async fn http_cancellation(project: &str, fixture: &Fixture) {
         .uri(url.as_str())
         .body(RequestBody::new(String::new(), signal.clone()))
         .unwrap();
-    let mut response = handler(
+    let mut response = route.handle(
         request,
         url.clone(),
         HttpRouteContext::new(None, "127.0.0.1:0".parse().unwrap()),
@@ -156,10 +156,11 @@ async fn http_cancellation(project: &str, fixture: &Fixture) {
     let port = listener.local_addr().unwrap().port();
     let serving = tokio::task::spawn_local(listener.serve(
         {
-            let handler = handler.clone();
+            let route = route.clone();
             let url = url.clone();
             move |request, peer| {
-                let response = handler(request, url.clone(), HttpRouteContext::new(None, peer));
+                let response =
+                    route.handle(request, url.clone(), HttpRouteContext::new(None, peer));
                 async move {
                     response.await.unwrap().map(|body| match body {
                         RouteBody::Buffered(bytes) => buffered_body(bytes.unwrap_or_default()),
