@@ -86,7 +86,7 @@ export class BrowserPreviewConnection {
 			if (this.#idle) {
 				clearTimeout(this.#idle);
 				this.#idle = null;
-				this.#status('live');
+				this.#reportOpen();
 			}
 			return;
 		}
@@ -151,23 +151,35 @@ export class BrowserPreviewConnection {
 				}
 			},
 		};
+		let stable = false;
+		let receivedFrame = false;
+		const resetAfterProgress = () => {
+			if (!stable || !receivedFrame || !this.#failures) return;
+			this.#retry = MIN_RETRY;
+			this.#failures = 0;
+			if (this.#active) this.#reportOpen();
+		};
 		socket.onopen = () => {
 			if (!current()) return;
 			if (!receipt.isCurrent()) return lost();
-			this.#status('live');
+			this.#reportOpen();
 			if (this.#timer) clearTimeout(this.#timer);
 			this.#timer = setTimeout(() => {
-				if (current()) {
-					this.#retry = MIN_RETRY;
-					this.#failures = 0;
-				}
+				if (!receipt.isCurrent()) return;
+				stable = true;
+				resetAfterProgress();
 			}, ATTACH_TIMEOUT);
 		};
 		socket.onmessage = ({ data }) => {
 			if (!receipt.isCurrent()) return;
 			const message = parseBrowserPreviewServerMessage(data);
 			if (!message) return lost();
-			if (this.#active) this.#receive(message, receipt);
+			if (!this.#active) return;
+			if (!receivedFrame) {
+				receivedFrame = true;
+				resetAfterProgress();
+			}
+			this.#receive(message, receipt);
 		};
 		socket.onclose = ({ code }) => {
 			if (!current()) return;
@@ -176,6 +188,10 @@ export class BrowserPreviewConnection {
 				this.stop();
 			} else lost();
 		};
+	}
+
+	#reportOpen(): void {
+		this.#status(this.#failures >= UNAVAILABLE_AFTER_FAILURES ? 'unavailable' : 'live');
 	}
 
 	#lost(parent: BrowserPreviewParent, retryAfterMs = 0): void {

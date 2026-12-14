@@ -187,6 +187,8 @@ describe('BrowserTransport', () => {
 		expect(requests()).toHaveLength(2);
 		const second = requests()[1]!.requestId;
 		const child = connection.attachBrowserPreview();
+		const { watchId } = connection.sent.find((message) => message.type === 'browser-watch')!;
+		child.receive(frame(1, watchId));
 		retire(first);
 		connection.receive({ type: 'browser-preview-ticket', requestId: second, ticket: 'duplicate' });
 		vi.advanceTimersByTime(60_000);
@@ -209,6 +211,45 @@ describe('BrowserTransport', () => {
 		expect(requests()).toHaveLength(4);
 		transport.destroy();
 	});
+
+	it.each([0, 20_000])(
+		'requires a stable socket and frame progress at %i ms to recover',
+		(firstFrameAt) => {
+			vi.useFakeTimers();
+			vi.stubGlobal('WebSocket', { OPEN: 1 });
+			const { connection, transport, frames } = setup();
+			connection.setConnected(true);
+			transport.watch(target);
+			const { watchId } = connection.sent.find((message) => message.type === 'browser-watch')!;
+			const requests = () =>
+				connection.sent.filter((message) => message.type === 'browser-preview-ticket-request');
+			for (let attempt = 0; attempt < 4; attempt++) {
+				const requestId = requests().at(-1)!.requestId;
+				connection.attachBrowserPreview();
+				vi.advanceTimersByTime(15_000);
+				connection.receive({ type: 'browser-preview-retired', requestId });
+				expect(transport.previewStatus).toBe(attempt === 3 ? 'unavailable' : 'reconnecting');
+				const minimum = 250 * 2 ** attempt;
+				vi.advanceTimersByTime(minimum - 1);
+				expect(requests()).toHaveLength(attempt + 1);
+				vi.advanceTimersByTime(minimum + 1);
+				expect(requests()).toHaveLength(attempt + 2);
+			}
+			const recovered = connection.attachBrowserPreview();
+			vi.advanceTimersByTime(firstFrameAt);
+			expect(transport.previewStatus).toBe('unavailable');
+			recovered.receive(frame(1, watchId));
+			frames[0].consume();
+			vi.advanceTimersByTime(60_000);
+			expect(transport.previewStatus).toBe('live');
+			expect(requests()).toHaveLength(5);
+			recovered.close();
+			expect(transport.previewStatus).toBe('reconnecting');
+			vi.advanceTimersByTime(500);
+			expect(requests()).toHaveLength(6);
+			transport.destroy();
+		},
+	);
 
 	it.each([4001, 4002])(
 		'blocks preview retries for the same authenticated parent on %i',
