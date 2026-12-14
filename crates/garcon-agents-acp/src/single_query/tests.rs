@@ -62,9 +62,12 @@ async fn assert_query_wire(mode: &str) {
     let bun = which(OsStr::new("bun")).expect("the pinned Bun is on PATH");
     let dir = tempfile::tempdir().unwrap();
     let rust_file = dir.path().join("requests.jsonl");
-    let actual = match timeout(LIMIT, run_acp_single_query(options(&bun, mode, &rust_file)))
-        .await
-        .expect("Rust query must finish")
+    let actual = match timeout(
+        LIMIT,
+        run_acp_single_query_with_shutdown(options(&bun, mode, &rust_file), None),
+    )
+    .await
+    .expect("Rust query must finish")
     {
         Ok(text) => json!({"text": text}),
         Err(error) => match error.downcast_ref::<AgentIntegrationError>() {
@@ -142,7 +145,9 @@ async fn rejects_a_preaborted_query_without_spawning_a_process() {
     options.create_transport = Some(Rc::new(|| {
         panic!("an aborted query must not spawn a process")
     }));
-    let error = run_acp_single_query(options).await.unwrap_err();
+    let error = run_acp_single_query_with_shutdown(options, None)
+        .await
+        .unwrap_err();
     assert_eq!(error_metadata(error.as_ref()).name, "AbortError");
     assert_eq!(error.to_string(), "The operation was aborted.");
 }
@@ -155,7 +160,7 @@ async fn refuses_a_session_reply_that_is_null_as_a_provider_failure() {
             let dir = tempfile::tempdir().unwrap();
             let mut options = options(&bun, "null-session", &dir.path().join("requests.jsonl"));
             options.configure = None;
-            let error = timeout(LIMIT, run_acp_single_query(options))
+            let error = timeout(LIMIT, run_acp_single_query_with_shutdown(options, None))
                 .await
                 .expect("Rust query must finish")
                 .unwrap_err();
@@ -218,7 +223,7 @@ async fn one_shot_child_observes_proxy_after_environment_overrides() {
                     .spawn
                     .env
                     .insert("SENTINEL".into(), Some("kept".into()));
-                let answer = timeout(LIMIT, run_acp_single_query(query))
+                let answer = timeout(LIMIT, run_acp_single_query_with_shutdown(query, None))
                     .await
                     .unwrap()
                     .unwrap();

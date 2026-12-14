@@ -98,10 +98,6 @@ pub async fn single_query_proxy(
     }
 }
 
-pub async fn run_acp_single_query(options: AcpSingleQueryOptions) -> ExecutorResult<String> {
-    run_acp_single_query_with_shutdown(options, None).await
-}
-
 pub async fn run_acp_single_query_with_shutdown(
     options: AcpSingleQueryOptions,
     shutdown: Option<AcpShutdown>,
