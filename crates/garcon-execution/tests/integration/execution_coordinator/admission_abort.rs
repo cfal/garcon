@@ -19,7 +19,7 @@ async fn accepted_receipt() -> (AcceptedExecutionCommand, Rc<CommandLedger>) {
     );
     let command = AcceptedExecutionCommand {
         key: format!("chat-start:{CHAT}:request"),
-        chat_id: CHAT.into(),
+        chat_id: coordinator_chat_id(),
         client_request_id: "request".into(),
         turn_id: Some("first".into()),
         entry_id: None,
@@ -27,7 +27,7 @@ async fn accepted_receipt() -> (AcceptedExecutionCommand, Rc<CommandLedger>) {
     ledger
         .accept(&LedgerAcceptInput {
             command_type: "chat-start".into(),
-            chat_id: command.chat_id.clone(),
+            chat_id: command.chat_id.to_string(),
             client_request_id: command.client_request_id.clone(),
             payload: Opaque::from_value(json!({})),
             turn_id: command.turn_id.clone(),

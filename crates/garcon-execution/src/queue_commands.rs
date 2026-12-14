@@ -514,7 +514,7 @@ fn accepted_command(
 ) -> AcceptedExecutionCommand<String> {
     AcceptedExecutionCommand {
         key: record.key.clone(),
-        chat_id: chat.as_str().into(),
+        chat_id: chat.clone(),
         client_request_id: record.client_request_id.clone(),
         turn_id: None,
         entry_id: entry,

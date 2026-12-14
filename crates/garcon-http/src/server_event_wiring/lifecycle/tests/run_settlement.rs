@@ -583,7 +583,7 @@ async fn schedule(
         .schedule_direct_input(AcceptedDirectInput {
             command: AcceptedExecutionCommand {
                 key: command_ledger_key("chat-start", CHAT, REQUEST),
-                chat_id: CHAT.into(),
+                chat_id: garcon_contract::chat_id::ChatId::parse_str(CHAT).unwrap(),
                 client_request_id: REQUEST.into(),
                 turn_id: Some(TURN.into()),
                 entry_id: None,
