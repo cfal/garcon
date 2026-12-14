@@ -55,7 +55,7 @@ fn git_request_validation_cases_match() {
             env!("CARGO_MANIFEST_DIR"),
             "/tests/cases/common/git-request-validation"
         ),
-        462,
+        1704,
         dispatch_git_request_validation,
     );
     assert_eq!(stats.passed, stats.total);
