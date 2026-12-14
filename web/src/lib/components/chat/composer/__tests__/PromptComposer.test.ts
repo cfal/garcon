@@ -1291,6 +1291,39 @@ describe('PromptComposer focus', () => {
 		expect(textarea.value).toBe('first second');
 	});
 
+	it('keeps the Agents picker and search mounted before Commit and Stop across turns', async () => {
+		const subagents = [
+			{ id: 'review', name: 'Reviewer', status: 'completed', statusLabel: 'Completed' },
+		] as const;
+		const { rerender } = render(PromptComposerTestHost, { subagents });
+		const tray = screen.getByRole('status');
+		const buttons = () => within(tray).getAllByRole('button');
+		const agents = within(tray).getByRole('button', { name: 'Agents' });
+		expect(buttons()).toEqual([agents]);
+		expect(agents.parentElement?.classList.contains('ml-auto')).toBe(true);
+		await fireEvent.click(agents);
+		const search = await screen.findByRole<HTMLInputElement>('combobox', { name: 'Search agents' });
+		await fireEvent.input(search, { target: { value: 'review' } });
+
+		await rerender({ selectedIsProcessing: true });
+		const stop = within(tray).getByRole('button', { name: 'Stop' });
+		expect(buttons()).toEqual([agents, stop]);
+		await rerender({ gitSummary: quickSummary() });
+		const commit = within(tray).getByRole('button', { name: /^Commit/ });
+		expect(buttons()).toEqual([agents, commit, stop]);
+		await rerender({ selectedIsProcessing: false, statusBarVisible: true });
+		const folder = within(tray).getByRole('button', { name: /Change project path/ });
+		expect(buttons()).toEqual([folder, agents, commit]);
+		expect(screen.getByRole('combobox', { name: 'Search agents' })).toBe(search);
+		expect(search.value).toBe('review');
+
+		const group = agents.parentElement;
+		await rerender({ subagents: [], gitSummary: null });
+		expect(buttons()).toEqual([folder]);
+		expect(group?.matches(':empty')).toBe(true);
+		expect(group?.classList.contains('empty:hidden')).toBe(true);
+	});
+
 	it('keeps the composer rounded while status bars underlap it', async () => {
 		const { container, rerender } = render(PromptComposerTestHost, {
 			selectedChatId: 'chat-1',
@@ -1302,7 +1335,6 @@ describe('PromptComposer focus', () => {
 		const composerShell = container.querySelector('[data-composer-shell]');
 		const statusAnchor = container.querySelector('[data-conversation-panel-status-anchor]');
 		const processingBar = screen.getByRole('status');
-		const delegates = screen.getByRole('button', { name: 'Delegated chats' });
 
 		expect(composer).toBeTruthy();
 		expect(composerShell?.className).not.toMatch(/(^|\s)bg-/);
@@ -1325,7 +1357,6 @@ describe('PromptComposer focus', () => {
 		});
 		const idleBar = screen.getByRole('status');
 		expect(idleBar).toBe(processingBar);
-		expect(screen.getByRole('button', { name: 'Delegated chats' })).toBe(delegates);
 		expect(idleBar.getAttribute('data-slot')).toBe('chat-git-status');
 
 		expect(composer?.className).toContain('rounded-2xl');

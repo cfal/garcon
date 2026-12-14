@@ -1,6 +1,5 @@
 <script lang="ts">
 	import type { Snippet } from 'svelte';
-	import LoadingStatus from './LoadingStatus.svelte';
 	import ComposerStatusBar from './composer/ComposerStatusBar.svelte';
 	import type { GitQuickSummaryReady } from '$lib/api/git.js';
 	import type { LoadingStatus as ChatLoadingStatus } from '$lib/chat/conversation/conversation-lifecycle-state.svelte.js';
@@ -91,22 +90,8 @@
 				{delegates}
 				{loadingMessages}
 				{reduceMotion}
-				processing={isProcessing ? progress : undefined}
+				processing={isProcessing ? { isVisible, status, spinnerSelectionKey, onAbort } : undefined}
 			/>
-			{#snippet progress()}
-				<LoadingStatus
-					{isVisible}
-					{status}
-					{reduceMotion}
-					{spinnerSelectionKey}
-					showCommit={statusBar.commit}
-					{gitSummary}
-					{gitRefreshing}
-					{gitError}
-					{onCommit}
-					{onAbort}
-				/>
-			{/snippet}
 		</div>
 	</div>
 </div>

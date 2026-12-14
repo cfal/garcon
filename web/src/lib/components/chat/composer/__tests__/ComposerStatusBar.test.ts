@@ -82,6 +82,23 @@ describe('ComposerStatusBar', () => {
 		},
 	);
 
+	it('removes Stop and collapses the empty action group while stopping without agents', async () => {
+		const onAbort = vi.fn();
+		const processing = { isVisible: true, status: null, onAbort };
+		const { rerender } = renderBar({ items: { ...ALL_ITEMS, commit: false }, processing });
+		const stop = screen.getByRole('button', { name: 'Stop' });
+		const group = stop.parentElement;
+		await fireEvent.click(stop);
+		expect(onAbort).toHaveBeenCalledOnce();
+		await rerender({
+			processing: { ...processing, status: { text: 'Stopping', tokens: 0, can_interrupt: false } },
+		});
+		expect(screen.getByText('Stopping...')).toBeTruthy();
+		expect(screen.queryByRole('button', { name: 'Stop' })).toBeNull();
+		expect(group?.matches(':empty')).toBe(true);
+		expect(group?.classList.contains('empty:hidden')).toBe(true);
+	});
+
 	it('limits the discovery indicator to pending initial lookups and prioritizes messages', async () => {
 		const props = {
 			items: { projectPath: true, gitBranch: false, commit: false, discoverGit: true },

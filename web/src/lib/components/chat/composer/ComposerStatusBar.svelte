@@ -1,5 +1,8 @@
 <script lang="ts">
 	import type { Snippet } from 'svelte';
+	import type { LoadingStatus as ChatLoadingStatus } from '$lib/chat/conversation/conversation-lifecycle-state.svelte.js';
+	import Square from '@lucide/svelte/icons/square';
+	import LoadingStatus from '../LoadingStatus.svelte';
 	import LoaderCircle from '@lucide/svelte/icons/loader-circle';
 	import GitBranch from '@lucide/svelte/icons/git-branch';
 	import FolderOpen from '@lucide/svelte/icons/folder-open';
@@ -15,7 +18,12 @@
 	import { splitProjectPath } from '$lib/project-paths/compact-project-path';
 
 	interface Props {
-		processing?: Snippet;
+		processing?: {
+			isVisible: boolean;
+			status: ChatLoadingStatus | null;
+			spinnerSelectionKey?: string;
+			onAbort: () => void;
+		};
 		reduceMotion?: boolean;
 		ownsComposer?: boolean;
 		loadingMessages?: boolean;
@@ -70,7 +78,6 @@
 	{announcementsEnabled}
 	busy={loading || gitBusy}
 >
-	{@render delegates?.()}
 	{#if loading}
 		<span
 			class="shrink-0 text-muted-foreground"
@@ -88,7 +95,12 @@
 		</span>
 	{/if}
 	{#if processing}
-		{@render processing()}
+		<LoadingStatus
+			isVisible={processing.isVisible}
+			status={processing.status}
+			spinnerSelectionKey={processing.spinnerSelectionKey}
+			{reduceMotion}
+		/>
 	{:else}
 		{#if items.projectPath || items.gitBranch}
 			<div
@@ -177,10 +189,23 @@
 				{/if}
 			</div>
 		{/if}
-		{#if items.commit}
-			<div class="ml-auto shrink-0">
-				<GitSummaryButton {summary} {isRefreshing} {lastError} {onCommit} />
-			</div>
-		{/if}
 	{/if}
+	<div class="ml-auto flex shrink-0 items-center gap-2 empty:hidden">
+		{@render delegates?.()}
+		{#if items.commit && processing?.isVisible !== false}
+			<GitSummaryButton {summary} {isRefreshing} {lastError} {onCommit} />
+		{/if}
+		{#if processing?.isVisible && processing.status?.can_interrupt !== false}
+			<button
+				type="button"
+				onclick={processing.onAbort}
+				aria-label={m.chat_loading_stop()}
+				title={m.chat_loading_stop()}
+				class="inline-flex h-7 flex-shrink-0 items-center gap-1.5 rounded-md border border-border bg-background/70 px-2.5 text-xs font-medium text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+			>
+				<Square class="size-3" aria-hidden="true" />
+				<span class="hidden @[28rem]/tray:inline">{m.chat_loading_stop()}</span>
+			</button>
+		{/if}
+	</div>
 </ComposerStatusBarFrame>

@@ -5,6 +5,8 @@
 	import ComposerAvailabilityNotice from '../ComposerAvailabilityNotice.svelte';
 	import type { ComposerAvailabilityNoticePresentation } from '$lib/chat/composer/composer-availability.js';
 	import { chatDockFrameClass } from '$lib/chat/conversation/chat-max-width.js';
+	import AgentsButton from '../../AgentsButton.svelte';
+	import type { SubagentManagementEntry } from '$lib/chat/transcript/subagent-management.js';
 	import ConversationPanelStatusDock from '../../ConversationPanelStatusDock.svelte';
 	import { onDestroy, untrack } from 'svelte';
 	import {
@@ -97,6 +99,7 @@
 		snippetDefaultArguments?: string;
 		preambleSnapshot?: PreamblesSnapshot;
 		statusBarVisible?: boolean;
+		subagents?: readonly SubagentManagementEntry[];
 		gitRefreshing?: boolean;
 		gitSummary?: GitQuickSummaryReady | null;
 		directAdmissionPending?: boolean;
@@ -140,6 +143,7 @@
 		snippetDefaultArguments = '',
 		preambleSnapshot = { revision: 0, preambles: [] },
 		statusBarVisible = false,
+		subagents = [],
 		gitRefreshing = false,
 		gitSummary = null,
 		directAdmissionPending = false,
@@ -362,6 +366,7 @@
 		},
 	} as never);
 	setChatSessions({
+		childrenByParent: new Map(),
 		get selectedChatId() {
 			return selectedChatId;
 		},
@@ -559,7 +564,13 @@
 	{onCommit}
 >
 	{#snippet delegates()}
-		<button type="button">Delegated chats</button>
+		<AgentsButton
+			parentChatId={selectedChatId}
+			isMobile={false}
+			{subagents}
+			onSelect={() => {}}
+			onJumpToTool={() => {}}
+		/>
 	{/snippet}
 </ConversationPanelStatusDock>
 <PromptComposer

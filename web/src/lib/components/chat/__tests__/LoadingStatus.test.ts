@@ -1,4 +1,4 @@
-import { cleanup, render, screen } from '@testing-library/svelte';
+import { cleanup, render } from '@testing-library/svelte';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import LoadingStatus from '../LoadingStatus.svelte';
 
@@ -25,7 +25,6 @@ describe('LoadingStatus', () => {
 		const { container, rerender } = render(LoadingStatus, {
 			isVisible: true,
 			status: null,
-			onAbort: null,
 			spinnerSelectionKey: 'chat-1',
 		});
 
@@ -72,7 +71,6 @@ describe('LoadingStatus', () => {
 		const props = {
 			isVisible: true,
 			status: null,
-			onAbort: null,
 			spinnerSelectionKey: 'chat-1',
 		};
 		const { container, rerender } = render(LoadingStatus, props);
@@ -93,28 +91,5 @@ describe('LoadingStatus', () => {
 		expect(frameCount()).toBeUndefined();
 		await rerender({ ...props, spinnerSelectionKey: 'chat-2' });
 		expect(frameCount()).toBe(10);
-	});
-
-	it('hides the stop action when stopping', async () => {
-		const { rerender } = render(LoadingStatus, {
-			props: {
-				isVisible: true,
-				status: { text: 'Processing', tokens: 0, can_interrupt: true },
-				onAbort: vi.fn(),
-				spinnerSelectionKey: 'chat-1',
-			},
-		});
-
-		expect(screen.getByRole('button', { name: 'Stop' })).toBeTruthy();
-
-		await rerender({
-			isVisible: true,
-			status: { text: 'Stopping', tokens: 0, can_interrupt: false },
-			onAbort: vi.fn(),
-			spinnerSelectionKey: 'chat-1',
-		});
-
-		expect(screen.queryByRole('button', { name: 'Stop' })).toBeNull();
-		expect(screen.getByText('Stopping...')).toBeTruthy();
 	});
 });

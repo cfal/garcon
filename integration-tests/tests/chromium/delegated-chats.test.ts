@@ -1,9 +1,11 @@
 import { test } from 'bun:test';
+import { join } from 'node:path';
 import { expect } from 'playwright/test';
 import type { Locator } from 'playwright';
 import { AssistantMessage, CodexSubagentToolUseMessage } from '../../../contract/chat-types.js';
-import { isTranscriptAnchor, type TranscriptAnchorPage, type TranscriptAnchorRequest } from '../../../contract/transcript-anchor-page.js';
+import { LedgerFixture } from '../../support/ledger-fixture.js';
 import { withChromiumFixture } from '../../support/chromium-fixture.js';
+import { initializeFixtureRepository } from '../../support/git-fixture.js';
 import { seedLocalSettings } from '../../support/local-settings-seed.js';
 import { createSidebarDelegationFixture } from '../../support/sidebar-delegation-fixture.js';
 import { canonicalWorkspaceSnapshot } from '../../../web/src/lib/workspace/canonical-layout.js';
@@ -16,6 +18,36 @@ async function expectCounts(trigger: Locator, active: number, total: number) {
   await expect(trigger).toHaveAccessibleDescription(description);
   await expect(trigger).toHaveAttribute('title', description);
   await expect(trigger).toHaveText(active ? String(active) : '', { useInnerText: true });
+}
+
+async function expectTrayActions(tray: Locator, ...following: ('Commit' | 'Stop')[]) {
+  await expect(tray).toHaveAttribute('data-composer-status-bar', following.includes('Stop') ? 'processing' : 'idle');
+  await expect.poll(() => tray.evaluate(element => {
+    const style = getComputedStyle(element);
+    const bounds = element.getBoundingClientRect();
+    const left = bounds.left + element.clientLeft + parseFloat(style.paddingLeft);
+    const right = bounds.left + element.clientLeft + element.clientWidth - parseFloat(style.paddingRight);
+    const leading = element.querySelector('[data-composer-project-path], [data-slot="loading-status-spinner"]');
+    const actions = [
+      ['Agents', element.querySelector('[data-agents-trigger]')],
+      ['Commit', element.querySelector('[data-git-summary-button] button')],
+      ['Stop', element.querySelector('button[aria-label="Stop"]')],
+    ] as const;
+    const boxes = actions.flatMap(([name, button]) => button ? [{ name, box: button.getBoundingClientRect() }] : []);
+    const first = boxes[0]?.box;
+    if (!leading || !first) return null;
+    const start = leading.getBoundingClientRect();
+    return {
+      actions: boxes.map(({ name }) => name),
+      leftAligned: Math.abs(start.left - left) <= 1 && start.right < first.left,
+      rightAligned: Math.abs(boxes.at(-1)!.box.right - right) <= 1,
+      compact: boxes.every(({ box }, index) => {
+        const gap = box.left - (boxes[index - 1]?.box.right ?? box.left);
+        return box.width > 0 && Math.abs(box.y + box.height / 2 - first.y - first.height / 2) <= 1 &&
+          (!index || (gap >= 4 && gap <= 16));
+      }),
+    };
+  })).toEqual({ actions: ['Agents', ...following], leftAligned: true, rightAligned: true, compact: true });
 }
 
 test('delegated chats filter recent direct children and navigate while the parent runs', async () => {
@@ -38,6 +70,8 @@ test('delegated chats filter recent direct children and navigate while the paren
     const ids = () => rows.evaluateAll(elements => elements.map(element => element.getAttribute('data-delegated-chat-id')));
     const owner = page.locator('[data-conversation-panel-composer-anchor="true"]');
     phase('checking archived and idle children independently of sidebar visibility');
+    const tray = owner.locator('[data-composer-status-bar]');
+    await expectTrayActions(tray);
     await expect(trigger).toHaveAccessibleName('Agents');
     await expectCounts(trigger, 0, 2);
     await expect(trigger.locator('svg')).toBeVisible();
@@ -80,6 +114,7 @@ test('delegated chats filter recent direct children and navigate while the paren
     await expect(spinner).toBeHidden();
 
     phase('retaining search through processing and switching by keyboard');
+    const originalTrigger = await trigger.elementHandle();
     const content = 'Synthetic running parent';
     const held = fakeProviders.openAi.holdNext({ lastUserText: content });
     try {
@@ -87,6 +122,8 @@ test('delegated chats filter recent direct children and navigate while the paren
       await held.received;
       await expect(owner.locator('[data-composer-status-bar="processing"]')).toBeVisible();
       await expectCounts(trigger, 0, 2);
+      await expectTrayActions(tray, 'Stop');
+      expect(await trigger.evaluate((button, original) => button === original, originalTrigger)).toBe(true);
       await expect(search).toHaveValue('second');
       await expect(search).toBeFocused();
       await search.press('ArrowDown');
@@ -112,6 +149,7 @@ test('delegated chats filter recent direct children and navigate while the paren
     await page.setViewportSize({ width: 320, height: 640 });
     await page.goto(parentUrl);
     await expect(page.locator('.mobile-shell')).toBeVisible();
+    await expectTrayActions(tray);
     await trigger.click();
     const dialog = page.getByRole('dialog').filter({ has: search });
     await expect(dialog).toBeInViewport({ ratio: 0.99 });
@@ -177,8 +215,8 @@ for (const swap of [true, false]) {
 
 test('Agents combines native and delegated activity and jumps to an earlier native tool', async () => {
   await withChromiumFixture('mixed-agents', async ({ page, integration, assertNoBrowserErrors }, phase) => {
+    await initializeFixtureRepository(integration.dirs.project);
     const { b, b1 } = await createSidebarDelegationFixture(integration);
-    const { client, directAgents, fakeProviders } = integration;
     const timestamp = '2026-01-01T00:00:00Z';
     const synthetic = [
       new CodexSubagentToolUseMessage(timestamp, 'synthetic-review', 'spawn_agent', {
@@ -190,17 +228,20 @@ test('Agents combines native and delegated activity and jumps to an earlier nati
       }),
       new AssistantMessage(timestamp, 'Synthetic transcript paragraph.\n\n'.repeat(100)),
     ];
-    await page.route('**/api/v1/chats/combined-messages', async route => {
-      const request: TranscriptAnchorRequest = route.request().postDataJSON();
-      if (request.chatId !== b || request.cursorOrdinal !== undefined) return route.continue();
-      const response = await route.fetch();
-      const history: TranscriptAnchorPage = await response.json();
-      const messages = history.messages.map(({ ordinal, message }, index) => ({
-        ordinal, message: synthetic[index] ?? message,
-      }));
-      const anchorsRemaining = request.anchorsRemaining - messages.filter(entry => isTranscriptAnchor(entry.message)).length;
-      await route.fulfill({ response, json: { ...history, messages, anchorsRemaining } });
+    await integration.restartGarcon({
+      beforeStart: async () => {
+        const ledger = new LedgerFixture(join(integration.dirs.workspace, 'transcript-ledgers'));
+        try {
+          const view = ledger.currentView(b)!;
+          ledger.append(b, view.viewId, synthetic.map(message => ({
+            kind: 'provider-row', at: timestamp, message, providerMeta: null,
+          })));
+        } finally {
+          ledger.close();
+        }
+      },
     });
+    const { client, directAgents, fakeProviders } = integration;
     await page.emulateMedia({ reducedMotion: 'no-preference' });
     await page.addInitScript(seedLocalSettings, { reduceMotion: false });
     using holds = new DisposableStack();
@@ -216,6 +257,10 @@ test('Agents combines native and delegated activity and jumps to an earlier nati
     await expectCounts(trigger, 1, 4);
     await holdTurn(b1, 'Synthetic mixed child');
     await expectCounts(trigger, 2, 4);
+
+    const tray = page.locator('[data-composer-status-bar]:visible');
+    await expect(page.getByRole('button', { name: 'Agents', exact: true })).toHaveCount(1);
+    await expectTrayActions(tray, 'Commit', 'Stop');
 
     phase('checking synchronized borders and system reduced motion');
     const pulse = 'composer-thinking-border-pulse';
@@ -271,6 +316,17 @@ test('Agents combines native and delegated activity and jumps to an earlier nati
     for (const row of await native.all()) await expect(row).toBeDisabled();
     await search.press('ArrowDown');
     await expect(page.locator('[data-delegated-chat-id]')).toHaveAttribute('aria-selected', 'true');
+
+    phase('checking the narrow Git tray before and after processing');
+    await search.press('Escape');
+    await page.setViewportSize({ width: 320, height: 640 });
+    await expect(page.locator('.mobile-shell')).toBeVisible();
+    await expectTrayActions(tray, 'Commit', 'Stop');
+    holds.dispose();
+    await expectTrayActions(tray, 'Commit');
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await expect(page.locator('.mobile-shell')).toHaveCount(0);
+    await expectTrayActions(tray, 'Commit');
     assertNoBrowserErrors();
   });
 }, 120_000);
