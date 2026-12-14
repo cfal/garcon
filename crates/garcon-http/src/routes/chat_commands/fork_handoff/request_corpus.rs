@@ -16,6 +16,8 @@ fn fork_and_handoff_requests_preserve_the_http_reader_contract() {
             let (command, path) = match family {
                 "fork" | "consent" => (Command::Fork, "/api/v1/chats/fork"),
                 "fork-run" => (Command::ForkRun, "/api/v1/chats/fork-run"),
+                "native-session-status" => (Command::Status, "/api/v1/chats/native-session-status"),
+                "fresh-session" => (Command::Fresh, "/api/v1/chats/fresh-session"),
                 "agent-handoff" => (Command::Handoff, "/api/v1/chats/agent-handoff"),
                 "handoff-run" => (Command::Continue, "/api/v1/chats/handoff-run"),
                 _ => return Err(CaseError::unhandled(family)),
@@ -30,6 +32,8 @@ fn fork_and_handoff_requests_preserve_the_http_reader_contract() {
             let arguments = match block_on(Input::read(command, request)) {
                 Ok(Input::Fork(arguments)) => serde_json::to_value(arguments),
                 Ok(Input::ForkRun(arguments)) => serde_json::to_value(arguments),
+                Ok(Input::Status(arguments)) => serde_json::to_value(arguments),
+                Ok(Input::Fresh(arguments)) => serde_json::to_value(arguments),
                 Ok(Input::Handoff(arguments)) => serde_json::to_value(arguments),
                 Ok(Input::Continue(arguments)) => serde_json::to_value(arguments),
                 Err(refused) => {

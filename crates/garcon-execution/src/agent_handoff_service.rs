@@ -55,7 +55,7 @@ use uuid::Uuid;
 
 use crate::{
     agent_handoff_target::{
-        AgentHandoffTargetResolver, ResolveHandoffTarget, assert_handoff_destination,
+        AgentHandoffTargetResolver, HandoffKind, ResolveHandoffTarget, assert_handoff_destination,
     },
     session_types::RunAgentTurnOptions,
     types::{
@@ -194,6 +194,14 @@ impl AgentHandoffService {
     pub async fn drain(&self) {
         self.tasks.close();
         self.tasks.wait().await;
+    }
+
+    pub(crate) async fn resolve_selection(
+        &self,
+        input: ResolveHandoffTarget<'_>,
+        kind: HandoffKind,
+    ) -> ExecutionOperationResult<ResolvedAgentHandoffTarget> {
+        self.deps.resolver.resolve_selection(input, kind).await
     }
 
     pub async fn resolve_target(

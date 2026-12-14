@@ -343,6 +343,7 @@ fn create_integration(
         endpoints: Some(Rc::new(CodexEndpoints)),
         single_query: Some(Rc::new(CodexSingleQuery(execution.clone()))),
         native_history_import: Some(Rc::new(native_history_import)),
+        native_availability: Some(evidence.clone()),
         native_activity: Some(Rc::new(native_activity)),
         native_sessions: Some(evidence),
         configuration_validation: Some(execution.clone()),

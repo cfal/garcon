@@ -183,6 +183,7 @@ impl AgentIntegrationClass for AntigravityAgentIntegration {
             endpoints: None,
             single_query: Some(Rc::new(AntigravitySingleQuery(config))),
             native_history_import: None,
+            native_availability: None,
             native_activity: None,
             native_sessions: Some(Rc::new(NativeSessions {
                 codec: native_sessions,

@@ -16,7 +16,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::rpc_lane::RpcLane;
 
-pub const EXECUTOR_PROTOCOL_REVISION: u32 = 83;
+pub const EXECUTOR_PROTOCOL_REVISION: u32 = 84;
 
 pub const NULLABLE_AGENT_FACETS: &[&str] = &[
     "readiness",
@@ -28,6 +28,7 @@ pub const NULLABLE_AGENT_FACETS: &[&str] = &[
     "endpoints",
     "singleQuery",
     "nativeHistoryImport",
+    "nativeAvailability",
     "nativeActivity",
     "nativeSessions",
     "configurationValidation",
@@ -89,6 +90,7 @@ impl IntegrationManifest {
             integration.endpoints.is_some(),
             integration.single_query.is_some(),
             integration.native_history_import.is_some(),
+            integration.native_availability.is_some(),
             integration.native_activity.is_some(),
             integration.native_sessions.is_some(),
             integration.configuration_validation.is_some(),
@@ -226,6 +228,7 @@ declare_rpc_methods! {
     HistoryOpen = "history.open", Session, Fixed(Bulk);
     HistoryNext = "history.next", Session, Fixed(Bulk);
     HistoryClose = "history.close", Session, Fixed(Bulk);
+    NativeAvailabilityCheck = "nativeAvailability.check", Session, Fixed(Bulk);
     NativeActivityLastActivity = "nativeActivity.lastActivity", Journaled, Fixed(Primary);
     NativeSessionsResolveNativeSession = "nativeSessions.resolveNativeSession", Journaled, Fixed(Primary);
     NativeSessionsDescribeSource = "nativeSessions.describeSource", Journaled, Fixed(Primary);

@@ -177,6 +177,7 @@ impl AgentIntegrationClass for FactoryAgentIntegration {
             endpoints: None,
             single_query: Some(Rc::new(FactorySingleQuery { config, models })),
             native_history_import: Some(Rc::new(native_history)),
+            native_availability: None,
             native_activity: Some(Rc::new(activity)),
             native_sessions: Some(evidence),
             configuration_validation: None,

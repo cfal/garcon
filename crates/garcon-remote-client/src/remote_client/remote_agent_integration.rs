@@ -27,7 +27,8 @@ use garcon_interface::{
     native_fork::{AgentNativeFork, AgentNativeForkOutcome, AgentNativeForkRequest},
     native_history::{
         AgentHistoryImportRequest, AgentNativeActivityProbe, AgentNativeActivityResult,
-        AgentNativeSessionAccess, AgentNativeSessionReleaseRequest,
+        AgentNativeSessionAccess, AgentNativeSessionReleaseRequest, NativeSessionAvailability,
+        NativeSessionProbe,
     },
     producer::{AgentEstablishedSession, AgentPermissionRespondRequest, AgentPermissions},
     resources::{
@@ -132,6 +133,7 @@ impl RemoteAgentIntegration {
                 history(HistorySource::NativeHistoryImport)
                     as Rc<dyn garcon_interface::native_history::AgentHistoryImport>
             }),
+            native_availability: facet!("nativeAvailability", NativeSessionProbe),
             native_activity: facet!("nativeActivity", AgentNativeActivityProbe),
             native_sessions: facet!("nativeSessions", AgentNativeSessionAccess),
             configuration_validation: facet!(
@@ -616,6 +618,18 @@ impl AgentSingleQuery for RemoteFacetClient {
 
     fn runs_tools_without_permission(&self) -> bool {
         self.manifest.single_query_runs_tools_without_permission
+    }
+}
+
+#[async_trait(?Send)]
+impl NativeSessionProbe for RemoteFacetClient {
+    async fn availability(
+        &self,
+        request: AgentHistoryImportRequest,
+    ) -> ExecutorResult<NativeSessionAvailability> {
+        let options = with_signal(request.signal.clone());
+        self.call(RpcMethod::NativeAvailabilityCheck, request, options)
+            .await
     }
 }
 

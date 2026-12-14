@@ -80,6 +80,7 @@
 	let openUserMessageNavigator = $state<UserMessageNavigatorCommand | null>(null);
 	let prepareConversationHide: (() => void) | null = $state(null);
 
+	let activeActions = $state.raw<ConversationPanelActions | null>(null);
 	const selectedChat = $derived(sessions.selectedChat);
 	const modelCatalog = $derived(rootModelCatalog.forExecutor(selectedChat?.executorId));
 	const gitAvailable = $derived(executors.gitAvailable(selectedChat?.executorId));
@@ -163,6 +164,7 @@
 					onOpenPullRequests={() => void workspace.focusMobileSingleton('pull-requests')}
 					onRename={() => selectedChat && chatActions.requestRename(selectedChat)}
 					onDetails={() => selectedChat && chatActions.requestDetails(selectedChat)}
+					onFreshSession={selectedChat ? activeActions?.freshSessionAction?.(selectedChat.id) : undefined}
 					onReload={() => selectedChat && chatActions.reload(selectedChat)}
 					onShare={() => selectedChat && chatActions.requestShare(selectedChat)}
 					onConfigurePreambles={selectedTranscriptViewId
@@ -198,7 +200,10 @@
 			onRegisterPrepareHide={(prepare) => (prepareConversationHide = prepare)}
 			onRegisterAppendToDraft={(append) => onRegisterAppendToDraft?.(append)}
 			{onRegisterReload}
-			{onRegisterPanelActions}
+			onRegisterPanelActions={(actions) => {
+				activeActions = actions;
+				onRegisterPanelActions?.(actions);
+			}}
 			{onComposerHeightChange}
 			{onComposerNoticeChange}
 			{transcriptCache}

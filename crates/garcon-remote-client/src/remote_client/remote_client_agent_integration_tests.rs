@@ -23,7 +23,10 @@ use garcon_js::{
     Number,
     json::{Opaque, from_str},
 };
-use garcon_link::{rpc_lane::RpcLane, rpc_protocol::IntegrationManifest, rpc_protocol::RpcMethod};
+use garcon_link::{
+    rpc_lane::RpcLane,
+    rpc_protocol::{IntegrationManifest, NULLABLE_AGENT_FACETS, RpcMethod},
+};
 use serde_json::{Value, json};
 use tokio::{task::LocalSet, time};
 use tokio_util::sync::CancellationToken;
@@ -33,24 +36,7 @@ use super::{
     remote_client_worker_fixture::{Answer, EXECUTOR, Worker, reply},
 };
 
-const ALL_CAPABILITIES: [&str; 16] = [
-    "readiness",
-    "auth",
-    "commands",
-    "compaction",
-    "forking",
-    "steering",
-    "endpoints",
-    "singleQuery",
-    "nativeHistoryImport",
-    "nativeActivity",
-    "nativeSessions",
-    "configurationValidation",
-    "sessionConfiguration",
-    "projectPathUpdates",
-    "usageHistory",
-    "cliUpdates",
-];
+const FACET_COUNT: usize = NULLABLE_AGENT_FACETS.len();
 
 fn manifest(capabilities: &[&str]) -> IntegrationManifest {
     let capabilities: serde_json::Map<String, Value> = capabilities
@@ -88,7 +74,7 @@ fn integration(worker: &Worker, capabilities: &[&str]) -> Rc<RemoteAgentIntegrat
     .unwrap()
 }
 
-fn facets(api: &AgentIntegration) -> [bool; 16] {
+fn facets(api: &AgentIntegration) -> [bool; FACET_COUNT] {
     [
         api.readiness.is_some(),
         api.auth.is_some(),
@@ -99,6 +85,7 @@ fn facets(api: &AgentIntegration) -> [bool; 16] {
         api.endpoints.is_some(),
         api.single_query.is_some(),
         api.native_history_import.is_some(),
+        api.native_availability.is_some(),
         api.native_activity.is_some(),
         api.native_sessions.is_some(),
         api.configuration_validation.is_some(),
@@ -141,9 +128,12 @@ async fn optional_facets_follow_the_manifest_capabilities() {
     LocalSet::new()
         .run_until(async {
             let worker = Worker::new(reply(json!(null)));
-            assert_eq!(facets(&integration(&worker, &[]).api()), [false; 16]);
-            let api = integration(&worker, &ALL_CAPABILITIES).api();
-            assert_eq!(facets(&api), [true; 16]);
+            assert_eq!(
+                facets(&integration(&worker, &[]).api()),
+                [false; FACET_COUNT]
+            );
+            let api = integration(&worker, NULLABLE_AGENT_FACETS).api();
+            assert_eq!(facets(&api), [true; FACET_COUNT]);
             let logins = api.auth.as_ref().unwrap().login_capabilities();
             assert_eq!(
                 (

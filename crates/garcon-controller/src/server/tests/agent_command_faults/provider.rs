@@ -216,6 +216,7 @@ impl Local {
             single_query: None,
             native_history_import: (!provider.native_history_disabled.get())
                 .then(|| provider.clone() as Rc<dyn AgentHistoryImport>),
+            native_availability: None,
             native_activity: Some(provider.clone()),
             native_sessions: provider.native_sessions.borrow().clone(),
             configuration_validation: Some(provider.clone()),

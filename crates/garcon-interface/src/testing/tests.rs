@@ -379,6 +379,7 @@ fn fixture(
         endpoints: None,
         single_query: None,
         native_history_import: None,
+        native_availability: None,
         native_activity: None,
         native_sessions: None,
         configuration_validation: None,

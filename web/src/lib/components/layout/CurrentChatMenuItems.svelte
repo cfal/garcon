@@ -40,6 +40,7 @@
 		onConfigurePreambles,
 		onRename,
 		onDetails,
+		onFreshSession,
 		onReload,
 		onShare,
 		onProjectPath,
@@ -65,6 +66,7 @@
 		onConfigurePreambles?: () => void;
 		onRename: () => void;
 		onDetails: () => void;
+		onFreshSession?: () => void;
 		onReload: () => void;
 		onShare: () => void;
 		onProjectPath: () => void;
@@ -171,6 +173,12 @@
 		<menu.Item onSelect={onSetParent}>
 			<GitBranch />
 			{m.chat_parent_title()}
+		</menu.Item>
+	{/if}
+	{#if onFreshSession}
+		<menu.Item onSelect={onFreshSession}>
+			<RefreshCw />
+			{m.chat_session_fresh()}
 		</menu.Item>
 	{/if}
 	{#if canReload}

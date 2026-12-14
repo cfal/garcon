@@ -15,6 +15,7 @@
 
 	const executors = getExecutors();
 	const crossExecutor = $derived((message.fromExecutorId ?? 'local') !== (message.toExecutorId ?? 'local'));
+	const fresh = $derived(!crossExecutor && message.fromAgentId === message.toAgentId);
 	const fromLabel = $derived(
 		`${crossExecutor ? executors.label(message.fromExecutorId) + ' / ' : ''}${agentLabelFor(message.fromAgentId)}`,
 	);
@@ -33,12 +34,12 @@
 					? `${message.fromExecutorId ?? 'local'} / ${message.toExecutorId ?? 'local'}`
 					: undefined}
 			>
-				{m.chat_message_agent_switch({ from: fromLabel, to: toLabel })}
+				{fresh ? m.chat_session_started({ agent: toLabel }) : m.chat_message_agent_switch({ from: fromLabel, to: toLabel })}
 			</span>
 			{#if message.toModel}
 				<span class="text-xs text-muted-foreground">({message.toModel})</span>
 			{/if}
-			<span class="text-xs text-muted-foreground">{m.chat_message_agent_switch_note()}</span>
+			<span class="text-xs text-muted-foreground">{fresh ? m.chat_session_detail() : m.chat_message_agent_switch_note()}</span>
 		</div>
 	{/snippet}
 </ChatEventCard>
