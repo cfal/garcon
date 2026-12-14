@@ -30,10 +30,13 @@ use garcon_execution::{
 use garcon_interface::errors::{AgentIntegrationError, AgentIntegrationErrorCode};
 use garcon_js::{OptionalNullable, json::drop_value};
 use garcon_ledger::clear::TranscriptClearService;
-use http::{HeaderValue, Method, Request, StatusCode, header::LOCATION};
+use http::{
+    HeaderValue, Method, StatusCode,
+    header::{InvalidHeaderValue, LOCATION},
+};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::Value;
-use url::Url;
+use url::{Url, form_urlencoded};
 
 use crate::{
     compose_routes::RouteMap,
@@ -255,24 +258,21 @@ pub fn create_chat_run_routes(
     commands: Rc<SessionCommands>,
     handoffs: Rc<HandoffCommands>,
 ) -> RouteMap<Route> {
-    let post = Route::new(Default::default(), move |request, mut url, context| {
+    let post = Route::shared(Default::default(), move |mut request, context| {
         let registry = registry.clone();
         let commands = commands.clone();
         let handoffs = handoffs.clone();
         async move {
-            url.set_path(request.uri().path());
-            let (parts, mut body) = request.into_parts();
-            let mut input: AgentRunCommandRequest = read_json_request(
-                Request::from_parts(parts, &mut body),
-                ErrorCode::VALIDATION_FAILED.as_str(),
-            )
-            .await?;
+            let mut input: AgentRunCommandRequest = request
+                .read_json_request(ErrorCode::VALIDATION_FAILED.as_str())
+                .await?;
             let result = async {
                 validate_attachments(&mut input.images)?;
                 if input.handoff.is_some() {
-                    body.disable_idle_timeout();
+                    request.disable_idle_timeout();
                 }
-                run_chat(&registry, &commands, &handoffs, &url, input, context).await
+                let path = request.addressed_path();
+                run_chat(&registry, &commands, &handoffs, path, input, context).await
             }
             .await;
             match result {
@@ -289,7 +289,7 @@ async fn run_chat(
     registry: &ChatRegistry,
     commands: &Rc<SessionCommands>,
     handoffs: &Rc<HandoffCommands>,
-    url: &Url,
+    path: &str,
     input: AgentRunCommandRequest,
     context: HttpRouteContext,
 ) -> RouteResult {
@@ -316,7 +316,7 @@ async fn run_chat(
             lineage: chat.lineage.clone().into(),
         },
     );
-    let location = receipt_location(url, &result.accepted.chat_id, &result.accepted.turn_id)?;
+    let location = receipt_location(path, &result.accepted.chat_id, &result.accepted.turn_id)?;
     #[derive(Serialize)]
     struct RunReply {
         #[serde(flatten)]
@@ -349,18 +349,16 @@ async fn run_chat(
 }
 
 fn receipt_location(
-    url: &Url,
+    path: &str,
     chat_id: &garcon_contract::chat_id::ChatId,
     turn_id: &str,
-) -> Result<HeaderValue, Box<dyn Error>> {
-    let mut receipt = url.join("turn-receipt")?;
-    receipt
-        .query_pairs_mut()
+) -> Result<HeaderValue, InvalidHeaderValue> {
+    let directory = &path[..path.rfind('/').map_or(0, |slash| slash + 1)];
+    let query = form_urlencoded::Serializer::new(String::new())
         .append_pair("chatId", chat_id.as_str())
-        .append_pair("turnId", turn_id);
-    Ok(HeaderValue::from_str(
-        &receipt[url::Position::BeforePath..],
-    )?)
+        .append_pair("turnId", turn_id)
+        .finish();
+    HeaderValue::from_str(&format!("{directory}turn-receipt?{query}"))
 }
 
 fn relationships(registry: &ChatRegistry, chat_id: &str) -> PartialChatRelationships {
@@ -412,6 +410,8 @@ mod error_tests;
 mod object_form_tests;
 #[cfg(test)]
 mod queue_entry_tests;
+#[cfg(test)]
+mod receipt_location_tests;
 
 fn validation(
     error: garcon_contract::command_request_validation::CommandRequestValidationError,

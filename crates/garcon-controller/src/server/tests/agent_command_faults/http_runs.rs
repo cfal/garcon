@@ -7,7 +7,7 @@ use tokio::{
 
 use super::*;
 
-const ROUTES: &str = "/fixture/api/v1/chats";
+pub(super) const ROUTES: &str = "/fixture/api/v1/chats";
 const PROMPT: &str = "Synthetic direct prompt";
 const REQUEST: &str = "run-request";
 const MESSAGE: &str = "run-message";
@@ -1123,6 +1123,16 @@ async fn maps_an_unimported_carryover_refusal_to_the_typed_run_response() {
         .await;
 }
 
+pub(super) fn location(headers: &str) -> &str {
+    headers
+        .lines()
+        .filter_map(|line| line.split_once(':'))
+        .find(|(key, _)| key.eq_ignore_ascii_case("location"))
+        .unwrap()
+        .1
+        .trim()
+}
+
 #[tokio::test]
 async fn returns_a_receipt_location_under_the_incoming_http_mount() {
     LocalSet::new()
@@ -1134,15 +1144,8 @@ async fn returns_a_receipt_location_under_the_incoming_http_mount() {
                 .http("POST", "run", fixture.direct_input(REQUEST, MESSAGE))
                 .await;
             let turn = check_acknowledgement(status, &reply);
-            let location = headers
-                .lines()
-                .filter_map(|line| line.split_once(':'))
-                .find(|(key, _)| key.eq_ignore_ascii_case("location"))
-                .unwrap()
-                .1
-                .trim();
             assert_eq!(
-                location,
+                location(&headers),
                 format!("{ROUTES}/turn-receipt?chatId={CHAT}&turnId={turn}")
             );
             timeout(WAIT, drained).await.unwrap().unwrap();

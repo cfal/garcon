@@ -12,7 +12,7 @@ use serde::Serialize;
 use crate::{
     compose_routes::RouteMap,
     http_route_types::{Route, RouteResult},
-    json_route::{json_response, read_json_body},
+    json_route::json_response,
     route_error::RouteError,
 };
 
@@ -29,12 +29,11 @@ struct StartResponse {
 }
 
 pub fn create_chat_start_routes(commands: Rc<StartCommands>) -> RouteMap<Route> {
-    let start = Route::new(Default::default(), move |request, mut url, context| {
+    let start = Route::shared(Default::default(), move |mut request, context| {
         let commands = commands.clone();
         async move {
-            url.set_path(request.uri().path());
             let result: RouteResult = async {
-                let body = read_json_body(request).await?;
+                let body = request.read_json_body().await?;
                 let decoded =
                     match garcon_contract::command_request_validation::request_record(&body) {
                         Ok(_) => typed::<StartChatBody>(&body),
@@ -57,7 +56,8 @@ pub fn create_chat_start_routes(commands: Rc<StartCommands>) -> RouteMap<Route> 
                         .and_then(|chat| chat.0.lineage.clone())
                         .into(),
                 };
-                let location = receipt_location(&url, &result.chat_id, &result.turn_id)?;
+                let location =
+                    receipt_location(request.addressed_path(), &result.chat_id, &result.turn_id)?;
                 let mut reply = json_response(
                     StatusCode::ACCEPTED,
                     &StartResponse {
