@@ -702,6 +702,7 @@ async fn defers_settlement_while_a_steer_delivery_is_reserved() {
 
             let (release, released) = oneshot::channel::<()>();
             let released = Rc::new(RefCell::new(Some(released)));
+            let preparing = released.clone();
             let prepare = Rc::new(move || -> LocalBoxFuture<'static, ExecutorResult<()>> {
                 let released = released
                     .borrow_mut()
@@ -719,12 +720,15 @@ async fn defers_settlement_while_a_steer_delivery_is_reserved() {
                     .send(),
             );
             let fake = harness.fake(0).await;
-            settle_io().await;
+            wait_until("reserve steer delivery", || preparing.borrow().is_none()).await;
+            assert!(runtime.capture_steer_target(SESSION_ID).is_some());
 
             fake.push_event(settled()).await;
-            settle_io().await;
+            wait_until("observe settlement during steer delivery", || {
+                runtime.capture_steer_target(SESSION_ID).is_none()
+            })
+            .await;
             assert_eq!(json!(published.events()), json!([]));
-            assert!(runtime.capture_steer_target(SESSION_ID).is_none());
 
             release.send(()).unwrap();
             assert_matches(
@@ -736,7 +740,6 @@ async fn defers_settlement_while_a_steer_delivery_is_reserved() {
                 json!(published.events()),
                 json!([{ "type": "run-ended", "runId": "run-held-steer", "outcome": "finished" }])
             );
-            settle_io().await;
             assert!(!fake.killed());
             runtime.shutdown().await.unwrap();
         })
