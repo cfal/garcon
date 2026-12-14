@@ -1,4 +1,5 @@
 use std::{
+    borrow::Cow,
     collections::HashMap,
     fs::File,
     io::{self, Read, Seek, SeekFrom},
@@ -11,13 +12,14 @@ use garcon_base::{
     file_stat::{FileIdentity, stat_std_handle},
     log::{Logger, create_logger},
 };
+use garcon_contract::runtime_shell::RUNTIME_BASE_PATH_TOKEN;
 use garcon_js::json::Opaque;
 use tokio::sync::Mutex;
 
 use crate::{
     asset_cache::{ASSET_CACHE_BUDGET, AssetCache, CachedAsset, FileVersion},
     file_response::ArchiveSpan,
-    static_assets::{RUNTIME_BASE_PATH_TOKEN, resolve},
+    static_assets::resolve,
 };
 
 const ARCHIVE_CACHE_BUDGET: usize = 8 * 1024 * 1024;
@@ -73,27 +75,13 @@ impl WebBuild {
                     publication.refresh(path).await;
                 }
                 let (index, cache) = publication.active.as_ref()?;
-                let raw = pathname.strip_prefix('/')?;
-                if raw.starts_with('/') {
-                    return None;
-                }
-                let normalized;
-                let name = if raw.contains("//") {
-                    normalized = raw
-                        .split('/')
-                        .filter(|part| !part.is_empty())
-                        .collect::<Vec<_>>()
-                        .join("/");
-                    normalized.as_str()
-                } else {
-                    raw.trim_end_matches('/')
-                };
-                let &(offset, length) = index.entries.get(name)?;
+                let name = archive_name(pathname)?;
+                let &(offset, length) = index.entries.get(name.as_ref())?;
                 Some(Asset {
                     cached: CachedAsset {
                         cache: cache.clone(),
                         version: FileVersion {
-                            path: name.into(),
+                            path: name.into_owned().into(),
                             len: length,
                             modified: None,
                         },
@@ -107,6 +95,19 @@ impl WebBuild {
             }
         }
     }
+}
+
+fn archive_name(pathname: &str) -> Option<Cow<'_, str>> {
+    let name = pathname.strip_prefix('/')?;
+    if name.starts_with('/') {
+        return None;
+    }
+    let name = name.trim_end_matches('/');
+    if !name.contains("//") {
+        return Some(Cow::Borrowed(name));
+    }
+    let parts: Vec<_> = name.split('/').filter(|part| !part.is_empty()).collect();
+    Some(Cow::Owned(parts.join("/")))
 }
 
 #[derive(Default)]
@@ -180,10 +181,7 @@ impl Publication {
                 self.pending = Some(Reload::Indexing(current, job));
             }
             if let Some(Reload::Indexing(id, job)) = self.pending.as_mut() {
-                let result = job
-                    .await
-                    .map_err(io::Error::other)
-                    .and_then(|result| result);
+                let result = job.await.map_err(io::Error::other).flatten();
                 self.pending = Some(Reload::Indexed(*id, result));
             }
             let observed = identity(path).await;
@@ -216,10 +214,12 @@ fn warn(path: &Path, error: &io::Error) {
     create_logger("web-build").warn(&format!("Cannot load {}: {error}", path.display()));
 }
 
+type Entries = HashMap<String, (u64, u64)>;
+
 struct Index {
     identity: FileIdentity,
     file: Arc<File>,
-    entries: HashMap<String, (u64, u64)>,
+    entries: Entries,
 }
 
 fn invalid(message: &'static str) -> io::Error {
@@ -236,94 +236,103 @@ fn tar_error(error: io::Error) -> io::Error {
 
 impl Index {
     fn open(path: &Path, identity: FileIdentity) -> io::Result<Self> {
-        let file = File::open(path)?;
+        let mut file = File::open(path)?;
         let stat = stat_std_handle(&file)?;
         if !stat.is_file || stat.identity != identity {
             return Err(io::Error::other("web archive changed while opening"));
         }
-        let size = file.metadata()?.len();
-        let mut entries = HashMap::new();
-        let mut archive = tar::Archive::new(file);
-        for entry in archive.entries_with_seek()? {
-            let mut entry = entry.map_err(tar_error)?;
-            if let Some(extensions) = entry.pax_extensions().map_err(tar_error)? {
-                for extension in extensions {
-                    let extension = extension.map_err(tar_error)?;
-                    let key = extension.key_bytes();
-                    if key.starts_with(b"GNU.sparse") || key == b"SCHILY.realsize" {
-                        return Err(invalid("sparse web asset"));
-                    }
-                }
-            }
-            let bytes = entry.path_bytes();
-            let name = std::str::from_utf8(&bytes).map_err(|_| invalid("invalid asset name"))?;
-            if name.contains(['\\', ':', '\0'])
-                || name.split('/').any(|part| matches!(part, "" | "." | ".."))
-            {
-                return Err(invalid("unsafe asset path"));
-            }
-            if !entry.header().entry_type().is_file() || entry.header().link_name_bytes().is_some()
-            {
-                return Err(invalid("expected a regular asset"));
-            }
-            let offset = entry.raw_file_position();
-            let length = entry.size();
-            if offset > size || length > size - offset {
-                return Err(invalid("asset extends beyond archive"));
-            }
-            if entries.insert(name.to_owned(), (offset, length)).is_some() {
-                return Err(invalid("duplicate asset path"));
-            }
-        }
-        let mut file = archive.into_inner();
-        if !size.is_multiple_of(512) || file.stream_position()? >= size {
-            return Err(invalid("truncated archive"));
-        }
-        let mut end = [0; 512];
-        file.read_exact(&mut end)?;
-        if end != [0; 512] {
-            return Err(invalid("invalid archive terminator"));
-        }
-        for name in ["index.html", "site.webmanifest", "service-worker.js"] {
-            if entries.get(name).is_none_or(|&(_, len)| len == 0) {
-                return Err(invalid("missing required web asset"));
-            }
-        }
-        let mut read_template = |name: &str, limit| -> io::Result<String> {
-            let (offset, length) = entries[name];
-            if length > limit {
-                return Err(invalid("web template exceeds size limit"));
-            }
-            file.seek(SeekFrom::Start(offset))?;
-            let mut text = String::new();
-            (&mut file).take(length).read_to_string(&mut text)?;
-            Ok(text)
-        };
-        let manifest = read_template("site.webmanifest", MAX_MANIFEST_BYTES)?;
-        let manifest = Opaque::parse(manifest.strip_prefix('\u{feff}').unwrap_or(&manifest))
-            .map_err(|_| invalid("invalid web manifest"))?;
-        if !manifest.is_object() {
-            return Err(invalid("expected a web manifest object"));
-        }
-        let shell = read_template("index.html", MAX_SHELL_BYTES)?;
-        if !shell.contains(RUNTIME_BASE_PATH_TOKEN) {
-            return Err(invalid("missing runtime shell token"));
-        }
-        let prefix = format!("{RUNTIME_BASE_PATH_TOKEN}/");
-        for url in shell.split(['"', '\'']).skip(1) {
-            if let Some(name) = url.strip_prefix(&prefix)
-                && name.starts_with("_app/")
-                && entries.get(name).is_none_or(|&(_, len)| len == 0)
-            {
-                return Err(invalid("missing shell asset"));
-            }
-        }
+        let entries = read_entries(&mut file)?;
+        validate_templates(&mut file, &entries)?;
         Ok(Self {
             identity,
             file: Arc::new(file),
             entries,
         })
     }
+}
+
+fn read_entries(file: &mut File) -> io::Result<Entries> {
+    let size = file.metadata()?.len();
+    let mut entries = HashMap::new();
+    let mut archive = tar::Archive::new(file);
+    for entry in archive.entries_with_seek()? {
+        let mut entry = entry.map_err(tar_error)?;
+        if let Some(extensions) = entry.pax_extensions().map_err(tar_error)? {
+            for extension in extensions {
+                let extension = extension.map_err(tar_error)?;
+                let key = extension.key_bytes();
+                if key.starts_with(b"GNU.sparse") || key == b"SCHILY.realsize" {
+                    return Err(invalid("sparse web asset"));
+                }
+            }
+        }
+        let bytes = entry.path_bytes();
+        let name = std::str::from_utf8(&bytes).map_err(|_| invalid("invalid asset name"))?;
+        if name.contains(['\\', ':', '\0'])
+            || name.split('/').any(|part| matches!(part, "" | "." | ".."))
+        {
+            return Err(invalid("unsafe asset path"));
+        }
+        if !entry.header().entry_type().is_file() || entry.header().link_name_bytes().is_some() {
+            return Err(invalid("expected a regular asset"));
+        }
+        let offset = entry.raw_file_position();
+        let length = entry.size();
+        if offset > size || length > size - offset {
+            return Err(invalid("asset extends beyond archive"));
+        }
+        if entries.insert(name.to_owned(), (offset, length)).is_some() {
+            return Err(invalid("duplicate asset path"));
+        }
+    }
+    let file = archive.into_inner();
+    if !size.is_multiple_of(512) || file.stream_position()? >= size {
+        return Err(invalid("truncated archive"));
+    }
+    let mut end = [0; 512];
+    file.read_exact(&mut end)?;
+    if end != [0; 512] {
+        return Err(invalid("invalid archive terminator"));
+    }
+    Ok(entries)
+}
+
+fn validate_templates(file: &mut File, entries: &Entries) -> io::Result<()> {
+    for name in ["index.html", "site.webmanifest", "service-worker.js"] {
+        if entries.get(name).is_none_or(|&(_, len)| len == 0) {
+            return Err(invalid("missing required web asset"));
+        }
+    }
+    let mut read_template = |name: &str, limit| -> io::Result<String> {
+        let (offset, length) = entries[name];
+        if length > limit {
+            return Err(invalid("web template exceeds size limit"));
+        }
+        file.seek(SeekFrom::Start(offset))?;
+        let mut text = String::new();
+        file.by_ref().take(length).read_to_string(&mut text)?;
+        Ok(text)
+    };
+    let manifest = read_template("site.webmanifest", MAX_MANIFEST_BYTES)?;
+    let manifest = Opaque::parse(manifest.strip_prefix('\u{feff}').unwrap_or(&manifest))
+        .map_err(|_| invalid("invalid web manifest"))?;
+    if !manifest.is_object() {
+        return Err(invalid("expected a web manifest object"));
+    }
+    let shell = read_template("index.html", MAX_SHELL_BYTES)?;
+    if !shell.contains(RUNTIME_BASE_PATH_TOKEN) {
+        return Err(invalid("missing runtime shell token"));
+    }
+    let prefix = format!("{RUNTIME_BASE_PATH_TOKEN}/");
+    for url in shell.split(['"', '\'']).skip(1) {
+        if let Some(name) = url.strip_prefix(&prefix)
+            && name.starts_with("_app/")
+            && entries.get(name).is_none_or(|&(_, len)| len == 0)
+        {
+            return Err(invalid("missing shell asset"));
+        }
+    }
+    Ok(())
 }
 
 #[cfg(test)]

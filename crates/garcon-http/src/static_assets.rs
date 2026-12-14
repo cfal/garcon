@@ -1,6 +1,7 @@
 use std::path::{Path, PathBuf};
 
 use bytes::Bytes;
+use garcon_contract::runtime_shell::RUNTIME_BASE_PATH_TOKEN;
 use garcon_js::path::native;
 use hyper::header::{
     CACHE_CONTROL, CONTENT_DISPOSITION, CONTENT_LENGTH, CONTENT_TYPE, HeaderMap, HeaderValue,
@@ -38,7 +39,6 @@ const CONTENT_TYPES: [(&str, &str); 21] = [
 ];
 
 const SERVICE_WORKER: &str = "/service-worker.js";
-pub(crate) const RUNTIME_BASE_PATH_TOKEN: &str = "__GARCON_RUNTIME_BASE_PATH__";
 
 fn content_type_for(pathname: &str) -> Option<&'static str> {
     let file_name = pathname.rsplit('/').next()?;
@@ -415,12 +415,8 @@ mod tests {
         std::fs::write(assets.join("no-extension"), "payload").unwrap();
         std::fs::write(assets.join("app.js"), "app()").unwrap();
         std::fs::write(assets.join("unicode-\u{fc}.txt"), "payload").unwrap();
-        let response = serve_path(
-            &WebBuild::directory(root.path().to_path_buf()),
-            "/_app/immutable/no-extension",
-            false,
-        )
-        .await;
+        let build = WebBuild::directory(root.path().into());
+        let response = serve_path(&build, "/_app/immutable/no-extension", false).await;
         assert_eq!(response.status(), StatusCode::OK);
         assert_eq!(
             response.headers()[CONTENT_DISPOSITION],
@@ -442,12 +438,7 @@ mod tests {
                 .to_bytes(),
             "payload"
         );
-        let response = serve_path(
-            &WebBuild::directory(root.path().to_path_buf()),
-            "/_app//immutable/app.js/",
-            false,
-        )
-        .await;
+        let response = serve_path(&build, "/_app//immutable/app.js/", false).await;
         assert_eq!(response.status(), StatusCode::OK);
         assert_eq!(
             response.headers()[CONTENT_TYPE],
@@ -460,9 +451,7 @@ mod tests {
             "//_app/immutable/app.js",
         ] {
             assert_eq!(
-                serve_path(&WebBuild::directory(root.path().to_path_buf()), path, false)
-                    .await
-                    .status(),
+                serve_path(&build, path, false).await.status(),
                 StatusCode::NOT_FOUND
             );
         }
