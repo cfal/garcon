@@ -91,6 +91,10 @@ const CHAT: &str = super::COMMAND_CHAT;
 const VIEW: &str = "view-1";
 const TIME: &str = "1970-01-01T00:01:00.123Z";
 
+fn coordinator_chat_id() -> garcon_contract::chat_id::ChatId {
+    garcon_contract::chat_id::ChatId::parse_str(CHAT).unwrap()
+}
+
 struct Ports {
     stopped: RefCell<Option<Subscription>>,
     control_repository: Rc<InMemoryChatExecutionControlRepository>,
@@ -1846,7 +1850,7 @@ async fn queue_fixture_steer(execution: &ChatExecutionCoordinator) {
         .enqueue_accepted_steer(AcceptedQueueSteerCreate {
             command: AcceptedExecutionCommand {
                 key: record.key,
-                chat_id: CHAT.into(),
+                chat_id: coordinator_chat_id(),
                 client_request_id: "steer-request".into(),
                 turn_id: None,
                 entry_id: "steer-1".into(),
@@ -1907,7 +1911,7 @@ async fn a_manually_steered_input_can_commit_before_rejection_and_later_leave_th
                     steer: AcceptedSteerInput {
                         command: AcceptedExecutionCommand {
                             key: record.key,
-                            chat_id: CHAT.into(),
+                            chat_id: coordinator_chat_id(),
                             client_request_id: "manual-request".into(),
                             turn_id: None,
                             entry_id: "steer-1".into(),

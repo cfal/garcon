@@ -521,7 +521,7 @@ impl StartCommands {
         let admission = AcceptedDirectInput {
             command: AcceptedExecutionCommand {
                 key: record.key.clone(),
-                chat_id: chat_id.to_string(),
+                chat_id: chat_id.clone(),
                 client_request_id: input.client_request_id.clone(),
                 turn_id: Some(turn_id.clone()),
                 entry_id: None,

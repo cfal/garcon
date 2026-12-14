@@ -89,7 +89,7 @@ impl SessionCommands {
             .schedule_direct_operation(AcceptedDirectOperation {
                 command: AcceptedExecutionCommand {
                     key: record.key.clone(),
-                    chat_id: chat.to_string(),
+                    chat_id: chat.clone(),
                     client_request_id: request.into(),
                     turn_id: Some(turn.clone()),
                     entry_id: None,

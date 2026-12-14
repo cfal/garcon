@@ -172,7 +172,7 @@ async fn cancelled_receipt(cause: &str, undelivered_read: bool) -> Value {
     let ledger = handles.command_ledger.clone();
     let command = AcceptedExecutionCommand {
         key: format!("chat-start:{CHAT}:{REQUEST}"),
-        chat_id: CHAT.into(),
+        chat_id: garcon_contract::chat_id::ChatId::parse_str(CHAT).unwrap(),
         client_request_id: REQUEST.into(),
         turn_id: Some(TURN.into()),
         entry_id: None,
@@ -180,7 +180,7 @@ async fn cancelled_receipt(cause: &str, undelivered_read: bool) -> Value {
     ledger
         .accept(&LedgerAcceptInput {
             command_type: "chat-start".into(),
-            chat_id: command.chat_id.clone(),
+            chat_id: command.chat_id.to_string(),
             client_request_id: REQUEST.into(),
             payload: json!({}).into(),
             turn_id: command.turn_id.clone(),
