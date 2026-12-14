@@ -214,7 +214,7 @@ impl ChatExecutionCoordinator {
 
     pub async fn deliver_control_input(
         &self,
-        chat_id: &str,
+        chat_id: ChatId,
         content: &str,
         transcript_view_id: &str,
         emitting_run_id: Option<&str>,
@@ -223,7 +223,7 @@ impl ChatExecutionCoordinator {
     ) -> ExecutionOperationResult<()> {
         self.control_input
             .deliver(
-                chat_id,
+                &chat_id,
                 content,
                 transcript_view_id,
                 emitting_run_id,

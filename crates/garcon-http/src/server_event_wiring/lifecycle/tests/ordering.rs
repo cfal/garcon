@@ -100,7 +100,7 @@ async fn publishes_working_directory_notice_and_idle_phase_before_reporting_fail
                 rows: &[],
             }).unwrap();
             fixture.accept_run().await;
-            fixture.coordinator.reserve_direct_turn(CHAT, &TurnIdentity {
+            fixture.coordinator.reserve_direct_turn(&chat_id(CHAT).unwrap(), &TurnIdentity {
                 turn_id: Some(TURN.into()),
                 client_request_id: Some(REQUEST.into()),
             }).unwrap();
@@ -308,7 +308,7 @@ async fn stop_outcome_precedes_the_terminal_but_its_final_phase_waits_for_termin
             };
             let reservation = fixture
                 .coordinator
-                .reserve_direct_turn(CHAT, &initial_turn)
+                .reserve_direct_turn(&chat_id(CHAT).unwrap(), &initial_turn)
                 .unwrap();
             fixture
                 .agents
@@ -503,7 +503,7 @@ async fn assert_interrupted_terminal_clears_processing(stop_requested: bool) {
             fixture
                 .coordinator
                 .reserve_direct_turn(
-                    CHAT,
+                    &chat_id(CHAT).unwrap(),
                     &TurnIdentity {
                         turn_id: Some(TURN.into()),
                         client_request_id: None,
@@ -607,7 +607,7 @@ async fn terminal_processing_includes_a_control_turn_waiting_for_retirement() {
             };
             fixture
                 .coordinator
-                .reserve_direct_turn(CHAT, &identity)
+                .reserve_direct_turn(&chat_id(CHAT).unwrap(), &identity)
                 .unwrap();
             fixture.wiring.wait_for_idle().await.unwrap();
             fixture.events.borrow_mut().clear();
@@ -628,7 +628,7 @@ async fn terminal_processing_includes_a_control_turn_waiting_for_retirement() {
                     settled.notified().await;
                     coordinator
                         .reserve_direct_turn(
-                            CHAT,
+                            &chat_id(CHAT).unwrap(),
                             &TurnIdentity {
                                 turn_id: Some("control".into()),
                                 client_request_id: None,
@@ -700,7 +700,7 @@ async fn terminal_projects_idle_before_a_successor_arrives_from_io() {
             };
             fixture
                 .coordinator
-                .reserve_direct_turn(CHAT, &identity)
+                .reserve_direct_turn(&chat_id(CHAT).unwrap(), &identity)
                 .unwrap();
             fixture.wiring.wait_for_idle().await.unwrap();
             fixture.events.borrow_mut().clear();
@@ -720,7 +720,7 @@ async fn terminal_projects_idle_before_a_successor_arrives_from_io() {
                     read.await.unwrap();
                     coordinator
                         .reserve_direct_turn(
-                            CHAT,
+                            &chat_id(CHAT).unwrap(),
                             &TurnIdentity {
                                 turn_id: Some("later-io-turn".into()),
                                 client_request_id: None,

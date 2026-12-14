@@ -459,7 +459,7 @@ async fn settle_turn_during_replacement_recovery(failed: bool) {
     let successor = fixture
         .coordinator
         .reserve_direct_turn(
-            CHAT,
+            &chat_id(CHAT).unwrap(),
             &TurnIdentity {
                 turn_id: Some("successor".into()),
                 client_request_id: None,

@@ -89,7 +89,7 @@ async fn checked_send_queues_immediately_on_a_long_turn_or_manual_pause() {
             ("hidden-paused", 0, true),
         ] {
             let (execution, ports) = fixture(scenario);
-            let active = execution.reserve_direct_turn(CHAT, &identity("first")).unwrap();
+            let active = execution.reserve_direct_turn(&super::coordinator_chat_id(), &identity("first")).unwrap();
             let adapter = AgentCommandQueue(execution.clone());
             let sending = async {
                 ports.launched.notified().await;
@@ -281,7 +281,7 @@ async fn legacy_offer_exposes_unknown_steer_as_domain_error_without_queueing() {
         .run_until(async {
             let (execution, ports) = fixture("checked-unknown");
             let active = execution
-                .reserve_direct_turn(CHAT, &identity("first"))
+                .reserve_direct_turn(&super::coordinator_chat_id(), &identity("first"))
                 .unwrap();
             let adapter = AgentCommandQueue(execution.clone());
             let error = adapter

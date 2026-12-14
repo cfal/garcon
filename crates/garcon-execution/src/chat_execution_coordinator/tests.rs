@@ -170,6 +170,7 @@ async fn workflow_stop_refuses_a_revoked_claim_and_never_retargets_another_turn(
         "synthetic-reservation".into()
     });
     let chat = "1700000000000001";
+    let id = ChatId::parse_str(chat).unwrap();
     let current = TurnIdentity {
         turn_id: Some("current-turn".into()),
         client_request_id: None,
@@ -178,10 +179,7 @@ async fn workflow_stop_refuses_a_revoked_claim_and_never_retargets_another_turn(
         turn_id: Some("previous-turn".into()),
         client_request_id: None,
     };
-    let _reservation = coordinator
-        .ownership
-        .reserve_direct(chat, &current)
-        .unwrap();
+    let _reservation = coordinator.ownership.reserve_direct(&id, &current).unwrap();
     let allow = WorkflowControlCheck::new(|| Ok(()));
     let denied = WorkflowControlCheck::new(|| Err("synthetic revoked claim".into()));
     assert_eq!(
@@ -211,21 +209,19 @@ async fn script_child_stop_refuses_drift_and_revocation_and_reports_an_idle_turn
         "synthetic-reservation".into()
     });
     let chat = "1700000000000001";
+    let id = ChatId::parse_str(chat).unwrap();
     let identity = |turn: &str| TurnIdentity {
         turn_id: Some(turn.into()),
         client_request_id: None,
     };
     let first = identity("previous-turn");
-    let _reservation = coordinator.ownership.reserve_direct(chat, &first).unwrap();
+    let _reservation = coordinator.ownership.reserve_direct(&id, &first).unwrap();
     let captured = coordinator.capture_script_stop_turn(chat);
     assert_eq!(captured.as_ref(), Some(&first));
     let attempt = coordinator.ownership.attempt(chat).unwrap();
     assert!(coordinator.ownership.retire_attempt(chat, &attempt, None));
     let current = identity("current-turn");
-    let _reservation = coordinator
-        .ownership
-        .reserve_direct(chat, &current)
-        .unwrap();
+    let _reservation = coordinator.ownership.reserve_direct(&id, &current).unwrap();
     let requests = Rc::new(RefCell::new(Vec::new()));
     let _subscription = coordinator.on_stop_requested({
         let requests = requests.clone();

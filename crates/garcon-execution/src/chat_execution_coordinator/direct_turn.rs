@@ -60,7 +60,7 @@ pub(super) fn check_admission(reservation: &DirectTurnReservation) -> ExecutionO
 impl ChatExecutionCoordinator {
     pub fn reserve_direct_turn(
         &self,
-        chat_id: &str,
+        chat_id: &ChatId,
         turn: &TurnIdentity,
     ) -> ExecutionOperationResult<DirectTurnReservation> {
         self.assert_unowned(chat_id)?;
@@ -372,7 +372,7 @@ impl ChatExecutionCoordinator {
 
     pub(super) async fn schedule_control_run(
         &self,
-        chat: &str,
+        chat: &ChatId,
         content: &str,
         view: &str,
         on_reserved: ControlRunReserved<'_>,
