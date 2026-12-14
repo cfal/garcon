@@ -24,7 +24,7 @@ use garcon_contract::{
     chat_modes::{PermissionMode, ThinkingMode},
 };
 use garcon_interface::{producer::AgentRunFailureDetail, resources::ExecutorResult};
-use garcon_js::clock::SystemClock;
+use garcon_js::Clock;
 pub(crate) use garcon_test_doubles::LogLevel as Level;
 use garcon_test_doubles::{RecordingLogger, TestEnvironment};
 use indexmap::IndexMap;
@@ -54,6 +54,7 @@ pub(crate) struct Harness {
 }
 
 pub(crate) struct IdlePurgeTiming {
+    pub clock: Rc<dyn Clock>,
     pub interval_ms: u64,
     pub max_idle_ms: i64,
 }
@@ -121,7 +122,7 @@ impl Harness {
                 config.clone(),
                 logger.clone(),
                 models,
-                Rc::new(SystemClock),
+                timing.clock,
                 timing.interval_ms,
                 timing.max_idle_ms,
             ),
