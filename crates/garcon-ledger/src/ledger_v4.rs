@@ -3,7 +3,7 @@ use rusqlite::{Connection, OptionalExtension, params};
 use crate::{
     blocks::BlockEncoder,
     codec::StoredLedgerRow,
-    connection_entry::LedgerMaintenance,
+    connection_entry::{LedgerDatabase, LedgerMaintenance},
     contracts::TranscriptViewId,
     errors::{LedgerCodecError, LedgerError, UndecodableLedgerRowError},
     sqlite_operations::{LedgerResult, as_error, run_query, run_transaction},
@@ -120,7 +120,7 @@ pub(crate) fn require_unoccupied_view(db: &Connection, view_id: &str) -> LedgerR
 
 pub(crate) fn validated_next_ordinal(db: &Connection, view_id: &str) -> LedgerResult<u64> {
     run_query(db, |db| -> LedgerResult<u64> {
-        match ViewRows::open(db, view_id)? {
+        match ViewRows::open(db, view_id, &crate::blocks::BlockDecoder::default())? {
             Some(rows) => Ok(rows.validated_last_ordinal()? + 1),
             None => Ok(1),
         }
@@ -133,7 +133,8 @@ pub(crate) fn maintenance_snapshot(
 ) -> LedgerResult<LedgerMaintenance> {
     let (tail_rows, tail_bytes) = match current {
         Some(view) => {
-            let rows = ViewRows::open(db, view.as_str())?.ok_or_else(|| {
+            let decoder = crate::blocks::BlockDecoder::default();
+            let rows = ViewRows::open(db, view.as_str(), &decoder)?.ok_or_else(|| {
                 Box::new(LedgerError::Schema("Transcript view is missing".into()))
                     as Box<dyn std::error::Error>
             })?;
@@ -210,11 +211,11 @@ fn execute_cached(db: &Connection, sql: &str, args: impl rusqlite::Params) -> Le
 }
 
 pub(crate) fn lookup_row(
-    db: &Connection,
+    database: LedgerDatabase<'_>,
     view_id: &str,
     find: impl FnOnce(ViewSeq) -> LedgerResult<Option<u64>>,
 ) -> LedgerResult<Option<StoredLedgerRow>> {
-    let Some(view) = ViewRows::open(db, view_id)? else {
+    let Some(view) = database.view_rows(view_id)? else {
         return Ok(None);
     };
     let Some(ordinal) = find(view.seq())? else {

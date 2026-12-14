@@ -5,7 +5,7 @@ use garcon_js::Number;
 use rusqlite::{Connection, OptionalExtension, Row, blob::Blob, ffi, params};
 
 use crate::{
-    blocks::{BlockError, BlockExtent, BlockRow, open_block, open_block_kind_from},
+    blocks::{BlockDecoder, BlockError, BlockExtent, BlockRow, open_block_kind_from},
     codec::StoredLedgerRow,
     errors::{BlockReadFailure, LedgerCodecError, UndecodableLedgerRowError},
     fault_points,
@@ -78,6 +78,7 @@ pub(crate) struct ViewRows<'a> {
     db: &'a Connection,
     view_id: &'a str,
     seq: ViewSeq,
+    decoder: &'a BlockDecoder,
 }
 
 pub(crate) struct ValidatedLayout {
@@ -87,8 +88,17 @@ pub(crate) struct ValidatedLayout {
 }
 
 impl<'a> ViewRows<'a> {
-    pub(crate) fn open(db: &'a Connection, view_id: &'a str) -> LedgerResult<Option<Self>> {
-        Ok(view_seq(db, view_id)?.map(|seq| Self { db, view_id, seq }))
+    pub(crate) fn open(
+        db: &'a Connection,
+        view_id: &'a str,
+        decoder: &'a BlockDecoder,
+    ) -> LedgerResult<Option<Self>> {
+        Ok(view_seq(db, view_id)?.map(|seq| Self {
+            db,
+            view_id,
+            seq,
+            decoder,
+        }))
     }
 
     pub(crate) fn seq(&self) -> ViewSeq {
@@ -507,7 +517,9 @@ impl<'a> ViewRows<'a> {
             .prepare_cached(BLOCK_PAYLOAD_SQL)
             .and_then(|mut statement| statement.query_row([block.id], |row| row.get(0)))
             .map_err(as_error)?;
-        open_block(block.extent, &payload).map_err(undecodable)
+        self.decoder
+            .open(block.extent, &payload)
+            .map_err(undecodable)
     }
 
     fn open_block_kind(&self, block: BlockMeta) -> LedgerResult<String> {

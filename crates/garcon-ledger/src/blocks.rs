@@ -1,7 +1,8 @@
-use std::{cell::RefCell, io};
+use std::{cell::Cell, io};
 
 use zstd::bulk::{Compressor, Decompressor};
 
+pub(crate) const CREATE_DECODER: &str = "ledger.block.create_decoder";
 pub const BLOCK_MAX_ROWS: usize = 64;
 pub const BLOCK_MAX_PAYLOAD_BYTES: usize = 512 * 1024;
 pub const BLOCK_LAYOUT_VERSION: u8 = 1;
@@ -18,10 +19,6 @@ const ZSTD_BLOCK_MAX_BYTES: u64 = 128 * 1024;
 const PEEK_INPUT_BUDGET: u64 =
     FRAME_HEADER_MAX_BYTES as u64 + ZSTD_BLOCK_HEADER_BYTES + ZSTD_BLOCK_MAX_BYTES;
 const BLOCK_WINDOW_LOG_MAX: u32 = 21;
-
-thread_local! {
-    static DECOMPRESSOR: RefCell<Option<Decompressor<'static>>> = const { RefCell::new(None) };
-}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct BlockRowRef<'a> {
@@ -263,25 +260,48 @@ impl BlockEncoder {
 }
 
 pub fn open_block(extent: BlockExtent, payload_zstd: &[u8]) -> Result<Vec<BlockRow>, BlockError> {
-    let (expected_rows, capacity) = checked_frame(extent, payload_zstd)?;
-    let raw = DECOMPRESSOR.with(|slot| {
-        let mut decompressor = match slot.borrow_mut().take() {
-            Some(decompressor) => decompressor,
-            None => Decompressor::new().map_err(BlockError::Decompression)?,
-        };
-        let raw = decompressor
-            .decompress(payload_zstd, capacity)
-            .map_err(BlockError::Decompression);
-        *slot.borrow_mut() = Some(decompressor);
-        raw
-    })?;
-    if raw.len() != capacity {
-        return Err(BlockError::SizeMismatch {
-            expected: extent.raw_bytes,
-            actual: raw.len() as u64,
-        });
+    BlockDecoder::default().open(extent, payload_zstd)
+}
+
+#[derive(Default)]
+pub struct BlockDecoder {
+    decompressor: Cell<Option<Decompressor<'static>>>,
+}
+
+impl std::fmt::Debug for BlockDecoder {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("BlockDecoder").finish_non_exhaustive()
     }
-    decode_layout(&raw, expected_rows)
+}
+
+impl BlockDecoder {
+    pub(crate) fn open(
+        &self,
+        extent: BlockExtent,
+        payload_zstd: &[u8],
+    ) -> Result<Vec<BlockRow>, BlockError> {
+        let (expected_rows, capacity) = checked_frame(extent, payload_zstd)?;
+        let mut decompressor = match self.decompressor.take() {
+            Some(decompressor) => decompressor,
+            None => {
+                garcon_base::panic_containment::test_fault::reach_blocking_with(
+                    CREATE_DECODER,
+                    || format!("{:?}", std::thread::current().id()),
+                );
+                Decompressor::new().map_err(BlockError::Decompression)?
+            }
+        };
+        let raw = decompressor.decompress(payload_zstd, capacity);
+        self.decompressor.set(Some(decompressor));
+        let raw = raw.map_err(BlockError::Decompression)?;
+        if raw.len() != capacity {
+            return Err(BlockError::SizeMismatch {
+                expected: extent.raw_bytes,
+                actual: raw.len() as u64,
+            });
+        }
+        decode_layout(&raw, expected_rows)
+    }
 }
 
 pub fn open_block_kind_from(

@@ -12,7 +12,7 @@ use crate::{
     contracts::{LedgerRow, LedgerRowDraft, TranscriptViewId},
     directories::LedgerFormat,
     errors::LedgerError,
-    ledger_v4::{NewRow, TailInserter, ViewRows},
+    ledger_v4::{NewRow, TailInserter},
     sqlite_operations::{LedgerResult, as_error, bind_ordinal, read_stored_row},
 };
 
@@ -195,7 +195,7 @@ pub(crate) fn read_bounded_stored_page(
             &mut page,
         )?,
         LedgerFormat::V4 => {
-            if let Some(view) = ViewRows::open(database.db, view_id.as_str())? {
+            if let Some(view) = database.view_rows(view_id.as_str())? {
                 let exhausted =
                     view.ascending_page_rows(after_ordinal, through_ordinal, &mut |row| {
                         Ok(page
