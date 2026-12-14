@@ -178,3 +178,6 @@ fn empty(status: StatusCode) -> RouteResponse {
     *response.status_mut() = status;
     response
 }
+
+#[cfg(test)]
+mod tests;
