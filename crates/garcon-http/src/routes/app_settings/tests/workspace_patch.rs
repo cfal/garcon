@@ -1,7 +1,7 @@
 use std::cell::RefCell;
 
-use garcon_base::domain_error::DomainError;
 use garcon_contract::error_codes::ErrorCode;
+use garcon_interface::domain_error::DomainError;
 
 use super::*;
 

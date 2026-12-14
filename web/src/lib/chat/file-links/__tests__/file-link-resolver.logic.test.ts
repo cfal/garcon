@@ -128,6 +128,27 @@ describe('resolveFileLinkTarget', () => {
 		).toBeNull();
 	});
 
+	it.each([
+		['.', 'current'],
+		['./assets/', 'current/assets'],
+		['..', '.'],
+		['/workspace', '.'],
+		['/workspace/', '.'],
+		['/workspace/current/..', '.'],
+	])('resolves directory link %s relative to the correct root', (href, relativePath) => {
+		expect(resolveFileLinkTarget(href, opts)).toMatchObject({ relativePath });
+	});
+
+	it.each([
+		['/', '/'],
+		['C:/', '/C:/'],
+		['C:/workspace', '/C:/workspace'],
+		['//server/share/', '//server/share'],
+	])('accepts the exact root %s', (fileRootPath, href) => {
+		expect(resolveFileLinkTarget(href, { fileRootPath, sourceDirectoryPath: fileRootPath }))
+			.toMatchObject({ relativePath: '.' });
+	});
+
 	it('resolves absolute links under the configured base', () => {
 		expect(resolveFileLinkTarget('/workspace/other/README.md', opts)).toMatchObject({
 			fileRootPath: '/workspace',
@@ -194,6 +215,9 @@ describe('resolveFileLinkFromFile', () => {
 
 	it.each([
 		['current.md', 'docs/guides/current.md'],
+		['.', 'docs/guides'],
+		['../', 'docs'],
+		['../../', '.'],
 		['sibling.md', 'docs/guides/sibling.md'],
 		['child/topic.md', 'docs/guides/child/topic.md'],
 		['../README.md', 'docs/README.md'],
@@ -228,7 +252,7 @@ describe('resolveFileLinkFromFile', () => {
 		'javascript:alert(1)',
 		'//example.com/file.md',
 		'',
-		'.',
+		'../../../',
 		'%ZZ',
 	])('rejects an unsafe or non-file href: %s', (href) => {
 		expect(resolveFileLinkFromFile(href, fileOpts)).toBeNull();

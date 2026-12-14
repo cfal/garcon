@@ -3,10 +3,10 @@ use std::error::Error;
 use std::time::Duration;
 
 use bytes::Bytes;
-use garcon_base::domain_error::DomainError;
 use garcon_base::http_body::{MalformedJsonError, fetch_header_value, parse_request_json};
 use garcon_contract::auth::AuthValidationError;
 use garcon_contract::error_codes::ErrorCode;
+use garcon_interface::domain_error::DomainError;
 use garcon_js::trim;
 use http::Request;
 use http::header::{CONTENT_LENGTH, CONTENT_TYPE};
@@ -14,6 +14,8 @@ use http_body_util::BodyExt;
 use hyper::body::Body;
 use serde_json::Value;
 use tokio_util::sync::CancellationToken;
+
+use crate::http_route::lone_surrogate_refusal;
 
 const MAX_BODY_BYTES: usize = 4096;
 const DEADLINE: Duration = Duration::from_secs(5);
@@ -123,7 +125,7 @@ where
     let text = std::str::from_utf8(bytes).map_err(|_| invalid_body())?;
     parse_request_json(text).map_err(|error| match error {
         MalformedJsonError::Syntax => invalid_body().into(),
-        MalformedJsonError::LoneSurrogate => MalformedJsonError::lone_surrogate_refusal().into(),
+        MalformedJsonError::LoneSurrogate => lone_surrogate_refusal().into(),
     })
 }
 

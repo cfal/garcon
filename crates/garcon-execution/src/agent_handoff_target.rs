@@ -1,9 +1,7 @@
 use std::rc::Rc;
 
 use futures::future::LocalBoxFuture;
-use garcon_base::{
-    domain_error::DomainError, interactive_deadline::read_before, keyed_lock::LockAborted,
-};
+use garcon_base::keyed_lock::LockAborted;
 use garcon_chats::{
     agent_ownership_journal_format::ResolvedAgentHandoffTarget,
     registry_contracts::ChatRegistryEntry,
@@ -15,9 +13,10 @@ use garcon_contract::{
     execution_defaults::{is_permission_mode_supported, is_thinking_mode_supported},
     executors::effective_executor_id,
     project_resolution::ProjectResolution,
+    trimmed_string::NonEmptyTrimmedString,
 };
 use garcon_interface::{
-    execution::AgentSessionConfiguration, integration::AgentIntegration,
+    domain_error::DomainError, execution::AgentSessionConfiguration, integration::AgentIntegration,
     resources::ExecutorCallOptions,
 };
 use garcon_js::OptionalNullable;
@@ -30,6 +29,7 @@ use crate::{
     catalog_service::{AgentCatalogService, AgentModelQuery, CatalogQuerySignal},
     command_project_path::resolve_start_project_path,
     execution_planning::to_agent_endpoint_selection,
+    interactive_read::read_before,
     types::ExecutionOperationResult,
 };
 use garcon_remote_client::directory::AgentDirectory;
@@ -40,6 +40,11 @@ pub(crate) type InspectHandoffProject =
         String,
         ExecutorCallOptions,
     ) -> LocalBoxFuture<'static, ExecutionOperationResult<ProjectResolution>>;
+
+pub(crate) enum HandoffKind {
+    Switch,
+    FreshSession,
+}
 
 pub struct AgentHandoffTargetResolver {
     pub(crate) integrations: Rc<AgentDirectory>,
@@ -75,6 +80,14 @@ impl AgentHandoffTargetResolver {
         &self,
         input: ResolveHandoffTarget<'_>,
     ) -> ExecutionOperationResult<ResolvedAgentHandoffTarget> {
+        self.resolve_selection(input, HandoffKind::Switch).await
+    }
+
+    pub(crate) async fn resolve_selection(
+        &self,
+        input: ResolveHandoffTarget<'_>,
+        kind: HandoffKind,
+    ) -> ExecutionOperationResult<ResolvedAgentHandoffTarget> {
         if input.handoff.expected_agent_ownership_epoch != input.chat.agent_ownership_epoch {
             return Err(domain(
                 ErrorCode::STALE_CHAT_OWNERSHIP,
@@ -82,6 +95,7 @@ impl AgentHandoffTargetResolver {
                 409,
             ));
         }
+        let fresh = matches!(kind, HandoffKind::FreshSession);
         let requested = &input.handoff.target;
         let executor_id = effective_executor_id(
             requested
@@ -89,7 +103,8 @@ impl AgentHandoffTargetResolver {
                 .as_deref()
                 .or(input.chat.executor_id.as_deref()),
         );
-        if requested.agent_id == input.chat.agent_id
+        if !fresh
+            && requested.agent_id == input.chat.agent_id
             && executor_id == effective_executor_id(input.chat.executor_id.as_deref())
         {
             return Err(domain(
@@ -234,13 +249,29 @@ impl AgentHandoffTargetResolver {
                 )
                 .await?;
         }
+        if fresh {
+            return Ok(ResolvedAgentHandoffTarget {
+                executor_id: input.chat.executor_id.clone(),
+                project_path: requested.project_path.clone(),
+                agent_id: requested.agent_id.clone(),
+                model: requested.model.clone(),
+                api_provider_id: input.chat.api_provider_id.clone(),
+                model_endpoint_id: input.chat.model_endpoint_id.clone(),
+                model_protocol: requested.model_protocol.as_option().copied(),
+                permission_mode,
+                thinking_mode,
+                agent_settings: requested.agent_settings.clone().unwrap_or(agent_settings),
+            });
+        }
         Ok(ResolvedAgentHandoffTarget {
             executor_id: OptionalNullable::some(executor_id),
             project_path: Some(project_path),
             agent_id: requested.agent_id.clone(),
             model: selection.model,
-            api_provider_id: selection.api_provider_id,
-            model_endpoint_id: selection.endpoint_id,
+            api_provider_id: selection
+                .api_provider_id
+                .and_then(NonEmptyTrimmedString::new),
+            model_endpoint_id: selection.endpoint_id.and_then(NonEmptyTrimmedString::new),
             model_protocol: selection.protocol,
             permission_mode,
             thinking_mode,

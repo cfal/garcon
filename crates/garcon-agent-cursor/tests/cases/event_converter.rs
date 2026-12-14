@@ -1,4 +1,4 @@
-use garcon_agent_cursor::cursor_acp_event_converter::CursorAcpEventConverter;
+use garcon_agent_cursor::acp_event_converter::CursorAcpEventConverter;
 use garcon_agents_acp::event_converter::{
     AcpCustomRequest, AcpEventConverter, AcpRetireReason, AcpSessionUpdateContext, as_object,
 };

@@ -150,8 +150,10 @@ pub(in super::super) async fn explicit_last_close(
                 drop(close);
                 let mut reopen = Box::pin(gate.store.probe_existing_pinned(&key));
                 assert!(futures::poll!(&mut reopen).is_pending());
-                assert!(matches!(gate.store.pin_installed(&key), Err(error)
-                    if error.downcast_ref() == Some(&LedgerAdmissionError::CheckoutBusy)));
+                assert!(matches!(
+                    gate.store.pin_installed(&key),
+                    Err(PinInstalledError::Admission(LedgerAdmissionError::CheckoutBusy))
+                ));
                 let pin = reopen.await.unwrap().unwrap();
                 assert_eq!(gate.store.current_view_for_pin(&key, &pin).unwrap().unwrap().view_id, view);
             } else {
@@ -207,7 +209,7 @@ pub(in super::super) async fn delete_and_recreate(
                     IoKind::ColdOpen => {
                         let key = key.clone();
                         Some(tokio::task::spawn_local(async move {
-                            store.probe_existing_pinned(&key).await.map(drop)
+                            store.probe_existing_pinned(&key).await.map(drop).map_err(Into::into)
                         }))
                     }
                     _ => None,
@@ -262,10 +264,10 @@ pub(in super::super) async fn delete_and_recreate(
                 let (successor, next_view) = seed_writer(gate, CHAT).await;
                 assert_ne!(successor, key);
                 assert_ne!(next_view, view);
-                assert!(
-                    matches!(gate.store.probe_existing_pinned(&key).await, Err(error)
-                if error.downcast_ref() == Some(&LedgerAdmissionError::Retired))
-                );
+                assert!(matches!(
+                    gate.store.probe_existing_pinned(&key).await,
+                    Err(PinAcquireError::Admission(LedgerAdmissionError::Retired))
+                ));
                 let pin = gate.store.pin_installed(&successor).unwrap();
                 assert_eq!(gate.store.high_watermark(CHAT).unwrap().ordinal, 1);
                 drop(pin);
@@ -277,7 +279,7 @@ pub(in super::super) async fn delete_and_recreate(
     .await;
 }
 
-async fn wait_for_delete_fence(gate: &Gate<'_>) {
+pub(super) async fn wait_for_delete_fence(gate: &Gate<'_>) {
     while gate.store.capture_chat_key(CHAT).is_ok() {
         tokio::task::yield_now().await;
     }

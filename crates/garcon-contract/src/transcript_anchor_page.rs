@@ -10,6 +10,8 @@ use crate::chat_view::{
     UnavailableChatHistoryResponse, parse_chat_history_response, parse_chat_history_state,
     parse_resend_candidates, parse_transcript_messages,
 };
+use crate::command_request_validation::{NonBlankString, present};
+use crate::js_safe_u64::JsSafeU64;
 
 pub(crate) const TRANSCRIPT_ANCHOR_MAX_BUDGET: u64 = 200;
 const MAX_SAFE_INTEGER: u64 = 9_007_199_254_740_991;
@@ -30,7 +32,7 @@ pub enum TranscriptAnchorPageStatus {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", try_from = "TranscriptAnchorRequestBody")]
 pub struct TranscriptAnchorRequest {
     pub chat_id: String,
     pub direction: TranscriptAnchorDirection,
@@ -43,6 +45,72 @@ pub struct TranscriptAnchorRequest {
     pub watermark_ordinal: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub purpose: Option<TranscriptReadPurpose>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct TranscriptAnchorRequestBody {
+    chat_id: NonBlankString,
+    direction: TranscriptAnchorDirection,
+    anchors_remaining: JsSafeU64,
+    #[serde(default, deserialize_with = "present")]
+    transcript_view_id: Option<NonBlankString>,
+    #[serde(default, deserialize_with = "present")]
+    cursor_ordinal: Option<JsSafeU64>,
+    #[serde(default, deserialize_with = "present")]
+    watermark_ordinal: Option<JsSafeU64>,
+    #[serde(default, deserialize_with = "present")]
+    purpose: Option<TranscriptReadPurpose>,
+}
+
+impl TryFrom<TranscriptAnchorRequestBody> for TranscriptAnchorRequest {
+    type Error = TranscriptAnchorRequestError;
+
+    fn try_from(body: TranscriptAnchorRequestBody) -> Result<Self, Self::Error> {
+        let request = Self {
+            chat_id: body.chat_id.into_string(),
+            direction: body.direction,
+            anchors_remaining: body.anchors_remaining.get(),
+            transcript_view_id: body.transcript_view_id.map(NonBlankString::into_string),
+            cursor_ordinal: body.cursor_ordinal.map(JsSafeU64::get),
+            watermark_ordinal: body.watermark_ordinal.map(JsSafeU64::get),
+            purpose: body.purpose,
+        };
+        match request.refusal() {
+            Some(reason) => Err(TranscriptAnchorRequestError(reason)),
+            None => Ok(request),
+        }
+    }
+}
+
+impl TranscriptAnchorRequest {
+    fn refusal(&self) -> Option<&'static str> {
+        let backward = self.direction == TranscriptAnchorDirection::Backward;
+        if self.anchors_remaining > TRANSCRIPT_ANCHOR_MAX_BUDGET {
+            return Some("anchor budget exceeds maximum");
+        }
+        if self.cursor_ordinal.is_some() && self.transcript_view_id.is_none() {
+            return Some("cursor requires a view");
+        }
+        if backward && self.cursor_ordinal == Some(0) {
+            return Some("backward cursor must be positive");
+        }
+        match (self.watermark_ordinal, self.cursor_ordinal) {
+            (Some(_), None) => return Some("watermark requires a view and cursor"),
+            (Some(MAX_SAFE_INTEGER), Some(_)) => return Some("watermark exceeds maximum"),
+            (Some(watermark), Some(cursor)) if cursor > watermark + u64::from(backward) => {
+                return Some("cursor exceeds watermark");
+            }
+            (None, _) if self.anchors_remaining == 0 => {
+                return Some("zero budget requires a continuation");
+            }
+            _ => {}
+        }
+        let initial_backward =
+            backward && self.cursor_ordinal.is_none() && self.watermark_ordinal.is_none();
+        (self.purpose.is_some() && !initial_backward)
+            .then_some("activation requires initial backward history")
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -100,77 +168,6 @@ pub struct TranscriptAnchorRequestError(&'static str);
 
 pub fn is_transcript_anchor(message: &ChatMessage) -> bool {
     matches!(message, ChatMessage::User(_) | ChatMessage::Assistant(_))
-}
-
-pub fn parse_transcript_anchor_request(
-    value: &Value,
-) -> Result<TranscriptAnchorRequest, TranscriptAnchorRequestError> {
-    use TranscriptAnchorDirection::{Backward, Forward};
-    use TranscriptAnchorRequestError as Invalid;
-    let raw = value.as_object().ok_or(Invalid("expected an object"))?;
-    let chat_id = string(&value["chatId"]).ok_or(Invalid("chatId"))?;
-    let direction = match value["direction"].as_str() {
-        Some("backward") => Backward,
-        Some("forward") => Forward,
-        _ => return Err(Invalid("direction")),
-    };
-    let anchors_remaining =
-        integer(&value["anchorsRemaining"]).ok_or(Invalid("anchorsRemaining"))?;
-    if anchors_remaining > TRANSCRIPT_ANCHOR_MAX_BUDGET {
-        return Err(Invalid("anchor budget exceeds maximum"));
-    }
-    let transcript_view_id = raw
-        .get("transcriptViewId")
-        .map(|value| string(value).ok_or(Invalid("transcriptViewId")))
-        .transpose()?;
-    let cursor_ordinal = raw
-        .get("cursorOrdinal")
-        .map(|value| integer(value).ok_or(Invalid("cursorOrdinal")))
-        .transpose()?;
-    let watermark_ordinal = raw
-        .get("watermarkOrdinal")
-        .map(|value| integer(value).ok_or(Invalid("watermarkOrdinal")))
-        .transpose()?;
-    if cursor_ordinal.is_some() && transcript_view_id.is_none() {
-        return Err(Invalid("cursor requires a view"));
-    }
-    if direction == Backward && cursor_ordinal == Some(0) {
-        return Err(Invalid("backward cursor must be positive"));
-    }
-    if let Some(watermark) = watermark_ordinal {
-        let cursor = cursor_ordinal
-            .filter(|_| transcript_view_id.is_some())
-            .ok_or(Invalid("watermark requires a view and cursor"))?;
-        if watermark == MAX_SAFE_INTEGER {
-            return Err(Invalid("watermark exceeds maximum"));
-        }
-        if cursor > watermark + u64::from(direction == Backward) {
-            return Err(Invalid("cursor exceeds watermark"));
-        }
-    } else if anchors_remaining == 0 {
-        return Err(Invalid("zero budget requires a continuation"));
-    }
-    let purpose = match raw.get("purpose") {
-        None => None,
-        Some(purpose)
-            if purpose == "activation"
-                && direction == Backward
-                && cursor_ordinal.is_none()
-                && watermark_ordinal.is_none() =>
-        {
-            Some(TranscriptReadPurpose::Activation)
-        }
-        Some(_) => return Err(Invalid("activation requires initial backward history")),
-    };
-    Ok(TranscriptAnchorRequest {
-        chat_id,
-        direction,
-        anchors_remaining,
-        transcript_view_id,
-        cursor_ordinal,
-        watermark_ordinal,
-        purpose,
-    })
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]

@@ -113,6 +113,85 @@ fn decode(response: crate::http_route_types::RouteResponse) -> (StatusCode, Valu
     )
 }
 
+#[test]
+fn route_failure_preserves_login_classification_and_retryability() {
+    use AgentIntegrationErrorCode as Code;
+
+    const MESSAGE: &str = "Synthetic login failure";
+    for (action, code, retryable, status, expected_retryable) in [
+        (
+            Login::Launch,
+            Code::OPERATION_UNSUPPORTED,
+            true,
+            StatusCode::NOT_IMPLEMENTED,
+            false,
+        ),
+        (
+            Login::Complete,
+            Code::OPERATION_UNSUPPORTED,
+            true,
+            StatusCode::UNPROCESSABLE_ENTITY,
+            false,
+        ),
+        (
+            Login::Complete,
+            Code::AUTH_LOGIN_SESSION_MISMATCH,
+            true,
+            StatusCode::CONFLICT,
+            true,
+        ),
+        (
+            Login::Complete,
+            Code::AUTH_LOGIN_SESSION_MISMATCH,
+            false,
+            StatusCode::CONFLICT,
+            false,
+        ),
+        (
+            Login::Complete,
+            Code::AUTH_LOGIN_CODE_INVALID,
+            true,
+            StatusCode::BAD_REQUEST,
+            true,
+        ),
+        (
+            Login::Complete,
+            Code::AUTH_LOGIN_CODE_INVALID,
+            false,
+            StatusCode::BAD_REQUEST,
+            false,
+        ),
+    ] {
+        let error = AgentIntegrationError::new(code, MESSAGE, retryable, None);
+        let response = route_failure(error.into(), action).into_response().unwrap();
+        assert_eq!(response.status(), status);
+        let expected = format!(
+            r#"{{"success":false,"error":"{MESSAGE}","errorCode":"{}","retryable":{expected_retryable}}}"#,
+            code.as_str()
+        );
+        assert_eq!(response.body().as_deref(), Some(expected.as_bytes()));
+    }
+
+    let wrapped = AgentCallError::with_code(
+        AgentDeliveryOutcome::Rejected,
+        MESSAGE,
+        Code::AUTH_LOGIN_SESSION_MISMATCH,
+    );
+    let reply = route_failure(wrapped.into(), Login::Complete)
+        .into_response()
+        .unwrap();
+    assert_eq!(
+        decode(reply),
+        (
+            StatusCode::CONFLICT,
+            json!({
+                "success": false, "error": MESSAGE,
+                "errorCode": "AUTH_LOGIN_SESSION_MISMATCH", "retryable": false,
+            }),
+        )
+    );
+}
+
 #[tokio::test]
 async fn launches_claude_login_via_the_agent_auth_route() {
     let (status, body) = launch(
@@ -217,6 +296,33 @@ async fn returns_an_error_response_when_auth_launch_fails() {
     let (status, body) = launch("codex", Err("synthetic spawn failure".into())).await;
     assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
     assert_eq!(body["error"], "Internal server error");
+}
+
+#[test]
+fn reports_unexpected_login_failures_once() {
+    use crate::listener::panic_child;
+
+    let root = tempfile::tempdir().unwrap();
+    let error = std::fs::read(root.path().join("missing-login-file")).unwrap_err();
+    if let Some(stderr) = panic_child::stderr_of(
+        "routes::agents::tests::login::reports_unexpected_login_failures_once",
+    ) {
+        assert_eq!(
+            stderr.trim(),
+            format!("[http:error] Unhandled route error: {error}")
+        );
+        return;
+    }
+
+    let (status, body) = panic_child::run_local(launch("codex", Err(error.into())));
+    assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
+    assert_eq!(
+        body,
+        json!({
+            "success": false, "error": "Internal server error",
+            "errorCode": "INTERNAL_ERROR", "retryable": true,
+        })
+    );
 }
 
 async fn status(
@@ -335,4 +441,69 @@ async fn refreshes_only_the_signed_in_executor_catalog_after_login_succeeds_not_
         assert!(!Rc::ptr_eq(&remote, &snapshot(WORKER).await.unwrap()));
         assert!(Rc::ptr_eq(&local, &snapshot(LOCAL_EXECUTOR_ID).await.unwrap()));
     }).await;
+}
+
+struct LoginRefusal {
+    body: Value,
+    action: Login,
+    message: &'static str,
+    validated: Option<(&'static str, &'static str)>,
+}
+
+#[tokio::test]
+async fn login_refusals_keep_their_reply_bytes_status_headers_and_executor() {
+    let cases = [
+        LoginRefusal {
+            body: json!({}),
+            action: Login::Launch,
+            message: "agentId is required",
+            validated: None,
+        },
+        LoginRefusal {
+            body: json!({"agentId": "claude", "sessionId": SESSION, "code": "  "}),
+            action: Login::Complete,
+            message: "code is required",
+            validated: None,
+        },
+        LoginRefusal {
+            body: json!({"agentId": "claude", "code": "synthetic-code"}),
+            action: Login::Complete,
+            message: "sessionId is required",
+            validated: None,
+        },
+        LoginRefusal {
+            body: json!({"agentId": "synthetic", "executorId": WORKER}),
+            action: Login::Launch,
+            message: "Unknown agent: synthetic",
+            validated: Some(("synthetic", WORKER)),
+        },
+    ];
+    for case in cases {
+        let validated = RefCell::new(None);
+        let response = write_login_response(&case.body, case.action, |agent, executor| {
+            validated.replace(Some((agent.to_owned(), executor.to_owned())));
+            Ok(Err(format!("Unknown agent: {agent}")))
+        })
+        .await
+        .unwrap();
+        let body = String::from_utf8(response.body().as_deref().unwrap().to_vec()).unwrap();
+        assert_eq!(response.status(), StatusCode::BAD_REQUEST, "{body}");
+        assert_eq!(response.headers().len(), 1, "{:?}", response.headers());
+        assert_eq!(
+            response.headers()[http::header::CONTENT_TYPE],
+            "application/json;charset=utf-8"
+        );
+        assert_eq!(
+            body,
+            format!(
+                r#"{{"success":false,"error":"{}","errorCode":"VALIDATION_FAILED","retryable":false}}"#,
+                case.message
+            )
+        );
+        assert_eq!(
+            validated.into_inner(),
+            case.validated
+                .map(|(agent, executor)| (agent.to_owned(), executor.to_owned()))
+        );
+    }
 }

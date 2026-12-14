@@ -2,17 +2,20 @@ use std::cell::Cell;
 use std::rc::Rc;
 use std::time::Duration;
 
-use garcon_base::domain_error::as_domain_error;
 use garcon_base::errors::{ErrorInput, diagnostic_error_code};
 use garcon_contract::error_codes::ErrorCode;
 use garcon_contract::file_contracts::{
-    FileSaveConflictResolution, MAX_FILE_REVISION_LENGTH, MAX_FILE_SAVE_BYTES, SaveTextRequest,
-};
-use garcon_interface::files::{
-    ExecutionDirectoryCreation, ExecutionDirectoryRequest, ExecutionFileSave, ExecutionFileTarget,
-    ExecutionFilesService,
+    FileSaveConflictResolution, FileTreeEntryType, MAX_FILE_REVISION_LENGTH, MAX_FILE_SAVE_BYTES,
+    SaveTextRequest,
 };
 use garcon_interface::resources::ExecutorCallOptions;
+use garcon_interface::{
+    domain_error::as_domain_error,
+    files::{
+        ExecutionDirectoryCreation, ExecutionDirectoryRequest, ExecutionFileSave,
+        ExecutionFileTarget, ExecutionFilesService,
+    },
+};
 use tempfile::TempDir;
 use tokio::sync::{Notify, Semaphore};
 use tokio::task::LocalSet;
@@ -49,6 +52,49 @@ fn files_service_capability_respects_each_descriptor_path_option() {
         });
         assert_eq!(service.can_create_directories(), expected);
     }
+}
+
+#[tokio::test]
+async fn identity_classifies_the_canonical_target_including_the_root() {
+    let fixture = Fixture::new().await;
+    let service = fixture.service(FilesServiceOptions::default());
+    let file = service
+        .identity(fixture.target.clone(), None)
+        .await
+        .unwrap();
+    assert_eq!(file.r#type, FileTreeEntryType::File);
+    let root = service
+        .identity(
+            ExecutionFileTarget {
+                file_path: ".".to_owned(),
+                ..fixture.target
+            },
+            None,
+        )
+        .await
+        .unwrap();
+    assert_eq!(root.r#type, FileTreeEntryType::Directory);
+    assert_eq!(root.canonical_file_root_path, file.canonical_file_root_path);
+    assert!(root.normalized_relative_path.is_empty());
+}
+
+#[tokio::test]
+async fn identity_rejects_a_regular_file_as_the_project_root() {
+    let fixture = Fixture::new().await;
+    let service = fixture.service(FilesServiceOptions::default());
+    let result = service
+        .identity(
+            ExecutionFileTarget {
+                project_path: format!("{}/file.txt", fixture.target.project_path),
+                file_path: ".".to_owned(),
+            },
+            None,
+        )
+        .await
+        .unwrap_err();
+    let error = as_domain_error(result.as_ref()).unwrap();
+    assert_eq!(error.status, 400);
+    assert_eq!(error.code, ErrorCode::FILE_PATH_MUST_IDENTIFY_FILE);
 }
 
 #[tokio::test]

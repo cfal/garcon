@@ -1,5 +1,6 @@
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
+use std::time::Duration;
 
 use garcon_base::errors::NamedError;
 use garcon_contract::git::{
@@ -16,7 +17,7 @@ use sha2::{Digest, Sha256};
 use super::git_domain_error::GitDomainError;
 use super::working_path_token::GitWorkingPathToken;
 
-const DEFAULT_IDLE_TTL_MS: i64 = 10 * 60 * 1000;
+const DEFAULT_IDLE_TTL: Duration = Duration::from_secs(10 * 60);
 const DEFAULT_MAX_IDLE_DOCUMENTS: usize = 32;
 const DEFAULT_MAX_TOTAL_DOCUMENTS: usize = 64;
 const DEFAULT_MAX_BODY_BYTES: f64 = 128.0 * 1024.0 * 1024.0;
@@ -185,7 +186,7 @@ impl Default for GitReviewDocumentRegistryOptions {
         Self {
             clock: Rc::new(SystemClock),
             next_id: Rc::new(|| uuid::Uuid::new_v4().to_string()),
-            idle_ttl_ms: DEFAULT_IDLE_TTL_MS,
+            idle_ttl_ms: DEFAULT_IDLE_TTL.as_millis() as i64,
             max_idle_documents: DEFAULT_MAX_IDLE_DOCUMENTS,
             max_total_documents: DEFAULT_MAX_TOTAL_DOCUMENTS,
             max_body_bytes: DEFAULT_MAX_BODY_BYTES,
@@ -645,6 +646,21 @@ mod tests {
             let replacement = registry.acquire("/repo", &changed.id).unwrap();
             assert!(replacement.get_body("src/file.ts").is_none());
         }
+    }
+
+    #[test]
+    fn default_idle_expiry_starts_after_ten_minutes() {
+        let clock = Rc::new(ManualClock::new(0));
+        let registry = registry(GitReviewDocumentRegistryOptions {
+            clock: clock.clone(),
+            ..Default::default()
+        });
+        let first = registry.register(registration("first")).unwrap();
+        let second = registry.register(registration("second")).unwrap();
+        clock.set(600_000);
+        assert!(registry.acquire("/repo", &first.id).is_some());
+        clock.set(600_001);
+        assert!(registry.acquire("/repo", &second.id).is_none());
     }
 
     #[test]

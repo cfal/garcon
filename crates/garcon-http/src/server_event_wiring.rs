@@ -40,7 +40,7 @@ use garcon_ledger::{
         PermissionActionability as LedgerPermissionActionability, RetiredPermissionControl,
         TranscriptCommitEvent, TranscriptLedgerService,
     },
-    store::{LedgerAdmissionError, LedgerKey, TranscriptWatermark},
+    store::{LedgerAdmissionError, LedgerKey, PinAcquireError, TranscriptWatermark},
 };
 use tokio::sync::oneshot;
 
@@ -602,10 +602,9 @@ impl ServerEventWiring {
         key: &LedgerKey,
     ) -> ExecutorResult<Option<garcon_ledger::store::LedgerPin>> {
         match self.deps.ledger.probe_existing_pinned(key).await {
-            Err(error) if matches!(error.downcast_ref(), Some(LedgerAdmissionError::Retired)) => {
-                Ok(None)
-            }
-            result => result,
+            Ok(pin) => Ok(pin),
+            Err(PinAcquireError::Admission(LedgerAdmissionError::Retired)) => Ok(None),
+            Err(error) => Err(error.into()),
         }
     }
 

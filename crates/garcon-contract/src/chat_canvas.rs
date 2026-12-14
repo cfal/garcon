@@ -436,47 +436,6 @@ pub fn canvas_summary(canvas: &ChatCanvas) -> CanvasSummary {
     }
 }
 
-pub fn parse_canvas_list(value: &Value) -> Result<CanvasListResponse, CanvasValidationError> {
-    use CanvasValidationError as Error;
-    let canvas_values = value["canvases"].as_array().ok_or(Error::List)?;
-    let unavailable = value["unavailableIds"].as_array().ok_or(Error::List)?;
-    if canvas_values.len() + unavailable.len() > CANVAS_MAX_COUNT {
-        return Err(Error::List);
-    }
-    let mut ids = HashSet::with_capacity(canvas_values.len() + unavailable.len());
-    let mut canvases = Vec::with_capacity(canvas_values.len());
-    for canvas in canvas_values {
-        let id = canvas_id(&canvas["id"])
-            .filter(|id| !ids.contains(id))
-            .ok_or(Error::Summary)?;
-        let title = text(&canvas["title"], CANVAS_TITLE_MAX_LENGTH, true)
-            .ok_or(Error::Summary)?
-            .to_owned();
-        let revision = is_canvas_revision(&canvas["revision"]).ok_or(Error::Summary)?;
-        let updated_at = canvas_date(&canvas["updatedAt"]).ok_or(Error::Summary)?;
-        ids.insert(id);
-        canvases.push(CanvasSummary {
-            id: id.to_owned(),
-            title,
-            revision,
-            updated_at,
-        });
-    }
-    let unavailable_ids = unavailable
-        .iter()
-        .map(|value| {
-            let id = canvas_id(value)
-                .filter(|id| ids.insert(*id))
-                .ok_or(Error::UnavailableId)?;
-            Ok(id.to_owned())
-        })
-        .collect::<Result<Vec<_>, Error>>()?;
-    Ok(CanvasListResponse {
-        canvases,
-        unavailable_ids,
-    })
-}
-
 #[cfg(test)]
 mod tests {
     use serde_json::json;

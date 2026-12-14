@@ -13,5 +13,4 @@ pub(super) fn definitions() -> Result<Vec<BundledPreambleDefinition>, serde_json
 }
 
 #[cfg(test)]
-#[path = "bundled_tests.rs"]
 mod tests;

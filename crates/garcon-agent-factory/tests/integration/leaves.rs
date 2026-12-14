@@ -1,21 +1,21 @@
 use std::rc::Rc;
 
 #[cfg(unix)]
-use garcon_agent_factory::factory_models::{FactoryModelCatalog, FactoryModelCatalogService};
+use garcon_agent_factory::models::{FactoryModelCatalog, FactoryModelCatalogService};
 use garcon_agent_factory::{
+    auth::is_factory_authenticated,
     config::create_factory_config,
-    factory_auth::is_factory_authenticated,
-    factory_env::build_factory_cli_env,
-    factory_paths::{
+    env::build_factory_cli_env,
+    native_activity::create_factory_native_activity_probe,
+    paths::{
         get_factory_auth_paths, get_factory_home, get_factory_session_discovery_index_path,
         get_factory_sessions_root, get_factory_settings_path,
     },
-    factory_text::{
+    text::{
         convert_factory_assistant_text, is_factory_system_reminder_text,
         visible_factory_assistant_text,
     },
-    factory_transcript_source::{FactoryTranscriptReader, FactoryTranscriptReference},
-    native_activity::create_factory_native_activity_probe,
+    transcript_source::{FactoryTranscriptReader, FactoryTranscriptReference},
 };
 use garcon_agents_common::native_session::path_native_session::{
     PathNativeSessionCodec, PathNativeSessionValue,

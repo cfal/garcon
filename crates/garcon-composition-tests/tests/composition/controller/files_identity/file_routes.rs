@@ -1,6 +1,6 @@
 use garcon_contract::file_contracts::{
-    FILE_REVISION_HEADER, MAX_FILE_VIEW_BYTES, is_file_revision, parse_file_tree_response,
-    parse_read_text_response, parse_save_text_response,
+    FILE_REVISION_HEADER, FileTreeResponse, MAX_FILE_VIEW_BYTES, ReadTextResponse,
+    is_file_revision, parse_save_text_response,
 };
 
 use super::*;
@@ -23,7 +23,7 @@ impl Fixture {
             .await;
         assert_eq!(reply.status, 200, "{:?}", reply.body);
         let body = reply.json();
-        assert!(parse_file_tree_response(&body).is_some());
+        assert!(serde_json::from_value::<FileTreeResponse>(body.clone()).is_ok());
         body
     }
 
@@ -45,7 +45,9 @@ impl Fixture {
     async fn revision(&self) -> String {
         let reply = self.get("text", &self.project, Some(SOURCE)).await;
         assert_eq!(reply.status, 200, "{:?}", reply.body);
-        parse_read_text_response(&reply.json()).unwrap().revision
+        serde_json::from_value::<ReadTextResponse>(reply.json())
+            .unwrap()
+            .revision
     }
 }
 
@@ -64,7 +66,7 @@ async fn returns_a_parsed_base_scoped_tree_response() {
         let reply = f.request("tree", "GET", "", None).await;
         assert_eq!(reply.status, 200);
         let body = reply.json();
-        let tree = parse_file_tree_response(&body).unwrap();
+        let tree: FileTreeResponse = serde_json::from_value(body.clone()).unwrap();
         assert_eq!(tree.file_root_path, f.base.to_str().unwrap());
         assert_eq!(
             body["directory"],
@@ -408,7 +410,7 @@ async fn returns_anchored_revisions_for_text_and_raw_content_reads() {
     with_files(async |f| {
         let reply = f.get("text", &f.project, Some(SOURCE)).await;
         assert_eq!(reply.status, 200);
-        let text = parse_read_text_response(&reply.json()).unwrap();
+        let text: ReadTextResponse = serde_json::from_value(reply.json()).unwrap();
         assert_eq!(text.content, "content\n");
         let reply = f.get("content", &f.project, Some(SOURCE)).await;
         assert_eq!(reply.status, 200);

@@ -37,18 +37,20 @@ or a shutdown-registration boundary needs the original's first `await`.
 
 ### Retained Scheduler Hops
 
-Each remaining `microtask_hop` makes the named test fail when it is removed.
+The table lists the remaining production scheduler hops and their witness
+tests. A grouped row names the sites covered by the witness; it does not imply
+that each site was proven necessary in isolation.
 Two helpers add a hop only when the awaited work is ready on its first poll:
 `await_microtask` in garcon-agents-acp `runtime_helpers.rs` and
 `await_promise` in garcon-agent-opencode `request_control.rs`. The table has a
 row for each call to them. Remove a hop only together with its test, and only
 once the order or boundary the test checks is no longer required.
 
-| Crate | Site | Fails without it |
+| Crate | Site | Witness test |
 | --- | --- | --- |
 | garcon-execution | `runtime_router/launch.rs` `launch_settled` (both hops) | `publishes_session_creation_before_{start,resume,compaction}_releases_its_reservation` (garcon-controller) |
 | garcon-execution | `agent_registry/transcript_commits.rs`, run-ended listener | `delegated_startup_notice_uses_the_committed_failure_without_its_diagnostic` (garcon-controller) |
-| garcon-execution | `command_ledger.rs` `cancel_chat_deletion` | `cancelled_chat_deletion_suspends_between_ready_receipt_publications` |
+| garcon-execution | `command_ledger/chat_deletion.rs` `cancel_chat_deletion` | `cancelled_chat_deletion_suspends_between_ready_receipt_publications` |
 | garcon-execution | `chat_execution_coordinator/stop.rs` `abort_session` | `shutdown_waits_after_a_ready_abort_before_retiring_the_attempt` |
 | garcon-chats | `inter_agent_message_controller.rs` `deliver` | `discarding_the_source_immediately_after_request_suppresses_the_message_outcome` |
 | garcon-http | `server_event_wiring/lifecycle.rs` `release_ownership` | `terminal_processing_includes_a_control_turn_waiting_for_retirement` |
@@ -68,15 +70,15 @@ once the order or boundary the test checks is no longer required.
 | garcon-agents-common | `cli_update/latest_version.rs` `get` | `shares_an_immediately_failed_lookup_with_the_next_caller_in_the_same_poll` |
 | garcon-agents-common | `cli_update/bounded_command.rs` `collect` | `buffered_output_does_not_drain_in_one_poll` |
 | garcon-agents-acp | `client.rs` `connect` | `shutdown_signals_a_child_mid_connect_and_confirms_its_exit` |
-| garcon-agents-acp | `agent_runtime.rs`, steer preparation (`await_microtask`) | `begins_preparing_a_steer_in_its_callers_step_and_runs_nothing_past_its_first_await` (garcon-agent-antigravity) |
+| garcon-agents-acp | `agent_runtime/steering.rs` `AcpAgentRuntime::steer`, preparation (`await_microtask`) | `begins_preparing_a_steer_in_its_callers_step_and_runs_nothing_past_its_first_await` (garcon-agent-antigravity) |
 | garcon-agents-acp | `turn_prompts.rs` `with_steer_slot` (`await_microtask`) | `retains_the_steer_slot_until_an_already_settled_delivery_is_awaited` |
-| garcon-agent-antigravity | `antigravity_auth.rs` `refresh_listing`, after the models listing | `defers_listing_eviction_after_an_immediate_cli_refusal` |
+| garcon-agent-antigravity | `auth.rs` `refresh_listing`, after the models listing | `defers_listing_eviction_after_an_immediate_cli_refusal` |
 | garcon-agent-claude | `integration.rs` `ClaudeSingleQuery::run` | `cancelled_single_query_does_not_create_a_working_directory` |
-| garcon-agent-amp | `amp_cli.rs`, steer delivery (both hops) | `keeps_a_ready_steering_preparation_from_continuing_in_the_callers_stack` |
-| garcon-agent-factory | `factory_models.rs` `get_catalog` | `retries_catalog_discovery_after_a_missing_binary_fallback_expires` |
+| garcon-agent-amp | `cli.rs`, steer delivery (both hops) | `keeps_a_ready_steering_preparation_from_continuing_in_the_callers_stack` |
+| garcon-agent-factory | `models.rs` `get_catalog` | `retries_catalog_discovery_after_a_missing_binary_fallback_expires` |
 | garcon-agent-opencode | `endpoint_coordinator.rs` `track_protected_native_work` (`await_promise`) | `a_ready_protected_operation_starts_inline_but_settles_after_the_caller` |
 | garcon-agent-opencode | `runtime.rs` `run_request` (`await_promise`) | `a_refused_immediate_deletion_is_retained_after_the_cleanup_yields` |
-| garcon-agent-opencode | `runtime/turns.rs` `run_turn_request` and `runtime/events.rs` `complete_prompt_request`, which wraps it (`await_promise`, nested; the test fails when both are removed) | `an_immediately_answered_prompt_completes_after_the_start_returns` |
+| garcon-agent-opencode | `runtime/turns.rs` `run_turn_request` and `runtime/events.rs` `complete_prompt_request`, which wraps it (`await_promise`, nested) | Joint-removal witness: `an_immediately_answered_prompt_completes_after_the_start_returns` fails when both nested `await_promise` calls are removed; removing either alone did not fail this test. |
 | garcon-agent-opencode | `steering.rs` `deliver_to_provider` (`await_promise`) | `a_preparation_that_settles_at_once_submits_after_the_caller_yields` |
 | garcon-agent-opencode | `global_event_listener.rs` `read_events` | `resumes_the_delivery_waiter_between_buffered_events` |
 | garcon-agent-pi | `lazy_runtime.rs` `get_runtime`, cached runtime | `aborts_an_active_runtime_turn_while_cancelling_a_matching_queued_turn` |

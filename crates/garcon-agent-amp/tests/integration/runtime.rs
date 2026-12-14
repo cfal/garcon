@@ -12,8 +12,8 @@ use async_trait::async_trait;
 use futures::FutureExt;
 use garcon_agent_amp::{
     AmpAgentIntegration,
-    amp_auth::get_amp_auth_status,
-    amp_cli::{AmpCliRuntime, AmpProtocol, create_thread, export_thread, run_single_query},
+    auth::get_amp_auth_status,
+    cli::{AmpCliRuntime, AmpProtocol, create_thread, export_thread, run_single_query},
     config::{AmpConfig, create_amp_config},
     history_loader::load_amp_chat_messages,
 };
@@ -52,19 +52,13 @@ const MISSING: &str = "garcon-amp-missing-91d3c6";
 
 mod process_exit;
 
-struct Fixture(String);
+use garcon_test_doubles::TestEnvironment;
 
-impl AgentEnvironmentReader for Fixture {
-    fn get(&self, name: &str) -> ExecutorResult<Option<String>> {
-        Ok((name == "AMP_BINARY").then(|| self.0.clone()))
-    }
-}
-
-fn install_fixture(root: &Path) -> Fixture {
+fn install_fixture(root: &Path) -> TestEnvironment {
     let binary = root.join("amp.ts");
     garcon_cases::fixtures::write_executable(&binary, include_bytes!("../fixtures/amp.ts"), 0o700)
         .unwrap();
-    Fixture(binary.to_str().unwrap().to_owned())
+    TestEnvironment::new([("AMP_BINARY", binary.to_str().unwrap().to_owned())])
 }
 
 fn config(root: &Path) -> Rc<AmpConfig> {
@@ -253,7 +247,10 @@ async fn passes_only_the_current_mode_to_one_shot_amp_execution() {
 async fn collects_output_before_input_and_preserves_process_failure_with_exit() {
     let root = tempfile::tempdir().unwrap();
     let binary = root.path().join("synthetic-amp");
-    let config = create_amp_config(Rc::new(Fixture(binary.to_str().unwrap().to_owned())));
+    let config = create_amp_config(Rc::new(TestEnvironment::new([(
+        "AMP_BINARY",
+        binary.to_str().unwrap().to_owned(),
+    )])));
     let logger = RecordingLogger::default();
     let prompt = "x".repeat(512 * 1024);
     for code in [0, 1] {
@@ -344,7 +341,10 @@ async fn names_a_thread_export_that_is_not_json_without_echoing_it() {
 fn scripted_amp(root: &Path, script: &str) -> AmpConfig {
     let binary = root.join("scripted-amp");
     garcon_cases::fixtures::write_executable(&binary, script.as_bytes(), 0o700).unwrap();
-    create_amp_config(Rc::new(Fixture(binary.to_str().unwrap().to_owned())))
+    create_amp_config(Rc::new(TestEnvironment::new([(
+        "AMP_BINARY",
+        binary.to_str().unwrap().to_owned(),
+    )])))
 }
 
 #[tokio::test]
@@ -661,7 +661,7 @@ async fn a_cli_that_cannot_be_started_is_reported_as_the_original_reports_it() {
                 )
             };
             let terminal = Rc::new(Notify::new());
-            let missing = Rc::new(create_amp_config(Rc::new(Fixture(MISSING.to_owned()))));
+            let missing = Rc::new(create_amp_config(Rc::new(TestEnvironment::new([("AMP_BINARY", MISSING.to_owned())]))));
             let auth =
                 assert_cli_probe_skipped(OsStr::new(MISSING), 1, get_amp_auth_status(&missing))
                     .await;
@@ -2024,9 +2024,10 @@ exec sleep 60
 "#
     );
     garcon_cases::fixtures::write_executable(&binary, script.as_bytes(), 0o700).unwrap();
-    Rc::new(create_amp_config(Rc::new(Fixture(
+    Rc::new(create_amp_config(Rc::new(TestEnvironment::new([(
+        "AMP_BINARY",
         binary.to_str().unwrap().to_owned(),
-    ))))
+    )]))))
 }
 
 #[cfg(target_os = "linux")]

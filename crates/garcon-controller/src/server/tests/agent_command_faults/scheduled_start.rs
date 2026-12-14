@@ -66,13 +66,13 @@ async fn new_chat_schedule_rejects_persistent_for_a_literal_routed_model_without
 
 #[tokio::test]
 async fn existing_chat_schedule_rejects_incompatible_saved_effort_before_admitting_input() {
-    use garcon_base::domain_error::as_domain_error;
     use garcon_chats::store::ChatRegistryPatch;
     use garcon_contract::{chat_modes::ThinkingMode, error_codes::ErrorCode};
     use garcon_execution::{
         command_ledger::command_ledger_key,
         scheduled_prompts::dispatcher::{ScheduledExistingChatInput, ScheduledPromptCommands},
     };
+    use garcon_interface::domain_error::as_domain_error;
 
     LocalSet::new()
         .run_until(async {

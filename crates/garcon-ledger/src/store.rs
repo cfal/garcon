@@ -69,10 +69,12 @@ pub use anchors::{TranscriptReadSignal, TranscriptWatermark};
 pub use bulk::{ManagedStagedView, StageViewInput};
 #[cfg(any(test, feature = "test-support"))]
 pub use close_fault::HeldWriterStatement;
-pub use legacy_upgrade::LegacyLedgerUpgrade;
-pub(crate) use legacy_upgrade::legacy_ledger_unavailable_for_chat;
+pub use legacy_upgrade::{LegacyLedgerUpgrade, LegacyUpgradeRefusal};
 pub(crate) use migration_custody::MigrationCustodyEffect;
-pub use residency::{LedgerAdmissionError, LedgerKey, LedgerPin, ProbeFailure, ProspectiveLedger};
+pub use residency::{
+    CurrentViewError, LedgerAdmissionError, LedgerKey, LedgerKeyError, LedgerPin, PinAcquireError,
+    PinInstalledError, ProbeFailure, ProspectReservationError, ProspectiveLedger, WritablePinError,
+};
 
 #[inline]
 pub fn in_ledger_callback<T>(work: impl FnOnce() -> T) -> T {
@@ -181,8 +183,11 @@ impl TranscriptLedgerStore {
         self.read(chat_id, |entry| Ok(entry.current.clone()))
     }
 
-    pub fn existing_current_view(&self, chat_id: &str) -> LedgerResult<Option<TranscriptView>> {
-        validate_chat_directory_name(chat_id)?;
+    pub fn existing_current_view(
+        &self,
+        chat_id: &str,
+    ) -> Result<Option<TranscriptView>, CurrentViewError> {
+        validate_chat_directory_name(chat_id).map_err(CurrentViewError::InvalidDirectoryName)?;
         let state = self.state.borrow();
         let cache = &state.connections;
         self.require_open()?;
@@ -190,12 +195,12 @@ impl TranscriptLedgerStore {
         let slot = cache.residency.live_chat(chat_id)?;
         if let Some(failure) = state
             .fences
-            .read_failure(chat_id)
-            .or_else(|| cache.open_failure(chat_id))
+            .read_fence(chat_id)
+            .or_else(|| cache.open_fence(chat_id))
         {
-            return Err(failure);
+            return Err(CurrentViewError::fenced(chat_id, failure));
         }
-        slot.existing_view()
+        slot.existing_view().map_err(CurrentViewError::Admission)
     }
 
     pub fn append(
@@ -611,9 +616,9 @@ impl TranscriptLedgerStore {
         result
     }
 
-    pub(crate) fn require_open(&self) -> LedgerResult<()> {
+    pub(crate) fn require_open(&self) -> Result<(), StoreClosed> {
         if self.shutdown.get() {
-            return Err("Transcript ledger store is closed".into());
+            return Err(StoreClosed);
         }
         Ok(())
     }
@@ -621,6 +626,21 @@ impl TranscriptLedgerStore {
     pub(crate) fn seal(&self) {
         self.shutdown.set(true);
         self.trash_removals.close();
+    }
+}
+
+#[derive(Debug)]
+pub(crate) struct StoreClosed;
+
+impl std::fmt::Display for StoreClosed {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str("Transcript ledger store is closed")
+    }
+}
+
+impl From<StoreClosed> for Box<dyn std::error::Error> {
+    fn from(closed: StoreClosed) -> Self {
+        closed.to_string().into()
     }
 }
 
@@ -644,10 +664,14 @@ impl ConnectionCache {
     }
 
     fn open_failure(&self, chat_id: &str) -> Option<Box<dyn std::error::Error>> {
+        self.open_fence(chat_id)
+            .map(|failure| failure.fenced(chat_id))
+    }
+
+    fn open_fence(&self, chat_id: &str) -> Option<&SharedLedgerFailure> {
         self.residency
             .close_failure(chat_id)
             .or_else(|| self.open_failures.get(chat_id))
-            .map(|failure| failure.fenced(chat_id))
     }
 }
 
@@ -686,9 +710,11 @@ pub(crate) fn assert_current<'a>(
     Ok(current)
 }
 
-fn validate_chat_directory_name(chat_id: &str) -> LedgerResult<()> {
+fn validate_chat_directory_name(chat_id: &str) -> Result<(), LedgerCodecError> {
     if !is_chat_directory_name(chat_id) {
-        return Err(type_error("Chat ID is not a safe ledger directory name"));
+        return Err(LedgerCodecError::Type(
+            "Chat ID is not a safe ledger directory name".into(),
+        ));
     }
     Ok(())
 }

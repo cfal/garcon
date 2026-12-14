@@ -47,7 +47,8 @@ use crate::gh::gh_service::GhOperations;
 use super::git_error_classifier::classify_git_error;
 use super::git_service::GitOperations;
 use super::operation_context::{
-    git_output_truncated, restrict_git_working_root, with_git_operation_with_environment,
+    git_operation_timeout_from_ms, git_output_truncated, restrict_git_working_root,
+    with_git_operation_with_environment,
 };
 use super::repository_coordination::with_repository_mutation;
 use super::review_diff_batch::GitReviewDiffBatchContext;
@@ -553,7 +554,7 @@ impl GitRuntimeState {
         let pending = with_git_operation_with_environment(
             &self.boundary.base,
             Some(&scope_signal),
-            options.timeout_ms,
+            options.timeout_ms.map(git_operation_timeout_from_ms),
             mutation,
             self.configuration.child_environment.clone(),
             |operation_signal| {

@@ -1,9 +1,6 @@
 use std::rc::Rc;
 
-use garcon_base::{
-    domain_error::DomainError,
-    errors::{DiagnosticError, ErrorMetadata},
-};
+use garcon_base::errors::{DiagnosticError, ErrorMetadata};
 use garcon_contract::{
     agent_execution::{
         AgentCredentialReference, AgentCredentialReferenceKind, AgentEndpointSelection,
@@ -14,6 +11,7 @@ use garcon_contract::{
     executors::effective_executor_id,
     model_routing::{endpoint_model_option_value, raw_model_from_endpoint_option_value},
 };
+use garcon_interface::domain_error::DomainError;
 use serde::Serialize;
 
 use super::Result;
@@ -463,5 +461,4 @@ pub fn assert_same_api_provider_boundary(
 }
 
 #[cfg(test)]
-#[path = "endpoint_resolver_tests.rs"]
 mod tests;

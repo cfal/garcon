@@ -40,6 +40,13 @@ function response() {
 }
 
 describe('chat list contract', () => {
+  it('accepts null routing ids after loading blank overrides in a chat list', () => {
+    expect(parseChatListResponse(response()).sessions[0]).toMatchObject({
+      apiProviderId: null,
+      modelEndpointId: null,
+    });
+  });
+
   it('validates nullable activity status independently of unread state', () => {
     for (const activityStatus of [null, 'working', 'complete', 'error', 'pending-user-action']) {
       const value = response();
@@ -111,6 +118,23 @@ describe('chat list contract', () => {
       lastActivityAt: 'invalid',
       lastReadAt: 'also invalid',
     });
+  });
+
+  it('reads the order group only as one of its four strings', () => {
+    for (const orderGroup of ['pinned', 'orphan', 'normal', 'archived']) {
+      const value = response();
+      Object.assign(value.sessions[0], {
+        orderGroup,
+        isPinned: orderGroup === 'pinned',
+        isArchived: orderGroup === 'archived',
+      });
+      expect(parseChatListResponse(value)).toEqual(value);
+    }
+    for (const orderGroup of [['normal'], [['pinned']], { toString: () => 'normal' }, 'Normal', null]) {
+      const value = response();
+      value.sessions[0].orderGroup = orderGroup;
+      expect(() => parseChatListResponse(value)).toThrow('sessions[0].orderGroup');
+    }
   });
 
   it('rejects inconsistent totals, processing, membership, and selection', () => {

@@ -28,7 +28,10 @@ use crate::{
     garcon_command_request::notice,
     producer_lease::{ProducerLease, ProducerWrite, WriterReadiness},
     sqlite_operations::LedgerResult,
-    store::{LedgerAdmissionError, LedgerKey, LedgerPin, in_ledger_callback},
+    store::{
+        LedgerAdmissionError, LedgerKey, LedgerKeyError, LedgerPin, PinAcquireError,
+        PinInstalledError, WritablePinError, in_ledger_callback,
+    },
 };
 
 use super::{
@@ -84,14 +87,9 @@ impl LeaseWriter {
         }
         match service.pin_installed(&self.key) {
             Ok(pin) => WriterReadiness::Ready(Some(pin)),
-            Err(error)
-                if matches!(
-                    error.downcast_ref(),
-                    Some(LedgerAdmissionError::NotInstalled | LedgerAdmissionError::CheckoutBusy)
-                ) =>
-            {
-                WriterReadiness::Cold
-            }
+            Err(PinInstalledError::Admission(
+                LedgerAdmissionError::NotInstalled | LedgerAdmissionError::CheckoutBusy,
+            )) => WriterReadiness::Cold,
             Err(_) => WriterReadiness::Ready(None),
         }
     }
@@ -101,7 +99,7 @@ impl LeaseWriter {
         let key = self.key.clone();
         Box::pin(async move {
             match store {
-                Some(store) => store.probe_existing_writable_pinned(&key).await,
+                Some(store) => Ok(store.probe_existing_writable_pinned(&key).await?),
                 None => Ok(None),
             }
         })
@@ -177,26 +175,29 @@ impl TerminalFact {
 }
 
 impl TranscriptLedgerService {
-    pub fn capture_chat_key(&self, chat: &str) -> LedgerResult<LedgerKey> {
+    pub fn capture_chat_key(&self, chat: &str) -> Result<LedgerKey, LedgerKeyError> {
         self.store.capture_chat_key(chat)
     }
 
-    pub async fn ensure_open_pinned(&self, key: &LedgerKey) -> LedgerResult<LedgerPin> {
+    pub async fn ensure_open_pinned(&self, key: &LedgerKey) -> Result<LedgerPin, WritablePinError> {
         self.store.ensure_open_pinned(key).await
     }
 
-    pub async fn probe_existing_pinned(&self, key: &LedgerKey) -> LedgerResult<Option<LedgerPin>> {
+    pub async fn probe_existing_pinned(
+        &self,
+        key: &LedgerKey,
+    ) -> Result<Option<LedgerPin>, PinAcquireError> {
         self.store.probe_existing_pinned(key).await
     }
 
     pub async fn probe_existing_writable_pinned(
         &self,
         key: &LedgerKey,
-    ) -> LedgerResult<Option<LedgerPin>> {
+    ) -> Result<Option<LedgerPin>, WritablePinError> {
         self.store.probe_existing_writable_pinned(key).await
     }
 
-    pub fn pin_installed(&self, key: &LedgerKey) -> LedgerResult<LedgerPin> {
+    pub fn pin_installed(&self, key: &LedgerKey) -> Result<LedgerPin, PinInstalledError> {
         self.store.pin_installed(key)
     }
 

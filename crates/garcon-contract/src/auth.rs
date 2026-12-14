@@ -1,14 +1,14 @@
 use garcon_js::{is_safe_integer, trim, utf16};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AuthUser {
     pub id: String,
     pub username: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AuthSessionResponse {
     pub success: bool,
     pub user: AuthUser,
@@ -161,53 +161,6 @@ pub fn parse_register_request(value: &Value) -> Result<LoginRequest, AuthValidat
     })
 }
 
-pub fn parse_auth_user(value: &Value) -> Result<AuthUser, AuthValidationError> {
-    let raw = record(value, &["id", "username"])?;
-    Ok(AuthUser {
-        id: text(field(raw, "id"), "Owner")?.to_owned(),
-        username: text(field(raw, "username"), "Username")?.to_owned(),
-    })
-}
-
-pub fn parse_auth_session_response(
-    value: &Value,
-) -> Result<AuthSessionResponse, AuthValidationError> {
-    let raw = record(value, &["success", "user", "token"])?;
-    if field(raw, "success").as_bool() != Some(true) {
-        return Err(AuthValidationError::new("Invalid authentication response."));
-    }
-    Ok(AuthSessionResponse {
-        success: true,
-        user: parse_auth_user(field(raw, "user"))?,
-        token: text(field(raw, "token"), "Token")?.to_owned(),
-    })
-}
-
-pub fn parse_auth_user_response(value: &Value) -> Result<AuthUserResponse, AuthValidationError> {
-    let raw = record(value, &["user"])?;
-    Ok(AuthUserResponse {
-        user: parse_auth_user(field(raw, "user"))?,
-    })
-}
-
-pub fn parse_auth_status_response(
-    value: &Value,
-) -> Result<AuthStatusResponse, AuthValidationError> {
-    let raw = record(value, &["needsSetup", "isAuthenticated", "authDisabled"])?;
-    let (Some(needs_setup), Some(is_authenticated), Some(auth_disabled)) = (
-        field(raw, "needsSetup").as_bool(),
-        field(raw, "isAuthenticated").as_bool(),
-        field(raw, "authDisabled").as_bool(),
-    ) else {
-        return Err(AuthValidationError::new("Invalid authentication status."));
-    };
-    Ok(AuthStatusResponse {
-        needs_setup,
-        is_authenticated,
-        auth_disabled,
-    })
-}
-
 pub fn parse_auth_token_identity(value: &Value) -> Option<AuthTokenIdentity> {
     let raw = value.as_object()?;
     let owner_key = raw.get("sub")?.as_str().filter(|owner| !owner.is_empty())?;
@@ -291,18 +244,7 @@ mod tests {
     }
 
     #[test]
-    fn session_responses_and_token_identity_metadata_are_validated_not_asserted() {
-        let response = json!({"success":true,"user":{"id":"owner-before","username":"owner-after"},"token":"token"});
-        assert_eq!(
-            parse_auth_session_response(&response).unwrap().user.id,
-            "owner-before"
-        );
-        let malformed = json!({"success":true,"user":{"username":"owner"},"token":""});
-        assert_eq!(
-            parse_auth_session_response(&malformed),
-            Err(AuthValidationError::new("Owner is required."))
-        );
-
+    fn token_identity_metadata_is_validated_not_asserted() {
         let sid = "a".repeat(64);
         let mut claims = json!({"sub":"owner","credentialRevision":1,"sid":sid});
         assert_eq!(
@@ -333,36 +275,5 @@ mod tests {
             claims["credentialRevision"] = revision;
             assert_eq!(parse_auth_token_identity(&claims), None);
         }
-    }
-
-    #[test]
-    fn auth_probes_reject_malformed_users_and_status_flags() {
-        let user = json!({"id":"original-owner","username":"current-name"});
-        let response = json!({"user":user});
-        assert_eq!(
-            json!(parse_auth_user_response(&response).unwrap()),
-            response
-        );
-        for malformed in [
-            json!({}),
-            json!({"user":{"id":"","username":"name"}}),
-            json!({"user":user,"token":"unexpected"}),
-        ] {
-            assert!(parse_auth_user_response(&malformed).is_err());
-        }
-        let mut status = json!({"needsSetup":false,"isAuthenticated":false,"authDisabled":false});
-        assert_eq!(json!(parse_auth_status_response(&status).unwrap()), status);
-        status["needsSetup"] = json!("false");
-        assert_eq!(
-            parse_auth_status_response(&status),
-            Err(AuthValidationError::new("Invalid authentication status."))
-        );
-        status["user"] = user;
-        assert_eq!(
-            parse_auth_status_response(&status),
-            Err(AuthValidationError::new(
-                "Unexpected authentication fields."
-            ))
-        );
     }
 }

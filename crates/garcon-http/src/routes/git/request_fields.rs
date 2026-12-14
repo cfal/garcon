@@ -1,11 +1,11 @@
 use std::error::Error;
 
 use garcon_base::{
-    domain_error::DomainError,
     errors::{ErrorInput, js_string},
     http_body::MalformedJsonError,
 };
 use garcon_contract::{
+    error_codes::ErrorCode,
     executors::parse_executor_id,
     git::GitMethod,
     git_error::{GitServiceError, GitServiceErrorCode},
@@ -13,17 +13,17 @@ use garcon_contract::{
     git_refs::is_git_ref_kind,
     git_request_validation::git_request_fields,
 };
-use garcon_js::{
-    json::{is_truthy, stringify},
-    string_to_number,
-};
+use garcon_interface::domain_error::DomainError;
+use garcon_js::{json::stringify, string_to_number};
 use http::StatusCode;
-use serde_json::{Map, Value, json};
+use serde_json::{Map, Value};
 use url::Url;
 
 use crate::{
-    http_route::malformed_json_response, http_route_types::RouteResult, json_route::read_json_body,
+    http_route_types::RouteResult,
+    json_route::read_json_body,
     listener::HttpRequest,
+    route_error::{RouteError, malformed_json_response},
 };
 
 pub(super) struct GitInput {
@@ -31,6 +31,7 @@ pub(super) struct GitInput {
     pub fields: Map<String, Value>,
 }
 
+#[derive(Debug)]
 pub(super) enum GitInputError {
     Validation(&'static str),
     Message(String),
@@ -57,10 +58,13 @@ impl GitInputError {
             Self::Validation(message) => message.to_owned(),
             Self::Message(message) => message,
         };
-        Ok(
-            garcon_base::http_error::json_error(message, StatusCode::BAD_REQUEST, None, None, None)
-                .map(Some),
+        RouteError::envelope(
+            StatusCode::BAD_REQUEST,
+            ErrorCode::VALIDATION_FAILED.as_str(),
+            message,
+            false,
         )
+        .into_response()
     }
 }
 
@@ -111,16 +115,7 @@ pub(super) fn validate_fields(
     input: &Value,
     extra: &[&str],
 ) -> Result<String, GitInputError> {
-    let fields = input.as_object().ok_or_else(|| invalid_fields(method))?;
-    if fields.keys().any(|key| {
-        !matches!(key.as_str(), "executorId" | "project")
-            && !git_request_fields(method).contains(&key.as_str())
-            && !extra.contains(&key.as_str())
-            && !(method == GitMethod::Checkout && key == "branch")
-            && !(method == GitMethod::GetRefs && key == "direction")
-    }) {
-        return Err(invalid_fields(method));
-    }
+    let fields = allowed_fields(method, input, extra)?;
     if stringify(input).len() > GIT_MAX_REQUEST_BYTES {
         return Err(GitServiceError::new(
             GitServiceErrorCode::GIT_REQUEST_TOO_LARGE,
@@ -128,10 +123,12 @@ pub(super) fn validate_fields(
         )
         .into());
     }
-    let executor_id = parse_executor_id(fields.get("executorId").unwrap_or(&Value::Null))
-        .ok_or_else(|| {
-            GitInputError::Failure(DomainError::new_validation("Invalid executor ID").into())
-        })?;
+    let executor_id = read_executor_id(fields)?;
+    validate_field_shapes(fields)?;
+    Ok(executor_id)
+}
+
+pub(super) fn validate_field_shapes(fields: &Map<String, Value>) -> Result<(), GitInputError> {
     for key in ["force", "detach", "includeUntracked"] {
         if fields.get(key).is_some_and(|field| !field.is_boolean()) {
             return Err(invalid(format!("Invalid {key}")));
@@ -143,7 +140,31 @@ pub(super) fn validate_fields(
     {
         return Err(invalid("Invalid ref kind"));
     }
-    Ok(executor_id)
+    Ok(())
+}
+
+pub(super) fn allowed_fields<'a>(
+    method: GitMethod,
+    input: &'a Value,
+    extra: &[&str],
+) -> Result<&'a Map<String, Value>, GitInputError> {
+    let fields = input.as_object().ok_or_else(|| invalid_fields(method))?;
+    if fields.keys().any(|key| {
+        !matches!(key.as_str(), "executorId" | "project")
+            && !git_request_fields(method).contains(&key.as_str())
+            && !extra.contains(&key.as_str())
+            && !(method == GitMethod::Checkout && key == "branch")
+            && !(method == GitMethod::GetRefs && key == "direction")
+    }) {
+        return Err(invalid_fields(method));
+    }
+    Ok(fields)
+}
+
+pub(super) fn read_executor_id(fields: &Map<String, Value>) -> Result<String, GitInputError> {
+    parse_executor_id(fields.get("executorId").unwrap_or(&Value::Null)).ok_or_else(|| {
+        GitInputError::Failure(DomainError::new_validation("Invalid executor ID").into())
+    })
 }
 
 fn invalid(message: impl Into<String>) -> GitInputError {
@@ -171,79 +192,4 @@ pub(super) fn number_in_range(value: &Value, default: u32, min: u32, max: u32) -
     };
     (number.fract() == 0.0 && (f64::from(min)..=f64::from(max)).contains(&number))
         .then_some(number as u32)
-}
-
-pub(super) fn worktree_mutation(
-    method: GitMethod,
-    fields: &Map<String, Value>,
-    put: &mut impl FnMut(&str, Value),
-) -> Result<(), GitInputError> {
-    let text = |key| {
-        fields
-            .get(key)
-            .and_then(Value::as_str)
-            .filter(|value| !value.is_empty())
-    };
-    match method {
-        GitMethod::CreateWorktree | GitMethod::RemoveWorktree => {
-            let path = text("worktreePath").ok_or(GitInputError::Validation(
-                "Missing required parameters: project and worktreePath.",
-            ))?;
-            put("worktreePath", json!(path));
-            if method == GitMethod::CreateWorktree {
-                for key in ["branch", "newBranch", "baseRef", "detach"] {
-                    if let Some(value) = fields.get(key) {
-                        put(key, value.clone());
-                    }
-                }
-            } else {
-                put(
-                    "force",
-                    json!(fields.get("force").and_then(Value::as_bool) == Some(true)),
-                );
-            }
-        }
-        GitMethod::CommitIndex => {
-            let message = text("message").ok_or(GitInputError::Validation(
-                "Missing required parameters: project and message.",
-            ))?;
-            put("message", json!(message));
-        }
-        GitMethod::StagePaths => {
-            let mode = fields.get("mode").filter(|mode| is_truthy(mode));
-            let (Some(paths), Some(mode)) = (fields.get("paths"), mode) else {
-                return Err(GitInputError::Validation(
-                    "Missing required parameters: project, paths, and mode.",
-                ));
-            };
-            let paths = paths
-                .as_array()
-                .filter(|paths| {
-                    !paths.is_empty()
-                        && paths
-                            .iter()
-                            .all(|path| path.as_str().is_some_and(|path| !path.is_empty()))
-                })
-                .ok_or(GitInputError::Validation(
-                    "Invalid paths. Expected a non-empty array of non-empty strings.",
-                ))?;
-            if !matches!(mode.as_str(), Some("stage" | "unstage")) {
-                return Err(GitInputError::Validation(
-                    "Invalid mode. Expected one of: stage, unstage.",
-                ));
-            }
-            if paths
-                .iter()
-                .any(|path| path.as_str().is_some_and(|path| path.contains('\0')))
-            {
-                return Err(GitInputError::Validation(
-                    "Invalid paths. Pathspecs cannot contain NUL bytes.",
-                ));
-            }
-            put("paths", json!(paths));
-            put("mode", mode.clone());
-        }
-        _ => return Err(invalid("Invalid Git route operation")),
-    }
-    Ok(())
 }

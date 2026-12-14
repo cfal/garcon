@@ -1,8 +1,8 @@
 use std::rc::Rc;
 
-use garcon_base::{http_body::MalformedJsonError, http_error::json_error};
+use garcon_base::http_body::MalformedJsonError;
 use garcon_contract::chat_command_contracts::{
-    PartialChatRelationships, parse_start_chat_command_request,
+    PartialChatRelationships, StartChatBody, StartChatCommandRequest,
 };
 use garcon_execution::start_commands::{StartChatResponse, StartCommands};
 use garcon_stores::api_providers::endpoint_resolver::ModelSelectionError;
@@ -12,10 +12,13 @@ use serde::Serialize;
 use crate::{
     compose_routes::RouteMap,
     http_route_types::{Route, RouteResult},
-    json_route::{json_response, read_json_body},
+    json_route::json_response,
+    route_error::RouteError,
 };
 
-use super::{attachments::validate_attachments, command_error, receipt_location, validation};
+use super::{
+    attachments::validate_attachments, command_error, receipt_location, typed, validation,
+};
 
 #[derive(Serialize)]
 struct StartResponse {
@@ -26,13 +29,18 @@ struct StartResponse {
 }
 
 pub fn create_chat_start_routes(commands: Rc<StartCommands>) -> RouteMap<Route> {
-    let start = Route::new(Default::default(), move |request, mut url, context| {
+    let start = Route::shared(Default::default(), move |mut request, context| {
         let commands = commands.clone();
         async move {
-            url.set_path(request.uri().path());
             let result: RouteResult = async {
-                let body = read_json_body(request).await?;
-                let mut input = parse_start_chat_command_request(&body).map_err(validation)?;
+                let body = request.read_json_body().await?;
+                let decoded =
+                    match garcon_contract::command_request_validation::request_record(&body) {
+                        Ok(_) => typed::<StartChatBody>(&body),
+                        Err(error) => Err(validation(error).into()),
+                    };
+                garcon_js::json::drop_value(body);
+                let mut input = StartChatCommandRequest::try_from(decoded?).map_err(validation)?;
                 validate_attachments(&mut input.images)?;
                 context.assert_current()?;
                 let result = commands.submit_start(input.into()).await?;
@@ -48,7 +56,8 @@ pub fn create_chat_start_routes(commands: Rc<StartCommands>) -> RouteMap<Route> 
                         .and_then(|chat| chat.0.lineage.clone())
                         .into(),
                 };
-                let location = receipt_location(&url, &result.chat_id, &result.turn_id)?;
+                let location =
+                    receipt_location(request.addressed_path(), &result.chat_id, &result.turn_id)?;
                 let mut reply = json_response(
                     StatusCode::ACCEPTED,
                     &StartResponse {
@@ -63,15 +72,14 @@ pub fn create_chat_start_routes(commands: Rc<StartCommands>) -> RouteMap<Route> 
             match result {
                 Ok(reply) => Ok(reply),
                 Err(error) if error.is::<MalformedJsonError>() => Err(error),
-                Err(error) if error.is::<ModelSelectionError>() => Ok(json_error(
-                    error.to_string(),
+                Err(error) if error.is::<ModelSelectionError>() => RouteError::envelope(
                     StatusCode::UNPROCESSABLE_ENTITY,
-                    None,
-                    None,
-                    None,
+                    "VALIDATION_FAILED",
+                    error.to_string(),
+                    false,
                 )
-                .map(Some)),
-                Err(error) => command_error(error.as_ref()),
+                .into_response(),
+                Err(error) => command_error(error),
             }
         }
     })

@@ -8,8 +8,8 @@ use std::{
 use async_trait::async_trait;
 use futures::future::LocalBoxFuture;
 use garcon_agent_antigravity::{
-    antigravity_acp_event_converter::AntigravityAcpEventConverter,
-    antigravity_acp_policy::create_antigravity_acp_policy, config::AntigravityConfig,
+    acp_event_converter::AntigravityAcpEventConverter, acp_policy::create_antigravity_acp_policy,
+    config::AntigravityConfig,
 };
 use garcon_agents_acp::{
     agent_runtime::{AcpAgentRuntime, AcpAgentRuntimeOptions},

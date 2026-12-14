@@ -2,6 +2,7 @@ pub mod abort_signal;
 pub mod browser;
 pub mod cli_updates;
 pub mod diagnostics;
+pub mod domain_error;
 pub mod errors;
 pub mod execution;
 pub mod execution_runtime;
@@ -20,6 +21,7 @@ pub mod services;
 pub mod terminals;
 #[cfg(any(test, feature = "test-support"))]
 pub mod testing;
+pub mod ticket_error;
 pub mod transcript;
 pub mod usage_history;
 pub mod versioned_settings;

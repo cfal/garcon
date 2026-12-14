@@ -2,7 +2,6 @@ use std::{collections::HashSet, error::Error, rc::Rc, time::Instant};
 
 use async_trait::async_trait;
 use garcon_base::{
-    domain_error::DomainError,
     errors::{abort_error_with_message, is_abort_error},
     event_loop::spawn_started,
     log::{Logger, create_logger},
@@ -21,8 +20,9 @@ use garcon_contract::{
     chat_id::ChatId,
     chat_order_sort::{ChatOrderTimestamps, chat_activity_time_ms, chat_creation_time_ms},
     error_codes::ErrorCode,
+    strict_json,
 };
-use garcon_interface::resources::ExecutorResult;
+use garcon_interface::{domain_error::DomainError, resources::ExecutorResult};
 use garcon_js::{is_safe_integer, json::as_number, trim, utf16};
 use http::{Method, StatusCode};
 use serde_json::Value;
@@ -30,7 +30,6 @@ use tokio_util::sync::CancellationToken;
 
 use crate::{
     compose_routes::RouteMap,
-    http_route::route_error,
     http_route_types::{Route, RouteResult, own_detached},
     json_route::{json_response, read_json_body},
     route_error::RouteError,
@@ -61,23 +60,14 @@ pub struct NormalizedChatSearchRequest {
 pub(crate) fn parse_search_navigate_request(
     body: &Value,
 ) -> Result<ChatSearchNavigateRequest, DomainError> {
-    let invalid = || DomainError::new_validation("Invalid search navigation request");
-    let present_string = |field| {
-        body[field]
-            .as_str()
-            .filter(|value| !value.is_empty())
-            .ok_or_else(invalid)
-    };
-    let chat_id = present_string("chatId")?;
-    let transcript_view_id = present_string("transcriptViewId")?;
-    let ordinal = as_number(&body["ordinal"])
-        .filter(|&number| is_safe_integer(number) && number >= 1.0)
-        .ok_or_else(invalid)?;
-    Ok(ChatSearchNavigateRequest {
-        chat_id: chat_id.into(),
-        transcript_view_id: transcript_view_id.into(),
-        ordinal: ordinal as u64,
-    })
+    strict_json::decode::<ChatSearchNavigateRequest>(body)
+        .ok()
+        .filter(|request| {
+            !request.chat_id.is_empty()
+                && !request.transcript_view_id.is_empty()
+                && request.ordinal > 0
+        })
+        .ok_or_else(|| DomainError::new_validation("Invalid search navigation request"))
 }
 
 pub(crate) fn parse_search_request(
@@ -281,11 +271,11 @@ pub struct ChatSearchRouteDeps {
 pub fn create_chat_search_routes(deps: Rc<ChatSearchRouteDeps>) -> RouteMap<Route> {
     let search = {
         let deps = deps.clone();
-        Route::new(Default::default(), move |request, _, _| {
+        Route::shared(Default::default(), move |mut request, _| {
             let deps = deps.clone();
             async move {
-                let signal = request.body().cancellation().clone();
-                let body = read_json_body(request).await?;
+                let signal = request.cancellation().clone();
+                let body = request.read_json_body().await?;
                 deps.post_search_chats(&body, &signal).await
             }
         })
@@ -304,20 +294,20 @@ pub fn create_chat_search_routes(deps: Rc<ChatSearchRouteDeps>) -> RouteMap<Rout
     };
     let rebuild = {
         let deps = deps.clone();
-        Route::new(Default::default(), move |request, _, context| {
+        Route::shared(Default::default(), move |request, context| {
             let deps = deps.clone();
             async move {
+                let disable_idle_timeout = request.idle_timeout_disabler();
                 context
-                    .workspace_write(async move {
-                        deps.post_search_rebuild(|| request.body().disable_idle_timeout())
-                            .await
-                    })
+                    .workspace_write(
+                        async move { deps.post_search_rebuild(disable_idle_timeout).await },
+                    )
                     .await
             }
         })
         .workspace_mutation()
     };
-    let status = Route::new(Default::default(), move |_, _, _| {
+    let status = Route::shared(Default::default(), move |_, _| {
         let deps = deps.clone();
         async move {
             Ok(json_response(
@@ -448,24 +438,26 @@ impl ChatSearchRouteDeps {
         let request = parse_search_navigate_request(body)?;
         let chat_id = request.chat_id;
         if !self.registry.has_chat(&chat_id) {
-            return Ok(route_error(
-                "Session not found",
+            return RouteError::envelope(
                 StatusCode::NOT_FOUND,
-                Some("SESSION_NOT_FOUND"),
-                None,
-            ));
+                ErrorCode::SESSION_NOT_FOUND.as_str(),
+                "Session not found",
+                false,
+            )
+            .into_response();
         }
         let valid = match &self.search_index {
             Some(index) => index.validate_result_view(&chat_id, &request.transcript_view_id)?,
             None => false,
         };
         if !valid {
-            return Ok(route_error(
-                "The search result no longer matches the chat",
+            return RouteError::envelope(
                 StatusCode::CONFLICT,
-                Some("SEARCH_RESULT_STALE"),
-                None,
-            ));
+                ErrorCode::SEARCH_RESULT_STALE.as_str(),
+                "The search result no longer matches the chat",
+                false,
+            )
+            .into_response();
         }
         Ok(json_response(
             StatusCode::OK,

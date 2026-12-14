@@ -11,6 +11,21 @@ function callbacks() {
 }
 
 describe('ComposerAvailabilityNotice', () => {
+	it('keeps session retry separate from explicit recovery', async () => {
+		const retry = vi.fn();
+		const recover = vi.fn();
+		render(ComposerAvailabilityNotice, {
+			notice: { kind: 'session-missing', retry, recover },
+			...callbacks(),
+		});
+		expect(screen.getByRole('status').textContent).toContain('Agent session not found');
+		await fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+		expect(retry).toHaveBeenCalledOnce();
+		expect(recover).not.toHaveBeenCalled();
+		await fireEvent.click(screen.getByRole('button', { name: 'Continue with fresh session' }));
+		expect(recover).toHaveBeenCalledOnce();
+	});
+
 	it('offers Retry for a failed model catalog in the shared notice card', async () => {
 		const actions = callbacks();
 		const { container } = render(ComposerAvailabilityNotice, {

@@ -28,6 +28,26 @@ async fn put(path: &Path, contents: &str) {
     fs::write(path, contents).await.unwrap();
 }
 
+#[cfg(unix)]
+#[tokio::test]
+async fn legacy_copy_is_private_before_the_first_write() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let workspace = tempfile::tempdir().unwrap();
+    let destination = workspace.path().join("session");
+    let mut file = create_legacy_copy(&destination).await.unwrap();
+    let metadata = file.metadata().await.unwrap();
+    assert_eq!(metadata.len(), 0);
+    assert_eq!(metadata.permissions().mode() & 0o777, 0o600);
+    file.write_all(b"original").await.unwrap();
+    file.flush().await.unwrap();
+    assert_eq!(
+        create_legacy_copy(&destination).await.unwrap_err().kind(),
+        io::ErrorKind::AlreadyExists
+    );
+    assert_eq!(fs::read(destination).await.unwrap(), b"original");
+}
+
 #[tokio::test]
 async fn claims_nested_storage_and_finishes_partially_completed_moves_without_overwriting() {
     let workspace = tempfile::tempdir().unwrap();

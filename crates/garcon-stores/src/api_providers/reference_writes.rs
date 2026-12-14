@@ -2,11 +2,9 @@ use std::cell::RefCell;
 use std::collections::HashSet;
 use std::rc::Rc;
 
-use garcon_base::{
-    domain_error::DomainError,
-    reference_retention::{ReferenceLease, ReferenceWrites},
-};
+use garcon_base::reference_retention::{ReferenceLease, ReferenceWrites};
 use garcon_contract::error_codes::ErrorCode;
+use garcon_interface::domain_error::DomainError;
 
 use super::Result;
 

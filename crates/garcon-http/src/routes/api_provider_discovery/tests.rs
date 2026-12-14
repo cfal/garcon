@@ -1,8 +1,11 @@
 use std::cell::{Cell, RefCell};
 
-use garcon_base::{domain_error::DomainError, json_file_store::JsonFileStore};
+use garcon_base::json_file_store::JsonFileStore;
 use garcon_contract::error_codes::ErrorCode;
-use garcon_interface::errors::{AgentCallError, AgentDeliveryOutcome};
+use garcon_interface::{
+    domain_error::DomainError,
+    errors::{AgentCallError, AgentDeliveryOutcome},
+};
 use http::Request;
 use serde_json::json;
 use url::Url;
@@ -30,8 +33,8 @@ async fn post_body(
     let url = Url::parse(&format!("http://localhost{path}?executorId={executor}")).unwrap();
     let request = Request::post(url.as_str())
         .header(http::header::CONTENT_TYPE, "application/json")
-        .body(RequestBody::buffered(
-            serde_json::to_vec(body).unwrap().into(),
+        .body(RequestBody::new(
+            http_body_util::Full::new(serde_json::to_vec(body).unwrap().into()),
             Default::default(),
         ))
         .unwrap();

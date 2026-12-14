@@ -1,4 +1,4 @@
-use garcon_agent_antigravity::antigravity_acp_event_converter::{
+use garcon_agent_antigravity::acp_event_converter::{
     AntigravityAcpEventConverter, split_executor_error,
 };
 use garcon_agents_acp::event_converter::{

@@ -218,6 +218,7 @@ fn publish(
 
 #[cfg(test)]
 mod tests {
+    use garcon_test_doubles::RecordingLogger;
     use std::cell::RefCell;
 
     use garcon_contract::{
@@ -226,20 +227,6 @@ mod tests {
 
     use super::*;
     use crate::app_server::runtime_support::NoopLogger;
-
-    #[derive(Default)]
-    struct Logger(RefCell<Vec<(String, IndexMap<String, Opaque>)>>);
-
-    impl AgentLogger for Logger {
-        fn debug(&self, _: &str, _: Option<&IndexMap<String, Opaque>>) {}
-        fn info(&self, _: &str, _: Option<&IndexMap<String, Opaque>>) {}
-        fn warn(&self, message: &str, fields: Option<&IndexMap<String, Opaque>>) {
-            self.0
-                .borrow_mut()
-                .push((message.into(), fields.cloned().unwrap_or_default()));
-        }
-        fn error(&self, _: &str, _: Option<&IndexMap<String, Opaque>>) {}
-    }
 
     struct Decision(&'static str);
 
@@ -256,7 +243,7 @@ mod tests {
 
     #[test]
     fn resolves_terminal_events_only_through_the_captured_chat_operation() {
-        let logger = Logger::default();
+        let logger = RecordingLogger::default();
         let events = Rc::new(RefCell::new(Vec::new()));
         let old = codex_operation(
             "chat",
@@ -283,19 +270,19 @@ mod tests {
         assert_eq!(run_id, "old-run");
         assert_eq!(error.code, "PROVIDER_FAILURE");
         assert_eq!(error.message.as_deref(), Some("synthetic failure"));
-        let warnings = logger.0.borrow();
+        let warnings = logger.warnings();
         assert_eq!(warnings.len(), 2);
         assert_eq!(warnings[0].1["chatId"].as_str(), Some("other"));
         assert_eq!(warnings[0].1["runId"].as_str(), Some("old-run"));
         assert_eq!(warnings[1].1["eventType"].as_str(), Some("run-ended"));
-        assert!(warnings[1].1["runId"].is_null());
+        assert_eq!(warnings[1].1.get("runId"), Some(&serde_json::Value::Null));
     }
 
     #[test]
     fn tlv5_l07_05_logs_only_routing_fields_for_unowned_rows_permissions_and_terminals() {
         use garcon_contract::chat_types::AssistantMessage;
 
-        let logger = Logger::default();
+        let logger = RecordingLogger::default();
         let foreign = codex_operation(
             "other-chat",
             "foreign-run",
@@ -339,7 +326,7 @@ mod tests {
                 operation,
             );
         }
-        let warnings = logger.0.borrow();
+        let warnings = logger.warnings();
         assert_eq!(warnings.len(), 6);
         for ((message, fields), (run, event)) in warnings.iter().zip(
             [None, Some("foreign-run")]
@@ -350,10 +337,10 @@ mod tests {
                 message,
                 "Dropped a Codex provider event with no owning operation"
             );
-            assert_eq!(fields.len(), 3);
-            assert_eq!(fields["chatId"].as_str(), Some("target"));
-            assert_eq!(fields["runId"].as_value(), &json!(run));
-            assert_eq!(fields["eventType"].as_str(), Some(event));
+            assert_eq!(
+                fields,
+                &json!({ "chatId": "target", "runId": run, "eventType": event })
+            );
         }
     }
 
@@ -398,7 +385,7 @@ mod tests {
         use garcon_base::panic_containment::test_fault;
         use garcon_contract::chat_types::AssistantMessage;
 
-        let logger = Logger::default();
+        let logger = RecordingLogger::default();
         let events = Rc::new(RefCell::new(Vec::new()));
         let operation = codex_operation(
             "chat",

@@ -13,7 +13,6 @@ use futures::{
     future::{LocalBoxFuture, Shared, join_all},
 };
 use garcon_base::{
-    domain_error::{DomainError, as_domain_error},
     event_loop::{EventLoopSteps, spawn_started},
     keyed_lock::LockAborted,
     log::{Logger, create_logger},
@@ -36,6 +35,7 @@ use garcon_contract::{
     chat_command_contracts::AgentHandoffRequest, error_codes::ErrorCode,
     executors::effective_executor_id,
 };
+use garcon_interface::domain_error::{DomainError, as_domain_error};
 use garcon_js::{OptionalNullable, json};
 use garcon_ledger::{
     contracts::{LedgerAgentSwitchDetail, LedgerRowData, TranscriptViewId, transcript_view_id},
@@ -43,8 +43,8 @@ use garcon_ledger::{
     projection::frozen_conversation_drafts,
     service::TranscriptLedgerService,
     store::{
-        InitializeViewInput, LedgerAdmissionError, LedgerKey, LedgerPin, ProspectiveLedger,
-        TranscriptLedgerStore, TranscriptReadSignal, TranscriptWatermark,
+        InitializeViewInput, LedgerAdmissionError, LedgerKey, LedgerPin, ProspectReservationError,
+        ProspectiveLedger, TranscriptLedgerStore, TranscriptReadSignal, TranscriptWatermark,
     },
 };
 use garcon_stores::api_providers::endpoint_resolver::ModelSelectionInput;
@@ -55,7 +55,7 @@ use uuid::Uuid;
 
 use crate::{
     agent_handoff_target::{
-        AgentHandoffTargetResolver, ResolveHandoffTarget, assert_handoff_destination,
+        AgentHandoffTargetResolver, HandoffKind, ResolveHandoffTarget, assert_handoff_destination,
     },
     session_types::RunAgentTurnOptions,
     types::{
@@ -194,6 +194,14 @@ impl AgentHandoffService {
     pub async fn drain(&self) {
         self.tasks.close();
         self.tasks.wait().await;
+    }
+
+    pub(crate) async fn resolve_selection(
+        &self,
+        input: ResolveHandoffTarget<'_>,
+        kind: HandoffKind,
+    ) -> ExecutionOperationResult<ResolvedAgentHandoffTarget> {
+        self.deps.resolver.resolve_selection(input, kind).await
     }
 
     pub async fn resolve_target(
@@ -689,8 +697,12 @@ fn stable_json(value: &Value, text: &mut String) {
 pub fn resolved_run_options(target: &ResolvedAgentHandoffTarget) -> RunAgentTurnOptions {
     RunAgentTurnOptions {
         model: Some(target.model.clone()),
-        api_provider_id: OptionalNullable::from(target.api_provider_id.clone()),
-        model_endpoint_id: OptionalNullable::from(target.model_endpoint_id.clone()),
+        api_provider_id: OptionalNullable::from(
+            target.api_provider_id.as_deref().map(str::to_owned),
+        ),
+        model_endpoint_id: OptionalNullable::from(
+            target.model_endpoint_id.as_deref().map(str::to_owned),
+        ),
         model_protocol: OptionalNullable::from(target.model_protocol),
         permission_mode: Some(target.permission_mode),
         thinking_mode: Some(target.thinking_mode),

@@ -5,7 +5,7 @@ use garcon_contract::chat_types::{
 };
 use garcon_contract::command_output::CommandOutputContext;
 use garcon_contract::{
-    chat_snapshot, chat_view, command_output_projection, transcript_anchor_page,
+    chat_snapshot, chat_view, command_output_projection, strict_json, transcript_anchor_page,
     transcript_entry_categories,
 };
 use garcon_js::Number;
@@ -79,7 +79,7 @@ fn chat_snapshot_original_cases_match() {
     let stats = replay(cases, |function, args| match function {
         "parseChatSnapshotResponse" => {
             let value = unknown(function, args.first())?;
-            let snapshot = chat_snapshot::parse_chat_snapshot_response(&value)
+            let snapshot = chat_snapshot::ChatSnapshotResponse::decode(&value)
                 .map_err(|error| CaseError::new(error.name(), error.to_string()))?;
             let mut encoded = to_value(&snapshot);
             if let chat_snapshot::ChatSnapshotTranscript::Available(page) = &snapshot.transcript {
@@ -121,7 +121,7 @@ fn anchor_pages_accept_wide_public_and_hidden_intervals() {
         .collect();
 
     for direction in ["backward", "forward"] {
-        let request = parse_transcript_anchor_request(&json!({
+        let request: TranscriptAnchorRequest = strict_json::decode(&json!({
             "chatId": "synthetic-chat", "direction": direction, "anchorsRemaining": 1,
         }))
         .unwrap();
@@ -237,12 +237,9 @@ fn transcript_page_cases_match() {
                     .map(wire)
                     .map_err(|error| CaseError::new(error.name(), error.to_string()))
             }
-            "parseChatSnapshotResponse" => chat_snapshot::parse_chat_snapshot_response(&first)
+            "parseChatSnapshotResponse" => chat_snapshot::ChatSnapshotResponse::decode(&first)
                 .map(wire)
                 .map_err(|error| CaseError::new(error.name(), error.to_string())),
-            "parseTranscriptAnchorRequest" => parse_transcript_anchor_request(&first)
-                .map(to_value)
-                .map_err(|error| CaseError::new("Error", error.to_string())),
             "parseTranscriptAnchorResponse" | "anchorWindow" | "anchorContinuation" => {
                 let request = typed(function, &first)?;
                 let value = unknown(function, args.get(1))?;

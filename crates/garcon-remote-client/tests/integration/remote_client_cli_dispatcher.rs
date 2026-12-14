@@ -7,13 +7,10 @@ use std::{
 use async_trait::async_trait;
 use bytes::Bytes;
 use futures::{StreamExt, stream};
-use garcon_base::{
-    KeyedLock,
-    domain_error::{DomainError, as_domain_error},
-    event_loop_stalls::ActivityTracker,
-};
+use garcon_base::{KeyedLock, event_loop_stalls::ActivityTracker};
 use garcon_cases::{CaseError, replay, unknown};
 use garcon_contract::error_codes::ErrorCode;
+use garcon_interface::domain_error::{DomainError, as_domain_error};
 use garcon_link::{
     cli_protocol::{CLI_REPLY_BYTES, CLI_SMALL_REPLY_BYTES, CliHttpRequest},
     message_session::{SessionError, SessionSocket},

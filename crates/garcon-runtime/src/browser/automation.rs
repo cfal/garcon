@@ -1,11 +1,11 @@
 use std::rc::Rc;
 use std::time::Duration;
 
-use garcon_base::domain_error::DomainError;
 use garcon_contract::browser::{
     BROWSER_MAX_EVALUATE_RESULT_BYTES, BrowserActor, BrowserAutomationAction,
     BrowserAutomationResult, BrowserMouseButton, BrowserSitePermissionKind,
 };
+use garcon_interface::domain_error::DomainError;
 use serde_json::{Value, json};
 use tokio::time::Instant;
 

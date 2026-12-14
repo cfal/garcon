@@ -1,7 +1,9 @@
-use garcon_js::{array_index, date_parse::date_parse, utf16};
+use garcon_js::{date_parse::date_parse, utf16};
 use indexmap::IndexMap;
 use serde::{Deserialize, Serialize};
-use serde_json::{Map, Value};
+use serde_json::Value;
+
+use crate::trimmed_string::NonEmptyTrimmedString;
 
 macro_rules! cli_values {
     ($name:ident, $values:ident, $parser:ident, $($variant:ident => $value:literal),+ $(,)?) => {
@@ -66,6 +68,14 @@ pub struct AgentCliUpdateStatus {
 pub struct AgentCliUpdatesResponse {
     pub statuses: IndexMap<String, AgentCliUpdateStatus>,
     pub failures: IndexMap<String, String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AgentCliUpdateRequest {
+    pub agent_id: NonEmptyTrimmedString,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub executor_id: Option<String>,
 }
 
 pub const IDLE_AGENT_CLI_UPDATE_RUN: AgentCliUpdateRun = AgentCliUpdateRun {
@@ -143,35 +153,6 @@ pub fn parse_agent_cli_update_status(value: &Value) -> Option<AgentCliUpdateStat
     })
 }
 
-fn ordered_entries(raw: &Map<String, Value>) -> Vec<(&String, &Value)> {
-    let mut entries: Vec<_> = raw.iter().collect();
-    entries.sort_by_key(|(key, _)| array_index(key).unwrap_or(u64::MAX));
-    entries
-}
-
-pub fn parse_agent_cli_updates_response(value: &Value) -> Option<AgentCliUpdatesResponse> {
-    let raw = value.as_object()?;
-    let statuses = raw.get("statuses")?.as_object()?;
-    let failures = raw.get("failures")?.as_object()?;
-    let mut parsed_statuses = IndexMap::with_capacity(statuses.len());
-    let mut parsed_failures = IndexMap::with_capacity(failures.len());
-    for (agent_id, entry) in ordered_entries(statuses) {
-        let status = parse_agent_cli_update_status(entry)?;
-        parsed_statuses.insert(agent_id.to_owned(), status);
-    }
-    for (agent_id, message) in ordered_entries(failures) {
-        let message = message.as_str()?;
-        if utf16::len(message) > MAX_TEXT_CHARS {
-            return None;
-        }
-        parsed_failures.insert(agent_id.to_owned(), message.to_owned());
-    }
-    Some(AgentCliUpdatesResponse {
-        statuses: parsed_statuses,
-        failures: parsed_failures,
-    })
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -196,7 +177,10 @@ mod tests {
         );
         let all = json!({"statuses":{"claude":raw},"failures":{"codex":"Timed out"}});
         assert_eq!(
-            serde_json::to_value(parse_agent_cli_updates_response(&all).unwrap()).unwrap(),
+            serde_json::to_value(
+                serde_json::from_value::<AgentCliUpdatesResponse>(all.clone()).unwrap()
+            )
+            .unwrap(),
             all
         );
     }
@@ -219,9 +203,5 @@ mod tests {
         status["run"]["output"] =
             json!("\u{1f600}".repeat(AGENT_CLI_UPDATE_OUTPUT_MAX_CHARS / 2 + 1));
         assert!(parse_agent_cli_update_status(&status).is_none());
-        assert!(
-            parse_agent_cli_updates_response(&json!({"statuses":{},"failures":{"codex":7}}))
-                .is_none()
-        );
     }
 }

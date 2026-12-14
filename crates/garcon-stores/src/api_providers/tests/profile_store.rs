@@ -122,13 +122,22 @@ async fn loads_external_edits_only_at_startup() {
 
 async fn quarantine(root: &Path, bytes: &[u8]) -> std::path::PathBuf {
     let path = root.join(FILE);
-    let mut options = fs::OpenOptions::new();
-    options.write(true).create_new(true);
-    #[cfg(unix)]
-    options.mode(0o600);
     {
         use tokio::io::AsyncWriteExt;
-        let mut file = options.open(&path).await.unwrap();
+        let mut file = garcon_base::private_file::async_file_options()
+            .write(true)
+            .create_new(true)
+            .open(&path)
+            .await
+            .unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(
+                file.metadata().await.unwrap().permissions().mode() & 0o777,
+                0o600
+            );
+        }
         file.write_all(bytes).await.unwrap();
         file.flush().await.unwrap();
     }

@@ -15,9 +15,10 @@ use url::Url;
 
 use crate::{
     controller_cli_routes::HttpControllerCliRoutes,
-    http_route::{cli_controller_changed, into_http, shutting_down},
+    http_route::into_http,
     http_route_types::RouteResponse,
     listener::{HttpRequest, HttpResponse, contain_http_connection, serve_private_cli},
+    route_error::{cli_controller_changed, shutting_down},
 };
 
 const CONNECTION_LIMIT: usize = 32;

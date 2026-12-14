@@ -20,12 +20,10 @@ use garcon_contract::{
 };
 use garcon_interface::{
     errors::AgentIntegrationError,
-    host::AgentEnvironmentReader,
     integration::{AgentIntegration, AgentIntegrationClass},
     native_fork::{AgentNativeForkOutcome, AgentNativeForkRequest},
     native_history::{AgentHistoryImportRequest, AgentHistoryStream},
     native_message_source::get_native_message_revision_source,
-    resources::ExecutorResult,
     transcript::AgentChatReference,
 };
 use garcon_test_doubles::conformance_host;
@@ -128,13 +126,7 @@ async fn pagination_and_rollout_evidence_match_bun_for_order_and_failures() {
     }).await;
 }
 
-struct IsolatedEnvironment(String);
-
-impl AgentEnvironmentReader for IsolatedEnvironment {
-    fn get(&self, name: &str) -> ExecutorResult<Option<String>> {
-        Ok((name == "CODEX_HOME").then(|| self.0.clone()))
-    }
-}
+use garcon_test_doubles::TestEnvironment;
 
 async fn with_import_fixture(
     test_name: &str,
@@ -185,7 +177,7 @@ async fn with_import_fixture(
             .await
             .unwrap();
             let mut host = conformance_host("codex", root).unwrap();
-            host.environment = Rc::new(IsolatedEnvironment(root.to_str().unwrap().into()));
+            host.environment = Rc::new(TestEnvironment::new([("CODEX_HOME", root.to_str().unwrap())]));
             let integration = CodexAgentIntegration.create(host);
             integration.lifecycle.start().await.unwrap();
             let request = AgentHistoryImportRequest {

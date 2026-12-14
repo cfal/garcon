@@ -1,5 +1,4 @@
 use garcon_base::{
-    domain_error::DomainError,
     errors::{DiagnosticError, ErrorInput, ErrorMetadata},
     panic_containment::ScopeGuard,
 };
@@ -16,6 +15,7 @@ use garcon_contract::{
     ws_requests::AgentCommandImage,
 };
 use garcon_interface::{
+    domain_error::DomainError,
     execution::AgentExecutionAdmission,
     services::{AgentSteerResult, AgentSteerTarget},
 };

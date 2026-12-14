@@ -25,6 +25,14 @@ pub fn spawn_with_child_path(
     path: Option<&OsStr>,
     configure: impl FnOnce(&mut Command),
 ) -> io::Result<Child> {
+    configured_command(binary, path, configure)?.spawn()
+}
+
+pub(super) fn configured_command(
+    binary: impl AsRef<OsStr>,
+    path: Option<&OsStr>,
+    configure: impl FnOnce(&mut Command),
+) -> io::Result<Command> {
     let binary = binary.as_ref();
     let mut command = Command::new(binary);
     command.env_clear();
@@ -33,7 +41,7 @@ pub fn spawn_with_child_path(
     strict_exec::install(&mut command, binary, path)?;
     #[cfg(not(all(target_os = "linux", target_env = "gnu")))]
     let _ = path;
-    command.spawn()
+    Ok(command)
 }
 
 pub fn probe_executable<T>(

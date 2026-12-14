@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { tick } from 'svelte';
 import { ApiError } from '$lib/api/client.js';
-import { getFileRevision, saveText } from '$lib/api/files.js';
+import { getFileRevision, resolveFileIdentity, saveText } from '$lib/api/files.js';
 import { gitProjectInvalidations } from '$lib/git/surface/git-project-invalidation.svelte.js';
 import { createAppShellStore } from '$lib/stores/app-shell.svelte.js';
 import { createChatSessionsStore } from '$lib/chat/sessions/chat-sessions.svelte.js';
@@ -54,6 +54,7 @@ vi.mock('$lib/api/files.js', async (importOriginal) => {
 			}) => ({
 				success: true as const,
 				identity: {
+					type: 'file' as const,
 					executorId: 'local',
 					canonicalFileRootPath: projectPath ?? '/workspace',
 					normalizedRelativePath: relativePath,
@@ -125,6 +126,7 @@ function assembleWorkspaceServices(
 	clientId: string | null = 'test-client',
 ): {
 	services: WorkspaceServices;
+	executors: ExecutorsStore;
 	ghCapability: ReturnType<typeof createGhCapabilityStore>;
 	chatSessions: ReturnType<typeof createChatSessionsStore>;
 	notifications: ReturnType<typeof createNotificationsStore>;
@@ -163,7 +165,7 @@ function assembleWorkspaceServices(
 		workspaceLayoutRaw: null,
 	});
 	if (clientId) void services.files.initializeRecovery('test-user');
-	return { services, ghCapability, chatSessions, notifications };
+	return { services, executors, ghCapability, chatSessions, notifications };
 }
 
 async function openPollingFile(
@@ -201,16 +203,21 @@ describe('createWorkspaceServices', () => {
 		vi.useRealTimers();
 	});
 
-	function pollingWorkspace() {
-		vi.useFakeTimers();
+	function fileWorkspace(clientId?: string | null) {
 		rootLocalSettings = createLocalSettingsStore();
-		({ services } = assembleWorkspaceServices(rootLocalSettings, null));
+		const workspace = assembleWorkspaceServices(rootLocalSettings, clientId);
+		services = workspace.services;
 		vi.spyOn(services.surfaceFrames, 'waitFor').mockResolvedValue({
 			element: document.createElement('div'),
 			attachRetainedRenderer() {},
 			focusPrimary() {},
 		});
-		return services;
+		return workspace;
+	}
+
+	function pollingWorkspace() {
+		vi.useFakeTimers();
+		return fileWorkspace(null).services;
 	}
 
 	it.each([1, 40])(
@@ -519,6 +526,70 @@ describe('createWorkspaceServices', () => {
 		opened.resolve(null);
 		await pending;
 		expect(services.commands.isEnabled('file.navigate-back')).toBe(true);
+	});
+
+	const directoryLink: FileOpenRequest = {
+		executorId: 'local',
+		fileRootPath: '/workspace',
+		relativePath: 'alias',
+		mode: 'auto',
+		origin: DEFAULT_WINDOW,
+		reason: 'link',
+	};
+
+	function resolveDirectoryOnce(normalizedRelativePath: string) {
+		const identity = {
+			type: 'directory' as const,
+			executorId: 'local',
+			canonicalFileRootPath: '/workspace',
+			normalizedRelativePath,
+		};
+		vi.mocked(resolveFileIdentity).mockResolvedValueOnce({ success: true, identity });
+		return identity;
+	}
+
+	it('opens the canonical directory from a link without creating a document or a view', async () => {
+		const { services } = fileWorkspace();
+		const identity = resolveDirectoryOnce('actual');
+		const open = vi.spyOn(services.coordinator, 'openSingleton').mockResolvedValue();
+		const navigate = vi.spyOn(services.singletonSurfaces.files(), 'openDirectory');
+		await expect(services.files.open(directoryLink)).resolves.toBeNull();
+		expect(services.files.sessionCount).toBe(0);
+		expect(open).toHaveBeenCalledExactlyOnceWith('files');
+		expect(navigate).toHaveBeenCalledExactlyOnceWith(identity);
+	});
+
+	it('keeps the source dialog open and announces the Files view behind it', async () => {
+		vi.useFakeTimers();
+		const { services, notifications } = fileWorkspace(null);
+		const dialog = await openPollingFile(services, 'report.md', { target: { type: 'dialog' } });
+		vi.spyOn(services.coordinator, 'openSingleton').mockResolvedValue();
+		resolveDirectoryOnce('');
+		await services.files.open({ ...directoryLink, relativePath: '.', origin: 'dialog' });
+		expect(services.layout.snapshot.dialogFileSurfaceId).toBe(fileSurfaceId(dialog.id));
+		expect(notifications.items).toContainEqual(expect.objectContaining({
+			tone: 'info',
+			message: 'Opened Files in another view. Close this dialog to see it.',
+			key: 'file-opened-behind-dialog',
+		}));
+	});
+
+	it('ignores older directory links and rejects a replaced executor while Files opens', async () => {
+		const { services, executors, notifications } = fileWorkspace();
+		const attached = Promise.withResolvers<void>();
+		const open = vi.spyOn(services.coordinator, 'openSingleton').mockReturnValue(attached.promise);
+		const navigate = vi.spyOn(services.singletonSurfaces.files(), 'openDirectory');
+		resolveDirectoryOnce('actual');
+		resolveDirectoryOnce('actual');
+		const older = services.files.open(directoryLink);
+		const newer = services.files.open({ ...directoryLink, relativePath: 'actual' });
+		await older;
+		await vi.waitFor(() => expect(open).toHaveBeenCalledTimes(1));
+		executors.applySnapshot([{ ...localExecutor, projectBasePath: '/other' }]);
+		attached.resolve();
+		await newer;
+		expect(navigate).not.toHaveBeenCalled();
+		expect(notifications.items).toMatchObject([{ tone: 'error' }]);
 	});
 
 	it('queues Reveal after the Files surface opens even before its tree is ready', async () => {

@@ -1,27 +1,8 @@
-use std::cell::RefCell;
-
 use garcon_contract::chat_command_contracts::{CommandErrorCode, SteerDeliveryOutcome};
+use garcon_test_doubles::{LogLevel, RecordingLogger};
 use serde_json::Value;
 
 use super::*;
-
-#[derive(Default)]
-struct Logged(RefCell<Vec<(&'static str, String)>>);
-
-impl Logger for Logged {
-    fn debug(&self, message: &str) {
-        self.0.borrow_mut().push(("debug", message.into()));
-    }
-    fn info(&self, message: &str) {
-        self.0.borrow_mut().push(("info", message.into()));
-    }
-    fn warn(&self, message: &str) {
-        self.0.borrow_mut().push(("warn", message.into()));
-    }
-    fn error(&self, message: &str) {
-        self.0.borrow_mut().push(("error", message.into()));
-    }
-}
 
 fn context() -> SteerLogContext<'static> {
     SteerLogContext {
@@ -37,13 +18,13 @@ fn context() -> SteerLogContext<'static> {
 fn assert_log(
     context: SteerLogContext<'_>,
     outcome: SteerLogOutcome<'_>,
-    level: &str,
+    level: LogLevel,
     event: &str,
     fields: Value,
 ) {
-    let log = Logged::default();
+    let log = RecordingLogger::default();
     log_steer_outcome(&log, context, outcome);
-    let entries = log.0.into_inner();
+    let entries = log.calls();
     assert_eq!(entries.len(), 1);
     assert_eq!(entries[0].0, level);
     let payload = entries[0]
@@ -60,7 +41,7 @@ fn records_accepted_command_correlation_without_prompt_content() {
     assert_log(
         context(),
         SteerLogOutcome::Accepted(CommandStatus::Accepted),
-        "info",
+        LogLevel::Info,
         "steer accepted",
         json!({
             "chatId":"chat-1","clientRequestId":"request-1","integrationId":"codex",
@@ -79,7 +60,7 @@ fn records_core_rejections_at_the_command_boundary() {
     assert_log(
         context(),
         SteerLogOutcome::Failed(&error),
-        "warn",
+        LogLevel::Warn,
         "steer rejected",
         json!({
             "chatId":"chat-1","clientRequestId":"request-1","integrationId":"codex",
@@ -101,7 +82,7 @@ fn records_unknown_delivery_as_an_attempted_send_error() {
             ..context()
         },
         SteerLogOutcome::Failed(&error),
-        "error",
+        LogLevel::Error,
         "steer failed",
         json!({
             "chatId":"chat-1","clientRequestId":"request-1","source":"inline",
@@ -127,7 +108,7 @@ fn records_queued_steering_source_identity_and_delivery_outcome() {
             ..context()
         },
         SteerLogOutcome::Failed(&error),
-        "error",
+        LogLevel::Error,
         "steer failed",
         json!({
             "chatId":"chat-1","clientRequestId":"request-1","integrationId":"codex",

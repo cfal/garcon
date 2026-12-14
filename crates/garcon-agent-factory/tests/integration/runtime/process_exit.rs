@@ -1,6 +1,6 @@
 use std::{future::Future, pin::pin};
 
-use garcon_agent_factory::factory_cli::FactoryRuntimeOptions;
+use garcon_agent_factory::cli::FactoryRuntimeOptions;
 use garcon_agents_common::{
     lifecycle::process_exit_fence::TerminationTimings,
     shared::idle_session_purger::{

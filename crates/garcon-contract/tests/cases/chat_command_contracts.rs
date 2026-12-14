@@ -57,9 +57,10 @@ fn main_dispatch(function: &str, args: &[Value]) -> Result<Value, CaseError> {
     }
     let input = unknown(function, args.first())?;
     Ok(match function {
-        "parseStartChatCommandRequest" => {
-            wire(parse_start_chat_command_request(&input).map_err(thrown)?)
-        }
+        "parseStartChatCommandRequest" => wire(
+            garcon_contract::strict_json::decode::<StartChatCommandRequest>(&input)
+                .map_err(|error| thrown(CommandRequestValidationError::new(error.to_string())))?,
+        ),
         "normalizeAskUserQuestionDecisionResponse" => {
             wire(normalize_ask_user_question_decision_response(&input))
         }
@@ -129,7 +130,9 @@ fn wire_matches_bun_parser_field_order_and_permission_response_json() {
     for (index, request) in requests.iter().enumerate() {
         let input = garcon_js::json::parse(request["input"].as_str().unwrap()).unwrap();
         let actual = match index {
-            0 => serde_json::to_string(&parse_start_chat_command_request(&input).unwrap()),
+            0 => serde_json::to_string(
+                &garcon_contract::strict_json::decode::<StartChatCommandRequest>(&input).unwrap(),
+            ),
             1 => serde_json::to_string(
                 &serde_json::from_value::<AgentRunCommandRequest>(input.clone()).unwrap(),
             ),

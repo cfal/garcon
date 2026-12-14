@@ -3,9 +3,10 @@ import { lstat, readFile, readdir, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import { resolve } from 'node:path';
 import { CHAT_MESSAGES_MAX_LIMIT } from '../../../contract/chat-view.js';
+import { isolatedEnvironment } from '../../../integration-tests/support/garcon-process.js';
 import { runFixtureGit } from '../../../integration-tests/support/git-fixture.js';
 import { readLedgerSnapshot } from '../../../integration-tests/support/ledger-fixture.js';
-import { startServer, type ServerBuild, type StartedServer } from '../environment.js';
+import { FIXTURE_GIT_ENV, startServer, type ServerBuild, type StartedServer } from '../environment.js';
 
 const repoRoot = resolve(import.meta.dir, '../../..');
 const probe: ServerBuild = { label: 'probe', command: [process.execPath, resolve(import.meta.dir, 'fixtures/probe-server.ts')] };
@@ -96,6 +97,14 @@ describe('startServer', () => {
     expect(received).toBeFalse();
     restarted.releaseModelResponse();
     expect(await (await successor).text()).toContain('Successor reply');
+  });
+
+  test('keeps relative Git dates at the recorded fixture age', async () => {
+    const { dirs } = await start({ account: 'none', projectFixture: 'git-empty' });
+    const env = isolatedEnvironment(dirs.homeDir, { ...FIXTURE_GIT_ENV, LC_ALL: 'C' });
+    await Bun.$`git commit --allow-empty -m fixture`.cwd(dirs.projectDir).env(env).quiet();
+    const date = await Bun.$`git log -1 --date=relative --format=%cd`.cwd(dirs.projectDir).env(env).text();
+    expect(date.trim()).toBe('11 months ago');
   });
 
   test('seeds the same Git objects, with fake gh only in the GH fixture', async () => {

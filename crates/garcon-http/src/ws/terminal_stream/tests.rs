@@ -19,6 +19,7 @@ use crate::{
         primary::PrimaryHandler,
         primary_delivery::PrimarySocketDelivery,
         server_sockets::{BrowserCloseDiagnostic, PrimaryRequests},
+        terminal_requests::read_browser_terminal_message,
         transport::PrimaryTransport,
     },
 };
@@ -397,6 +398,330 @@ async fn routes_known_chat_and_terminal_types_to_only_their_handler() {
                 assert_eq!(writes.len(), 1, "{request}: {writes:?}");
                 assert_eq!(writes[0]["type"], response_type, "{request}: {writes:?}");
             }
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn browser_terminal_input_preserves_the_shared_parser_contract() {
+    use garcon_contract::terminal::TERMINAL_MAX_INPUT_BYTES;
+
+    enum Outcome<'a> {
+        Input(&'a str),
+        Refused,
+        Ignored,
+    }
+    use Outcome::{Ignored, Input, Refused};
+
+    LocalSet::new()
+        .run_until(async {
+            let fixture = Fixture::new().await;
+            let terminal = fixture.new_shell().await;
+            let attachment = "browser-attachment";
+            fixture.attach(&terminal, attachment).await;
+            let peer = {
+                let calls = std::mem::take(&mut *fixture.service.control_calls.borrow_mut());
+                let attach = calls.last().unwrap();
+                assert_eq!(attach[0], "attach");
+                attach[2].as_str().unwrap().to_owned()
+            };
+            fixture.wire.writes.borrow_mut().clear();
+            let handler = PrimaryHandler::new(
+                "fixture".into(),
+                fixture.clock.clone(),
+                crate::ws::primary::no_chat_services(),
+                fixture.streams,
+                Rc::new(ActivityTracker::default()),
+            );
+            let frame = |operation, fields| {
+                format!(
+                    r#"{{"type":"{operation}","terminalId":{},"attachmentId":"{attachment}",{fields}}}"#,
+                    json!(terminal),
+                )
+            };
+            let at_limit = "\u{00e9}".repeat(TERMINAL_MAX_INPUT_BYTES / 2);
+            let at_limit_field = format!(r#""data":{}"#, json!(at_limit));
+            let over_limit_field = format!(r#""data":{}"#, json!(format!("{at_limit}x")));
+            let cases = [
+                (
+                    "valid",
+                    "terminal-input",
+                    r#""data":"pwd\n","extra":true"#,
+                    Input("pwd\n"),
+                ),
+                ("wrong kind", "terminal-input", r#""data":42"#, Refused),
+                (
+                    "unknown operation",
+                    "terminal-unknown",
+                    r#""data":"text""#,
+                    Ignored,
+                ),
+                (
+                    "last field valid",
+                    "terminal-input",
+                    r#""data":42,"data":"last""#,
+                    Input("last"),
+                ),
+                (
+                    "last field invalid",
+                    "terminal-input",
+                    r#""data":"first","data":42"#,
+                    Refused,
+                ),
+                (
+                    "exact UTF-8 cap",
+                    "terminal-input",
+                    at_limit_field.as_str(),
+                    Input(at_limit.as_str()),
+                ),
+                (
+                    "one byte over cap",
+                    "terminal-input",
+                    over_limit_field.as_str(),
+                    Refused,
+                ),
+            ];
+            for (label, operation, fields, outcome) in cases {
+                let frame = frame(operation, fields);
+                let raw = json::parse(&frame).unwrap();
+                let expected = match &outcome {
+                    Input(data) => Some(TerminalStreamClientMessage {
+                        payload: TerminalStreamClientPayload::TerminalInput {
+                            terminal_id: terminal.clone(),
+                            data: (*data).into(),
+                        },
+                        attachment_id: Some(attachment.into()),
+                    }),
+                    Refused | Ignored => None,
+                };
+                assert_eq!(
+                    parse_terminal_stream_client_message(&raw),
+                    expected,
+                    "{label}",
+                );
+                match &outcome {
+                    Input(_) | Ignored => {
+                        assert_eq!(read_browser_terminal_message(&raw).unwrap(), expected, "{label}");
+                    }
+                    Refused => {
+                        assert!(!read_browser_terminal_message(&raw).unwrap_err().is_unsupported_shape(), "{label}");
+                    }
+                }
+                handler.message(&fixture.socket, frame.into()).await;
+                let calls = std::mem::take(&mut *fixture.service.control_calls.borrow_mut());
+                let replies = std::mem::take(&mut *fixture.wire.writes.borrow_mut());
+                assert!(fixture.socket.is_open(), "{label} must not close the socket");
+                match outcome {
+                    Input(data) => {
+                        assert_eq!(
+                            calls,
+                            [json!(["input", Fixture::authority(), peer, terminal, data])],
+                            "{label}",
+                        );
+                        assert!(!replies.is_empty(), "{label}");
+                        assert!(
+                            replies.iter().all(|reply| {
+                                reply["terminalId"] == terminal
+                                    && reply["attachmentId"] == attachment
+                                    && matches!(
+                                        reply["type"].as_str(),
+                                        Some("terminal-output" | "terminal-output-fragment")
+                                    )
+                            }),
+                            "{label}",
+                        );
+                    }
+                    Refused => {
+                        assert!(calls.is_empty(), "{label}");
+                        assert_eq!(
+                            replies,
+                            [json!({
+                                "type":"terminal-error", "code":"terminal-validation",
+                                "message":"Invalid terminal stream message.",
+                            })],
+                            "{label}",
+                        );
+                    }
+                    Ignored => {
+                        assert!(calls.is_empty(), "{label}");
+                        assert!(replies.is_empty(), "{label}");
+                    }
+                }
+            }
+        })
+        .await;
+}
+
+#[test]
+fn browser_terminal_reader_matches_the_worker_except_for_invalid_attachment_epoch() {
+    let attach = json!({
+        "type":"terminal-attach", "terminalId":" terminal ", "attachmentId":" attachment ",
+        "clientId":" client ", "intent":"restore", "afterSequence":-0.0, "extra":true,
+    });
+    let palette = [
+        None,
+        Some(Value::Null),
+        Some(json!(false)),
+        Some(json!([])),
+        Some(json!({"restore":null})),
+        Some(json!("")),
+        Some(json!("\u{feff}\u{00a0}")),
+        Some(json!("takeover")),
+        Some(json!("\u{00e9}".repeat(128))),
+        Some(json!("\u{00e9}".repeat(129))),
+        Some(json!(-1)),
+        Some(json!(0)),
+        Some(json!(1)),
+        Some(json!(1.5)),
+        Some(json!(1e21)),
+        Some(json!("80")),
+    ];
+    for (base, fields) in [
+        (
+            attach.clone(),
+            &[
+                "terminalId",
+                "attachmentId",
+                "clientId",
+                "intent",
+                "afterSequence",
+            ][..],
+        ),
+        (
+            json!({"type":"terminal-input","terminalId":"terminal","attachmentId":"attachment","data":"text"}),
+            &["terminalId", "attachmentId", "data"],
+        ),
+        (
+            json!({"type":"terminal-resize","terminalId":"terminal","attachmentId":"attachment","cols":80,"rows":24}),
+            &["terminalId", "attachmentId", "cols", "rows"],
+        ),
+        (
+            json!({"type":"terminal-detach","terminalId":"terminal","attachmentId":"attachment"}),
+            &["terminalId", "attachmentId"],
+        ),
+    ] {
+        assert_terminal_reader_matches_worker(&base);
+        for field in fields {
+            for value in &palette {
+                let mut raw = base.clone();
+                if let Some(value) = value {
+                    raw[*field] = value.clone();
+                } else {
+                    raw.as_object_mut().unwrap().shift_remove(*field);
+                }
+                assert_terminal_reader_matches_worker(&raw);
+            }
+        }
+    }
+
+    for (value, expected_epoch) in [
+        (None, None),
+        (Some(Value::Null), Some("")),
+        (Some(json!(" epoch ")), Some(" epoch ")),
+    ] {
+        let mut raw = attach.clone();
+        if let Some(value) = value {
+            raw["attachmentEpoch"] = value;
+        }
+        assert_terminal_reader_matches_worker(&raw);
+        let message = read_browser_terminal_message(&raw).unwrap().unwrap();
+        let TerminalStreamClientPayload::TerminalAttach {
+            attachment_epoch, ..
+        } = message.payload
+        else {
+            panic!("expected terminal-attach");
+        };
+        assert_eq!(attachment_epoch.as_deref(), expected_epoch);
+    }
+    let mut null_epoch = attach.clone();
+    null_epoch["attachmentEpoch"] = Value::Null;
+    let expected_worker = parse_terminal_stream_client_message(&null_epoch).unwrap();
+    for invalid in [
+        json!(42),
+        json!(false),
+        json!([]),
+        json!({}),
+        json!(""),
+        json!(" "),
+        json!("e".repeat(257)),
+    ] {
+        let mut raw = attach.clone();
+        raw["attachmentEpoch"] = invalid;
+        assert_eq!(
+            parse_terminal_stream_client_message(&raw).as_ref(),
+            Some(&expected_worker),
+            "{raw}",
+        );
+        assert!(
+            !read_browser_terminal_message(&raw)
+                .unwrap_err()
+                .is_unsupported_shape(),
+            "{raw}"
+        );
+    }
+    for raw in [
+        Value::Null,
+        json!(["terminal-input"]),
+        json!({}),
+        json!({"type": 42}),
+        json!({"type":"terminal-unknown"}),
+        json!({"type":"ws-ping"}),
+    ] {
+        assert!(
+            parse_terminal_stream_client_message(&raw).is_none(),
+            "{raw}"
+        );
+        assert_eq!(read_browser_terminal_message(&raw).unwrap(), None, "{raw}");
+    }
+}
+
+fn assert_terminal_reader_matches_worker(raw: &Value) {
+    let worker = parse_terminal_stream_client_message(raw);
+    let browser = read_browser_terminal_message(raw);
+    if let Some(expected) = worker {
+        assert_eq!(browser.unwrap(), Some(expected), "{raw}");
+    } else {
+        assert!(!browser.unwrap_err().is_unsupported_shape(), "{raw}");
+    }
+}
+
+#[tokio::test]
+async fn malformed_attachment_epoch_refuses_only_the_live_terminal_stream() {
+    LocalSet::new()
+        .run_until(async {
+            let fixture = Fixture::new().await;
+            let terminal = fixture.new_shell().await;
+            fixture.service.control_calls.borrow_mut().clear();
+            let handler = PrimaryHandler::new(
+                "fixture".into(),
+                fixture.clock.clone(),
+                crate::ws::primary::no_chat_services(),
+                fixture.streams,
+                Rc::new(ActivityTracker::default()),
+            );
+            let frame = Bytes::from(garcon_js::json::stringify(&json!({
+                "type":"terminal-attach", "terminalId":terminal, "attachmentId":"attachment",
+                "clientId":"browser", "afterSequence":0, "intent":"restore", "attachmentEpoch":42,
+            })));
+            handler.message(&fixture.socket, frame.clone()).await;
+            assert_eq!(
+                std::mem::take(&mut *fixture.wire.writes.borrow_mut()),
+                [json!({
+                    "type":"terminal-error", "code":"terminal-validation",
+                    "message":"Invalid terminal stream message.",
+                })],
+            );
+            fixture.clock.set(2_001);
+            handler.message(&fixture.socket, frame).await;
+            handler
+                .message(&fixture.socket, Bytes::from_static(PING))
+                .await;
+            let replies = fixture.wire.writes.borrow();
+            assert_eq!(replies.len(), 2);
+            assert_eq!(replies[0]["code"], "terminal-auth-expired");
+            assert_eq!(replies[1]["type"], "ws-pong");
+            assert!(fixture.service.control_calls.borrow().is_empty());
+            assert!(fixture.socket.is_open());
         })
         .await;
 }

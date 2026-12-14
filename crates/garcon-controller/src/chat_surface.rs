@@ -18,9 +18,7 @@ use std::{collections::HashSet, path::Path, rc::Rc};
 
 use async_trait::async_trait;
 use garcon_base::subscription::Subscription;
-use garcon_base::{
-    KeyedLock, domain_error::DomainError, event_loop_stalls::ActivityTracker, log::Logger,
-};
+use garcon_base::{KeyedLock, event_loop_stalls::ActivityTracker, log::Logger};
 use garcon_chats::{
     agent_ownership_journal::AgentOwnershipJournal,
     chat_list_projector::{ChatListProjector, ChatListProjectorDeps, ChatListSettings},
@@ -68,7 +66,8 @@ use garcon_http::{
     ws::{BrowserSockets, CHAT_TOPIC, ChatSessionStateHandler, ChatSubscribeHandler},
 };
 use garcon_interface::{
-    host::AgentLogger, resources::ExecutorResult, transcript::AgentTranscriptSourceLocation,
+    domain_error::DomainError, host::AgentLogger, resources::ExecutorResult,
+    transcript::AgentTranscriptSourceLocation,
 };
 use garcon_js::{Clock, Number};
 use garcon_ledger::{
@@ -162,47 +161,57 @@ pub(crate) async fn bootstrap_ledger_views(
     registry: &ChatRegistry,
 ) -> ExecutorResult<()> {
     use futures::{StreamExt, TryStreamExt, stream};
-    use garcon_base::{event_loop::yield_to_event_loop, log::create_logger};
-    use garcon_ledger::{
-        errors::LedgerError,
-        store::{LedgerAdmissionError, ProbeFailure},
-    };
 
     const CONCURRENT_PROBES: usize = 4;
-    const PROBE_ATTEMPTS: usize = 3;
 
     stream::iter(registry.list_chat_ids())
-        .map(|chat_id| async move {
-            let result = async {
-                let key = store.register_chat_key(chat_id.as_str())?;
-                let mut attempts = 1;
-                loop {
-                    match store.probe_existing_pinned(&key).await {
-                        Ok(_) => break Ok(()),
-                        Err(error) if error.is::<ProbeFailure>() && attempts < PROBE_ATTEMPTS => {
-                            attempts += 1;
-                            yield_to_event_loop().await;
-                        }
-                        Err(error) => break Err(error),
-                    }
-                }
-            }
-            .await;
-            if let Err(error) = result {
-                if matches!(error.downcast_ref(), Some(LedgerAdmissionError::Sealed)) {
-                    return Err(error);
-                }
-                if !matches!(error.downcast_ref(), Some(LedgerError::Fenced { .. })) {
-                    create_logger("ledger:bootstrap").warn(&format!(
-                        "Could not observe the ledger for chat {chat_id}: {error}"
-                    ));
-                }
-            }
-            Ok(())
-        })
+        .map(|chat_id| observe_registered_ledger(store, chat_id))
         .buffer_unordered(CONCURRENT_PROBES)
         .try_for_each(|()| std::future::ready(Ok(())))
         .await
+}
+
+async fn observe_registered_ledger(
+    store: &Rc<TranscriptLedgerStore>,
+    chat_id: ChatId,
+) -> ExecutorResult<()> {
+    use garcon_base::{event_loop::yield_to_event_loop, log::create_logger};
+    use garcon_ledger::store::{LedgerAdmissionError, LedgerKeyError, PinAcquireError};
+
+    const PROBE_ATTEMPTS: usize = 3;
+
+    let unobserved = |error: &dyn std::fmt::Display| {
+        create_logger("ledger:bootstrap").warn(&format!(
+            "Could not observe the ledger for chat {chat_id}: {error}"
+        ));
+    };
+    let key = match store.register_chat_key(chat_id.as_str()) {
+        Ok(key) => key,
+        Err(error @ LedgerKeyError::Admission(LedgerAdmissionError::Sealed)) => {
+            return Err(error.into());
+        }
+        Err(error) => {
+            unobserved(&error);
+            return Ok(());
+        }
+    };
+    let mut attempts = 1;
+    loop {
+        match store.probe_existing_pinned(&key).await {
+            Ok(_) | Err(PinAcquireError::Fenced { .. }) => return Ok(()),
+            Err(PinAcquireError::ProbeFailed(_)) if attempts < PROBE_ATTEMPTS => {
+                attempts += 1;
+                yield_to_event_loop().await;
+            }
+            Err(error @ PinAcquireError::Admission(LedgerAdmissionError::Sealed)) => {
+                return Err(error.into());
+            }
+            Err(error) => {
+                unobserved(&error);
+                return Ok(());
+            }
+        }
+    }
 }
 
 impl TranscriptStorage {
@@ -686,6 +695,9 @@ mod resend_candidates_tests;
 
 #[cfg(test)]
 mod chat_details_tests;
+
+#[cfg(test)]
+mod bootstrap_tests;
 
 struct LedgerOutcomes(Rc<TranscriptLedgerService>);
 

@@ -2,7 +2,6 @@ use std::{borrow::Cow, error::Error, rc::Rc, sync::Arc};
 
 use async_trait::async_trait;
 use garcon_base::{
-    domain_error::{DomainError, as_domain_error},
     errors::{abort_error, is_abort_error, is_timeout_error},
     log::{Logger, create_logger},
 };
@@ -17,8 +16,11 @@ use garcon_contract::{
     settings::{AgentSwitchCompactionUiSettings, GenerationSelectionUiSettings},
     transcript_seed::CARRYOVER_INJECTION_MAX_CHARS,
 };
-use garcon_interface::errors::AgentIntegrationError;
 use garcon_interface::errors::executor_disconnect::as_agent_call_error;
+use garcon_interface::{
+    domain_error::{DomainError, as_domain_error},
+    errors::AgentIntegrationError,
+};
 use garcon_js::trim;
 use tokio_util::sync::CancellationToken;
 
@@ -528,6 +530,51 @@ fn compaction_failed(operation: CarryOverCompactionOperation, reason: &str) -> D
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::diagnostics::transcript_work_busy;
+    use garcon_base::errors::error_metadata;
+
+    #[test]
+    fn erased_worker_overload_stays_retryable_service_unavailable() {
+        let input = CarryOverCompactionInput {
+            on_compaction_started: None,
+            operation: CarryOverCompactionOperation::AgentSwitch,
+            chat_id: "synthetic",
+            messages: Arc::default(),
+            destination: CompactionDestination {
+                agent_id: "synthetic".into(),
+                model: "synthetic".into(),
+                prompt: None,
+            },
+            signal: None,
+        };
+        let busy = transcript_work_busy("Token fitting");
+        assert_eq!(
+            busy.to_string(),
+            "Token fitting capacity is full. Try again later."
+        );
+        let metadata = error_metadata(busy.as_ref());
+        assert_eq!(
+            (metadata.name, metadata.code),
+            ("DomainError", Some("TRANSCRIPT_WORK_BUSY"))
+        );
+        let error = compaction_work_failure(&input, "assess-history", busy);
+        let domain = as_domain_error(error.as_ref()).unwrap();
+        assert_eq!(
+            (domain.code, domain.status, domain.retryable),
+            (ErrorCode::TRANSCRIPT_WORK_BUSY, 503, true)
+        );
+        assert_eq!(
+            domain.message,
+            "Transcript compaction capacity is full. Try again later."
+        );
+
+        let error = compaction_work_failure(&input, "assess-history", "opaque".into());
+        let domain = as_domain_error(error.as_ref()).unwrap();
+        assert_eq!(
+            (domain.code, domain.status),
+            (ErrorCode::INTERNAL_ERROR, 500)
+        );
+    }
 
     #[test]
     fn validates_framing_before_size_and_keeps_the_exact_utf8_limit() {

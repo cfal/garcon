@@ -347,6 +347,10 @@ mod tests {
                             "nativeHistoryImport",
                             integration.native_history_import.is_some(),
                         ),
+                        (
+                            "nativeAvailability",
+                            integration.native_availability.is_some(),
+                        ),
                         ("nativeActivity", integration.native_activity.is_some()),
                         ("nativeSessions", integration.native_sessions.is_some()),
                         (

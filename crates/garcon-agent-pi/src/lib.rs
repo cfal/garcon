@@ -213,6 +213,7 @@ impl AgentIntegrationClass for PiAgentIntegration {
             endpoints: None,
             single_query: Some(Rc::new(PiSingleQuery { config })),
             native_history_import: Some(Rc::new(native_history)),
+            native_availability: None,
             native_activity: Some(Rc::new(native_activity)),
             native_sessions: Some(evidence),
             configuration_validation: None,

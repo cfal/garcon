@@ -1,7 +1,6 @@
 use std::{io, path::Path, rc::Rc, time::Duration};
 
 use garcon_base::{
-    domain_error::as_domain_error,
     json_file_store::testing::{fail_directory_sync, hold_rename},
     reference_retention::RetainReferences,
 };
@@ -26,8 +25,10 @@ use garcon_contract::{
     error_codes::ErrorCode,
     preambles::ChatPreambleSelection,
     scheduled_prompts::normalize_scheduled_prompt,
+    trimmed_string::NonEmptyTrimmedString,
 };
 use garcon_execution::types::ExecutionOperationResult as Result;
+use garcon_interface::domain_error::as_domain_error;
 use garcon_js::{OptionalNullable, SystemClock};
 use garcon_stores::{
     api_providers::store::{ApiProviderStore, CreateApiProviderInput, StoredApiProvider},
@@ -218,8 +219,10 @@ impl Fixture {
                             project_path: Some(self.root.path().to_str().unwrap().into()),
                             agent_id: "test".into(),
                             model: "synthetic-model".into(),
-                            api_provider_id: Some(self.provider.id.clone()),
-                            model_endpoint_id: Some(self.provider.endpoints[0].id.clone()),
+                            api_provider_id: NonEmptyTrimmedString::new(self.provider.id.clone()),
+                            model_endpoint_id: NonEmptyTrimmedString::new(
+                                self.provider.endpoints[0].id.clone(),
+                            ),
                             model_protocol: Some(ApiProtocol::OpenAiCompatible),
                             permission_mode: PermissionMode::Default,
                             thinking_mode: ThinkingMode::None,
@@ -243,8 +246,12 @@ impl Fixture {
                     .update_chat_phased(
                         CHAT,
                         ChatRegistryPatch {
-                            api_provider_id: Some(Some(self.provider.id.clone())),
-                            model_endpoint_id: Some(Some(self.provider.endpoints[0].id.clone())),
+                            api_provider_id: Some(NonEmptyTrimmedString::new(
+                                self.provider.id.clone(),
+                            )),
+                            model_endpoint_id: Some(NonEmptyTrimmedString::new(
+                                self.provider.endpoints[0].id.clone(),
+                            )),
                             model_protocol: Some(Some(ApiProtocol::OpenAiCompatible)),
                             ..Default::default()
                         },
@@ -522,7 +529,7 @@ async fn unknown_historical_provider_references_can_be_retained_and_removed_with
             assert!(!f.settings.references_api_provider(&f.provider.id));
             assert!(f.store.get_api_provider(&f.provider.id).unwrap().is_none());
             let mut replacement = new_chat("1767225600000001", f.root.path());
-            replacement.entry.api_provider_id = Some(f.provider.id.clone());
+            replacement.entry.api_provider_id = NonEmptyTrimmedString::new(f.provider.id.clone());
             let error = f.chats.add_chat(replacement).unwrap_err();
             assert!(error.to_string().contains("unavailable"));
         })

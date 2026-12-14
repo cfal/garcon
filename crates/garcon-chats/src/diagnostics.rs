@@ -1,9 +1,21 @@
 use std::error::Error;
 
 use garcon_base::errors::{DiagnosticError, ErrorInput};
+use garcon_contract::error_codes::ErrorCode;
+use garcon_interface::domain_error::DomainError;
 use garcon_stores::{chat_boards::errors::ChatBoardDomainError, diagnostics::store_diagnostic};
 
 use crate::{chat_transient_feed::TransientControlActionError, store::RegistryError};
+
+pub(crate) fn transcript_work_busy(label: &str) -> Box<dyn Error> {
+    DomainError::new(
+        ErrorCode::TRANSCRIPT_WORK_BUSY,
+        format!("{label} capacity is full. Try again later."),
+        503,
+        true,
+    )
+    .into()
+}
 
 pub(crate) fn chat_diagnostic<'a>(
     error: &'a (dyn Error + 'static),
@@ -33,14 +45,12 @@ pub(crate) fn chat_error_input<'a>(error: &'a (dyn Error + 'static)) -> ErrorInp
 
 #[cfg(test)]
 mod tests {
-    use garcon_base::{
-        domain_error::DomainError,
-        errors::{diagnostic_error_code, error_metadata},
-    };
+    use garcon_base::errors::{diagnostic_error_code, error_metadata};
     use garcon_contract::{
         chat_id::{ChatId, InvalidChatIdError, InvalidChatIdValue},
         error_codes::ErrorCode,
     };
+    use garcon_interface::domain_error::DomainError;
     use garcon_stores::api_providers::endpoint_resolver::{
         ModelSelectionError, ModelSelectionErrorCode,
     };

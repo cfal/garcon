@@ -1,7 +1,7 @@
 use std::rc::Rc;
 
-use garcon_base::domain_error::DomainError;
 use garcon_contract::error_codes::ErrorCode;
+use garcon_interface::domain_error::DomainError;
 
 use super::{ChatFolder, FolderFilter, SettingsStore, store::Mutation};
 use crate::error::StoreResult;
@@ -88,7 +88,7 @@ impl SettingsStore {
 mod tests {
     use std::path::Path;
 
-    use garcon_base::domain_error::as_domain_error;
+    use garcon_interface::domain_error::as_domain_error;
     use serde_json::{Value, json};
 
     use super::*;

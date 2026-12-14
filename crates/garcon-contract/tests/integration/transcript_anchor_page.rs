@@ -1,8 +1,9 @@
-use garcon_contract::chat_view::TranscriptPage;
+use garcon_contract::chat_view::{TranscriptPage, TranscriptReadPurpose};
+use garcon_contract::strict_json::{self, StrictJsonError};
 use garcon_contract::transcript_anchor_page::{
-    TranscriptAnchorPage, TranscriptAnchorRequest, TranscriptAnchorResponse,
-    parse_transcript_anchor_request, parse_transcript_anchor_response,
-    transcript_anchor_continuation, transcript_anchor_window,
+    TranscriptAnchorDirection, TranscriptAnchorPage, TranscriptAnchorRequest,
+    TranscriptAnchorResponse, parse_transcript_anchor_response, transcript_anchor_continuation,
+    transcript_anchor_window,
 };
 use serde_json::{Value, json};
 
@@ -55,11 +56,15 @@ fn with(base: &Value, fields: &[(&str, Value)]) -> Value {
 }
 
 fn parsed_request(value: &Value) -> TranscriptAnchorRequest {
-    parse_transcript_anchor_request(value).unwrap()
+    parse_request(value).unwrap_or_else(|error| panic!("{value}: {error}"))
 }
 
-fn parse_request(value: &Value) -> Result<TranscriptAnchorRequest, String> {
-    parse_transcript_anchor_request(value).map_err(|error| error.to_string())
+fn parse_request(value: &Value) -> Result<TranscriptAnchorRequest, StrictJsonError> {
+    strict_json::decode(value)
+}
+
+fn rule(reason: &str) -> String {
+    format!("Invalid combined history request: {reason}")
 }
 
 fn parse(
@@ -83,7 +88,10 @@ fn complete(response: &TranscriptAnchorResponse) -> &TranscriptAnchorPage {
 }
 
 fn continuation(page: &TranscriptAnchorPage) -> Value {
-    serde_json::to_value(transcript_anchor_continuation(page).unwrap()).unwrap()
+    let next = transcript_anchor_continuation(page).unwrap();
+    let value = serde_json::to_value(&next).unwrap();
+    assert_eq!(parsed_request(&value), TranscriptAnchorRequest::from(next));
+    value
 }
 
 fn json_of(value: impl serde::Serialize) -> Value {
@@ -114,68 +122,209 @@ fn accepts_fresh_view_qualified_cursors_and_zero_budget_continuations() {
 
 #[test]
 fn rejects_malformed_requests() {
-    let budgets: Vec<Value> = [-1, 0, 201]
-        .into_iter()
-        .map(|n| json!(n))
-        .chain([json!(0.5), Value::Null, Value::Null, json!("1")])
-        .collect();
-    let mut invalid: Vec<Value> = vec![Value::Null, json!([]), json!({})];
-    for fields in [
-        vec![("chatId", json!(""))],
-        vec![("direction", json!("later"))],
-        vec![("cursorOrdinal", json!(3))],
-        vec![
-            ("cursorOrdinal", json!(0)),
-            ("transcriptViewId", json!("view")),
-        ],
-        vec![
-            ("cursorOrdinal", json!(0.5)),
-            ("transcriptViewId", json!("view")),
-        ],
-        vec![("watermarkOrdinal", json!(4))],
-        vec![
-            ("watermarkOrdinal", json!(4)),
-            ("transcriptViewId", json!("view")),
-        ],
-        vec![
-            ("watermarkOrdinal", json!(4)),
-            ("cursorOrdinal", json!(6)),
-            ("transcriptViewId", json!("view")),
-        ],
-        vec![
-            ("direction", json!(FORWARD)),
-            ("watermarkOrdinal", json!(4)),
-            ("cursorOrdinal", json!(5)),
-            ("transcriptViewId", json!("view")),
-        ],
-        vec![("purpose", json!("background"))],
-        vec![
-            ("purpose", json!("activation")),
-            ("direction", json!(FORWARD)),
-        ],
-        vec![
-            ("purpose", json!("activation")),
-            ("cursorOrdinal", json!(3)),
-            ("transcriptViewId", json!("view")),
-        ],
-    ] {
-        invalid.push(with(&request_value(), &fields));
-    }
-    invalid.extend(
-        budgets
-            .iter()
-            .map(|budget| with(&request_value(), &[("anchorsRemaining", budget.clone())])),
-    );
-    assert_eq!(invalid.len(), 22);
-    for value in invalid {
+    let field = |fields: &[(&str, Value)]| with(&request_value(), fields);
+    let mut unbudgeted = request_value();
+    unbudgeted
+        .as_object_mut()
+        .unwrap()
+        .remove("anchorsRemaining");
+    let shapes = [
+        (Value::Null, None),
+        (json!([]), None),
+        (json!({}), None),
+        (unbudgeted, None),
+        (field(&[("chatId", json!(""))]), Some("chatId")),
+        (field(&[("direction", json!("later"))]), Some("direction")),
+        (
+            field(&[
+                ("cursorOrdinal", json!(0.5)),
+                ("transcriptViewId", json!("view")),
+            ]),
+            Some("cursorOrdinal"),
+        ),
+        (field(&[("purpose", json!("background"))]), Some("purpose")),
+        (
+            field(&[("anchorsRemaining", json!(-1))]),
+            Some("anchorsRemaining"),
+        ),
+        (
+            field(&[("anchorsRemaining", json!(0.5))]),
+            Some("anchorsRemaining"),
+        ),
+        (
+            field(&[("anchorsRemaining", Value::Null)]),
+            Some("anchorsRemaining"),
+        ),
+        (
+            field(&[("anchorsRemaining", json!("1"))]),
+            Some("anchorsRemaining"),
+        ),
+    ];
+    for (value, path) in shapes {
         let error = parse_request(&value)
             .err()
             .unwrap_or_else(|| panic!("accepted {value}"));
-        assert!(
-            error.contains("Invalid combined history request"),
-            "{error}"
+        assert_eq!(error.path(), path, "{value}: {error}");
+        assert!(!error.to_string().contains("combined history"), "{error}");
+    }
+    let rules = [
+        (
+            field(&[("cursorOrdinal", json!(3))]),
+            "cursor requires a view",
+        ),
+        (
+            field(&[
+                ("cursorOrdinal", json!(0)),
+                ("transcriptViewId", json!("view")),
+            ]),
+            "backward cursor must be positive",
+        ),
+        (
+            field(&[("watermarkOrdinal", json!(4))]),
+            "watermark requires a view and cursor",
+        ),
+        (
+            field(&[
+                ("watermarkOrdinal", json!(4)),
+                ("transcriptViewId", json!("view")),
+            ]),
+            "watermark requires a view and cursor",
+        ),
+        (
+            field(&[
+                ("watermarkOrdinal", json!(4)),
+                ("cursorOrdinal", json!(6)),
+                ("transcriptViewId", json!("view")),
+            ]),
+            "cursor exceeds watermark",
+        ),
+        (
+            field(&[
+                ("direction", json!(FORWARD)),
+                ("watermarkOrdinal", json!(4)),
+                ("cursorOrdinal", json!(5)),
+                ("transcriptViewId", json!("view")),
+            ]),
+            "cursor exceeds watermark",
+        ),
+        (
+            field(&[
+                ("purpose", json!("activation")),
+                ("direction", json!(FORWARD)),
+            ]),
+            "activation requires initial backward history",
+        ),
+        (
+            field(&[
+                ("purpose", json!("activation")),
+                ("cursorOrdinal", json!(3)),
+                ("transcriptViewId", json!("view")),
+            ]),
+            "activation requires initial backward history",
+        ),
+        (
+            field(&[("anchorsRemaining", json!(0))]),
+            "zero budget requires a continuation",
+        ),
+        (
+            field(&[("anchorsRemaining", json!(201))]),
+            "anchor budget exceeds maximum",
+        ),
+    ];
+    for (value, reason) in rules {
+        let error = parse_request(&value)
+            .err()
+            .unwrap_or_else(|| panic!("accepted {value}"));
+        assert_eq!(
+            (error.path(), error.to_string()),
+            (None, rule(reason)),
+            "{value}"
         );
     }
+}
+
+#[test]
+fn keeps_the_recorded_request_outcomes() {
+    let recorded = |fields: Value| {
+        let mut request = json!({"chatId":"chat","direction":"backward","transcriptViewId":"view"});
+        request
+            .as_object_mut()
+            .unwrap()
+            .extend(fields.as_object().unwrap().clone());
+        request
+    };
+    let accepted = recorded(json!({"anchorsRemaining":0,"cursorOrdinal":3,"watermarkOrdinal":4}));
+    assert_eq!(json_of(parsed_request(&accepted)), accepted);
+    for (fields, reason) in [
+        (
+            json!({"anchorsRemaining":1,"cursorOrdinal":0}),
+            "backward cursor must be positive",
+        ),
+        (
+            json!({"direction":"forward","anchorsRemaining":1,"purpose":"activation",
+                "cursorOrdinal":5,"watermarkOrdinal":4}),
+            "cursor exceeds watermark",
+        ),
+        (
+            json!({"anchorsRemaining":1,"purpose":"activation","cursorOrdinal":5,
+                "watermarkOrdinal":9_007_199_254_740_991_u64}),
+            "watermark exceeds maximum",
+        ),
+    ] {
+        let value = recorded(fields);
+        assert_eq!(parse_request(&value).unwrap_err().to_string(), rule(reason));
+    }
+    let unbudgeted = json!({"chatId":"chat","direction":"backward","anchorsRemaining":null});
+    assert_eq!(
+        parse_request(&unbudgeted).unwrap_err().path(),
+        Some("anchorsRemaining")
+    );
+}
+
+#[test]
+fn reads_browser_requests_without_rewriting_their_values() {
+    let request =
+        |direction, anchors_remaining, transcript_view_id: Option<&str>| TranscriptAnchorRequest {
+            chat_id: "  synthetic-chat ".into(),
+            direction,
+            anchors_remaining,
+            transcript_view_id: transcript_view_id.map(str::to_owned),
+            cursor_ordinal: None,
+            watermark_ordinal: None,
+            purpose: None,
+        };
+    let padded = json!({"chatId":"  synthetic-chat ","direction":FORWARD,"anchorsRemaining":200.0,
+        "transcriptViewId":" synthetic-view ","cursorOrdinal":-0.0,"unused":[null,{}]});
+    assert_eq!(
+        parsed_request(&padded),
+        TranscriptAnchorRequest {
+            cursor_ordinal: Some(0),
+            ..request(
+                TranscriptAnchorDirection::Forward,
+                200,
+                Some(" synthetic-view ")
+            )
+        }
+    );
+    let activation = json!({"chatId":"  synthetic-chat ","direction":BACKWARD,
+        "anchorsRemaining":1,"purpose":"activation"});
+    assert_eq!(
+        parsed_request(&activation),
+        TranscriptAnchorRequest {
+            purpose: Some(TranscriptReadPurpose::Activation),
+            ..request(TranscriptAnchorDirection::Backward, 1, None)
+        }
+    );
+    let ceiling = with(
+        &request_value(),
+        &[
+            ("anchorsRemaining", json!(0)),
+            ("transcriptViewId", json!(VIEW)),
+            ("cursorOrdinal", json!(9_007_199_254_740_991_u64)),
+            ("watermarkOrdinal", json!(9_007_199_254_740_990_u64)),
+        ],
+    );
+    assert_eq!(json_of(parsed_request(&ceiling)), ceiling);
 }
 
 #[test]
@@ -330,6 +479,57 @@ fn preserves_zero_budget_hidden_only_partial_continuation_and_its_raw_cursor() {
         continuation(complete(&response)),
         with(&input, &[("cursorOrdinal", json!(3))])
     );
+}
+
+#[test]
+fn every_accepted_partial_page_continues_with_a_request_the_reader_accepts() {
+    let mut continued = 0;
+    for direction in [BACKWARD, FORWARD] {
+        for watermark in 0..=3_u64 {
+            for cursor in std::iter::once(None).chain((0..=watermark + 1).map(Some)) {
+                for anchors in [0, 1, 200] {
+                    let mut fields = vec![
+                        ("direction", json!(direction)),
+                        ("anchorsRemaining", json!(anchors)),
+                    ];
+                    if let Some(cursor) = cursor {
+                        fields.extend([
+                            ("transcriptViewId", json!(VIEW)),
+                            ("cursorOrdinal", json!(cursor)),
+                            ("watermarkOrdinal", json!(watermark)),
+                        ]);
+                    }
+                    let Ok(request) = parse_request(&with(&request_value(), &fields)) else {
+                        continue;
+                    };
+                    for last in watermark..=watermark + 1 {
+                        for start in 0..=last + 1 {
+                            for end in start..=last + 1 {
+                                let page = with(
+                                    &page_value(),
+                                    &[
+                                        ("direction", json!(direction)),
+                                        ("watermarkOrdinal", json!(watermark)),
+                                        ("lastOrdinal", json!(last)),
+                                        ("startOrdinal", json!(start)),
+                                        ("endOrdinal", json!(end)),
+                                        ("anchorsRemaining", json!(anchors)),
+                                        ("pageStatus", json!("partial")),
+                                        ("messages", json!([])),
+                                    ],
+                                );
+                                if let Ok(response) = parse(&request, &page) {
+                                    continuation(complete(&response));
+                                    continued += 1;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    assert_eq!(continued, 60);
 }
 
 #[test]

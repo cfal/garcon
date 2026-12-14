@@ -1,22 +1,9 @@
 use std::task::{Context, Poll};
 
+use garcon_test_doubles::{LogLevel, RecordingLogger};
 use tokio::{sync::mpsc::UnboundedReceiver, task::LocalSet};
 
 use super::*;
-
-#[derive(Default)]
-struct Logger {
-    warnings: RefCell<Vec<String>>,
-}
-
-impl AgentLogger for Logger {
-    fn debug(&self, _message: &str, _fields: Option<&IndexMap<String, Opaque>>) {}
-    fn info(&self, _message: &str, _fields: Option<&IndexMap<String, Opaque>>) {}
-    fn warn(&self, message: &str, _fields: Option<&IndexMap<String, Opaque>>) {
-        self.warnings.borrow_mut().push(message.to_owned());
-    }
-    fn error(&self, _message: &str, _fields: Option<&IndexMap<String, Opaque>>) {}
-}
 
 struct Events {
     messages: UnboundedReceiver<Opaque>,
@@ -27,7 +14,7 @@ struct Events {
 
 fn transport(
     process: ClaudeSubprocess,
-    logger: Rc<Logger>,
+    logger: Rc<RecordingLogger>,
     max_frame: Option<usize>,
 ) -> (ClaudeProcessTransport, Events) {
     let (message, messages) = mpsc::unbounded_channel();
@@ -84,7 +71,7 @@ async fn drains_real_cli_pipes_and_preserves_ordered_json_lines_and_redacted_std
             "#.into()],
             cwd: directory.path().to_owned(), environment: std::env::vars_os().collect(),
         }).await.unwrap();
-        let log = Rc::new(Logger::default());
+        let log = Rc::new(RecordingLogger::default());
         let (transport, mut events) = transport(child, log.clone(), None);
         let writes = (1..=3).map(|seq| transport.write_line(format!("{{\"order\":{seq}}}"), Default::default())).collect::<Vec<_>>();
         futures::future::try_join_all(writes).await.unwrap();
@@ -100,7 +87,7 @@ async fn drains_real_cli_pipes_and_preserves_ordered_json_lines_and_redacted_std
         assert_eq!(exited.stderr_tail_digest.as_ref().map(String::len), Some(16));
         assert!(exited.stderr_truncated);
         assert!(events.failures.try_recv().is_err());
-        assert_eq!(log.warnings.borrow().as_slice(), ["Claude CLI emitted non-JSON stdout"]);
+        assert_eq!(log.messages(LogLevel::Warn), ["Claude CLI emitted non-JSON stdout"]);
         assert!(!serde_json::to_string(&exited).unwrap().contains("synthetic-private"));
         transport.retire().await.unwrap();
     }).await;
@@ -173,7 +160,7 @@ async fn stdout_driver_panic_retires_and_reaps_the_child() {
                 let (send_exit, mut exits) = mpsc::unbounded_channel();
                 let transport = ClaudeProcessTransport::new(ClaudeProcessTransportOptions {
                     process,
-                    logger: Rc::new(Logger::default()),
+                    logger: Rc::new(RecordingLogger::default()),
                     session_id: "synthetic-session".into(),
                     on_message: Rc::new(move |frame| {
                         test_fault::maybe_panic(FAULT);
@@ -232,7 +219,7 @@ async fn failed_exit_observation_does_not_poison_shared_waiters() {
             test_fault::maybe_panic("claude.test.wait");
             Ok(0)
         }),
-        Rc::new(Logger::default()),
+        Rc::new(RecordingLogger::default()),
     );
     let (first, second) = tokio::join!(exit.clone(), exit);
     assert_eq!(first, Err("Claude child exit observation panicked".into()));
@@ -799,7 +786,7 @@ async fn kills_before_reporting_a_strict_attempted_write_failure() {
                     }),
                     ..blank_process()
                 },
-                logger: Rc::new(Logger::default()),
+                logger: Rc::new(RecordingLogger::default()),
                 session_id: "synthetic-session".into(),
                 on_message: Rc::new(|_| {}),
                 on_failure: Rc::new({
@@ -871,7 +858,8 @@ mod owned_grandchild {
                 let grandchild = OwnedGrandchild::default();
                 let process =
                     spawn_leader(&grandchild, GrandchildTerm::Ignore, "cat > /dev/null").await;
-                let (transport, _events) = transport(process, Rc::new(Logger::default()), None);
+                let (transport, _events) =
+                    transport(process, Rc::new(RecordingLogger::default()), None);
                 tokio::time::timeout(LIMIT, transport.retire())
                     .await
                     .expect("a grandchild held the retirement open")

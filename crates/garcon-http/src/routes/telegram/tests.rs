@@ -121,6 +121,7 @@ struct Delivery {
     identities: BTreeMap<String, (f64, &'static str, &'static str)>,
     links: RefCell<Vec<TelegramLinkResolution>>,
     sends: Cell<usize>,
+    delivers: Cell<bool>,
 }
 
 impl Delivery {
@@ -130,6 +131,7 @@ impl Delivery {
             identities: BTreeMap::from([("123:token".to_owned(), (123.0, "Parity_Bot", "Parity"))]),
             links: RefCell::default(),
             sends: Cell::new(0),
+            delivers: Cell::new(true),
         }
     }
 }
@@ -146,7 +148,7 @@ impl TelegramDelivery for Delivery {
 
     async fn send_text(&self, _: &str, _: &str) -> bool {
         self.sends.set(self.sends.get() + 1);
-        true
+        self.delivers.get()
     }
 
     async fn bot_identity(&self, bot_token: Option<&str>) -> ExecutorResult<TelegramBotIdentity> {
@@ -267,6 +269,20 @@ enum Sent<'a> {
 }
 
 async fn call(routes: &RouteMap<Route>, method: &str, path: &str, sent: Sent<'_>) -> (u16, Value) {
+    let response = exchange(routes, method, path, sent).await;
+    let status = response.status().as_u16();
+    let RouteBody::Buffered(Some(bytes)) = response.into_body() else {
+        panic!("{method} {path} answers with JSON");
+    };
+    (status, garcon_js::json::from_slice(bytes.as_ref()).unwrap())
+}
+
+async fn exchange(
+    routes: &RouteMap<Route>,
+    method: &str,
+    path: &str,
+    sent: Sent<'_>,
+) -> Response<RouteBody> {
     let method = Method::from_bytes(method.as_bytes()).unwrap();
     let body = match sent {
         Sent::None => Vec::new(),
@@ -281,26 +297,21 @@ async fn call(routes: &RouteMap<Route>, method: &str, path: &str, sent: Sent<'_>
         request = request.header("content-type", "application/json");
     }
     let request = request
-        .body(RequestBody::buffered(
-            Bytes::from(body),
+        .body(RequestBody::new(
+            http_body_util::Full::new(Bytes::from(body)),
             CancellationToken::new(),
         ))
         .unwrap();
     let url = request_url(&request).unwrap();
     let peer = "127.0.0.1:1".parse().unwrap();
-    let response = invoke_raw_route(
+    invoke_raw_route(
         &routes[path][&method],
         request,
         url,
         HttpRouteContext::new(Some(ServerPrincipal::Local), peer),
     )
     .await
-    .unwrap();
-    let status = response.status().as_u16();
-    let RouteBody::Buffered(Some(bytes)) = response.into_body() else {
-        panic!("{method} {path} answers with JSON");
-    };
-    (status, garcon_js::json::from_slice(bytes.as_ref()).unwrap())
+    .unwrap()
 }
 
 fn is_recorded_link(actual: &Value, recorded: &str) -> bool {
@@ -810,4 +821,110 @@ fn a_persist_panic_answers_the_unhandled_route_error_and_logs_once() {
             "{resolved}"
         );
     });
+}
+
+const TELEGRAM_REFUSALS: [(StatusCode, &str); 6] = [
+    (
+        StatusCode::BAD_REQUEST,
+        r#"{"success":false,"error":"Telegram bot token is not configured","errorCode":"VALIDATION_FAILED","retryable":false}"#,
+    ),
+    (
+        StatusCode::BAD_REQUEST,
+        r#"{"success":false,"error":"botToken is required","errorCode":"telegram_bot_token_required","retryable":false}"#,
+    ),
+    (
+        StatusCode::BAD_REQUEST,
+        r#"{"success":false,"error":"Telegram token test failed","errorCode":"telegram_token_test_failed","retryable":false,"details":"Telegram getMe request failed"}"#,
+    ),
+    (
+        StatusCode::CONFLICT,
+        r#"{"success":false,"error":"Telegram link expired or changed. Start a new link.","errorCode":"telegram_link_changed","retryable":false}"#,
+    ),
+    (
+        StatusCode::BAD_REQUEST,
+        r#"{"success":false,"error":"Telegram recipient is not linked","errorCode":"VALIDATION_FAILED","retryable":false}"#,
+    ),
+    (
+        StatusCode::BAD_GATEWAY,
+        r#"{"success":false,"error":"Telegram delivery failed. Check your bot token and linked recipient.","errorCode":"telegram_delivery_failed","retryable":false}"#,
+    ),
+];
+
+struct Refusal {
+    status: StatusCode,
+    headers: http::HeaderMap,
+    body: String,
+}
+
+async fn refusal(routes: &RouteMap<Route>, method: &str, path: &str, sent: Sent<'_>) -> Refusal {
+    let response = exchange(routes, method, path, sent).await;
+    let RouteBody::Buffered(Some(body)) = response.body() else {
+        panic!("{method} {path} answers with JSON");
+    };
+    Refusal {
+        status: response.status(),
+        headers: response.headers().clone(),
+        body: String::from_utf8(body.to_vec()).unwrap(),
+    }
+}
+
+#[tokio::test]
+async fn telegram_refusals_keep_their_reply_bytes_status_and_headers() {
+    LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let fixture = fixture(
+                &root.path().join("config"),
+                &root.path().join("workspace"),
+                Delivery::new(),
+            )
+            .await;
+            let routes = &fixture.routes;
+            let token = |value: &str| serde_json::json!({ "botToken": value });
+            let (blank, rejected, accepted) =
+                (token("  "), token("123:rejected"), token("123:token"));
+            let empty = serde_json::json!({});
+            let mut refusals = vec![
+                refusal(routes, "POST", TEST, Sent::None).await,
+                refusal(routes, "PUT", TOKEN, Sent::Json(&blank)).await,
+                refusal(routes, "PUT", TOKEN, Sent::Json(&rejected)).await,
+                refusal(routes, "POST", RESOLVE, Sent::Json(&empty)).await,
+            ];
+            assert_eq!(
+                call(routes, "PUT", TOKEN, Sent::Json(&accepted)).await.0,
+                200
+            );
+            refusals.push(refusal(routes, "POST", TEST, Sent::None).await);
+            fixture
+                .delivery
+                .links
+                .borrow_mut()
+                .push(TelegramLinkResolution {
+                    recipient: Some(TelegramResolvedRecipient {
+                        chat_id: "4242".into(),
+                        username: Some("@Someone".into()),
+                        display_name: Some("Some One".into()),
+                    }),
+                    next_offset: Some(Number(5.0)),
+                });
+            assert_eq!(
+                call(routes, "POST", RESOLVE, Sent::Json(&empty)).await.0,
+                200
+            );
+            fixture.delivery.delivers.set(false);
+            refusals.push(refusal(routes, "POST", TEST, Sent::None).await);
+            assert_eq!(refusals.len(), TELEGRAM_REFUSALS.len());
+            for (actual, (status, reply)) in refusals.iter().zip(TELEGRAM_REFUSALS) {
+                let body = &actual.body;
+                assert_eq!(actual.status, status, "{body}");
+                assert_eq!(actual.headers.len(), 1, "{:?}", actual.headers);
+                assert_eq!(
+                    actual.headers[http::header::CONTENT_TYPE],
+                    "application/json;charset=utf-8"
+                );
+                assert_eq!(*body, reply);
+            }
+            assert_eq!(fixture.delivery.sends.get(), 1);
+        })
+        .await;
 }

@@ -69,7 +69,7 @@ test('desktop chrome keeps controls without custom recovery hotkeys or a reload 
   const host = read('../src-tauri/src/host.rs');
   expect(host).not.toContain('CmdOrCtrl');
   expect(host).not.toContain('acknowledged');
-  expect(host).toContain('pub async fn connect_server(');
+  expect(host).toMatch(/^#\[tauri::command\]\r?\n(?:pub(?:\([^)]*\))? )?async fn connect_server\(/m);
   expect(host).toContain('.focused(cfg!(target_os = "linux"))');
   expect(chrome).toContain('window.as_ref().set_focus()');
 });

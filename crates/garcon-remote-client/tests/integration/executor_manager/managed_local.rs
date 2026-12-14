@@ -6,7 +6,6 @@ use std::{
 };
 
 use garcon_base::{
-    domain_error::{DomainError, as_domain_error},
     errors::{abort_error, is_abort_error},
     log::create_logger,
     subscription::Subscription,
@@ -24,7 +23,10 @@ use garcon_contract::{
         TerminalStreamServerPayload,
     },
 };
-use garcon_interface::errors::executor_disconnect::as_agent_call_error;
+use garcon_interface::{
+    domain_error::{DomainError, as_domain_error},
+    errors::executor_disconnect::as_agent_call_error,
+};
 use garcon_interface::{
     errors::{
         AgentCallError, AgentDeliveryOutcome, AgentIntegrationError, AgentIntegrationErrorCode,

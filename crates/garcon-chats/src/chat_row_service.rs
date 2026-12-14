@@ -1,11 +1,6 @@
 use std::{error::Error, rc::Rc};
 
-use garcon_base::{
-    KeyedLock,
-    domain_error::{DomainError, TRANSCRIPT_UNAVAILABLE_MESSAGE},
-    keyed_lock::LockAborted,
-    log::Logger,
-};
+use garcon_base::{KeyedLock, keyed_lock::LockAborted, log::Logger};
 use garcon_contract::{
     chat_row_contracts::{
         AddChatRowRequest, AddChatRowResponse, AddChatRowStatus, ChatRowCommandType,
@@ -14,7 +9,10 @@ use garcon_contract::{
     cli_presentation::is_cli_presentation,
     error_codes::ErrorCode,
 };
-use garcon_interface::resources::ExecutorResult;
+use garcon_interface::{
+    domain_error::{DomainError, TRANSCRIPT_UNAVAILABLE_MESSAGE},
+    resources::ExecutorResult,
+};
 use garcon_ledger::{
     contracts::{LedgerNoticeDetail, LedgerRowData, TranscriptView, transcript_view_id},
     errors::{LedgerError, safe_fence_diagnostic},
@@ -64,7 +62,7 @@ impl ChatRowService {
                     let pin = self.ledger.probe_existing_writable_pinned(&key).await;
                     self.check_mutation(chat_id, signal)?;
                     let _pin = pin
-                        .map_err(|error| self.map_transcript_error(error))?
+                        .map_err(|error| self.map_transcript_error(error.into()))?
                         .ok_or_else(|| LedgerError::ViewNotInitialized {
                             chat_id: chat_id.into(),
                         })?;
@@ -126,7 +124,7 @@ impl ChatRowService {
         let key = self
             .ledger
             .capture_chat_key(chat_id)
-            .map_err(|error| self.map_transcript_error(error))?;
+            .map_err(|error| self.map_transcript_error(error.into()))?;
         let read_signal = Some(TranscriptReadSignal::new(signal));
         let adopted = self.adoption.ensure(&key, read_signal).await;
         self.require_chat(chat_id)?;

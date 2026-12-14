@@ -6,7 +6,8 @@ use std::{
 use async_trait::async_trait;
 use garcon_base::{log::create_logger, subscription::Subscription};
 use garcon_contract::{
-    api_providers::ApiProviderModelDiscoveryResponse, executors::ExecutorBulkStatus,
+    api_providers::ApiProviderModelDiscoveryResponse,
+    executors::{ExecutorBulkStatus, ExecutorSnapshotAvailability},
 };
 use garcon_interface::{
     browser::ExecutionBrowserService,
@@ -206,6 +207,75 @@ async fn remote_unsubscribe_can_list_after_runtime_disposal() {
             manager.dispose().await.unwrap();
 
             assert_eq!(*observations.borrow(), [(true, false)]);
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn remote_factory_can_resolve_the_link_before_installing_the_runtime() {
+    struct InspectingFactory<F>(F);
+
+    impl<F: Fn(&CreateRemoteExecutor)> RemoteExecutorFactory for InspectingFactory<F> {
+        fn create(
+            &self,
+            options: CreateRemoteExecutor,
+        ) -> ExecutorResult<Rc<dyn ManagedRemoteExecutor>> {
+            (self.0)(&options);
+            Factory::default().create(options)
+        }
+    }
+
+    LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let config = ExecutorConfigStore::open(root.path().to_str().unwrap())
+                .await
+                .unwrap();
+            let owner = Rc::new(RefCell::new(Weak::<ExecutorManager>::new()));
+            let observed_link = Rc::new(RefCell::new(None));
+            let factory = InspectingFactory({
+                let owner = owner.clone();
+                let observed_link = observed_link.clone();
+                move |options: &CreateRemoteExecutor| {
+                    let manager = owner.borrow().upgrade().unwrap();
+                    let link = manager
+                        .inbound_link(&options.executor_id)
+                        .filter(|link| Rc::ptr_eq(link, &options.link));
+                    observed_link.replace(link.as_ref().map(Rc::downgrade));
+                    let snapshot = manager
+                        .list()
+                        .into_iter()
+                        .find(|entry| entry.id == options.executor_id)
+                        .unwrap();
+                    assert_eq!(snapshot.availability, ExecutorSnapshotAvailability::Offline);
+                    assert!(manager.require_executor(&options.executor_id).is_err());
+                }
+            });
+            let manager = ExecutorManager::start_without_local(ExecutorManagerOptions {
+                config,
+                remote_factory: Rc::new(factory),
+                resolve_credential: Rc::new(|_, _, _| Box::pin(async { Ok(None) })),
+                logger: Rc::new(create_logger("executor-manager-test")),
+            })
+            .await
+            .unwrap();
+            owner.replace(Rc::downgrade(&manager));
+
+            let remote = manager
+                .create(
+                    json!({"direction": "executor-connects", "label": "Synthetic worker"}),
+                    Some("https://synthetic.test".into()),
+                    None,
+                )
+                .await
+                .unwrap();
+            let installed_link = manager.inbound_link(&remote.id).unwrap();
+            let installing_link = observed_link
+                .take()
+                .and_then(|link| link.upgrade())
+                .expect("the factory must see its inbound link during installation");
+            assert!(Rc::ptr_eq(&installed_link, &installing_link));
+            manager.dispose().await.unwrap();
         })
         .await;
 }

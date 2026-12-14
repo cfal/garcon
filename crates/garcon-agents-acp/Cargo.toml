@@ -36,5 +36,6 @@ nix = { version = "0.28", features = ["process", "signal"] }
 garcon-agents-common = { workspace = true, features = ["test-support"] }
 garcon-base = { workspace = true, features = ["test-support"] }
 garcon-cases.workspace = true
+garcon-test-doubles.workspace = true
 tempfile.workspace = true
 tokio = { workspace = true, features = ["test-util"] }

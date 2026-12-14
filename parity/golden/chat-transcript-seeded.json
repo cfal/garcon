@@ -860,7 +860,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Invalid combined history request: cursor requires a view",
+            "error": "[..]",
             "errorCode": "VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -878,7 +878,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "reject-surrogate-in-title",

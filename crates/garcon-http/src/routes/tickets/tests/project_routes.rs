@@ -2,35 +2,31 @@ use std::cell::RefCell;
 
 use garcon_base::log::create_logger;
 use garcon_contract::{
-    api_providers::ApiProviderModelDiscoveryResponse,
     executors::LOCAL_EXECUTOR_ID,
     ticket_records::parse_ticket_write_result,
     ticket_responses::{
-        parse_ticket_bootstrap, parse_ticket_comments_page, parse_ticket_counts,
-        parse_ticket_detail, parse_ticket_facets, parse_ticket_history_page, parse_ticket_page,
-        parse_ticket_project_default,
+        parse_ticket_comments_page, parse_ticket_detail, parse_ticket_history_page,
+        parse_ticket_page, parse_ticket_project_default,
     },
-    tickets::{TicketProjectDefault, TicketProjectKind, TicketStatus},
+    tickets::{
+        TicketBootstrap, TicketCounts, TicketFacets, TicketProjectDefault, TicketProjectKind,
+        TicketStatus,
+    },
 };
 use garcon_interface::{
     abort_signal::AbortSignal,
     execution_runtime::{
-        ApiProviderDiscoveryRequest, ExecutionProjectInspectRequest,
-        ExecutionProjectInspectResponse, ExecutionProjectService, ExecutionRuntimeApi,
-        ExecutorAvailability, ExecutorInfo, ExecutorServices, ResolveFileMentionsRequest,
-        TicketProjectDefaultRequest,
+        ExecutionProjectInspectRequest, ExecutionProjectInspectResponse, ExecutionProjectService,
+        ExecutorInfo, ExecutorServices, ResolveFileMentionsRequest, TicketProjectDefaultRequest,
     },
-    files::ExecutionFilesService,
-    git::{ExecutionGhService, ExecutionGitService},
-    integration::AgentIntegration,
     resources::{ExecutorCallOptions, ExecutorResult},
-    terminals::ExecutionTerminalService,
 };
 use garcon_remote_client::{
     executor_manager::{ExecutorManager, ExecutorManagerOptions},
     remote_client::RemoteExecutorClientFactory,
 };
 use garcon_stores::executors::config_store::ExecutorConfigStore;
+use garcon_test_doubles::RuntimeFake;
 
 use crate::{
     compose_routes::compose_routes, routes::ticket_projects::create_ticket_project_routes,
@@ -79,91 +75,6 @@ impl ExecutionProjectService for ProjectProbe {
     }
 }
 
-struct Local(Rc<ProjectProbe>);
-
-#[async_trait::async_trait(?Send)]
-impl ExecutionRuntimeApi for Local {
-    fn id(&self) -> &str {
-        LOCAL_EXECUTOR_ID
-    }
-    fn availability(&self) -> ExecutorAvailability {
-        ExecutorAvailability::Ready
-    }
-    async fn get_info(&self, _: Option<ExecutorCallOptions>) -> ExecutorResult<ExecutorInfo> {
-        Ok(ExecutorInfo {
-            executor_id: self.id().into(),
-            instance_id: "synthetic-ticket-runtime".into(),
-            project_base_path: "/synthetic".into(),
-            integration_ids: Vec::new(),
-            services: ExecutorServices {
-                files: false,
-                git: false,
-                gh: false,
-                terminals: false,
-                directory_creation: false,
-                browser: false,
-            },
-        })
-    }
-    async fn get_agent_integration(
-        &self,
-        _: &str,
-        _: Option<ExecutorCallOptions>,
-    ) -> ExecutorResult<Rc<AgentIntegration>> {
-        panic!("unexpected agent lookup")
-    }
-    async fn get_project_service(
-        &self,
-        _: Option<ExecutorCallOptions>,
-    ) -> ExecutorResult<Rc<dyn ExecutionProjectService>> {
-        self.0.lookups.set(self.0.lookups.get() + 1);
-        Ok(self.0.clone())
-    }
-    async fn discover_api_provider_models(
-        &self,
-        _: ApiProviderDiscoveryRequest,
-        _: Option<ExecutorCallOptions>,
-    ) -> ExecutorResult<ApiProviderModelDiscoveryResponse> {
-        panic!("unexpected model discovery")
-    }
-    async fn get_files_service(
-        &self,
-        _: Option<ExecutorCallOptions>,
-    ) -> ExecutorResult<Rc<dyn ExecutionFilesService>> {
-        panic!("unexpected Files service")
-    }
-    async fn get_git_service(
-        &self,
-        _: Option<ExecutorCallOptions>,
-    ) -> ExecutorResult<Rc<dyn ExecutionGitService>> {
-        panic!("unexpected Git service")
-    }
-    async fn get_gh_service(
-        &self,
-        _: Option<ExecutorCallOptions>,
-    ) -> ExecutorResult<Rc<dyn ExecutionGhService>> {
-        panic!("unexpected GH service")
-    }
-    async fn get_terminal_service(
-        &self,
-        _: Option<ExecutorCallOptions>,
-    ) -> ExecutorResult<Rc<dyn ExecutionTerminalService>> {
-        panic!("unexpected terminal service")
-    }
-    async fn get_browser_service(
-        &self,
-        _: Option<ExecutorCallOptions>,
-    ) -> ExecutorResult<Rc<dyn garcon_interface::browser::ExecutionBrowserService>> {
-        Err("unexpected browser service request".into())
-    }
-    fn on_availability_changed(&self, _: Rc<dyn Fn(ExecutorAvailability)>) -> Box<dyn Fn()> {
-        Box::new(|| {})
-    }
-    async fn dispose(&self) -> ExecutorResult<()> {
-        Ok(())
-    }
-}
-
 struct Fixture {
     root: tempfile::TempDir,
     manager: Rc<ExecutorManager>,
@@ -184,7 +95,29 @@ impl Fixture {
                 resolve_credential: Rc::new(|_, _, _| Box::pin(async { Ok(None) })),
                 logger: Rc::new(create_logger("ticket-project-test")),
             },
-            Rc::new(Local(probe.clone())),
+            Rc::new(
+                RuntimeFake::ready(ExecutorInfo {
+                    executor_id: LOCAL_EXECUTOR_ID.into(),
+                    instance_id: "synthetic-ticket-runtime".into(),
+                    project_base_path: "/synthetic".into(),
+                    integration_ids: Vec::new(),
+                    services: ExecutorServices {
+                        files: false,
+                        git: false,
+                        gh: false,
+                        terminals: false,
+                        directory_creation: false,
+                        browser: false,
+                    },
+                })
+                .with_project({
+                    let probe = probe.clone();
+                    move || {
+                        probe.lookups.set(probe.lookups.get() + 1);
+                        probe.clone()
+                    }
+                }),
+            ),
         )
         .await
         .unwrap();
@@ -331,7 +264,8 @@ async fn round_trips_typed_reads_and_principal_attributed_creation_without_probi
         let f = Fixture::start().await;
         let runtime = runtime(f.root.path()).await;
         let routes = compose_routes([&create_ticket_routes(&runtime), &f.project_routes()]).unwrap();
-        let bootstrap = parse_ticket_bootstrap(&get(&routes, &format!("{ROOT}/bootstrap")).await).unwrap();
+        let reply = get(&routes, &format!("{ROOT}/bootstrap")).await;
+        let bootstrap: TicketBootstrap = garcon_contract::strict_json::decode(&reply).unwrap();
         assert_eq!(bootstrap.version.store_id, runtime.service().unwrap().store_id());
         let (status, body) = mutate(&routes, &bootstrap.version.store_id, 1, json!({
             "action":"create","input":{"title":"Synthetic title","project":"Arbitrary <project>"}
@@ -347,8 +281,8 @@ async fn round_trips_typed_reads_and_principal_attributed_creation_without_probi
         let detail = get(&routes, &format!("{ROOT}/detail?ticketId={}", ticket.id)).await;
         assert!(parse_ticket_detail(&detail).unwrap().comments.items[0].can_edit);
         assert_eq!(parse_ticket_page(&get(&routes, ROOT).await).unwrap().items[0].comment_count, 1);
-        assert_eq!(parse_ticket_counts(&get(&routes, &format!("{ROOT}/counts")).await).unwrap().counts[&TicketStatus::Open], 1);
-        assert_eq!(parse_ticket_facets(&get(&routes, &format!("{ROOT}/facets?field=project&prefix=Arbitrary")).await).unwrap().values, ["Arbitrary <project>"]);
+        assert_eq!(serde_json::from_value::<TicketCounts>(get(&routes, &format!("{ROOT}/counts")).await).unwrap().counts[&TicketStatus::Open], 1);
+        assert_eq!(serde_json::from_value::<TicketFacets>(get(&routes, &format!("{ROOT}/facets?field=project&prefix=Arbitrary")).await).unwrap().values, ["Arbitrary <project>"]);
         let comments = get(&routes, &format!("{ROOT}/comments?ticketId={}", ticket.id)).await;
         assert_eq!(parse_ticket_comments_page(&comments).unwrap().items.len(), 1);
         let history = get(&routes, &format!("{ROOT}/history?ticketId={}", ticket.id)).await;

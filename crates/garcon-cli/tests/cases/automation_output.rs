@@ -13,7 +13,7 @@ use garcon_cli::{
     },
 };
 use garcon_contract::{
-    agent_turn_receipt::parse_agent_turn_receipt,
+    agent_turn_receipt::AgentTurnReceipt,
     chat_command_contracts::{
         AgentStopResponse, AgentTurnAcknowledgement, AgentTurnCommandResponse,
         CommandAcceptedResponse, CommandStatus, PartialChatRelationships, StartChatCommandResponse,
@@ -23,6 +23,7 @@ use garcon_contract::{
     chat_list::parse_chat_list_response,
     chat_parentage::parse_chat_lineage,
     chat_stop::ChatStopOutcome,
+    strict_json,
 };
 use garcon_js::OptionalNullable;
 use serde_json::{Value, json};
@@ -123,7 +124,8 @@ fn lifecycle_envelopes_match_the_original() {
             let parsed = ConsultationResult {
                 accepted,
                 title_update: title_update(&result, title.as_ref()),
-                turn_receipt: parse_agent_turn_receipt(&result["turnReceipt"]).unwrap(),
+                turn_receipt: strict_json::decode::<AgentTurnReceipt>(&result["turnReceipt"])
+                    .unwrap(),
             };
             match function {
                 "startJsonEnvelope" => Ok(start_json_envelope(context, &parsed)),

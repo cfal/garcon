@@ -39,6 +39,7 @@ export function createConversationPanelActions(options: PanelActionOptions): Con
 	}
 
 	return {
+		freshSessionAction: (chatId) => controller.recovery.menuAction(chatId),
 		reload(surfaceId, chatId) {
 			const panel = assertRenderedPanel(surfaceId, chatId);
 			void controller.loadPanelChat(chatId, panel.transcript, (options) =>

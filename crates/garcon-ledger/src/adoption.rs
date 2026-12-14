@@ -1,15 +1,14 @@
 use std::{error::Error, rc::Rc};
 
 use futures::future::LocalBoxFuture;
-use garcon_base::{
-    domain_error::TranscriptHistoryUnavailableError, errors::NamedError, keyed_lock::KeyedLock,
-};
+use garcon_base::{errors::NamedError, keyed_lock::KeyedLock};
 use garcon_contract::{
     agent_integration::AgentSettingsEnvelope, chat_view::CARRYOVER_NOT_IMPORTED,
     transcript_seed::NativeSeedReceipt,
 };
 use garcon_interface::{
-    host::AgentLogger, producer::AgentEstablishedSession, transcript::AgentNativeSessionRef,
+    domain_error::TranscriptHistoryUnavailableError, host::AgentLogger,
+    producer::AgentEstablishedSession, transcript::AgentNativeSessionRef,
 };
 use garcon_js::{
     clock::{Clock, SystemClock, to_iso_string},
@@ -24,7 +23,8 @@ use crate::{
     garcon_command_request::notice,
     sqlite_operations::LedgerResult,
     store::{
-        InitializeViewInput, LedgerKey, LedgerPin, TranscriptLedgerStore, TranscriptReadSignal,
+        InitializeViewInput, LedgerKey, LedgerKeyError, LedgerPin, TranscriptLedgerStore,
+        TranscriptReadSignal,
     },
     view_reader::TranscriptViewAdoption,
 };
@@ -88,7 +88,7 @@ impl TranscriptAdoptionService {
         }
     }
 
-    pub fn capture_chat_key(&self, chat_id: &str) -> LedgerResult<LedgerKey> {
+    pub fn capture_chat_key(&self, chat_id: &str) -> Result<LedgerKey, LedgerKeyError> {
         self.options.store.capture_chat_key(chat_id)
     }
 

@@ -234,7 +234,7 @@ const DEFAULTS: LocalSettingsSnapshot = {
 	...TYPOGRAPHY_DEFAULTS,
 	overlayBackdropEffects: true,
 	highlightActiveWindow: true,
-	collapseDelegatedChatsByDefault: true,
+	collapseDelegatedChatsByDefault: false,
 	autoExpandTools: false,
 	combineToolUseMessages: true,
 	alwaysExpandCliMessages: false,

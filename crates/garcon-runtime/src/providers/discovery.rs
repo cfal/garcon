@@ -217,15 +217,10 @@ async fn discover(request: ApiProviderDiscoveryRequest) -> ExecutorResult<Vec<Ag
     }
 }
 
-pub async fn discover_api_provider_models(
-    request: ApiProviderDiscoveryRequest,
-    options: Option<ExecutorCallOptions>,
-) -> ExecutorResult<ApiProviderModelDiscoveryResponse> {
-    const MODEL_DISCOVERY_TIMEOUT_MS: u64 = 10_000;
-    let options = options.unwrap_or_default();
-    let timeout_ms = options
-        .timeout_ms
-        .unwrap_or(MODEL_DISCOVERY_TIMEOUT_MS as f64);
+fn model_discovery_timeout(timeout_ms: Option<f64>) -> ExecutorResult<Duration> {
+    let Some(timeout_ms) = timeout_ms else {
+        return Ok(Duration::from_secs(10));
+    };
     const MAX_DELAY: f64 = 9_007_199_254_740_991.0;
     let delay = timeout_ms.trunc();
     if !(0.0..=MAX_DELAY).contains(&delay) {
@@ -239,7 +234,15 @@ pub async fn discover_api_provider_models(
         }
         .into());
     }
-    let timeout = Duration::from_millis(delay as u64);
+    Ok(Duration::from_millis(delay as u64))
+}
+
+pub async fn discover_api_provider_models(
+    request: ApiProviderDiscoveryRequest,
+    options: Option<ExecutorCallOptions>,
+) -> ExecutorResult<ApiProviderModelDiscoveryResponse> {
+    let options = options.unwrap_or_default();
+    let timeout = model_discovery_timeout(options.timeout_ms)?;
     let signal = options.signal.unwrap_or_default();
     let elapsed = tokio::time::sleep(timeout);
     let result = tokio::select! {
@@ -264,5 +267,29 @@ pub async fn discover_api_provider_models(
             models: None,
             error: Some(error.to_string()),
         }),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn discovery_defaults_to_ten_seconds_and_truncates_override_milliseconds() {
+        for (timeout_ms, expected) in [
+            (None, Duration::from_secs(10)),
+            (Some(-0.5), Duration::ZERO),
+            (Some(1.75), Duration::from_millis(1)),
+            (
+                Some(9_007_199_254_740_991.0),
+                Duration::from_millis(9_007_199_254_740_991),
+            ),
+        ] {
+            assert_eq!(
+                model_discovery_timeout(timeout_ms).unwrap(),
+                expected,
+                "{timeout_ms:?}"
+            );
+        }
     }
 }

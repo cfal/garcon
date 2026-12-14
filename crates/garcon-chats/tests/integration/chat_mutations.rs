@@ -10,12 +10,7 @@ use std::{
 
 use async_trait::async_trait;
 use futures::FutureExt;
-use garcon_base::{
-    domain_error::{DomainError, as_domain_error},
-    json_file_store::JsonFileStore,
-    keyed_lock::KeyedLock,
-    ticket_error::TicketDomainError,
-};
+use garcon_base::{json_file_store::JsonFileStore, keyed_lock::KeyedLock};
 use garcon_chats::{
     chat_parent_mutation_service::ChatParentMutationService,
     chat_tag_mutation_service::{
@@ -43,6 +38,10 @@ use garcon_contract::{
     preambles::ChatPreambleSelection,
     project_resolution::ProjectUnavailableReason,
     tickets::TicketErrorCode,
+};
+use garcon_interface::{
+    domain_error::{DomainError, as_domain_error},
+    ticket_error::TicketDomainError,
 };
 use garcon_stores::chat_boards::errors::ChatBoardDomainError;
 use serde_json::json;
@@ -464,6 +463,129 @@ async fn tag_durability_fences_even_noops_until_explicit_recovery() {
             fixture.writer.fault.set(None);
             assert_eq!(service.recover(A).await.unwrap().tags, ["review"]);
             assert!(!service.set(set_tags(&["review"])).await.unwrap().changed);
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn tag_recovery_reports_loaded_duplicate_or_unsorted_tags_canonically() {
+    LocalSet::new()
+        .run_until(async {
+            let fixture = Fixture::new().await;
+            add(&fixture.registry, A, None, &["ready", "ready"]);
+            add(&fixture.registry, B, None, &["zeta", "alpha"]);
+            fixture.registry.flush().await.unwrap();
+            let loaded = ChatRegistry::open(fixture.workspace.path()).await.unwrap();
+            assert_eq!(loaded.get_chat(A).unwrap().tags, ["ready", "ready"]);
+            assert_eq!(loaded.get_chat(B).unwrap().tags, ["zeta", "alpha"]);
+            let service = ChatTagMutationService::new(
+                loaded,
+                fixture.lock.clone(),
+                Boards::new(ChatBoardMatchMode::All),
+                Rc::new(Archive::default()),
+            );
+            assert_eq!(service.recover(A).await.unwrap().tags, ["ready"]);
+            assert_eq!(service.recover(B).await.unwrap().tags, ["alpha", "zeta"]);
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn tag_mutations_compare_and_report_loaded_tags_canonically() {
+    LocalSet::new()
+        .run_until(async {
+            let fixture = Fixture::new().await;
+            add(&fixture.registry, A, None, &["zeta", "alpha"]);
+            add(&fixture.registry, B, None, &["ready", "ready"]);
+            add(&fixture.registry, C, None, &["triage", "Project", "ready"]);
+            add(&fixture.registry, D, None, &["Review"]);
+            fixture.registry.flush().await.unwrap();
+            let loaded = ChatRegistry::open(fixture.workspace.path()).await.unwrap();
+            assert_eq!(
+                loaded.get_chat(C).unwrap().tags,
+                ["triage", "Project", "ready"]
+            );
+            let service = ChatTagMutationService::new(
+                loaded.clone(),
+                fixture.lock.clone(),
+                Boards::new(ChatBoardMatchMode::All),
+                Rc::new(Archive::default()),
+            );
+
+            let conflict = domain(
+                service
+                    .replace(ReplaceChatTagsRequest {
+                        chat_id: A.into(),
+                        expected_tags: strings(&["stale"]),
+                        tags: strings(&["review"]),
+                    })
+                    .await
+                    .unwrap_err(),
+            );
+            assert_eq!(conflict.code, "CHAT_TAG_REVISION_CONFLICT");
+            assert_eq!(conflict.current_tags.unwrap(), ["alpha", "zeta"]);
+            let replaced = service
+                .replace(ReplaceChatTagsRequest {
+                    chat_id: A.into(),
+                    expected_tags: strings(&["alpha", "zeta"]),
+                    tags: strings(&["alpha", "review"]),
+                })
+                .await
+                .unwrap();
+            assert_eq!(replaced.tags, ["alpha", "review"]);
+            assert_eq!(replaced.added_tags, ["review"]);
+            assert_eq!(replaced.removed_tags, ["zeta"]);
+
+            let delta = service
+                .apply_delta(ApplyChatTagDeltaRequest {
+                    chat_id: B.into(),
+                    add_tags: None,
+                    remove_tags: Some(strings(&["ready"])),
+                })
+                .await
+                .unwrap();
+            assert!(delta.tags.is_empty());
+            assert_eq!(delta.removed_tags, ["ready"]);
+
+            let expected = ["project", "ready", "triage"];
+            let mut stale = TransitionChatTagsRequest {
+                chat_id: C.into(),
+                ..transition(&expected, column(None))
+            };
+            stale.expected_catalog_revision -= 1;
+            let conflict = domain(service.transition(stale).await.unwrap_err());
+            assert_eq!(conflict.code, "CHAT_BOARD_REVISION_CONFLICT");
+            assert_eq!(conflict.current_tags.unwrap(), expected);
+            let moved = service
+                .transition(TransitionChatTagsRequest {
+                    chat_id: C.into(),
+                    ..transition(&expected, column(None))
+                })
+                .await
+                .unwrap();
+            assert_eq!(moved.tags, ["project", "review", "testing"]);
+            assert_eq!(moved.added_tags, ["review", "testing"]);
+            assert_eq!(moved.removed_tags, ["ready", "triage"]);
+
+            let set = service
+                .set(SetChatTagsRequest {
+                    chat_id: D.into(),
+                    tags: strings(&["review"]),
+                })
+                .await
+                .unwrap();
+            assert_eq!(set.tags, ["review"]);
+            assert!(!set.changed);
+
+            loaded.flush().await.unwrap();
+            let reopened = ChatRegistry::open(fixture.workspace.path()).await.unwrap();
+            assert_eq!(reopened.get_chat(A).unwrap().tags, ["alpha", "review"]);
+            assert!(reopened.get_chat(B).unwrap().tags.is_empty());
+            assert_eq!(
+                reopened.get_chat(C).unwrap().tags,
+                ["project", "review", "testing"]
+            );
+            assert_eq!(reopened.get_chat(D).unwrap().tags, ["review"]);
         })
         .await;
 }

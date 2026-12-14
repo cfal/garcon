@@ -4,25 +4,31 @@ use bytes::Bytes;
 use garcon_base::log::create_logger;
 use garcon_chats::store::NewChatRegistryEntry;
 use garcon_contract::{
-    api_providers::ApiProviderModelDiscoveryResponse, chat_id::parse_chat_id,
-    executors::LOCAL_EXECUTOR_ID, preambles::ChatPreambleSelection,
+    chat_id::parse_chat_id,
+    executors::LOCAL_EXECUTOR_ID,
+    file_contracts::{
+        CanonicalFileIdentity, DirectoryEntry, FileRevisionResponse, FileTreeResponse,
+        MAX_FILE_REVISION_LENGTH, SaveTextResponse, parse_create_directory_request,
+        parse_save_text_request,
+    },
+    preambles::ChatPreambleSelection,
 };
 use garcon_interface::{
     abort_signal::AbortSignal,
+    errors::{AgentDeliveryOutcome, executor_disconnect::ExecutorSessionLostError},
     execution_runtime::{
-        ApiProviderDiscoveryRequest, ExecutionProjectInspectResponse, ExecutionProjectService,
-        ExecutionRuntimeApi, ExecutorAvailability, ExecutorInfo, ExecutorServices,
+        ExecutionProjectInspectResponse, ExecutionProjectService, ExecutorInfo, ExecutorServices,
         ResolveFileMentionsRequest, TicketProjectDefaultRequest,
     },
-    git::{ExecutionGhService, ExecutionGitService},
-    integration::AgentIntegration,
-    terminals::ExecutionTerminalService,
+    files::{ExecutionFileEntry, ExecutionFileList, ExecutionFileRead},
 };
 use garcon_remote_client::{
     executor_manager::ExecutorManagerOptions, remote_client::RemoteExecutorClientFactory,
 };
 use garcon_stores::executors::config_store::ExecutorConfigStore;
+use garcon_test_doubles::RuntimeFake;
 use http::Request;
+use serde_json::json;
 use tokio::{
     io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader},
     net::TcpStream,
@@ -34,7 +40,7 @@ use crate::{
     file_response::buffered_body,
     http_route::invoke_raw_route,
     http_route_types::{HttpRouteContext, RouteBody},
-    listener::{Listener, RequestBody},
+    listener::{Listener, RequestBody, panic_child},
 };
 
 use super::*;
@@ -42,6 +48,131 @@ use super::*;
 const CHAT: &str = "1000000000000001";
 const REMOTE: &str = "22222222-2222-4222-8222-222222222222";
 const EDIT: &str = r#"{"content":"must not write","expectedRevision":"v1:synthetic","conflictResolution":"overwrite"}"#;
+
+fn file_request_cases(function: &str) -> Vec<Value> {
+    let corpus = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../garcon-contract/tests/cases/common/file-contracts/cases.jsonl");
+    std::fs::read_to_string(corpus)
+        .unwrap()
+        .lines()
+        .map(|line| garcon_js::json::from_str::<Value>(line).unwrap())
+        .filter(|row| row["fn"] == function)
+        .map(|row| {
+            garcon_cases::unknown(function, row["args"].get(0))
+                .unwrap()
+                .into_owned()
+        })
+        .collect()
+}
+
+#[test]
+fn typed_create_directory_matches_legacy_body_admission() {
+    let cases = file_request_cases("parseCreateDirectoryRequest");
+    assert_eq!(cases.len(), 73);
+    let mut accepted = 0;
+    let mut refused = 0;
+    for body in [
+        Value::Null,
+        json!("project"),
+        json!([]),
+        json!({}),
+        json!({"name":false}),
+        json!({"name":null}),
+        json!({"name":123}),
+        json!({"name":[]}),
+        json!({"name":""}),
+        json!({"name":"  "}),
+        json!({"name":".."}),
+        json!({"name":"a/b"}),
+        json!({"name":"x".repeat(256)}),
+        json!({"name":"project", "unrelated":true}),
+    ]
+    .into_iter()
+    .chain(cases)
+    {
+        let actual = directory_body(body.clone());
+        match (parse_create_directory_request(&body), actual) {
+            (Some(legacy), Ok(typed)) => {
+                assert_eq!(typed, legacy, "{body}");
+                accepted += 1;
+            }
+            (None, Err(error)) => {
+                assert_eq!(
+                    as_domain_error(error.as_ref()).unwrap().code,
+                    ErrorCode::VALIDATION_FAILED,
+                    "{body}"
+                );
+                refused += 1;
+            }
+            (legacy, actual) => panic!("{body}: legacy={legacy:?}, typed={actual:?}"),
+        }
+    }
+    assert_eq!(accepted + refused, 87);
+    assert!(
+        accepted >= 6 && refused >= 8,
+        "{accepted} accepted, {refused} refused"
+    );
+}
+
+#[test]
+fn typed_save_text_matches_worker_acceptance_and_payload() {
+    let mut cases = file_request_cases("parseSaveTextRequest");
+    assert_eq!(cases.len(), 87);
+    let base = json!({ "content": "", "expectedRevision": "v1:abcdef", "conflictResolution": "reject", "extra": true });
+    for key in ["content", "expectedRevision", "conflictResolution"] {
+        for value in [
+            None,
+            Some(Value::Null),
+            Some(json!(false)),
+            Some(json!(42)),
+            Some(json!([])),
+            Some(json!({"reject": null})),
+            Some(json!({"overwrite": null})),
+            Some(json!("")),
+            Some(json!("  ")),
+            Some(json!("v1:a")),
+            Some(json!("v1:a+")),
+            Some(json!(format!(
+                "v1:{}",
+                "a".repeat(MAX_FILE_REVISION_LENGTH - 3)
+            ))),
+            Some(json!(format!(
+                "v1:{}",
+                "a".repeat(MAX_FILE_REVISION_LENGTH - 2)
+            ))),
+            Some(json!("reject")),
+            Some(json!("overwrite")),
+        ] {
+            let mut body = base.clone();
+            if let Some(value) = value {
+                body[key] = value;
+            } else {
+                body.as_object_mut().unwrap().shift_remove(key);
+            }
+            cases.push(body);
+        }
+    }
+    for body in cases {
+        let actual = save_body(body.clone())
+            .map(|request| request.0)
+            .map_err(|error| as_domain_error(error.as_ref()).unwrap().code);
+        let expected = parse_save_text_request(&body).ok_or(ErrorCode::VALIDATION_FAILED);
+        assert_eq!(actual, expected, "{body}");
+    }
+}
+
+#[test]
+fn file_body_rejects_target_overrides_even_when_another_field_is_malformed() {
+    let err = save_body(json!({ "executorId": null, "content": false }))
+        .err()
+        .unwrap();
+    let error = as_domain_error(err.as_ref()).unwrap();
+    assert_eq!(error.code, ErrorCode::VALIDATION_FAILED);
+    assert_eq!(
+        error.message,
+        "File targets must be supplied in the URL, not the request body"
+    );
+}
 
 #[test]
 fn maps_a_requested_directory_read_failure_instead_of_returning_an_empty_tree() {
@@ -107,101 +238,6 @@ impl ExecutionProjectService for Probe {
     }
 }
 
-struct Local(Rc<Probe>);
-
-#[async_trait::async_trait(?Send)]
-impl ExecutionRuntimeApi for Local {
-    fn id(&self) -> &str {
-        LOCAL_EXECUTOR_ID
-    }
-
-    fn availability(&self) -> ExecutorAvailability {
-        ExecutorAvailability::Ready
-    }
-
-    async fn get_info(&self, _: Option<ExecutorCallOptions>) -> ExecutorResult<ExecutorInfo> {
-        Ok(ExecutorInfo {
-            executor_id: self.id().into(),
-            instance_id: "synthetic-files-runtime".into(),
-            project_base_path: "/project".into(),
-            integration_ids: Vec::new(),
-            services: ExecutorServices {
-                files: true,
-                git: false,
-                gh: false,
-                terminals: false,
-                directory_creation: false,
-                browser: false,
-            },
-        })
-    }
-
-    async fn get_agent_integration(
-        &self,
-        _: &str,
-        _: Option<ExecutorCallOptions>,
-    ) -> ExecutorResult<Rc<AgentIntegration>> {
-        panic!("unexpected agent lookup")
-    }
-
-    async fn get_project_service(
-        &self,
-        _: Option<ExecutorCallOptions>,
-    ) -> ExecutorResult<Rc<dyn ExecutionProjectService>> {
-        Ok(self.0.clone())
-    }
-
-    async fn discover_api_provider_models(
-        &self,
-        _: ApiProviderDiscoveryRequest,
-        _: Option<ExecutorCallOptions>,
-    ) -> ExecutorResult<ApiProviderModelDiscoveryResponse> {
-        panic!("unexpected model discovery")
-    }
-
-    async fn get_files_service(
-        &self,
-        _: Option<ExecutorCallOptions>,
-    ) -> ExecutorResult<Rc<dyn ExecutionFilesService>> {
-        panic!("file operation dispatched after cancellation or stale chat ownership")
-    }
-
-    async fn get_git_service(
-        &self,
-        _: Option<ExecutorCallOptions>,
-    ) -> ExecutorResult<Rc<dyn ExecutionGitService>> {
-        panic!("unexpected Git lookup")
-    }
-
-    async fn get_gh_service(
-        &self,
-        _: Option<ExecutorCallOptions>,
-    ) -> ExecutorResult<Rc<dyn ExecutionGhService>> {
-        panic!("unexpected GH lookup")
-    }
-
-    async fn get_terminal_service(
-        &self,
-        _: Option<ExecutorCallOptions>,
-    ) -> ExecutorResult<Rc<dyn ExecutionTerminalService>> {
-        panic!("unexpected terminal lookup")
-    }
-    async fn get_browser_service(
-        &self,
-        _: Option<ExecutorCallOptions>,
-    ) -> ExecutorResult<Rc<dyn garcon_interface::browser::ExecutionBrowserService>> {
-        Err("unexpected browser service request".into())
-    }
-
-    fn on_availability_changed(&self, _: Rc<dyn Fn(ExecutorAvailability)>) -> Box<dyn Fn()> {
-        Box::new(|| {})
-    }
-
-    async fn dispose(&self) -> ExecutorResult<()> {
-        Ok(())
-    }
-}
-
 struct Fixture {
     root: tempfile::TempDir,
     registry: Rc<ChatRegistry>,
@@ -209,10 +245,35 @@ struct Fixture {
     probe: Rc<Probe>,
 }
 
+fn local_runtime() -> RuntimeFake {
+    RuntimeFake::ready(ExecutorInfo {
+        executor_id: LOCAL_EXECUTOR_ID.into(),
+        instance_id: "synthetic-files-runtime".into(),
+        project_base_path: "/project".into(),
+        integration_ids: Vec::new(),
+        services: ExecutorServices {
+            files: true,
+            git: false,
+            gh: false,
+            terminals: false,
+            directory_creation: false,
+            browser: false,
+        },
+    })
+}
+
 impl Fixture {
     async fn start() -> Self {
-        let root = tempfile::tempdir().unwrap();
         let probe = Rc::new(Probe::default());
+        let runtime = local_runtime().with_project({
+            let probe = probe.clone();
+            move || probe.clone()
+        });
+        Self::open(probe, runtime).await
+    }
+
+    async fn open(probe: Rc<Probe>, runtime: RuntimeFake) -> Self {
+        let root = tempfile::tempdir().unwrap();
         let registry = ChatRegistry::open(root.path()).await.unwrap();
         let config = ExecutorConfigStore::open(root.path().to_str().unwrap())
             .await
@@ -224,7 +285,7 @@ impl Fixture {
                 resolve_credential: Rc::new(|_, _, _| Box::pin(async { Ok(None) })),
                 logger: Rc::new(create_logger("file-routes-test")),
             },
-            Rc::new(Local(probe.clone())),
+            Rc::new(runtime),
         )
         .await
         .unwrap();
@@ -234,6 +295,46 @@ impl Fixture {
             executors,
             probe,
         }
+    }
+
+    async fn failing_files(files: Rc<FailingFiles>) -> Self {
+        let runtime = local_runtime()
+            .with_project(|| Rc::new(ResolvedProject))
+            .with_files(move || files.clone());
+        Self::open(Rc::new(Probe::default()), runtime).await
+    }
+
+    async fn request(
+        &self,
+        method: Method,
+        endpoint: &str,
+        query: &str,
+        payload: &'static str,
+    ) -> (StatusCode, http::HeaderMap, Vec<u8>) {
+        let routes = self.routes();
+        let path = format!("/api/v1/files/{endpoint}");
+        let url = Url::parse(&format!("http://localhost{path}?{query}")).unwrap();
+        let request = Request::builder()
+            .method(method.clone())
+            .uri(url.as_str())
+            .header(CONTENT_TYPE, "application/json")
+            .body(RequestBody::new(
+                http_body_util::Full::new(Bytes::from_static(payload.as_bytes())),
+                CancellationToken::new(),
+            ))
+            .unwrap();
+        let reply = invoke_raw_route(
+            &routes[&path][&method],
+            request,
+            url,
+            HttpRouteContext::new(None, ([127, 0, 0, 1], 0).into()),
+        )
+        .await
+        .unwrap();
+        let RouteBody::Buffered(Some(bytes)) = reply.body() else {
+            panic!("expected JSON");
+        };
+        (reply.status(), reply.headers().clone(), bytes.to_vec())
     }
 
     fn routes(&self) -> RouteMap<Route> {
@@ -270,7 +371,10 @@ async fn cancels_project_inspection_before_dispatching_file_operations() {
                     .method(method.clone())
                     .uri(url.as_str())
                     .header(CONTENT_TYPE, "application/json")
-                    .body(RequestBody::buffered(payload, signal.clone()))
+                    .body(RequestBody::new(
+                        http_body_util::Full::new(payload),
+                        signal.clone(),
+                    ))
                     .unwrap();
                 f.probe.request_signal.set(Some(signal.clone()));
                 let reply = invoke_raw_route(
@@ -348,4 +452,262 @@ async fn rejects_a_file_put_when_the_chat_moves_to_a_remote_executor_while_its_b
         running.await.unwrap();
         f.executors.dispose().await.unwrap();
     }).await;
+}
+
+const LOCAL_FAILURE: &str = "synthetic local files failure";
+
+type FilesFailure = fn() -> Box<dyn Error>;
+
+#[derive(Default)]
+struct FailingFiles {
+    calls: Cell<usize>,
+    failure: Cell<Option<FilesFailure>>,
+}
+
+impl FailingFiles {
+    fn fail(&self) -> Box<dyn Error> {
+        self.calls.set(self.calls.get() + 1);
+        self.failure
+            .get()
+            .map_or_else(|| LOCAL_FAILURE.into(), |failure| failure())
+    }
+}
+
+#[async_trait::async_trait(?Send)]
+impl ExecutionFilesService for FailingFiles {
+    async fn tree(
+        &self,
+        _: ExecutionDirectoryRequest,
+        _: Option<ExecutorCallOptions>,
+    ) -> ExecutorResult<FileTreeResponse> {
+        Err(self.fail())
+    }
+
+    async fn browse(
+        &self,
+        _: ExecutionDirectoryRequest,
+        _: Option<ExecutorCallOptions>,
+    ) -> ExecutorResult<Vec<ExecutionFileEntry>> {
+        Err(self.fail())
+    }
+
+    async fn list(
+        &self,
+        _: ExecutionFileListRequest,
+        _: Option<ExecutorCallOptions>,
+    ) -> ExecutorResult<ExecutionFileList> {
+        Err(self.fail())
+    }
+
+    async fn identity(
+        &self,
+        _: ExecutionFileTarget,
+        _: Option<ExecutorCallOptions>,
+    ) -> ExecutorResult<CanonicalFileIdentity> {
+        Err(self.fail())
+    }
+
+    async fn revision(
+        &self,
+        _: ExecutionFileTarget,
+        _: Option<ExecutorCallOptions>,
+    ) -> ExecutorResult<FileRevisionResponse> {
+        Err(self.fail())
+    }
+
+    async fn read(
+        &self,
+        _: ExecutionFileTarget,
+        _: Option<ExecutorCallOptions>,
+    ) -> ExecutorResult<ExecutionFileRead> {
+        Err(self.fail())
+    }
+
+    async fn save(
+        &self,
+        _: ExecutionFileSave,
+        _: Option<ExecutorCallOptions>,
+    ) -> ExecutorResult<SaveTextResponse> {
+        Err(self.fail())
+    }
+
+    async fn create_directory(
+        &self,
+        _: ExecutionDirectoryCreation,
+        _: Option<ExecutorCallOptions>,
+    ) -> ExecutorResult<DirectoryEntry> {
+        Err(self.fail())
+    }
+}
+
+struct ResolvedProject;
+
+#[async_trait::async_trait(?Send)]
+impl ExecutionProjectService for ResolvedProject {
+    async fn inspect(
+        &self,
+        request: ExecutionProjectInspectRequest,
+        _: Option<ExecutorCallOptions>,
+    ) -> ExecutorResult<ExecutionProjectInspectResponse> {
+        Ok(ExecutionProjectInspectResponse {
+            resolution: ProjectResolution::Available {
+                effective_project_key: request.project_path,
+            },
+            is_git_repository: None,
+        })
+    }
+
+    async fn ticket_project_default(
+        &self,
+        _: TicketProjectDefaultRequest,
+        _: Option<ExecutorCallOptions<AbortSignal>>,
+    ) -> ExecutorResult<garcon_contract::tickets::TicketProjectDefault> {
+        panic!("unexpected ticket operation")
+    }
+
+    async fn resolve_file_mentions(
+        &self,
+        _: ResolveFileMentionsRequest,
+        _: Option<ExecutorCallOptions>,
+    ) -> ExecutorResult<String> {
+        panic!("unexpected file mention operation")
+    }
+}
+
+fn directory_missing() -> Box<dyn Error> {
+    DomainError::new(
+        ErrorCode::FILE_NOT_FOUND,
+        "Synthetic directory missing",
+        404,
+        false,
+    )
+    .into()
+}
+
+fn session_lost_during_save() -> Box<dyn Error> {
+    ExecutorSessionLostError::new(
+        AgentDeliveryOutcome::Unknown,
+        "synthetic session lost during save",
+    )
+    .into()
+}
+
+struct FilesCase {
+    method: Method,
+    endpoint: &'static str,
+    query: String,
+    payload: &'static str,
+    failure: Option<FilesFailure>,
+    calls: usize,
+    status: StatusCode,
+    body: &'static str,
+}
+
+#[tokio::test]
+async fn files_failures_keep_their_reply_bytes_status_headers_executor_and_outcome() {
+    LocalSet::new()
+        .run_until(async {
+            let files = Rc::new(FailingFiles::default());
+            let f = Fixture::failing_files(files.clone()).await;
+            let cases = [
+                FilesCase {
+                    method: Method::GET,
+                    endpoint: "tree",
+                    query: format!("executorId={REMOTE}&path=src"),
+                    payload: "",
+                    failure: None,
+                    calls: 0,
+                    status: StatusCode::SERVICE_UNAVAILABLE,
+                    body: r#"{"success":false,"error":"Executor is unavailable","errorCode":"EXECUTOR_UNAVAILABLE","retryable":true}"#,
+                },
+                FilesCase {
+                    method: Method::GET,
+                    endpoint: "tree",
+                    query: "path=src".into(),
+                    payload: "",
+                    failure: Some(directory_missing),
+                    calls: 1,
+                    status: StatusCode::NOT_FOUND,
+                    body: r#"{"success":false,"error":"Synthetic directory missing","errorCode":"FILE_TREE_DIRECTORY_NOT_FOUND","retryable":false}"#,
+                },
+                FilesCase {
+                    method: Method::GET,
+                    endpoint: "tree",
+                    query: "path=src".into(),
+                    payload: "",
+                    failure: None,
+                    calls: 1,
+                    status: StatusCode::INTERNAL_SERVER_ERROR,
+                    body: r#"{"success":false,"error":"Internal server error","errorCode":"INTERNAL_ERROR","retryable":true}"#,
+                },
+                FilesCase {
+                    method: Method::PUT,
+                    endpoint: "text",
+                    query: "projectPath=/project&path=example.txt".into(),
+                    payload: EDIT,
+                    failure: Some(session_lost_during_save),
+                    calls: 1,
+                    status: StatusCode::SERVICE_UNAVAILABLE,
+                    body: r#"{"success":false,"error":"synthetic session lost during save","errorCode":"OUTCOME_UNKNOWN","retryable":false}"#,
+                },
+                FilesCase {
+                    method: Method::PUT,
+                    endpoint: "text",
+                    query: "projectPath=/project&path=example.txt".into(),
+                    payload: "{",
+                    failure: None,
+                    calls: 0,
+                    status: StatusCode::BAD_REQUEST,
+                    body: r#"{"success":false,"error":"Malformed JSON","errorCode":"VALIDATION_FAILED","retryable":false}"#,
+                },
+                FilesCase {
+                    method: Method::PUT,
+                    endpoint: "text",
+                    query: "projectPath=/project&path=example.txt".into(),
+                    payload: r#"{"content":"\ud800","expectedRevision":"v1:synthetic"}"#,
+                    failure: None,
+                    calls: 0,
+                    status: StatusCode::BAD_REQUEST,
+                    body: r#"{"success":false,"error":"Request body is not well-formed Unicode.","errorCode":"VALIDATION_FAILED","retryable":false}"#,
+                },
+            ];
+            for case in cases {
+                files.calls.set(0);
+                files.failure.set(case.failure);
+                let (status, headers, bytes) = f
+                    .request(case.method, case.endpoint, &case.query, case.payload)
+                    .await;
+                assert_eq!(files.calls.get(), case.calls, "{}", case.query);
+                assert_eq!(status, case.status, "{}", case.query);
+                assert_eq!(headers.len(), 1, "{headers:?}");
+                assert_eq!(headers[CONTENT_TYPE], "application/json;charset=utf-8");
+                assert_eq!(String::from_utf8(bytes).unwrap(), case.body);
+            }
+            f.executors.dispose().await.unwrap();
+        })
+        .await;
+}
+
+#[test]
+fn files_report_an_unexpected_failure_once() {
+    if let Some(stderr) =
+        panic_child::stderr_of("routes::files::tests::files_report_an_unexpected_failure_once")
+    {
+        let expected = format!("[http:error] Unhandled route error: {LOCAL_FAILURE}");
+        assert_eq!(stderr.matches(&expected).count(), 1, "{stderr}");
+        assert_eq!(
+            stderr.matches("Unhandled route error").count(),
+            1,
+            "{stderr}"
+        );
+        return;
+    }
+    panic_child::run_local(async {
+        let files = Rc::new(FailingFiles::default());
+        let f = Fixture::failing_files(files.clone()).await;
+        let (status, _, _) = f.request(Method::GET, "tree", "path=src", "").await;
+        assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
+        assert_eq!(files.calls.get(), 1);
+        f.executors.dispose().await.unwrap();
+    });
 }

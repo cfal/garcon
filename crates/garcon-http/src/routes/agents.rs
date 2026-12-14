@@ -1,6 +1,5 @@
 use std::{error::Error, future::Future, rc::Rc};
 
-use garcon_base::{domain_error::DomainError, http_error::json_error};
 use garcon_contract::{
     agent_auth::{AgentAuthLoginHttpStatus, AgentAuthLoginStatus, LOGIN_INSTANCE_QUERY},
     agents::AgentCatalog,
@@ -10,7 +9,9 @@ use garcon_contract::{
 use garcon_execution::{
     generation_config_source::AgentGenerationSource, model_catalog_cache::ModelCatalogResponseCache,
 };
-use garcon_interface::errors::executor_disconnect::as_agent_integration_error;
+use garcon_interface::{
+    domain_error::DomainError, errors::executor_disconnect::as_agent_integration_error,
+};
 use garcon_interface::{errors::AgentIntegrationErrorCode, services::AgentAuthLoginCapabilities};
 use garcon_js::trim;
 use garcon_remote_client::executor_manager::ExecutorManager;
@@ -23,7 +24,8 @@ use super::executor_target::{query_value, requested_executor};
 use crate::{
     compose_routes::RouteMap,
     http_route_types::{Route, RouteResult},
-    json_route::{json_response, read_json_body, unknown_error_response},
+    json_route::{json_response, read_json_body},
+    route_error::RouteError,
 };
 
 pub struct AgentCatalogRoutes {
@@ -61,7 +63,7 @@ pub fn create_agent_routes(services: Rc<AgentCatalogRoutes>) -> RouteMap<Route> 
             async move {
                 read_route(&services, read, &url)
                     .await
-                    .or_else(|error| unknown_error_response(error.as_ref()))
+                    .or_else(|error| RouteError::reported(error).into_response())
             }
         });
         routes
@@ -242,7 +244,7 @@ async fn write_login_response(
 ) -> RouteResult {
     write_login(body, action, validate)
         .await
-        .or_else(|error| login_error(error.as_ref(), action))
+        .or_else(|error| route_failure(error, action).into_response())
 }
 
 async fn write_login(
@@ -316,12 +318,18 @@ pub(super) async fn on_login_instance<T>(
 }
 
 fn bad_request(message: &str) -> RouteResult {
-    Ok(json_error(message, StatusCode::BAD_REQUEST, None, None, None).map(Some))
+    RouteError::envelope(
+        StatusCode::BAD_REQUEST,
+        ErrorCode::VALIDATION_FAILED.as_str(),
+        message,
+        false,
+    )
+    .into_response()
 }
 
-fn login_error(error: &(dyn Error + 'static), action: Login) -> RouteResult {
-    let Some(agent) = as_agent_integration_error(error) else {
-        return unknown_error_response(error);
+fn route_failure(error: Box<dyn Error>, action: Login) -> RouteError {
+    let Some(agent) = as_agent_integration_error(error.as_ref()) else {
+        return RouteError::reported(error);
     };
     let (status, retryable) = match (action, agent.code) {
         (Login::Launch, AgentIntegrationErrorCode::OPERATION_UNSUPPORTED) => {
@@ -333,16 +341,14 @@ fn login_error(error: &(dyn Error + 'static), action: Login) -> RouteResult {
         (Login::Complete, AgentIntegrationErrorCode::AUTH_LOGIN_CODE_INVALID) => {
             (StatusCode::BAD_REQUEST, agent.retryable)
         }
-        _ => return unknown_error_response(error),
+        _ => return RouteError::reported(error),
     };
-    Ok(json_error(
-        &agent.message,
+    RouteError::envelope(
         status,
-        Some(agent.code.as_str()),
-        Some(retryable),
-        None,
+        agent.code.as_str(),
+        agent.message.clone(),
+        retryable,
     )
-    .map(Some))
 }
 
 #[cfg(test)]

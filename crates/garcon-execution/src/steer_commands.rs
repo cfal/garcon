@@ -8,8 +8,7 @@ use std::{
 };
 
 use garcon_base::{
-    domain_error::DomainError, interactive_deadline::interactive_deadline_at,
-    keyed_lock::KeyedLock, log::Logger,
+    interactive_deadline::interactive_deadline_at, keyed_lock::KeyedLock, log::Logger,
 };
 use garcon_chats::registry_contracts::ChatRegistryEntry;
 use garcon_contract::{
@@ -21,6 +20,7 @@ use garcon_contract::{
     error_codes::{ErrorCode, is_error_code},
     queue_state::QueueEntryKind,
 };
+use garcon_interface::domain_error::DomainError;
 use garcon_js::json::Opaque;
 use garcon_ledger::store::TranscriptLedgerStore;
 use serde::Serialize;

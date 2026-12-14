@@ -54,7 +54,7 @@ export function defaultSidebarDisplayPreferences(): SidebarDisplayPreferences {
 	return {
 		sidebarGroupingFields: defaultSidebarGroupingFields(),
 		sidebarNestDelegatedChats: true,
-		sidebarSeparateArchivedBranches: false,
+		sidebarSeparateArchivedBranches: true,
 		sidebarHideIdleDelegatedChats: true,
 		sidebarIdleDelegateVisibility: DEFAULT_IDLE_DELEGATE_VISIBILITY,
 		sidebarInactivityDuration: '3-days',

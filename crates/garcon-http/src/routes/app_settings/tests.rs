@@ -19,6 +19,7 @@ use crate::{
 
 use super::*;
 
+mod failures;
 mod workspace_generation;
 mod workspace_patch;
 
@@ -89,7 +90,10 @@ async fn call(
         .method(method)
         .uri(url.as_str())
         .header(http::header::CONTENT_TYPE, "application/json")
-        .body(RequestBody::buffered(body, Default::default()))
+        .body(RequestBody::new(
+            http_body_util::Full::new(body),
+            Default::default(),
+        ))
         .unwrap();
     let response = invoke_raw_route(
         route,
@@ -160,7 +164,8 @@ async fn assert_invalid_session_name_request(body: Value) {
     )
     .await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
-    assert_eq!(body["error"], "Invalid chat title request");
+    assert_eq!(body["errorCode"], "VALIDATION_FAILED");
+    assert_eq!(body["retryable"], false);
     assert!(!root.path().join("project-settings.json").exists());
 }
 

@@ -6,7 +6,6 @@ use std::{
 };
 
 use garcon_base::{
-    domain_error::as_domain_error,
     errors::ErrorInput,
     http_error::json_error_from_unknown,
     keyed_lock::LockAborted,
@@ -17,6 +16,7 @@ use garcon_chats::token_fitting::{
     client::{TokenFitting, TokenFittingWorker},
 };
 use garcon_contract::{chat_types::parse_chat_messages, error_codes::ErrorCode};
+use garcon_interface::domain_error::{DomainError, as_domain_error};
 use garcon_js::json;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
@@ -34,20 +34,33 @@ enum Job {
 }
 
 fn worker() -> TaskWorker<Job, (), (u8, ThreadId)> {
-    TaskWorker::new("garcon-token-fitting-test", "Token fitting", |job, _, _| {
-        let thread_id = thread::current().id();
-        let value = match job {
-            Job::Block { entered, release } => {
-                let _ = entered.send(thread_id);
-                let _ = release.recv();
-                0
-            }
-            Job::Work(value) => value,
-            Job::Fail => return Err(TaskFailure::new("synthetic task failure")),
-            Job::Exit => panic!("synthetic worker loss"),
-        };
-        Ok((value, thread_id))
-    })
+    TaskWorker::new(
+        "garcon-token-fitting-test",
+        "Token fitting",
+        |label| {
+            DomainError::new(
+                ErrorCode::TRANSCRIPT_WORK_BUSY,
+                format!("{label} capacity is full. Try again later."),
+                503,
+                true,
+            )
+            .into()
+        },
+        |job, _, _| {
+            let thread_id = thread::current().id();
+            let value = match job {
+                Job::Block { entered, release } => {
+                    let _ = entered.send(thread_id);
+                    let _ = release.recv();
+                    0
+                }
+                Job::Work(value) => value,
+                Job::Fail => return Err(TaskFailure::new("synthetic task failure")),
+                Job::Exit => panic!("synthetic worker loss"),
+            };
+            Ok((value, thread_id))
+        },
+    )
 }
 
 async fn start_pending<F: Future>(future: F) -> Pin<Box<F>> {
@@ -85,6 +98,7 @@ async fn bounds_queued_tasks_and_releases_an_aborted_waiting_slot() {
                 waiters.push(start_pending(worker.run(Job::Work(value), vec![], None)).await);
             }
             let err = worker.run(Job::Work(101), vec![], None).await.unwrap_err();
+            assert!(err.is::<DomainError>());
             let domain = as_domain_error(err.as_ref()).unwrap();
             assert_eq!(domain.code, ErrorCode::TRANSCRIPT_WORK_BUSY);
             assert_eq!(domain.status, 503);
@@ -95,6 +109,10 @@ async fn bounds_queued_tasks_and_releases_an_aborted_waiting_slot() {
             assert_eq!(response.status(), 503, "{body}");
             assert_eq!(body["errorCode"], "TRANSCRIPT_WORK_BUSY");
             assert_eq!(body["retryable"], true);
+            assert_eq!(
+                body["error"],
+                "Token fitting capacity is full. Try again later."
+            );
             abort.cancel();
             let mut replacement = Box::pin(worker.run(Job::Work(8), vec![], None));
             let admitted = futures::poll!(&mut replacement);

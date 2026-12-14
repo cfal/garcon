@@ -13,6 +13,7 @@ use http::Request;
 use serde_json::json;
 use tokio::task::LocalSet;
 use tokio_util::sync::CancellationToken;
+use url::Url;
 
 use super::*;
 use crate::{
@@ -87,13 +88,23 @@ impl Fixture {
     }
 
     async fn request(&self, method: Method, query: &str, body: Value) -> (StatusCode, Value) {
+        let (status, _, body) = self.raw(method, query, body).await;
+        (status, from_slice(&body).unwrap())
+    }
+
+    async fn raw(
+        &self,
+        method: Method,
+        query: &str,
+        body: Value,
+    ) -> (StatusCode, http::HeaderMap, Vec<u8>) {
         let url = Url::parse(&format!("http://localhost{PATH}{query}")).unwrap();
         let request = Request::builder()
             .method(&method)
             .uri(url.as_str())
             .header(http::header::CONTENT_TYPE, "application/json")
-            .body(RequestBody::buffered(
-                serde_json::to_vec(&body).unwrap().into(),
+            .body(RequestBody::new(
+                http_body_util::Full::new(serde_json::to_vec(&body).unwrap().into()),
                 CancellationToken::new(),
             ))
             .unwrap();
@@ -108,7 +119,7 @@ impl Fixture {
         let RouteBody::Buffered(Some(body)) = reply.body() else {
             panic!("expected a JSON response");
         };
-        (reply.status(), from_slice(body).unwrap())
+        (reply.status(), reply.headers().clone(), body.to_vec())
     }
 
     async fn drain(&self) {
@@ -305,8 +316,8 @@ async fn cli_cannot_read_editor_profiles() {
     let f = Fixture::new().await;
     let url = Url::parse(&format!("http://localhost{PATH}")).unwrap();
     let request = Request::get(url.as_str())
-        .body(RequestBody::buffered(
-            Default::default(),
+        .body(RequestBody::new(
+            http_body_util::Full::new(bytes::Bytes::new()),
             CancellationToken::new(),
         ))
         .unwrap();
@@ -319,4 +330,42 @@ async fn cli_cannot_read_editor_profiles() {
     .await
     .unwrap();
     assert_eq!(response.status(), StatusCode::FORBIDDEN);
+}
+
+#[tokio::test]
+async fn missing_profile_ids_keep_their_reply_bytes_status_and_headers() {
+    LocalSet::new()
+        .run_until(async {
+            let fixture = Fixture::new().await;
+            let (status, created) = fixture.request(Method::POST, "", provider("Kept")).await;
+            assert_eq!(status, StatusCode::CREATED, "{created}");
+            let before = fixture.read_profiles().await;
+            let update = json!({"label": "Changed", "revision": created["revision"]});
+            for (method, query, body) in [
+                (Method::PUT, "", update.clone()),
+                (Method::PUT, "?id=", update),
+                (Method::DELETE, "?acknowledgeSharedImpact=true", Value::Null),
+                (
+                    Method::DELETE,
+                    "?id=&acknowledgeSharedImpact=true",
+                    Value::Null,
+                ),
+            ] {
+                let (status, headers, reply) = fixture.raw(method.clone(), query, body).await;
+                let reply = String::from_utf8(reply).unwrap();
+                assert_eq!(status, StatusCode::BAD_REQUEST, "{method} {query}: {reply}");
+                assert_eq!(headers.len(), 1, "{headers:?}");
+                assert_eq!(
+                    headers[http::header::CONTENT_TYPE],
+                    "application/json;charset=utf-8"
+                );
+                assert_eq!(
+                    reply,
+                    r#"{"success":false,"error":"id query parameter is required","errorCode":"VALIDATION_FAILED","retryable":false}"#
+                );
+            }
+            assert_eq!(fixture.read_profiles().await, before);
+            fixture.drain().await;
+        })
+        .await;
 }

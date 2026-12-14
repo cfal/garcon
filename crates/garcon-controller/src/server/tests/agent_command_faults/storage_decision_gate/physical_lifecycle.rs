@@ -2,16 +2,20 @@ pub(super) mod collector;
 mod idle_delete;
 
 use garcon_base::{
+    errors::ErrorInput,
+    http_error::json_error_from_unknown,
     panic_containment::test_fault,
     workspace_lease::{AcquireWorkspaceLeaseError, WorkspaceLeaseOptions, acquire_workspace_lease},
 };
 use garcon_chats::store::ChatRegistry;
 use garcon_contract::chat_activity::ChatRunOutcome;
+use garcon_http::server_event_wiring::ServerEventWiring;
 use garcon_ledger::{
+    errors::{LedgerError, safe_fence_diagnostic},
     fault_points,
     sqlite_operations::LedgerResult,
     storage_gate::{IoKind, LoopIoCounts, StorageIoHold},
-    store::{LedgerAdmissionError, LedgerKey},
+    store::{LedgerAdmissionError, LedgerKey, LedgerKeyError, PinAcquireError, PinInstalledError},
 };
 use rusqlite::{Connection, OpenFlags};
 use std::{
@@ -233,7 +237,7 @@ pub(super) async fn fail_delete_at_trash_rename(gate: &Gate<'_>, id: &str) {
     assert!(gate.controller.chats().ownership.has_pending(id));
     assert!(matches!(
         gate.store.capture_chat_key(id),
-        Err(error) if matches!(error.downcast_ref(), Some(LedgerAdmissionError::Retired))
+        Err(LedgerKeyError::Admission(LedgerAdmissionError::Retired))
     ));
 }
 
@@ -424,6 +428,66 @@ async fn idle_eviction_retires_the_unpinned_writer_without_stalling_serving() {
 }
 
 #[tokio::test]
+async fn pin_close_failure_keeps_generic_and_row_error_responses_distinct() {
+    LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let _recorder = Recorder::install(root.path());
+            let controller = start_managed_controller(root.path(), 10).await;
+            let gate = serving_gate(&controller, root.path()).await;
+            let (key, view) = seed_writer(&gate, CHAT).await;
+            let pin = gate.store.pin_installed(&key).unwrap();
+            let statement = gate.store.hold_writer_statement_for_test(CHAT).unwrap();
+            drop(pin);
+            assert!(gate.ledger.close_managed_chat(CHAT).await.is_err());
+
+            assert!(matches!(
+                gate.ledger.pin_installed(&key),
+                Err(PinInstalledError::Fenced { chat_id, .. }) if chat_id == CHAT
+            ));
+            let erased = gate.ledger.open_producer(CHAT, AGENT).err().unwrap();
+            assert!(matches!(
+                erased.downcast_ref(),
+                Some(LedgerError::Fenced { chat_id, .. }) if chat_id == CHAT
+            ));
+            assert_eq!(
+                safe_fence_diagnostic(erased.as_ref()).cause_code,
+                "SQLITE_BUSY"
+            );
+            let response =
+                json_error_from_unknown(ErrorInput::Error(erased.as_ref()), None, None, None);
+            let body: Value = garcon_js::json::from_slice(response.body()).unwrap();
+            assert_eq!(response.status().as_u16(), 500);
+            assert_eq!(body["errorCode"], "INTERNAL_ERROR");
+            assert_eq!(body["error"], "Internal server error");
+
+            let (status, body) = gate
+                .client
+                .append_reply(CHAT, view.as_str(), "close-fence")
+                .await;
+            assert_eq!(status, 422, "{body}");
+            assert_eq!(body["errorCode"], "TRANSCRIPT_UNAVAILABLE");
+            assert_eq!(body["retryable"], false);
+
+            drop(statement);
+            gate.ledger.close_managed_chat(CHAT).await.unwrap();
+            assert!(matches!(
+                gate.ledger.pin_installed(&key),
+                Err(PinInstalledError::Admission(
+                    LedgerAdmissionError::NotInstalled
+                ))
+            ));
+            let erased = gate.ledger.open_producer(CHAT, AGENT).err().unwrap();
+            assert_eq!(
+                erased.downcast_ref(),
+                Some(&LedgerAdmissionError::NotInstalled)
+            );
+            controller.shutdown().await.unwrap();
+        })
+        .await;
+}
+
+#[tokio::test]
 async fn explicit_last_close_joins_after_its_waiter_is_cancelled() {
     LocalSet::new()
         .run_until(async {
@@ -454,13 +518,19 @@ async fn explicit_last_close_joins_after_its_waiter_is_cancelled() {
             assert!(futures::poll!(&mut reopened).is_pending());
             assert!(matches!(
                 gate.store.pin_installed(&key),
-                Err(error) if matches!(error.downcast_ref(), Some(LedgerAdmissionError::CheckoutBusy))
+                Err(PinInstalledError::Admission(
+                    LedgerAdmissionError::CheckoutBusy
+                ))
             ));
             checked.send(()).unwrap();
             let witness = witness.await.unwrap();
             let pin = timeout(WAIT, reopened).await.unwrap().unwrap().unwrap();
             assert_eq!(
-                gate.store.current_view_for_pin(&key, &pin).unwrap().unwrap().view_id,
+                gate.store
+                    .current_view_for_pin(&key, &pin)
+                    .unwrap()
+                    .unwrap()
+                    .view_id,
                 view,
             );
             drop(pin);
@@ -551,7 +621,7 @@ async fn delete_keeps_same_id_fenced_through_reader_join_and_trash_rename() {
             assert_ne!(view, old_view);
             assert!(matches!(
                 gate.store.probe_existing_pinned(&old_key).await,
-                Err(error) if matches!(error.downcast_ref(), Some(LedgerAdmissionError::Retired))
+                Err(PinAcquireError::Admission(LedgerAdmissionError::Retired))
             ));
             let pin = gate.store.pin_installed(&successor).unwrap();
             assert_eq!(gate.store.high_watermark(CHAT).unwrap().ordinal, 1);
@@ -1053,6 +1123,102 @@ async fn shutdown_admits_the_cold_probe_for_already_committed_fanout() {
             assert_eq!(receipts.len(), 1);
             assert_eq!(receipts[0].kind, IoKind::ColdOpen);
             assert!(receipts[0].success);
+        })
+        .await;
+}
+
+async fn hold_chat_fanout(wiring: &Rc<ServerEventWiring>) -> oneshot::Sender<()> {
+    timeout(WAIT, wiring.wait_for_idle())
+        .await
+        .unwrap()
+        .unwrap();
+    let (at_barrier, barrier) = oneshot::channel();
+    let (release_fanout, released) = oneshot::channel();
+    wiring.schedule_chat_task_for_test(CHAT, async move {
+        at_barrier.send(()).unwrap();
+        released.await.unwrap();
+        Ok(())
+    });
+    timeout(WAIT, barrier).await.unwrap().unwrap();
+    release_fanout
+}
+
+async fn append_and_evict(gate: &Gate<'_>, key: &LedgerKey, view: &str, text: &str) {
+    assert_eq!(gate.client.append(CHAT, view, text).await, 2);
+    gate.store.evict_if_idle(key).await.unwrap();
+    assert!(gate.store.pin_installed(key).is_err());
+}
+
+#[tokio::test]
+async fn fanout_settles_cleanly_when_delete_retires_its_held_cold_probe() {
+    LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let recorder = Recorder::install(root.path());
+            let _loop_marker = recorder.mark_controller_loop();
+            let controller = start_managed_controller(root.path(), 10).await;
+            let gate = serving_gate(&controller, root.path()).await;
+            let (key, view) = seed_writer(&gate, CHAT).await;
+            let wiring = controller.chats().wiring_for_test().clone();
+            let release_fanout = hold_chat_fanout(&wiring).await;
+            append_and_evict(&gate, &key, view.as_str(), "retired-fanout").await;
+            let mut hold = gate.store.hold_next_cold_open_for_test(CHAT).unwrap();
+            release_fanout.send(()).unwrap();
+            wait_for_io_entry(&mut hold).await;
+
+            let mut removing = Box::pin(collector::delete(&gate, CHAT));
+            tokio::select! {
+                () = &mut removing => panic!("DELETE finished during the held fanout probe"),
+                fenced = timeout(WAIT, collector::wait_for_delete_fence(&gate)) => fenced.unwrap(),
+            }
+            hold.release();
+            timeout(WAIT, removing).await.unwrap();
+            timeout(WAIT, wiring.wait_for_idle())
+                .await
+                .unwrap()
+                .unwrap();
+            assert!(matches!(
+                gate.store.probe_existing_pinned(&key).await,
+                Err(PinAcquireError::Admission(LedgerAdmissionError::Retired))
+            ));
+            drop(gate);
+            timeout(WAIT, controller.shutdown()).await.unwrap().unwrap();
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn fanout_fails_with_the_fence_of_a_ledger_its_cold_probe_cannot_open() {
+    LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let recorder = Recorder::install(root.path());
+            let _loop_marker = recorder.mark_controller_loop();
+            let controller = start_managed_controller(root.path(), 10).await;
+            let gate = serving_gate(&controller, root.path()).await;
+            let (key, view) = seed_writer(&gate, CHAT).await;
+            let wiring = controller.chats().wiring_for_test().clone();
+            let release_fanout = hold_chat_fanout(&wiring).await;
+            append_and_evict(&gate, &key, view.as_str(), "fenced-fanout").await;
+            std::fs::write(
+                gate.database(CHAT),
+                b"synthetic bytes that are not a database",
+            )
+            .unwrap();
+            release_fanout.send(()).unwrap();
+            let error = timeout(WAIT, wiring.wait_for_idle())
+                .await
+                .unwrap()
+                .unwrap_err();
+            assert!(
+                matches!(
+                    error.downcast_ref(),
+                    Some(LedgerError::Fenced { chat_id, .. }) if chat_id == CHAT
+                ),
+                "{error}"
+            );
+            drop(gate);
+            timeout(WAIT, controller.shutdown()).await.unwrap().unwrap();
         })
         .await;
 }

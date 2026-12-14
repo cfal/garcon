@@ -1,6 +1,5 @@
 use async_trait::async_trait;
 use futures::future::LocalBoxFuture;
-use garcon_base::domain_error::DomainError;
 use garcon_contract::{
     chat_view::{ResendCandidate, TranscriptPage, TranscriptReadPurpose},
     error_codes::ErrorCode,
@@ -8,7 +7,7 @@ use garcon_contract::{
     tickets::TicketSource,
     transcript_anchor_page::TranscriptAnchorRequest,
 };
-use garcon_interface::resources::ExecutorResult;
+use garcon_interface::{domain_error::DomainError, resources::ExecutorResult};
 use garcon_js::Number;
 use garcon_ledger::{
     store::{LedgerAdmissionError, TranscriptReadSignal},
@@ -85,8 +84,7 @@ impl TranscriptAnchorPageReader for TranscriptViewReader {
         request: &TranscriptAnchorRequest,
         signal: &CancellationToken,
     ) -> ExecutorResult<TranscriptAnchorRead> {
-        let request = serde_json::to_value(request)?;
-        self.anchor_page(&request, Some(TranscriptReadSignal::new(signal)))
+        self.anchor_page(request, Some(TranscriptReadSignal::new(signal)))
             .await
     }
 }
@@ -102,7 +100,7 @@ impl TicketSourceReader for TranscriptViewReader {
         signal.check()?;
         let key = self
             .capture_chat_key(&source.chat_id)
-            .map_err(ticket_source_error)?;
+            .map_err(|error| ticket_source_error(error.into()))?;
         let pin = self
             .probe_existing_pinned(&key)
             .await

@@ -20,10 +20,11 @@ pub(crate) mod fake_runtime;
 use std::{future::Future, time::Duration};
 
 use garcon_contract::error_codes::ErrorCode;
-use garcon_contract::server_runtime::CLI_SERVER_INSTANCE_HEADER;
+use garcon_contract::{server_runtime::CLI_SERVER_INSTANCE_HEADER, strict_json};
 use garcon_ipc::{Endpoint, Error as IpcError, Generation};
 use garcon_js::{Clock, SystemClock, date_parse::date_parse, json, string_to_number};
 use http::{Method, header};
+use serde::de::DeserializeOwned;
 use serde_json::Value;
 use tokio_util::sync::CancellationToken;
 
@@ -276,6 +277,19 @@ impl GarconClient {
         signal: Option<&CancellationToken>,
         parse: impl Fn(&Value) -> Result<T, CliError>,
     ) -> Result<T, GarconClientError> {
+        self.submit_correlated_decoded(options, request, signal, |text| {
+            parse(&response_value(text, CliErrorPhase::Submission)?)
+        })
+        .await
+    }
+
+    async fn submit_correlated_decoded<T>(
+        &self,
+        options: CorrelatedSubmission<'_>,
+        request: &impl serde::Serialize,
+        signal: Option<&CancellationToken>,
+        decode: impl Fn(&str) -> Result<T, CliError>,
+    ) -> Result<T, GarconClientError> {
         let body = serde_json::to_value(request)
             .map(json::Opaque::from)
             .map_err(|error| {
@@ -284,7 +298,7 @@ impl GarconClient {
         let description = &options.description;
         for attempt in 0..SUBMISSION_ATTEMPTS {
             let error = match self
-                .request(
+                .request_text(
                     CliErrorPhase::Submission,
                     Method::POST,
                     options.route,
@@ -293,7 +307,7 @@ impl GarconClient {
                     options.timeout,
                 )
                 .await
-                .and_then(|value| parse(&value).map_err(Into::into))
+                .and_then(|text| decode(&text).map_err(Into::into))
             {
                 Ok(response) => return Ok(response),
                 Err(error) => error,
@@ -343,6 +357,36 @@ impl GarconClient {
         signal: Option<&CancellationToken>,
         timeout: Option<Duration>,
     ) -> Result<Value, GarconClientError> {
+        let text = self
+            .request_text(phase, method, route, body, signal, timeout)
+            .await?;
+        Ok(response_value(&text, phase)?)
+    }
+
+    async fn request_json<T: DeserializeOwned>(
+        &self,
+        invalid: CliError,
+        method: Method,
+        route: &str,
+        body: Option<&json::Opaque>,
+        signal: Option<&CancellationToken>,
+        timeout: Option<Duration>,
+    ) -> Result<T, GarconClientError> {
+        let text = self
+            .request_text(invalid.phase, method, route, body, signal, timeout)
+            .await?;
+        Ok(decode_response_json(&text, invalid)?)
+    }
+
+    async fn request_text(
+        &self,
+        phase: CliErrorPhase,
+        method: Method,
+        route: &str,
+        body: Option<&json::Opaque>,
+        signal: Option<&CancellationToken>,
+        timeout: Option<Duration>,
+    ) -> Result<String, GarconClientError> {
         let mut headers = header::HeaderMap::new();
         let no_response = || transport_error(phase, "no confirmed response from the Garcon server");
         let unreadable = || transport_error(phase, "the Garcon response body could not be read");
@@ -426,8 +470,8 @@ impl GarconClient {
             () = &mut expired => return Err(unreadable().into()),
             text = response.text() => text.map_err(|error| GarconTransportError(unreadable().0.with_cause(error)))?,
         };
-        let value: Value = json::from_str_in_transcript_envelope(&text).unwrap_or(Value::Null);
         if !(200..300).contains(&status) {
+            let value: Value = json::from_str_in_transcript_envelope(&text).unwrap_or(Value::Null);
             let error_code = value.get("errorCode").and_then(Value::as_str);
             let response_error = value.get("error").and_then(Value::as_str);
             let message = response_error
@@ -465,16 +509,27 @@ impl GarconClient {
             })
             .into());
         }
-        if value.is_null() {
-            return Err(CliError::new(
-                phase,
-                "server returned invalid JSON",
-                CliExitCode::ConnectionFailure,
-            )
-            .into());
-        }
-        Ok(value)
+        Ok(text)
     }
+}
+
+fn response_value(text: &str, phase: CliErrorPhase) -> Result<Value, CliError> {
+    let value: Value = json::from_str_in_transcript_envelope(text).unwrap_or(Value::Null);
+    if value.is_null() {
+        return Err(CliError::new(
+            phase,
+            "server returned invalid JSON",
+            CliExitCode::ConnectionFailure,
+        ));
+    }
+    Ok(value)
+}
+
+fn decode_response_json<T: DeserializeOwned>(text: &str, invalid: CliError) -> Result<T, CliError> {
+    let value = response_value(text, invalid.phase)?;
+    let decoded = strict_json::decode(&value);
+    json::drop_value(value);
+    decoded.map_err(|error| invalid.with_cause(error))
 }
 
 #[cfg(test)]

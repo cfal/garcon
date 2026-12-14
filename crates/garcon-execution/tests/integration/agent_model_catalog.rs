@@ -6,10 +6,7 @@ use std::{
 
 use async_trait::async_trait;
 use garcon_base::{
-    detached_failures::DetachedFailures,
-    domain_error::{DomainError, as_domain_error},
-    errors::error_metadata,
-    log::{Logger, create_logger},
+    detached_failures::DetachedFailures, errors::error_metadata, log::create_logger,
 };
 use garcon_cases::{CaseError, replay, text};
 use garcon_contract::{
@@ -30,7 +27,10 @@ use garcon_execution::{
     },
     types::ExecutionOperationResult,
 };
-use garcon_interface::errors::executor_disconnect::ExecutorSessionLostError;
+use garcon_interface::{
+    domain_error::{DomainError, as_domain_error},
+    errors::executor_disconnect::ExecutorSessionLostError,
+};
 use garcon_interface::{
     errors::{
         AgentCallError, AgentDeliveryOutcome, AgentIntegrationError, AgentIntegrationErrorCode,
@@ -42,13 +42,11 @@ use garcon_interface::{
     },
 };
 use garcon_js::{Number, clock::ManualClock, json::Opaque};
+use garcon_test_doubles::{LogLevel, RecordingLogger};
 use indexmap::IndexMap;
 use serde::{Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
-use tokio::{
-    sync::{Notify, oneshot},
-    task::LocalSet,
-};
+use tokio::{sync::oneshot, task::LocalSet};
 use tokio_util::sync::CancellationToken;
 
 const REMOTE: &str = "22222222-2222-4222-8222-222222222222";
@@ -611,22 +609,6 @@ async fn an_old_catalog_failure_cannot_evict_a_replacement() {
 }
 
 #[derive(Default)]
-struct Rejections {
-    errors: RefCell<Vec<String>>,
-    reported: Notify,
-}
-
-impl Logger for Rejections {
-    fn debug(&self, _: &str) {}
-    fn info(&self, _: &str) {}
-    fn warn(&self, _: &str) {}
-    fn error(&self, message: &str) {
-        self.errors.borrow_mut().push(message.to_owned());
-        self.reported.notify_one();
-    }
-}
-
-#[derive(Default)]
 struct PanickingCatalog {
     calls: Cell<usize>,
     release: RefCell<Option<oneshot::Receiver<()>>>,
@@ -671,7 +653,7 @@ impl ModelCatalog for PanickingCatalog {
 
 const CATALOG_PANIC: &str = "model_catalog.load panicked: synthetic catalog unwind";
 
-fn panic_cache(logger: Rc<Rejections>) -> Rc<ModelCatalogResponseCache> {
+fn panic_cache(logger: Rc<RecordingLogger>) -> Rc<ModelCatalogResponseCache> {
     Rc::new(ModelCatalogResponseCache::new(
         Rc::new(ManualClock::new(2_000)),
         Rc::new(DetachedFailures::new(logger)),
@@ -682,7 +664,7 @@ fn panic_cache(logger: Rc<Rejections>) -> Rc<ModelCatalogResponseCache> {
 async fn a_panic_in_the_inline_catalog_poll_reports_and_allows_retry() {
     LocalSet::new()
         .run_until(async {
-            let log = Rc::new(Rejections::default());
+            let log = Rc::new(RecordingLogger::default());
             let cache = panic_cache(log.clone());
             let ports = Rc::new(PanickingCatalog::default());
             let read = || cache.get_snapshot(ports.clone(), Some(REMOTE), Some("worker"));
@@ -694,7 +676,7 @@ async fn a_panic_in_the_inline_catalog_poll_reports_and_allows_retry() {
                 .await
                 .expect("the inline panic must not poison the retry");
             assert_eq!(retried.body.catalog.agents[0].id.as_str(), "agent-2");
-            assert!(log.errors.borrow().is_empty());
+            assert!(log.messages(LogLevel::Error).is_empty());
         })
         .await;
 }
@@ -703,7 +685,7 @@ async fn a_panic_in_the_inline_catalog_poll_reports_and_allows_retry() {
 async fn a_panic_in_the_delayed_catalog_poll_settles_active_waiters_and_allows_retry() {
     LocalSet::new()
         .run_until(async {
-            let log = Rc::new(Rejections::default());
+            let log = Rc::new(RecordingLogger::default());
             let cache = panic_cache(log.clone());
             let (ports, release) = PanickingCatalog::held();
             let read = || cache.get_snapshot(ports.clone(), Some(REMOTE), Some("worker"));
@@ -724,7 +706,7 @@ async fn a_panic_in_the_delayed_catalog_poll_settles_active_waiters_and_allows_r
                 .await
                 .expect("the resumed panic must not poison the retry");
             assert_eq!(retried.body.catalog.agents[0].id.as_str(), "agent-2");
-            assert!(log.errors.borrow().is_empty());
+            assert!(log.messages(LogLevel::Error).is_empty());
         })
         .await;
 }
@@ -733,7 +715,7 @@ async fn a_panic_in_the_delayed_catalog_poll_settles_active_waiters_and_allows_r
 async fn a_catalog_panic_after_every_waiter_drops_reports_one_unhandled_rejection() {
     LocalSet::new()
         .run_until(async {
-            let log = Rc::new(Rejections::default());
+            let log = Rc::new(RecordingLogger::default());
             let cache = panic_cache(log.clone());
             let (ports, release) = PanickingCatalog::held();
             let read = || cache.get_snapshot(ports.clone(), Some(REMOTE), Some("worker"));
@@ -741,13 +723,14 @@ async fn a_catalog_panic_after_every_waiter_drops_reports_one_unhandled_rejectio
             assert!(futures::poll!(waiter.as_mut()).is_pending());
             drop(waiter);
             release.send(()).unwrap();
-            tokio::time::timeout(std::time::Duration::from_secs(1), log.reported.notified())
-                .await
-                .unwrap();
-            assert_eq!(
-                *log.errors.borrow(),
-                [format!("unhandled rejection (non-fatal): {CATALOG_PANIC}")]
-            );
+            let expected = format!("unhandled rejection (non-fatal): {CATALOG_PANIC}");
+            tokio::time::timeout(
+                std::time::Duration::from_secs(1),
+                log.wait_for(|message, _| message == expected),
+            )
+            .await
+            .unwrap();
+            assert_eq!(log.messages(LogLevel::Error), [expected]);
             assert_eq!(
                 read().await.unwrap().body.catalog.agents[0].id.as_str(),
                 "agent-2"
@@ -761,7 +744,7 @@ async fn a_stale_catalog_panic_cannot_evict_a_replacement_entry() {
     LocalSet::new()
         .run_until(async {
             for cleared in [true, false] {
-                let cache = panic_cache(Rc::new(Rejections::default()));
+                let cache = panic_cache(Rc::new(RecordingLogger::default()));
                 let (ports, release) = PanickingCatalog::held();
                 let read =
                     |instance| cache.get_snapshot(ports.clone(), Some(REMOTE), Some(instance));

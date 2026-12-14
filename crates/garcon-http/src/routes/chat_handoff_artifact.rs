@@ -1,23 +1,24 @@
 use std::{error::Error, rc::Rc};
 
-use garcon_base::domain_error::DomainError;
 use garcon_chats::handoff_artifact::HandoffArtifactService;
 use garcon_contract::{
     chat_handoff_artifact_contracts::ChatHandoffArtifactRequest,
     chat_id::ChatId,
     handoff_sizing::{HANDOFF_CONTEXT_WINDOW_MAX_TOKENS, HANDOFF_CONTEXT_WINDOW_MIN_TOKENS},
 };
+use garcon_interface::domain_error::DomainError;
 use http::{
     HeaderValue, Method, StatusCode,
     header::{CACHE_CONTROL, CONTENT_TYPE},
 };
 use tokio_util::sync::CancellationToken;
-use url::Url;
 
 use crate::{
     compose_routes::RouteMap, http_route::response, http_route_types::Route,
-    json_route::unknown_error_response,
+    route_error::RouteError,
 };
+
+use super::executor_target::QuerySource;
 
 pub const CHAT_HANDOFF_ARTIFACT_PATH: &str = "/api/v1/chats/handoff-artifact";
 
@@ -36,12 +37,12 @@ fn artifact_routes(
     + 'static,
 ) -> RouteMap<Route> {
     let create = Rc::new(create);
-    let get = Route::new(Default::default(), move |request, url, _| {
+    let get = Route::shared(Default::default(), move |request, _| {
         let create = Rc::clone(&create);
         async move {
             let result = async {
-                let query = artifact_query(&url)?;
-                create(query, request.body().cancellation()).await
+                let query = artifact_query(&request)?;
+                create(query, request.cancellation()).await
             }
             .await;
             let mut reply = match result {
@@ -53,7 +54,7 @@ fn artifact_routes(
                     );
                     reply
                 }
-                Err(error) => unknown_error_response(error.as_ref())?,
+                Err(error) => RouteError::reported(error).into_response()?,
             };
             reply
                 .headers_mut()
@@ -68,9 +69,9 @@ fn artifact_routes(
     )])
 }
 
-fn artifact_query(url: &Url) -> Result<ChatHandoffArtifactRequest, DomainError> {
+fn artifact_query(query: &impl QuerySource) -> Result<ChatHandoffArtifactRequest, DomainError> {
     let required_parameter = |name: &str| {
-        let mut values = url
+        let mut values = query
             .query_pairs()
             .filter_map(|(key, value)| (key == name).then_some(value));
         values
@@ -106,24 +107,27 @@ fn artifact_query(url: &Url) -> Result<ChatHandoffArtifactRequest, DomainError> 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::{
+        http_route::{invoke_raw_route, invoke_shared_route},
+        http_route_types::{ForwardedDispatch, HttpRouteContext, RouteBody},
+        listener::{RequestBody, panic_child},
+        route_request::ForwardedCall,
+    };
     use garcon_contract::error_codes::ErrorCode;
+    use http::HeaderMap;
     use serde_json::{Value, json};
+    use url::Url;
 
     const CHAT: &str = "1787505989127000";
 
-    async fn get(routes: &RouteMap<Route>, query: &str) -> (StatusCode, Value) {
-        use crate::{
-            http_route::invoke_raw_route,
-            http_route_types::{HttpRouteContext, RouteBody},
-            listener::RequestBody,
-        };
+    async fn reply(routes: &RouteMap<Route>, query: &str) -> (StatusCode, HeaderMap, Vec<u8>) {
         let url = Url::parse(&format!(
             "http://localhost{CHAT_HANDOFF_ARTIFACT_PATH}{query}"
         ))
         .unwrap();
         let request = http::Request::get(url.as_str())
-            .body(RequestBody::buffered(
-                Default::default(),
+            .body(RequestBody::new(
+                http_body_util::Full::new(Default::default()),
                 Default::default(),
             ))
             .unwrap();
@@ -135,11 +139,90 @@ mod tests {
         )
         .await
         .unwrap();
-        assert_eq!(reply.headers()[CACHE_CONTROL], "no-store");
         let RouteBody::Buffered(Some(body)) = reply.body() else {
             panic!("expected JSON");
         };
+        (reply.status(), reply.headers().clone(), body.to_vec())
+    }
+
+    async fn get(routes: &RouteMap<Route>, query: &str) -> (StatusCode, Value) {
+        let (status, headers, body) = reply(routes, query).await;
+        assert_eq!(headers[CACHE_CONTROL], "no-store");
+        (status, garcon_js::json::from_slice(&body).unwrap())
+    }
+
+    async fn get_forwarded(
+        routes: &RouteMap<Route>,
+        query: &str,
+        signal: CancellationToken,
+    ) -> (StatusCode, Value) {
+        let url = Url::parse(&format!(
+            "http://localhost{CHAT_HANDOFF_ARTIFACT_PATH}{query}"
+        ))
+        .unwrap();
+        let call = ForwardedCall {
+            path: CHAT_HANDOFF_ARTIFACT_PATH.into(),
+            query: url
+                .query_pairs()
+                .map(|(key, value)| [key.into_owned(), value.into_owned()])
+                .collect(),
+            body: garcon_js::json::Opaque::from_value(Value::Null),
+            signal,
+        };
+        let ForwardedDispatch::Shared(reply) = routes[CHAT_HANDOFF_ARTIFACT_PATH][&Method::GET]
+            .handle_forwarded(
+                call,
+                HttpRouteContext::new(None, ([127, 0, 0, 1], 0).into()),
+            )
+        else {
+            panic!("the handoff artifact route must be a shared route");
+        };
+        let reply = invoke_shared_route(reply).await.unwrap();
+        assert_eq!(reply.headers()[CACHE_CONTROL], "no-store");
+        let body = reply.body().as_deref().expect("expected JSON");
         (reply.status(), garcon_js::json::from_slice(body).unwrap())
+    }
+
+    #[tokio::test]
+    async fn forwarded_artifacts_read_the_same_query_and_signal_as_http_artifacts() {
+        let routes = artifact_routes(async |request, signal| {
+            Ok(serde_json::to_vec(&json!({
+                "chatId": request.chat_id.as_str(),
+                "contextWindowTokens": request.context_window_tokens,
+                "cancelled": signal.is_cancelled(),
+            }))
+            .unwrap())
+        });
+        let valid = format!("?chatId={CHAT}&contextWindowTokens=131072");
+        for (query, status) in [
+            (valid.clone(), StatusCode::OK),
+            (
+                format!("?contextWindowTokens=131072&chatId={CHAT}"),
+                StatusCode::OK,
+            ),
+            (format!("?chatId={CHAT}"), StatusCode::BAD_REQUEST),
+            (
+                format!("?chatId={CHAT}&chatId={CHAT}&contextWindowTokens=131072"),
+                StatusCode::BAD_REQUEST,
+            ),
+            (
+                format!("?chatId={CHAT}&contextWindowTokens=1e5"),
+                StatusCode::BAD_REQUEST,
+            ),
+        ] {
+            let http = get(&routes, &query).await;
+            assert_eq!(http.0, status, "{query} {}", http.1);
+            assert_eq!(
+                get_forwarded(&routes, &query, CancellationToken::new()).await,
+                http,
+                "{query}"
+            );
+        }
+        let cancelled = CancellationToken::new();
+        cancelled.cancel();
+        let (status, body) = get_forwarded(&routes, &valid, cancelled).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert_eq!(body["cancelled"], true);
     }
 
     #[tokio::test]
@@ -270,5 +353,99 @@ mod tests {
         ] {
             assert_eq!(query(params).unwrap_err().message, expected);
         }
+    }
+
+    const UNEXPECTED: &str = "synthetic artifact renderer failure";
+
+    struct ArtifactFailure {
+        query: &'static str,
+        failure: fn() -> Box<dyn Error>,
+        status: StatusCode,
+        body: &'static str,
+    }
+
+    fn artifact_failures() -> [ArtifactFailure; 4] {
+        [
+            ArtifactFailure {
+                query: "?contextWindowTokens=500000",
+                failure: || panic!("invalid input reached renderer"),
+                status: StatusCode::BAD_REQUEST,
+                body: r#"{"success":false,"error":"chatId query parameter is required exactly once","errorCode":"VALIDATION_FAILED","retryable":false}"#,
+            },
+            ArtifactFailure {
+                query: "?chatId=1787505989127000&contextWindowTokens=500000",
+                failure: || {
+                    DomainError::new(
+                        ErrorCode::SESSION_NOT_FOUND,
+                        "Session not found",
+                        404,
+                        false,
+                    )
+                    .into()
+                },
+                status: StatusCode::NOT_FOUND,
+                body: r#"{"success":false,"error":"Session not found","errorCode":"SESSION_NOT_FOUND","retryable":false}"#,
+            },
+            ArtifactFailure {
+                query: "?chatId=1787505989127000&contextWindowTokens=500000",
+                failure: || {
+                    DomainError::new(
+                        ErrorCode::SOURCE_REVISION_CHANGED,
+                        "View changed",
+                        409,
+                        true,
+                    )
+                    .into()
+                },
+                status: StatusCode::CONFLICT,
+                body: r#"{"success":false,"error":"View changed","errorCode":"SOURCE_REVISION_CHANGED","retryable":true}"#,
+            },
+            ArtifactFailure {
+                query: "?chatId=1787505989127000&contextWindowTokens=500000",
+                failure: || std::io::Error::other(UNEXPECTED).into(),
+                status: StatusCode::INTERNAL_SERVER_ERROR,
+                body: r#"{"success":false,"error":"Internal server error","errorCode":"INTERNAL_ERROR","retryable":true}"#,
+            },
+        ]
+    }
+
+    async fn artifact_failure_reply(case: &ArtifactFailure) -> (StatusCode, HeaderMap, String) {
+        let failure = case.failure;
+        let routes = artifact_routes(async move |_, _| Err(failure()));
+        let (status, headers, body) = reply(&routes, case.query).await;
+        (status, headers, String::from_utf8(body).unwrap())
+    }
+
+    #[tokio::test]
+    async fn artifact_failures_keep_their_reply_bytes_status_and_headers() {
+        for case in artifact_failures() {
+            let (status, headers, body) = artifact_failure_reply(&case).await;
+            assert_eq!(status, case.status, "{body}");
+            assert_eq!(headers.len(), 2, "{headers:?}");
+            assert_eq!(headers[CONTENT_TYPE], "application/json;charset=utf-8");
+            assert_eq!(headers[CACHE_CONTROL], "no-store");
+            assert_eq!(body, case.body);
+        }
+    }
+
+    #[test]
+    fn artifact_failures_report_only_the_unexpected_one() {
+        if let Some(stderr) = panic_child::stderr_of(
+            "routes::chat_handoff_artifact::tests::artifact_failures_report_only_the_unexpected_one",
+        ) {
+            let unexpected = format!("[http:error] Unhandled route error: {UNEXPECTED}");
+            assert_eq!(stderr.matches(&unexpected).count(), 1, "{stderr}");
+            assert_eq!(
+                stderr.matches("Unhandled route error").count(),
+                1,
+                "{stderr}"
+            );
+            return;
+        }
+        panic_child::run_local(async {
+            for case in artifact_failures() {
+                artifact_failure_reply(&case).await;
+            }
+        });
     }
 }

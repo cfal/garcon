@@ -25,6 +25,7 @@ use garcon_contract::{
     agent_integration::AgentSettingsEnvelope,
     chat_id::{ChatId, parse_chat_id},
     error_codes::ErrorCode,
+    trimmed_string::NonEmptyTrimmedString,
     ws_events::ChatProjectPathUpdatedPayload,
 };
 use garcon_interface::transcript::AgentNativeSessionRef;
@@ -443,7 +444,7 @@ async fn phased_faults_separate_rejected_intents_from_renamed_uncertain_candidat
         let events = Rc::new(RefCell::new(Vec::new()));
         let sink = events.clone();
         let _subscription = registry.subscribe(Rc::new(move |event| { sink.borrow_mut().push(event.clone()); Ok(()) }));
-        let patch = || ChatRegistryPatch { tags: Some(vec!["new-tag".into()]), api_provider_id: Some(Some("candidate-provider".into())), ..Default::default() };
+        let patch = || ChatRegistryPatch { tags: Some(vec!["new-tag".into()]), api_provider_id: Some(NonEmptyTrimmedString::new("candidate-provider")), ..Default::default() };
         writer.0.set(Fault::BeforeRename);
         assert!(matches!(registry.update_chat_phased(REMOTE, patch()).await, Err(RegistryError::Write(error)) if !error.renamed));
         assert_eq!(registry.get_chat(REMOTE).unwrap().tags, ["fixture", "review"]);
@@ -1059,6 +1060,40 @@ async fn a_prepared_removal_of_an_absent_chat_changes_nothing() {
             );
             assert!(!prepared.get(), "an absent chat is never prepared");
             assert!(registry.has_chat(LOCAL));
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn blank_routing_ids_heal_in_memory_until_the_next_registry_write() {
+    LocalSet::new()
+        .run_until(async {
+            let dir = directory();
+            let path = dir.path().join("chats.json");
+            let mut entry = json!(fixture(LOCAL));
+            entry["apiProviderId"] = json!("");
+            entry["modelEndpointId"] = json!(" \t ");
+            let original = json!({"version": 6, "sessions": {(LOCAL): entry}}).to_string();
+            tokio::fs::write(&path, &original).await.unwrap();
+            let registry = ChatRegistry::open(dir.path()).await.unwrap();
+            let loaded = registry.get_chat(LOCAL).unwrap();
+            assert!(loaded.api_provider_id.is_none());
+            assert!(loaded.model_endpoint_id.is_none());
+            assert_eq!(tokio::fs::read_to_string(path).await.unwrap(), original);
+            registry
+                .update_chat(
+                    LOCAL,
+                    ChatRegistryPatch {
+                        tags: Some(vec!["updated".into()]),
+                        ..Default::default()
+                    },
+                )
+                .unwrap();
+            registry.flush().await.unwrap();
+            let disk = on_disk(&registry).await;
+            for field in ["apiProviderId", "modelEndpointId"] {
+                assert_eq!(disk["sessions"][LOCAL].get(field), Some(&Value::Null));
+            }
         })
         .await;
 }

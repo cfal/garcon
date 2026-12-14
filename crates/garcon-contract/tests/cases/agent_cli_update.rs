@@ -1,6 +1,7 @@
 use garcon_cases::{CaseError, unknown};
-use garcon_contract::agent_cli_update::{
-    parse_agent_cli_update_status, parse_agent_cli_updates_response,
+use garcon_contract::{
+    agent_cli_update::{AgentCliUpdateRequest, parse_agent_cli_update_status},
+    strict_json,
 };
 
 use crate::helpers::{plain, recorded_cases};
@@ -17,9 +18,9 @@ fn agent_cli_update_cases_match() {
             let value = unknown(function, args.first())?;
             match function {
                 "parseAgentCliUpdateStatus" => Ok(plain(parse_agent_cli_update_status(&value))),
-                "parseAgentCliUpdatesResponse" => {
-                    Ok(plain(parse_agent_cli_updates_response(&value)))
-                }
+                "decodeAgentCliUpdateRequest" => Ok(plain(
+                    strict_json::decode::<AgentCliUpdateRequest>(&value).ok(),
+                )),
                 _ => Err(CaseError::unhandled(function)),
             }
         },

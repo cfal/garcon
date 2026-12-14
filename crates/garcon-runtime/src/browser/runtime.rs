@@ -7,7 +7,6 @@ use std::rc::{Rc, Weak};
 use std::time::Duration;
 
 use async_trait::async_trait;
-use garcon_base::domain_error::DomainError;
 use garcon_contract::browser::{
     BROWSER_MAX_TABS, BrowserActor, BrowserAutomationAction, BrowserAutomationRequest,
     BrowserAutomationResponse, BrowserCloseReason, BrowserCloseRequest, BrowserCloseResponse,
@@ -18,10 +17,11 @@ use garcon_contract::browser::{
     BrowserTabResponse, BrowserTabTarget, BrowserViewport, BrowserWatchRequest,
     normalize_browser_url,
 };
-use garcon_interface::browser::{
-    BrowserCall, BrowserEventSink, BrowserFrameSink, ExecutionBrowserService,
-};
 use garcon_interface::resources::{ExecutorCallOptions, ExecutorResult};
+use garcon_interface::{
+    browser::{BrowserCall, BrowserEventSink, BrowserFrameSink, ExecutionBrowserService},
+    domain_error::DomainError,
+};
 use garcon_js::{Clock, clock::SystemClock};
 use indexmap::IndexMap;
 use serde_json::{Value, json};
@@ -40,7 +40,6 @@ use crate::ChildEnvironment;
 
 const IDLE_SHUTDOWN: Duration = Duration::from_secs(60);
 const ERROR_DOCUMENT: &str = "Chromium error document";
-const AGENT_IDLE_CLOSE_MS: i64 = 30 * 60 * 1000;
 const AGENT_IDLE_SWEEP: Duration = Duration::from_secs(60);
 const FRAME_ACK_SPACING: Duration = Duration::from_millis(50);
 const FRAME_RETRY_DELAY: Duration = Duration::from_millis(100);
@@ -515,11 +514,7 @@ impl BrowserRuntime {
                 let idle: Vec<Rc<Tab>> = runtime
                     .tabs()
                     .into_iter()
-                    .filter(|tab| {
-                        tab.holder() == BrowserHolder::Agent
-                            && tab.watchers.borrow().is_empty()
-                            && now - tab.last_agent_activity_ms.get() > AGENT_IDLE_CLOSE_MS
-                    })
+                    .filter(|tab| tab.should_close_for_inactivity(now))
                     .collect();
                 for tab in idle {
                     browser.connection.notify(
@@ -1538,8 +1533,8 @@ async fn prepare_private_dir(path: PathBuf) -> std::io::Result<()> {
 }
 
 fn prepare_private_dir_blocking(path: &Path) -> std::io::Result<()> {
-    use std::os::unix::fs::{DirBuilderExt, MetadataExt};
-    match std::fs::DirBuilder::new().mode(0o700).create(path) {
+    use std::os::unix::fs::MetadataExt;
+    match garcon_base::private_file::directory_builder().create(path) {
         Ok(()) => {}
         Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
         Err(error) => return Err(error),
@@ -2116,6 +2111,31 @@ impl BrowserRuntime {
 #[cfg(test)]
 pub(super) mod testing {
     use super::*;
+
+    #[test]
+    fn creates_an_owner_only_browser_base_directory() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let root = tempfile::tempdir().unwrap();
+        let base = root.path().join("browser");
+        prepare_private_dir_blocking(&base).unwrap();
+
+        let mode = std::fs::metadata(&base).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o700);
+    }
+
+    #[test]
+    fn refuses_a_symlinked_browser_base_directory() {
+        let root = tempfile::tempdir().unwrap();
+        let target = tempfile::tempdir().unwrap();
+        let base = root.path().join("browser");
+        std::os::unix::fs::symlink(target.path(), &base).unwrap();
+
+        let error = prepare_private_dir_blocking(&base).unwrap_err();
+        assert_eq!(error.kind(), std::io::ErrorKind::PermissionDenied);
+        assert!(base.symlink_metadata().unwrap().is_symlink());
+        assert_eq!(target.path().read_dir().unwrap().count(), 0);
+    }
 
     pub(in crate::browser) fn install_browser(
         runtime: &BrowserRuntime,

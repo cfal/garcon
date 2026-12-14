@@ -8,8 +8,6 @@ mod provider_catalog_routes;
 mod provider_utility_routes;
 #[cfg(test)]
 mod reverse_cli_startup_test;
-#[cfg(test)]
-mod rollback_fixture;
 mod runtime_environment;
 mod startup_stages;
 #[cfg(test)]
@@ -216,9 +214,6 @@ impl Controller {
             telegram_transport,
             mut resources,
         } = options;
-        if std::env::var_os("GARCON_AGENT_EXECUTOR_CONFIG").is_some_and(|value| !value.is_empty()) {
-            logger.warn("GARCON_AGENT_EXECUTOR_CONFIG is ignored; configure executors in the app.");
-        }
         resources.timer_resolution = Some(Rc::new(HighResolutionTimerGuard::acquire()));
         let lease_lost = CancellationToken::new();
         let lost = lease_lost.clone();
@@ -665,6 +660,7 @@ mod tests {
     use std::path::PathBuf;
     use std::time::Duration;
 
+    use self::agent_command_faults::provider::Local as TestLocal;
     use super::*;
     use crate::config::{ConfigEnvironment, parse_server_config};
     use crate::fault_points::METADATA_REPAIR;
@@ -862,8 +858,6 @@ mod tests {
 
     #[tokio::test]
     async fn failed_start_awaits_local_disposal_after_manager_ownership() {
-        use super::rollback_fixture::DisposeProbe;
-
         #[derive(Debug)]
         enum FailedStage {
             Stores,
@@ -887,7 +881,7 @@ mod tests {
                     if matches!(stage, FailedStage::Listener) {
                         config.port = occupied.local_addr().unwrap().port();
                     }
-                    let local = Rc::new(DisposeProbe::default());
+                    let local = Rc::new(TestLocal::without_agents(None));
                     let result = Controller::start_with_resources(
                         config,
                         async |_| {
@@ -913,7 +907,7 @@ mod tests {
                     )
                     .await;
                     assert!(result.is_err());
-                    assert_eq!(local.0.get(), 1, "failed stage: {stage:?}");
+                    assert_eq!(local.disposal_count(), 1, "failed stage: {stage:?}");
                     assert!(!workspace.join(WORKSPACE_LOCK_NAME).exists());
                 }
             })
@@ -922,15 +916,13 @@ mod tests {
 
     #[tokio::test]
     async fn propagates_scheduled_producer_startup_failure() {
-        use super::rollback_fixture::DisposeProbe;
-
         LocalSet::new()
             .run_until(async {
                 let root = tempfile::tempdir().unwrap();
                 let config = config(root.path());
                 let workspace = PathBuf::from(&config.workspace_dir);
                 let config_dir = PathBuf::from(&config.config_dir);
-                let local = Rc::new(DisposeProbe::default());
+                let local = Rc::new(TestLocal::without_agents(None));
                 let result = Controller::start_with_resources(
                     config,
                     async |_| {
@@ -954,7 +946,7 @@ mod tests {
                     error.to_string(),
                     "Unsupported scheduled-prompts.json version: 999"
                 );
-                assert_eq!(local.0.get(), 1);
+                assert_eq!(local.disposal_count(), 1);
                 assert!(!cli_endpoint(&config_dir).await.is_present().await.unwrap());
                 assert!(!workspace.join(WORKSPACE_LOCK_NAME).exists());
             })
@@ -963,9 +955,8 @@ mod tests {
 
     #[tokio::test]
     async fn review_dispatcher_failure_aborts_startup_before_binding() {
-        use super::rollback_fixture::DisposeProbe;
-        use garcon_base::domain_error::as_domain_error;
         use garcon_contract::error_codes::ErrorCode;
+        use garcon_interface::domain_error::as_domain_error;
 
         LocalSet::new()
             .run_until(async {
@@ -977,7 +968,7 @@ mod tests {
                     .await
                     .unwrap();
                 config.port = occupied.local_addr().unwrap().port();
-                let local = Rc::new(DisposeProbe::default());
+                let local = Rc::new(TestLocal::without_agents(None));
 
                 let result = Controller::start_with_test_hooks(
                     config,
@@ -994,7 +985,7 @@ mod tests {
                     Some(ErrorCode::PULL_REQUEST_REVIEW_STORAGE_UNAVAILABLE),
                     "{error}"
                 );
-                assert_eq!(local.0.get(), 1);
+                assert_eq!(local.disposal_count(), 1);
                 assert!(!cli_endpoint(&config_dir).await.is_present().await.unwrap());
                 assert!(!lock.exists());
             })
@@ -1003,8 +994,6 @@ mod tests {
 
     #[tokio::test]
     async fn failed_listener_bind_closes_every_open_resource() {
-        use super::rollback_fixture::DisposeProbe;
-
         LocalSet::new()
             .run_until(async {
                 let root = tempfile::tempdir().unwrap();
@@ -1016,7 +1005,7 @@ mod tests {
                 let workspace_lock = Path::new(&config.workspace_dir).join(WORKSPACE_LOCK_NAME);
                 let resources = ControllerResources::default();
                 let closed = resources.test.closed.clone();
-                let local = Rc::new(DisposeProbe::default());
+                let local = Rc::new(TestLocal::without_agents(None));
                 let error = Controller::start_with_resources(
                     config,
                     async |_| Ok(Some(local.clone() as Rc<dyn ExecutionRuntimeApi>)),
@@ -1054,7 +1043,7 @@ mod tests {
                         "tickets",
                     ]
                 );
-                assert_eq!(local.0.get(), 1);
+                assert_eq!(local.disposal_count(), 1);
                 assert!(!workspace_lock.exists());
             })
             .await;
@@ -1062,15 +1051,13 @@ mod tests {
 
     #[tokio::test]
     async fn shutdown_drains_executor_changes_before_their_stores_and_local() {
-        use super::rollback_fixture::DisposeProbe;
-
         LocalSet::new()
             .run_until(async {
                 let root = tempfile::tempdir().unwrap();
                 let config = config(root.path());
                 let resources = ControllerResources::default();
                 let closed = resources.test.closed.clone();
-                let local = Rc::new(DisposeProbe::default());
+                let local = Rc::new(TestLocal::without_agents(None));
                 let controller = Controller::start_with_resources(
                     config,
                     async |_| Ok(Some(local.clone() as Rc<dyn ExecutionRuntimeApi>)),
@@ -1100,7 +1087,7 @@ mod tests {
                         .await
                         .is_err()
                 );
-                assert_eq!(local.0.get(), 0);
+                assert_eq!(local.disposal_count(), 0);
                 release.send(()).unwrap();
                 shutdown.await.unwrap();
 
@@ -1110,7 +1097,7 @@ mod tests {
                 assert!(at("executor_changes") < at("chat settings"));
                 assert!(at("executor_changes") < at("providers"));
                 assert!(at("executor_changes") < at("chats"));
-                assert_eq!(local.0.get(), 1);
+                assert_eq!(local.disposal_count(), 1);
             })
             .await;
     }
@@ -1169,12 +1156,10 @@ mod tests {
 
     #[tokio::test]
     async fn shutdown_waits_for_tracked_startup_work_before_disposing_local() {
-        use super::rollback_fixture::DisposeProbe;
-
         LocalSet::new()
             .run_until(async {
                 let root = tempfile::tempdir().unwrap();
-                let local = Rc::new(DisposeProbe::default());
+                let local = Rc::new(TestLocal::without_agents(None));
                 let controller =
                     Controller::start_with_test_local(config(root.path()), local.clone())
                         .await
@@ -1192,10 +1177,10 @@ mod tests {
                         .await
                         .is_err()
                 );
-                assert_eq!(local.0.get(), 0);
+                assert_eq!(local.disposal_count(), 0);
                 release.send(()).unwrap();
                 shutdown.await.unwrap();
-                assert_eq!(local.0.get(), 1);
+                assert_eq!(local.disposal_count(), 1);
             })
             .await;
     }
@@ -1227,18 +1212,11 @@ mod tests {
 
     async fn start_with_chats(
         chats: &[&str],
-    ) -> (
-        tempfile::TempDir,
-        PathBuf,
-        Rc<super::rollback_fixture::DisposeProbe>,
-        Controller,
-    ) {
-        use super::rollback_fixture::DisposeProbe;
-
+    ) -> (tempfile::TempDir, PathBuf, Rc<TestLocal>, Controller) {
         let root = tempfile::tempdir().unwrap();
         let config = config(root.path());
         let workspace = PathBuf::from(&config.workspace_dir);
-        let local = Rc::new(DisposeProbe::default());
+        let local = Rc::new(TestLocal::without_agents(None));
         let controller = Controller::start_with_test_local(config, local.clone())
             .await
             .unwrap();
@@ -1250,7 +1228,7 @@ mod tests {
 
     async fn assert_shutdown_drains_parked_write(
         controller: Controller,
-        local: &super::rollback_fixture::DisposeProbe,
+        local: &TestLocal,
         chat: &str,
         reply: impl std::future::Future,
     ) {
@@ -1292,14 +1270,14 @@ mod tests {
             "{chat}: shutdown did not wait for the parked write"
         );
         assert_eq!(
-            local.0.get(),
+            local.disposal_count(),
             0,
             "{chat}: Local was disposed under a parked write"
         );
         release.send(()).unwrap();
         holder.await.unwrap();
         shutdown.await.unwrap();
-        assert_eq!(local.0.get(), 1);
+        assert_eq!(local.disposal_count(), 1);
     }
 
     #[tokio::test]
@@ -2358,8 +2336,6 @@ mod tests {
 
     #[tokio::test]
     async fn settings_snapshot_uses_local_project_base_path_with_an_offline_fallback() {
-        use super::rollback_fixture::DisposeProbe;
-
         LocalSet::new()
             .run_until(async {
                 let configured_path = r"C:\configured\projects";
@@ -2374,11 +2350,7 @@ mod tests {
                     let mut config = config(root.path());
                     config.auth_disabled = true;
                     config.project_base_path = configured_path.into();
-                    let local =
-                        Rc::new(reported.map_or_else(
-                            DisposeProbe::default,
-                            DisposeProbe::with_project_base_path,
-                        ));
+                    let local = Rc::new(TestLocal::without_agents(reported));
                     let controller = Controller::start_with_test_local(config, local)
                         .await
                         .unwrap();

@@ -1,25 +1,16 @@
-use std::cell::{Cell, RefCell};
+use std::cell::RefCell;
 
 use async_trait::async_trait;
-use garcon_base::domain_error::as_domain_error;
 use garcon_cases::{CaseError, replay, text};
-use garcon_interface::errors::{AgentIntegrationError, is_agent_integration_error_code};
+use garcon_interface::{
+    domain_error::as_domain_error,
+    errors::{AgentIntegrationError, is_agent_integration_error_code},
+};
 use garcon_js::json::Opaque;
+use garcon_test_doubles::{LogLevel, RecordingLogger};
 use serde_json::{Value, json};
 
 use super::*;
-
-#[derive(Default)]
-struct Warnings(Cell<u32>);
-
-impl Logger for Warnings {
-    fn debug(&self, _: &str) {}
-    fn info(&self, _: &str) {}
-    fn error(&self, _: &str) {}
-    fn warn(&self, _: &str) {
-        self.0.set(self.0.get() + 1);
-    }
-}
 
 struct Preparation {
     mode: String,
@@ -67,7 +58,7 @@ fn native(id: &str) -> AgentNativeSessionRef {
 
 async fn trace(mode: &str) -> Value {
     let effects = Rc::new(RefCell::new(Vec::new()));
-    let logger = Warnings::default();
+    let logger = RecordingLogger::default();
     let result = run_project_path_update_transaction(
         ProjectPathTransaction {
             chat_id: "synthetic-chat",
@@ -125,7 +116,7 @@ async fn trace(mode: &str) -> Value {
         },
     )
     .await;
-    let warnings = logger.0.get();
+    let warnings = logger.messages(LogLevel::Warn).len();
     match result {
         Ok(result) => {
             json!({ "result": result, "effects": &*effects.borrow(), "warnings": warnings })

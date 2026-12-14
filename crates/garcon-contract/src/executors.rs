@@ -1,10 +1,12 @@
-use std::sync::LazyLock;
+use std::{collections::HashSet, sync::LazyLock};
 
 use regex::Regex;
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{Map, Value};
 
 use garcon_js::{trim, utf16};
+
+use crate::strict_json;
 
 pub const LOCAL_EXECUTOR_ID: &str = "local";
 pub const LOCAL_EXECUTOR_LABEL: &str = "Local";
@@ -38,9 +40,11 @@ static EXECUTOR_SECRET_PATTERN: LazyLock<Regex> = LazyLock::new(|| {
 });
 
 pub fn is_remote_executor_id(value: &Value) -> bool {
-    value
-        .as_str()
-        .is_some_and(|text| REMOTE_EXECUTOR_ID_PATTERN.is_match(text))
+    value.as_str().is_some_and(is_remote_executor_id_text)
+}
+
+pub fn is_remote_executor_id_text(text: &str) -> bool {
+    REMOTE_EXECUTOR_ID_PATTERN.is_match(text)
 }
 
 pub fn is_executor_secret(value: &Value) -> bool {
@@ -50,7 +54,11 @@ pub fn is_executor_secret(value: &Value) -> bool {
 }
 
 pub fn is_executor_id(value: &Value) -> bool {
-    value.as_str() == Some(LOCAL_EXECUTOR_ID) || is_remote_executor_id(value)
+    value.as_str().is_some_and(is_executor_id_text)
+}
+
+pub fn is_executor_id_text(text: &str) -> bool {
+    text == LOCAL_EXECUTOR_ID || is_remote_executor_id_text(text)
 }
 
 pub fn parse_executor_id(value: &Value) -> Option<ExecutorId> {
@@ -72,16 +80,17 @@ pub enum ExecutorSnapshotAvailability {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ExecutorError {
     pub code: String,
     pub message: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ExecutorBulkStatus {
     pub availability: ExecutorBulkAvailability,
+    #[serde(deserialize_with = "Deserialize::deserialize")]
     pub last_error: Option<ExecutorError>,
 }
 
@@ -102,7 +111,7 @@ pub enum ExecutorKind {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ExecutorServices {
     pub files: bool,
     pub git: bool,
@@ -113,7 +122,7 @@ pub struct ExecutorServices {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", try_from = "ExecutorSnapshotBody")]
 pub struct ExecutorSnapshot {
     pub id: ExecutorId,
     pub label: String,
@@ -390,9 +399,162 @@ impl TryFrom<ExecutorConnectionUpdateBody> for ExecutorConnectionUpdate {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ExecutorConnection {
+    #[serde(deserialize_with = "connection_url_text")]
     pub connection_url: String,
     pub no_tls: bool,
     pub allow_unverified_tls: bool,
+}
+
+fn connection_url_text<'de, D: Deserializer<'de>>(deserializer: D) -> Result<String, D::Error> {
+    ConnectionUrl::deserialize(deserializer).map(|url| url.0)
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(try_from = "CreatedExecutorBody")]
+pub struct CreatedExecutor {
+    pub id: ExecutorId,
+    #[serde(flatten)]
+    pub connection: ExecutorConnection,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct CreatedExecutorBody {
+    id: ExecutorId,
+    connection_url: ConnectionUrl,
+    no_tls: bool,
+    allow_unverified_tls: bool,
+}
+
+impl TryFrom<CreatedExecutorBody> for CreatedExecutor {
+    type Error = InvalidExecutorReply;
+
+    fn try_from(body: CreatedExecutorBody) -> Result<Self, InvalidExecutorReply> {
+        if !is_remote_executor_id_text(&body.id) {
+            return Err(InvalidExecutorReply(INVALID_CREATED_EXECUTOR_ID));
+        }
+        Ok(Self {
+            id: body.id,
+            connection: ExecutorConnection {
+                connection_url: body.connection_url.0,
+                no_tls: body.no_tls,
+                allow_unverified_tls: body.allow_unverified_tls,
+            },
+        })
+    }
+}
+
+const INVALID_EXECUTOR_ID: &str = "id must be local or a remote executor ID";
+const INVALID_CREATED_EXECUTOR_ID: &str = "a created executor must have a remote executor ID";
+const INVALID_INSTANCE_ID: &str =
+    "instanceId must be null or non-empty text of at most 128 UTF-16 code units";
+const INVALID_LOCAL_SNAPSHOT: &str =
+    "the Local executor must be enabled and of kind local, with no direction or bulk status";
+const INVALID_REMOTE_SNAPSHOT: &str =
+    "a remote executor must be of kind remote, with a direction and a bulk status";
+const DUPLICATE_EXECUTOR_ID: &str = "an executor ID appears more than once";
+
+#[derive(Debug, PartialEq, Eq, thiserror::Error)]
+#[error("{0}")]
+pub struct InvalidExecutorReply(&'static str);
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct ExecutorSnapshotBody {
+    id: ExecutorId,
+    label: String,
+    kind: ExecutorKind,
+    enabled: bool,
+    allow_controller_cli: bool,
+    allow_executor_management: bool,
+    #[serde(deserialize_with = "Deserialize::deserialize")]
+    direction: Option<ExecutorDirection>,
+    availability: ExecutorSnapshotAvailability,
+    #[serde(deserialize_with = "Deserialize::deserialize")]
+    bulk: Option<ExecutorBulkStatus>,
+    #[serde(deserialize_with = "Deserialize::deserialize")]
+    instance_id: Option<String>,
+    #[serde(deserialize_with = "Deserialize::deserialize")]
+    project_base_path: Option<String>,
+    #[serde(deserialize_with = "Deserialize::deserialize")]
+    last_error: Option<ExecutorError>,
+    executor_services: ExecutorServices,
+}
+
+impl ExecutorSnapshotBody {
+    fn refusal(&self) -> Option<&'static str> {
+        if !is_executor_id_text(&self.id) {
+            return Some(INVALID_EXECUTOR_ID);
+        }
+        if !is_label_text(&self.label) {
+            return Some(INVALID_LABEL);
+        }
+        if !self.instance_id.as_deref().is_none_or(is_instance_id_text) {
+            return Some(INVALID_INSTANCE_ID);
+        }
+        if self.id == LOCAL_EXECUTOR_ID {
+            let local = self.kind == ExecutorKind::Local
+                && self.enabled
+                && self.direction.is_none()
+                && self.bulk.is_none();
+            return (!local).then_some(INVALID_LOCAL_SNAPSHOT);
+        }
+        let remote =
+            self.kind == ExecutorKind::Remote && self.direction.is_some() && self.bulk.is_some();
+        (!remote).then_some(INVALID_REMOTE_SNAPSHOT)
+    }
+}
+
+impl TryFrom<ExecutorSnapshotBody> for ExecutorSnapshot {
+    type Error = InvalidExecutorReply;
+
+    fn try_from(body: ExecutorSnapshotBody) -> Result<Self, InvalidExecutorReply> {
+        if let Some(refusal) = body.refusal() {
+            return Err(InvalidExecutorReply(refusal));
+        }
+        Ok(Self {
+            id: body.id,
+            label: body.label,
+            kind: body.kind,
+            enabled: body.enabled,
+            allow_controller_cli: body.allow_controller_cli,
+            allow_executor_management: body.allow_executor_management,
+            direction: body.direction,
+            availability: body.availability,
+            bulk: body.bulk,
+            instance_id: body.instance_id,
+            project_base_path: body.project_base_path,
+            last_error: body.last_error,
+            executor_services: body.executor_services,
+        })
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(try_from = "Vec<ExecutorSnapshot>")]
+pub struct ExecutorSnapshots(Vec<ExecutorSnapshot>);
+
+impl ExecutorSnapshots {
+    pub fn into_vec(self) -> Vec<ExecutorSnapshot> {
+        self.0
+    }
+}
+
+impl TryFrom<Vec<ExecutorSnapshot>> for ExecutorSnapshots {
+    type Error = InvalidExecutorReply;
+
+    fn try_from(executors: Vec<ExecutorSnapshot>) -> Result<Self, InvalidExecutorReply> {
+        let unique = {
+            let mut ids = HashSet::with_capacity(executors.len());
+            executors
+                .iter()
+                .all(|executor| ids.insert(executor.id.as_str()))
+        };
+        if !unique {
+            return Err(InvalidExecutorReply(DUPLICATE_EXECUTOR_ID));
+        }
+        Ok(Self(executors))
+    }
 }
 
 fn has_only_keys(value: &Map<String, Value>, allowed: &[&str]) -> bool {
@@ -415,6 +577,10 @@ fn is_connection_url_text(text: &str) -> bool {
     !text.is_empty() && utf16::len(text) <= 4096
 }
 
+fn is_instance_id_text(text: &str) -> bool {
+    !text.is_empty() && utf16::len(text) <= 128
+}
+
 fn absent_or_boolean(value: Option<&Value>) -> bool {
     matches!(value, None | Some(Value::Bool(_)))
 }
@@ -425,20 +591,6 @@ fn optional_boolean(object: &Map<String, Value>, key: &str) -> Option<bool> {
 
 fn optional_text(object: &Map<String, Value>, key: &str) -> Option<String> {
     object.get(key).and_then(Value::as_str).map(str::to_owned)
-}
-
-fn parse_executor_error(value: &Value) -> Option<Option<ExecutorError>> {
-    if value.is_null() {
-        return Some(None);
-    }
-    let object = value.as_object()?;
-    if !has_only_keys(object, &["code", "message"]) {
-        return None;
-    }
-    Some(Some(ExecutorError {
-        code: object.get("code")?.as_str()?.to_owned(),
-        message: object.get("message")?.as_str()?.to_owned(),
-    }))
 }
 
 pub fn parse_create_executor_request(value: &Value) -> Option<CreateExecutorRequest> {
@@ -573,176 +725,10 @@ fn parse_executor_connection_update(value: &Value) -> Option<ExecutorConnectionU
     })
 }
 
-pub fn parse_executor_snapshot(value: &Value) -> Option<ExecutorSnapshot> {
-    let object = value.as_object()?;
-    if !has_only_keys(
-        object,
-        &[
-            "id",
-            "label",
-            "kind",
-            "enabled",
-            "direction",
-            "availability",
-            "bulk",
-            "instanceId",
-            "projectBasePath",
-            "lastError",
-            "executorServices",
-            "allowControllerCli",
-            "allowExecutorManagement",
-        ],
-    ) {
-        return None;
-    }
-    let allow_executor_management = object.get("allowExecutorManagement")?.as_bool()?;
-    let allow_controller_cli = object.get("allowControllerCli")?.as_bool()?;
-    if !is_executor_id(object.get("id")?) {
-        return None;
-    }
-    let id = object
-        .get("id")?
-        .as_str()
-        .expect("an executor ID is a string")
-        .to_owned();
-    let label = object
-        .get("label")
-        .and_then(Value::as_str)
-        .filter(|label| is_label_text(label))?;
-    let enabled = object.get("enabled")?.as_bool()?;
-    let availability = match object.get("availability")?.as_str()? {
-        "ready" => ExecutorSnapshotAvailability::Ready,
-        "reconnecting" => ExecutorSnapshotAvailability::Reconnecting,
-        "offline" => ExecutorSnapshotAvailability::Offline,
-        _ => return None,
-    };
-    let instance_id = match object.get("instanceId")? {
-        Value::Null => None,
-        Value::String(instance_id) if !instance_id.is_empty() && utf16::len(instance_id) <= 128 => {
-            Some(instance_id.clone())
-        }
-        _ => return None,
-    };
-    let project_base_path = match object.get("projectBasePath")? {
-        Value::Null => None,
-        Value::String(path) => Some(path.clone()),
-        _ => return None,
-    };
-    let kind = if id == LOCAL_EXECUTOR_ID {
-        if object.get("kind")?.as_str()? != "local"
-            || !object.get("direction")?.is_null()
-            || !enabled
-        {
-            return None;
-        }
-        ExecutorKind::Local
-    } else {
-        if object.get("kind")?.as_str()? != "remote" {
-            return None;
-        }
-        ExecutorKind::Remote
-    };
-    let direction = match object.get("direction")? {
-        Value::Null if kind == ExecutorKind::Local => None,
-        Value::String(direction) if kind == ExecutorKind::Remote => {
-            Some(match direction.as_str() {
-                "executor-connects" => ExecutorDirection::ExecutorConnects,
-                "controller-connects" => ExecutorDirection::ControllerConnects,
-                _ => return None,
-            })
-        }
-        _ => return None,
-    };
-    let services = object.get("executorServices")?.as_object()?;
-    if !has_only_keys(
-        services,
-        &[
-            "files",
-            "git",
-            "gh",
-            "terminals",
-            "directoryCreation",
-            "browser",
-        ],
-    ) {
-        return None;
-    }
-    let executor_services = ExecutorServices {
-        files: services.get("files")?.as_bool()?,
-        git: services.get("git")?.as_bool()?,
-        gh: services.get("gh")?.as_bool()?,
-        terminals: services.get("terminals")?.as_bool()?,
-        directory_creation: services.get("directoryCreation")?.as_bool()?,
-        browser: services.get("browser")?.as_bool()?,
-    };
-    let last_error = parse_executor_error(object.get("lastError")?)?;
-    let bulk = match (kind, object.get("bulk")?) {
-        (ExecutorKind::Local, Value::Null) => None,
-        (ExecutorKind::Remote, bulk) => {
-            let bulk = bulk.as_object()?;
-            if !has_only_keys(bulk, &["availability", "lastError"]) {
-                return None;
-            }
-            let availability = match bulk.get("availability")?.as_str()? {
-                "connecting" => ExecutorBulkAvailability::Connecting,
-                "ready" => ExecutorBulkAvailability::Ready,
-                "reconnecting" => ExecutorBulkAvailability::Reconnecting,
-                "offline" => ExecutorBulkAvailability::Offline,
-                _ => return None,
-            };
-            Some(ExecutorBulkStatus {
-                availability,
-                last_error: parse_executor_error(bulk.get("lastError")?)?,
-            })
-        }
-        _ => return None,
-    };
-    Some(ExecutorSnapshot {
-        id,
-        label: label.to_owned(),
-        kind,
-        enabled,
-        allow_controller_cli,
-        allow_executor_management,
-        direction,
-        availability,
-        bulk,
-        instance_id,
-        project_base_path,
-        last_error,
-        executor_services,
-    })
-}
-
 pub fn parse_executors(value: &Value) -> Option<Vec<ExecutorSnapshot>> {
-    let candidates = value.as_array()?;
-    let mut executors: Vec<ExecutorSnapshot> = Vec::with_capacity(candidates.len());
-    let mut ids: Vec<String> = Vec::with_capacity(candidates.len());
-    for candidate in candidates {
-        let executor = parse_executor_snapshot(candidate)?;
-        if ids.contains(&executor.id) {
-            return None;
-        }
-        ids.push(executor.id.clone());
-        executors.push(executor);
-    }
-    Some(executors)
-}
-
-pub fn parse_executor_connection(value: &Value) -> Option<ExecutorConnection> {
-    let object = value.as_object()?;
-    if !object.get("connectionUrl").is_some_and(is_connection_url) {
-        return None;
-    }
-    Some(ExecutorConnection {
-        connection_url: object
-            .get("connectionUrl")?
-            .as_str()
-            .expect("a connection URL is a string")
-            .to_owned(),
-        no_tls: object.get("noTls")?.as_bool()?,
-        allow_unverified_tls: object.get("allowUnverifiedTls")?.as_bool()?,
-    })
+    strict_json::decode::<ExecutorSnapshots>(value)
+        .ok()
+        .map(ExecutorSnapshots::into_vec)
 }
 
 #[cfg(test)]

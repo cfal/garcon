@@ -9,7 +9,7 @@ export interface CanonicalFileIdentity {
 
 export interface FileIdentityResponse {
   success: true;
-  identity: CanonicalFileIdentity;
+  identity: CanonicalFileIdentity & { type: FileTreeEntryType };
 }
 
 export type FileRevision = string;
@@ -100,6 +100,10 @@ export interface FileTreeResponse {
 
 function isNonEmptyString(value: unknown): value is string {
   return typeof value === 'string' && value.length > 0;
+}
+
+function isFileTreeEntryType(value: unknown): value is FileTreeEntryType {
+  return value === 'file' || value === 'directory';
 }
 
 export function isFileRevision(value: unknown): value is FileRevision {
@@ -251,7 +255,7 @@ function parseFileTreeEntry(value: unknown): FileTreeEntry | null {
     !isNonEmptyString(value.name) ||
     !isNonEmptyString(value.path) ||
     !isNonEmptyString(value.relativePath) ||
-    (value.type !== 'file' && value.type !== 'directory') ||
+    !isFileTreeEntryType(value.type) ||
     typeof value.size !== 'number' ||
     !Number.isFinite(value.size) ||
     value.size < 0 ||
@@ -322,10 +326,10 @@ export function parseFileIdentityResponse(
   const executorId = parseExecutorId(fields.executorId);
   if (
     !executorId ||
-    typeof fields.canonicalFileRootPath !== 'string' ||
-    !fields.canonicalFileRootPath ||
+    !isNonEmptyString(fields.canonicalFileRootPath) ||
     typeof fields.normalizedRelativePath !== 'string' ||
-    !fields.normalizedRelativePath
+    !isFileTreeEntryType(fields.type) ||
+    (fields.type === 'file' && !fields.normalizedRelativePath)
   )
     return null;
   return {
@@ -334,6 +338,7 @@ export function parseFileIdentityResponse(
       executorId,
       canonicalFileRootPath: fields.canonicalFileRootPath,
       normalizedRelativePath: fields.normalizedRelativePath,
+      type: fields.type,
     },
   };
 }

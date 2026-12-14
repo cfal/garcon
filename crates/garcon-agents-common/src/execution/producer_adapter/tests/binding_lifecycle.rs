@@ -27,7 +27,7 @@ async fn aborts_the_active_operation_before_retiring_its_binding() {
         fixture.adapter.abort(handle, None).await,
         AgentIntegrationErrorCode::STALE_RESOURCE,
     );
-    assert!(fixture.logger.0.borrow().is_empty());
+    assert!(fixture.logger.warnings().is_empty());
 }
 
 #[tokio::test]
@@ -187,7 +187,7 @@ async fn keeps_a_delayed_callback_on_its_own_sink_after_a_replacement_takes_over
         wire(&events[0].event)["rows"][0]["message"]["content"],
         "current output"
     );
-    let warnings = fixture.logger.0.borrow();
+    let warnings = fixture.logger.warnings();
     assert_eq!(warnings.len(), 1);
     assert_eq!(
         warnings[0].0,

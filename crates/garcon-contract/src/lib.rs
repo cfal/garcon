@@ -121,6 +121,7 @@ pub mod slash_commands;
 pub mod snippet_template;
 pub mod snippets;
 pub mod start_selection;
+pub mod strict_json;
 pub mod tags;
 pub mod template_tokens;
 pub mod terminal;

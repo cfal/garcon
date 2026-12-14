@@ -70,7 +70,14 @@ pub fn ticket_line<'a>(
     field: &str,
     max_code_points: f64,
 ) -> Result<&'a str, TicketValidationError> {
-    let raw = ticket_string(value, field)?;
+    validate_line(ticket_string(value, field)?, field, max_code_points)
+}
+
+fn validate_line<'a>(
+    raw: &'a str,
+    field: &str,
+    max_code_points: f64,
+) -> Result<&'a str, TicketValidationError> {
     if raw
         .chars()
         .any(|c| matches!(c, '\0'..='\u{1f}' | '\u{7f}'..='\u{9f}' | '\u{2028}' | '\u{2029}'))
@@ -92,7 +99,11 @@ pub fn ticket_title(value: &Value) -> Result<&str, TicketValidationError> {
 }
 
 pub fn ticket_project(value: &Value) -> Result<&str, TicketValidationError> {
-    let project = ticket_line(value, "project", TICKET_LIMITS.project_bytes as f64)?;
+    validate_project(ticket_string(value, "project")?)
+}
+
+pub(crate) fn validate_project(raw: &str) -> Result<&str, TicketValidationError> {
+    let project = validate_line(raw, "project", TICKET_LIMITS.project_bytes as f64)?;
     if ticket_bytes(project) > TICKET_LIMITS.project_bytes {
         return ticket_invalid("project exceeds 4096 bytes.");
     }
@@ -139,7 +150,7 @@ pub fn ticket_integer(
     )
 }
 
-fn validate_integer(
+pub(crate) fn validate_integer(
     value: Option<f64>,
     field: &str,
     minimum: f64,
@@ -159,8 +170,14 @@ fn validate_integer(
 }
 
 pub fn ticket_uuid<'a>(value: &'a Value, field: &str) -> Result<&'a str, TicketValidationError> {
+    validate_uuid(value.as_str(), field)
+}
+
+pub(crate) fn validate_uuid<'a>(
+    value: Option<&'a str>,
+    field: &str,
+) -> Result<&'a str, TicketValidationError> {
     value
-        .as_str()
         .filter(|value| is_canonical_uuid(value))
         .ok_or_else(|| TicketValidationError::new(format!("{field} must be a canonical UUIDv4.")))
 }

@@ -549,6 +549,7 @@
 				: undefined}
 			onRename={() => chatActions.requestRename(chat)}
 			onDetails={() => chatActions.requestDetails(chat)}
+			onFreshSession={conversationPanelActions?.freshSessionAction?.(chat.id)}
 			onReload={() => chatActions.reload(chat)}
 			onShare={() => chatActions.requestShare(chat)}
 			onConfigurePreambles={panel?.transcript.transcriptViewId

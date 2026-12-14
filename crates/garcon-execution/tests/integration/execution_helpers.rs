@@ -1,10 +1,7 @@
 use std::{cell::RefCell, error::Error, path::Path, rc::Rc};
 
 use async_trait::async_trait;
-use garcon_base::{
-    domain_error::DomainError,
-    errors::{ErrorInput, error_metadata},
-};
+use garcon_base::errors::{ErrorInput, error_metadata};
 use garcon_cases::{CaseError, replay, unknown};
 use garcon_contract::{
     agents::AgentExecutionPolicy,
@@ -43,7 +40,9 @@ use garcon_execution::{
         UserInputAdmissionOptions, execution_error_input,
     },
 };
-use garcon_interface::errors::executor_disconnect::ExecutorSessionLostError;
+use garcon_interface::{
+    domain_error::DomainError, errors::executor_disconnect::ExecutorSessionLostError,
+};
 use garcon_interface::{
     errors::{
         AgentCallError, AgentDeliveryOutcome, AgentIntegrationError, AgentIntegrationErrorCode,
@@ -720,6 +719,122 @@ async fn projects_aggregate_retention_pressure_distinctly() {
         project_unavailable_output("retention-pressure").await,
         json!({"availability":"unavailable","reason":"retention-pressure"})
     );
+}
+
+#[tokio::test]
+async fn every_projected_turn_receipt_reads_back_through_the_receipt_reader() {
+    use garcon_contract::{agent_turn_receipt::AgentTurnReceipt, strict_json};
+    use garcon_execution::{
+        agent_turn_receipt_projector::AgentTurnReceiptProjection,
+        command_ledger::{
+            CommandTerminalStatus as Status, CommandTurnResult, InterruptionReason,
+            UnavailableTurnResultReason as Reason,
+        },
+    };
+    let result = |result| vec![Change::Detail(Detail::TurnResult(Some(result)))];
+    let unavailable = |reason| result(CommandTurnResult::Unavailable { reason });
+    let failure = |error: &str, code: &str| {
+        vec![
+            Change::Detail(Detail::Error(Some(error.into()))),
+            Change::Detail(Detail::ErrorCode(Some(code.into()))),
+        ]
+    };
+    let turns = [
+        (None, vec![], None, "pending"),
+        (
+            Some(Status::Finished),
+            result(CommandTurnResult::Available {
+                text: "final".into(),
+                bytes: 5,
+            }),
+            None,
+            "completed",
+        ),
+        (Some(Status::Finished), vec![], None, "completed"),
+        (
+            Some(Status::Finished),
+            unavailable(Reason::TooLarge),
+            None,
+            "completed",
+        ),
+        (
+            Some(Status::Finished),
+            unavailable(Reason::RetentionPressure),
+            None,
+            "completed",
+        ),
+        (
+            Some(Status::Failed),
+            failure("compaction failed", "CARRYOVER_COMPACTION_FAILED"),
+            None,
+            "failed",
+        ),
+        (
+            Some(Status::Failed),
+            failure("", "NOT_A_REGISTERED_CODE"),
+            None,
+            "failed",
+        ),
+        (Some(Status::Failed), vec![], None, "failed"),
+        (
+            None,
+            vec![],
+            Some(InterruptionReason::UserStop),
+            "interrupted",
+        ),
+        (
+            None,
+            vec![],
+            Some(InterruptionReason::ChatDeleted),
+            "interrupted",
+        ),
+    ];
+    for (status, patch, interruption, state) in turns {
+        let ledger = CommandLedger::new(
+            CommandLedgerOptions::default(),
+            Rc::new(ManualClock::new(0)),
+        )
+        .unwrap();
+        let LedgerAcceptResult::Accepted { record } = ledger
+            .accept(&LedgerAcceptInput {
+                command_type: "agent-run".into(),
+                chat_id: CHAT.into(),
+                client_request_id: REQUEST.into(),
+                payload: Opaque::from_value(json!({})),
+                turn_id: Some(TURN.into()),
+                entry_id: None,
+            })
+            .await
+            .unwrap()
+        else {
+            panic!("new ledger did not accept the turn")
+        };
+        let settled = status.is_some() || interruption.is_some();
+        if let Some(status) = status {
+            ledger
+                .settle_terminal(&record.key, status, patch)
+                .await
+                .unwrap();
+        }
+        if settled {
+            ledger
+                .mark_public_terminal(CHAT, TURN, interruption)
+                .await
+                .unwrap();
+        }
+        let AgentTurnReceiptProjection::Found { receipt } =
+            project_agent_turn_receipt(&ledger.get_record(&record.key).await.unwrap())
+        else {
+            panic!("the {state} turn has no receipt")
+        };
+        let wire = serialized(&receipt);
+        assert_eq!(wire["state"], state, "{wire}");
+        assert_eq!(
+            strict_json::decode::<AgentTurnReceipt>(&wire).unwrap(),
+            receipt,
+            "{wire}"
+        );
+    }
 }
 
 #[tokio::test]

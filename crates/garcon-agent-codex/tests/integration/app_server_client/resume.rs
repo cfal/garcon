@@ -4,6 +4,7 @@ use garcon_contract::provider_proxy::ProviderProxyPolicy;
 
 use garcon_agent_codex::runtime_types::{CodexProviderConfig, CodexResumeRequest};
 use garcon_contract::chat_types::CompactionTrigger;
+use indexmap::IndexMap;
 use tokio::{
     io::{AsyncBufReadExt, AsyncWriteExt, BufReader},
     process::Command,

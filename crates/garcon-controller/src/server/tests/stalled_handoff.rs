@@ -40,9 +40,9 @@ use serde_json::json;
 use tokio::{sync::Notify, task::LocalSet};
 
 use super::{
-    Controller, ControllerResources, SHUTDOWN_TIMEOUT, TEST_SHUTDOWN_TIMEOUT, bind_listener, config,
+    Controller, ControllerResources, SHUTDOWN_TIMEOUT, TEST_SHUTDOWN_TIMEOUT, TestLocal,
+    bind_listener, config,
 };
-use crate::server::rollback_fixture::DisposeProbe;
 
 struct StalledReopen {
     entered: Notify,
@@ -231,7 +231,7 @@ async fn tlv5_handoff_05_recovers_a_peer_while_the_first_chat_is_parked_reopenin
             let root = tempfile::tempdir().unwrap();
             let controller = Controller::start_with_test_local(
                 config(root.path()),
-                Rc::new(DisposeProbe::default()),
+                Rc::new(TestLocal::without_agents(None)),
             )
             .await
             .unwrap();
@@ -286,7 +286,7 @@ async fn shutdown_disposes_local_when_producer_recovery_stalls() {
                 let root = tempfile::tempdir().unwrap();
                 let config = config(root.path());
                 let lock = Path::new(&config.workspace_dir).join(WORKSPACE_LOCK_NAME);
-                let local = Rc::new(DisposeProbe::default());
+                let local = Rc::new(TestLocal::without_agents(None));
                 let background_expired = Rc::new(Cell::new(None));
                 let logger = ScopedLogger::with_sink(
                     "server",
@@ -373,12 +373,12 @@ async fn shutdown_disposes_local_when_producer_recovery_stalls() {
                     "stalled handoff shutdown (startup={startup}): result={result:?} at {:?}, background_expired={background_expired:?}, chats_closed={chats_closed:?}, listener_stopped={listener_stopped:?}, closed={:?}, local_disposals={}, lease_present={}",
                     started.elapsed(),
                     closed.borrow(),
-                    local.0.get(),
+                    local.disposal_count(),
                     lock.exists(),
                 );
                 let error = result.expect("producer recovery prevented shutdown").unwrap_err();
                 assert_eq!(error.to_string(), BACKGROUND_TIMEOUT);
-                assert_eq!(local.0.get(), 1);
+                assert_eq!(local.disposal_count(), 1);
                 assert!(!lock.exists());
             }
         })

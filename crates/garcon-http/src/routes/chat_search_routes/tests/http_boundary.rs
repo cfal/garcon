@@ -1,7 +1,7 @@
 use garcon_contract::{
     chat_filter_query::parse_chat_search,
     chat_order_sort::{ChatOrderSortKey, compare_chat_order_newest_first},
-    chat_search::{ChatSearchResult, parse_transcript_search_status_response},
+    chat_search::ChatSearchResult,
 };
 use http::Request;
 use tokio::{sync::Notify, time::timeout};
@@ -10,7 +10,7 @@ use url::Url;
 use crate::{
     http_route::invoke_raw_route,
     http_route_types::{HttpRouteContext, RouteBody},
-    listener::RequestBody,
+    listener::{RequestBody, panic_child},
 };
 
 use super::*;
@@ -52,13 +52,28 @@ impl Wire {
         value: Value,
         signal: CancellationToken,
     ) -> (StatusCode, Value) {
+        let (status, _, body) = self.exchange(method, path, value, signal).await;
+        let body = match body {
+            Some(body) => garcon_js::json::from_slice(&body).unwrap(),
+            None => Value::Null,
+        };
+        (status, body)
+    }
+
+    async fn exchange(
+        &self,
+        method: Method,
+        path: &str,
+        value: Value,
+        signal: CancellationToken,
+    ) -> (StatusCode, http::HeaderMap, Option<Vec<u8>>) {
         let url = Url::parse(&format!("http://localhost{path}")).unwrap();
         let request = Request::builder()
             .method(&method)
             .uri(url.as_str())
             .header(http::header::CONTENT_TYPE, "application/json")
-            .body(RequestBody::buffered(
-                serde_json::to_vec(&value).unwrap().into(),
+            .body(RequestBody::new(
+                http_body_util::Full::new(serde_json::to_vec(&value).unwrap().into()),
                 signal,
             ))
             .unwrap();
@@ -71,11 +86,10 @@ impl Wire {
         .await
         .unwrap();
         let body = match reply.body() {
-            RouteBody::Buffered(Some(body)) => garcon_js::json::from_slice(body).unwrap(),
-            RouteBody::Buffered(None) => Value::Null,
+            RouteBody::Buffered(body) => body.as_ref().map(|body| body.to_vec()),
             _ => panic!("expected buffered reply"),
         };
-        (reply.status(), body)
+        (reply.status(), reply.headers().clone(), body)
     }
 
     async fn search(&self, value: Value) -> (StatusCode, Value) {
@@ -537,6 +551,96 @@ async fn resolves_a_view_qualified_ledger_row() {
     assert_eq!(*index.calls.borrow(), [json!({"id":A,"view":"live-view"})]);
 }
 
+const MISSING_SEARCH_CHAT: &str = "1000000000009999";
+
+struct NavigateRefusal {
+    index: bool,
+    chat: &'static str,
+    view: &'static str,
+    status: StatusCode,
+    reply: &'static str,
+}
+
+fn navigate_refusal_cases() -> [NavigateRefusal; 3] {
+    let stale = r#"{"success":false,"error":"The search result no longer matches the chat","errorCode":"SEARCH_RESULT_STALE","retryable":false}"#;
+    [
+        NavigateRefusal {
+            index: true,
+            chat: MISSING_SEARCH_CHAT,
+            view: "live-view",
+            status: StatusCode::NOT_FOUND,
+            reply: r#"{"success":false,"error":"Session not found","errorCode":"SESSION_NOT_FOUND","retryable":false}"#,
+        },
+        NavigateRefusal {
+            index: true,
+            chat: A,
+            view: "stale-view",
+            status: StatusCode::CONFLICT,
+            reply: stale,
+        },
+        NavigateRefusal {
+            index: false,
+            chat: A,
+            view: "live-view",
+            status: StatusCode::CONFLICT,
+            reply: stale,
+        },
+    ]
+}
+
+async fn navigate_refusals() -> Vec<(StatusCode, http::HeaderMap, Option<Vec<u8>>)> {
+    let mut replies = Vec::new();
+    for case in navigate_refusal_cases() {
+        let index: Option<Rc<dyn ChatSearchDep>> =
+            case.index.then(|| ready() as Rc<dyn ChatSearchDep>);
+        let wire = Wire::new(index, None).await;
+        replies.push(
+            wire.exchange(
+                Method::POST,
+                NAVIGATE,
+                json!({"chatId":case.chat,"transcriptViewId":case.view,"ordinal":3}),
+                CancellationToken::new(),
+            )
+            .await,
+        );
+    }
+    replies
+}
+
+#[tokio::test]
+async fn navigate_refusals_keep_their_reply_bytes_status_and_headers() {
+    let replies = navigate_refusals().await;
+    let cases = navigate_refusal_cases();
+    assert_eq!(replies.len(), cases.len());
+    for ((status, headers, body), case) in replies.into_iter().zip(cases) {
+        let body = String::from_utf8(body.unwrap()).unwrap();
+        assert_eq!(status, case.status, "{body}");
+        assert_eq!(headers.len(), 1, "{headers:?}");
+        assert_eq!(
+            headers[http::header::CONTENT_TYPE],
+            "application/json;charset=utf-8"
+        );
+        assert_eq!(body, case.reply);
+    }
+}
+
+#[test]
+fn navigate_refusals_are_never_reported_as_unhandled() {
+    if let Some(stderr) = panic_child::stderr_of(
+        "routes::chat_search_routes::tests::http_boundary::navigate_refusals_are_never_reported_as_unhandled",
+    ) {
+        assert_eq!(
+            stderr.matches("Unhandled route error").count(),
+            0,
+            "{stderr}"
+        );
+        return;
+    }
+    panic_child::run_local(async {
+        navigate_refusals().await;
+    });
+}
+
 #[tokio::test]
 async fn returns_exact_status_and_query_statistics() {
     let index = Rc::new(Probe::default());
@@ -572,7 +676,8 @@ async fn returns_the_stable_disabled_snapshot_when_search_is_not_configured() {
         "queryStats":{"served":0,"timedOut":0,"rejectedBusy":0,"p50Ms":0,"p95Ms":0,"maxMs":0,
             "admissionP50Ms":0,"admissionP95Ms":0,"admissionMaxMs":0,"totalP50Ms":0,"totalP95Ms":0,"totalMaxMs":0}})
     );
-    parse_transcript_search_status_response(&body).unwrap();
+    let decoded: TranscriptSearchStatusResponse = serde_json::from_value(body).unwrap();
+    assert_eq!(decoded.status.phase, TranscriptSearchPhase::Disabled);
 }
 
 #[tokio::test]

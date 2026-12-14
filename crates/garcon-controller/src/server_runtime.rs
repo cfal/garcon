@@ -43,8 +43,8 @@ pub(crate) fn log_server_ready(logger: &impl Logger, listener: ServerListener<'_
 mod tests {
     use super::*;
     use garcon_cases::{CaseError, replay, text};
+    use garcon_test_doubles::{LogLevel, RecordingLogger};
     use serde_json::{Value, json};
-    use std::cell::RefCell;
 
     #[test]
     fn server_runtime_cases_match() {
@@ -97,21 +97,9 @@ mod tests {
 
     #[test]
     fn reports_readiness_and_warns_only_for_unauthenticated_non_localhost_listeners() {
-        #[derive(Default)]
-        struct Log(RefCell<Vec<(bool, String)>>);
-        impl Logger for Log {
-            fn debug(&self, _: &str) {}
-            fn info(&self, message: &str) {
-                self.0.borrow_mut().push((false, message.to_owned()));
-            }
-            fn warn(&self, message: &str) {
-                self.0.borrow_mut().push((true, message.to_owned()));
-            }
-            fn error(&self, _: &str) {}
-        }
         for address in ["127.0.0.1", "localhost", "0.0.0.0", "::"] {
             for auth_disabled in [false, true] {
-                let logger = Log::default();
+                let logger = RecordingLogger::default();
                 log_server_ready(
                     &logger,
                     ServerListener {
@@ -121,18 +109,25 @@ mod tests {
                         base_path: Some("/fixture"),
                     },
                 );
-                let messages = logger.0.into_inner();
+                let messages = logger
+                    .calls()
+                    .into_iter()
+                    .map(|(level, message, _)| (level, message))
+                    .collect::<Vec<_>>();
                 assert_eq!(
                     messages[0],
                     (
-                        false,
+                        LogLevel::Info,
                         format!("Started at {}/fixture", listening_server_url(address, 4321))
                     )
                 );
                 let auth = if auth_disabled { "DISABLED" } else { "ENABLED" };
-                assert_eq!(messages[1], (false, format!("Authentication: {auth}")));
+                assert_eq!(
+                    messages[1],
+                    (LogLevel::Info, format!("Authentication: {auth}"))
+                );
                 if auth_disabled && !matches!(address, "127.0.0.1" | "localhost") {
-                    assert_eq!(&messages[2..], &[(true, "WARNING: authentication is disabled while bound to a non-localhost address.".to_owned())]);
+                    assert_eq!(&messages[2..], &[(LogLevel::Warn, "WARNING: authentication is disabled while bound to a non-localhost address.".to_owned())]);
                 } else {
                     assert_eq!(messages.len(), 2);
                 }

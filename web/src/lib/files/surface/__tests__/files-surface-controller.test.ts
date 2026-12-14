@@ -195,6 +195,59 @@ describe('FilesSurfaceController executor browsing', () => {
 		return executors;
 	}
 
+	it('opens a remote directory directly on activation and keeps the chat project available', async () => {
+		const controller = createController(executorStore());
+		const path = '/worker/actual/folder';
+		vi.mocked(getTree).mockResolvedValue({ ...response(path), fileRootPath: '/worker' });
+		controller.openDirectory({
+			executorId: remoteExecutor.id,
+			canonicalFileRootPath: '/worker/actual',
+			normalizedRelativePath: 'folder',
+		});
+		expect(getTree).not.toHaveBeenCalled();
+		controller.setPresentationVisible(true);
+		await vi.waitFor(() => expect(controller.tree.currentDirectoryPath).toBe(path));
+		expect(getTree).toHaveBeenCalledExactlyOnceWith(
+			{ executorId: remoteExecutor.id, directoryPath: path },
+			expect.anything(),
+		);
+		expect(controller.browsingExecutor).toBe(true);
+		controller.goToChatProject();
+		expect(controller.tree.executorId).toBe('local');
+		expect(controller.browsingExecutor).toBe(false);
+	});
+
+	it('navigates to the root and cancels a pending file reveal on the same executor', async () => {
+		const controller = createController();
+		vi.mocked(getTree).mockResolvedValue(response('/'));
+		controller.revealFile('/workspace', 'old.ts');
+		controller.openDirectory({
+			executorId: 'local', canonicalFileRootPath: '/', normalizedRelativePath: '',
+		});
+		controller.setPresentationVisible(true);
+		await vi.waitFor(() => expect(controller.tree.readyResponse).not.toBeNull());
+		flushSync();
+		expect(getTree).toHaveBeenCalledExactlyOnceWith(
+			{ executorId: 'local', directoryPath: '/' },
+			expect.anything(),
+		);
+		expect(controller.browsingExecutor).toBe(false);
+	});
+
+	it('keeps a failed directory link on its executor without falling back to the base', async () => {
+		const controller = createController(executorStore());
+		vi.mocked(getTree).mockRejectedValue(new ApiError(404, 'Missing', 'FILE_TREE_DIRECTORY_NOT_FOUND'));
+		controller.openDirectory({
+			executorId: remoteExecutor.id, canonicalFileRootPath: '/worker', normalizedRelativePath: 'gone',
+		});
+		controller.setPresentationVisible(true);
+		await vi.waitFor(() => expect(controller.tree.navigation.kind).toBe('error'));
+		expect(getTree).toHaveBeenCalledExactlyOnceWith(
+			{ executorId: remoteExecutor.id, directoryPath: '/worker/gone' },
+			expect.anything(),
+		);
+	});
+
 	it.each([false, true])(
 		'refreshes root metadata and fences pending loads without an offline edge (browsing: %s)',
 		async (browsing) => {

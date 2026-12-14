@@ -1,6 +1,5 @@
-use std::rc::Rc;
+use std::{error::Error, rc::Rc};
 
-use garcon_base::http_error::json_error;
 use garcon_chats::{
     chat_message_reader::{CaptureResendRead, TranscriptAnchorPageReader},
     chat_processing_activity::ChatProcessingActivity,
@@ -8,18 +7,21 @@ use garcon_chats::{
 };
 use garcon_contract::{
     chat_view::{ChatHistoryState, ResendCandidate},
-    transcript_anchor_page::{TranscriptAnchorDirection, parse_transcript_anchor_request},
+    error_codes::ErrorCode,
+    transcript_anchor_page::{TranscriptAnchorDirection, TranscriptAnchorRequest},
 };
 use garcon_ledger::{errors::LedgerError, view_reader::TranscriptAnchorRead};
 use http::{Method, StatusCode};
 use serde::Serialize;
+use tokio_util::sync::CancellationToken;
 
 use crate::{
     compose_routes::RouteMap,
     http_route::response,
     http_route_types::{Route, RouteResult},
-    json_route::read_json_body,
+    json_route::read_json_request,
     listener::HttpRequest,
+    route_error::RouteError,
 };
 
 use super::{
@@ -52,30 +54,17 @@ pub fn create_combined_message_routes(deps: &Rc<CombinedMessageRoutes>) -> Route
 
 async fn combined_messages(deps: &CombinedMessageRoutes, request: HttpRequest) -> RouteResult {
     let signal = request.body().cancellation().clone();
-    let body = read_json_body(request).await?;
-    let input = match parse_transcript_anchor_request(&body) {
-        Ok(input) => input,
-        Err(error) => {
-            return Ok(json_error(
-                error.to_string(),
-                StatusCode::BAD_REQUEST,
-                Some("VALIDATION_FAILED"),
-                Some(false),
-                None,
-            )
-            .map(Some));
-        }
-    };
+    let input: TranscriptAnchorRequest =
+        read_json_request(request, ErrorCode::VALIDATION_FAILED.as_str()).await?;
     let chat_id = &input.chat_id;
     let missing = || {
-        Ok(json_error(
-            "Session not found",
+        RouteError::envelope(
             StatusCode::NOT_FOUND,
-            Some("SESSION_NOT_FOUND"),
-            None,
-            None,
+            ErrorCode::SESSION_NOT_FOUND.as_str(),
+            "Session not found",
+            false,
         )
-        .map(Some))
+        .into_response()
     };
     if !deps.registry.has_chat(chat_id) {
         return missing();
@@ -129,23 +118,26 @@ async fn combined_messages(deps: &CombinedMessageRoutes, request: HttpRequest) -
         Err(error) => error,
     };
     if signal.is_cancelled() {
-        return transcript_history_error(error.as_ref(), chat_id, &signal);
+        return transcript_history_error(error, chat_id, &signal);
     }
     if !deps.registry.has_chat(chat_id) {
         return missing();
     }
+    route_failure(error, chat_id, &signal)
+}
+
+fn route_failure(error: Box<dyn Error>, chat_id: &str, signal: &CancellationToken) -> RouteResult {
     if matches!(
         error.downcast_ref::<LedgerError>(),
         Some(LedgerError::BulkOperationAbandoned { .. })
     ) {
-        return Ok(json_error(
-            "Transcript read interrupted; retry.",
+        return RouteError::envelope(
             StatusCode::SERVICE_UNAVAILABLE,
-            Some("TRANSCRIPT_READ_INTERRUPTED"),
-            Some(true),
-            None,
+            ErrorCode::TRANSCRIPT_READ_INTERRUPTED.as_str(),
+            "Transcript read interrupted; retry.",
+            true,
         )
-        .map(Some));
+        .into_response();
     }
-    transcript_history_error(error.as_ref(), chat_id, &signal)
+    transcript_history_error(error, chat_id, signal)
 }

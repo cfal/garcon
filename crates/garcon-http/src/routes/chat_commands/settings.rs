@@ -1,6 +1,5 @@
 use std::{error::Error, rc::Rc};
 
-use garcon_base::{domain_error::DomainError, http_error::json_error};
 use garcon_chats::store::ChatRegistry;
 use garcon_contract::{
     agent_integration::AgentSettingsEnvelope,
@@ -16,7 +15,10 @@ use garcon_execution::{
     session_settings_service::AgentSessionSettingsService,
     session_types::AgentSessionSettingsPatch,
 };
-use garcon_interface::errors::{AgentIntegrationError, AgentIntegrationErrorCode};
+use garcon_interface::{
+    domain_error::DomainError,
+    errors::{AgentIntegrationError, AgentIntegrationErrorCode},
+};
 use garcon_js::{OptionalNullable, json::Opaque, trim};
 use garcon_remote_client::executor_manager::ExecutorManager;
 use garcon_stores::api_providers::endpoint_resolver::ModelSelectionError;
@@ -29,6 +31,7 @@ use crate::{
     compose_routes::RouteMap,
     http_route_types::{HttpRouteContext, Route, RouteResult},
     json_route::{json_response, read_json_body, read_json_request},
+    route_error::RouteError,
 };
 
 use super::command_error;
@@ -64,7 +67,7 @@ pub fn create_chat_settings_routes(
                     .await;
                 match result {
                     Ok(reply) => Ok(reply),
-                    Err(error) => settings_error(error.as_ref()),
+                    Err(error) => settings_error(error),
                 }
             }
         })
@@ -88,7 +91,7 @@ pub fn create_chat_settings_routes(
             .await;
             match result {
                 Ok(reply) => Ok(json_response(StatusCode::OK, &reply)?),
-                Err(error) => command_error(error.as_ref()),
+                Err(error) => command_error(error),
             }
         }
     })
@@ -127,14 +130,13 @@ async fn update(
         Patch::Model => Some(required_string(body, "model")?),
     };
     let Some(original) = registry.get_chat(chat_id) else {
-        return Ok(json_error(
-            "Session not found",
+        return RouteError::envelope(
             StatusCode::NOT_FOUND,
-            Some(ErrorCode::SESSION_NOT_FOUND.as_str()),
-            None,
-            None,
+            ErrorCode::SESSION_NOT_FOUND.as_str(),
+            "Session not found",
+            false,
         )
-        .map(Some));
+        .into_response();
     };
     if let Some(model) = model {
         let provider = optional_string(body, "apiProviderId");
@@ -196,14 +198,13 @@ async fn update(
                 .collect(),
         ),
         Some(_) => {
-            return Ok(json_error(
-                "agentSettingsPatch must be an object",
+            return RouteError::envelope(
                 StatusCode::BAD_REQUEST,
-                Some(ErrorCode::VALIDATION_FAILED.as_str()),
-                None,
-                None,
+                ErrorCode::VALIDATION_FAILED.as_str(),
+                "agentSettingsPatch must be an object",
+                false,
             )
-            .map(Some));
+            .into_response();
         }
     };
     let patch = AgentSessionSettingsPatch {
@@ -269,28 +270,26 @@ fn optional_string(body: &Value, field: &str) -> OptionalNullable<String> {
         .unwrap_or(OptionalNullable::ABSENT)
 }
 
-fn settings_error(error: &(dyn Error + 'static)) -> RouteResult {
+pub(super) fn settings_error(error: Box<dyn Error>) -> RouteResult {
     if error.is::<ModelSelectionError>() {
-        return Ok(json_error(
-            error.to_string(),
+        return RouteError::envelope(
             StatusCode::UNPROCESSABLE_ENTITY,
-            Some("MODEL_SELECTION_ERROR"),
-            None,
-            None,
+            "MODEL_SELECTION_ERROR",
+            error.to_string(),
+            false,
         )
-        .map(Some));
+        .into_response();
     }
     if let Some(error) = error.downcast_ref::<AgentIntegrationError>()
         && error.code == AgentIntegrationErrorCode::INVALID_SETTINGS
     {
-        return Ok(json_error(
-            &error.message,
+        return RouteError::envelope(
             StatusCode::UNPROCESSABLE_ENTITY,
-            Some(error.code.as_str()),
-            Some(error.retryable),
-            None,
+            error.code.as_str(),
+            error.message.clone(),
+            error.retryable,
         )
-        .map(Some));
+        .into_response();
     }
     command_error(error)
 }

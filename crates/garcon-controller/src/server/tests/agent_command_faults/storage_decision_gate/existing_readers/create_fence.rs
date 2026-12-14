@@ -1,4 +1,4 @@
-use garcon_base::{domain_error::DomainError, interactive_deadline::interactive_deadline_at};
+use garcon_base::interactive_deadline::interactive_deadline_at;
 use garcon_chats::agent_start_controller::{
     AcceptedAgentStart, AgentStartCommands, AgentStartFailure, AgentStartRequest,
     AgentStartSnapshot,
@@ -11,6 +11,7 @@ use garcon_contract::{
 use garcon_execution::{
     command_ledger::command_ledger_key, start_commands::DelegatedStartCommands,
 };
+use garcon_interface::domain_error::DomainError;
 use tokio_util::task::TaskTracker;
 
 use super::{
@@ -163,8 +164,10 @@ async fn exercise_create_gate(create: Create) {
     let controller = start_managed_test_controller(root.path(), &provider).await;
     assert!(controller.chats().ownership.has_pending(TARGET));
     let store = &controller.chats().execution.start_commands.transcript_store;
-    assert!(matches!(store.capture_chat_key(TARGET), Err(error)
-        if matches!(error.downcast_ref(), Some(LedgerAdmissionError::UnknownChat))));
+    assert!(matches!(
+        store.capture_chat_key(TARGET),
+        Err(LedgerKeyError::Admission(LedgerAdmissionError::UnknownChat))
+    ));
     if matches!(create, Create::Snapshot) {
         let Err(failure) = submit_snapshot(&controller, root.path(), &source_view).await else {
             panic!("Snapshot start accepted a target with pending deletion");

@@ -6,18 +6,9 @@ use std::rc::Rc;
 use garcon_agent_shell::catalog::{SHELL_FAMILIES, ShellCatalog, discover_shells, require_shell};
 use garcon_interface::{
     errors::AgentIntegrationError,
-    host::AgentEnvironmentReader,
-    resources::ExecutorResult,
     services::{AgentCatalog, AgentCatalogRequest},
 };
-
-struct SearchPath(String);
-
-impl AgentEnvironmentReader for SearchPath {
-    fn get(&self, _: &str) -> ExecutorResult<Option<String>> {
-        Ok(Some(self.0.clone()))
-    }
-}
+use garcon_test_doubles::TestEnvironment;
 
 #[tokio::test]
 async fn discovers_only_supported_shell_families() {
@@ -25,7 +16,7 @@ async fn discovers_only_supported_shell_families() {
     for family in ["sh", "bash", "zsh", "fish", "pwsh"] {
         symlink(std::env::current_exe().unwrap(), root.path().join(family)).unwrap();
     }
-    let environment = SearchPath(root.path().to_str().unwrap().to_owned());
+    let environment = TestEnvironment::new([("PATH", root.path().to_str().unwrap())]);
     assert_eq!(
         discover_shells(&environment)
             .unwrap()
@@ -46,32 +37,25 @@ async fn discovers_only_supported_shell_families() {
 
 #[tokio::test]
 async fn treats_empty_catalog_shell_preferences_as_explicit() {
-    struct Environment(String, Option<&'static str>, Option<&'static str>);
-
-    impl AgentEnvironmentReader for Environment {
-        fn get(&self, key: &str) -> ExecutorResult<Option<String>> {
-            Ok(match key {
-                "PATH" => Some(self.0.as_str()),
-                "GARCON_TERMINAL_SHELL" => self.1,
-                "SHELL" => self.2,
-                _ => None,
-            }
-            .map(str::to_owned))
-        }
-    }
-
     let root = tempfile::tempdir().unwrap();
     for family in ["sh", "bash"] {
         symlink(std::env::current_exe().unwrap(), root.path().join(family)).unwrap();
     }
     let path = root.path().to_str().unwrap();
-    for (preferred, shell, expected) in [
-        (None, None, "bash"),
-        (None, Some(""), "sh"),
-        (Some(""), Some("/bin/bash"), "sh"),
+    for (variables, expected) in [
+        (vec![("PATH", path)], "bash"),
+        (vec![("PATH", path), ("SHELL", "")], "sh"),
+        (
+            vec![
+                ("PATH", path),
+                ("GARCON_TERMINAL_SHELL", ""),
+                ("SHELL", "/bin/bash"),
+            ],
+            "sh",
+        ),
     ] {
         let catalog = ShellCatalog {
-            environment: Rc::new(Environment(path.into(), preferred, shell)),
+            environment: Rc::new(TestEnvironment::new(variables)),
         };
         let catalog = catalog
             .snapshot(AgentCatalogRequest {

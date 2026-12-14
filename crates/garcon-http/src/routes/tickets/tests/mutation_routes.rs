@@ -1,15 +1,15 @@
 use std::{future::poll_fn, task::Poll};
 
-use garcon_base::{domain_error::DomainError, ticket_error::ticket_error_policy};
 use garcon_contract::{
     error_codes::ERROR_CODES,
     ticket_commands::{parse_markup_ticket_mutation_payload, parse_ticket_mutation_payload},
     ticket_responses::parse_ticket_page,
     tickets::{TICKET_LIMITS, TicketErrorCode, TicketSource},
 };
+use garcon_interface::{domain_error::DomainError, ticket_error::ticket_error_policy};
 use garcon_stores::tickets::contracts::markup_ticket_context;
 
-use crate::json_route::unknown_error_response;
+use crate::route_error::RouteError;
 
 use super::*;
 
@@ -144,7 +144,10 @@ async fn saturated_ticket_routes_recheck_delegated_authority_and_wake_on_seal() 
                 let request = Request::builder()
                     .method(method.clone())
                     .uri(url.as_str())
-                    .body(RequestBody::buffered(body, CancellationToken::new()))
+                    .body(RequestBody::new(
+                        http_body_util::Full::new(body),
+                        CancellationToken::new(),
+                    ))
                     .unwrap();
                 invoke_raw_route(&routes[path][&method], request, url, context)
             };
@@ -392,11 +395,10 @@ async fn returns_conflict_snapshots_and_typed_policies_without_raw_storage_error
                     .map(|code| (error, code))
             }) {
                 let policy = ticket_error_policy(code);
-                let error: Box<dyn std::error::Error> =
-                    ticket_error(registered, "Synthetic domain error").into();
+                let failure = || ticket_error(registered, "Synthetic domain error");
                 for reply in [
-                    ticket_error_response(error.as_ref()),
-                    unknown_error_response(error.as_ref()),
+                    ticket_error_response(failure().into()),
+                    RouteError::reported(Box::new(failure())).into_response(),
                 ] {
                     let reply = reply.unwrap();
                     assert_eq!(reply.status().as_u16(), policy.status, "{registered}");
@@ -407,7 +409,7 @@ async fn returns_conflict_snapshots_and_typed_policies_without_raw_storage_error
                 }
             }
             let error = std::io::Error::other("PRIVATE DATABASE PATH");
-            let reply = ticket_error_response(&error).unwrap();
+            let reply = ticket_error_response(Box::new(error)).unwrap();
             assert_eq!(reply.status(), StatusCode::INTERNAL_SERVER_ERROR);
             let bytes = reply.body().as_ref().expect("error JSON");
             assert!(!str::from_utf8(bytes).unwrap().contains("PRIVATE"));

@@ -2,7 +2,6 @@ use std::error::Error;
 use std::path::Path;
 
 use garcon_base::{
-    domain_error::{DomainError, TranscriptHistoryUnavailableError},
     errors::{
         NamedError, SharedDiagnosticError, abort_error, error_metadata, share_error, timeout_error,
     },
@@ -14,7 +13,6 @@ use garcon_base::{
     keyed_lock::LockAborted,
     path_boundary::{ProjectBoundaryError, ProjectPathError},
     stored_json::{MalformedStoredJsonError, parse_stored_json},
-    ticket_error::TicketDomainError,
     workspace_lease::{
         AcquireWorkspaceLeaseError, LockHeldError, WorkspaceInUseError, WorkspaceLeaseCompromised,
         WorkspaceLeaseOptions, acquire_workspace_lease,
@@ -31,7 +29,11 @@ use garcon_contract::{
     ticket_validation::TicketValidationError,
     tickets::TicketErrorCode,
 };
-use garcon_interface::errors::executor_disconnect::ExecutorSessionLostError;
+use garcon_interface::{
+    domain_error::{DomainError, TranscriptHistoryUnavailableError},
+    errors::executor_disconnect::ExecutorSessionLostError,
+    ticket_error::TicketDomainError,
+};
 use garcon_interface::{
     errors::{
         AgentCallError, AgentDeliveryOutcome, AgentIntegrationError, AgentIntegrationErrorCode,

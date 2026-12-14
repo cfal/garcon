@@ -3,6 +3,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { parseChatListResponse } from '../../../contract/chat-list.js';
 import { effectiveExecutorId } from '../../../contract/executors.js';
 import type { PreamblesSnapshot } from '../../../contract/preambles.js';
 import type { RemoteSettingsSnapshot } from '../../../contract/settings.js';
@@ -23,7 +24,7 @@ import {
 import { codexAssistantMessage } from '../../support/fake-codex-model.js';
 import { LIVE_TURN_TIMEOUT_MS } from '../../support/live-agent.js';
 import { liveCodexStartRequest } from '../../support/live-codex.js';
-import { waitForPersistedNativeSession } from '../../support/persisted-chat.js';
+import { restartWithSeededChats, waitForPersistedNativeSession } from '../../support/persisted-chat.js';
 import { startScriptedCodexTestEnvironment } from '../../support/scripted-codex.js';
 import { startAndObserveStartupPreferences } from '../../support/startup-preferences-barrier.js';
 
@@ -663,6 +664,41 @@ describe('garcon-cli', () => {
     }, { namedWorkspace: WORKSPACE });
   });
 
+  test('set-tags replaces loaded non-canonical tags', async () => {
+    await withCliFixture('garcon-cli-stored-tags', async (fixture) => {
+      const agent = fixture.directAgents.openAi;
+      const cases = [
+        { chatId: fixture.newChatId(), stored: ['ready', 'ready'], tags: ['ready'] },
+        { chatId: fixture.newChatId(), stored: ['zeta', 'alpha'], tags: ['alpha', 'zeta'] },
+        { chatId: fixture.newChatId(), stored: ['Review'], tags: ['review'] },
+      ];
+      await restartWithSeededChats(fixture, Object.fromEntries(cases.map(({ chatId, stored }) => [
+        chatId,
+        { agentId: agent.agentId, model: agent.provider.model, tags: stored },
+      ])));
+      const outcomes: unknown[] = [];
+      for (const { chatId, tags } of cases) {
+        const result = await runCli(controlArguments(fixture, [
+          'set-tags', chatId, ...tags.flatMap((tag) => ['--tag', tag]), '--json',
+        ]));
+        outcomes.push({
+          chatId,
+          exitCode: result.exitCode,
+          stderr: result.stderr,
+          reply: result.exitCode === 0 ? JSON.parse(result.stdout) : result.stdout,
+        });
+      }
+      expect(outcomes).toEqual(cases.map(({ chatId, tags }) => ({
+        chatId,
+        exitCode: 0,
+        stderr: '',
+        reply: expect.objectContaining({ chatId, tags, changed: false }),
+      })));
+      const registry = JSON.parse(await fs.readFile(path.join(fixture.dirs.workspace, 'chats.json'), 'utf8'));
+      for (const { chatId, tags } of cases) expect(registry.sessions[chatId].tags).toEqual(tags);
+    }, { namedWorkspace: WORKSPACE });
+  });
+
   test('suppresses preambles explicitly and does not inherit a parent automation tag or selection', async () => {
     await withCliFixture('garcon-cli-preamble-controls', async (fixture) => {
       const initialCatalog = await fixture.client.get<PreamblesSnapshot>('/api/v1/preambles');
@@ -1178,6 +1214,59 @@ describe('garcon-cli', () => {
       expect(wrongAgent.stderr).toContain('No chat matches the native session ID');
     }, { namedWorkspace: WORKSPACE });
   }, 20_000);
+
+  for (const field of ['apiProviderId', 'modelEndpointId'] as const) {
+    test(`status treats a stored blank ${field} as absent`, async () => {
+      await withCliFixture(`garcon-cli-status-blank-${field}`, async (fixture) => {
+        const agent = fixture.directAgents.openAi;
+        const chatId = fixture.newChatId();
+        await restartWithSeededChats(fixture, {
+          [chatId]: { agentId: agent.agentId, model: agent.provider.model, [field]: '' },
+        });
+        const status = await runCli(controlArguments(fixture, ['status', chatId, '--messages', '0']));
+        expect(status.exitCode).toBe(0);
+        expect(status.stderr).toBe('');
+        expect(status.stdout).toContain(`model: ${agent.provider.model}`);
+        expect(status.stdout).not.toMatch(/^(provider|endpoint):/m);
+        const list = parseChatListResponse(await fixture.client.listChats());
+        const snapshot = await fixture.client.getChatSnapshot(chatId, 0);
+        const native = { id: chatId, apiProviderId: null, modelEndpointId: null };
+        expect(list.sessions.find(chat => chat.id === chatId)).toMatchObject(native);
+        expect(snapshot.chat).toMatchObject(native);
+      });
+    }, 30_000);
+  }
+
+  test('status rejects empty identity fields projected from stored chats', async () => {
+    await withCliFixture('garcon-cli-status-empty-fields', async (fixture) => {
+      const agent = fixture.directAgents.openAi;
+      const fields = ['agentId', 'projectPath'] as const;
+      const cases = fields.map(field => ({ field, chatId: fixture.newChatId() }));
+      const valid = fixture.newChatId();
+      const entry = { agentId: agent.agentId, model: agent.provider.model };
+      await restartWithSeededChats(fixture, {
+        [valid]: entry,
+        ...Object.fromEntries(cases.map(({ field, chatId }) => [chatId, { ...entry, [field]: '' }])),
+      });
+      const status = (chatId: string) => runCli(controlArguments(fixture, [
+        'status', chatId, '--messages', '0',
+      ]));
+      expect((await status(valid)).exitCode).toBe(0);
+      for (const { field, chatId } of cases) {
+        const snapshot = await fixture.client.get<{ chat: Record<string, unknown> }>(
+          `/api/v1/chats/snapshot?chatId=${chatId}&limit=0`,
+        );
+        expect(snapshot.chat.id).toBe(chatId);
+        expect(snapshot.chat[field]).toBe('');
+        expect({ field, ...await status(chatId) }).toEqual({
+          field,
+          exitCode: 3,
+          stdout: '',
+          stderr: 'chat status: server returned an invalid chat snapshot\n',
+        });
+      }
+    });
+  }, 30_000);
 
   test('reports missing chats and inspects chats whose project path disappeared', async () => {
     await withCliFixture('garcon-cli-status-paths', async (fixture) => {

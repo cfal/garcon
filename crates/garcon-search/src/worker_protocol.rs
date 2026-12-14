@@ -19,9 +19,9 @@ use crate::{
     },
 };
 
-pub const MAX_ROWS_PER_FRAME: usize = 250;
+pub(crate) const MAX_ROWS_PER_FRAME: usize = 250;
 pub const MAX_FRAME_BYTES: usize = 8 * 1024 * 1024;
-pub const MAX_ALLOWLIST_PER_FRAME: usize = 2_000;
+pub(crate) const MAX_ALLOWLIST_PER_FRAME: usize = 2_000;
 
 #[cfg(test)]
 mod tests;

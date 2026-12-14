@@ -1,4 +1,5 @@
 #![cfg(unix)]
+use garcon_test_doubles::SilentLogger;
 
 use garcon_cases::fixtures::write_executable;
 use std::{collections::BTreeMap, env, fs, io, path::Path, rc::Rc, time::Duration};
@@ -15,23 +16,13 @@ use garcon_agents_common::cli_update::bounded_command::{
     BoundedCommandOptions, run_bounded_command,
 };
 use garcon_base::errors::{ErrorInput, error_metadata, has_node_error_code};
-use garcon_interface::{host::AgentLogger, resources::ExecutorResult};
-use garcon_js::json::Opaque;
+use garcon_interface::resources::ExecutorResult;
 use indexmap::IndexMap;
 use serde_json::{Value, json};
 use tokio::{process::Command, task::LocalSet};
 
 const MISSING_NAME: &str = "garcon-shared-missing-5a0c3e";
 const CHILD_PATH_FIXTURE: &str = "GARCON_SHARED_LAUNCH_CHILD_PATH_FIXTURE";
-
-struct SilentLogger;
-
-impl AgentLogger for SilentLogger {
-    fn debug(&self, _message: &str, _fields: Option<&IndexMap<String, Opaque>>) {}
-    fn info(&self, _message: &str, _fields: Option<&IndexMap<String, Opaque>>) {}
-    fn warn(&self, _message: &str, _fields: Option<&IndexMap<String, Opaque>>) {}
-    fn error(&self, _message: &str, _fields: Option<&IndexMap<String, Opaque>>) {}
-}
 
 fn failure<T>(result: ExecutorResult<T>) -> Value {
     json!({ "failure": result.err().map(|error| {

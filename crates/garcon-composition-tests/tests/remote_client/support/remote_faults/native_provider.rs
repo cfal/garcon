@@ -13,13 +13,11 @@ use garcon_agents_common::execution::{
 };
 use garcon_interface::{
     execution::AgentRunningSession,
-    host::AgentLogger,
     integration::AgentIntegration,
     producer::{AgentEstablishedSession, AgentProducedRow},
     resources::{AgentResourceScope, ExecutorResult},
 };
-use garcon_js::json::Opaque;
-use indexmap::IndexMap;
+use garcon_test_doubles::SilentLogger;
 use serde_json::json;
 use tokio::sync::oneshot;
 
@@ -47,14 +45,6 @@ pub(crate) struct ResumePause {
     pub observed_cancellation: oneshot::Sender<bool>,
 }
 
-struct Silent;
-impl AgentLogger for Silent {
-    fn debug(&self, _: &str, _: Option<&IndexMap<String, Opaque>>) {}
-    fn info(&self, _: &str, _: Option<&IndexMap<String, Opaque>>) {}
-    fn warn(&self, _: &str, _: Option<&IndexMap<String, Opaque>>) {}
-    fn error(&self, _: &str, _: Option<&IndexMap<String, Opaque>>) {}
-}
-
 impl NativeProvider {
     pub(crate) fn install(
         scope: AgentResourceScope,
@@ -63,7 +53,7 @@ impl NativeProvider {
         let provider = Rc::new(Self::default());
         let adapter = create_agent_producer_adapter(
             provider.clone(),
-            Rc::new(Silent),
+            Rc::new(SilentLogger),
             scope,
             Rc::new(|| uuid::Uuid::new_v4().to_string()),
         );

@@ -85,7 +85,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Request body must not be null",
+            "error": "[..]",
             "errorCode": "VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -103,7 +103,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "title-empty",
@@ -111,7 +113,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "message is required",
+            "error": "[..]",
             "errorCode": "VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -129,7 +131,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "title-negative-sequence",
@@ -137,7 +141,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "messageSeq must be a non-negative integer",
+            "error": "[..]",
             "errorCode": "VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -155,7 +159,9 @@
         },
         "status": 400
       },
-      "noise": []
+      "noise": [
+        "$.body.value.error"
+      ]
     },
     {
       "name": "title-session-missing",

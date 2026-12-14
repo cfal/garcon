@@ -1,5 +1,5 @@
 use garcon_agent_amp::{
-    amp_stream_input::build_amp_user_input,
+    stream_input::build_amp_user_input,
     tool_use_converter::{convert_amp_tool_use, is_amp_housekeeping_tool_use},
 };
 use garcon_cases::{CaseError, markers, replay, round_tripped, text};

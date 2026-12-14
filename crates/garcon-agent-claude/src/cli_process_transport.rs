@@ -241,10 +241,12 @@ pub(crate) async fn spawn_claude_subprocess_with_stdin(
             .envs(&options.environment)
             .stdin(stdin())
             .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .kill_on_drop(true);
+            .stderr(Stdio::piped());
+        #[cfg(unix)]
+        command.kill_on_drop(true);
         garcon_agents_common::execution::provider_proxy::apply_proxy(command, &options.proxy);
-    });
+    })
+    .await;
     let mut child = match spawned {
         Ok(child) => child,
         Err(error) => return Err(spawn_failure_in_async(&options.executable, path, error).await),

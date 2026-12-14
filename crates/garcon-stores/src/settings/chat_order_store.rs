@@ -511,8 +511,6 @@ fn move_to_top(ids: &mut Vec<String>, chat_id: &str) {
 }
 
 #[cfg(test)]
-#[path = "chat_order_state_tests.rs"]
 mod chat_order_state_tests;
 #[cfg(test)]
-#[path = "registry_reconciliation_tests.rs"]
 mod registry_reconciliation_tests;

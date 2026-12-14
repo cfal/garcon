@@ -32,6 +32,10 @@ impl NativePathDiscoveryRefreshLimiter {
         self.accept_at(agent_session_id, performance_now_ms())
     }
 
+    pub(super) fn recently_refreshed(&self, agent_session_id: &str) -> bool {
+        self.sessions.contains_key(agent_session_id)
+    }
+
     fn accept_at(&mut self, agent_session_id: &str, now: f64) -> bool {
         self.sessions.retain(|_, refreshed_at| {
             let elapsed = now - *refreshed_at;

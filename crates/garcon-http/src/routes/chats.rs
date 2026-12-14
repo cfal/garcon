@@ -1,12 +1,12 @@
-use std::{collections::HashMap, error::Error, rc::Rc};
+use std::{collections::HashMap, rc::Rc};
 
-use garcon_base::domain_error::DomainError;
 use garcon_chats::{
     chat_list_projector::{ChatListProjector, ChatListSettings, ProjectedChatListEntry},
     last_selected_chat_state::InMemoryLastSelectedChatState,
     store::ChatRegistry,
 };
 use garcon_contract::{chat_list::ChatOrderGroup, error_codes::ErrorCode};
+use garcon_interface::domain_error::DomainError;
 use garcon_js::{collation::Collation, trim};
 use http::{Method, StatusCode};
 use serde::Serialize;
@@ -15,7 +15,8 @@ use serde_json::Value;
 use crate::{
     compose_routes::RouteMap,
     http_route_types::{Route, RouteResult},
-    json_route::{json_response, read_json_body, unknown_error_response},
+    json_route::{json_response, read_json_body},
+    route_error::RouteError,
 };
 
 pub struct ChatListRoutes {
@@ -27,9 +28,12 @@ pub struct ChatListRoutes {
 
 pub fn create_chat_list_routes(deps: &Rc<ChatListRoutes>) -> RouteMap<Route> {
     let list_deps = deps.clone();
-    let list = Route::new(Default::default(), move |_, _, _| {
+    let list = Route::shared(Default::default(), move |_, _| {
         let deps = list_deps.clone();
-        async move { deps.list().or_else(|error| chat_error(error.as_ref())) }
+        async move {
+            deps.list()
+                .or_else(|error| RouteError::reported(error).into_response())
+        }
     });
     let selected_deps = deps.clone();
     let select = Route::new(Default::default(), move |request, _, _| {
@@ -37,7 +41,7 @@ pub fn create_chat_list_routes(deps: &Rc<ChatListRoutes>) -> RouteMap<Route> {
         async move {
             let body = read_json_body(request).await?;
             deps.set_last_selected(&body)
-                .or_else(|error| chat_error(error.as_ref()))
+                .or_else(|error| RouteError::reported(error).into_response())
         }
     })
     .workspace_mutation();
@@ -150,15 +154,14 @@ impl ChatListRoutes {
     }
 }
 
-fn chat_error(error: &(dyn Error + 'static)) -> RouteResult {
-    unknown_error_response(error)
-}
-
 #[cfg(test)]
 mod tests {
     mod archive;
+    mod failures;
     mod read;
     mod reorder;
+
+    use std::error::Error;
 
     use super::*;
     use garcon_chats::{
@@ -190,6 +193,30 @@ mod tests {
 
         fn archived_chat_ids(&self) -> Vec<String> {
             vec![]
+        }
+
+        fn chat_name(&self, _: &ChatId) -> Option<String> {
+            None
+        }
+    }
+
+    struct Groups {
+        pinned: Vec<String>,
+        normal: Vec<String>,
+        archived: Vec<String>,
+    }
+
+    impl ChatListSettings for Groups {
+        fn pinned_chat_ids(&self) -> Vec<String> {
+            self.pinned.clone()
+        }
+
+        fn normal_chat_ids(&self) -> Vec<String> {
+            self.normal.clone()
+        }
+
+        fn archived_chat_ids(&self) -> Vec<String> {
+            self.archived.clone()
         }
 
         fn chat_name(&self, _: &ChatId) -> Option<String> {
@@ -313,8 +340,8 @@ mod tests {
         let path = "/api/v1/chats";
         let url = url::Url::parse(&format!("http://localhost{path}")).unwrap();
         let request = http::Request::get(url.as_str())
-            .body(RequestBody::buffered(
-                Default::default(),
+            .body(RequestBody::new(
+                http_body_util::Full::new(Default::default()),
                 Default::default(),
             ))
             .unwrap();
@@ -453,6 +480,43 @@ mod tests {
         );
         assert_eq!(body["sessions"][0]["orderGroup"], "pinned");
         assert_eq!(body["sessions"][1]["orderGroup"], "orphan");
+    }
+
+    #[tokio::test]
+    async fn every_order_group_the_route_emits_reads_back_through_the_chat_list_reader() {
+        use garcon_contract::chat_list::parse_chat_list_response;
+        let ids = |ids: &[&str]| ids.iter().map(|id| id.to_string()).collect::<Vec<_>>();
+        let mut read_groups = Vec::new();
+        for (pinned, normal, archived) in [
+            (ids(&[A]), ids(&[B]), ids(&[])),
+            (ids(&[]), ids(&[]), ids(&[C])),
+        ] {
+            let dir = tempfile::tempdir().unwrap();
+            let settings = Rc::new(Groups {
+                pinned,
+                normal,
+                archived,
+            });
+            let reply = request(configure(dir.path(), settings, &[]).await).await;
+            let read = parse_chat_list_response(&reply).unwrap();
+            let sessions = reply["sessions"].as_array().unwrap();
+            assert_eq!(read.sessions.len(), sessions.len());
+            for (entry, wire) in read.sessions.iter().zip(sessions) {
+                assert_eq!(
+                    serde_json::to_value(&entry.order_group).unwrap(),
+                    wire["orderGroup"]
+                );
+                read_groups.push(entry.order_group.clone());
+            }
+        }
+        for group in [
+            ChatOrderGroup::Pinned,
+            ChatOrderGroup::Orphan,
+            ChatOrderGroup::Normal,
+            ChatOrderGroup::Archived,
+        ] {
+            assert!(read_groups.contains(&group), "{group:?}");
+        }
     }
 
     #[tokio::test]

@@ -3,11 +3,9 @@ use std::{error::Error, rc::Rc};
 use garcon_chats::store::ChatRegistry;
 use garcon_contract::chat_command_contracts::{
     PartialChatRelationships, QueueEntrySteerCommandRequest, SteerCommandRequest,
-    SteerDeliveryOutcome,
 };
 use garcon_contract::{chat_id::ChatId, error_codes::ErrorCode};
 use garcon_execution::{
-    control_projection::ClientChatExecutionControlState,
     control_state::to_client_chat_execution_control_state,
     queue_steer_error::QueueEntrySteerError,
     steer_commands::{QueueEntrySteerResponse, QueuedSteerResponse, SteerCommands, SteerResponse},
@@ -21,6 +19,7 @@ use crate::{
     compose_routes::RouteMap,
     http_route_types::{Route, RouteResult},
     json_route::{json_response, read_json_request},
+    route_error::{Envelope, RouteError},
 };
 
 use super::{command_error, relationships};
@@ -33,35 +32,23 @@ struct QueuedSteer {
     relationships: PartialChatRelationships,
 }
 
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-struct QueueSteerError<'a> {
-    success: bool,
-    error: &'a str,
-    error_code: &'static str,
-    retryable: bool,
-    delivery_outcome: SteerDeliveryOutcome,
-    server_instance_id: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    control: Option<ClientChatExecutionControlState>,
-}
-
 pub fn create_chat_steer_routes(
     registry: Rc<ChatRegistry>,
     commands: Rc<SteerCommands>,
     queries: Rc<dyn ChatExecutionQueries>,
 ) -> RouteMap<Route> {
     let inline = commands.clone();
-    let steer = Route::new(Default::default(), move |request, _, _| {
+    let steer = Route::shared(Default::default(), move |mut request, _| {
         let registry = registry.clone();
         let commands = inline.clone();
         async move {
-            let input: SteerCommandRequest =
-                read_json_request(request, ErrorCode::VALIDATION_FAILED.as_str()).await?;
+            let input: SteerCommandRequest = request
+                .read_json_request(ErrorCode::VALIDATION_FAILED.as_str())
+                .await?;
             let chat_id = input.chat_id.clone();
             let response = match commands.submit(input).await {
                 Ok(response) => response,
-                Err(error) => return inline_steer_error(error.as_ref()),
+                Err(error) => return inline_steer_error(error),
             };
             let relationships = relationships(&registry, chat_id.as_str());
             Ok(match response {
@@ -117,28 +104,28 @@ fn queue_entry_steer_route(
             match submit(input).await {
                 Ok(response) => Ok(json_response(StatusCode::ACCEPTED, &response)?),
                 Err(error) => {
-                    let Some(error) = error.downcast_ref::<QueueEntrySteerError>() else {
-                        return command_error(error.as_ref());
+                    let error = match error.downcast::<QueueEntrySteerError>() {
+                        Ok(error) => error,
+                        Err(error) => return command_error(error),
                     };
                     let server_instance_id = match &error.control {
                         Some(control) => control.server_instance_id.clone(),
                         None => instance(chat_id).await?,
                     };
-                    Ok(json_response(
+                    let control = error
+                        .control
+                        .as_deref()
+                        .map(to_client_chat_execution_control_state);
+                    let envelope = Envelope::new(
                         StatusCode::from_u16(error.domain.status)?,
-                        &QueueSteerError {
-                            success: false,
-                            error: &error.domain.message,
-                            error_code: error.domain.code.as_str(),
-                            retryable: error.domain.retryable,
-                            delivery_outcome: error.delivery_outcome,
-                            server_instance_id,
-                            control: error
-                                .control
-                                .as_deref()
-                                .map(to_client_chat_execution_control_state),
-                        },
-                    )?)
+                        error.domain.code.as_str(),
+                        error.domain.message.clone(),
+                        error.domain.retryable,
+                    )
+                    .with_field("deliveryOutcome", Some(&error.delivery_outcome))?
+                    .with_field("serverInstanceId", Some(&server_instance_id))?
+                    .with_field("control", control.as_ref())?;
+                    RouteError::from(envelope).into_response()
                 }
             }
         }
@@ -146,17 +133,21 @@ fn queue_entry_steer_route(
     .workspace_mutation()
 }
 
-fn inline_steer_error(error: &(dyn Error + 'static)) -> RouteResult {
-    match error.downcast_ref::<SteerDeliveryError>() {
-        Some(error) => command_error(&error.domain),
-        None => command_error(error),
+fn inline_steer_error(error: Box<dyn Error>) -> RouteResult {
+    match error.downcast::<SteerDeliveryError>() {
+        Ok(error) => command_error(Box::new(error.domain)),
+        Err(error) => command_error(error),
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use garcon_execution::steering_errors::{
-        STEER_NOT_DELIVERED_MESSAGE, STEER_OUTCOME_UNKNOWN_MESSAGE, SteerDeliveryFailureOutcome,
+    use garcon_contract::chat_command_contracts::SteerDeliveryOutcome;
+    use garcon_execution::{
+        control_projection::ClientChatExecutionControlState,
+        steering_errors::{
+            STEER_NOT_DELIVERED_MESSAGE, STEER_OUTCOME_UNKNOWN_MESSAGE, SteerDeliveryFailureOutcome,
+        },
     };
     use serde_json::{Value, json};
 
@@ -229,13 +220,15 @@ mod tests {
         let url = url::Url::parse("http://local/api/v1/chats/queue/entries/steer").unwrap();
         let request = http::Request::post(url.as_str())
             .header(http::header::CONTENT_TYPE, "application/json")
-            .body(RequestBody::buffered(
-                serde_json::to_vec(&json!({"chatId":CHAT,"entryId":ENTRY,
-                    "transcriptViewId":"view-current","clientRequestId":"request-finalization",
-                    "expectedRevision":3,"expectedReorderRevision":7,
-                }))
-                .unwrap()
-                .into(),
+            .body(RequestBody::new(
+                http_body_util::Full::new(
+                    serde_json::to_vec(&json!({"chatId":CHAT,"entryId":ENTRY,
+                        "transcriptViewId":"view-current","clientRequestId":"request-finalization",
+                        "expectedRevision":3,"expectedReorderRevision":7,
+                    }))
+                    .unwrap()
+                    .into(),
+                ),
                 Default::default(),
             ))
             .unwrap();
@@ -269,6 +262,102 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_queue_entry_steer_failure_renders_the_bytes_of_the_typed_body_it_replaces() {
+        use garcon_contract::chat_command_contracts::CommandErrorCode;
+        use garcon_execution::control_state::empty_stored_chat_execution_control;
+
+        use crate::{
+            http_route::invoke_raw_route,
+            http_route_types::{HttpRouteContext, RouteBody},
+            listener::RequestBody,
+        };
+
+        #[derive(Serialize)]
+        #[serde(rename_all = "camelCase")]
+        struct TypedSteerError {
+            success: bool,
+            error: &'static str,
+            error_code: &'static str,
+            retryable: bool,
+            delivery_outcome: SteerDeliveryOutcome,
+            server_instance_id: String,
+            #[serde(skip_serializing_if = "Option::is_none")]
+            control: Option<ClientChatExecutionControlState>,
+        }
+        const CHAT: &str = "1000000000000001";
+        for control in [
+            None,
+            Some(empty_stored_chat_execution_control("server-instance-test")),
+        ] {
+            let expected_instance = match &control {
+                Some(control) => control.server_instance_id.clone(),
+                None => "server-instance-looked-up".to_owned(),
+            };
+            let typed_control = control.as_ref().map(to_client_chat_execution_control_state);
+            let route = queue_entry_steer_route(
+                async move |_| {
+                    let code =
+                        CommandErrorCode::try_from(ErrorCode::QUEUE_STEER_FINALIZATION_FAILED)
+                            .unwrap();
+                    Err(QueueEntrySteerError::new(
+                        code,
+                        "finalization failed",
+                        500,
+                        SteerDeliveryOutcome::Accepted,
+                        control.as_ref(),
+                        None,
+                    )
+                    .into())
+                },
+                async move |chat| {
+                    assert_eq!(chat.as_str(), CHAT);
+                    Ok("server-instance-looked-up".to_owned())
+                },
+            );
+            let url = url::Url::parse("http://local/api/v1/chats/queue/entries/steer").unwrap();
+            let request = http::Request::post(url.as_str())
+                .header(http::header::CONTENT_TYPE, "application/json")
+                .body(RequestBody::new(http_body_util::Full::new(
+                    serde_json::to_vec(&json!({"chatId":CHAT,"entryId":"entry-head",
+                        "transcriptViewId":"view-current","clientRequestId":"request-finalization",
+                        "expectedRevision":3,"expectedReorderRevision":7,
+                    }))
+                    .unwrap()
+                    .into()),
+                    Default::default(),
+                ))
+                .unwrap();
+            let actual = invoke_raw_route(
+                &route,
+                request,
+                url,
+                HttpRouteContext::new(None, ([127, 0, 0, 1], 0).into()),
+            )
+            .await
+            .unwrap();
+            let typed = json_response(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                &TypedSteerError {
+                    success: false,
+                    error: "finalization failed",
+                    error_code: "QUEUE_STEER_FINALIZATION_FAILED",
+                    retryable: false,
+                    delivery_outcome: SteerDeliveryOutcome::Accepted,
+                    server_instance_id: expected_instance,
+                    control: typed_control,
+                },
+            )
+            .unwrap();
+            assert_eq!(actual.status(), typed.status());
+            assert_eq!(actual.headers(), typed.headers());
+            let RouteBody::Buffered(Some(actual_body)) = actual.body() else {
+                panic!("expected JSON");
+            };
+            assert_eq!(actual_body, typed.body().as_ref().unwrap());
+        }
+    }
+
+    #[tokio::test]
     async fn post_queue_entries_steer_refuses_invalid_bodies_before_submitting() {
         use crate::{
             http_route::invoke_raw_route,
@@ -294,8 +383,8 @@ mod tests {
             let url = url::Url::parse("http://local/api/v1/chats/queue/entries/steer").unwrap();
             let request = http::Request::post(url.as_str())
                 .header(http::header::CONTENT_TYPE, "application/json")
-                .body(RequestBody::buffered(
-                    serde_json::to_vec(&body).unwrap().into(),
+                .body(RequestBody::new(
+                    http_body_util::Full::new(serde_json::to_vec(&body).unwrap().into()),
                     Default::default(),
                 ))
                 .unwrap();
@@ -333,7 +422,7 @@ mod tests {
             ),
         ] {
             let error = SteerDeliveryError::new(std::io::Error::other(cause).into(), outcome);
-            let response = inline_steer_error(&error).unwrap();
+            let response = inline_steer_error(Box::new(error)).unwrap();
             assert_eq!(response.status(), StatusCode::INTERNAL_SERVER_ERROR);
             assert_eq!(
                 garcon_js::json::from_slice::<Value>(response.body().as_ref().unwrap()).unwrap(),

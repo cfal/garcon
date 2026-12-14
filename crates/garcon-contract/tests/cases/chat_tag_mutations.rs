@@ -1,10 +1,9 @@
 use garcon_cases::{CaseError, unknown};
 use garcon_contract::chat_tag_mutations::{
-    normalize_chat_tag_conflict_response, normalize_chat_tags_mutation_response,
-    normalize_command_tag_mutation_outcome, normalize_recover_chat_tags_response,
+    RecoverChatTagsResponse, normalize_command_tag_mutation_outcome,
 };
 
-use crate::helpers::{plain, recorded_cases};
+use crate::helpers::{decode_response, plain, recorded_cases};
 
 #[test]
 fn chat_tag_mutation_cases_match() {
@@ -17,18 +16,14 @@ fn chat_tag_mutation_cases_match() {
         |function, args| {
             let value = unknown(function, args.first())?;
             match function {
-                "normalizeChatTagConflictResponse" => {
-                    Ok(plain(normalize_chat_tag_conflict_response(&value)))
-                }
-                "normalizeChatTagsMutationResponse" => {
-                    Ok(plain(normalize_chat_tags_mutation_response(&value)))
-                }
                 "normalizeCommandTagMutationOutcome" => {
                     Ok(plain(normalize_command_tag_mutation_outcome(&value)))
                 }
-                "normalizeRecoverChatTagsResponse" => {
-                    Ok(plain(normalize_recover_chat_tags_response(&value)))
-                }
+                "normalizeRecoverChatTagsResponse" => Ok(plain(
+                    decode_response::<RecoverChatTagsResponse>(function, &value)
+                        .ok()
+                        .filter(|response| response.success),
+                )),
                 _ => Err(CaseError::unhandled(function)),
             }
         },

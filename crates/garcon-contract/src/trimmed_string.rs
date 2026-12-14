@@ -8,6 +8,15 @@ use serde::{Deserialize, Deserializer, Serialize, de::Error};
 pub struct NonEmptyTrimmedString(String);
 
 impl NonEmptyTrimmedString {
+    pub fn new(text: impl Into<String>) -> Option<Self> {
+        let text = text.into();
+        match trim(&text) {
+            "" => None,
+            trimmed if trimmed.len() == text.len() => Some(Self(text)),
+            trimmed => Some(Self(trimmed.to_owned())),
+        }
+    }
+
     pub fn as_str(&self) -> &str {
         &self.0
     }
@@ -28,11 +37,7 @@ impl Deref for NonEmptyTrimmedString {
 impl<'de> Deserialize<'de> for NonEmptyTrimmedString {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         let text = String::deserialize(deserializer)?;
-        match trim(&text) {
-            "" => Err(D::Error::custom("expected a non-empty string")),
-            trimmed if trimmed.len() == text.len() => Ok(Self(text)),
-            trimmed => Ok(Self(trimmed.to_owned())),
-        }
+        Self::new(text).ok_or_else(|| D::Error::custom("expected a non-empty string"))
     }
 }
 
@@ -41,6 +46,14 @@ mod tests {
     use serde_json::json;
 
     use super::*;
+
+    #[test]
+    fn optional_ids_trim_nonblank_values_and_drop_blank_values() {
+        for text in ["", " \t", "\u{feff}\u{3000}"] {
+            assert_eq!(NonEmptyTrimmedString::new(text), None);
+        }
+        assert_eq!(NonEmptyTrimmedString::new("  id\n").as_deref(), Some("id"));
+    }
 
     #[test]
     fn trims_ecmascript_whitespace_and_refuses_what_remains_empty() {

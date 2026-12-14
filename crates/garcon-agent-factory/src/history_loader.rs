@@ -31,8 +31,8 @@ use tokio::fs;
 use tokio_util::sync::CancellationToken;
 
 use crate::{
-    factory_paths::{get_factory_session_discovery_index_path, get_factory_sessions_root},
-    factory_text::{convert_factory_assistant_text, is_factory_system_reminder_text},
+    paths::{get_factory_session_discovery_index_path, get_factory_sessions_root},
+    text::{convert_factory_assistant_text, is_factory_system_reminder_text},
     tool_use_converter::convert_factory_tool_use,
 };
 

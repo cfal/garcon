@@ -1,6 +1,5 @@
-use garcon_base::domain_error::DomainError;
 use garcon_contract::error_codes::ErrorCode;
-use garcon_interface::resources::ExecutorResult;
+use garcon_interface::{domain_error::DomainError, resources::ExecutorResult};
 
 pub fn descriptor_paths_directory() -> Option<&'static str> {
     const LINUX_DESCRIPTOR_PATHS: &str = "/proc/self/fd";
@@ -75,8 +74,8 @@ pub async fn create_child_directory(_: &str, _: &str, _: &str) -> ExecutorResult
 mod tests {
     use std::os::unix::fs::symlink;
 
-    use garcon_base::domain_error::as_domain_error;
     use garcon_contract::error_codes::ErrorCode;
+    use garcon_interface::domain_error::as_domain_error;
     use tokio::fs;
 
     use super::*;

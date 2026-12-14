@@ -8,7 +8,6 @@ use std::{
 
 use crate::{ticket_records, ticket_service};
 use garcon_base::panic_containment::test_fault;
-use garcon_base::ticket_error::TicketDomainError;
 use garcon_contract::{
     error_codes::ErrorCode,
     garcon_ticket_result::TicketResultData,
@@ -21,6 +20,7 @@ use garcon_contract::{
         TicketWriteResult,
     },
 };
+use garcon_interface::ticket_error::TicketDomainError;
 use garcon_js::clock::ManualClock;
 use garcon_stores::{
     fault_points::{TICKETS_AFTER_OPEN, TICKETS_BEFORE_COMMIT},

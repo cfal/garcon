@@ -6,7 +6,6 @@ use std::{
 
 use async_trait::async_trait;
 use garcon_base::{
-    domain_error::{DomainError, as_domain_error},
     errors::{ErrorInput, abort_error_with_message, share_error},
     http_error::json_error_from_unknown,
 };
@@ -26,6 +25,7 @@ use garcon_execution::{
 use garcon_interface::{
     abort_signal::AbortSignal,
     cli_updates::{AgentCliUpdateStatusRequest, AgentCliUpdates},
+    domain_error::{DomainError, as_domain_error},
     errors::{
         AgentCallError, AgentDeliveryOutcome, AgentIntegrationError, AgentIntegrationErrorCode,
     },

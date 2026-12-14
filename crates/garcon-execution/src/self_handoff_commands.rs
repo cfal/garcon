@@ -1,10 +1,7 @@
 use std::{cell::Cell, future::Future, rc::Rc};
 
 use async_trait::async_trait;
-use garcon_base::{
-    domain_error::DomainError,
-    log::{Logger, create_logger},
-};
+use garcon_base::log::{Logger, create_logger};
 use garcon_chats::{
     agent_ownership_journal::AgentOwnershipJournal,
     metadata_store::MetadataIndex,
@@ -19,6 +16,7 @@ use garcon_contract::{
     error_codes::ErrorCode,
     self_handoff_contracts::SelfHandoffRunCommandRequest,
 };
+use garcon_interface::domain_error::DomainError;
 use garcon_js::{OptionalNullable, json::Opaque};
 use garcon_ledger::store::{TranscriptLedgerStore, TranscriptReadSignal, TranscriptWatermark};
 use garcon_stores::settings::SettingsStore;

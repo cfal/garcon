@@ -6,9 +6,7 @@ use std::{error::Error, rc::Rc};
 
 use bytes::Bytes;
 use garcon_base::{
-    domain_error::{DomainError, as_domain_error},
-    http_body::MalformedJsonError,
-    http_error::{json_error, status_code},
+    http_body::MalformedJsonError, http_error::status_code,
     path_boundary::PROJECT_BOUNDARY_ERROR_CODE,
 };
 use garcon_chats::store::ChatRegistry;
@@ -16,12 +14,13 @@ use garcon_contract::{
     error_codes::ErrorCode,
     executors::effective_executor_id,
     file_contracts::{
-        FILE_REVISION_HEADER, ReadTextResponse, parse_create_directory_request,
-        parse_save_text_request,
+        CreateDirectoryRequest, FILE_REVISION_HEADER, FileIdentityResponse, ReadTextResponse,
+        http_requests::SaveTextHttpRequest,
     },
     project_resolution::ProjectResolution,
 };
 use garcon_interface::{
+    domain_error::{DomainError, as_domain_error},
     execution_runtime::ExecutionProjectInspectRequest,
     files::{
         ExecutionDirectoryCreation, ExecutionDirectoryRequest, ExecutionFileListRequest,
@@ -29,18 +28,20 @@ use garcon_interface::{
     },
     resources::{ExecutorCallOptions, ExecutorResult},
 };
+use garcon_js::json::drop_value;
 use garcon_remote_client::executor_manager::ExecutorManager;
 use http::{HeaderValue, Method, Response, StatusCode, header::CONTENT_TYPE};
-use serde_json::{Value, json};
+use serde::de::DeserializeOwned;
+use serde_json::Value;
 use tokio_util::sync::CancellationToken;
 use url::Url;
 
 use crate::{
     compose_routes::RouteMap,
-    http_route::malformed_json_response,
     http_route_types::{Route, RouteResult},
-    json_route::{json_response, read_json_body, unknown_error_response},
+    json_route::{deserialize_request, json_response, read_json_body},
     listener::HttpRequest,
+    route_error::{RouteError, malformed_json_response},
 };
 
 use super::{
@@ -114,7 +115,7 @@ pub fn create_files_routes(
                         None if signal.is_cancelled() => {
                             Ok(Response::builder().status(499).body(None)?)
                         }
-                        None => unknown_error_response(error.as_ref()),
+                        None => RouteError::reported(error).into_response(),
                     },
                 }
             }
@@ -232,10 +233,7 @@ impl FilesRoutes {
             }
             CreateDirectory => {
                 let parent_path = file_path(url)?;
-                let body = read_json_body(request).await?;
-                reject_body_target(&body, &["executorId", "path", "parentPath"], "Directory")?;
-                let creation = parse_create_directory_request(&body)
-                    .ok_or_else(|| DomainError::new_validation("A directory name is required"))?;
+                let creation = directory_body(read_json_body(request).await?)?;
                 let service = self.service(&target.executor_id).await?;
                 let result = service
                     .create_directory(
@@ -249,17 +247,7 @@ impl FilesRoutes {
                 Ok(json_response(StatusCode::CREATED, &result)?)
             }
             SaveText => {
-                let body = read_json_body(request).await?;
-                reject_body_target(
-                    &body,
-                    &["executorId", "chatId", "projectPath", "filePath"],
-                    "File",
-                )?;
-                let save = parse_save_text_request(&body).ok_or_else(|| {
-                    DomainError::new_validation(
-                        "Content, expectedRevision, and conflictResolution are required",
-                    )
-                })?;
+                let SaveTextHttpRequest(save) = save_body(read_json_body(request).await?)?;
                 if let Some(captured) = &target.chat {
                     let current = self
                         .registry
@@ -343,7 +331,10 @@ async fn project_read(
                 .await?;
             Ok(json_response(
                 StatusCode::OK,
-                &json!({ "success": true, "identity": identity }),
+                &FileIdentityResponse {
+                    success: true,
+                    identity,
+                },
             )?)
         }
         Revision => Ok(json_response(
@@ -387,6 +378,38 @@ fn file_path(url: &Url) -> Result<String, DomainError> {
         .ok_or_else(|| DomainError::new_validation("Invalid file path"))
 }
 
+fn directory_body(body: Value) -> ExecutorResult<CreateDirectoryRequest> {
+    file_body(
+        body,
+        &["executorId", "path", "parentPath"],
+        "Directory",
+        "A directory name is required",
+    )
+}
+
+fn save_body(body: Value) -> ExecutorResult<SaveTextHttpRequest> {
+    file_body(
+        body,
+        &["executorId", "chatId", "projectPath", "filePath"],
+        "File",
+        "Content, expectedRevision, and conflictResolution are required",
+    )
+}
+
+fn file_body<T: DeserializeOwned>(
+    body: Value,
+    fields: &[&str],
+    label: &str,
+    message: &str,
+) -> ExecutorResult<T> {
+    let result = reject_body_target(&body, fields, label).and_then(|()| {
+        deserialize_request(&body, ErrorCode::VALIDATION_FAILED.as_str())
+            .map_err(|_| DomainError::new_validation(message))
+    });
+    drop_value(body);
+    Ok(result?)
+}
+
 fn reject_body_target(body: &Value, fields: &[&str], label: &str) -> Result<(), DomainError> {
     if body
         .as_object()
@@ -410,12 +433,11 @@ fn tree_error(error: Box<dyn Error>) -> RouteResult {
         ErrorCode::FILE_PERMISSION_DENIED => "FILE_TREE_PERMISSION_DENIED",
         _ => domain.code.as_str(),
     };
-    Ok(json_error(
-        &domain.message,
+    RouteError::envelope(
         status_code(domain.status),
-        Some(code),
-        Some(domain.retryable),
-        None,
+        code,
+        domain.message.as_str(),
+        domain.retryable,
     )
-    .map(Some))
+    .into_response()
 }

@@ -188,15 +188,9 @@ mod tests {
         session_options::ClaudeSessionOptions,
     };
 
-    use super::*;
+    use garcon_test_doubles::SilentLogger;
 
-    struct Logger;
-    impl AgentLogger for Logger {
-        fn debug(&self, _: &str, _: Option<&IndexMap<String, Opaque>>) {}
-        fn info(&self, _: &str, _: Option<&IndexMap<String, Opaque>>) {}
-        fn warn(&self, _: &str, _: Option<&IndexMap<String, Opaque>>) {}
-        fn error(&self, _: &str, _: Option<&IndexMap<String, Opaque>>) {}
-    }
+    use super::*;
 
     #[tokio::test]
     async fn a_live_cap_change_is_kept_only_after_verification_then_restarts_on_failure() {
@@ -213,7 +207,7 @@ mod tests {
                     exited: Box::pin(std::future::pending()),
                     kill: Rc::new(|_| panic!("no actual process")),
                 },
-                logger: Rc::new(Logger), session_id: session.id.clone(),
+                logger: Rc::new(SilentLogger), session_id: session.id.clone(),
                 on_message: Rc::new(|_| {}), on_failure: Rc::new(|_| {}), on_eof: Rc::new(|| {}),
                 on_exit: Rc::new(|_| {}), max_stdout_frame_bytes: None,
             });
@@ -254,7 +248,7 @@ mod tests {
                 Ok(())
             }) };
             let options = || ClaudeSessionModelOptions {
-                execution_admission: None, control_broker: &broker, logger: &Logger,
+                execution_admission: None, control_broker: &broker, logger: &SilentLogger,
                 is_current_session: &|| true, retire_process: &retire_process, resume_process: &resume_process,
             };
             configure_claude_session_model(&session, "synthetic-model[600k]", options()).await.unwrap();

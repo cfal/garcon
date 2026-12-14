@@ -82,7 +82,7 @@ export interface FileOpenRequest {
 	mode: FileOpenMode;
 	origin: PresentationHostId;
 	target?: DesktopPlacement;
-	reason: 'user-open' | 'responsive-restore';
+	reason: 'user-open' | 'link' | 'responsive-restore';
 	openToSide?: boolean;
 	line?: number;
 	col?: number;
@@ -103,6 +103,7 @@ export interface FileSessionsDeps {
 	getEditorSettings(): Omit<EditorPresentationSettings, 'editorThemeId'>;
 	getDefaultPlacement(mode: FileRendererMode, origin: PresentationHostId): DesktopPlacement;
 	getPlacement(): FilePlacementPort;
+	captureDirectoryOpen?(executorId: string): (identity: CanonicalFileIdentity) => Promise<void>;
 	onOpenError?(request: FileOpenRequest, error: unknown): void;
 	onRecoveryError?(document: FileDocumentState, error: Error): void;
 	resolveFileIdentity?: typeof resolveFileIdentity;
@@ -263,22 +264,32 @@ export class FileSessionRegistry {
 	}
 
 	async open(request: FileOpenRequest): Promise<FileViewSession | null> {
+		const executorId = effectiveExecutorId(request.executorId);
+		const openDirectory =
+			request.reason === 'link' ? this.deps.captureDirectoryOpen?.(executorId) : undefined;
 		await this.#initialization;
 		if (this.#destroyed) return null;
-		let response: FileIdentityResponse;
+		let identity: FileIdentityResponse['identity'];
 		try {
-			response = await (this.deps.resolveFileIdentity ?? resolveFileIdentity)({
-				executorId: effectiveExecutorId(request.executorId),
+			const response = await (this.deps.resolveFileIdentity ?? resolveFileIdentity)({
+				executorId,
 				projectPath: request.fileRootPath,
 				relativePath: request.relativePath,
 			});
-			if (response.identity.executorId !== effectiveExecutorId(request.executorId))
+			if (this.#destroyed) return null;
+			identity = response.identity;
+			if (identity.executorId !== executorId) {
 				throw new Error('File identity belongs to a different executor');
+			}
+			if (identity.type === 'directory') {
+				if (!openDirectory) throw new Error('File path must identify a file');
+				await openDirectory(identity);
+				return null;
+			}
 		} catch (error) {
 			this.deps.onOpenError?.(request, error);
 			return null;
 		}
-		const identity = response.identity;
 		const key = fileIdentityKey(
 			identity.canonicalFileRootPath,
 			identity.normalizedRelativePath,
@@ -553,7 +564,7 @@ export class FileSessionRegistry {
 		request: FileOpenRequest,
 	): Promise<FileViewSession | null> {
 		if (this.#destroyed) return null;
-		if (this.sessionCount >= FILE_SESSION_SOFT_LIMIT && request.reason === 'user-open') {
+		if (this.sessionCount >= FILE_SESSION_SOFT_LIMIT && request.reason !== 'responsive-restore') {
 			const choice = await this.#dialogs.askThreshold(identity);
 			if (choice !== 'open') return null;
 		}

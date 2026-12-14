@@ -1140,11 +1140,13 @@ mod tests {
 
     use std::time::Duration;
 
-    use garcon_base::domain_error::{DomainError, as_domain_error};
     use garcon_base::errors::NamedError;
     use garcon_base::executor_connection_url::create_executor_secret;
     use garcon_contract::error_codes::ErrorCode;
-    use garcon_interface::errors::{AgentIntegrationError, AgentIntegrationErrorCode};
+    use garcon_interface::{
+        domain_error::{DomainError, as_domain_error},
+        errors::{AgentIntegrationError, AgentIntegrationErrorCode},
+    };
     use garcon_interface::{host::AgentHost, services::AgentLifecycle};
     use garcon_js::json::Opaque;
     use garcon_link::rpc::{RpcCallOptions, RpcTimeout};

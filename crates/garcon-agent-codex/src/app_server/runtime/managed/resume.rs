@@ -24,6 +24,14 @@ use super::{
 type OpeningClient = (CodexAppServerClient, CodexClientEvents);
 
 impl CodexAppServerRuntime {
+    pub(crate) fn retains_thread(&self, chat: &str, id: &str) -> bool {
+        self.0
+            .sources
+            .borrow()
+            .latest_for_chat(chat)
+            .is_some_and(|source| source.thread_id == id)
+    }
+
     pub async fn run_turn(&self, request: CodexResumeRequest) -> ExecutorResult<()> {
         self.resume_admitted(request, ResumeAction::Turn).await
     }

@@ -19,6 +19,8 @@ use super::unavailable;
 pub(super) struct Session {
     lock: Arc<Mutex<()>>,
     close_failed: AtomicBool,
+    #[cfg(test)]
+    close_hook: std::sync::OnceLock<testing::Hook>,
 }
 
 impl Session {
@@ -68,8 +70,6 @@ impl Database {
         guard: Arc<SessionGuard>,
         setup: impl FnOnce(&Connection) -> rusqlite::Result<bool> + Send + 'static,
     ) -> ExecutorResult<Self> {
-        #[cfg(test)]
-        let close_hook = testing::close_hook();
         let (refused, refusal) = oneshot::channel();
         let (worker, prepared) = OwnedWorker::open_detaching(
             "shell-native-sqlite",
@@ -87,13 +87,13 @@ impl Database {
             |_| true,
             move |db| {
                 #[cfg(test)]
-                if let Some(hook) = &close_hook {
+                if let Some(hook) = guard.session.close_hook.get() {
                     hook(testing::CloseBoundary::Before);
                 }
                 let result = close(db, &guard);
                 #[cfg(test)]
                 if result.is_ok()
-                    && let Some(hook) = &close_hook
+                    && let Some(hook) = guard.session.close_hook.get()
                 {
                     hook(testing::CloseBoundary::After);
                 }
@@ -165,32 +165,31 @@ fn close(db: Connection, guard: &SessionGuard) -> rusqlite::Result<()> {
 
 #[cfg(test)]
 pub(super) mod testing {
-    use std::{cell::RefCell, sync::Arc};
+    use std::sync::Arc;
 
-    #[derive(Clone, Copy)]
+    use super::Session;
+    use crate::native_store::ShellNativeStore;
+
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
     pub(in crate::native_store) enum CloseBoundary {
         Before,
         After,
     }
 
-    type Hook = Arc<dyn Fn(CloseBoundary) + Send + Sync>;
+    pub(in crate::native_store) type Hook = Arc<dyn Fn(CloseBoundary) + Send + Sync>;
 
-    thread_local! {
-        static CLOSE_HOOK: RefCell<Option<Hook>> = const { RefCell::new(None) };
-    }
-
-    pub(in crate::native_store) fn observe_close(hook: Hook) -> impl Drop {
-        struct Reset;
-        impl Drop for Reset {
-            fn drop(&mut self) {
-                CLOSE_HOOK.with_borrow_mut(|hook| *hook = None);
-            }
-        }
-        CLOSE_HOOK.with_borrow_mut(|slot| *slot = Some(hook));
-        Reset
-    }
-
-    pub(super) fn close_hook() -> Option<Hook> {
-        CLOSE_HOOK.with_borrow(Clone::clone)
+    pub(in crate::native_store) fn observe_close(
+        store: &ShellNativeStore,
+        session_id: &str,
+        hook: Hook,
+    ) -> Arc<Session> {
+        let session = store
+            .sessions
+            .borrow_mut()
+            .entry(session_id.to_owned())
+            .or_default()
+            .clone();
+        assert!(session.close_hook.set(hook).is_ok());
+        session
     }
 }

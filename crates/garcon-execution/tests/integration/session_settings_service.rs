@@ -6,10 +6,7 @@ use std::{
 };
 
 use async_trait::async_trait;
-use garcon_base::{
-    detached_failures::DetachedFailures, domain_error::as_domain_error, keyed_lock::KeyedLock,
-    log::create_logger,
-};
+use garcon_base::{detached_failures::DetachedFailures, keyed_lock::KeyedLock, log::create_logger};
 use garcon_cases::{CaseError, replay, text};
 use garcon_chats::{registry_contracts::ChatRegistryEntry, store::ChatRegistryPatch};
 use garcon_contract::{
@@ -36,6 +33,7 @@ use garcon_execution::{
     types::{ExecutionOperationResult, LocalExecutionFuture, TranscriptSnapshotReservation},
 };
 use garcon_interface::{
+    domain_error::as_domain_error,
     execution::{
         AgentConfigurationValidation, AgentSessionConfiguration, AgentSessionConfigurationUpdate,
         AgentSessionConfigurationUpdates,

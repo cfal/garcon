@@ -6,15 +6,17 @@ use garcon_chats::{
     store::ChatRegistry,
 };
 use garcon_contract::chat_tags_contracts::SetChatTagsResponse;
+use garcon_stores::chat_boards::errors::ChatBoardDomainError;
 use http::Request;
 use serde_json::{Value, json};
 use tokio::task::LocalSet;
 use url::Url;
 
 use crate::{
-    http_route::invoke_raw_route,
-    http_route_types::{HttpRouteContext, RouteBody},
-    listener::RequestBody,
+    http_route::{invoke_raw_route, invoke_shared_route},
+    http_route_types::{ForwardedDispatch, HttpRouteContext, RouteBody},
+    listener::{RequestBody, panic_child},
+    route_request::ForwardedCall,
 };
 
 use super::*;
@@ -27,14 +29,59 @@ const SOURCE: &str = "22222222-2222-4222-8222-222222222222";
 const TARGET: &str = "33333333-3333-4333-8333-333333333333";
 const CHAT: &str = "1000000000000001";
 
+#[test]
+fn tag_errors_carry_the_envelope_and_only_the_extras_that_exist() {
+    let mut conflict =
+        ChatBoardDomainError::new("CHAT_TAG_REVISION_CONFLICT", "Tags changed", 409, true);
+    conflict.current_tags = Some(vec!["review".into(), "release".into()]);
+    conflict.catalog = Some(serde_json::from_value(json!({"revision": 1, "boards": []})).unwrap());
+    let response = route_failure(Box::new(conflict)).unwrap();
+    assert_eq!(response.status(), StatusCode::CONFLICT);
+    assert_eq!(
+        response.body().as_deref(),
+        Some(br#"{"success":false,"error":"Tags changed","errorCode":"CHAT_TAG_REVISION_CONFLICT","retryable":true,"currentTags":["review","release"],"catalog":{"revision":1,"boards":[]}}"#.as_slice())
+    );
+
+    let unknown =
+        ChatBoardDomainError::new("CHAT_TAG_SAVE_UNKNOWN", "Save unconfirmed", 503, false);
+    let response = route_failure(Box::new(unknown)).unwrap();
+    assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(
+        response.body().as_deref(),
+        Some(br#"{"success":false,"error":"Save unconfirmed","errorCode":"CHAT_TAG_SAVE_UNKNOWN","retryable":false,"recoveryRequired":true}"#.as_slice())
+    );
+}
+
+#[test]
+fn other_tag_failures_stay_reported_and_answer_the_unhandled_error() {
+    let root = tempfile::tempdir().unwrap();
+    let error = std::fs::read(root.path().join("missing")).unwrap_err();
+    let response = route_failure(Box::new(error)).unwrap();
+    assert_eq!(response.status(), StatusCode::INTERNAL_SERVER_ERROR);
+    assert_eq!(
+        response.body().as_deref(),
+        Some(br#"{"success":false,"error":"Internal server error","errorCode":"INTERNAL_ERROR","retryable":true}"#.as_slice())
+    );
+}
+
 async fn call(route: &Route, method: Method, path: &str, body: Value) -> (StatusCode, Value) {
+    let (status, _, body) = exchange(route, method, path, body).await;
+    (status, garcon_js::json::from_slice(&body).unwrap())
+}
+
+async fn exchange(
+    route: &Route,
+    method: Method,
+    path: &str,
+    body: Value,
+) -> (StatusCode, http::HeaderMap, Vec<u8>) {
     let url = Url::parse(&format!("http://localhost{path}")).unwrap();
     let request = Request::builder()
         .method(method)
         .uri(url.as_str())
         .header(http::header::CONTENT_TYPE, "application/json")
-        .body(RequestBody::buffered(
-            serde_json::to_vec(&body).unwrap().into(),
+        .body(RequestBody::new(
+            http_body_util::Full::new(serde_json::to_vec(&body).unwrap().into()),
             Default::default(),
         ))
         .unwrap();
@@ -49,7 +96,105 @@ async fn call(route: &Route, method: Method, path: &str, body: Value) -> (Status
     let RouteBody::Buffered(Some(body)) = reply.body() else {
         panic!("expected JSON");
     };
-    (reply.status(), garcon_js::json::from_slice(body).unwrap())
+    (reply.status(), reply.headers().clone(), body.to_vec())
+}
+
+struct TagRefusal {
+    method: Method,
+    path: &'static str,
+    query: &'static str,
+    body: Value,
+    message: &'static str,
+}
+
+fn tag_refusal_cases() -> [TagRefusal; 5] {
+    let required = |query| TagRefusal {
+        method: Method::GET,
+        path: TAGS,
+        query,
+        body: Value::Null,
+        message: "chatId is required",
+    };
+    let delta = |body, message| TagRefusal {
+        method: Method::PATCH,
+        path: DELTA,
+        query: "",
+        body,
+        message,
+    };
+    [
+        required("?other=1"),
+        required(""),
+        required("?chatId=%20"),
+        delta(
+            json!({"chatId":CHAT,"addTags":null,"removeTags":["ops"]}),
+            "addTags must be a tag list",
+        ),
+        delta(
+            json!({"chatId":CHAT,"addTags":[]}),
+            "chatId and at least one tag change are required",
+        ),
+    ]
+}
+
+async fn tag_refusals() -> Vec<(StatusCode, http::HeaderMap, Vec<u8>)> {
+    let root = tempfile::tempdir().unwrap();
+    let registry = ChatRegistry::open(root.path()).await.unwrap();
+    let ports = Rc::new(UnusedTransitionPorts);
+    let service =
+        ChatTagMutationService::new(registry, Rc::new(KeyedLock::new()), ports.clone(), ports);
+    let routes = create_chat_tag_routes(&service);
+    let mut replies = Vec::new();
+    for case in tag_refusal_cases() {
+        let path = format!("{}{}", case.path, case.query);
+        let route = &routes[case.path][&case.method];
+        replies.push(exchange(route, case.method, &path, case.body).await);
+    }
+    replies
+}
+
+#[tokio::test]
+async fn tag_refusals_keep_their_reply_bytes_status_and_headers() {
+    LocalSet::new()
+        .run_until(async {
+            let replies = tag_refusals().await;
+            let cases = tag_refusal_cases();
+            assert_eq!(replies.len(), cases.len());
+            for ((status, headers, body), case) in replies.into_iter().zip(cases) {
+                let body = String::from_utf8(body).unwrap();
+                assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+                assert_eq!(headers.len(), 1, "{headers:?}");
+                assert_eq!(
+                    headers[http::header::CONTENT_TYPE],
+                    "application/json;charset=utf-8"
+                );
+                assert_eq!(
+                    body,
+                    format!(
+                        r#"{{"success":false,"error":"{}","errorCode":"CHAT_TAG_VALIDATION_FAILED","retryable":false}}"#,
+                        case.message
+                    )
+                );
+            }
+        })
+        .await;
+}
+
+#[test]
+fn tag_refusals_are_never_reported_as_unhandled() {
+    if let Some(stderr) = panic_child::stderr_of(
+        "routes::chat_tags::tests::tag_refusals_are_never_reported_as_unhandled",
+    ) {
+        assert_eq!(
+            stderr.matches("Unhandled route error").count(),
+            0,
+            "{stderr}"
+        );
+        return;
+    }
+    panic_child::run_local(async {
+        tag_refusals().await;
+    });
 }
 
 #[tokio::test]
@@ -273,6 +418,20 @@ impl TagArchiveState for UnusedTransitionPorts {
     }
 }
 
+async fn seeded_tag_service(root: &std::path::Path) -> Rc<ChatTagMutationService> {
+    let chats = json!({"version":6,"sessions":{(CHAT):{
+        "agentId":"shell","agentOwnershipEpoch":"epoch","agentSettingsById":{},
+        "projectPath":"/synthetic","tags":["ready"],"carryOverSegments":[],
+        "parentChatId":null,"lineage":null,"nativeSeedReceipt":null,"carryOverMigrationQuarantine":null
+    }}});
+    tokio::fs::write(root.join("chats.json"), chats.to_string())
+        .await
+        .unwrap();
+    let registry = ChatRegistry::open(root).await.unwrap();
+    let ports = Rc::new(UnusedTransitionPorts);
+    ChatTagMutationService::new(registry, Rc::new(KeyedLock::new()), ports.clone(), ports)
+}
+
 #[tokio::test]
 async fn rejects_empty_deltas_and_preserves_tag_conflict_and_recovery_envelopes() {
     let invalid = mutation_route(Mutation::Delta, async |_| {
@@ -293,14 +452,7 @@ async fn rejects_empty_deltas_and_preserves_tag_conflict_and_recovery_envelopes(
     LocalSet::new().run_until(async {
         let root = tempfile::tempdir().unwrap();
         let file = root.path().join("chats.json");
-        tokio::fs::write(&file, json!({"version":6,"sessions":{(CHAT):{
-            "agentId":"shell","agentOwnershipEpoch":"epoch","agentSettingsById":{},
-            "projectPath":"/synthetic","tags":["ready"],"carryOverSegments":[],
-            "parentChatId":null,"lineage":null,"nativeSeedReceipt":null,"carryOverMigrationQuarantine":null
-        }}}).to_string()).await.unwrap();
-        let registry = ChatRegistry::open(root.path()).await.unwrap();
-        let ports = Rc::new(UnusedTransitionPorts);
-        let service = ChatTagMutationService::new(registry, Rc::new(KeyedLock::new()), ports.clone(), ports);
+        let service = seeded_tag_service(root.path()).await;
         let routes = create_chat_tag_routes(&service);
         let (status, body) = call(&routes[TAGS][&Method::PATCH], Method::PATCH, TAGS,
             json!({"chatId":CHAT,"expectedTags":[],"tags":["review"]})).await;
@@ -463,4 +615,79 @@ async fn refuses_requests_that_are_not_tag_writes_with_the_tag_code() {
         );
         assert_eq!(reply["retryable"], false, "{body}");
     }
+}
+
+fn peer_context() -> HttpRouteContext {
+    HttpRouteContext::new(None, ([127, 0, 0, 1], 0).into())
+}
+
+async fn recover_through_http(route: &Route, query: &[[&str; 2]]) -> (StatusCode, Value) {
+    let url = Url::parse_with_params(
+        &format!("http://localhost{TAGS}"),
+        query.iter().map(|[key, value]| (*key, *value)),
+    )
+    .unwrap();
+    let request = Request::get(url.as_str())
+        .body(RequestBody::new(
+            http_body_util::Full::new(bytes::Bytes::new()),
+            Default::default(),
+        ))
+        .unwrap();
+    let reply = invoke_raw_route(route, request, url, peer_context())
+        .await
+        .unwrap();
+    let RouteBody::Buffered(Some(body)) = reply.body() else {
+        panic!("expected JSON");
+    };
+    (reply.status(), garcon_js::json::from_slice(body).unwrap())
+}
+
+async fn recover_forwarded(route: &Route, query: &[[&str; 2]]) -> (StatusCode, Value) {
+    let call = ForwardedCall {
+        path: TAGS.into(),
+        query: query.iter().map(|pair| pair.map(str::to_owned)).collect(),
+        body: garcon_js::json::Opaque::from_value(Value::Null),
+        signal: Default::default(),
+    };
+    let ForwardedDispatch::Shared(reply) = route.handle_forwarded(call, peer_context()) else {
+        panic!("tag recovery must be a shared route");
+    };
+    let reply = invoke_shared_route(reply).await.unwrap();
+    let body = reply.body().as_deref().expect("expected JSON");
+    (reply.status(), garcon_js::json::from_slice(body).unwrap())
+}
+
+#[tokio::test]
+async fn forwarded_and_http_tag_recovery_read_the_same_chat_id() {
+    LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let service = seeded_tag_service(root.path()).await;
+            let routes = create_chat_tag_routes(&service);
+            let route = &routes[TAGS][&Method::GET];
+            let padded = format!(" {CHAT} ");
+            let missing = "1000000000000009";
+            for (query, status) in [
+                (vec![], StatusCode::BAD_REQUEST),
+                (vec![["chatId", CHAT]], StatusCode::OK),
+                (vec![["chatId", padded.as_str()]], StatusCode::OK),
+                (vec![["chatId", CHAT], ["chatId", missing]], StatusCode::OK),
+                (vec![["chatId", " "]], StatusCode::BAD_REQUEST),
+                (
+                    vec![["chatId", CHAT], ["tag", "ready"]],
+                    StatusCode::BAD_REQUEST,
+                ),
+                (vec![["chatId", missing]], StatusCode::NOT_FOUND),
+            ] {
+                let http = recover_through_http(route, &query).await;
+                assert_eq!(http.0, status, "{query:?}");
+                assert_eq!(recover_forwarded(route, &query).await, http, "{query:?}");
+            }
+            assert_eq!(
+                recover_through_http(route, &[["chatId", CHAT]]).await.1,
+                json!({"success":true,"chatId":CHAT,"tags":["ready"]})
+            );
+            service.drain().await;
+        })
+        .await;
 }

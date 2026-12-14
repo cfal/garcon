@@ -1,6 +1,6 @@
 use garcon_agent_cursor::{
-    cursor_acp_model_config::{assignments_for_cursor_model, cursor_config_selection_for_model},
-    cursor_native_path::{
+    acp_model_config::{assignments_for_cursor_model, cursor_config_selection_for_model},
+    native_path::{
         create_cursor_acp_native_path, get_cursor_acp_agent_session_id_from_native_path,
         get_cursor_agent_session_id_from_native_path,
         get_cursor_stream_json_agent_session_id_from_native_path,
@@ -20,7 +20,7 @@ fn cursor_cli_model_lines_match_bun() {
             let output = text(function, args.first())?
                 .ok_or_else(|| CaseError::undeliverable("model output must be a string"))?;
             Ok(json!(
-                garcon_agent_cursor::cursor_models::parse_cursor_models_output(output)
+                garcon_agent_cursor::models::parse_cursor_models_output(output)
             ))
         },
     );

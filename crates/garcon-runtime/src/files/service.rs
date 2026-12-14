@@ -4,7 +4,6 @@ use std::rc::Rc;
 
 use async_trait::async_trait;
 use futures::future::LocalBoxFuture;
-use garcon_base::domain_error::DomainError;
 use garcon_base::event_loop::spawn_started;
 use garcon_base::keyed_lock::KeyedLock;
 use garcon_base::path_boundary::{
@@ -18,12 +17,15 @@ use garcon_contract::file_contracts::{
     FileTreeHomeDirectory, FileTreeResponse, MAX_FILE_SAVE_BYTES, SaveTextRequest,
     SaveTextResponse, directory_name_problem, is_file_revision, parse_save_text_request,
 };
-use garcon_interface::files::{
-    ExecutionDirectoryCreation, ExecutionDirectoryRequest, ExecutionFileEntry, ExecutionFileList,
-    ExecutionFileListRequest, ExecutionFileRead, ExecutionFileSave, ExecutionFileTarget,
-    ExecutionFilesService,
-};
 use garcon_interface::resources::{ExecutorCallOptions, ExecutorResult};
+use garcon_interface::{
+    domain_error::DomainError,
+    files::{
+        ExecutionDirectoryCreation, ExecutionDirectoryRequest, ExecutionFileEntry,
+        ExecutionFileList, ExecutionFileListRequest, ExecutionFileRead, ExecutionFileSave,
+        ExecutionFileTarget, ExecutionFilesService,
+    },
+};
 use garcon_js::{path::native, utf16};
 use serde_json::Value;
 use tokio::fs;
@@ -375,7 +377,7 @@ impl ExecutionFilesService for FilesService {
             let normalized = native::normalize(&input);
             if input.is_empty()
                 || native::is_absolute(&input)
-                || matches!(normalized.as_str(), "." | "..")
+                || normalized == ".."
                 || normalized
                     .strip_prefix("..")
                     .is_some_and(|suffix| suffix.starts_with(native::SEP))
@@ -386,7 +388,13 @@ impl ExecutionFilesService for FilesService {
             }
             let root = self.root(&request.project_path).await?;
             let target = resolve_real_within_base(&root, &input).await?;
-            if !fs::metadata(&target).await?.is_file() {
+            let metadata = fs::metadata(&target).await?;
+            let normalized_relative_path = relative_file_path(&root, &target);
+            let kind = if metadata.is_file() && !normalized_relative_path.is_empty() {
+                FileTreeEntryType::File
+            } else if metadata.is_dir() {
+                FileTreeEntryType::Directory
+            } else {
                 return Err(DomainError::new(
                     ErrorCode::FILE_PATH_MUST_IDENTIFY_FILE,
                     "File path must identify a file",
@@ -394,11 +402,12 @@ impl ExecutionFilesService for FilesService {
                     false,
                 )
                 .into());
-            }
+            };
             Ok(CanonicalFileIdentity {
                 executor_id: self.options.executor_id.clone(),
                 canonical_file_root_path: to_executor_path(&root, None),
-                normalized_relative_path: relative_file_path(&root, &target),
+                normalized_relative_path,
+                r#type: kind,
             })
         })
         .await

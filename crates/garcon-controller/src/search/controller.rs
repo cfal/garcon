@@ -8,7 +8,6 @@ use std::{
 
 use async_trait::async_trait;
 use garcon_base::{
-    domain_error::DomainError,
     errors::{NamedError, abort_error_with_message, error_metadata, is_abort_error},
     event_loop_stalls::ActivityTracker,
     subscription::Subscription,
@@ -25,7 +24,7 @@ use garcon_contract::{
     chat_types::ChatMessage,
     error_codes::ErrorCode,
 };
-use garcon_interface::{host::AgentLogger, resources::ExecutorResult};
+use garcon_interface::{domain_error::DomainError, host::AgentLogger, resources::ExecutorResult};
 use garcon_js::{Number, is_integer, json::Opaque};
 use garcon_ledger::{
     adoption::TranscriptAdoptionService,
@@ -33,8 +32,8 @@ use garcon_ledger::{
     errors::{LedgerError, safe_fence_diagnostic},
     service::{TranscriptCommitEvent, TranscriptCommitWork, TranscriptLedgerService},
     store::{
-        LedgerAdmissionError, LedgerKey, ProbeFailure, TranscriptLedgerStore, TranscriptReadSignal,
-        TranscriptWatermark,
+        CurrentViewError, LedgerAdmissionError, LedgerKey, ProbeFailure, TranscriptLedgerStore,
+        TranscriptReadSignal, TranscriptWatermark,
     },
 };
 use garcon_search::{
@@ -142,16 +141,44 @@ impl Tail {
     }
 }
 
+enum Admission {
+    Disabled,
+    Opening {
+        attempt: CancellationToken,
+        previously_failed: bool,
+    },
+    Enabled(CancellationToken),
+    Failed,
+    Closed,
+}
+
+impl Admission {
+    fn cancel(self) {
+        if let Self::Opening { attempt, .. } | Self::Enabled(attempt) = self {
+            attempt.cancel();
+        }
+    }
+
+    fn unavailable(&self) -> bool {
+        matches!(
+            self,
+            Self::Failed
+                | Self::Closed
+                | Self::Opening {
+                    previously_failed: true,
+                    ..
+                }
+        )
+    }
+}
+
 pub(crate) struct TranscriptSearchController {
     deps: TranscriptSearchControllerDeps,
     weak: Weak<Self>,
     lifecycle_abort: CancellationToken,
-    enabled: Cell<bool>,
-    admission_failed: Cell<bool>,
-    closed: Cell<bool>,
+    admission: RefCell<Admission>,
     jobs_drained: Cell<bool>,
     index_released: Cell<bool>,
-    enable_abort: RefCell<Option<CancellationToken>>,
     admissions: RefCell<Admissions>,
     unsubscribe: RefCell<Option<Subscription>>,
     resync_tail: RefCell<Option<Tail>>,
@@ -168,12 +195,9 @@ impl TranscriptSearchController {
             deps,
             weak: weak.clone(),
             lifecycle_abort: CancellationToken::new(),
-            enabled: Cell::default(),
-            admission_failed: Cell::default(),
-            closed: Cell::default(),
+            admission: RefCell::new(Admission::Disabled),
             jobs_drained: Cell::default(),
             index_released: Cell::default(),
-            enable_abort: RefCell::default(),
             admissions: RefCell::default(),
             unsubscribe: RefCell::default(),
             resync_tail: RefCell::default(),
@@ -210,24 +234,50 @@ impl TranscriptSearchController {
     }
 
     async fn start(&self) -> ExecutorResult<()> {
-        if self.closed.get() {
-            return Err("Transcript search controller is closed".into());
-        }
-        if self.enabled.get() {
-            return Ok(());
-        }
-        self.enable_abort
-            .replace(Some(self.lifecycle_abort.child_token()));
-        if let Err(error) = self.deps.service.enable(&self.lifecycle_abort).await {
-            if let Some(abort) = self.enable_abort.take() {
-                abort.cancel();
+        let attempt = self.lifecycle_abort.child_token();
+        let previous = {
+            let mut admission = self.admission.borrow_mut();
+            match &*admission {
+                Admission::Closed => return Err("Transcript search controller is closed".into()),
+                Admission::Enabled(_) => return Ok(()),
+                _ => {}
             }
-            self.enabled.set(false);
-            self.admission_failed.set(true);
+            let previously_failed = admission.unavailable();
+            std::mem::replace(
+                &mut *admission,
+                Admission::Opening {
+                    attempt: attempt.clone(),
+                    previously_failed,
+                },
+            )
+        };
+        previous.cancel();
+
+        let opened = self.deps.service.enable(&attempt).await;
+        let previous = {
+            let mut admission = self.admission.borrow_mut();
+            if !matches!(&*admission, Admission::Opening { attempt: current, .. } if current == &attempt)
+            {
+                opened?;
+                return Err(if matches!(&*admission, Admission::Closed) {
+                    "Transcript search controller is closed"
+                } else {
+                    "Transcript search admission was superseded"
+                }
+                .into());
+            }
+            let next = if opened.is_ok() {
+                Admission::Enabled(attempt)
+            } else {
+                Admission::Failed
+            };
+            std::mem::replace(&mut *admission, next)
+        };
+        if let Err(error) = opened {
+            previous.cancel();
             return Err(error.into());
         }
-        self.enabled.set(true);
-        self.admission_failed.set(false);
+        drop(previous);
         self.track_resync();
         Ok(())
     }
@@ -253,7 +303,14 @@ impl TranscriptSearchController {
     }
 
     fn enabled(&self) -> bool {
-        self.enabled.get() && !self.closed.get()
+        matches!(&*self.admission.borrow(), Admission::Enabled(_))
+    }
+
+    fn enabled_token(&self) -> Option<CancellationToken> {
+        match &*self.admission.borrow() {
+            Admission::Enabled(token) => Some(token.clone()),
+            _ => None,
+        }
     }
 
     async fn drain_jobs(&self) {
@@ -272,12 +329,14 @@ impl TranscriptSearchController {
     }
 
     pub(crate) async fn disable_and_delete(&self) -> ExecutorResult<()> {
-        if self.closed.get() {
-            return Err("Transcript search controller is closed".into());
-        }
-        self.enabled.set(false);
-        self.admission_failed.set(false);
-        self.cancel_enable();
+        let previous = {
+            let mut admission = self.admission.borrow_mut();
+            if matches!(&*admission, Admission::Closed) {
+                return Err("Transcript search controller is closed".into());
+            }
+            std::mem::replace(&mut *admission, Admission::Disabled)
+        };
+        previous.cancel();
         self.drain_jobs().await;
         self.deps
             .service
@@ -310,18 +369,11 @@ impl TranscriptSearchController {
     }
 
     fn seal(&self) {
-        self.closed.set(true);
-        self.enabled.set(false);
-        self.cancel_enable();
+        let previous = self.admission.replace(Admission::Closed);
+        previous.cancel();
         self.lifecycle_abort.cancel();
         drop(self.unsubscribe.take());
         self.tasks.close();
-    }
-
-    fn cancel_enable(&self) {
-        if let Some(enable) = self.enable_abort.take() {
-            enable.cancel();
-        }
     }
 
     fn warn(

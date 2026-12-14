@@ -2,6 +2,7 @@ use std::cell::Cell;
 
 use garcon_contract::chat_command_contracts::{CommandAcceptedResponse, CommandStatus};
 use garcon_execution::control_state::empty_stored_chat_execution_control;
+use http::Request;
 use serde_json::json;
 use tokio_util::sync::CancellationToken;
 
@@ -26,8 +27,8 @@ async fn post_body(route: &Route, body: Value) -> (StatusCode, Value) {
     let url = Url::parse("http://localhost/api/v1/chats/queue/entries").unwrap();
     let request = Request::post(url.as_str())
         .header(http::header::CONTENT_TYPE, "application/json")
-        .body(RequestBody::buffered(
-            serde_json::to_vec(&body).unwrap().into(),
+        .body(RequestBody::new(
+            http_body_util::Full::new(serde_json::to_vec(&body).unwrap().into()),
             CancellationToken::new(),
         ))
         .unwrap();
@@ -134,7 +135,7 @@ fn a_move_refuses_the_object_form_of_its_placement_before_dispatch() {
     for placement in [json!({"before": null}), json!({"after": null})] {
         body["placement"] = placement.clone();
         let error = typed::<QueueEntryMoveCommandRequest>(&body).unwrap_err();
-        let reply = queue_error(error.as_ref()).unwrap();
+        let reply = queue_error(error).unwrap();
         assert_eq!(reply.status(), StatusCode::BAD_REQUEST, "{placement}");
         let reply: Value = garcon_js::json::from_slice(reply.body().as_ref().unwrap()).unwrap();
         assert_eq!(reply["errorCode"], "VALIDATION_FAILED", "{placement}");
@@ -161,7 +162,7 @@ fn typed_reports_an_unsupported_request_shape_as_a_server_error() {
             "VALIDATION_FAILED",
         ),
     ] {
-        let reply = command_error(error.as_ref()).unwrap();
+        let reply = command_error(error).unwrap();
         assert_eq!(reply.status(), status);
         let reply: Value = garcon_js::json::from_slice(reply.body().as_ref().unwrap()).unwrap();
         assert_eq!(reply["errorCode"], code);

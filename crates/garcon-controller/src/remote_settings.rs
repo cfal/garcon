@@ -1,7 +1,6 @@
 use std::rc::Rc;
 
 use async_trait::async_trait;
-use garcon_base::domain_error::DomainError;
 use garcon_contract::{
     error_codes::ErrorCode,
     execution_defaults::is_thinking_mode_supported,
@@ -24,7 +23,7 @@ use garcon_execution::{
 use garcon_http::routes::app_settings::{
     AppSettingsHost, AppSettingsSnapshot, RemoteSettingsSource, SearchSettingsError,
 };
-use garcon_interface::resources::ExecutorResult;
+use garcon_interface::{domain_error::DomainError, resources::ExecutorResult};
 use garcon_remote_client::directory::AgentDirectory;
 use garcon_stores::{
     api_providers::endpoint_resolver::{ApiProviderEndpointResolver, ModelSelectionInput},

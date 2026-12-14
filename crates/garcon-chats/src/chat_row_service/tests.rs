@@ -5,17 +5,21 @@ use futures::{
     future::{FutureExt, LocalBoxFuture},
     poll,
 };
-use garcon_base::{domain_error::as_domain_error, errors::NamedError, log::create_logger};
+use garcon_base::{errors::NamedError, log::create_logger};
 use garcon_contract::{
     agent_integration::AgentSettingsEnvelope,
     chat_modes::{PermissionMode, ThinkingMode},
     chat_row_contracts::parse_add_chat_row_request,
 };
+use garcon_interface::domain_error::as_domain_error;
 use garcon_js::{ManualClock, optional_nullable::OptionalNullable};
 use garcon_ledger::{
     contracts::TranscriptViewStatus,
     service::TranscriptLedgerServiceOptions,
-    store::{InitializeViewInput, TranscriptLedgerStore},
+    store::{
+        CurrentViewError, InitializeViewInput, LedgerKeyError, PinAcquireError,
+        TranscriptLedgerStore,
+    },
 };
 use serde_json::json;
 use tokio::{sync::oneshot, task::LocalSet};
@@ -201,8 +205,10 @@ async fn decide_ownership_transfer(service: &ChatRowService) {
 }
 
 fn assert_unprobed(store: &TranscriptLedgerStore) {
-    let error = store.existing_current_view(CHAT).unwrap_err();
-    assert_eq!(error.downcast_ref(), Some(&LedgerAdmissionError::Unprobed));
+    assert!(matches!(
+        store.existing_current_view(CHAT),
+        Err(CurrentViewError::Admission(LedgerAdmissionError::Unprobed))
+    ));
 }
 
 fn assert_session_not_found(error: &(dyn Error + 'static)) {
@@ -233,15 +239,16 @@ async fn managed_target_maps_retired_and_unknown_ledger_keys_to_not_found() {
             let signal = CancellationToken::new();
             let mut delete = pin!(store.delete_chat(&key));
             assert!(poll!(delete.as_mut()).is_pending());
-            let retired = store.capture_chat_key(CHAT).unwrap_err();
-            assert_eq!(retired.downcast_ref(), Some(&LedgerAdmissionError::Retired));
+            assert!(matches!(
+                store.capture_chat_key(CHAT),
+                Err(LedgerKeyError::Admission(LedgerAdmissionError::Retired))
+            ));
             let retired = service.target(CHAT, &signal).await.unwrap_err();
             delete.await.unwrap();
-            let unknown = store.capture_chat_key(CHAT).unwrap_err();
-            assert_eq!(
-                unknown.downcast_ref(),
-                Some(&LedgerAdmissionError::UnknownChat)
-            );
+            assert!(matches!(
+                store.capture_chat_key(CHAT),
+                Err(LedgerKeyError::Admission(LedgerAdmissionError::UnknownChat))
+            ));
             let unknown = service.target(CHAT, &signal).await.unwrap_err();
             assert!(service.registry.has_chat(CHAT));
             assert!(
@@ -343,10 +350,10 @@ async fn managed_add_guard_wins_over_missing_database(ownership: bool, during_pr
     if during_probe {
         assert_eq!(probe.unwrap(), None);
     } else {
-        assert_eq!(
-            probe.unwrap_err().downcast_ref(),
-            Some(&LedgerAdmissionError::Unprobed)
-        );
+        assert!(matches!(
+            probe,
+            Err(CurrentViewError::Admission(LedgerAdmissionError::Unprobed))
+        ));
     }
     assert!(
         !directory
@@ -438,11 +445,10 @@ async fn managed_row_waiting_on_mutation_refuses_deleted_or_retired_chat() {
                             }
                             store.delete_chat(&key).await.unwrap();
                             assert!(!root.join(CHAT).exists());
-                            let retired = store.probe_existing_pinned(&key).await.err().unwrap();
-                            assert_eq!(
-                                retired.downcast_ref(),
-                                Some(&LedgerAdmissionError::Retired)
-                            );
+                            assert!(matches!(
+                                store.probe_existing_pinned(&key).await,
+                                Err(PinAcquireError::Admission(LedgerAdmissionError::Retired))
+                            ));
                         },
                         None,
                     )
@@ -455,11 +461,10 @@ async fn managed_row_waiting_on_mutation_refuses_deleted_or_retired_chat() {
                 assert_session_not_found(error.as_ref());
 
                 if !remove_registry_entry {
-                    let missing = store.capture_chat_key(CHAT).unwrap_err();
-                    assert_eq!(
-                        missing.downcast_ref(),
-                        Some(&LedgerAdmissionError::UnknownChat)
-                    );
+                    assert!(matches!(
+                        store.capture_chat_key(CHAT),
+                        Err(LedgerKeyError::Admission(LedgerAdmissionError::UnknownChat))
+                    ));
                     let unknown = service.add(row_input(), &signal).await.unwrap_err();
                     assert_session_not_found(unknown.as_ref());
                     assert!(!root.join(CHAT).exists());

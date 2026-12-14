@@ -3,7 +3,10 @@ use std::{cell::Cell, future::Future, pin::Pin};
 use garcon_ledger::{
     contracts::transcript_view_id,
     storage_gate::{InlineIoKind, IoKind},
-    store::{LedgerAdmissionError, LedgerKey, LedgerPin, StageViewInput},
+    store::{
+        LedgerAdmissionError, LedgerKey, LedgerPin, PinAcquireError, PinInstalledError,
+        StageViewInput,
+    },
 };
 use rusqlite::{Connection, OpenFlags, OptionalExtension};
 
@@ -103,13 +106,6 @@ async fn join_cold_writer(gate: &Gate<'_>, key: &LedgerKey, trial: TrialSpec) ->
 fn physical_opens(gate: &Gate<'_>) -> u64 {
     let counts = &json!(gate.recorder.sqlite_threads())["open"];
     counts["onLoop"].as_u64().unwrap_or(0) + counts["offLoop"].as_u64().unwrap_or(0)
-}
-
-fn admission(error: &(dyn std::error::Error + 'static), expected: LedgerAdmissionError) {
-    assert_eq!(
-        error.downcast_ref::<LedgerAdmissionError>(),
-        Some(&expected)
-    );
 }
 
 async fn cold_open_trials(gate: &Gate<'_>, healthy: &TranscriptViewId, save: impl FnMut(Value)) {
@@ -326,7 +322,10 @@ async fn assert_missing_and_retired(gate: &Gate<'_>) {
     let Err(error) = timeout(WAIT, late).await.unwrap() else {
         panic!("retired waiter reached the successor")
     };
-    admission(error.as_ref(), LedgerAdmissionError::Retired);
+    assert!(matches!(
+        error,
+        PinAcquireError::Admission(LedgerAdmissionError::Retired)
+    ));
     assert_eq!(
         gate.store
             .current_view_for_pin(&successor, &pin)
@@ -402,23 +401,25 @@ async fn evict_under_pressure(gate: &Gate<'_>, victim: &LedgerKey, pressure: &Le
         futures::poll!(&mut queued).is_pending(),
         "the checkout admitted a second writer"
     );
-    let Err(error) = gate.store.pin_installed(victim) else {
-        panic!("the checked-out writer was still installed")
-    };
-    admission(error.as_ref(), LedgerAdmissionError::CheckoutBusy);
+    assert!(matches!(
+        gate.store.pin_installed(victim),
+        Err(PinInstalledError::Admission(
+            LedgerAdmissionError::CheckoutBusy
+        ))
+    ));
     assert_eq!(physical_opens(gate), opens);
     drop(queued);
     hold.release();
     timeout(WAIT, async {
         loop {
-            let Err(error) = gate.store.pin_installed(victim) else {
-                panic!("evicted writer was reinstalled")
-            };
-            if error.downcast_ref() == Some(&LedgerAdmissionError::NotInstalled) {
-                break;
+            match gate.store.pin_installed(victim) {
+                Err(PinInstalledError::Admission(LedgerAdmissionError::NotInstalled)) => break,
+                Err(PinInstalledError::Admission(LedgerAdmissionError::CheckoutBusy)) => {
+                    tokio::task::yield_now().await;
+                }
+                Err(error) => panic!("unexpected pin error during eviction: {error}"),
+                Ok(_) => panic!("evicted writer was reinstalled"),
             }
-            admission(error.as_ref(), LedgerAdmissionError::CheckoutBusy);
-            tokio::task::yield_now().await;
         }
     })
     .await

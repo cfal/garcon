@@ -7,8 +7,9 @@ use garcon_chats::{
     transcript_rendering::TranscriptRenderingWorker,
 };
 use garcon_contract::{
-    chat_export_contracts::{TranscriptExportFormat, parse_transcript_export_response},
+    chat_export_contracts::{TranscriptExportFormat, TranscriptExportResponse},
     chat_types::parse_chat_message,
+    strict_json,
 };
 use garcon_interface::producer::{AgentEstablishedSession, AgentRunFailureDetail};
 use garcon_ledger::{
@@ -164,7 +165,7 @@ fn assert_export(expected: &[Vec<u8>], actual: &[Vec<u8>]) {
             );
         }
         let data: Value = garcon_js::json::from_slice(rust).unwrap();
-        let response = parse_transcript_export_response(&data).unwrap();
+        let response = strict_json::decode::<TranscriptExportResponse>(&data).unwrap();
         assert_eq!(response.omitted[0].count, 2);
         for private in [
             "fixture-native-id",

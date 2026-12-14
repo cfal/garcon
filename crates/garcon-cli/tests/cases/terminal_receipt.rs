@@ -6,7 +6,7 @@ use garcon_cli::{
         terminal_receipt::{require_completed_turn_receipt, write_terminal_result},
     },
 };
-use garcon_contract::agent_turn_receipt::parse_agent_turn_receipt;
+use garcon_contract::{agent_turn_receipt::AgentTurnReceipt, strict_json};
 use serde_json::{Value, json};
 
 #[test]
@@ -18,7 +18,7 @@ fn terminal_receipt_diagnostics_match_the_original() {
                 return Err(CaseError::unhandled(function));
             }
             let raw = unknown(function, args.first())?;
-            let receipt = parse_agent_turn_receipt(&raw)
+            let receipt = strict_json::decode::<AgentTurnReceipt>(&raw)
                 .map_err(|error| CaseError::undeliverable(error.to_string()))?;
             require_completed_turn_receipt(&receipt).map_err(|error| {
                 CaseError::new("CliError", error.message)
@@ -44,11 +44,16 @@ fn distinguishes_an_explicit_empty_final_from_a_missing_final() {
     let mut raw = completed();
     let mut stdout = Vec::new();
     let mut output = CliOutput::new(&mut stdout, std::io::sink(), false);
-    write_terminal_result(&parse_agent_turn_receipt(&raw).unwrap(), &mut output).unwrap();
+    write_terminal_result(
+        &strict_json::decode::<AgentTurnReceipt>(&raw).unwrap(),
+        &mut output,
+    )
+    .unwrap();
     assert!(stdout.is_empty());
     raw["output"] = json!({"availability":"unavailable", "reason":"no-final-response"});
     let error =
-        require_completed_turn_receipt(&parse_agent_turn_receipt(&raw).unwrap()).unwrap_err();
+        require_completed_turn_receipt(&strict_json::decode::<AgentTurnReceipt>(&raw).unwrap())
+            .unwrap_err();
     assert_eq!(
         error.message,
         "the turn completed, but the provider did not expose a final response; view the complete transcript in Garcon"
@@ -64,7 +69,8 @@ fn includes_the_structured_code_when_a_turn_fails() {
     raw["errorCode"] = json!("CARRYOVER_COMPACTION_FAILED");
     raw["output"] = json!({"availability":"unavailable", "reason":"no-final-response"});
     let error =
-        require_completed_turn_receipt(&parse_agent_turn_receipt(&raw).unwrap()).unwrap_err();
+        require_completed_turn_receipt(&strict_json::decode::<AgentTurnReceipt>(&raw).unwrap())
+            .unwrap_err();
     assert_eq!(error.phase, CliErrorPhase::ReceiptPolling);
     assert_eq!(error.exit_code, CliExitCode::Failure);
     assert_eq!(

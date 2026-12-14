@@ -1,12 +1,14 @@
 use bytes::Bytes;
 use garcon_interface::errors::{AgentCallError, AgentDeliveryOutcome, AgentIntegrationErrorCode};
+use garcon_js::Number;
 use http::{Request, StatusCode, header::CONTENT_TYPE};
+use serde::Serialize;
 use serde_json::{Value, json};
 
 use super::*;
 use crate::{
     http_route_types::{LoggedRouteFailure, RouteResponse},
-    json_route::read_json_request,
+    json_route::{json_response, read_json_request},
     listener::RequestBody,
 };
 
@@ -88,6 +90,119 @@ fn envelopes_default_retryability_from_their_status() {
 }
 
 #[test]
+fn extra_fields_follow_the_envelope_fields_in_the_order_they_are_added() {
+    let catalog = json!({"revision": 3, "boards": []});
+    let tags = ["review".to_owned(), "release".to_owned()];
+    let envelope = Envelope::new(
+        StatusCode::CONFLICT,
+        "SYNTHETIC_CONFLICT",
+        "Conflicted",
+        false,
+    )
+    .with_field("catalog", Some(&catalog))
+    .unwrap()
+    .with_field("currentTags", Some(&tags[..]))
+    .unwrap()
+    .with_field("recoveryRequired", None::<&bool>)
+    .unwrap();
+    let response = RouteError::from(envelope).into_response().unwrap();
+    assert_eq!(response.status(), StatusCode::CONFLICT);
+    assert_eq!(
+        response.headers()[CONTENT_TYPE],
+        "application/json;charset=utf-8"
+    );
+    assert_eq!(
+        response.body().as_deref(),
+        Some(br#"{"success":false,"error":"Conflicted","errorCode":"SYNTHETIC_CONFLICT","retryable":false,"catalog":{"revision":3,"boards":[]},"currentTags":["review","release"]}"#.as_slice())
+    );
+}
+
+#[test]
+fn an_extended_envelope_renders_the_bytes_of_the_typed_body_it_replaces() {
+    #[derive(Serialize)]
+    #[serde(rename_all = "camelCase")]
+    struct TypedBody {
+        success: bool,
+        error: String,
+        error_code: &'static str,
+        retryable: bool,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        current_tags: Option<Vec<String>>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        recovery_required: Option<bool>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        measure: Option<Number>,
+    }
+    for (current_tags, recovery_required, measure) in [
+        (
+            Some(vec!["review".to_owned(), "release".to_owned()]),
+            Some(true),
+            Some(Number::from(1e21)),
+        ),
+        (None, None, None),
+        (Some(Vec::new()), Some(false), Some(Number::from(1.5))),
+    ] {
+        let envelope = Envelope::new(
+            StatusCode::CONFLICT,
+            "CHAT_TAG_REVISION_CONFLICT",
+            "Tags changed",
+            true,
+        )
+        .with_field("currentTags", current_tags.as_deref())
+        .unwrap()
+        .with_field("recoveryRequired", recovery_required.as_ref())
+        .unwrap()
+        .with_field("measure", measure.as_ref())
+        .unwrap();
+        let typed = json_response(
+            StatusCode::CONFLICT,
+            &TypedBody {
+                success: false,
+                error: "Tags changed".to_owned(),
+                error_code: "CHAT_TAG_REVISION_CONFLICT",
+                retryable: true,
+                current_tags,
+                recovery_required,
+                measure,
+            },
+        )
+        .unwrap();
+        let response = RouteError::from(envelope).into_response().unwrap();
+        assert_eq!(response.status(), typed.status());
+        assert_eq!(response.headers(), typed.headers());
+        assert_eq!(response.body(), typed.body());
+    }
+}
+
+#[test]
+fn an_envelope_with_details_renders_the_bytes_of_the_json_error_it_replaces() {
+    const REPLY: &str = r#"{"success":false,"error":"Synthetic refusal","errorCode":"SYNTHETIC_REFUSAL","retryable":false,"details":"synthetic cause"}"#;
+    let direct = json_error(
+        "Synthetic refusal",
+        StatusCode::BAD_REQUEST,
+        Some("SYNTHETIC_REFUSAL"),
+        Some(false),
+        Some("synthetic cause".into()),
+    );
+    let response = RouteError::envelope_with_details(
+        StatusCode::BAD_REQUEST,
+        "SYNTHETIC_REFUSAL",
+        "Synthetic refusal",
+        false,
+        "synthetic cause",
+    )
+    .into_response()
+    .unwrap();
+    assert_eq!(response.status(), direct.status());
+    assert_eq!(response.headers(), direct.headers());
+    assert_eq!(std::str::from_utf8(direct.body()).unwrap(), REPLY);
+    assert_eq!(
+        std::str::from_utf8(response.body().as_deref().unwrap()).unwrap(),
+        REPLY
+    );
+}
+
+#[test]
 fn reported_errors_answer_through_the_unknown_error_policy() {
     let domain = DomainError::new(ErrorCode::VALIDATION_FAILED, "Invalid branch", 400, false);
     let response = RouteError::reported(Box::new(domain))
@@ -117,6 +232,37 @@ fn reported_errors_answer_through_the_unknown_error_policy() {
             "retryable": true,
         })
     );
+}
+
+#[test]
+fn a_shared_report_answers_as_the_unknown_error_policy_does_for_the_error_it_shares() {
+    let shared: [Box<dyn Error>; 4] = [
+        Box::new(AgentCallError::with_code(
+            AgentDeliveryOutcome::NotDispatched,
+            "Synthetic busy executor",
+            AgentIntegrationErrorCode::EXECUTOR_BUSY,
+        )),
+        Box::new(AgentCallError::with_code(
+            AgentDeliveryOutcome::Unknown,
+            "Synthetic lost reply",
+            AgentIntegrationErrorCode::OUTCOME_UNKNOWN,
+        )),
+        Box::new(DomainError::new(
+            ErrorCode::EXECUTOR_UNAVAILABLE,
+            "Synthetic executor offline",
+            503,
+            false,
+        )),
+        Box::new(LoggedRouteFailure),
+    ];
+    for error in shared {
+        let error = Rc::new(error);
+        let direct = unknown_error_response(error.as_ref().as_ref()).unwrap();
+        let response = RouteError::reported_shared(error).into_response().unwrap();
+        assert_eq!(response.status(), direct.status());
+        assert_eq!(response.headers(), direct.headers());
+        assert_eq!(response.body(), direct.body());
+    }
 }
 
 #[test]
@@ -270,13 +416,168 @@ fn a_hint_of_500_hides_the_cause_and_logs_it_once_and_a_hint_of_400_shows_it_wit
     assert_eq!(body(&shown)["error"], "name is required");
 }
 
+const SHUTTING_DOWN_REPLY: &str = r#"{"success":false,"error":"The server is shutting down","errorCode":"SERVER_SHUTTING_DOWN","retryable":true}"#;
+const CONTROLLER_CHANGED_REPLY: &str = r#"{"success":false,"error":"Garcon restarted; start a new CLI invocation","errorCode":"CLI_CONTROLLER_CHANGED","retryable":false}"#;
+const MALFORMED_JSON_REPLY: &str = r#"{"success":false,"error":"Malformed JSON","errorCode":"VALIDATION_FAILED","retryable":false}"#;
+const LONE_SURROGATE_REPLY: &str = r#"{"success":false,"error":"Request body is not well-formed Unicode.","errorCode":"VALIDATION_FAILED","retryable":false}"#;
+const INTERNAL_ERROR_REPLY: &str = r#"{"success":false,"error":"Internal server error","errorCode":"INTERNAL_ERROR","retryable":true}"#;
+const INVALID_TOKEN_REPLY: &str = r#"{"success":false,"error":"Invalid token","errorCode":"AUTH_SESSION_INVALID","retryable":false}"#;
+const ABSOLUTE_TARGET_REPLY: &str = r#"{"success":false,"error":"Invalid absolute request target","errorCode":"VALIDATION_FAILED","retryable":false}"#;
+
+fn propagated(error: Box<dyn Error>) -> RouteResponse {
+    RouteError::from(error).into_response().unwrap()
+}
+
+#[test]
+fn named_fixed_replies_keep_their_bytes_status_and_headers() {
+    let shutdown = DomainError::new(
+        ErrorCode::SERVER_SHUTTING_DOWN,
+        "The server is shutting down",
+        503,
+        true,
+    );
+    let replies: [(&str, RouteResponse, StatusCode, &str); 11] = [
+        (
+            "shutting down",
+            shutting_down(),
+            StatusCode::SERVICE_UNAVAILABLE,
+            SHUTTING_DOWN_REPLY,
+        ),
+        (
+            "propagated shutdown",
+            propagated(Box::new(shutdown)),
+            StatusCode::SERVICE_UNAVAILABLE,
+            SHUTTING_DOWN_REPLY,
+        ),
+        (
+            "controller changed",
+            cli_controller_changed(),
+            StatusCode::CONFLICT,
+            CONTROLLER_CHANGED_REPLY,
+        ),
+        (
+            "malformed JSON",
+            malformed_json_response(MalformedJsonError::Syntax),
+            StatusCode::BAD_REQUEST,
+            MALFORMED_JSON_REPLY,
+        ),
+        (
+            "propagated malformed JSON",
+            propagated(Box::new(MalformedJsonError::Syntax)),
+            StatusCode::BAD_REQUEST,
+            MALFORMED_JSON_REPLY,
+        ),
+        (
+            "lone surrogate",
+            malformed_json_response(MalformedJsonError::LoneSurrogate),
+            StatusCode::BAD_REQUEST,
+            LONE_SURROGATE_REPLY,
+        ),
+        (
+            "propagated lone surrogate",
+            propagated(Box::new(MalformedJsonError::LoneSurrogate)),
+            StatusCode::BAD_REQUEST,
+            LONE_SURROGATE_REPLY,
+        ),
+        (
+            "internal server error",
+            internal_server_error(),
+            StatusCode::INTERNAL_SERVER_ERROR,
+            INTERNAL_ERROR_REPLY,
+        ),
+        (
+            "logged failure",
+            RouteError::reported(Box::new(LoggedRouteFailure))
+                .into_response()
+                .unwrap(),
+            StatusCode::INTERNAL_SERVER_ERROR,
+            INTERNAL_ERROR_REPLY,
+        ),
+        (
+            "invalid token",
+            invalid_token(),
+            StatusCode::UNAUTHORIZED,
+            INVALID_TOKEN_REPLY,
+        ),
+        (
+            "absolute target",
+            invalid_absolute_target(),
+            StatusCode::BAD_REQUEST,
+            ABSOLUTE_TARGET_REPLY,
+        ),
+    ];
+    for (name, reply, status, expected) in replies {
+        assert_eq!(reply.status(), status, "{name}");
+        assert_eq!(reply.headers().len(), 1, "{name}: {:?}", reply.headers());
+        assert_eq!(
+            reply.headers()[CONTENT_TYPE],
+            "application/json;charset=utf-8",
+            "{name}"
+        );
+        assert_eq!(
+            std::str::from_utf8(reply.body().as_deref().unwrap()).unwrap(),
+            expected,
+            "{name}"
+        );
+    }
+}
+
+#[test]
+fn only_an_unexpected_failure_is_reported_as_unhandled() {
+    use garcon_base::log::create_logger;
+
+    use crate::{http_route::unhandled_route_error, listener::panic_child};
+
+    const TEST: &str = "route_error::tests::only_an_unexpected_failure_is_reported_as_unhandled";
+
+    if let Some(stderr) = panic_child::stderr_of(TEST) {
+        assert_eq!(
+            stderr.matches("Unhandled route error").count(),
+            1,
+            "{stderr}"
+        );
+        assert!(
+            stderr.contains("Unhandled route error: synthetic unexpected failure"),
+            "{stderr}"
+        );
+        return;
+    }
+    let named = [
+        shutting_down(),
+        cli_controller_changed(),
+        malformed_json_response(MalformedJsonError::Syntax),
+        malformed_json_response(MalformedJsonError::LoneSurrogate),
+        internal_server_error(),
+        invalid_token(),
+        invalid_absolute_target(),
+        propagated(Box::new(MalformedJsonError::Syntax)),
+    ];
+    assert!(
+        named
+            .iter()
+            .all(|reply| reply.status().is_client_error() || reply.status().is_server_error())
+    );
+    let logger = create_logger("lib:http-route");
+    let unexpected: Box<dyn Error> = "synthetic unexpected failure".into();
+    for reply in [
+        unhandled_route_error(&logger, &LoggedRouteFailure),
+        unhandled_route_error(&logger, unexpected.as_ref()),
+    ] {
+        assert_eq!(reply.status(), StatusCode::INTERNAL_SERVER_ERROR);
+        assert_eq!(
+            std::str::from_utf8(reply.body().as_deref().unwrap()).unwrap(),
+            INTERNAL_ERROR_REPLY
+        );
+    }
+}
+
 #[tokio::test]
 async fn propagated_errors_answer_only_for_shutdown_malformed_and_invalid_bodies() {
     let request = || {
         Request::builder()
             .header(CONTENT_TYPE, "application/json")
-            .body(RequestBody::buffered(
-                Bytes::from_static(b"{}"),
+            .body(RequestBody::new(
+                http_body_util::Full::new(Bytes::from_static(b"{}")),
                 Default::default(),
             ))
             .unwrap()

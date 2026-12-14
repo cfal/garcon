@@ -7,10 +7,7 @@ use std::{
 use async_trait::async_trait;
 use futures::future::LocalBoxFuture;
 use garcon_base::performance_clock::performance_now_ms;
-use garcon_base::{
-    domain_error::DomainError, interactive_deadline::INTERACTIVE_EXECUTOR_WAIT_MS,
-    keyed_lock::KeyedLock,
-};
+use garcon_base::{interactive_deadline::INTERACTIVE_EXECUTOR_WAIT_MS, keyed_lock::KeyedLock};
 use garcon_chats::{
     agent_child_turn_replies::{ChildTurnReceipt, ChildTurnTerminals},
     agent_command_composition::{
@@ -68,7 +65,10 @@ use garcon_contract::{
     },
     start_selection::{ResolvedModelSelection, ResolvedStartSelection, StartSelectionError},
 };
-use garcon_interface::producer::{AgentProducedRow, AgentProducerEvent};
+use garcon_interface::{
+    domain_error::DomainError,
+    producer::{AgentProducedRow, AgentProducerEvent},
+};
 use garcon_js::{ManualClock, OptionalNullable};
 use garcon_ledger::{
     contracts::{TranscriptViewId, transcript_view_id},

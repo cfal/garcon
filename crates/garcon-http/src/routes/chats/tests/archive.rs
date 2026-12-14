@@ -1,6 +1,7 @@
 use garcon_base::KeyedLock;
-use http::Request;
+use http::{HeaderMap, Request};
 use tokio::task::LocalSet;
+use tokio_util::sync::CancellationToken;
 
 use crate::{
     http_route::invoke_raw_route,
@@ -27,6 +28,13 @@ impl Fixture {
     }
 
     async fn with_mutation_lock(mutation_lock: Rc<KeyedLock>) -> Self {
+        Self::with_locks(mutation_lock, CancellationToken::new()).await
+    }
+
+    pub(super) async fn with_locks(
+        mutation_lock: Rc<KeyedLock>,
+        cancel_lock_waits: CancellationToken,
+    ) -> Self {
         let root = tempfile::tempdir().unwrap();
         let settings = seeded_settings(root.path()).await;
         for chat in [A, B, C] {
@@ -48,7 +56,7 @@ impl Fixture {
             metadata,
             chat_mutation_lock: mutation_lock,
             pending: Default::default(),
-            cancel_lock_waits: Default::default(),
+            cancel_lock_waits,
         })
         .routes();
         Self {
@@ -75,15 +83,31 @@ impl Fixture {
         path: &str,
         body: Vec<u8>,
     ) -> (StatusCode, Value) {
+        let (status, _, body) = self.reply(method, path, body).await;
+        (status, garcon_js::json::from_slice(&body).unwrap())
+    }
+
+    pub(super) async fn reply(
+        &self,
+        method: Method,
+        path: &str,
+        body: Vec<u8>,
+    ) -> (StatusCode, HeaderMap, Vec<u8>) {
         let url = url::Url::parse(&format!("http://localhost{path}")).unwrap();
         let request = Request::builder()
             .method(&method)
             .uri(url.as_str())
             .header(http::header::CONTENT_TYPE, "application/json")
-            .body(RequestBody::buffered(body.into(), Default::default()))
+            .body(RequestBody::new(
+                http_body_util::Full::new(body.into()),
+                Default::default(),
+            ))
             .unwrap();
+        let route_path = path
+            .split_once('?')
+            .map_or(path, |(route_path, _)| route_path);
         let reply = invoke_raw_route(
-            &self.routes[path][&method],
+            &self.routes[route_path][&method],
             request,
             url,
             HttpRouteContext::new(None, ([127, 0, 0, 1], 0).into()),
@@ -93,7 +117,7 @@ impl Fixture {
         let RouteBody::Buffered(Some(body)) = reply.body() else {
             panic!("expected JSON");
         };
-        (reply.status(), garcon_js::json::from_slice(body).unwrap())
+        (reply.status(), reply.headers().clone(), body.to_vec())
     }
 }
 
@@ -113,6 +137,41 @@ async fn delegates_to_settings_toggle_pin_and_returns_result() {
                     .normal_chat_ids
                     .contains(&B.to_owned())
             );
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn a_toggle_reads_the_query_chat_id_only_when_the_body_has_none() {
+    LocalSet::new()
+        .run_until(async {
+            let f = Fixture::new().await;
+            for (query, body) in [
+                (format!("?chatId=%20{B}%20"), json!({})),
+                (format!("?chatId={B}"), json!({"chatId":A})),
+                (format!("?chatId={C}"), json!({"chatId":" "})),
+            ] {
+                assert_eq!(
+                    f.call(Method::POST, &format!("{PIN}{query}"), body.clone())
+                        .await,
+                    (StatusCode::OK, json!({"success":true,"isPinned":true})),
+                    "{query} {body}"
+                );
+            }
+            let mut pinned = f.settings.snapshot().pinned_chat_ids.clone();
+            pinned.sort();
+            assert_eq!(pinned, [A, B, C]);
+            for query in ["", "?chatId=%20", "?chat=1000000000000002"] {
+                let (status, error) = f
+                    .call(
+                        Method::POST,
+                        &format!("{PIN}{query}"),
+                        json!({"chatId":" "}),
+                    )
+                    .await;
+                assert_eq!(status, StatusCode::BAD_REQUEST, "{query}");
+                assert_eq!(error["error"], "chatId is required", "{query}");
+            }
         })
         .await;
 }

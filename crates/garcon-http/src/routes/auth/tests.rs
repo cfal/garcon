@@ -1,7 +1,7 @@
 use std::{cell::RefCell, error::Error, future::ready, path::Path, pin::pin, task::Poll};
 
 use garcon_base::json_file_store::JsonFileStore;
-use garcon_contract::auth::{AuthSessionResponse, parse_auth_session_response};
+use garcon_contract::auth::AuthSessionResponse;
 use garcon_js::{ManualClock, json::from_slice};
 use garcon_stores::auth::{
     passwords::Passwords,
@@ -20,7 +20,7 @@ use crate::{
     http_request::HttpAuthentication,
     http_route::invoke_raw_route,
     http_route_types::{AuthenticateHttpRequest, RouteBody, RouteResponse},
-    listener::RequestBody,
+    listener::{RequestBody, panic_child},
 };
 
 use super::*;
@@ -112,7 +112,7 @@ impl Fixture {
                 br#"{"username":"owner-before","password":"password-before"}"#,
             )
             .await;
-        parse_auth_session_response(&response).unwrap()
+        serde_json::from_value(response).unwrap()
     }
 
     async fn call(
@@ -133,6 +133,11 @@ impl Fixture {
         .await
         .unwrap();
         assert_eq!(reply.headers()[CACHE_CONTROL], "no-store");
+        if reply.status() == StatusCode::TOO_MANY_REQUESTS {
+            assert_eq!(reply.headers()[RETRY_AFTER], "5");
+        } else {
+            assert!(!reply.headers().contains_key(RETRY_AFTER));
+        }
         let RouteBody::Buffered(Some(body)) = reply.body() else {
             panic!("expected buffered JSON");
         };
@@ -149,8 +154,8 @@ fn request(method: Method, url: &str, token: Option<&str>, body: &[u8]) -> HttpR
         builder = builder.header(AUTHORIZATION, format!("Bearer {token}"));
     }
     builder
-        .body(RequestBody::buffered(
-            bytes::Bytes::copy_from_slice(body),
+        .body(RequestBody::new(
+            http_body_util::Full::new(bytes::Bytes::copy_from_slice(body)),
             Default::default(),
         ))
         .unwrap()
@@ -166,6 +171,120 @@ fn reply_json(reply: &RouteResponse) -> (StatusCode, Value) {
 async fn assert_pending<F: Future>(mut future: std::pin::Pin<&mut F>) {
     let poll = std::future::poll_fn(|cx| Poll::Ready(future.as_mut().poll(cx))).await;
     assert!(poll.is_pending());
+}
+
+#[test]
+fn route_failure_preserves_auth_error_envelopes() {
+    let root = tempfile::tempdir().unwrap();
+    let missing = std::fs::read(root.path().join("missing-auth-file")).unwrap_err();
+    let invalid = garcon_contract::auth::parse_login_request(&Value::Null).unwrap_err();
+    let cases: [(Box<dyn Error>, StatusCode, &str); 4] = [
+        (
+            invalid.into(),
+            StatusCode::BAD_REQUEST,
+            r#"{"success":false,"error":"Unexpected authentication fields.","errorCode":"AUTH_VALIDATION_FAILED","retryable":false}"#,
+        ),
+        (
+            RateLimited.into(),
+            StatusCode::TOO_MANY_REQUESTS,
+            r#"{"success":false,"error":"Too many requests. Please try again later.","errorCode":"RATE_LIMITED","retryable":true}"#,
+        ),
+        (
+            invalid_principal().into(),
+            StatusCode::UNAUTHORIZED,
+            r#"{"success":false,"error":"Sign in again.","errorCode":"AUTH_SESSION_INVALID","retryable":false}"#,
+        ),
+        (
+            missing.into(),
+            StatusCode::INTERNAL_SERVER_ERROR,
+            r#"{"success":false,"error":"Internal server error","errorCode":"INTERNAL_ERROR","retryable":true}"#,
+        ),
+    ];
+    for (error, status, body) in cases {
+        let reply = route_failure(error).into_response().unwrap();
+        assert_eq!(reply.status(), status);
+        assert_eq!(
+            reply.headers()[CONTENT_TYPE],
+            "application/json;charset=utf-8"
+        );
+        assert!(!reply.headers().contains_key(CACHE_CONTROL));
+        assert!(!reply.headers().contains_key(RETRY_AFTER));
+        assert_eq!(reply.body().as_deref(), Some(body.as_bytes()));
+    }
+}
+
+#[test]
+fn auth_errors_report_unexpected_failures_once_without_echoing_request_values() {
+    const USER: &str = "synthetic-auth-username";
+    const PASSWORD: &str = "synthetic-auth-password";
+    const TOKEN: &str = "synthetic-auth-bearer";
+    let root = tempfile::tempdir().unwrap();
+    let missing = root.path().join("missing-auth-file");
+    let failure = std::fs::read(&missing).unwrap_err();
+    if let Some(stderr) = panic_child::stderr_of(
+        "routes::auth::tests::auth_errors_report_unexpected_failures_once_without_echoing_request_values",
+    ) {
+        let expected = format!("[http:error] Unhandled route error: {failure}");
+        assert_eq!(stderr.matches(&expected).count(), 1, "{stderr}");
+        assert_eq!(
+            stderr.matches("Unhandled route error").count(),
+            1,
+            "{stderr}"
+        );
+        for value in [USER, PASSWORD, TOKEN] {
+            assert!(!stderr.contains(value), "{stderr}");
+        }
+        return;
+    }
+
+    panic_child::run_local(async {
+        let fixture = Fixture::new().await;
+        let invalid = json!({
+            "username": USER,
+            "password": PASSWORD,
+            "unexpected": true,
+        })
+        .to_string();
+        let reply = fixture
+            .call(Method::POST, "login", None, Some(TOKEN), invalid.as_bytes())
+            .await;
+        assert_eq!(
+            reply,
+            (
+                StatusCode::BAD_REQUEST,
+                json!({
+                    "success": false,
+                    "error": "Unexpected authentication fields.",
+                    "errorCode": "AUTH_VALIDATION_FAILED",
+                    "retryable": false,
+                }),
+            )
+        );
+
+        let route = auth_route(&fixture.auth_routes, Method::GET, true, move |_, _, _| {
+            let missing = missing.clone();
+            async move { Err(std::fs::read(missing).unwrap_err().into()) }
+        });
+        let url = Url::parse("http://localhost/api/v1/auth/status").unwrap();
+        let reply = invoke_raw_route(
+            &route,
+            request(Method::GET, url.as_str(), Some(TOKEN), b""),
+            url,
+            HttpRouteContext::new(None, PEER.into()),
+        )
+        .await
+        .unwrap();
+        assert_eq!(reply.status(), StatusCode::INTERNAL_SERVER_ERROR);
+        assert_eq!(reply.headers()[CACHE_CONTROL], "no-store");
+        assert!(!reply.headers().contains_key(RETRY_AFTER));
+        let RouteBody::Buffered(Some(body)) = reply.body() else {
+            panic!("expected buffered JSON");
+        };
+        assert_eq!(
+            body.as_ref(),
+            br#"{"success":false,"error":"Internal server error","errorCode":"INTERNAL_ERROR","retryable":true}"#
+        );
+    });
 }
 
 #[tokio::test]

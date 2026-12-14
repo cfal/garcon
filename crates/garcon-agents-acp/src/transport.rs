@@ -39,7 +39,9 @@ use super::shutdown::{AcpChild, AcpShutdown};
 use super::timers::delay;
 use exit::deliver_exit;
 use garcon_agents_common::lifecycle::process_exit_fence::TerminatingProcess;
-use garcon_agents_common::lifecycle::process_group::ProcessGroupChild;
+use garcon_agents_common::lifecycle::process_group::{
+    PreparedProcessGroupChild, ProcessGroupChild,
+};
 use garcon_agents_common::lifecycle::stdout_frame::{StdoutFrameTooLarge, append_stdout_frame};
 use process::TransportProcess;
 use read::LineBuffer;
@@ -199,11 +201,50 @@ impl AcpTransport {
         if self.0.state.borrow().process.is_some() {
             return Ok(());
         }
+        let _admission = self.0.shutdown.get().map(AcpShutdown::admit).transpose()?;
+        let generation = self.0.generation();
+        if let Some(spawn) = &self.0.spawn {
+            let mut process = spawn(spec)?;
+            match self.may_connect(generation) {
+                Ok(true) => self.install(process),
+                result => {
+                    process.kill(AcpSignal::Sigkill);
+                    result?;
+                }
+            }
+            return Ok(());
+        }
+        let prepared = pipe::prepare(spec).await?;
+        self.connect_prepared(spec, generation, prepared).await
+    }
+
+    fn may_connect(&self, generation: u64) -> ExecutorResult<bool> {
+        if let Some(shutdown) = self.0.shutdown.get() {
+            shutdown.assert_open()?;
+        }
+        if self.is_connected() {
+            return Ok(false);
+        }
+        if self.0.generation() != generation {
+            return Err(plain_error("ACP transport closed"));
+        }
+        Ok(true)
+    }
+
+    async fn connect_prepared(
+        &self,
+        spec: &AcpSpawnSpec,
+        generation: u64,
+        prepared: PreparedProcessGroupChild,
+    ) -> ExecutorResult<()> {
+        if self.may_connect(generation)? {
+            self.install(pipe::activate(spec, prepared).await?);
+        }
+        Ok(())
+    }
+
+    fn install(&self, mut process: Box<dyn AcpProcess>) {
         self.0.state.borrow_mut().exit_code = None;
-        let mut process = match &self.0.spawn {
-            Some(spawn) => spawn(spec)?,
-            None => pipe::spawn(spec).await?,
-        };
         self.0.stdout_lines.replace(LineBuffer::new());
         self.0.stderr_lines.replace(LineBuffer::new());
         let stdout = process.take_stdout();
@@ -228,7 +269,6 @@ impl AcpTransport {
             drop(self.0.spawn_read_lines(Stream::Stderr, reader, generation));
         }
         self.0.spawn_watch_exit(exited, generation, stdout);
-        Ok(())
     }
 
     pub fn request(

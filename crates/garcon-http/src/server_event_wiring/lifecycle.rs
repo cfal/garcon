@@ -6,7 +6,6 @@ use std::{
 
 use futures::FutureExt;
 use garcon_base::{
-    domain_error::DomainErrorKind,
     event_loop::microtask_hop,
     log::{Logger, create_logger},
 };
@@ -42,6 +41,7 @@ use garcon_execution::{
         AgentTurnSettlementOutcome, TerminalProjection, WorkingDirectorySettlement,
     },
 };
+use garcon_interface::domain_error::DomainErrorKind;
 use garcon_js::{Clock, Number, to_iso_string};
 use serde_json::Value;
 

@@ -7,12 +7,12 @@ use garcon_chats::{
 };
 use garcon_contract::{
     chat_order_contracts::{
-        ChatOrderPlacement, ReorderChatErrorResponse, SortChatOrderResponse,
-        parse_reorder_chat_request, parse_set_chat_archived_request, parse_set_chat_pinned_request,
-        parse_sort_chat_order_request,
+        ChatOrderPlacement, ReorderChatErrorResponse, ReorderChatRequest, SetChatArchivedRequest,
+        SetChatPinnedRequest, SortChatOrderRequest, SortChatOrderResponse,
     },
     chat_order_sort::ChatOrderSortKey,
     error_codes::ErrorCode,
+    strict_json,
 };
 use garcon_execution::execution_errors::server_shutting_down_error;
 use garcon_stores::settings::{ChatOrderStateMutationResult, FailedChatReorder, SettingsStore};
@@ -20,13 +20,13 @@ use http::{Method, StatusCode};
 use serde::Serialize;
 use serde_json::Value;
 use tokio_util::{sync::CancellationToken, task::TaskTracker};
-use url::Url;
 
 use crate::{
     compose_routes::RouteMap,
-    http_route::route_error,
     http_route_types::{Route, RouteResult, own_detached_route},
-    json_route::{json_response, read_json_body, unknown_error_response},
+    json_route::json_response,
+    route_error::RouteError,
+    route_request::RouteRequest,
 };
 
 use super::executor_target::query_value;
@@ -49,8 +49,9 @@ enum OrderGroup {
 impl ChatOrderRoutes {
     pub fn routes(self: Rc<Self>) -> RouteMap<Route> {
         let toggle = |group| {
-            json_order_route(self.clone(), move |routes, body, url| async move {
-                routes.toggle(group, &body, &url).await
+            json_order_route(self.clone(), move |routes, body, request| {
+                let query_chat_id = query_chat_id(request);
+                async move { routes.toggle(group, &body, query_chat_id).await }
             })
         };
         let set = |group| {
@@ -99,24 +100,20 @@ impl ChatOrderRoutes {
         ])
     }
 
-    async fn toggle(self: Rc<Self>, group: OrderGroup, body: &Value, url: &Url) -> RouteResult {
+    async fn toggle(
+        self: Rc<Self>,
+        group: OrderGroup,
+        body: &Value,
+        query_chat_id: Option<String>,
+    ) -> RouteResult {
         let chat_id = body["chatId"]
             .as_str()
             .map(garcon_js::trim)
             .filter(|id| !id.is_empty())
             .map(str::to_owned)
-            .or_else(|| {
-                query_value(url, "chatId")
-                    .map(|id| garcon_js::trim(&id).to_owned())
-                    .filter(|id| !id.is_empty())
-            });
+            .or(query_chat_id);
         let Some(chat_id) = chat_id else {
-            return Ok(route_error(
-                "chatId is required",
-                StatusCode::BAD_REQUEST,
-                None,
-                None,
-            ));
+            return validation("chatId is required").into_response();
         };
         let pending = self.pending.clone();
         let toggle = async move {
@@ -125,7 +122,7 @@ impl ChatOrderRoutes {
                     &format!("chat:{chat_id}"),
                     || async {
                         if !self.registry.has_chat(&chat_id) {
-                            return Ok(missing_chat("Session not found"));
+                            return missing_chat("Session not found").into_response();
                         }
                         let result = match group {
                             OrderGroup::Pinned => ToggledOrder::Pinned {
@@ -152,8 +149,8 @@ impl ChatOrderRoutes {
         let registry = self.registry.clone();
         let result = match group {
             OrderGroup::Pinned => {
-                let Some(input) = parse_set_chat_pinned_request(body) else {
-                    return Ok(validation("Invalid desired pinned state"));
+                let Ok(input) = strict_json::decode::<SetChatPinnedRequest>(body) else {
+                    return validation("Invalid desired pinned state").into_response();
                 };
                 self.settings
                     .set_pinned(input.chat_id, input.is_pinned, move |id| {
@@ -162,8 +159,8 @@ impl ChatOrderRoutes {
                     .await?
             }
             OrderGroup::Archived => {
-                let Some(input) = parse_set_chat_archived_request(body) else {
-                    return Ok(validation("Invalid desired archived state"));
+                let Ok(input) = strict_json::decode::<SetChatArchivedRequest>(body) else {
+                    return validation("Invalid desired archived state").into_response();
                 };
                 self.settings
                     .set_archived(input.chat_id, input.is_archived, move |id| {
@@ -181,16 +178,16 @@ impl ChatOrderRoutes {
     }
 
     async fn reorder(&self, body: &Value) -> RouteResult {
-        let Some(request) = parse_reorder_chat_request(body) else {
-            return Ok(validation("Invalid chat reorder request"));
+        let Ok(request) = strict_json::decode::<ReorderChatRequest>(body) else {
+            return validation("Invalid chat reorder request").into_response();
         };
         if !self.registry.has_chat(&request.chat_id) {
-            return Ok(missing_chat("Chat not found"));
+            return missing_chat("Chat not found").into_response();
         }
         if let ChatOrderPlacement::Relative(relative) = &request.placement
             && !self.registry.has_chat(&relative.reference_chat_id)
         {
-            return Ok(missing_chat("Reference chat not found"));
+            return missing_chat("Reference chat not found").into_response();
         }
         let registry = self.registry.clone();
         match self
@@ -204,8 +201,8 @@ impl ChatOrderRoutes {
     }
 
     async fn sort(self: Rc<Self>, body: &Value) -> RouteResult {
-        let Some(request) = parse_sort_chat_order_request(body) else {
-            return Ok(validation("Invalid chat order sort request"));
+        let Ok(request) = strict_json::decode::<SortChatOrderRequest>(body) else {
+            return validation("Invalid chat order sort request").into_response();
         };
         let metadata = self.metadata.list_all_chat_metadata();
         let reverse_pinned = request.sort_key == ChatOrderSortKey::Activity
@@ -254,21 +251,21 @@ enum ToggledOrder {
     },
 }
 
-fn validation(message: &'static str) -> crate::http_route_types::RouteResponse {
-    route_error(
-        message,
+fn validation(message: &'static str) -> RouteError {
+    RouteError::envelope(
         StatusCode::BAD_REQUEST,
-        Some(ErrorCode::VALIDATION_FAILED.as_str()),
-        Some(false),
+        ErrorCode::VALIDATION_FAILED.as_str(),
+        message,
+        false,
     )
 }
 
-fn missing_chat(message: &'static str) -> crate::http_route_types::RouteResponse {
-    route_error(
-        message,
+fn missing_chat(message: &'static str) -> RouteError {
+    RouteError::envelope(
         StatusCode::NOT_FOUND,
-        Some(ErrorCode::SESSION_NOT_FOUND.as_str()),
-        Some(false),
+        ErrorCode::SESSION_NOT_FOUND.as_str(),
+        message,
+        false,
     )
 }
 
@@ -279,22 +276,29 @@ fn refused(failure: FailedChatReorder) -> RouteResult {
     )?)
 }
 
+fn query_chat_id(request: &RouteRequest) -> Option<String> {
+    query_value(request, "chatId")
+        .map(|id| garcon_js::trim(&id).to_owned())
+        .filter(|id| !id.is_empty())
+}
+
 fn json_order_route<F>(
     routes: Rc<ChatOrderRoutes>,
-    handler: impl Fn(Rc<ChatOrderRoutes>, Value, Url) -> F + Copy + 'static,
+    handler: impl Fn(Rc<ChatOrderRoutes>, Value, &RouteRequest) -> F + Copy + 'static,
 ) -> Route
 where
     F: Future<Output = RouteResult> + 'static,
 {
-    Route::new(Default::default(), move |request, url, context| {
+    Route::shared(Default::default(), move |mut request, context| {
         let routes = routes.clone();
         async move {
-            let body = read_json_body(request).await?;
+            let body = request.read_json_body().await?;
+            let work = handler(routes, body, &request);
             context
                 .workspace_write(async move {
-                    match handler(routes, body, url).await {
+                    match work.await {
                         Ok(reply) => Ok(reply),
-                        Err(error) => unknown_error_response(error.as_ref()),
+                        Err(error) => RouteError::reported(error).into_response(),
                     }
                 })
                 .await

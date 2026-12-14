@@ -42,6 +42,7 @@ function renderSelector(overrides: Record<string, unknown> = {}) {
 describe('GitBranchSelector switch-confirmation dialog', () => {
 	afterEach(() => {
 		cleanup();
+		vi.useRealTimers();
 	});
 
 	it('confirms a branch switch and reclaims focus when the dialog closes', async () => {
@@ -131,7 +132,8 @@ describe('GitBranchSelector switch-confirmation dialog', () => {
 	});
 
 	it('renders sub-day Updated timestamps and accessible unavailable values', () => {
-		const now = Date.now();
+		const now = Date.parse('2026-12-03T12:00:00Z');
+		vi.useFakeTimers({ toFake: ['Date'], now });
 		const hourUpdatedAt = new Date(now - (23 * 60 + 30) * 60 * 1_000).toISOString();
 		const minuteUpdatedAt = new Date(now - (59 * 60 + 30) * 1_000).toISOString();
 		renderSelector({

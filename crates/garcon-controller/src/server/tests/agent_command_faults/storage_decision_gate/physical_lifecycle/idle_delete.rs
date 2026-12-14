@@ -90,8 +90,12 @@ async fn exercise(refuse_close: bool) {
     let pressure = gate.store.capture_chat_key(PRESSURE).unwrap();
     let pressure_pin = gate.store.pin_installed(&pressure).unwrap();
     assert_eq!(gate.store.capture_chat_key(CHAT).unwrap(), key);
-    assert!(matches!(gate.store.pin_installed(&key), Err(error)
-        if error.downcast_ref() == Some(&LedgerAdmissionError::CheckoutBusy)));
+    assert!(matches!(
+        gate.store.pin_installed(&key),
+        Err(PinInstalledError::Admission(
+            LedgerAdmissionError::CheckoutBusy
+        ))
+    ));
 
     let client = gate.client.clone();
     let mut deleting = Box::pin(client.exchange("DELETE", "chats", json!({"chatId": CHAT})));
@@ -125,8 +129,10 @@ async fn exercise(refuse_close: bool) {
         assert_success(status, &body);
         observed_physical_close(&recorder, !refuse_close).await;
         assert!(
-            matches!(fenced_at_close, Err(ref error)
-            if error.downcast_ref() == Some(&LedgerAdmissionError::Retired)),
+            matches!(
+                fenced_at_close,
+                Err(LedgerKeyError::Admission(LedgerAdmissionError::Retired))
+            ),
             "IdleEvictThenHTTPDelete: HTTP 200 after registry flush left the old key live: {fenced_at_close:?}"
         );
         panic!("IdleEvictThenHTTPDelete: HTTP 200 arrived before the held idle close settled");
@@ -216,10 +222,10 @@ async fn exercise(refuse_close: bool) {
         let (successor, replacement) = seed_writer(&gate, CHAT).await;
         assert_ne!(successor, key);
         assert_ne!(replacement, view);
-        assert!(
-            matches!(gate.store.probe_existing_pinned(&key).await, Err(error)
-            if error.downcast_ref() == Some(&LedgerAdmissionError::Retired))
-        );
+        assert!(matches!(
+            gate.store.probe_existing_pinned(&key).await,
+            Err(PinAcquireError::Admission(LedgerAdmissionError::Retired))
+        ));
         let pin = gate
             .store
             .probe_existing_pinned(&successor)
@@ -300,10 +306,10 @@ async fn assert_prepared_reference(gate: &Gate<'_>) {
 }
 
 async fn assert_old_key_fenced(gate: &Gate<'_>, key: &LedgerKey) {
-    assert!(
-        matches!(gate.store.probe_existing_pinned(key).await, Err(error)
-        if error.downcast_ref() == Some(&LedgerAdmissionError::Retired))
-    );
+    assert!(matches!(
+        gate.store.probe_existing_pinned(key).await,
+        Err(PinAcquireError::Admission(LedgerAdmissionError::Retired))
+    ));
     assert!(gate.store.reserve_prospective_chat(CHAT).await.is_err());
     assert!(gate.store.register_chat_key(CHAT).is_err());
 }

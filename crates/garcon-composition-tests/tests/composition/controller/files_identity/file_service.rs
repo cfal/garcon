@@ -1,12 +1,10 @@
 use std::cell::Cell;
 
-use garcon_base::{domain_error::as_domain_error, path_boundary::resolve_real_within_base};
-use garcon_contract::{
-    error_codes::ErrorCode,
-    file_contracts::{FileTreeResponse, parse_file_tree_response},
-};
-use garcon_interface::files::{
-    ExecutionDirectoryRequest, ExecutionFileTarget, ExecutionFilesService,
+use garcon_base::path_boundary::resolve_real_within_base;
+use garcon_contract::{error_codes::ErrorCode, file_contracts::FileTreeResponse};
+use garcon_interface::{
+    domain_error::as_domain_error,
+    files::{ExecutionDirectoryRequest, ExecutionFileTarget, ExecutionFilesService},
 };
 use garcon_runtime::files::service::{FilesService, FilesServiceOptions};
 
@@ -93,7 +91,7 @@ async fn returns_a_quiet_client_closed_response_for_cancelled_local_file_request
                 cancellation.cancel();
                 let request = Request::get(url.as_str())
                     .header(hyper::header::HOST, "localhost")
-                    .body(RequestBody::empty_for_test(cancellation))
+                    .body(RequestBody::new(String::new(), cancellation))
                     .unwrap();
                 let reply = router.handle(request, ([127, 0, 0, 1], 0).into()).await;
                 assert_eq!(reply.status().as_u16(), 499, "{endpoint}");
@@ -143,7 +141,7 @@ impl Home {
             )
             .await
             .unwrap();
-        parse_file_tree_response(&json!(tree)).unwrap()
+        serde_json::from_value(json!(tree)).unwrap()
     }
 
     fn expected(&self) -> Value {

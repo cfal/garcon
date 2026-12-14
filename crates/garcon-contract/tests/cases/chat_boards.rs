@@ -37,12 +37,6 @@ fn chat_boards_cases_match() {
                 "normalizeChatBoardCatalog" => {
                     Ok(plain(normalize_chat_board_catalog(value()?.as_ref())))
                 }
-                "normalizeChatBoardMutationResponse" => Ok(plain(
-                    normalize_chat_board_mutation_response(value()?.as_ref()),
-                )),
-                "normalizeCreateChatBoardResponse" => Ok(plain(
-                    normalize_create_chat_board_response(value()?.as_ref()),
-                )),
                 "normalizeBoardTagInput" => Ok(plain(normalize_board_tag_input(value()?.as_ref()))),
                 "chatMatchesBoardColumn" => {
                     let tags: Vec<String> = decode(function, value()?.into_owned())?;

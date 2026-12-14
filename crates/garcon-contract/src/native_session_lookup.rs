@@ -3,7 +3,7 @@ use serde::Serialize;
 use serde_json::Value;
 
 use crate::agents::AgentId;
-use crate::chat_id::{ChatId, InvalidChatIdError, parse_chat_id_input};
+use crate::chat_id::ChatId;
 use crate::executors::{ExecutorId, parse_executor_id};
 
 pub(crate) const NATIVE_SESSION_ID_MAX_BYTES: usize = 256;
@@ -18,7 +18,7 @@ pub struct NativeSessionLookupRequest {
     pub agent: Option<AgentId>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct NativeSessionLookupResponse {
     pub chat_id: ChatId,
@@ -28,8 +28,6 @@ pub struct NativeSessionLookupResponse {
 pub enum NativeSessionLookupValidationError {
     #[error("{0}")]
     Field(String),
-    #[error(transparent)]
-    ChatId(#[from] InvalidChatIdError),
 }
 
 impl NativeSessionLookupValidationError {
@@ -86,14 +84,4 @@ pub fn parse_native_session_lookup_request(
         executor_id,
         agent,
     })
-}
-
-pub fn parse_native_session_lookup_response(
-    value: &Value,
-) -> Result<NativeSessionLookupResponse, NativeSessionLookupValidationError> {
-    let raw = value.as_object().ok_or_else(|| {
-        NativeSessionLookupValidationError::new("response body must be an object")
-    })?;
-    let chat_id = parse_chat_id_input(raw.get("chatId"))?;
-    Ok(NativeSessionLookupResponse { chat_id })
 }

@@ -16,7 +16,6 @@ use futures::{
     future::{LocalBoxFuture, Shared, join_all, try_join_all},
 };
 use garcon_base::{
-    domain_error::DomainError,
     listener_set::ListenerSet,
     log::Logger,
     panic_containment::{contain_future, contain_sync, defer, test_fault},
@@ -35,6 +34,7 @@ use garcon_contract::{
     project_resolution::ProjectResolution,
 };
 use garcon_interface::{
+    domain_error::DomainError,
     errors::AgentIntegrationErrorCode,
     execution_runtime::{
         ExecutionProjectInspectRequest, ExecutionProjectService, ExecutionRuntimeApi,
@@ -68,7 +68,7 @@ type Integrations = Rc<IndexMap<String, Rc<AgentIntegration>>>;
 type MutationTail = Shared<LocalBoxFuture<'static, ()>>;
 type ChangedListener = dyn Fn();
 type AvailabilityListener = dyn Fn(&str, ExecutorAvailability);
-pub type AssertExecutorAuthority = Rc<dyn Fn() -> Result<(), DomainError>>;
+type AssertExecutorAuthority = Rc<dyn Fn() -> Result<(), DomainError>>;
 pub(crate) type AssertExecutorConfig = Rc<dyn Fn(&str) -> ExecutionOperationResult<()>>;
 pub type ResolveExecutorCredential = Rc<
     dyn Fn(
@@ -99,11 +99,35 @@ impl Default for ExecutorConfigGuards {
     }
 }
 
+enum RemoteInstallation {
+    Uninstalled,
+    LinkOnly(Rc<WebSocketLink>),
+    Installed {
+        executor: Rc<dyn ManagedRemoteExecutor>,
+        link: Rc<WebSocketLink>,
+    },
+}
+
+impl RemoteInstallation {
+    fn executor(&self) -> Option<&Rc<dyn ManagedRemoteExecutor>> {
+        match self {
+            Self::Installed { executor, .. } => Some(executor),
+            Self::Uninstalled | Self::LinkOnly(_) => None,
+        }
+    }
+
+    fn link(&self) -> Option<&Rc<WebSocketLink>> {
+        match self {
+            Self::LinkOnly(link) | Self::Installed { link, .. } => Some(link),
+            Self::Uninstalled => None,
+        }
+    }
+}
+
 struct ManagedRemote {
     id: String,
     config: RefCell<RemoteExecutorConfig>,
-    executor: RefCell<Option<Rc<dyn ManagedRemoteExecutor>>>,
-    link: RefCell<Option<Rc<WebSocketLink>>>,
+    installation: RefCell<RemoteInstallation>,
     subscriptions: RefCell<Vec<Subscription>>,
     integrations: RefCell<Option<Integrations>>,
     known_integrations: RefCell<Option<Integrations>>,
@@ -119,8 +143,7 @@ impl ManagedRemote {
         Self {
             id: config.id.clone(),
             config: RefCell::new(config),
-            executor: RefCell::default(),
-            link: RefCell::default(),
+            installation: RefCell::new(RemoteInstallation::Uninstalled),
             subscriptions: RefCell::default(),
             integrations: RefCell::default(),
             known_integrations: RefCell::new(
@@ -134,10 +157,18 @@ impl ManagedRemote {
         }
     }
 
+    fn executor(&self) -> Option<Rc<dyn ManagedRemoteExecutor>> {
+        self.installation.borrow().executor().cloned()
+    }
+
+    fn link(&self) -> Option<Rc<WebSocketLink>> {
+        self.installation.borrow().link().cloned()
+    }
+
     fn remote_availability(&self) -> Option<ExecutorAvailability> {
-        self.executor
+        self.installation
             .borrow()
-            .as_ref()
+            .executor()
             .map(|executor| executor.availability())
     }
 }
@@ -321,7 +352,7 @@ impl ExecutorManager {
             return self.local.runtime().ok_or_else(unavailable);
         }
         self.entry(executor_id)
-            .and_then(|entry| entry.executor.borrow().clone())
+            .and_then(|entry| entry.executor())
             .map(|executor| executor as Rc<dyn ExecutionRuntimeApi>)
             .ok_or_else(unavailable)
     }
@@ -454,7 +485,7 @@ impl ExecutorManager {
                     project_base_path: info.as_ref().map(|info| info.project_base_path.clone()),
                     instance_id: info.as_ref().map(|info| info.instance_id.clone()),
                     last_error: entry.error.borrow().clone(),
-                    bulk: Some(entry.executor.borrow().as_ref().map_or(
+                    bulk: Some(entry.installation.borrow().executor().map_or(
                         ExecutorBulkStatus {
                             availability: ExecutorBulkAvailability::Offline,
                             last_error: None,
@@ -488,11 +519,7 @@ impl ExecutorManager {
         {
             return None;
         }
-        entry
-            .link
-            .borrow()
-            .clone()
-            .filter(|link| link.accepts_socket())
+        entry.link().filter(|link| link.accepts_socket())
     }
 
     pub fn on_changed(&self, listener: Rc<ChangedListener>) -> Subscription {
@@ -690,7 +717,7 @@ impl ExecutorManager {
                 .remotes
                 .borrow()
                 .values()
-                .filter_map(|entry| entry.executor.borrow().clone())
+                .filter_map(|entry| entry.executor())
                 .collect();
             join_all(remotes.iter().map(|executor| executor.dispose())).await;
             let entries = std::mem::take(&mut *manager.remotes.borrow_mut());
@@ -720,7 +747,7 @@ impl ExecutorManager {
         let remotes: Vec<_> = self.remotes.borrow().values().cloned().collect();
         for entry in remotes {
             entry.cli_lease.borrow().cancel();
-            let link = entry.link.borrow().clone();
+            let link = entry.link();
             if let Some(link) = link {
                 link.quiesce();
             }

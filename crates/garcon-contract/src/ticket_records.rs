@@ -56,6 +56,25 @@ fn nullable<T>(
 }
 
 pub fn parse_ticket(value: &Value) -> Result<Ticket, TicketValidationError> {
+    parse_ticket_fields(value, |ticket| {
+        ticket_body(&ticket["description"]).map(str::to_owned)
+    })
+}
+
+pub(crate) fn parse_detail_ticket(
+    value: &Value,
+) -> Result<Ticket<Option<String>>, TicketValidationError> {
+    parse_ticket_fields(value, |ticket| {
+        nullable(ticket, "description", |body| {
+            ticket_body(body).map(str::to_owned)
+        })
+    })
+}
+
+fn parse_ticket_fields<D>(
+    value: &Value,
+    description: impl FnOnce(&Value) -> Result<D, TicketValidationError>,
+) -> Result<Ticket<D>, TicketValidationError> {
     ticket_record(value, TICKET_KEYS)?;
     let id = stored_ticket_id(&value["id"])?;
     let number = ticket_integer(&value["number"], "number", None, None)?;
@@ -72,7 +91,7 @@ pub fn parse_ticket(value: &Value) -> Result<Ticket, TicketValidationError> {
         number: number as u64,
         revision: ticket_integer(&value["revision"], "revision", None, None)? as u64,
         title: ticket_title(&value["title"])?.into(),
-        description: ticket_body(&value["description"])?.into(),
+        description: description(value)?,
         project: ticket_project(&value["project"])?.into(),
         status,
         resolution,

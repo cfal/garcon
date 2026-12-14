@@ -164,6 +164,7 @@ describe('FilesPanel', () => {
 			const resolveFileIdentity = vi.fn(async ({ relativePath }: { relativePath: string }) => ({
 				success: true as const,
 				identity: {
+					type: 'file' as const,
 					executorId: 'local',
 					canonicalFileRootPath: '/workspace',
 					normalizedRelativePath: relativePath,

@@ -10,9 +10,9 @@ use std::{
 use async_trait::async_trait;
 use futures::poll;
 use garcon_agents_common::execution::runtime_events::AgentRuntimeEvent;
-use garcon_base::interactive_deadline::read_before;
 use garcon_base::performance_clock::performance_now_ms;
 use garcon_contract::chat_modes::{PermissionMode, ThinkingMode};
+use garcon_execution::interactive_read::read_before;
 use garcon_interface::errors::executor_disconnect::{
     EXECUTOR_DISCONNECTED_BEFORE_START, as_agent_call_error,
 };

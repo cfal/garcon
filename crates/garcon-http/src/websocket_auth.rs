@@ -1,12 +1,12 @@
 use std::rc::Rc;
 
-use garcon_base::domain_error::DomainError;
 use garcon_base::http_body::{fetch_header_value, get_token_from_request};
 use garcon_contract::ws_auth::{
     AUTH_REVOKED_CLOSE_CODE, AUTH_REVOKED_CLOSE_REASON, AUTH_UNAVAILABLE_CLOSE_CODE,
     AUTH_UNAVAILABLE_CLOSE_REASON, GARCON_WS_PROTOCOL,
     bearer_token_from_web_socket_protocol_header, parse_web_socket_protocol_header,
 };
+use garcon_interface::domain_error::DomainError;
 use garcon_stores::auth::service::AuthService;
 use garcon_stores::auth::token::{AuthTokens, VerifiedAuthClaims};
 use http::header::{HeaderValue, SEC_WEBSOCKET_PROTOCOL};

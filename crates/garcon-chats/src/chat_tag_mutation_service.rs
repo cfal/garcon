@@ -18,12 +18,9 @@ use garcon_stores::chat_boards::errors::ChatBoardDomainError;
 use serde_json::Value;
 use tokio_util::task::TaskTracker;
 
-use crate::{
-    registry_contracts::ChatRegistryEntry,
-    store::{
-        ChatMutationDurability, ChatRegistry, ChatRegistryPatch, ReconciledDurability,
-        RegistryDurability, RegistryError,
-    },
+use crate::store::{
+    ChatMutationDurability, ChatRegistry, ChatRegistryPatch, ReconciledDurability,
+    RegistryDurability, RegistryError,
 };
 
 type BoxError = Box<dyn Error>;
@@ -83,9 +80,9 @@ impl ChatTagMutationService {
     ) -> Result<SetChatTagsResponse, BoxError> {
         let service = self.clone();
         self.run_locked(format!("chat:{}", input.chat_id), async move {
-            let current = service.require_chat(&input.chat_id)?;
+            let current = service.require_tags(&input.chat_id)?;
             let result = service
-                .persist(&input.chat_id, &current.tags, &input.tags)
+                .persist(&input.chat_id, &current, &input.tags)
                 .await?;
             Ok(SetChatTagsResponse {
                 success: true,
@@ -103,11 +100,9 @@ impl ChatTagMutationService {
     ) -> Result<ChatTagsMutationResponse, BoxError> {
         let service = self.clone();
         self.run_locked(format!("chat:{}", input.chat_id), async move {
-            let current = service.require_chat(&input.chat_id)?;
-            assert_expected_tags(&current.tags, &input.expected_tags)?;
-            service
-                .persist(&input.chat_id, &current.tags, &input.tags)
-                .await
+            let current = service.require_tags(&input.chat_id)?;
+            assert_expected_tags(&current.canonical, &input.expected_tags)?;
+            service.persist(&input.chat_id, &current, &input.tags).await
         })
         .await
     }
@@ -127,19 +122,19 @@ impl ChatTagMutationService {
         &self,
         input: ApplyChatTagDeltaRequest,
     ) -> Result<ChatTagsMutationResponse, BoxError> {
-        let current = self.require_chat(&input.chat_id)?;
+        let current = self.require_tags(&input.chat_id)?;
         let removed: HashSet<_> = normalize(input.remove_tags.as_deref().unwrap_or_default())
             .into_iter()
             .collect();
         let added = normalize(input.add_tags.as_deref().unwrap_or_default());
         let tags: Vec<_> = current
-            .tags
+            .canonical
             .iter()
             .filter(|tag| !removed.contains(*tag))
             .cloned()
             .chain(added)
             .collect();
-        self.persist(&input.chat_id, &current.tags, &tags).await
+        self.persist(&input.chat_id, &current, &tags).await
     }
 
     pub async fn transition(
@@ -153,7 +148,7 @@ impl ChatTagMutationService {
                     if let Some(error) = error.downcast_mut::<ChatBoardDomainError>()
                         && error.code == BOARD_REVISION_CONFLICT
                     {
-                        error.current_tags = Some(service.require_chat(&input.chat_id)?.tags);
+                        error.current_tags = Some(service.require_tags(&input.chat_id)?.canonical);
                     }
                     Err(error)
                 }
@@ -176,11 +171,11 @@ impl ChatTagMutationService {
                 ReconciledDurability::StillUnknown => return Err(save_unknown(true).into()),
                 ReconciledDurability::Confirmed => {}
             }
-            let current = service.require_chat(&id)?;
+            let current = service.require_tags(&id)?;
             Ok(RecoverChatTagsResponse {
                 success: true,
                 chat_id: id,
-                tags: current.tags,
+                tags: current.canonical,
             })
         })
         .await
@@ -208,7 +203,7 @@ impl ChatTagMutationService {
             .acquire_revision(input.expected_catalog_revision)
             .await?;
         let catalog = lease.catalog();
-        let current = self.require_chat(&input.chat_id)?;
+        let current = self.require_tags(&input.chat_id)?;
         let archived = self
             .archive_state
             .confirm_archive_state(&input.chat_id)
@@ -222,7 +217,7 @@ impl ChatTagMutationService {
             )
             .into());
         }
-        assert_expected_tags(&current.tags, &input.expected_tags).map_err(|mut error| {
+        assert_expected_tags(&current.canonical, &input.expected_tags).map_err(|mut error| {
             error.catalog = Some(catalog.clone());
             error
         })?;
@@ -244,7 +239,7 @@ impl ChatTagMutationService {
                 )
             })?;
         let source = find_column(&board.columns, &input.source_column_id)?;
-        if !chat_matches_board_column(&current.tags, &source.rule) {
+        if !chat_matches_board_column(&current.canonical, &source.rule) {
             return Err(invalid_transition("Chat no longer matches the source column").into());
         }
         let target_tags = match &input.target {
@@ -262,8 +257,9 @@ impl ChatTagMutationService {
                 }
             }
         };
-        let preview = calculate_chat_tag_transition(&current.tags, &source.rule.tags, target_tags);
-        if preview.resulting_tags == current.tags {
+        let preview =
+            calculate_chat_tag_transition(&current.canonical, &source.rule.tags, target_tags);
+        if preview.resulting_tags == current.canonical {
             return Err(ChatBoardDomainError::new(
                 "CHAT_BOARD_TRANSITION_NOOP",
                 "The transition would not change any tags",
@@ -272,40 +268,43 @@ impl ChatTagMutationService {
             )
             .into());
         }
-        self.persist(&input.chat_id, &current.tags, &preview.resulting_tags)
+        self.persist(&input.chat_id, &current, &preview.resulting_tags)
             .await
     }
 
-    fn require_chat(&self, chat_id: &str) -> Result<ChatRegistryEntry, ChatBoardDomainError> {
+    fn require_tags(&self, chat_id: &str) -> Result<CurrentTags, ChatBoardDomainError> {
         match self.registry.chat_mutation_durability(chat_id) {
             ChatMutationDurability::Unavailable => Err(not_found()),
             ChatMutationDurability::Unknown => Err(save_unknown(false)),
-            ChatMutationDurability::Confirmed => {
-                self.registry.get_chat(chat_id).ok_or_else(not_found)
-            }
+            ChatMutationDurability::Confirmed => self
+                .registry
+                .get_chat(chat_id)
+                .map(|entry| CurrentTags::new(entry.tags))
+                .ok_or_else(not_found),
         }
     }
 
     async fn persist(
         &self,
         chat_id: &str,
-        previous: &[String],
+        current: &CurrentTags,
         next: &[String],
     ) -> Result<ChatTagsMutationResponse, BoxError> {
         let tags = normalize(next);
-        let before: HashSet<_> = previous.iter().collect();
+        let before: HashSet<_> = current.canonical.iter().collect();
         let after: HashSet<_> = tags.iter().collect();
         let added_tags = tags
             .iter()
             .filter(|tag| !before.contains(*tag))
             .cloned()
             .collect();
-        let removed_tags = previous
+        let removed_tags = current
+            .canonical
             .iter()
             .filter(|tag| !after.contains(*tag))
             .cloned()
             .collect();
-        let tags = if previous == tags {
+        let tags = if current.stored == tags {
             tags
         } else {
             let result = self
@@ -350,6 +349,18 @@ fn registry_failure(error: RegistryError) -> BoxError {
             true,
         )
         .into()
+    }
+}
+
+struct CurrentTags {
+    stored: Vec<String>,
+    canonical: Vec<String>,
+}
+
+impl CurrentTags {
+    fn new(stored: Vec<String>) -> Self {
+        let canonical = normalize(&stored);
+        Self { stored, canonical }
     }
 }
 

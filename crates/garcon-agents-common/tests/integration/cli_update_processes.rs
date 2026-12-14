@@ -1,4 +1,5 @@
 #![cfg(unix)]
+use garcon_test_doubles::SilentLogger;
 
 use std::{
     cell::{Cell, RefCell},
@@ -397,14 +398,6 @@ fn executable_lookup_uses_bun_path_precedence_and_absolute_spelling() {
     );
     fs::set_permissions(&executable, fs::Permissions::from_mode(0o010)).unwrap();
     assert_eq!(find_executable("synthetic-cli", &env), None);
-}
-
-struct SilentLogger;
-impl AgentLogger for SilentLogger {
-    fn debug(&self, _message: &str, _fields: Option<&IndexMap<String, Opaque>>) {}
-    fn info(&self, _message: &str, _fields: Option<&IndexMap<String, Opaque>>) {}
-    fn warn(&self, _message: &str, _fields: Option<&IndexMap<String, Opaque>>) {}
-    fn error(&self, _message: &str, _fields: Option<&IndexMap<String, Opaque>>) {}
 }
 
 async fn status(service: &CliUpdateService, refresh: bool) -> AgentCliUpdateStatus {
@@ -1123,7 +1116,7 @@ async fn reports_an_unknown_latest_version_when_the_lookup_cannot_run() {
 }
 
 #[tokio::test]
-async fn reports_the_snapshot_taken_before_a_run_while_the_installer_runs() {
+async fn dropping_a_service_facade_keeps_the_installer_lock_until_native_settlement() {
     LocalSet::new()
         .run_until(async {
             let fixture = Fixture::new();
@@ -1146,19 +1139,18 @@ async fn reports_the_snapshot_taken_before_a_run_while_the_installer_runs() {
                 start.run.message,
                 Some(format!("Running {}", fixture.command()))
             );
+            let snapshot = status(&first, true).await;
+            assert_eq!(snapshot.current_version.as_deref(), Some(BEFORE));
+            assert_eq!(snapshot.run.state, State::Running);
+            drop(first);
             let waiting = second.start_update().await.unwrap();
             assert_eq!(
                 waiting.run.message.as_deref(),
                 Some("Waiting for another update to finish"),
             );
-            let snapshot = status(&first, true).await;
-            assert_eq!(snapshot.current_version.as_deref(), Some(BEFORE));
-            assert_eq!(snapshot.run.state, State::Running);
             fs::write(gate, "release").unwrap();
-            for service in [&first, &second] {
-                let run = settled(service).await.run;
-                assert_eq!(run.state, State::Succeeded, "{:?}", run.message);
-            }
+            assert_eq!(settled(&second).await.run.state, State::Succeeded);
+            assert_eq!(fixture.updated.get(), 2);
         })
         .await;
 }

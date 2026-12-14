@@ -21,17 +21,15 @@ use crate::{
         TranscriptHistoryUnavailableError, TranscriptViewAdoption, TranscriptViewReader,
     },
 };
-use garcon_base::{
-    domain_error::as_domain_error, errors::error_metadata, event_loop::EventLoopSteps,
-};
+use garcon_base::{errors::error_metadata, event_loop::EventLoopSteps};
 use garcon_contract::{
     chat_types::{ChatMessage, parse_chat_message},
     chat_view::{CARRYOVER_NOT_IMPORTED, ChatHistoryState},
     error_codes::ErrorCode,
 };
-use garcon_interface::host::AgentLogger;
+use garcon_interface::domain_error::as_domain_error;
 use garcon_js::{clock::ManualClock, json::Opaque};
-use indexmap::IndexMap;
+use garcon_test_doubles::RecordingLogger;
 use serde_json::{Value, json};
 use tokio::task::LocalSet;
 use tokio_util::sync::CancellationToken;
@@ -104,19 +102,6 @@ async fn converts_a_long_history_in_bounded_steps_and_still_parses_its_garcon_el
         LedgerRowData::Notice { detail: LedgerNoticeDetail::Other(detail), .. } if detail["type"] == "chat-id-request"));
 })
         .await;
-}
-
-#[derive(Default)]
-struct AdoptionWarnings(RefCell<Vec<Value>>);
-
-impl AgentLogger for AdoptionWarnings {
-    fn debug(&self, _: &str, _: Option<&IndexMap<String, Opaque>>) {}
-    fn info(&self, _: &str, _: Option<&IndexMap<String, Opaque>>) {}
-    fn error(&self, _: &str, _: Option<&IndexMap<String, Opaque>>) {}
-
-    fn warn(&self, message: &str, fields: Option<&IndexMap<String, Opaque>>) {
-        self.0.borrow_mut().push(json!([message, fields]));
-    }
 }
 
 struct Registry {
@@ -685,7 +670,7 @@ async fn contains_adoption_notification_failures_after_the_view_is_durable() {
     LocalSet::new()
         .run_until(async {
             let root = tempfile::tempdir().unwrap();
-            let warnings = Rc::new(AdoptionWarnings::default());
+            let warnings = Rc::new(RecordingLogger::default());
             let f = fixture_with(root.path(), |_, options| {
                 let store = options.store.clone();
                 let original = options.on_adopted.take().unwrap();
@@ -709,7 +694,11 @@ async fn contains_adoption_notification_failures_after_the_view_is_durable() {
             assert_eq!(f.ensure(CHAT, None).await.unwrap(), adopted);
             assert_eq!(f.adopted.get(), 1);
             assert_eq!(
-                &*warnings.0.borrow(),
+                warnings
+                    .warnings()
+                    .iter()
+                    .map(|(message, fields)| json!([message, Opaque::from_ref(fields)]))
+                    .collect::<Vec<_>>(),
                 &[json!([
                     "Transcript adoption notification failed.",
                     {"code":"TRANSCRIPT_ADOPTION_NOTIFICATION_FAILED"}

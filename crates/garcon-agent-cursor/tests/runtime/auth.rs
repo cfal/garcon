@@ -1,6 +1,6 @@
 use std::rc::Rc;
 
-use garcon_agent_cursor::{config::CursorConfig, cursor_auth::get_cursor_auth_status};
+use garcon_agent_cursor::{auth::get_cursor_auth_status, config::CursorConfig};
 use garcon_contract::agent_execution::AgentAuthSource;
 use garcon_interface::{host::AgentEnvironmentReader, resources::ExecutorResult};
 use serde_json::json;

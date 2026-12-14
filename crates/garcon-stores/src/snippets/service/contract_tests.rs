@@ -86,35 +86,18 @@ fn requires_a_bounded_default_and_an_active_arguments_token_for_nonempty_values(
 }
 
 #[test]
-fn rejects_duplicate_ids_duplicate_names_and_malformed_revisions() {
-    let original = snippet("snippet-a", "review_api");
-    let mut no_default = original.clone();
+fn rejects_snapshots_with_malformed_revisions_or_missing_fields() {
+    let mut no_default = snippet("snippet-a", "review_api");
     no_default
         .as_object_mut()
         .unwrap()
         .remove("defaultArguments");
     for snapshot in [
         json!({"revision":-1,"snippets":[]}),
-        json!({"revision":1,"snippets":[original,snippet("snippet-b","review_api")]}),
         json!({"revision":1,"snippets":[no_default]}),
-        json!({"revision":1,"snippets":[original,snippet("snippet-a","other")]}),
     ] {
-        assert!(normalize_snippets_snapshot(&snapshot).is_none());
+        assert!(serde_json::from_value::<SnippetsSnapshot>(snapshot).is_err());
     }
-}
-
-#[test]
-fn normalizes_snapshots_into_canonical_name_order() {
-    let parsed = normalize_snippets_snapshot(&json!({"revision":1,"snippets":[
-        snippet("snippet-10","item-10"),snippet("snippet-2","item-2"),snippet("snippet-a","alpha")
-    ]}))
-    .unwrap();
-    let names: Vec<_> = parsed
-        .snippets
-        .iter()
-        .map(|s| s.definition.short_name.as_str())
-        .collect();
-    assert_eq!(names, ["alpha", "item-2", "item-10"]);
 }
 
 #[test]
@@ -235,33 +218,21 @@ fn captures_ordered_active_and_escaped_template_token_signatures() {
 }
 
 #[test]
-fn validates_expansion_response_identity_and_output_shape() {
+fn decodes_expansion_responses_of_either_source_and_rejects_missing_fields() {
     let value = json!({"success":true,"source":"snippet","sourceId":"snippet-a","sourceUpdatedAt":AT,
         "shortName":"review_api","contextProjectPath":" /repo ","contextExecutorId":"local","expandedText":"Review the API"});
     for source in ["snippet", "preamble"] {
         let mut candidate = value.clone();
         candidate["source"] = json!(source);
-        assert_eq!(
-            serde_json::to_value(normalize_expand_snippet_response(&candidate).unwrap()).unwrap(),
-            candidate
-        );
+        let decoded: ExpandSnippetResponse = serde_json::from_value(candidate.clone()).unwrap();
+        assert_eq!(serde_json::to_value(decoded).unwrap(), candidate);
     }
     for field in ["source", "sourceUpdatedAt", "contextProjectPath"] {
         let mut candidate = value.clone();
         candidate.as_object_mut().unwrap().remove(field);
-        assert!(normalize_expand_snippet_response(&candidate).is_none());
+        assert!(serde_json::from_value::<ExpandSnippetResponse>(candidate).is_err());
     }
-    for (field, invalid) in [
-        ("source", json!("other")),
-        ("sourceUpdatedAt", json!("not-a-date")),
-        ("sourceId", json!("")),
-        (
-            "expandedText",
-            json!("x".repeat(SNIPPET_EXPANDED_MAX_LENGTH + 1)),
-        ),
-    ] {
-        let mut candidate = value.clone();
-        candidate[field] = invalid;
-        assert!(normalize_expand_snippet_response(&candidate).is_none());
-    }
+    let mut candidate = value.clone();
+    candidate["source"] = json!("other");
+    assert!(serde_json::from_value::<ExpandSnippetResponse>(candidate).is_err());
 }

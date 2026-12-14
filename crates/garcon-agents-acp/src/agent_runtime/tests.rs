@@ -9,6 +9,7 @@ use garcon_interface::producer::{
     AgentFinalResponse, AgentProviderPermissionLifecycle, AgentRequestedPermission,
 };
 use garcon_js::ManualClock;
+use garcon_test_doubles::SilentLogger;
 use serde_json::Map;
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 use tokio::task::LocalSet;
@@ -293,7 +294,6 @@ async fn lifecycle_stop_joins_a_resumed_turn_with_an_open_producer() {
         resources::AgentResourceScope,
         services::AgentLifecycle,
     };
-    use garcon_js::json::Opaque;
 
     use garcon_agents_common::{
         execution::producer_adapter::create_agent_producer_adapter,
@@ -302,14 +302,6 @@ async fn lifecycle_stop_joins_a_resumed_turn_with_an_open_producer() {
     };
 
     use crate::execution::AcpExecution;
-
-    struct Logger;
-    impl AgentLogger for Logger {
-        fn debug(&self, _: &str, _: Option<&IndexMap<String, Opaque>>) {}
-        fn info(&self, _: &str, _: Option<&IndexMap<String, Opaque>>) {}
-        fn warn(&self, _: &str, _: Option<&IndexMap<String, Opaque>>) {}
-        fn error(&self, _: &str, _: Option<&IndexMap<String, Opaque>>) {}
-    }
 
     bounded(async {
         let entered = CancellationToken::new();
@@ -338,7 +330,7 @@ async fn lifecycle_stop_joins_a_resumed_turn_with_an_open_producer() {
                 runtime: runtime.clone(),
                 native_sessions: Rc::new(PathNativeSessionCodec::new("synthetic")),
             }),
-            Rc::new(Logger),
+            Rc::new(SilentLogger),
             scope.clone(),
             Rc::new(|| "handle".into()),
         );

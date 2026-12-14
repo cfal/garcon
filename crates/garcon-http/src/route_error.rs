@@ -1,31 +1,49 @@
-use std::{borrow::Cow, error::Error};
+use std::{borrow::Cow, error::Error, rc::Rc};
 
 use garcon_base::{
-    domain_error::DomainError,
     errors::ErrorInput,
     http_body::MalformedJsonError,
     http_error::{json_error, json_error_from_unknown},
 };
-use garcon_contract::error_codes::ErrorCode;
+use garcon_contract::{error_codes::ErrorCode, http_error::HttpErrorResponse};
+use garcon_interface::domain_error::DomainError;
+use garcon_js::json::Opaque;
 use http::StatusCode;
+use indexmap::IndexMap;
+use serde::Serialize;
 
 use crate::{
-    http_route::{malformed_json_response, shutting_down},
-    http_route_types::{LoggedRouteFailure, RouteResult},
-    json_route::{InvalidRequestBody, unknown_error_response},
+    http_route_types::{LoggedRouteFailure, RouteResponse, RouteResult},
+    json_route::{InvalidRequestBody, json_response},
 };
 
 pub(crate) enum RouteError {
     Envelope(Envelope),
     Reported(Box<dyn Error>, Option<StatusCode>),
+    ReportedShared(Rc<Box<dyn Error>>),
     Propagated(Box<dyn Error>),
 }
 
 pub(crate) struct Envelope {
-    message: String,
     status: StatusCode,
-    code: Cow<'static, str>,
-    retryable: Option<bool>,
+    base: Base,
+    extra: IndexMap<&'static str, Opaque>,
+}
+
+enum Base {
+    RetryableFromStatus {
+        message: String,
+        code: Cow<'static, str>,
+    },
+    Fixed(HttpErrorResponse),
+}
+
+#[derive(Serialize)]
+struct ExtendedBody<'a> {
+    #[serde(flatten)]
+    base: &'a HttpErrorResponse,
+    #[serde(flatten)]
+    extra: &'a IndexMap<&'static str, Opaque>,
 }
 
 impl RouteError {
@@ -35,12 +53,21 @@ impl RouteError {
         message: impl Into<String>,
         retryable: bool,
     ) -> Self {
-        Self::Envelope(Envelope {
-            message: message.into(),
+        Self::from(Envelope::new(status, code, message, retryable))
+    }
+
+    pub(crate) fn envelope_with_details(
+        status: StatusCode,
+        code: impl Into<Cow<'static, str>>,
+        message: impl Into<String>,
+        retryable: bool,
+        details: impl Into<String>,
+    ) -> Self {
+        let code: Cow<'static, str> = code.into();
+        Self::from(Envelope::fixed(
             status,
-            code: code.into(),
-            retryable: Some(retryable),
-        })
+            HttpErrorResponse::new(message, code, retryable, Some(details.into())),
+        ))
     }
 
     pub(crate) fn envelope_defaulting_retryable(
@@ -49,10 +76,12 @@ impl RouteError {
         message: impl Into<String>,
     ) -> Self {
         Self::Envelope(Envelope {
-            message: message.into(),
             status,
-            code: code.into(),
-            retryable: None,
+            base: Base::RetryableFromStatus {
+                message: message.into(),
+                code: code.into(),
+            },
+            extra: IndexMap::new(),
         })
     }
 
@@ -64,17 +93,15 @@ impl RouteError {
         Self::Reported(error, Some(status))
     }
 
+    pub(crate) fn reported_shared(error: Rc<Box<dyn Error>>) -> Self {
+        Self::ReportedShared(error)
+    }
+
     pub(crate) fn into_response(self) -> RouteResult {
         match self {
-            Self::Envelope(envelope) => Ok(json_error(
-                envelope.message,
-                envelope.status,
-                Some(envelope.code.as_ref()),
-                envelope.retryable,
-                None,
-            )
-            .map(Some)),
+            Self::Envelope(envelope) => envelope.into_response(),
             Self::Reported(error, status) => reported_response(error, status),
+            Self::ReportedShared(error) => unknown_error_response(error.as_ref().as_ref()),
             Self::Propagated(error) => propagated_response(error),
         }
     }
@@ -93,9 +120,143 @@ fn reported_response(error: Box<dyn Error>, status: Option<StatusCode>) -> Route
     }
 }
 
+fn unknown_error_response(error: &(dyn Error + 'static)) -> RouteResult {
+    if error.is::<LoggedRouteFailure>() {
+        return Ok(internal_server_error());
+    }
+    Ok(json_error_from_unknown(ErrorInput::Error(error), None, None, None).map(Some))
+}
+
+pub(crate) fn shutting_down() -> RouteResponse {
+    fixed_reply(
+        StatusCode::SERVICE_UNAVAILABLE,
+        ErrorCode::SERVER_SHUTTING_DOWN,
+        "The server is shutting down",
+        true,
+    )
+}
+
+pub(crate) fn cli_controller_changed() -> RouteResponse {
+    fixed_reply(
+        StatusCode::CONFLICT,
+        ErrorCode::CLI_CONTROLLER_CHANGED,
+        "Garcon restarted; start a new CLI invocation",
+        false,
+    )
+}
+
+pub fn malformed_json_response(error: MalformedJsonError) -> RouteResponse {
+    fixed_reply(
+        StatusCode::BAD_REQUEST,
+        ErrorCode::VALIDATION_FAILED,
+        error.message(),
+        false,
+    )
+}
+
+pub(crate) fn internal_server_error() -> RouteResponse {
+    fixed_reply(
+        StatusCode::INTERNAL_SERVER_ERROR,
+        ErrorCode::INTERNAL_ERROR,
+        "Internal server error",
+        true,
+    )
+}
+
+pub(crate) fn invalid_token() -> RouteResponse {
+    fixed_reply(
+        StatusCode::UNAUTHORIZED,
+        ErrorCode::AUTH_SESSION_INVALID,
+        "Invalid token",
+        false,
+    )
+}
+
+pub(crate) fn invalid_absolute_target() -> RouteResponse {
+    fixed_reply(
+        StatusCode::BAD_REQUEST,
+        ErrorCode::VALIDATION_FAILED,
+        "Invalid absolute request target",
+        false,
+    )
+}
+
+fn fixed_reply(
+    status: StatusCode,
+    code: ErrorCode,
+    message: &'static str,
+    retryable: bool,
+) -> RouteResponse {
+    json_error(message, status, Some(code.as_str()), Some(retryable), None).map(Some)
+}
+
+impl From<Envelope> for RouteError {
+    fn from(envelope: Envelope) -> Self {
+        Self::Envelope(envelope)
+    }
+}
+
 impl From<Box<dyn Error>> for RouteError {
     fn from(error: Box<dyn Error>) -> Self {
         Self::Propagated(error)
+    }
+}
+
+impl Envelope {
+    pub(crate) fn new(
+        status: StatusCode,
+        code: impl Into<Cow<'static, str>>,
+        message: impl Into<String>,
+        retryable: bool,
+    ) -> Self {
+        let code: Cow<'static, str> = code.into();
+        Self::fixed(
+            status,
+            HttpErrorResponse::new(message, code, retryable, None),
+        )
+    }
+
+    fn fixed(status: StatusCode, base: HttpErrorResponse) -> Self {
+        Self {
+            status,
+            base: Base::Fixed(base),
+            extra: IndexMap::new(),
+        }
+    }
+
+    pub(crate) fn with_field<V: Serialize + ?Sized>(
+        mut self,
+        name: &'static str,
+        value: Option<&V>,
+    ) -> Result<Self, serde_json::Error> {
+        if let Some(value) = value {
+            self.extra
+                .insert(name, Opaque::parse(&garcon_js::json::to_string(value)?)?);
+        }
+        Ok(self)
+    }
+
+    fn into_response(self) -> RouteResult {
+        match self.base {
+            Base::RetryableFromStatus { message, code } => {
+                Ok(json_error(message, self.status, Some(code.as_ref()), None, None).map(Some))
+            }
+            Base::Fixed(base) if self.extra.is_empty() => Ok(json_error(
+                base.error,
+                self.status,
+                Some(base.error_code.as_str()),
+                Some(base.retryable),
+                base.details,
+            )
+            .map(Some)),
+            Base::Fixed(base) => Ok(json_response(
+                self.status,
+                &ExtendedBody {
+                    base: &base,
+                    extra: &self.extra,
+                },
+            )?),
+        }
     }
 }
 

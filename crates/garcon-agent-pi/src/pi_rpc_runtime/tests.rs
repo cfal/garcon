@@ -21,14 +21,13 @@ fn runtime(root: &Path) -> PiRpcRuntime {
     PiRpcRuntime::new(config, host.logger, models)
 }
 
-fn steerable_session(runtime: &PiRpcRuntime) -> Session {
-    let mut child = ProcessGroupChild::spawn(
-        Command::new("cat")
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .kill_on_drop(true),
-    )
-    .unwrap();
+async fn steerable_session(runtime: &PiRpcRuntime) -> Session {
+    let mut command = Command::new("cat");
+    command
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .kill_on_drop(true);
+    let mut child = ProcessGroupChild::spawn(command).await.unwrap();
     let stdin = child.take_stdin().unwrap();
     let stdout = child.take_stdout().unwrap();
     let process = PiProcess::supervise(child);
@@ -94,7 +93,7 @@ async fn oversized_stdout_retires_the_session_and_fails_the_active_turn() {
         .run_until(timeout(std::time::Duration::from_secs(12), async {
             let root = tempfile::tempdir().unwrap();
             let runtime = runtime(root.path());
-            let session = steerable_session(&runtime);
+            let session = steerable_session(&runtime).await;
             let (process, _held_client, turn) = {
                 let state = session.borrow();
                 (
@@ -186,7 +185,7 @@ async fn idle_stdout_overflow_rejects_dispatch_before_marking_the_run_started() 
         .run_until(async {
             let root = tempfile::tempdir().unwrap();
             let runtime = runtime(root.path());
-            let session = steerable_session(&runtime);
+            let session = steerable_session(&runtime).await;
             let process = session.borrow().process.clone().unwrap();
             let (observed, overflow) = oneshot::channel();
             let observed = RefCell::new(Some(observed));
@@ -271,7 +270,7 @@ async fn starts_steering_preparation_before_the_caller_can_continue() {
         .run_until(async {
             let root = tempfile::tempdir().unwrap();
             let runtime = runtime(root.path());
-            let session = steerable_session(&runtime);
+            let session = steerable_session(&runtime).await;
             let prepared = Rc::new(Cell::new(false));
             let (release, held) = oneshot::channel();
             let held = RefCell::new(Some(held));
@@ -316,7 +315,7 @@ async fn keeps_a_ready_steering_preparation_from_continuing_in_the_callers_stack
         .run_until(async {
             let root = tempfile::tempdir().unwrap();
             let runtime = runtime(root.path());
-            let session = steerable_session(&runtime);
+            let session = steerable_session(&runtime).await;
             let turn = session.borrow().turn.clone().unwrap();
             let steer = runtime.steer(steer_request(
                 &runtime,
@@ -357,7 +356,13 @@ async fn retires_an_already_exited_process_after_the_callers_stack() {
             let root = tempfile::tempdir().unwrap();
             let runtime = runtime(root.path());
             let process = PiProcess::supervise(
-                ProcessGroupChild::spawn(Command::new("sh").args(["-c", "exit 0"])).unwrap(),
+                ProcessGroupChild::spawn({
+                    let mut command = Command::new("sh");
+                    command.args(["-c", "exit 0"]);
+                    command
+                })
+                .await
+                .unwrap(),
             );
             let mut exit = process.exit_receiver();
             assert_eq!(*exit.wait_for(Option::is_some).await.unwrap(), Some(0));
@@ -405,17 +410,10 @@ async fn retires_an_already_exited_process_after_the_callers_stack() {
 
 mod owned_grandchild {
     use garcon_agents_common::test_support::{GrandchildTerm, OwnedGrandchild};
-    use garcon_interface::host::AgentEnvironmentReader;
 
     use super::*;
 
-    struct PiBinary(String);
-
-    impl AgentEnvironmentReader for PiBinary {
-        fn get(&self, name: &str) -> ExecutorResult<Option<String>> {
-            Ok((name == "GARCON_PI_BINARY").then(|| self.0.clone()))
-        }
-    }
+    use garcon_test_doubles::TestEnvironment;
 
     #[tokio::test]
     async fn shutdown_sweeps_a_term_ignoring_grandchild_of_the_rpc_process() {
@@ -438,9 +436,10 @@ mod owned_grandchild {
                 )
                 .unwrap();
                 let host = conformance_host("pi", grandchild.directory()).unwrap();
-                let config = Rc::new(create_pi_config(Rc::new(PiBinary(
+                let config = Rc::new(create_pi_config(Rc::new(TestEnvironment::new([(
+                    "GARCON_PI_BINARY",
                     launcher.to_str().unwrap().to_owned(),
-                ))));
+                )]))));
                 let models = Rc::new(PiModelCatalogService::new(config.clone()));
                 let runtime = PiRpcRuntime::new(config, host.logger, models);
                 let started = runtime
@@ -473,4 +472,26 @@ mod owned_grandchild {
             })
             .await;
     }
+}
+
+#[tokio::test]
+async fn shutdown_rejects_prepared_rpc_session() {
+    let root = tempfile::tempdir().unwrap();
+    let runtime = runtime(root.path());
+    let admission = runtime.0.pending_launches.token();
+    let mut command = Command::new("sh");
+    command
+        .current_dir(root.path())
+        .args(["-c", "echo started > marker"]);
+    let prepared = ProcessGroupChild::prepare(command).await.unwrap();
+    let mut shutdown = std::pin::pin!(runtime.shutdown());
+    assert!(futures::poll!(&mut shutdown).is_pending());
+    let result = runtime.activate_session_process("sh", prepared).await;
+    assert!(
+        matches!(result, Err(error) if error.to_string().contains("Pi runtime is shutting down"))
+    );
+    assert!(runtime.0.live.borrow().is_empty());
+    drop(admission);
+    shutdown.await.unwrap();
+    assert!(!root.path().join("marker").exists());
 }

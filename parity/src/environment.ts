@@ -15,6 +15,13 @@ const SERVER_TOOLS = ['sh', 'bash', 'git'];
 const AGENT_CLI_TOOLS = ['codex', 'opencode', 'pi', 'amp', 'droid', 'agy', 'cursor-agent'];
 const SYSTEM_PATH = '/usr/bin:/bin';
 const FIXTURE_COMMIT_DATE = '2026-01-03T12:00:00Z';
+const FIXTURE_GIT_CLOCK = '2026-12-03T12:00:00Z';
+export const FIXTURE_GIT_ENV = {
+  GIT_CONFIG_NOSYSTEM: '1',
+  GIT_AUTHOR_DATE: FIXTURE_COMMIT_DATE,
+  GIT_COMMITTER_DATE: FIXTURE_COMMIT_DATE,
+  GIT_TEST_DATE_NOW: String(Date.parse(FIXTURE_GIT_CLOCK) / 1000),
+};
 export const PROJECT_FIXTURES = ['git', 'gh', 'git-empty', 'git-remote'] as const;
 export type ProjectFixture = typeof PROJECT_FIXTURES[number];
 export const MODEL_FIXTURES = ['openai-sse', 'openai-sse-git', 'openai-sse-ledger', 'openai-sse-terminal-order'] as const;
@@ -333,11 +340,7 @@ export async function startServer(repoRoot: string, build: ServerBuild, options:
         ...options.environment,
         PATH: path,
         ...(options.terminalFixture === 'quiet-shell' ? { GARCON_TERMINAL_SHELL: join(path, 'quiet-terminal') } : {}),
-        ...(options.projectFixture ? {
-          GIT_CONFIG_NOSYSTEM: '1',
-          GIT_AUTHOR_DATE: FIXTURE_COMMIT_DATE,
-          GIT_COMMITTER_DATE: FIXTURE_COMMIT_DATE,
-        } : {}),
+        ...(options.projectFixture ? FIXTURE_GIT_ENV : {}),
       }),
       stdin: 'ignore',
       stdout: 'pipe',

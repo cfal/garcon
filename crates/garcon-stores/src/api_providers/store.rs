@@ -7,7 +7,6 @@ use std::rc::Rc;
 
 use crate::persistence::{DetachedWrites, Persistence};
 use garcon_base::{
-    domain_error::DomainError,
     errors::NamedError,
     json_file_store::{AtomicJsonWriter, JsonFileStore},
     keyed_lock::KeyedLock,
@@ -26,6 +25,7 @@ use garcon_contract::{
     error_codes::ErrorCode,
     provider_proxy::ProviderProxyPolicy,
 };
+use garcon_interface::domain_error::DomainError;
 use garcon_js::{Clock, clock::to_iso_string, json, trim, utf16};
 use indexmap::IndexMap;
 use serde::{Deserialize, Serialize, Serializer, ser::SerializeStruct};

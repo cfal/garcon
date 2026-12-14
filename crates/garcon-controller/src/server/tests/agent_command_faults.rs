@@ -104,7 +104,7 @@ const WAIT: Duration = Duration::from_secs(10);
 const START: &str = "<garcon-start-agent ref=\"task\" agent=\"test\" model=\"synthetic-model\" title=\"Synthetic task\">Synthetic task.</garcon-start-agent>";
 
 fn fixture_writer(store: &TranscriptLedgerStore, chat: &str) -> LedgerResult<LedgerPin> {
-    store.pin_installed(&store.capture_chat_key(chat)?)
+    Ok(store.pin_installed(&store.capture_chat_key(chat)?)?)
 }
 
 fn fixture_rows(store: &TranscriptLedgerStore, chat: &str) -> LedgerResult<Vec<LedgerRow>> {
@@ -642,7 +642,7 @@ async fn delegated_startup_notice_uses_the_committed_failure_without_its_diagnos
                 .before_start
                 .set(Some(Box::new(move |request| {
                     entered.send(request.context.chat_id.clone()).unwrap();
-                    Err(garcon_base::domain_error::DomainError::new(
+                    Err(garcon_interface::domain_error::DomainError::new(
                         garcon_contract::error_codes::ErrorCode::CARRYOVER_COMPACTION_FAILED,
                         DIAGNOSTIC,
                         422,

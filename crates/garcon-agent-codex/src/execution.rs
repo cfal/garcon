@@ -51,8 +51,8 @@ use crate::{
         runtime::managed::CodexAppServerRuntime,
     },
     async_questions::codex_question_reply_input,
+    auth::CodexAuthStatusResolver,
     build::prepare_compiled_runtime::CompiledCodexModelCatalog,
-    codex_auth::CodexAuthStatusResolver,
     config::CodexConfig,
     runtime_types::{
         CodexExecutionRequest, CodexProviderConfig, CodexResumeRequest, CodexStartRequest,

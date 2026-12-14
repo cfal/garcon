@@ -1,23 +1,54 @@
 use std::rc::Rc;
 
-use garcon_base::{
-    domain_error::DomainError,
-    errors::{ErrorInput, NamedError, js_string},
-};
 use garcon_chats::store::{ChatRegistry, ChatRegistryPatch};
 use garcon_contract::{
     chat_id::ChatId,
     chat_list::{MarkChatsReadEntry, MarkChatsReadResponse},
+    error_codes::ErrorCode,
+    request_json::RequestJson,
 };
-use garcon_js::{Clock, OptionalNullable, clock::to_iso_string, json::as_number, trim, utf16};
+use garcon_interface::domain_error::DomainError;
+use garcon_js::{
+    Clock, OptionalNullable, clock::to_iso_string, json::as_number, number_to_string, trim, utf16,
+};
 use http::{Method, StatusCode};
-use serde_json::Value;
+use serde::Deserialize;
 
 use crate::{
     compose_routes::RouteMap,
     http_route_types::{Route, RouteResult},
-    json_route::{json_response, read_json_body, unknown_error_response},
+    json_route::{json_response, read_json_request},
+    route_error::RouteError,
 };
+
+#[derive(Deserialize)]
+struct MarkReadBody {
+    entries: Option<Vec<Option<MarkReadEntry>>>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct MarkReadEntry {
+    chat_id: Option<ReadTarget>,
+}
+
+#[derive(Deserialize)]
+#[serde(try_from = "RequestJson")]
+struct ReadTarget(String);
+
+impl TryFrom<RequestJson> for ReadTarget {
+    type Error = &'static str;
+
+    fn try_from(raw: RequestJson) -> Result<Self, Self::Error> {
+        let value = raw.as_value();
+        if let Some(text) = value.as_str() {
+            return Ok(Self(trim(text).to_owned()));
+        }
+        as_number(value)
+            .map(|number| Self(number_to_string(number)))
+            .ok_or("expected a string or number")
+    }
+}
 
 pub fn create_chat_read_routes(
     registry: &Rc<ChatRegistry>,
@@ -27,13 +58,13 @@ pub fn create_chat_read_routes(
     let read = Route::new(Default::default(), move |request, _, context| {
         let (registry, clock) = (registry.clone(), clock.clone());
         async move {
-            let body = read_json_body(request).await?;
+            let body = read_json_request(request, ErrorCode::VALIDATION_FAILED.as_str()).await?;
             match context
-                .workspace_write(async move { mark_read(&registry, clock.as_ref(), &body) })
+                .workspace_write(async move { mark_read(&registry, clock.as_ref(), body) })
                 .await
             {
                 Ok(response) => Ok(response),
-                Err(error) => unknown_error_response(error.as_ref()),
+                Err(error) => RouteError::reported(error).into_response(),
             }
         }
     })
@@ -41,35 +72,33 @@ pub fn create_chat_read_routes(
     RouteMap::from([("/api/v1/chats/read".into(), [(Method::POST, read)].into())])
 }
 
-fn mark_read(registry: &Rc<ChatRegistry>, clock: &dyn Clock, body: &Value) -> RouteResult {
-    if body.is_null() {
-        return Err(DomainError::new_validation("Request body must not be null").into());
+fn mark_read(
+    registry: &Rc<ChatRegistry>,
+    clock: &dyn Clock,
+    body: Option<MarkReadBody>,
+) -> RouteResult {
+    let body = body.ok_or_else(|| DomainError::new_validation("Request body must not be null"))?;
+    let entries = body.entries.unwrap_or_default();
+    if entries.iter().any(Option::is_none) {
+        return Err(DomainError::new(
+            ErrorCode::INTERNAL_ERROR,
+            "Internal server error",
+            500,
+            true,
+        )
+        .into());
     }
     let mut results = Vec::new();
-    if let Some(entries) = body["entries"]
-        .as_array()
-        .filter(|entries| !entries.is_empty())
-    {
+    if !entries.is_empty() {
         let now = to_iso_string(clock.now_ms())?;
-        for entry in entries {
-            if entry.is_null() {
-                return Err(NamedError {
-                    name: "TypeError".into(),
-                    message: "null is not an object (evaluating 'entry.chatId')".into(),
-                    code: None,
-                }
-                .into());
-            }
-            let value = &entry["chatId"];
-            if matches!(value, Value::Null | Value::Bool(false)) || as_number(value) == Some(0.0) {
+        for entry in entries.into_iter().flatten() {
+            let Some(ReadTarget(id)) = entry.chat_id else {
                 continue;
-            }
-            let value = js_string(ErrorInput::Json(value));
-            let id = trim(&value);
+            };
             if id.is_empty() {
                 continue;
             }
-            let Some(session) = registry.get_chat(id) else {
+            let Some(session) = registry.get_chat(&id) else {
                 continue;
             };
             let read = session.last_read_at.as_deref();
@@ -78,7 +107,7 @@ fn mark_read(registry: &Rc<ChatRegistry>, clock: &dyn Clock, body: &Value) -> Ro
                 .unwrap_or(&now);
             if read != Some(merged) {
                 registry.update_chat(
-                    id,
+                    &id,
                     ChatRegistryPatch {
                         last_read_at: Some(OptionalNullable::some(merged.to_owned())),
                         ..Default::default()
@@ -86,7 +115,7 @@ fn mark_read(registry: &Rc<ChatRegistry>, clock: &dyn Clock, body: &Value) -> Ro
                 )?;
             }
             results.push(MarkChatsReadEntry {
-                chat_id: ChatId::parse_str(id)?,
+                chat_id: ChatId::parse_str(&id)?,
                 last_read_at: merged.to_owned(),
             });
         }

@@ -1,6 +1,5 @@
-use std::rc::Rc;
+use std::{error::Error, rc::Rc};
 
-use garcon_base::http_error::json_error;
 use garcon_execution::{
     generation_services::GenerationServices,
     refine_prompt::{PromptRefinementError, refine_prompt},
@@ -12,8 +11,9 @@ use http::{Method, StatusCode};
 use crate::{
     compose_routes::RouteMap,
     http_route_types::Route,
-    json_route::{json_response, read_json_body, unknown_error_response},
+    json_route::{json_response, read_json_body},
     rate_limit::{InvalidRateLimits, RateLimiter, RateLimits},
+    route_error::RouteError,
 };
 
 pub fn create_prompt_refinement_routes(
@@ -31,28 +31,19 @@ pub fn create_prompt_refinement_routes(
         let limiter = limiter.clone();
         async move {
             if let Err(error) = limiter.check(request.headers(), context.peer_ip()) {
-                return Ok(json_error(
-                    error.to_string(),
+                return RouteError::envelope(
                     StatusCode::TOO_MANY_REQUESTS,
-                    Some("RATE_LIMITED"),
-                    Some(true),
-                    None,
+                    "RATE_LIMITED",
+                    error.to_string(),
+                    true,
                 )
-                .map(Some));
+                .into_response();
             }
             let signal = AbortSignal::from_token(request.body().cancellation().clone());
             let body = read_json_body(request).await?;
             match refine_prompt(&body, &services, Some(&signal)).await {
                 Ok(value) => Ok(json_response(StatusCode::OK, &value)?),
-                Err(error) => {
-                    let error: &dyn std::error::Error =
-                        if let Some(error) = error.downcast_ref::<PromptRefinementError>() {
-                            &error.0
-                        } else {
-                            error.as_ref()
-                        };
-                    unknown_error_response(error)
-                }
+                Err(error) => route_failure(error).into_response(),
             }
         }
     });
@@ -60,6 +51,13 @@ pub fn create_prompt_refinement_routes(
         "/api/v1/prompts/refine".into(),
         [(Method::POST, route)].into(),
     )]))
+}
+
+fn route_failure(error: Box<dyn Error>) -> RouteError {
+    match error.downcast::<PromptRefinementError>() {
+        Ok(error) => RouteError::reported(Box::new(error.0)),
+        Err(error) => RouteError::reported(error),
+    }
 }
 
 #[cfg(test)]

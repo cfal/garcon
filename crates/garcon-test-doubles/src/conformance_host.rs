@@ -1,30 +1,16 @@
+use crate::{SilentLogger, TestEnvironment};
 use std::{path::Path, rc::Rc};
 
 use async_trait::async_trait;
 use garcon_interface::{
     host::{
-        AgentApiProviderReader, AgentEnvironmentReader, AgentHost, AgentLegacyDirectoryClaim,
-        AgentLogger, AgentResolveCredentialRequest, AgentResolvedCredential, AgentScopedStorage,
+        AgentApiProviderReader, AgentHost, AgentLegacyDirectoryClaim,
+        AgentResolveCredentialRequest, AgentResolvedCredential, AgentScopedStorage,
     },
     resources::{AgentResourceScope, ExecutorResult},
 };
-use garcon_js::json::Opaque;
-use indexmap::IndexMap;
 
 struct Host(String);
-
-impl AgentLogger for Host {
-    fn debug(&self, _: &str, _: Option<&IndexMap<String, Opaque>>) {}
-    fn info(&self, _: &str, _: Option<&IndexMap<String, Opaque>>) {}
-    fn warn(&self, _: &str, _: Option<&IndexMap<String, Opaque>>) {}
-    fn error(&self, _: &str, _: Option<&IndexMap<String, Opaque>>) {}
-}
-
-impl AgentEnvironmentReader for Host {
-    fn get(&self, _: &str) -> ExecutorResult<Option<String>> {
-        Ok(None)
-    }
-}
 
 #[async_trait(?Send)]
 impl AgentScopedStorage for Host {
@@ -68,9 +54,9 @@ pub fn conformance_host(agent_id: &str, root: &Path) -> ExecutorResult<AgentHost
             instance_id: "synthetic-instance".into(),
             integration_id: agent_id.into(),
         },
-        logger: test.clone(),
+        logger: Rc::new(SilentLogger),
         storage: test.clone(),
-        environment: test.clone(),
+        environment: Rc::new(TestEnvironment::default()),
         api_providers: test,
     })
 }

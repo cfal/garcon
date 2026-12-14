@@ -8,11 +8,11 @@ use std::{
 };
 
 use garcon_base::{
-    domain_error::DomainError,
     errors::{DiagnosticError, NamedError},
     panic_containment::test_fault::{self, Reached},
 };
 use garcon_contract::{chat_activity::ChatRunOutcome, error_codes::ErrorCode};
+use garcon_interface::domain_error::DomainError;
 use garcon_js::json::from_str;
 use rusqlite::{Connection, OpenFlags, OptionalExtension, params};
 use serde_json::value::RawValue;

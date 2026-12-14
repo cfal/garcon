@@ -3,8 +3,7 @@ use std::{path::Path, rc::Rc};
 use async_trait::async_trait;
 use futures::future::LocalBoxFuture;
 use garcon_base::{
-    detached_failures::DetachedFailures, domain_error::DomainError, log::create_logger,
-    subscription::Subscription,
+    detached_failures::DetachedFailures, log::create_logger, subscription::Subscription,
 };
 use garcon_chats::{
     carryover::{
@@ -29,6 +28,7 @@ use garcon_execution::{
     types::ExecutionOperationResult,
 };
 use garcon_interface::{
+    domain_error::DomainError,
     execution::AgentExecutionAdmission,
     execution_runtime::ExecutorAvailability,
     integration::AgentIntegration,

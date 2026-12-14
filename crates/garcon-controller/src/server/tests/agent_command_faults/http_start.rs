@@ -1,3 +1,4 @@
+use garcon_contract::chat_command_contracts::StartChatCommandRequest;
 use garcon_contract::chat_modes::{PermissionMode, ThinkingMode};
 use garcon_interface::resources::ExecutorResult;
 use garcon_stores::settings::SettingsStore;
@@ -13,11 +14,9 @@ async fn scheduled_start_of_an_unknown_agent_creates_no_chat() {
     with_chat(async |f| {
         let commands = &f.controller.chats().execution.start_commands;
         let mut input: garcon_execution::start_commands::ChatStartInput =
-            garcon_contract::chat_command_contracts::parse_start_chat_command_request(
-                &f.start_input(),
-            )
-            .unwrap()
-            .into();
+            garcon_contract::strict_json::decode::<StartChatCommandRequest>(&f.start_input())
+                .unwrap()
+                .into();
         input.origin = garcon_contract::chat_command_contracts::ChatStartOrigin::Scheduled;
         input.agent_id = "unknown-agent".into();
         let failure = commands.submit_start(input).await.unwrap_err();
@@ -504,6 +503,23 @@ async fn keeps_a_successfully_started_chat_when_startup_preference_recording_fai
 }
 
 #[tokio::test]
+async fn returns_a_start_receipt_location_under_the_incoming_http_mount() {
+    with_chat(async |f| {
+        let (status, headers, body) = f.http("POST", "start", f.start_input()).await;
+        assert_eq!(status, 202, "{body}");
+        let turn = body["turnId"].as_str().unwrap();
+        assert_eq!(
+            http_runs::location(&headers),
+            format!(
+                "{}/turn-receipt?chatId={CHILD}&turnId={turn}",
+                http_runs::ROUTES
+            )
+        );
+    })
+    .await;
+}
+
+#[tokio::test]
 async fn discards_the_attempted_defaults_when_agent_startup_fails() {
     with_chat(async |f| {
         let preferences = f.startup_preferences();
@@ -572,7 +588,7 @@ async fn managed_definite_start_rejection_retires_the_writer_before_same_id_reus
     use garcon_ledger::{
         service::TranscriptCommitEvent,
         storage_gate::{IoKind, Recorder},
-        store::LedgerAdmissionError,
+        store::{LedgerAdmissionError, LedgerKeyError},
     };
     use rusqlite::{Connection, OpenFlags};
 
@@ -671,7 +687,7 @@ async fn managed_definite_start_rejection_retires_the_writer_before_same_id_reus
             timeout(WAIT, async {
                 loop {
                     match f.store.capture_chat_key(CHILD) {
-                        Err(error) if matches!(error.downcast_ref(), Some(LedgerAdmissionError::Retired)) => break,
+                        Err(LedgerKeyError::Admission(LedgerAdmissionError::Retired)) => break,
                         Ok(found) => assert_eq!(found, key),
                         Err(error) => panic!("Unexpected key state before physical retirement: {error}"),
                     }
@@ -1059,11 +1075,9 @@ async fn refused_scheduled_start_publishes_the_committed_terminal_row_before_com
             .set(Some(Box::new(|_| Err("synthetic launch refusal".into()))));
         let commands = &f.controller.chats().execution.start_commands;
         let mut input: garcon_execution::start_commands::ChatStartInput =
-            garcon_contract::chat_command_contracts::parse_start_chat_command_request(
-                &f.start_input(),
-            )
-            .unwrap()
-            .into();
+            garcon_contract::strict_json::decode::<StartChatCommandRequest>(&f.start_input())
+                .unwrap()
+                .into();
         input.origin = garcon_contract::chat_command_contracts::ChatStartOrigin::Scheduled;
         assert!(commands.submit_start(input).await.is_err());
         f.assert_child_not_created(CHILD);
@@ -1229,4 +1243,40 @@ async fn a_same_id_start_is_refused_until_the_deleted_chats_provider_release_set
             f.close().await;
         })
         .await;
+}
+
+#[tokio::test]
+async fn start_refusals_preserve_precedence_and_the_origin_envelope_before_admission() {
+    with_chat(async |f| {
+        let mut input =
+            json!({"origin":"scheduled","options":null,"executorId":false,"questionReply":null});
+        for (field, message) in [
+            (
+                "questionReply",
+                "Question replies require direct run or steer admission",
+            ),
+            ("executorId", "executorId is invalid"),
+            ("options", "options is not supported"),
+            ("origin", "origin must be interactive or cli"),
+        ] {
+            f.reject_start(input.clone(), 400, "VALIDATION_FAILED", Some(message))
+                .await;
+            input.as_object_mut().unwrap().remove(field);
+        }
+        f.reject_start(
+            input,
+            400,
+            "VALIDATION_FAILED",
+            Some("origin must be interactive or cli"),
+        )
+        .await;
+        f.reject_start(
+            json!([]),
+            400,
+            "VALIDATION_FAILED",
+            Some("request body must be an object"),
+        )
+        .await;
+    })
+    .await;
 }

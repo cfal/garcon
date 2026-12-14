@@ -1,17 +1,17 @@
 use std::cell::Cell;
+use std::error::Error;
 use std::future::Future;
 use std::rc::Rc;
 
-use garcon_base::domain_error::DomainError;
 use garcon_base::event_loop::{microtask_hop, spawn_started};
 use garcon_base::http_body::get_token_from_request;
-use garcon_base::http_error::json_error;
 use garcon_base::panic_containment::test_fault;
 use garcon_contract::auth::{
     AuthStatusResponse, AuthTokenIdentity, AuthUser, AuthUserResponse, AuthValidationError,
     LogoutResponse,
 };
 use garcon_contract::error_codes::ErrorCode;
+use garcon_interface::domain_error::DomainError;
 use garcon_js::SystemClock;
 use garcon_stores::auth::service::{
     AuthService, CredentialOperation, invalid_principal, throw_if_aborted,
@@ -26,9 +26,10 @@ use crate::compose_routes::RouteMap;
 use crate::http_route_types::{
     HttpRouteContext, Route, RouteMetadata, RouteResult, ServerPrincipal, own_detached_route,
 };
-use crate::json_route::{json_response, unknown_error_response};
+use crate::json_route::json_response;
 use crate::listener::HttpRequest;
 use crate::rate_limit::{InvalidRateLimits, RateLimited, RateLimiter, RateLimits};
+use crate::route_error::RouteError;
 
 pub struct AuthRoutes {
     service: Rc<AuthService>,
@@ -277,6 +278,26 @@ fn browser_claims(principal: Option<ServerPrincipal>) -> Option<VerifiedAuthClai
     })
 }
 
+fn route_failure(error: Box<dyn Error>) -> RouteError {
+    if let Some(error) = error.downcast_ref::<AuthValidationError>() {
+        RouteError::envelope(
+            StatusCode::BAD_REQUEST,
+            ErrorCode::AUTH_VALIDATION_FAILED.as_str(),
+            error.to_string(),
+            false,
+        )
+    } else if let Some(error) = error.downcast_ref::<RateLimited>() {
+        RouteError::envelope(
+            StatusCode::TOO_MANY_REQUESTS,
+            "RATE_LIMITED",
+            error.to_string(),
+            true,
+        )
+    } else {
+        RouteError::reported(error)
+    }
+}
+
 fn auth_route<F, R>(auth: &Rc<AuthRoutes>, method: Method, no_auth: bool, handler: F) -> Route
 where
     F: Fn(Rc<AuthRoutes>, HttpRequest, HttpRouteContext) -> R + 'static,
@@ -305,29 +326,7 @@ where
                 };
                 let mut response = match result {
                     Ok(response) => response,
-                    Err(error) => {
-                        if let Some(error) = error.downcast_ref::<AuthValidationError>() {
-                            json_error(
-                                error.to_string(),
-                                StatusCode::BAD_REQUEST,
-                                Some(ErrorCode::AUTH_VALIDATION_FAILED.as_str()),
-                                Some(false),
-                                None,
-                            )
-                            .map(Some)
-                        } else if let Some(error) = error.downcast_ref::<RateLimited>() {
-                            json_error(
-                                error.to_string(),
-                                StatusCode::TOO_MANY_REQUESTS,
-                                Some("RATE_LIMITED"),
-                                Some(true),
-                                None,
-                            )
-                            .map(Some)
-                        } else {
-                            unknown_error_response(error.as_ref())?
-                        }
-                    }
+                    Err(error) => route_failure(error).into_response()?,
                 };
                 response
                     .headers_mut()

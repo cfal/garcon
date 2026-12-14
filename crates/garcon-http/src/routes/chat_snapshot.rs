@@ -1,9 +1,6 @@
 use std::{error::Error, ops::Deref, rc::Rc};
 
-use garcon_base::{
-    domain_error::{DomainError, transcript_unavailable_message},
-    log::{Logger, create_logger},
-};
+use garcon_base::log::{Logger, create_logger};
 use garcon_chats::{
     chat_list_projector::ChatListProjector,
     chat_message_reader::TranscriptPageReader,
@@ -22,19 +19,24 @@ use garcon_contract::{
 use garcon_execution::{
     control_state::to_client_chat_execution_control_state, types::ChatExecutionQueries,
 };
-use garcon_interface::errors::executor_disconnect::as_agent_call_error;
 use garcon_interface::errors::{AgentIntegrationError, AgentIntegrationErrorCode};
+use garcon_interface::{
+    domain_error::{DomainError, transcript_unavailable_message},
+    errors::executor_disconnect::as_agent_call_error,
+};
 use garcon_js::{Clock, to_iso_string};
 use garcon_ledger::view_reader::TranscriptHistoryUnavailableError;
 use http::{HeaderValue, Method, StatusCode, header::CACHE_CONTROL};
 use tokio_util::sync::CancellationToken;
-use url::Url;
 
 use crate::{
     compose_routes::RouteMap,
     http_route_types::{Route, RouteResult},
-    json_route::{json_response, unknown_error_response},
+    json_route::json_response,
+    route_error::RouteError,
 };
+
+use super::executor_target::QuerySource;
 
 pub struct ChatSnapshotRoutes {
     pub summaries: Rc<ChatListProjector>,
@@ -56,11 +58,11 @@ fn snapshot_routes(
 ) -> RouteMap<Route> {
     let deps = Rc::clone(deps);
     let log_error = Rc::new(log_error);
-    let get = Route::new(Default::default(), move |_, url, _| {
+    let get = Route::shared(Default::default(), move |request, _| {
         let deps = Rc::clone(&deps);
         let log_error = log_error.clone();
         async move {
-            let mut reply = match parse_snapshot_query(&url) {
+            let mut reply = match parse_snapshot_query(&request) {
                 Ok(query) => match deps.snapshot(&query).await {
                     Ok(reply) => Ok(reply),
                     Err(error) => {
@@ -68,10 +70,10 @@ fn snapshot_routes(
                             "snapshot failed for chat {}: {error}",
                             query.chat_id
                         ));
-                        unknown_error_response(error.as_ref())
+                        route_failure(error).into_response()
                     }
                 },
-                Err(error) => unknown_error_response(&error),
+                Err(error) => route_failure(Box::new(error)).into_response(),
             }?;
             reply
                 .headers_mut()
@@ -87,12 +89,13 @@ impl ChatSnapshotRoutes {
     async fn snapshot(&self, query: &SnapshotQuery) -> RouteResult {
         let observed_at = to_iso_string(self.clock.now_ms())?;
         let Some(summary) = self.summaries.build_summary(&query.chat_id)? else {
-            return unknown_error_response(&DomainError::new(
+            return route_failure(Box::new(DomainError::new(
                 ErrorCode::SESSION_NOT_FOUND,
                 "Session not found",
                 404,
                 false,
-            ));
+            )))
+            .into_response();
         };
         let chat_id = query.chat_id.as_str();
         let control = self.execution.read_chat_execution_control(chat_id).await?;
@@ -120,14 +123,19 @@ impl ChatSnapshotRoutes {
     }
 }
 
+fn route_failure(error: Box<dyn Error>) -> RouteError {
+    RouteError::reported(error)
+}
+
 struct SnapshotQuery {
     chat_id: ChatId,
     message_limit: u64,
 }
 
-fn parse_snapshot_query(url: &Url) -> Result<SnapshotQuery, DomainError> {
+fn parse_snapshot_query(query: &impl QuerySource) -> Result<SnapshotQuery, DomainError> {
     let query_value = |name| {
-        url.query_pairs()
+        query
+            .query_pairs()
             .find_map(|(key, value)| (key == name).then_some(value))
     };
     let chat_id = query_value("chatId")
@@ -216,6 +224,7 @@ mod tests {
     };
     use garcon_js::{Number, OptionalNullable};
     use std::cell::RefCell;
+    use url::Url;
 
     struct PageReply(RefCell<Option<Result<TranscriptPage, Box<dyn Error>>>>);
 
@@ -277,6 +286,39 @@ mod tests {
         parse_snapshot_query(
             &Url::parse(&format!("http://localhost/api/v1/chats/snapshot?{query}")).unwrap(),
         )
+    }
+
+    #[test]
+    fn snapshot_failures_keep_their_original_envelopes() {
+        let root = tempfile::tempdir().unwrap();
+        let io = std::fs::read(root.path().join("missing")).unwrap_err();
+        let cases: [(Box<dyn Error>, StatusCode, &str); 3] = [
+            (
+                Box::new(parse("chatId=123").err().unwrap()),
+                StatusCode::BAD_REQUEST,
+                r#"{"success":false,"error":"chatId must be a canonical Garcon chat ID","errorCode":"VALIDATION_FAILED","retryable":false}"#,
+            ),
+            (
+                Box::new(DomainError::new(
+                    ErrorCode::SESSION_NOT_FOUND,
+                    "Session not found",
+                    404,
+                    false,
+                )),
+                StatusCode::NOT_FOUND,
+                r#"{"success":false,"error":"Session not found","errorCode":"SESSION_NOT_FOUND","retryable":false}"#,
+            ),
+            (
+                Box::new(io),
+                StatusCode::INTERNAL_SERVER_ERROR,
+                r#"{"success":false,"error":"Internal server error","errorCode":"INTERNAL_ERROR","retryable":true}"#,
+            ),
+        ];
+        for (error, status, expected) in cases {
+            let reply = route_failure(error).into_response().unwrap();
+            assert_eq!(reply.status(), status);
+            assert_eq!(reply.body().as_deref(), Some(expected.as_bytes()));
+        }
     }
 
     #[test]

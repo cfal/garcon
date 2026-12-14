@@ -1,15 +1,15 @@
+pub mod auth;
+pub mod cli;
 pub mod config;
-pub mod factory_auth;
-pub mod factory_cli;
-pub mod factory_env;
-mod factory_model_id;
-pub mod factory_models;
-pub mod factory_paths;
-pub mod factory_text;
-pub mod factory_transcript_source;
+pub mod env;
 pub mod history_loader;
+mod model_id;
+pub mod models;
 pub mod native_activity;
+pub mod paths;
+pub mod text;
 pub mod tool_use_converter;
+pub mod transcript_source;
 
 use std::rc::Rc;
 
@@ -60,12 +60,12 @@ use serde_json::json;
 use tokio_util::sync::CancellationToken;
 
 use crate::{
+    auth::is_factory_authenticated,
+    cli::{FactoryCliRuntime, factory_cli_runtime, run_single_query},
     config::{FactoryConfig, create_factory_config},
-    factory_auth::is_factory_authenticated,
-    factory_cli::{FactoryCliRuntime, factory_cli_runtime, run_single_query},
-    factory_models::FactoryModelCatalogService,
-    factory_transcript_source::{FactoryTranscriptReader, FactoryTranscriptReference},
+    models::FactoryModelCatalogService,
     native_activity::create_factory_native_activity_probe,
+    transcript_source::{FactoryTranscriptReader, FactoryTranscriptReference},
 };
 
 const ID: &str = "factory";
@@ -177,6 +177,7 @@ impl AgentIntegrationClass for FactoryAgentIntegration {
             endpoints: None,
             single_query: Some(Rc::new(FactorySingleQuery { config, models })),
             native_history_import: Some(Rc::new(native_history)),
+            native_availability: None,
             native_activity: Some(Rc::new(activity)),
             native_sessions: Some(evidence),
             configuration_validation: None,

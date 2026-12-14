@@ -9,20 +9,15 @@ impl TranscriptSearchController {
         }
         match self.deps.store.existing_current_view(chat_id) {
             Ok(current) => Ok(current.is_some_and(|current| current.view_id.as_str() == view)),
-            Err(error)
-                if fenced(error.as_ref())
-                    || matches!(
-                        error.downcast_ref::<LedgerAdmissionError>(),
-                        Some(
-                            LedgerAdmissionError::Unprobed
-                                | LedgerAdmissionError::Retired
-                                | LedgerAdmissionError::UnknownChat
-                        )
-                    ) =>
-            {
-                Ok(false)
-            }
-            Err(error) => Err(error),
+            Err(
+                CurrentViewError::Fenced { .. }
+                | CurrentViewError::Admission(
+                    LedgerAdmissionError::Unprobed
+                    | LedgerAdmissionError::Retired
+                    | LedgerAdmissionError::UnknownChat,
+                ),
+            ) => Ok(false),
+            Err(error) => Err(error.into()),
         }
     }
 
@@ -30,8 +25,8 @@ impl TranscriptSearchController {
         &self,
         options: TranscriptSearchOptions<'_>,
     ) -> ExecutorResult<ChatSearchResponse> {
-        if !self.enabled() {
-            return Err(if self.admission_failed.get() || self.closed.get() {
+        let Some(token) = self.enabled_token() else {
+            return Err(if self.admission.borrow().unavailable() {
                 unavailable(
                     ErrorCode::SEARCH_INDEX_UNAVAILABLE,
                     "Transcript search is unavailable",
@@ -45,12 +40,8 @@ impl TranscriptSearchController {
                 )
             }
             .into());
-        }
-        let execution = self
-            .enable_abort
-            .borrow()
-            .as_ref()
-            .map_or_else(CancellationToken::new, CancellationToken::child_token);
+        };
+        let execution = token.child_token();
         let timeout = self.deps.timeout.unwrap_or(DEFAULT_SEARCH_TIMEOUT);
         let deadline = tokio::time::sleep_until(Instant::now() + timeout);
         let timeout_signal = execution.clone();

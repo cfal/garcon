@@ -1,4 +1,3 @@
-use garcon_base::domain_error::DomainError;
 use garcon_contract::{
     agents::{AgentGeneration, is_agent_id},
     api_providers::ApiProtocol,
@@ -6,6 +5,7 @@ use garcon_contract::{
     executors::parse_executor_id,
     settings::generation_selection_executor_error,
 };
+use garcon_interface::domain_error::DomainError;
 use garcon_js::{collation::Collation, trim, utf16};
 use serde::Serialize;
 use serde_json::Value;

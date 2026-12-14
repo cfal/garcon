@@ -1,8 +1,6 @@
 use super::*;
 use crate::scheduled_prompts::scheduler::*;
-use garcon_base::{
-    domain_error::DomainError, json_file_store::JsonFileStore, subscription::Subscription,
-};
+use garcon_base::{json_file_store::JsonFileStore, subscription::Subscription};
 use garcon_contract::{
     agents::AgentExecutionPolicy,
     error_codes::ErrorCode,
@@ -12,6 +10,7 @@ use garcon_contract::{
     project_resolution::ProjectResolution,
     scheduled_prompts::*,
 };
+use garcon_interface::domain_error::DomainError;
 use garcon_js::OptionalNullable;
 use garcon_stores::scheduled_prompts::store::{
     ScheduledPromptDomainError, ScheduledPromptStore, ScheduledPromptStoreOptions,
