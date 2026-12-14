@@ -28,10 +28,14 @@ test.skipIf(!browserExecutablePath)('mobile WebKit paints a preview and forwards
         await authenticateChromiumContext(context, integration);
         const page = await context.newPage();
         await page.goto(`${integration.garcon.baseUrl}/`);
+        const welcome = page.getByRole('dialog', { name: 'Welcome to Garcon', exact: true });
+        await welcome.getByRole('button', { name: 'Close', exact: true }).tap();
+        await expect(welcome).toBeHidden();
         await page.getByRole('button', { name: 'Browser tab actions', exact: true }).first().tap();
         await page.getByRole('menuitem', { name: /Touch target/ }).tap();
         const canvas = page.locator('canvas:visible').first();
         const color = () => canvas.evaluate((node: HTMLCanvasElement) => {
+          if (node.height <= node.width) return 'awaiting portrait frame';
           const [red, green] = node.getContext('2d')!.getImageData(8, 8, 1, 1).data;
           return red > 200 ? 'red' : green > 200 ? 'green' : 'other';
         });
