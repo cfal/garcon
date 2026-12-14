@@ -16,13 +16,13 @@ use garcon_contract::{
     trimmed_string::NonEmptyTrimmedString,
 };
 use garcon_execution::{
-    command_project_path::StartProjectUnavailableError,
+    command_refusal::{CommandRefusal, command_refusal},
     command_validation_error::CommandValidationError,
     control_projection::ClientChatExecutionControlState,
     control_state::{StoredChatExecutionControlState, to_client_chat_execution_control_state},
     handoff_commands::HandoffCommands,
     queue_commands::{QueueAction, QueueCommands, QueueEntryResponse},
-    session_commands::{CommandExecutionControlError, SessionCommands},
+    session_commands::SessionCommands,
     types::{
         ChatExecutionQueries, ExecutionOperationResult, QueueEntryMutationError,
         QueuePauseChangedError,
@@ -536,27 +536,28 @@ fn clear_request(body: ClearBody) -> Result<ClearChatRequest, DomainError> {
 }
 
 fn command_error(error: Box<dyn Error>) -> RouteResult {
-    let validation = error
-        .downcast_ref::<CommandValidationError>()
-        .or_else(|| {
-            error
-                .downcast_ref::<CommandExecutionControlError>()
-                .map(|error| &error.validation)
-        })
-        .or_else(|| {
-            error
-                .downcast_ref::<StartProjectUnavailableError>()
-                .map(|error| &error.validation)
-        });
-    if let Some(error) = validation {
-        return RouteError::envelope(
-            status_code(error.status),
-            error.code.as_str(),
-            error.message.clone(),
-            error.retryable,
-        )
-        .into_response();
+    match command_refusal(error.as_ref()) {
+        Some(CommandRefusal::Validation(validation)) => validation_reply(validation),
+        Some(CommandRefusal::StartProjectUnavailable(refusal)) => {
+            validation_reply(&refusal.validation)
+        }
+        Some(CommandRefusal::ExecutionControl(refusal)) => validation_reply(&refusal.validation),
+        Some(CommandRefusal::QueueEntryMutation(_) | CommandRefusal::QueuePauseChanged(_))
+        | None => agent_error(error),
     }
+}
+
+fn validation_reply(validation: &CommandValidationError) -> RouteResult {
+    RouteError::envelope(
+        status_code(validation.status),
+        validation.code.as_str(),
+        validation.message.clone(),
+        validation.retryable,
+    )
+    .into_response()
+}
+
+fn agent_error(error: Box<dyn Error>) -> RouteResult {
     if let Some(error) = error.downcast_ref::<AgentIntegrationError>() {
         let status = match error.code {
             AgentIntegrationErrorCode::SESSION_BUSY => Some(StatusCode::CONFLICT),
@@ -578,37 +579,42 @@ fn command_error(error: Box<dyn Error>) -> RouteResult {
 }
 
 fn command_error_with_control(error: Box<dyn Error>) -> RouteResult {
-    if let Some(error) = error.downcast_ref::<CommandExecutionControlError>() {
-        control_error(
-            &error.validation.message,
-            error.validation.code,
-            error.validation.status,
-            error.validation.retryable,
-            &error.control,
+    match command_refusal(error.as_ref()) {
+        Some(CommandRefusal::ExecutionControl(refusal)) => control_error(
+            &refusal.validation.message,
+            refusal.validation.code,
+            refusal.validation.status,
+            refusal.validation.retryable,
+            &refusal.control,
+        ),
+        Some(
+            CommandRefusal::Validation(_)
+            | CommandRefusal::StartProjectUnavailable(_)
+            | CommandRefusal::QueueEntryMutation(_)
+            | CommandRefusal::QueuePauseChanged(_),
         )
-    } else {
-        command_error(error)
+        | None => command_error(error),
     }
 }
 
 fn queue_error(error: Box<dyn Error>) -> RouteResult {
-    let with_control = error
-        .downcast_ref::<QueueEntryMutationError>()
-        .map(|err| (&err.domain, &err.control))
-        .or_else(|| {
-            error
-                .downcast_ref::<QueuePauseChangedError>()
-                .map(|err| (&err.domain, &err.control))
-        });
-    match with_control {
-        Some((domain, control)) => control_error(
+    match command_refusal(error.as_ref()) {
+        Some(
+            CommandRefusal::QueueEntryMutation(QueueEntryMutationError { domain, control })
+            | CommandRefusal::QueuePauseChanged(QueuePauseChangedError { domain, control }),
+        ) => control_error(
             &domain.message,
             domain.code,
             domain.status,
             domain.retryable,
             control,
         ),
-        None => command_error(error),
+        Some(
+            CommandRefusal::Validation(_)
+            | CommandRefusal::StartProjectUnavailable(_)
+            | CommandRefusal::ExecutionControl(_),
+        )
+        | None => command_error(error),
     }
 }
 

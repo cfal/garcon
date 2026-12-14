@@ -22,6 +22,7 @@ pub mod cli_update_service;
 pub mod command_chat_projection;
 pub mod command_ledger;
 pub mod command_project_path;
+pub mod command_refusal;
 pub mod command_support;
 pub mod command_validation_error;
 pub mod control_input_delivery;
