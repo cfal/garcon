@@ -21,6 +21,7 @@ use garcon_contract::{
     chat_id::ChatId,
     chat_order_sort::{ChatOrderTimestamps, chat_activity_time_ms, chat_creation_time_ms},
     error_codes::ErrorCode,
+    strict_json,
 };
 use garcon_interface::resources::ExecutorResult;
 use garcon_js::{is_safe_integer, json::as_number, trim, utf16};
@@ -60,23 +61,14 @@ pub struct NormalizedChatSearchRequest {
 pub(crate) fn parse_search_navigate_request(
     body: &Value,
 ) -> Result<ChatSearchNavigateRequest, DomainError> {
-    let invalid = || DomainError::new_validation("Invalid search navigation request");
-    let present_string = |field| {
-        body[field]
-            .as_str()
-            .filter(|value| !value.is_empty())
-            .ok_or_else(invalid)
-    };
-    let chat_id = present_string("chatId")?;
-    let transcript_view_id = present_string("transcriptViewId")?;
-    let ordinal = as_number(&body["ordinal"])
-        .filter(|&number| is_safe_integer(number) && number >= 1.0)
-        .ok_or_else(invalid)?;
-    Ok(ChatSearchNavigateRequest {
-        chat_id: chat_id.into(),
-        transcript_view_id: transcript_view_id.into(),
-        ordinal: ordinal as u64,
-    })
+    strict_json::decode::<ChatSearchNavigateRequest>(body)
+        .ok()
+        .filter(|request| {
+            !request.chat_id.is_empty()
+                && !request.transcript_view_id.is_empty()
+                && request.ordinal > 0
+        })
+        .ok_or_else(|| DomainError::new_validation("Invalid search navigation request"))
 }
 
 pub(crate) fn parse_search_request(
