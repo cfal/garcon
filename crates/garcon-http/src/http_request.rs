@@ -4,15 +4,15 @@ use garcon_base::errors::ErrorInput;
 use garcon_base::http_body::get_token_from_request;
 use garcon_base::http_error::json_error_from_unknown;
 use garcon_stores::auth::service::AuthService;
+use http::Request;
 use http::header::{HOST, HeaderValue};
-use http::{Request, StatusCode};
 use url::Url;
 
-use crate::http_route::route_error;
 use crate::http_route_types::{
     AuthenticateHttpRequest, RouteFuture, RouteResponse, ServerPrincipal,
 };
 use crate::listener::HttpRequest;
+use crate::route_error::invalid_token;
 
 pub struct HttpAuthentication {
     service: Rc<AuthService>,
@@ -38,14 +38,7 @@ impl AuthenticateHttpRequest for HttpAuthentication {
                 .await
             {
                 Ok(Some(claims)) => claims,
-                Ok(None) => {
-                    return Err(Box::new(route_error(
-                        "Invalid token",
-                        StatusCode::UNAUTHORIZED,
-                        Some("AUTH_SESSION_INVALID"),
-                        None,
-                    )));
-                }
+                Ok(None) => return Err(Box::new(invalid_token())),
                 Err(error) => {
                     let response =
                         json_error_from_unknown(ErrorInput::Error(&error), None, None, None);
@@ -160,11 +153,7 @@ mod tests {
             CancellationToken::new(),
         ));
         let response = auth.authenticate(&request).await.err().unwrap();
-        assert_eq!(response.status(), 401);
-        assert_eq!(
-            response_json(&response)["errorCode"],
-            "AUTH_SESSION_INVALID"
-        );
+        assert_invalid_token(&response);
     }
 
     #[tokio::test]
@@ -176,12 +165,20 @@ mod tests {
             .await
             .err()
             .unwrap();
-        assert_eq!(response.status(), 401);
-        assert_eq!(response_json(&response)["error"], "Invalid token");
+        assert_invalid_token(&response);
     }
 
-    fn response_json(response: &RouteResponse) -> serde_json::Value {
-        garcon_js::json::from_slice(response.body().as_ref().unwrap()).unwrap()
+    fn assert_invalid_token(response: &RouteResponse) {
+        assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+        assert_eq!(response.headers().len(), 1, "{:?}", response.headers());
+        assert_eq!(
+            response.headers()[CONTENT_TYPE],
+            "application/json;charset=utf-8"
+        );
+        assert_eq!(
+            std::str::from_utf8(response.body().as_deref().unwrap()).unwrap(),
+            r#"{"success":false,"error":"Invalid token","errorCode":"AUTH_SESSION_INVALID","retryable":false}"#
+        );
     }
 
     #[tokio::test]
@@ -190,11 +187,7 @@ mod tests {
         let auth = authentication(root.path()).await;
         let request = bearer(format!("Bearer {CAPABILITY}").as_bytes());
         let response = auth.authenticate(&request).await.err().unwrap();
-        assert_eq!(response.status(), 401);
-        assert_eq!(
-            response_json(&response)["errorCode"],
-            "AUTH_SESSION_INVALID"
-        );
+        assert_invalid_token(&response);
     }
 
     #[tokio::test]
@@ -205,11 +198,7 @@ mod tests {
         assert_eq!(token.chars().count(), "Bearer ".len() + CAPABILITY.len());
         let header: Vec<u8> = token.chars().map(|ch| u8::try_from(ch).unwrap()).collect();
         let response = auth.authenticate(&bearer(&header)).await.err().unwrap();
-        assert_eq!(response.status(), 401);
-        assert_eq!(
-            response_json(&response)["errorCode"],
-            "AUTH_SESSION_INVALID"
-        );
+        assert_invalid_token(&response);
     }
 
     #[tokio::test]

@@ -647,6 +647,26 @@ async fn files_failures_keep_their_reply_bytes_status_headers_executor_and_outco
                     status: StatusCode::SERVICE_UNAVAILABLE,
                     body: r#"{"success":false,"error":"synthetic session lost during save","errorCode":"OUTCOME_UNKNOWN","retryable":false}"#,
                 },
+                FilesCase {
+                    method: Method::PUT,
+                    endpoint: "text",
+                    query: "projectPath=/project&path=example.txt".into(),
+                    payload: "{",
+                    failure: None,
+                    calls: 0,
+                    status: StatusCode::BAD_REQUEST,
+                    body: r#"{"success":false,"error":"Malformed JSON","errorCode":"VALIDATION_FAILED","retryable":false}"#,
+                },
+                FilesCase {
+                    method: Method::PUT,
+                    endpoint: "text",
+                    query: "projectPath=/project&path=example.txt".into(),
+                    payload: r#"{"content":"\ud800","expectedRevision":"v1:synthetic"}"#,
+                    failure: None,
+                    calls: 0,
+                    status: StatusCode::BAD_REQUEST,
+                    body: r#"{"success":false,"error":"Request body is not well-formed Unicode.","errorCode":"VALIDATION_FAILED","retryable":false}"#,
+                },
             ];
             for case in cases {
                 files.calls.set(0);
