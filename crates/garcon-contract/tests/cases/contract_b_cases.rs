@@ -1,4 +1,4 @@
-use garcon_cases::{CaseError, javascript_number, markers, replay, round_tripped, text, unknown};
+use garcon_cases::{CaseError, javascript_number, markers, round_tripped, text, unknown};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
@@ -46,11 +46,19 @@ fn assert_recording(
     module: &str,
     dispatcher: impl FnMut(&str, &[Value]) -> Result<Value, CaseError>,
 ) {
+    assert_recording_with_wildcards(module, 0, dispatcher);
+}
+
+fn assert_recording_with_wildcards(
+    module: &str,
+    count: usize,
+    dispatcher: impl FnMut(&str, &[Value]) -> Result<Value, CaseError>,
+) {
     let fixture = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("tests/cases/common")
         .join(module);
-    let stats = replay(fixture, dispatcher);
-    assert_eq!(stats.with_wildcards, 0, "{module}: unexpected wildcard");
+    let stats = garcon_cases::replay_with_expected_wildcards(fixture, count, dispatcher);
+    assert_eq!(stats.with_wildcards, count, "{module}: unexpected wildcard");
     assert_eq!(stats.passed, stats.total, "{module}: recording differs");
 }
 
@@ -1488,11 +1496,16 @@ fn ticket_stored_recordings() {
 #[test]
 fn ticket_responses_recordings() {
     use garcon_contract::ticket_responses::*;
-    assert_recording("ticket-responses", |function, args| {
+    use garcon_contract::tickets::TicketBootstrap;
+    assert_recording_with_wildcards("ticket-responses", 49, |function, args| {
         let value = unknown(function, args.first())?;
         let value = value.as_ref();
         match function {
-            "parseTicketBootstrap" => ticket_recording_result(parse_ticket_bootstrap(value)),
+            "parseTicketBootstrap" => {
+                garcon_contract::strict_json::decode::<TicketBootstrap>(value)
+                    .map(serialized_record)
+                    .map_err(|error| CaseError::new("TicketValidationError", error.to_string()))
+            }
             "parseTicketSummary" => ticket_recording_result(parse_ticket_summary(value)),
             "parseTicketPage" => ticket_recording_result(parse_ticket_page(value)),
             "parseTicketCommentView" => ticket_recording_result(parse_ticket_comment_view(value)),

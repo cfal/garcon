@@ -28,11 +28,11 @@ use tokio::{
 use tokio_util::sync::CancellationToken;
 
 use crate::{
-    antigravity_models::{
+    config::{AntigravityConfig, child_environment, classify_launch_error, integration_error},
+    models::{
         AntigravityCliResult, AntigravityModelsTimeout, MODELS_TIMEOUT, antigravity_cli_failure,
         run_antigravity_models,
     },
-    config::{AntigravityConfig, child_environment, classify_launch_error, integration_error},
 };
 
 const AUTHENTICATE_PROBE_TIMEOUT_MS: u64 = 10_000;
@@ -309,11 +309,13 @@ async fn check_version(
         )
         .stdin(Stdio::null())
         .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .kill_on_drop(true);
-    let child = AcpCommand::spawn(&mut command, shutdown, |error| {
+        .stderr(Stdio::null());
+    #[cfg(unix)]
+    command.kill_on_drop(true);
+    let child = AcpCommand::spawn(command, shutdown, |error| {
         classify_launch_error(error.into(), Some(binary))
-    })?;
+    })
+    .await?;
     let stopping = shutdown.map(AcpShutdown::signal);
     let status = wait_unless_aborted(
         wait_unless_aborted(

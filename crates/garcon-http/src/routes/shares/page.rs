@@ -15,12 +15,15 @@ use crate::{
     app_title::{inject_app_title_into_shell, resolve_public_app_title},
     compose_routes::RouteMap,
     file_response::FileResponseBody,
-    http_route::{response, route_error, text_response},
+    http_route::{response, text_response},
     http_route_types::{FileRouteResult, Route, RouteBody, RouteResponse},
     static_assets::read_text,
 };
 
-use super::{ShareApiRoutes, no_store, public_share_route, rate_limited, share_storage_errors};
+use super::{
+    ShareApiRoutes, no_store, public_share_route, rate_limited, share_not_found,
+    share_storage_errors,
+};
 
 pub(crate) const SHARED_PAGE_PATH: &str = "/shared/:token";
 pub(crate) const SHARED_TEXT_PATH: &str = "/shared/llm/:token";
@@ -46,7 +49,7 @@ pub fn create_shared_page_routes(
                 .check(request.headers(), context.peer_ip())
                 .is_err()
             {
-                return Ok(rate_limited().map(RouteBody::Buffered));
+                return rate_limited().map(|reply| reply.map(RouteBody::Buffered));
             }
             context
                 .workspace_write(async move {
@@ -73,19 +76,15 @@ pub fn create_shared_page_routes(
                 .check(request.headers(), context.peer_ip())
                 .is_err()
             {
-                return Ok(rate_limited().map(RouteBody::Buffered));
+                return rate_limited().map(|reply| reply.map(RouteBody::Buffered));
             }
             context
                 .workspace_write(async move {
                     let token = token_from_path(url.path(), "/shared/llm/").unwrap_or_default();
                     let missing = || {
-                        no_store(route_error(
-                            "Share not found",
-                            StatusCode::NOT_FOUND,
-                            None,
-                            None,
-                        ))
-                        .map(RouteBody::Buffered)
+                        share_not_found()
+                            .into_response()
+                            .map(|reply| no_store(reply).map(RouteBody::Buffered))
                     };
                     handle_storage_error(plain_text(&share, &token, missing).await)
                 })
@@ -133,7 +132,7 @@ async fn page_or_transcript(
         }));
     };
     match negotiate(accept) {
-        Some(Representation::Text) => plain_text(deps, &token, missing).await,
+        Some(Representation::Text) => plain_text(deps, &token, || Ok(missing())).await,
         Some(Representation::Html) => {
             let default_url = format!("{}{}/", url.origin().ascii_serialization(), deps.base_path);
             let public_base = Url::parse(options.public_url.as_deref().unwrap_or(&default_url))?;
@@ -169,14 +168,14 @@ async fn page_or_transcript(
 async fn plain_text(
     deps: &ShareApiRoutes,
     token: &str,
-    missing: impl FnOnce() -> Response<RouteBody>,
+    missing: impl FnOnce() -> FileRouteResult,
 ) -> FileRouteResult {
     let Some(path) = deps.shares.get_text_path(token).await? else {
-        return Ok(missing());
+        return missing();
     };
     let file = match FileResponseBody::open(&path).await {
         Ok(file) => file,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(missing()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return missing(),
         Err(error) => return Err(error.into()),
     };
     Ok(no_store(

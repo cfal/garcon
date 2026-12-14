@@ -360,6 +360,14 @@ async fn move_directory_contents(
     }
 }
 
+async fn create_legacy_copy(destination: &Path) -> io::Result<fs::File> {
+    garcon_base::private_file::async_file_options()
+        .write(true)
+        .create_new(true)
+        .open(destination)
+        .await
+}
+
 async fn move_file(
     source: &Path,
     destination: &Path,
@@ -370,12 +378,7 @@ async fn move_file(
             return Err(error);
         }
         let mut source_file = fs::File::open(source).await?;
-        let mut destination_file = match fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(destination)
-            .await
-        {
+        let mut destination_file = match create_legacy_copy(destination).await {
             Ok(file) => file,
             Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
                 claim.skipped += 1;

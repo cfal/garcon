@@ -1,6 +1,5 @@
 use std::rc::Rc;
 
-use garcon_base::http_error::json_error;
 use garcon_contract::{
     generation_prompts::{
         GENERATION_PROMPT_TEMPLATE_MAX_LENGTH, PROMPT_REFINEMENT_USER_PROMPT_TOKEN,
@@ -26,7 +25,7 @@ use http::StatusCode;
 use serde::Serialize;
 use serde_json::{Map, Value, json};
 
-use crate::{http_route_types::RouteResponse, json_route::json_response};
+use crate::{http_route_types::RouteResponse, json_route::json_response, route_error::RouteError};
 
 use super::{AppSettingsHost, AppSettingsSnapshot, SearchSettingsError};
 
@@ -72,14 +71,8 @@ pub(super) async fn apply(
     } = match parse(&input) {
         Ok(patch) => patch,
         Err(error) => {
-            return Ok(json_error(
-                &error.message,
-                StatusCode::BAD_REQUEST,
-                Some(error.code),
-                Some(false),
-                None,
-            )
-            .map(Some));
+            return RouteError::envelope(StatusCode::BAD_REQUEST, error.code, error.message, false)
+                .into_response();
         }
     };
     if let Some(ui) = &ui {
@@ -104,14 +97,13 @@ pub(super) async fn apply(
                     Ok(()) => (),
                     Err(SearchSettingsError::Lifecycle { code, message }) => {
                         return Ok(Some(
-                            json_error(
-                                &message,
+                            RouteError::envelope(
                                 StatusCode::INTERNAL_SERVER_ERROR,
-                                Some(code),
-                                Some(false),
-                                None,
+                                code,
+                                message,
+                                false,
                             )
-                            .map(Some),
+                            .into_response()?,
                         ));
                     }
                     Err(SearchSettingsError::Other(error)) => return Err(error),

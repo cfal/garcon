@@ -1,7 +1,6 @@
 use std::error::Error;
 use std::rc::Rc;
 
-use garcon_base::domain_error::DomainError;
 use garcon_contract::browser::{
     BrowserActor, BrowserAgentAutomationResponse, BrowserAgentList, BrowserAgentPolicy,
     BrowserAgentTab, BrowserAgentTabResponse, BrowserAutomateHttpRequest, BrowserAutomationRequest,
@@ -14,6 +13,7 @@ use garcon_contract::browser::{
 use garcon_contract::error_codes::ErrorCode;
 use garcon_contract::executors::parse_executor_id;
 use garcon_interface::browser::{BrowserCall, ExecutionBrowserService};
+use garcon_interface::domain_error::DomainError;
 use garcon_stores::browser_policy_store::BrowserPolicyStore;
 use http::{Method, StatusCode};
 use serde::de::DeserializeOwned;
@@ -23,7 +23,8 @@ use tokio_util::sync::CancellationToken;
 use crate::browser_hub::BrowserHub;
 use crate::compose_routes::RouteMap;
 use crate::http_route_types::{HttpRouteContext, Route, RouteResponse};
-use crate::json_route::{json_response, read_json_body, unknown_error_response};
+use crate::json_route::{json_response, read_json_body};
+use crate::route_error::RouteError;
 
 use super::executor_target::query_value;
 
@@ -64,7 +65,7 @@ pub fn create_browser_routes(
                 };
                 match routes.handle(operation, &url, &context, body, signal).await {
                     Ok(response) => Ok(response),
-                    Err(error) => browser_error_response(&context, error.as_ref()),
+                    Err(error) => RouteError::reported(error).into_response(),
                 }
             }
         });

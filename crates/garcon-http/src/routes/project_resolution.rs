@@ -1,6 +1,5 @@
 use std::rc::Rc;
 
-use garcon_base::domain_error::DomainError;
 use garcon_chats::store::ChatRegistry;
 use garcon_contract::{
     chat_id::ChatId,
@@ -8,7 +7,10 @@ use garcon_contract::{
     executors::effective_executor_id,
     project_resolution::{ProjectResolution, ProjectResolutionResponse, ProjectTarget},
 };
-use garcon_interface::resources::{ExecutorCallOptions, ExecutorResult};
+use garcon_interface::{
+    domain_error::DomainError,
+    resources::{ExecutorCallOptions, ExecutorResult},
+};
 use garcon_js::{OptionalNullable, trim};
 use garcon_remote_client::executor_manager::ExecutorManager;
 use http::{HeaderValue, Method, Response, StatusCode, header::CACHE_CONTROL};
@@ -17,7 +19,8 @@ use url::Url;
 use crate::{
     compose_routes::RouteMap,
     http_route_types::{Route, RouteResult},
-    json_route::{json_response, unknown_error_response},
+    json_route::json_response,
+    route_error::RouteError,
 };
 
 use super::executor_target::requested_executor;
@@ -85,7 +88,7 @@ fn project_resolution_route(
             let mut response = match result {
                 Ok(response) => response,
                 Err(_) if signal.is_cancelled() => Response::builder().status(499).body(None)?,
-                Err(error) => unknown_error_response(error.as_ref())?,
+                Err(error) => RouteError::reported(error).into_response()?,
             };
             response
                 .headers_mut()

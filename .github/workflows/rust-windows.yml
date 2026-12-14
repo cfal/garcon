@@ -294,6 +294,23 @@ jobs:
           cargo test --locked -p garcon-agent-codex --test cases code_mode_command_parser | tee "$RUNNER_TEMP/code-mode-cases.log"
           grep -q '^test result: ok\. 8 passed; 0 failed; 0 ignored;' "$RUNNER_TEMP/code-mode-cases.log"
 
+      - name: Test Windows provider process job ownership
+        shell: bash
+        run: |
+          log="$RUNNER_TEMP/provider-jobs.log"
+          status=0
+          cargo test --locked -p garcon-agents-common --lib lifecycle::process_group::windows_tests:: -- --test-threads=1 --show-output > "$log" 2>&1 || status=$?
+          cat "$log"
+          if [ "$status" -ne 0 ]; then exit "$status"; fi
+          grep -Fxq 'test lifecycle::process_group::windows_tests::both_constructors_assign_before_resume ... ok' "$RUNNER_TEMP/provider-jobs.log"
+          grep -Fxq 'test lifecycle::process_group::windows_tests::assignment_denied_never_runs_provider ... ok' "$RUNNER_TEMP/provider-jobs.log"
+          grep -Fxq 'test lifecycle::process_group::windows_tests::cancelled_launch_never_resumes ... ok' "$RUNNER_TEMP/provider-jobs.log"
+          grep -Fxq 'test lifecycle::process_group::windows_tests::cancel_drop_and_reader_unwind_close_the_job ... ok' "$RUNNER_TEMP/provider-jobs.log"
+          grep -Fxq 'test lifecycle::process_group::windows_tests::leader_exit_sweeps_pipe_holder ... ok' "$RUNNER_TEMP/provider-jobs.log"
+          grep -Fxq 'test lifecycle::process_group::windows_tests::nested_job_preserves_outer_sibling ... ok' "$RUNNER_TEMP/provider-jobs.log"
+          grep -Fxq 'test lifecycle::process_group::windows_tests::worker_exit_closes_last_handle ... ok' "$RUNNER_TEMP/provider-jobs.log"
+          grep -q '^test result: ok\. 7 passed; 0 failed; 0 ignored;' "$RUNNER_TEMP/provider-jobs.log"
+
       - name: Test Codex app-server reap and observation loss
         shell: bash
         run: |

@@ -1,6 +1,5 @@
 use std::{cell::Cell, time::Duration};
 
-use garcon_base::domain_error::DomainError;
 use garcon_contract::error_codes::ErrorCode;
 use garcon_http::{
     compose_routes::RouteMap,
@@ -10,6 +9,7 @@ use garcon_http::{
         PullRequestReviewRoutes, create_pull_request_review_routes,
     },
 };
+use garcon_interface::domain_error::DomainError;
 use garcon_js::{Number, clock::ManualClock};
 use tokio::time::timeout;
 use tokio_util::sync::CancellationToken;
@@ -57,17 +57,14 @@ async fn request(
     signal: CancellationToken,
 ) -> (u16, Value) {
     let url = Url::parse(&format!("http://localhost{path}")).unwrap();
-    let mut request = HttpRequest::new(RequestBody::buffered_for_test(
-        body.as_bytes().to_vec().into(),
-        signal,
-    ));
+    let mut request = HttpRequest::new(RequestBody::new(body.to_owned(), signal));
     *request.method_mut() = method.parse().unwrap();
     *request.uri_mut() = url.as_str().parse().unwrap();
     request
         .headers_mut()
         .insert("content-type", "application/json".parse().unwrap());
     let route = &routes[path][request.method()];
-    let response = (route.handler)(request, url, context).await.unwrap();
+    let response = route.handle(request, url, context).await.unwrap();
     let status = response.status().as_u16();
     let body = match response.into_body() {
         RouteBody::Buffered(Some(body)) => garcon_js::json::from_slice(&body).unwrap(),

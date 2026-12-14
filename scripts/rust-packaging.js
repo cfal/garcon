@@ -1,11 +1,10 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { repoRoot, webBuildDir, webBuildMarker } from './web-build-cache.js';
+import { repoRoot } from './web-build-cache.js';
 
 export const rustBundleBinaries = ['garcon-controller', 'garcon-executor', 'garcon-cli'];
-const executor = 'garcon-executor';
-const staticExecutorTarget = 'x86_64-unknown-linux-musl';
-export const staticExecutorName = 'garcon-executor-linux-x86_64-musl';
+export const linuxLibcs = ['glibc', 'musl'];
+export const staticExecutorName = libc => `garcon-executor-linux-x86_64-${libc}`;
 export const shippedRustProfile = 'dist';
 
 export function requireRustBinaries(packages, names) {
@@ -24,20 +23,9 @@ export async function sha256File(file) {
   return hash.digest('hex');
 }
 
-export async function writeBundleChecksums(root) {
-  const files = (await fs.readdir(root, { recursive: true, withFileTypes: true }))
-    .filter((entry) => entry.isFile())
-    .map((entry) => path.relative(root, path.join(entry.parentPath, entry.name)).split(path.sep).join('/'))
-    .sort();
-  const lines = [];
-  for (const file of files) lines.push(`${await sha256File(path.join(root, file))}  ${file}\n`);
-  await fs.writeFile(path.join(root, 'SHA256SUMS'), lines.join(''));
-}
-
-async function runCargo(args, env = process.env) {
+async function runCargo(args) {
   const child = Bun.spawn(['cargo', ...args], {
     cwd: repoRoot,
-    env,
     stdout: 'pipe',
     stderr: 'inherit',
   });
@@ -45,15 +33,14 @@ async function runCargo(args, env = process.env) {
   return { output, exitCode: await child.exited };
 }
 
-async function buildRustBinaries(required, { profile, cargoArgs = [], env }) {
+async function buildRustBinaries() {
   const metadata = await runCargo(['metadata', '--locked', '--no-deps', '--format-version=1']);
   if (metadata.exitCode !== 0) throw new Error('Could not read Rust workspace targets.');
-  const names = requireRustBinaries(JSON.parse(metadata.output).packages, required);
+  const names = requireRustBinaries(JSON.parse(metadata.output).packages, rustBundleBinaries);
   const { output, exitCode } = await runCargo([
-    'build', '--locked', '--profile', profile, '--message-format=json-render-diagnostics',
-    ...cargoArgs,
+    'build', '--locked', '--release', '--message-format=json-render-diagnostics',
     ...names.flatMap((name) => ['--bin', name]),
-  ], env);
+  ]);
   if (exitCode !== 0) throw new Error('Rust executable build failed.');
 
   const executables = new Map();
@@ -87,83 +74,8 @@ export async function stageIsolatedCli(cli) {
   }
 }
 
-async function stageBundle({ withWebBuild }) {
-  if (withWebBuild && !(await fs.stat(path.join(webBuildDir, 'index.html')).catch(() => null))?.isFile()) {
-    throw new Error('Missing web/build/index.html. Run "bun run build" first.');
-  }
-  const executables = await buildRustBinaries(rustBundleBinaries, { profile: shippedRustProfile });
-  const dist = path.join(repoRoot, 'dist');
-  await fs.mkdir(dist, { recursive: true });
-  const staging = await fs.mkdtemp(path.join(dist, '.rust-'));
-  const bundle = path.join(dist, 'rust');
-  try {
-    const bin = path.join(staging, 'bin');
-    await fs.mkdir(bin);
-    for (const executable of executables.values()) {
-      await fs.copyFile(executable, path.join(bin, path.basename(executable)));
-    }
-    const cli = executables.get('garcon-cli');
-    await stageIsolatedCli(path.join(bin, path.basename(cli)));
-    if (withWebBuild) {
-      await fs.cp(webBuildDir, path.join(staging, 'web', 'build'),
-        { recursive: true, filter: (source) => source !== webBuildMarker });
-      await writeBundleChecksums(staging);
-    }
-    await fs.rm(bundle, { recursive: true, force: true });
-    await fs.rename(staging, bundle);
-  } finally {
-    await fs.rm(staging, { recursive: true, force: true });
-  }
-  console.log(`Packaged ${[...executables.keys()].join(', ')} in ${bundle}.`);
-}
-
-export function packageRust() {
-  return stageBundle({ withWebBuild: true });
-}
-
-export function packageRustBinaries() {
-  return stageBundle({ withWebBuild: false });
-}
-
-export async function packageRustStaticExecutor() {
-  if (process.platform !== 'linux' || process.arch !== 'x64') {
-    throw new Error('The static executor build requires an x86-64 Linux build host.');
-  }
-  const executables = await buildRustBinaries([executor], {
-    profile: shippedRustProfile,
-    cargoArgs: ['--package', executor, '--target', staticExecutorTarget],
-    env: {
-      ...process.env,
-      CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_LINKER: process.env.CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_LINKER ?? 'musl-gcc',
-      CC_x86_64_unknown_linux_musl: process.env.CC_x86_64_unknown_linux_musl ?? 'musl-gcc',
-    },
-  });
-  const dist = path.join(repoRoot, 'dist');
-  await fs.mkdir(dist, { recursive: true });
-  const staging = await fs.mkdtemp(path.join(dist, '.rust-static-executor-'));
-  const bundle = path.join(dist, 'rust-static-executor');
-  try {
-    const binary = path.join(staging, staticExecutorName);
-    await fs.copyFile(executables.get(executor), binary);
-    await fs.chmod(binary, 0o755);
-    await fs.writeFile(`${binary}.sha256`, `${await sha256File(binary)}  ${staticExecutorName}\n`);
-    await fs.rm(bundle, { recursive: true, force: true });
-    await fs.rename(staging, bundle);
-  } finally {
-    await fs.rm(staging, { recursive: true, force: true });
-  }
-  console.log(`Packaged ${staticExecutorName} and its SHA-256 in ${bundle}.`);
-}
-
 if (import.meta.main) {
-  const [mode, ...extra] = Bun.argv.slice(2);
-  if (extra.length || ![undefined, '--binaries-only', '--source'].includes(mode)) {
-    throw new Error('Usage: bun scripts/rust-packaging.js [--binaries-only | --source]');
-  }
-  if (mode === '--source') {
-    const executables = await buildRustBinaries(rustBundleBinaries, { profile: 'release' });
-    await stageIsolatedCli(executables.get('garcon-cli'));
-  } else {
-    await (mode ? packageRustBinaries() : packageRust());
-  }
+  if (process.argv.length !== 3 || process.argv[2] !== '--source') throw new Error('Usage: bun scripts/rust-packaging.js --source');
+  const executables = await buildRustBinaries();
+  await stageIsolatedCli(executables.get('garcon-cli'));
 }

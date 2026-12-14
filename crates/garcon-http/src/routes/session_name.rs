@@ -10,9 +10,9 @@ use http::{Method, StatusCode};
 
 use crate::{
     compose_routes::RouteMap,
-    http_route::route_error,
     http_route_types::{Route, RouteResult},
-    json_route::{InvalidRequestBody, json_response, read_json_request, unknown_error_response},
+    json_route::{InvalidRequestBody, json_response},
+    route_error::RouteError,
 };
 
 pub fn create_session_name_routes(
@@ -20,14 +20,12 @@ pub fn create_session_name_routes(
     registry: Rc<ChatRegistry>,
 ) -> RouteMap<Route> {
     let settings = settings.clone();
-    let route = Route::new(Default::default(), move |request, _, context| {
+    let route = Route::shared(Default::default(), move |mut request, context| {
         let (settings, registry) = (settings.clone(), registry.clone());
         async move {
-            let parsed = match read_json_request::<UpdateChatTitleRequest>(
-                request,
-                ErrorCode::VALIDATION_FAILED.as_str(),
-            )
-            .await
+            let parsed = match request
+                .read_json_request::<UpdateChatTitleRequest>(ErrorCode::VALIDATION_FAILED.as_str())
+                .await
             {
                 Err(error) if !error.is::<InvalidRequestBody>() => return Err(error),
                 parsed => parsed,
@@ -36,7 +34,7 @@ pub fn create_session_name_routes(
                 .workspace_write(async move {
                     match rename(&settings, &registry, parsed?).await {
                         Ok(response) => Ok(response),
-                        Err(error) => unknown_error_response(error.as_ref()),
+                        Err(error) => RouteError::reported(error).into_response(),
                     }
                 })
                 .await
@@ -55,12 +53,13 @@ async fn rename(
     request: UpdateChatTitleRequest,
 ) -> RouteResult {
     if registry.get_chat(&request.chat_id).is_none() {
-        return Ok(route_error(
-            "Session not found",
+        return RouteError::envelope(
             StatusCode::NOT_FOUND,
-            Some(ErrorCode::SESSION_NOT_FOUND.as_str()),
-            None,
-        ));
+            ErrorCode::SESSION_NOT_FOUND.as_str(),
+            "Session not found",
+            false,
+        )
+        .into_response();
     }
     let update = settings
         .set_session_name(&request.chat_id, &request.title)

@@ -1,8 +1,11 @@
 use std::cell::{Cell, RefCell};
 
-use garcon_base::{domain_error::DomainError, json_file_store::JsonFileStore};
+use garcon_base::json_file_store::JsonFileStore;
 use garcon_contract::error_codes::ErrorCode;
-use garcon_interface::errors::{AgentCallError, AgentDeliveryOutcome};
+use garcon_interface::{
+    domain_error::DomainError,
+    errors::{AgentCallError, AgentDeliveryOutcome},
+};
 use http::Request;
 use serde_json::json;
 use url::Url;
@@ -21,8 +24,8 @@ async fn post(routes: &RouteMap<Route>, path: &str, executor: &str) -> (StatusCo
     let url = Url::parse(&format!("http://localhost{path}?executorId={executor}")).unwrap();
     let request = Request::post(url.as_str())
         .header(http::header::CONTENT_TYPE, "application/json")
-        .body(RequestBody::buffered(
-            bytes::Bytes::from_static(br#"{"synthetic":true}"#),
+        .body(RequestBody::new(
+            http_body_util::Full::new(bytes::Bytes::from_static(br#"{"synthetic":true}"#)),
             Default::default(),
         ))
         .unwrap();

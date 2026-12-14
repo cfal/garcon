@@ -1,11 +1,12 @@
 use garcon_chats::metadata_store::AgentPreviewMetadata;
 use garcon_interface::{resources::ExecutorResult, transcript::AgentTranscriptSourceLocation};
+use http::header::CONTENT_TYPE;
 use tokio::task::LocalSet;
 
 use crate::{
     http_route::invoke_raw_route,
     http_route_types::{HttpRouteContext, RouteBody},
-    listener::RequestBody,
+    listener::{RequestBody, panic_child},
     routes::chat_details::{
         ChatDetailsRoutes, DescribeTranscriptSource, TranscriptViewPresence,
         create_chat_details_routes,
@@ -211,7 +212,27 @@ impl DescribeTranscriptSource for NoSource {
     }
 }
 
-async fn chat_details(fields: Value, views: Rc<Views>) -> Value {
+const SOURCE_FAILURE: &str = "synthetic transcript source failure";
+
+struct FailingSource;
+
+#[async_trait::async_trait(?Send)]
+impl DescribeTranscriptSource for FailingSource {
+    async fn describe_transcript_source(
+        &self,
+        _: &ChatRegistryEntry,
+        _: &str,
+    ) -> ExecutorResult<Option<AgentTranscriptSourceLocation>> {
+        Err(SOURCE_FAILURE.into())
+    }
+}
+
+async fn details_reply(
+    fields: Value,
+    query: &str,
+    sources: Rc<dyn DescribeTranscriptSource>,
+    views: Rc<Views>,
+) -> (StatusCode, http::HeaderMap, Vec<u8>) {
     let dir = tempfile::tempdir().unwrap();
     seed(dir.path(), A, fields);
     let registry = ChatRegistry::open(dir.path()).await.unwrap();
@@ -220,14 +241,14 @@ async fn chat_details(fields: Value, views: Rc<Views>) -> Value {
     let routes = create_chat_details_routes(&Rc::new(ChatDetailsRoutes {
         registry,
         metadata,
-        sources: Rc::new(NoSource),
+        sources,
         views,
     }));
     let path = "/api/v1/chats/details";
-    let url = url::Url::parse(&format!("http://localhost{path}?chatId={A}")).unwrap();
+    let url = url::Url::parse(&format!("http://localhost{path}{query}")).unwrap();
     let request = http::Request::get(url.as_str())
-        .body(RequestBody::buffered(
-            Default::default(),
+        .body(RequestBody::new(
+            http_body_util::Full::new(Default::default()),
             Default::default(),
         ))
         .unwrap();
@@ -239,11 +260,81 @@ async fn chat_details(fields: Value, views: Rc<Views>) -> Value {
     )
     .await
     .unwrap();
-    assert_eq!(reply.status(), StatusCode::OK);
     let RouteBody::Buffered(Some(body)) = reply.body() else {
         panic!("expected JSON");
     };
-    garcon_js::json::from_slice::<Value>(body).unwrap()
+    (reply.status(), reply.headers().clone(), body.to_vec())
+}
+
+async fn chat_details(fields: Value, views: Rc<Views>) -> Value {
+    let (status, _, body) =
+        details_reply(fields, &format!("?chatId={A}"), Rc::new(NoSource), views).await;
+    assert_eq!(status, StatusCode::OK);
+    garcon_js::json::from_slice::<Value>(&body).unwrap()
+}
+
+#[tokio::test]
+async fn chat_details_failures_keep_their_reply_bytes_status_and_headers() {
+    LocalSet::new()
+        .run_until(async {
+            let cases: [(&str, Rc<dyn DescribeTranscriptSource>, StatusCode, &str); 3] = [
+                (
+                    "",
+                    Rc::new(NoSource),
+                    StatusCode::BAD_REQUEST,
+                    r#"{"success":false,"error":"chatId query parameter is required","errorCode":"VALIDATION_FAILED","retryable":false}"#,
+                ),
+                (
+                    "?chatId=1000000000000009",
+                    Rc::new(NoSource),
+                    StatusCode::NOT_FOUND,
+                    r#"{"success":false,"error":"Session not found","errorCode":"SESSION_NOT_FOUND","retryable":false}"#,
+                ),
+                (
+                    "?chatId=1000000000000001",
+                    Rc::new(FailingSource),
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    r#"{"success":false,"error":"Internal server error","errorCode":"INTERNAL_ERROR","retryable":true}"#,
+                ),
+            ];
+            for (query, sources, status, body) in cases {
+                let views = Rc::new(Views::default());
+                let (actual, headers, bytes) =
+                    details_reply(json!({}), query, sources, views.clone()).await;
+                assert_eq!(actual, status, "{query}");
+                assert_eq!(headers.len(), 1, "{headers:?}");
+                assert_eq!(headers[CONTENT_TYPE], "application/json;charset=utf-8");
+                assert_eq!(String::from_utf8(bytes).unwrap(), body);
+                assert_eq!(views.calls.get(), 0);
+            }
+        })
+        .await;
+}
+
+#[test]
+fn chat_details_reports_an_unexpected_failure_once() {
+    if let Some(stderr) = panic_child::stderr_of(
+        "routes::chats::tests::read::chat_details_reports_an_unexpected_failure_once",
+    ) {
+        let expected = format!("[http:error] Unhandled route error: {SOURCE_FAILURE}");
+        assert_eq!(stderr.matches(&expected).count(), 1, "{stderr}");
+        assert_eq!(
+            stderr.matches("Unhandled route error").count(),
+            1,
+            "{stderr}"
+        );
+        return;
+    }
+    panic_child::run_local(async {
+        let (status, _, _) = details_reply(
+            json!({}),
+            &format!("?chatId={A}"),
+            Rc::new(FailingSource),
+            Rc::new(Views::default()),
+        )
+        .await;
+        assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
+    });
 }
 
 #[tokio::test]
@@ -315,7 +406,7 @@ async fn returns_provider_neutral_chat_metadata_as_a_flat_response() {
             let details = async || {
                 let url = url::Url::parse(&format!("http://localhost{path}?chatId={A}&executorId=local")).unwrap();
                 let request = http::Request::get(url.as_str())
-                    .body(RequestBody::buffered(Default::default(), Default::default()))
+                    .body(RequestBody::new(http_body_util::Full::new(Default::default()), Default::default()))
                     .unwrap();
                 let reply = invoke_raw_route(&routes[path][&Method::GET], request, url,
                     HttpRouteContext::new(None, ([127, 0, 0, 1], 0).into())).await.unwrap();

@@ -3,7 +3,10 @@ use std::cell::RefCell;
 use garcon_base::errors::abort_error;
 use garcon_chats::store::ChatRegistryPatch;
 use garcon_contract::{executors::LOCAL_EXECUTOR_ID, project_resolution::ProjectUnavailableReason};
-use http::Request;
+use garcon_interface::errors::{
+    AgentCallError, AgentDeliveryOutcome, executor_disconnect::ExecutorSessionLostError,
+};
+use http::{HeaderMap, Request, header::CONTENT_TYPE};
 use serde_json::{Value, json};
 use tokio::task::LocalSet;
 use tokio_util::sync::CancellationToken;
@@ -11,7 +14,7 @@ use tokio_util::sync::CancellationToken;
 use crate::{
     http_route::invoke_raw_route,
     http_route_types::{HttpRouteContext, RouteBody},
-    listener::RequestBody,
+    listener::{RequestBody, panic_child},
     routes::executor_target::capture_executor,
 };
 
@@ -65,21 +68,28 @@ fn url(query: &str) -> Url {
     Url::parse(&format!("http://localhost/api/v1/projects/resolve?{query}")).unwrap()
 }
 
-async fn get(route: &Route, query: &str, signal: CancellationToken) -> (StatusCode, Value) {
+async fn exchange(route: &Route, query: &str, signal: CancellationToken) -> Response<RouteBody> {
     let url = url(query);
     let request = Request::builder()
         .method(Method::GET)
         .uri(url.as_str())
-        .body(RequestBody::buffered(Default::default(), signal))
+        .body(RequestBody::new(
+            http_body_util::Full::new(Default::default()),
+            signal,
+        ))
         .unwrap();
-    let response = invoke_raw_route(
+    invoke_raw_route(
         route,
         request,
         url,
         HttpRouteContext::new(None, ([127, 0, 0, 1], 0).into()),
     )
     .await
-    .unwrap();
+    .unwrap()
+}
+
+async fn get(route: &Route, query: &str, signal: CancellationToken) -> (StatusCode, Value) {
+    let response = exchange(route, query, signal).await;
     assert_eq!(response.headers()[CACHE_CONTROL], "no-store");
     let body = match response.body() {
         RouteBody::Buffered(Some(body)) => garcon_js::json::from_slice(body).unwrap(),
@@ -302,4 +312,145 @@ async fn executor_selectors_resolve_chat_ownership_and_reject_stale_or_invalid_t
             fixture.chats.drain().await;
         })
         .await;
+}
+
+const UNEXPECTED: &str = "synthetic project inspection failure";
+
+type Failure = fn() -> Box<dyn std::error::Error>;
+
+#[derive(Clone, Copy)]
+enum Inspection {
+    Fails(Failure),
+    Rebinds(&'static str),
+}
+
+struct InspectionFailure {
+    inspection: Inspection,
+    status: StatusCode,
+    reply: &'static str,
+}
+
+fn inspection_failures() -> [InspectionFailure; 4] {
+    [
+        InspectionFailure {
+            inspection: Inspection::Fails(|| {
+                ExecutorSessionLostError::new(
+                    AgentDeliveryOutcome::Unknown,
+                    "synthetic session lost during project inspection",
+                )
+                .into()
+            }),
+            status: StatusCode::SERVICE_UNAVAILABLE,
+            reply: r#"{"success":false,"error":"synthetic session lost during project inspection","errorCode":"OUTCOME_UNKNOWN","retryable":false}"#,
+        },
+        InspectionFailure {
+            inspection: Inspection::Fails(|| {
+                AgentCallError::new(
+                    AgentDeliveryOutcome::NotDispatched,
+                    "synthetic executor offline",
+                )
+                .into()
+            }),
+            status: StatusCode::SERVICE_UNAVAILABLE,
+            reply: r#"{"success":false,"error":"synthetic executor offline","errorCode":"UNAVAILABLE","retryable":false}"#,
+        },
+        InspectionFailure {
+            inspection: Inspection::Fails(|| std::io::Error::other(UNEXPECTED).into()),
+            status: StatusCode::INTERNAL_SERVER_ERROR,
+            reply: r#"{"success":false,"error":"Internal server error","errorCode":"INTERNAL_ERROR","retryable":true}"#,
+        },
+        InspectionFailure {
+            inspection: Inspection::Rebinds(LOCAL_EXECUTOR_ID),
+            status: StatusCode::CONFLICT,
+            reply: r#"{"success":false,"error":"The chat project changed","errorCode":"PROJECT_PATH_CHANGED","retryable":false}"#,
+        },
+    ]
+}
+
+struct InspectionReply {
+    status: StatusCode,
+    headers: HeaderMap,
+    body: String,
+    executors: Vec<Option<String>>,
+}
+
+async fn inspection_failure(chats: &Rc<ChatRegistry>, case: &InspectionFailure) -> InspectionReply {
+    let executors = Rc::new(RefCell::new(Vec::new()));
+    let inspection = case.inspection;
+    let route = project_resolution_route(chats.clone(), {
+        let (chats, executors) = (chats.clone(), executors.clone());
+        async move |_, executor: Option<&str>, _| {
+            executors.borrow_mut().push(executor.map(str::to_owned));
+            match inspection {
+                Inspection::Fails(failure) => Err(failure()),
+                Inspection::Rebinds(executor) => {
+                    bind(&chats, PROJECT, executor).await;
+                    Ok(available())
+                }
+            }
+        }
+    });
+    let response = exchange(
+        &route,
+        &format!("chatId={CHAT}&expectedProjectPath={PROJECT}&executorId={EXECUTOR}"),
+        CancellationToken::new(),
+    )
+    .await;
+    let RouteBody::Buffered(Some(body)) = response.body() else {
+        panic!("expected JSON");
+    };
+    InspectionReply {
+        status: response.status(),
+        headers: response.headers().clone(),
+        body: String::from_utf8(body.to_vec()).unwrap(),
+        executors: executors.take(),
+    }
+}
+
+#[tokio::test]
+async fn inspection_failures_keep_their_reply_bytes_status_headers_and_executor() {
+    LocalSet::new()
+        .run_until(async {
+            let fixture = Fixture::new().await;
+            fixture.bind(PROJECT, EXECUTOR).await;
+            for case in inspection_failures() {
+                let reply = inspection_failure(&fixture.chats, &case).await;
+                let body = &reply.body;
+                assert_eq!(reply.status, case.status, "{body}");
+                assert_eq!(reply.headers.len(), 2, "{:?}", reply.headers);
+                assert_eq!(
+                    reply.headers[CONTENT_TYPE],
+                    "application/json;charset=utf-8"
+                );
+                assert_eq!(reply.headers[CACHE_CONTROL], "no-store");
+                assert_eq!(*body, case.reply);
+                assert_eq!(reply.executors, [Some(EXECUTOR.to_owned())]);
+            }
+            fixture.chats.drain().await;
+        })
+        .await;
+}
+
+#[test]
+fn inspection_failures_report_only_the_unexpected_one() {
+    if let Some(stderr) = panic_child::stderr_of(
+        "routes::project_resolution::tests::inspection_failures_report_only_the_unexpected_one",
+    ) {
+        let unexpected = format!("[http:error] Unhandled route error: {UNEXPECTED}");
+        assert_eq!(stderr.matches(&unexpected).count(), 1, "{stderr}");
+        assert_eq!(
+            stderr.matches("Unhandled route error").count(),
+            1,
+            "{stderr}"
+        );
+        return;
+    }
+    panic_child::run_local(async {
+        let fixture = Fixture::new().await;
+        fixture.bind(PROJECT, EXECUTOR).await;
+        for case in inspection_failures() {
+            inspection_failure(&fixture.chats, &case).await;
+        }
+        fixture.chats.drain().await;
+    });
 }

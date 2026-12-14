@@ -14,8 +14,8 @@ use crate::{
     legacy_reader::LegacyLedgerReader,
     sqlite_operations::LedgerResult,
     store::{
-        InitializeViewInput, LedgerKey, LedgerPin, LegacyLedgerUpgrade, TranscriptLedgerStore,
-        TranscriptLedgerStoreOptions,
+        InitializeViewInput, LedgerKey, LedgerPin, LegacyLedgerUpgrade, LegacyUpgradeRefusal,
+        TranscriptLedgerStore, TranscriptLedgerStoreOptions, WritablePinError,
     },
 };
 use futures::future::LocalBoxFuture;
@@ -695,8 +695,16 @@ async fn a_bun_created_legacy_ledger_stays_read_only_until_an_upgrade_rewrites_i
                 Some(view.clone())
             );
             drop(pin);
-            let refused = rust.ensure_open_pinned(&key).await.err().unwrap();
-            super::legacy_fixture::assert_legacy_ledger_unavailable(refused.as_ref());
+            let Err(WritablePinError::LegacyUpgrade(refused)) = rust.ensure_open_pinned(&key).await
+            else {
+                panic!("a legacy ledger without an upgrade must refuse a writer as unupgraded");
+            };
+            assert_eq!(
+                refused,
+                LegacyUpgradeRefusal::Permanent {
+                    chat_id: "synthetic-chat".into()
+                }
+            );
             assert!(!dir.join(V4_LEDGER_FILENAME).exists());
             rust.close_for_test().await.unwrap();
             assert_eq!(std::fs::read(&legacy).unwrap(), legacy_bytes);
@@ -745,26 +753,33 @@ impl LegacyLedgerUpgrade for RewriteAsV4 {
         &'a self,
         store: &'a Rc<TranscriptLedgerStore>,
         key: &'a LedgerKey,
-    ) -> LocalBoxFuture<'a, LedgerResult<()>> {
+    ) -> LocalBoxFuture<'a, Result<(), LegacyUpgradeRefusal>> {
         Box::pin(async move {
-            store.close_managed_chat(key).await?;
-            let directory = store.ledger_directory_for_test(key.chat_id());
-            let legacy = directory.join(LEGACY_LEDGER_FILENAME);
-            let mut reader = LegacyLedgerReader::open(&legacy)?.unwrap();
-            let target = directory.join("ledger-v4.sqlite.tmp");
-            let mut writer = LedgerV4BulkWriter::create(&target, LedgerSynchronous::Normal)?;
-            writer.begin_view(reader.view())?;
-            while let Some(rows) = reader.next_page()? {
-                writer.append(&rows)?;
-            }
-            assert_eq!(writer.last_ordinal(), reader.last_ordinal());
-            reader.close()?;
-            writer.finish()?;
-            std::fs::rename(&target, directory.join(V4_LEDGER_FILENAME))?;
-            std::fs::remove_file(&legacy)?;
+            rewrite_as_v4(store, key)
+                .await
+                .expect("the synthetic legacy ledger rewrites as v4");
             Ok(())
         })
     }
+}
+
+async fn rewrite_as_v4(store: &Rc<TranscriptLedgerStore>, key: &LedgerKey) -> LedgerResult<()> {
+    store.close_managed_chat(key).await?;
+    let directory = store.ledger_directory_for_test(key.chat_id());
+    let legacy = directory.join(LEGACY_LEDGER_FILENAME);
+    let mut reader = LegacyLedgerReader::open(&legacy)?.unwrap();
+    let target = directory.join("ledger-v4.sqlite.tmp");
+    let mut writer = LedgerV4BulkWriter::create(&target, LedgerSynchronous::Normal)?;
+    writer.begin_view(reader.view())?;
+    while let Some(rows) = reader.next_page()? {
+        writer.append(&rows)?;
+    }
+    assert_eq!(writer.last_ordinal(), reader.last_ordinal());
+    reader.close()?;
+    writer.finish()?;
+    std::fs::rename(&target, directory.join(V4_LEDGER_FILENAME))?;
+    std::fs::remove_file(&legacy)?;
+    Ok(())
 }
 
 #[tokio::test]

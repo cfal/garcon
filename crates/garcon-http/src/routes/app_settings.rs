@@ -14,7 +14,8 @@ use serde_json::{Map, Value};
 use crate::{
     compose_routes::RouteMap,
     http_route_types::{Route, RouteMetadata},
-    json_route::{json_response, read_json_body, unknown_error_response},
+    json_route::json_response,
+    route_error::RouteError,
 };
 
 mod patch;
@@ -67,9 +68,9 @@ pub fn create_app_settings_routes(
     settings: Rc<SettingsStore>,
     host: Rc<dyn AppSettingsHost>,
 ) -> RouteMap<Route> {
-    let get = Route::new(RouteMetadata::default(), {
+    let get = Route::shared(RouteMetadata::default(), {
         let host = host.clone();
-        move |_, _, _| {
+        move |_, _| {
             let host = host.clone();
             async move {
                 async {
@@ -79,7 +80,9 @@ pub fn create_app_settings_routes(
                     )?)
                 }
                 .await
-                .or_else(|error: Box<dyn std::error::Error>| unknown_error_response(error.as_ref()))
+                .or_else(|error: Box<dyn std::error::Error>| {
+                    RouteError::reported(error).into_response()
+                })
             }
         }
     });
@@ -98,20 +101,20 @@ pub fn create_app_settings_routes(
                 async move {
                     match host.effective_generation_settings().await {
                         Ok(response) => Ok(json_response(StatusCode::OK, &response)?),
-                        Err(error) => unknown_error_response(error.as_ref()),
+                        Err(error) => RouteError::reported(error).into_response(),
                     }
                 }
             }
         },
     );
-    let put = Route::new(RouteMetadata::default(), move |request, _, context| {
+    let put = Route::shared(RouteMetadata::default(), move |mut request, context| {
         let (settings, host) = (settings.clone(), host.clone());
         async move {
-            let disable_idle_timeout = request.body().idle_timeout_disabler();
-            let raw = read_json_body(request).await?;
+            let disable_idle_timeout = request.idle_timeout_disabler();
+            let raw = request.read_json_body().await?;
             patch::apply(settings, host, raw, disable_idle_timeout, &context)
                 .await
-                .or_else(|error| unknown_error_response(error.as_ref()))
+                .or_else(|error| RouteError::reported(error).into_response())
         }
     })
     .workspace_mutation();

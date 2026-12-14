@@ -10,7 +10,6 @@ use std::{
 use async_trait::async_trait;
 use garcon_base::{
     detached_failures::DetachedFailures,
-    domain_error::DomainError,
     errors::error_metadata,
     keyed_lock::KeyedLock,
     log::create_logger,
@@ -63,6 +62,7 @@ use garcon_execution::{
     },
 };
 use garcon_interface::{
+    domain_error::DomainError,
     execution::AgentExecutionAdmission,
     resources::{AgentResourceRef, AgentResourceScope},
     services::{
@@ -75,27 +75,16 @@ use serde_json::{Value, json};
 use tokio::{sync::Notify, task::LocalSet};
 use tokio_util::sync::CancellationToken;
 
-#[path = "../support/admission_abort.rs"]
 mod admission_abort;
-#[path = "../support/chat_id_discovery.rs"]
 mod chat_id_discovery;
-#[path = "../support/coordinator_control_delivery.rs"]
 mod coordinator_control_delivery;
-#[path = "../support/coordinator_control_queue.rs"]
 mod coordinator_control_queue;
-#[path = "../support/coordinator_control_terminal.rs"]
 mod coordinator_control_terminal;
-#[path = "../support/cwd_write_failure.rs"]
 mod cwd_write_failure;
-#[path = "../support/delete_command.rs"]
 mod delete_command;
-#[path = "../support/permission_commands.rs"]
 mod permission_commands;
-#[path = "../support/queue_commands.rs"]
 mod queue_commands;
-#[path = "../support/session_commands.rs"]
 mod session_commands;
-#[path = "../support/stop_commands.rs"]
 mod stop_commands;
 
 const CHAT: &str = "chat-1";
@@ -2066,7 +2055,7 @@ async fn shutdown_refuses_steering_to_a_still_current_control_turn() {
                 .await
                 .unwrap_err();
             assert_eq!(
-                garcon_base::domain_error::as_domain_error(error.as_ref())
+                garcon_interface::domain_error::as_domain_error(error.as_ref())
                     .unwrap()
                     .code,
                 ErrorCode::SERVER_SHUTTING_DOWN,
@@ -2099,7 +2088,7 @@ async fn releases_hidden_control_ownership_when_project_or_run_options_are_unava
                     .unwrap_err();
                 if scenario == "project-unavailable" {
                     assert_eq!(
-                        garcon_base::domain_error::as_domain_error(error.as_ref())
+                        garcon_interface::domain_error::as_domain_error(error.as_ref())
                             .unwrap()
                             .code,
                         ErrorCode::PROJECT_UNAVAILABLE,
@@ -2598,7 +2587,7 @@ async fn blocks_hidden_control_delivery_while_chat_deletion_is_suppressing_execu
                 "Server control input is currently blocked"
             );
             assert_eq!(
-                garcon_base::domain_error::as_domain_error(error.as_ref())
+                garcon_interface::domain_error::as_domain_error(error.as_ref())
                     .unwrap()
                     .code,
                 ErrorCode::SESSION_BUSY

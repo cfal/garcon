@@ -1,6 +1,5 @@
 use std::cell::Cell;
 
-use garcon_base::domain_error::{DomainError, as_domain_error};
 use garcon_cases::javascript_number;
 use garcon_contract::{
     agent_execution::AgentEndpointSelection, api_providers::ApiProtocol, chat_modes::ThinkingMode,
@@ -10,7 +9,10 @@ use garcon_execution::{
     runtime_router::{SingleQueryOptions, SingleQueryService},
     types::ExecutionOperationResult,
 };
-use garcon_interface::services::{AgentEndpoints, AgentSingleQuery, AgentSingleQueryRequest};
+use garcon_interface::{
+    domain_error::{DomainError, as_domain_error},
+    services::{AgentEndpoints, AgentSingleQuery, AgentSingleQueryRequest},
+};
 use garcon_stores::api_providers::{
     access::ApiProviderAccess, assignments::ApiProviderAssignmentStore,
     endpoint_resolver::ApiProviderEndpointResolver, store::ApiProviderStore,

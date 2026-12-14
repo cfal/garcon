@@ -16,7 +16,7 @@ use indexmap::IndexMap;
 use serde_json::{Map, Value, json};
 
 use crate::{
-    claude_cli::ClaudeCli,
+    cli::ClaudeCli,
     permission_tool_converter::convert_claude_permission_request,
     runtime_state::{ClaudeRunningSession, PendingPermission},
 };

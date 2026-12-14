@@ -23,8 +23,9 @@ to maintain a second implementation or to keep unobservable JS quirks.
 - Keep the executable entry points thin. Controller policy, executor host
   operations and provider-specific behavior have separate owners. Route
   Local and remote execution through the same capability interfaces.
-- Expose only modules and types needed across crate boundaries. Check changes
-  to the dependency graph with the workspace structure tests.
+- Expose only modules and types needed across crate boundaries. The workspace
+  denies `unreachable_pub`. Check dependency graph changes with the workspace
+  structure tests.
 - Keep `garcon-base` together: shared primitives and common errors do not
   form independent product roles, and splitting them would add crate edges
   for the same consumers. Keep `garcon-contract` flat: shared wire vocabulary
@@ -56,7 +57,7 @@ to maintain a second implementation or to keep unobservable JS quirks.
 - A subclass in the original is a struct of its own in the port, so
   `downcast_ref::<Base>()` does not see it. Wherever the original tests
   `instanceof` a base class (`DomainError`, `AgentCallError`), use the
-  helper that accepts every subclass (`garcon_base::domain_error::as_domain_error`,
+  helper that accepts every subclass (`garcon_interface::domain_error::as_domain_error`,
   `garcon_interface::errors::executor_disconnect::as_agent_call_error`), and test the
   site with each subclass through the erased path.
 - The erased error type stays `Box<dyn Error>`; do not add a global error

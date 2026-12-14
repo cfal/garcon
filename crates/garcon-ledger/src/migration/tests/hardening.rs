@@ -36,7 +36,7 @@ use crate::{
         verifier::{IndependentVerifier, read_receipt},
         worker::{BuildJob, MigrationWorker, WorkerSteps},
     },
-    store::{PinAcquireError, ProbeFailure},
+    store::{LegacyUpgradeRefusal, PinAcquireError, ProbeFailure, WritablePinError},
 };
 
 const CHAT: &str = "chat";
@@ -327,12 +327,12 @@ async fn assert_changed_publication_rejected(
         },
     );
     for _ in 0..2 {
-        let error = migration.ensure_migrated(CHAT).await.unwrap_err();
-        let domain = garcon_base::domain_error::as_domain_error(error.as_ref()).unwrap();
-        assert_eq!((domain.status, domain.retryable), (422, false), "{case}");
         assert_eq!(
-            domain.code,
-            garcon_contract::error_codes::ErrorCode::TRANSCRIPT_UNAVAILABLE
+            migration.ensure_migrated(CHAT).await,
+            Err(LegacyUpgradeRefusal::Permanent {
+                chat_id: CHAT.into()
+            }),
+            "{case}"
         );
     }
     assert!(planted.load(Ordering::Acquire), "{case}");
@@ -488,9 +488,12 @@ async fn a_broken_block_overflow_chain_during_read_back_is_a_destination_conflic
             },
         );
         for _ in 0..2 {
-            let error = migration.ensure_migrated(CHAT).await.unwrap_err();
-            let domain = garcon_base::domain_error::as_domain_error(error.as_ref()).unwrap();
-            assert_eq!((domain.status, domain.retryable), (422, false));
+            assert_eq!(
+                migration.ensure_migrated(CHAT).await,
+                Err(LegacyUpgradeRefusal::Permanent {
+                    chat_id: CHAT.into()
+                })
+            );
         }
         assert!(changed.load(Ordering::Acquire));
         assert_eq!(recorder.built().len(), 1);
@@ -588,13 +591,17 @@ async fn a_directory_at_the_v4_name_blocks_writes_but_preserves_legacy_reads() {
         assert!(!store.current_rows(CHAT).unwrap().is_empty());
         drop(pin);
 
-        let error = store
-            .probe_existing_writable_pinned(&key)
-            .await
-            .err()
-            .unwrap();
-        let domain = garcon_base::domain_error::as_domain_error(error.as_ref()).unwrap();
-        assert_eq!((domain.status, domain.retryable), (422, false));
+        let Err(WritablePinError::LegacyUpgrade(error)) =
+            store.probe_existing_writable_pinned(&key).await
+        else {
+            panic!("a read-only legacy ledger must refuse a writable probe as unupgraded");
+        };
+        assert_eq!(
+            error,
+            LegacyUpgradeRefusal::Permanent {
+                chat_id: CHAT.into()
+            }
+        );
         assert_eq!(fs::read(&legacy).unwrap(), before);
         assert_eq!(fs::read(&marker).unwrap(), b"untouched");
         migration.close().await;
@@ -753,9 +760,12 @@ async fn a_legacy_current_view_with_an_impossible_content_boundary_is_kept() {
                     ..quick_options()
                 },
             );
-            let error = migration.ensure_migrated(CHAT).await.unwrap_err();
-            let domain = garcon_base::domain_error::as_domain_error(error.as_ref()).unwrap();
-            assert_eq!((domain.status, domain.retryable), (422, false));
+            assert_eq!(
+                migration.ensure_migrated(CHAT).await,
+                Err(LegacyUpgradeRefusal::Permanent {
+                    chat_id: CHAT.into()
+                })
+            );
             assert_eq!(fs::read(&path).unwrap(), before);
             assert_eq!(
                 ledger_files(&root.path().join(CHAT)),
@@ -979,18 +989,16 @@ async fn low_disk_before_and_during_a_build_allows_explicit_retry() {
         let key = store.capture_chat_key(CHAT).unwrap();
         for reached_writer in [false, true] {
             free.store(reached_writer, Ordering::Release);
-            let error = store.ensure_open_pinned(&key).await.err().unwrap();
-            let domain = garcon_base::domain_error::as_domain_error(error.as_ref()).unwrap();
-            assert_eq!(domain.status, 503);
-            assert!(domain.retryable);
+            let Err(WritablePinError::LegacyUpgrade(error)) = store.ensure_open_pinned(&key).await
+            else {
+                panic!("a ledger still migrating must refuse a writer as unupgraded");
+            };
             assert_eq!(
-                domain.code,
-                garcon_contract::error_codes::ErrorCode::TRANSCRIPT_UNAVAILABLE
+                error,
+                LegacyUpgradeRefusal::Temporary {
+                    chat_id: CHAT.into()
+                }
             );
-            assert!(matches!(
-                error.source().and_then(|cause| cause.downcast_ref()),
-                Some(LedgerError::LegacyLedgerReadOnly { .. })
-            ));
             assert_eq!(fs::read(&path).unwrap(), legacy);
             assert_eq!(builder.0.load(Ordering::Acquire), reached_writer);
             assert_only_ledger_and_sidecars(&directory, LEGACY_LEDGER_FILENAME);

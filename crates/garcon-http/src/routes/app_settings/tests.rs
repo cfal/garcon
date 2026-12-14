@@ -19,6 +19,7 @@ use crate::{
 
 use super::*;
 
+mod failures;
 mod workspace_generation;
 mod workspace_patch;
 
@@ -89,7 +90,10 @@ async fn call(
         .method(method)
         .uri(url.as_str())
         .header(http::header::CONTENT_TYPE, "application/json")
-        .body(RequestBody::buffered(body, Default::default()))
+        .body(RequestBody::new(
+            http_body_util::Full::new(body),
+            Default::default(),
+        ))
         .unwrap();
     let response = invoke_raw_route(
         route,

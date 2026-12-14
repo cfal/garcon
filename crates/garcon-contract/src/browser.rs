@@ -1265,5 +1265,4 @@ impl BrowserContractError {
 }
 
 #[cfg(test)]
-#[path = "browser_tests.rs"]
 mod tests;

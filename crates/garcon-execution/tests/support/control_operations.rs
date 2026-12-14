@@ -11,7 +11,6 @@ use std::{
 
 use async_trait::async_trait;
 use garcon_base::{
-    domain_error::{DomainError, as_domain_error},
     errors::{ErrorInput, diagnostic_error_code},
     keyed_lock::KeyedLock,
 };
@@ -27,6 +26,7 @@ use garcon_execution::{
         QueuePauseChangedError, QueuedAttachmentAdmissionPort, execution_error_input,
     },
 };
+use garcon_interface::domain_error::{DomainError, as_domain_error};
 use garcon_js::clock::ManualClock;
 
 use super::*;

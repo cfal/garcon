@@ -23,7 +23,7 @@ use crate::{
 
 pub fn create_preamble_routes(store: &Rc<PreambleStore>) -> RouteMap<Route> {
     let store = store.clone();
-    let get = Route::new(RouteMetadata::default(), move |_, _, _| {
+    let get = Route::shared(RouteMetadata::default(), move |_, _| {
         let store = store.clone();
         async move { Ok(json_response(StatusCode::OK, &store.snapshot())?) }
     });

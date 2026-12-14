@@ -19,11 +19,10 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     compose_routes::RouteMap,
-    http_route::route_error,
-    http_route_types::{Route, RouteResponse, RouteResult},
-    json_route::{json_response, read_json_request},
-    listener::HttpRequest,
+    http_route_types::{Route, RouteResult},
+    json_route::json_response,
     route_error::{Envelope, RouteError},
+    route_request::RouteRequest,
 };
 
 #[derive(Clone, Copy)]
@@ -37,22 +36,22 @@ enum Mutation {
 pub fn create_chat_tag_routes(service: &Rc<ChatTagMutationService>) -> RouteMap<Route> {
     let recovery = {
         let service = service.clone();
-        Route::new(Default::default(), move |_, url, context| {
+        Route::shared(Default::default(), move |request, context| {
             let service = service.clone();
             async move {
                 let mut id = None;
-                for (key, value) in url.query_pairs() {
+                for (key, value) in request.query_pairs() {
                     if key != "chatId" {
-                        return Ok(validation_error("chatId is required"));
+                        return validation_error("chatId is required").into_response();
                     }
                     id.get_or_insert(value);
                 }
                 let Some(id) = id else {
-                    return Ok(validation_error("chatId is required"));
+                    return validation_error("chatId is required").into_response();
                 };
                 let id = trim(&id);
                 if id.is_empty() {
-                    return Ok(validation_error("chatId is required"));
+                    return validation_error("chatId is required").into_response();
                 }
                 let id = id.to_owned();
                 context
@@ -104,16 +103,16 @@ fn mutation_route(
     mutate: impl AsyncFn(TagWrite) -> RouteResult + 'static,
 ) -> Route {
     let mutate = Rc::new(mutate);
-    Route::new(Default::default(), move |request, _, context| {
+    Route::shared(Default::default(), move |mut request, context| {
         let mutate = mutate.clone();
         async move {
-            match TagWrite::read(kind, request).await? {
+            match TagWrite::read(kind, &mut request).await? {
                 Ok(input) => {
                     context
                         .workspace_write(async move { mutate(input).await })
                         .await
                 }
-                Err(message) => Ok(validation_error(message)),
+                Err(message) => validation_error(message).into_response(),
             }
         }
     })
@@ -123,30 +122,32 @@ fn mutation_route(
 impl TagWrite {
     async fn read(
         kind: Mutation,
-        request: HttpRequest,
+        request: &mut RouteRequest,
     ) -> Result<Result<Self, &'static str>, Box<dyn Error>> {
         let code = CHAT_TAG_ERROR_CODES.validation_failed;
         Ok(match kind {
             Mutation::Set => {
-                let body: SetTagsBody = read_json_request(request, code).await?;
+                let body: SetTagsBody = request.read_json_request(code).await?;
                 Ok(Self::Set(SetChatTagsRequest {
                     chat_id: body.chat_id.into_string(),
                     tags: body.tags.into_vec(),
                 }))
             }
             Mutation::Replace => {
-                let body: ReplaceTagsBody = read_json_request(request, code).await?;
+                let body: ReplaceTagsBody = request.read_json_request(code).await?;
                 Ok(Self::Replace(ReplaceChatTagsRequest {
                     chat_id: body.chat_id.into_string(),
                     expected_tags: body.expected_tags.into_vec(),
                     tags: body.tags.into_vec(),
                 }))
             }
-            Mutation::Delta => read_json_request::<DeltaTagsBody>(request, code)
+            Mutation::Delta => request
+                .read_json_request::<DeltaTagsBody>(code)
                 .await?
                 .try_into()
                 .map(Self::Delta),
-            Mutation::Transition => read_json_request::<TransitionBody>(request, code)
+            Mutation::Transition => request
+                .read_json_request::<TransitionBody>(code)
                 .await?
                 .try_into()
                 .map(Self::Transition),
@@ -275,12 +276,12 @@ impl TryFrom<TransitionBody> for TransitionChatTagsRequest {
     }
 }
 
-fn validation_error(message: &'static str) -> RouteResponse {
-    route_error(
-        message,
+fn validation_error(message: &'static str) -> RouteError {
+    RouteError::envelope(
         StatusCode::BAD_REQUEST,
-        Some(CHAT_TAG_ERROR_CODES.validation_failed),
-        Some(false),
+        CHAT_TAG_ERROR_CODES.validation_failed,
+        message,
+        false,
     )
 }
 

@@ -1,6 +1,5 @@
 use std::{future::Future, rc::Rc};
 
-use garcon_base::{domain_error::as_domain_error, http_error::json_error};
 use garcon_chats::store::{ChatRegistry, NativeSessionLookupResult};
 use garcon_contract::{
     agents::AgentId,
@@ -9,7 +8,9 @@ use garcon_contract::{
     native_session_lookup::{NativeSessionLookupResponse, parse_native_session_lookup_request},
     project_resolution::{ProjectResolution, ProjectUnavailableReason},
 };
-use garcon_interface::errors::executor_disconnect::as_agent_call_error;
+use garcon_interface::{
+    domain_error::as_domain_error, errors::executor_disconnect::as_agent_call_error,
+};
 use garcon_interface::{
     execution_runtime::{ExecutionProjectInspectRequest, ExecutionProjectInspectResponse},
     resources::{ExecutorCallOptions, ExecutorResult},
@@ -24,7 +25,8 @@ use url::Url;
 use crate::{
     compose_routes::RouteMap,
     http_route_types::{Route, RouteResult},
-    json_route::{json_response, read_json_body, unknown_error_response},
+    json_route::json_response,
+    route_error::RouteError,
     routes::executor_target::{capture_executor, query_value},
 };
 
@@ -79,11 +81,11 @@ fn native_session_lookup_route(
 ) -> Route {
     let supports_agent = Rc::new(supports_agent);
     let lookup = Rc::new(lookup);
-    Route::new(Default::default(), move |request, _, _| {
+    Route::shared(Default::default(), move |mut request, _| {
         let supports_agent = supports_agent.clone();
         let lookup = lookup.clone();
         async move {
-            let body = read_json_body(request).await?;
+            let body = request.read_json_body().await?;
             let input = match parse_native_session_lookup_request(&body) {
                 Ok(input) => input,
                 Err(error) => {
@@ -189,7 +191,7 @@ where
             if as_domain_error(error.as_ref()).is_some()
                 || as_agent_call_error(error.as_ref()).is_some() =>
         {
-            unknown_error_response(error.as_ref())
+            RouteError::reported(error).into_response()
         }
         Err(error) => invalid_path(StatusCode::OK, &error.to_string(), "unknown"),
     }
@@ -218,7 +220,7 @@ fn invalid_path(status: StatusCode, error: &str, error_code: &str) -> RouteResul
 }
 
 fn lookup_error(status: StatusCode, code: ErrorCode, message: &str) -> RouteResult {
-    Ok(json_error(message, status, Some(code.as_str()), Some(false), None).map(Some))
+    RouteError::envelope(status, code.as_str(), message, false).into_response()
 }
 
 #[cfg(test)]

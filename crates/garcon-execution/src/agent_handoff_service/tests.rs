@@ -25,7 +25,7 @@ use garcon_interface::{
 use garcon_js::clock::ManualClock;
 use garcon_ledger::{
     contracts::{LedgerNoticeDetail, LedgerRowDraft, LedgerUserInputDetail},
-    errors::TranscriptSinkClosedError,
+    errors::{LedgerCodecError, TranscriptSinkClosedError},
     producer_lease::ProducerLease,
     service::TranscriptLedgerServiceOptions,
     store::{PinInstalledError, TranscriptLedgerStoreOptions},
@@ -604,6 +604,78 @@ async fn managed_complete_pending_reopens_the_writer_evicted_during_journal_flus
             assert_eq!(runtime.reopen_attempts.get(), 1);
             assert_recovered(&service, 2).await;
             assert_producer_publishes(&service, &runtime, 3).await;
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn a_registered_reserved_or_retiring_continuation_target_is_a_session_collision() {
+    const REGISTERED: &str = "1795810498301001";
+    const RESERVED: &str = "1795810498301002";
+    const RETIRING: &str = "1795810498301003";
+    const WAIT: std::time::Duration = std::time::Duration::from_secs(10);
+
+    #[track_caller]
+    fn assert_collision(error: &(dyn Error + 'static), target: &str) {
+        let error = as_domain_error(error).unwrap();
+        assert_eq!(error.code, ErrorCode::IDEMPOTENCY_CONFLICT);
+        assert_eq!(error.status, 409);
+        assert_eq!(error.message, format!("Session already exists: {target}"));
+    }
+
+    LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let (service, _) = service(root.path()).await;
+            let store = &service.deps.store;
+            store.register_chat_key(CHAT).unwrap();
+
+            let _registered = store.register_chat_key(REGISTERED).unwrap();
+            let Err(error) = service.reserve_continuation_ledgers(CHAT, REGISTERED).await else {
+                panic!("a registered target must not be reserved for a continuation");
+            };
+            assert_collision(error.as_ref(), REGISTERED);
+
+            let reserved = store.reserve_prospective_chat(RESERVED).await.unwrap();
+            let Err(error) = service.reserve_continuation_ledgers(CHAT, RESERVED).await else {
+                panic!("a reserved target must not be reserved twice");
+            };
+            assert_collision(error.as_ref(), RESERVED);
+            drop(reserved);
+
+            let retiring = store.register_chat_key(RETIRING).unwrap();
+            drop(store.ensure_open_pinned(&retiring).await.unwrap());
+            let mut rename = store.hold_next_trash_rename_for_test(RETIRING).unwrap();
+            let deleting = tokio::task::spawn_local({
+                let store = store.clone();
+                async move { store.delete_chat_for_test(RETIRING).await }
+            });
+            tokio::time::timeout(WAIT, rename.entered())
+                .await
+                .unwrap()
+                .unwrap();
+            let Err(error) = service.reserve_continuation_ledgers(CHAT, RETIRING).await else {
+                panic!("a retiring target must not be reserved for a continuation");
+            };
+            assert_collision(error.as_ref(), RETIRING);
+            rename.release();
+            tokio::time::timeout(WAIT, deleting)
+                .await
+                .unwrap()
+                .unwrap()
+                .unwrap();
+
+            let Err(error) = service
+                .reserve_continuation_ledgers(CHAT, "not/a/chat")
+                .await
+            else {
+                panic!("an unsafe target name must not be reserved");
+            };
+            assert!(as_domain_error(error.as_ref()).is_none());
+            assert!(matches!(
+                error.downcast_ref(),
+                Some(LedgerCodecError::Type(_))
+            ));
         })
         .await;
 }

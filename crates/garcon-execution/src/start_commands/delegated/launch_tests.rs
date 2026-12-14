@@ -1,7 +1,6 @@
 use std::{cell::Cell, pin::pin, task::Poll, time::Duration};
 
-use garcon_base::domain_error::DomainError;
-use garcon_interface::producer::AgentRunFailureDetail;
+use garcon_interface::{domain_error::DomainError, producer::AgentRunFailureDetail};
 use garcon_ledger::{
     contracts::{LedgerRowData, RunOutcome, transcript_view_id},
     service::{TranscriptCommitEvent, TranscriptCommitWork},

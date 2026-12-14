@@ -13,7 +13,6 @@ use uuid::Uuid;
 
 use crate::{
     compose_routes::RouteMap,
-    http_route::route_error,
     http_route_types::{Route, RouteResult},
     json_route::{json_response, read_json_request},
     listener::HttpRequest,
@@ -159,20 +158,22 @@ async fn update(settings: &Rc<SettingsStore>, request: UpdateFolderRequest) -> R
 
 async fn remove(settings: &Rc<SettingsStore>, url: &Url) -> RouteResult {
     let Some(id) = query_value(url, "id").filter(|id| !id.is_empty()) else {
-        return Ok(route_error(
-            "id query parameter is required",
+        return RouteError::envelope(
             StatusCode::BAD_REQUEST,
-            None,
-            None,
-        ));
+            ErrorCode::VALIDATION_FAILED.as_str(),
+            "id query parameter is required",
+            false,
+        )
+        .into_response();
     };
     if !settings.remove_folder(id.into_owned()).await? {
-        return Ok(route_error(
-            "Folder not found",
+        return RouteError::envelope(
             StatusCode::NOT_FOUND,
-            Some(ErrorCode::FOLDER_NOT_FOUND.as_str()),
-            None,
-        ));
+            ErrorCode::FOLDER_NOT_FOUND.as_str(),
+            "Folder not found",
+            false,
+        )
+        .into_response();
     }
     Ok(json_response(StatusCode::OK, &Success { success: true })?)
 }
@@ -198,7 +199,7 @@ mod tests {
     use crate::{
         http_route::invoke_raw_route,
         http_route_types::{HttpRouteContext, RouteBody},
-        listener::RequestBody,
+        listener::{RequestBody, panic_child},
     };
 
     use super::*;
@@ -210,13 +211,22 @@ mod tests {
         method: &Method,
         body: &str,
     ) -> (StatusCode, HeaderMap, Bytes) {
-        let url = Url::parse(&format!("http://fixture.test{PATH}")).unwrap();
+        raw_exchange(routes, method, "", body).await
+    }
+
+    async fn raw_exchange(
+        routes: &RouteMap<Route>,
+        method: &Method,
+        query: &str,
+        body: &str,
+    ) -> (StatusCode, HeaderMap, Bytes) {
+        let url = Url::parse(&format!("http://fixture.test{PATH}{query}")).unwrap();
         let request = Request::builder()
             .method(method)
             .uri(url.as_str())
             .header(CONTENT_TYPE, "application/json")
-            .body(RequestBody::buffered(
-                body.to_owned().into(),
+            .body(RequestBody::new(
+                http_body_util::Full::new(body.to_owned().into()),
                 Default::default(),
             ))
             .unwrap();
@@ -239,18 +249,85 @@ mod tests {
         (status, garcon_js::json::from_slice(&body).unwrap())
     }
 
+    async fn folder_routes() -> (tempfile::TempDir, Rc<SettingsStore>, RouteMap<Route>) {
+        let root = tempfile::tempdir().unwrap();
+        let workspace = root.path().to_str().unwrap();
+        let settings = SettingsStore::open(workspace, Default::default())
+            .await
+            .unwrap();
+        let routes = create_folder_routes(&settings, Rc::new(ManualClock::new(1_000)));
+        (root, settings, routes)
+    }
+
     async fn with_routes(test: impl AsyncFnOnce(&Rc<SettingsStore>, &RouteMap<Route>)) {
         LocalSet::new()
             .run_until(async {
-                let root = tempfile::tempdir().unwrap();
-                let workspace = root.path().to_str().unwrap();
-                let settings = SettingsStore::open(workspace, Default::default())
-                    .await
-                    .unwrap();
-                let routes = create_folder_routes(&settings, Rc::new(ManualClock::new(1_000)));
+                let (_root, settings, routes) = folder_routes().await;
                 test(&settings, &routes).await;
             })
             .await;
+    }
+
+    const REMOVAL_REFUSALS: [(&str, StatusCode, &str); 3] = [
+        (
+            "",
+            StatusCode::BAD_REQUEST,
+            r#"{"success":false,"error":"id query parameter is required","errorCode":"VALIDATION_FAILED","retryable":false}"#,
+        ),
+        (
+            "?id=",
+            StatusCode::BAD_REQUEST,
+            r#"{"success":false,"error":"id query parameter is required","errorCode":"VALIDATION_FAILED","retryable":false}"#,
+        ),
+        (
+            "?id=missing",
+            StatusCode::NOT_FOUND,
+            r#"{"success":false,"error":"Folder not found","errorCode":"FOLDER_NOT_FOUND","retryable":false}"#,
+        ),
+    ];
+
+    async fn removal_refusals(routes: &RouteMap<Route>) -> Vec<(StatusCode, HeaderMap, Bytes)> {
+        let mut replies = Vec::new();
+        for (query, _, _) in REMOVAL_REFUSALS {
+            replies.push(raw_exchange(routes, &Method::DELETE, query, "").await);
+        }
+        replies
+    }
+
+    #[tokio::test]
+    async fn removal_refusals_keep_their_reply_bytes_status_and_headers() {
+        with_routes(async |settings, routes| {
+            let replies = removal_refusals(routes).await;
+            assert_eq!(replies.len(), REMOVAL_REFUSALS.len());
+            for ((status, headers, body), (query, expected_status, expected)) in
+                replies.into_iter().zip(REMOVAL_REFUSALS)
+            {
+                assert_eq!(status, expected_status, "{query}");
+                assert_eq!(headers.len(), 1, "{headers:?}");
+                assert_eq!(headers[CONTENT_TYPE], "application/json;charset=utf-8");
+                assert_eq!(std::str::from_utf8(&body).unwrap(), expected, "{query}");
+            }
+            assert!(settings.folders().is_empty());
+        })
+        .await;
+    }
+
+    #[test]
+    fn removal_refusals_are_never_reported_as_unhandled() {
+        if let Some(stderr) = panic_child::stderr_of(
+            "routes::folders::tests::removal_refusals_are_never_reported_as_unhandled",
+        ) {
+            assert_eq!(
+                stderr.matches("Unhandled route error").count(),
+                0,
+                "{stderr}"
+            );
+            return;
+        }
+        panic_child::run_local(async {
+            let (_root, _settings, routes) = folder_routes().await;
+            removal_refusals(&routes).await;
+        });
     }
 
     #[tokio::test]

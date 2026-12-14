@@ -7,7 +7,6 @@ use std::{
 
 use async_trait::async_trait;
 use garcon_base::{
-    domain_error::as_domain_error,
     errors::{ErrorInput, error_message},
     log::{Logger, create_logger},
     panic_containment::{PanicReport, ScopeGuard, contain_future, defer},
@@ -23,8 +22,10 @@ use garcon_contract::{
         PullRequestReviewRepository, PullRequestReviewScanStatus,
     },
 };
-use garcon_interface::errors::executor_disconnect::as_agent_call_error;
 use garcon_interface::resources::{ExecutorCallOptions, ExecutorResult};
+use garcon_interface::{
+    domain_error::as_domain_error, errors::executor_disconnect::as_agent_call_error,
+};
 
 use garcon_js::{Clock, Number, clock::to_iso_string};
 use garcon_stores::error::StoreResult;

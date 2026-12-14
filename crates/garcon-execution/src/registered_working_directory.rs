@@ -31,12 +31,6 @@ impl WorkingDirectoryPorts for RegisteredWorkingDirectory {
         &self,
         chat_id: &str,
     ) -> ExecutionOperationResult<Option<NoticeWriter>> {
-        let gone = |error: &(dyn std::error::Error + 'static)| {
-            matches!(
-                error.downcast_ref(),
-                Some(LedgerAdmissionError::UnknownChat | LedgerAdmissionError::Retired)
-            )
-        };
         let key = match self.ledger.capture_chat_key(chat_id) {
             Ok(key) => key,
             Err(LedgerKeyError::Admission(
@@ -46,8 +40,8 @@ impl WorkingDirectoryPorts for RegisteredWorkingDirectory {
         };
         match self.ledger.probe_existing_writable_pinned(&key).await {
             Ok(pin) => Ok(pin.map(|pin| NoticeWriter(Some(pin)))),
-            Err(error) if gone(error.as_ref()) => Ok(None),
-            Err(error) => Err(error),
+            Err(error) if error.chat_is_gone() => Ok(None),
+            Err(error) => Err(error.into()),
         }
     }
 

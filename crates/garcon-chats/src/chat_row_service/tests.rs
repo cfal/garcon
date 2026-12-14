@@ -5,17 +5,21 @@ use futures::{
     future::{FutureExt, LocalBoxFuture},
     poll,
 };
-use garcon_base::{domain_error::as_domain_error, errors::NamedError, log::create_logger};
+use garcon_base::{errors::NamedError, log::create_logger};
 use garcon_contract::{
     agent_integration::AgentSettingsEnvelope,
     chat_modes::{PermissionMode, ThinkingMode},
     chat_row_contracts::parse_add_chat_row_request,
 };
+use garcon_interface::domain_error::as_domain_error;
 use garcon_js::{ManualClock, optional_nullable::OptionalNullable};
 use garcon_ledger::{
     contracts::TranscriptViewStatus,
     service::TranscriptLedgerServiceOptions,
-    store::{InitializeViewInput, LedgerKeyError, PinAcquireError, TranscriptLedgerStore},
+    store::{
+        CurrentViewError, InitializeViewInput, LedgerKeyError, PinAcquireError,
+        TranscriptLedgerStore,
+    },
 };
 use serde_json::json;
 use tokio::{sync::oneshot, task::LocalSet};
@@ -201,8 +205,10 @@ async fn decide_ownership_transfer(service: &ChatRowService) {
 }
 
 fn assert_unprobed(store: &TranscriptLedgerStore) {
-    let error = store.existing_current_view(CHAT).unwrap_err();
-    assert_eq!(error.downcast_ref(), Some(&LedgerAdmissionError::Unprobed));
+    assert!(matches!(
+        store.existing_current_view(CHAT),
+        Err(CurrentViewError::Admission(LedgerAdmissionError::Unprobed))
+    ));
 }
 
 fn assert_session_not_found(error: &(dyn Error + 'static)) {
@@ -344,10 +350,10 @@ async fn managed_add_guard_wins_over_missing_database(ownership: bool, during_pr
     if during_probe {
         assert_eq!(probe.unwrap(), None);
     } else {
-        assert_eq!(
-            probe.unwrap_err().downcast_ref(),
-            Some(&LedgerAdmissionError::Unprobed)
-        );
+        assert!(matches!(
+            probe,
+            Err(CurrentViewError::Admission(LedgerAdmissionError::Unprobed))
+        ));
     }
     assert!(
         !directory

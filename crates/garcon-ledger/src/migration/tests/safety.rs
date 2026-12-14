@@ -23,6 +23,7 @@ use crate::{
         files::ChatFiles,
         verifier::{IndependentVerifier, MigrationVerifier},
     },
+    store::LegacyUpgradeRefusal,
 };
 
 type GateAction = Rc<dyn Fn(&str, CustodyPhase, usize)>;
@@ -176,11 +177,12 @@ async fn assert_damaged_facts_fenced(root: &Path, files: &ChatFiles, damage: &st
     let early = new_store(root);
     registered(&early, &["dual"]);
     let key = early.capture_chat_key("dual").unwrap();
-    let error = early
+    let error: Box<dyn std::error::Error> = early
         .probe_existing_writable_pinned(&key)
         .await
         .err()
-        .expect(damage);
+        .expect(damage)
+        .into();
     assert!(
         matches!(error.downcast_ref(), Some(LedgerError::Fenced { .. })),
         "{error}"
@@ -191,7 +193,12 @@ async fn assert_damaged_facts_fenced(root: &Path, files: &ChatFiles, damage: &st
     assert_eq!(legacy_rows(&files.legacy()), legacy);
     assert_eq!(v4_rows(&files.v4()), rows);
     let key = store.capture_chat_key("dual").unwrap();
-    let error = store.ensure_open_pinned(&key).await.err().expect(damage);
+    let error: Box<dyn std::error::Error> = store
+        .ensure_open_pinned(&key)
+        .await
+        .err()
+        .expect(damage)
+        .into();
     assert!(
         matches!(error.downcast_ref(), Some(LedgerError::Fenced { .. })),
         "{error}"
@@ -1165,9 +1172,12 @@ async fn verification_rechecks_the_source_before_halting_or_skipping() {
                 let _pin = store.ensure_open_pinned(&key).await.unwrap();
                 appended(&store, "moving", 1);
             } else {
-                let error = migration.ensure_migrated("moving").await.unwrap_err();
-                let domain = garcon_base::domain_error::as_domain_error(error.as_ref()).unwrap();
-                assert_eq!((domain.status, domain.retryable), (422, false));
+                assert_eq!(
+                    migration.ensure_migrated("moving").await,
+                    Err(LegacyUpgradeRefusal::Permanent {
+                        chat_id: "moving".into()
+                    })
+                );
                 assert_eq!(verifier.attempts.load(Ordering::Acquire), 1);
                 assert_eq!(migration.progress().failed, 1);
                 assert_eq!(legacy_rows(&path).len(), before);

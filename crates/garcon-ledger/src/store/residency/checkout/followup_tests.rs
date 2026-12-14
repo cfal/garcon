@@ -154,6 +154,7 @@ async fn localized_reset_reopens_healthy_slots_without_reusing_an_unknown_close(
                 store
                     .ensure_open_pinned(&a)
                     .await
+                    .map_err(Box::<dyn std::error::Error>::from)
                     .err()
                     .unwrap()
                     .is::<LedgerError>()
@@ -230,9 +231,10 @@ async fn explicit_close_after_partial_reset_reclaims_the_live_prospect() {
                 .unwrap_err()
                 .is::<SqliteError>()
         );
+        let fenced: Box<dyn std::error::Error> =
+            store.ensure_open_pinned(old).await.err().unwrap().into();
         assert_eq!(
-            safe_fence_diagnostic(store.ensure_open_pinned(old).await.err().unwrap().as_ref())
-                .cause_code,
+            safe_fence_diagnostic(fenced.as_ref()).cause_code,
             "SQLITE_BUSY"
         );
 

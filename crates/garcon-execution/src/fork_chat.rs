@@ -8,7 +8,6 @@ use std::{
 use async_trait::async_trait;
 use futures::TryStreamExt;
 use garcon_base::{
-    domain_error::{DomainError, as_domain_error},
     event_loop::EventLoopSteps,
     log::{Logger, create_logger},
 };
@@ -27,7 +26,10 @@ use garcon_contract::{
     preambles::ChatPreambleSelection,
     transcript_notice_details::is_preamble_application_notice_detail,
 };
-use garcon_interface::producer::AgentEstablishedSession;
+use garcon_interface::{
+    domain_error::{DomainError, as_domain_error},
+    producer::AgentEstablishedSession,
+};
 use garcon_js::{Clock, clock::to_iso_string, json::Opaque};
 use garcon_ledger::{
     contracts::{

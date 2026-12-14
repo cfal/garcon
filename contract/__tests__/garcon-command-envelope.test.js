@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { GarconEnvelopeScanner, garconEnvelopeSpanAt } from '../garcon-command-envelope.ts';
+import { GarconEnvelopeScanner, garconEnvelopeSpanAt, parseGarconCommandEnvelope } from '../garcon-command-envelope.ts';
 
 test('suffix memoization is scoped to its message, command family and parse boundary', () => {
   const first = '<garcon-start-agent ref="first">First.</garcon-start-agent>';
@@ -71,3 +71,11 @@ for (const [open, close] of [['<!--', '-->'], ['<![CDATA[', ']]>'], ['<?example'
     expect(garconEnvelopeSpanAt(content, 0, content.indexOf(close) + close.length - 1)?.end).toBeNull();
   });
 }
+
+test('keeps the 64 KiB UTF-8 limit for other command envelopes', () => {
+  const command = body => `<garcon-ticket-create>${body}</garcon-ticket-create>`;
+  const parse = body => parseGarconCommandEnvelope(command(body), 'garcon-ticket-create', []);
+  const exact = 'é' + 'x'.repeat(64 * 1024 - command('').length - 2);
+  expect(parse(exact)?.body).toBe(exact);
+  expect(parse(exact + 'x')).toBeNull();
+});

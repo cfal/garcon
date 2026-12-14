@@ -7,7 +7,7 @@ mod review;
 
 use std::{error::Error, rc::Rc};
 
-use garcon_base::{domain_error::as_domain_error, http_error::status_code};
+use garcon_base::http_error::status_code;
 use garcon_contract::{
     git::{GIT_REF_RESULT_LIMITS, GitMethod, GitRequests},
     git_error::{GitServiceError, GitServiceErrorCode},
@@ -18,7 +18,8 @@ use garcon_contract::{
     git_request_validation::validate_git_request,
 };
 use garcon_interface::{
-    errors::executor_disconnect::as_agent_call_error, resources::ExecutorCallOptions,
+    domain_error::as_domain_error, errors::executor_disconnect::as_agent_call_error,
+    resources::ExecutorCallOptions,
 };
 use garcon_remote_client::executor_manager::ExecutorManager;
 use http::{Method, StatusCode};
@@ -186,16 +187,10 @@ fn match_request(
             "Missing required parameters: project and file."
         }
         GetCommitSnapshot => "Missing required parameters: project and commit.",
-        CreateWorktree | RemoveWorktree => "Missing required parameters: project and worktreePath.",
-        CommitIndex => "Missing required parameters: project and message.",
-        StagePaths => "Missing required parameters: project, paths, and mode.",
         StageSelection => {
             "Missing required parameters: project, file, mode, and selection.lineIndices."
         }
         StageHunk => "Missing required parameters: project, file, mode, and hunkIndex.",
-        GetReviewDocumentFileBodies => {
-            "Missing or invalid parameters: project, document, files, and purpose."
-        }
         GetComparisonSnapshot => "Missing or invalid comparison endpoints, project, or mode.",
         GetComparisonFreshness => "Missing or invalid comparison freshness identities or project.",
         _ => "Missing required parameter: project.",
@@ -242,13 +237,8 @@ fn match_request(
             }
         }
         GetGraph => put("limit", json!(read_limit(field("limit"), 200, 500)?)),
-        CreateWorktree | RemoveWorktree | CommitIndex | StagePaths => {
-            request_fields::worktree_mutation(method, fields, &mut put)?
-        }
-        GetHistoryCommits
-        | GetCommitSnapshot
+        GetCommitSnapshot
         | GetWorkbenchSnapshot
-        | GetReviewDocumentFileBodies
         | StageSelection
         | StageHunk
         | GetComparisonSnapshot

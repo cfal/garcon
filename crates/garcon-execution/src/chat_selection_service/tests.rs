@@ -5,10 +5,7 @@ use std::{
 
 use async_trait::async_trait;
 use futures::future::LocalBoxFuture;
-use garcon_base::{
-    domain_error::as_domain_error, json_file_store::JsonFileStore,
-    reference_retention::ReferenceLease,
-};
+use garcon_base::{json_file_store::JsonFileStore, reference_retention::ReferenceLease};
 use garcon_chats::{
     agent_ownership_journal::{
         DecideHandoff, OwnershipAgent, OwnershipAgentDirectory, OwnershipLedger,
@@ -26,6 +23,7 @@ use garcon_contract::{
     chat_types::UserMessage,
     preambles::{Preamble, normalize_preamble_definition_input},
 };
+use garcon_interface::domain_error::as_domain_error;
 use garcon_js::ManualClock;
 use garcon_ledger::{
     contracts::AppendInputRequest, input_submission::input_detail, sqlite_operations::LedgerResult,

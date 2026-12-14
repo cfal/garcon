@@ -1,3 +1,5 @@
+pub mod http_requests;
+
 use std::sync::LazyLock;
 
 use regex::Regex;
@@ -80,7 +82,7 @@ pub enum DirectoryNameProblem {
     TooLong,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CreateDirectoryRequest {
     pub name: String,
@@ -154,9 +156,11 @@ static FILE_REVISION_PATTERN: LazyLock<Regex> = LazyLock::new(|| {
 });
 
 pub fn is_file_revision(value: &Value) -> bool {
-    value.as_str().is_some_and(|text| {
-        utf16::len(text) <= MAX_FILE_REVISION_LENGTH && FILE_REVISION_PATTERN.is_match(text)
-    })
+    value.as_str().is_some_and(is_file_revision_text)
+}
+
+fn is_file_revision_text(text: &str) -> bool {
+    utf16::len(text) <= MAX_FILE_REVISION_LENGTH && FILE_REVISION_PATTERN.is_match(text)
 }
 
 pub fn parse_save_text_request(value: &Value) -> Option<SaveTextRequest> {

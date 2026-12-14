@@ -38,12 +38,13 @@ pub fn create_chat_steer_routes(
     queries: Rc<dyn ChatExecutionQueries>,
 ) -> RouteMap<Route> {
     let inline = commands.clone();
-    let steer = Route::new(Default::default(), move |request, _, _| {
+    let steer = Route::shared(Default::default(), move |mut request, _| {
         let registry = registry.clone();
         let commands = inline.clone();
         async move {
-            let input: SteerCommandRequest =
-                read_json_request(request, ErrorCode::VALIDATION_FAILED.as_str()).await?;
+            let input: SteerCommandRequest = request
+                .read_json_request(ErrorCode::VALIDATION_FAILED.as_str())
+                .await?;
             let chat_id = input.chat_id.clone();
             let response = match commands.submit(input).await {
                 Ok(response) => response,
@@ -219,13 +220,15 @@ mod tests {
         let url = url::Url::parse("http://local/api/v1/chats/queue/entries/steer").unwrap();
         let request = http::Request::post(url.as_str())
             .header(http::header::CONTENT_TYPE, "application/json")
-            .body(RequestBody::buffered(
-                serde_json::to_vec(&json!({"chatId":CHAT,"entryId":ENTRY,
-                    "transcriptViewId":"view-current","clientRequestId":"request-finalization",
-                    "expectedRevision":3,"expectedReorderRevision":7,
-                }))
-                .unwrap()
-                .into(),
+            .body(RequestBody::new(
+                http_body_util::Full::new(
+                    serde_json::to_vec(&json!({"chatId":CHAT,"entryId":ENTRY,
+                        "transcriptViewId":"view-current","clientRequestId":"request-finalization",
+                        "expectedRevision":3,"expectedReorderRevision":7,
+                    }))
+                    .unwrap()
+                    .into(),
+                ),
                 Default::default(),
             ))
             .unwrap();
@@ -314,13 +317,13 @@ mod tests {
             let url = url::Url::parse("http://local/api/v1/chats/queue/entries/steer").unwrap();
             let request = http::Request::post(url.as_str())
                 .header(http::header::CONTENT_TYPE, "application/json")
-                .body(RequestBody::buffered(
+                .body(RequestBody::new(http_body_util::Full::new(
                     serde_json::to_vec(&json!({"chatId":CHAT,"entryId":"entry-head",
                         "transcriptViewId":"view-current","clientRequestId":"request-finalization",
                         "expectedRevision":3,"expectedReorderRevision":7,
                     }))
                     .unwrap()
-                    .into(),
+                    .into()),
                     Default::default(),
                 ))
                 .unwrap();
@@ -380,8 +383,8 @@ mod tests {
             let url = url::Url::parse("http://local/api/v1/chats/queue/entries/steer").unwrap();
             let request = http::Request::post(url.as_str())
                 .header(http::header::CONTENT_TYPE, "application/json")
-                .body(RequestBody::buffered(
-                    serde_json::to_vec(&body).unwrap().into(),
+                .body(RequestBody::new(
+                    http_body_util::Full::new(serde_json::to_vec(&body).unwrap().into()),
                     Default::default(),
                 ))
                 .unwrap();

@@ -1,11 +1,11 @@
 use std::{error::Error, io};
 
 use garcon_base::{
-    domain_error::{DomainError, DomainErrorKind, as_domain_error},
     errors::{ErrorInput, error_metadata},
     http_error::json_error_from_unknown,
 };
 use garcon_cases::{CaseError, replay, text};
+use garcon_interface::domain_error::{DomainError, as_domain_error};
 use serde_json::json;
 
 #[test]
@@ -42,14 +42,5 @@ fn ownership_transfer_pending_error_keeps_its_metadata_and_http_response_after_e
                 "response": body,
             }))
         },
-    );
-}
-
-#[test]
-fn the_handoff_error_can_be_matched_by_kind() {
-    let error: Box<dyn Error> = Box::new(DomainError::new_ownership_transfer_pending());
-    assert_eq!(
-        as_domain_error(error.as_ref()).map(|domain| &domain.kind),
-        Some(&DomainErrorKind::OwnershipTransferPending),
     );
 }

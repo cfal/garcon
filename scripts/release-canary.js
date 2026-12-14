@@ -4,10 +4,10 @@ import { canaryArchives, checksumName, verifyCanaryAssets } from './canary-asset
 import { sha256File } from './rust-packaging.js';
 
 const repository = 'cfal/garcon';
-const tag = 'canary';
 const mainRef = 'refs/heads/main';
 const canaryModes = ['none', 'dry-run', 'publish'];
-const metadata = { tag_name: tag, name: 'Canary', prerelease: true, make_latest: 'false' };
+const canary = { tag_name: 'canary', name: 'Canary', prerelease: true, make_latest: 'false' };
+const mainBuild = { ...canary, tag_name: 'main-build', name: 'Main build' };
 
 function run(args) {
   const result = Bun.spawnSync(args, { stdout: 'pipe', stderr: 'inherit' });
@@ -56,6 +56,7 @@ async function listAll(github, path) {
 }
 
 export async function isCanaryCurrent(github, commit) {
+  const tag = canary.tag_name;
   const release = await github.request(`releases/tags/${tag}`, { optional: true });
   const ref = await github.request(`git/ref/tags/${tag}`, { optional: true });
   return release?.target_commitish === commit && ref?.object.sha === commit;
@@ -74,29 +75,31 @@ export async function decideCanary(github, { event, ref, repo, mode, commit }) {
   return await isCanaryCurrent(github, commit) ? { build: false, canary: 'none' } : { build: true, canary: 'publish' };
 }
 
-async function inspectCanary(github, commit) {
+async function inspectRelease(github, commit, tag) {
   const published = await github.request(`releases/tags/${tag}`, { optional: true });
   const ref = await github.request(`git/ref/tags/${tag}`, { optional: true });
   const previous = ref?.object.sha ?? null;
   const drafts = (await listAll(github, 'releases')).filter(release => release.draft && release.tag_name === tag);
   let refusal = null;
   if (published && (published.immutable || !published.prerelease)) {
-    refusal = 'Refusing to replace an immutable or non-prerelease canary';
+    refusal = `Refusing to replace an immutable or non-prerelease ${tag}`;
   } else if (previous && previous !== commit) {
     if (canaryArchives(previous)[0] === canaryArchives(commit)[0]) {
-      refusal = 'Canary short hash collides with the current tag';
+      refusal = `Short hash collides with the current ${tag} tag`;
     } else {
       const { status } = await github.request(`compare/${previous}...${commit}`);
-      if (status !== 'ahead') refusal = `Refusing to move the canary from ${previous} to ${commit}: ${status}`;
+      if (status !== 'ahead') refusal = `Refusing to move ${tag} from ${previous} to ${commit}: ${status}`;
     }
   }
   return { published, previous, drafts, refusal };
 }
 
-function releaseBody(commit, runId, publishedAt) {
+function releaseBody(commit, runId, publishedAt, tag) {
   const archives = canaryArchives(commit);
   return [
-    'Unsigned, unstable build of main, refreshed daily when main has new commits. Use a versioned release for stable installs.',
+    tag === mainBuild.tag_name
+      ? 'Unsigned build from a push to main that passed Linux distribution checks. Use a versioned release for stable installs.'
+      : 'Unsigned, unstable build of main, refreshed daily when main has new commits. Use a versioned release for stable installs.',
     '',
     `Commit: ${commit}`,
     `Published at: ${publishedAt}`,
@@ -104,16 +107,13 @@ function releaseBody(commit, runId, publishedAt) {
     `Corresponding source: https://github.com/${repository}/archive/${commit}.tar.gz`,
     `License: https://github.com/${repository}/blob/${commit}/LICENSE`,
     '',
-    'All binaries are statically linked Linux x86-64 musl builds using mimalloc; performance may differ from glibc builds.',
-    `- ${archives[0]}: controller with its managed Local executor, CLI, and web app. Pass --without-local-executor to run agents only on remote executors.`,
-    `- ${archives[1]}: standalone executor and CLI for a remote executor host.`,
+    'Static Linux x86-64 builds. Prefer glibc on glibc hosts. Choose musl on Alpine or for a self-contained resolver.',
+    'The full bundle includes the controller, managed Local executor, CLI and web app. The remote executor archive includes the executor and CLI.',
+    ...archives.map(name => `- ${name}`),
     '',
-    'In a same-source loopback benchmark with four clients, musl with mimalloc vs glibc served the 1,000-chat list at 192 vs 336 requests/s (p99 27.94 vs 16.93 ms) and the newest 100 transcript rows at 1,818 vs 2,066 requests/s (p99 3.57 vs 2.96 ms). These are saturation measurements, not typical interactive latency.',
-    'With four modeled browser tabs (eight reads/s total) and four paced streaming turns, musl with mimalloc vs glibc used 4.1% vs 2.5% of one core on the runtime thread. List p99 was 39.38 vs 25.24 ms, and page p99 5.91 vs 3.01 ms (80 reads per route).',
-    '',
-    'Each publication replaces this release with a new one whose assets were uploaded and verified before it was published; a published canary never changes. Main may already have newer commits; the next daily canary includes them.',
+    'Each publication replaces this release after the new assets have been uploaded and verified.',
     'Download addresses change with the commit. Use SHA256SUMS to find the current archive names and verify downloaded files.',
-    'For a few seconds during a replacement no canary is published and downloads by tag fail; retry them.',
+    'Downloads by tag can fail briefly during replacement. Retry them after a few seconds.',
   ].join('\n');
 }
 
@@ -121,10 +121,10 @@ export async function planCanary(github, { directory, commit, runId }) {
   const archives = canaryArchives(commit);
   await verifyCanaryAssets(directory, archives);
   const current = await isCanaryCurrent(github, commit);
-  const { published, previous, drafts, refusal } = await inspectCanary(github, commit);
+  const { published, previous, drafts, refusal } = await inspectRelease(github, commit, canary.tag_name);
   return {
     wouldSkip: current, refusal, previousCommit: previous, commit,
-    metadata: { ...metadata, target_commitish: commit, body: releaseBody(commit, runId, '<at publication>') },
+    metadata: { ...canary, target_commitish: commit, body: releaseBody(commit, runId, '<at publication>', canary.tag_name) },
     deleteDrafts: drafts.map(release => release.id), replaceRelease: published?.id ?? null,
     assets: [...archives, checksumName],
   };
@@ -132,23 +132,27 @@ export async function planCanary(github, { directory, commit, runId }) {
 
 async function verifyUploads(github, draft, directory, expected) {
   const assets = await listAll(github, `releases/${draft.id}/assets`);
-  if (assets.length !== expected.length) throw new Error('Canary draft has missing or extra assets');
+  if (assets.length !== expected.length) throw new Error(`${draft.name} draft has missing or extra assets`);
   for (const name of expected) {
     const asset = assets.find(candidate => candidate.name === name);
     const path = join(directory, name);
     if (asset?.state !== 'uploaded' || asset.size !== (await lstat(path)).size
       || (asset.digest && asset.digest !== `sha256:${await sha256File(path)}`)) {
-      throw new Error(`Canary asset ${name} did not upload intact`);
+      throw new Error(`${draft.name} asset ${name} did not upload intact`);
     }
   }
 }
 
-export async function publishCanary(github, { directory, commit, runId, now = () => new Date() }) {
+export async function publishRolling(github, { directory, commit, runId, mode, now = () => new Date() }) {
+  if (mode !== 'publish' && mode !== 'publish-main') throw new Error('Unknown publication mode');
+  const metadata = mode === 'publish-main' ? mainBuild : canary;
+  const tag = metadata.tag_name;
   const archives = canaryArchives(commit);
   const expected = [...archives, checksumName];
   await verifyCanaryAssets(directory, archives);
-  const { published, previous, drafts, refusal } = await inspectCanary(github, commit);
+  const { published, previous, drafts, refusal } = await inspectRelease(github, commit, tag);
   if (refusal) throw new Error(refusal);
+  if (published?.target_commitish === commit && previous === commit) return;
   for (const leftover of drafts) await github.request(`releases/${leftover.id}`, { method: 'DELETE' });
   const draft = await github.request('releases', { method: 'POST', body: {
     ...metadata, draft: true, target_commitish: commit,
@@ -162,15 +166,15 @@ export async function publishCanary(github, { directory, commit, runId, now = ()
     await github.request(`git/refs/tags/${tag}`, { method: 'PATCH', body: { sha: commit, force: true } });
   }
   const release = await github.request(`releases/${draft.id}`, { method: 'PATCH', body: {
-    ...metadata, draft: false, body: releaseBody(commit, runId, now().toISOString()),
+    ...metadata, draft: false, body: releaseBody(commit, runId, now().toISOString(), tag),
   } });
-  if (release.draft || release.tag_name !== tag) throw new Error('Canary draft was not published');
+  if (release.draft || release.tag_name !== tag) throw new Error(`${tag} draft was not published`);
   console.log(`Published ${tag} for ${commit}`);
 }
 
 async function main(mode, directory, ...extra) {
   const { GITHUB_REPOSITORY, GITHUB_EVENT_NAME, GITHUB_REF, GITHUB_SHA, GITHUB_RUN_ID, GITHUB_OUTPUT, GH_TOKEN } = process.env;
-  const usage = 'Usage: bun scripts/release-canary.js gate | <publish|dry-run> <verified-asset-directory>';
+  const usage = 'Usage: bun scripts/release-canary.js gate | <publish|publish-main|dry-run> <verified-asset-directory>';
   if (!GH_TOKEN) throw new Error('Expected GH_TOKEN');
   const github = githubClient(GH_TOKEN);
   if (mode === 'gate') {
@@ -181,16 +185,19 @@ async function main(mode, directory, ...extra) {
     console.log(`Canary decision for ${GITHUB_EVENT_NAME} at ${GITHUB_SHA}: ${JSON.stringify(decision)}`);
     return;
   }
-  if (!['publish', 'dry-run'].includes(mode) || !directory || extra.length) throw new Error(usage);
+  if (!['publish', 'publish-main', 'dry-run'].includes(mode) || !directory || extra.length) throw new Error(usage);
   if (GITHUB_REPOSITORY !== repository || !/^[a-f0-9]{40}$/.test(GITHUB_SHA ?? '')
     || !/^\d+$/.test(GITHUB_RUN_ID ?? '')) throw new Error('Expected the canonical repository, a run, and its commit');
   if (mode === 'publish' && (!['schedule', 'workflow_dispatch'].includes(GITHUB_EVENT_NAME) || GITHUB_REF !== mainRef)) {
     throw new Error('Canary publication requires a scheduled or dispatched run on main');
   }
+  if (mode === 'publish-main' && (GITHUB_EVENT_NAME !== 'push' || GITHUB_REF !== mainRef)) {
+    throw new Error('Main build publication requires a push to main');
+  }
   if (run(['git', 'rev-parse', 'HEAD']) !== GITHUB_SHA) throw new Error('Checkout does not match the build');
   const options = { directory, commit: GITHUB_SHA, runId: GITHUB_RUN_ID };
   if (mode === 'dry-run') console.log(JSON.stringify(await planCanary(github, options), null, 2));
-  else await publishCanary(github, options);
+  else await publishRolling(github, { ...options, mode });
 }
 
 if (import.meta.main) await main(...process.argv.slice(2));

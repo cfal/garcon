@@ -93,15 +93,28 @@ pub struct AcpCommand {
 }
 
 impl AcpCommand {
-    pub fn spawn(
-        command: &mut Command,
+    pub async fn spawn(
+        command: Command,
+        shutdown: Option<&AcpShutdown>,
+        spawn_error: impl FnOnce(io::Error) -> Box<dyn Error>,
+    ) -> ExecutorResult<Self> {
+        let _admission = shutdown.map(AcpShutdown::admit).transpose()?;
+        let prepared = match ProcessGroupChild::prepare(command).await {
+            Ok(prepared) => prepared,
+            Err(error) => return Err(spawn_error(error)),
+        };
+        Self::activate(prepared, shutdown, spawn_error).await
+    }
+
+    pub(super) async fn activate(
+        prepared: PreparedProcessGroupChild,
         shutdown: Option<&AcpShutdown>,
         spawn_error: impl FnOnce(io::Error) -> Box<dyn Error>,
     ) -> ExecutorResult<Self> {
         if let Some(shutdown) = shutdown {
             shutdown.assert_open()?;
         }
-        let spawned = ProcessGroupChild::spawn(command).map_err(spawn_error)?;
+        let spawned = prepared.activate().await.map_err(spawn_error)?;
         let process = TransportProcess::new(pipe::from_child(spawned));
         let child = shutdown.map(|scope| scope.register(process.clone()));
         Ok(Self { process, child })

@@ -1,4 +1,4 @@
-import { decodeGarconXmlText, escapeGarconXmlText, parseGarconCommandEnvelope } from './garcon-command-envelope.js';
+import { decodeGarconXmlText, escapeGarconXmlText, GARCON_SCHEDULE_NAME, parseGarconCommandEnvelope } from './garcon-command-envelope.js';
 import { normalizeGarconCommandBody } from './garcon-command-text.js';
 import { parseScheduleDuration, parseScheduleInterval } from './schedule-duration.js';
 import {
@@ -9,7 +9,6 @@ import {
   type ScheduledPromptBusyBehavior,
 } from './scheduled-prompts.js';
 
-export const GARCON_SCHEDULE_NAME = 'garcon-schedule';
 const ACTION_OPEN = '<garcon-schedule-action>';
 const ACTION_CLOSE = '</garcon-schedule-action>';
 const EMPTY_ACTION = '<garcon-schedule-action />';

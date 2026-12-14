@@ -1,7 +1,8 @@
 use std::error::Error;
 
-use garcon_base::{domain_error::as_domain_error, json_file_store::ReadJsonStateError};
+use garcon_base::json_file_store::ReadJsonStateError;
 use garcon_contract::error_codes::ErrorCode;
+use garcon_interface::domain_error::as_domain_error;
 use serde_json::{Value, json};
 use tokio::task::LocalSet;
 
@@ -11,6 +12,27 @@ fn create(label: &str) -> Value {
     json!({"direction":"executor-connects","label":label})
 }
 
+async fn create_private_config(path: &std::path::Path, contents: &str) {
+    use tokio::io::AsyncWriteExt;
+
+    let mut file = garcon_base::private_file::async_file_options()
+        .write(true)
+        .create_new(true)
+        .open(path)
+        .await
+        .unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        assert_eq!(
+            file.metadata().await.unwrap().permissions().mode() & 0o777,
+            0o600
+        );
+    }
+    file.write_all(contents.as_bytes()).await.unwrap();
+    file.flush().await.unwrap();
+}
+
 #[tokio::test]
 async fn original_and_rust_read_and_write_each_others_private_executor_configuration() {
     LocalSet::new()
@@ -18,12 +40,7 @@ async fn original_and_rust_read_and_write_each_others_private_executor_configura
             let root = tempfile::tempdir().unwrap();
             let workspace = root.path().to_str().unwrap();
             let path = root.path().join("executors.json");
-            tokio::fs::write(&path, include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/executor-config-seed.json"))).await.unwrap();
-            #[cfg(unix)]
-            {
-                use std::os::unix::fs::PermissionsExt;
-                tokio::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).await.unwrap();
-            }
+            create_private_config(&path, include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/executor-config-seed.json"))).await;
             let seeded: Value = garcon_js::json::from_str(r#"{"id":"11111111-1111-4111-8111-111111111111","label":"Bun seed","enabled":true,"secret":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA","connection":{"kind":"executor-connects","advertisedUrl":"wss://fixture.invalid/executor/11111111-1111-4111-8111-111111111111?tag=a&tag=b"},"allowControllerCli":false,"allowExecutorManagement":true,"noTls":false,"allowUnverifiedTls":false}"#).unwrap();
             let id = seeded["id"].as_str().unwrap().to_owned();
             let store = ExecutorConfigStore::open(workspace).await.unwrap();
@@ -238,15 +255,7 @@ async fn retains_legacy_grant_defaults_and_quarantines_retired_schema_without_ex
             let entry = stored["executors"][0].as_object_mut().unwrap();
             let no_tls = entry.shift_remove("allowInsecureDevelopment").unwrap();
             entry.insert("noTls".into(), no_tls);
-            let mut options = tokio::fs::OpenOptions::new();
-            options.write(true).create_new(true);
-            #[cfg(unix)]
-            options.mode(0o600);
-            use tokio::io::AsyncWriteExt;
-            let mut file = options.open(&path).await.unwrap();
-            file.write_all(stored.to_string().as_bytes()).await.unwrap();
-            file.flush().await.unwrap();
-            drop(file);
+            create_private_config(&path, &stored.to_string()).await;
             assert_eq!(
                 ExecutorConfigStore::open(workspace)
                     .await

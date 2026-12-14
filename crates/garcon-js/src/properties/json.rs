@@ -3,7 +3,7 @@ use serde_json::{Value, json};
 
 use crate::json::{
     MAX_JSON_DEPTH, MAX_TRANSCRIPT_ENVELOPE_DEPTH, Opaque, check_depth, from_str,
-    from_str_in_transcript_envelope, parse, stringify,
+    from_str_in_transcript_envelope, parse, parse_well_formed, stringify, to_vec,
 };
 
 #[derive(Clone, Debug)]
@@ -138,5 +138,54 @@ proptest! {
             "depth {}",
             depth
         );
+    }
+}
+
+fn object_key() -> impl Strategy<Value = String> {
+    prop_oneof![
+        "[a-c]{0,3}",
+        (0_u32..20).prop_map(|index| index.to_string()),
+        prop::sample::select(vec!["01", "-1", "4294967294", "4294967295", "1.5"])
+            .prop_map(str::to_owned),
+    ]
+}
+
+fn document_value() -> impl Strategy<Value = Value> {
+    let leaf = prop_oneof![
+        Just(Value::Null),
+        any::<bool>().prop_map(Value::Bool),
+        any::<i64>().prop_map(|number| json!(number)),
+        any::<f64>().prop_map(|number| json!(number)),
+        prop::sample::select(vec![
+            0.0,
+            -0.0,
+            0.1,
+            1.0,
+            1e21,
+            1e-7,
+            5e-324,
+            f64::MAX,
+            9_007_199_254_740_993.0,
+        ])
+        .prop_map(|number| json!(number)),
+        "[a-c\"\\\\/\u{0}\n\u{1f}\u{d7ff}\u{e000}\u{fffd}\u{1f600}]{0,6}".prop_map(Value::String),
+    ];
+    leaf.prop_recursive(4, 32, 6, |inner| {
+        prop_oneof![
+            prop::collection::vec(inner.clone(), 0..6).prop_map(Value::Array),
+            prop::collection::vec((object_key(), inner), 0..6)
+                .prop_map(|entries| Value::Object(entries.into_iter().collect())),
+        ]
+    })
+}
+
+proptest! {
+    #[test]
+    fn a_javascript_serialized_document_reparses_to_the_same_value(value in document_value()) {
+        let forwarded = Opaque::from_value(value);
+        let bytes = to_vec(&forwarded).unwrap();
+        let reparsed = parse_well_formed(std::str::from_utf8(&bytes).unwrap()).unwrap();
+        prop_assert_eq!(&reparsed, forwarded.as_value());
+        prop_assert_eq!(to_vec(&Opaque::from_ref(&reparsed)).unwrap(), bytes);
     }
 }

@@ -1,6 +1,5 @@
 use std::{future::Future, rc::Rc};
 
-use garcon_base::domain_error::DomainError;
 use garcon_base::reference_retention::{ReferenceLease, RetainReferences};
 use garcon_contract::{
     agent_integration::AgentSettingsEnvelope,
@@ -11,9 +10,10 @@ use garcon_contract::{
     executors::{LOCAL_EXECUTOR_ID, is_executor_id},
     preambles::{ChatPreambleSelection, PendingPreambleBoundary},
     transcript_seed::NativeSeedReceipt,
+    trimmed_string::NonEmptyTrimmedString,
     ws_events::ChatProjectPathUpdatedPayload,
 };
-use garcon_interface::transcript::AgentNativeSessionRef;
+use garcon_interface::{domain_error::DomainError, transcript::AgentNativeSessionRef};
 use garcon_js::{OptionalNullable, trim};
 use indexmap::IndexMap;
 use serde::Serialize;
@@ -112,8 +112,8 @@ patch_fields! {
     tags: Vec<String>,
     agent_session_id: Option<String>,
     model: String,
-    api_provider_id: Option<String>,
-    model_endpoint_id: Option<String>,
+    api_provider_id: Option<NonEmptyTrimmedString>,
+    model_endpoint_id: Option<NonEmptyTrimmedString>,
     model_protocol: Option<ApiProtocol>,
     last_read_at: OptionalNullable<String>,
     permission_mode: PermissionMode,

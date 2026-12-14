@@ -1,17 +1,14 @@
-use garcon_base::{
-    domain_error::DomainError,
-    http_error::json_error,
-    path_boundary::{PROJECT_BOUNDARY_ERROR_CODE, PROJECT_BOUNDARY_ERROR_MESSAGE},
-};
+use garcon_base::path_boundary::{PROJECT_BOUNDARY_ERROR_CODE, PROJECT_BOUNDARY_ERROR_MESSAGE};
 use garcon_chats::store::ChatRegistry;
 use garcon_contract::{
     error_codes::ErrorCode, executors::effective_executor_id,
     project_resolution::ProjectUnavailableReason,
 };
+use garcon_interface::domain_error::DomainError;
 use http::StatusCode;
 use url::Url;
 
-use crate::http_route_types::RouteResult;
+use crate::{http_route_types::RouteResult, route_error::RouteError};
 
 use super::executor_target::{CapturedExecutor, query_value};
 
@@ -63,25 +60,25 @@ impl UnavailableProject {
             ProjectUnavailableReason::NotFound => (
                 format!("Project path not found: {path}"),
                 StatusCode::NOT_FOUND,
-                None,
+                ErrorCode::VALIDATION_FAILED.as_str(),
             ),
             ProjectUnavailableReason::OutsideBase => (
                 PROJECT_BOUNDARY_ERROR_MESSAGE.to_owned(),
                 StatusCode::FORBIDDEN,
-                Some(PROJECT_BOUNDARY_ERROR_CODE),
+                PROJECT_BOUNDARY_ERROR_CODE,
             ),
             ProjectUnavailableReason::NotADirectory => (
                 format!("Project path is not a directory: {path}"),
                 StatusCode::BAD_REQUEST,
-                Some("PROJECT_PATH_NOT_DIRECTORY"),
+                ErrorCode::PROJECT_PATH_NOT_DIRECTORY.as_str(),
             ),
             ProjectUnavailableReason::PermissionDenied => (
                 format!("Project folder cannot be accessed: {path}"),
                 StatusCode::FORBIDDEN,
-                Some("VALIDATION_FAILED"),
+                ErrorCode::VALIDATION_FAILED.as_str(),
             ),
         };
-        Ok(json_error(message, status, code, Some(false), None).map(Some))
+        RouteError::envelope(status, code, message, false).into_response()
     }
 }
 

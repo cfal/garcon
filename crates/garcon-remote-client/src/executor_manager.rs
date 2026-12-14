@@ -16,7 +16,6 @@ use futures::{
     future::{LocalBoxFuture, Shared, join_all, try_join_all},
 };
 use garcon_base::{
-    domain_error::DomainError,
     listener_set::ListenerSet,
     log::Logger,
     panic_containment::{contain_future, contain_sync, defer, test_fault},
@@ -35,6 +34,7 @@ use garcon_contract::{
     project_resolution::ProjectResolution,
 };
 use garcon_interface::{
+    domain_error::DomainError,
     errors::AgentIntegrationErrorCode,
     execution_runtime::{
         ExecutionProjectInspectRequest, ExecutionProjectService, ExecutionRuntimeApi,
@@ -68,7 +68,7 @@ type Integrations = Rc<IndexMap<String, Rc<AgentIntegration>>>;
 type MutationTail = Shared<LocalBoxFuture<'static, ()>>;
 type ChangedListener = dyn Fn();
 type AvailabilityListener = dyn Fn(&str, ExecutorAvailability);
-pub type AssertExecutorAuthority = Rc<dyn Fn() -> Result<(), DomainError>>;
+type AssertExecutorAuthority = Rc<dyn Fn() -> Result<(), DomainError>>;
 pub(crate) type AssertExecutorConfig = Rc<dyn Fn(&str) -> ExecutionOperationResult<()>>;
 pub type ResolveExecutorCredential = Rc<
     dyn Fn(

@@ -29,7 +29,7 @@ use crate::{
     http_route_types::{
         AuthenticateHttpRequest, HttpRouteContext, RouteBody, RouteFuture, ServerPrincipal,
     },
-    listener::{HttpRequest, RequestBody},
+    listener::{HttpRequest, RequestBody, panic_child},
 };
 
 const CHAT: &str = "1795856400000000";
@@ -182,24 +182,56 @@ impl Fixture {
     }
 
     fn build_request(path: &str, method: Method) -> (crate::listener::HttpRequest, Url) {
-        let url = Url::parse(&format!("http://localhost{path}")).unwrap();
         let body = if method == Method::POST {
             json!({"chatId": CHAT}).to_string()
         } else {
             String::new()
         };
+        Self::build_request_with_body(path, method, body)
+    }
+
+    fn build_request_with_body(
+        path: &str,
+        method: Method,
+        body: String,
+    ) -> (crate::listener::HttpRequest, Url) {
+        let url = Url::parse(&format!("http://localhost{path}")).unwrap();
         let request = Request::builder()
             .uri(url.as_str())
             .method(method)
             .header(CONTENT_TYPE, "application/json")
             .header("accept", "text/html")
-            .body(RequestBody::buffered(body.into(), Default::default()))
+            .body(RequestBody::new(
+                http_body_util::Full::new(body.into()),
+                Default::default(),
+            ))
             .unwrap();
         (request, url)
     }
 
     async fn call(&self, route: &str, path: &str, method: Method) -> http::Response<RouteBody> {
         let (request, url) = Self::build_request(path, method.clone());
+        self.invoke(route, method, request, url).await
+    }
+
+    async fn call_with_body(
+        &self,
+        route: &str,
+        path: &str,
+        method: Method,
+        body: String,
+    ) -> http::Response<RouteBody> {
+        let (request, url) = Self::build_request_with_body(path, method.clone(), body);
+        self.invoke(route, method, request, url).await
+    }
+
+    async fn invoke(
+        &self,
+        route: &str,
+        method: Method,
+        request: crate::listener::HttpRequest,
+        url: Url,
+    ) -> http::Response<RouteBody> {
         invoke_raw_route(
             &self.routes[route][&method],
             request,
@@ -309,7 +341,9 @@ async fn rejects_a_null_body_as_nonretryable_validation() {
         .run_until(async {
             let f = Fixture::start(AdoptionMode::Current).await;
             let (request, url) = Fixture::build_request(SHARE_PATH, Method::POST);
-            let request = request.map(|_| RequestBody::buffered("null".into(), Default::default()));
+            let request = request.map(|_| {
+                RequestBody::new(http_body_util::Full::new("null".into()), Default::default())
+            });
             let response = invoke_raw_route(
                 &f.routes[SHARE_PATH][&Method::POST],
                 request,
@@ -351,8 +385,8 @@ async fn shared_html_uses_the_request_origin_without_a_public_url() {
                 let request = Request::get(target.as_str())
                     .header(http::header::HOST, "header.example")
                     .header(http::header::ACCEPT, "text/html")
-                    .body(RequestBody::buffered(
-                        Default::default(),
+                    .body(RequestBody::new(
+                        http_body_util::Full::new(Default::default()),
                         Default::default(),
                     ))
                     .unwrap();
@@ -439,6 +473,211 @@ async fn rate_limit_replies_keep_retry_after_on_public_share_routes() {
             f.close().await;
         })
         .await;
+}
+
+const SHARE_UNKNOWN_CHAT: &str = "1795856400009999";
+const JSON: &str = "application/json;charset=utf-8";
+const NO_STORE_HEADER: &str = "no-cache, no-store, must-revalidate";
+
+struct ShareRefusal {
+    route: &'static str,
+    path: String,
+    method: Method,
+    body: String,
+    status: StatusCode,
+    headers: &'static [(&'static str, &'static str)],
+    reply: &'static str,
+}
+
+fn share_refusal_cases() -> Vec<ShareRefusal> {
+    let refusal =
+        |route, path: String, method, body: String, status, headers, reply| ShareRefusal {
+            route,
+            path,
+            method,
+            body,
+            status,
+            headers,
+            reply,
+        };
+    let plain: &'static [(&'static str, &'static str)] = &[("content-type", JSON)];
+    let unstored: &'static [(&'static str, &'static str)] =
+        &[("content-type", JSON), ("cache-control", NO_STORE_HEADER)];
+    let required = r#"{"success":false,"error":"chatId query parameter is required","errorCode":"VALIDATION_FAILED","retryable":false}"#;
+    let missing_share = r#"{"success":false,"error":"Share not found","errorCode":"VALIDATION_FAILED","retryable":false}"#;
+    vec![
+        refusal(
+            SHARE_PATH,
+            SHARE_PATH.into(),
+            Method::POST,
+            json!({"chatId": " "}).to_string(),
+            StatusCode::BAD_REQUEST,
+            plain,
+            r#"{"success":false,"error":"chatId is required","errorCode":"VALIDATION_FAILED","retryable":false}"#,
+        ),
+        refusal(
+            SHARE_PATH,
+            SHARE_PATH.into(),
+            Method::POST,
+            json!({"chatId": SHARE_UNKNOWN_CHAT}).to_string(),
+            StatusCode::NOT_FOUND,
+            plain,
+            r#"{"success":false,"error":"Session not found","errorCode":"VALIDATION_FAILED","retryable":false}"#,
+        ),
+        refusal(
+            SHARE_PATH,
+            SHARE_PATH.into(),
+            Method::DELETE,
+            String::new(),
+            StatusCode::BAD_REQUEST,
+            plain,
+            required,
+        ),
+        refusal(
+            SHARE_STATUS_PATH,
+            SHARE_STATUS_PATH.into(),
+            Method::GET,
+            String::new(),
+            StatusCode::BAD_REQUEST,
+            plain,
+            required,
+        ),
+        refusal(
+            SHARE_PATH,
+            format!("{SHARE_PATH}?chatId={CHAT}"),
+            Method::DELETE,
+            String::new(),
+            StatusCode::NOT_FOUND,
+            plain,
+            missing_share,
+        ),
+        refusal(
+            SHARED_SNAPSHOT_PATH,
+            format!("{SHARED_SNAPSHOT_PATH}?token={TOKEN}"),
+            Method::GET,
+            String::new(),
+            StatusCode::NOT_FOUND,
+            unstored,
+            missing_share,
+        ),
+        refusal(
+            page::SHARED_TEXT_PATH,
+            format!("/shared/llm/{TOKEN}"),
+            Method::GET,
+            String::new(),
+            StatusCode::NOT_FOUND,
+            unstored,
+            missing_share,
+        ),
+    ]
+}
+
+fn rate_limited_paths() -> [(&'static str, String); 3] {
+    [
+        (
+            SHARED_SNAPSHOT_PATH,
+            format!("{SHARED_SNAPSHOT_PATH}?token={TOKEN}"),
+        ),
+        (page::SHARED_PAGE_PATH, format!("/shared/{TOKEN}")),
+        (page::SHARED_TEXT_PATH, format!("/shared/llm/{TOKEN}")),
+    ]
+}
+
+type ShareReply = (StatusCode, Vec<(String, String)>, String);
+
+fn share_reply(response: http::Response<RouteBody>) -> ShareReply {
+    let headers = response
+        .headers()
+        .iter()
+        .map(|(name, value)| (name.to_string(), value.to_str().unwrap().to_owned()))
+        .collect();
+    let RouteBody::Buffered(Some(body)) = response.body() else {
+        panic!("expected a buffered refusal");
+    };
+    (
+        response.status(),
+        headers,
+        String::from_utf8(body.to_vec()).unwrap(),
+    )
+}
+
+async fn share_refusals() -> (Vec<ShareReply>, Vec<ShareReply>) {
+    let f = Fixture::start(AdoptionMode::Current).await;
+    let mut refusals = Vec::new();
+    for case in share_refusal_cases() {
+        let response = f
+            .call_with_body(case.route, &case.path, case.method, case.body)
+            .await;
+        refusals.push(share_reply(response));
+    }
+    while f
+        .deps
+        .limiter
+        .check(&HeaderMap::new(), Some([127, 0, 0, 1].into()))
+        .is_ok()
+    {}
+    let mut limited = Vec::new();
+    for (route, path) in rate_limited_paths() {
+        limited.push(share_reply(f.call(route, &path, Method::GET).await));
+    }
+    f.close().await;
+    (refusals, limited)
+}
+
+#[tokio::test]
+async fn share_refusals_keep_their_reply_bytes_status_and_headers() {
+    LocalSet::new()
+        .run_until(async {
+            let (refusals, limited) = share_refusals().await;
+            let cases = share_refusal_cases();
+            assert_eq!(refusals.len(), cases.len());
+            for ((status, headers, body), case) in refusals.into_iter().zip(cases) {
+                let path = &case.path;
+                assert_eq!(status, case.status, "{path}: {body}");
+                let expected: Vec<(String, String)> = case
+                    .headers
+                    .iter()
+                    .map(|(name, value)| ((*name).to_owned(), (*value).to_owned()))
+                    .collect();
+                assert_eq!(headers, expected, "{path}");
+                assert_eq!(body, case.reply, "{path}");
+            }
+            assert_eq!(limited.len(), rate_limited_paths().len());
+            for (status, headers, body) in limited {
+                assert_eq!(status, StatusCode::TOO_MANY_REQUESTS, "{body}");
+                assert_eq!(
+                    headers,
+                    [
+                        ("content-type", JSON),
+                        ("cache-control", NO_STORE_HEADER),
+                        ("retry-after", "60"),
+                    ]
+                    .map(|(name, value)| (name.to_owned(), value.to_owned()))
+                );
+                assert_eq!(
+                    body,
+                    r#"{"success":false,"error":"Too many requests. Please try again later.","errorCode":"RATE_LIMITED","retryable":true}"#
+                );
+            }
+        })
+        .await;
+}
+
+#[test]
+fn share_refusals_are_never_reported_as_unhandled() {
+    if let Some(stderr) = panic_child::stderr_of(
+        "routes::shares::route_tests::share_refusals_are_never_reported_as_unhandled",
+    ) {
+        assert_eq!(
+            stderr.matches("Unhandled route error").count(),
+            0,
+            "{stderr}"
+        );
+        return;
+    }
+    panic_child::run_local(async {
+        share_refusals().await;
+    });
 }
 
 #[tokio::test]

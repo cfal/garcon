@@ -8,7 +8,6 @@ use std::{
 
 use async_trait::async_trait;
 use garcon_base::{
-    domain_error::DomainError,
     errors::{NamedError, abort_error_with_message, error_metadata, is_abort_error},
     event_loop_stalls::ActivityTracker,
     subscription::Subscription,
@@ -25,7 +24,7 @@ use garcon_contract::{
     chat_types::ChatMessage,
     error_codes::ErrorCode,
 };
-use garcon_interface::{host::AgentLogger, resources::ExecutorResult};
+use garcon_interface::{domain_error::DomainError, host::AgentLogger, resources::ExecutorResult};
 use garcon_js::{Number, is_integer, json::Opaque};
 use garcon_ledger::{
     adoption::TranscriptAdoptionService,
@@ -33,8 +32,8 @@ use garcon_ledger::{
     errors::{LedgerError, safe_fence_diagnostic},
     service::{TranscriptCommitEvent, TranscriptCommitWork, TranscriptLedgerService},
     store::{
-        LedgerAdmissionError, LedgerKey, ProbeFailure, TranscriptLedgerStore, TranscriptReadSignal,
-        TranscriptWatermark,
+        CurrentViewError, LedgerAdmissionError, LedgerKey, ProbeFailure, TranscriptLedgerStore,
+        TranscriptReadSignal, TranscriptWatermark,
     },
 };
 use garcon_search::{

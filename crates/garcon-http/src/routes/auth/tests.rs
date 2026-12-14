@@ -154,8 +154,8 @@ fn request(method: Method, url: &str, token: Option<&str>, body: &[u8]) -> HttpR
         builder = builder.header(AUTHORIZATION, format!("Bearer {token}"));
     }
     builder
-        .body(RequestBody::buffered(
-            bytes::Bytes::copy_from_slice(body),
+        .body(RequestBody::new(
+            http_body_util::Full::new(bytes::Bytes::copy_from_slice(body)),
             Default::default(),
         ))
         .unwrap()

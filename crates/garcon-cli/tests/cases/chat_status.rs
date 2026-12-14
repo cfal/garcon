@@ -2,7 +2,7 @@ use garcon_cases::{CaseError, replay, unknown};
 use garcon_cli::{
     args::connection_options::CliConnectionOptions, commands::chat_status::format_chat_status,
 };
-use garcon_contract::chat_snapshot::parse_chat_snapshot_response;
+use garcon_contract::chat_snapshot::ChatSnapshotResponse;
 use serde_json::json;
 
 #[test]
@@ -14,7 +14,7 @@ fn chat_status_text_matches_the_original() {
                 return Err(CaseError::unhandled(function));
             }
             let raw = unknown(function, args.first())?;
-            let snapshot = parse_chat_snapshot_response(&raw)
+            let snapshot = ChatSnapshotResponse::decode(&raw)
                 .map_err(|error| CaseError::undeliverable(error.to_string()))?;
             let connection = unknown(function, args.get(1))?;
             let connection: Option<CliConnectionOptions> =

@@ -1,11 +1,11 @@
 use garcon_cases::{CaseError, replay, round_tripped};
-use garcon_contract::chat_command_contracts::parse_start_chat_command_request;
+use garcon_contract::{chat_command_contracts::StartChatCommandRequest, strict_json::decode};
 
 use super::*;
 
 #[test]
 fn a_missing_settings_envelope_is_absent_from_replay_intent() {
-    let input: ChatStartInput = parse_start_chat_command_request(&json!({
+    let input: ChatStartInput = decode::<StartChatCommandRequest>(&json!({
         "origin": "interactive",
         "chatId": "1783725900000000",
         "agentId": "synthetic",
@@ -242,7 +242,7 @@ fn start_acceptance_fingerprints_raw_intent_like_bun() {
             if scheduled {
                 raw["origin"] = json!("interactive");
             }
-            let mut input: ChatStartInput = parse_start_chat_command_request(&raw)
+            let mut input: ChatStartInput = decode::<StartChatCommandRequest>(&raw)
                 .map_err(|error| CaseError::undeliverable(error.to_string()))?
                 .into();
             if scheduled {
@@ -256,4 +256,38 @@ fn start_acceptance_fingerprints_raw_intent_like_bun() {
             Ok(json!({ "payload": payload.as_value(), "hash": command_payload_hash(&payload) }))
         },
     );
+}
+
+#[test]
+fn start_accepts_blank_routing_overrides_and_registers_native_selection() {
+    let input: ChatStartInput = decode::<StartChatCommandRequest>(&json!({
+        "origin": "interactive",
+        "chatId": "1783725900000000",
+        "agentId": "synthetic",
+        "projectPath": "/project",
+        "model": "synthetic-model",
+        "agentSettings": { "ownerId": "synthetic", "schemaVersion": 1, "values": {} },
+        "clientRequestId": "request",
+        "clientMessageId": "message",
+        "command": "synthetic prompt",
+        "apiProviderId": "",
+        "modelEndpointId": " \t ",
+    }))
+    .unwrap()
+    .into();
+    assert_eq!(input.routing.api_provider_id.as_deref(), Some(""));
+    assert_eq!(input.routing.model_endpoint_id.as_deref(), Some(""));
+    let mut entry = NewChatRegistryEntry::new(
+        input.chat_id,
+        input.agent_id,
+        input.model,
+        input.project_path,
+        ChatPreambleSelection {
+            revision: 0,
+            ordered_preamble_ids: vec![],
+        },
+    );
+    apply_start_routing(&mut entry, &input.routing);
+    assert!(entry.entry.api_provider_id.is_none());
+    assert!(entry.entry.model_endpoint_id.is_none());
 }

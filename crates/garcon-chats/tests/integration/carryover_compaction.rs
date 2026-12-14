@@ -10,10 +10,7 @@ use std::{
 
 use async_trait::async_trait;
 use garcon_base::{
-    domain_error::{DomainError, as_domain_error},
-    errors::ErrorInput,
-    http_error::json_error_from_unknown,
-    keyed_lock::LockAborted,
+    errors::ErrorInput, http_error::json_error_from_unknown, keyed_lock::LockAborted,
 };
 use garcon_chats::{
     carryover::{
@@ -41,7 +38,10 @@ use garcon_contract::{
     settings::{GenerationSelectionUiSettings, normalize_agent_switch_compaction_ui_settings},
     transcript_seed::CarriedContext,
 };
-use garcon_interface::model_discovery_error::ModelDiscoveryUnavailableError;
+use garcon_interface::{
+    domain_error::{DomainError, as_domain_error},
+    model_discovery_error::ModelDiscoveryUnavailableError,
+};
 use garcon_js::{Number, json};
 use serde_json::{Value, json};
 use tokio_util::sync::CancellationToken;

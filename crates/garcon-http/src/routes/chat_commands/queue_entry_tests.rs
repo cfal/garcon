@@ -2,6 +2,7 @@ use std::cell::Cell;
 
 use garcon_contract::chat_command_contracts::{CommandAcceptedResponse, CommandStatus};
 use garcon_execution::control_state::empty_stored_chat_execution_control;
+use http::Request;
 use serde_json::json;
 use tokio_util::sync::CancellationToken;
 
@@ -26,8 +27,8 @@ async fn post_body(route: &Route, body: Value) -> (StatusCode, Value) {
     let url = Url::parse("http://localhost/api/v1/chats/queue/entries").unwrap();
     let request = Request::post(url.as_str())
         .header(http::header::CONTENT_TYPE, "application/json")
-        .body(RequestBody::buffered(
-            serde_json::to_vec(&body).unwrap().into(),
+        .body(RequestBody::new(
+            http_body_util::Full::new(serde_json::to_vec(&body).unwrap().into()),
             CancellationToken::new(),
         ))
         .unwrap();

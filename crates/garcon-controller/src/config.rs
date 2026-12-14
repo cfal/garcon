@@ -4,9 +4,9 @@ use std::path::PathBuf;
 use std::str::FromStr;
 use std::time::Duration;
 
-use garcon_base::domain_error::DomainError;
 use garcon_contract::base_path::parse_base_path;
 use garcon_contract::config_dir::{ConfigDirectoryEnvironment, resolve_config_directory};
+use garcon_interface::domain_error::DomainError;
 use garcon_js::path::native;
 use garcon_js::{is_integer, parse_int, trim};
 use garcon_stores::executors::public_url::parse_public_url;

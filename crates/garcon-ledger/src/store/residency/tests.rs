@@ -65,8 +65,10 @@ async fn drain(store: &TranscriptLedgerStore, mode: DrainMode) {
     store.finish_ledger_drain(draining, Ok(())).unwrap();
 }
 
-fn error<T>(result: LedgerResult<T>) -> Box<dyn std::error::Error> {
-    result.err().expect("ledger should refuse")
+fn error<T, E: Into<Box<dyn std::error::Error>>>(
+    result: Result<T, E>,
+) -> Box<dyn std::error::Error> {
+    result.err().expect("ledger should refuse").into()
 }
 
 #[tokio::test]
@@ -357,6 +359,356 @@ fn an_invalid_chat_id_keeps_its_display_and_erased_identity() {
         invalid.downcast_ref(),
         Some(LedgerOpenerError::InvalidChatId)
     ));
+}
+
+#[tokio::test]
+async fn a_refused_reservation_keeps_its_display_and_erased_identity() {
+    managed(async |_, store| {
+        let Err(invalid) = store.reserve_prospective_chat("not/a/directory").await else {
+            panic!("an unsafe directory name must not be reserved");
+        };
+        assert!(matches!(
+            invalid,
+            ProspectReservationError::InvalidDirectoryName(_)
+        ));
+        assert_eq!(
+            invalid.to_string(),
+            "Chat ID is not a safe ledger directory name"
+        );
+        let invalid: Box<dyn std::error::Error> = invalid.into();
+        assert!(matches!(
+            invalid.downcast_ref(),
+            Some(LedgerCodecError::Type(_))
+        ));
+
+        let _registered = store.register_chat_key("registered").unwrap();
+        let Err(registered) = store.reserve_prospective_chat("registered").await else {
+            panic!("a registered chat must not be reserved");
+        };
+        assert!(matches!(
+            registered,
+            ProspectReservationError::Admission(Admission::AlreadyRegistered)
+        ));
+        assert_eq!(
+            registered.to_string(),
+            "Chat already has a registered transcript ledger incarnation"
+        );
+        let registered: Box<dyn std::error::Error> = registered.into();
+        assert_eq!(
+            registered.downcast_ref(),
+            Some(&Admission::AlreadyRegistered)
+        );
+
+        let held = store.reserve_prospective_chat("held").await.unwrap();
+        let Err(busy) = store.reserve_prospective_chat("held").await else {
+            panic!("a held prospect must not be reserved twice");
+        };
+        assert!(matches!(
+            busy,
+            ProspectReservationError::Admission(Admission::CheckoutBusy)
+        ));
+        drop(held);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_refused_view_read_keeps_its_display_and_erased_identity() {
+    managed(async |_, store| {
+        let Err(invalid) = store.existing_current_view("not/a/directory") else {
+            panic!("an unsafe directory name must not be read");
+        };
+        assert!(matches!(invalid, CurrentViewError::InvalidDirectoryName(_)));
+        assert_eq!(
+            invalid.to_string(),
+            "Chat ID is not a safe ledger directory name"
+        );
+        let invalid: Box<dyn std::error::Error> = invalid.into();
+        assert!(matches!(
+            invalid.downcast_ref(),
+            Some(LedgerCodecError::Type(_))
+        ));
+
+        let Err(unknown) = store.existing_current_view("unknown") else {
+            panic!("an unregistered chat must not be read");
+        };
+        assert!(matches!(
+            unknown,
+            CurrentViewError::Admission(Admission::UnknownChat)
+        ));
+        assert_eq!(
+            unknown.to_string(),
+            "Chat has no registered transcript ledger incarnation"
+        );
+        let unknown: Box<dyn std::error::Error> = unknown.into();
+        assert_eq!(unknown.downcast_ref(), Some(&Admission::UnknownChat));
+
+        let closed = store.register_chat_key("closed").unwrap();
+        let closed_pin = store.ensure_open_pinned(&closed).await.unwrap();
+        let read = store.register_chat_key("read").unwrap();
+        let read_pin = store.ensure_open_pinned(&read).await.unwrap();
+        let refused = store.read("read", |_| Err::<(), _>("synthetic read refusal".into()));
+        assert!(error(refused).is::<LedgerError>());
+        let close_failure = SharedLedgerFailure::new("synthetic close refusal".into());
+        for key in [&closed, &read] {
+            store
+                .state
+                .borrow_mut()
+                .connections
+                .residency
+                .slot_mut(key)
+                .unwrap()
+                .close_failure = Some(close_failure.clone());
+        }
+        for (key, pin, recorded) in [
+            (&closed, &closed_pin, "synthetic close refusal"),
+            (&read, &read_pin, "synthetic read refusal"),
+        ] {
+            let chat = key.chat_id();
+            for served in [
+                store.existing_current_view(chat),
+                store.current_view_for_pin(key, pin),
+            ] {
+                let Err(error) = served else {
+                    panic!("a fenced chat must not serve its current view");
+                };
+                let CurrentViewError::Fenced { chat_id, cause } = &error else {
+                    panic!("a fenced read must refuse with its fence: {error}");
+                };
+                assert_eq!(chat_id, chat);
+                assert_eq!(cause.to_string(), recorded);
+                assert_eq!(
+                    error.to_string(),
+                    format!("Transcript ledger is fenced for chat {chat}")
+                );
+                let erased: Box<dyn std::error::Error> = error.into();
+                let Some(LedgerError::Fenced { chat_id, cause }) = erased.downcast_ref() else {
+                    panic!("a view fence erased to the wrong type: {erased:?}");
+                };
+                assert_eq!(chat_id, chat);
+                assert_eq!(cause.to_string(), recorded);
+            }
+        }
+        {
+            let mut state = store.state.borrow_mut();
+            state.fences.delete("read");
+            for key in [&closed, &read] {
+                state
+                    .connections
+                    .residency
+                    .slot_mut(key)
+                    .unwrap()
+                    .close_failure = None;
+            }
+        }
+
+        store.seal();
+        for served in [
+            store.existing_current_view("closed"),
+            store.current_view_for_pin(&closed, &closed_pin),
+        ] {
+            let Err(error) = served else {
+                panic!("a closed store must not serve a current view");
+            };
+            assert!(matches!(error, CurrentViewError::StoreClosed));
+            assert_eq!(error.to_string(), "Transcript ledger store is closed");
+            let erased: Box<dyn std::error::Error> = error.into();
+            assert!(!erased.is::<Admission>());
+            assert_eq!(
+                format!("{erased:?}"),
+                format!("{:?}", "Transcript ledger store is closed")
+            );
+        }
+        drop((closed_pin, read_pin));
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_refused_writable_probe_keeps_its_display_and_erased_identity() {
+    managed(async |_, store| {
+        let prospective = store.reserve_prospective_chat("retired").await.unwrap();
+        let retired = prospective.key().clone();
+        drop(prospective);
+        let successor = store.reserve_prospective_chat("retired").await.unwrap();
+        let Err(refused) = store.probe_existing_writable_pinned(&retired).await else {
+            panic!("a retired key must not probe a writer");
+        };
+        assert!(matches!(
+            refused,
+            WritablePinError::Acquire(PinAcquireError::Admission(Admission::Retired))
+        ));
+        assert_eq!(
+            refused.to_string(),
+            "Transcript ledger incarnation was retired"
+        );
+        let erased: Box<dyn std::error::Error> = refused.into();
+        assert_eq!(erased.downcast_ref(), Some(&Admission::Retired));
+        drop(successor);
+
+        let fenced = store.register_chat_key("fenced").unwrap();
+        let pin = store.ensure_open_pinned(&fenced).await.unwrap();
+        store
+            .state
+            .borrow_mut()
+            .connections
+            .residency
+            .slot_mut(&fenced)
+            .unwrap()
+            .close_failure = Some(SharedLedgerFailure::new("synthetic close refusal".into()));
+        let Err(refused) = store.probe_existing_writable_pinned(&fenced).await else {
+            panic!("a fenced chat must not probe a writer");
+        };
+        let WritablePinError::Acquire(PinAcquireError::Fenced { chat_id, cause }) = &refused else {
+            panic!("a fenced probe must refuse with its fence: {refused}");
+        };
+        assert_eq!(chat_id, "fenced");
+        assert_eq!(cause.to_string(), "synthetic close refusal");
+        assert_eq!(
+            refused.to_string(),
+            "Transcript ledger is fenced for chat fenced"
+        );
+        let erased: Box<dyn std::error::Error> = refused.into();
+        let Some(LedgerError::Fenced { chat_id, cause }) = erased.downcast_ref() else {
+            panic!("a probe fence erased to the wrong type: {erased:?}");
+        };
+        assert_eq!(chat_id, "fenced");
+        assert_eq!(cause.to_string(), "synthetic close refusal");
+        store
+            .state
+            .borrow_mut()
+            .connections
+            .residency
+            .slot_mut(&fenced)
+            .unwrap()
+            .close_failure = None;
+
+        let unready = WritablePinError::from(CurrentViewError::Admission(Admission::NotInstalled));
+        assert_eq!(
+            unready.to_string(),
+            "Transcript ledger writer is not pinned and installed"
+        );
+        let erased: Box<dyn std::error::Error> = unready.into();
+        assert_eq!(erased.downcast_ref(), Some(&Admission::NotInstalled));
+
+        for (refusal, message, answer) in [
+            (
+                LegacyUpgradeRefusal::Permanent {
+                    chat_id: "legacy".into(),
+                },
+                "Chat transcript is unavailable.",
+                (422, false),
+            ),
+            (
+                LegacyUpgradeRefusal::Temporary {
+                    chat_id: "legacy".into(),
+                },
+                "Chat transcript is temporarily unavailable. Retry the request.",
+                (503, true),
+            ),
+        ] {
+            assert_eq!(refusal.to_string(), message);
+            let legacy = WritablePinError::LegacyUpgrade(refusal);
+            assert_eq!(legacy.to_string(), message);
+            let erased: Box<dyn std::error::Error> = legacy.into();
+            let Some(domain) = garcon_interface::domain_error::as_domain_error(erased.as_ref())
+            else {
+                panic!("a legacy upgrade refusal erased to the wrong type: {erased:?}");
+            };
+            assert_eq!(
+                domain.code,
+                garcon_contract::error_codes::ErrorCode::TRANSCRIPT_UNAVAILABLE
+            );
+            assert_eq!(domain.message, message);
+            assert_eq!((domain.status, domain.retryable), answer);
+            assert!(matches!(
+                erased.source().and_then(|cause| cause.downcast_ref()),
+                Some(LedgerError::LegacyLedgerReadOnly { chat_id }) if chat_id == "legacy"
+            ));
+        }
+
+        assert_eq!(
+            store.ledger_format_for_pin(&fenced, &pin).unwrap(),
+            LedgerFormat::V4
+        );
+        store.seal();
+        let Err(closed) = store.ledger_format_for_pin(&fenced, &pin) else {
+            panic!("a closed store must not report a pinned ledger format");
+        };
+        assert!(matches!(closed, CurrentViewError::StoreClosed));
+        let refused = WritablePinError::from(closed);
+        assert_eq!(refused.to_string(), "Transcript ledger store is closed");
+        let erased: Box<dyn std::error::Error> = refused.into();
+        assert!(!erased.is::<Admission>());
+        assert_eq!(
+            format!("{erased:?}"),
+            format!("{:?}", "Transcript ledger store is closed")
+        );
+        drop(pin);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_writable_probe_finds_the_chat_gone_only_for_an_unknown_or_retired_admission() {
+    managed(async |root, store| {
+        let key = store.register_chat_key("blocked").unwrap();
+        std::fs::write(root.join("blocked"), b"synthetic").unwrap();
+        let Err(PinAcquireError::ProbeFailed(failure)) = store.probe_existing_pinned(&key).await
+        else {
+            panic!("a file at the chat directory must fail the probe");
+        };
+        let acquire_admission =
+            |admission| WritablePinError::Acquire(PinAcquireError::Admission(admission));
+        let view_admission =
+            |admission| WritablePinError::View(CurrentViewError::Admission(admission));
+        let gone = [
+            acquire_admission(Admission::UnknownChat),
+            acquire_admission(Admission::Retired),
+            view_admission(Admission::UnknownChat),
+            view_admission(Admission::Retired),
+        ];
+        let not_gone = [
+            acquire_admission(Admission::AlreadyRegistered),
+            acquire_admission(Admission::Sealed),
+            acquire_admission(Admission::Unprobed),
+            acquire_admission(Admission::NotInstalled),
+            acquire_admission(Admission::CheckoutBusy),
+            WritablePinError::Acquire(PinAcquireError::Fenced {
+                chat_id: "fenced".into(),
+                cause: Admission::Retired.into(),
+            }),
+            WritablePinError::Acquire(PinAcquireError::ProbeFailed(failure)),
+            WritablePinError::Acquire(PinAcquireError::InvalidChatId),
+            view_admission(Admission::AlreadyRegistered),
+            view_admission(Admission::Sealed),
+            view_admission(Admission::Unprobed),
+            view_admission(Admission::NotInstalled),
+            view_admission(Admission::CheckoutBusy),
+            WritablePinError::View(CurrentViewError::InvalidDirectoryName(
+                LedgerCodecError::Type("synthetic".into()),
+            )),
+            WritablePinError::View(CurrentViewError::StoreClosed),
+            WritablePinError::View(CurrentViewError::Fenced {
+                chat_id: "fenced".into(),
+                cause: Admission::Retired.into(),
+            }),
+            WritablePinError::LegacyUpgrade(LegacyUpgradeRefusal::Permanent {
+                chat_id: "legacy".into(),
+            }),
+            WritablePinError::LegacyUpgrade(LegacyUpgradeRefusal::Temporary {
+                chat_id: "legacy".into(),
+            }),
+        ];
+        let misclassified: Vec<String> = gone
+            .iter()
+            .filter(|refusal| !refusal.chat_is_gone())
+            .chain(not_gone.iter().filter(|refusal| refusal.chat_is_gone()))
+            .map(|refusal| format!("{refusal:?}"))
+            .collect();
+        assert_eq!(misclassified, Vec::<String>::new());
+    })
+    .await;
 }
 
 #[tokio::test]

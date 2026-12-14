@@ -25,7 +25,6 @@ use crate::{
 use futures::{StreamExt, future::LocalBoxFuture, stream};
 use garcon_base::{
     detached_failures::DetachedFailures,
-    domain_error::as_domain_error,
     keyed_lock::{KeyedLock, LockAborted},
     log::create_logger,
 };
@@ -39,6 +38,7 @@ use garcon_contract::{
     ws_events::{ChatReloadPhase, ChatReloadProgress},
 };
 use garcon_interface::{
+    domain_error::as_domain_error,
     native_history::{
         AgentHistoryImport, AgentHistoryImportRequest, AgentHistoryStream,
         AgentImportedTranscriptRow,

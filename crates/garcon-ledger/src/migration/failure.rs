@@ -5,6 +5,7 @@ use garcon_base::errors::{DiagnosticError, ErrorInput, diagnostic_error_code};
 use crate::{
     errors::{LedgerError, UNDECODABLE_LEDGER_ROW, UndecodableLedgerRowError},
     sqlite_operations::{SqliteError, is_structural_sqlite_error, sqlite_code_name},
+    store::LegacyUpgradeRefusal,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -19,10 +20,15 @@ pub enum FailureKind {
 }
 
 impl FailureKind {
-    pub(super) fn retryable(self) -> bool {
+    pub(super) fn upgrade_refusal(self, chat_id: &str) -> LegacyUpgradeRefusal {
+        let chat_id = chat_id.to_owned();
         match self {
-            Self::LowDisk | Self::Cancelled | Self::SourceChanged | Self::Transient => true,
-            Self::SourceCorrupt | Self::ParityMismatch | Self::DestinationConflict => false,
+            Self::LowDisk | Self::Cancelled | Self::SourceChanged | Self::Transient => {
+                LegacyUpgradeRefusal::Temporary { chat_id }
+            }
+            Self::SourceCorrupt | Self::ParityMismatch | Self::DestinationConflict => {
+                LegacyUpgradeRefusal::Permanent { chat_id }
+            }
         }
     }
 }

@@ -3,6 +3,20 @@ use std::{ffi::OsStr, io};
 use crate::which::which_in;
 
 #[derive(Debug, thiserror::Error)]
+#[error("Windows job {stage} failed: {source}{cleanup}", cleanup = .cleanup.as_ref().map(|error| format!(" (cleanup failed: {error})")).unwrap_or_default())]
+pub(crate) struct JobLaunchError {
+    pub(crate) stage: &'static str,
+    pub(crate) source: io::Error,
+    pub(crate) cleanup: Option<io::Error>,
+}
+
+fn is_job_failure(error: &io::Error) -> bool {
+    error
+        .get_ref()
+        .is_some_and(|cause| cause.is::<JobLaunchError>())
+}
+
+#[derive(Debug, thiserror::Error)]
 #[error("{message}")]
 struct LaunchDiagnostic {
     message: String,
@@ -20,6 +34,9 @@ pub fn spawn_failure_in(
     path: Option<&OsStr>,
     error: io::Error,
 ) -> io::Error {
+    if is_job_failure(&error) {
+        return error;
+    }
     #[cfg(unix)]
     if error.raw_os_error() == Some(libc::ENOEXEC) {
         return error;
@@ -40,6 +57,9 @@ pub async fn spawn_failure_in_async(
     path: Option<&OsStr>,
     error: io::Error,
 ) -> io::Error {
+    if is_job_failure(&error) {
+        return error;
+    }
     #[cfg(unix)]
     if error.raw_os_error() == Some(libc::ENOEXEC) {
         return error;
@@ -169,5 +189,37 @@ mod tests {
             spawn_failure_in_async(missing, None, io::Error::other("synthetic failure")).await;
         assert_eq!(actual.kind(), expected.kind());
         assert_eq!(actual.to_string(), expected.to_string());
+    }
+
+    #[tokio::test]
+    async fn job_launch_error_survives_missing_bare_name() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = Some(directory.path().as_os_str());
+        let binary = "absent-synthetic-provider";
+        let failure = || {
+            io::Error::other(JobLaunchError {
+                stage: "assignment",
+                source: io::Error::from_raw_os_error(5),
+                cleanup: Some(io::Error::other("secondary failure")),
+            })
+        };
+        for error in [
+            spawn_failure_in(binary, path, failure()),
+            spawn_failure_in_async(binary, path, failure()).await,
+        ] {
+            assert_eq!(error.kind(), io::ErrorKind::Other);
+            assert_eq!(error.to_string(), failure().to_string());
+            let job = error
+                .get_ref()
+                .unwrap()
+                .downcast_ref::<JobLaunchError>()
+                .unwrap();
+            assert_eq!(job.stage, "assignment");
+            assert_eq!(job.source.raw_os_error(), Some(5));
+            assert_eq!(
+                job.cleanup.as_ref().unwrap().to_string(),
+                "secondary failure"
+            );
+        }
     }
 }

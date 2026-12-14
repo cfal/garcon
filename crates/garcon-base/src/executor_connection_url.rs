@@ -7,7 +7,7 @@ use url::{Url, form_urlencoded};
 
 use garcon_contract::executors::is_executor_secret;
 
-use crate::domain_error::DomainError;
+use garcon_interface::domain_error::DomainError;
 
 #[derive(Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]

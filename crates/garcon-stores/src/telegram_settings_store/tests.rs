@@ -167,7 +167,8 @@ async fn quarantines_corrupt_settings_without_overwriting_the_bot_token() {
 async fn creates_and_completes_a_one_time_recipient_link_and_clears_all_settings_with_token() {
     let root = tempfile::tempdir().unwrap();
     let path = root.path().join("notifications.json");
-    let clock = Rc::new(ManualClock::new(1_700_000_000_000));
+    let created_at = 1_700_000_000_000;
+    let clock = Rc::new(ManualClock::new(created_at));
     let store = TelegramSettingsStore::open(root.path().to_str().unwrap(), clock.clone())
         .await
         .unwrap();
@@ -210,9 +211,12 @@ async fn creates_and_completes_a_one_time_recipient_link_and_clears_all_settings
                 .bytes()
                 .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
     );
-    clock.advance(LINK_TTL_MS);
+    clock.set(created_at - 1);
+    assert!(store.public_status().pending_link);
+    clock.set(created_at + 600_000);
     assert!(store.public_status().pending_link);
     clock.advance(1);
+    assert!(!store.public_status().pending_link);
     let before = tokio::fs::read(&path).await.unwrap();
     assert!(
         !store

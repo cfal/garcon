@@ -80,7 +80,6 @@ use crate::fault_points::{BUILD_EXECUTION, METADATA_REPAIR};
 use crate::scheduled_prompts::ScheduledPrompts;
 
 #[cfg(test)]
-#[path = "shutdown_phase_tests.rs"]
 mod shutdown_phase_tests;
 
 use super::{

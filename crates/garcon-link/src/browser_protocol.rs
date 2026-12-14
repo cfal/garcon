@@ -1,7 +1,7 @@
-use garcon_base::domain_error::DomainError;
 use garcon_contract::browser::{
     BrowserEvent, BrowserFrame, BrowserWatchRequest, is_valid_browser_id, is_valid_frame_base64,
 };
+use garcon_interface::domain_error::DomainError;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 

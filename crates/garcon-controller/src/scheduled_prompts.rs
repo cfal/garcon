@@ -2,7 +2,7 @@ use garcon_base::reference_retention::RetainReferences;
 use std::{cell::RefCell, path::Path, rc::Rc};
 
 use async_trait::async_trait;
-use garcon_base::{domain_error::DomainError, subscription::Subscription};
+use garcon_base::subscription::Subscription;
 use garcon_chats::{
     agent_schedule_controller::{AgentCommandScheduler, AgentScheduleError},
     chat_id_allocator::ChatIdAllocator,
@@ -38,7 +38,7 @@ use garcon_http::{
     routes::scheduled_prompts::create_scheduled_prompt_routes,
     ws::{BrowserSockets, CHAT_TOPIC},
 };
-use garcon_interface::resources::ExecutorResult;
+use garcon_interface::{domain_error::DomainError, resources::ExecutorResult};
 use garcon_js::Clock;
 use garcon_remote_client::directory::AgentDirectory;
 use garcon_stores::{

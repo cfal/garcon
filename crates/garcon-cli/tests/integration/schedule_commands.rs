@@ -105,7 +105,7 @@ fn rejects_large_prompt_before_it_can_reach_submission() {
     let invalid = json!({
         "schedule": { "type": "once", "runAtUtc": "2099-01-01T00:00:00.000Z" },
         "target": { "type": "existing-chat", "chatId": "1000000000000001", "busyBehavior": "skip" },
-        "prompt": "x".repeat(32_001),
+        "prompt": "x".repeat(256_001),
     });
     let error = parse_schedule_definition(&invalid.to_string()).unwrap_err();
     assert_eq!(error.exit_code, CliExitCode::InvalidArguments);

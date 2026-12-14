@@ -1,7 +1,7 @@
 use std::{cell::Cell, path::Path, rc::Rc, time::Duration};
 
 use async_trait::async_trait;
-use garcon_base::{domain_error::as_domain_error, json_file_store::JsonFileStore};
+use garcon_base::json_file_store::JsonFileStore;
 use garcon_chats::{
     registry_contracts::ChatRegistrySnapshot,
     store::{
@@ -10,6 +10,7 @@ use garcon_chats::{
     },
 };
 use garcon_contract::{chat_id::ChatId, error_codes::ErrorCode, preambles::ChatPreambleSelection};
+use garcon_interface::domain_error::as_domain_error;
 use garcon_js::OptionalNullable;
 use garcon_remote_client::executor_manager::{ExecutorConfigGuards, ExecutorManager};
 use tokio::{sync::oneshot, task::LocalSet, time::timeout};

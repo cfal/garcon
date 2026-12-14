@@ -2,14 +2,14 @@ use std::{cell::Cell, pin::pin, rc::Rc};
 
 use futures::{TryStreamExt, future::LocalBoxFuture};
 use garcon_base::{
-    detached_failures::DetachedFailures, domain_error::DomainError, event_loop::EventLoopSteps,
-    keyed_lock::KeyedLock,
+    detached_failures::DetachedFailures, event_loop::EventLoopSteps, keyed_lock::KeyedLock,
 };
 use garcon_contract::{
     chat_clear::{ClearChatRequest, ClearChatResponse, ClearChatTarget},
     error_codes::ErrorCode,
     preambles::PendingPreambleBoundary,
 };
+use garcon_interface::domain_error::DomainError;
 use tokio_util::sync::CancellationToken;
 
 use crate::{

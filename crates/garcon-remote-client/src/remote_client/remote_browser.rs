@@ -2,7 +2,6 @@ use std::cell::RefCell;
 use std::rc::{Rc, Weak};
 
 use async_trait::async_trait;
-use garcon_base::domain_error::{DomainError, as_domain_error};
 use garcon_contract::browser::{
     BrowserActor, BrowserAgentPolicy, BrowserAutomationRequest, BrowserAutomationResponse,
     BrowserCloseRequest, BrowserCloseResponse, BrowserControlRequest, BrowserDialogRequest,
@@ -10,10 +9,11 @@ use garcon_contract::browser::{
     BrowserResizeRequest, BrowserTabResponse, BrowserTabTarget, BrowserWatchRequest,
 };
 use garcon_contract::error_codes::ErrorCode;
-use garcon_interface::browser::{
-    BrowserCall, BrowserEventSink, BrowserFrameSink, ExecutionBrowserService,
-};
 use garcon_interface::resources::{ExecutorCallOptions, ExecutorResult};
+use garcon_interface::{
+    browser::{BrowserCall, BrowserEventSink, BrowserFrameSink, ExecutionBrowserService},
+    domain_error::{DomainError, as_domain_error},
+};
 use garcon_link::browser_protocol::{BrowserFrameNotification, BrowserNotification};
 use garcon_link::rpc::ExecutorRpc;
 use garcon_link::rpc_lane::RpcLane;

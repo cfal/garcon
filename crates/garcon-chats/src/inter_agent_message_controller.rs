@@ -3,7 +3,6 @@ use std::{cell::RefCell, error::Error, future::Future, rc::Rc};
 use async_trait::async_trait;
 use futures::{FutureExt, future::LocalBoxFuture, future::join_all};
 use garcon_base::{
-    domain_error::as_domain_error,
     event_loop::microtask_hop,
     interactive_deadline::interactive_deadline,
     keyed_lock::{KeyedLock, LockAborted},
@@ -16,6 +15,7 @@ use garcon_contract::{
         TranscriptNoticeDetail,
     },
 };
+use garcon_interface::domain_error::as_domain_error;
 use garcon_ledger::{
     adoption::TranscriptAdoptionService,
     contracts::TranscriptViewId,

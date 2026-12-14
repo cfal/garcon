@@ -21,7 +21,6 @@ use crate::{
 };
 use futures::{future::LocalBoxFuture, poll};
 use garcon_base::{
-    domain_error::as_domain_error,
     errors::{DiagnosticError, ErrorInput},
     http_error::json_error_from_unknown,
 };
@@ -32,6 +31,7 @@ use garcon_contract::{
     tickets::TicketSource,
     transcript_anchor_page::{TranscriptAnchorDirection, TranscriptAnchorRequest},
 };
+use garcon_interface::domain_error::as_domain_error;
 use garcon_js::Number;
 use rusqlite::Connection;
 use serde_json::json;

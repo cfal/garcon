@@ -1,10 +1,10 @@
 use std::error::Error;
 
-use garcon_base::{
-    http_error::json_error,
-    log::{Logger, create_logger},
+use garcon_base::log::{Logger, create_logger};
+use garcon_contract::{
+    chat_view::{ChatHistoryState, UnavailableChatHistoryResponse},
+    error_codes::ErrorCode,
 };
-use garcon_contract::chat_view::{ChatHistoryState, UnavailableChatHistoryResponse};
 use garcon_ledger::{
     errors::{LedgerError, safe_fence_diagnostic, transcript_failure_metadata},
     view_reader::TranscriptHistoryUnavailableError,
@@ -18,14 +18,13 @@ use crate::{
 };
 
 pub(super) fn stale_transcript_view() -> RouteResult {
-    Ok(json_error(
-        "Transcript view changed while paging",
+    RouteError::envelope(
         StatusCode::CONFLICT,
-        Some("STALE_TRANSCRIPT_VIEW"),
-        Some(false),
-        None,
+        ErrorCode::STALE_TRANSCRIPT_VIEW.as_str(),
+        "Transcript view changed while paging",
+        false,
     )
-    .map(Some))
+    .into_response()
 }
 
 pub(super) fn transcript_history_error(
@@ -99,10 +98,8 @@ fn history_unavailable(chat_id: &str, history_state: ChatHistoryState) -> RouteR
 mod tests {
     use std::cell::RefCell;
 
-    use garcon_base::{
-        domain_error::DomainError,
-        log::{LogLevel, LogMethod, ScopedLogger, Sink},
-    };
+    use garcon_base::log::{LogLevel, LogMethod, ScopedLogger, Sink};
+    use garcon_interface::domain_error::DomainError;
     use serde_json::{Value, json};
 
     use super::*;

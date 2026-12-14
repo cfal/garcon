@@ -1,4 +1,4 @@
-use garcon_base::domain_error::as_domain_error;
+use garcon_interface::domain_error::as_domain_error;
 use garcon_ledger::{directories::ensure_ledger_root_directory, store::InitializeViewInput};
 
 use super::*;

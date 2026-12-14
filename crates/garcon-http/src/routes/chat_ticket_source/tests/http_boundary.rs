@@ -132,7 +132,10 @@ impl Fixture {
             .router
             .handle(
                 request
-                    .body(RequestBody::buffered(Default::default(), signal))
+                    .body(RequestBody::new(
+                        http_body_util::Full::new(Default::default()),
+                        signal,
+                    ))
                     .unwrap(),
                 ([127, 0, 0, 1], 0).into(),
             )

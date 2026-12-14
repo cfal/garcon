@@ -1,9 +1,8 @@
 ARG NODE_IMAGE=node:24-bookworm-slim
-ARG BUN_IMAGE=oven/bun:1.4.2
+ARG BUN_IMAGE=oven/bun:1.4.3
 ARG RUST_IMAGE=rust:1.99.1-slim-bookworm
 
 FROM ${BUN_IMAGE} AS bun
-FROM --platform=$BUILDPLATFORM ${BUN_IMAGE} AS build-bun
 
 FROM ${NODE_IMAGE} AS base
 
@@ -67,12 +66,8 @@ RUN set -eu; \
     rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app
-COPY --from=build-bun /usr/local/bin/bun /usr/local/bin/bun
-# Only Rust inputs reach this stage, so its cached layers survive web and TypeScript changes.
-COPY package.json ./
 COPY Cargo.toml Cargo.lock rust-toolchain.toml clippy.toml ./
 COPY crates/ crates/
-COPY scripts/rust-packaging.js scripts/web-build-cache.js scripts/
 # Builders on small machines pass --build-arg CARGO_BUILD_JOBS=1; unset uses every core.
 ARG CARGO_BUILD_JOBS
 RUN set -eu; \
@@ -83,7 +78,11 @@ RUN set -eu; \
         CC_aarch64_unknown_linux_gnu=aarch64-linux-gnu-gcc \
         AR_aarch64_unknown_linux_gnu=aarch64-linux-gnu-ar; \
     fi; \
-    bun scripts/rust-packaging.js --binaries-only; \
+    cargo build --locked --profile dist --bin garcon-controller --bin garcon-executor --bin garcon-cli; \
+    bin=target/${CARGO_BUILD_TARGET:+$CARGO_BUILD_TARGET/}dist; \
+    mkdir -p dist/rust/bin/garcon-cli-only; \
+    install "$bin/garcon-controller" "$bin/garcon-executor" "$bin/garcon-cli" dist/rust/bin/; \
+    install "$bin/garcon-cli" dist/rust/bin/garcon-cli-only/; \
     rm -rf target
 
 FROM base AS runtime

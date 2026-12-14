@@ -13,6 +13,7 @@ use garcon_execution::{
 };
 use garcon_interface::{
     cli_updates::{AgentCliUpdateStatusRequest, AgentCliUpdates},
+    errors::{AgentDeliveryOutcome, executor_disconnect::ExecutorSessionLostError},
     resources::ExecutorResult,
 };
 use http::{Request, header::CACHE_CONTROL};
@@ -23,7 +24,7 @@ use url::Url;
 use crate::{
     http_route::invoke_raw_route,
     http_route_types::{HttpRouteContext, RouteBody},
-    listener::RequestBody,
+    listener::{RequestBody, panic_child},
 };
 
 use super::*;
@@ -31,11 +32,14 @@ use super::*;
 const PATH: &str = "/api/v1/agents/cli-updates";
 const REMOTE: &str = "22222222-2222-4222-8222-222222222222";
 
+type Failure = fn() -> Box<dyn std::error::Error>;
+
 #[derive(Default)]
 struct Cli {
     reads: RefCell<Vec<bool>>,
     starts: Cell<u32>,
     unavailable: bool,
+    start_failure: Option<Failure>,
 }
 
 fn status_fixture() -> AgentCliUpdateStatus {
@@ -69,7 +73,10 @@ impl AgentCliUpdates for Cli {
 
     async fn start_update(&self) -> ExecutorResult<AgentCliUpdateStatus> {
         self.starts.set(self.starts.get() + 1);
-        Ok(status_fixture())
+        match self.start_failure {
+            Some(failure) => Err(failure()),
+            None => Ok(status_fixture()),
+        }
     }
 }
 
@@ -110,12 +117,12 @@ impl CliUpdateExecutors for Executors {
     }
 }
 
-async fn request(
+async fn exchange(
     executors: Rc<Executors>,
     method: Method,
     query: &str,
     body: Value,
-) -> (StatusCode, Value) {
+) -> (StatusCode, Vec<String>, String) {
     let routes = create_cli_update_routes(Rc::new(AgentCliUpdateService {
         executors,
         status_timeout_ms: 1_000,
@@ -125,8 +132,8 @@ async fn request(
         .method(&method)
         .uri(url.as_str())
         .header(http::header::CONTENT_TYPE, "application/json")
-        .body(RequestBody::buffered(
-            serde_json::to_vec(&body).unwrap().into(),
+        .body(RequestBody::new(
+            http_body_util::Full::new(serde_json::to_vec(&body).unwrap().into()),
             Default::default(),
         ))
         .unwrap();
@@ -138,11 +145,34 @@ async fn request(
     )
     .await
     .unwrap();
-    assert_eq!(reply.headers()[CACHE_CONTROL], "no-store");
+    let mut headers: Vec<String> = reply
+        .headers()
+        .iter()
+        .map(|(name, value)| format!("{name}: {}", value.to_str().unwrap()))
+        .collect();
+    headers.sort();
     let RouteBody::Buffered(Some(body)) = reply.body() else {
         panic!("expected a JSON response");
     };
-    (reply.status(), garcon_js::json::from_slice(body).unwrap())
+    let body = String::from_utf8(body.to_vec()).unwrap();
+    (reply.status(), headers, body)
+}
+
+async fn request(
+    executors: Rc<Executors>,
+    method: Method,
+    query: &str,
+    body: Value,
+) -> (StatusCode, Value) {
+    let (status, headers, body) = exchange(executors, method, query, body).await;
+    assert!(
+        headers.contains(&format!("{CACHE_CONTROL}: no-store")),
+        "{headers:?}"
+    );
+    (
+        status,
+        garcon_js::json::from_slice(body.as_bytes()).unwrap(),
+    )
 }
 
 #[tokio::test]
@@ -254,4 +284,195 @@ async fn maps_unsupported_updates_and_unavailable_executors_to_their_http_status
             assert_eq!(body["retryable"], true);
         })
         .await;
+}
+
+const UNEXPECTED: &str = "synthetic CLI update failure";
+const UNCACHED_JSON: [&str; 2] = [
+    "cache-control: no-store",
+    "content-type: application/json;charset=utf-8",
+];
+
+struct UpdateFailure {
+    method: Method,
+    query: &'static str,
+    body: Value,
+    offline: bool,
+    start_failure: Option<Failure>,
+    status: StatusCode,
+    reply: &'static str,
+}
+
+fn update_failures() -> [UpdateFailure; 4] {
+    [
+        UpdateFailure {
+            method: Method::POST,
+            query: "",
+            body: json!({"agentId": "codex", "executorId": REMOTE}),
+            offline: false,
+            start_failure: Some(|| {
+                ExecutorSessionLostError::new(
+                    AgentDeliveryOutcome::Unknown,
+                    "synthetic session lost while starting the update",
+                )
+                .into()
+            }),
+            status: StatusCode::SERVICE_UNAVAILABLE,
+            reply: r#"{"success":false,"error":"synthetic session lost while starting the update","errorCode":"OUTCOME_UNKNOWN","retryable":false}"#,
+        },
+        UpdateFailure {
+            method: Method::POST,
+            query: "",
+            body: json!({"agentId": "codex", "executorId": REMOTE}),
+            offline: false,
+            start_failure: Some(|| std::io::Error::other(UNEXPECTED).into()),
+            status: StatusCode::INTERNAL_SERVER_ERROR,
+            reply: r#"{"success":false,"error":"Internal server error","errorCode":"INTERNAL_ERROR","retryable":true}"#,
+        },
+        UpdateFailure {
+            method: Method::POST,
+            query: "",
+            body: json!({"agentId": "synthetic", "executorId": REMOTE}),
+            offline: false,
+            start_failure: None,
+            status: StatusCode::BAD_REQUEST,
+            reply: r#"{"success":false,"error":"Unknown agent: synthetic","errorCode":"UNSUPPORTED_AGENT","retryable":false}"#,
+        },
+        UpdateFailure {
+            method: Method::GET,
+            query: "?executorId=22222222-2222-4222-8222-222222222222",
+            body: Value::Null,
+            offline: true,
+            start_failure: None,
+            status: StatusCode::SERVICE_UNAVAILABLE,
+            reply: r#"{"success":false,"error":"Executor is unavailable","errorCode":"EXECUTOR_UNAVAILABLE","retryable":true}"#,
+        },
+    ]
+}
+
+struct UpdateReply {
+    case: UpdateFailure,
+    executors: Vec<String>,
+    status: StatusCode,
+    headers: Vec<String>,
+    body: String,
+}
+
+async fn update_failure(case: UpdateFailure) -> UpdateReply {
+    let executors = Rc::new(Executors {
+        codex: Rc::new(Cli {
+            start_failure: case.start_failure,
+            ..Default::default()
+        }),
+        offline: case.offline,
+        ..Default::default()
+    });
+    let (status, headers, body) = exchange(
+        executors.clone(),
+        case.method.clone(),
+        case.query,
+        case.body.clone(),
+    )
+    .await;
+    UpdateReply {
+        case,
+        executors: executors.requests.take(),
+        status,
+        headers,
+        body,
+    }
+}
+
+async fn update_failure_replies() -> Vec<UpdateReply> {
+    let mut replies = Vec::new();
+    for case in update_failures() {
+        replies.push(update_failure(case).await);
+    }
+    replies
+}
+
+#[tokio::test]
+async fn update_failures_keep_their_reply_bytes_status_headers_and_executor() {
+    LocalSet::new()
+        .run_until(async {
+            for reply in update_failure_replies().await {
+                let body = &reply.body;
+                assert_eq!(reply.status, reply.case.status, "{body}");
+                assert_eq!(reply.headers, UNCACHED_JSON, "{body}");
+                assert_eq!(*body, reply.case.reply);
+                assert_eq!(reply.executors, [REMOTE]);
+            }
+        })
+        .await;
+}
+
+#[test]
+fn update_failures_report_only_the_unexpected_one() {
+    if let Some(stderr) = panic_child::stderr_of(
+        "routes::cli_updates::tests::update_failures_report_only_the_unexpected_one",
+    ) {
+        let unexpected = format!("[http:error] Unhandled route error: {UNEXPECTED}");
+        assert_eq!(stderr.matches(&unexpected).count(), 1, "{stderr}");
+        assert_eq!(
+            stderr.matches("Unhandled route error").count(),
+            1,
+            "{stderr}"
+        );
+        return;
+    }
+    panic_child::run_local(async {
+        assert_eq!(update_failure_replies().await.len(), 4);
+    });
+}
+
+#[tokio::test]
+async fn update_admission_defaults_only_absent_or_null_targets_and_trims_the_agent() {
+    let executors = Rc::new(Executors::default());
+    for body in [
+        json!({"agentId": " codex ", "extra": true}),
+        json!({"agentId": "\u{feff}codex\u{3000}", "executorId": null}),
+        json!({"agentId": "codex", "executorId": LOCAL_EXECUTOR_ID}),
+        json!({"agentId": "\tcodex\n", "executorId": REMOTE}),
+    ] {
+        let (status, reply) = request(executors.clone(), Method::POST, "", body).await;
+        assert_eq!(status, StatusCode::OK, "{reply}");
+    }
+    assert_eq!(
+        executors.requests.borrow().as_slice(),
+        [
+            LOCAL_EXECUTOR_ID,
+            LOCAL_EXECUTOR_ID,
+            LOCAL_EXECUTOR_ID,
+            REMOTE
+        ]
+    );
+    assert_eq!(executors.codex.starts.get(), 4);
+}
+
+#[tokio::test]
+async fn update_refusals_validate_executor_before_agent_without_dispatch() {
+    let executors = Rc::new(Executors::default());
+    let invalid = "Invalid executor ID";
+    let missing = "agentId is required";
+    for (body, message) in [
+        (json!({"agentId": "codex", "executorId": ""}), invalid),
+        (json!({"agentId": "codex", "executorId": false}), invalid),
+        (json!({"agentId": null, "executorId": "bad"}), invalid),
+        (json!({"executorId": []}), invalid),
+        (
+            json!({"agentId": "\u{feff}  ", "executorId": REMOTE}),
+            missing,
+        ),
+        (json!({"agentId": 42}), missing),
+        (json!({"agentId": null}), missing),
+        (json!([REMOTE, "codex"]), missing),
+        (Value::Null, missing),
+    ] {
+        let (status, reply) = request(executors.clone(), Method::POST, "", body).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        assert_eq!(
+            reply,
+            json!({"success":false, "error":message, "errorCode":"VALIDATION_FAILED", "retryable":false})
+        );
+    }
+    assert!(executors.requests.borrow().is_empty());
 }

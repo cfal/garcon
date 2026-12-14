@@ -1,6 +1,6 @@
 use std::{error::Error, rc::Rc};
 
-use garcon_base::http_error::{json_error, status_code};
+use garcon_base::http_error::status_code;
 use garcon_contract::{
     js_safe_u64::JsSafeU64,
     request_json::RequestJson,
@@ -27,8 +27,8 @@ use crate::{
     compose_routes::RouteMap,
     http_route_types::{Route, RouteResult},
     json_route::{json_response, read_json_request},
-    listener::HttpRequest,
     route_error::RouteError,
+    route_request::RouteRequest,
 };
 
 fn route_failure(error: Box<dyn Error>) -> RouteError {
@@ -51,14 +51,13 @@ fn render_prompt(input: RenderScheduledPromptRequest, clock: &dyn Clock) -> Rout
     let expanded_text = match render_scheduled_prompt(&input.prompt, &values) {
         Ok(text) => text,
         Err(TemplateExpansionError::TooLong(error)) => {
-            return Ok(json_error(
-                error.to_string(),
+            return RouteError::envelope(
                 StatusCode::BAD_REQUEST,
-                Some(SCHEDULED_PROMPT_VALIDATION_FAILED),
-                None,
-                None,
+                SCHEDULED_PROMPT_VALIDATION_FAILED,
+                error.to_string(),
+                false,
             )
-            .map(Some));
+            .into_response();
         }
         Err(error) => return Err(error.into()),
     };
@@ -101,7 +100,7 @@ pub fn create_scheduled_prompt_routes(
 ) -> RouteMap<Route> {
     let get = {
         let scheduler = Rc::clone(scheduled_prompts);
-        Route::new(Default::default(), move |_, _, _| {
+        Route::shared(Default::default(), move |_, _| {
             let scheduler = Rc::clone(&scheduler);
             async move {
                 let reconciling = Rc::clone(&scheduler);
@@ -140,10 +139,10 @@ pub fn create_scheduled_prompt_routes(
         ),
     ] {
         let scheduler = Rc::clone(scheduled_prompts);
-        let route = Route::new(Default::default(), move |request, _, _| {
+        let route = Route::shared(Default::default(), move |mut request, _| {
             let scheduler = Rc::clone(&scheduler);
             async move {
-                let request = ScheduledPromptRequest::read(action, request).await?;
+                let request = ScheduledPromptRequest::read(action, &mut request).await?;
                 let writing = Rc::clone(&scheduler);
                 scheduler
                     .spawn_tracked(async move {
@@ -172,17 +171,17 @@ enum ScheduledPromptRequest {
 impl ScheduledPromptRequest {
     async fn read(
         action: ScheduledPromptRoute,
-        request: HttpRequest,
+        request: &mut RouteRequest,
     ) -> Result<Self, Box<dyn Error>> {
         let code = SCHEDULED_PROMPT_VALIDATION_FAILED;
         Ok(match action {
-            ScheduledPromptRoute::Create => Self::Create(read_json_request(request, code).await?),
-            ScheduledPromptRoute::Update => Self::Update(read_json_request(request, code).await?),
-            ScheduledPromptRoute::Delete => Self::Delete(read_json_request(request, code).await?),
-            ScheduledPromptRoute::Enable => Self::Enable(read_json_request(request, code).await?),
-            ScheduledPromptRoute::Reorder => Self::Reorder(read_json_request(request, code).await?),
+            ScheduledPromptRoute::Create => Self::Create(request.read_json_request(code).await?),
+            ScheduledPromptRoute::Update => Self::Update(request.read_json_request(code).await?),
+            ScheduledPromptRoute::Delete => Self::Delete(request.read_json_request(code).await?),
+            ScheduledPromptRoute::Enable => Self::Enable(request.read_json_request(code).await?),
+            ScheduledPromptRoute::Reorder => Self::Reorder(request.read_json_request(code).await?),
             ScheduledPromptRoute::ScheduleIn => {
-                Self::ScheduleIn(read_json_request(request, code).await?)
+                Self::ScheduleIn(request.read_json_request(code).await?)
             }
         })
     }

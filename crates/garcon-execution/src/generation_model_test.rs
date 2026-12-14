@@ -1,10 +1,7 @@
 use std::error::Error;
 
+use garcon_base::log::{Logger, create_logger};
 use garcon_base::performance_clock::performance_now_ms;
-use garcon_base::{
-    domain_error::{DomainError, as_domain_error},
-    log::{Logger, create_logger},
-};
 use garcon_chats::generation_limits::{
     GENERATION_PROVIDER_TIMEOUT_MS, create_generation_request_signal, is_generation_timeout_error,
 };
@@ -15,11 +12,12 @@ use garcon_contract::{
         generation_model_test_configuration_key,
     },
 };
-use garcon_interface::errors::executor_disconnect::{
-    as_agent_call_error, as_agent_integration_error,
-};
 use garcon_interface::errors::{
     AgentDeliveryOutcome, AgentIntegrationErrorCode, is_unsupported_single_query_thinking_mode,
+};
+use garcon_interface::{
+    domain_error::{DomainError, as_domain_error},
+    errors::executor_disconnect::{as_agent_call_error, as_agent_integration_error},
 };
 use garcon_js::{Number, math_round, trim};
 use serde_json::Value;

@@ -1,6 +1,5 @@
 use std::{error::Error, rc::Rc};
 
-use garcon_base::http_error::json_error;
 use garcon_execution::{
     generation_services::GenerationServices,
     refine_prompt::{PromptRefinementError, refine_prompt},
@@ -32,14 +31,13 @@ pub fn create_prompt_refinement_routes(
         let limiter = limiter.clone();
         async move {
             if let Err(error) = limiter.check(request.headers(), context.peer_ip()) {
-                return Ok(json_error(
-                    error.to_string(),
+                return RouteError::envelope(
                     StatusCode::TOO_MANY_REQUESTS,
-                    Some("RATE_LIMITED"),
-                    Some(true),
-                    None,
+                    "RATE_LIMITED",
+                    error.to_string(),
+                    true,
                 )
-                .map(Some));
+                .into_response();
             }
             let signal = AbortSignal::from_token(request.body().cancellation().clone());
             let body = read_json_body(request).await?;

@@ -1,7 +1,7 @@
 use super::{ChatExecutionCoordinator, Duration, Notify, fixture_with_ids};
 use async_trait::async_trait;
 use futures::future::LocalBoxFuture;
-use garcon_base::{domain_error::as_domain_error, keyed_lock::KeyedLock};
+use garcon_base::keyed_lock::KeyedLock;
 use garcon_cases::{CaseError, replay, round_tripped};
 use garcon_chats::{
     registry_entry_codec::normalize_chat_registry_entry,
@@ -23,8 +23,8 @@ use garcon_execution::{
     steer_commands::{SteerCommandOptions, SteerCommands},
     types::{ExecutionOperationResult, QueueEntryMutationError, QueuePauseChangedError},
 };
-use garcon_interface::integration::AgentIntegration;
 use garcon_interface::resources::ExecutorCallOptions;
+use garcon_interface::{domain_error::as_domain_error, integration::AgentIntegration};
 use garcon_js::{clock::ManualClock, json::Opaque};
 use garcon_ledger::{
     contracts::{TranscriptView, TranscriptViewStatus, transcript_view_id},
@@ -39,7 +39,6 @@ use tokio::task::LocalSet;
 
 pub(super) const CHAT: &str = "1783725900000000";
 
-#[path = "queue_commands/queued_steer.rs"]
 mod queued_steer;
 
 pub(super) struct Transcript;

@@ -369,7 +369,7 @@ Authorized automation results remain separate.
 forwards the exact nonblank `dialogId` from `browser tabs --json`. Stale
 IDs fail before dispatch. Preserve `BROWSER_ACTION_PARTIAL` (422,
 `retryable:false`): a page mutation may have occurred, so the CLI warns the
-caller to inspect the tab before retrying. Protocol revision 84 requires
+caller to inspect the tab before retrying. Protocol revision 85 requires
 matched builds.
 
 ## Execution Targeting

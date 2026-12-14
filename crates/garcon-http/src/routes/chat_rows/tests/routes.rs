@@ -8,9 +8,10 @@ use serde_json::json;
 use url::Url;
 
 use crate::{
-    http_route::invoke_raw_route,
-    http_route_types::{HttpRouteContext, RouteBody},
+    http_route::{invoke_raw_route, invoke_shared_route},
+    http_route_types::{ForwardedDispatch, HttpRouteContext, RouteBody},
     listener::RequestBody,
+    route_request::ForwardedCall,
 };
 
 use super::*;
@@ -24,8 +25,8 @@ async fn call(routes: &RouteMap<Route>, method: Method, query: &str, input: Valu
         .method(&method)
         .uri(url.as_str())
         .header(CONTENT_TYPE, "application/json")
-        .body(RequestBody::buffered(
-            serde_json::to_vec(&input).unwrap().into(),
+        .body(RequestBody::new(
+            http_body_util::Full::new(serde_json::to_vec(&input).unwrap().into()),
             CancellationToken::new(),
         ))
         .unwrap();
@@ -43,6 +44,102 @@ async fn call(routes: &RouteMap<Route>, method: Method, query: &str, input: Valu
     };
     (
         reply.status().as_u16(),
+        garcon_js::json::from_slice(body).unwrap(),
+    )
+}
+
+async fn call_forwarded(
+    routes: &RouteMap<Route>,
+    query: &str,
+    signal: CancellationToken,
+) -> (u16, Value) {
+    let url = Url::parse(&format!("http://localhost{PATH}{query}")).unwrap();
+    let call = ForwardedCall {
+        path: PATH.into(),
+        query: url
+            .query_pairs()
+            .map(|(key, value)| [key.into_owned(), value.into_owned()])
+            .collect(),
+        body: garcon_js::json::Opaque::from_value(Value::Null),
+        signal,
+    };
+    let ForwardedDispatch::Shared(reply) = routes[PATH][&Method::GET].handle_forwarded(
+        call,
+        HttpRouteContext::new(None, ([127, 0, 0, 1], 0).into()),
+    ) else {
+        panic!("the rows read must be a shared route");
+    };
+    let reply = invoke_shared_route(reply).await.unwrap();
+    assert_eq!(reply.headers()[CACHE_CONTROL], "no-store");
+    let body = reply.body().as_deref().expect("expected JSON");
+    (
+        reply.status().as_u16(),
+        garcon_js::json::from_slice(body).unwrap(),
+    )
+}
+
+type RowReply = (u16, Option<HeaderValue>, Value);
+
+async fn post_synthetic(
+    routes: &RouteMap<Route>,
+    body: &garcon_js::json::Opaque,
+    signal: CancellationToken,
+) -> RowReply {
+    let url = Url::parse(&format!("http://localhost{PATH}")).unwrap();
+    let bytes = if body.is_null() {
+        Vec::new()
+    } else {
+        garcon_js::json::to_vec(body).unwrap()
+    };
+    let request = Request::builder()
+        .method(Method::POST)
+        .uri(url.as_str())
+        .header(CONTENT_TYPE, "application/json")
+        .body(RequestBody::new(
+            http_body_util::Full::new(bytes.into()),
+            signal,
+        ))
+        .unwrap();
+    let reply = invoke_raw_route(
+        &routes[PATH][&Method::POST],
+        request,
+        url,
+        HttpRouteContext::new(None, ([127, 0, 0, 1], 0).into()),
+    )
+    .await
+    .unwrap();
+    let RouteBody::Buffered(Some(body)) = reply.body() else {
+        panic!("expected JSON");
+    };
+    (
+        reply.status().as_u16(),
+        reply.headers().get(CACHE_CONTROL).cloned(),
+        garcon_js::json::from_slice(body).unwrap(),
+    )
+}
+
+async fn post_forwarded(
+    routes: &RouteMap<Route>,
+    body: garcon_js::json::Opaque,
+    signal: CancellationToken,
+) -> RowReply {
+    let call = ForwardedCall {
+        path: PATH.into(),
+        query: Vec::new(),
+        body,
+        signal,
+    };
+    let ForwardedDispatch::Shared(reply) = routes[PATH][&Method::POST].handle_forwarded(
+        call,
+        HttpRouteContext::new(None, ([127, 0, 0, 1], 0).into()),
+    ) else {
+        panic!("the row append must be a shared route");
+    };
+    let reply = invoke_shared_route(reply).await.unwrap();
+    let body = reply.body().as_deref().expect("expected JSON");
+    (
+        reply.status().as_u16(),
+        reply.headers().get(CACHE_CONTROL).cloned(),
         garcon_js::json::from_slice(body).unwrap(),
     )
 }
@@ -177,4 +274,126 @@ async fn passes_the_exact_typed_mutation_to_the_service_and_returns_its_durable_
         )
     );
     assert_eq!(calls.get(), 1);
+}
+
+#[tokio::test]
+async fn forwarded_target_reads_answer_like_http_target_reads() {
+    let routes = chat_row_routes(
+        async |id, signal| {
+            let view = if signal.is_cancelled() {
+                "cancelled"
+            } else {
+                "view-1"
+            };
+            Ok(ChatRowTargetResponse {
+                success: true,
+                chat_id: id.to_owned(),
+                transcript_view_id: view.into(),
+            })
+        },
+        async |_, _| panic!("a target read must not append"),
+    );
+    for query in [
+        format!("?chatId={CHAT}"),
+        format!("?chatId={CHAT}&chatId=bad"),
+        String::new(),
+        "?chatId=bad".to_owned(),
+    ] {
+        let http = call(&routes, Method::GET, &query, Value::Null).await;
+        assert_eq!(
+            call_forwarded(&routes, &query, CancellationToken::new()).await,
+            http,
+            "{query}"
+        );
+    }
+    let cancelled = CancellationToken::new();
+    cancelled.cancel();
+    assert_eq!(
+        call_forwarded(&routes, &format!("?chatId={CHAT}"), cancelled).await,
+        (
+            200,
+            json!({"success":true,"chatId":CHAT,"transcriptViewId":"cancelled"})
+        )
+    );
+}
+
+#[tokio::test]
+async fn forwarded_row_appends_answer_like_the_synthetic_requests_they_replace() {
+    let routes = chat_row_routes(
+        async |_, _| panic!("append must not call route target"),
+        async |input, signal| {
+            Ok(AddChatRowResponse {
+                success: true,
+                command_type: ChatRowCommandType::ChatRowAdd,
+                client_request_id: input.client_request_id,
+                client_message_id: input.client_message_id,
+                chat_id: input.chat_id.to_string(),
+                transcript_view_id: if signal.is_cancelled() {
+                    "cancelled".into()
+                } else {
+                    input.transcript_view_id
+                },
+                ordinal: 4,
+                presentation: input.presentation,
+                format: input.format,
+                disclosure: input.disclosure,
+                status: AddChatRowStatus::Appended,
+                timestamp: "2026-08-18T00:00:00.000Z".into(),
+            })
+        },
+    );
+    let nested = |depth: usize| {
+        let title = format!("{}{}", "[".repeat(depth - 1), "]".repeat(depth - 1));
+        garcon_js::json::from_str_in_transcript_envelope::<garcon_js::json::Opaque>(&format!(
+            r#"{{"chatId":"{CHAT}","title":{title}}}"#
+        ))
+        .unwrap()
+    };
+    let cancelled = CancellationToken::new();
+    cancelled.cancel();
+    let opaque = |value: Value| garcon_js::json::Opaque::from_value(value);
+    for (body, signal, status) in [
+        (
+            opaque(change("  exact content\n")),
+            CancellationToken::new(),
+            200,
+        ),
+        (opaque(change("  exact content\n")), cancelled.clone(), 200),
+        (opaque(Value::Null), CancellationToken::new(), 400),
+        (opaque(json!("text")), CancellationToken::new(), 400),
+        (opaque(json!([])), CancellationToken::new(), 400),
+        (
+            opaque(json!({"type":"alert","content":"not supported"})),
+            CancellationToken::new(),
+            400,
+        ),
+        (
+            opaque(change(
+                &"\u{00e9}".repeat(CHAT_ROW_CONTENT_MAX_BYTES / 2 + 1),
+            )),
+            CancellationToken::new(),
+            400,
+        ),
+        (
+            nested(garcon_js::json::MAX_JSON_DEPTH),
+            CancellationToken::new(),
+            400,
+        ),
+        (
+            nested(garcon_js::json::MAX_JSON_DEPTH + 1),
+            CancellationToken::new(),
+            400,
+        ),
+    ] {
+        let synthetic = post_synthetic(&routes, &body, signal.clone()).await;
+        assert_eq!(synthetic.0, status, "{}", synthetic.2);
+        assert_eq!(post_forwarded(&routes, body, signal).await, synthetic);
+    }
+    let (status, cache, reply) =
+        post_forwarded(&routes, opaque(change("content")), cancelled).await;
+    assert_eq!(
+        (status, cache.as_ref().map(HeaderValue::as_bytes)),
+        (200, Some(&b"no-store"[..]))
+    );
+    assert_eq!(reply["transcriptViewId"], "cancelled");
 }
