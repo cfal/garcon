@@ -1,5 +1,6 @@
 mod conformance_host;
 mod environment;
+pub mod process_tree;
 mod producer_probe;
 mod recording_logger;
 mod runtime;

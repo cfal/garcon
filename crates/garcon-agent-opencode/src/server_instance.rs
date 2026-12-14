@@ -9,14 +9,12 @@ use std::{
 };
 
 use futures::{FutureExt, future::pending};
-use garcon_agents_common::lifecycle::process_control::exit_signal_name;
 #[cfg(unix)]
-use garcon_agents_common::lifecycle::{
-    process_control::TerminationSignal, process_group::ProcessGroupChild as ServerChild,
-};
+use garcon_agents_common::lifecycle::process_control::TerminationSignal;
+use garcon_agents_common::lifecycle::process_control::exit_signal_name;
+use garcon_agents_common::lifecycle::process_group::ProcessGroupChild as ServerChild;
 use garcon_agents_common::spawn_failure::spawn_failure_in_async;
 use garcon_base::errors::SharedDiagnosticError as SharedError;
-#[cfg(unix)]
 use garcon_base::log::{Logger, create_logger};
 use garcon_base::panic_containment::{contain_future, test_fault};
 use garcon_contract::provider_proxy::ProviderProxyPolicy;
@@ -26,8 +24,6 @@ use garcon_js::OptionalNullable;
 use garcon_js::is_whitespace;
 use indexmap::IndexMap;
 use serde_json::{Map, Value};
-#[cfg(not(unix))]
-use tokio::process::Child as ServerChild;
 use tokio::{
     io::{AsyncRead, AsyncReadExt},
     process::Command,
@@ -271,27 +267,8 @@ async fn create_open_code_instance_at(
     if let Some(attempted) = &plugin.attempted_spawn {
         attempted.store(true, std::sync::atomic::Ordering::Relaxed);
     }
-    #[cfg(unix)]
-    let child = ServerChild::spawn(command).await;
-    #[cfg(not(unix))]
-    let child = {
-        let mut command = command;
-        command.spawn()
-    };
-    let mut child = match child {
-        Ok(child) => child,
-        Err(error) => {
-            let get = |key| environment.get(key).and_then(|value| value.as_deref());
-            let path = get("PATH").or_else(|| get("Path")).map(OsStr::new);
-            return Err(spawn_failure_in_async(executable, path, error).await.into());
-        }
-    };
-    #[cfg(unix)]
+    let mut child = launch_server(command, executable, &environment, &signal, processes).await?;
     let (mut stdout, mut stderr) = (child.take_stdout(), child.take_stderr());
-    #[cfg(not(unix))]
-    let mut stdout = child.stdout.take();
-    #[cfg(not(unix))]
-    let mut stderr = child.stderr.take();
     let url = match wait_for_startup(&mut child, &mut stdout, &mut stderr, &signal).await {
         Ok(url) => url,
         Err(failure) => {
@@ -360,6 +337,33 @@ async fn create_open_code_instance_at(
         }),
         close: None,
     }))
+}
+
+async fn launch_server(
+    command: Command,
+    executable: &OsStr,
+    environment: &ServerEnvironment,
+    signal: &AbortSignal,
+    processes: &TaskTracker,
+) -> ExecutorResult<ServerChild> {
+    let child = match ServerChild::prepare(command).await {
+        Ok(prepared) => {
+            signal.throw_if_aborted()?;
+            if processes.is_closed() {
+                return Err(error("Error", "OpenCode runtime is shutting down"));
+            }
+            prepared.activate().await
+        }
+        Err(error) => Err(error),
+    };
+    match child {
+        Ok(child) => Ok(child),
+        Err(error) => {
+            let get = |key| environment.get(key).and_then(|value| value.as_deref());
+            let path = get("PATH").or_else(|| get("Path")).map(OsStr::new);
+            Err(spawn_failure_in_async(executable, path, error).await.into())
+        }
+    }
 }
 
 async fn wait_for_startup<Out: AsyncRead + Unpin, Err: AsyncRead + Unpin>(
@@ -500,7 +504,6 @@ async fn observe_process<Out: AsyncRead + Unpin, Err: AsyncRead + Unpin>(
     }
 }
 
-#[cfg(unix)]
 fn report_sweep_failure(error: io::Error) {
     create_logger("opencode").warn(&format!(
         "Could not signal the exited OpenCode server's process group: {error}"
@@ -508,17 +511,14 @@ fn report_sweep_failure(error: io::Error) {
 }
 
 async fn reap_process(child: &mut ServerChild) -> io::Result<ExitStatus> {
-    #[cfg(unix)]
-    return child.reap(report_sweep_failure).await;
-    #[cfg(not(unix))]
-    child.wait().await
+    child.reap(report_sweep_failure).await
 }
 
 fn request_process_stop(child: &mut ServerChild) -> io::Result<Option<ExitStatus>> {
     #[cfg(unix)]
     let exit = child.try_reap(report_sweep_failure)?;
     #[cfg(not(unix))]
-    let exit = child.try_wait()?;
+    let exit = reap_process(child).now_or_never().transpose()?;
     if let Some(exit) = exit {
         return Ok(Some(exit));
     }
@@ -551,3 +551,36 @@ mod process_tests;
 
 #[cfg(all(test, unix))]
 mod tests;
+
+#[tokio::test]
+async fn server_exit_sweeps_descendants() {
+    use garcon_test_doubles::process_tree::TreeProbe;
+    let Some(probe) = TreeProbe::bind("server_instance::server_exit_sweeps_descendants").await
+    else {
+        return;
+    };
+    tokio::time::timeout(Duration::from_secs(20), async {
+        let binary = std::env::current_exe().unwrap();
+        let mut command = Command::new(&binary);
+        command
+            .args(probe.args())
+            .envs(probe.environment())
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        let mut child = launch_server(
+            command,
+            binary.as_os_str(),
+            &ServerEnvironment::new(),
+            &AbortSignal::new(),
+            &TaskTracker::new(),
+        )
+        .await
+        .unwrap();
+        let descendant = probe.release_leader().await;
+        assert!(reap_process(&mut child).await.unwrap().success());
+        descendant.assert_swept().await;
+    })
+    .await
+    .unwrap();
+}

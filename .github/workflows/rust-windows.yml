@@ -320,6 +320,20 @@ jobs:
           grep -Fxq 'test lifecycle::process_group::windows_tests::worker_exit_closes_last_handle ... ok' "$RUNNER_TEMP/provider-jobs.log"
           grep -q '^test result: ok\. 7 passed; 0 failed; 0 ignored;' "$RUNNER_TEMP/provider-jobs.log"
 
+      - name: Test provider server descendant custody
+        shell: bash
+        run: |
+          log="$RUNNER_TEMP/codex-custody.log"
+          cargo test --locked -p garcon-agent-codex --lib app_server::client::tests::app_server_exit_sweeps_descendants -- --exact >"$log" 2>&1 || { cat "$log"; exit 1; }
+          cat "$log"
+          grep -Fxq 'test app_server::client::tests::app_server_exit_sweeps_descendants ... ok' "$log"
+          grep -q '^test result: ok\. 1 passed; 0 failed; 0 ignored;' "$log"
+          log="$RUNNER_TEMP/opencode-custody.log"
+          cargo test --locked -p garcon-agent-opencode --lib server_instance::server_exit_sweeps_descendants -- --exact >"$log" 2>&1 || { cat "$log"; exit 1; }
+          cat "$log"
+          grep -Fxq 'test server_instance::server_exit_sweeps_descendants ... ok' "$log"
+          grep -q '^test result: ok\. 1 passed; 0 failed; 0 ignored;' "$log"
+
       - name: Test Codex app-server reap and observation loss
         shell: bash
         run: |

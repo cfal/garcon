@@ -14,7 +14,6 @@ use futures::{
 };
 #[cfg(unix)]
 use garcon_agents_common::lifecycle::process_control::{signal_group, signal_process};
-#[cfg(unix)]
 use garcon_agents_common::lifecycle::process_group::ProcessGroupChild;
 use garcon_agents_common::lifecycle::stdout_frame::{StdoutFrameTooLarge, append_stdout_frame};
 use garcon_agents_common::lifecycle::{
@@ -441,6 +440,38 @@ mod tests {
         );
         reaped.signal(TerminationSignal::Sigkill).unwrap();
         idle_client().shutdown_process(&reaped).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn app_server_exit_sweeps_descendants() {
+        use garcon_test_doubles::process_tree::TreeProbe;
+        let Some(probe) =
+            TreeProbe::bind("app_server::client::tests::app_server_exit_sweeps_descendants").await
+        else {
+            return;
+        };
+        tokio::task::LocalSet::new()
+            .run_until(tokio::time::timeout(Duration::from_secs(20), async {
+                let mut options = CodexAppServerClientOptions::new(Rc::new(|_| {
+                    async { Err(message("unused")) }.boxed_local()
+                }));
+                options.env.extend(probe.environment());
+                let client = CodexAppServerClient::new(options);
+                client
+                    .spawn(
+                        std::env::current_exe().unwrap().to_str().unwrap(),
+                        &probe.args(),
+                    )
+                    .await
+                    .unwrap();
+                let process = client.0.state.borrow().process.clone().unwrap();
+                let mut exited = process.exited.clone();
+                let descendant = probe.release_leader().await;
+                assert_eq!(*exited.wait_for(Option::is_some).await.unwrap(), Some(0));
+                descendant.assert_swept().await;
+            }))
+            .await
+            .unwrap();
     }
 
     #[tokio::test]
@@ -989,12 +1020,7 @@ impl CodexAppServerClient {
         let started = performance_now_ms();
         let options = &self.0.options;
         let resolved = (options.resolve_cli)(&options.env).await?;
-        if self.0.state.borrow().shutdown_requested {
-            return Err(message("Codex app-server client is shut down"));
-        }
-        if self.0.state.borrow().process.is_some() {
-            return Err(message("Codex app-server already owns a process"));
-        }
+        self.check_spawn()?;
         let mut args = vec!["app-server".into(), "--listen".into(), "stdio://".into()];
         append_codex_config_args(&mut args, options.config.as_ref())?;
         for flag in [
@@ -1211,6 +1237,16 @@ impl CodexAppServerClient {
             .map_err(|_| stdin_unavailable())
     }
 
+    fn check_spawn(&self) -> ExecutorResult<()> {
+        if self.0.state.borrow().shutdown_requested {
+            return Err(message("Codex app-server client is shut down"));
+        }
+        if self.0.state.borrow().process.is_some() {
+            return Err(message("Codex app-server already owns a process"));
+        }
+        Ok(())
+    }
+
     async fn spawn(&self, executable: &str, args: &[String]) -> ExecutorResult<()> {
         self.spawn_with_stdout_cap(executable, args, MAX_STDOUT_FRAME_BYTES)
             .await
@@ -1234,29 +1270,22 @@ impl CodexAppServerClient {
             &mut command,
             &self.0.options.proxy,
         );
-        #[cfg(windows)]
-        command.kill_on_drop(true);
         let env = &self.0.options.env;
         let spawn_error = async |error| {
             let path = env.get("PATH").or_else(|| env.get("Path")).map(OsStr::new);
             spawn_failure_in_async(executable, path, error).await
         };
-        #[cfg(unix)]
-        let mut owned = match ProcessGroupChild::spawn(command).await {
+        let prepared = match ProcessGroupChild::prepare(command).await {
             Ok(child) => child,
             Err(error) => return Err(spawn_error(error).await.into()),
         };
-        #[cfg(windows)]
-        let mut child = match command.spawn() {
+        self.check_spawn()?;
+        let mut owned = match prepared.activate().await {
             Ok(child) => child,
             Err(error) => return Err(spawn_error(error).await.into()),
         };
-        #[cfg(unix)]
         let (stdin, stdout, stderr) =
             (owned.take_stdin(), owned.take_stdout(), owned.take_stderr());
-        #[cfg(windows)]
-        let (stdin, stdout, stderr) =
-            (child.stdin.take(), child.stdout.take(), child.stderr.take());
         let stdin = stdin.ok_or_else(stdin_unavailable)?;
         let stdout = stdout.ok_or_else(|| message("Codex app-server stdout is unavailable"))?;
         let stderr = stderr.ok_or_else(|| message("Codex app-server stderr is unavailable"))?;
@@ -1322,13 +1351,10 @@ impl CodexAppServerClient {
                     })
                     .await;
                 #[cfg(windows)]
-                let status = wait_child(&mut child, signal_commands).await;
+                let status = wait_child(&mut owned, signal_commands).await;
                 status
             };
-            #[cfg(unix)]
             drop(owned);
-            #[cfg(windows)]
-            drop(child);
             let report_exit = |outcome| {
                 if let Err(report) =
                     contain_sync(EXIT_SITE, || client.watch_exit(generation, outcome))
@@ -1690,25 +1716,19 @@ fn exit_code(status: ExitStatus) -> i32 {
 
 #[cfg(windows)]
 async fn wait_child(
-    child: &mut tokio::process::Child,
+    child: &mut ProcessGroupChild,
     mut signals: mpsc::UnboundedReceiver<TerminationSignal>,
 ) -> io::Result<ExitStatus> {
-    loop {
-        tokio::select! {
-            exit = child.wait() => return exit,
-            signal = signals.recv() => {
-                if signal.is_none() {
-                    return child.wait().await;
-                }
-                if let Err(error) = child.start_kill() {
-                    return match child.try_wait() {
-                        Ok(Some(status)) => Ok(status),
-                        Ok(None) | Err(_) => Err(error),
-                    };
-                }
+    use garcon_agents_common::lifecycle::process_group::warn_sweep_failure;
+    tokio::select! {
+        exit = child.reap(warn_sweep_failure) => return exit,
+        signal = signals.recv() => {
+            if signal.is_some() {
+                child.start_kill()?;
             }
         }
     }
+    child.reap(warn_sweep_failure).await
 }
 
 pub(crate) fn shared_error(error: Rc<dyn Error>) -> Box<dyn Error> {
