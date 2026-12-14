@@ -814,7 +814,7 @@ async fn unwinding_the_child_owner_signals_its_group() {
         let fixture = Fixture::new();
         let mut command = Command::new(&fixture.binary);
         command.envs(fixture.env("term")).stdin(Stdio::piped());
-        let child = AppServerChild::spawn(&mut command).unwrap();
+        let child = AppServerChild::spawn(command).await.unwrap();
         let member = fixture.peer(b'G').await;
         let panic = std::panic::catch_unwind(AssertUnwindSafe(move || {
             let _child = child;

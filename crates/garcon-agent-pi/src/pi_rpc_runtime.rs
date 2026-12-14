@@ -102,6 +102,7 @@ struct Runtime {
     launching: RefCell<HashSet<String>>,
     retirements: InFlightProbes<()>,
     steer_scope: Rc<()>,
+    pending_launches: tokio_util::task::TaskTracker,
     shutting_down: Cell<bool>,
     idle_purger: IdleSessionPurger,
     idle_interval_ms: u64,
@@ -142,6 +143,7 @@ impl PiRpcRuntime {
             launching: RefCell::default(),
             retirements: Rc::default(),
             steer_scope: Rc::new(()),
+            pending_launches: tokio_util::task::TaskTracker::new(),
             shutting_down: Cell::new(false),
             idle_purger: IdleSessionPurger::default(),
             idle_interval_ms,
@@ -376,6 +378,7 @@ impl PiRuntime for PiRpcRuntime {
 
     async fn shutdown(&self) -> ExecutorResult<()> {
         self.0.shutting_down.set(true);
+        self.0.pending_launches.close();
         self.0.idle_purger.stop();
         let sessions = self.0.live.borrow().clone();
         let results = join_all(sessions.iter().map(|session| {
@@ -386,6 +389,7 @@ impl PiRuntime for PiRpcRuntime {
             self.retire(session, "server shutdown", PiRetireOptions::default())
         }))
         .await;
+        self.0.pending_launches.wait().await;
         self.0.sessions.borrow_mut().clear();
         if results.iter().any(Result::is_err) {
             return Err("One or more Pi processes did not shut down cleanly".into());

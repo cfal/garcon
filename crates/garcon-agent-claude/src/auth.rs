@@ -49,9 +49,12 @@ pub(crate) async fn get_claude_auth_status(
                     .envs(std::env::vars_os())
                     .stdin(Stdio::null())
                     .stdout(Stdio::piped())
-                    .stderr(Stdio::piped())
-                    .kill_on_drop(true);
-            }) {
+                    .stderr(Stdio::piped());
+                #[cfg(unix)]
+                command.kill_on_drop(true);
+            })
+            .await
+            {
                 Ok(child) => tokio::time::timeout(
                     AUTH_STATUS_TIMEOUT,
                     child.wait_with_output(warn_sweep_failure),

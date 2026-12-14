@@ -543,7 +543,7 @@ wait "$child"
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .kill_on_drop(true);
-    let mut wrapper = ServerChild::spawn(&mut command).unwrap();
+    let mut wrapper = ServerChild::spawn(command).await.unwrap();
     let wrapper_pid = i32::try_from(wrapper.pid()).unwrap();
     let mut stdout = BufReader::new(wrapper.take_stdout().unwrap());
     let stderr = wrapper.take_stderr().unwrap();

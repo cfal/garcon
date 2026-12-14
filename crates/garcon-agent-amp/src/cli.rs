@@ -20,7 +20,6 @@ use garcon_agents_common::{
         AgentRuntimeEvent, ProviderRunOutcome, RuntimeSteerRequest, RuntimeSteerTarget,
     },
     lifecycle::{
-        child_kill_guard::ChildKillGuard,
         command_runner::{
             CommandChild, CommandDiagnostics, CommandStdin, check_exit, collect_output,
             decode_output, exit_code, spawn_command,
@@ -572,7 +571,7 @@ async fn create_runtime_thread(
         &runtime.protocol().config,
     )
     .await?;
-    let kill_on_unwind = ChildKillGuard::new_process_group(child.pid());
+    let kill_on_unwind = child.unwind_guard();
     let stdout = child.take_stdout();
     let stderr = child.take_stderr();
     let process = Rc::new(CommandChild::supervise(

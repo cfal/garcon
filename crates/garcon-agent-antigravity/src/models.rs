@@ -58,11 +58,13 @@ pub async fn run_antigravity_models(
         )
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .kill_on_drop(true);
-    let process = AcpCommand::spawn(&mut command, shutdown, |error| {
+        .stderr(Stdio::piped());
+    #[cfg(unix)]
+    command.kill_on_drop(true);
+    let process = AcpCommand::spawn(command, shutdown, |error| {
         classify_launch_error(error.into(), Some(&binary))
-    })?;
+    })
+    .await?;
     let mut stdout = process.take_stdout().expect("stdout pipe");
     let mut stderr = process.take_stderr().expect("stderr pipe");
     let mut out = Vec::new();
