@@ -10,7 +10,7 @@ use garcon_interface::domain_error::DomainError;
 use garcon_remote_client::executor_manager::{ExecutorManager, ExecutorSnapshotWire};
 use garcon_stores::executors::{
     config_store::{ExecutorConfigStore, RemoteExecutorConnection},
-    public_url::request_public_url,
+    public_url::{parse_public_url, request_public_url},
 };
 use http::{HeaderValue, Method, StatusCode, header::CACHE_CONTROL};
 use serde::{Serialize, de::DeserializeOwned};
@@ -20,10 +20,9 @@ use url::Url;
 use crate::{
     compose_routes::RouteMap,
     http_route_types::{HttpRouteContext, Route, RouteMetadata, RouteResult, ServerPrincipal},
-    json_route::{deserialize_request, json_response, read_json_body},
-    listener::HttpRequest,
+    json_route::{deserialize_request, json_response},
     route_error::RouteError,
-    route_request::public_host,
+    route_request::RouteRequest,
 };
 
 pub fn create_executor_management_routes(
@@ -34,9 +33,9 @@ pub fn create_executor_management_routes(
     let routes = ExecutorManagementRoutes::new(manager.clone(), public_url, base_path);
     let route = |operation| {
         let routes = routes.clone();
-        let route = Route::new(RouteMetadata::default(), move |request, url, context| {
+        let route = Route::shared(RouteMetadata::default(), move |request, context| {
             let routes = routes.clone();
-            async move { routes.handle_http(operation, request, &url, context).await }
+            async move { routes.handle_request(operation, request, context).await }
         });
         if matches!(operation, ExecutorManagementOperation::List) {
             route
@@ -96,44 +95,48 @@ impl ExecutorManagementRoutes {
         })
     }
 
-    async fn handle_http(
+    async fn handle_request(
         &self,
         operation: ExecutorManagementOperation,
-        request: HttpRequest,
-        url: &Url,
+        mut request: RouteRequest,
         context: HttpRouteContext,
     ) -> RouteResult {
-        let host = public_host(&request);
         let body = match operation {
             ExecutorManagementOperation::Create | ExecutorManagementOperation::Update => {
-                read_json_body(request).await?
+                request.read_json_body().await?
             }
             _ => Value::Null,
         };
-        self.handle(operation, body, url, host.as_deref(), context)
-            .await
+        self.handle(
+            operation,
+            body,
+            request.path(),
+            request.public_origin(),
+            context,
+        )
+        .await
     }
 
     pub async fn handle(
         &self,
         operation: ExecutorManagementOperation,
         body: Value,
-        url: &Url,
-        host: Option<&str>,
+        path: &str,
+        origin: Option<(&Url, Option<String>)>,
         context: HttpRouteContext,
     ) -> RouteResult {
-        no_store(self.execute(operation, body, url, host, context).await)
+        no_store(self.execute(operation, body, path, origin, context).await)
     }
 
     async fn execute(
         &self,
         operation: ExecutorManagementOperation,
         body: Value,
-        url: &Url,
-        host: Option<&str>,
+        path: &str,
+        origin: Option<(&Url, Option<String>)>,
         context: HttpRouteContext,
     ) -> RouteResult {
-        let id = executor_id(url);
+        let id = executor_id(path);
         let principal = context.principal.as_ref();
         let own_executor = matches!(principal, Some(ServerPrincipal::Executor { executor_id, .. }) if executor_id == id);
         match operation {
@@ -148,8 +151,7 @@ impl ExecutorManagementRoutes {
                 ) {
                     Some(
                         resolve_public_base(
-                            url,
-                            host,
+                            origin,
                             principal,
                             self.public_url.as_deref(),
                             &self.base_path,
@@ -232,8 +234,8 @@ fn executor_request<T: DeserializeOwned>(body: &Value) -> Result<T, Box<dyn Erro
     })
 }
 
-fn executor_id(url: &Url) -> &str {
-    url.path().split('/').nth(4).unwrap_or_default()
+fn executor_id(path: &str) -> &str {
+    path.split('/').nth(4).unwrap_or_default()
 }
 
 fn no_store(result: RouteResult) -> RouteResult {
@@ -255,14 +257,13 @@ pub fn create_executor_connection_routes(
     let config = config.clone();
     let public_url = Rc::new(public_url);
     let base_path = Rc::new(base_path);
-    let connection = Route::new(RouteMetadata::default(), move |request, url, context| {
+    let connection = Route::shared(RouteMetadata::default(), move |request, context| {
         let (config, public_url, base_path) =
             (config.clone(), public_url.clone(), base_path.clone());
         async move {
             let result = export_connection(
                 &config,
                 &request,
-                &url,
                 &context,
                 public_url.as_deref(),
                 &base_path,
@@ -278,13 +279,12 @@ pub fn create_executor_connection_routes(
 
 fn export_connection(
     config: &ExecutorConfigStore,
-    request: &HttpRequest,
-    url: &Url,
+    request: &RouteRequest,
     context: &HttpRouteContext,
     public_url: Option<&str>,
     base_path: &str,
 ) -> RouteResult {
-    let id = executor_id(url);
+    let id = executor_id(request.path());
     let stored = config.require(id)?;
     let public_base = if matches!(
         stored.connection,
@@ -292,10 +292,8 @@ fn export_connection(
             advertised_url: None
         }
     ) {
-        let host = public_host(request);
         Some(resolve_public_base(
-            url,
-            host.as_deref(),
+            request.public_origin(),
             context.principal.as_ref(),
             public_url,
             base_path,
@@ -310,16 +308,20 @@ fn export_connection(
 }
 
 fn resolve_public_base(
-    url: &Url,
-    host: Option<&str>,
+    origin: Option<(&Url, Option<String>)>,
     principal: Option<&ServerPrincipal>,
     public_url: Option<&str>,
     base_path: &str,
 ) -> Result<Url, Box<dyn Error>> {
-    if public_url.is_none() && matches!(principal, Some(ServerPrincipal::Executor { .. })) {
-        return Err(DomainError::new_validation("Executor CLI requests have no public Host; configure GARCON_PUBLIC_URL / --public-url on the controller or set an explicit executor advertised URL").into());
+    if let Some(configured) = public_url {
+        return Ok(parse_public_url(configured)?);
     }
-    Ok(request_public_url(url, host, public_url, base_path)?)
+    match origin {
+        Some((url, host)) if !matches!(principal, Some(ServerPrincipal::Executor { .. })) => {
+            Ok(request_public_url(url, host.as_deref(), None, base_path)?)
+        }
+        _ => Err(DomainError::new_validation("Executor CLI requests have no public Host; configure GARCON_PUBLIC_URL / --public-url on the controller or set an explicit executor advertised URL").into()),
+    }
 }
 
 #[cfg(test)]
