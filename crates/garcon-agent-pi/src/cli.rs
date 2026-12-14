@@ -16,8 +16,8 @@ use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt, AsyncRead, BufReader};
 
 use crate::config::PiConfig;
-use crate::pi_process_lifecycle::exit_code;
-use crate::pi_rpc_protocol::PiThinkingLevel;
+use crate::process_lifecycle::exit_code;
+use crate::rpc_protocol::PiThinkingLevel;
 
 pub(crate) const PI_READ_ONLY_TOOLS: [&str; 4] = ["read", "grep", "find", "ls"];
 

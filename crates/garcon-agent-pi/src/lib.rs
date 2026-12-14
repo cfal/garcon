@@ -1,19 +1,19 @@
+pub mod auth;
+pub mod cli;
 pub mod config;
 mod execution;
 pub mod history_loader;
 pub mod lazy_runtime;
 pub mod message_converter;
+pub mod models;
 mod native_activity;
-pub mod pi_auth;
-pub mod pi_cli;
-pub mod pi_models;
-mod pi_process_lifecycle;
-pub mod pi_rpc_client;
-pub mod pi_rpc_protocol;
-pub mod pi_rpc_runtime;
-mod pi_rpc_session_state;
-pub mod pi_session_paths;
+mod process_lifecycle;
+pub mod rpc_client;
+pub mod rpc_protocol;
+pub mod rpc_runtime;
+mod rpc_session_state;
 pub mod runtime_types;
+pub mod session_paths;
 mod session_projection;
 pub mod tool_use_converter;
 
@@ -68,16 +68,16 @@ use serde_json::json;
 use tokio_util::sync::CancellationToken;
 
 use crate::{
+    auth::get_pi_auth_status,
+    cli::run_single_query,
     config::{PiConfig, create_pi_config},
     execution::PiExecution,
     history_loader::load_pi_chat_messages,
     lazy_runtime::{LazyPiRuntime, PiRuntime},
+    models::PiModelCatalogService,
     native_activity::create_pi_native_activity_probe,
-    pi_auth::get_pi_auth_status,
-    pi_cli::run_single_query,
-    pi_models::PiModelCatalogService,
-    pi_rpc_runtime::PiRpcRuntime,
-    pi_session_paths::find_pi_session_file_by_session_id,
+    rpc_runtime::PiRpcRuntime,
+    session_paths::find_pi_session_file_by_session_id,
 };
 
 const ID: &str = "pi";

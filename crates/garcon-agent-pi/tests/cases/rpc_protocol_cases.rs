@@ -1,6 +1,6 @@
 use garcon_agent_pi::{
-    pi_rpc_client::PiRpcResponse,
-    pi_rpc_protocol::{
+    rpc_client::PiRpcResponse,
+    rpc_protocol::{
         PiInputCommand, pi_compaction_message, pi_input_disposition, prepare_pi_rpc_prompt,
         resolve_pi_thinking_level,
     },

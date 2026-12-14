@@ -3,11 +3,11 @@
 use std::rc::Rc;
 
 use garcon_agent_pi::{
-    config::create_pi_config,
-    pi_cli::{
+    cli::{
         PI_PLAN_PREFIX, build_pi_cli_env, build_pi_prompt, require_explicit_pi_model,
         run_single_query,
     },
+    config::create_pi_config,
 };
 use garcon_contract::chat_modes::PermissionMode;
 use serde_json::json;
