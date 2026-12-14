@@ -9,7 +9,7 @@ use garcon_contract::{
     ticket_commands::{
         HttpTicketMutationRequest, TicketMutationPayload, parse_ticket_mutation_payload,
     },
-    ticket_query::ticket_query_params,
+    ticket_query::ticket_query_pairs,
     ticket_validation::{TicketUuid, ticket_record, ticket_string},
 };
 use garcon_interface::ticket_error::validate_ticket_input;
@@ -26,13 +26,12 @@ use serde::{
     de::{DeserializeOwned, Error as _},
 };
 use serde_json::Value;
-use url::Url;
 
 use crate::{
     compose_routes::RouteMap,
     http_route_types::{HttpRouteContext, Route, RouteMetadata, RouteResult, ServerPrincipal},
     json_route::deserialize_request,
-    listener::HttpRequest,
+    route_request::RouteRequest,
     ticket_http::{read_ticket_body, require_ticket_principal, ticket_error_response, ticket_json},
 };
 
@@ -69,15 +68,15 @@ pub fn create_ticket_routes(tickets: &Rc<TicketRuntime>) -> RouteMap<Route> {
         ("/api/v1/tickets/mutate", Method::POST, TicketRoute::Mutate),
     ] {
         let tickets = tickets.clone();
-        let route = Route::new(
+        let route = Route::shared(
             RouteMetadata {
                 no_store: true,
                 ..Default::default()
             },
-            move |request, url, context| {
+            move |request, context| {
                 let tickets = tickets.clone();
                 async move {
-                    match handle(&tickets, action, request, &url, &context).await {
+                    match handle(&tickets, action, request, &context).await {
                         Ok(reply) => Ok(reply),
                         Err(error) => ticket_error_response(error),
                     }
@@ -151,19 +150,18 @@ fn ticket_principal(principal: &ServerPrincipal) -> TicketPrincipal<'_> {
     }
 }
 
-fn query(url: &Url) -> Result<Opaque, Box<dyn Error>> {
-    validate_ticket_input(|| ticket_query_params(url.query().unwrap_or("")))
+fn query(request: &RouteRequest) -> Result<Opaque, Box<dyn Error>> {
+    validate_ticket_input(|| ticket_query_pairs(request.query_pairs()))
 }
 
 async fn handle(
     tickets: &TicketRuntime,
     action: TicketRoute,
-    mut request: HttpRequest,
-    url: &Url,
+    mut request: RouteRequest,
     context: &HttpRouteContext,
 ) -> RouteResult {
     let principal = require_ticket_principal(context)?;
-    let signal = request.body().cancellation().clone();
+    let signal = request.cancellation().clone();
     if signal.is_cancelled() {
         return Err(abort_error());
     }
@@ -176,7 +174,7 @@ async fn handle(
     };
     match action {
         TicketRoute::Bootstrap => {
-            let query = query(url)?;
+            let query = query(&request)?;
             validate_ticket_input(|| ticket_record(&query, &[]))?;
             ticket_json(
                 &reader()
@@ -186,13 +184,17 @@ async fn handle(
                 ok,
             )
         }
-        TicketRoute::List => ticket_json(&reader().await?.list(query(url)?.as_value()).await?, ok),
-        TicketRoute::Counts => {
-            ticket_json(&reader().await?.counts(query(url)?.as_value()).await?, ok)
-        }
+        TicketRoute::List => ticket_json(
+            &reader().await?.list(query(&request)?.as_value()).await?,
+            ok,
+        ),
+        TicketRoute::Counts => ticket_json(
+            &reader().await?.counts(query(&request)?.as_value()).await?,
+            ok,
+        ),
         TicketRoute::Detail => {
             let reader = reader().await?;
-            let query = query(url)?;
+            let query = query(&request)?;
             ticket_json(
                 &reader
                     .read(
@@ -205,7 +207,7 @@ async fn handle(
         }
         TicketRoute::Comments => {
             let reader = reader().await?;
-            let query = query(url)?;
+            let query = query(&request)?;
             ticket_json(
                 &reader
                     .comments(
@@ -216,11 +218,12 @@ async fn handle(
                 ok,
             )
         }
-        TicketRoute::History => {
-            ticket_json(&reader().await?.history(query(url)?.as_value()).await?, ok)
-        }
+        TicketRoute::History => ticket_json(
+            &reader().await?.history(query(&request)?.as_value()).await?,
+            ok,
+        ),
         TicketRoute::Facets => {
-            let query = query(url)?;
+            let query = query(&request)?;
             let raw = validate_ticket_input(|| ticket_record(&query, &["field", "prefix"]))?;
             let facet = match raw.get("field").and_then(Value::as_str) {
                 Some("project") => Facet::Project,
