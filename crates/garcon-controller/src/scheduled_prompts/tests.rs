@@ -178,7 +178,7 @@ async fn fixture() -> Fixture {
             ApiProviderAssignmentStore::open(path).await.unwrap(),
             Rc::new(|id| id == "local"),
         ),
-        Rc::new(|_, _| vec![]),
+        Rc::new(|_, _| Ok(vec![])),
     ));
     let scheduled = Rc::new(ScheduledPrompts::initialize(ScheduledPromptDeps {
         workspace: workspace.path(),

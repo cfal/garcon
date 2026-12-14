@@ -204,7 +204,7 @@ async fn post_raw_with_reply(
                 submitted["modelEndpointId"] = json!(provider.entry.endpoints[0].id);
                 submitted["modelProtocol"] = json!(protocol);
                 stores = Some((profiles, assignments));
-                Some(ApiProviderEndpointResolver::new(access, Rc::new(move |_, _| vec![protocol])))
+                Some(ApiProviderEndpointResolver::new(access, Rc::new(move |_, _| Ok(vec![protocol]))))
             } else {
                 None
             };

@@ -52,14 +52,14 @@ async fn fixture() -> Fixture {
         access.clone(),
         Rc::new(|agent, executor| {
             if executor == REMOTE || matches!(agent, "claude" | "direct-anthropic-compatible") {
-                vec![ApiProtocol::AnthropicMessages]
+                Ok(vec![ApiProtocol::AnthropicMessages])
             } else if matches!(
                 agent,
                 "codex" | "direct-openai-compatible" | "direct-openai-responses-compatible"
             ) {
-                vec![ApiProtocol::OpenAiCompatible]
+                Ok(vec![ApiProtocol::OpenAiCompatible])
             } else {
-                Vec::new()
+                Ok(Vec::new())
             }
         }),
     );
@@ -272,6 +272,72 @@ async fn blank_keys_stay_reference_only_and_protocol_errors_keep_their_class() {
         assert_eq!(typed.code, ModelSelectionErrorCode::EndpointNotExposed);
         assert_eq!(typed.diagnostic_metadata().name, "ModelSelectionError");
     }
+}
+
+#[tokio::test]
+async fn an_unknown_executor_catalog_answers_its_own_error_and_a_known_one_still_refuses() {
+    let Fixture { access, .. } = fixture().await;
+    let resolver = ApiProviderEndpointResolver::new(
+        access,
+        Rc::new(|_, executor| {
+            if executor == REMOTE {
+                Err(DomainError::new(
+                    ErrorCode::EXECUTOR_UNAVAILABLE,
+                    "Executor is unavailable",
+                    503,
+                    true,
+                ))
+            } else {
+                Ok(Vec::new())
+            }
+        }),
+    );
+    let remote = || selection_input("codex", Some(REMOTE), "acme-code", "acme", "acme_openai");
+    for result in [
+        resolver.resolve_selection(remote()).map(drop),
+        resolver.model_supports_images(remote()).map(drop),
+        resolver.get_model_options("codex", Some(REMOTE)).map(drop),
+    ] {
+        let error: Box<dyn std::error::Error> = result.unwrap_err().into();
+        assert!(!error.is::<ModelSelectionError>());
+        let unavailable = as_domain_error(error.as_ref()).unwrap();
+        assert_eq!(
+            (
+                unavailable.code,
+                unavailable.message.as_str(),
+                unavailable.status,
+                unavailable.retryable
+            ),
+            (
+                ErrorCode::EXECUTOR_UNAVAILABLE,
+                "Executor is unavailable",
+                503,
+                true
+            )
+        );
+    }
+    let error: Box<dyn std::error::Error> = resolver
+        .resolve_selection(selection_input(
+            "codex",
+            None,
+            "acme-code",
+            "acme",
+            "acme_openai",
+        ))
+        .unwrap_err()
+        .into();
+    let refused = error.downcast_ref::<ModelSelectionError>().unwrap();
+    assert_eq!(refused.code, ModelSelectionErrorCode::EndpointNotExposed);
+    assert_eq!(
+        refused.message,
+        "openai-compatible endpoint cannot be used with codex."
+    );
+    assert!(
+        resolver
+            .get_model_options("codex", None)
+            .unwrap()
+            .is_empty()
+    );
 }
 
 #[tokio::test]

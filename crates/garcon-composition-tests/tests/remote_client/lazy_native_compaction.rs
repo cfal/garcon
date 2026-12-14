@@ -320,7 +320,7 @@ async fn check_sources(
             adoption,
             endpoints: Rc::new(ApiProviderEndpointResolver::new(
                 access,
-                Rc::new(|_, _| vec![]),
+                Rc::new(|_, _| Ok(vec![])),
             )),
             context: Rc::new(NoCarryover),
             max_sessions: 50.0,

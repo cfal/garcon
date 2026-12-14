@@ -18,7 +18,8 @@ use super::Result;
 use super::access::ApiProviderAccess;
 use super::store::{StoredApiProvider, StoredApiProviderEndpoint};
 
-pub(crate) type SupportedEndpointProtocols = Rc<dyn Fn(&str, &str) -> Vec<ApiProtocol>>;
+pub(crate) type SupportedEndpointProtocols =
+    Rc<dyn Fn(&str, &str) -> std::result::Result<Vec<ApiProtocol>, DomainError>>;
 
 #[derive(Debug, Clone, Copy)]
 pub struct ModelSelectionInput<'a> {
@@ -150,10 +151,11 @@ impl ApiProviderEndpointResolver {
             }
             Err(error) => return Err(error),
         };
+        let protocols = (self.supported_protocols)(agent, &executor)?;
         let mut options = Vec::new();
         for profile in &providers {
             for endpoint in &profile.endpoints {
-                if !self.endpoint_supports_agent(agent, endpoint, &executor) {
+                if !protocols.contains(&endpoint.protocol) {
                     continue;
                 }
                 for model in &endpoint.models {
@@ -362,7 +364,7 @@ impl ApiProviderEndpointResolver {
         endpoint: &StoredApiProviderEndpoint,
         executor: &str,
     ) -> Result<()> {
-        if !self.endpoint_supports_agent(agent, endpoint, executor) {
+        if !(self.supported_protocols)(agent, executor)?.contains(&endpoint.protocol) {
             return Err(ModelSelectionError::new(
                 format!(
                     "{} endpoint cannot be used with {agent}.",
@@ -373,15 +375,6 @@ impl ApiProviderEndpointResolver {
             .into());
         }
         Ok(())
-    }
-
-    fn endpoint_supports_agent(
-        &self,
-        agent: &str,
-        endpoint: &StoredApiProviderEndpoint,
-        executor: &str,
-    ) -> bool {
-        (self.supported_protocols)(agent, executor).contains(&endpoint.protocol)
     }
 }
 

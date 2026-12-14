@@ -80,7 +80,7 @@ async fn workspace_host(
             ApiProviderAssignmentStore::open(path).await.unwrap(),
             Rc::new(|id| id == "local"),
         ),
-        Rc::new(|_, _| vec![]),
+        Rc::new(|_, _| Ok(vec![])),
     ));
     let host = WorkspaceReviewHost {
         directory: Rc::new(AgentDirectory::new(Rc::new(Directory {

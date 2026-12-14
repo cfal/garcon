@@ -504,9 +504,9 @@ async fn missing_historical_model_classification_cannot_authorize_switching_a_lo
         f.service.update(f.profile.id.clone(), json!({
             "endpoint":{"models":[{"value":"base","label":"Synthetic","isLocal":true}]},
         })).await.unwrap();
-        let resolver = ApiProviderEndpointResolver::new(f.access.clone(), Rc::new(|_,_| vec![
+        let resolver = ApiProviderEndpointResolver::new(f.access.clone(), Rc::new(|_,_| Ok(vec![
             garcon_contract::api_providers::ApiProtocol::OpenAiCompatible,
-        ]));
+        ])));
         let selection = PreviousModelSelectionInput {
             model:"base",api_provider_id:Some(&f.profile.id),model_endpoint_id:Some(&f.reference.endpoint_id),
         };
@@ -525,7 +525,7 @@ async fn catalog_listing_does_not_suppress_executor_errors() {
         .run_until(async {
             let f = Fixture::new().await;
             let resolver =
-                ApiProviderEndpointResolver::new(f.access.clone(), Rc::new(|_, _| vec![]));
+                ApiProviderEndpointResolver::new(f.access.clone(), Rc::new(|_, _| Ok(vec![])));
             let id = "44444444-4444-4444-8444-444444444444";
             let error: Box<dyn std::error::Error> = resolver
                 .get_model_options("codex", Some(id))

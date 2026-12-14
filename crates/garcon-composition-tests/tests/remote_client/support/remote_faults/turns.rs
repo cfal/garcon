@@ -172,7 +172,7 @@ impl Turns {
                     .unwrap(),
                 Rc::new(|_| true),
             ),
-            Rc::new(|_, _| vec![]),
+            Rc::new(|_, _| Ok(vec![])),
         ));
         let runner = RegisteredTurnRunner::new(RegisteredTurnRunnerOptions {
             chats,

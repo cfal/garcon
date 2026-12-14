@@ -795,6 +795,13 @@ async fn managed_local_projects_the_local_wire_shape_and_serves_provider_reads()
                 controller.local().availability,
                 ExecutorSnapshotAvailability::Offline
             );
+            assert_eq!(
+                manager
+                    .known_endpoint_protocols("fixture", LOCAL_EXECUTOR_ID)
+                    .unwrap_err()
+                    .code,
+                ErrorCode::EXECUTOR_UNAVAILABLE
+            );
 
             manager.local_worker_exited("Local executor exited with status 101");
             assert_eq!(controller.changes.get(), 1);
@@ -816,6 +823,18 @@ async fn managed_local_projects_the_local_wire_shape_and_serves_provider_reads()
             assert!(pinned.is_current(manager, LOCAL_EXECUTOR_ID));
             assert_eq!(manager.local_project_base_path(), Some(PROJECT));
             assert_eq!(manager.known_agent_support("fixture", None), Some(true));
+            assert_eq!(
+                manager
+                    .known_endpoint_protocols("fixture", LOCAL_EXECUTOR_ID)
+                    .unwrap(),
+                [ApiProtocol::OpenAiCompatible]
+            );
+            assert!(
+                manager
+                    .known_endpoint_protocols("unlisted-agent", LOCAL_EXECUTOR_ID)
+                    .unwrap()
+                    .is_empty()
+            );
             assert!(manager.inbound_link(LOCAL_EXECUTOR_ID).is_none());
             assert_eq!(
                 controller.resolve_mentions().await.unwrap(),

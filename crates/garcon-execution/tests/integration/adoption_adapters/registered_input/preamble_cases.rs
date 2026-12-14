@@ -636,7 +636,7 @@ async fn individual_and_catalog_auth_share_the_no_auth_status_and_preserve_readi
                     ApiProviderAssignmentStore::open(path).await.unwrap(),
                     Rc::new(|id| id == "local"),
                 ),
-                Rc::new(|_, _| vec![]),
+                Rc::new(|_, _| Ok(vec![])),
             ));
             let directory = Rc::new(AgentDirectory::new(Rc::new(AuthDirectory(
                 fixture_integration(None, None),

@@ -437,6 +437,7 @@ pub(in crate::server::tests) struct Provider {
     pub(super) command_model: Cell<Option<&'static str>>,
     pub(super) endpoint_fixture: Cell<bool>,
     pub(super) persistent_effort: Cell<bool>,
+    pub(super) unreported_local: Cell<bool>,
     pub(super) validated_endpoints: RefCell<Vec<(AgentEndpointSelection, Option<f64>)>>,
     agent_id: OnceCell<String>,
     pub(super) project_delay: Rc<Cell<std::time::Duration>>,

@@ -302,7 +302,7 @@ async fn service(root: &Path) -> (Rc<AgentHandoffService>, Rc<Runtime>) {
         .unwrap();
     let endpoints = Rc::new(ApiProviderEndpointResolver::new(
         ApiProviderAccess::new(api_providers, assignments, Rc::new(|_| true)),
-        Rc::new(|_, _| Vec::new()),
+        Rc::new(|_, _| Ok(Vec::new())),
     ));
     let integrations = Rc::new(AgentDirectory::new(Rc::new(Offline)));
     let catalog = Rc::new(AgentCatalogService::new(

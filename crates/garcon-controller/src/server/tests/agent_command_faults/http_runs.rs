@@ -227,6 +227,56 @@ async fn persistent_resume_keeps_endpoint_resolution_errors_typed() {
 }
 
 #[tokio::test]
+async fn persistent_run_on_an_unreported_executor_answers_executor_unavailable() {
+    use garcon_chats::store::ChatRegistryPatch;
+    use garcon_contract::chat_modes::ThinkingMode;
+    use garcon_execution::command_ledger::command_ledger_key;
+
+    LocalSet::new()
+        .run_until(async {
+            let provider = http_settings::persistent_provider();
+            provider.unreported_local.set(true);
+            let f = Fixture::open_using(true, provider).await;
+            f.controller
+                .chats()
+                .registry()
+                .update_chat(
+                    CHAT,
+                    ChatRegistryPatch {
+                        thinking_mode: Some(ThinkingMode::Persistent),
+                        ..Default::default()
+                    },
+                )
+                .unwrap();
+            let mut input = f.direct_input(REQUEST, MESSAGE);
+            input["model"] = json!(http_settings::ASTRA);
+            input["apiProviderId"] = json!(http_settings::PROFILE);
+            input["modelEndpointId"] = json!(http_settings::ENDPOINT);
+            let before = f.rows(CHAT).unwrap();
+            let (status, _, body) =
+                request_response(&f.controller, "POST", "run", &input.to_string()).await;
+            assert_eq!(
+                (status, body.as_str()),
+                (
+                    503,
+                    r#"{"success":false,"error":"Executor is unavailable","errorCode":"EXECUTOR_UNAVAILABLE","retryable":true}"#
+                )
+            );
+            let ledger = &f.controller.chats().execution.runtime.command_ledger;
+            assert!(
+                ledger
+                    .get_record(&command_ledger_key("agent-run", CHAT, REQUEST))
+                    .await
+                    .is_none()
+            );
+            assert_eq!(f.rows(CHAT).unwrap(), before);
+            assert!(f.provider.resumed.borrow().is_empty());
+            f.close().await;
+        })
+        .await;
+}
+
+#[tokio::test]
 async fn terminal_run_replay_does_not_revalidate_changed_persistent_selection() {
     use garcon_chats::store::ChatRegistryPatch;
     use garcon_contract::chat_modes::ThinkingMode;

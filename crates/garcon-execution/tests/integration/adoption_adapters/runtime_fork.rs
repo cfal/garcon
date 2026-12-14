@@ -261,7 +261,7 @@ async fn trace(mode: &str) -> ExecutionOperationResult<Value> {
             ApiProviderAssignmentStore::open(path).await?,
             Rc::new(move |id| id == executor),
         ),
-        Rc::new(|_, _| vec![]),
+        Rc::new(|_, _| Ok(vec![])),
     ));
     let service = ScopedForkSessions {
         directory,

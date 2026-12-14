@@ -422,7 +422,7 @@ impl Fixture {
                 ApiProviderAssignmentStore::open(path).await.unwrap(),
                 Rc::new(|_| true),
             ),
-            Rc::new(|_, _| vec![ApiProtocol::OpenAiCompatible]),
+            Rc::new(|_, _| Ok(vec![ApiProtocol::OpenAiCompatible])),
         ));
         let integrations = Rc::new(AgentDirectory::new(target.clone()));
         let catalog = Rc::new(AgentCatalogService::new(

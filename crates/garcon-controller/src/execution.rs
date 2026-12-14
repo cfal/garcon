@@ -205,13 +205,8 @@ impl ExecutionFoundation {
         let endpoints = Rc::new(ApiProviderEndpointResolver::new(
             options.provider_access,
             Rc::new({
-                let directory = directory.clone();
-                move |agent_id, executor_id| {
-                    directory
-                        .get(agent_id, Some(executor_id))
-                        .map(|agent| agent.descriptor.supported_endpoint_protocols.clone())
-                        .unwrap_or_default()
-                }
+                let manager = manager.clone();
+                move |agent_id, executor_id| manager.known_endpoint_protocols(agent_id, executor_id)
             }),
         ));
         let catalog = Rc::new(AgentCatalogService::new(

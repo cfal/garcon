@@ -91,7 +91,7 @@ mod tests {
         let assignments = ApiProviderAssignmentStore::open(directory).await.unwrap();
         let resolver = ApiProviderEndpointResolver::new(
             ApiProviderAccess::new(store, assignments, Rc::new(|id| id == "local")),
-            Rc::new(|_, _| vec![ApiProtocol::OpenAiCompatible]),
+            Rc::new(|_, _| Ok(vec![ApiProtocol::OpenAiCompatible])),
         );
         (root, resolver)
     }
