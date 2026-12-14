@@ -19,7 +19,6 @@ on:
       - crates/**
       - scripts/build-web.js
       - scripts/runtime-shell.ts
-      - scripts/rust-packaging.js
       - scripts/web-build-cache.js
       - scripts/smoke-docker.js
       - scripts/*release*.js
@@ -41,7 +40,7 @@ env:
 jobs:
   source:
     name: Resolve Publication Source
-    if: github.event_name == 'push' || github.event_name == 'release'
+    if: github.event_name == 'push' || (github.event_name == 'release' && startsWith(github.event.release.tag_name, 'v'))
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     outputs:

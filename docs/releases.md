@@ -8,9 +8,12 @@ native prerelease package versions have not been qualified.
 ```mermaid
 flowchart LR
   Tag[Version tag] --> Version[Version gate]
-  Version --> Server[Server and CLI checks/build]
+  Version --> Web[Build web app once]
+  Web --> Glibc[Static glibc binaries]
+  Web --> Musl[Static musl binaries]
   Version --> Native[Native platform gates/builds]
-  Server --> Assets[Verify and package same-run artifacts]
+  Glibc --> Assets[Verify and package same-run artifacts]
+  Musl --> Assets
   Native --> Assets
   Assets --> Draft[Checksums, attestations, draft]
   Draft --> Human[Human publication]
@@ -54,17 +57,26 @@ flowchart LR
 ## Inventory And Verification
 
 The Cargo workspace and packaging commands use the repository root.
-Packaging stages artifacts under `dist/`.
+Packaging stages artifacts under `dist/`. Build Executable shares one web build
+across two parallel Cargo jobs. Each job builds all three binaries once, checks
+their ELF headers, stages the standalone executor from the same build and
+smoke-tests the bundle. On branch pushes and pull requests, the distribution
+suite downloads the glibc bundle and musl executor from that run. It compiles
+only the IPC test probe. The separate Rust Parity workflow keeps its workspace
+tests and release-profile builds.
 
-The draft contains exactly 11 assets:
+The draft contains 13 assets. Both Linux x86-64 downloads are built for
+`glibc` and `musl`. Prefer glibc on glibc hosts. Use musl on Alpine. Both
+variants link statically. Hosts configured with external glibc NSS modules
+may still need matching shared libraries for hostname and account lookups.
 
-- `garcon-v<version>-linux-x64.tar.gz`: the native Linux x64 server bundle,
+- `garcon-v<version>-linux-x86_64-<libc>.tar.gz`: the native Linux x64 server bundle,
   with `bin/garcon-controller`, `bin/garcon-executor`, `bin/garcon-cli`,
   `bin/garcon-cli-only/garcon-cli`, the
   web app in `web/build/`, a `SHA256SUMS` covering every bundle file, and
   LICENSE. Run `bin/garcon-controller` from the extracted folder; it runs the
   bundled `garcon-executor` as its Local executor and needs no Bun or Node. The bundle is smoke-tested with Bun absent from PATH.
-- `garcon-executor-v<version>-linux-x86_64-musl.tar.gz`: the statically linked
+- `garcon-executor-v<version>-linux-x86_64-<libc>.tar.gz`: the statically linked
   Linux x64 executor with its `.sha256` and LICENSE.
 - There is no Windows or macOS server download; Windows downloads return with
   the native Windows build.
@@ -77,10 +89,10 @@ The draft contains exactly 11 assets:
   tracked lockfiles, scripts, and license, not from a dirty working directory.
 - `release-manifest.json`, recording source repository, commit, version, tag,
   payload sizes/hashes, and preview target identities.
-- `SHA256SUMS`, covering the other 10 assets after final packaging.
+- `SHA256SUMS`, covering the other 12 assets after final packaging.
 
-All 11 final files receive GitHub build provenance attestations. Attestations
-are stored by GitHub, not added as a twelfth asset. Download all assets into
+All 13 final files receive GitHub build provenance attestations. Attestations
+are stored by GitHub, not added as a fourteenth asset. Download all assets into
 an empty directory and verify:
 
 ```bash
@@ -129,21 +141,22 @@ are likewise immutable only by workflow policy; use digest-pinned deployments.
 ## Rolling Canary
 
 The [Canary prerelease](https://github.com/cfal/garcon/releases/tag/canary)
-publishes two role archives built from main at most once a day. It is
-unsigned and unstable, and is never GitHub's latest release. All canary
-binaries are statically linked for Linux x86-64 with musl and use mimalloc.
-Their performance can differ from glibc builds. Each archive includes
+publishes the full bundle and the remote executor for each Linux x86-64
+libc, normally once a day. It is unsigned and unstable, and is never GitHub's
+latest release. Use `glibc` by default or `musl` on Alpine. The musl builds
+use mimalloc. Each archive includes
 `LICENSE`, `canary-manifest.json`, `bin/garcon-cli`, and
 `bin/garcon-cli-only/garcon-cli`.
 
-- `garcon-controller-linux_x86_64-<hash8>-musl.tar.gz`: `bin/garcon-controller`,
+- `garcon-linux_x86_64-<hash8>-<libc>.tar.gz`: `bin/garcon-controller`,
   `bin/garcon-executor` for its managed Local executor, and `web/build/`. Start
   it with `--without-local-executor` to run agents only on remote executors.
-- `garcon-executor-linux_x86_64-<hash8>-musl.tar.gz`: `bin/garcon-executor` and
+- `garcon-executor-linux_x86_64-<hash8>-<libc>.tar.gz`: `bin/garcon-executor` and
   its checksum sidecar. Use it on a remote executor host. The included CLI can
   access the controller through the worker's local gateway when enabled.
 
-In a same-source loopback benchmark with four concurrent clients, the musl
+In a previous same-source loopback benchmark against dynamically linked glibc,
+with four concurrent clients, the musl
 server with mimalloc served the 1,000-chat list at 192 requests/s (27.94 ms p99)
 versus 336 (16.93 ms) on glibc. The newest 100 transcript rows ran at 1,818
 requests/s (3.57 ms p99) versus 2,066 (2.96 ms). In the modeled single-user run
@@ -154,7 +167,7 @@ per route. These loopback results measure server responses, not browser renders.
 
 The tag stays `canary`, but the archive addresses change with the commit. The
 [stable checksum URL](https://github.com/cfal/garcon/releases/download/canary/SHA256SUMS)
-lists the current three names and their hashes. Download the archive for your
+lists the four current archive names and their hashes. Download the archive for your
 role and verify its hash against `SHA256SUMS` before extracting it. For a stable
 install, use a versioned release.
 

@@ -4,7 +4,8 @@ on:
   workflow_call:
     inputs:
       artifact-version:
-        description: Version of the same-run Linux artifacts on pull requests
+        description: Version of the same-run Linux artifacts
+        required: true
         type: string
 
 jobs:
@@ -31,7 +32,7 @@ jobs:
 
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          key: ${{ github.event_name == 'pull_request' && 'dist-probe' || 'dist-build' }}
+          key: dist-probe
 
       - name: Install dependencies
         run: bun install --frozen-lockfile
@@ -39,29 +40,22 @@ jobs:
       - name: Install pinned scripted CLI fixtures
         run: bun install --cwd integration-tests --frozen-lockfile
 
-      - name: Build the shipped binaries
-        if: github.event_name != 'pull_request'
-        run: cargo build --locked --profile dist --bin garcon-executor --bin garcon-controller --bin garcon-cli
-
       - name: Build the CLI IPC test probe
         run: cargo build --locked --profile dist -p garcon-cli --example ipc-restart-probe
 
       - name: Download the same-run Linux x64 Rust bundle
-        if: github.event_name == 'pull_request'
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
-          name: garcon-v${{ inputs.artifact-version }}-linux-x64
+          name: garcon-v${{ inputs.artifact-version }}-linux-x86_64-glibc
           path: dist-input/bundle
 
       - name: Download the same-run static Linux executor
-        if: github.event_name == 'pull_request'
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           name: garcon-executor-v${{ inputs.artifact-version }}-linux-x86_64-musl
           path: dist-input/static-executor
 
       - name: Verify and stage the downloaded binaries
-        if: github.event_name == 'pull_request'
         run: bun scripts/stage-rust-dist-inputs.js dist-input/bundle dist-input/static-executor
 
       - name: Exercise native CLI discovery over Unix sockets
@@ -178,17 +172,6 @@ jobs:
           grep -Fq '(pass) integration support contracts > runs cleanup after controller and worker termination but before root removal (local)' "$log"
           grep -Fq '(pass) scripted Claude interrupt lifecycle > [TLV5-L07.03-CLAUDE-SCRIPTED-01] fences a held Claude reply at the applicable Reload boundary' "$log"
 
-      - name: Install the x86-64 musl toolchain
-        if: github.event_name != 'pull_request'
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends build-essential musl-tools binutils file
-          rustup target add --toolchain 1.99.1 x86_64-unknown-linux-musl
-
-      - name: Package the static Linux executor
-        if: github.event_name != 'pull_request'
-        run: bun scripts/build-exe.js --static-executor
-
       - name: Verify and smoke-test the static executor with the host controller
         run: |
           set -euo pipefail
@@ -205,13 +188,6 @@ jobs:
             exit 1
           fi
           bun scripts/smoke-rust-processes.js target/dist --static-executor "$binary"
-
-      - name: Upload the static Linux executor
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        with:
-          name: garcon-executor-linux-x86_64-musl
-          path: dist/rust-static-executor/
-          if-no-files-found: error
 
       - name: Replay recordings against the native controller
         id: replay_native

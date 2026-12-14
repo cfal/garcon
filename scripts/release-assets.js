@@ -4,7 +4,7 @@ import { chmod, copyFile, lstat, mkdir, mkdtemp, readFile, readdir, rm, writeFil
 import { basename, dirname, join, relative, resolve, sep } from 'node:path';
 import { inspectArtifact, targets } from '../native/scripts/distribution.js';
 import { readReleaseVersion, releaseTag } from './release-version.js';
-import { rustBundleBinaries, sha256File, staticExecutorName } from './rust-packaging.js';
+import { linuxLibcs, rustBundleBinaries, sha256File, staticExecutorName } from './rust-packaging.js';
 
 const root = resolve(import.meta.dir, '..');
 const nativePlatforms = {
@@ -19,12 +19,13 @@ const nativePlatforms = {
 export function releaseInputs(version) {
   const tag = releaseTag(version);
   return [
-    { artifact: `garcon-${tag}-linux-x64`, archive: `garcon-${tag}-linux-x64.tar.gz`, kind: 'server-bundle' },
-    {
-      artifact: `garcon-executor-${tag}-linux-x86_64-musl`,
-      archive: `garcon-executor-${tag}-linux-x86_64-musl.tar.gz`,
-      kind: 'static-executor',
-    },
+    ...linuxLibcs.flatMap(libc => {
+      const suffix = `${tag}-linux-x86_64-${libc}`;
+      return [
+        { artifact: `garcon-${suffix}`, archive: `garcon-${suffix}.tar.gz`, kind: 'server-bundle', libc },
+        { artifact: `garcon-executor-${suffix}`, archive: `garcon-executor-${suffix}.tar.gz`, kind: 'static-executor', libc },
+      ];
+    }),
     ...Object.entries(nativePlatforms).map(([target, platform]) => ({
       artifact: target === 'android' ? 'garcon-native-android-build-only-debug' : `garcon-native-${target}`,
       archive: `garcon-native-preview-${tag}-${platform}.zip`, kind: 'native-preview', target,
@@ -106,14 +107,15 @@ export async function bundleFiles(directory) {
   return files;
 }
 
-export async function staticExecutorFiles(directory) {
+export async function staticExecutorFiles(directory, libc) {
+  const name = staticExecutorName(libc);
   const files = relativeFiles(directory, await filesUnder(directory));
-  if (!sameNames(files, [staticExecutorName, `${staticExecutorName}.sha256`])) {
+  if (!sameNames(files, [name, `${name}.sha256`])) {
     throw new Error('Invalid static executor artifact');
   }
-  const binary = join(directory, staticExecutorName);
+  const binary = join(directory, name);
   await regularFileInfo(binary);
-  if (await readFile(`${binary}.sha256`, 'utf8') !== `${await sha256File(binary)}  ${staticExecutorName}\n`) {
+  if (await readFile(`${binary}.sha256`, 'utf8') !== `${await sha256File(binary)}  ${name}\n`) {
     throw new Error('Static executor checksum mismatch');
   }
   return files;
@@ -194,12 +196,12 @@ export async function assembleRelease({ input, output, version, sourceCommit, re
         await copyFile(join(directory, 'LICENSE'), join(work, 'LICENSE'));
         command(['zip', '-q', '-X', '-0', archive, ...selected.map(path => basename(path)).sort(), 'LICENSE'], work);
       } else {
-        const files = entry.kind === 'server-bundle' ? await bundleFiles(source) : await staticExecutorFiles(source);
+        const files = entry.kind === 'server-bundle' ? await bundleFiles(source) : await staticExecutorFiles(source, entry.libc);
         for (const file of files) {
           const destination = join(work, file);
           await mkdir(dirname(destination), { recursive: true });
           await copyFile(join(source, file), destination);
-          if (file.startsWith('bin/') || file === staticExecutorName) await chmod(destination, 0o755);
+          if (file.startsWith('bin/') || file === staticExecutorName(entry.libc)) await chmod(destination, 0o755);
         }
         await copyFile(join(directory, 'LICENSE'), join(work, 'LICENSE'));
         command(['tar', '--sort=name', '--owner=0', '--group=0', '--numeric-owner', '-czf', archive, entry.artifact], staging);

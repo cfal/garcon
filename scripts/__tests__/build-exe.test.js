@@ -2,7 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { requireRustBinaries, rustBundleBinaries, shippedRustProfile, stageIsolatedCli, writeBundleChecksums } from '../rust-packaging.js';
+import { requireRustBinaries, rustBundleBinaries, shippedRustProfile, stageIsolatedCli } from '../rust-packaging.js';
 
 for (const name of ['garcon-cli', 'garcon-cli.exe']) {
   test(`source builds stage and refresh only ${name}`, async () => {
@@ -27,9 +27,6 @@ for (const name of ['garcon-cli', 'garcon-cli.exe']) {
 const repoRoot = path.resolve(import.meta.dir, '../..');
 const readWorkflow = async (name) => Bun.YAML.parse(await Bun.file(path.join(repoRoot, `.github/workflows/${name}.yml`)).text());
 
-const pullRequest = "github.event_name == 'pull_request'";
-const notPullRequest = "github.event_name != 'pull_request'";
-
 function expectDistSteps(steps) {
   const run = (name, command, options) => ({ name, run: command, ...options });
   const action = (name, id, inputs, options) => ({
@@ -45,19 +42,15 @@ function expectDistSteps(steps) {
     action('Check out repository', 'actions/checkout', { 'persist-credentials': false }),
     action('Set up Bun', 'oven-sh/setup-bun', { 'bun-version': '1.4.3' }),
     action('Set up Rust', 'dtolnay/rust-toolchain', { toolchain: '1.99.1' }),
-    action(undefined, 'Swatinem/rust-cache', { key: `\${{ ${pullRequest} && 'dist-probe' || 'dist-build' }}` }),
+    action(undefined, 'Swatinem/rust-cache', { key: 'dist-probe' }),
     run('Install dependencies', 'bun install --frozen-lockfile'),
     run('Install pinned scripted CLI fixtures', 'bun install --cwd integration-tests --frozen-lockfile'),
-    run('Build the shipped binaries',
-      `cargo build --locked --profile ${shippedRustProfile} --bin garcon-executor --bin garcon-controller --bin garcon-cli`,
-      { if: notPullRequest }),
     run('Build the CLI IPC test probe', `cargo build --locked --profile ${shippedRustProfile} -p garcon-cli --example ipc-restart-probe`),
     action('Download the same-run Linux x64 Rust bundle', 'actions/download-artifact',
-      { name: 'garcon-v${{ inputs.artifact-version }}-linux-x64', path: 'dist-input/bundle' }, { if: pullRequest }),
+      { name: 'garcon-v${{ inputs.artifact-version }}-linux-x86_64-glibc', path: 'dist-input/bundle' }),
     action('Download the same-run static Linux executor', 'actions/download-artifact',
-      { name: 'garcon-executor-v${{ inputs.artifact-version }}-linux-x86_64-musl', path: 'dist-input/static-executor' }, { if: pullRequest }),
-    run('Verify and stage the downloaded binaries', 'bun scripts/stage-rust-dist-inputs.js dist-input/bundle dist-input/static-executor',
-      { if: pullRequest }),
+      { name: 'garcon-executor-v${{ inputs.artifact-version }}-linux-x86_64-musl', path: 'dist-input/static-executor' }),
+    run('Verify and stage the downloaded binaries', 'bun scripts/stage-rust-dist-inputs.js dist-input/bundle dist-input/static-executor'),
     run('Exercise native CLI discovery over Unix sockets', `bun crates/garcon-cli/tests/oracles/ipc-client.ts ${binaries}/garcon-cli`),
     run('Check private controller IPC and public browser isolation', `${ipcSmoke}\n${ipcSmoke} --configured-origin\n`),
     run('Test independent native CLI restarts in both dial directions', String.raw`set -o pipefail
@@ -159,11 +152,6 @@ grep -Fq '(pass) scripted Claude interrupt lifecycle > [TLV5-L07.03-CLAUDE-SCRIP
         GARCON_TEST_RUST_CLI_BINARY: `${workspace}/${binaries}/garcon-cli`,
       },
     }),
-    run('Install the x86-64 musl toolchain', [
-      'sudo apt-get update', 'sudo apt-get install -y --no-install-recommends build-essential musl-tools binutils file',
-      'rustup target add --toolchain 1.99.1 x86_64-unknown-linux-musl', '',
-    ].join('\n'), { if: notPullRequest }),
-    run('Package the static Linux executor', 'bun scripts/build-exe.js --static-executor', { if: notPullRequest }),
     run('Verify and smoke-test the static executor with the host controller', String.raw`set -euo pipefail
 directory=dist/rust-static-executor
 name=garcon-executor-linux-x86_64-musl
@@ -179,9 +167,6 @@ if grep -Eq '^[[:space:]]*INTERP[[:space:]]|\(NEEDED\)' <<< "$headers"; then
 fi
 bun scripts/smoke-rust-processes.js ${binaries} --static-executor "$binary"
 `),
-    action('Upload the static Linux executor', 'actions/upload-artifact', {
-      name: 'garcon-executor-linux-x86_64-musl', path: 'dist/rust-static-executor/', 'if-no-files-found': 'error',
-    }),
     run('Replay recordings against the native controller',
       `bun parity/cli.ts replay --build ${binaries}/garcon-controller --report "$RUNNER_TEMP/replay-native.md" --reload-jsonl "$RUNNER_TEMP/replay-native-reloads.jsonl"`,
       { id: 'replay_native' }),
@@ -234,26 +219,6 @@ describe('Rust packaging', () => {
     expect(() => requireRustBinaries(packages, rustBundleBinaries)).toThrow('This checkout has no garcon-cli binary target.');
   });
 
-  test('the bundle checksums cover bin and web/build and verify from the bundle root', async () => {
-    const root = await mkdtemp(path.join(os.tmpdir(), 'garcon-bundle-sums-'));
-    try {
-      const files = ['bin/garcon-controller', 'bin/garcon-cli', 'web/build/index.html', 'web/build/_app/immutable/app.js'];
-      for (const file of files) {
-        await mkdir(path.dirname(path.join(root, file)), { recursive: true });
-        await writeFile(path.join(root, file), `synthetic ${file}`);
-      }
-      await writeBundleChecksums(root);
-      const listed = (await readFile(path.join(root, 'SHA256SUMS'), 'utf8')).trimEnd().split('\n').map((line) => line.split('  ')[1]);
-      expect(listed).toEqual([...files].sort());
-      const check = Bun.spawnSync(['sha256sum', '--check', '--strict', 'SHA256SUMS'], { cwd: root, stdout: 'pipe', stderr: 'pipe' });
-      expect(check.exitCode).toBe(0);
-      await writeFile(path.join(root, 'bin/garcon-cli'), 'changed');
-      expect(Bun.spawnSync(['sha256sum', '--check', '--strict', '--quiet', 'SHA256SUMS'], { cwd: root, stdout: 'pipe', stderr: 'pipe' }).exitCode).not.toBe(0);
-    } finally {
-      await rm(root, { recursive: true, force: true });
-    }
-  });
-
   test('plain start points at the native binary and no scripts offer the original server', async () => {
     const { scripts } = JSON.parse(await Bun.file(path.join(repoRoot, 'package.json')).text());
     const result = Bun.spawnSync([process.execPath, 'run', 'start'], { cwd: repoRoot, stdout: 'pipe', stderr: 'pipe' });
@@ -261,12 +226,6 @@ describe('Rust packaging', () => {
     expect(result.stderr.toString()).toContain('target/release/garcon-controller [options]');
     for (const name of ['server', 'help', 'cli', 'build-exe:rust']) expect(scripts[name]).toBeUndefined();
     expect(Object.keys(scripts).filter(name => name.includes(':original'))).toEqual([]);
-  });
-
-  test('rejects the retired packaging mode', () => {
-    const result = Bun.spawnSync([process.execPath, 'scripts/build-exe.js', '--original'], { cwd: repoRoot });
-    expect(result.exitCode).toBe(1);
-    expect(result.stderr.toString()).toContain('Use no options for the Rust bundle or --static-executor');
   });
 
   test('shipped builds use a dist profile that keeps unwinding and symbols and leaves release at its defaults', async () => {
@@ -318,17 +277,18 @@ describe('Rust packaging', () => {
     expect(() => expectParityTestProfiles(planted)).toThrow();
   });
 
-  test('PR distribution validation uses only verified same-run inputs and builds just the test probe', async () => {
+  test('distribution validation uses only verified same-run inputs and builds just the test probe', async () => {
     const build = await readWorkflow('build-exe');
     const parity = await readWorkflow('rust-parity');
     const dist = await readWorkflow('rust-dist');
     const uses = './.github/workflows/rust-dist.yml';
     const permissions = { contents: 'read' };
     expect(build.jobs['rust-dist']).toEqual({
-      needs: ['version', 'build-exe'], if: pullRequest, permissions, uses,
+      needs: ['version', 'build-exe'], permissions, uses,
+      if: "github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref_type == 'branch') || github.event_name == 'workflow_dispatch'",
       with: { 'artifact-version': '${{ needs.version.outputs.version }}' },
     });
-    expect(parity.jobs['rust-dist']).toEqual({ if: notPullRequest, permissions, uses });
+    expect(parity.jobs['rust-dist']).toBeUndefined();
     for (const [name, job] of Object.entries(build.jobs)) {
       if (name !== 'rust-dist') expect([job.needs].flat()).not.toContain('rust-dist');
     }
@@ -349,7 +309,6 @@ describe('Rust packaging', () => {
     'Verify executor capabilities with and without Local in both dial directions',
     'Verify executor continuity on the shipped controller in both dial directions',
     'Verify the managed Local worker on the shipped controller',
-    'Upload the static Linux executor',
     'Replay recordings against the native controller',
     'Upload native replay failure evidence',
     'Check the committed native replay report',

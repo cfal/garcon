@@ -134,9 +134,3 @@ jobs:
           GARCON_TEST_CONTROLLER: rust
           GARCON_TEST_WORKER: rust
         run: bun test --max-concurrency=1 integration-tests/tests/server/remote-provider-credential-release.test.ts
-
-  rust-dist:
-    if: github.event_name != 'pull_request'
-    permissions:
-      contents: read
-    uses: ./.github/workflows/rust-dist.yml

@@ -1,14 +1,16 @@
 # Static Linux Executor
 
-The x86-64 Linux musl artifact is the standalone `garcon-executor`. It does not
-need a shared libc, an ELF loader, or Bun on the worker host. It still needs a
+The standalone x86-64 Linux `garcon-executor` ships as static glibc and musl
+builds. Prefer glibc on glibc hosts and musl on Alpine. Neither needs Bun or
+an ELF loader. It still needs a
 compatible Linux kernel and the host tools used by the enabled features: a shell
 and a working PTY device for terminals, Git/GH for their services, and any installed
 provider CLIs and their own interpreters and libraries. It is not a bundled
 controller or a complete worker filesystem. Use the same Garcon release for the
 controller and worker.
 
-The executor's own hostname lookup uses `/etc/hosts` and DNS configured through
+Static glibc can still load host NSS modules for hostname and account lookup.
+The musl executor's own hostname lookup uses `/etc/hosts` and DNS configured through
 `/etc/resolv.conf`, not glibc NSS plugins. Use names that resolve through those
 sources. If user accounts come from NSS plugins, set `HOME`, `--config-dir`, and
 `--project-base-dir` explicitly. Set `GARCON_TERMINAL_SHELL=/bin/sh` if the host has
@@ -19,20 +21,26 @@ as `NODE_EXTRA_CA_CERTS`, rather than disabling verification.
 
 ## Build And Copy
 
-On an x86-64 Linux build host, install a C toolchain with `musl-gcc` (for
-example, Debian's `build-essential` and `musl-tools`) and the pinned Rust target:
+On an x86-64 Linux build host, install a C toolchain and binutils. For glibc:
+
+```bash
+CARGO_BUILD_JOBS=1 bash scripts/build-linux.sh glibc --executor-only
+(cd dist/rust-static-executor && sha256sum --check --strict garcon-executor-linux-x86_64-glibc.sha256)
+```
+
+For musl, also install `musl-gcc` (Debian's `musl-tools`) and the Rust target:
 
 ```bash
 rustup target add --toolchain 1.99.1 x86_64-unknown-linux-musl
-CARGO_BUILD_JOBS=1 bun scripts/build-exe.js --static-executor
+CARGO_BUILD_JOBS=1 bash scripts/build-linux.sh musl --executor-only
 cd dist/rust-static-executor
 sha256sum --check --strict garcon-executor-linux-x86_64-musl.sha256
 ```
 
-Transfer `garcon-executor-linux-x86_64-musl` and its `.sha256` sidecar together.
+Transfer `garcon-executor-linux-x86_64-<libc>` and its `.sha256` sidecar together.
 Verify again on the destination and ensure the binary is executable
 (`chmod +x garcon-executor-linux-x86_64-musl` after a CI download). Releases ship
-it as `garcon-executor-v<version>-linux-x86_64-musl.tar.gz`, beside the host bundle.
+it as `garcon-executor-v<version>-linux-x86_64-<libc>.tar.gz`, beside the host bundle.
 
 <a id="owner-smoke-runbook"></a>
 
@@ -46,7 +54,7 @@ or a trusted private network only. For other networks use `wss:` with the
 The URL fragment is a credential; do not put its value in shell history or logs.
 
 On the controller host, start a same-release controller with its web build.
-Build that bundle with `bun run build` followed by `bun scripts/build-exe.js`, or extract a release bundle.
+Build that bundle with `bun run build` followed by `bash scripts/build-linux.sh`, or extract a release bundle.
 Open the public URL, complete first-run sign-in, and open Executors.
 The controller runs the bundle's `garcon-executor` as its Local executor; add
 `--without-local-executor` to check a controller that runs chats only on the
