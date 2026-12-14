@@ -24,14 +24,22 @@ describe('shared chat API', () => {
 		expect(options.headers).toBeUndefined();
 	});
 
-	it('preserves HTTP status in API errors', async () => {
+	it('preserves HTTP status and the share error code in API errors', async () => {
 		vi.stubGlobal(
 			'fetch',
 			vi.fn().mockResolvedValue(
-				new Response(JSON.stringify({ error: 'Share not found' }), {
-					status: 404,
-					headers: { 'Content-Type': 'application/json' },
-				}),
+				new Response(
+					JSON.stringify({
+						success: false,
+						error: 'Share not found',
+						errorCode: 'SHARE_NOT_FOUND',
+						retryable: false,
+					}),
+					{
+						status: 404,
+						headers: { 'Content-Type': 'application/json' },
+					},
+				),
 			),
 		);
 
@@ -39,6 +47,8 @@ describe('shared chat API', () => {
 			name: ApiError.name,
 			status: 404,
 			message: 'Share not found',
+			errorCode: 'SHARE_NOT_FOUND',
+			retryable: false,
 		});
 	});
 });

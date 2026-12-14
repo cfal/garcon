@@ -301,7 +301,7 @@
           "kind": "json",
           "value": {
             "error": "Session not found",
-            "errorCode": "VALIDATION_FAILED",
+            "errorCode": "SESSION_NOT_FOUND",
             "retryable": false,
             "success": false
           }
@@ -350,7 +350,7 @@
           "kind": "json",
           "value": {
             "error": "Share not found",
-            "errorCode": "VALIDATION_FAILED",
+            "errorCode": "SHARE_NOT_FOUND",
             "retryable": false,
             "success": false
           }
@@ -379,7 +379,7 @@
           "kind": "json",
           "value": {
             "error": "Share not found",
-            "errorCode": "VALIDATION_FAILED",
+            "errorCode": "SHARE_NOT_FOUND",
             "retryable": false,
             "success": false
           }
@@ -959,7 +959,7 @@
           "kind": "json",
           "value": {
             "error": "Share not found",
-            "errorCode": "VALIDATION_FAILED",
+            "errorCode": "SHARE_NOT_FOUND",
             "retryable": false,
             "success": false
           }
@@ -988,7 +988,7 @@
           "kind": "json",
           "value": {
             "error": "Share not found",
-            "errorCode": "VALIDATION_FAILED",
+            "errorCode": "SHARE_NOT_FOUND",
             "retryable": false,
             "success": false
           }
