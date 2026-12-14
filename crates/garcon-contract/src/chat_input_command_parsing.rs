@@ -4,7 +4,7 @@ use serde_json::{Map, Value};
 use crate::command_request_validation::CommandRequestValidationError;
 use crate::user_message_presentation::{UserMessagePresentation, parse_user_message_presentation};
 
-const QUESTION_REPLY_REQUIRES_DIRECT_ADMISSION: &str =
+pub(crate) const QUESTION_REPLY_REQUIRES_DIRECT_ADMISSION: &str =
     "Question replies require direct run or steer admission";
 
 #[derive(Default)]

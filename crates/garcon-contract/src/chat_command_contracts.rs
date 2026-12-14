@@ -5,35 +5,25 @@ mod queue_entry_requests;
 mod request_fields;
 mod responses;
 mod run_requests;
+mod start_request;
 pub use responses::*;
+pub use start_request::StartChatBody;
 
 use std::collections::HashSet;
 
-use garcon_js::{OptionalNullable, json::Opaque, trim};
+use garcon_js::{OptionalNullable, json::Opaque};
 use serde::{Deserialize, Deserializer, Serialize, de::Error};
 use serde_json::{Map, Value};
 
-use crate::chat_execution_command_parsing::{
-    nullable_string, optional_api_protocol, required_agent_settings,
-};
-use crate::command_request_validation::{
-    optional_chat_id, request_record, required_chat_id, required_command_correlation_id,
-    required_content, required_string,
-};
 use crate::{
     agent_integration::AgentSettingsEnvelope,
     api_providers::ApiProtocol,
     async_user_questions::AsyncQuestionReply,
     chat_id::ChatId,
-    chat_input_command_parsing::{parse_command_user_message_presentation, reject_question_reply},
-    chat_modes::{
-        DEFAULT_PERMISSION_MODE, DEFAULT_THINKING_MODE, PermissionMode, ThinkingMode,
-        normalize_permission_mode, normalize_thinking_mode,
-    },
+    chat_modes::{PermissionMode, ThinkingMode},
     chat_transient_feed::ChatTransientControlAction,
-    executors::{ExecutorId, is_executor_id},
+    executors::ExecutorId,
     preambles::{PREAMBLE_MAX_COUNT, PreambleId, is_preamble_id},
-    tags::normalize_tags,
     user_message_presentation::UserMessagePresentation,
     ws_requests::AgentCommandImage,
 };
@@ -91,8 +81,8 @@ pub struct DeleteChatCommandRequest {
     pub chat_id: ChatId,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", try_from = "start_request::StartChatBody")]
 pub struct StartChatCommandRequest {
     pub origin: ClientChatStartOrigin,
     pub client_request_id: String,
@@ -448,80 +438,6 @@ pub struct ProjectPathPatchRequest {
     pub expected_project_path: String,
 }
 
-pub fn parse_start_chat_command_request(
-    value: &Value,
-) -> Result<StartChatCommandRequest, ValidationError> {
-    let body = request_record(value)?;
-    reject_question_reply(body)?;
-    let executor_id = match body.get("executorId") {
-        None => OptionalNullable::ABSENT,
-        Some(Value::Null) => OptionalNullable::NULL,
-        Some(value @ Value::String(id)) if is_executor_id(value) => {
-            OptionalNullable::some(id.clone())
-        }
-        _ => return Err(ValidationError::new("executorId is invalid")),
-    };
-    if body.contains_key("options") {
-        return Err(ValidationError::new("options is not supported"));
-    }
-    if body.contains_key("parentChat") || body.contains_key("lineage") {
-        return Err(ValidationError::new(
-            "Storage relationships are not supported; use parentChatId",
-        ));
-    }
-    let origin = match body.get("origin").and_then(Value::as_str) {
-        Some("interactive") => ClientChatStartOrigin::Interactive,
-        Some("cli") => ClientChatStartOrigin::Cli,
-        _ => return Err(ValidationError::new("origin must be interactive or cli")),
-    };
-    let client_request_id = required_command_correlation_id(body, "clientRequestId")?.to_owned();
-    let client_message_id = required_command_correlation_id(body, "clientMessageId")?.to_owned();
-    let chat_id = required_chat_id(body, "chatId")?;
-    let parent_chat_id = optional_chat_id(body, "parentChatId")?;
-    let agent_id = required_string(body, "agentId")?.to_owned();
-    let images = optional_images(body.get("images"))?;
-    let command = content_or_images(body, "command", images.as_deref())?.to_owned();
-    let agent_settings = required_agent_settings(property(body, "agentSettings"), "agentSettings")?;
-    let user_message_presentation =
-        parse_command_user_message_presentation(body.get("userMessagePresentation"))?;
-    let ordered_preamble_ids = optional_ordered_preamble_ids(body.get("orderedPreambleIds"))?;
-    if agent_settings.owner_id != agent_id {
-        return Err(ValidationError::new(
-            "agentSettings must be owned by agentId",
-        ));
-    }
-    Ok(StartChatCommandRequest {
-        origin,
-        client_request_id,
-        client_message_id,
-        chat_id,
-        parent_chat_id,
-        agent_id,
-        project_path: required_content(body, "projectPath")?.to_owned(),
-        executor_id,
-        model: required_string(body, "model")?.to_owned(),
-        routing: routing_overrides(body)?,
-        permission_mode: normalize_permission_mode(
-            property(body, "permissionMode"),
-            DEFAULT_PERMISSION_MODE,
-        ),
-        thinking_mode: normalize_thinking_mode(
-            property(body, "thinkingMode"),
-            DEFAULT_THINKING_MODE,
-        ),
-        agent_settings,
-        command,
-        images,
-        tags: normalize_tags(
-            body.get("tags")
-                .and_then(Value::as_array)
-                .map_or(&[], Vec::as_slice),
-        ),
-        user_message_presentation,
-        ordered_preamble_ids,
-    })
-}
-
 fn optional_ordered_preamble_ids(
     value: Option<&Value>,
 ) -> Result<Option<Vec<PreambleId>>, ValidationError> {
@@ -553,32 +469,8 @@ fn optional_ordered_preamble_ids(
     Ok(Some(result))
 }
 
-fn routing_overrides(
-    body: &Map<String, Value>,
-) -> Result<CommandRoutingOverrides, ValidationError> {
-    Ok(CommandRoutingOverrides {
-        api_provider_id: nullable_string(body, "apiProviderId")?,
-        model_endpoint_id: nullable_string(body, "modelEndpointId")?,
-        model_protocol: optional_api_protocol(body.get("modelProtocol"))?,
-    })
-}
-
 fn property<'a>(body: &'a Map<String, Value>, name: &str) -> &'a Value {
     body.get(name).unwrap_or(&Value::Null)
-}
-
-fn content_or_images<'a>(
-    body: &'a Map<String, Value>,
-    field: &str,
-    images: Option<&[AgentCommandImage]>,
-) -> Result<&'a str, ValidationError> {
-    let content = property(body, field).as_str().unwrap_or_default();
-    if trim(content).is_empty() && images.is_none_or(<[AgentCommandImage]>::is_empty) {
-        return Err(ValidationError::new(format!(
-            "{field} or images are required"
-        )));
-    }
-    Ok(content)
 }
 
 fn optional_images(
@@ -623,6 +515,7 @@ fn optional_images(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::chat_modes::{DEFAULT_PERMISSION_MODE, DEFAULT_THINKING_MODE};
     use serde_json::json;
 
     fn wire(value: &impl Serialize) -> Value {
@@ -631,7 +524,7 @@ mod tests {
 
     #[test]
     fn normalizes_start_modes_and_tags_without_rewriting_the_prompt_or_path() {
-        let request = parse_start_chat_command_request(&json!({
+        let request = crate::strict_json::decode::<StartChatCommandRequest>(&json!({
             "origin":"interactive","clientRequestId":" request ","clientMessageId":" message ",
             "chatId":"1783725900000000","agentId":"codex","projectPath":" /work ",
             "model":" fixture-model ","agentSettings":{"ownerId":"codex","schemaVersion":1,"values":{}},
