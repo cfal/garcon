@@ -58,32 +58,32 @@ use serde_json::{Map, Value, json};
 use tokio::sync::oneshot;
 
 use crate::{
-    config::PiConfig,
-    lazy_runtime::PiRuntime,
-    message_converter::{ConvertPiMessageOptions, convert_pi_message, pi_final_response},
-    pi_cli::{
+    cli::{
         build_pi_cli_env, build_pi_rpc_spawn_command, map_thinking_mode, pipe_pi_stderr,
         require_explicit_pi_model,
     },
-    pi_models::PiModelCatalogService,
-    pi_process_lifecycle::{PiProcess, terminate_pi_process},
-    pi_rpc_client::{
+    config::PiConfig,
+    lazy_runtime::PiRuntime,
+    message_converter::{ConvertPiMessageOptions, convert_pi_message, pi_final_response},
+    models::PiModelCatalogService,
+    process_lifecycle::{PiProcess, terminate_pi_process},
+    rpc_client::{
         PiRpcClient, PiRpcClientOptions, PiRpcCommandError, PiRpcResponse, PiRpcTransportError,
     },
-    pi_rpc_protocol::{
+    rpc_protocol::{
         PiInputCommand, PiInputDisposition, PreparedPiRpcPrompt, classify_pi_steer_rejection,
         pi_compaction_message, pi_input_disposition, prepare_pi_rpc_prompt, rejected_pi_steer,
         resolve_pi_thinking_level,
     },
-    pi_rpc_session_state::{
+    rpc_session_state::{
         CapturedPiSteerTarget, PiActiveTurn, PiPromptDispatch, PiRetireOptions, PiRpcSession,
         PiRpcSessionState as SessionState, PiTurnCompletion as Completion, Session, Turn,
     },
-    pi_session_paths::{canonical_existing_pi_session_path, find_pi_session_file_by_session_id},
     runtime_types::{
         PiExecutionRequest, PiResumeRequest, PiStartRequest, PiStartedSession,
         assert_pi_execution_open, mark_pi_execution_started,
     },
+    session_paths::{canonical_existing_pi_session_path, find_pi_session_file_by_session_id},
 };
 
 const READY_TIMEOUT_MS: u64 = 60_000;

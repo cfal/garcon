@@ -1,4 +1,4 @@
-use garcon_agent_pi::pi_session_paths::native_pi_windows_path;
+use garcon_agent_pi::session_paths::native_pi_windows_path;
 
 #[test]
 fn normalizes_windows_shell_drive_prefixes_without_changing_unc_or_native_paths() {
@@ -22,7 +22,7 @@ mod unix {
 
     use garcon_agent_pi::{
         config::{PiConfig, create_pi_config},
-        pi_session_paths::find_pi_session_file_by_session_id,
+        session_paths::find_pi_session_file_by_session_id,
     };
     use garcon_interface::{host::AgentEnvironmentReader, resources::ExecutorResult};
     use serde_json::{Value, json};

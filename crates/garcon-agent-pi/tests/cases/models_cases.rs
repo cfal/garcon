@@ -1,4 +1,4 @@
-use garcon_agent_pi::pi_models::parse_pi_model_listing;
+use garcon_agent_pi::models::parse_pi_model_listing;
 use garcon_cases::{CaseError, replay, text};
 
 #[test]

@@ -10,8 +10,8 @@ use futures::future::LocalBoxFuture;
 use garcon_agent_pi::{
     config::{PiConfig, create_pi_config},
     lazy_runtime::PiRuntime,
-    pi_models::PiModelCatalogService,
-    pi_rpc_runtime::PiRpcRuntime,
+    models::PiModelCatalogService,
+    rpc_runtime::PiRpcRuntime,
     runtime_types::{PiExecutionRequest, PiResumeRequest, PiStartRequest, PiStartedSession},
 };
 use garcon_agents_common::execution::runtime_events::{
