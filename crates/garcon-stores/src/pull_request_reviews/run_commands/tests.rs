@@ -102,6 +102,40 @@ async fn stop_and_claim_settle_in_submission_order_without_dual_outcomes() {
 }
 
 #[tokio::test]
+async fn automatic_reviews_stop_counting_at_exactly_twenty_four_hours() {
+    LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let (db, _) = ReviewDb::open(root.path(), NOW, |_| {}).await.unwrap();
+            open(&db, "auto", true).await;
+            let decisions = db
+                .reserve_settlement(NormalPayload::Small)
+                .await
+                .unwrap()
+                .write(|store| {
+                    let first =
+                        store.enqueue_checked("auto", &pull(7, HEAD), Trigger::Auto, NOW)?;
+                    let mut repo = store
+                        .claim_review(&first.id, "chat", NOW)?
+                        .unwrap()
+                        .repository;
+                    repo.input.settings.daily_review_limit = 1;
+                    let next = store.enqueue_checked("auto", &pull(8, HEAD), Trigger::Auto, NOW)?;
+                    Ok((
+                        store.should_start_auto(&repo, &next, NOW + 86_399_999)?,
+                        store.should_start_auto(&repo, &next, NOW + 86_400_000)?,
+                    ))
+                })
+                .unwrap()
+                .await
+                .unwrap();
+            db.close().await;
+            assert_eq!(decisions, (false, true));
+        })
+        .await;
+}
+
+#[tokio::test]
 async fn ineligible_automatic_claim_interrupts_and_does_not_hide_later_work() {
     LocalSet::new()
         .run_until(async {
