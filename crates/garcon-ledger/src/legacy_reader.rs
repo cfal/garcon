@@ -28,7 +28,14 @@ impl LegacyLedgerReader {
             let Some(view) = validated_current_view(&load_views(&db)?)? else {
                 return Ok(None);
             };
-            let through = next_ordinal(legacy(&db), view.view_id.as_str())? - 1;
+            let through = next_ordinal(
+                LedgerDatabase::new(
+                    &db,
+                    LedgerFormat::Legacy,
+                    &crate::blocks::BlockDecoder::default(),
+                ),
+                view.view_id.as_str(),
+            )? - 1;
             Ok(Some((view, through)))
         })();
         match opened {
@@ -77,7 +84,16 @@ pub(crate) fn read_contiguous_page(
     after: u64,
     through: u64,
 ) -> LedgerResult<Vec<StoredLedgerRow>> {
-    let page = read_bounded_stored_page(legacy(db), &view.view_id, after, through)?;
+    let page = read_bounded_stored_page(
+        LedgerDatabase::new(
+            db,
+            LedgerFormat::Legacy,
+            &crate::blocks::BlockDecoder::default(),
+        ),
+        &view.view_id,
+        after,
+        through,
+    )?;
     if page.rows.is_empty() {
         return Err(
             LedgerError::Schema("Legacy transcript rows end before their head".into()).into(),
@@ -91,13 +107,6 @@ pub(crate) fn read_contiguous_page(
         }
     }
     Ok(page.rows)
-}
-
-fn legacy(db: &Connection) -> LedgerDatabase<'_> {
-    LedgerDatabase {
-        db,
-        format: LedgerFormat::Legacy,
-    }
 }
 
 #[cfg(test)]

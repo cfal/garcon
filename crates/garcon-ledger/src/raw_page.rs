@@ -7,7 +7,6 @@ use crate::{
     connection_entry::LedgerDatabase,
     contracts::{TranscriptPage, TranscriptViewId},
     directories::LedgerFormat,
-    ledger_v4::ViewRows,
     sqlite_operations::{LedgerResult, as_error, bind_ordinal, read_stored_row},
 };
 
@@ -19,7 +18,7 @@ pub(crate) fn read_raw_page(
 ) -> LedgerResult<TranscriptPage> {
     let stored = match database.format {
         LedgerFormat::Legacy => read_legacy_page(database.db, view_id, limit, before)?,
-        LedgerFormat::V4 => read_v4_page(database.db, view_id, limit, before)?,
+        LedgerFormat::V4 => read_v4_page(database, view_id, limit, before)?,
     };
     let mut rows = stored
         .iter()
@@ -38,13 +37,13 @@ pub(crate) fn read_raw_page(
 }
 
 fn read_v4_page(
-    db: &Connection,
+    database: LedgerDatabase<'_>,
     view_id: &TranscriptViewId,
     limit: u64,
     before: Option<u64>,
 ) -> LedgerResult<Vec<StoredLedgerRow>> {
     let mut stored = Vec::new();
-    if let Some(view) = ViewRows::open(db, view_id.as_str())? {
+    if let Some(view) = database.view_rows(view_id.as_str())? {
         view.descending(before.unwrap_or(u64::MAX), &mut |row| {
             stored.push(row);
             Ok(if stored.len() as u64 >= limit {

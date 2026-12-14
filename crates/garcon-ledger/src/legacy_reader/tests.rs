@@ -109,7 +109,8 @@ fn streams_the_current_view_in_bounded_pages_into_a_bulk_v4_ledger() {
         .query_row("SELECT count(*) FROM transcript_rows", [], |row| row.get(0))
         .unwrap();
     assert!(tail < 64, "{tail}");
-    let view = ViewRows::open(&db, VIEW).unwrap().unwrap();
+    let decoder = crate::blocks::BlockDecoder::default();
+    let view = ViewRows::open(&db, VIEW, &decoder).unwrap().unwrap();
     let mut copied = Vec::new();
     view.ascending(0, u64::MAX, &mut |row| {
         copied.push(row);

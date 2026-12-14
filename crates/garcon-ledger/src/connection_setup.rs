@@ -274,15 +274,13 @@ fn open_connection_timed(
         let current = validated_current_view(&views)?;
         Ok::<_, Box<dyn std::error::Error>>((views, current))
     })?;
-    let database = LedgerDatabase {
-        db: &db,
-        format: file.format,
-    };
     let mut memory = Box::<ConnectionMemory>::default();
+    let database = LedgerDatabase::new(&db, file.format, &memory.decoder);
     let ordinal = match &current {
         Some(view) => timings.measure("nextOrdinal", || match file.format {
-            LedgerFormat::V4 => run_query(&db, |db| -> LedgerResult<u64> {
-                let layout = ledger_v4::ViewRows::open(db, view.view_id.as_str())?
+            LedgerFormat::V4 => run_query(&db, |_| -> LedgerResult<u64> {
+                let layout = database
+                    .view_rows(view.view_id.as_str())?
                     .ok_or_else(|| LedgerError::Schema("Transcript view is missing".into()))?
                     .validated_layout()?;
                 memory.maintenance.tail_rows = layout.tail_rows;

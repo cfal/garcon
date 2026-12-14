@@ -27,7 +27,7 @@ pub(crate) fn find_current_session(
 ) -> LedgerResult<Option<LedgerRow>> {
     let db = database.db;
     let row = if database.format == LedgerFormat::V4 {
-        lookup_row(db, view.view_id.as_str(), |seq| {
+        lookup_row(database, view.view_id.as_str(), |seq| {
             current_session_ordinal(db, seq, view.content_start_ordinal)
         })?
     } else {

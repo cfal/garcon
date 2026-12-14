@@ -361,10 +361,11 @@ async fn check_batch_limit() {
         };
         let mut consumed = 0;
         let batch = read_anchor_batch(
-            crate::connection_entry::LedgerDatabase {
-                db: &db,
-                format: crate::directories::LedgerFormat::V4,
-            },
+            crate::connection_entry::LedgerDatabase::new(
+                &db,
+                crate::directories::LedgerFormat::V4,
+                &crate::blocks::BlockDecoder::default(),
+            ),
             &transcript_view_id("initial").unwrap(),
             &input,
             AnchorScanProgress {

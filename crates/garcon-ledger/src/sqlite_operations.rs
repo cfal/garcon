@@ -8,7 +8,6 @@ use crate::{
     codec::StoredLedgerRow,
     connection_entry::LedgerDatabase,
     directories::LedgerFormat,
-    ledger_v4::ViewRows,
     write_timings::{LedgerWriteTimings, WritePhase},
 };
 
@@ -28,8 +27,8 @@ pub fn bind_ordinal(ordinal: u64) -> rusqlite::types::Value {
 
 pub fn next_ordinal(database: LedgerDatabase<'_>, view_id: &str) -> LedgerResult<u64> {
     if database.format == LedgerFormat::V4 {
-        let last = run_query(database.db, |db| -> LedgerResult<u64> {
-            match ViewRows::open(db, view_id)? {
+        let last = run_query(database.db, |_| -> LedgerResult<u64> {
+            match database.view_rows(view_id)? {
                 Some(rows) => rows.last_ordinal(),
                 None => Ok(0),
             }
