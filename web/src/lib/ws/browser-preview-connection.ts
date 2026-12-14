@@ -10,6 +10,7 @@ import type { BrowserPreviewParent, PairedConnectionPort } from './connection.sv
 
 export interface BrowserPreviewReceipt {
 	isCurrent(): boolean;
+	markDelivered(): void;
 	send(message: BrowserPreviewClientMessage): void;
 }
 
@@ -31,6 +32,7 @@ export class BrowserPreviewConnection {
 	#retry = MIN_RETRY;
 
 	#active = false;
+	#receivedFrame = false;
 	readonly #blocked = new WeakSet<BrowserPreviewParent>();
 	#idle: ReturnType<typeof setTimeout> | null = null;
 	#failures = 0;
@@ -139,9 +141,21 @@ export class BrowserPreviewConnection {
 		const lost = () => {
 			if (current()) this.#lost(parent);
 		};
+		let stable = false;
+		const resetAfterProgress = () => {
+			if (!stable || !this.#receivedFrame || !this.#failures) return;
+			this.#retry = MIN_RETRY;
+			this.#failures = 0;
+		};
 		const receipt: BrowserPreviewReceipt = {
 			isCurrent: () =>
 				current() && socket.readyState === WebSocket.OPEN && socket.protocol === GARCON_WS_PROTOCOL,
+			markDelivered: () => {
+				if (this.#receivedFrame || !receipt.isCurrent()) return;
+				this.#receivedFrame = true;
+				this.#status('live');
+				resetAfterProgress();
+			},
 			send: (message) => {
 				if (!receipt.isCurrent()) return;
 				try {
@@ -150,14 +164,6 @@ export class BrowserPreviewConnection {
 					lost();
 				}
 			},
-		};
-		let stable = false;
-		let receivedFrame = false;
-		const resetAfterProgress = () => {
-			if (!stable || !receivedFrame || !this.#failures) return;
-			this.#retry = MIN_RETRY;
-			this.#failures = 0;
-			if (this.#active) this.#reportOpen();
 		};
 		socket.onopen = () => {
 			if (!current()) return;
@@ -175,10 +181,6 @@ export class BrowserPreviewConnection {
 			const message = parseBrowserPreviewServerMessage(data);
 			if (!message) return lost();
 			if (!this.#active) return;
-			if (!receivedFrame) {
-				receivedFrame = true;
-				resetAfterProgress();
-			}
 			this.#receive(message, receipt);
 		};
 		socket.onclose = ({ code }) => {
@@ -191,7 +193,9 @@ export class BrowserPreviewConnection {
 	}
 
 	#reportOpen(): void {
-		this.#status(this.#failures >= UNAVAILABLE_AFTER_FAILURES ? 'unavailable' : 'live');
+		this.#status(
+			!this.#receivedFrame && this.#failures >= UNAVAILABLE_AFTER_FAILURES ? 'unavailable' : 'live',
+		);
 	}
 
 	#lost(parent: BrowserPreviewParent, retryAfterMs = 0): void {
@@ -206,6 +210,7 @@ export class BrowserPreviewConnection {
 	}
 
 	#reset(): void {
+		this.#receivedFrame = false;
 		if (this.#idle) clearTimeout(this.#idle);
 		this.#idle = null;
 		if (this.#timer) clearTimeout(this.#timer);

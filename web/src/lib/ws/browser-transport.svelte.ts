@@ -63,6 +63,7 @@ export class BrowserTransport {
 				const key = watchKey(executorId, tabId);
 				const watch = this.#watches.get(key);
 				if (watch?.watchId !== watchId || watch.runtimeId !== runtimeId) return;
+				receipt.markDelivered();
 				let consumed = false;
 				const isCurrent = () =>
 					!consumed && this.#watches.get(key) === watch && receipt.isCurrent();
