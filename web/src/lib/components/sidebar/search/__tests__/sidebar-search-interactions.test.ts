@@ -10,6 +10,7 @@ import SidebarSearchContext from '../SidebarSearchContext.svelte';
 import SidebarSearchDialogHost from './SidebarSearchDialogHost.svelte';
 import { SEARCH_RESULT_ROW_HEIGHT } from '../sidebar-search-results';
 
+import type { ComponentProps } from 'svelte';
 import type { SavedChatSearch } from '$lib/api/settings';
 import type { ChatSessionRecord } from '$lib/chat/sessions/chat-session-types';
 
@@ -55,6 +56,26 @@ function createSavedSearch(id: string, title: string, query: string): SavedChatS
 		createdAt: '2025-01-01T00:00:00.000Z',
 		updatedAt: '2025-01-01T00:00:00.000Z',
 	};
+}
+
+async function openControlsMenu(
+	overrides: Partial<ComponentProps<typeof SidebarControlsRow>> = {},
+) {
+	render(SidebarControlsRow, {
+		isLoading: false,
+		onOpenSearchDialog: vi.fn(),
+		onCreateChat: vi.fn(),
+		onShowScheduledPrompts: vi.fn(),
+		onShowPreambles: vi.fn(),
+		onShowSnippets: vi.fn(),
+		onShowUsage: vi.fn(),
+		onShowSettings: vi.fn(),
+		...overrides,
+	});
+	const trigger = screen.getByRole('button', { name: 'More actions' });
+	await fireEvent.click(trigger);
+	await screen.findByRole('menu');
+	return trigger;
 }
 
 describe('sidebar search interactions', () => {
@@ -561,28 +582,15 @@ describe('sidebar search interactions', () => {
 		const onShowScheduledPrompts = vi.fn();
 		const onShowSnippets = vi.fn();
 		const onShowUsage = vi.fn();
-		render(SidebarControlsRow, {
-			isLoading: false,
-			visibleUnreadCount: 0,
+		const trigger = await openControlsMenu({
 			sidebarMenuSearches: [
 				createSavedSearch('search-1', 'Unread', 'status:unread'),
 				createSavedSearch('search-2', 'Active', 'status:active'),
 			],
-			onOpenSearchDialog: vi.fn(),
-			onCreateChat: vi.fn(),
 			onApplySidebarMenuSearch: vi.fn(),
 			onShowScheduledPrompts,
-			onShowPreambles: vi.fn(),
 			onShowSnippets,
 			onShowUsage,
-			onShowSettings: vi.fn(),
-		});
-
-		const [mobileTrigger] = screen.getAllByRole('button', { name: 'More actions' });
-		await fireEvent.click(mobileTrigger);
-
-		await waitFor(() => {
-			expect(screen.getByRole('menu')).toBeTruthy();
 		});
 
 		const items = Array.from(
@@ -592,98 +600,62 @@ describe('sidebar search interactions', () => {
 		);
 		const labels = items.map((item) => item.textContent?.trim());
 		expect(labels.slice(0, 6)).toEqual([
-			'Unread', 'Active', 'Tile working chats', 'Mark all as read',
-			'Manual', 'Recent activity',
+			'Unread',
+			'Active',
+			'Tile working chats',
+			'Mark all as read',
+			'Sort by activity',
+			'Configure sidebar',
 		]);
-		expect(labels.filter((label) => label === 'Sidebar display')).toHaveLength(1);
-		expect(labels.indexOf('Sidebar display')).toBe(labels.indexOf('Settings') + 1);
-		expect(screen.getByRole('menuitemradio', { name: 'Manual' })).toBeTruthy();
-		expect(screen.getByRole('menuitemradio', { name: 'Recent activity' })).toBeTruthy();
-		expect(screen.queryByRole('menuitemradio', { name: 'Project' })).toBeNull();
-		expect(screen.queryByRole('menuitemradio', { name: 'Detailed' })).toBeNull();
+		expect(labels.filter((label) => label === 'Configure sidebar')).toHaveLength(1);
+		expect(screen.queryByText('Sort order')).toBeNull();
+		expect(screen.queryByRole('menuitemradio')).toBeNull();
+		expect(
+			screen.getByRole('menuitemcheckbox', { name: 'Sort by activity', checked: true }),
+		).toBeTruthy();
 
 		await fireEvent.click(screen.getByRole('menuitem', { name: 'Scheduled prompts' }));
 		expect(onShowScheduledPrompts).toHaveBeenCalledOnce();
 
-		await fireEvent.click(screen.getAllByRole('button', { name: 'More actions' })[0]);
+		await fireEvent.click(trigger);
 		await fireEvent.click(await screen.findByRole('menuitem', { name: 'Snippets' }));
 		expect(onShowSnippets).toHaveBeenCalledOnce();
 
-		await fireEvent.click(screen.getAllByRole('button', { name: 'More actions' })[0]);
+		await fireEvent.click(trigger);
 		await fireEvent.click(await screen.findByRole('menuitem', { name: 'Usage' }));
 		expect(onShowUsage).toHaveBeenCalledOnce();
 	});
 
 	it('keeps sorting in the popup and delegates display preferences including nesting', async () => {
 		const onShowDisplay = vi.fn();
-		render(SidebarControlsRow, {
-			isLoading: false,
-			sortMode: 'manual',
-			onShowDisplay,
-			onOpenSearchDialog: vi.fn(),
-			onCreateChat: vi.fn(),
-			onShowScheduledPrompts: vi.fn(),
-			onShowPreambles: vi.fn(),
-			onShowSnippets: vi.fn(),
-			onShowUsage: vi.fn(),
-			onShowSettings: vi.fn(),
-		});
-		await fireEvent.click(screen.getAllByRole('button', { name: 'More actions' })[0]);
+		await openControlsMenu({ sortMode: 'manual', onApplySortPreset: vi.fn(), onShowDisplay });
 		expect(screen.queryByRole('menuitemcheckbox', { name: 'Nest delegated chats' })).toBeNull();
-		expect(screen.getByRole('menuitemradio', { name: 'Manual' }).getAttribute('aria-checked')).toBe(
-			'true',
-		);
 		expect(screen.queryByRole('menuitemcheckbox', { name: 'Show project path' })).toBeNull();
-		await fireEvent.click(await screen.findByRole('menuitem', { name: 'Sidebar display' }));
+		const reorder = screen.getByRole('menuitem', { name: 'Reorder chats' });
+		const sort = screen.getByRole('menuitemcheckbox', { name: 'Sort by activity' });
+		const configure = screen.getByRole('menuitem', { name: 'Configure sidebar' });
+		expect(reorder.nextElementSibling).toBe(sort);
+		expect(sort.nextElementSibling).toBe(configure);
+		await fireEvent.click(configure);
 		expect(onShowDisplay).toHaveBeenCalledOnce();
 	});
 
-	it('invokes the sort mode handler when a sort order option is selected', async () => {
+	it('enables recent sorting from the unchecked menu item', async () => {
 		const onSetSortMode = vi.fn();
-		render(SidebarControlsRow, {
-			isLoading: false,
-			visibleUnreadCount: 0,
-			sortMode: 'manual',
-			sidebarMenuSearches: [],
-			onOpenSearchDialog: vi.fn(),
-			onCreateChat: vi.fn(),
-			onApplySidebarMenuSearch: vi.fn(),
-			onSetSortMode,
-			onShowScheduledPrompts: vi.fn(),
-			onShowPreambles: vi.fn(),
-			onShowSnippets: vi.fn(),
-			onShowUsage: vi.fn(),
-			onShowSettings: vi.fn(),
+		await openControlsMenu({ sortMode: 'manual', onSetSortMode });
+		const recentActivitySort = screen.getByRole('menuitemcheckbox', {
+			name: 'Sort by activity',
+			checked: false,
 		});
-
-		const [mobileTrigger] = screen.getAllByRole('button', { name: 'More actions' });
-		await fireEvent.click(mobileTrigger);
-
-		const recentActivitySort = await screen.findByRole('menuitemradio', {
-			name: 'Recent activity',
-		});
-		expect(recentActivitySort.getAttribute('aria-checked')).toBe('false');
-
 		await fireEvent.click(recentActivitySort);
 		expect(onSetSortMode).toHaveBeenCalledExactlyOnceWith('recent');
 	});
 
 	it('leaves sidebar placement preferences to Settings', async () => {
-		render(SidebarControlsRow, {
-			isLoading: false,
-			onOpenSearchDialog: vi.fn(),
-			onCreateChat: vi.fn(),
-			onShowScheduledPrompts: vi.fn(),
-			onShowPreambles: vi.fn(),
-			onShowSnippets: vi.fn(),
-			onShowUsage: vi.fn(),
-			onShowSettings: vi.fn(),
-		});
-
-		await fireEvent.click(screen.getAllByRole('button', { name: 'More actions' })[0]);
+		await openControlsMenu();
 		await screen.findByRole('menuitem', { name: 'Settings' });
 
-		expect(screen.queryAllByRole('menuitemcheckbox')).toEqual([]);
+		expect(screen.getByRole('menuitemcheckbox').textContent?.trim()).toBe('Sort by activity');
 	});
 
 	it('suppresses the dock divider when search context sits directly against the controls row', () => {

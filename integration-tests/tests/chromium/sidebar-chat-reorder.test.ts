@@ -111,19 +111,15 @@ async function expectedNormalOrder(
     .map((chat) => chat.id);
 }
 
-async function sortFromChatMenu(
-  fixture: ChromiumFixture,
-  chatId: string,
-  label: 'By creation time' | 'By recent activity',
+async function applySortPreset(
+  page: Page,
+  label: 'By creation time' | 'By activity',
 ): Promise<SortChatOrderResponse> {
-  const row = fixture.page.locator(`[data-sidebar-virtual-row="${chatId}"]`);
-  await row.hover();
-  await row.locator('[data-slot="dropdown-menu-trigger"][aria-label="Chat actions"]').click();
-  const reorderChats = fixture.page.getByRole('menuitem', { name: 'Reorder all chats', exact: true });
-  await reorderChats.click();
-  const preset = fixture.page.getByRole('menuitem', { name: label, exact: true });
+  await page.getByRole('button', { name: 'More actions', exact: true }).click();
+  await page.getByRole('menuitem', { name: 'Reorder chats', exact: true }).click();
+  const preset = page.getByRole('menuitem', { name: label, exact: true });
   await preset.waitFor();
-  const responsePromise = fixture.page.waitForResponse(
+  const responsePromise = page.waitForResponse(
     (response) => isSortRequest(response.request()),
     { timeout: 10_000 },
   );
@@ -409,7 +405,7 @@ describe('Chromium sidebar chat reorder', () => {
       }
       await page.goto(`${integration.garcon.baseUrl}/chat/${a}`);
       await page.getByRole('button', { name: 'More actions', exact: true }).click();
-      await page.getByRole('menuitem', { name: 'Sidebar display', exact: true }).click();
+      await page.getByRole('menuitem', { name: 'Configure sidebar', exact: true }).click();
       const nesting = page.getByRole('checkbox', { name: 'Nest delegated chats', exact: true });
       expect(await nesting.isChecked()).toBe(false);
       await nesting.click();
@@ -523,7 +519,7 @@ describe('Chromium sidebar chat reorder', () => {
       expect(capturedReorderRequests(fixture)).toHaveLength(3);
 
       await page.getByRole('button', { name: 'More actions', exact: true }).click();
-      await page.getByRole('menuitemradio', { name: 'Recent activity', exact: true }).click();
+      await page.getByRole('menuitemcheckbox', { name: 'Sort by activity', exact: true }).click();
       const cursor = integration.client.markEvents();
       const turn = await integration.client.runDirectChat({
         chatId: a1,
@@ -587,6 +583,10 @@ describe('Chromium sidebar chat reorder', () => {
       await page.screenshot({
         path: join(artifacts, 'sidebar-branches-mobile.png'),
       });
+      await page.getByRole('button', { name: 'More actions', exact: true }).click();
+      await page.getByRole('menuitemcheckbox', { name: 'Sort by activity', checked: true }).click();
+      await waitForSidebarOrder(page, [b, b1, a, a2, a1]);
+      expect(await normalOrder(integration)).toEqual(beforeInvalid);
       expect(fixture.browserErrors).toEqual([]);
     });
   }, 120_000);
@@ -683,11 +683,7 @@ describe('Chromium sidebar chat reorder', () => {
       expect(await normalOrder(fixture.integration)).toEqual(movedToTop);
 
       const creationOrder = await expectedNormalOrder(fixture.integration, 'created');
-      const creationResponse = await sortFromChatMenu(
-        fixture,
-        movedToTop[0]!,
-        'By creation time',
-      );
+      const creationResponse = await applySortPreset(fixture.page, 'By creation time');
       expect(creationResponse).toEqual({
         success: true,
         sortKey: 'created',
@@ -712,11 +708,7 @@ describe('Chromium sidebar chat reorder', () => {
       const activityOrder = await expectedNormalOrder(fixture.integration, 'activity');
       expect(activityOrder).not.toEqual(creationOrder);
 
-      const activityResponse = await sortFromChatMenu(
-        fixture,
-        creationOrder[0]!,
-        'By recent activity',
-      );
+      const activityResponse = await applySortPreset(fixture.page, 'By activity');
       expect(activityResponse).toEqual({
         success: true,
         sortKey: 'activity',
@@ -730,15 +722,11 @@ describe('Chromium sidebar chat reorder', () => {
       expect(await normalOrder(fixture.integration)).toEqual(activityOrder);
 
       await fixture.page.getByRole('button', { name: 'More actions', exact: true }).click();
-      await fixture.page.getByRole('menuitemradio', { name: 'Recent activity', exact: true }).click();
-      const recentRow = fixture.page.locator(CHAT_ROW_SELECTOR).first();
-      await recentRow.hover();
-      await recentRow
-        .locator('[data-slot="dropdown-menu-trigger"][aria-label="Chat actions"]')
-        .click();
-      await fixture.page.getByRole('menuitem', { name: 'Select', exact: true }).waitFor();
+      await fixture.page.getByRole('menuitemcheckbox', { name: 'Sort by activity', exact: true }).click();
+      await fixture.page.getByRole('button', { name: 'More actions', exact: true }).click();
+      await fixture.page.getByRole('menuitemcheckbox', { name: 'Sort by activity', checked: true }).waitFor();
       expect(
-        await fixture.page.getByRole('menuitem', { name: 'Reorder all chats', exact: true }).count(),
+        await fixture.page.getByRole('menuitem', { name: 'Reorder chats', exact: true }).count(),
       ).toBe(0);
       expect(fixture.browserErrors).toEqual([]);
     });

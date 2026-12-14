@@ -1,20 +1,21 @@
 <script lang="ts">
+	import { MediaQuery } from 'svelte/reactivity';
 	import * as m from '$lib/paraglide/messages.js';
 	import { Button } from '$lib/components/ui/button';
 	import {
 		DropdownMenu,
 		DropdownMenuCheckboxItem,
 		DropdownMenuContent,
-		DropdownMenuGroup,
-		DropdownMenuGroupHeading,
 		DropdownMenuItem,
-		DropdownMenuRadioGroup,
-		DropdownMenuRadioItem,
 		DropdownMenuSeparator,
+		DropdownMenuSub,
+		DropdownMenuSubContent,
+		DropdownMenuSubTrigger,
 		DropdownMenuTrigger,
 	} from '$lib/components/ui/dropdown-menu';
 	import MessageSquarePlus from '@lucide/svelte/icons/message-square-plus';
 	import Search from '@lucide/svelte/icons/search';
+	import PanelLeft from '@lucide/svelte/icons/panel-left';
 	import Settings from '@lucide/svelte/icons/settings';
 	import CalendarClock from '@lucide/svelte/icons/calendar-clock';
 	import Braces from '@lucide/svelte/icons/braces';
@@ -23,13 +24,11 @@
 	import EllipsisVertical from '@lucide/svelte/icons/ellipsis-vertical';
 	import SquareCheck from '@lucide/svelte/icons/square-check';
 	import PanelsTopLeft from '@lucide/svelte/icons/panels-top-left';
+	import ArrowUpDown from '@lucide/svelte/icons/arrow-up-down';
+	import Clock from '@lucide/svelte/icons/clock';
+	import History from '@lucide/svelte/icons/history';
 	import type { SidebarSortMode } from '$lib/stores/local-settings.svelte';
-	import {
-		IDLE_DELEGATE_VISIBILITY_OPTIONS,
-		parseIdleDelegateVisibility,
-		type IdleDelegateVisibility,
-	} from '$lib/sidebar/display/sidebar-idle-delegated-chats';
-	import { idleDelegateLabels } from './sidebar-idle-delegate-labels';
+	import type { ChatOrderSortKey } from '$shared/chat-order-sort';
 	import type { SavedChatSearch } from '$lib/api/settings';
 	import NativeServerChooserItem from './NativeServerChooserItem.svelte';
 	import NativeTitlebarItem from './NativeTitlebarItem.svelte';
@@ -47,12 +46,7 @@
 		onMarkAllRead?: () => void;
 		onTileWorkingChats?: () => void;
 		onSetSortMode?: (mode: SidebarSortMode) => void;
-		idleDelegateMenu?: {
-			hideIdle: boolean;
-			visibility: IdleDelegateVisibility;
-			onHideIdleChange: (hidden: boolean) => void;
-			onVisibilityChange: (mode: IdleDelegateVisibility) => void;
-		};
+		onApplySortPreset?: (sortKey: ChatOrderSortKey) => void;
 		onApplySidebarMenuSearch?: (query: string) => void;
 		onShowScheduledPrompts: () => void;
 		onShowPreambles: () => void;
@@ -74,7 +68,7 @@
 		onMarkAllRead,
 		onTileWorkingChats,
 		onSetSortMode,
-		idleDelegateMenu,
+		onApplySortPreset,
 		onApplySidebarMenuSearch,
 		onShowScheduledPrompts,
 		onShowPreambles,
@@ -87,6 +81,7 @@
 	let showMarkAllRead = $derived(visibleUnreadCount > 0);
 	let showQuickSearchSeparator = $derived(sidebarMenuSearches.length > 0);
 	let showDockDivider = $derived(!hasAdjacentSearchContext);
+	const narrowViewport = new MediaQuery('(max-width: 640px)');
 	let menuTrigger = $state<HTMLButtonElement | null>(null);
 	let menuOpen = $state(false);
 	let selectedTileAction = false;
@@ -184,47 +179,39 @@
 					{m.sidebar_chats_mark_all_read()}
 				</DropdownMenuItem>
 				<DropdownMenuSeparator />
-				<DropdownMenuGroup>
-					<DropdownMenuGroupHeading>
-						{m.sidebar_chats_sort_order_heading()}
-					</DropdownMenuGroupHeading>
-					<DropdownMenuRadioGroup
-						value={sortMode}
-						onValueChange={(mode) => onSetSortMode?.(mode as SidebarSortMode)}
-					>
-						<DropdownMenuRadioItem value="manual">
-							{m.sidebar_chats_sort_order_manual()}
-						</DropdownMenuRadioItem>
-						<DropdownMenuRadioItem value="recent">
-							{m.sidebar_chats_sort_recent_active()}
-						</DropdownMenuRadioItem>
-					</DropdownMenuRadioGroup>
-				</DropdownMenuGroup>
-				{#if idleDelegateMenu}
-					<DropdownMenuSeparator />
-					<DropdownMenuCheckboxItem
-						checked={idleDelegateMenu.hideIdle}
-						onCheckedChange={idleDelegateMenu.onHideIdleChange}
-					>
-						{m.sidebar_hide_idle_delegated_chats()}
-					</DropdownMenuCheckboxItem>
-					<DropdownMenuGroup>
-						<DropdownMenuGroupHeading>
-							{m.sidebar_idle_delegate_visibility()}
-						</DropdownMenuGroupHeading>
-						<DropdownMenuRadioGroup
-							value={idleDelegateMenu.visibility}
-							onValueChange={(value) =>
-								idleDelegateMenu?.onVisibilityChange(parseIdleDelegateVisibility(value))}
+				{#if onApplySortPreset}
+					<DropdownMenuSub>
+						<DropdownMenuSubTrigger>
+							<ArrowUpDown />
+							{m.sidebar_chats_reorder()}
+						</DropdownMenuSubTrigger>
+						<DropdownMenuSubContent
+							class="w-56 max-w-[calc(100vw-1rem)]"
+							side={narrowViewport.current ? 'bottom' : undefined}
+							collisionPadding={8}
 						>
-							{#each IDLE_DELEGATE_VISIBILITY_OPTIONS as mode (mode)}
-								<DropdownMenuRadioItem value={mode} disabled={!idleDelegateMenu.hideIdle}>
-									{idleDelegateLabels[mode]()}
-								</DropdownMenuRadioItem>
-							{/each}
-						</DropdownMenuRadioGroup>
-					</DropdownMenuGroup>
+							<DropdownMenuItem onclick={() => onApplySortPreset?.('created')}>
+								<CalendarClock />
+								{m.sidebar_chats_reorder_by_creation()}
+							</DropdownMenuItem>
+							<DropdownMenuItem onclick={() => onApplySortPreset?.('activity')}>
+								<History />
+								{m.sidebar_chats_reorder_by_activity()}
+							</DropdownMenuItem>
+						</DropdownMenuSubContent>
+					</DropdownMenuSub>
 				{/if}
+				<DropdownMenuCheckboxItem
+					checked={sortMode === 'recent'}
+					onCheckedChange={(checked) => onSetSortMode?.(checked ? 'recent' : 'manual')}
+				>
+					<Clock class="h-3.5 w-3.5" />
+					{m.sidebar_chats_sort_by_activity()}
+				</DropdownMenuCheckboxItem>
+				<DropdownMenuItem onclick={showDisplay}>
+					<PanelLeft class="h-3.5 w-3.5" />
+					{m.sidebar_display_configure()}
+				</DropdownMenuItem>
 				<DropdownMenuSeparator />
 				<DropdownMenuItem onclick={onShowScheduledPrompts}>
 					<CalendarClock class="h-3.5 w-3.5" />
@@ -245,10 +232,6 @@
 				<DropdownMenuItem onclick={onShowSettings}>
 					<Settings class="h-3.5 w-3.5" />
 					{m.settings_title()}
-				</DropdownMenuItem>
-				<DropdownMenuItem onclick={showDisplay}>
-					<Settings class="h-3.5 w-3.5" />
-					{m.sidebar_display_title()}
 				</DropdownMenuItem>
 				<NativeServerChooserItem />
 				<NativeTitlebarItem />

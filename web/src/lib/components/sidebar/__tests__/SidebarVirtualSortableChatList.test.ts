@@ -14,7 +14,6 @@ import {
 	CHAT_ROW_SEPARATOR_SLOT_HEIGHT,
 	EXECUTOR_HEADER_ROW_HEIGHT,
 	PROJECT_HEADER_ROW_HEIGHT,
-	sidebarChatInset,
 	sidebarHeaderInset,
 	type SidebarVirtualChatRow,
 	type SidebarVirtualProjectHeaderRow,
@@ -726,25 +725,11 @@ describe('SidebarVirtualSortableChatList', () => {
 		expect(screen.getByText('Chat 0').closest('button')?.hasAttribute('draggable')).toBe(false);
 	});
 
-	it.each([
-		['manual', true],
-		['recent', false],
-	] as const)('shows preset reordering in %s mode: %s', async (sortMode, isVisible) => {
-		render(SidebarVirtualSortableChatListHost, {
-			rows: makeRows(1),
-			displayOptions: {
-				groupingFields: [],
-				nestDelegatedChats: false,
-				groupNestedProjectPaths: false,
-				chatItemLayout: 'detailed',
-				sortMode,
-			},
-			onSortChatOrder: vi.fn(),
-		});
-
+	it('keeps global reordering out of manual chat actions', async () => {
+		render(SidebarVirtualSortableChatListHost, { rows: makeRows(1), rowHeight });
 		await fireEvent.click(screen.getByRole('button', { name: 'Chat actions' }));
-
-		expect(Boolean(screen.queryByRole('menuitem', { name: 'Reorder all chats' }))).toBe(isVisible);
+		expect(await screen.findByRole('menuitem', { name: 'Pin' })).toBeTruthy();
+		expect(screen.queryByRole('menuitem', { name: 'Reorder chats' })).toBeNull();
 	});
 
 	it('renders mixed project header rows inside the virtual list', () => {
@@ -881,7 +866,7 @@ describe('SidebarVirtualSortableChatList', () => {
 		expectCompactGroupHeader(activityHeader);
 	});
 
-	it('aligns nested chats with their parent header label', () => {
+	it('aligns nested chats and separators with the innermost header chevron', () => {
 		const projectPath = '/workspace/clients/project-a';
 		const chatRow: SidebarVirtualChatRow = {
 			...makeScopedRow(0, projectPath, ['chat-0']),
@@ -918,13 +903,12 @@ describe('SidebarVirtualSortableChatList', () => {
 		expect(projectHeader?.querySelector('[data-sidebar-group-header-count]')).toBeNull();
 		expect(projectHeader?.getAttribute('title')).toBe(projectPath);
 
-		expect(sidebarChatInset(2)).toBe(sidebarHeaderInset(1) + 18);
 		const chatButton = screen.getByText('Chat 0').closest('button');
-		expect(chatButton?.style.paddingLeft).toBe(`${sidebarChatInset(2)}px`);
+		expect(chatButton?.style.paddingLeft).toBe(projectHeader?.style.paddingLeft);
 		expect(
 			document.querySelector<HTMLElement>('[data-sidebar-virtual-list-separator="normal:chat-0"]')
 				?.style.left,
-		).toBe(`${sidebarChatInset(2)}px`);
+		).toBe(projectHeader?.style.paddingLeft);
 		expect(document.querySelector('[data-slot="chat-executor-pill"]')).toBeNull();
 	});
 
@@ -3106,7 +3090,7 @@ describe('SidebarVirtualSortableChatList', () => {
 				const row = document.querySelector(`[data-sidebar-virtual-row="${id}"]`)!;
 				expect(row.querySelector('[data-sidebar-delegation-arrow]')!.textContent).toBe(prefix);
 				expect(row.querySelector<HTMLElement>('.chat-item-root button')!.style.paddingLeft).toBe(
-					'36px',
+					'18px',
 				);
 			}
 		},
@@ -3202,8 +3186,8 @@ describe('SidebarVirtualSortableChatList', () => {
 		const child = document.querySelector<HTMLElement>(
 			'[data-sidebar-virtual-row="child"] .chat-item-root button',
 		);
-		expect(parent?.style.paddingLeft).toBe('60px');
-		expect(child?.style.paddingLeft).toBe('120px');
+		expect(parent?.style.paddingLeft).toBe('42px');
+		expect(child?.style.paddingLeft).toBe('102px');
 	});
 
 	it('uses virtual rendering for filtered chat lists', () => {

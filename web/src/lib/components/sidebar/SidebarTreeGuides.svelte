@@ -1,34 +1,33 @@
 <script lang="ts">
 	import {
-		sidebarChatInset,
+		sidebarTreeInset,
 		sidebarHeaderInset,
-		type SidebarTreeGuide,
-		type SidebarVirtualRow,
+		type SidebarTreeRow,
 	} from '$lib/sidebar/display/sidebar-virtual-chat-list';
 
 	let {
 		row,
-		guide,
 		contentHeight,
 		width,
 	}: {
-		row: SidebarVirtualRow;
-		guide: SidebarTreeGuide;
+		row: SidebarTreeRow;
 		contentHeight: number;
 		width: number;
 	} = $props();
-	const continuationDepths = $derived.by(() => {
-		const depths: number[] = [];
+	const guide = $derived(row.tree);
+	const visibleContinuations = $derived.by(() => {
+		const rails: { depth: number; left: number }[] = [];
 		for (let rail = guide.continuations; rail; rail = rail.outer) {
-			if (sidebarChatInset(rail.depth) < width) depths.push(rail.depth);
+			const left = sidebarTreeInset(row, rail.depth);
+			if (left < width) rails.push({ depth: rail.depth, left });
 		}
-		return depths;
+		return rails;
 	});
 	const junction = $derived(Math.round((contentHeight - 1) / 2));
-	const parentRail = $derived(sidebarChatInset(guide.parentDepth));
-	const armEnd = $derived(
-		row.type === 'chat' ? sidebarChatInset(row.depth) - 4 : sidebarHeaderInset(row.depth) - 2,
-	);
+	const parentRail = $derived(sidebarTreeInset(row, guide.parentDepth));
+	const rowRail = $derived(sidebarTreeInset(row));
+	const hasOutgoingRail = $derived(row.type !== 'chat' && !row.isCollapsed && rowRail < width);
+	const armEnd = $derived(row.type === 'chat' ? rowRail - 4 : sidebarHeaderInset(row.depth) - 2);
 </script>
 
 <div
@@ -36,10 +35,10 @@
 	class="pointer-events-none absolute inset-0 z-10 overflow-hidden"
 	data-sidebar-tree-guides
 >
-	{#each continuationDepths as depth (depth)}
+	{#each visibleContinuations as { depth, left } (depth)}
 		<span
 			class="absolute top-0 bottom-0 w-px bg-muted-foreground/40"
-			style:left={`${sidebarChatInset(depth)}px`}
+			style:left={`${left}px`}
 			data-sidebar-tree-continuation={depth}
 		></span>
 	{/each}
@@ -57,5 +56,13 @@
 			style:width={`${Math.max(0, armEnd - parentRail - 1)}px`}
 			data-sidebar-tree-arm
 		></span>
+		{#if hasOutgoingRail}
+			<span
+				class="absolute bottom-0 w-px bg-muted-foreground/40"
+				style:left={`${rowRail}px`}
+				style:top={`${junction + 1}px`}
+				data-sidebar-tree-outgoing
+			></span>
+		{/if}
 	{/if}
 </div>

@@ -9,10 +9,7 @@
 	import { onDestroy, untrack } from 'svelte';
 	import { LOCAL_STORAGE_KEYS } from '$lib/utils/local-persistence';
 	import Sidebar from '../Sidebar.svelte';
-	import {
-		DEFAULT_IDLE_DELEGATE_VISIBILITY,
-		parseIdleDelegateVisibility,
-	} from '$lib/sidebar/display/sidebar-idle-delegated-chats';
+	import { DEFAULT_IDLE_DELEGATE_VISIBILITY } from '$lib/sidebar/display/sidebar-idle-delegated-chats';
 	import SidebarDisplayDialog from '../SidebarDisplayDialog.svelte';
 	import { SidebarOrderController } from '$lib/sidebar/display/sidebar-order-controller.svelte';
 	import type { SidebarDisplayPreferences } from '$lib/sidebar/display/sidebar-display-options';
@@ -198,21 +195,9 @@
 			return reduceMotion;
 		},
 		set(
-			key:
-				| 'sidebarSortMode'
-				| 'sidebarSearchResultSort'
-				| 'sidebarHideIdleDelegatedChats'
-				| 'sidebarIdleDelegateVisibility',
-			value: string | boolean,
+			key: 'sidebarSortMode' | 'sidebarSearchResultSort',
+			value: SidebarSortMode | ChatSearchSort,
 		) {
-			if (key === 'sidebarHideIdleDelegatedChats') {
-				sidebarHideIdleDelegatedChats = value === true;
-				return;
-			}
-			if (key === 'sidebarIdleDelegateVisibility') {
-				sidebarIdleDelegateVisibility = parseIdleDelegateVisibility(value);
-				return;
-			}
 			if (key === 'sidebarSortMode') {
 				sidebarSortMode = value as SidebarSortMode;
 				return;

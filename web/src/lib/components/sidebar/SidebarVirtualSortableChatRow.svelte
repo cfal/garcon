@@ -23,7 +23,6 @@
 	} from '../../sidebar/display/sidebar-virtual-chat-list';
 	import type { SidebarDisplayOptions } from '../../sidebar/display/sidebar-display-options';
 	import type { WorkspaceSplitAdmissions } from '$lib/workspace/window-geometry-policy.js';
-	import type { ChatOrderSortKey } from '$shared/chat-order-sort';
 
 	interface SidebarVirtualSortableChatRowProps {
 		actions: SidebarRowActions;
@@ -45,7 +44,6 @@
 		onMoveAdjacent: (row: SidebarVirtualChatRow, offset: -1 | 1) => void;
 		moveBoundaryLabels?: { first: string; last: string };
 		onMoveToBoundary: (row: SidebarVirtualChatRow, boundary: 'start' | 'end') => void;
-		onSortChatOrder?: (sortKey: ChatOrderSortKey) => void;
 		newWindowEdges: WorkspaceSplitAdmissions;
 	}
 
@@ -69,11 +67,11 @@
 		onMoveAdjacent,
 		moveBoundaryLabels,
 		onMoveToBoundary,
-		onSortChatOrder,
 		newWindowEdges,
 	}: SidebarVirtualSortableChatRowProps = $props();
 
 	let rowEl = $state<HTMLElement | null>(null);
+	const contentInset = $derived(sidebarChatInset(row, displayOptions.chatItemLayout));
 	const reorderIndex = $derived(reorderEnabled ? row.reorderScopeIds.indexOf(row.chat.id) : -1);
 	const canMoveEarlier = $derived(reorderIndex > 0);
 	const canMoveLater = $derived(reorderIndex >= 0 && reorderIndex < row.reorderScopeIds.length - 1);
@@ -187,7 +185,7 @@
 					isPinned={row.isPinned}
 					isArchived={row.isArchived}
 					{displayOptions}
-					depth={row.depth}
+					{contentInset}
 					delegationDepth={row.tree?.delegationDepth ?? 0}
 					branch={row.branch}
 					onToggleDelegatedChats={row.branch?.collapsible && onToggleBranch
@@ -209,13 +207,12 @@
 					{moveBoundaryLabels}
 					onMoveToTop={canMoveEarlier ? moveToTop : undefined}
 					onMoveToBottom={canMoveLater ? moveToBottom : undefined}
-					{onSortChatOrder}
 					{newWindowEdges}
 				/>
 				{#snippet failed()}
 					<div
 						class="flex h-full items-center pr-3 text-sm text-muted-foreground"
-						style={`padding-left:${sidebarChatInset(row.depth)}px;`}
+						style={`padding-left:${contentInset}px;`}
 						data-sidebar-virtual-row-error={row.chat.id}
 					>
 						{row.chat.title || m.sidebar_chats_unnamed()}

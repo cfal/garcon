@@ -9,6 +9,7 @@
 	import { buildSidebarChatListProjection } from '$lib/sidebar/display/sidebar-row-model';
 	import {
 		estimateSidebarVirtualRowSize,
+		showsSidebarTreeGuides,
 		sidebarChatInset,
 		sidebarDisplayRows,
 	} from '$lib/sidebar/display/sidebar-virtual-chat-list';
@@ -65,7 +66,7 @@
 				{:else}
 					<div
 						class="flex h-full items-center border-b border-border/50 pr-2"
-						style={`padding-left:${sidebarChatInset(row.depth)}px`}
+						style={`padding-left:${sidebarChatInset(row, options.chatItemLayout)}px`}
 						data-typography-chat-list
 					>
 						<div class="min-w-0 flex-1">
@@ -93,10 +94,9 @@
 						</div>
 					</div>
 				{/if}
-				{#if row.tree && options.chatItemLayout === 'single-line'}
+				{#if showsSidebarTreeGuides(row, options.chatItemLayout)}
 					<SidebarTreeGuides
 						{row}
-						guide={row.tree}
 						contentHeight={row.type === 'chat' ? height - 1 : height}
 						{width}
 					/>

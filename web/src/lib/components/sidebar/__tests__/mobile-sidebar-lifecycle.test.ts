@@ -71,7 +71,7 @@ describe('mobile sidebar lifecycle', () => {
 			autoLoadSavedSearches: false,
 		});
 		await fireEvent.click(screen.getByRole('button', { name: 'More actions' }));
-		await fireEvent.click(await screen.findByRole('menuitem', { name: 'Sidebar display' }));
+		await fireEvent.click(await screen.findByRole('menuitem', { name: 'Configure sidebar' }));
 		await fireEvent.click(screen.getByRole('checkbox', { name: 'Nest delegated chats' }));
 		await fireEvent.click(screen.getByRole('button', { name: 'Apply' }));
 		const assertNested = () => {
@@ -89,7 +89,7 @@ describe('mobile sidebar lifecycle', () => {
 		await fireEvent.click(screen.getByRole('button', { name: 'Open sidebar' }));
 		assertNested();
 		await fireEvent.click(screen.getByRole('button', { name: 'More actions' }));
-		await fireEvent.click(await screen.findByRole('menuitem', { name: 'Sidebar display' }));
+		await fireEvent.click(await screen.findByRole('menuitem', { name: 'Configure sidebar' }));
 		expect(screen.getByRole('checkbox', { name: 'Nest delegated chats' })).toHaveProperty(
 			'checked',
 			true,

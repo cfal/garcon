@@ -5,11 +5,7 @@
 	setExecutorsTestContext();
 	import { untrack } from 'svelte';
 	import Sidebar from '../Sidebar.svelte';
-	import {
-		DEFAULT_IDLE_DELEGATE_VISIBILITY,
-		parseIdleDelegateVisibility,
-		type IdleDelegateVisibility,
-	} from '$lib/sidebar/display/sidebar-idle-delegated-chats';
+	import { DEFAULT_IDLE_DELEGATE_VISIBILITY } from '$lib/sidebar/display/sidebar-idle-delegated-chats';
 	import SidebarDisplayDialog from '../SidebarDisplayDialog.svelte';
 	import { SidebarOrderController } from '$lib/sidebar/display/sidebar-order-controller.svelte';
 	import { TYPOGRAPHY_DEFAULTS } from '$lib/theme/typography.js';
@@ -177,17 +173,8 @@
 		get sidebarSearchResultSort() {
 			return sidebarSearchResultSort;
 		},
-		set(
-			key:
-				| 'sidebarSearchResultSort'
-				| 'sidebarHideIdleDelegatedChats'
-				| 'sidebarIdleDelegateVisibility',
-			value: ChatSearchSort | boolean | IdleDelegateVisibility,
-		) {
-			if (key === 'sidebarHideIdleDelegatedChats') sidebarHideIdleDelegatedChats = value === true;
-			else if (key === 'sidebarIdleDelegateVisibility')
-				sidebarIdleDelegateVisibility = parseIdleDelegateVisibility(value);
-			else if (key === 'sidebarSearchResultSort') sidebarSearchResultSort = value as ChatSearchSort;
+		set(key: 'sidebarSearchResultSort', value: ChatSearchSort) {
+			if (key === 'sidebarSearchResultSort') sidebarSearchResultSort = value;
 		},
 	} as never);
 	setMinuteClock({ currentTime: new Date('2025-01-02T00:00:00.000Z') } as never);

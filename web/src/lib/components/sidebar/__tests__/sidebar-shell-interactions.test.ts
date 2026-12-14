@@ -632,6 +632,6 @@ describe('sidebar back-to-top control', () => {
 
 async function openDisplay() {
 	await fireEvent.click(screen.getAllByRole('button', { name: 'More actions' })[0]);
-	await fireEvent.click(await screen.findByRole('menuitem', { name: 'Sidebar display' }));
+	await fireEvent.click(await screen.findByRole('menuitem', { name: 'Configure sidebar' }));
 	await screen.findByRole('dialog');
 }
