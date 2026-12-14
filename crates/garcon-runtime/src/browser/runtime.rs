@@ -2207,8 +2207,9 @@ impl ExecutionBrowserService for BrowserRuntime {
         if tab.handoff.get().is_some() || tab.holder() == BrowserHolder::Agent {
             return Err(errors::agent_in_control().into());
         }
-        let changed = tab.snapshot().viewport != request.viewport;
+        let changed = tab.metrics_uncertain.get() || tab.snapshot().viewport != request.viewport;
         if changed {
+            tab.metrics_uncertain.set(true);
             self.connection(&tab)?
                 .call(
                     Some(&tab.session_id),
@@ -2217,6 +2218,7 @@ impl ExecutionBrowserService for BrowserRuntime {
                 )
                 .await
                 .map_err(errors::from_cdp)?;
+            tab.metrics_uncertain.set(false);
             tab.update(|state| state.viewport = request.viewport);
             tab.screencast_quality.set(0);
             self.emit_tab(&tab);

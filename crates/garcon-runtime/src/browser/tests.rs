@@ -1277,6 +1277,50 @@ async fn agent_held_watch_retries_after_loading_stops_during_start() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn timed_out_metrics_require_confirmation_even_for_the_cached_viewport() {
+    LocalSet::new()
+        .run_until(async {
+            let runtime = BrowserRuntime::new(BrowserRuntimeOptions::new("metrics-timeout"));
+            let (connection, mut reader, mut writer) = testing::connected();
+            let tab =
+                super::runtime::testing::install_browser(&runtime, connection, "target", "session");
+            let original = tab.snapshot().viewport;
+            let (result, request) = tokio::join!(
+                runtime.resize(resize_request(&tab)),
+                read_message(&mut reader)
+            );
+            assert_eq!(request["method"], "Emulation.setDeviceMetricsOverride");
+            assert_eq!(request["params"]["width"], 800);
+            let error = result.unwrap_err();
+            assert_eq!(
+                as_domain_error(error.as_ref()).unwrap().code.as_str(),
+                "BROWSER_TIMEOUT"
+            );
+            assert_eq!(tab.snapshot().viewport, original);
+            let restore = || {
+                runtime.resize(garcon_contract::browser::BrowserResizeRequest {
+                    target: target(&tab.snapshot()),
+                    viewport: original,
+                })
+            };
+            let confirm = async {
+                let call = tokio::time::timeout(Duration::from_secs(1), read_message(&mut reader))
+                    .await
+                    .expect("cached metrics need confirmation");
+                assert_eq!(call["method"], "Emulation.setDeviceMetricsOverride");
+                assert_eq!(call["params"]["width"], original.width);
+                assert_eq!(call["params"]["height"], original.height);
+                reply(&mut writer, json!({"id":call["id"],"result":{}})).await;
+            };
+            let (restored, ()) = tokio::join!(restore(), confirm);
+            restored.unwrap();
+            restore().await.unwrap();
+            runtime.shutdown();
+        })
+        .await;
+}
+
+#[tokio::test(start_paused = true)]
 async fn identical_resize_retries_restore_frames_after_failed_screencast_stop() {
     LocalSet::new()
         .run_until(async {
