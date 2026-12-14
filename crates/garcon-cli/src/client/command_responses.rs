@@ -12,6 +12,7 @@ use garcon_contract::{
     chat_tag_mutations::normalize_command_tag_mutation_outcome,
 };
 use garcon_js::OptionalNullable;
+use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::errors::{CliError, CliErrorPhase, CliExitCode};
@@ -53,32 +54,36 @@ pub(super) fn parse_command_accepted(value: &Value) -> Result<CommandAcceptedRes
     Ok(accepted)
 }
 
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct AcceptanceHeader {
+    success: bool,
+    command_type: String,
+    client_request_id: String,
+    chat_id: String,
+    status: CommandStatus,
+    accepted_at: String,
+}
+
 fn parse_acceptance_base(
     value: &Value,
     invalid: impl Fn() -> CliError,
 ) -> Result<CommandAcceptedResponse, CliError> {
-    let required_string = |key: &str| value[key].as_str().map(str::to_owned).ok_or_else(&invalid);
-    if value["success"] != true || !value["chatId"].is_string() {
+    let header: AcceptanceHeader =
+        garcon_contract::strict_json::decode(value).map_err(|_| invalid())?;
+    if !header.success {
         return Err(invalid());
     }
-    let status = match value["status"].as_str() {
-        Some("accepted") => CommandStatus::Accepted,
-        Some("duplicate") => CommandStatus::Duplicate,
-        _ => return Err(invalid()),
-    };
-    let command_type = required_string("commandType")?;
-    let client_request_id = required_string("clientRequestId")?;
-    let accepted_at = required_string("acceptedAt")?;
-    let chat_id = parse_chat_id(&value["chatId"])
+    let chat_id = ChatId::parse_str(&header.chat_id)
         .map_err(|_| submission_error("server returned an uncorrelated command acceptance"))?;
     Ok(CommandAcceptedResponse {
         success: true,
-        command_type,
-        client_request_id,
+        command_type: header.command_type,
+        client_request_id: header.client_request_id,
         chat_id: Some(chat_id),
         turn_id: None,
-        status,
-        accepted_at,
+        status: header.status,
+        accepted_at: header.accepted_at,
         tag_mutation: None,
     })
 }
