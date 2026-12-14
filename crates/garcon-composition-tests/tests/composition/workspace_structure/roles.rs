@@ -133,7 +133,7 @@ fn every_workspace_crate_has_a_role_and_respects_it() {
                     | ("garcon-execution", "garcon-link")
                     | (
                         "garcon-base",
-                        "rustls" | "rustls-pki-types" | "webpki-roots"
+                        "garcon-contract" | "rustls" | "rustls-pki-types" | "webpki-roots"
                     )
             ) {
                 violations.push(format!("{name} depends directly on {dependency}"));

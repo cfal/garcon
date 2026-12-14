@@ -1412,7 +1412,6 @@ dependencies = [
  "bytes",
  "futures",
  "garcon-cases",
- "garcon-contract",
  "garcon-js",
  "getrandom 0.4.3",
  "http",
