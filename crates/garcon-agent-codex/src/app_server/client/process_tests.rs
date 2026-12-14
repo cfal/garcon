@@ -261,7 +261,7 @@ async fn a_reap_failure_after_initialize_reply_refuses_start_and_all_writes() {
             assert_responsive(&mut member).await;
             let process = client.0.state.borrow().process.clone().unwrap();
             client
-                .handle_line(r#"{"id":1,"result":{"userAgent":"codex/0.177.1"}}"#)
+                .handle_line(r#"{"id":1,"result":{"userAgent":"codex/0.177.4"}}"#)
                 .unwrap();
             let (prepared, preparing) = oneshot::channel();
             let mut steering = std::pin::pin!(client.send_strict_request(
