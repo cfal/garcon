@@ -198,6 +198,8 @@ impl Publication {
                     self.active = Some((index, Rc::new(AssetCache::new(ARCHIVE_CACHE_BUDGET))));
                     self.rejected = None;
                     self.last_warning = None;
+                    let filename = path.file_name().unwrap_or_default().to_string_lossy();
+                    create_logger("web-build").info(&format!("Loaded {filename}"));
                 }
                 Err(error) => {
                     if self.record_failure(current, &error) {
