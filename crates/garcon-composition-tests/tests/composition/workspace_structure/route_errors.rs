@@ -98,7 +98,7 @@ fn http_production_code_renders_error_replies_only_through_the_route_error_modul
 fn the_guard_accepts_an_infrastructure_file_with_its_one_imported_call() {
     assert!(accepts(
         INFRASTRUCTURE_FIXTURE,
-        "use garcon_base::http_error::json_error;
+        "use replies::json_error;
          fn refuse() -> Reply {
              json_error(\"Invalid body\", StatusCode::BAD_REQUEST, None, None, None)
          }",
@@ -116,7 +116,7 @@ fn the_guard_accepts_an_infrastructure_file_with_its_one_imported_call() {
 fn the_guard_refuses_a_renamed_primitive_import() {
     assert!(!accepts(
         ROUTE_FIXTURE,
-        "use garcon_base::http_error::json_error as reply;
+        "use replies::json_error as reply;
          fn refuse() -> Reply {
              reply(\"Not found\", StatusCode::NOT_FOUND, None, None, None)
          }",
@@ -127,7 +127,7 @@ fn the_guard_refuses_a_renamed_primitive_import() {
 fn the_guard_refuses_a_reexported_primitive() {
     assert!(!accepts(
         ROUTE_FIXTURE,
-        "pub(crate) use garcon_base::http_error::json_error as error_reply;",
+        "pub(crate) use replies::json_error as error_reply;",
     ));
 }
 
@@ -141,7 +141,7 @@ fn the_guard_refuses_a_primitive_passed_to_a_macro() {
              };
          }
          fn not_found() -> Reply {
-             refuse!(garcon_base::http_error::json_error)
+             refuse!(replies::json_error)
          }",
     ));
 }
@@ -164,18 +164,36 @@ fn the_guard_refuses_a_hand_built_error_envelope() {
 fn the_guard_refuses_a_second_mention_beside_an_infrastructure_call() {
     assert!(!accepts(
         INFRASTRUCTURE_FIXTURE,
-        "use garcon_base::http_error::json_error;
-         pub(crate) use garcon_base::http_error::json_error as error_reply;
+        "use replies::json_error;
+         pub(crate) use replies::json_error as error_reply;
          fn refuse() -> Reply {
              json_error(\"Invalid body\", StatusCode::BAD_REQUEST, None, None, None)
          }",
     ));
 }
 
-fn assert_private_to_the_route_error_module(name: &str) {
+#[test]
+fn the_guard_measures_a_primitive_by_name_wherever_it_is_defined() {
+    for module in ["garcon_base::http_error", "crate::route_error", "super"] {
+        let imported_call = format!(
+            "use {module}::json_error;
+             fn refuse() -> Reply {{
+                 json_error(\"Invalid body\", StatusCode::BAD_REQUEST, None, None, None)
+             }}"
+        );
+        assert!(accepts(INFRASTRUCTURE_FIXTURE, &imported_call), "{module}");
+        assert!(!accepts(ROUTE_FIXTURE, &imported_call), "{module}");
+    }
+}
+
+fn route_error_module() -> syn::File {
     let text = std::fs::read_to_string(crates_root().join(ROUTE_ERROR_MODULE))
         .expect("the route error module is readable");
-    let file = syn::parse_file(&text).expect("the route error module parses");
+    syn::parse_file(&text).expect("the route error module parses")
+}
+
+fn assert_private_to_the_route_error_module(name: &str) {
+    let file = route_error_module();
     let definitions: Vec<&syn::ItemFn> = file
         .items
         .iter()
@@ -201,4 +219,42 @@ fn the_unknown_error_policy_stays_private_to_the_route_error_module() {
 #[test]
 fn the_fixed_reply_renderer_stays_private_to_the_route_error_module() {
     assert_private_to_the_route_error_module("fixed_reply");
+}
+
+fn use_names(tree: &syn::UseTree) -> Vec<String> {
+    match tree {
+        syn::UseTree::Path(path) => use_names(&path.tree),
+        syn::UseTree::Name(name) => vec![name.ident.to_string()],
+        syn::UseTree::Rename(rename) => vec![rename.rename.to_string()],
+        syn::UseTree::Glob(_) => vec!["*".to_owned()],
+        syn::UseTree::Group(group) => group.items.iter().flat_map(use_names).collect(),
+    }
+}
+
+fn published_names(file: &syn::File) -> Vec<String> {
+    let public = |visibility: &syn::Visibility| matches!(visibility, syn::Visibility::Public(_));
+    file.items
+        .iter()
+        .flat_map(|item| match item {
+            syn::Item::Fn(item) if public(&item.vis) => vec![item.sig.ident.to_string()],
+            syn::Item::Struct(item) if public(&item.vis) => vec![item.ident.to_string()],
+            syn::Item::Enum(item) if public(&item.vis) => vec![item.ident.to_string()],
+            syn::Item::Const(item) if public(&item.vis) => vec![item.ident.to_string()],
+            syn::Item::Static(item) if public(&item.vis) => vec![item.ident.to_string()],
+            syn::Item::Type(item) if public(&item.vis) => vec![item.ident.to_string()],
+            syn::Item::Trait(item) if public(&item.vis) => vec![item.ident.to_string()],
+            syn::Item::Mod(item) if public(&item.vis) => vec![item.ident.to_string()],
+            syn::Item::Use(item) if public(&item.vis) => use_names(&item.tree),
+            _ => Vec::new(),
+        })
+        .collect()
+}
+
+#[test]
+fn the_route_error_module_publishes_only_the_malformed_json_reply() {
+    assert_eq!(
+        published_names(&route_error_module()),
+        ["malformed_json_response"],
+        "{ROUTE_ERROR_MODULE} publishes only the reply the json boundary cases call; RouteError, the fixed replies and the reply primitives stay crate-private"
+    );
 }
