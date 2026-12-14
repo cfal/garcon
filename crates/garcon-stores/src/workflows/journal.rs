@@ -57,6 +57,26 @@ struct OperationState {
     attempts: u32,
 }
 
+impl OperationState {
+    fn uses_launch_budget(&self) -> bool {
+        self.kind.launches()
+            || (self.kind == WorkflowOperationKind::Workspace
+                && matches!(
+                    self.action_id.as_str(),
+                    WORKFLOW_RESUME_ACTION_ID | WORKFLOW_SCHEDULE_ACTION_ID
+                ))
+    }
+
+    fn next_attempt(&self) -> FaultResult<u32> {
+        if self.attempts >= MAX_ATTEMPTS_PER_OPERATION {
+            return Err(limit_reached(format!(
+                "An operation is limited to {MAX_ATTEMPTS_PER_OPERATION} attempts."
+            )));
+        }
+        Ok(self.attempts + 1)
+    }
+}
+
 fn operation_state(
     db: &Connection,
     run_id: &str,
@@ -637,14 +657,6 @@ fn exhausted(scopes: &[(String, u32, u32)]) -> bool {
     scopes.iter().any(|(_, limit, used)| used >= limit)
 }
 
-fn is_workspace_launch(operation: &OperationState) -> bool {
-    operation.kind == WorkflowOperationKind::Workspace
-        && matches!(
-            operation.action_id.as_str(),
-            WORKFLOW_RESUME_ACTION_ID | WORKFLOW_SCHEDULE_ACTION_ID
-        )
-}
-
 fn charge(db: &Connection, run_id: &str, action_id: &str) -> FaultResult<bool> {
     let scopes = budget_scopes(db, run_id, action_id)?;
     if exhausted(&scopes) {
@@ -666,7 +678,7 @@ pub(crate) fn limit_if_exhausted(
 ) -> FaultResult<BudgetProbe> {
     run_state(db, run_id)?.require_admitting()?;
     let operation = operation_state(db, run_id, operation_id)?;
-    if !operation.kind.launches() && !is_workspace_launch(&operation) {
+    if !operation.uses_launch_budget() {
         return Err(invalid("Only managed launches use the launch budget."));
     }
     if !matches!(
@@ -695,6 +707,50 @@ pub(crate) fn limit_if_exhausted(
     })
 }
 
+fn claim_attempt(
+    db: &Connection,
+    run_id: &str,
+    operation_id: &str,
+    operation: &OperationState,
+    reservation: Option<&AttemptReservation>,
+    now: &str,
+) -> FaultResult<Option<u32>> {
+    if operation.status != WorkflowOperationStatus::Pending {
+        return Err(conflict("The operation is not waiting for dispatch."));
+    }
+    let number = operation.next_attempt()?;
+    if operation.uses_launch_budget() && !charge(db, run_id, &operation.action_id)? {
+        set_operation_status(
+            db,
+            run_id,
+            operation_id,
+            WorkflowOperationStatus::BudgetLimited,
+        )?;
+        return Ok(None);
+    }
+    db.prepare_cached(
+        "INSERT INTO workflow_attempts (run_id, operation_id, number, status, executor_id, chat_id,
+           request_id, turn_id, client_message_id, chat_confirmed, claimed_at)
+         VALUES (?, ?, ?, 'claimed', ?, ?, ?, ?, ?, 0, ?)",
+    )?
+    .execute(params![
+        run_id,
+        operation_id,
+        number,
+        reservation.map(|r| &r.executor_id),
+        reservation.and_then(|r| r.chat_id.as_deref()),
+        reservation.map(|r| &r.request_id),
+        reservation.map(|r| &r.turn_id),
+        reservation.map(|r| &r.client_message_id),
+        now
+    ])?;
+    db.prepare_cached(
+        "UPDATE workflow_operations SET status = 'running', attempts = ? WHERE run_id = ? AND id = ?",
+    )?
+    .execute(params![number, run_id, operation_id])?;
+    Ok(Some(number))
+}
+
 pub(crate) fn claim(
     db: &Connection,
     changes: &mut Changes,
@@ -713,54 +769,26 @@ pub(crate) fn claim(
     if !operation.kind.launches() {
         return Err(invalid("The operation does not dispatch a managed launch."));
     }
-    if operation.status != WorkflowOperationStatus::Pending {
-        return Err(conflict("The operation is not waiting for dispatch."));
-    }
-    if operation.attempts >= MAX_ATTEMPTS_PER_OPERATION {
-        return Err(limit_reached(format!(
-            "An operation is limited to {MAX_ATTEMPTS_PER_OPERATION} attempts."
-        )));
-    }
-    if !charge(db, &request.run_id, &operation.action_id)? {
-        set_operation_status(
-            db,
-            &request.run_id,
-            &request.operation_id,
-            WorkflowOperationStatus::BudgetLimited,
-        )?;
+    let Some(number) = claim_attempt(
+        db,
+        &request.run_id,
+        &request.operation_id,
+        &operation,
+        Some(&request.reservation),
+        now,
+    )?
+    else {
         return Ok(ClaimOutcome::BudgetLimited {
             operation_id: request.operation_id.clone(),
         });
-    }
-    let number = operation.attempts + 1;
-    let reservation = &request.reservation;
-    db.prepare_cached(
-        "INSERT INTO workflow_attempts (run_id, operation_id, number, status, executor_id, chat_id,
-           request_id, turn_id, client_message_id, chat_confirmed, claimed_at)
-         VALUES (?, ?, ?, 'claimed', ?, ?, ?, ?, ?, 0, ?)",
-    )?
-    .execute(params![
-        request.run_id,
-        request.operation_id,
-        number,
-        reservation.executor_id,
-        reservation.chat_id,
-        reservation.request_id,
-        reservation.turn_id,
-        reservation.client_message_id,
-        now
-    ])?;
-    db.prepare_cached(
-        "UPDATE workflow_operations SET status = 'running', attempts = ? WHERE run_id = ? AND id = ?",
-    )?
-    .execute(params![number, request.run_id, request.operation_id])?;
+    };
     changes.references(db, &request.run_id)?;
     Ok(ClaimOutcome::Claimed {
         attempt: AttemptRef {
             run_id: request.run_id.clone(),
             operation_id: request.operation_id.clone(),
             number,
-            reservation: reservation.clone(),
+            reservation: request.reservation.clone(),
         },
     })
 }
@@ -825,31 +853,9 @@ pub(crate) fn claim_workspace(
             "The workspace claim does not match the recorded action.",
         ));
     }
-    if operation.status != WorkflowOperationStatus::Pending {
-        return Err(conflict("The operation is not waiting for dispatch."));
-    }
-    if operation.attempts >= MAX_ATTEMPTS_PER_OPERATION {
-        return Err(limit_reached(format!(
-            "An operation is limited to {MAX_ATTEMPTS_PER_OPERATION} attempts."
-        )));
-    }
-    if is_workspace_launch(&operation) && !charge(db, &run_id, &operation.action_id)? {
-        set_operation_status(
-            db,
-            &run_id,
-            &operation_id,
-            WorkflowOperationStatus::BudgetLimited,
-        )?;
+    let Some(number) = claim_attempt(db, &run_id, &operation_id, &operation, None, now)? else {
         return Ok(WorkspaceClaimOutcome::BudgetLimited);
-    }
-    let number = operation.attempts + 1;
-    db.prepare_cached(
-        "INSERT INTO workflow_attempts (run_id, operation_id, number, status, chat_confirmed, claimed_at)
-         VALUES (?, ?, ?, 'claimed', 0, ?)",
-    )?.execute(params![run_id, operation_id, number, now])?;
-    db.prepare_cached(
-        "UPDATE workflow_operations SET status = 'running', attempts = ? WHERE run_id = ? AND id = ?",
-    )?.execute(params![number, run_id, operation_id])?;
+    };
     Ok(WorkspaceClaimOutcome::Claimed(WorkspaceAttemptRef {
         run_id,
         operation_id,
@@ -1362,11 +1368,7 @@ pub(crate) fn retry(
                 "Only the latest attempt with a definite failure can be retried.",
             ));
         }
-        if operation.attempts >= MAX_ATTEMPTS_PER_OPERATION {
-            return Err(limit_reached(format!(
-                "An operation is limited to {MAX_ATTEMPTS_PER_OPERATION} attempts."
-            )));
-        }
+        let next_attempt = operation.next_attempt()?;
         set_operation_status(
             db,
             &request.run_id,
@@ -1386,7 +1388,7 @@ pub(crate) fn retry(
         )?;
         Ok(RetryAdmitted {
             operation_id: request.operation_id.clone(),
-            next_attempt: operation.attempts + 1,
+            next_attempt,
             version,
         })
     })
