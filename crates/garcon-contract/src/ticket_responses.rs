@@ -26,12 +26,30 @@ fn items<T>(
     entries.iter().map(parse).collect()
 }
 
-fn cursor(value: &Value, key: &str) -> Result<Option<u64>, TicketValidationError> {
-    if value.get(key) == Some(&Value::Null) {
-        Ok(None)
-    } else {
-        ticket_integer(&value[key], "continuation", None, None).map(|v| Some(v as u64))
-    }
+fn cursor(number: Option<f64>) -> Result<Option<u64>, TicketValidationError> {
+    number
+        .map(|number| {
+            validate_integer(Some(number), "continuation", 1.0, MAX_SAFE_TICKET_INTEGER)
+                .map(|value| value as u64)
+        })
+        .transpose()
+}
+
+fn page_version(
+    store_id: String,
+    revision: f64,
+) -> Result<TicketCollectionVersion, TicketValidationError> {
+    validate_uuid(Some(&store_id), "storeId")?;
+    let collection_revision = validate_integer(
+        Some(revision),
+        "collectionRevision",
+        0.0,
+        MAX_SAFE_TICKET_INTEGER,
+    )?;
+    Ok(TicketCollectionVersion {
+        store_id,
+        collection_revision: collection_revision as u64,
+    })
 }
 
 pub fn parse_ticket_summary(value: &Value) -> Result<TicketSummary, TicketValidationError> {
@@ -102,31 +120,15 @@ impl TicketPage {
         let header: TicketPageHeader = crate::strict_json::decode(value)
             .map_err(|error| TicketValidationError::new(error.to_string()))?;
         let entries = items(&value["items"], parse_ticket_summary, TICKET_LIMITS.page)?;
-        let next_before_number = header
-            .next_before_number
-            .map(|number| {
-                validate_integer(Some(number), "continuation", 1.0, MAX_SAFE_TICKET_INTEGER)
-            })
-            .transpose()?
-            .map(|number| number as u64);
+        let next_before_number = cursor(header.next_before_number)?;
         if entries.windows(2).any(|w| w[1].number >= w[0].number)
             || next_before_number.is_some()
                 && next_before_number != entries.last().map(|entry| entry.number)
         {
             return ticket_invalid("Invalid ticket page ordering or continuation.");
         }
-        validate_uuid(Some(&header.store_id), "storeId")?;
-        let collection_revision = validate_integer(
-            Some(header.collection_revision),
-            "collectionRevision",
-            0.0,
-            MAX_SAFE_TICKET_INTEGER,
-        )?;
         Ok(Self {
-            version: TicketCollectionVersion {
-                store_id: header.store_id,
-                collection_revision: collection_revision as u64,
-            },
+            version: page_version(header.store_id, header.collection_revision)?,
             items: entries,
             next_before_number,
         })
@@ -152,22 +154,26 @@ pub fn parse_ticket_comment_view(
     Ok(TicketCommentView { comment, can_edit })
 }
 
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct TicketSequenceHeader {
+    store_id: String,
+    collection_revision: f64,
+    #[serde(rename = "items")]
+    _items: IgnoredAny,
+    #[serde(deserialize_with = "Deserialize::deserialize")]
+    next_before_sequence: Option<f64>,
+}
+
 fn sequence_page<T>(
     value: &Value,
     parse: impl Fn(&Value) -> Result<T, TicketValidationError>,
     identity: impl Fn(&T) -> (&str, u64),
 ) -> Result<TicketSequencePage<T>, TicketValidationError> {
-    ticket_record(
-        value,
-        &[
-            "storeId",
-            "collectionRevision",
-            "items",
-            "nextBeforeSequence",
-        ],
-    )?;
+    let header: TicketSequenceHeader = crate::strict_json::decode(value)
+        .map_err(|error| TicketValidationError::new(error.to_string()))?;
     let entries = items(&value["items"], parse, TICKET_LIMITS.page)?;
-    let next_before_sequence = cursor(value, "nextBeforeSequence")?;
+    let next_before_sequence = cursor(header.next_before_sequence)?;
     if entries.windows(2).any(|pair| {
         let (left_id, left_seq) = identity(&pair[0]);
         let (right_id, right_seq) = identity(&pair[1]);
@@ -178,7 +184,7 @@ fn sequence_page<T>(
         return ticket_invalid("Invalid ticket sequence ordering or continuation.");
     }
     Ok(TicketSequencePage {
-        version: version(value)?,
+        version: page_version(header.store_id, header.collection_revision)?,
         items: entries,
         next_before_sequence,
     })
@@ -198,6 +204,23 @@ pub fn parse_ticket_history_page(
     sequence_page(value, parse_ticket_activity, |entry| {
         (&entry.base.ticket_id, entry.base.sequence)
     })
+}
+
+impl TicketHistoryQuery {
+    pub fn decode_response(
+        &self,
+        value: &Value,
+    ) -> Result<TicketSequencePage<TicketActivity>, TicketValidationError> {
+        let page = parse_ticket_history_page(value)?;
+        if page
+            .items
+            .iter()
+            .any(|item| item.base.ticket_id != self.ticket_id)
+        {
+            return ticket_invalid("History belongs to another ticket");
+        }
+        Ok(page)
+    }
 }
 
 fn parse_link(value: &Value) -> Result<TicketLink, TicketValidationError> {
@@ -303,6 +326,92 @@ mod tests {
     use serde_json::{Value, json};
 
     use super::*;
+
+    fn activity(sequence: u64, ticket_id: &str) -> Value {
+        json!({
+            "sequence": sequence, "ticketId": ticket_id, "at": "2026-01-01T00:00:00.000Z",
+            "actor": {"kind":"user", "username":"local", "principalMode":"local", "declaredChatId":null},
+            "source": null, "action": "updated", "changes": [],
+        })
+    }
+
+    #[test]
+    fn history_requires_increasing_sequences_for_one_ticket_and_the_first_cursor() {
+        let page = json!({
+            "storeId": "11111111-1111-4111-8111-111111111111",
+            "collectionRevision": 0.0, "items": [activity(2,"G-1"), activity(5,"G-1")],
+            "nextBeforeSequence": 2.0,
+        });
+        let parsed = parse_ticket_history_page(&page).unwrap();
+        assert_eq!(parsed.next_before_sequence, Some(2));
+        assert_eq!(parsed.items[1].base.sequence, 5);
+        assert_eq!(
+            parse_ticket_history_page(&serde_json::to_value(&parsed).unwrap()).unwrap(),
+            parsed
+        );
+        for (reason, second) in [
+            ("mixed tickets", activity(5, "G-2")),
+            ("duplicate sequence", activity(2, "G-1")),
+            ("descending sequence", activity(1, "G-1")),
+        ] {
+            let mut invalid = page.clone();
+            invalid["items"][1] = second;
+            assert!(parse_ticket_history_page(&invalid).is_err(), "{reason}");
+        }
+        for cursor in [json!(5), json!(0), json!(2.5), json!("2")] {
+            let mut invalid = page.clone();
+            invalid["nextBeforeSequence"] = cursor;
+            assert!(
+                parse_ticket_history_page(&invalid).is_err(),
+                "invalid cursor"
+            );
+        }
+    }
+
+    #[test]
+    fn history_and_comments_require_a_closed_header_and_present_nullable_sequence() {
+        let page = json!({
+            "storeId": "11111111-1111-4111-8111-111111111111",
+            "collectionRevision": 9_007_199_254_740_991_u64, "items": [], "nextBeforeSequence": null,
+        });
+        assert!(parse_ticket_history_page(&page).unwrap().items.is_empty());
+        assert!(parse_ticket_comments_page(&page).unwrap().items.is_empty());
+        for key in [
+            "items",
+            "nextBeforeSequence",
+            "storeId",
+            "collectionRevision",
+        ] {
+            let mut invalid = page.clone();
+            invalid.as_object_mut().unwrap().shift_remove(key);
+            assert!(
+                parse_ticket_history_page(&invalid).is_err(),
+                "missing {key}"
+            );
+            assert!(
+                parse_ticket_comments_page(&invalid).is_err(),
+                "missing {key}"
+            );
+        }
+        for (key, value) in [
+            ("storeId", json!("invalid")),
+            ("collectionRevision", json!(9_007_199_254_740_992_u64)),
+            ("nextBeforeNumber", Value::Null),
+            ("nextBeforeSequence", json!(1)),
+            ("items", json!({})),
+        ] {
+            let mut invalid = page.clone();
+            invalid[key] = value;
+            assert!(
+                parse_ticket_history_page(&invalid).is_err(),
+                "invalid {key}"
+            );
+            assert!(
+                parse_ticket_comments_page(&invalid).is_err(),
+                "invalid {key}"
+            );
+        }
+    }
 
     fn summary(number: u64) -> Value {
         json!({
