@@ -159,7 +159,7 @@ async fn initial_input_is_refused_by_a_pending_control_pause() {
 #[tokio::test]
 async fn cancelled_start_command_receipts_match_bun() {
     let expected: [Value; 3] =
-        garcon_js::json::from_str(include_str!("../fixtures/cancelled-start-receipts.json"))
+        garcon_js::json::from_str(include_str!("../../fixtures/cancelled-start-receipts.json"))
             .unwrap();
     LocalSet::new()
         .run_until(async {
