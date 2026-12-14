@@ -15,7 +15,7 @@ use url::Url;
 use crate::{
     http_route::invoke_raw_route,
     http_route_types::{HttpRouteContext, RouteBody},
-    listener::RequestBody,
+    listener::{RequestBody, panic_child},
 };
 
 use super::*;
@@ -64,6 +64,16 @@ fn other_tag_failures_stay_reported_and_answer_the_unhandled_error() {
 }
 
 async fn call(route: &Route, method: Method, path: &str, body: Value) -> (StatusCode, Value) {
+    let (status, _, body) = exchange(route, method, path, body).await;
+    (status, garcon_js::json::from_slice(&body).unwrap())
+}
+
+async fn exchange(
+    route: &Route,
+    method: Method,
+    path: &str,
+    body: Value,
+) -> (StatusCode, http::HeaderMap, Vec<u8>) {
     let url = Url::parse(&format!("http://localhost{path}")).unwrap();
     let request = Request::builder()
         .method(method)
@@ -85,7 +95,105 @@ async fn call(route: &Route, method: Method, path: &str, body: Value) -> (Status
     let RouteBody::Buffered(Some(body)) = reply.body() else {
         panic!("expected JSON");
     };
-    (reply.status(), garcon_js::json::from_slice(body).unwrap())
+    (reply.status(), reply.headers().clone(), body.to_vec())
+}
+
+struct TagRefusal {
+    method: Method,
+    path: &'static str,
+    query: &'static str,
+    body: Value,
+    message: &'static str,
+}
+
+fn tag_refusal_cases() -> [TagRefusal; 5] {
+    let required = |query| TagRefusal {
+        method: Method::GET,
+        path: TAGS,
+        query,
+        body: Value::Null,
+        message: "chatId is required",
+    };
+    let delta = |body, message| TagRefusal {
+        method: Method::PATCH,
+        path: DELTA,
+        query: "",
+        body,
+        message,
+    };
+    [
+        required("?other=1"),
+        required(""),
+        required("?chatId=%20"),
+        delta(
+            json!({"chatId":CHAT,"addTags":null,"removeTags":["ops"]}),
+            "addTags must be a tag list",
+        ),
+        delta(
+            json!({"chatId":CHAT,"addTags":[]}),
+            "chatId and at least one tag change are required",
+        ),
+    ]
+}
+
+async fn tag_refusals() -> Vec<(StatusCode, http::HeaderMap, Vec<u8>)> {
+    let root = tempfile::tempdir().unwrap();
+    let registry = ChatRegistry::open(root.path()).await.unwrap();
+    let ports = Rc::new(UnusedTransitionPorts);
+    let service =
+        ChatTagMutationService::new(registry, Rc::new(KeyedLock::new()), ports.clone(), ports);
+    let routes = create_chat_tag_routes(&service);
+    let mut replies = Vec::new();
+    for case in tag_refusal_cases() {
+        let path = format!("{}{}", case.path, case.query);
+        let route = &routes[case.path][&case.method];
+        replies.push(exchange(route, case.method, &path, case.body).await);
+    }
+    replies
+}
+
+#[tokio::test]
+async fn tag_refusals_keep_their_reply_bytes_status_and_headers() {
+    LocalSet::new()
+        .run_until(async {
+            let replies = tag_refusals().await;
+            let cases = tag_refusal_cases();
+            assert_eq!(replies.len(), cases.len());
+            for ((status, headers, body), case) in replies.into_iter().zip(cases) {
+                let body = String::from_utf8(body).unwrap();
+                assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+                assert_eq!(headers.len(), 1, "{headers:?}");
+                assert_eq!(
+                    headers[http::header::CONTENT_TYPE],
+                    "application/json;charset=utf-8"
+                );
+                assert_eq!(
+                    body,
+                    format!(
+                        r#"{{"success":false,"error":"{}","errorCode":"CHAT_TAG_VALIDATION_FAILED","retryable":false}}"#,
+                        case.message
+                    )
+                );
+            }
+        })
+        .await;
+}
+
+#[test]
+fn tag_refusals_are_never_reported_as_unhandled() {
+    if let Some(stderr) = panic_child::stderr_of(
+        "routes::chat_tags::tests::tag_refusals_are_never_reported_as_unhandled",
+    ) {
+        assert_eq!(
+            stderr.matches("Unhandled route error").count(),
+            0,
+            "{stderr}"
+        );
+        return;
+    }
+    panic_child::run_local(async {
+        tag_refusals().await;
+    });
 }
 
 #[tokio::test]
