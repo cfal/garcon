@@ -334,10 +334,6 @@ impl FactoryModelCatalogService {
         Ok(self.get_catalog(force_refresh).await?.options)
     }
 
-    pub async fn get_default_model(&self, force_refresh: bool) -> ExecutorResult<String> {
-        Ok(self.get_catalog(force_refresh).await?.default_model)
-    }
-
     pub async fn get_model_metadata(
         &self,
         model: &str,
