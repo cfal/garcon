@@ -789,6 +789,7 @@ mod tests {
 
     #[tokio::test]
     async fn legacy_cli_permissions_migrate_without_overriding_dedicated_policy() {
+        use ProviderProxyPolicy::{Direct, Inherit};
         LocalSet::new()
             .run_until(async {
                 use garcon_contract::script_permissions::{CliDefaults, CliPermissionKey};
@@ -813,6 +814,10 @@ mod tests {
                     .resolve(&CliDefaults::default(), current.allow_executor_management);
                 assert!(full.allows(CliPermissionKey::Execution));
                 assert!(!full.allows_management);
+                store
+                    .set_agent_proxy(id.clone(), "pi".into(), Inherit, Direct, Rc::new(|| Ok(())))
+                    .await
+                    .unwrap();
                 let request = SetExecutorScriptPermissionsRequest {
                     policy_revision: current.script_policy_revision,
                     script_limits: ExecutorScriptLimits::default(),
@@ -847,6 +852,7 @@ mod tests {
                     granted.script_policy_revision
                 );
                 let reopened = ExecutorConfigStore::open(path).await.unwrap();
+                assert_eq!(reopened.agent_proxy(&id, "pi").unwrap(), Direct);
                 let current = reopened.require(&id).unwrap();
                 let scoped = current
                     .cli_permissions
