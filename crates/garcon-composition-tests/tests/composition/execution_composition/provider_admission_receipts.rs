@@ -1,7 +1,8 @@
-use std::{ffi::OsString, os::unix::fs::PermissionsExt, path::Path, rc::Rc, time::Duration};
+use std::{ffi::OsString, path::Path, rc::Rc, time::Duration};
 
 use super::{bind_stores, build_execution, options};
 use crate::managed_local::{ManagedLocalWorker, bind_link, executor_with_environment};
+use garcon_cases::fixtures::write_executable;
 use garcon_chats::store::NewChatRegistryEntry;
 use garcon_contract::chat_modes::{PermissionMode, ThinkingMode};
 use garcon_contract::{chat_id::parse_chat_id, preambles::ChatPreambleSelection};
@@ -254,13 +255,12 @@ async fn provider_admission_receipts_for_stop_shutdown_and_deletion_match_bun() 
         .run_until(async {
             let scratch = tempfile::tempdir().unwrap();
             let binary = scratch.path().join("blocked-provider.ts");
-            let oracles = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/oracles");
-            fs::copy(oracles.join("blocked-admission.ts"), &binary)
-                .await
-                .unwrap();
-            fs::set_permissions(&binary, std::fs::Permissions::from_mode(0o700))
-                .await
-                .unwrap();
+            write_executable(
+                &binary,
+                include_bytes!("../../oracles/blocked-admission.ts"),
+                0o700,
+            )
+            .unwrap();
             let expected: [Value; 9] = garcon_js::json::from_str(include_str!(
                 "../../fixtures/provider-admission-receipts.json"
             ))
