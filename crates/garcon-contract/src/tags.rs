@@ -73,7 +73,7 @@ pub(crate) fn deserialize_canonical_tags<'de, D: Deserializer<'de>>(
     Ok(raw)
 }
 
-pub(crate) fn normalize_tag_strings<'a>(raw: impl Iterator<Item = &'a str>) -> Vec<String> {
+pub fn normalize_tag_strings<'a>(raw: impl Iterator<Item = &'a str>) -> Vec<String> {
     let seen: IndexSet<_> = raw
         .map(normalize_tag_slug)
         .filter(|tag| !tag.is_empty())
