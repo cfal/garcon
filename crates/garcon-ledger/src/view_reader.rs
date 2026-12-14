@@ -27,8 +27,8 @@ use crate::{
     presentation::{ledger_row_to_message, ledger_rows_to_transcript_messages},
     sqlite_operations::LedgerResult,
     store::{
-        LedgerKey, LedgerKeyError, LedgerPin, PinAcquireError, TranscriptLedgerStore,
-        TranscriptReadSignal,
+        LedgerAdmissionError, LedgerKey, LedgerKeyError, LedgerPin, PinAcquireError,
+        TranscriptLedgerStore, TranscriptReadSignal,
     },
 };
 
@@ -84,6 +84,33 @@ pub struct StoredTranscriptSnapshot {
     pub rows: Vec<StoredLedgerRow>,
 }
 
+#[derive(Debug)]
+pub struct HistoryPinError(PinAcquireError);
+
+impl HistoryPinError {
+    pub fn admission(&self) -> Option<LedgerAdmissionError> {
+        match &self.0 {
+            PinAcquireError::Admission(admission) => Some(*admission),
+            _ => None,
+        }
+    }
+}
+
+impl From<PinAcquireError> for HistoryPinError {
+    fn from(error: PinAcquireError) -> Self {
+        Self(error)
+    }
+}
+
+impl From<HistoryPinError> for Box<dyn Error> {
+    fn from(HistoryPinError(error): HistoryPinError) -> Self {
+        match error {
+            fenced @ PinAcquireError::Fenced { .. } => fenced_history_unavailable(fenced.into()),
+            error => error.into(),
+        }
+    }
+}
+
 impl TranscriptViewReader {
     pub fn new(store: Rc<TranscriptLedgerStore>, adoption: Rc<dyn TranscriptViewAdoption>) -> Self {
         Self {
@@ -102,12 +129,11 @@ impl TranscriptViewReader {
         self.store.capture_chat_key(chat_id)
     }
 
-    pub async fn probe_existing_pinned(&self, key: &LedgerKey) -> LedgerResult<Option<LedgerPin>> {
-        let pin = self
-            .store
-            .probe_existing_pinned(key)
-            .await
-            .map_err(translate_pin_fence)?;
+    pub async fn probe_existing_pinned(
+        &self,
+        key: &LedgerKey,
+    ) -> Result<Option<LedgerPin>, HistoryPinError> {
+        let pin = self.store.probe_existing_pinned(key).await?;
         if let Some(pin) = &pin {
             self.store.prioritize_legacy_read(key, pin);
         }
@@ -462,13 +488,6 @@ fn translate_read_fence(error: Box<dyn Error>) -> Box<dyn Error> {
         return error;
     }
     fenced_history_unavailable(error)
-}
-
-fn translate_pin_fence(error: PinAcquireError) -> Box<dyn Error> {
-    match error {
-        fenced @ PinAcquireError::Fenced { .. } => fenced_history_unavailable(fenced.into()),
-        error => error.into(),
-    }
 }
 
 fn fenced_history_unavailable(fenced: Box<dyn Error>) -> Box<dyn Error> {

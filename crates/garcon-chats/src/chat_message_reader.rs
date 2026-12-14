@@ -10,8 +10,8 @@ use garcon_contract::{
 use garcon_interface::{domain_error::DomainError, resources::ExecutorResult};
 use garcon_js::Number;
 use garcon_ledger::{
-    store::{LedgerAdmissionError, TranscriptReadSignal},
-    view_reader::{TranscriptAnchorRead, TranscriptViewReader},
+    store::{LedgerAdmissionError, LedgerKeyError, TranscriptReadSignal},
+    view_reader::{HistoryPinError, TranscriptAnchorRead, TranscriptViewReader},
 };
 use tokio_util::sync::CancellationToken;
 
@@ -104,7 +104,7 @@ impl TicketSourceReader for TranscriptViewReader {
         let pin = self
             .probe_existing_pinned(&key)
             .await
-            .map_err(ticket_source_error)?;
+            .map_err(|error| ticket_source_error(error.into()))?;
         signal.check()?;
         let Some(_pin) = pin else {
             return Ok(TicketSourceResolution::OutcomeUnavailable {
@@ -115,8 +115,45 @@ impl TicketSourceReader for TranscriptViewReader {
     }
 }
 
-fn ticket_source_error(error: Box<dyn std::error::Error>) -> Box<dyn std::error::Error> {
-    match error.downcast_ref() {
+#[derive(Debug)]
+enum TicketSourceRefusal {
+    Key(LedgerKeyError),
+    Pin(HistoryPinError),
+}
+
+impl TicketSourceRefusal {
+    fn admission(&self) -> Option<LedgerAdmissionError> {
+        match self {
+            Self::Key(LedgerKeyError::Admission(admission)) => Some(*admission),
+            Self::Key(LedgerKeyError::InvalidDirectoryName(_)) => None,
+            Self::Pin(error) => error.admission(),
+        }
+    }
+}
+
+impl From<LedgerKeyError> for TicketSourceRefusal {
+    fn from(error: LedgerKeyError) -> Self {
+        Self::Key(error)
+    }
+}
+
+impl From<HistoryPinError> for TicketSourceRefusal {
+    fn from(error: HistoryPinError) -> Self {
+        Self::Pin(error)
+    }
+}
+
+impl From<TicketSourceRefusal> for Box<dyn std::error::Error> {
+    fn from(refusal: TicketSourceRefusal) -> Self {
+        match refusal {
+            TicketSourceRefusal::Key(error) => error.into(),
+            TicketSourceRefusal::Pin(error) => error.into(),
+        }
+    }
+}
+
+fn ticket_source_error(refusal: TicketSourceRefusal) -> Box<dyn std::error::Error> {
+    match refusal.admission() {
         Some(LedgerAdmissionError::UnknownChat | LedgerAdmissionError::Retired) => {
             DomainError::new(
                 ErrorCode::SESSION_NOT_FOUND,
@@ -126,6 +163,9 @@ fn ticket_source_error(error: Box<dyn std::error::Error>) -> Box<dyn std::error:
             )
             .into()
         }
-        _ => error,
+        _ => refusal.into(),
     }
 }
+
+#[cfg(test)]
+mod tests;
