@@ -49,7 +49,7 @@ use crate::{
     types::{ChatExecutionCommands, DirectInputPreparationContext, ExecutionOperationResult},
 };
 
-#[derive(serde::Deserialize)]
+#[derive(serde::Deserialize, serde::Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct FreshSessionRequest {
     chat_id: ChatId,

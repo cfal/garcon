@@ -44,7 +44,7 @@ enum Command {
     Handoff,
 }
 
-#[derive(serde::Deserialize)]
+#[derive(serde::Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct StatusRequest {
     chat_id: ChatId,
