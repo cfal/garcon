@@ -231,7 +231,6 @@ impl Serialize for CommandLedgerRecord {
 #[derive(Debug, Clone, PartialEq)]
 pub enum CommandLedgerChange {
     CommandType(String),
-    ChatId(String),
     ClientRequestId(String),
     PayloadHash(String),
     Payload(Opaque),
@@ -246,7 +245,6 @@ impl CommandLedgerChange {
     pub(super) fn apply(self, record: &mut CommandLedgerRecord) {
         match self {
             Self::CommandType(value) => record.command_type = value,
-            Self::ChatId(value) => record.chat_id = value,
             Self::ClientRequestId(value) => record.client_request_id = value,
             Self::PayloadHash(value) => record.payload_hash = value,
             Self::Payload(value) => record.payload = value,
