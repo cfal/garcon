@@ -7,7 +7,6 @@ use bytes::Bytes;
 use garcon_base::domain_error::DomainError;
 use garcon_base::event_loop_stalls::ActivityTracker;
 use garcon_base::http_body::{MalformedJsonError, fetch_header_value};
-use garcon_base::http_error::json_error;
 use garcon_base::log::{Logger, ScopedLogger, create_logger};
 use garcon_base::panic_containment::contain_future;
 use garcon_contract::base_path::strip_base_path;
@@ -28,7 +27,10 @@ use super::http_route_types::{
     RouteBody, RouteMetadata, RouteResponse, RouteResult, ServerPrincipal, WorkspaceWriteFence,
 };
 use super::listener::{HttpRequest, HttpResponse};
-use super::route_error::RouteError;
+use super::route_error::{
+    RouteError, cli_controller_changed, internal_server_error, invalid_absolute_target,
+    shutting_down,
+};
 use super::route_table::RouteTable;
 use super::ws::{BrowserSockets, ExecutorSockets, UpgradeTarget, upgrade_target};
 
@@ -168,12 +170,7 @@ impl HttpRouter {
             Ok(result) => result.unwrap_or_else(|error| into_http(self.unhandled(&*error))),
             Err(report) => {
                 report.log(&self.logger, "Unhandled route error");
-                into_http(route_error(
-                    "Internal server error",
-                    StatusCode::INTERNAL_SERVER_ERROR,
-                    None,
-                    None,
-                ))
+                into_http(internal_server_error())
             }
         };
         for (name, value) in &metadata.response_headers {
@@ -315,12 +312,7 @@ impl HttpRouter {
 
     fn unhandled(&self, error: &(dyn Error + 'static)) -> RouteResponse {
         if let Some(InvalidRequestUrl::AbsoluteTarget) = error.downcast_ref() {
-            return route_error(
-                "Invalid absolute request target",
-                StatusCode::BAD_REQUEST,
-                None,
-                None,
-            );
+            return invalid_absolute_target();
         }
         unhandled_route_error(&self.logger, error)
     }
@@ -347,12 +339,7 @@ pub(crate) fn unhandled_route_error(
     if !error.is::<LoggedRouteFailure>() {
         logger.error(&format!("Unhandled route error: {error}"));
     }
-    route_error(
-        "Internal server error",
-        StatusCode::INTERNAL_SERVER_ERROR,
-        None,
-        None,
-    )
+    internal_server_error()
 }
 
 pub(crate) fn into_http(reply: RouteResponse) -> HttpResponse {
@@ -368,28 +355,6 @@ pub fn cli_instance_mismatch<B>(
     (Some(supplied.as_ref()) != expected).then(cli_controller_changed)
 }
 
-pub(crate) fn cli_controller_changed() -> RouteResponse {
-    route_error(
-        "Garcon restarted; start a new CLI invocation",
-        StatusCode::CONFLICT,
-        Some("CLI_CONTROLLER_CHANGED"),
-        Some(false),
-    )
-}
-
-pub fn shutting_down() -> RouteResponse {
-    route_error(
-        "The server is shutting down",
-        StatusCode::SERVICE_UNAVAILABLE,
-        Some("SERVER_SHUTTING_DOWN"),
-        Some(true),
-    )
-}
-
-pub fn malformed_json_response(error: MalformedJsonError) -> RouteResponse {
-    route_error(error.message(), StatusCode::BAD_REQUEST, None, None)
-}
-
 pub(crate) fn lone_surrogate_refusal() -> DomainError {
     DomainError::new(
         ErrorCode::VALIDATION_FAILED,
@@ -397,15 +362,6 @@ pub(crate) fn lone_surrogate_refusal() -> DomainError {
         400,
         false,
     )
-}
-
-pub(crate) fn route_error(
-    message: &'static str,
-    status: StatusCode,
-    code: Option<&str>,
-    retryable: Option<bool>,
-) -> RouteResponse {
-    json_error(message, status, code, retryable, None).map(Some)
 }
 
 pub(crate) fn response(status: StatusCode, body: Option<Bytes>) -> RouteResponse {

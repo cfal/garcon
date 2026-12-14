@@ -15,8 +15,8 @@ use hyper::body::Body;
 use serde::{Serialize, de::DeserializeOwned};
 use serde_json::Value;
 
-use super::http_route::route_error;
 use super::http_route_types::{RouteResponse, WorkspaceWriteFence};
+use super::route_error::internal_server_error;
 const DEEP_REQUEST_DEPTH: usize = 128;
 const DEEP_REQUEST_STACK_BYTES: usize = 16 * 1024 * 1024;
 
@@ -39,12 +39,7 @@ impl InvalidRequestBody {
 
     pub(crate) fn response(&self) -> RouteResponse {
         if self.unsupported_shape {
-            return route_error(
-                "Internal server error",
-                StatusCode::INTERNAL_SERVER_ERROR,
-                None,
-                None,
-            );
+            return internal_server_error();
         }
         json_error(
             self.message.clone(),
@@ -958,9 +953,17 @@ mod tests {
                 StatusCode::INTERNAL_SERVER_ERROR,
                 "{text}"
             );
-            let body = response.body().as_ref().unwrap();
-            let body: Value = garcon_js::json::from_slice(body).unwrap();
-            assert_eq!(body["errorCode"], "INTERNAL_ERROR", "{text}");
+            assert_eq!(response.headers().len(), 1, "{text}");
+            assert_eq!(
+                response.headers()[CONTENT_TYPE],
+                "application/json;charset=utf-8",
+                "{text}"
+            );
+            assert_eq!(
+                std::str::from_utf8(response.body().as_deref().unwrap()).unwrap(),
+                r#"{"success":false,"error":"Internal server error","errorCode":"INTERNAL_ERROR","retryable":true}"#,
+                "{text}"
+            );
             let read = strict_json::decode::<T>(&parsed).unwrap_err();
             assert!(read.is_unsupported_shape(), "{text}");
             assert_eq!(read.path(), path, "{text}");

@@ -10,9 +10,8 @@ const ERROR_REPLY_PRIMITIVES: [&str; 3] = [
     "unknown_error_response",
 ];
 const ERROR_ENVELOPE: &str = "HttpErrorResponse";
-const ERROR_REPLY_INFRASTRUCTURE: [(&str, ErrorReplies); 4] = [
+const ERROR_REPLY_INFRASTRUCTURE: [(&str, ErrorReplies); 3] = [
     ("garcon-http/src/http_request.rs", ONE_IMPORTED_CALL),
-    ("garcon-http/src/http_route.rs", ONE_IMPORTED_CALL),
     ("garcon-http/src/json_route.rs", ONE_IMPORTED_CALL),
     ("garcon-http/src/ws/upgrade.rs", ONE_IMPORTED_CALL),
 ];
@@ -173,26 +172,33 @@ fn the_guard_refuses_a_second_mention_beside_an_infrastructure_call() {
     ));
 }
 
-#[test]
-fn the_unknown_error_policy_stays_private_to_the_route_error_module() {
+fn assert_private_to_the_route_error_module(name: &str) {
     let text = std::fs::read_to_string(crates_root().join(ROUTE_ERROR_MODULE))
         .expect("the route error module is readable");
     let file = syn::parse_file(&text).expect("the route error module parses");
-    let policies: Vec<&syn::ItemFn> = file
+    let definitions: Vec<&syn::ItemFn> = file
         .items
         .iter()
         .filter_map(|item| match item {
-            syn::Item::Fn(function) if function.sig.ident == "unknown_error_response" => {
-                Some(function)
-            }
+            syn::Item::Fn(function) if function.sig.ident == name => Some(function),
             _ => None,
         })
         .collect();
-    let [policy] = policies[..] else {
-        panic!("{ROUTE_ERROR_MODULE} defines unknown_error_response once");
+    let [definition] = definitions[..] else {
+        panic!("{ROUTE_ERROR_MODULE} defines {name} once");
     };
     assert!(
-        matches!(policy.vis, syn::Visibility::Inherited),
-        "unknown_error_response stays private to {ROUTE_ERROR_MODULE}"
+        matches!(definition.vis, syn::Visibility::Inherited),
+        "{name} stays private to {ROUTE_ERROR_MODULE}"
     );
+}
+
+#[test]
+fn the_unknown_error_policy_stays_private_to_the_route_error_module() {
+    assert_private_to_the_route_error_module("unknown_error_response");
+}
+
+#[test]
+fn the_fixed_reply_renderer_stays_private_to_the_route_error_module() {
+    assert_private_to_the_route_error_module("fixed_reply");
 }

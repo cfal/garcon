@@ -25,12 +25,11 @@ use tokio_util::{sync::CancellationToken, task::TaskTracker};
 use super::app_settings::{AppSettingsSnapshot, RemoteSettingsSource};
 use crate::{
     compose_routes::RouteMap,
-    http_route::shutting_down,
     http_route_types::{
         LoggedRouteFailure, Route, RouteMetadata, RouteResponse, RouteResult, own_detached_route,
     },
     json_route::{json_response, read_json_body},
-    route_error::RouteError,
+    route_error::{RouteError, shutting_down},
 };
 
 const TELEGRAM_LINK_POLL_SECONDS: f64 = 20.0;

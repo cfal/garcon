@@ -14,7 +14,7 @@ use garcon_remote_client::remote_client::cli_dispatcher::{
     CliRouteResponse, ControllerCliRoutes, DelegatedCliContext,
 };
 use http::{
-    Method, Request, StatusCode,
+    Method, Request,
     header::{ACCEPT, CONTENT_TYPE, RETRY_AFTER},
 };
 use tokio_util::sync::CancellationToken;
@@ -22,9 +22,10 @@ use url::Url;
 
 use crate::{
     compose_routes::RouteMap,
-    http_route::{into_http, invoke_raw_route, route_error, unhandled_route_error},
+    http_route::{into_http, invoke_raw_route, unhandled_route_error},
     http_route_types::{HttpRouteContext, Route, RouteBody, RouteResponse, WorkspaceWriteFence},
     listener::{HttpRequest, HttpResponse, RequestBody},
+    route_error::internal_server_error,
 };
 
 pub struct HttpControllerCliRoutes {
@@ -165,12 +166,7 @@ impl ControllerCliRoutes for HttpControllerCliRoutes {
             Ok(Err(error)) => unhandled_route_error(&self.logger, error.as_ref()),
             Err(report) => {
                 report.log(&self.logger, "Unhandled route error");
-                route_error(
-                    "Internal server error",
-                    StatusCode::INTERNAL_SERVER_ERROR,
-                    None,
-                    None,
-                )
+                internal_server_error()
             }
         };
         Some(CliRouteResponse {
