@@ -15,8 +15,11 @@ use garcon_agents_common::auth::cli_login_controller::{
 use garcon_agents_common::cli_update::bounded_command::{
     BoundedCommandOptions, run_bounded_command,
 };
-use garcon_base::errors::{ErrorInput, error_metadata, has_node_error_code};
-use garcon_interface::resources::ExecutorResult;
+use garcon_base::errors::ErrorInput;
+use garcon_interface::{
+    diagnostics::{error_metadata, has_node_error_code},
+    resources::ExecutorResult,
+};
 use indexmap::IndexMap;
 use serde_json::{Value, json};
 use tokio::{process::Command, task::LocalSet};

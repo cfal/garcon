@@ -390,14 +390,14 @@ impl OpenCodeGlobalEventListener {
         match read {
             Ok(Ok(())) => reader.disarm(),
             Ok(Err(failure)) if failure.is::<OpenCodeSseFrameTooLarge>() => {
-                let failure = garcon_base::errors::share_error(failure);
+                let failure = garcon_interface::diagnostics::share_error(failure);
                 self.reject_generation(attempt.generation, failure.clone());
                 reader.failure.replace(Some(failure));
             }
             Ok(Err(failure)) => {
                 self.stream_failed(
                     &attempt,
-                    garcon_base::errors::share_error(failure),
+                    garcon_interface::diagnostics::share_error(failure),
                     reader.instance_generation.get(),
                 );
                 reader.disarm();
@@ -512,7 +512,7 @@ impl OpenCodeGlobalEventListener {
             match confirmation.await {
                 Ok(()) if listener.is_current(attempt.generation) => attempt.settle(Ok(())),
                 Err(failure) => {
-                    let failure = garcon_base::errors::share_error(failure);
+                    let failure = garcon_interface::diagnostics::share_error(failure);
                     attempt.settle(Err(failure.clone()));
                     attempt.signal.abort(failure);
                 }

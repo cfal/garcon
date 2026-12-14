@@ -1,8 +1,9 @@
 use std::error::Error;
 
-use garcon_base::errors::{DiagnosticError, error_metadata};
+use garcon_base::errors::DiagnosticError;
 use garcon_cases::{CaseError, replay, text, unknown};
 use garcon_contract::chat_types::UserMessage;
+use garcon_interface::diagnostics::error_metadata;
 use garcon_js::json::from_slice;
 use garcon_ledger::{
     contracts::{LedgerNoticeDetail, LedgerRowData, LedgerRowDraft, transcript_view_id},

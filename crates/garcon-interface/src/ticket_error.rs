@@ -1,12 +1,12 @@
 use std::{error::Error, fmt, ops::Deref};
 
+use garcon_base::errors::{DiagnosticError, ErrorMetadata};
 use garcon_contract::{
     error_codes::ErrorCode,
     ticket_validation::TicketValidationError,
     tickets::{Ticket, TicketComment, TicketErrorCode},
 };
 
-use crate::diagnostics::{DiagnosticError, ErrorMetadata};
 use crate::domain_error::DomainError;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]

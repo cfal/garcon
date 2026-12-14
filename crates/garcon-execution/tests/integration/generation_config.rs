@@ -6,7 +6,6 @@ use std::{
 };
 
 use async_trait::async_trait;
-use garcon_base::errors::error_metadata;
 use garcon_cases::{CaseError, replay, unknown};
 use garcon_chats::generation_limits::{
     GENERATION_PROVIDER_TIMEOUT_MS, create_generation_request_signal, is_generation_timeout_error,
@@ -33,7 +32,7 @@ use garcon_execution::{
     },
     types::ExecutionOperationResult,
 };
-use garcon_interface::domain_error::as_domain_error;
+use garcon_interface::{diagnostics::error_metadata, domain_error::as_domain_error};
 use garcon_js::json;
 use indexmap::IndexMap;
 use serde::de::DeserializeOwned;

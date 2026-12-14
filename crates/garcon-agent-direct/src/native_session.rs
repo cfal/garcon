@@ -2,11 +2,10 @@ use std::{error::Error, future::Future, io};
 
 use async_trait::async_trait;
 use futures::{StreamExt, TryStreamExt, stream};
-use garcon_base::errors::{NamedError, error_metadata};
+use garcon_base::errors::NamedError;
 use garcon_contract::chat_message_coercion::ChatImage;
 use garcon_contract::chat_types::{AssistantMessage, ChatMessage, UserMessage};
 use garcon_contract::file_mention_context::strip_resolved_file_mention_context;
-use garcon_interface::errors::{AgentIntegrationError, AgentIntegrationErrorCode};
 use garcon_interface::native_history::{
     AgentHistoryImport, AgentHistoryImportRequest, AgentHistoryStream, AgentImportedTranscriptRow,
     AgentNativeSessionAccess, AgentNativeSessionReleaseRequest, NativeSessionAvailability,
@@ -14,6 +13,10 @@ use garcon_interface::native_history::{
 };
 use garcon_interface::resources::{AgentInstanceCallOptions, ExecutorResult};
 use garcon_interface::transcript::{AgentNativeSessionRef, AgentTranscriptSourceLocation};
+use garcon_interface::{
+    diagnostics::error_metadata,
+    errors::{AgentIntegrationError, AgentIntegrationErrorCode},
+};
 use serde_json::{Map, Value};
 use tokio_util::sync::CancellationToken;
 

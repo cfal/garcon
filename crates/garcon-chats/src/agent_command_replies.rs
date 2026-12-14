@@ -9,7 +9,6 @@ use std::{
 use async_trait::async_trait;
 use futures::future::LocalBoxFuture;
 use garcon_base::{
-    errors::diagnostic_error_code,
     keyed_lock::KeyedLock,
     log::{Logger, create_logger},
 };
@@ -20,6 +19,7 @@ use garcon_contract::{
     },
     transcript_notice_details::TranscriptNoticeDetail,
 };
+use garcon_interface::diagnostics::diagnostic_error_code;
 use garcon_js::{Clock, to_iso_string};
 use garcon_ledger::{
     contracts::TranscriptViewId,

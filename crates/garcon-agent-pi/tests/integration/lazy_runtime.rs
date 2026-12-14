@@ -12,10 +12,10 @@ use garcon_agent_pi::{
 use garcon_agents_common::execution::runtime_events::{
     AgentRuntimeOperation, RuntimeSteerRequest, RuntimeSteerTarget,
 };
-use garcon_base::errors::error_metadata;
 use garcon_contract::chat_modes::{PermissionMode, ThinkingMode};
 use garcon_interface::{
-    execution::AgentRunningSession, resources::ExecutorResult, services::AgentSteerResult,
+    diagnostics::error_metadata, execution::AgentRunningSession, resources::ExecutorResult,
+    services::AgentSteerResult,
 };
 use tokio::{sync::oneshot, task::LocalSet};
 

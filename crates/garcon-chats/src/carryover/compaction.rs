@@ -2,7 +2,7 @@ use std::{borrow::Cow, error::Error, rc::Rc, sync::Arc};
 
 use async_trait::async_trait;
 use garcon_base::{
-    errors::{abort_error, is_abort_error, is_timeout_error},
+    errors::abort_error,
     log::{Logger, create_logger},
 };
 use garcon_contract::{
@@ -16,7 +16,10 @@ use garcon_contract::{
     settings::{AgentSwitchCompactionUiSettings, GenerationSelectionUiSettings},
     transcript_seed::CARRYOVER_INJECTION_MAX_CHARS,
 };
-use garcon_interface::errors::executor_disconnect::as_agent_call_error;
+use garcon_interface::{
+    diagnostics::{is_abort_error, is_timeout_error},
+    errors::executor_disconnect::as_agent_call_error,
+};
 use garcon_interface::{
     domain_error::{DomainError, as_domain_error},
     errors::AgentIntegrationError,
@@ -531,7 +534,7 @@ fn compaction_failed(operation: CarryOverCompactionOperation, reason: &str) -> D
 mod tests {
     use super::*;
     use crate::diagnostics::transcript_work_busy;
-    use garcon_base::errors::error_metadata;
+    use garcon_interface::diagnostics::error_metadata;
 
     #[test]
     fn erased_worker_overload_stays_retryable_service_unavailable() {

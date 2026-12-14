@@ -10,7 +10,6 @@ use std::{
 use async_trait::async_trait;
 use garcon_base::{
     detached_failures::DetachedFailures,
-    errors::error_metadata,
     keyed_lock::KeyedLock,
     log::create_logger,
     panic_containment::{contain_future, test_fault},
@@ -64,6 +63,7 @@ use garcon_execution::{
     },
 };
 use garcon_interface::{
+    diagnostics::error_metadata,
     domain_error::DomainError,
     execution::AgentExecutionAdmission,
     resources::{AgentResourceRef, AgentResourceScope},

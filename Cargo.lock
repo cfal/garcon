@@ -1413,7 +1413,6 @@ dependencies = [
  "futures",
  "garcon-cases",
  "garcon-contract",
- "garcon-interface",
  "garcon-js",
  "getrandom 0.4.3",
  "http",
@@ -1762,14 +1761,19 @@ version = "0.4.2"
 dependencies = [
  "async-trait",
  "futures",
+ "garcon-base",
  "garcon-cases",
  "garcon-contract",
  "garcon-js",
  "indexmap",
+ "libc",
  "serde",
  "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
  "tokio",
  "tokio-util",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

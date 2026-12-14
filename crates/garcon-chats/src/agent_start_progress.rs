@@ -5,7 +5,7 @@ use std::{
 };
 
 use garcon_base::{
-    errors::{ErrorInput, error_metadata},
+    errors::ErrorInput,
     log::{Logger, create_logger},
     subscription::Subscription,
 };
@@ -16,7 +16,7 @@ use garcon_contract::{
     },
     transcript_notice_details::TranscriptNoticeDetail,
 };
-use garcon_interface::domain_error::as_domain_error;
+use garcon_interface::{diagnostics::error_metadata, domain_error::as_domain_error};
 use garcon_ledger::{
     contracts::{LedgerRowData, RunOutcome, TranscriptViewId},
     service::{TranscriptCommitEvent, TranscriptCommitWork, TranscriptLedgerService},

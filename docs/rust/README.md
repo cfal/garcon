@@ -221,7 +221,7 @@ source of truth, and this table must change in the same commit as they do.
 | Windows | `garcon-stores` | `--lib scheduled_prompts::store::tests::backup_lookup_` with `test-support`, two named `backup_lookup_` cases | 2 passed |
 | Windows | `garcon-ledger`, `garcon-stores`, `garcon-search` | `--lib read_only_windows` | 5 ledger, 1 store, 1 search |
 | Windows | `garcon-agent-direct` | `--lib append_repairs_a_read_only_windows_session` | 1 passed |
-| Windows | `garcon-base` | `--test integration errors_fs_interop::maps_win32_codes_to_buns_diagnostic_names --exact` | 1 passed |
+| Windows | `garcon-interface` | `--test integration errors_fs_interop::maps_win32_codes_to_buns_diagnostic_names --exact` | 1 passed |
 | Windows | `garcon-agent-codex` | `--lib code_mode_command_parser` | 28 passed |
 | Windows | `garcon-agent-codex` | `--test cases code_mode_command_parser` | 8 passed |
 | Windows | `garcon-agent-codex` | `--lib app_server::client::tests::reaper_observes_a_real_exit_or_reports_loss_on_a_live_child --exact` | 1 passed |

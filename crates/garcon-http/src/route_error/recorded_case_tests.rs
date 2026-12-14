@@ -1,10 +1,11 @@
 use std::{error::Error, io};
 
 use bytes::Bytes;
-use garcon_base::errors::{ErrorInput, error_metadata};
+use garcon_base::errors::ErrorInput;
 use garcon_cases::{CaseError, replay, text, unknown};
 use garcon_contract::error_codes::is_error_code;
 use garcon_interface::{
+    diagnostics::error_metadata,
     domain_error::{DomainError, as_domain_error},
     errors::{
         AgentCallError, AgentDeliveryOutcome, AgentIntegrationError,

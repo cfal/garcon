@@ -1485,7 +1485,9 @@ mod tests {
                 assert!(futures::poll!(&mut description).is_pending());
                 signal.cancel();
                 let error = description.await.unwrap_err();
-                assert!(garcon_base::errors::is_abort_error(error.as_ref()));
+                assert!(garcon_interface::diagnostics::is_abort_error(
+                    error.as_ref()
+                ));
                 assert!(futures::poll!(&mut shared).is_pending());
                 let mut shutdown = Box::pin(api.dispose());
                 assert!(futures::poll!(&mut shutdown).is_pending());
@@ -1705,9 +1707,9 @@ mod tests {
                 .unwrap();
 
                 let aborted = |result: ExecutorResult<Option<AgentResolvedCredential>>| {
-                    result
-                        .err()
-                        .is_some_and(|error| garcon_base::errors::is_abort_error(error.as_ref()))
+                    result.err().is_some_and(|error| {
+                        garcon_interface::diagnostics::is_abort_error(error.as_ref())
+                    })
                 };
                 let cancelled = CancellationToken::new();
                 cancelled.cancel();
@@ -1752,7 +1754,9 @@ mod tests {
                     .unwrap()
                     .unwrap()
                     .unwrap_err();
-                assert!(garcon_base::errors::is_abort_error(error.as_ref()));
+                assert!(garcon_interface::diagnostics::is_abort_error(
+                    error.as_ref()
+                ));
                 pair.controller.dispose().await;
                 pair.link.dispose().await;
             })

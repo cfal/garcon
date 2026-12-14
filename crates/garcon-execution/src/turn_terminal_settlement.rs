@@ -1,11 +1,12 @@
 use std::{cell::Cell, error::Error, rc::Rc};
 
 use async_trait::async_trait;
-use garcon_base::errors::{ErrorInput, error_metadata};
+use garcon_base::errors::ErrorInput;
 use garcon_contract::{
     agents::AgentExecutionPolicy, chat_id::ChatId, chat_stop::ChatStopOutcome,
     command_output::CommandWorkingDirectory,
 };
+use garcon_interface::diagnostics::error_metadata;
 use serde::Serialize;
 
 use crate::{

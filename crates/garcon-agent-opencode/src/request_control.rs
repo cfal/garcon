@@ -194,7 +194,7 @@ mod tests {
                 let error = result.unwrap_err();
                 assert_eq!(error.to_string(), "OpenCode probe timed out after 50ms");
                 assert_eq!(
-                    garcon_base::errors::error_metadata(error.as_ref()).name,
+                    garcon_interface::diagnostics::error_metadata(error.as_ref()).name,
                     "OpenCodeTimeoutError"
                 );
                 assert!(crate::errors::error_of::<OpenCodeTimeoutError>(error.as_ref()).is_some());

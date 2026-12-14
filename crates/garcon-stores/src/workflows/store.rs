@@ -1,10 +1,11 @@
 use std::{cell::RefCell, collections::HashMap, error::Error, path::Path};
 
 use garcon_base::{
-    errors::{ErrorInput, diagnostic_error_code},
+    errors::ErrorInput,
     log::{Logger, create_logger},
 };
 use garcon_contract::workflows::WorkflowSemanticsVersion;
+use garcon_interface::diagnostics::diagnostic_error_code;
 use rusqlite::{
     Connection, OptionalExtension, Params, Row, ToSql, Transaction, TransactionBehavior,
     types::{FromSql, FromSqlError, FromSqlResult, ToSqlOutput, ValueRef},

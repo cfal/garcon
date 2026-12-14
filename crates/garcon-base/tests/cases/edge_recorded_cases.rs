@@ -49,15 +49,11 @@ fn errors_cases_match() {
                     input,
                     text(function, args.get(1))?
                 ))),
-                "hasNodeErrorCode" => Ok(json!(errors::has_node_error_code(
-                    input,
-                    required_text(function, args.get(1))?
-                ))),
-                "diagnosticErrorCode" => Ok(json!(errors::diagnostic_error_code(input))),
                 _ => Err(CaseError::unhandled(function)),
             }
         },
     );
+    assert_eq!(stats.total, 63);
     assert_eq!(stats.passed, stats.total);
     assert_eq!(stats.with_wildcards, 0);
 }

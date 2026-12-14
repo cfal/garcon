@@ -1,7 +1,7 @@
 use std::{cell::RefCell, collections::HashMap, error::Error, path::Path};
 
 use garcon_base::{
-    errors::{ErrorInput, diagnostic_error_code},
+    errors::ErrorInput,
     log::{Logger, create_logger},
 };
 use garcon_contract::{
@@ -17,6 +17,7 @@ use garcon_contract::{
     },
     scheduled_prompts::NewChatScheduledPromptTarget,
 };
+use garcon_interface::diagnostics::diagnostic_error_code;
 use garcon_js::Number;
 use indexmap::IndexMap;
 use rusqlite::{

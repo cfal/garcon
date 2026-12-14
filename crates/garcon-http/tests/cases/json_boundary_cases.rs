@@ -2,7 +2,7 @@ use std::{cell::RefCell, convert::Infallible, error::Error, rc::Rc};
 
 use bytes::Bytes;
 use garcon_base::{
-    errors::{DiagnosticError, error_metadata},
+    errors::DiagnosticError,
     http_body::{JsonBodyError, parse_json_body},
 };
 use garcon_cases::{CaseError, replay, unknown};
@@ -12,6 +12,7 @@ use garcon_contract::{
     chat_types::UserMessage,
 };
 use garcon_http::route_error::malformed_json_response;
+use garcon_interface::diagnostics::error_metadata;
 use garcon_js::{Number, json};
 use garcon_ledger::{
     codec::{StoredLedgerRow, decode_ledger_row},

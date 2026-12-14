@@ -157,7 +157,7 @@ mod tests {
         use std::{path::Path, time::Duration};
 
         use garcon_base::{
-            errors::{NamedError, SharedDiagnosticError, abort_error, share_error, timeout_error},
+            errors::{NamedError, SharedDiagnosticError, abort_error, timeout_error},
             http_body::MalformedJsonError,
             json_file_store::{
                 AtomicJsonWriteError, CorruptStateFileError, JsonFileStore, JsonWriteOptions,
@@ -183,6 +183,7 @@ mod tests {
             tickets::TicketErrorCode,
         };
         use garcon_interface::{
+            diagnostics::share_error,
             domain_error::{DomainError, TranscriptHistoryUnavailableError},
             errors::executor_disconnect::ExecutorSessionLostError,
             ticket_error::TicketDomainError,

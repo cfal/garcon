@@ -1,7 +1,8 @@
 use std::cell::RefCell;
 
-use garcon_base::errors::{ErrorInput, error_metadata};
+use garcon_base::errors::ErrorInput;
 use garcon_cases::{CaseError, replay, text};
+use garcon_interface::diagnostics::error_metadata;
 use serde_json::{Value, json};
 
 use crate::types::execution_error_input;

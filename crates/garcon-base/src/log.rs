@@ -1,6 +1,5 @@
 use std::{fmt, rc::Rc};
 
-pub use garcon_interface::host::AgentLogger;
 use garcon_js::json::Opaque;
 use indexmap::IndexMap;
 
@@ -120,6 +119,13 @@ pub trait Logger {
     fn info(&self, message: &str);
     fn warn(&self, message: &str);
     fn error(&self, message: &str);
+}
+
+pub trait AgentLogger {
+    fn debug(&self, message: &str, fields: Option<&IndexMap<String, Opaque>>);
+    fn info(&self, message: &str, fields: Option<&IndexMap<String, Opaque>>);
+    fn warn(&self, message: &str, fields: Option<&IndexMap<String, Opaque>>);
+    fn error(&self, message: &str, fields: Option<&IndexMap<String, Opaque>>);
 }
 
 #[derive(Debug, Clone)]

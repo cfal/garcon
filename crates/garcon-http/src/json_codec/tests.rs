@@ -206,7 +206,9 @@ async fn the_codec_decodes_and_encodes_off_the_calling_thread() {
         .encode("late".to_owned(), limit(64), &cancelled)
         .await
         .expect_err("a cancelled caller does not encode");
-    assert!(garcon_base::errors::is_abort_error(error.as_ref()));
+    assert!(garcon_interface::diagnostics::is_abort_error(
+        error.as_ref()
+    ));
     codec.close_and_join().await;
     for error in [
         codec

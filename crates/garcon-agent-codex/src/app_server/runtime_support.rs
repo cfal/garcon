@@ -1,6 +1,6 @@
 use std::{error::Error, sync::LazyLock, time::Duration};
 
-use garcon_base::errors::error_metadata;
+use garcon_interface::diagnostics::error_metadata;
 use indexmap::IndexMap;
 use regex::Regex;
 use serde_json::{Value, json};

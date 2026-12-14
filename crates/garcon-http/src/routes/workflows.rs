@@ -1,7 +1,6 @@
 use std::{error::Error, future::Future, rc::Rc};
 
 use async_trait::async_trait;
-use garcon_base::errors::is_abort_error;
 use garcon_contract::{
     error_codes::ErrorCode,
     workflows::{
@@ -14,8 +13,8 @@ use garcon_contract::{
         WorkflowRunsResponse, WorkflowStartRequest, workflow_data_digest, workflow_json_digest,
     },
 };
-use garcon_interface::domain_error::DomainError;
 use garcon_interface::resources::ExecutorResult;
+use garcon_interface::{diagnostics::is_abort_error, domain_error::DomainError};
 use garcon_js::utf16;
 use garcon_stores::workflows::{errors::WorkflowStoreError, limits::MAX_PAYLOAD_BYTES};
 use http::{Method, StatusCode};

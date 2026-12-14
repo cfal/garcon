@@ -348,7 +348,7 @@ impl AgentNativeSessionAccess for AmpNativeEvidence {
 mod auth_tests {
     use std::time::Duration;
 
-    use garcon_base::errors::is_abort_error;
+    use garcon_interface::diagnostics::is_abort_error;
     use tokio::{task::LocalSet, time::timeout};
 
     use super::*;

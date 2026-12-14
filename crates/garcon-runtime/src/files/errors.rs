@@ -1,9 +1,9 @@
 use std::error::Error;
 
-use garcon_base::errors::{ErrorInput, has_node_error_code};
+use garcon_base::errors::ErrorInput;
 use garcon_base::path_boundary::is_project_boundary_error;
 use garcon_contract::error_codes::ErrorCode;
-use garcon_interface::domain_error::DomainError;
+use garcon_interface::{diagnostics::has_node_error_code, domain_error::DomainError};
 
 pub fn file_operation_error(error: Box<dyn Error>) -> Box<dyn Error> {
     if is_project_boundary_error(error.as_ref()) {

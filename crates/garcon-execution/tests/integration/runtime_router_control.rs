@@ -1,9 +1,7 @@
 use std::{cell::RefCell, path::Path, rc::Rc, time::Duration};
 
 use async_trait::async_trait;
-use garcon_base::{
-    detached_failures::DetachedFailures, errors::error_metadata, log::create_logger,
-};
+use garcon_base::{detached_failures::DetachedFailures, log::create_logger};
 use garcon_cases::{CaseError, replay, text, unknown};
 use garcon_contract::{
     chat_command_contracts::PermissionDecisionPayload,
@@ -18,8 +16,9 @@ use garcon_execution::{
     session_types::{AgentSteerOptions, PersistedChatExecutionConfig},
     types::ExecutionOperationResult,
 };
-use garcon_interface::errors::executor_disconnect::{
-    ExecutorSessionLostError, as_agent_call_error,
+use garcon_interface::{
+    diagnostics::error_metadata,
+    errors::executor_disconnect::{ExecutorSessionLostError, as_agent_call_error},
 };
 use garcon_interface::{
     errors::{AgentCallError, AgentDeliveryOutcome},

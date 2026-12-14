@@ -1,9 +1,7 @@
 use std::io;
 
 use garcon_base::{
-    errors::{
-        DiagnosticError, ErrorInput, ErrorMetadata, diagnostic_error_code, has_node_error_code,
-    },
+    errors::{DiagnosticError, ErrorInput, ErrorMetadata},
     http_body::MalformedJsonError,
     keyed_lock::LockAborted,
 };
@@ -14,6 +12,7 @@ use garcon_contract::{
     terminal::TerminalErrorCode,
     terminal_error::TerminalError,
 };
+use garcon_interface::diagnostics::{diagnostic_error_code, has_node_error_code};
 use serde_json::Value;
 #[cfg(unix)]
 use tokio::fs;

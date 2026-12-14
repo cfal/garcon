@@ -2,7 +2,7 @@ use std::error::Error;
 use std::fmt;
 use std::ops::Deref;
 
-use crate::diagnostics::{DiagnosticError, ErrorMetadata};
+use garcon_base::errors::{DiagnosticError, ErrorMetadata};
 
 use super::{AgentCallError, AgentDeliveryOutcome, AgentIntegrationError};
 

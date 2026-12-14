@@ -2,9 +2,8 @@ use std::error::Error;
 use std::fmt;
 use std::rc::Rc;
 
-use garcon_base::errors::{
-    ErrorInput, NamedError, SharedDiagnosticError, error_metadata, js_string,
-};
+use garcon_base::errors::{ErrorInput, NamedError, SharedDiagnosticError, js_string};
+use garcon_interface::diagnostics::error_metadata;
 use garcon_js::json::is_truthy;
 use serde_json::Value;
 

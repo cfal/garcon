@@ -208,9 +208,10 @@ mod tests {
     use garcon_contract::{
         error_codes::ErrorCode, preambles::PreambleErrorCode, snippets::SnippetErrorCode,
     };
-    use garcon_interface::errors::{AgentDeliveryOutcome, AgentIntegrationErrorCode};
-
-    use garcon_base::errors::error_metadata;
+    use garcon_interface::{
+        diagnostics::error_metadata,
+        errors::{AgentDeliveryOutcome, AgentIntegrationErrorCode},
+    };
 
     use super::*;
     use crate::api_providers::endpoint_resolver::ModelSelectionErrorCode;

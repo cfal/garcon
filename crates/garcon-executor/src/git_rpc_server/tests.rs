@@ -214,8 +214,8 @@ async fn serves_github_reads_and_writes_from_the_executor_environment() {
 
 #[test]
 fn records_deadline_and_input_rejections_against_the_original() {
-    use garcon_base::errors::error_metadata;
     use garcon_cases::{CaseError, replay, round_tripped, unknown};
+    use garcon_interface::diagnostics::error_metadata;
 
     let driver = tokio::runtime::Builder::new_current_thread()
         .enable_all()

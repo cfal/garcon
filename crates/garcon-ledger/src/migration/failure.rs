@@ -1,6 +1,7 @@
 use std::{error::Error, io};
 
-use garcon_base::errors::{DiagnosticError, ErrorInput, diagnostic_error_code};
+use garcon_base::errors::{DiagnosticError, ErrorInput};
+use garcon_interface::diagnostics::diagnostic_error_code;
 
 use crate::{
     errors::{LedgerError, UNDECODABLE_LEDGER_ROW, UndecodableLedgerRowError},

@@ -2,7 +2,7 @@ use std::{collections::HashSet, error::Error, rc::Rc, time::Instant};
 
 use async_trait::async_trait;
 use garcon_base::{
-    errors::{abort_error_with_message, is_abort_error},
+    errors::abort_error_with_message,
     event_loop::spawn_started,
     log::{Logger, create_logger},
 };
@@ -22,6 +22,7 @@ use garcon_contract::{
     workspace_reads::{CHAT_SEARCH_PAGE_PATH, SearchTranscriptsRequest},
 };
 use garcon_interface::{
+    diagnostics::is_abort_error,
     domain_error::{DomainError, as_domain_error},
     resources::ExecutorResult,
 };

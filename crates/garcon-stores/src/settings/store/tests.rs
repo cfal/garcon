@@ -1,9 +1,9 @@
 use std::path::Path;
 use std::{cell::Cell, future::poll_fn, pin::pin, task::Poll};
 
-use garcon_base::errors::error_metadata;
 use garcon_base::json_file_store::ReadJsonStateError;
 use garcon_contract::settings::TranscriptSearchFeatureSettings;
+use garcon_interface::diagnostics::error_metadata;
 use serde_json::json;
 use tokio::{sync::Notify, task::LocalSet};
 

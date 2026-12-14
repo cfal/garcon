@@ -5,7 +5,7 @@ use std::{
 };
 
 use async_trait::async_trait;
-use garcon_base::errors::{abort_error_with_message, share_error};
+use garcon_base::errors::abort_error_with_message;
 use garcon_contract::{
     agent_cli_update::AgentCliUpdateStatus,
     error_codes::ErrorCode,
@@ -22,6 +22,7 @@ use garcon_execution::{
 use garcon_interface::{
     abort_signal::AbortSignal,
     cli_updates::{AgentCliUpdateStatusRequest, AgentCliUpdates},
+    diagnostics::share_error,
     domain_error::{DomainError, as_domain_error},
     errors::{
         AgentCallError, AgentDeliveryOutcome, AgentIntegrationError, AgentIntegrationErrorCode,
@@ -155,7 +156,7 @@ async fn usage_does_not_return_a_partial_summary_for_a_cancelled_caller() {
                 .await
                 .unwrap_err();
             assert_eq!(
-                garcon_base::errors::error_metadata(error.as_ref()).name,
+                garcon_interface::diagnostics::error_metadata(error.as_ref()).name,
                 "AbortError"
             );
             assert_eq!(error.to_string(), "Caller cancelled");
@@ -510,7 +511,7 @@ async fn propagates_caller_cancellation_and_executor_unavailability() {
             ))));
             let error = pending.await.unwrap().unwrap_err();
             assert_eq!(
-                garcon_base::errors::error_metadata(error.as_ref()).name,
+                garcon_interface::diagnostics::error_metadata(error.as_ref()).name,
                 "AbortError"
             );
             assert_eq!(error.to_string(), "Caller stopped usage");

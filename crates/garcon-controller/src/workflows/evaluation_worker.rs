@@ -7,12 +7,9 @@ use std::{
     time::Duration,
 };
 
-use garcon_base::{
-    errors::{abort_error, is_abort_error},
-    task_worker::TaskWorker,
-};
+use garcon_base::{errors::abort_error, task_worker::TaskWorker};
 use garcon_contract::error_codes::ErrorCode;
-use garcon_interface::domain_error::DomainError;
+use garcon_interface::{diagnostics::is_abort_error, domain_error::DomainError};
 use garcon_workflows::Interrupt;
 use tokio::sync::{Notify, Semaphore, TryAcquireError, oneshot};
 use tokio_util::sync::CancellationToken;

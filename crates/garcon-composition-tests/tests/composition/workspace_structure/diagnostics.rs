@@ -9,7 +9,7 @@ use super::panic_sites::{crate_panic_sites, item_attrs, shipping_crate_roots, te
 const RESOLVERS: [(&str, &str, &[&str]); 7] = [
     ("garcon-base", "base_error_metadata", &["garcon-base"]),
     (
-        "garcon-base",
+        "garcon-interface",
         "interface_error_metadata",
         &["garcon-interface"],
     ),
@@ -26,7 +26,7 @@ const RESOLVERS: [(&str, &str, &[&str]); 7] = [
 
 const COMPOSITIONS: [(&str, &str, &[&str]); 5] = [
     (
-        "garcon-base",
+        "garcon-interface",
         "error_metadata",
         &["interface_error_metadata", "base_error_metadata"],
     ),
@@ -54,13 +54,13 @@ const PARTIAL_RESOLVERS: [PartialResolver; 2] = [
     (
         "garcon-base",
         "base_error_metadata",
-        "garcon-base",
+        "garcon-interface",
         "error_metadata",
     ),
     (
-        "garcon-base",
+        "garcon-interface",
         "interface_error_metadata",
-        "garcon-base",
+        "garcon-interface",
         "error_metadata",
     ),
 ];
@@ -71,17 +71,29 @@ type ResolverTable = (
     &'static [(&'static str, Option<&'static str>)],
 );
 
-const ERASED_METADATA_TABLES: &[(&str, Option<&str>)] = &[
+const BASE_ERASED_METADATA_TABLES: &[(&str, Option<&str>)] = &[
     ("garcon-base/tests/integration/erased_metadata.rs", None),
     ("garcon-http/src/json_route.rs", Some("envelope_status")),
 ];
 
+const INTERFACE_ERASED_METADATA_TABLES: &[(&str, Option<&str>)] = &[
+    (
+        "garcon-interface/tests/integration/erased_metadata.rs",
+        None,
+    ),
+    ("garcon-http/src/json_route.rs", Some("envelope_status")),
+];
+
 const RESOLVER_TABLES: [ResolverTable; 7] = [
-    ("garcon-base", "base_error_metadata", ERASED_METADATA_TABLES),
     (
         "garcon-base",
+        "base_error_metadata",
+        BASE_ERASED_METADATA_TABLES,
+    ),
+    (
+        "garcon-interface",
         "interface_error_metadata",
-        ERASED_METADATA_TABLES,
+        INTERFACE_ERASED_METADATA_TABLES,
     ),
     (
         "garcon-chats",

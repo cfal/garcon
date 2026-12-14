@@ -177,7 +177,7 @@ fn matches_the_original_store_scripts() {
             })
             .map_err(|error| {
                 let error: Box<dyn std::error::Error> = error.into();
-                let metadata = garcon_base::errors::error_metadata(error.as_ref());
+                let metadata = garcon_interface::diagnostics::error_metadata(error.as_ref());
                 CaseError::new(metadata.name, error.to_string())
             })
     });

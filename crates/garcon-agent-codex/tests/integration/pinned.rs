@@ -71,9 +71,9 @@ async fn connects_and_handles_a_history_request_after_codex_is_installed_on_the_
             let (initialized, result) = outcome.unwrap().unwrap();
             let missing = missing.unwrap_err();
             assert_eq!(
-                garcon_base::errors::diagnostic_error_code(garcon_base::errors::ErrorInput::Error(
-                    missing.as_ref()
-                ),),
+                garcon_interface::diagnostics::diagnostic_error_code(
+                    garcon_base::errors::ErrorInput::Error(missing.as_ref()),
+                ),
                 "ENOENT",
                 "{missing:?}"
             );

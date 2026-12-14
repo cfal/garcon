@@ -1,14 +1,14 @@
 use std::rc::Rc;
 
 use async_trait::async_trait;
-use garcon_base::errors::{abort_error, is_abort_error};
+use garcon_base::errors::abort_error;
 use garcon_contract::pull_request_reviews::{
     PullRequestReviewMutationResponse, PullRequestReviewRecoveryResponse,
     PullRequestReviewRepository, PullRequestReviewRun, PullRequestReviewRunDetail,
     PullRequestReviewRunDetailResponse, PullRequestReviewRunMutationResponse,
     PullRequestReviewRunsResponse, PullRequestReviewsSnapshot,
 };
-use garcon_interface::resources::ExecutorResult;
+use garcon_interface::{diagnostics::is_abort_error, resources::ExecutorResult};
 use garcon_js::{Number, is_safe_integer, json::as_number, parse_iso_timestamp, utf16};
 use garcon_stores::pull_request_reviews::{errors::review_invalid, store::ReviewRunCursor};
 use http::{Method, StatusCode};

@@ -3,7 +3,7 @@ use std::rc::Rc;
 
 use crate::persistence::{DetachedWrites, Persistence};
 use garcon_base::{
-    errors::{DiagnosticError, ErrorInput, ErrorMetadata, has_node_error_code},
+    errors::{DiagnosticError, ErrorInput, ErrorMetadata},
     json_file_store::{FileAccess, JsonFileStore, JsonWriteOptions, sync_directory},
     keyed_lock::KeyedLock,
 };
@@ -11,6 +11,7 @@ use garcon_contract::chat_canvas::{
     CANVAS_MAX_COUNT, CanvasContent, CanvasListResponse, ChatCanvas, canvas_summary, is_canvas_id,
     parse_chat_canvas,
 };
+use garcon_interface::diagnostics::has_node_error_code;
 use garcon_js::{
     Clock,
     clock::{InvalidTimeValue, to_iso_string},

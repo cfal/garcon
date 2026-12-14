@@ -4,8 +4,9 @@ use std::{
 };
 
 use futures::{Stream, TryStreamExt, stream::try_unfold};
-use garcon_base::{errors::error_metadata, event_loop::yield_to_event_loop};
+use garcon_base::event_loop::yield_to_event_loop;
 use garcon_contract::js_safe_u64::JsSafeU64;
+use garcon_interface::diagnostics::error_metadata;
 use rusqlite::{Connection, params};
 
 use crate::{

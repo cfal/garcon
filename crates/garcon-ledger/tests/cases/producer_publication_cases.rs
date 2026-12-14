@@ -1,10 +1,10 @@
-use garcon_base::errors::{DiagnosticError, error_metadata};
+use garcon_base::errors::DiagnosticError;
 use garcon_cases::{CaseError, replay, unknown};
 use garcon_contract::{
     chat_id::ChatId, garcon_command_rejection::GarconCommandIssue,
     garcon_commands::GarconEdgeCommand,
 };
-use garcon_interface::producer::AgentProducedRow;
+use garcon_interface::{diagnostics::error_metadata, producer::AgentProducedRow};
 use garcon_js::{Number, json::from_slice};
 use garcon_ledger::{
     codec::{EncodedLedgerDraft, StoredLedgerRow, decode_ledger_row, encode_ledger_draft},

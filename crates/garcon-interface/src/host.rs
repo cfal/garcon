@@ -1,10 +1,9 @@
 use std::rc::Rc;
 
 use async_trait::async_trait;
+use garcon_base::log::AgentLogger;
 use garcon_contract::agent_execution::AgentCredentialReference;
 use garcon_contract::provider_proxy::ProviderProxyPolicy;
-use garcon_js::json::Opaque;
-use indexmap::IndexMap;
 use serde::{Deserialize, Serialize};
 use tokio_util::sync::CancellationToken;
 
@@ -35,13 +34,6 @@ pub trait AgentScopedStorage {
 pub struct AgentLegacyDirectoryClaim {
     pub moved: u64,
     pub skipped: u64,
-}
-
-pub trait AgentLogger {
-    fn debug(&self, message: &str, fields: Option<&IndexMap<String, Opaque>>);
-    fn info(&self, message: &str, fields: Option<&IndexMap<String, Opaque>>);
-    fn warn(&self, message: &str, fields: Option<&IndexMap<String, Opaque>>);
-    fn error(&self, message: &str, fields: Option<&IndexMap<String, Opaque>>);
 }
 
 #[async_trait(?Send)]

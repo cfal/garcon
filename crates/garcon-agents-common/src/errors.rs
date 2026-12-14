@@ -2,7 +2,7 @@ use std::borrow::Cow;
 
 use garcon_base::errors::{ErrorInput, js_string};
 
-pub use garcon_base::errors::has_node_error_code;
+pub use garcon_interface::diagnostics::has_node_error_code;
 
 pub fn error_message(error: ErrorInput<'_>) -> Cow<'_, str> {
     js_string(error)

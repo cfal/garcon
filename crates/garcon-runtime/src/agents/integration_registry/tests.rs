@@ -3,13 +3,12 @@ use std::path::Path;
 
 use async_trait::async_trait;
 use futures::channel::oneshot;
-use garcon_base::errors::{ErrorInput, diagnostic_error_code};
+use garcon_base::errors::ErrorInput;
 use garcon_base::panic_containment::test_fault;
 use garcon_contract::agent_integration::{
     AgentConfigurationDescriptor, AgentConfigurationSource, AgentDescriptor,
     AgentSettingDescriptor, AgentSettingsEnvelope,
 };
-use garcon_interface::errors::{AgentIntegrationError, AgentIntegrationErrorCode};
 use garcon_interface::execution::AgentRunningSession;
 use garcon_interface::execution_v5::{
     AgentExecutionHandle, AgentExecutionV5, AgentResumeRequestV5, AgentStartRequestV5,
@@ -21,6 +20,10 @@ use garcon_interface::producer::{
 };
 use garcon_interface::resources::{AgentProducerBinding, AgentResourceScope, ExecutorCallOptions};
 use garcon_interface::services::*;
+use garcon_interface::{
+    diagnostics::diagnostic_error_code,
+    errors::{AgentIntegrationError, AgentIntegrationErrorCode},
+};
 use garcon_js::json::Opaque;
 
 use super::*;

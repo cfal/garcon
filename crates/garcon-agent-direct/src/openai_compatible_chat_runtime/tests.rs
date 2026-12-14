@@ -200,7 +200,7 @@ async fn honors_a_five_minute_explicit_one_shot_timeout() {
     let error = run.await.unwrap_err();
     assert_eq!(Instant::now(), deadline);
     assert_eq!(
-        garcon_base::errors::error_metadata(error.as_ref()).name,
+        garcon_interface::diagnostics::error_metadata(error.as_ref()).name,
         "AbortError"
     );
 }

@@ -2,12 +2,12 @@ use std::error::Error;
 use std::future::Future;
 use std::time::Duration;
 
-use garcon_base::errors::{ErrorInput, share_error};
-use garcon_interface::abort_signal::AbortSignal;
+use garcon_base::errors::ErrorInput;
 use garcon_interface::errors::executor_disconnect::as_agent_integration_error;
 use garcon_interface::errors::{AgentIntegrationError, AgentIntegrationErrorCode};
 use garcon_interface::resources::ExecutorResult;
 use garcon_interface::services::AgentSingleQueryRequest;
+use garcon_interface::{abort_signal::AbortSignal, diagnostics::share_error};
 use garcon_js::json::{Opaque, as_number};
 use garcon_js::math_round;
 use indexmap::IndexMap;
@@ -192,13 +192,14 @@ mod tests {
     use std::os::unix::fs::PermissionsExt;
     use std::path::PathBuf;
 
-    use garcon_base::errors::{SharedDiagnosticError, abort_error_with_message, error_metadata};
+    use garcon_base::errors::{SharedDiagnosticError, abort_error_with_message};
     use garcon_contract::agent_integration::AgentSettingsEnvelope;
     use garcon_contract::chat_modes::ThinkingMode;
-    use garcon_interface::errors::executor_disconnect::{
-        ExecutorSessionLostError, as_agent_call_error,
-    };
     use garcon_interface::errors::{AgentCallError, AgentDeliveryOutcome};
+    use garcon_interface::{
+        diagnostics::error_metadata,
+        errors::executor_disconnect::{ExecutorSessionLostError, as_agent_call_error},
+    };
     use garcon_js::Number;
     use serde_json::json;
     use tokio::fs;

@@ -791,7 +791,7 @@ impl OpenCodeRuntime {
                 }
             }
             release.run_now();
-            let _ = send.send(result.map_err(garcon_base::errors::share_error));
+            let _ = send.send(result.map_err(garcon_interface::diagnostics::share_error));
         });
         startup.await.map_err(Into::into)
     }

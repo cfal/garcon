@@ -6,7 +6,8 @@ use std::rc::Rc;
 use std::task::{Context, Poll, ready};
 use std::time::Duration;
 
-use garcon_base::errors::{ErrorInput, has_node_error_code};
+use garcon_base::errors::ErrorInput;
+use garcon_interface::diagnostics::has_node_error_code;
 use garcon_js::json::{as_number, stringify};
 use serde_json::{Value, json};
 use tokio::io::ReadBuf;

@@ -27,12 +27,13 @@ use garcon_agents_common::{
     lifecycle::process_exit_fence::{DEFAULT_TIMINGS, TerminationTimings},
     test_support::assert_cli_probe_skipped,
 };
-use garcon_base::errors::{ErrorInput, NamedError, error_metadata, has_node_error_code};
+use garcon_base::errors::{ErrorInput, NamedError};
 use garcon_contract::{
     chat_modes::{PermissionMode, ThinkingMode},
     chat_types::ChatMessage,
 };
 use garcon_interface::{
+    diagnostics::{error_metadata, has_node_error_code},
     execution::AgentExecutionAdmission,
     host::AgentEnvironmentReader,
     integration::AgentIntegrationClass,

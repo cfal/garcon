@@ -11,7 +11,7 @@ use std::{
 use async_trait::async_trait;
 use garcon_base::{
     detached_failures::DetachedFailures,
-    errors::{DiagnosticError, ErrorInput, ErrorMetadata, error_metadata},
+    errors::{DiagnosticError, ErrorInput, ErrorMetadata},
     event_loop::microtask_hop,
     keyed_lock::KeyedLock,
     listener_set::ListenerSet,
@@ -28,7 +28,7 @@ use garcon_contract::{
     error_codes::ErrorCode,
     queue_state::AutomaticQueuePauseKind,
 };
-use garcon_interface::domain_error::DomainError;
+use garcon_interface::{diagnostics::error_metadata, domain_error::DomainError};
 use garcon_interface::{execution::AgentExecutionAdmission, producer::AgentRunFailureDetail};
 use garcon_js::clock::Clock;
 use indexmap::IndexMap;

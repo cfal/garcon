@@ -1,9 +1,7 @@
 use std::{fs, io, path::Path};
 
-use garcon_base::{
-    errors::{ErrorInput, has_node_error_code},
-    private_file,
-};
+use garcon_base::{errors::ErrorInput, private_file};
+use garcon_interface::diagnostics::has_node_error_code;
 
 pub(crate) fn stat_size_if_exists(path: impl AsRef<Path>) -> io::Result<Option<u64>> {
     let path = path.as_ref();

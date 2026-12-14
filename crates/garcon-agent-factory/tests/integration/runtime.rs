@@ -22,17 +22,18 @@ use garcon_agents_common::{
         AgentRuntimeEvent, AgentRuntimeOperation, ProviderRunOutcome, runtime_event_type,
     },
 };
-use garcon_base::{
-    errors::{ErrorInput, error_metadata, has_node_error_code},
-    log::AgentLogger,
-};
+use garcon_base::{errors::ErrorInput, log::AgentLogger};
 use garcon_contract::{
     chat_modes::{PermissionMode, ThinkingMode},
     chat_types::{ChatMessage, ToolUseChatMessage},
 };
 use garcon_interface::{
-    execution::AgentExecutionAdmission, host::AgentEnvironmentReader,
-    integration::AgentIntegrationClass, producer::AgentFinalResponse, resources::ExecutorResult,
+    diagnostics::{error_metadata, has_node_error_code},
+    execution::AgentExecutionAdmission,
+    host::AgentEnvironmentReader,
+    integration::AgentIntegrationClass,
+    producer::AgentFinalResponse,
+    resources::ExecutorResult,
 };
 use garcon_js::{Clock, ManualClock};
 use garcon_test_doubles::{ProducerProbe, RecordingLogger, conformance_host};

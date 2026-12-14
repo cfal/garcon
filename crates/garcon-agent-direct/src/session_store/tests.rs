@@ -419,7 +419,7 @@ async fn rejects_invalid_record_schemas_sequencing_unicode_timestamps_and_attach
         ] {
             fs::write(&fixture.file, &bytes).await.unwrap();
             let error = fixture.store.load(ID).await.unwrap_err();
-            assert_eq!(garcon_base::errors::error_metadata(error.as_ref()).name, "TypeError", "{bytes}");
+            assert_eq!(garcon_interface::diagnostics::error_metadata(error.as_ref()).name, "TypeError", "{bytes}");
         }
     }).await;
 }
@@ -475,7 +475,7 @@ async fn rejects_missing_symlinked_and_non_regular_session_files() {
             let fixture = Fixture::new();
             let error = fixture.store.load(ID).await.unwrap_err();
             assert_eq!(
-                garcon_base::errors::error_metadata(error.as_ref()).code,
+                garcon_interface::diagnostics::error_metadata(error.as_ref()).code,
                 Some("ENOENT")
             );
             let target = fixture._root.path().join("outside.jsonl");
@@ -483,7 +483,7 @@ async fn rejects_missing_symlinked_and_non_regular_session_files() {
             fs::symlink(&target, &fixture.file).await.unwrap();
             let error = fixture.store.load(ID).await.unwrap_err();
             assert_eq!(
-                garcon_base::errors::error_metadata(error.as_ref()).code,
+                garcon_interface::diagnostics::error_metadata(error.as_ref()).code,
                 Some("ELOOP")
             );
             fs::remove_file(&fixture.file).await.unwrap();

@@ -4,11 +4,13 @@ use std::future::Future;
 use std::io;
 use std::time::Duration;
 
-use garcon_base::errors::{ErrorInput, diagnostic_error_code};
+use garcon_base::errors::ErrorInput;
 use garcon_base::path_boundary::ProjectBoundaryError;
 use garcon_cases::{CaseError, fixtures::write_executable, replay, text};
 use garcon_contract::git_error::{GitServiceError, GitServiceErrorCode};
-use garcon_interface::{abort_signal::AbortSignal, resources::ExecutorResult};
+use garcon_interface::{
+    abort_signal::AbortSignal, diagnostics::diagnostic_error_code, resources::ExecutorResult,
+};
 use rustix::io::Errno;
 use rustix::process::{Pid, test_kill_process};
 use serde_json::json;

@@ -2,7 +2,7 @@ use super::COMMAND_CHAT;
 use std::{cell::RefCell, error::Error, path::Path, rc::Rc};
 
 use async_trait::async_trait;
-use garcon_base::errors::{ErrorInput, error_metadata};
+use garcon_base::errors::ErrorInput;
 use garcon_cases::{CaseError, replay, unknown};
 use garcon_contract::{
     agents::AgentExecutionPolicy,
@@ -42,7 +42,8 @@ use garcon_execution::{
     },
 };
 use garcon_interface::{
-    domain_error::DomainError, errors::executor_disconnect::ExecutorSessionLostError,
+    diagnostics::error_metadata, domain_error::DomainError,
+    errors::executor_disconnect::ExecutorSessionLostError,
 };
 use garcon_interface::{
     errors::{

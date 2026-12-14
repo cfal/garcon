@@ -377,7 +377,7 @@ mod tests {
             "Permission response capability does not match its request occurrence"
         );
         assert_eq!(
-            garcon_base::errors::error_metadata(err.as_ref()).name,
+            garcon_interface::diagnostics::error_metadata(err.as_ref()).name,
             "Error"
         );
     }

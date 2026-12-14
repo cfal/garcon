@@ -524,7 +524,7 @@ async fn accepts_an_empty_string_id_but_preserves_the_null_reply_type_error() {
             .err()
             .expect("null has no sessionId property");
         assert_eq!(
-            garcon_base::errors::error_metadata(error.as_ref()).name,
+            garcon_interface::diagnostics::error_metadata(error.as_ref()).name,
             "Error"
         );
         assert_eq!(

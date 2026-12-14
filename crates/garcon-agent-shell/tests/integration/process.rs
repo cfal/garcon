@@ -17,12 +17,14 @@ use garcon_agent_shell::{
     source::parse_submission,
 };
 use garcon_agents_common::which::which;
-use garcon_base::errors::{ErrorInput, has_node_error_code};
+use garcon_base::errors::ErrorInput;
 use garcon_contract::{
     chat_types::{CommandOutputChannel, CommandOutputFormat},
     command_output::CommandWorkingDirectory,
 };
-use garcon_interface::{execution_v5::WorkflowInputJson, resources::ExecutorResult};
+use garcon_interface::{
+    diagnostics::has_node_error_code, execution_v5::WorkflowInputJson, resources::ExecutorResult,
+};
 use indexmap::IndexMap;
 use tokio::{fs, time::timeout};
 use tokio_util::sync::CancellationToken;

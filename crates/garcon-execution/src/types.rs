@@ -879,10 +879,10 @@ pub fn transition_error(
 
 #[cfg(test)]
 mod diagnostic_tests {
-    use garcon_base::errors::error_metadata;
     use garcon_contract::{
         chat_command_contracts::CommandErrorCode, project_resolution::ProjectUnavailableReason,
     };
+    use garcon_interface::diagnostics::error_metadata;
     use garcon_js::InvalidTimeValue;
     use garcon_stores::api_providers::endpoint_resolver::{
         ModelSelectionError, ModelSelectionErrorCode,

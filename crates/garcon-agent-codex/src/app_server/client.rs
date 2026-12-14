@@ -22,7 +22,7 @@ use garcon_agents_common::lifecycle::{
 };
 use garcon_agents_common::spawn_failure::spawn_failure_in_async;
 use garcon_base::{
-    errors::{NamedError, SharedDiagnosticError, error_metadata},
+    errors::{NamedError, SharedDiagnosticError},
     listener_set::ListenerSet,
     log::{Logger, create_logger},
     panic_containment::{
@@ -33,6 +33,7 @@ use garcon_base::{
     subscription::Subscription,
 };
 use garcon_interface::{
+    diagnostics::error_metadata,
     errors::{AgentIntegrationError, AgentIntegrationErrorCode},
     resources::ExecutorResult,
 };

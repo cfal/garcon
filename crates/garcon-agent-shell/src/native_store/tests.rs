@@ -943,7 +943,7 @@ async fn refuses_an_invalid_session_id_with_a_native_error() {
             let error = store.reference("not a session").unwrap_err();
             assert_eq!(error.to_string(), "Invalid shell session ID");
             assert_eq!(
-                garcon_base::errors::error_metadata(error.as_ref()).name,
+                garcon_interface::diagnostics::error_metadata(error.as_ref()).name,
                 "Error"
             );
         })

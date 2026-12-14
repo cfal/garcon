@@ -5,11 +5,7 @@ use std::{
     time::Duration,
 };
 
-use garcon_base::{
-    errors::{abort_error, is_abort_error},
-    log::create_logger,
-    subscription::Subscription,
-};
+use garcon_base::{errors::abort_error, log::create_logger, subscription::Subscription};
 use garcon_contract::{
     agent_integration::AgentSettingsEnvelope,
     api_providers::ApiProtocol,
@@ -25,6 +21,7 @@ use garcon_contract::{
     },
 };
 use garcon_interface::{
+    diagnostics::is_abort_error,
     domain_error::{DomainError, as_domain_error},
     errors::executor_disconnect::as_agent_call_error,
 };

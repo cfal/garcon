@@ -2,12 +2,13 @@ use std::{io, rc::Rc};
 
 use async_trait::async_trait;
 use futures::future::LocalBoxFuture;
-use garcon_base::errors::{ErrorInput, has_node_error_code};
+use garcon_base::errors::ErrorInput;
 use garcon_base::event_loop::EventLoopSteps;
 use garcon_contract::{
     chat_types::ChatMessage, transcript_seed::retarget_native_seed_receipt_if_preserved,
 };
 use garcon_interface::{
+    diagnostics::has_node_error_code,
     errors::{AgentIntegrationError, AgentIntegrationErrorCode},
     native_fork::{AgentNativeFork, AgentNativeForkOutcome, AgentNativeForkRequest},
     native_message_source::{NativeMessageSource, get_native_message_revision_source},

@@ -1846,7 +1846,7 @@ async fn refuses_a_binding_without_a_chat_with_a_native_error() {
                 .unwrap_err();
             assert_eq!(error.to_string(), "Producer chat ID is required");
             assert_eq!(
-                garcon_base::errors::error_metadata(error.as_ref()).name,
+                garcon_interface::diagnostics::error_metadata(error.as_ref()).name,
                 "Error"
             );
         })

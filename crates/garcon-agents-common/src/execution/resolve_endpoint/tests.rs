@@ -1,8 +1,8 @@
 use std::cell::Cell;
 
 use async_trait::async_trait;
-use garcon_base::errors::{ErrorInput, diagnostic_error_code};
-use garcon_interface::host::AgentResolvedCredential;
+use garcon_base::errors::ErrorInput;
+use garcon_interface::{diagnostics::diagnostic_error_code, host::AgentResolvedCredential};
 use tokio_util::sync::CancellationToken;
 
 use super::*;

@@ -2,15 +2,19 @@ use std::collections::HashMap;
 use std::error::Error;
 use std::rc::Rc;
 
-use garcon_base::errors::{SharedDiagnosticError, error_metadata};
+use garcon_base::errors::SharedDiagnosticError;
 use garcon_contract::error_codes::is_error_code;
 use garcon_contract::git_error::{GitServiceError, is_git_service_error_code};
 use garcon_contract::terminal::{
     TerminalStreamServerPayload, parse_terminal_stream_server_message,
 };
 use garcon_contract::terminal_error::TerminalError;
-use garcon_interface::errors::{
-    AgentCallError, AgentDeliveryOutcome, AgentIntegrationError, is_agent_integration_error_code,
+use garcon_interface::{
+    diagnostics::error_metadata,
+    errors::{
+        AgentCallError, AgentDeliveryOutcome, AgentIntegrationError,
+        is_agent_integration_error_code,
+    },
 };
 use garcon_interface::{
     domain_error::{DomainError, as_domain_error},

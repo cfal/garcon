@@ -289,7 +289,8 @@ async fn resolve_with_git(
 mod tests {
     use std::cell::{Cell, RefCell};
 
-    use garcon_base::errors::{ErrorInput, diagnostic_error_code};
+    use garcon_base::errors::ErrorInput;
+    use garcon_interface::diagnostics::diagnostic_error_code;
 
     use super::*;
 

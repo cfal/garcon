@@ -6,7 +6,8 @@ use tokio::{
 };
 use tokio_util::sync::CancellationToken;
 
-use garcon_base::errors::{abort_error, error_metadata, timeout_error};
+use garcon_base::errors::{abort_error, timeout_error};
+use garcon_interface::diagnostics::error_metadata;
 
 pub const GENERATION_PROVIDER_TIMEOUT_MS: u64 = 110_000;
 

@@ -606,7 +606,7 @@ fn a_transient_stat_failure_is_a_typed_probe_failure_that_creates_nothing() {
         );
         if let FlightResult::ProbeFailed(failure) = &result {
             let source = std::error::Error::source(failure).unwrap();
-            let expected = garcon_base::errors::error_metadata(source);
+            let expected = garcon_interface::diagnostics::error_metadata(source);
             let actual = transcript_failure_metadata(failure);
             assert_eq!((actual.name, actual.code), (expected.name, expected.code));
         }

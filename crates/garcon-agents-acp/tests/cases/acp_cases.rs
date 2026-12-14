@@ -11,8 +11,9 @@ use garcon_agents_acp::{
     in_band_failure::{AcpInBandFailure, AcpSplitChunk, acp_output_update_type},
     protocol::{garcon_initialize_params, is_json_rpc_id},
 };
-use garcon_base::errors::{ErrorInput, NamedError, error_metadata, js_string};
+use garcon_base::errors::{ErrorInput, NamedError, js_string};
 use garcon_cases::{CaseError, markers, replay, round_tripped, unknown};
+use garcon_interface::diagnostics::error_metadata;
 use garcon_js::utf16;
 use indexmap::{IndexMap, IndexSet};
 use serde::Serialize;

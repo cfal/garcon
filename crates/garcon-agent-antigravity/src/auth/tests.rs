@@ -1,7 +1,7 @@
 use super::*;
 use std::{future::Future, path::PathBuf};
 
-use garcon_base::errors::error_metadata;
+use garcon_interface::diagnostics::error_metadata;
 use serde_json::{Value, json};
 use tokio::{fs, task::LocalSet, time::sleep};
 

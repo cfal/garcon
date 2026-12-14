@@ -8,7 +8,6 @@ use std::{
     task::{Context, Waker},
 };
 
-use garcon_base::errors::error_metadata;
 use garcon_cases::{CaseError, replay, text, unknown};
 use garcon_contract::executors::AgentExecutionTarget;
 use garcon_execution::{
@@ -20,7 +19,8 @@ use garcon_execution::{
     types::ExecutionOperationResult,
 };
 use garcon_interface::{
-    domain_error::as_domain_error, errors::executor_disconnect::ExecutorSessionLostError,
+    diagnostics::error_metadata, domain_error::as_domain_error,
+    errors::executor_disconnect::ExecutorSessionLostError,
 };
 use garcon_interface::{
     errors::{AgentCallError, AgentDeliveryOutcome},

@@ -1,7 +1,6 @@
 use std::rc::Rc;
 use std::{future::ready, path::Path, time::Duration};
 
-use garcon_base::errors::error_metadata;
 use garcon_chats::{
     transcript_export::TranscriptExportDocumentRequest,
     transcript_rendering::TranscriptRenderingWorker,
@@ -11,7 +10,10 @@ use garcon_contract::{
     chat_types::parse_chat_message,
     strict_json,
 };
-use garcon_interface::producer::{AgentEstablishedSession, AgentRunFailureDetail};
+use garcon_interface::{
+    diagnostics::error_metadata,
+    producer::{AgentEstablishedSession, AgentRunFailureDetail},
+};
 use garcon_ledger::{
     codec::StoredLedgerRow,
     contracts::{LedgerRowData, LedgerRowDraft, RunOrigin, RunOutcome, transcript_view_id},
