@@ -292,7 +292,7 @@ async fn forwarded_target_reads_answer_like_http_target_reads() {
                 transcript_view_id: view.into(),
             })
         },
-        async |_, _| panic!("a target read must not append"),
+        async |_, _, _| panic!("a target read must not append"),
     );
     for query in [
         format!("?chatId={CHAT}"),
@@ -322,7 +322,7 @@ async fn forwarded_target_reads_answer_like_http_target_reads() {
 async fn forwarded_row_appends_answer_like_the_synthetic_requests_they_replace() {
     let routes = chat_row_routes(
         async |_, _| panic!("append must not call route target"),
-        async |input, signal| {
+        async |input, signal, _| {
             Ok(AddChatRowResponse {
                 success: true,
                 command_type: ChatRowCommandType::ChatRowAdd,
