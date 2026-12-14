@@ -58,7 +58,7 @@ pub(super) async fn convert_to_legacy(
         )
         .unwrap();
     let mut rows = Vec::new();
-    ViewRows::open(&db, &view_id)
+    ViewRows::open(&db, &view_id, &crate::blocks::BlockDecoder::default())
         .unwrap()
         .unwrap()
         .ascending(0, u64::MAX, &mut |row| {

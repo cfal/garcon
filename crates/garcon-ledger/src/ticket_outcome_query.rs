@@ -38,7 +38,7 @@ pub(crate) fn find_ticket_outcome_ordinal(
 ) -> LedgerResult<Option<u64>> {
     let db = database.db;
     let row = match database.format {
-        LedgerFormat::V4 => lookup_row(db, view_id, |seq| {
+        LedgerFormat::V4 => lookup_row(database, view_id, |seq| {
             ticket_outcome_ordinal(db, seq, view_id, request_ordinal)
         })?,
         LedgerFormat::Legacy => db

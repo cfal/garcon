@@ -14,7 +14,6 @@ use crate::{
     contracts::{LedgerRow, TranscriptViewId},
     directories::LedgerFormat,
     errors::{LedgerError, UNDECODABLE_LEDGER_ROW, UndecodableLedgerRowError},
-    ledger_v4::ViewRows,
     sqlite_operations::{LedgerResult, as_error, bind_ordinal, read_stored_row},
     staging_views::{BoundedPage, read_bounded_page, read_bounded_stored_page},
 };
@@ -58,7 +57,7 @@ impl TranscriptLedgerStore {
                     .transaction_with_behavior(rusqlite::TransactionBehavior::Deferred)
                     .map_err(as_error)?;
                 let rows = read_v4_rows(
-                    &snapshot,
+                    LedgerDatabase::new(&snapshot, entry.format, &entry.memory.decoder),
                     view_id,
                     after,
                     u64::MAX,
@@ -228,7 +227,7 @@ impl TranscriptLedgerStore {
             }
             if entry.format == LedgerFormat::V4 {
                 return read_v4_rows(
-                    &entry.db,
+                    entry.database(),
                     view_id,
                     after,
                     through,
@@ -272,7 +271,7 @@ impl TranscriptLedgerStore {
             assert_current(entry, view_id)?;
             if entry.format == LedgerFormat::V4 {
                 let mut notices = Vec::new();
-                if let Some(view) = ViewRows::open(&entry.db, view_id.as_str())? {
+                if let Some(view) = entry.database().view_rows(view_id.as_str())? {
                     view.ascending_kind(after, through, "notice", &mut |row| {
                         notices.push(decode_stored_ledger_row(&row)?);
                         Ok(())
@@ -445,14 +444,14 @@ fn read_rows_with_budget(
 }
 
 pub(super) fn read_v4_rows(
-    db: &Connection,
+    database: LedgerDatabase<'_>,
     view_id: &TranscriptViewId,
     after: u64,
     through: u64,
     kind: Option<&str>,
     mut budget: RowBudget,
 ) -> LedgerResult<Vec<LedgerRow>> {
-    if let Some(view) = ViewRows::open(db, view_id.as_str())? {
+    if let Some(view) = database.view_rows(view_id.as_str())? {
         view.ascending_page_rows(after, through, &mut |row| {
             if kind.is_some_and(|kind| row.kind != kind) {
                 return Ok(ControlFlow::Continue(None));

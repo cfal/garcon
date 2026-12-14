@@ -83,7 +83,9 @@ pub(crate) fn view_row_count(db: &Connection, view_id: &str) -> i64 {
 
 pub(crate) fn stored_rows(db: &Connection, view_id: &str) -> Vec<crate::codec::StoredLedgerRow> {
     let mut rows = Vec::new();
-    if let Some(view) = super::ViewRows::open(db, view_id).unwrap() {
+    if let Some(view) =
+        super::ViewRows::open(db, view_id, &crate::blocks::BlockDecoder::default()).unwrap()
+    {
         view.ascending(0, u64::MAX, &mut |row| {
             rows.push(row);
             Ok(std::ops::ControlFlow::Continue(()))

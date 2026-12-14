@@ -12,7 +12,7 @@ use super::test_support::{AT, ended, insert_legacy_rows, notice, session, ticket
 use super::*;
 use crate::{
     anchor_page::{AnchorBatchStop, AnchorScanInput, AnchorScanProgress, read_anchor_batch},
-    blocks::{BlockEncoder, BlockRowRef},
+    blocks::{BlockDecoder, BlockEncoder, BlockRowRef},
     codec::StoredLedgerRow,
     connection_entry::LedgerDatabase,
     connection_setup::create_legacy_schema,
@@ -158,9 +158,10 @@ fn v4_ledger() -> Connection {
 }
 
 fn append(db: &Connection, rows: &[LedgerRowDraft], first_ordinal: u64) {
+    let decoder = BlockDecoder::default();
     let encoded = encode_drafts(rows).unwrap();
     run_transaction(db, || {
-        insert_encoded_rows(v4(db), &view_id(), &encoded, first_ordinal)
+        insert_encoded_rows(v4(db, &decoder), &view_id(), &encoded, first_ordinal)
     })
     .unwrap();
 }
@@ -178,18 +179,12 @@ fn seal(db: &Connection) -> usize {
     .rows
 }
 
-fn v4(db: &Connection) -> LedgerDatabase<'_> {
-    LedgerDatabase {
-        db,
-        format: LedgerFormat::V4,
-    }
+fn v4<'a>(db: &'a Connection, decoder: &'a BlockDecoder) -> LedgerDatabase<'a> {
+    LedgerDatabase::new(db, LedgerFormat::V4, decoder)
 }
 
-fn legacy(db: &Connection) -> LedgerDatabase<'_> {
-    LedgerDatabase {
-        db,
-        format: LedgerFormat::Legacy,
-    }
+fn legacy<'a>(db: &'a Connection, decoder: &'a BlockDecoder) -> LedgerDatabase<'a> {
+    LedgerDatabase::new(db, LedgerFormat::Legacy, decoder)
 }
 
 fn block_count(db: &Connection) -> i64 {
@@ -268,14 +263,17 @@ fn parity_ledgers() -> (Connection, Connection, u64) {
 #[test]
 fn sealed_and_tail_rows_read_exactly_like_the_legacy_layout() {
     let (legacy_db, v4_db, last) = parity_ledgers();
-    let (legacy_db, v4_db) = (&legacy_db, &v4_db);
-    assert_eq!(next_ordinal(legacy(legacy_db), VIEW).unwrap(), last + 1);
-    assert_eq!(next_ordinal(v4(v4_db), VIEW).unwrap(), last + 1);
+    let legacy_decoder = BlockDecoder::default();
+    let decoder = BlockDecoder::default();
+    let old = legacy(&legacy_db, &legacy_decoder);
+    let modern = v4(&v4_db, &decoder);
+    assert_eq!(next_ordinal(old, VIEW).unwrap(), last + 1);
+    assert_eq!(next_ordinal(modern, VIEW).unwrap(), last + 1);
     let mut after = 0;
     let mut legacy_rows = Vec::new();
     loop {
-        let expected = page(legacy(legacy_db), after, last);
-        let actual = page(v4(v4_db), after, last);
+        let expected = page(old, after, last);
+        let actual = page(modern, after, last);
         assert_eq!(actual.rows, expected.rows, "after {after}");
         assert_eq!(actual.exhausted, expected.exhausted, "after {after}");
         after = expected
@@ -288,7 +286,7 @@ fn sealed_and_tail_rows_read_exactly_like_the_legacy_layout() {
         }
     }
     assert_eq!(legacy_rows.len() as u64, last);
-    let rows = ViewRows::open(v4_db, VIEW).unwrap().unwrap();
+    let rows = ViewRows::open(&v4_db, VIEW, &decoder).unwrap().unwrap();
     for ordinal in 0..=last + 1 {
         assert_eq!(
             rows.row(ordinal).unwrap(),
@@ -325,8 +323,8 @@ fn sealed_and_tail_rows_read_exactly_like_the_legacy_layout() {
             last + 5,
         ] {
             assert_eq!(
-                page(v4(v4_db), after, through).rows,
-                page(legacy(legacy_db), after, through).rows,
+                page(modern, after, through).rows,
+                page(old, after, through).rows,
                 "{after}..={through}"
             );
         }
@@ -342,8 +340,8 @@ fn sealed_and_tail_rows_read_exactly_like_the_legacy_layout() {
             Some(last),
             Some(last + 1),
         ] {
-            let expected = read_raw_page(legacy(legacy_db), &view_id(), limit, before).unwrap();
-            let actual = read_raw_page(v4(v4_db), &view_id(), limit, before).unwrap();
+            let expected = read_raw_page(old, &view_id(), limit, before).unwrap();
+            let actual = read_raw_page(modern, &view_id(), limit, before).unwrap();
             assert_eq!(actual, expected, "limit {limit} before {before:?}");
         }
     }
@@ -359,32 +357,21 @@ fn sealed_and_tail_rows_read_exactly_like_the_legacy_layout() {
                     watermark_ordinal: last,
                     anchors_remaining,
                 };
-                assert_eq!(
-                    anchor(v4(v4_db), input),
-                    anchor(legacy(legacy_db), input),
-                    "{input:?}"
-                );
+                assert_eq!(anchor(modern, input), anchor(old, input), "{input:?}");
             }
         }
     }
     for edge in [last, 40, 3] {
         assert_eq!(
-            serde_json::to_value(read_preview_edges(v4(v4_db), &view_id(), edge).unwrap()).unwrap(),
-            serde_json::to_value(read_preview_edges(legacy(legacy_db), &view_id(), edge).unwrap())
-                .unwrap(),
+            serde_json::to_value(read_preview_edges(modern, &view_id(), edge).unwrap()).unwrap(),
+            serde_json::to_value(read_preview_edges(old, &view_id(), edge).unwrap()).unwrap(),
             "preview through {edge}"
         );
     }
     for tip in [last, last - 1, 172, 171, 25, 10, 3] {
         assert_eq!(
-            format!(
-                "{:?}",
-                ResendCache::load(v4(v4_db), &view_id(), tip).unwrap()
-            ),
-            format!(
-                "{:?}",
-                ResendCache::load(legacy(legacy_db), &view_id(), tip).unwrap()
-            ),
+            format!("{:?}", ResendCache::load(modern, &view_id(), tip).unwrap()),
+            format!("{:?}", ResendCache::load(old, &view_id(), tip).unwrap()),
             "resend tip {tip}"
         );
     }
@@ -393,36 +380,39 @@ fn sealed_and_tail_rows_read_exactly_like_the_legacy_layout() {
 #[test]
 fn lookup_tables_answer_the_legacy_json_queries() {
     let (legacy_db, v4_db, last) = parity_ledgers();
-    let (legacy_db, v4_db) = (&legacy_db, &v4_db);
+    let legacy_decoder = BlockDecoder::default();
+    let decoder = BlockDecoder::default();
+    let old = legacy(&legacy_db, &legacy_decoder);
+    let modern = v4(&v4_db, &decoder);
     for content_start in [1, 2, 3, 12, 13, 14, 17, 18, 171, last, last + 1] {
         let view = current(content_start);
         assert_eq!(
-            find_current_session(v4(v4_db), &view).unwrap(),
-            find_current_session(legacy(legacy_db), &view).unwrap(),
+            find_current_session(modern, &view).unwrap(),
+            find_current_session(old, &view).unwrap(),
             "session from {content_start}"
         );
         assert_eq!(
-            read_provider_activity_watermark(v4(v4_db), &view_id(), content_start).unwrap(),
-            read_provider_activity_watermark(legacy(legacy_db), &view_id(), content_start).unwrap(),
+            read_provider_activity_watermark(modern, &view_id(), content_start).unwrap(),
+            read_provider_activity_watermark(old, &view_id(), content_start).unwrap(),
             "provider activity from {content_start}"
         );
     }
     for client_message_id in ["c1", "c2", "c3", "c4", "c5", "missing", ""] {
         assert_eq!(
-            read_submission(v4(v4_db), &view_id(), client_message_id).unwrap(),
-            read_submission(legacy(legacy_db), &view_id(), client_message_id).unwrap(),
+            read_submission(modern, &view_id(), client_message_id).unwrap(),
+            read_submission(old, &view_id(), client_message_id).unwrap(),
             "{client_message_id}"
         );
     }
     for request_ordinal in [1, 3, 9, 10] {
         assert_eq!(
-            find_ticket_outcome_ordinal(v4(v4_db), VIEW, request_ordinal).unwrap(),
-            find_ticket_outcome_ordinal(legacy(legacy_db), VIEW, request_ordinal).unwrap(),
+            find_ticket_outcome_ordinal(modern, VIEW, request_ordinal).unwrap(),
+            find_ticket_outcome_ordinal(old, VIEW, request_ordinal).unwrap(),
             "ticket {request_ordinal}"
         );
     }
     assert_eq!(
-        find_ticket_outcome_ordinal(v4(v4_db), VIEW, 3).unwrap(),
+        find_ticket_outcome_ordinal(modern, VIEW, 3).unwrap(),
         Some(6)
     );
     let boundaries = [
@@ -439,8 +429,8 @@ fn lookup_tables_answer_the_legacy_json_queries() {
     ];
     for boundary in boundaries {
         assert_eq!(
-            has_preamble_boundary_proof(v4(v4_db), &view_id(), &boundary).unwrap(),
-            has_preamble_boundary_proof(legacy(legacy_db), &view_id(), &boundary).unwrap(),
+            has_preamble_boundary_proof(modern, &view_id(), &boundary).unwrap(),
+            has_preamble_boundary_proof(old, &view_id(), &boundary).unwrap(),
             "{boundary:?}"
         );
     }
@@ -448,13 +438,15 @@ fn lookup_tables_answer_the_legacy_json_queries() {
 
 #[test]
 fn provider_activity_watermarks_match_legacy_at_each_append_prefix() {
+    let decoder = BlockDecoder::default();
+    let legacy_decoder = BlockDecoder::default();
     let legacy_db = legacy_ledger(&[]);
     let v4_db = v4_ledger();
     let view = view_id();
     let assert_prefix = |head, watermark: Option<&NativeActivityProviderWatermark>| {
         for content_start in 1..=head + 1 {
             let expected = watermark.filter(|mark| mark.ordinal >= content_start);
-            for database in [legacy(&legacy_db), v4(&v4_db)] {
+            for database in [legacy(&legacy_db, &legacy_decoder), v4(&v4_db, &decoder)] {
                 let actual =
                     read_provider_activity_watermark(database, &view, content_start).unwrap();
                 assert_eq!(
@@ -530,16 +522,102 @@ fn provider_activity_watermarks_match_legacy_at_each_append_prefix() {
 }
 
 #[test]
+fn warm_pages_reuse_one_decoder_per_chat_connection() {
+    use crate::connection_entry::{ConnectionEntry, ConnectionMemory};
+    use garcon_base::panic_containment::test_fault;
+
+    let [first, second] = ["first", "second"].map(|chat| {
+        let db = v4_ledger();
+        append(&db, &notices(130), 1);
+        assert_eq!(seal(&db), 128);
+        ConnectionEntry {
+            chat_id: chat.into(),
+            directory: String::new(),
+            db,
+            format: LedgerFormat::V4,
+            current: Some(current(1)),
+            next_ordinal: 131,
+            memory: Box::<ConnectionMemory>::default(),
+        }
+    });
+    let contexts = test_fault::count(
+        crate::blocks::CREATE_DECODER,
+        &format!("{:?}", std::thread::current().id()),
+    );
+    let page = |entry: &ConnectionEntry, before| {
+        read_raw_page(entry.database(), &view_id(), 1, before)
+            .unwrap()
+            .rows[0]
+            .ordinal
+    };
+    assert_eq!(page(&first, None), 130);
+    assert_eq!(contexts.count(), 0);
+    assert_eq!(page(&first, Some(129)), 128);
+    assert_eq!(contexts.count(), 1);
+    assert_eq!(page(&first, Some(65)), 64);
+    assert_eq!(contexts.count(), 1, "second page created another decoder");
+    assert_eq!(page(&second, Some(129)), 128);
+    assert_eq!(contexts.count(), 2, "two chats shared a decoder");
+    assert_eq!(page(&first, Some(2)), 1);
+    assert_eq!(contexts.count(), 2);
+}
+
+#[test]
+fn interleaved_view_reads_match_the_uncompressed_rows_across_block_boundaries() {
+    let decoder = BlockDecoder::default();
+    use crate::blocks::BLOCK_MAX_ROWS;
+
+    let db = v4_ledger();
+    db.execute(
+        "INSERT INTO transcript_views(view_id, status, created_at, content_start_ordinal)
+         VALUES ('neighbour', 'staging', ?, 1)",
+        [AT],
+    )
+    .unwrap();
+    let boundary = BLOCK_MAX_ROWS as u64;
+    let ordinals = [1, boundary + 1, boundary, 2 * boundary, 1];
+    let readers = [VIEW, "neighbour"].map(|name| {
+        let id = transcript_view_id(name).unwrap();
+        let rows: Vec<_> = (1..=2 * boundary + 1)
+            .map(|ordinal| notice(json!({"view": name, "ordinal": ordinal})))
+            .collect();
+        let encoded = encode_drafts(&rows).unwrap();
+        run_transaction(&db, || {
+            insert_encoded_rows(v4(&db, &decoder), &id, &encoded, 1)
+        })
+        .unwrap();
+        let reader = ViewRows::open(&db, name, &decoder).unwrap().unwrap();
+        let expected = ordinals.map(|ordinal| reader.row(ordinal).unwrap().unwrap());
+        let sealed = run_transaction(&db, || {
+            seal_complete_blocks(&db, reader.seq(), &mut BlockEncoder::new()?, 2)
+        })
+        .unwrap();
+        assert_eq!(sealed.blocks, 2);
+        (reader, expected)
+    });
+    for (index, ordinal) in ordinals.into_iter().enumerate() {
+        for (reader, expected) in &readers {
+            assert_eq!(
+                reader.row(ordinal).unwrap().unwrap(),
+                expected[index],
+                "interleaved block read changed the stored row"
+            );
+        }
+    }
+}
+
+#[test]
 fn a_lookup_finds_the_same_row_before_and_after_a_seal_between_two_reads() {
+    let decoder = BlockDecoder::default();
     let rows = transcript();
     let db = v4_ledger();
     append(&db, &rows[..100], 1);
-    let view = ViewRows::open(&db, VIEW).unwrap().unwrap();
+    let view = ViewRows::open(&db, VIEW, &decoder).unwrap().unwrap();
     let before: Vec<_> = (1..=100)
         .map(|ordinal| view.row(ordinal).unwrap())
         .collect();
-    let session = find_current_session(v4(&db), &current(1)).unwrap();
-    let submission = read_submission(v4(&db), &view_id(), "c2").unwrap();
+    let session = find_current_session(v4(&db, &decoder), &current(1)).unwrap();
+    let submission = read_submission(v4(&db, &decoder), &view_id(), "c2").unwrap();
     assert_eq!(block_count(&db), 0);
     assert_eq!(seal(&db), 64);
     assert_eq!(block_count(&db), 1);
@@ -548,9 +626,12 @@ fn a_lookup_finds_the_same_row_before_and_after_a_seal_between_two_reads() {
         .map(|ordinal| view.row(ordinal).unwrap())
         .collect();
     assert_eq!(after, before);
-    assert_eq!(find_current_session(v4(&db), &current(1)).unwrap(), session);
     assert_eq!(
-        read_submission(v4(&db), &view_id(), "c2").unwrap(),
+        find_current_session(v4(&db, &decoder), &current(1)).unwrap(),
+        session
+    );
+    assert_eq!(
+        read_submission(v4(&db, &decoder), &view_id(), "c2").unwrap(),
         submission
     );
     append(&db, &rows[100..130], 101);
@@ -579,6 +660,7 @@ fn a_lookup_finds_the_same_row_before_and_after_a_seal_between_two_reads() {
 
 #[test]
 fn a_failed_append_leaves_no_row_block_or_lookup_behind() {
+    let decoder = BlockDecoder::default();
     let db = v4_ledger();
     append(&db, &[input(Some("taken"), None), session("one")], 1);
     let counts = |db: &Connection| -> Vec<i64> {
@@ -618,7 +700,7 @@ fn a_failed_append_leaves_no_row_block_or_lookup_behind() {
     ];
     let encoded = encode_drafts(&rows).unwrap();
     let error = run_transaction(&db, || {
-        insert_encoded_rows(v4(&db), &view_id(), &encoded, 3)
+        insert_encoded_rows(v4(&db, &decoder), &view_id(), &encoded, 3)
     })
     .unwrap_err();
     assert!(error.to_string().contains("UNIQUE"), "{error}");
@@ -627,6 +709,7 @@ fn a_failed_append_leaves_no_row_block_or_lookup_behind() {
 
 #[test]
 fn deleting_a_view_removes_its_rows_and_blocks_in_bounded_batches() {
+    let decoder = BlockDecoder::default();
     let db = v4_ledger();
     let rows = transcript();
     append(&db, &rows, 1);
@@ -640,7 +723,7 @@ fn deleting_a_view_removes_its_rows_and_blocks_in_bounded_batches() {
     let neighbour = transcript_view_id("neighbour").unwrap();
     let encoded = encode_drafts(&rows[..3]).unwrap();
     run_transaction(&db, || {
-        insert_encoded_rows(v4(&db), &neighbour, &encoded, 1)
+        insert_encoded_rows(v4(&db, &decoder), &neighbour, &encoded, 1)
     })
     .unwrap();
     let seq = require_view_seq(&db, VIEW).unwrap();
@@ -660,7 +743,7 @@ fn deleting_a_view_removes_its_rows_and_blocks_in_bounded_batches() {
         assert_eq!(remaining, 0, "{table}");
     }
     assert_eq!(
-        ViewRows::open(&db, "neighbour")
+        ViewRows::open(&db, "neighbour", &decoder)
             .unwrap()
             .unwrap()
             .last_ordinal()
@@ -677,6 +760,7 @@ fn deleting_a_view_removes_its_rows_and_blocks_in_bounded_batches() {
 
 #[test]
 fn an_ordinal_outside_the_packed_range_is_refused() {
+    let decoder = BlockDecoder::default();
     let db = v4_ledger();
     let seq = require_view_seq(&db, VIEW).unwrap();
     assert!(seq.row_id(0).is_err());
@@ -685,24 +769,25 @@ fn an_ordinal_outside_the_packed_range_is_refused() {
         ordinal_of_id(seq.row_id(MAX_V4_ORDINAL).unwrap()),
         MAX_V4_ORDINAL
     );
-    let view = ViewRows::open(&db, VIEW).unwrap().unwrap();
+    let view = ViewRows::open(&db, VIEW, &decoder).unwrap().unwrap();
     assert_eq!(view.row(MAX_V4_ORDINAL + 1).unwrap(), None);
-    assert!(ViewRows::open(&db, "missing").unwrap().is_none());
+    assert!(ViewRows::open(&db, "missing", &decoder).unwrap().is_none());
 }
 
 #[test]
 fn a_corrupt_block_fences_reads_with_an_undecodable_row() {
+    let decoder = BlockDecoder::default();
     let db = v4_ledger();
     append(&db, &transcript()[..70], 1);
     seal(&db);
     db.execute("UPDATE transcript_blocks SET payload_zstd = x'00'", [])
         .unwrap();
-    let error = read_bounded_stored_page(v4(&db), &view_id(), 0, 70).unwrap_err();
+    let error = read_bounded_stored_page(v4(&db, &decoder), &view_id(), 0, 70).unwrap_err();
     assert!(
         error.is::<crate::errors::UndecodableLedgerRowError>(),
         "{error}"
     );
-    let error = ViewRows::open(&db, VIEW)
+    let error = ViewRows::open(&db, VIEW, &decoder)
         .unwrap()
         .unwrap()
         .row(5)
@@ -712,7 +797,7 @@ fn a_corrupt_block_fences_reads_with_an_undecodable_row() {
         "{error}"
     );
     assert!(
-        ViewRows::open(&db, VIEW)
+        ViewRows::open(&db, VIEW, &decoder)
             .unwrap()
             .unwrap()
             .row(66)
@@ -826,6 +911,10 @@ fn measure_corpus_size_and_full_page_decode() {
         }
         let freed = freelist_pages(&v4_db).unwrap();
         incremental_vacuum(&v4_db, freed).unwrap();
+        let legacy_decoder = BlockDecoder::default();
+        let decoder = BlockDecoder::default();
+        let old = legacy(&legacy_db, &legacy_decoder);
+        let modern = v4(&v4_db, &decoder);
         for before in [None, Some(1_500)] {
             let measure = |database: LedgerDatabase<'_>| {
                 let mut samples: Vec<f64> = (0..15)
@@ -840,7 +929,7 @@ fn measure_corpus_size_and_full_page_decode() {
                 samples.sort_by(f64::total_cmp);
                 samples[samples.len() / 2]
             };
-            page_samples.push((measure(legacy(&legacy_db)), measure(v4(&v4_db))));
+            page_samples.push((measure(old), measure(modern)));
         }
         legacy_db.close().unwrap();
         v4_db.close().unwrap();
@@ -901,7 +990,8 @@ fn undecodable(error: &(dyn std::error::Error + 'static)) -> bool {
 }
 
 fn ascending_error(db: &Connection, after: u64, through: u64) -> Option<String> {
-    match read_bounded_stored_page(v4(db), &view_id(), after, through) {
+    let decoder = BlockDecoder::default();
+    match read_bounded_stored_page(v4(db, &decoder), &view_id(), after, through) {
         Ok(_) => None,
         Err(error) => {
             assert!(undecodable(error.as_ref()), "{error}");
@@ -911,7 +1001,8 @@ fn ascending_error(db: &Connection, after: u64, through: u64) -> Option<String> 
 }
 
 fn descending_error(db: &Connection) -> Option<String> {
-    match read_raw_page(v4(db), &view_id(), 1000, None) {
+    let decoder = BlockDecoder::default();
+    match read_raw_page(v4(db, &decoder), &view_id(), 1000, None) {
         Ok(_) => None,
         Err(error) => {
             assert!(undecodable(error.as_ref()), "{error}");
@@ -980,6 +1071,8 @@ fn every_gap_or_overlap_fails_both_page_readers() {
 
 #[test]
 fn next_ordinal_failures_classify_as_query_failures_in_both_formats() {
+    let decoder = BlockDecoder::default();
+    let legacy_decoder = BlockDecoder::default();
     use rusqlite::hooks::{AuthAction, AuthContext, Authorization};
     let (mut legacy_db, mut v4_db, _) = parity_ledgers();
     for db in [&mut legacy_db, &mut v4_db] {
@@ -992,7 +1085,7 @@ fn next_ordinal_failures_classify_as_query_failures_in_both_formats() {
         }))
         .unwrap();
     }
-    for database in [legacy(&legacy_db), v4(&v4_db)] {
+    for database in [legacy(&legacy_db, &legacy_decoder), v4(&v4_db, &decoder)] {
         let error = next_ordinal(database, VIEW).unwrap_err();
         assert!(
             crate::sqlite_operations::is_query_failure(error.as_ref()),
@@ -1042,6 +1135,7 @@ fn a_maintenance_step_updates_tail_totals_by_what_it_sealed() {
 
 #[test]
 fn discarding_a_staged_view_deletes_its_lookup_facts_in_bounded_batches() {
+    let decoder = BlockDecoder::default();
     let db = v4_ledger();
     db.execute(
         "INSERT INTO transcript_views(view_id, status, created_at, content_start_ordinal)
@@ -1055,7 +1149,10 @@ fn discarding_a_staged_view_deletes_its_lookup_facts_in_bounded_batches() {
         .collect();
     let rows: Vec<_> = ids.iter().map(|id| input(Some(id), None)).collect();
     let encoded = encode_drafts(&rows).unwrap();
-    run_transaction(&db, || insert_encoded_rows(v4(&db), &staged, &encoded, 1)).unwrap();
+    run_transaction(&db, || {
+        insert_encoded_rows(v4(&db, &decoder), &staged, &encoded, 1)
+    })
+    .unwrap();
     let seq = require_view_seq(&db, "staged").unwrap().value();
     let facts = |db: &Connection| -> i64 {
         [
@@ -1079,7 +1176,8 @@ fn discarding_a_staged_view_deletes_its_lookup_facts_in_bounded_batches() {
     assert_eq!(facts(&db), 8192);
     loop {
         let before = facts(&db);
-        let (done, _) = crate::staging_views::delete_staging_batch(v4(&db), &staged).unwrap();
+        let (done, _) =
+            crate::staging_views::delete_staging_batch(v4(&db, &decoder), &staged).unwrap();
         let removed = before - facts(&db);
         assert!(removed <= 2000, "{removed}");
         if done {
@@ -1087,11 +1185,12 @@ fn discarding_a_staged_view_deletes_its_lookup_facts_in_bounded_batches() {
         }
     }
     assert_eq!(facts(&db), 0);
-    assert!(ViewRows::open(&db, "staged").unwrap().is_none());
+    assert!(ViewRows::open(&db, "staged", &decoder).unwrap().is_none());
 }
 
 #[test]
 fn a_forward_anchor_batch_yields_before_opening_the_next_block() {
+    let decoder = BlockDecoder::default();
     use crate::anchor_page::AnchorBatchStop;
     let db = v4_ledger();
     append(&db, &notices(320), 1);
@@ -1108,7 +1207,7 @@ fn a_forward_anchor_batch_yields_before_opening_the_next_block() {
         anchors_remaining: 1,
     };
     let batch = read_anchor_batch(
-        v4(&db),
+        v4(&db, &decoder),
         &view_id(),
         &input,
         AnchorScanProgress {
@@ -1125,6 +1224,8 @@ fn a_forward_anchor_batch_yields_before_opening_the_next_block() {
 
 #[test]
 fn preview_edges_omit_an_oversized_sealed_row_without_decompressing_it() {
+    let decoder = BlockDecoder::default();
+    let legacy_decoder = BlockDecoder::default();
     let large = "x".repeat(600 * 1024);
     let rows = vec![assistant("first"), assistant(&large), assistant("last")];
     let legacy_db = legacy_ledger(&rows);
@@ -1147,13 +1248,21 @@ fn preview_edges_omit_an_oversized_sealed_row_without_decompressing_it() {
         [payload],
     )
     .unwrap();
-    assert!(ViewRows::open(&db, VIEW).unwrap().unwrap().row(2).is_err());
-    let edges = read_preview_edges(v4(&db), &view_id(), 3).unwrap();
+    assert!(
+        ViewRows::open(&db, VIEW, &decoder)
+            .unwrap()
+            .unwrap()
+            .row(2)
+            .is_err()
+    );
+    let edges = read_preview_edges(v4(&db, &decoder), &view_id(), 3).unwrap();
     assert_eq!(edges.first_omitted_head_ordinal, Some(2));
     assert_eq!(
         serde_json::to_value(&edges).unwrap(),
-        serde_json::to_value(read_preview_edges(legacy(&legacy_db), &view_id(), 3).unwrap())
-            .unwrap()
+        serde_json::to_value(
+            read_preview_edges(legacy(&legacy_db, &legacy_decoder), &view_id(), 3).unwrap()
+        )
+        .unwrap()
     );
 }
 
@@ -1188,6 +1297,7 @@ fn insert_block(db: &Connection, start: u64, rows: &[LedgerRowDraft]) {
 
 #[test]
 fn bounded_pages_defer_singletons_before_reading_their_payloads() {
+    let decoder = BlockDecoder::default();
     for (size, resumed_ordinals, exhausted) in [
         (4 * 1024 * 1024 - 16 * 1024, &[2, 3][..], true),
         (4 * 1024 * 1024, &[2][..], false),
@@ -1214,18 +1324,18 @@ fn bounded_pages_defer_singletons_before_reading_their_payloads() {
                 .map(|row| row.ordinal.0 as u64)
                 .collect::<Vec<_>>()
         };
-        let first = page(v4(&db), 0, 3);
+        let first = page(v4(&db, &decoder), 0, 3);
         assert_eq!(ordinals(&first), [1]);
         assert!(!first.exhausted);
-        let error = read_bounded_stored_page(v4(&db), &view_id(), 1, 3).unwrap_err();
+        let error = read_bounded_stored_page(v4(&db, &decoder), &view_id(), 1, 3).unwrap_err();
         assert!(undecodable(error.as_ref()), "{error}");
 
         assert_eq!(db.execute(update, [frame]).unwrap(), 1);
-        let resumed = page(v4(&db), 1, 3);
+        let resumed = page(v4(&db, &decoder), 1, 3);
         assert_eq!(ordinals(&resumed).as_slice(), resumed_ordinals);
         assert_eq!(resumed.exhausted, exhausted);
         if !exhausted {
-            let tail = page(v4(&db), 2, 3);
+            let tail = page(v4(&db, &decoder), 2, 3);
             assert_eq!(ordinals(&tail), [3]);
             assert!(tail.exhausted);
         }
@@ -1234,6 +1344,7 @@ fn bounded_pages_defer_singletons_before_reading_their_payloads() {
 
 #[test]
 fn a_bounded_ascending_read_fails_when_its_range_stops_short_of_later_rows() {
+    let decoder = BlockDecoder::default();
     let db = v4_ledger();
     append(&db, &notices(132), 1);
     seal(&db);
@@ -1244,7 +1355,7 @@ fn a_bounded_ascending_read_fails_when_its_range_stops_short_of_later_rows() {
     .unwrap();
     assert!(ascending_error(&db, 0, 32).is_some());
     assert!(ascending_error(&db, 0, 64).is_some());
-    let error = read_preview_edges(v4(&db), &view_id(), 132).unwrap_err();
+    let error = read_preview_edges(v4(&db, &decoder), &view_id(), 132).unwrap_err();
     assert!(undecodable(error.as_ref()), "{error}");
 
     let db = v4_ledger();
@@ -1261,7 +1372,7 @@ fn a_bounded_ascending_read_fails_when_its_range_stops_short_of_later_rows() {
     insert_block(&db, 1, &rows[..30]);
     insert_block(&db, 33, &rows[32..]);
     assert!(ascending_error(&db, 0, 32).is_some());
-    let error = read_preview_edges(v4(&db), &view_id(), 96).unwrap_err();
+    let error = read_preview_edges(v4(&db, &decoder), &view_id(), 96).unwrap_err();
     assert!(undecodable(error.as_ref()), "{error}");
     assert!(ascending_error(&db, 0, 30).is_none());
     assert!(ascending_error(&db, 96, 200).is_none());
@@ -1301,6 +1412,7 @@ fn a_corruption_reported_through_a_query_failure_compromises_storage() {
 
 #[test]
 fn a_tail_row_inside_the_sealed_range_never_becomes_the_head() {
+    let decoder = BlockDecoder::default();
     let shadow = |db: &Connection, ordinal: u64| {
         let seq = require_view_seq(db, VIEW).unwrap();
         db.execute(
@@ -1314,7 +1426,7 @@ fn a_tail_row_inside_the_sealed_range_never_becomes_the_head() {
     append(&db, &notices(132), 1);
     seal(&db);
     shadow(&db, 32);
-    assert!(next_ordinal(v4(&db), VIEW).is_err());
+    assert!(next_ordinal(v4(&db, &decoder), VIEW).is_err());
     assert!(maintenance_snapshot(&db, Some(&view_id())).is_err());
     assert!(descending_error(&db).is_some());
     assert!(ascending_error(&db, 0, 132).is_some());
@@ -1322,13 +1434,14 @@ fn a_tail_row_inside_the_sealed_range_never_becomes_the_head() {
     let db = v4_ledger();
     append(&db, &notices(128), 1);
     assert_eq!(seal(&db), 128);
-    assert_eq!(next_ordinal(v4(&db), VIEW).unwrap(), 129);
+    assert_eq!(next_ordinal(v4(&db, &decoder), VIEW).unwrap(), 129);
     shadow(&db, 32);
-    assert!(next_ordinal(v4(&db), VIEW).is_err());
+    assert!(next_ordinal(v4(&db, &decoder), VIEW).is_err());
 }
 
 #[test]
 fn a_kind_scan_loads_notices_and_checks_gaps_without_reading_unrelated_large_payloads() {
+    let decoder = BlockDecoder::default();
     let db = v4_ledger();
     let large = crate::blocks::BLOCK_MAX_PAYLOAD_BYTES + 1;
     append(
@@ -1350,7 +1463,7 @@ fn a_kind_scan_loads_notices_and_checks_gaps_without_reading_unrelated_large_pay
         3,
     );
 
-    let view = ViewRows::open(&db, VIEW).unwrap().unwrap();
+    let view = ViewRows::open(&db, VIEW, &decoder).unwrap().unwrap();
     let expected = [view.row(2).unwrap().unwrap(), view.row(4).unwrap().unwrap()];
     let mut frame = db
         .query_row(
@@ -1425,6 +1538,7 @@ fn thread_read_bytes() -> u64 {
 #[cfg(target_os = "linux")]
 #[test]
 fn reads_that_skip_a_large_sealed_row_never_load_its_block() {
+    let decoder = BlockDecoder::default();
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("ledger-v4.sqlite");
     let rows = vec![assistant(&incompressible(5_000_000)), assistant("small")];
@@ -1460,14 +1574,14 @@ fn reads_that_skip_a_large_sealed_row_never_load_its_block() {
         thread_read_bytes() - before
     };
     let preview = measure(&|db| {
-        let edges = read_preview_edges(v4(db), &view_id(), 2).unwrap();
+        let edges = read_preview_edges(v4(db, &decoder), &view_id(), 2).unwrap();
         assert_eq!(edges.first_omitted_head_ordinal, Some(1));
         assert_eq!(edges.tail.len(), 1);
     });
     assert!(preview < 512 * 1024, "{preview} bytes read for a preview");
     let page = measure(&|db| {
         assert_eq!(
-            read_bounded_stored_page(v4(db), &view_id(), 1, 2)
+            read_bounded_stored_page(v4(db, &decoder), &view_id(), 1, 2)
                 .unwrap()
                 .rows
                 .len(),
@@ -1477,7 +1591,7 @@ fn reads_that_skip_a_large_sealed_row_never_load_its_block() {
     assert!(page < 512 * 1024, "{page} bytes read for the tail row");
     let lookup = measure(&|db| {
         assert!(
-            ViewRows::open(db, VIEW)
+            ViewRows::open(db, VIEW, &decoder)
                 .unwrap()
                 .unwrap()
                 .row(2)
@@ -1490,10 +1604,11 @@ fn reads_that_skip_a_large_sealed_row_never_load_its_block() {
 
 #[test]
 fn the_validated_head_checks_block_coverage_and_the_final_frame() {
+    let decoder = BlockDecoder::default();
     let db = v4_ledger();
     append(&db, &notices(64), 1);
     assert_eq!(seal(&db), 64);
-    let rows = ViewRows::open(&db, VIEW).unwrap().unwrap();
+    let rows = ViewRows::open(&db, VIEW, &decoder).unwrap().unwrap();
     assert_eq!(rows.validated_last_ordinal().unwrap(), 64);
     db.execute("UPDATE transcript_blocks SET end_ordinal = 63", [])
         .unwrap();
@@ -1512,7 +1627,7 @@ fn the_validated_head_checks_block_coverage_and_the_final_frame() {
         [],
     )
     .unwrap();
-    let rows = ViewRows::open(&db, VIEW).unwrap().unwrap();
+    let rows = ViewRows::open(&db, VIEW, &decoder).unwrap().unwrap();
     assert_eq!(rows.last_ordinal().unwrap(), 132);
     let error = rows.validated_last_ordinal().unwrap_err();
     assert!(undecodable(error.as_ref()), "{error}");
@@ -1522,6 +1637,7 @@ fn the_validated_head_checks_block_coverage_and_the_final_frame() {
 #[test]
 #[ignore = "measures the cold-open layout validation of a long chat on an otherwise idle host"]
 fn measure_layout_validation_for_a_long_chat() {
+    let decoder = BlockDecoder::default();
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("ledger-v4.sqlite");
     let rows = 200_000;
@@ -1548,7 +1664,7 @@ fn measure_layout_validation_for_a_long_chat() {
     let file_bytes = std::fs::metadata(&path).unwrap().len();
     let before = thread_read_bytes();
     let started = std::time::Instant::now();
-    let last = ViewRows::open(&db, VIEW)
+    let last = ViewRows::open(&db, VIEW, &decoder)
         .unwrap()
         .unwrap()
         .validated_last_ordinal()

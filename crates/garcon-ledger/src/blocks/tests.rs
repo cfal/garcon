@@ -250,6 +250,51 @@ fn the_deepest_stored_payload_round_trips() {
 }
 
 #[test]
+fn block_decoders_keep_independent_lazy_contexts_and_recover_after_a_bad_frame() {
+    let first = BlockDecoder::default();
+    let second = BlockDecoder::default();
+    let block = seal(1, &[row("1")]);
+    let next = seal(2, &[row("2")]);
+    assert!(matches!(
+        first.open(block.extent, &[]),
+        Err(BlockError::MissingContentSize)
+    ));
+    assert!(first.decompressor.take().is_none());
+    assert_eq!(
+        first.open(block.extent, &block.payload_zstd).unwrap(),
+        owned(&[row("1")])
+    );
+    assert!(
+        second.decompressor.take().is_none(),
+        "a new reader inherited another decoder"
+    );
+    let truncated = &block.payload_zstd[..block.payload_zstd.len() - 1];
+    assert!(matches!(
+        first.open(block.extent, truncated),
+        Err(BlockError::Decompression(_))
+    ));
+    let cached = first.decompressor.take();
+    assert!(cached.is_some(), "a failed decode discarded the context");
+    first.decompressor.set(cached);
+    assert_eq!(
+        second.open(block.extent, &block.payload_zstd).unwrap(),
+        owned(&[row("1")])
+    );
+    assert_eq!(
+        first.open(next.extent, &next.payload_zstd).unwrap(),
+        owned(&[row("2")])
+    );
+    assert!(
+        first.decompressor.take().is_some(),
+        "the first reader lost its decoder"
+    );
+    assert!(
+        second.decompressor.take().is_some(),
+        "the second reader lost its decoder"
+    );
+}
+
+#[test]
 fn a_damaged_frame_is_a_typed_error() {
     let rows = [row(r#"{"providerMeta":null,"value":{"text":"synthetic"}}"#)];
     let block = seal(1, &rows);

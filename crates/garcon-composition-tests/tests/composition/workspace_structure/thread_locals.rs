@@ -42,7 +42,7 @@ const THREAD_LOCALS: [(&str, &[&str]); 37] = [
     ("garcon-interface", &[]),
     ("garcon-ipc", &[]),
     ("garcon-js", &[]),
-    ("garcon-ledger", &["blocks.rs:DECOMPRESSOR"]),
+    ("garcon-ledger", &[]),
     ("garcon-link", &[]),
     ("garcon-monty-worker", &[]),
     ("garcon-outbound", &[]),

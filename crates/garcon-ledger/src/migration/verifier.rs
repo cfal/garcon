@@ -127,7 +127,8 @@ fn verify_target(
             seqs.is_empty() && facts == LookupFacts::default(),
         );
     };
-    let rows = ViewRows::open(target, view.view_id.as_str())
+    let decoder = crate::blocks::BlockDecoder::default();
+    let rows = ViewRows::open(target, view.view_id.as_str(), &decoder)
         .map_err(&failed)?
         .ok_or_else(|| MigrationFailure::parity("Migrated ledger has no rows for its view"))?;
     let mut digest = RowDigest::new();
@@ -363,14 +364,10 @@ fn compare_lookups(
     built: &BuiltLedger,
     control: &BuildControl,
 ) -> Result<(), MigrationFailure> {
-    let legacy = LedgerDatabase {
-        db: source,
-        format: LedgerFormat::Legacy,
-    };
-    let v4 = LedgerDatabase {
-        db: target,
-        format: LedgerFormat::V4,
-    };
+    let legacy_decoder = crate::blocks::BlockDecoder::default();
+    let legacy = LedgerDatabase::new(source, LedgerFormat::Legacy, &legacy_decoder);
+    let v4_decoder = crate::blocks::BlockDecoder::default();
+    let v4 = LedgerDatabase::new(target, LedgerFormat::V4, &v4_decoder);
     let view_id = &view.view_id;
     let mut started = Instant::now();
     compare(
