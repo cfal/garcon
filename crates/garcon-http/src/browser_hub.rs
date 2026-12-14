@@ -1103,5 +1103,4 @@ fn send_error(
 }
 
 #[cfg(test)]
-#[path = "browser_hub/tests.rs"]
 mod tests;
