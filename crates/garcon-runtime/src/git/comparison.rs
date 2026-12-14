@@ -1,5 +1,6 @@
 use std::rc::Rc;
 
+use garcon_base::panic_containment::test_fault;
 use garcon_contract::git::{
     GIT_REVIEW_DOCUMENT_LIMITS as LIMITS, GitCommitFileStatus as Status, GitCommitFileSummary,
     GitComparisonEndpointSide as Side, GitComparisonFreshnessOptions,
@@ -18,6 +19,7 @@ use sha2::{Digest, Sha256};
 use tokio_util::sync::CancellationToken;
 
 use crate::cancellation::check_cancelled;
+use crate::fault_points::COMPARISON_BEFORE_VALIDATION;
 
 use super::comparison_errors::{
     is_expected_missing_git_result, is_unresolved_revision, needs_revision_failure_diagnostics,
@@ -371,8 +373,6 @@ fn missing_endpoint(side: Side, freshness: bool) -> &'static str {
 pub struct ComparisonOperations {
     registry: Rc<GitReviewDocumentRegistry>,
     allowed: Option<Rc<dyn ProjectPathAllowed>>,
-    #[cfg(test)]
-    pub(super) before_worktree_validation: Option<Box<dyn Fn()>>,
 }
 
 impl ComparisonOperations {
@@ -380,12 +380,7 @@ impl ComparisonOperations {
         registry: Rc<GitReviewDocumentRegistry>,
         allowed: Option<Rc<dyn ProjectPathAllowed>>,
     ) -> Self {
-        Self {
-            registry,
-            allowed,
-            #[cfg(test)]
-            before_worktree_validation: None,
-        }
+        Self { registry, allowed }
     }
 
     async fn resolve_root(
@@ -587,10 +582,7 @@ impl ComparisonOperations {
                 context.signal.cloned(),
             )
             .await?;
-            #[cfg(test)]
-            if let Some(before_validation) = &self.before_worktree_validation {
-                before_validation();
-            }
+            test_fault::reach(COMPARISON_BEFORE_VALIDATION, project).await;
             if !is_working_tree_observation_current(&observation, context.trace, context.signal)
                 .await?
             {
