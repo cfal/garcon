@@ -326,9 +326,7 @@ pub fn parse_browser_cli_command(
                 tab_id: tab(id)?,
                 dialog_id: parsed
                     .text("dialog-id")
-                    .filter(|id| {
-                        garcon_contract::browser::is_valid_browser_id(id) && !id.trim().is_empty()
-                    })
+                    .filter(|id| garcon_contract::browser::is_valid_dialog_id(id))
                     .ok_or_else(|| argument_error("browser dialog requires --dialog-id <id>"))?
                     .to_owned(),
                 accept,

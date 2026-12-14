@@ -1,5 +1,6 @@
 use garcon_contract::browser::{
-    BrowserEvent, BrowserFrame, BrowserWatchRequest, is_valid_browser_id, is_valid_frame_base64,
+    BROWSER_MAX_FRAME_SEQ, BrowserEvent, BrowserFrame, BrowserWatchRequest, is_valid_browser_id,
+    is_valid_frame_base64,
 };
 use garcon_interface::domain_error::DomainError;
 use serde::{Deserialize, Serialize};
@@ -49,7 +50,7 @@ pub fn parse_browser_frame_notification(
         || !is_valid_browser_id(&frame.runtime_id)
         || !is_valid_browser_id(&frame.tab_id)
         || !is_valid_frame_base64(&frame.data_base64)
-        || frame.seq > 9_007_199_254_740_991
+        || frame.seq > BROWSER_MAX_FRAME_SEQ
     {
         return Err(invalid());
     }

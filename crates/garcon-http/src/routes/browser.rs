@@ -8,7 +8,7 @@ use garcon_contract::browser::{
     BrowserControlHttpRequest, BrowserControlRequest, BrowserDialogHttpRequest,
     BrowserDialogRequest, BrowserHolder, BrowserList, BrowserNavigateHttpRequest,
     BrowserNavigateRequest, BrowserOpenHttpRequest, BrowserOpenRequest, BrowserPolicyDocument,
-    BrowserTab, BrowserTabResponse, is_valid_browser_id,
+    BrowserTab, BrowserTabResponse, is_valid_dialog_id,
 };
 use garcon_contract::error_codes::ErrorCode;
 use garcon_contract::executors::parse_executor_id;
@@ -64,7 +64,10 @@ pub fn create_browser_routes(
                 } else {
                     request.read_json_body().await?
                 };
-                match routes.handle(operation, &request, &context, body, signal).await {
+                match routes
+                    .handle(operation, &request, &context, body, signal)
+                    .await
+                {
                     Ok(response) => Ok(response),
                     Err(error) => browser_error_response(&context, error),
                 }
@@ -139,21 +142,15 @@ impl BrowserRoutes {
         let dispatch = Some(BrowserCall::Controller(&authority));
         match operation {
             Operation::List => {
-                let executor_id = executor_id(
-                    query_value(request, "executorId")
-                        .as_deref()
-                        .unwrap_or_default(),
-                )?;
-                let service = self.hub.service(&executor_id).await?;
-                context.assert_current()?;
+                let executor_id = query_value(request, "executorId").unwrap_or_default();
+                let service = self.service(context, &executor_id).await?;
                 let list = self.inventory(context, service.as_ref()).await?;
                 list_response(context, list)
             }
             Operation::Open => {
                 let request: BrowserOpenHttpRequest = decode(body)?;
-                let service = self.service(&request.executor_id).await?;
-                context.assert_current()?;
-                let mut response = service
+                let service = self.service(context, &request.executor_id).await?;
+                let response = service
                     .open(
                         BrowserOpenRequest {
                             actor: self.actor(context),
@@ -163,19 +160,17 @@ impl BrowserRoutes {
                         dispatch,
                     )
                     .await?;
-                self.confirm_dialog(
+                self.confirmed_tab_response(
                     context,
                     service.as_ref(),
-                    &response.runtime_id,
-                    &mut response.tab,
+                    StatusCode::CREATED,
+                    response,
                 )
-                .await;
-                tab_response(context, StatusCode::CREATED, response)
+                .await
             }
             Operation::Close => {
                 let request: BrowserCloseHttpRequest = decode(body)?;
-                let service = self.service(&request.executor_id).await?;
-                context.assert_current()?;
+                let service = self.service(context, &request.executor_id).await?;
                 let response = service
                     .close(
                         BrowserCloseRequest {
@@ -190,9 +185,8 @@ impl BrowserRoutes {
             }
             Operation::Navigate => {
                 let request: BrowserNavigateHttpRequest = decode(body)?;
-                let service = self.service(&request.executor_id).await?;
-                context.assert_current()?;
-                let mut response = service
+                let service = self.service(context, &request.executor_id).await?;
+                let response = service
                     .navigate(
                         BrowserNavigateRequest {
                             target: garcon_contract::browser::BrowserTabTarget {
@@ -205,14 +199,8 @@ impl BrowserRoutes {
                         dispatch,
                     )
                     .await?;
-                self.confirm_dialog(
-                    context,
-                    service.as_ref(),
-                    &response.runtime_id,
-                    &mut response.tab,
-                )
-                .await;
-                tab_response(context, StatusCode::OK, response)
+                self.confirmed_tab_response(context, service.as_ref(), StatusCode::OK, response)
+                    .await
             }
             Operation::Control => {
                 let request: BrowserControlHttpRequest = decode(body)?;
@@ -223,9 +211,8 @@ impl BrowserRoutes {
                     }),
                     BrowserControlAction::Release => dispatch,
                 };
-                let service = self.service(&request.executor_id).await?;
-                context.assert_current()?;
-                let mut response = service
+                let service = self.service(context, &request.executor_id).await?;
+                let response = service
                     .control(
                         BrowserControlRequest {
                             target: garcon_contract::browser::BrowserTabTarget {
@@ -238,23 +225,16 @@ impl BrowserRoutes {
                         dispatch,
                     )
                     .await?;
-                self.confirm_dialog(
-                    context,
-                    service.as_ref(),
-                    &response.runtime_id,
-                    &mut response.tab,
-                )
-                .await;
-                tab_response(context, StatusCode::OK, response)
+                self.confirmed_tab_response(context, service.as_ref(), StatusCode::OK, response)
+                    .await
             }
             Operation::Dialog => {
                 let request: BrowserDialogHttpRequest = decode(body)?;
-                if !is_valid_browser_id(&request.dialog_id) || request.dialog_id.trim().is_empty() {
+                if !is_valid_dialog_id(&request.dialog_id) {
                     return Err(DomainError::new_validation("A dialogId is required.").into());
                 }
-                let service = self.service(&request.executor_id).await?;
-                context.assert_current()?;
-                let mut response = service
+                let service = self.service(context, &request.executor_id).await?;
+                let response = service
                     .dialog(
                         BrowserDialogRequest {
                             dialog_id: request.dialog_id,
@@ -269,19 +249,12 @@ impl BrowserRoutes {
                         dispatch,
                     )
                     .await?;
-                self.confirm_dialog(
-                    context,
-                    service.as_ref(),
-                    &response.runtime_id,
-                    &mut response.tab,
-                )
-                .await;
-                tab_response(context, StatusCode::OK, response)
+                self.confirmed_tab_response(context, service.as_ref(), StatusCode::OK, response)
+                    .await
             }
             Operation::Automate => {
                 let request: BrowserAutomateHttpRequest = decode(body)?;
-                let service = self.service(&request.executor_id).await?;
-                context.assert_current()?;
+                let service = self.service(context, &request.executor_id).await?;
                 let mut response = service
                     .automate(
                         BrowserAutomationRequest {
@@ -343,6 +316,18 @@ impl BrowserRoutes {
         Ok(list)
     }
 
+    async fn confirmed_tab_response(
+        &self,
+        context: &HttpRouteContext,
+        service: &dyn ExecutionBrowserService,
+        status: StatusCode,
+        mut response: BrowserTabResponse,
+    ) -> Result<RouteResponse, Box<dyn Error>> {
+        self.confirm_dialog(context, service, &response.runtime_id, &mut response.tab)
+            .await;
+        tab_response(context, status, response)
+    }
+
     async fn confirm_dialog(
         &self,
         context: &HttpRouteContext,
@@ -387,10 +372,13 @@ impl BrowserRoutes {
 
     async fn service(
         &self,
+        context: &HttpRouteContext,
         raw_executor_id: &str,
-    ) -> Result<Rc<dyn garcon_interface::browser::ExecutionBrowserService>, Box<dyn Error>> {
+    ) -> Result<Rc<dyn ExecutionBrowserService>, Box<dyn Error>> {
         let executor_id = executor_id(raw_executor_id)?;
-        self.hub.service(&executor_id).await
+        let service = self.hub.service(&executor_id).await?;
+        context.assert_current()?;
+        Ok(service)
     }
 }
 

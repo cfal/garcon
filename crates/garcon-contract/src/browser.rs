@@ -17,6 +17,9 @@ const MAX_KEY_BYTES: usize = 64;
 const MAX_REF_BYTES: usize = 32;
 pub const BROWSER_MAX_ID_BYTES: usize = 128;
 pub const BROWSER_MAX_FRAME_BASE64_BYTES: usize = 1536 * 1024;
+pub const BROWSER_MAX_JPEG_BYTES: usize = BROWSER_MAX_FRAME_BASE64_BYTES / 4 * 3;
+pub const BROWSER_MAX_FRAME_SEQ: u64 = (1 << 53) - 1;
+const MAX_PREVIEW_HEADER_BYTES: usize = 4096;
 const MAX_PATH_BYTES: usize = 4096;
 const MAX_COORDINATE: f64 = 100_000.0;
 pub const BROWSER_MAX_PHYSICAL_PIXELS: f64 = 3840.0 * 2160.0;
@@ -1092,6 +1095,10 @@ pub fn is_valid_browser_id(value: &str) -> bool {
     (1..=BROWSER_MAX_ID_BYTES).contains(&value.len())
 }
 
+pub fn is_valid_dialog_id(value: &str) -> bool {
+    is_valid_browser_id(value) && !value.trim().is_empty()
+}
+
 pub fn is_valid_frame_base64(value: &str) -> bool {
     if value.is_empty()
         || value.len() > BROWSER_MAX_FRAME_BASE64_BYTES
@@ -1158,14 +1165,11 @@ pub enum BrowserPreviewHeader {
 
 fn frame_seq<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<u64, D::Error> {
     let seq = integral(deserializer)?;
-    if seq > 9_007_199_254_740_991 {
+    if seq > BROWSER_MAX_FRAME_SEQ {
         return Err(serde::de::Error::custom("invalid frame sequence"));
     }
     Ok(seq)
 }
-
-pub const BROWSER_MAX_JPEG_BYTES: usize = 1_179_648;
-const MAX_PREVIEW_HEADER_BYTES: usize = 4096;
 
 impl BrowserPreviewHeader {
     fn valid(&self) -> bool {
@@ -1182,7 +1186,7 @@ impl BrowserPreviewHeader {
         [executor_id, runtime_id, tab_id, watch_id]
             .into_iter()
             .all(|id| is_valid_browser_id(id))
-            && *seq <= 9_007_199_254_740_991
+            && *seq <= BROWSER_MAX_FRAME_SEQ
             && [*viewport_width, *viewport_height]
                 .into_iter()
                 .all(|v| v.is_finite() && v >= 0.)

@@ -892,9 +892,9 @@ fn validate_operation(
         return Err(invalid());
     }
     if method == "POST /api/v1/browser/tabs/dialog"
-        && body["dialogId"].as_str().is_none_or(|id| {
-            !garcon_contract::browser::is_valid_browser_id(id) || id.trim().is_empty()
-        })
+        && !body["dialogId"]
+            .as_str()
+            .is_some_and(garcon_contract::browser::is_valid_dialog_id)
     {
         return Err(invalid());
     }
