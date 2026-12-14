@@ -18,6 +18,7 @@ use garcon_ledger::export_fold::TranscriptExportEntry;
 use tokio_util::sync::CancellationToken;
 
 use super::{check_cancelled, model::*};
+use crate::diagnostics::task_failure;
 use crate::transcript_export::{
     redact_data_url,
     values::{text_safe, xml_attribute, xml_text},
@@ -114,7 +115,7 @@ fn project_entry(
             )
         }
         ChatMessage::User(user) => {
-            let value = serde_json::to_value(user).map_err(|err| TaskFailure::from_error(&err))?;
+            let value = serde_json::to_value(user).map_err(|err| task_failure(&err))?;
             if value["metadata"]["contentMode"] == "literal" {
                 attributes.push(Attribute::new("content-mode", "literal"));
             }
@@ -172,8 +173,7 @@ fn project_entry(
             )
         }
         ChatMessage::CommandResult(command) => {
-            let result = serde_json::to_value(&command.result)
-                .map_err(|err| TaskFailure::from_error(&err))?;
+            let result = serde_json::to_value(&command.result).map_err(|err| task_failure(&err))?;
             attributes.push(Attribute::new(
                 "outcome",
                 result["outcome"].as_str().unwrap_or_default(),

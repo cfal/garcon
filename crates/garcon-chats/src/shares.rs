@@ -17,6 +17,8 @@ use garcon_stores::shares::{
 use serde_json::Value;
 use tokio_util::sync::CancellationToken;
 
+use crate::diagnostics::task_failure;
+
 pub use transcript::render_shared_chat_text;
 
 pub fn withhold_execution_context(mut message: Value) -> Value {
@@ -63,7 +65,8 @@ pub(super) fn render_stored_share(
             code: error.diagnostic_metadata().code.map(str::to_owned),
         })?;
         if let Some(message) = ledger_row_to_message(&header.entry.chat_id, &row) {
-            messages.push(garcon_js::json::to_value(&message).map_err(failure)?);
+            messages
+                .push(garcon_js::json::to_value(&message).map_err(|error| task_failure(&error))?);
             frozen += u64::from(row.ordinal < content_start);
         }
     }
@@ -83,7 +86,7 @@ pub(super) fn upgrade_share(
         ShareSnapshotFormat::Document => {
             let data: garcon_js::json::Opaque =
                 garcon_js::json::from_str_in_transcript_envelope(&text).map_err(|_| {
-                    failure(MalformedStoredJsonError {
+                    task_failure(&MalformedStoredJsonError {
                         subject: "Share snapshot".into(),
                     })
                 })?;
@@ -113,7 +116,7 @@ pub(super) fn upgrade_share(
                 check_cancelled(stop)?;
                 messages.push(
                     parse_stored_json(&line, "Share message")
-                        .map_err(failure)?
+                        .map_err(|error| task_failure(&error))?
                         .into_value(),
                 );
             }
@@ -138,7 +141,7 @@ fn render(
     } else {
         encode_share_snapshot(&header, &messages)
     }
-    .map_err(failure)?;
+    .map_err(|error| task_failure(&error))?;
     let mut text = transcript::metadata(
         &header.entry.title,
         &header.entry.agent_id,
@@ -148,17 +151,13 @@ fn render(
     for message in &messages {
         check_cancelled(stop)?;
         transcript::append_entry(&mut text, message)
-            .map_err(|error| TaskFailure::from_error(error.as_ref()))?;
+            .map_err(|error| task_failure(error.as_ref()))?;
     }
     Ok(RenderedShareSnapshot {
         header,
         snapshot,
         text: text.into_bytes(),
     })
-}
-
-fn failure(error: impl std::error::Error + 'static) -> TaskFailure {
-    TaskFailure::from_error(&error)
 }
 
 fn check_cancelled(stop: &CancellationToken) -> Result<(), TaskFailure> {

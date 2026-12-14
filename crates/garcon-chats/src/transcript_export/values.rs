@@ -7,6 +7,7 @@ use garcon_ledger::export_fold::TranscriptExportEntry;
 use serde_json::{Map, Value};
 
 use super::redact_data_url;
+use crate::diagnostics::task_failure;
 
 const OMIT_IMAGE: &str = "[image body omitted from export]";
 
@@ -59,9 +60,8 @@ impl Entry {
         entry: &TranscriptExportEntry,
         projected: Option<&ChatMessage>,
     ) -> Result<Self, TaskFailure> {
-        let wire = |result: Result<Value, serde_json::Error>| {
-            result.map_err(|error| TaskFailure::from_error(&error))
-        };
+        let wire =
+            |result: Result<Value, serde_json::Error>| result.map_err(|error| task_failure(&error));
         match entry {
             TranscriptExportEntry::Message {
                 ordinal, message, ..

@@ -1,6 +1,9 @@
 use std::error::Error;
 
-use garcon_base::errors::{DiagnosticError, ErrorInput};
+use garcon_base::{
+    errors::{DiagnosticError, ErrorInput, error_metadata},
+    task_worker::TaskFailure,
+};
 use garcon_contract::error_codes::ErrorCode;
 use garcon_interface::domain_error::DomainError;
 use garcon_stores::{chat_boards::errors::ChatBoardDomainError, diagnostics::store_diagnostic};
@@ -15,6 +18,10 @@ pub fn transcript_work_busy(label: &str) -> Box<dyn Error> {
         true,
     )
     .into()
+}
+
+pub(crate) fn task_failure(error: &(dyn Error + 'static)) -> TaskFailure {
+    TaskFailure::with_code(error.to_string(), error_metadata(error).code)
 }
 
 pub(crate) fn chat_diagnostic<'a>(
@@ -131,6 +138,40 @@ mod tests {
             diagnostic_error_code(chat_error_input(unknown.as_ref())),
             "Error"
         );
+    }
+
+    #[test]
+    fn task_failures_keep_the_code_the_composed_resolver_reads() {
+        let malformed = garcon_js::json::from_str::<serde_json::Value>("{").unwrap_err();
+        let malformed_message = malformed.to_string();
+        let cases: [(Box<dyn Error>, &str, Option<&str>); 4] = [
+            (
+                transcript_work_busy("Synthetic export"),
+                "Synthetic export capacity is full. Try again later.",
+                Some("TRANSCRIPT_WORK_BUSY"),
+            ),
+            (
+                Box::new(garcon_base::keyed_lock::LockAborted),
+                "The operation was aborted.",
+                None,
+            ),
+            (
+                Box::new(std::io::Error::new(
+                    std::io::ErrorKind::NotFound,
+                    "Synthetic missing file",
+                )),
+                "Synthetic missing file",
+                Some("ENOENT"),
+            ),
+            (Box::new(malformed), &malformed_message, None),
+        ];
+        for (error, message, code) in cases {
+            let failure = task_failure(error.as_ref());
+            assert_eq!(
+                (failure.message.as_str(), failure.code.as_deref()),
+                (message, code)
+            );
+        }
     }
 
     #[test]

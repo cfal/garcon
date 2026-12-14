@@ -8,6 +8,7 @@ use std::{
 };
 
 use super::*;
+use crate::errors::error_metadata;
 
 const LIMIT: Duration = Duration::from_secs(5);
 type Worker = TaskWorker<Request, String, (ThreadId, Vec<String>)>;
