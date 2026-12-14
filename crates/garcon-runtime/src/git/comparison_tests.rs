@@ -2,10 +2,10 @@ mod snapshots;
 
 pub(super) use snapshots::observe_untracked_stat;
 
-use std::cell::Cell;
 use std::rc::Rc;
 
 use async_trait::async_trait;
+use garcon_base::panic_containment::test_fault;
 use garcon_base::path_boundary::{
     ProjectBoundaryError, assert_real_within_base, is_project_boundary_error,
 };
@@ -22,6 +22,8 @@ use serde::Serialize;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use tokio::{process::Command, task::LocalSet};
+
+use crate::fault_points::COMPARISON_BEFORE_VALIDATION;
 
 use super::comparison::{ComparisonOperations, GIT_EMPTY_TREE};
 use super::git_domain_error::GitDomainError;
@@ -207,23 +209,22 @@ async fn compare_during_validation_edits(edits: &'static [&str]) {
             let env = TemporaryGitIndexEnvironment::default();
             let request = working(path);
             tokio::fs::write(&file, "first edit\n").await.unwrap();
-            let attempts = Rc::new(Cell::new(0));
-            let mut operations = operations();
-            operations.before_worktree_validation = Some(Box::new({
-                let (file, attempts) = (file.clone(), attempts.clone());
-                move || {
-                    let index = attempts.get();
-                    attempts.set(index + 1);
-                    if let Some(contents) = edits.get(index) {
-                        std::fs::write(&file, contents).unwrap();
-                    }
+            let operations = operations();
+            let context = context(&env);
+            let comparison = operations.get_comparison_snapshot(&request, &context);
+            tokio::pin!(comparison);
+            for contents in edits {
+                let mut validation = test_fault::hold(COMPARISON_BEFORE_VALIDATION, path);
+                tokio::select! {
+                    () = validation.entered() => {}
+                    _ = &mut comparison => panic!("comparison finished before validation"),
                 }
-            }));
-            let mut snapshot = operations
-                .get_comparison_snapshot(&request, &context(&env))
-                .await
-                .unwrap();
-            assert_eq!(attempts.get(), 2);
+                tokio::fs::write(&file, contents).await.unwrap();
+                validation.release();
+            }
+            let remaining = test_fault::count(COMPARISON_BEFORE_VALIDATION, path);
+            let mut snapshot = comparison.await.unwrap();
+            assert_eq!(edits.len() + remaining.count(), 2);
             let fixture = if edits.len() == 1 {
                 let GitComparisonSnapshotResponse::Ready(ref ready) = snapshot else {
                     panic!("expected a stable second snapshot: {snapshot:?}");
