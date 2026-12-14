@@ -2,6 +2,7 @@ use std::cell::Cell;
 
 use garcon_contract::chat_command_contracts::{CommandAcceptedResponse, CommandStatus};
 use garcon_execution::control_state::empty_stored_chat_execution_control;
+use http::Request;
 use serde_json::json;
 use tokio_util::sync::CancellationToken;
 
