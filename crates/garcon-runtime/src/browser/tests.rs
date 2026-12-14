@@ -13,7 +13,7 @@ use garcon_contract::browser::{
     BrowserSitePermissions, BrowserSiteRule, BrowserTab, BrowserTabTarget, BrowserWatchRequest,
 };
 use garcon_interface::{
-    browser::{BrowserEventSink, BrowserFrameSink, ExecutionBrowserService},
+    browser::{BrowserCall, BrowserEventSink, BrowserFrameSink, ExecutionBrowserService},
     domain_error::as_domain_error,
 };
 use serde_json::{Value, json};
@@ -400,9 +400,10 @@ async fn an_abandoned_take_does_not_invalidate_an_outstanding_agent_evaluation()
                 let evaluation = read_message(&mut reader).await;
                 assert_eq!(evaluation["method"], "Runtime.evaluate");
                 let signal = tokio_util::sync::CancellationToken::new();
-                let options = garcon_interface::browser::BrowserCall::Executor(garcon_interface::resources::ExecutorCallOptions {
-                    signal: Some(signal.clone()), ..Default::default()
-                });
+                let options = BrowserCall::CancellableController {
+                    check: &|| Ok(BrowserAgentPolicy::default()),
+                    signal: signal.clone(),
+                };
                 let take = runtime.control(BrowserControlRequest {
                     target: target(&tab.snapshot()), actor: BrowserActor::User, action: BrowserControlAction::Take,
                 }, Some(options));
@@ -411,7 +412,13 @@ async fn an_abandoned_take_does_not_invalidate_an_outstanding_agent_evaluation()
                     if cancel { signal.cancel(); }
                 };
                 let (failed, ()) = tokio::join!(take, interrupt);
-                assert!(failed.is_err());
+                let error = failed.unwrap_err();
+                let message = &as_domain_error(error.as_ref()).unwrap().message;
+                if cancel {
+                    assert_eq!(message, "The browser request was cancelled.");
+                } else {
+                    assert!(message.contains("Browser work is still running"));
+                }
                 assert!(tab.handoff.get().is_none());
                 assert_eq!(tab.holder(), BrowserHolder::Agent);
                 reply(&mut writer, json!({"id":evaluation["id"],"result":{"result":{"value":"123"}}})).await;
@@ -4679,7 +4686,15 @@ async fn agent_inventory_checks_dialog_origins_without_changing_viewer_inventory
         reply(&mut writer,json!({"sessionId":"session","method":"Page.javascriptDialogOpening","params":{"frameId":"target","type":"confirm"}})).await;
         let dialog = eventually(async || tab.snapshot().dialog).await;
         let check = || Ok(deny_site("denied.example"));
-        let list = async ||runtime.list(Some(garcon_interface::browser::BrowserCall::Controller(&check))).await.unwrap().tabs.remove(0).dialog;
+        let list = async || {
+            let direct = runtime.list(Some(BrowserCall::Controller(&check))).await.unwrap();
+            let cancellable = runtime.list(Some(BrowserCall::CancellableController {
+                check: &check,
+                signal: tokio_util::sync::CancellationToken::new(),
+            })).await.unwrap();
+            assert_eq!(direct.tabs[0].dialog, cancellable.tabs[0].dialog);
+            direct.tabs.into_iter().next().unwrap().dialog
+        };
         assert!(list().await.is_none());
         tab.control(&BrowserActor::User,BrowserControlAction::Release,0).unwrap();
         assert_eq!(list().await,Some(dialog.clone()));

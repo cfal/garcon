@@ -28,6 +28,7 @@ use serde_json::{Value, json};
 use tokio::sync::mpsc;
 use tokio::task::spawn_local;
 use tokio::time::Instant;
+use tokio_util::sync::CancellationToken;
 use url::Url;
 
 use super::cdp::{CdpConnection, CdpError, CdpEvent};
@@ -1796,20 +1797,25 @@ pub(super) fn denies(
     }
 }
 
+fn call_signal<'a>(options: &'a Option<BrowserCall<'_>>) -> Option<&'a CancellationToken> {
+    match options {
+        Some(BrowserCall::Executor(options)) => options.signal.as_ref(),
+        Some(BrowserCall::CancellableController { signal, .. }) => Some(signal),
+        Some(BrowserCall::Controller(_)) | None => None,
+    }
+}
+
 async fn cancellable<T>(
     options: &Option<BrowserCall<'_>>,
     work: impl Future<Output = ExecutorResult<T>>,
 ) -> ExecutorResult<T> {
-    match options {
-        Some(BrowserCall::Executor(ExecutorCallOptions {
-            signal: Some(signal),
-            ..
-        })) => tokio::select! {
-            biased;
-            () = signal.cancelled() => Err(errors::cancelled().into()),
-            result = work => result,
-        },
-        _ => work.await,
+    let Some(signal) = call_signal(options) else {
+        return work.await;
+    };
+    tokio::select! {
+        biased;
+        () = signal.cancelled() => Err(errors::cancelled().into()),
+        result = work => result,
     }
 }
 
@@ -2057,8 +2063,11 @@ impl ExecutionBrowserService for BrowserRuntime {
     }
 
     async fn list(&self, options: Option<BrowserCall<'_>>) -> ExecutorResult<BrowserList> {
-        let mut list = self.current_list().await;
-        if let Some(BrowserCall::Controller(check)) = options {
+        let mut list = cancellable(&options, async { Ok(self.current_list().await) }).await?;
+        if let Some(
+            BrowserCall::Controller(check) | BrowserCall::CancellableController { check, .. },
+        ) = options
+        {
             let policy = check()?;
             policy.validate().map_err(errors::validation)?;
             let actor = BrowserActor::Agent { policy };
@@ -2132,12 +2141,7 @@ impl ExecutionBrowserService for BrowserRuntime {
             tab.can_claim(&request.actor)?;
             self.authorized_document(&tab, &request.actor).await?;
         }
-        if let Some(BrowserCall::Executor(ExecutorCallOptions {
-            signal: Some(signal),
-            ..
-        })) = &options
-            && signal.is_cancelled()
-        {
+        if call_signal(&options).is_some_and(CancellationToken::is_cancelled) {
             return Err(errors::cancelled().into());
         }
         let changed = tab.control(&request.actor, request.action, self.now_ms())?;
