@@ -23,6 +23,7 @@ use garcon_base::{
 };
 use garcon_contract::{
     agents::AgentExecutionPolicy,
+    chat_id::ChatId,
     chat_stop::{ChatStopIntent, ChatStopOutcome, is_stop_satisfied},
     error_codes::ErrorCode,
     queue_state::AutomaticQueuePauseKind,

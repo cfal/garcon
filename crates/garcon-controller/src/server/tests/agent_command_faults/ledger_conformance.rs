@@ -601,7 +601,7 @@ async fn tlv5_handoff_01_refuses_busy_and_queued_sources_then_closes_before_chec
             let journal_before = std::fs::read(&journal).ok();
             let producer = f.producer().unwrap();
             let coordinator = f.execution();
-            let held = coordinator.reserve_direct_turn(CHAT, &TurnIdentity {
+            let held = coordinator.reserve_direct_turn(&garcon_contract::chat_id::ChatId::parse_str(CHAT).unwrap(), &TurnIdentity {
                 turn_id: Some("synthetic-reservation".into()),
                 client_request_id: Some("synthetic-reservation-request".into()),
             }).unwrap();

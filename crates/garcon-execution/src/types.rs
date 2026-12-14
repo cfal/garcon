@@ -590,7 +590,7 @@ pub enum DrainSuppressionReason {
 
 #[derive(Debug, Clone)]
 pub struct DirectTurnReservation {
-    pub chat_id: String,
+    pub chat_id: ChatId,
     pub reservation_id: String,
     pub execution_admission: Rc<ExecutionAdmission>,
 }
