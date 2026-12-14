@@ -138,8 +138,11 @@ test('native Linux and Windows CI require the three workspace-write shutdown top
 
 test('native Windows CI runs all seven provider job witnesses', () => {
   const { jobs } = Bun.YAML.parse(readFileSync(resolve(root, '.github/workflows/rust-windows.yml'), 'utf8'));
-  const commands = String.raw`set -o pipefail
-cargo test --locked -p garcon-agents-common --lib lifecycle::process_group::windows_tests:: -- --show-output 2>&1 | tee "$RUNNER_TEMP/provider-jobs.log"
+  const commands = String.raw`log="$RUNNER_TEMP/provider-jobs.log"
+status=0
+cargo test --locked -p garcon-agents-common --lib lifecycle::process_group::windows_tests:: -- --test-threads=1 --show-output > "$log" 2>&1 || status=$?
+cat "$log"
+if [ "$status" -ne 0 ]; then exit "$status"; fi
 grep -Fxq 'test lifecycle::process_group::windows_tests::both_constructors_assign_before_resume ... ok' "$RUNNER_TEMP/provider-jobs.log"
 grep -Fxq 'test lifecycle::process_group::windows_tests::assignment_denied_never_runs_provider ... ok' "$RUNNER_TEMP/provider-jobs.log"
 grep -Fxq 'test lifecycle::process_group::windows_tests::cancelled_launch_never_resumes ... ok' "$RUNNER_TEMP/provider-jobs.log"
