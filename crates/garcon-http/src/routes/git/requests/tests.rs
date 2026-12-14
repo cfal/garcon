@@ -70,6 +70,7 @@ fn base(method: GitMethod) -> Value {
     use GitMethod::*;
     let mut body = json!({ "project": "/repo", "executorId": "local" });
     let fields = match method {
+        CommitIndex => json!({"message":"Synthetic commit"}),
         Commit => json!({ "message": "Synthetic commit", "files": ["a.txt"] }),
         Checkout => json!({ "ref": "main", "refKind": "local-branch" }),
         CreateBranch => json!({ "branch": "feature", "baseRef": "main" }),
@@ -187,7 +188,7 @@ fn generated(method: GitMethod) -> Vec<Value> {
 #[test]
 fn every_typed_method_reads_its_fully_populated_body() {
     let methods = typed_methods();
-    assert_eq!(methods.len(), 18);
+    assert_eq!(methods.len(), 19);
     for method in methods {
         let (executor, call) = typed(method, &base(method)).unwrap();
         assert_eq!(executor, "local");
@@ -474,6 +475,7 @@ fn recorded_expected_http_refusal(
         || match method {
             GitMethod::Checkout => !nonempty("ref") && !nonempty("branch"),
             GitMethod::CreateBranch => !nonempty("branch"),
+            GitMethod::CommitIndex => !nonempty("message"),
             GitMethod::Commit => {
                 !nonempty("message")
                     || body["files"].as_array().is_none_or(|files| {
@@ -568,10 +570,10 @@ fn typed_git_bodies_match_the_recorded_worker_corpus_under_http_normalization() 
     }
     assert_eq!(
         (worker_accepted, worker_refused, normalized_acceptance),
-        (97, 462, 1)
+        (102, 487, 1)
     );
     println!(
-        "559 Git corpus rows: {worker_accepted} worker accepts, {worker_refused} worker refusals; {normalized_acceptance} edge normalization acceptance, {edge_validation} HTTP validation refusals"
+        "589 Git corpus rows: {worker_accepted} worker accepts, {worker_refused} worker refusals; {normalized_acceptance} edge normalization acceptance, {edge_validation} HTTP validation refusals"
     );
 }
 
@@ -659,6 +661,35 @@ async fn send(
     let reply = garcon_js::json::from_slice(reply).unwrap();
     let calls = calls.borrow().clone();
     (response.status(), reply, calls)
+}
+
+#[tokio::test]
+async fn commit_index_preserves_message_and_rejects_unknown_keys_before_size() {
+    let message = "  Synthetic subject\n\nBody\n";
+    let body = json!({"project":"/repo", "message":message, "executorId":REMOTE});
+    let (status, _, calls) = send("commit-index", "", body).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        calls,
+        vec![(
+            REMOTE.to_owned(),
+            GitRequests::CommitIndex(CommitIndexOptions {
+                project_path: "/repo".to_owned(),
+                message: message.to_owned(),
+            })
+        )]
+    );
+
+    let mut oversized = json!({"project":"/repo", "message":"x".repeat(GIT_MAX_REQUEST_BYTES)});
+    assert_eq!(
+        refused(GitMethod::CommitIndex, &oversized),
+        (413, json!("GIT_REQUEST_TOO_LARGE"))
+    );
+    oversized["unknown"] = json!(true);
+    assert_eq!(
+        refused(GitMethod::CommitIndex, &oversized),
+        (400, json!("GIT_INVALID_INPUT"))
+    );
 }
 
 #[tokio::test]
