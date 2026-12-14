@@ -158,7 +158,7 @@ impl AcceptedInputHandler {
         &self,
         input: &AcceptedDirectInput,
     ) -> ExecutionOperationResult<Option<DirectTurnReservation>> {
-        let chat = input.command.chat_id.as_str();
+        let chat = &input.command.chat_id;
         let reservation = match self
             .coordinator
             .reserve_direct(chat, &input.options.identity())

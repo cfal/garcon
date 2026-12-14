@@ -1269,7 +1269,7 @@ async fn publishes_the_reserved_phase_once_a_first_turn_chat_enters_the_registry
             let reservation = fixture
                 .coordinator
                 .reserve_direct_turn(
-                    FIRST_TURN,
+                    &chat_id(FIRST_TURN).unwrap(),
                     &TurnIdentity {
                         turn_id: Some(TURN.into()),
                         client_request_id: Some(REQUEST.into()),

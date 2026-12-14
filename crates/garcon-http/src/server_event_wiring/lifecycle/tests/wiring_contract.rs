@@ -263,7 +263,7 @@ async fn direct_input_fanout_keeps_its_processing_gate_after_pre_run_failure() {
             };
             let reservation = fixture
                 .coordinator
-                .reserve_direct_turn(CHAT, &turn)
+                .reserve_direct_turn(&chat_id(CHAT).unwrap(), &turn)
                 .unwrap();
             let (release, held) = oneshot::channel::<()>();
             drop(
@@ -424,7 +424,7 @@ async fn committed_launch_rejection_projects_error_after_direct_reservation_rele
             let reservation = fixture
                 .coordinator
                 .reserve_direct_turn(
-                    CHAT,
+                    &chat_id(CHAT).unwrap(),
                     &TurnIdentity {
                         turn_id: Some(TURN.into()),
                         client_request_id: Some(REQUEST.into()),
@@ -870,7 +870,7 @@ async fn retains_pre_adoption_run_authority_when_an_existing_chat_settles() {
             let reservation = fixture
                 .coordinator
                 .reserve_direct_turn(
-                    CHAT,
+                    &chat_id(CHAT).unwrap(),
                     &TurnIdentity {
                         turn_id: Some(TURN.into()),
                         client_request_id: None,
@@ -908,7 +908,7 @@ async fn forgets_activity_for_failed_starts_that_never_registered_a_chat() {
                 let reservation = fixture
                     .coordinator
                     .reserve_direct_turn(
-                        missing,
+                        &chat_id(missing).unwrap(),
                         &TurnIdentity {
                             turn_id: Some(TURN.into()),
                             client_request_id: None,
@@ -952,7 +952,7 @@ async fn settle_reserved_attempt(fixture: &Fixture, id: &str) {
     let reservation = fixture
         .coordinator
         .reserve_direct_turn(
-            CHAT,
+            &chat_id(CHAT).unwrap(),
             &TurnIdentity {
                 turn_id: Some(id.into()),
                 client_request_id: None,
@@ -1054,7 +1054,7 @@ async fn keeps_stop_behind_transcript_fanout_with_multiple_synchronous_observers
             let reservation = fixture
                 .coordinator
                 .reserve_direct_turn(
-                    CHAT,
+                    &chat_id(CHAT).unwrap(),
                     &TurnIdentity {
                         turn_id: Some(TURN.into()),
                         client_request_id: Some(REQUEST.into()),

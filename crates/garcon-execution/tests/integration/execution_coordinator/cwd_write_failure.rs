@@ -159,7 +159,7 @@ async fn pauses_queued_work_when_a_cwd_write_fails_alongside_a_read_receipt() {
             let (execution, ports) =
                 fixture_with_settlement("literal-cwd-disk", || "queue-id".into(), Some(settler));
             let reserved = execution
-                .reserve_direct_turn(CHAT_ID, &identity("first"))
+                .reserve_direct_turn(&crate::fixture_chat_id(CHAT_ID), &identity("first"))
                 .unwrap();
             ports.released.notify_one();
             run(&execution, reserved).await.unwrap();
