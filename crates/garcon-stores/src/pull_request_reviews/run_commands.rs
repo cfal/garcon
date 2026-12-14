@@ -1,3 +1,5 @@
+use std::time::Duration;
+
 use garcon_contract::{
     gh::PullRequestSummary,
     pull_request_reviews::{
@@ -17,7 +19,7 @@ use super::{
 use crate::error::StoreResult;
 
 type Result<T> = StoreResult<T>;
-const DAY_MS: i64 = 24 * 60 * 60_000;
+const AUTO_REVIEW_WINDOW: Duration = Duration::from_secs(24 * 60 * 60);
 
 pub struct RunSettlement {
     pub state: State,
@@ -145,7 +147,7 @@ impl PullRequestReviewStore {
         }
         let mut history = self.selection_history(&repo.id, queued.number, &queued.head_sha)?;
         history.active = false;
-        let since = to_iso_string(now.saturating_sub(DAY_MS))?;
+        let since = to_iso_string(now.saturating_sub(AUTO_REVIEW_WINDOW.as_millis() as i64))?;
         Ok(decide_queued_auto_review(&ReviewEligibilityInput {
             settings: &repo.input.settings,
             pull: &pull,
