@@ -125,6 +125,8 @@ jobs:
           TEST_SCRIPT: ${{ matrix.suite.script }}
         run: |
           if [ -n "$TEST_SCRIPT" ]; then
+            GARCON_TEST_BROWSER_EXECUTABLE="$(command -v google-chrome)" || { echo "::error::Missing google-chrome for executor browser tests"; exit 1; }
+            export GARCON_TEST_BROWSER_EXECUTABLE
             bun run "$TEST_SCRIPT" --shard="$TEST_SHARD"
           else
             bun test --max-concurrency=1 --timeout="$TEST_TIMEOUT" --shard="$TEST_SHARD" "$TEST_PATH"
@@ -766,7 +768,10 @@ jobs:
 
       - name: Run WebKit E2E
         timeout-minutes: 5
-        run: bun run test:integration:webkit
+        run: |
+          GARCON_TEST_BROWSER_EXECUTABLE="$(command -v google-chrome)" || { echo "::error::Missing google-chrome for executor browser tests"; exit 1; }
+          export GARCON_TEST_BROWSER_EXECUTABLE
+          bun run test:integration:webkit
 
       - name: Verify native test launches
         run: bash scripts/verify-native-test-launches.sh
