@@ -1,3 +1,4 @@
+use super::COMMAND_CHAT;
 use std::{cell::RefCell, error::Error, path::Path, rc::Rc};
 
 use async_trait::async_trait;
@@ -60,7 +61,6 @@ use tokio_util::sync::CancellationToken;
 mod accepted_input_handler_trace;
 
 const CHAT: &str = "chat";
-const COMMAND_CHAT: &str = "1700000000000001";
 const TURN: &str = "turn";
 const ENTRY: &str = "entry";
 const REQUEST: &str = "request";

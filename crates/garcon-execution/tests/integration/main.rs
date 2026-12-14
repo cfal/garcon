@@ -18,3 +18,5 @@ mod producer_bindings;
 mod provider_reference_publication;
 mod runtime_router_control;
 mod session_settings_service;
+
+const COMMAND_CHAT: &str = "1700000000000001";
