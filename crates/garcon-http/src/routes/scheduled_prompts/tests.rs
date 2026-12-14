@@ -494,7 +494,9 @@ async fn refuses_schedule_in_bodies_that_are_not_objects_before_the_scheduler() 
                 CancellationToken::new(),
             ))
             .unwrap();
-        let refused = ScheduledPromptRequest::read(ScheduledPromptRoute::ScheduleIn, request)
+        let url = url::Url::parse("http://localhost/api/v1/scheduled-prompts/in").unwrap();
+        let mut request = RouteRequest::http(request, url);
+        let refused = ScheduledPromptRequest::read(ScheduledPromptRoute::ScheduleIn, &mut request)
             .await
             .err()
             .unwrap();
