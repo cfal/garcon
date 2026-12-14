@@ -37,6 +37,12 @@ jobs:
       - name: Check native Git for the executor RPC fixture
         run: git --version
 
+      - name: Stage the worker beside Rust test executables
+        run: bun scripts/stage-rust-test-worker.js dev
+
+      - name: Test worker confinement and cleanup on parent loss
+        run: cargo test --locked -p garcon-eval-client --lib --test supervision
+
       - name: Test local CLI IPC with two Windows accounts
         run: |
           $ErrorActionPreference = 'Stop'
@@ -187,13 +193,16 @@ jobs:
       - name: Test the executor
         run: cargo test --locked -p garcon-executor --lib
 
-      # The managed Local worker watches a duplicated anonymous stdin pipe for end of input.
-      - name: Test the managed Local worker's end-of-input shutdown
+      - name: Test managed Local script evaluation and end-of-input shutdown
         shell: bash
         run: |
-          set -o pipefail
-          cargo test --locked -p garcon-executor --test integration managed_local:: | tee "$RUNNER_TEMP/managed-local.log"
-          grep -q '^test result: ok\. 1 passed; 0 failed; 0 ignored;' "$RUNNER_TEMP/managed-local.log"
+          set -euo pipefail
+          test -x target/debug/garcon-monty-worker.exe
+          test -x target/debug/deps/garcon-monty-worker.exe
+          cargo test --locked -p garcon-executor --test integration -- --exact \
+            managed_local::managed_local_runs_the_same_bulk_script_step_without_a_provider \
+            managed_local::closing_stdin_stops_a_connected_worker_on_every_platform | tee "$RUNNER_TEMP/managed-local.log"
+          grep -q '^test result: ok\. 2 passed; 0 failed; 0 ignored;' "$RUNNER_TEMP/managed-local.log"
 
       # Windows refuses to rename a directory while a connection is open, so an
       # opener that settles a close before SQLite releases the files fails here.
@@ -327,9 +336,12 @@ jobs:
 
       - name: Build the controller, executor, and CLI
         run: |
-          cargo build --locked -p garcon-controller -p garcon-executor -p garcon-cli
+          cargo build --locked -p garcon-controller -p garcon-executor -p garcon-cli -p garcon-monty-worker
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cargo build --locked -p garcon-cli --example ipc-restart-probe
+
+      - name: Build the packaged worker probe
+        run: bun scripts/packaged-worker-probe.js
 
       - name: Exercise the shipped CLI endpoints and a PowerShell PTY child
         run: |

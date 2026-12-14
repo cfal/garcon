@@ -27,6 +27,37 @@ impl InterruptAgentTurnHost for ChatExecutionCoordinator {
 }
 
 impl ChatExecutionCoordinator {
+    pub fn capture_script_stop_turn(&self, chat: &str) -> Option<TurnIdentity> {
+        self.ownership
+            .attempt(chat)
+            .filter(|attempt| !attempt.has_terminal_commit() && !attempt.is_settled())
+            .map(|attempt| attempt.identity())
+    }
+
+    pub async fn stop_script_child(
+        &self,
+        chat: &str,
+        captured: Option<TurnIdentity>,
+        guard: crate::control_state::ScriptControlCheck,
+    ) -> ExecutionOperationResult<ManagedStopOutcome> {
+        let owner = self.owned();
+        let chat = chat.to_owned();
+        self.owned_operation(Box::pin(async move {
+            guard.check()?;
+            if owner.capture_script_stop_turn(&chat) != captured {
+                return Ok(ManagedStopOutcome::NotCurrent);
+            }
+            owner.emit(CoordinatorEvent::StopRequested(&chat))?;
+            let Some(captured) = captured else {
+                return Ok(ManagedStopOutcome::AlreadyIdle);
+            };
+            owner
+                .stop_exact_turn_checked(&chat, &captured, || Ok(guard.check()?))
+                .await
+        }))
+        .await
+    }
+
     pub fn begin_shutdown(&self) -> Vec<String> {
         self.shutting_down.set(true);
         self.ownership.begin_shutdown(&shutdown_reason())
@@ -60,6 +91,7 @@ impl ChatExecutionCoordinator {
         chat_id: &str,
         intent: ChatStopIntent,
     ) -> Rc<TrackedTask<ChatStopOutcome>> {
+        let _ = self.emit(CoordinatorEvent::StopRequested(chat_id));
         if let Some(task) = self.query_state.stop_tasks.borrow().get(chat_id) {
             return task.clone();
         }
@@ -155,10 +187,68 @@ impl ChatExecutionCoordinator {
         task
     }
 
+    pub(super) async fn stop_exact_turn(
+        &self,
+        chat_id: &str,
+        turn: &TurnIdentity,
+    ) -> ExecutionOperationResult<ManagedStopOutcome> {
+        self.stop_exact_turn_checked(chat_id, turn, || Ok(())).await
+    }
+
+    pub(crate) async fn stop_workflow_turn(
+        &self,
+        chat_id: &str,
+        turn: &TurnIdentity,
+        guard: &crate::workflow_control::WorkflowControlCheck,
+    ) -> ExecutionOperationResult<ManagedStopOutcome> {
+        self.stop_exact_turn_checked(chat_id, turn, || guard.check())
+            .await
+    }
+
+    pub(crate) fn workflow_stop_turn(&self, chat_id: &str) -> Option<String> {
+        self.ownership.attempt(chat_id)?.identity().turn_id
+    }
+
+    async fn stop_exact_turn_checked(
+        &self,
+        chat_id: &str,
+        turn: &TurnIdentity,
+        check: impl Fn() -> ExecutionOperationResult<()>,
+    ) -> ExecutionOperationResult<ManagedStopOutcome> {
+        loop {
+            check()?;
+            let Some(attempt) = self
+                .ownership
+                .attempt(chat_id)
+                .filter(|attempt| attempt.matches(Some(turn)))
+            else {
+                return Ok(ManagedStopOutcome::NotCurrent);
+            };
+            if attempt.has_terminal_commit() {
+                return Ok(ManagedStopOutcome::AlreadyIdle);
+            }
+            let running = self.query_state.stop_tasks.borrow().get(chat_id).cloned();
+            if let Some(running) = running {
+                let _ = running.wait().await;
+                continue;
+            }
+            let outcome = self
+                .request_stop(chat_id, ChatStopIntent::Stop)
+                .wait()
+                .await?;
+            return Ok(match outcome {
+                ChatStopOutcome::InterruptRequested => ManagedStopOutcome::InterruptRequested,
+                ChatStopOutcome::AlreadyIdle => ManagedStopOutcome::AlreadyIdle,
+                ChatStopOutcome::Failed => ManagedStopOutcome::Failed,
+            });
+        }
+    }
+
     pub(super) async fn stop(
         &self,
         chat_id: &str,
     ) -> ExecutionOperationResult<StopActiveTurnResult> {
+        self.emit(CoordinatorEvent::StopRequested(chat_id))?;
         let drain_was_active = self.ownership.is_draining(chat_id);
         self.ownership.enter_abort_suppression(chat_id);
         self.ownership.enter_manual_stop(chat_id);

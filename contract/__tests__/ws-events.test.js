@@ -5,6 +5,7 @@ import {
   ChatListRefreshRequestedMessage,
   ChatBoardsInvalidatedMessage,
   ChatPreamblesInvalidatedMessage,
+  ChatScriptPermissionsInvalidatedMessage,
   ChatReloadProgressMessage,
   PreamblesInvalidatedMessage,
   parseServerWsMessage,
@@ -104,6 +105,15 @@ describe('parseServerWsMessage preambles-invalidated', () => {
       type: 'preambles-invalidated',
       reason: 'applied',
     })).toBeNull();
+  });
+
+  it('routes script permission changes by chat without carrying approval data', () => {
+    const type = 'chat-script-permissions-invalidated';
+    const chatId = '1783725900000200';
+    expect(parseServerWsMessage({ type, chatId })).toEqual(new ChatScriptPermissionsInvalidatedMessage(chatId));
+    for (const invalid of [null, undefined, '', 'chat-1', 1783725900000200]) {
+      expect(parseServerWsMessage({ type, chatId: invalid })).toBeNull();
+    }
   });
 
   it('parses the body-free per-chat selection invalidation strictly', () => {

@@ -4,6 +4,7 @@ mod feature_settings_store;
 mod folder_store;
 mod order_helpers;
 mod saved_search_store;
+mod script_permissions_store;
 mod settings_shared;
 mod startup_defaults_store;
 mod startup_recents;

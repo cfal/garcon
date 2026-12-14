@@ -74,6 +74,49 @@ async fn creates_api_providers_and_returns_a_redacted_catalog_entry() {
 }
 
 #[tokio::test]
+async fn endpoint_revision_guard_rejects_provider_edits_and_assignment_loss() {
+    LocalSet::new()
+        .run_until(async {
+            let f = Fixture::new().await;
+            let created = f.create(provider()).await;
+            let endpoint = &created.endpoints[0].id;
+            let current = |revision| {
+                f.service
+                    .endpoint_revision_is_current("local", &created.id, endpoint, revision)
+            };
+            assert!(current(created.revision));
+            assert!(!f.service.endpoint_revision_is_current(
+                REMOTE,
+                &created.id,
+                endpoint,
+                created.revision,
+            ));
+            assert!(!f.service.endpoint_revision_is_current(
+                "local",
+                &created.id,
+                "",
+                created.revision,
+            ));
+            let updated = f
+                .service
+                .update(
+                    created.id.clone(),
+                    json!({"revision":created.revision,"endpoint":{"clearApiKey":true}}),
+                )
+                .await
+                .unwrap();
+            assert!(!current(created.revision));
+            assert!(current(updated.entry.revision));
+            f.service
+                .unassign("local".into(), created.id.clone(), None)
+                .await
+                .unwrap();
+            assert!(!current(updated.entry.revision));
+        })
+        .await;
+}
+
+#[tokio::test]
 async fn blocks_deletion_through_the_injected_reference_check() {
     LocalSet::new()
         .run_until(async {

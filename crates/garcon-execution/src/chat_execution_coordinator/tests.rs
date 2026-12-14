@@ -128,6 +128,13 @@ async fn reports_detached_dispatch_failures_once_and_does_not_report_waited_fail
 }
 
 fn dispatch_fixture(log: Rc<DispatchLog>) -> Rc<ChatExecutionCoordinator> {
+    dispatch_fixture_with_id(log, || unreachable!())
+}
+
+fn dispatch_fixture_with_id(
+    log: Rc<DispatchLog>,
+    new_id: impl Fn() -> String + 'static,
+) -> Rc<ChatExecutionCoordinator> {
     use crate::chat_execution_control_repository::InMemoryChatExecutionControlRepository;
     use garcon_base::detached_failures::DetachedFailures;
 
@@ -150,9 +157,118 @@ fn dispatch_fixture(log: Rc<DispatchLog>) -> Rc<ChatExecutionCoordinator> {
             },
         },
         Rc::new(garcon_js::clock::ManualClock::new(0)),
-        || unreachable!(),
+        new_id,
         || 0.0,
     )
+}
+
+#[tokio::test]
+async fn workflow_stop_refuses_a_revoked_claim_and_never_retargets_another_turn() {
+    use crate::workflow_control::{WorkflowControlCheck, WorkflowControlRefused};
+
+    let coordinator = dispatch_fixture_with_id(Rc::new(DispatchLog::default()), || {
+        "synthetic-reservation".into()
+    });
+    let chat = "1700000000000001";
+    let current = TurnIdentity {
+        turn_id: Some("current-turn".into()),
+        client_request_id: None,
+    };
+    let old = TurnIdentity {
+        turn_id: Some("previous-turn".into()),
+        client_request_id: None,
+    };
+    let _reservation = coordinator
+        .ownership
+        .reserve_direct(chat, &current)
+        .unwrap();
+    let allow = WorkflowControlCheck::new(|| Ok(()));
+    let denied = WorkflowControlCheck::new(|| Err("synthetic revoked claim".into()));
+    assert_eq!(
+        coordinator
+            .stop_workflow_turn(chat, &old, &allow)
+            .await
+            .unwrap(),
+        ManagedStopOutcome::NotCurrent,
+    );
+    let error = coordinator
+        .stop_workflow_turn(chat, &current, &denied)
+        .await
+        .unwrap_err();
+    assert!(error.is::<WorkflowControlRefused>());
+    assert_eq!(
+        coordinator.workflow_stop_turn(chat).as_deref(),
+        Some("current-turn")
+    );
+}
+
+#[tokio::test]
+async fn script_child_stop_refuses_drift_and_revocation_and_reports_an_idle_turn() {
+    use crate::control_state::ScriptControlCheck;
+    use garcon_base::keyed_lock::LockAborted;
+
+    let coordinator = dispatch_fixture_with_id(Rc::new(DispatchLog::default()), || {
+        "synthetic-reservation".into()
+    });
+    let chat = "1700000000000001";
+    let identity = |turn: &str| TurnIdentity {
+        turn_id: Some(turn.into()),
+        client_request_id: None,
+    };
+    let first = identity("previous-turn");
+    let _reservation = coordinator.ownership.reserve_direct(chat, &first).unwrap();
+    let captured = coordinator.capture_script_stop_turn(chat);
+    assert_eq!(captured.as_ref(), Some(&first));
+    let attempt = coordinator.ownership.attempt(chat).unwrap();
+    assert!(coordinator.ownership.retire_attempt(chat, &attempt, None));
+    let current = identity("current-turn");
+    let _reservation = coordinator
+        .ownership
+        .reserve_direct(chat, &current)
+        .unwrap();
+    let requests = Rc::new(RefCell::new(Vec::new()));
+    let _subscription = coordinator.on_stop_requested({
+        let requests = requests.clone();
+        move |chat| requests.borrow_mut().push(chat.to_owned())
+    });
+    let grant = Rc::new(Cell::new(true));
+    let guard = ScriptControlCheck::new({
+        let grant = grant.clone();
+        move || grant.get()
+    });
+
+    assert_eq!(
+        coordinator
+            .stop_script_child(chat, captured, guard.clone())
+            .await
+            .unwrap(),
+        ManagedStopOutcome::NotCurrent
+    );
+    let captured = coordinator.capture_script_stop_turn(chat);
+    assert_eq!(captured.as_ref(), Some(&current));
+    grant.set(false);
+    let error = coordinator
+        .stop_script_child(chat, captured, guard.clone())
+        .await
+        .unwrap_err();
+    assert!(error.is::<LockAborted>());
+    assert_eq!(coordinator.capture_script_stop_turn(chat), Some(current));
+    assert!(requests.borrow().is_empty());
+
+    grant.set(true);
+    coordinator
+        .ownership
+        .mark_run_terminal_committed(chat, "current-turn");
+    let captured = coordinator.capture_script_stop_turn(chat);
+    assert!(captured.is_none());
+    assert_eq!(
+        coordinator
+            .stop_script_child(chat, captured, guard)
+            .await
+            .unwrap(),
+        ManagedStopOutcome::AlreadyIdle
+    );
+    assert_eq!(requests.borrow().as_slice(), [chat]);
 }
 
 async fn assert_dispatch_reporting() {

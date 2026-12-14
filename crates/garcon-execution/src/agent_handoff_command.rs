@@ -93,6 +93,7 @@ pub(crate) async fn prepare_agent_handoff_command(
     input: PrepareHandoffCommand<'_>,
     service: &Rc<AgentHandoffService>,
     execution: &dyn ChatExecutionCommands,
+    guard_decision: Option<Rc<dyn crate::agent_handoff_service::HandoffDecisionGuard>>,
 ) -> ExecutionOperationResult<PreparedHandoffCommand> {
     let target = service
         .resolve_target(ResolveHandoffTarget {
@@ -113,7 +114,7 @@ pub(crate) async fn prepare_agent_handoff_command(
         source: input.source.clone(),
         target: target.clone(),
         command: input.command.map(str::to_owned),
-        guard_decision: None,
+        guard_decision,
     })?;
     Ok(PreparedHandoffCommand {
         target,

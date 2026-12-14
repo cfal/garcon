@@ -4,6 +4,7 @@ import { SvelteSet } from 'svelte/reactivity';
 import type {
 	WorkspaceFiles,
 	WorkspaceSingletons,
+	WorkspaceWorkflows,
 	WorkspaceTerminals,
 } from './workspace-resource-ports.js';
 import type { WorkspaceContextStore } from './workspace-context.svelte.js';
@@ -11,8 +12,6 @@ import { resolveProjectPath, type ProjectResolver } from './workspace-project-pa
 import {
 	chatViewSurfaceId,
 	fileSurfaceId,
-	portableSingletonDescriptor,
-	singletonSurfaceId,
 	workspaceChatViewCount,
 	type ChatViewSurfaceId,
 	type DesktopPlacement,
@@ -23,9 +22,10 @@ import {
 	type WorkspaceLayoutSnapshot,
 	type WorkspacePartitionId,
 	type WorkspaceWindowEdge,
+	type WorkflowSurfaceDescriptor,
 	type WorkspaceWindowId,
 } from './surface-types.js';
-import { collectWindowNodes, windowIdOfSurface, windowNodeById } from './window-tree.js';
+import { collectWindowNodes, windowNodeById } from './window-tree.js';
 import { reduceWorkspaceLayout } from './workspace-layout.svelte.js';
 import { createRandomId } from '$lib/utils/random-id.js';
 import {
@@ -44,6 +44,7 @@ import type { WorkspaceBrowserTabs } from './workspace-resource-ports.js';
 import type { SurfaceFrameRegistry } from './surface-frame-registry.js';
 import { FileDialogCoordinator } from './file-dialog-coordinator.js';
 import { TerminalPlacementService } from './terminal-placement-service.js';
+import { SingletonPlacementService } from './singleton-placement-service.js';
 import { BrowserPlacementService } from './browser-placement-service.js';
 import type { WorkspaceCommitOptions } from './workspace-commit.js';
 import type { ChatSurfaceTransferPort } from './chat-surface-transfer.js';
@@ -77,6 +78,7 @@ export interface WorkspaceCoordinatorDeps {
 	workspaceInteractionGate: WorkspaceInteractionGate;
 	transientLayers: TransientLayerRegistry;
 	files: WorkspaceFiles;
+	workflows: WorkspaceWorkflows;
 	singletons: WorkspaceSingletons;
 	gitMutations?: Pick<GitMutationCoordinator, 'pendingCount'>;
 	browserTabs?: WorkspaceBrowserTabs;
@@ -97,6 +99,7 @@ export class WorkspaceCoordinator implements FilePlacementPort {
 	readonly #presentation: WorkspacePresentationController;
 	readonly #fileDialog: FileDialogCoordinator;
 	readonly #terminalPlacement: TerminalPlacementService;
+	readonly #singletonPlacement: SingletonPlacementService;
 	readonly #browserPlacement: BrowserPlacementService;
 	readonly #tabMovement: WorkspaceTabMovementService;
 	readonly #windowDestruction: WorkspaceWindowDestructionService;
@@ -119,6 +122,7 @@ export class WorkspaceCoordinator implements FilePlacementPort {
 			workspaceInteractionGate: deps.workspaceInteractionGate,
 			transientLayers: deps.transientLayers,
 			files: deps.files,
+			workflows: deps.workflows,
 			singletons: deps.singletons,
 			surfaceFrames: deps.surfaceFrames,
 			onLayoutChanged: deps.onLayoutChanged,
@@ -126,6 +130,14 @@ export class WorkspaceCoordinator implements FilePlacementPort {
 		});
 		const commit = (mutations: WorkspaceMutationPlan, options?: WorkspaceCommitOptions) =>
 			this.#presentation.commit(mutations, options);
+		this.#singletonPlacement = new SingletonPlacementService({
+			presentation: this.#presentation,
+			surfaceReservations: this.#reservedSurfaceIds,
+			windowReservations: this.#reservedWindowIds,
+			cancelBeforeInertTransition: () => deps.workspaceInteractionGate.cancelBeforeInertTransition(),
+			resolveSplitAdmission: deps.resolveSplitAdmission,
+			resolveWindowId: (snapshot, preferred) => this.#resolveWindowId(snapshot, preferred),
+		});
 		this.#tabMovement = new WorkspaceTabMovementService({
 			layout: deps.arbiter.layout,
 			surfaceReservations: this.#reservedSurfaceIds,
@@ -215,6 +227,7 @@ export class WorkspaceCoordinator implements FilePlacementPort {
 		this.#windowDestruction = new WorkspaceWindowDestructionService({
 			layout: deps.arbiter.layout,
 			files: deps.files,
+			workflows: deps.workflows,
 			singletons: deps.singletons,
 			gitMutations: deps.gitMutations,
 			surfaceReservations: this.#reservedSurfaceIds,
@@ -480,94 +493,19 @@ export class WorkspaceCoordinator implements FilePlacementPort {
 		this.#deps.singletons.tickets().select(id);
 	}
 
-	async openSingletonAsTab(
-		kind: PortableSingletonKind,
-		windowId: WorkspaceWindowId,
-	): Promise<void> {
-		const surfaceId = singletonSurfaceId(kind);
-		if (this.#reservedSurfaceIds.has(surfaceId)) return;
-		if (this.isMobile) {
-			await this.focusMobileSingleton(kind);
-			return;
-		}
-		this.#deps.workspaceInteractionGate.cancelBeforeInertTransition();
-		const current = await this.#presentation.commit((latest) => {
-			if (!windowNodeById(latest.desktopRoot, windowId) || this.#reservedWindowIds.has(windowId)) {
-				return [];
-			}
-			const existingWindowId = windowIdOfSurface(latest.desktopRoot, surfaceId);
-			if (existingWindowId === windowId) {
-				return [{ type: 'activate-window-tab', windowId, surfaceId }];
-			}
-			if (latest.surfaces[surfaceId]) {
-				return [{ type: 'move-tab', surfaceId, destinationWindowId: windowId }];
-			}
-			return [
-				{
-					type: 'register-surface',
-					surface: portableSingletonDescriptor(kind),
-					windowId,
-				},
-				{ type: 'activate-window-tab', windowId, surfaceId },
-			];
-		});
-		if (current && this.layout.surface(surfaceId)) this.#presentation.presentSurface(surfaceId);
+	openSingletonAsTab(kind: PortableSingletonKind, windowId: WorkspaceWindowId): Promise<void> {
+		return this.#singletonPlacement.openAsTab(kind, windowId);
 	}
 
-	async openSingletonInNewWindow(
+	openSingletonInNewWindow(
 		kind: PortableSingletonKind,
 		anchorWindowId?: WorkspaceWindowId,
 	): Promise<void> {
-		if (this.isMobile) {
-			await this.focusMobileSingleton(kind);
-			return;
-		}
-		const surfaceId = singletonSurfaceId(kind);
-		if (this.#reservedSurfaceIds.has(surfaceId)) return;
-		if (this.layout.surface(surfaceId)) {
-			await this.focusSurface(surfaceId);
-			return;
-		}
-		const newWindowId = `window-${createRandomId()}` as WorkspaceWindowId;
-		const partitionId = `partition-${createRandomId()}` as WorkspacePartitionId;
-		this.#deps.workspaceInteractionGate.cancelBeforeInertTransition();
-		const current = await this.#presentation.commit((latest) => {
-			if (latest.surfaces[surfaceId] || this.#reservedSurfaceIds.has(surfaceId)) return [];
-			if (
-				collectWindowNodes(latest.desktopRoot).every((workspaceWindow) =>
-					this.#reservedWindowIds.has(workspaceWindow.id),
-				)
-			) {
-				return [];
-			}
-			const anchor = this.#resolveWindowId(
-				latest,
-				anchorWindowId ?? this.#presentation.lastFocusedWindowId,
-			);
-			if (this.#reservedWindowIds.has(anchor)) return [];
-			const edge = requireWorkspaceNewWindowEdge(this.#deps.resolveSplitAdmission, latest, anchor);
-			if (!edge) return [];
-			return [
-				{
-					type: 'register-surface-in-new-window',
-					surface: portableSingletonDescriptor(kind),
-					targetWindowId: anchor,
-					edge,
-					newWindowId,
-					partitionId,
-				},
-			];
-		});
-		if (current && this.layout.surface(surfaceId)) this.#presentation.presentSurface(surfaceId);
+		return this.#singletonPlacement.openInNewWindow(kind, anchorWindowId);
 	}
 
-	async openSingleton(kind: PortableSingletonKind): Promise<void> {
-		try {
-			await this.openSingletonInNewWindow(kind);
-		} catch (error) {
-			if (!(error instanceof WorkspaceSplitBlockedError)) throw error;
-			await this.openSingletonAsTab(kind, this.currentWindowId);
-		}
+	openSingleton(kind: PortableSingletonKind): Promise<void> {
+		return this.#singletonPlacement.open(kind);
 	}
 
 	openBrowserTab(tab: BrowserTabRef, windowId = this.currentWindowId): Promise<void> {
@@ -616,6 +554,7 @@ export class WorkspaceCoordinator implements FilePlacementPort {
 		this.#reservedSurfaceIds.add(surfaceId);
 		const lifecycle = {
 			files: this.#deps.files,
+			workflows: this.#deps.workflows,
 			singletons: this.#deps.singletons,
 			confirmClose: (request: NonNullable<WorkspaceCoordinator['closeGuardRequest']>) =>
 				this.#confirmClose(request),
@@ -817,6 +756,37 @@ export class WorkspaceCoordinator implements FilePlacementPort {
 			throw new Error(`File surface was not placed: ${surfaceId}`);
 		if (current) this.#presentation.presentSurface(surfaceId);
 		return 'placed';
+	}
+
+	async openWorkflowSurface(
+		surface: WorkflowSurfaceDescriptor,
+		windowId: WorkspaceWindowId = this.currentWindowId,
+	): Promise<void> {
+		if (this.#reservedSurfaceIds.has(surface.id)) return;
+		const existing = this.layout.surface(surface.id) !== null;
+		const mobileOnly = this.layout.snapshot.mobileOnlySurfaceIds.includes(surface.id);
+		if (existing && !this.isMobile && !mobileOnly) return this.focusSurface(surface.id);
+		this.#deps.workspaceInteractionGate.cancelBeforeInertTransition();
+		if (this.isMobile) {
+			const returnStack = this.#presentation.returnStackForTransient(surface.id);
+			const mutations: WorkspaceLayoutMutation[] = existing ? [] : [{ type: 'register-surface', surface }];
+			mutations.push({ type: 'set-mobile-presentation', activeId: surface.id, returnStack });
+			const current = await this.#presentation.commit(mutations);
+			if (current) this.#presentation.presentSurface(surface.id);
+			return;
+		}
+		const current = await this.#presentation.commit((latest) => {
+			const target = this.#resolveWindowId(latest, windowId);
+			if (this.#reservedWindowIds.has(target)) return [];
+			if (latest.surfaces[surface.id]) {
+				return [{ type: 'move-tab', surfaceId: surface.id, destinationWindowId: target }];
+			}
+			return [
+				{ type: 'register-surface', surface, windowId: target },
+				{ type: 'activate-window-tab', windowId: target, surfaceId: surface.id },
+			];
+		});
+		if (current && this.layout.surface(surface.id)) this.#presentation.presentSurface(surface.id);
 	}
 
 	async focusFileSession(sessionId: string): Promise<void> {

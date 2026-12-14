@@ -412,6 +412,11 @@ export class ChatPreamblesInvalidatedMessage {
   ) {}
 }
 
+export class ChatScriptPermissionsInvalidatedMessage {
+  readonly type = 'chat-script-permissions-invalidated' as const;
+  constructor(public chatId: string) {}
+}
+
 export type ClientRequestErrorCode = Extract<
   ErrorCode,
   | 'MISSING_CHAT_ID'
@@ -489,6 +494,7 @@ export type ServerWsMessage =
   | SnippetsInvalidatedMessage
   | PreamblesInvalidatedMessage
   | ChatPreamblesInvalidatedMessage
+  | ChatScriptPermissionsInvalidatedMessage
   | ClientRequestErrorMessage;
 
 export type EventKey = ServerWsMessage['type'];
@@ -948,6 +954,10 @@ export function parseServerWsMessage(
       return chatId && revision !== null
         ? new ChatPreamblesInvalidatedMessage(chatId, revision)
         : null;
+    }
+    case 'chat-script-permissions-invalidated': {
+      const chatId = canonicalChatId(data.chatId);
+      return chatId ? new ChatScriptPermissionsInvalidatedMessage(chatId) : null;
     }
     case 'client-request-error': {
       const clientRequestId = requiredStr(data.clientRequestId);

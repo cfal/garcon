@@ -1093,7 +1093,7 @@ async fn committed_message_fanout_precedes_terminal_processing_and_finished_even
 }
 
 #[tokio::test]
-async fn preamble_invalidation_waits_for_chat_messages_and_skips_deleted_chats() {
+async fn chat_invalidations_wait_for_messages_and_skip_deleted_chats() {
     tokio::task::LocalSet::new()
         .run_until(async {
             let root = tempfile::tempdir().unwrap();
@@ -1103,6 +1103,9 @@ async fn preamble_invalidation_waits_for_chat_messages_and_skips_deleted_chats()
             fixture
                 .wiring
                 .notify_chat_preambles_invalidated(&chat_id, 1);
+            fixture
+                .wiring
+                .notify_chat_script_permissions_invalidated(&chat_id);
             assert!(fixture.events.borrow().is_empty());
             release.send(()).unwrap();
             fixture.wiring.wait_for_idle().await.unwrap();
@@ -1111,7 +1114,8 @@ async fn preamble_invalidation_waits_for_chat_messages_and_skips_deleted_chats()
                 [
                     ServerWsMessage::ChatMessages(_),
                     ServerWsMessage::ChatPreamblesInvalidated(event),
-                ] if event.chat_id == CHAT && event.revision == 1,
+                    ServerWsMessage::ChatScriptPermissionsInvalidated(policy),
+                ] if event.chat_id == CHAT && event.revision == 1 && policy.chat_id == CHAT,
             ));
             fixture.events.borrow_mut().clear();
 
@@ -1130,6 +1134,9 @@ async fn preamble_invalidation_waits_for_chat_messages_and_skips_deleted_chats()
                 .notify_chat_preambles_invalidated(&chat_id, 2);
             fixture
                 .wiring
+                .notify_chat_script_permissions_invalidated(&chat_id);
+            fixture
+                .wiring
                 .deps
                 .registry
                 .remove_chat(CHAT, ChatRemovalReason::UserDeletion)
@@ -1137,6 +1144,9 @@ async fn preamble_invalidation_waits_for_chat_messages_and_skips_deleted_chats()
             fixture
                 .wiring
                 .notify_chat_preambles_invalidated(&chat_id, 3);
+            fixture
+                .wiring
+                .notify_chat_script_permissions_invalidated(&chat_id);
             release.send(()).unwrap();
             fixture.wiring.wait_for_idle().await.unwrap();
             assert!(matches!(

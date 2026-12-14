@@ -5,7 +5,7 @@ use garcon_contract::{
     chat_parent_contracts::{SetChatParentRequest, SetChatParentResponse},
     error_codes::ErrorCode,
 };
-use garcon_interface::domain_error::{DomainError, as_domain_error};
+use garcon_interface::domain_error::{AssertAuthority, DomainError, as_domain_error};
 
 use tokio_util::task::TaskTracker;
 
@@ -35,6 +35,14 @@ impl ChatParentMutationService {
         &self,
         input: SetChatParentRequest,
     ) -> Result<SetChatParentResponse, Box<dyn Error>> {
+        self.set_with_authority(input, None).await
+    }
+
+    pub async fn set_with_authority(
+        &self,
+        input: SetChatParentRequest,
+        authority: Option<AssertAuthority>,
+    ) -> Result<SetChatParentResponse, Box<dyn Error>> {
         let registry = self.registry.clone();
         let lock = self.mutation_lock.clone();
         spawn_started(self.writes.track_future(async move {
@@ -44,7 +52,7 @@ impl ChatParentMutationService {
             if let Some(key) = parent_key.as_deref() {
                 keys.push(key);
             }
-            lock.run_exclusive_many(&keys, || set_locked(registry, input))
+            lock.run_exclusive_many(&keys, || set_locked(registry, input, authority))
                 .await
         }))
         .await
@@ -55,7 +63,11 @@ impl ChatParentMutationService {
 async fn set_locked(
     registry: Rc<ChatRegistry>,
     input: SetChatParentRequest,
+    authority: Option<AssertAuthority>,
 ) -> Result<SetChatParentResponse, Box<dyn Error>> {
+    if let Some(check) = &authority {
+        check()?;
+    }
     let durability = registry.reconcile_unknown_durability(&input.chat_id).await;
     match durability {
         ReconciledDurability::Unavailable => return Err(not_found().into()),
@@ -63,7 +75,7 @@ async fn set_locked(
         ReconciledDurability::Confirmed => {}
     }
     let result = registry
-        .set_delegation_parent_phased(&input.chat_id, input.parent_chat_id)
+        .set_delegation_parent_with_authority(&input.chat_id, input.parent_chat_id, authority)
         .await
         .map_err(registry_failure)?
         .ok_or_else(not_found)?;

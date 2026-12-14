@@ -133,6 +133,7 @@ impl ScheduledPromptScheduler {
                 validation.assert_execution_mode_selection_supported(target)?;
                 Some(validation.execution_policy(&target.agent_id, executor)?)
             }
+            ScheduledPromptTarget::PublishedWorkflow(_) => return Err(invalid_definition().into()),
         };
         if policy == Some(AgentExecutionPolicy::Conversation) {
             definition.prompt = trim(&definition.prompt).to_owned();

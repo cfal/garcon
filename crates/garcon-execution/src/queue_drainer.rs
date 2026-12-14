@@ -1,6 +1,7 @@
 use std::{error::Error, rc::Rc};
 
 use async_trait::async_trait;
+use futures::future::LocalBoxFuture;
 use garcon_base::{
     keyed_lock::KeyedLock,
     log::{Logger, ScopedLogger, create_logger},
@@ -364,6 +365,12 @@ impl QueueDrainer {
                 )
                 .await;
             let result = match result {
+                Err(error) if error.is::<QueuedWorkflowFenced>() => {
+                    if let Some(wait) = admission.fence_wait {
+                        wait.await;
+                    }
+                    continue;
+                }
                 Err(error) if error.is::<QueueDispatchHalted>() => return Ok(()),
                 Err(error) => {
                     if let (Some(entry_id), Some(options)) =
@@ -462,12 +469,28 @@ impl QueueDrainer {
             input,
             &*self.new_id,
         ));
+        if let Some(guard) = &turn.workflow_control_guard {
+            if !guard.is_current() {
+                return Ok(DequeuedTurnAdmission::Discarded);
+            }
+            if let Some(wait) = guard.wait_for_fence() {
+                admission.fence_wait = Some(wait);
+                return Err(QueuedWorkflowFenced.into());
+            }
+        }
         callbacks.publish_turn_started(
             chat_id,
             turn.turn_id.as_deref().expect("dequeue assigned a turn id"),
         )?;
         match input {
             DequeuedTurnInput::Control { entry } => {
+                if entry
+                    .script_guard
+                    .as_ref()
+                    .is_some_and(|guard| !guard.is_current())
+                {
+                    return Ok(DequeuedTurnAdmission::Discarded);
+                }
                 let mut current = callbacks
                     .is_control_input_view_current(chat_id, &entry.input.transcript_view_id)?;
                 if current && let Some((ledger, pin)) = managed {
@@ -680,7 +703,12 @@ struct QueueAdmissionState {
     view: Option<TranscriptViewId>,
     failure: Option<Box<dyn Error>>,
     attachment_entry_id: Option<String>,
+    fence_wait: Option<LocalBoxFuture<'static, ()>>,
 }
+
+#[derive(Debug, thiserror::Error)]
+#[error("Queued workflow message is temporarily fenced")]
+struct QueuedWorkflowFenced;
 
 fn options_for_turn(
     mut options: RunAgentTurnOptions,
@@ -695,8 +723,16 @@ fn options_for_turn(
     options.client_message_id =
         Some(submission.map_or_else(new_id, |submission| submission.client_message_id.clone()));
     options.turn_id = Some(new_id());
+    options.script_profile =
+        submission.map_or_else(Default::default, |submission| submission.script_profile);
     match input {
         DequeuedTurnInput::Control { entry } => {
+            options.script_control_guard = entry.script_guard.clone();
+            options.workflow_control_guard = entry.workflow_guard.clone();
+            options.literal_script_reply = entry.script_guard.is_some();
+            if let Some(guard) = &entry.script_guard {
+                (options.script_profile, options.managed_script_origin) = guard.provenance();
+            }
             options.transcript_view_id = Some(entry.input.transcript_view_id.clone());
             options.command_type = Some(TurnCommandType::AgentRun);
             options.created_at = Some(entry.input.created_at.clone());

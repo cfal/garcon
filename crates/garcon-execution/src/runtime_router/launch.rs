@@ -1,4 +1,6 @@
 mod compaction;
+#[cfg(test)]
+mod tests;
 
 use std::{
     error::Error,
@@ -25,7 +27,8 @@ use garcon_contract::{
 use garcon_interface::{
     domain_error::DomainError,
     execution_v5::{
-        AgentExecutionContextV5, AgentExecutionHandle, AgentResumeRequestV5, AgentStartRequestV5,
+        AgentExecutionContextV5, AgentExecutionHandle, AgentExecutionSubmission,
+        AgentResumeRequestV5, AgentStartRequestV5, WorkflowInputJson,
     },
     integration::AgentIntegration,
     producer::AgentRunFailureDetail,
@@ -66,6 +69,7 @@ use crate::{
     types::{
         AgentTurnRunnerPort, ExecutionOperationResult, PrepareSteerDelivery, PreparedTurnLedger,
     },
+    workflow_control::assert_workflow_conversation,
 };
 use garcon_remote_client::directory::AgentDirectory;
 
@@ -73,6 +77,7 @@ use super::preparation::{
     LaunchTranscript, execution_configuration, require_chat_for_launch,
     resolve_execution_selection, validate_endpoint,
 };
+use super::session_lifecycle::NativePointBinding;
 
 const EXECUTOR_OUTPUT_GAP_NOTICE: &str = "Some agent output could not be delivered from the executor. Reload from native history after this turn finishes to recover it.";
 
@@ -206,6 +211,9 @@ impl RegisteredTurnRunner {
             execution_admission: options.execution_admission,
             api_provider_id: options.api_provider_id,
             model_endpoint_id: options.model_endpoint_id,
+            managed_script_origin: options.managed_script_origin,
+            script_control_guard: options.script_control_guard,
+            script_profile: options.script_profile,
             ..Default::default()
         };
         self.start(
@@ -214,6 +222,7 @@ impl RegisteredTurnRunner {
             run,
             options.dispatch_deadline,
             options.on_context_preparation,
+            options.workflow_input,
         )
         .await
     }
@@ -225,6 +234,7 @@ impl RegisteredTurnRunner {
         options: RunAgentTurnOptions,
         deadline: Option<f64>,
         on_context: Option<crate::session_types::ContextPreparationListener>,
+        workflow_input: Option<WorkflowInputJson>,
     ) -> ExecutionOperationResult<()> {
         let chat = launch.chat;
         let mut state = DispatchingRun::default();
@@ -240,10 +250,15 @@ impl RegisteredTurnRunner {
             let entry = require_chat_for_launch(&self.options.chats, chat, options.model.as_deref())?;
             let integration = self.options.directory.require(&entry.agent_id, entry.executor_id.as_deref())?;
             let selection = resolve_execution_selection(&self.options.endpoints, &entry, &options)?;
+            Self::assert_workflow_selection(&options, &integration, &selection.model)?;
+            if workflow_input.is_some() && !integration.literal_execution.as_ref().is_some_and(|literal| literal.runs_commands(&selection.model)) {
+                return Err(workflow_input_refused().into());
+            }
             validate_endpoint(&self.options.endpoints, &integration, &selection, options.execution_admission.as_deref(), deadline).await?;
             let prepared = self.transcript().prepare_prompt(chat, prompt, &options, deadline).await?;
             Self::assert_admission(&options)?;
             let PreparedAgentPrompt::Dispatch { prompt, outbound_prompt, attachments, excluded_ordinals, view_id, submission } = prepared else { return Ok(()); };
+            let submission = with_workflow_input(submission, workflow_input)?;
             launch.require_prepared_view(&view_id)?;
             let (lease, run_id) = self.begin(chat, &entry, &options, TurnCommandType::ChatStart, Some(&view_id))?;
             state.id = Some(run_id.clone());
@@ -275,7 +290,8 @@ impl RegisteredTurnRunner {
             let call = sending(&options, deadline);
             let context = self.context(chat, &entry, &options, &selection, &run_id, &integration, lease, call.clone(), submission).await?;
             let request = AgentStartRequestV5 { context, prompt: outbound_prompt, attachments, carried_context: carryover.context };
-            Self::assert_admission(&options)?;
+            Self::wait_for_dispatch_admission(&options).await?;
+            Self::assert_workflow_selection(&options, &integration, &request.context.model)?;
             self.options.endpoints.resolve_endpoint_reference(&selection)?;
             state.invoked = true;
             self.options.registry.runtime_sessions().mark_launch_dispatched(chat, &run_id);
@@ -284,7 +300,7 @@ impl RegisteredTurnRunner {
                 .start_with_admission(request, Some(call), options.execution_admission.clone())
                 .await;
             self.launch_settled(chat, &entry.agent_id, &run_id, outcome).await?;
-            Self::assert_admission(&options)?;
+            assert_execution_admission_open(options.execution_admission.as_deref(), || Box::new(LockAborted))?;
             let exists = if integration.literal_execution.is_some() { self.options.chats.has_chat(chat) } else {
                 self.options.chats.update_chat(chat, ChatRegistryPatch {
                     model: Some(selection.model),
@@ -334,6 +350,7 @@ impl RegisteredTurnRunner {
                 .options
                 .directory
                 .require(&entry.agent_id, entry.executor_id.as_deref())?;
+            Self::assert_workflow_selection(&options, &integration, &selection.model)?;
             validate_endpoint(
                 &self.options.endpoints,
                 &integration,
@@ -388,7 +405,8 @@ impl RegisteredTurnRunner {
                 prompt: outbound_prompt,
                 attachments,
             };
-            Self::assert_admission(&options)?;
+            Self::wait_for_dispatch_admission(&options).await?;
+            Self::assert_workflow_selection(&options, &integration, &request.context.model)?;
             self.options
                 .endpoints
                 .resolve_endpoint_reference(&selection)?;
@@ -419,9 +437,50 @@ impl RegisteredTurnRunner {
     }
 
     fn assert_admission(options: &RunAgentTurnOptions) -> ExecutionOperationResult<()> {
+        if let Some(guard) = &options.workflow_control_guard {
+            guard.check()?;
+        }
+        if let Some(guard) = &options.script_control_guard {
+            guard.check()?;
+        }
         assert_execution_admission_open(options.execution_admission.as_deref(), || {
             Box::new(LockAborted)
         })
+    }
+
+    fn assert_workflow_selection(
+        options: &RunAgentTurnOptions,
+        integration: &AgentIntegration,
+        model: &str,
+    ) -> ExecutionOperationResult<()> {
+        if options.workflow_control_guard.is_some() {
+            assert_workflow_conversation(integration, model)?;
+        }
+        Ok(())
+    }
+
+    async fn wait_for_dispatch_admission(
+        options: &RunAgentTurnOptions,
+    ) -> ExecutionOperationResult<()> {
+        loop {
+            Self::assert_admission(options)?;
+            let Some(wait) = options
+                .workflow_control_guard
+                .as_ref()
+                .and_then(|guard| guard.wait_for_fence())
+            else {
+                return Ok(());
+            };
+            if let Some(signal) = admission_signal(options) {
+                tokio::select! {
+                    biased;
+                    () = signal.cancelled() => {},
+                    () = wait => {},
+                }
+            } else {
+                wait.await;
+            }
+        }
     }
 
     fn capture_launch<'a>(&self, chat: &'a str) -> ExecutionOperationResult<PendingLaunch<'a>> {
@@ -504,6 +563,9 @@ impl RegisteredTurnRunner {
                 admission
                     .map(|admission| Box::pin(async move { admission.mark_started().await }) as _)
             })?;
+        if options.managed_script_origin {
+            self.options.ledger.mark_managed_run(chat, &run_id)?;
+        }
         Ok((lease, run_id))
     }
 
@@ -521,7 +583,7 @@ impl RegisteredTurnRunner {
         integration: &AgentIntegration,
         lease: Rc<ProducerLease>,
         call: ExecutorCallOptions,
-        submission: Option<Box<garcon_interface::execution_v5::AgentExecutionSubmission>>,
+        submission: Option<Box<AgentExecutionSubmission>>,
     ) -> ExecutionOperationResult<AgentExecutionContextV5> {
         let configuration = execution_configuration(
             &self.options.directory,
@@ -531,6 +593,35 @@ impl RegisteredTurnRunner {
             options,
         )?;
         let producer_binding = self.bind(integration, chat, lease, call).await?;
+        if !integration
+            .literal_execution
+            .as_ref()
+            .is_some_and(|literal| literal.runs_commands(&selection.model))
+        {
+            let point = if integration.forking.is_some() {
+                let key = self.options.store.capture_chat_key(chat)?;
+                self.options
+                    .store
+                    .existing_current_view(chat)?
+                    .map(|view| NativePointBinding {
+                        ledger_key: key,
+                        view_id: view.view_id.to_string(),
+                    })
+            } else {
+                None
+            };
+            self.options
+                .registry
+                .runtime_sessions()
+                .bind_script_producer(
+                    chat,
+                    run,
+                    &producer_binding.scope,
+                    &entry.agent_ownership_epoch,
+                    options,
+                    point,
+                )?;
+        }
         Ok(AgentExecutionContextV5 {
             chat_id: chat.into(),
             project_path: entry.project_path.clone(),
@@ -644,7 +735,7 @@ impl RegisteredTurnRunner {
             options
                 .command_type
                 .get_or_insert(TurnCommandType::AgentRun);
-            self.start(launch, prompt, options, None, None).await
+            self.start(launch, prompt, options, None, None, None).await
         }
     }
 }
@@ -793,10 +884,13 @@ impl ProducerBindingEvents for BindingEvents {
         lease: &Rc<dyn TranscriptProducerLease>,
     ) -> ExecutionOperationResult<bool> {
         in_ledger_callback(|| {
-            if self.owner(chat, lease).is_some()
+            if let Some(owner) = self.owner(chat, lease)
                 && !lease.closed()
                 && let Some(view) = self.store.current_view(chat)?
             {
+                if let Some(run) = self.ledger.active_run_id(chat) {
+                    owner.runtime_sessions().fence_script_producer(chat, &run);
+                }
                 self.ledger.append_notice(
                     chat,
                     &view.view_id,
@@ -873,4 +967,22 @@ fn sending(options: &RunAgentTurnOptions, dispatch_deadline: Option<f64>) -> Exe
         dispatch_deadline,
         timeout_ms: None,
     }
+}
+
+fn with_workflow_input(
+    submission: Option<Box<AgentExecutionSubmission>>,
+    workflow_input: Option<WorkflowInputJson>,
+) -> ExecutionOperationResult<Option<Box<AgentExecutionSubmission>>> {
+    let Some(workflow_input) = workflow_input else {
+        return Ok(submission);
+    };
+    let mut submission = submission.ok_or_else(workflow_input_refused)?;
+    submission.workflow_input_json = Some(workflow_input);
+    Ok(Some(submission))
+}
+
+fn workflow_input_refused() -> DomainError {
+    DomainError::new_validation(
+        "Workflow input data is accepted only by a submitted command in a command mode.",
+    )
 }

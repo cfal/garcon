@@ -52,6 +52,12 @@ jobs:
       - name: Install oracle dependencies
         run: bun install --frozen-lockfile
 
+      - name: Stage the worker beside Rust test executables
+        run: bun scripts/stage-rust-test-worker.js dev
+
+      - name: Test worker confinement and cleanup on parent loss
+        run: cargo test --locked -p garcon-eval-client --lib --test supervision
+
       - name: Test the local IPC endpoint
         # The fixture root counts toward the Unix socket pathname limit.
         env:
@@ -77,7 +83,15 @@ jobs:
           grep -q '^test result: ok\. 1 passed; 0 failed; 0 ignored;' "$log"
 
       - name: Build the native CLI, controller, and executor
-        run: cargo build --locked -p garcon-cli -p garcon-controller -p garcon-executor
+        run: cargo build --locked -p garcon-cli -p garcon-controller -p garcon-executor -p garcon-monty-worker
+
+      - name: Build the packaged worker probe
+        run: bun scripts/packaged-worker-probe.js
+
+      - name: Exercise the installed worker with a remote executor
+        run: bun scripts/smoke-rust-processes.js target/debug
+        env:
+          TMPDIR: /tmp
 
       - name: Exercise the native CLI with controller and worker
         env:

@@ -1,7 +1,7 @@
 # Static Linux Executor
 
-The standalone x86-64 Linux `garcon-executor` ships as static glibc and musl
-builds. Prefer glibc on glibc hosts and musl on Alpine. Neither needs Bun or
+The standalone x86-64 Linux executor and its companion `garcon-monty-worker`
+ship together as static glibc and musl builds. Prefer glibc on glibc hosts and musl on Alpine. Neither needs Bun or
 an ELF loader. It still needs a
 compatible Linux kernel and the host tools used by the enabled features: a shell
 and a working PTY device for terminals, Git/GH for their services, and any installed
@@ -14,9 +14,10 @@ The musl executor's own hostname lookup uses `/etc/hosts` and DNS configured thr
 `/etc/resolv.conf`, not glibc NSS plugins. Use names that resolve through those
 sources. If user accounts come from NSS plugins, set `HOME`, `--config-dir`, and
 `--project-base-dir` explicitly. Set `GARCON_TERMINAL_SHELL=/bin/sh` if the host has
-no Bash or other desired shell. Executable scripts launched directly by the worker
-need a shebang: without one, Git, GH and provider CLIs fail to start with an exec
-format error, and a terminal shell starts and exits at once with code 1. For an internal TLS CA, configure the normal trust inputs, such
+no Bash or other desired shell. Give executable scripts a shebang. Without one,
+Git, GH and provider CLI wrappers fail with an exec format error. For a terminal
+shell, musl exits with code 1 while glibc runs the script through `/bin/sh`.
+For an internal TLS CA, configure the normal trust inputs, such
 as `NODE_EXTRA_CA_CERTS`, rather than disabling verification.
 
 ## Build And Copy
@@ -25,7 +26,7 @@ On an x86-64 Linux build host, install a C toolchain and binutils. For glibc:
 
 ```bash
 CARGO_BUILD_JOBS=1 bash scripts/build-linux.sh glibc --executor-only
-(cd dist/rust-static-executor && sha256sum --check --strict garcon-executor-linux-x86_64-glibc.sha256)
+(cd dist/rust-static-executor && sha256sum --check --strict garcon-executor-linux-x86_64-glibc.sha256 garcon-monty-worker-linux-x86_64-glibc.sha256)
 ```
 
 For musl, also install `musl-gcc` (Debian's `musl-tools`) and the Rust target:
@@ -34,13 +35,14 @@ For musl, also install `musl-gcc` (Debian's `musl-tools`) and the Rust target:
 rustup target add --toolchain 1.99.1 x86_64-unknown-linux-musl
 CARGO_BUILD_JOBS=1 bash scripts/build-linux.sh musl --executor-only
 cd dist/rust-static-executor
-sha256sum --check --strict garcon-executor-linux-x86_64-musl.sha256
+sha256sum --check --strict garcon-executor-linux-x86_64-musl.sha256 garcon-monty-worker-linux-x86_64-musl.sha256
 ```
 
-Transfer `garcon-executor-linux-x86_64-<libc>` and its `.sha256` sidecar together.
-Verify again on the destination and ensure the binary is executable
-(`chmod +x garcon-executor-linux-x86_64-musl` after a CI download). Releases ship
-it as `garcon-executor-v<version>-linux-x86_64-<libc>.tar.gz`, beside the host bundle.
+Transfer `garcon-executor-linux-x86_64-<libc>` and `garcon-monty-worker-linux-x86_64-<libc>`
+with their individual `.sha256` files. Keep the two executables together without
+renaming them. Verify both checksums on the destination and make both files executable.
+Releases ship the pair in `garcon-executor-v<version>-linux-x86_64-<libc>.tar.gz`
+beside the host bundle.
 
 <a id="owner-smoke-runbook"></a>
 
@@ -124,7 +126,8 @@ Do not change the product or update goldens to make a check pass.
 
 1. Build and package the musl worker as above. Build the host controller and
    comparison worker with the shipped profile from the repository root:
-   `cargo build --locked --profile dist -p garcon-controller -p garcon-executor`.
+   `cargo build --locked --profile dist -p garcon-controller -p garcon-executor -p garcon-monty-worker`.
+   Stage the test-only probe with `bun scripts/packaged-worker-probe.js`.
    Record the source, toolchain versions, `stat -c %s` size, and SHA-256 of
    both executors.
 2. From the checkout root, set
@@ -170,8 +173,8 @@ Do not change the product or update goldens to make a check pass.
    worker-dials controller endpoint. Verify trust and rejection with/without
    `NODE_EXTRA_CA_CERTS` on the dialer. Compare child PATH resolution using a
    temporary first-on-PATH directory and a shebang-bearing `git` wrapper that
-   records an invocation and execs the actual Git; both workers must pick the
-   wrapper for Git status. Only the musl worker refuses shebang-less text.
+   records an invocation and execs the actual Git. Both workers must pick the
+   wrapper for Git status and refuse to run it after you remove the shebang.
 6. Copy only the static binary into a disposable `FROM scratch` image with
    `COPY garcon-executor-linux-x86_64-musl /garcon-executor` and
    `ENTRYPOINT ["/garcon-executor"]`. Run `docker run --rm <smoke-image> --help`.

@@ -14,8 +14,10 @@ use garcon_contract::{
     },
     chat_id::ChatId,
     error_codes::ErrorCode,
+    script_permissions::ScriptTurnProfile,
     trimmed_string::NonEmptyTrimmedString,
 };
+use garcon_interface::domain_error::AssertAuthority;
 use garcon_js::OptionalNullable;
 use garcon_ledger::store::TranscriptReadSignal;
 use tokio_util::sync::CancellationToken;
@@ -239,11 +241,38 @@ impl HandoffCommands {
         self: &Rc<Self>,
         input: AgentRunCommandRequest,
     ) -> ExecutionOperationResult<AgentTurnCommandResponse> {
+        self.submit_run_with_authority(input, None).await
+    }
+
+    pub async fn submit_run_with_authority(
+        self: &Rc<Self>,
+        input: AgentRunCommandRequest,
+        authority: Option<AssertAuthority>,
+    ) -> ExecutionOperationResult<AgentTurnCommandResponse> {
+        self.submit_run_with_profile(input, authority, ScriptTurnProfile::Unattended)
+            .await
+    }
+
+    pub async fn submit_browser_run(
+        self: &Rc<Self>,
+        input: AgentRunCommandRequest,
+    ) -> ExecutionOperationResult<AgentTurnCommandResponse> {
+        self.submit_run_with_profile(input, None, ScriptTurnProfile::Interactive)
+            .await
+    }
+
+    async fn submit_run_with_profile(
+        self: &Rc<Self>,
+        input: AgentRunCommandRequest,
+        authority: Option<AssertAuthority>,
+        profile: ScriptTurnProfile,
+    ) -> ExecutionOperationResult<AgentTurnCommandResponse> {
         let this = self.clone();
         self.session
             .support
             .with_chat_mutation_lock(input.chat_id.clone(), move |deadline| async move {
-                this.submit_run_locked(input, deadline).await
+                this.submit_run_locked(input, deadline, authority, profile)
+                    .await
             })
             .await
     }
@@ -252,10 +281,21 @@ impl HandoffCommands {
         &self,
         input: AgentRunCommandRequest,
         deadline: f64,
+        authority: Option<AssertAuthority>,
+        profile: ScriptTurnProfile,
     ) -> ExecutionOperationResult<AgentTurnCommandResponse> {
+        if let Some(check) = &authority {
+            check()?;
+        }
         let session = &self.session;
         let Some(handoff) = &input.handoff else {
-            return session.submit_direct_run_locked(input, deadline).await;
+            return match authority {
+                Some(check) => session.submit_cli_run_locked(input, deadline, &check).await,
+                None if profile == ScriptTurnProfile::Interactive => {
+                    session.submit_browser_run_locked(input, deadline).await
+                }
+                None => session.submit_direct_run_locked(input, deadline).await,
+            };
         };
         let chat = &input.chat_id;
         let support = &session.support;
@@ -307,7 +347,7 @@ impl HandoffCommands {
                     support.throw_recorded_execution_failure(&record)?;
                 }
                 let reply = agent_turn_duplicate(record, chat)?;
-                return self.project_and_apply_tags(reply, &input).await;
+                return self.project_and_apply_tags(reply, &input, authority).await;
             }
         }
         let source = support
@@ -353,6 +393,9 @@ impl HandoffCommands {
             },
             &self.service,
             session.queue.as_ref(),
+            authority
+                .clone()
+                .map(|check| Rc::new(CliHandoffDecision(check)) as Rc<dyn HandoffDecisionGuard>),
         )
         .await?;
         let target = &prepared.target;
@@ -367,6 +410,9 @@ impl HandoffCommands {
                 attachments: input.images.as_deref().unwrap_or_default(),
             },
         )?;
+        if let Some(check) = &authority {
+            check()?;
+        }
         let record = session
             .ledger
             .accept(&LedgerAcceptInput {
@@ -389,6 +435,7 @@ impl HandoffCommands {
                         transcript_view_id: Some(input.transcript_view_id.clone()),
                         excluded_resend_ordinals: run_exclusions(&input),
                         command_type: Some(TurnCommandType::AgentRun),
+                        script_profile: profile,
                         ..prepared.options
                     },
                     user_message_presentation: input.user_message_presentation.clone(),
@@ -398,20 +445,41 @@ impl HandoffCommands {
                 },
             )
             .await?;
-        self.project_and_apply_tags(reply, &input).await
+        self.project_and_apply_tags(reply, &input, authority).await
     }
 
     async fn project_and_apply_tags(
         &self,
         accepted: AgentTurnAcknowledgement,
         request: &AgentRunCommandRequest,
+        authority: Option<AssertAuthority>,
     ) -> ExecutionOperationResult<AgentTurnCommandResponse> {
         let reply = AgentTurnCommandResponse {
             accepted,
             relationships: Default::default(),
             chat: OptionalNullable::some(self.projector.require_chat(&request.chat_id).await?.0),
         };
-        Ok(self.session.apply_post_admission_tags(reply, request).await)
+        Ok(self
+            .session
+            .apply_post_admission_tags(reply, request, authority)
+            .await)
+    }
+}
+
+struct CliHandoffDecision(AssertAuthority);
+
+#[async_trait(?Send)]
+impl HandoffDecisionGuard for CliHandoffDecision {
+    fn cli_authority(&self) -> Option<AssertAuthority> {
+        Some(self.0.clone())
+    }
+
+    async fn decide(
+        &self,
+        work: DecideHandoffWork<'_>,
+    ) -> ExecutionOperationResult<AgentHandoffIntent> {
+        (self.0)()?;
+        work().await
     }
 }
 

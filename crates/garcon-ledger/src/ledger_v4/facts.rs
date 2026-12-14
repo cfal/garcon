@@ -10,8 +10,9 @@ use crate::{
 
 use super::ViewSeq;
 
-const PROVIDER_ACTIVITY_NOTICES: [&str; 10] = [
+const PROVIDER_ACTIVITY_NOTICES: [&str; 11] = [
     "chat-id-request",
+    "script-request",
     "chat-id-disclosure",
     "inter-agent-send-request",
     "agent-start-request",
@@ -23,11 +24,12 @@ const PROVIDER_ACTIVITY_NOTICES: [&str; 10] = [
     "inter-agent-message-received",
 ];
 
-const NATIVE_RESULT_OUTCOME_NOTICES: [&str; 4] = [
+const NATIVE_RESULT_OUTCOME_NOTICES: [&str; 5] = [
     "agent-start-outcome",
     "agent-resume-outcome",
     "agent-schedule-outcome",
     "ticket-command-outcome",
+    "script-outcome",
 ];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

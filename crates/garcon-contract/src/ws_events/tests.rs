@@ -112,6 +112,17 @@ fn parses_only_the_closed_invalidation_reasons() {
 }
 
 #[test]
+fn invalidates_script_permissions_only_by_canonical_chat_id() {
+    let mut event =
+        json!({"type": "chat-script-permissions-invalidated", "chatId": "1783725900000200"});
+    round_trip(event.clone(), EventKey::ChatScriptPermissionsInvalidated);
+    for invalid in [json!("chat-1"), json!(null), json!(1783725900000200_u64)] {
+        event["chatId"] = invalid;
+        rejects(event.clone());
+    }
+}
+
+#[test]
 fn parses_the_body_free_per_chat_selection_invalidation_strictly() {
     let event =
         json!({"type": "chat-preambles-invalidated", "chatId": "1783725900000200", "revision": 3});

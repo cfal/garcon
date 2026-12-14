@@ -17,6 +17,7 @@ use garcon_contract::{
     },
 };
 use garcon_js::trim;
+use garcon_stores::scheduled_prompts::store::WorkflowPromptGrant;
 
 use crate::{
     command_support::{CommandSupport, assert_content, validation},
@@ -24,6 +25,7 @@ use crate::{
     control_state::{StoredChatExecutionControlState, has_pending_turn_input},
     scheduled_prompts::dispatcher::{ScheduledExistingChatInput, ScheduledExistingChatOutcome},
     types::ExecutionOperationResult,
+    workflow_control::WorkflowControlCheck,
 };
 
 struct ScheduledRun {
@@ -32,10 +34,17 @@ struct ScheduledRun {
     client_request_id: String,
     client_message_id: String,
     command: String,
+    workflow_guard: Option<WorkflowControlCheck>,
 }
 
 #[async_trait(?Send)]
 trait LockedScheduledSend {
+    fn workflow_guard(
+        &self,
+        _: WorkflowPromptGrant,
+    ) -> ExecutionOperationResult<WorkflowControlCheck> {
+        Err("Scheduled workflow prompt authority is unavailable".into())
+    }
     fn selection(&self, chat: &str) -> Option<ScheduledPromptExecutionSelection>;
     fn execution_policy(&self, chat: &str) -> ExecutionOperationResult<AgentExecutionPolicy>;
     async fn current_view(&self, chat: &str) -> ExecutionOperationResult<String>;
@@ -74,6 +83,18 @@ async fn submit_locked(
     input: ScheduledExistingChatInput,
     deadline: f64,
 ) -> ExecutionOperationResult<ScheduledExistingChatOutcome> {
+    let workflow_guard = input
+        .workflow_grant
+        .map(|grant| {
+            if grant.chat_id != chat_id.as_str()
+                || input.transcript_view_id.as_deref() != Some(grant.view_id.as_str())
+                || input.busy_behavior != ScheduledPromptBusyBehavior::Skip
+            {
+                return Err("Scheduled workflow prompt target changed".into());
+            }
+            ports.workflow_guard(grant)
+        })
+        .transpose()?;
     let selection = ports
         .selection(&chat_id)
         .ok_or_else(|| validation(ErrorCode::SESSION_NOT_FOUND, "Session not found", 404))?;
@@ -88,6 +109,9 @@ async fn submit_locked(
     ports.assert_current_view(&chat_id, &view).await?;
     let busy = ports.owns_execution(&chat_id);
     let control = ports.read_control(&chat_id).await?;
+    if let Some(guard) = &workflow_guard {
+        guard.check()?;
+    }
     let result_chat_id = chat_id.to_string();
     match scheduled_delivery(busy, &control, input.busy_behavior) {
         Delivery::SkipBusy => Ok(ScheduledExistingChatOutcome::SkippedBusy {
@@ -125,6 +149,7 @@ async fn submit_locked(
                         client_request_id: input.client_request_id,
                         client_message_id: input.client_message_id,
                         command: command.into(),
+                        workflow_guard,
                     },
                     deadline,
                 )

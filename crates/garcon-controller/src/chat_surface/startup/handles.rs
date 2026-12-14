@@ -35,6 +35,10 @@ impl StartedChatSurface {
         &self.execution.runtime.title_generator
     }
 
+    pub(crate) fn transcript_ledger(&self) -> &Rc<TranscriptLedgerService> {
+        &self.ledger
+    }
+
     pub(crate) fn retain_executor_references(&self) -> &RetainReferences {
         &self.execution.runtime.retain_executor_references
     }
@@ -56,6 +60,7 @@ impl StartedChatSurface {
     }
 
     pub(crate) fn quiesce_on_drop(&self) {
+        self.script_permissions.close();
         self.http_workspace_writes.close();
         self.execution.runtime.manager.quiesce();
         self.execution.handoffs.shutdown();

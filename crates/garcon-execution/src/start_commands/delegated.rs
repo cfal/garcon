@@ -7,7 +7,12 @@ use super::{
 };
 use crate::{
     accepted_input_handler::ExecutionAggregateError,
+    agent_start_selection_service::{
+        DelegatedScriptCeiling, delegated_provider_mode_allowed,
+        delegated_start_requires_change_target,
+    },
     command_project_path::StartProjectUnavailableError,
+    control_state::ScriptControlCheck,
     execution_errors::{execution_domain_error, is_recoverable_preamble_admission_error},
     session_types::{ContextPreparationPhase, assert_execution_admission_open},
     types::PreparedTurnLedger,
@@ -30,7 +35,9 @@ use garcon_contract::{
     agent_start_progress::AgentStartProgressPhase,
     chat_id::ChatId,
     chat_parentage::{ChatLineage, ChatLineageKind},
+    executors::effective_executor_id,
     garcon_agent_result::AgentPreambleRejectionReason,
+    script_permissions::{ScriptPermissions, ScriptTurnProfile},
     start_selection::StartSelectionError,
 };
 use garcon_interface::execution::AgentExecutionAdmission;
@@ -57,6 +64,8 @@ pub(super) struct DelegatedLaunch {
     pub signal: CancellationToken,
     pub ready: oneshot::Receiver<()>,
     pub progress_tasks: TaskTracker,
+    pub script_permissions: ScriptPermissions,
+    pub guard: Option<ScriptControlCheck>,
 }
 
 impl DelegatedStartCommands {
@@ -65,6 +74,26 @@ impl DelegatedStartCommands {
             commands,
             progress_tasks,
         }
+    }
+
+    pub async fn submit_script_start_locked(
+        &self,
+        input: AgentStartRequest<'_>,
+        script_permissions: ScriptPermissions,
+        guard: ScriptControlCheck,
+        signal: &CancellationToken,
+        deadline: f64,
+    ) -> Result<AcceptedAgentStart, AgentStartFailure> {
+        self.commands
+            .submit_agent_command_start_locked(
+                input,
+                signal,
+                deadline,
+                self.progress_tasks.clone(),
+                Some((script_permissions, guard)),
+            )
+            .await
+            .map_err(start_failure)
     }
 }
 
@@ -77,7 +106,13 @@ impl AgentStartCommands for DelegatedStartCommands {
         deadline: f64,
     ) -> Result<AcceptedAgentStart, AgentStartFailure> {
         self.commands
-            .submit_agent_command_start_locked(input, signal, deadline, self.progress_tasks.clone())
+            .submit_agent_command_start_locked(
+                input,
+                signal,
+                deadline,
+                self.progress_tasks.clone(),
+                None,
+            )
             .await
             .map_err(start_failure)
     }
@@ -90,9 +125,27 @@ impl StartCommands {
         signal: &CancellationToken,
         deadline: f64,
         progress_tasks: TaskTracker,
+        approved: Option<(ScriptPermissions, ScriptControlCheck)>,
     ) -> ExecutionOperationResult<AcceptedAgentStart> {
         check_signal(Some(signal))?;
         self.support.require_chat(input.parent_chat_id)?;
+        let parent_policy = self
+            .support
+            .chats
+            .script_policy(input.parent_chat_id)
+            .ok_or("The parent script policy is unavailable")?
+            .script_permissions;
+        let was_explicitly_approved = approved.is_some();
+        let (script_permissions, guard) = match approved {
+            Some((permissions, guard)) => {
+                guard.check()?;
+                (permissions, Some(guard))
+            }
+            None => {
+                let guard = self.legacy_delegated_ceiling(&input, &parent_policy)?;
+                (parent_policy, guard)
+            }
+        };
         if self
             .transcript_store
             .existing_current_view(input.parent_chat_id)?
@@ -129,6 +182,28 @@ impl StartCommands {
             })
             .transpose()?;
         let selection = input.selection;
+        if was_explicitly_approved
+            && !self
+                .support
+                .chats
+                .get_chat(input.parent_chat_id)
+                .is_some_and(|parent| {
+                    delegated_provider_mode_allowed(
+                        &self.directory,
+                        &parent,
+                        input.agent_id,
+                        input.executor_id,
+                        &selection,
+                    )
+                })
+        {
+            return Err(validation(
+                ErrorCode::OPERATION_UNSUPPORTED,
+                "The delegated provider permission mode is wider, unsupported, or not comparable",
+                403,
+            )
+            .into());
+        }
         let request = ChatStartInput {
             origin: ChatStartOrigin::AgentCommand,
             title: input.title.map(str::to_owned),
@@ -154,7 +229,7 @@ impl StartCommands {
             user_message_presentation: None,
             ordered_preamble_ids: Some(vec![]),
         };
-        if let Some(record) = self.replay_start(&request, snapshot.as_ref()).await? {
+        if let Some(record) = self.replay_start(&request, snapshot.as_ref(), None).await? {
             let replay = self
                 .response(request.chat_id, record, CommandStatus::Duplicate)
                 .await?;
@@ -163,8 +238,21 @@ impl StartCommands {
                 start: Box::new(|| {}),
             });
         }
-        let normalized = self.normalize_start(request, deadline, snapshot).await?;
+        let normalized = self
+            .normalize_start(request, deadline, snapshot, None)
+            .await?;
+        if was_explicitly_approved && normalized.project_path != normalized.input.project_path {
+            return Err(validation(
+                ErrorCode::STALE_CHAT_OWNERSHIP,
+                "The approved delegated project changed before admission",
+                409,
+            )
+            .into());
+        }
         check_signal(Some(signal))?;
+        if let Some(guard) = &guard {
+            guard.check()?;
+        }
         let (start, ready) = oneshot::channel();
         let record = self
             .admit_start(
@@ -174,7 +262,11 @@ impl StartCommands {
                     signal: signal.clone(),
                     ready,
                     progress_tasks,
+                    script_permissions,
+                    guard,
                 }),
+                None,
+                None,
             )
             .await?;
         let turn_id = record
@@ -187,6 +279,73 @@ impl StartCommands {
                 let _ = start.send(());
             }),
         })
+    }
+
+    fn legacy_delegated_ceiling(
+        &self,
+        input: &AgentStartRequest<'_>,
+        policy: &ScriptPermissions,
+    ) -> ExecutionOperationResult<Option<ScriptControlCheck>> {
+        let workspace = self
+            .settings
+            .script_policy()
+            .ok_or("Script settings are unavailable")?;
+        if workspace.uses_legacy_categories_for(policy.mode()) {
+            return Ok(None);
+        }
+        let denied = || {
+            validation(
+                ErrorCode::VALIDATION_FAILED,
+                "The delegated launch cannot widen its parent's provider or script permissions.",
+                403,
+            )
+        };
+        let chat = input.parent_chat_id.to_owned();
+        let parent = self.support.chats.get_chat(&chat).ok_or_else(denied)?;
+        if delegated_start_requires_change_target(
+            &parent,
+            input.agent_id,
+            input.executor_id,
+            &input.selection,
+        ) || !delegated_provider_mode_allowed(
+            &self.directory,
+            &parent,
+            input.agent_id,
+            input.executor_id,
+            &input.selection,
+        ) {
+            return Err(denied().into());
+        }
+        let source_id = effective_executor_id(parent.executor_id.as_deref());
+        let target_id = input.executor_id.to_owned();
+        let source = DelegatedScriptCeiling::capture(&self.manager, &workspace, &source_id)
+            .ok_or_else(denied)?;
+        let target = DelegatedScriptCeiling::capture(&self.manager, &workspace, &target_id)
+            .ok_or_else(denied)?;
+        if !source.permits_child(
+            &target,
+            &workspace,
+            policy,
+            ScriptTurnProfile::Unattended,
+            policy,
+        ) {
+            return Err(denied().into());
+        }
+        let (chats, settings, manager) = (
+            self.support.chats.clone(),
+            self.settings.clone(),
+            self.manager.clone(),
+        );
+        Ok(Some(ScriptControlCheck::new(move || {
+            chats.get_chat(&chat).as_ref() == Some(&parent)
+                && settings.script_policy().is_some_and(|current| {
+                    current.policy_revision == workspace.policy_revision
+                        && DelegatedScriptCeiling::capture(&manager, &current, &source_id).as_ref()
+                            == Some(&source)
+                        && DelegatedScriptCeiling::capture(&manager, &current, &target_id).as_ref()
+                            == Some(&target)
+                })
+        })))
     }
 }
 

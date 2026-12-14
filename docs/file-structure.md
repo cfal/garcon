@@ -51,7 +51,12 @@ crates/
   garcon-remote-client/          Remote executor RPC client, continuity, target manager
   garcon-chats/                  Chat registry, metadata, carryover, ownership journal
   garcon-ledger/                 Authoritative per-chat SQLite transcript
-  garcon-stores/                 Other workspace stores; tickets and reviews on SQLite workers
+  garcon-stores/                 Other workspace stores; tickets, reviews and workflows on SQLite workers
+  garcon-workflows/              Workflow declarations, journal replay and fixture-only simulation
+  garcon-script/                 Stateless script stepping and host call verification
+  garcon-eval-protocol/          Private evaluator messages and limits
+  garcon-eval-client/            Worker discovery, isolation and supervision
+  garcon-monty-worker/           Python parser, prelude and evaluation process
   garcon-search/                 Derived, rebuildable transcript index
   garcon-runtime/                Executor host services: files, Git, terminals, browser tabs, projects
   garcon-agent-<id>/             One provider per crate
@@ -120,6 +125,16 @@ The controller owns chats, ledgers, queues, schedules, provider configuration/cr
   poster) over the SQLite store in
   `crates/garcon-stores/src/pull_request_reviews/`, which runs on a private
   SQLite worker thread.
+- [Workflows](workflow-engine.md) use the replay engine in `crates/garcon-workflows/`
+  and the private journal in `crates/garcon-stores/src/workflows/`. The controller
+  owns admission and scheduling; `garcon-execution` supplies managed turns and
+  point forks. Simulation does not use these execution ports.
+- `garcon-contract::script` defines the versioned step request, indexed typed
+  calls and answers, and terminal replies. `garcon-script` starts a fresh Python evaluator on every pass and verifies that earlier calls match the answer prefix.
+  Interactive scripts can return zero or one value; an explicit None return is distinct
+  from silence. Emit-only scripts have no interactive calls or dictionary and
+  return a staged batch only on success. The evaluator does not authorize
+  calls, write dictionaries, or deliver results.
 - Executor Git operations, including review patch bodies and pull-request diff
   projection, are `crates/garcon-runtime/src/git/`.
 - Share HTTP adaptation lives in `crates/garcon-http/src/routes/shares.rs`.

@@ -20,7 +20,7 @@ describe('File editor controls', () => {
       });
       await integration.client.waitForTurnTerminal(chatId, started.turnId);
       await page.goto(`${integration.garcon.baseUrl}/chat/${chatId}`);
-      await page.locator('[data-file-tree-entry-text]').filter({ hasText: name }).click();
+      await page.locator('[data-file-tree-entry-text]').getByText(name, { exact: true }).click();
       const surface = page.locator('[data-workspace-surface-id^="file:"][aria-hidden="false"]');
       const edit = surface.getByRole('button', { name: 'Edit', exact: true });
       await edit.click();

@@ -2,7 +2,7 @@ import {
 	MAX_MOBILE_RETURN_TARGETS,
 	WORKSPACE_WINDOW_RESOURCE_CEILING,
 	chatViewSurfaceId,
-	isPortableSingleton,
+	isMobileOnlyCapable,
 	terminalSurfaceId,
 	workspaceChatViewCount,
 	type DesktopWorkspaceNode,
@@ -89,10 +89,6 @@ function removeEveryPlacement(
 	};
 }
 
-function mayBeMobileOnly(surface: SurfaceDescriptor): boolean {
-	return surface.type === 'file' || surface.type === 'browser' || isPortableSingleton(surface);
-}
-
 function registerSurface(
 	snapshot: WorkspaceLayoutSnapshot,
 	mutation: Extract<WorkspaceLayoutMutation, { type: 'register-surface' }>,
@@ -103,8 +99,10 @@ function registerSurface(
 	if (snapshot.surfaces[mutation.surface.id]) {
 		throw new Error(`Surface already exists: ${mutation.surface.id}`);
 	}
-	if (!mutation.windowId && !mayBeMobileOnly(mutation.surface)) {
-		throw new Error('Only file, browser and portable singleton surfaces may be mobile-only');
+	if (!mutation.windowId && !isMobileOnlyCapable(mutation.surface)) {
+		throw new Error(
+			'Only file, browser, workflow and portable singleton surfaces may be mobile-only',
+		);
 	}
 	const placedTerminalId =
 		mutation.surface.type === 'terminal' ? mutation.surface.terminalId : null;
@@ -793,7 +791,7 @@ export function assertWorkspaceLayoutInvariants(snapshot: WorkspaceLayoutSnapsho
 	}
 	for (const id of snapshot.mobileOnlySurfaceIds) {
 		const surface = snapshot.surfaces[id];
-		if (!surface || !mayBeMobileOnly(surface)) {
+		if (!surface || !isMobileOnlyCapable(surface)) {
 			throw new Error(`Invalid mobile-only surface: ${id}`);
 		}
 		buckets.set(id, (buckets.get(id) ?? 0) + 1);

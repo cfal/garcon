@@ -36,6 +36,7 @@ vi.mock('$lib/chat/conversation/async-question-context.js', async (importOrigina
 const runtime = vi.hoisted(() => ({
 	autoScrollToBottom: false,
 	processing: true,
+	scriptPolicyConfigured: false,
 	hiddenToolTypes: [] as readonly string[],
 	child: null as ChatSessionRecord | null,
 	reduceMotion: false,
@@ -49,6 +50,11 @@ const runtime = vi.hoisted(() => ({
 }));
 
 vi.mock('$lib/context', () => ({
+	getRemoteSettings: () => ({
+		snapshot: runtime.scriptPolicyConfigured
+			? { features: { agentCommands: { enabled: true, scriptPolicyConfigured: true, scriptsEnabled: false } } }
+			: null,
+	}),
 	getExecutors: () => executors,
 	getAppShell: () => ({ isMobile: false }),
 	getChatSessions: () => ({
@@ -253,6 +259,7 @@ describe('ConversationPanel', () => {
 		cleanup();
 		runtime.autoScrollToBottom = false;
 		runtime.processing = true;
+		runtime.scriptPolicyConfigured = false;
 		runtime.hiddenToolTypes = [];
 		runtime.child = null;
 		runtime.reduceMotion = false;
@@ -527,6 +534,47 @@ describe('ConversationPanel', () => {
 				projectPath: entry.projectPath,
 			});
 		}
+	});
+
+	it('scopes the approval feed to the visible chat and current view, not command focus', async () => {
+		runtime.scriptPolicyConfigured = true;
+		const { panel } = makePanel();
+		const savedChat = { ...chat(), agentOwnershipEpoch: 'owner-1' };
+		const setView = (viewId: string) => seedTranscript(panel.transcript, savedChat.id, viewId, [], {
+			lastOrdinal: 0,
+			pageOldestOrdinal: 0,
+			nextBeforeOrdinal: null,
+			hasMore: false,
+		});
+		setView('view-1');
+		const props = {
+			surfaceId: panel.surfaceId,
+			chat: savedChat,
+			panel,
+			isVisible: true,
+			isCommandOwner: false,
+			ownsComposer: false,
+			actions: makeActions(),
+		};
+		const rendered = render(ConversationPanel, props);
+		const feed = rendered.container.querySelector('[data-conversation-feed-stub]')!;
+		const readTarget = () => JSON.parse(feed.getAttribute('data-script-policy-target') ?? 'null');
+		const initialTarget = { chatId: savedChat.id, transcriptViewId: 'view-1', agentOwnershipEpoch: 'owner-1' };
+		expect(readTarget()).toEqual(initialTarget);
+		expect(feed.getAttribute('data-announcements-enabled')).toBe('false');
+
+		await rendered.rerender({ ...props, isCommandOwner: true });
+		expect(rendered.container.querySelector('[data-conversation-feed-stub]')).toBe(feed);
+		expect(readTarget()).toEqual(initialTarget);
+
+		await rendered.rerender({ ...props, isVisible: false, isCommandOwner: true });
+		expect(readTarget()).toBeNull();
+		setView('view-2');
+		await rendered.rerender({ ...props, chat: { ...savedChat, agentOwnershipEpoch: 'owner-2' } });
+		expect(readTarget()).toEqual({ ...initialTarget, transcriptViewId: 'view-2', agentOwnershipEpoch: 'owner-2' });
+
+		await rendered.rerender({ ...props, chat: { ...savedChat, agentOwnershipEpoch: null } });
+		expect(readTarget()).toBeNull();
 	});
 
 	it('leaves remount scroll restoration to the panel registry', async () => {

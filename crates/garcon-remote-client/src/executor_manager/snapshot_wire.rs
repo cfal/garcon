@@ -13,8 +13,20 @@ pub struct RemoteExecutorSnapshotWire(ExecutorSnapshot);
 
 impl ExecutorManager {
     pub fn list_wire(&self) -> Vec<ExecutorSnapshotWire> {
+        self.list_wire_matching(|_| true)
+    }
+
+    pub fn list_wire_for_executor(&self, executor_id: &str) -> Vec<ExecutorSnapshotWire> {
+        self.list_wire_matching(|snapshot| snapshot.id == executor_id)
+    }
+
+    fn list_wire_matching(
+        &self,
+        include: impl Fn(&ExecutorSnapshot) -> bool,
+    ) -> Vec<ExecutorSnapshotWire> {
         self.list()
             .into_iter()
+            .filter(include)
             .map(|snapshot| match snapshot.kind {
                 ExecutorKind::Local => {
                     ExecutorSnapshotWire::Local(LocalExecutorSnapshotWire(snapshot))

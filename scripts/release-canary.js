@@ -108,7 +108,7 @@ function releaseBody(commit, runId, publishedAt, tag) {
     `License: https://github.com/${repository}/blob/${commit}/LICENSE`,
     '',
     'Static Linux x86-64 builds. Prefer glibc on glibc hosts. Choose musl on Alpine or for a self-contained resolver.',
-    'The full bundle includes the controller, managed Local executor, CLI and web app. The remote executor archive includes the executor and CLI.',
+    'The full bundle includes the controller, managed Local executor, CLI and web app. The remote executor archive includes the executor and CLI. Both include the evaluator, which uses `monty_alloc::LimitedAllocator` with a separate memory ceiling.',
     ...archives.map(name => `- ${name}`),
     '',
     'Each publication replaces this release after the new assets have been uploaded and verified.',

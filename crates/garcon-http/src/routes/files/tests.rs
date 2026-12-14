@@ -20,7 +20,7 @@ use garcon_interface::{
         ExecutionProjectInspectResponse, ExecutionProjectService, ExecutorInfo, ExecutorServices,
         ResolveFileMentionsRequest, TicketProjectDefaultRequest,
     },
-    files::{ExecutionFileEntry, ExecutionFileList, ExecutionFileRead},
+    files::{ExecutionFileEntry, ExecutionFileList, ExecutionFileRead, ExecutionFileReadRequest},
 };
 use garcon_remote_client::{
     executor_manager::ExecutorManagerOptions, remote_client::RemoteExecutorClientFactory,
@@ -258,6 +258,7 @@ fn local_runtime() -> RuntimeFake {
             terminals: false,
             directory_creation: false,
             browser: false,
+            script_evaluation: false,
         },
     })
 }
@@ -518,6 +519,14 @@ impl ExecutionFilesService for FailingFiles {
     async fn read(
         &self,
         _: ExecutionFileTarget,
+        _: Option<ExecutorCallOptions>,
+    ) -> ExecutorResult<ExecutionFileRead> {
+        Err(self.fail())
+    }
+
+    async fn read_bounded(
+        &self,
+        _: ExecutionFileReadRequest,
         _: Option<ExecutorCallOptions>,
     ) -> ExecutorResult<ExecutionFileRead> {
         Err(self.fail())

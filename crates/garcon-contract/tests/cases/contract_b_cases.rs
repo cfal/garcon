@@ -434,6 +434,7 @@ fn server_ws_record(message: garcon_contract::ws_events::ServerWsMessage) -> Val
         SnippetsInvalidated => "SnippetsInvalidatedMessage",
         PreamblesInvalidated => "PreamblesInvalidatedMessage",
         ChatPreamblesInvalidated => "ChatPreamblesInvalidatedMessage",
+        ChatScriptPermissionsInvalidated => "ChatScriptPermissionsInvalidatedMessage",
         ClientRequestError => "ClientRequestErrorMessage",
     };
     let mut fields = serialized_record(message);
@@ -2630,4 +2631,20 @@ fn chat_title_contracts_recordings() {
             _ => return Err(CaseError::unhandled(function)),
         })
     });
+}
+#[test]
+fn script_outcome_preserves_correlation_without_exposing_content() {
+    use garcon_contract::transcript_notice_details::parse_transcript_notice_detail;
+    let mut raw = serde_json::json!({
+        "type": "script-outcome",
+        "requestViewId": "00000000-0000-0000-0000-000000000001",
+        "requestOrdinal": 1,
+        "status": "unknown",
+        "code": "OUTCOME_UNKNOWN",
+        "effectCount": 1,
+    });
+    let detail = parse_transcript_notice_detail(&raw).unwrap();
+    assert_eq!(serde_json::to_value(detail).unwrap(), raw);
+    raw["value"] = serde_json::json!("private");
+    assert!(parse_transcript_notice_detail(&raw).is_none());
 }

@@ -26,7 +26,7 @@ test('queues a composer image behind a running turn and sends it with its own tu
     const queueButton = page.getByRole('button', { name: 'Queue message', exact: true });
     await browserExpect(queueButton).toBeVisible({ timeout: 20_000 });
     await composer.fill('Synthetic queued caption');
-    await page.locator('input[type="file"]').setInputFiles({
+    await page.locator('[data-composer] input[type="file"]').setInputFiles({
       name: 'queued.png',
       mimeType: 'image/png',
       buffer: IMAGE,

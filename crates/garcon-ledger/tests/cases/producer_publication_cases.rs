@@ -78,6 +78,7 @@ impl<'a> From<GarconCommandDispatch<'a>> for Event<'a> {
                 view_id,
                 run_id,
                 at,
+                ..
             } => Self::ChatId {
                 chat_id,
                 view_id,
@@ -91,6 +92,7 @@ impl<'a> From<GarconCommandDispatch<'a>> for Event<'a> {
                 recipients,
                 hide_sender,
                 body,
+                ..
             } => Self::InterAgent {
                 source_chat_id,
                 source_view_id,

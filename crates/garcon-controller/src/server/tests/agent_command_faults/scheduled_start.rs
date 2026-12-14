@@ -99,6 +99,7 @@ async fn existing_chat_schedule_rejects_incompatible_saved_effort_before_admitti
                     command: "Synthetic scheduled follow-up".into(),
                     busy_behavior: ScheduledPromptBusyBehavior::Skip,
                     expected_selection: None,
+                    workflow_grant: None,
                     client_request_id: "scheduled-persistent-request".into(),
                     client_message_id: "scheduled-persistent-message".into(),
                 })

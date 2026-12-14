@@ -154,6 +154,8 @@ pub enum TicketActor {
         username: String,
         principal_mode: TicketPrincipalMode,
         declared_chat_id: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        workflow_run_id: Option<String>,
     },
 }
 
@@ -341,7 +343,7 @@ pub enum TicketAssignee {
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct TicketListQuery {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub project: Option<String>,
@@ -368,7 +370,7 @@ pub struct TicketListQuery {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct TicketReadQuery {
     pub ticket_id: String,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -394,7 +396,7 @@ pub struct TicketCommentsQuery {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct TicketHistoryQuery {
     pub ticket_id: String,
     #[serde(skip_serializing_if = "Option::is_none")]

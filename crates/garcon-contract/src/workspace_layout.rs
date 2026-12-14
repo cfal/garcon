@@ -25,6 +25,14 @@ pub enum PersistedWorkspaceSurfaceRef {
     Terminal {
         terminal_id: String,
     },
+    #[serde(rename = "workflow-editor")]
+    WorkflowEditor {
+        draft_id: String,
+    },
+    #[serde(rename = "workflow-run")]
+    WorkflowRun {
+        run_id: String,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -41,6 +49,7 @@ pub enum PersistedWorkspaceSingletonKind {
     ChatBoard,
     Tickets,
     Usage,
+    Workflows,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

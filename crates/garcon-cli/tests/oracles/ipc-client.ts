@@ -75,7 +75,7 @@ async function fixture(root: string, role: Role, options: {
         ...options.context,
       } : status === 409 ? {
         errorCode: 'CLI_CONTROLLER_CHANGED', error: 'The controller changed', retryable: false,
-      } : { sessions: [], total: 0, lastSelectedChatId: null });
+      } : { page: { offset: 0, limit: 50, total: 0, hasMore: false }, chats: [] });
       socket.end(`HTTP/1.1 ${status} Fixture\r\nContent-Length: ${Buffer.byteLength(body)}\r\nConnection: close\r\n\r\n${body}`);
     });
     if (id !== null) socket.write(preface(id));
@@ -135,7 +135,7 @@ await withRoot(async (root, use) => {
   assert.equal(success.stderr, '');
   JSON.parse(success.stdout);
   assert.deepEqual(endpoint.requests.map(({ line }) => line), [
-    'GET /api/v1/cli/context HTTP/1.1', 'GET /api/v1/chats HTTP/1.1',
+    'GET /api/v1/cli/context HTTP/1.1', 'POST /api/v1/chats/catalog HTTP/1.1',
   ]);
   assert.equal(endpoint.requests[0].headers.get('x-garcon-server-instance'), null);
   assert.equal(endpoint.requests[1].headers.get('x-garcon-server-instance'), controller);

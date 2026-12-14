@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { onDestroy } from 'svelte';
+	import { onDestroy, type Snippet } from 'svelte';
 	import type { VirtualItem } from '$lib/virt/virtual-list-types.js';
 	import ConversationFeedVirtualItem from './ConversationFeedVirtualItem.svelte';
 	import type { ConversationFeedVirtualController } from './ConversationFeedVirtualController.svelte.js';
@@ -45,6 +45,7 @@
 		canForkAtMessageNow: boolean;
 		itemState: ConversationFeedItemState;
 		onToggleToolGroup?: (memberIds: readonly string[], expanded: boolean) => void;
+		scriptApproval?: Snippet<[approvalId: string]>;
 	}
 
 	let {
@@ -72,6 +73,7 @@
 		canForkAtMessageNow,
 		itemState,
 		onToggleToolGroup = () => {},
+		scriptApproval,
 	}: Props = $props();
 
 	let wrapper: HTMLDivElement;
@@ -103,30 +105,34 @@
 	{@attach controller.item(virtualItem.key)}
 >
 	<svelte:boundary>
-		<ConversationFeedVirtualItem
-			{isVisible}
-			{item}
-			{renderModel}
-			{showThinking}
-			{pendingPermissionRequests}
-			{chatContext}
-			{earlierPageState}
-			{laterPageState}
-			{loadError}
-			{onRetry}
-			{onLoadEarlier}
-			{onLoadLater}
-			{onPermissionDecision}
-			{onExitPlanMode}
-			{onForkChat}
-			{onClearBefore}
-			{onAppendToDraft}
-			{onGenerateTitleFromMessage}
-			{canForkAtMessageNow}
-			{itemState}
-			{onToggleToolGroup}
-			acquireTransientActivity={(close) => retention.acquireTransient(item.key, close)}
-		/>
+		{#if item.kind === 'script-approval'}
+			{@render scriptApproval?.(item.approvalId)}
+		{:else}
+			<ConversationFeedVirtualItem
+				{isVisible}
+				{item}
+				{renderModel}
+				{showThinking}
+				{pendingPermissionRequests}
+				{chatContext}
+				{earlierPageState}
+				{laterPageState}
+				{loadError}
+				{onRetry}
+				{onLoadEarlier}
+				{onLoadLater}
+				{onPermissionDecision}
+				{onExitPlanMode}
+				{onForkChat}
+				{onClearBefore}
+				{onAppendToDraft}
+				{onGenerateTitleFromMessage}
+				{canForkAtMessageNow}
+				{itemState}
+				{onToggleToolGroup}
+				acquireTransientActivity={(close) => retention.acquireTransient(item.key, close)}
+			/>
+		{/if}
 		{#snippet failed(error)}
 			<MessageRenderFallback {error} />
 		{/snippet}

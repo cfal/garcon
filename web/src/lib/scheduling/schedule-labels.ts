@@ -62,6 +62,8 @@ export function scheduledRunOutcomeLabel(outcome: ScheduledPromptRunOutcome): st
 	switch (outcome) {
 		case 'created-chat':
 			return m.scheduled_prompts_outcome_created_chat();
+		case 'started-workflow':
+			return m.workflow_schedule_started();
 		case 'sent':
 			return m.scheduled_prompts_outcome_sent();
 		case 'queued':
@@ -78,6 +80,7 @@ export function scheduledRunOutcomeLabel(outcome: ScheduledPromptRunOutcome): st
 export function scheduledRunOutcomeTone(outcome: ScheduledPromptRunOutcome): ScheduledRunTone {
 	switch (outcome) {
 		case 'created-chat':
+		case 'started-workflow':
 		case 'sent':
 		case 'queued':
 			return 'success';

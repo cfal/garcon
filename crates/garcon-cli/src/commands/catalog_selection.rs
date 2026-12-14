@@ -4,7 +4,7 @@ use garcon_contract::{
     chat_command_contracts::AgentHandoffTarget,
     chat_modes::is_thinking_mode,
     execution_defaults::{execution_defaults_for_agent, normalize_supported_thinking_mode},
-    settings::RemoteSettingsSnapshot,
+    settings::CliExecutionSettings,
     start_selection::{
         self, CatalogAgent, ExplicitModes, StartSelectionError, StartSelectionErrorCode,
     },
@@ -77,7 +77,7 @@ pub fn validate_explicit_modes(
 
 pub fn resolve_start_selection(
     catalog: &Value,
-    settings: &RemoteSettingsSnapshot,
+    settings: &CliExecutionSettings,
     request: &RequestedStartSelection,
 ) -> Result<ResolvedStartSelection, CliError> {
     start_selection::resolve_start_selection(catalog, Some(&settings.execution_defaults), request)
@@ -86,7 +86,7 @@ pub fn resolve_start_selection(
 
 pub fn resolve_handoff_selection(
     catalog: &Value,
-    settings: &RemoteSettingsSnapshot,
+    settings: &CliExecutionSettings,
     agent_id: &str,
     model: Option<&str>,
     provider_id: OptionalNullable<String>,

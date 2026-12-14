@@ -26,29 +26,11 @@ function fixture() {
 }
 
 describe('ExecutorEditor', () => {
-	it('saves the management grant independently and clears it on close', async () => {
+	it('never includes existing CLI grants in a connection editor save', async () => {
 		const { editor, transport } = fixture();
-		await editor.edit(remoteExecutor);
-		expect(editor.allowExecutorManagement).toBe(false);
-		editor.allowExecutorManagement = true;
-		await editor.save();
-		expect(transport.updateExecutor).toHaveBeenLastCalledWith(remoteExecutor.id, { label: remoteExecutor.label, allowExecutorManagement: true });
+		await editor.edit({ ...remoteExecutor, allowControllerCli: true, allowExecutorManagement: true });
 		await editor.save();
 		expect(transport.updateExecutor).toHaveBeenLastCalledWith(remoteExecutor.id, { label: remoteExecutor.label });
-		editor.clear();
-		expect(editor.allowExecutorManagement).toBe(false);
-	});
-	it('changes the CLI grant without rewriting enable or connection state', async () => {
-		const { editor, transport } = fixture();
-		await editor.edit(remoteExecutor);
-		expect(editor.allowControllerCli).toBe(false);
-		editor.allowControllerCli = true;
-		await editor.save();
-		expect(transport.updateExecutor).toHaveBeenLastCalledWith(remoteExecutor.id, { label: remoteExecutor.label, allowControllerCli: true });
-		await editor.save();
-		expect(transport.updateExecutor).toHaveBeenLastCalledWith(remoteExecutor.id, { label: remoteExecutor.label });
-		editor.clear();
-		expect(editor.allowControllerCli).toBe(false);
 	});
 	it('refreshes creation after a held pre-create snapshot without WebSocket delivery', async () => {
 		const { editor, executors, read } = fixture();
@@ -70,7 +52,6 @@ describe('ExecutorEditor', () => {
 		expect(await editor.save()).toBe(true);
 		expect(transport.createExecutor).toHaveBeenCalledWith({
 			label: 'Build Executor', direction: 'executor-connects', noTls: false, allowUnverifiedTls: false,
-			allowControllerCli: false, allowExecutorManagement: false,
 		});
 		expect(editor.id).toBe(remoteExecutor.id);
 		expect(editor.connectionUrl).toBe(connection.connectionUrl);
@@ -88,7 +69,6 @@ describe('ExecutorEditor', () => {
 		await editor.save();
 		expect(transport.createExecutor).toHaveBeenCalledWith({
 			label: 'Worker', direction: 'controller-connects', noTls: true, allowUnverifiedTls: false,
-			allowControllerCli: false, allowExecutorManagement: false,
 			connectionUrl: 'ws://worker.test:1234/executor#secret=synthetic',
 		});
 	});

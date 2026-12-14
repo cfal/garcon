@@ -1,5 +1,8 @@
 <script lang="ts">
 	import { onDestroy, untrack } from 'svelte';
+	import ScriptPolicyScope from '$lib/components/permissions/ScriptPolicyScope.svelte';
+	import type { ScriptPolicySession, LiveScriptPolicyTarget } from '$lib/chat/conversation/script-policy-session.svelte.js';
+	import ScriptApprovalRequest from './ScriptApprovalRequest.svelte';
 	import ConversationFeedVirtualRow from './ConversationFeedVirtualRow.svelte';
 	import type { PendingPermissionRequest } from '$lib/types/chat';
 	import type { PermissionDecisionPayload } from '$shared/chat-command-contracts';
@@ -64,6 +67,7 @@
 		) => void;
 		onExitPlanMode?: (permissionOccurrenceId: string, choice: string, plan: string) => void;
 		pendingPermissionRequests?: readonly PendingPermissionRequest[];
+		scriptPolicyTarget?: LiveScriptPolicyTarget;
 		onRetry?: () => void;
 		onLoadEarlier?: () => void;
 		onLoadLater?: () => void;
@@ -94,6 +98,7 @@
 		onPermissionDecision,
 		onExitPlanMode,
 		pendingPermissionRequests = [],
+		scriptPolicyTarget,
 		onRetry,
 		onLoadEarlier = () => {},
 		onLoadLater = () => {},
@@ -115,6 +120,14 @@
 	const chatState = $derived(transcript);
 	const localSettings = getLocalSettings();
 	const remoteSettings = getRemoteSettings();
+	let scriptPolicy = $state.raw<ScriptPolicySession | null>(null);
+	const currentScriptApproval = $derived(
+		isVisible && scriptPolicyTarget &&
+		scriptPolicy?.target.chatId === scriptPolicyTarget.chatId &&
+		scriptPolicy.target.transcriptViewId === scriptPolicyTarget.transcriptViewId &&
+		scriptPolicy.target.agentOwnershipEpoch === scriptPolicyTarget.agentOwnershipEpoch
+			? scriptPolicy.snapshot?.approval ?? null : null,
+	);
 	const hiddenBashCommandMatcherFor = createHiddenBashCommandMatcherCache();
 	const rootModelCatalog = getModelCatalog();
 	const modelCatalog = $derived(rootModelCatalog.forExecutor(chatContext.executorId));
@@ -285,6 +298,7 @@
 			projectedPendingPermissionRequests.length > 0 && onPermissionDecision
 				? projectedPendingPermissionRequests
 				: EMPTY_PENDING_PERMISSIONS,
+		scriptApprovalId: currentScriptApproval?.approvalId,
 	});
 	let projection = $state.raw(projectionState.reconcile(untrack(() => projectionInput)));
 	let virtualRoot: HTMLDivElement | null = $state(null);
@@ -455,7 +469,7 @@
 				</Button>
 			{/if}
 		</div>
-	{:else if chatState.displayMessageCount === 0}
+	{:else if chatState.displayMessageCount === 0 && !currentScriptApproval}
 		<div class="text-center text-muted-foreground mt-8">
 			<p class="text-sm">{m.chat_messages_no_messages()}</p>
 			<p class="text-xs mt-1">{m.chat_messages_send_first_message()}</p>
@@ -504,12 +518,26 @@
 						{onGenerateTitleFromMessage}
 						canForkAtMessageNow={canUseForkAtMessage}
 						onToggleToolGroup={toggleToolGroup}
-					/>
+					>
+						{#snippet scriptApproval(approvalId)}
+							{#if scriptPolicy && currentScriptApproval?.approvalId === approvalId}
+								<ScriptApprovalRequest session={scriptPolicy} approval={currentScriptApproval} />
+							{/if}
+						{/snippet}
+					</ConversationFeedVirtualRow>
 				{/if}
 			{/each}
 		</div>
 	{/if}
 {/snippet}
+
+{#if scriptPolicyTarget}
+	<ScriptPolicyScope
+		target={scriptPolicyTarget}
+		active={isVisible}
+		onSession={(session) => { scriptPolicy = session; }}
+	/>
+{/if}
 
 <ScrollAreaPrimitive.Root
 	type={localSettings.autoHideChatScrollbar ? 'scroll' : 'auto'}
@@ -572,6 +600,13 @@
 	>
 		{#key announcement.sequence}<span>{announcement.text}</span>{/key}
 	</div>
+	{#if scriptPolicyTarget}
+		<div class="sr-only" aria-live={announcementsEnabled ? 'polite' : 'off'} aria-atomic="true">
+			{#if currentScriptApproval}
+				{#key currentScriptApproval.approvalId}<span>{m.script_approval_title()}</span>{/key}
+			{/if}
+		</div>
+	{/if}
 </ScrollAreaPrimitive.Root>
 
 <style>

@@ -1,22 +1,64 @@
-use std::{cell::OnceCell, rc::Rc};
+use std::{cell::OnceCell, collections::BTreeMap, rc::Rc};
 
 use garcon_base::{
     errors::diagnostic_error_code,
     log::{Logger, create_logger},
 };
+use garcon_contract::{chat_id::ChatId, transcript_notice_details::InterAgentMessageResult};
 use garcon_ledger::sqlite_operations::LedgerResult;
+use tokio_util::sync::CancellationToken;
 
 use crate::diagnostics::chat_error_input;
 use crate::inter_agent_message_controller::{
-    InterAgentMessageController, InterAgentMessageControllerOptions, InterAgentMessageRequest,
+    CheckedMessage, CheckedMessageOrigin, InterAgentMessageController,
+    InterAgentMessageControllerOptions, InterAgentMessageRequest, WorkflowMessageCheck,
 };
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct InterAgentMessageComposition {
-    controller: OnceCell<Rc<InterAgentMessageController>>,
+    controller: Rc<OnceCell<Rc<InterAgentMessageController>>>,
 }
 
 impl InterAgentMessageComposition {
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "a workflow batch carries exact recipient guards and operation admission"
+    )]
+    pub async fn send_from_workflow(
+        &self,
+        run_id: &str,
+        recipients: Vec<ChatId>,
+        body: String,
+        at: String,
+        signal: &CancellationToken,
+        check: Rc<dyn Fn() -> bool>,
+        guards: &BTreeMap<ChatId, WorkflowMessageCheck>,
+    ) -> LedgerResult<Vec<InterAgentMessageResult>> {
+        self.send_checked(
+            CheckedMessage {
+                origin: CheckedMessageOrigin::Workflow { run_id, guards },
+                recipients: &recipients,
+                body: &body,
+                at: &at,
+            },
+            signal,
+            check,
+        )
+        .await
+    }
+
+    pub async fn send_checked(
+        &self,
+        request: CheckedMessage<'_>,
+        signal: &CancellationToken,
+        check: Rc<dyn Fn() -> bool>,
+    ) -> LedgerResult<Vec<InterAgentMessageResult>> {
+        self.controller
+            .get()
+            .ok_or("Inter-agent message controller is not initialized")?
+            .send_checked(request, signal, check)
+            .await
+    }
     pub fn request(&self, input: InterAgentMessageRequest) -> LedgerResult<()> {
         self.controller
             .get()

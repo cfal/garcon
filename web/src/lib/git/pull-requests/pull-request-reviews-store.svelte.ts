@@ -47,6 +47,7 @@ const DEFAULT_API: PullRequestReviewsApi = {
 };
 
 export class PullRequestReviewsStore {
+	readonly #browserListeners = new Set<(reset: boolean) => void>();
 	status = $state<PullRequestReviewsStatus>('idle');
 	snapshot = $state.raw<PullRequestReviewsSnapshot | null>(null);
 	error = $state<string | null>(null);
@@ -69,6 +70,7 @@ export class PullRequestReviewsStore {
 		if (previous !== null) {
 			this.snapshot = null;
 			this.#clearScans();
+			for (const listener of this.#browserListeners) listener(true);
 		}
 		if (hadRefresh || (previous !== null && this.status !== 'idle')) void this.refresh();
 	}
@@ -146,9 +148,15 @@ export class PullRequestReviewsStore {
 	}
 
 	invalidate(revision?: number): void {
+		for (const listener of this.#browserListeners) listener(false);
 		if (this.status === 'idle') return;
 		if (revision !== undefined && this.snapshot && revision <= this.snapshot.revision) return;
 		void this.refresh();
+	}
+
+	onBrowserInvalidated(listener: (reset: boolean) => void): () => void {
+		this.#browserListeners.add(listener);
+		return () => this.#browserListeners.delete(listener);
 	}
 
 	apply(snapshot: PullRequestReviewsSnapshot): void {

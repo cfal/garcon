@@ -36,9 +36,20 @@
 	);
 	const ticketsRenderer = lazyRenderer(() => import('$lib/components/tickets/TicketsPanel.svelte'));
 	const usageRenderer = lazyRenderer(() => import('$lib/components/usage/UsagePanel.svelte'));
+	const workflowLibraryRenderer = lazyRenderer(
+		() => import('$lib/components/workflows/WorkflowLibrary.svelte'),
+	);
+	const workflowEditorRenderer = lazyRenderer(
+		() => import('$lib/components/workflows/WorkflowEditorSurface.svelte'),
+	);
+	const workflowRunRenderer = lazyRenderer(
+		() => import('$lib/components/workflows/WorkflowRunSurface.svelte'),
+	);
 </script>
 
 <script lang="ts">
+	import { page } from '$app/state';
+	import { workflowOriginFromUrl } from '$lib/workflows/runs/workflow-origin-link.js';
 	import {
 		getChatSessions,
 		getTicketSourceNavigation,
@@ -129,6 +140,27 @@
 				</div>
 			</div>
 		{/if}
+	{:else if surface.type === 'workflow-editor'}
+		{#await workflowEditorRenderer()}
+			{#if visible}<div class="grid h-full place-items-center text-sm text-muted-foreground">
+					{m.workflow_loading()}
+				</div>{/if}
+		{:then WorkflowEditorSurface}
+			<WorkflowEditorSurface
+				surfaceId={surface.id}
+				draftId={surface.draftId}
+				{presentation}
+				{visible}
+			/>
+		{/await}
+	{:else if surface.type === 'workflow-run'}
+		{#await workflowRunRenderer()}
+			{#if visible}<div class="grid h-full place-items-center text-sm text-muted-foreground">
+					{m.workflow_loading()}
+				</div>{/if}
+		{:then WorkflowRunSurface}
+			<WorkflowRunSurface surfaceId={surface.id} runId={surface.runId} {presentation} {visible} />
+		{/await}
 	{:else if surface.type === 'browser'}
 		{#await browserRenderer()}
 			{#if visible}<div class="grid h-full place-items-center text-sm text-muted-foreground">
@@ -178,13 +210,11 @@
 	{:else if surface.type === 'singleton' && surface.kind === 'pull-requests'}
 		{@const controller = singletonSurfaces.pullRequests()}
 		{#await pullRequestsRenderer() then PullRequestsPanel}
+			{@const origin = visible ? workflowOriginFromUrl(page.url.searchParams) : null}
 			<PullRequestsPanel
 				{controller}
 				isMobile={presentation === 'mobile'}
-				onOpenChat={(chatId) => {
-					if (presentation === 'mobile') void workspace.showChatInCurrentWindow(chatId);
-					else void workspace.openChatBeside(chatId, presentation);
-				}}
+				focusPull={origin?.kind === 'pullRequest' ? origin : null}
 			/>
 		{/await}
 	{:else if surface.type === 'singleton' && surface.kind === 'commit'}
@@ -236,6 +266,10 @@
 		{@const controller = singletonSurfaces.usage()}
 		{#await usageRenderer() then UsagePanel}
 			<UsagePanel {controller} {presentation} />
+		{/await}
+	{:else if surface.type === 'singleton' && surface.kind === 'workflows'}
+		{#await workflowLibraryRenderer() then WorkflowLibrary}
+			<WorkflowLibrary {visible} {presentation} />
 		{/await}
 	{:else if surface.type === 'singleton' && surface.kind === 'chat-board'}
 		{@const controller = singletonSurfaces.chatBoard()}

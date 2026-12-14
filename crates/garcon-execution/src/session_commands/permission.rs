@@ -14,6 +14,7 @@ use garcon_contract::{
     chat_types::ToolUseChatMessage,
     error_codes::ErrorCode,
 };
+use garcon_interface::domain_error::AssertAuthority;
 use garcon_interface::errors::AgentDeliveryOutcome;
 use garcon_interface::errors::executor_disconnect::as_agent_call_error;
 use garcon_js::json::Opaque;
@@ -70,11 +71,28 @@ impl SessionCommands {
         agents: Rc<dyn PermissionCommandRouter>,
         transient: Rc<ChatTransientFeedStore>,
     ) -> ExecutionOperationResult<CommandAcceptedResponse> {
+        self.submit_permission_decision_with_authority(input, agents, transient, None)
+            .await
+    }
+
+    pub async fn submit_permission_decision_with_authority(
+        self: &Rc<Self>,
+        input: PermissionDecisionCommandRequest,
+        agents: Rc<dyn PermissionCommandRouter>,
+        transient: Rc<ChatTransientFeedStore>,
+        authority: Option<AssertAuthority>,
+    ) -> ExecutionOperationResult<CommandAcceptedResponse> {
         let owner = self.clone();
         self.support
             .with_chat_mutation_lock(input.chat_id.clone(), move |deadline| async move {
                 owner
-                    .permission_decision_locked(input, agents.as_ref(), &transient, deadline)
+                    .permission_decision_locked(
+                        input,
+                        agents.as_ref(),
+                        &transient,
+                        deadline,
+                        authority,
+                    )
                     .await
             })
             .await
@@ -86,7 +104,11 @@ impl SessionCommands {
         agents: &dyn PermissionCommandRouter,
         transient: &ChatTransientFeedStore,
         deadline: f64,
+        authority: Option<AssertAuthority>,
     ) -> ExecutionOperationResult<CommandAcceptedResponse> {
+        if let Some(check) = &authority {
+            check()?;
+        }
         let chat = &input.chat_id;
         self.support.require_chat(chat)?;
         let request = require_request_id(&input.client_request_id)?;
@@ -136,6 +158,9 @@ impl SessionCommands {
                 Err(error) => action_error = Some(error),
             }
         }
+        if let Some(check) = &authority {
+            check()?;
+        }
         let record = match self.ledger.accept(&acceptance).await? {
             LedgerAcceptResult::Accepted { record } => record,
             LedgerAcceptResult::Duplicate { record } => {
@@ -144,6 +169,9 @@ impl SessionCommands {
             LedgerAcceptResult::Conflict { .. } => return Err(permission_conflict().into()),
         };
         let outcome: ExecutionOperationResult<()> = async {
+            if let Some(check) = &authority {
+                check()?;
+            }
             if let Some(error) = action_error {
                 return Err(error.into());
             }
