@@ -57,14 +57,10 @@ fn main_dispatch(function: &str, args: &[Value]) -> Result<Value, CaseError> {
     }
     let input = unknown(function, args.first())?;
     Ok(match function {
-        "parseStartChatCommandRequest" => {
-            garcon_contract::command_request_validation::request_record(&input).map_err(thrown)?;
-            wire(
-                garcon_contract::strict_json::decode::<StartChatCommandRequest>(&input).map_err(
-                    |error| thrown(CommandRequestValidationError::new(error.to_string())),
-                )?,
-            )
-        }
+        "parseStartChatCommandRequest" => wire(
+            garcon_contract::strict_json::decode::<StartChatCommandRequest>(&input)
+                .map_err(|error| thrown(CommandRequestValidationError::new(error.to_string())))?,
+        ),
         "normalizeAskUserQuestionDecisionResponse" => {
             wire(normalize_ask_user_question_decision_response(&input))
         }

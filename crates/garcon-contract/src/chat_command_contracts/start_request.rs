@@ -1,5 +1,8 @@
 use garcon_js::{OptionalNullable, trim};
-use serde::{Deserialize, Deserializer};
+use serde::{
+    Deserialize, Deserializer,
+    de::{Error as _, MapAccess, Visitor, value::MapAccessDeserializer},
+};
 use serde_json::Value;
 
 use super::{
@@ -17,7 +20,8 @@ use crate::{
     },
     chat_modes::{DEFAULT_PERMISSION_MODE, DEFAULT_THINKING_MODE, PermissionMode, ThinkingMode},
     command_request_validation::{
-        Present, present, validate_chat_id, validate_content, validate_correlation_id,
+        Present, REQUEST_OBJECT_REQUIRED, present, validate_chat_id, validate_content,
+        validate_correlation_id,
     },
     executors::is_executor_id_text,
     request_json::RequestJson,
@@ -103,6 +107,32 @@ fn routing_id(
             .as_deref()
             .map(|s| OptionalNullable::some(trim(s).to_owned()))
             .ok_or_else(|| ValidationError::new(format!("{field} must be a string or null"))),
+    }
+}
+
+struct StartObject;
+
+impl<'de> Visitor<'de> for StartObject {
+    type Value = Result<StartChatCommandRequest, ValidationError>;
+
+    fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str("a chat start request object")
+    }
+
+    fn visit_map<A: MapAccess<'de>>(self, map: A) -> Result<Self::Value, A::Error> {
+        let body = StartChatBody::deserialize(MapAccessDeserializer::new(map));
+        Ok(body
+            .map_err(|error| ValidationError::new(error.to_string()))
+            .and_then(StartChatCommandRequest::try_from))
+    }
+}
+
+impl<'de> Deserialize<'de> for StartChatCommandRequest {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        deserializer
+            .deserialize_map(StartObject)
+            .map_err(|_| D::Error::custom(REQUEST_OBJECT_REQUIRED))?
+            .map_err(D::Error::custom)
     }
 }
 
@@ -208,6 +238,25 @@ mod tests {
     use super::*;
     use crate::strict_json::decode;
     use serde_json::json;
+
+    #[test]
+    fn non_object_starts_have_the_canonical_refusal() {
+        for body in [
+            Value::Null,
+            json!(false),
+            json!(5),
+            json!("start"),
+            json!([]),
+            json!([{}]),
+        ] {
+            let error = decode::<StartChatCommandRequest>(&body).unwrap_err();
+            assert_eq!(
+                error.to_string().as_bytes(),
+                b"request body must be an object",
+                "{body}"
+            );
+        }
+    }
 
     fn start() -> Value {
         json!({
