@@ -1111,6 +1111,45 @@ async fn retries_only_the_ready_executor_native_cleanup_with_or_without_restart(
 }
 
 #[tokio::test]
+async fn release_timeout_accepts_only_positive_safe_whole_milliseconds() {
+    assert_eq!(
+        OwnershipJournalOptions::default().release_timeout,
+        Duration::from_secs(30)
+    );
+    let directory = workspace();
+    let registry = ChatRegistry::open(directory.path()).await.unwrap();
+    let max = Duration::from_millis(9_007_199_254_740_991);
+    for (release_timeout, valid) in [
+        (Duration::ZERO, false),
+        (Duration::from_millis(1), true),
+        (Duration::from_micros(1_500), false),
+        (max, true),
+        (max + Duration::from_millis(1), false),
+    ] {
+        let result = AgentOwnershipJournal::open(
+            directory.path(),
+            registry.clone(),
+            Rc::new(Directory::default()),
+            Rc::new(Ledger::default()),
+            Rc::new(|_| true),
+            OwnershipJournalOptions {
+                release_timeout,
+                ..Default::default()
+            },
+        )
+        .await;
+        if valid {
+            result.unwrap();
+        } else {
+            assert_eq!(
+                result.err().unwrap().to_string(),
+                "Ownership cleanup release timeout must be a positive integer"
+            );
+        }
+    }
+}
+
+#[tokio::test]
 async fn provider_timeout_aborts_release_and_retries_only_the_ready_executor() {
     LocalSet::new()
         .run_until(async {
@@ -1130,7 +1169,7 @@ async fn provider_timeout_aborts_release_and_retries_only_the_ready_executor() {
                 ledger.clone(),
                 Rc::new(|_| true),
                 OwnershipJournalOptions {
-                    release_timeout_ms: 30,
+                    release_timeout: Duration::from_millis(30),
                     ..Default::default()
                 },
             )

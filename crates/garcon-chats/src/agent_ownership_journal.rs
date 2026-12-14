@@ -57,7 +57,7 @@ use crate::{
 };
 
 const FILE: &str = "agent-ownership-journal.json";
-const MAX_SAFE_MILLIS: u64 = 9_007_199_254_740_991;
+const MAX_RELEASE_TIMEOUT: Duration = Duration::from_millis(9_007_199_254_740_991);
 type BoxError = Box<dyn Error>;
 type ExecutorConfigured = dyn Fn(&str) -> bool;
 
@@ -97,7 +97,7 @@ impl OwnershipJournalWriter for JsonFileStore {
 }
 
 pub struct OwnershipJournalOptions {
-    pub release_timeout_ms: u64,
+    pub release_timeout: Duration,
     pub retain_executor_references: Option<RetainReferences>,
     pub retain_provider_references: Option<RetainReferences>,
     pub writer: Rc<dyn OwnershipJournalWriter>,
@@ -108,7 +108,7 @@ pub struct OwnershipJournalOptions {
 impl Default for OwnershipJournalOptions {
     fn default() -> Self {
         Self {
-            release_timeout_ms: 30_000,
+            release_timeout: Duration::from_secs(30),
             retain_executor_references: None,
             retain_provider_references: None,
             writer: Rc::new(JsonFileStore::default()),
@@ -197,7 +197,10 @@ impl AgentOwnershipJournal {
         configured: Rc<ExecutorConfigured>,
         options: OwnershipJournalOptions,
     ) -> Result<Rc<Self>, BoxError> {
-        if !(1..=MAX_SAFE_MILLIS).contains(&options.release_timeout_ms) {
+        let timeout = options.release_timeout;
+        if !(Duration::from_millis(1)..=MAX_RELEASE_TIMEOUT).contains(&timeout)
+            || !timeout.subsec_nanos().is_multiple_of(1_000_000)
+        {
             return Err("Ownership cleanup release timeout must be a positive integer".into());
         }
         let path = workspace.join(FILE);
@@ -724,7 +727,7 @@ impl AgentOwnershipJournal {
             },
             reason: AgentNativeSessionReleaseReason::Deleted,
         };
-        let deadline = tokio::time::sleep(Duration::from_millis(self.options.release_timeout_ms));
+        let deadline = tokio::time::sleep(self.options.release_timeout);
         let mut release = tokio::task::spawn_local(
             self.tasks
                 .track_future(async move { native.release(request).await }),
