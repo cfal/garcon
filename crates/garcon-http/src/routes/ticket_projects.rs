@@ -25,17 +25,17 @@ struct ProjectDefaultBody {
 }
 
 pub fn create_ticket_project_routes(executors: Rc<ExecutorManager>) -> RouteMap<Route> {
-    let post = Route::new(
+    let post = Route::shared(
         RouteMetadata {
             no_store: true,
             ..Default::default()
         },
-        move |mut request, _, context| {
+        move |mut request, context| {
             let executors = executors.clone();
             async move {
                 let result: RouteResult = async {
                     require_ticket_principal(&context)?;
-                    let signal = AbortSignal::from_token(request.body().cancellation().clone());
+                    let signal = AbortSignal::from_token(request.cancellation().clone());
                     signal.throw_if_aborted()?;
                     let body: ProjectDefaultBody =
                         ticket_request(&read_ticket_body(&mut request).await?)?;
