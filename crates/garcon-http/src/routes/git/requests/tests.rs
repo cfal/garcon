@@ -74,6 +74,7 @@ fn base(method: GitMethod) -> Value {
             json!({"worktreePath":"../wt", "branch":"feature", "baseRef":"main", "detach":false})
         }
         RemoveWorktree => json!({"worktreePath":"../wt", "force":true}),
+        GetHistoryCommits => json!({"ref":"main","limit":50,"offset":0}),
         GetReviewDocumentFileBodies => json!({
             "document":{"executorId":"local", "instanceId":"instance", "documentId":"document"},
             "files":["a.txt"],"purpose":"visible"
@@ -197,7 +198,7 @@ fn generated(method: GitMethod) -> Vec<Value> {
 #[test]
 fn every_typed_method_reads_its_fully_populated_body() {
     let methods = typed_methods();
-    assert_eq!(methods.len(), 23);
+    assert_eq!(methods.len(), 24);
     for method in methods {
         let (executor, call) = typed(method, &base(method)).unwrap();
         assert_eq!(executor, "local");
@@ -421,6 +422,17 @@ fn git_body_keys_precede_target_validation_which_precedes_field_deserialization(
     }
 }
 
+fn normalize_history(request: &mut Value) -> Option<()> {
+    let limit = number_in_range(&request["limit"], 50, 1, 200)?;
+    let offset = number_in_range(&request["offset"], 0, 0, 100_000)?;
+    if request["ref"].as_str().is_none_or(str::is_empty) {
+        request["ref"] = json!("HEAD");
+    }
+    request["limit"] = json!(limit);
+    request["offset"] = json!(offset);
+    Some(())
+}
+
 fn worker_view(method: GitMethod, body: &Value) -> Option<Value> {
     let fields = body.as_object()?;
     let null_as_absent: &[&str] = match method {
@@ -442,7 +454,11 @@ fn worker_view(method: GitMethod, body: &Value) -> Option<Value> {
             }
         }
     }
-    Some(Value::Object(mapped))
+    let mut mapped = Value::Object(mapped);
+    if method == GitMethod::GetHistoryCommits {
+        normalize_history(&mut mapped)?;
+    }
+    Some(mapped)
 }
 
 fn edge_rewrites(method: GitMethod, body: &Value) -> bool {
@@ -591,7 +607,23 @@ fn typed_git_bodies_match_the_recorded_worker_corpus_under_http_normalization() 
         }
         let body = recorded_http_body(worker);
         let actual = typed(method, &body);
-        if expected["$"] == "undefined" || empty_base_ref {
+        let mut accepted = expected["$"] == "undefined" || empty_base_ref;
+        if method == GitMethod::GetHistoryCommits && allowed_fields(method, &body, &[]).is_ok() {
+            if body["project"].as_str().is_none_or(str::is_empty)
+                || normalize_history(&mut normalized).is_none()
+            {
+                assert_eq!(
+                    refusal(actual.unwrap_err()),
+                    (400, json!("VALIDATION_FAILED")),
+                    "{id}"
+                );
+                edge_validation += 1;
+                continue;
+            }
+            accepted = validate_git_request(method, &normalized).is_ok();
+            normalized_acceptance += usize::from(accepted && expected["$"] == "error");
+        }
+        if accepted {
             let payload = json!({"method": method, "request": normalized});
             validate_git_request(method, &payload["request"]).unwrap();
             let expected: ExecutionGitRequests = serde_json::from_value(payload).unwrap();
@@ -604,10 +636,10 @@ fn typed_git_bodies_match_the_recorded_worker_corpus_under_http_normalization() 
     }
     assert_eq!(
         (worker_accepted, worker_refused, normalized_acceptance),
-        (128, 635, 1)
+        (147, 683, 9)
     );
     println!(
-        "763 Git corpus rows: {worker_accepted} worker accepts, {worker_refused} worker refusals; {normalized_acceptance} edge normalization acceptance, {edge_validation} HTTP validation refusals"
+        "830 Git corpus rows: {worker_accepted} worker accepts, {worker_refused} worker refusals; {normalized_acceptance} edge normalization acceptance, {edge_validation} HTTP validation refusals"
     );
 }
 
@@ -695,6 +727,61 @@ async fn send(
     let reply = garcon_js::json::from_slice(reply).unwrap();
     let calls = calls.borrow().clone();
     (response.status(), reply, calls)
+}
+
+#[tokio::test]
+async fn history_dispatches_defaults_and_normalized_pagination_to_the_selected_executor() {
+    for (fields, reference, limit, offset) in [
+        (json!({}), "HEAD", 50, 0),
+        (
+            json!({"ref":false, "limit":null, "offset":null}),
+            "HEAD",
+            50,
+            0,
+        ),
+        (json!({"ref":"", "limit":true, "offset":[]}), "HEAD", 1, 0),
+        (
+            json!({"ref":"topic", "limit":"200", "offset":[100000]}),
+            "topic",
+            200,
+            100000,
+        ),
+    ] {
+        let mut body = fields;
+        body["project"] = json!("/repo");
+        body["executorId"] = json!(REMOTE);
+        let (status, _, calls) = send("history/commits", "", body).await;
+        assert_eq!(status, StatusCode::OK);
+        let [(executor, GitRequests::GetHistoryCommits(options))] = calls.as_slice() else {
+            panic!("unexpected dispatch: {calls:?}");
+        };
+        assert_eq!(executor, REMOTE);
+        assert_eq!(
+            serde_json::to_value(options).unwrap(),
+            json!({
+                "projectPath":"/repo","ref":reference,"limit":limit,"offset":offset
+            })
+        );
+    }
+}
+
+#[tokio::test]
+async fn history_refuses_invalid_pagination_after_project_validation() {
+    let invalid = "Invalid history pagination parameters.";
+    for (body, message) in [
+        (json!({"limit":0}), "Missing required parameter: project."),
+        (json!({"project":"/repo","limit":false}), invalid),
+        (json!({"project":"/repo","limit":201}), invalid),
+        (json!({"project":"/repo","offset":100001}), invalid),
+        (json!({"project":"/repo","offset":1.5}), invalid),
+        (json!({"project":"/repo","limit":{}}), invalid),
+    ] {
+        let (status, reply, calls) = send("history/commits", "", body).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        assert_eq!(reply["errorCode"], "VALIDATION_FAILED");
+        assert_eq!(reply["error"], message);
+        assert!(calls.is_empty());
+    }
 }
 
 #[tokio::test]
