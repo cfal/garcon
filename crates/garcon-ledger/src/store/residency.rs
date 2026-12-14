@@ -19,8 +19,8 @@ use crate::{
 };
 
 use super::{
-    ConnectionCache, StoreClosed, StoreState, TranscriptLedgerStore, retirement::ManagedShutdown,
-    validate_chat_directory_name,
+    ConnectionCache, LegacyUpgradeRefusal, StoreClosed, StoreState, TranscriptLedgerStore,
+    retirement::ManagedShutdown, validate_chat_directory_name,
 };
 
 pub use crate::blocking_store::{LedgerKey, ProbeFailure};
@@ -226,7 +226,7 @@ impl From<CurrentViewError> for Box<dyn Error> {
 pub enum WritablePinError {
     Acquire(PinAcquireError),
     View(CurrentViewError),
-    LegacyUpgrade(Box<dyn Error>),
+    LegacyUpgrade(LegacyUpgradeRefusal),
 }
 
 impl fmt::Display for WritablePinError {
@@ -256,7 +256,7 @@ impl From<WritablePinError> for Box<dyn Error> {
         match error {
             WritablePinError::Acquire(error) => error.into(),
             WritablePinError::View(error) => error.into(),
-            WritablePinError::LegacyUpgrade(error) => error,
+            WritablePinError::LegacyUpgrade(refusal) => refusal.into(),
         }
     }
 }
@@ -698,7 +698,9 @@ impl TranscriptLedgerStore {
             return Ok(Some(pin));
         }
         Err(WritablePinError::LegacyUpgrade(
-            super::legacy_upgrade::legacy_ledger_unavailable(key),
+            LegacyUpgradeRefusal::Permanent {
+                chat_id: key.chat_id().into(),
+            },
         ))
     }
 

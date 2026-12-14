@@ -36,7 +36,9 @@ use crate::{
         test_support::{AT, ended, insert_legacy_rows as insert_rows, notice, session, ticket},
     },
     legacy_reader::LegacyLedgerReader,
-    store::{TranscriptLedgerStore, TranscriptLedgerStoreOptions, WritablePinError},
+    store::{
+        LegacyUpgradeRefusal, TranscriptLedgerStore, TranscriptLedgerStoreOptions, WritablePinError,
+    },
 };
 
 pub(super) const WAIT: Duration = Duration::from_secs(20);
@@ -1020,16 +1022,12 @@ async fn a_parity_mismatch_halts_all_migration_and_leaves_every_legacy_file_unto
         else {
             panic!("a ledger whose migration failed must refuse a writer as unupgraded");
         };
-        let domain = garcon_base::domain_error::as_domain_error(refused.as_ref()).unwrap();
-        assert_eq!((domain.status, domain.retryable), (422, false));
         assert_eq!(
-            domain.code,
-            garcon_contract::error_codes::ErrorCode::TRANSCRIPT_UNAVAILABLE
+            refused,
+            LegacyUpgradeRefusal::Permanent {
+                chat_id: "second".into()
+            }
         );
-        assert!(matches!(
-            refused.source().and_then(|cause| cause.downcast_ref()),
-            Some(LedgerError::LegacyLedgerReadOnly { .. })
-        ));
         assert_eq!(migration.worker_starts(), 1);
         migration.close().await;
         store.close_for_test().await.unwrap();
