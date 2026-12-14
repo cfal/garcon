@@ -40,7 +40,6 @@ use crate::ChildEnvironment;
 
 const IDLE_SHUTDOWN: Duration = Duration::from_secs(60);
 const ERROR_DOCUMENT: &str = "Chromium error document";
-const AGENT_IDLE_CLOSE_MS: i64 = 30 * 60 * 1000;
 const AGENT_IDLE_SWEEP: Duration = Duration::from_secs(60);
 const FRAME_ACK_SPACING: Duration = Duration::from_millis(50);
 const FRAME_RETRY_DELAY: Duration = Duration::from_millis(100);
@@ -515,11 +514,7 @@ impl BrowserRuntime {
                 let idle: Vec<Rc<Tab>> = runtime
                     .tabs()
                     .into_iter()
-                    .filter(|tab| {
-                        tab.holder() == BrowserHolder::Agent
-                            && tab.watchers.borrow().is_empty()
-                            && now - tab.last_agent_activity_ms.get() > AGENT_IDLE_CLOSE_MS
-                    })
+                    .filter(|tab| tab.should_close_for_inactivity(now))
                     .collect();
                 for tab in idle {
                     browser.connection.notify(
