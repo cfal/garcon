@@ -12,8 +12,7 @@ use uuid::Uuid;
 
 use crate::{
     compose_routes::RouteMap,
-    http_route::route_error,
-    http_route_types::{Route, RouteResponse, RouteResult},
+    http_route_types::{Route, RouteResult},
     json_route::{json_response, read_json_request},
     listener::HttpRequest,
     route_error::RouteError,
@@ -185,10 +184,10 @@ async fn mutate(
         SavedSearchRequest::Update(request) => update(settings, clock, request).await,
         SavedSearchRequest::Remove => {
             let Some(id) = query_id.filter(|id| !id.is_empty()) else {
-                return Ok(bad_request("id query parameter is required"));
+                return bad_request("id query parameter is required").into_response();
             };
             if !settings.remove_saved_search(id.into()).await? {
-                return Ok(not_found());
+                return not_found().into_response();
             }
             Ok(json_response(StatusCode::OK, &Success { success: true })?)
         }
@@ -200,12 +199,13 @@ async fn mutate(
                 )
                 .await?
             {
-                return Ok(route_error(
-                    message,
+                return RouteError::envelope(
                     StatusCode::BAD_REQUEST,
-                    Some("ORDER_INVALID_INPUT"),
-                    None,
-                ));
+                    "ORDER_INVALID_INPUT",
+                    message,
+                    false,
+                )
+                .into_response();
             }
             Ok(json_response(StatusCode::OK, &Success { success: true })?)
         }
@@ -233,7 +233,7 @@ async fn create(
     ]
     .map(Option::unwrap_or_default);
     if !(show_as_sidebar_pill || show_in_sidebar_menu || show_in_search_dialog) {
-        return Ok(bad_request("at least one visibility option is required"));
+        return bad_request("at least one visibility option is required").into_response();
     }
     let now = to_iso_string(clock.now_ms())?;
     let saved_search = settings
@@ -273,13 +273,13 @@ async fn update(
         .into_iter()
         .find(|entry| entry.id == id)
     else {
-        return Ok(not_found());
+        return not_found().into_response();
     };
     if !(show_as_sidebar_pill.unwrap_or(existing.show_as_sidebar_pill)
         || show_in_sidebar_menu.unwrap_or(existing.show_in_sidebar_menu)
         || show_in_search_dialog.unwrap_or(existing.show_in_search_dialog))
     {
-        return Ok(bad_request("at least one visibility option is required"));
+        return bad_request("at least one visibility option is required").into_response();
     }
     let saved_search = settings
         .update_saved_search(
@@ -309,16 +309,21 @@ fn non_blank_title(title: &str) -> Option<String> {
         .map(str::to_owned)
 }
 
-fn bad_request(message: &'static str) -> RouteResponse {
-    route_error(message, StatusCode::BAD_REQUEST, None, None)
+fn bad_request(message: &'static str) -> RouteError {
+    RouteError::envelope(
+        StatusCode::BAD_REQUEST,
+        ErrorCode::VALIDATION_FAILED.as_str(),
+        message,
+        false,
+    )
 }
 
-fn not_found() -> RouteResponse {
-    route_error(
-        "Saved search not found",
+fn not_found() -> RouteError {
+    RouteError::envelope(
         StatusCode::NOT_FOUND,
-        Some(ErrorCode::SAVED_SEARCH_NOT_FOUND.as_str()),
-        None,
+        ErrorCode::SAVED_SEARCH_NOT_FOUND.as_str(),
+        "Saved search not found",
+        false,
     )
 }
 
