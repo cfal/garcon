@@ -1,10 +1,22 @@
 import { expect, test } from 'bun:test';
 import { withChromiumFixture } from '../../support/chromium-fixture.js';
-import { adaptTitlebarControlsWhileStylesheetLoads } from '../../support/workspace-titlebar-scenarios.js';
+import {
+  adaptTitlebarControlsWhileStylesheetLoads,
+  FILE_BREADCRUMBS_RESIZE,
+  resizeFilesWindowWhileTitlebarTriggerIsWithheld,
+} from '../../support/workspace-titlebar-scenarios.js';
 
 test('adapts window title-bar controls without a ResizeObserver loop while a stylesheet loads', async () => {
   await withChromiumFixture('titlebar-held-stylesheet', async ({ page, integration, assertNoBrowserErrors }) => {
     const windowErrors = await adaptTitlebarControlsWhileStylesheetLoads(page, integration);
+    expect(windowErrors).toEqual([]);
+    assertNoBrowserErrors();
+  });
+}, 120_000);
+
+test('measures file breadcrumbs outside the ResizeObserver delivery while a stylesheet loads', async () => {
+  await withChromiumFixture('file-breadcrumbs-held-stylesheet', async ({ page, integration, assertNoBrowserErrors }) => {
+    const windowErrors = await resizeFilesWindowWhileTitlebarTriggerIsWithheld(page, integration, FILE_BREADCRUMBS_RESIZE);
     expect(windowErrors).toEqual([]);
     assertNoBrowserErrors();
   });

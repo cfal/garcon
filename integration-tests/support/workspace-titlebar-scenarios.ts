@@ -1,12 +1,24 @@
 import type { Page } from 'playwright';
 import { expect } from 'playwright/test';
 import type { IntegrationFixture } from './integration-fixture.js';
-import { openWorkspace } from './workflow-browser.js';
+import { openWorkspace, openWorkspaceWithFilesWindow } from './workflow-browser.js';
 
 const HELD_STYLESHEET_PATH = '/__garcon-held-stylesheet.css';
 const WINDOW_ERRORS_KEY = '__garconWindowErrors';
+const SAME_FRAME_RESIZE_KEY = '__garconSameFrameResize';
 const INLINE_ADD_ACTION_ROOM_PX = 150;
 const FRAMES_WITH_HELD_STYLESHEET = 3;
+
+export interface SameFrameResize {
+  readonly target: string;
+  readonly style: Readonly<Record<string, string>>;
+}
+
+interface SameFrameResizeRecord {
+  applied: boolean;
+  targetDepths: number[];
+  tabViewportDepth: number;
+}
 
 function recordWindowErrors(key: string): void {
   const errors: string[] = [];
@@ -26,9 +38,52 @@ async function animationFrames(page: Page, count: number): Promise<void> {
   }), count);
 }
 
-export async function adaptTitlebarControlsWhileStylesheetLoads(
+async function resizeWhenTriggerIsInserted(
   page: Page,
-  integration: IntegrationFixture,
+  titlebarSelector: string,
+  resize: SameFrameResize,
+): Promise<void> {
+  await page.evaluate(({ key, target, style, trigger, tabs }) => {
+    const depth = (node: Node | null) => {
+      let count = 0;
+      for (let current = node; current; current = current.parentNode) count += 1;
+      return count;
+    };
+    const targets = Array.from(document.querySelectorAll<HTMLElement>(target));
+    const record = { applied: false, targetDepths: targets.map(depth), tabViewportDepth: depth(document.querySelector(tabs)) };
+    Object.defineProperty(window, key, { value: record });
+    const observer = new MutationObserver(() => {
+      if (!document.querySelector(trigger)) return;
+      observer.disconnect();
+      for (const element of targets) {
+        for (const [name, value] of Object.entries(style)) element.style.setProperty(name, value);
+      }
+      record.applied = true;
+    });
+    observer.observe(document.body, { childList: true, subtree: true });
+  }, {
+    key: SAME_FRAME_RESIZE_KEY,
+    target: resize.target,
+    style: resize.style,
+    trigger: `${titlebarSelector} [data-workspace-window-add-trigger]`,
+    tabs: `${titlebarSelector} [data-workspace-window-tabs]`,
+  });
+}
+
+async function expectSameFrameResizeApplied(page: Page): Promise<void> {
+  const record = await page.evaluate(
+    key => (window as unknown as Record<string, SameFrameResizeRecord>)[key],
+    SAME_FRAME_RESIZE_KEY,
+  );
+  expect(record.targetDepths.length).toBeGreaterThan(0);
+  expect(Math.min(...record.targetDepths)).toBeGreaterThanOrEqual(record.tabViewportDepth);
+  expect(record.applied).toBe(true);
+}
+
+async function adaptTitlebarWhileStylesheetLoads(
+  page: Page,
+  openPage: () => Promise<unknown>,
+  resize: SameFrameResize | null,
 ): Promise<readonly string[]> {
   await page.addInitScript(recordWindowErrors, WINDOW_ERRORS_KEY);
   let releaseStylesheet = () => {};
@@ -40,14 +95,16 @@ export async function adaptTitlebarControlsWhileStylesheetLoads(
     await route.fulfill({ contentType: 'text/css', body: '' });
   });
   try {
-    await openWorkspace(page, integration);
+    await openPage();
     const windowId = await page.locator('[data-workspace-window-current="true"]').getAttribute('data-workspace-window-id');
     if (!windowId) throw new Error('The workspace has no current window.');
-    const titlebar = page.locator(`[data-workspace-window-titlebar="${windowId}"]`);
+    const titlebarSelector = `[data-workspace-window-titlebar="${windowId}"]`;
+    const titlebar = page.locator(titlebarSelector);
     const tabViewport = titlebar.locator('[data-workspace-window-tabs]');
     const overflowTrigger = titlebar.locator('[data-workspace-window-add-trigger]');
     await expect(tabViewport).toHaveAttribute('data-workspace-tab-label-mode', 'full');
     await expect(overflowTrigger).toHaveCount(0);
+    if (resize) await resizeWhenTriggerIsInserted(page, titlebarSelector, resize);
 
     await page.evaluate(href => {
       const link = document.createElement('link');
@@ -73,7 +130,7 @@ export async function adaptTitlebarControlsWhileStylesheetLoads(
     }, INLINE_ADD_ACTION_ROOM_PX);
     await page.waitForFunction(
       selector => document.querySelector(selector) !== null,
-      `[data-workspace-window-titlebar="${windowId}"] [data-workspace-window-add-trigger]`,
+      `${titlebarSelector} [data-workspace-window-add-trigger]`,
       { polling: 'raf' },
     );
     await animationFrames(page, FRAMES_WITH_HELD_STYLESHEET);
@@ -82,9 +139,30 @@ export async function adaptTitlebarControlsWhileStylesheetLoads(
     await expect(overflowTrigger).toBeVisible();
     await expect(tabViewport).toHaveAttribute('data-workspace-tab-label-mode', 'full');
     expect(await tabViewport.evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
+    if (resize) await expectSameFrameResizeApplied(page);
     return await page.evaluate(key => [...(window as unknown as Record<string, string[]>)[key] ?? []], WINDOW_ERRORS_KEY);
   } finally {
     releaseStylesheet();
     await page.unrouteAll({ behavior: 'ignoreErrors' });
   }
 }
+
+export async function adaptTitlebarControlsWhileStylesheetLoads(
+  page: Page,
+  integration: IntegrationFixture,
+): Promise<readonly string[]> {
+  return await adaptTitlebarWhileStylesheetLoads(page, () => openWorkspace(page, integration), null);
+}
+
+export async function resizeFilesWindowWhileTitlebarTriggerIsWithheld(
+  page: Page,
+  integration: IntegrationFixture,
+  resize: SameFrameResize,
+): Promise<readonly string[]> {
+  return await adaptTitlebarWhileStylesheetLoads(page, () => openWorkspaceWithFilesWindow(page, integration), resize);
+}
+
+export const FILE_BREADCRUMBS_RESIZE: SameFrameResize = {
+  target: '[data-file-tree-breadcrumbs]',
+  style: { 'padding-right': '1px' },
+};
