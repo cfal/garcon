@@ -1,6 +1,9 @@
 use std::rc::Rc;
 
-use crate::native_store::ShellNativeStore;
+use crate::native_store::{
+    ShellNativeStore,
+    database::testing::{CloseBoundary, observe_close},
+};
 use crate::tests::support;
 use futures::TryStreamExt;
 use garcon_contract::{
@@ -125,6 +128,81 @@ fn literal_input(timestamp: &str, content: &str, format: InputFormat) -> ChatMes
 }
 
 #[tokio::test]
+async fn close_observers_follow_their_own_store_on_the_same_loop() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            use std::{
+                sync::{Arc, Mutex},
+                thread,
+            };
+
+            let events = Arc::new(Mutex::new(Vec::new()));
+            let [(_root_a, a, _a), (_root_b, b, _b)] = [0, 1].map(|id| {
+                let root = tempfile::tempdir().unwrap();
+                let host = conformance_host("shell", root.path()).unwrap();
+                let store = support::store(&host);
+                let events = events.clone();
+                let observed = observe_close(
+                    &store,
+                    SESSION_ID,
+                    Arc::new(move |boundary| {
+                        events
+                            .lock()
+                            .unwrap()
+                            .push((id, boundary, thread::current().id()));
+                    }),
+                );
+                (root, store, observed)
+            });
+            let first = a.create(SESSION_ID, CHAT_ID).await.unwrap();
+            let second = b.create(SESSION_ID, CHAT_ID).await.unwrap();
+            for (id, log) in [(1, second), (0, first)] {
+                let worker = log.db.query(|_| Ok(thread::current().id())).await.unwrap();
+                assert_ne!(worker, thread::current().id());
+                log.close().await.unwrap();
+                let observed = std::mem::take(&mut *events.lock().unwrap());
+                assert_eq!(
+                    observed,
+                    [
+                        (id, CloseBoundary::Before, worker),
+                        (id, CloseBoundary::After, worker)
+                    ],
+                    "close observer crossed store boundaries"
+                );
+            }
+        })
+        .await;
+}
+
+async fn peer_closes_on_its_own_worker() -> bool {
+    use std::{sync::Arc, thread};
+
+    let root = tempfile::tempdir().unwrap();
+    let host = conformance_host("shell", root.path()).unwrap();
+    let store = support::store(&host);
+    let (send, events) = std::sync::mpsc::channel();
+    let _observed = observe_close(
+        &store,
+        SESSION_ID,
+        Arc::new(move |boundary| {
+            let _ = send.send((boundary, thread::current().id()));
+        }),
+    );
+    let log = store.create(SESSION_ID, CHAT_ID).await.unwrap();
+    let worker = log.db.query(|_| Ok(thread::current().id())).await.unwrap();
+    assert_ne!(worker, thread::current().id());
+    tokio::time::timeout(std::time::Duration::from_secs(5), log.close())
+        .await
+        .expect("peer close blocked behind another store")
+        .unwrap();
+    events.try_iter().collect::<Vec<_>>()
+        == [
+            (CloseBoundary::Before, worker),
+            (CloseBoundary::After, worker),
+        ]
+}
+
+#[tokio::test]
 async fn dropped_history_waits_for_worker_close_before_removal() {
     tokio::task::LocalSet::new()
         .run_until(async {
@@ -136,8 +214,6 @@ async fn dropped_history_waits_for_worker_close_before_removal() {
 
             use futures::poll;
             use tokio::sync::oneshot;
-
-            use crate::native_store::database::testing::{CloseBoundary, observe_close};
 
             let root = tempfile::tempdir().unwrap();
             let host = conformance_host("shell", root.path()).unwrap();
@@ -162,14 +238,20 @@ async fn dropped_history_waits_for_worker_close_before_removal() {
             let hold = Mutex::new(Some((entered, held)));
             let (closed, mut settled) = oneshot::channel();
             let closed = Mutex::new(Some(closed));
-            let _observe = observe_close(Arc::new(move |boundary| match boundary {
-                CloseBoundary::Before => {
-                    let (entered, held) = hold.lock().unwrap().take().unwrap();
-                    entered.send(thread::current().id()).unwrap();
-                    held.recv().unwrap();
-                }
-                CloseBoundary::After => closed.lock().unwrap().take().unwrap().send(()).unwrap(),
-            }));
+            let _observed = observe_close(
+                &store,
+                SESSION_ID,
+                Arc::new(move |boundary| match boundary {
+                    CloseBoundary::Before => {
+                        let (entered, held) = hold.lock().unwrap().take().unwrap();
+                        entered.send(thread::current().id()).unwrap();
+                        held.recv().unwrap();
+                    }
+                    CloseBoundary::After => {
+                        closed.lock().unwrap().take().unwrap().send(()).unwrap()
+                    }
+                }),
+            );
             let log = store.load(SESSION_ID, CHAT_ID).await.unwrap();
             let reader_thread = log.db.query(|_| Ok(thread::current().id())).await.unwrap();
             assert_ne!(reader_thread, loop_thread);
@@ -188,9 +270,16 @@ async fn dropped_history_waits_for_worker_close_before_removal() {
                     .is_err()
             );
             assert!(std::path::Path::new(&path).exists());
+            let independent = peer_closes_on_its_own_worker().await;
+            assert!(poll!(&mut removal).is_pending());
             release.send(()).unwrap();
             removal.await.unwrap();
-            assert_eq!(settled.try_recv(), Ok(()));
+            assert!(independent, "peer close lost its store observer");
+            assert_eq!(
+                settled.try_recv(),
+                Ok(()),
+                "detached close lost its store observer"
+            );
             assert!(!std::path::Path::new(&path).exists());
         })
         .await;
@@ -207,22 +296,28 @@ async fn a_panicking_query_fences_the_log_and_still_closes_it_on_the_worker_thre
 
             use tokio::sync::oneshot;
 
-            use crate::native_store::database::testing::{CloseBoundary, observe_close};
-
             let root = tempfile::tempdir().unwrap();
             let host = conformance_host("shell", root.path()).unwrap();
             let store =
                 ShellNativeStore::new(host.agent_id, host.storage, Rc::new(ManualClock::new(0)));
             let (closed, closing) = oneshot::channel();
             let closed = Mutex::new(Some(closed));
-            let _observe = observe_close(Arc::new(move |boundary| {
-                if matches!(boundary, CloseBoundary::After) {
-                    let closed = closed.lock().unwrap().take().unwrap();
-                    closed.send(thread::current().id()).unwrap();
-                }
-            }));
+            let _observed = observe_close(
+                &store,
+                SESSION_ID,
+                Arc::new(move |boundary| {
+                    if matches!(boundary, CloseBoundary::After) {
+                        let closed = closed.lock().unwrap().take().unwrap();
+                        closed.send(thread::current().id()).unwrap();
+                    }
+                }),
+            );
             let log = store.create(SESSION_ID, CHAT_ID).await.unwrap();
 
+            assert!(
+                peer_closes_on_its_own_worker().await,
+                "peer close lost its store observer"
+            );
             let panicked = log
                 .db
                 .query::<()>(|_| panic!("synthetic shell query panic"))
@@ -231,7 +326,7 @@ async fn a_panicking_query_fences_the_log_and_still_closes_it_on_the_worker_thre
             let closed_on = tokio::time::timeout(std::time::Duration::from_secs(10), closing)
                 .await
                 .expect("the worker closes the connection after a panicking query")
-                .unwrap();
+                .expect("panicking worker lost its store observer");
             assert_ne!(closed_on, thread::current().id());
             assert!(log.db.query(|_| Ok(())).await.is_err());
             log.close().await.unwrap();
@@ -258,8 +353,6 @@ async fn cancelling_close_inside_sqlite_returns_at_once_and_keeps_the_session_un
             use futures::poll;
             use tokio::sync::oneshot;
 
-            use crate::native_store::database::testing::{CloseBoundary, observe_close};
-
             let root = tempfile::tempdir().unwrap();
             let host = conformance_host("shell", root.path()).unwrap();
             let store =
@@ -268,22 +361,30 @@ async fn cancelling_close_inside_sqlite_returns_at_once_and_keeps_the_session_un
             let entered = Mutex::new(Some(entered));
             let (release, released) = std::sync::mpsc::channel::<()>();
             let released = Mutex::new(released);
+            let closed = Arc::new(AtomicBool::new(false));
             let released_by_test = Arc::new(AtomicBool::new(false));
-            let _observe = observe_close(Arc::new({
-                let released_by_test = released_by_test.clone();
-                move |boundary| {
-                    if matches!(boundary, CloseBoundary::Before) {
-                        if let Some(entered) = entered.lock().unwrap().take() {
-                            entered.send(()).unwrap();
+            let _observed = observe_close(
+                &store,
+                SESSION_ID,
+                Arc::new({
+                    let released_by_test = released_by_test.clone();
+                    let closed = closed.clone();
+                    move |boundary| {
+                        if matches!(boundary, CloseBoundary::Before) {
+                            if let Some(entered) = entered.lock().unwrap().take() {
+                                entered.send(()).unwrap();
+                            }
+                            let release = released
+                                .lock()
+                                .unwrap()
+                                .recv_timeout(Duration::from_secs(10));
+                            released_by_test.store(release.is_ok(), Ordering::Release);
+                        } else {
+                            closed.store(true, Ordering::Release);
                         }
-                        let release = released
-                            .lock()
-                            .unwrap()
-                            .recv_timeout(Duration::from_secs(10));
-                        released_by_test.store(release.is_ok(), Ordering::Release);
                     }
-                }
-            }));
+                }),
+            );
             let log = store.create(SESSION_ID, CHAT_ID).await.unwrap();
             let path = store.path(SESSION_ID).await.unwrap();
 
@@ -296,9 +397,16 @@ async fn cancelling_close_inside_sqlite_returns_at_once_and_keeps_the_session_un
             let removal = store.remove(SESSION_ID);
             tokio::pin!(removal);
             assert!(poll!(&mut removal).is_pending());
+            let independent = peer_closes_on_its_own_worker().await;
+            assert!(poll!(&mut removal).is_pending());
             release.send(()).unwrap();
             removal.await.unwrap();
+            assert!(independent, "peer close lost its store observer");
             assert!(!std::path::Path::new(&path).exists());
+            assert!(
+                closed.load(Ordering::Acquire),
+                "cancelled operation lost its store observer"
+            );
             assert!(
                 released_by_test.load(Ordering::Acquire),
                 "dropping the close blocked the loop until SQLite gave up waiting"
@@ -334,7 +442,20 @@ async fn cancelling_open_inside_sqlite_returns_at_once_and_keeps_the_session_unt
             let (entered, entering) = oneshot::channel();
             let (release, released) = std::sync::mpsc::channel::<()>();
 
+            let closed = Arc::new(AtomicBool::new(false));
             let released_by_test = Arc::new(AtomicBool::new(false));
+            let _observed = observe_close(
+                &store,
+                SESSION_ID,
+                Arc::new({
+                    let closed = closed.clone();
+                    move |boundary| {
+                        if matches!(boundary, CloseBoundary::After) {
+                            closed.store(true, Ordering::Release);
+                        }
+                    }
+                }),
+            );
             let mut opening = Box::pin(Database::open(path.clone(), guard, {
                 let released_by_test = released_by_test.clone();
                 move |_| {
@@ -352,9 +473,16 @@ async fn cancelling_open_inside_sqlite_returns_at_once_and_keeps_the_session_unt
             let removal = store.remove(SESSION_ID);
             tokio::pin!(removal);
             assert!(poll!(&mut removal).is_pending());
+            let independent = peer_closes_on_its_own_worker().await;
+            assert!(poll!(&mut removal).is_pending());
             release.send(()).unwrap();
             removal.await.unwrap();
+            assert!(independent, "peer close lost its store observer");
             assert!(!std::path::Path::new(&path).exists());
+            assert!(
+                closed.load(Ordering::Acquire),
+                "cancelled operation lost its store observer"
+            );
             assert!(
                 released_by_test.load(Ordering::Acquire),
                 "dropping the open blocked the loop until SQLite gave up waiting"
@@ -372,10 +500,7 @@ async fn closes_before_failed_create_cleanup_and_failed_load_return() {
                 atomic::{AtomicBool, Ordering},
             };
 
-            use crate::native_store::{
-                database::testing::{CloseBoundary, observe_close},
-                testing::set_hooks,
-            };
+            use crate::native_store::testing::set_hooks;
 
             let root = tempfile::tempdir().unwrap();
             let host = conformance_host("shell", root.path()).unwrap();
@@ -383,16 +508,20 @@ async fn closes_before_failed_create_cleanup_and_failed_load_return() {
                 ShellNativeStore::new(host.agent_id, host.storage, Rc::new(ManualClock::new(0)));
             let path = store.path(SESSION_ID).await.unwrap();
             let closed = Arc::new(AtomicBool::new(false));
-            let _observe = observe_close(Arc::new({
-                let closed = closed.clone();
-                let loop_thread = std::thread::current().id();
-                move |boundary| {
-                    assert_ne!(std::thread::current().id(), loop_thread);
-                    if matches!(boundary, CloseBoundary::After) {
-                        closed.store(true, Ordering::Release);
+            let _observed = observe_close(
+                &store,
+                SESSION_ID,
+                Arc::new({
+                    let closed = closed.clone();
+                    let loop_thread = std::thread::current().id();
+                    move |boundary| {
+                        assert_ne!(std::thread::current().id(), loop_thread);
+                        if matches!(boundary, CloseBoundary::After) {
+                            closed.store(true, Ordering::Release);
+                        }
                     }
-                }
-            }));
+                }),
+            );
             let sync = set_hooks(
                 None,
                 Some(Rc::new({
@@ -429,8 +558,13 @@ async fn closes_before_failed_create_cleanup_and_failed_load_return() {
                 .await
                 .unwrap();
             closed.store(false, Ordering::Release);
+            assert!(peer_closes_on_its_own_worker().await);
+            assert!(!closed.load(Ordering::Acquire));
             assert!(store.load(SESSION_ID, CHAT_ID).await.is_err());
-            assert!(closed.load(Ordering::Acquire));
+            assert!(
+                closed.load(Ordering::Acquire),
+                "failed load lost its store observer"
+            );
 
             let db = rusqlite::Connection::open(&path).unwrap();
             db.execute("DROP TABLE records", []).unwrap();
@@ -453,8 +587,6 @@ async fn history_closes_before_eof_decode_error_and_cancellation() {
                 atomic::{AtomicBool, Ordering},
             };
 
-            use crate::native_store::database::testing::{CloseBoundary, observe_close};
-
             let root = tempfile::tempdir().unwrap();
             let host = conformance_host("shell", root.path()).unwrap();
             let store =
@@ -470,14 +602,18 @@ async fn history_closes_before_eof_decode_error_and_cancellation() {
             log.close().await.unwrap();
 
             let closed = Arc::new(AtomicBool::new(false));
-            let _observe = observe_close(Arc::new({
-                let closed = closed.clone();
-                move |boundary| {
-                    if matches!(boundary, CloseBoundary::After) {
-                        closed.store(true, Ordering::Release);
+            let _observed = observe_close(
+                &store,
+                SESSION_ID,
+                Arc::new({
+                    let closed = closed.clone();
+                    move |boundary| {
+                        if matches!(boundary, CloseBoundary::After) {
+                            closed.store(true, Ordering::Release);
+                        }
                     }
-                }
-            }));
+                }),
+            );
             let log = store.load(SESSION_ID, CHAT_ID).await.unwrap();
             let mut history = log.messages(CancellationToken::new());
             assert_eq!(history.try_next().await.unwrap().unwrap().len(), 1);
@@ -488,9 +624,14 @@ async fn history_closes_before_eof_decode_error_and_cancellation() {
             let log = store.load(SESSION_ID, CHAT_ID).await.unwrap();
             let signal = CancellationToken::new();
             let mut history = log.messages(signal.clone());
+            assert!(peer_closes_on_its_own_worker().await);
+            assert!(!closed.load(Ordering::Acquire));
             signal.cancel();
             assert!(history.try_next().await.is_err());
-            assert!(closed.swap(false, Ordering::AcqRel));
+            assert!(
+                closed.swap(false, Ordering::AcqRel),
+                "cancelled history lost its store observer"
+            );
 
             let log = store.load(SESSION_ID, CHAT_ID).await.unwrap();
             log.execute_batch("UPDATE records SET message = '{invalid'")
