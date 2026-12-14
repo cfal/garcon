@@ -29,6 +29,21 @@
       "text": "<label for={`${id}-password`} class=\"text-sm font-medium\">{m.auth_login_password()}</label>"
     },
     {
+      "file": "web/src/lib/components/chat/AgentsButton.svelte",
+      "line": 176,
+      "text": "<h3 class=\"px-2 pt-2 pb-1 text-xs font-medium text-muted-foreground\">{section.label}</h3>"
+    },
+    {
+      "file": "web/src/lib/components/chat/AgentsButton.svelte",
+      "line": 215,
+      "text": "<div class=\"truncate text-sm font-medium\" title={entry.name}>{entry.name}</div>"
+    },
+    {
+      "file": "web/src/lib/components/chat/AgentsButton.svelte",
+      "line": 246,
+      "text": "class=\"inline-flex h-[26px] shrink-0 items-center justify-center gap-1 rounded-md border border-transparent px-1.5 text-xs leading-none tabular-nums hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring\""
+    },
+    {
       "file": "web/src/lib/components/chat/ChatActionDialogs.svelte",
       "line": 111,
       "text": "<span class=\"font-medium text-foreground block w-full min-w-0 max-w-full truncate\">"
@@ -144,16 +159,6 @@
       "text": "<span class=\"text-xs font-medium text-muted-foreground\""
     },
     {
-      "file": "web/src/lib/components/chat/SubagentManagementControl.svelte",
-      "line": 124,
-      "text": "<div class=\"truncate text-sm font-medium\">{rootEntry.name}</div>"
-    },
-    {
-      "file": "web/src/lib/components/chat/SubagentManagementControl.svelte",
-      "line": 150,
-      "text": "<div class=\"truncate text-sm font-medium\">{entry.name}</div>"
-    },
-    {
       "file": "web/src/lib/components/chat/composer/AgentSettingsControls.svelte",
       "line": 96,
       "text": "<div class=\"font-medium\">{agentSettingOptionLabel(option)}</div>"
@@ -215,18 +220,23 @@
     },
     {
       "file": "web/src/lib/components/chat/composer/ComposerStatusBar.svelte",
-      "line": 79,
+      "line": 137,
       "text": "'hidden min-w-0 font-medium text-foreground',"
     },
     {
       "file": "web/src/lib/components/chat/composer/ComposerStatusBar.svelte",
-      "line": 117,
-      "text": "labelClass=\"max-w-32 text-xs font-medium text-foreground\""
+      "line": 170,
+      "text": "labelClass=\"hidden @[12rem]/composer-targets:block max-w-32 text-xs font-medium text-foreground\""
     },
     {
       "file": "web/src/lib/components/chat/composer/ComposerStatusBar.svelte",
-      "line": 134,
+      "line": 180,
       "text": "<span class=\"max-w-32 truncate font-medium text-foreground\""
+    },
+    {
+      "file": "web/src/lib/components/chat/composer/ComposerStatusBar.svelte",
+      "line": 199,
+      "text": "class=\"inline-flex h-7 flex-shrink-0 items-center gap-1.5 rounded-md border border-border bg-background/70 px-2.5 text-xs font-medium text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring\""
     },
     {
       "file": "web/src/lib/components/chat/composer/ResendCandidateChips.svelte",
@@ -2297,11 +2307,6 @@
       "file": "web/src/lib/components/shared/NotificationHost.svelte",
       "line": 74,
       "text": "class=\"shrink-0 rounded-md border border-current/30 px-2 py-1 text-xs font-medium hover:bg-current/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50\""
-    },
-    {
-      "file": "web/src/lib/components/shared/floating-toolbar-styles.ts",
-      "line": 5,
-      "text": "'relative inline-flex h-8 max-w-40 shrink-0 items-center justify-center gap-1 rounded-md px-2 text-xs font-medium transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:gap-1.5 sm:px-3 sm:text-sm';"
     },
     {
       "file": "web/src/lib/components/shared/typography-labels.ts",

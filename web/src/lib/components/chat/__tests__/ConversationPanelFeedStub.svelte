@@ -9,7 +9,6 @@
 		scriptPolicyTarget,
 		scrollContainer = $bindable<HTMLDivElement | null>(null),
 		announcementsEnabled = false,
-		reserveComposerCapSpace = false,
 		onLoadEarlier,
 		onLoadLater,
 		onForkChat,
@@ -20,7 +19,6 @@
 		scriptPolicyTarget?: LiveScriptPolicyTarget;
 		scrollContainer?: HTMLDivElement | null;
 		announcementsEnabled?: boolean;
-		reserveComposerCapSpace?: boolean;
 		onLoadEarlier?: () => void;
 		onLoadLater?: () => void;
 		onForkChat?: (ordinal?: number) => void;
@@ -75,7 +73,6 @@
 	data-chat-context={JSON.stringify(chatContext)}
 	data-script-policy-target={JSON.stringify(scriptPolicyTarget)}
 	data-announcements-enabled={announcementsEnabled}
-	data-reserve-composer-cap-space={reserveComposerCapSpace}
 >
 	<button type="button" onclick={onLoadEarlier}>Load earlier</button>
 	<button type="button" onclick={onLoadLater}>Load later</button>

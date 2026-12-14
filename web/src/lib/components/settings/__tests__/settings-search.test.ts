@@ -10,7 +10,7 @@ describe('settings search', () => {
 	it('finds the chat-swap preference under Behavior', () => {
 		expect(searchSettings(settingsSearchEntries(), 'swap chats')).toContainEqual({
 			tab: 'behavior',
-			label: 'Swap dragged chats when already open',
+			label: 'Swap already open chats on drag or delegated chat selection',
 			section: 'Behavior',
 		});
 	});
@@ -20,8 +20,6 @@ describe('settings search', () => {
 		'Auto-hide chat scrollbar',
 		'Collapse delegated chat trees by default',
 		'Composer status bar',
-		'Show for Git projects',
-		'Show for non-Git projects',
 		'Project path',
 		'Git branch',
 		'Commit button with diff',

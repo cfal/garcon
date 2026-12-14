@@ -38,6 +38,19 @@ describe('GitSummaryButton', () => {
 		},
 	);
 
+	it('keeps large totals in the compact button name and tooltip', async () => {
+		render(GitSummaryButton, {
+			summary: { ...ready, diffStats: { additions: 123456, deletions: 987654 } },
+			isRefreshing: false,
+			onCommit: vi.fn(),
+		});
+		const button = screen.getByRole('button', { name: 'Commit +123456 / -987654' });
+		button.focus();
+		const tooltip = await screen.findByRole('tooltip');
+		expect(tooltip.textContent).toContain('+123456');
+		expect(tooltip.textContent).toContain('-987654');
+	});
+
 	it('omits the question mark when there are no untracked files', () => {
 		render(GitSummaryButton, { summary: ready, isRefreshing: false, onCommit: vi.fn() });
 		expect(screen.queryByText('?')).toBeNull();

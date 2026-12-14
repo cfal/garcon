@@ -812,6 +812,12 @@ async function verifyChatScrollbarDragDoesNotResizePartition(
   });
   try {
     await thumb.waitFor({ state: 'visible' });
+    const tray = chatWindow.locator('[data-composer-status-bar]:visible');
+    await browserExpect(tray).toBeVisible();
+    for (const surface of [viewport, scrollbar]) {
+      const box = (await surface.boundingBox())!;
+      expect(box.y + box.height).toBeLessThanOrEqual((await tray.boundingBox())!.y + 1);
+    }
     await viewport.hover();
     await page.mouse.wheel(0, -100_000);
     await viewport.evaluate((element) => element.scrollTo({ top: 0 }));

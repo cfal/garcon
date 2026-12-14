@@ -160,8 +160,8 @@ test('Composer status bar path responds to its container and opens the owning ch
       await browserExpect(update).toBeEnabled();
       await update.click();
       await browserExpect(dialog).toHaveCount(0);
-      await browserExpect(pathButton).toHaveCount(0);
-      await browserExpect(panel.locator('[data-chat-scroll-viewport]')).toBeFocused();
+      await browserExpect(pathButton).toHaveAccessibleName(`Change project path: ${uncheckedPath}`);
+      await browserExpect(pathButton).toBeFocused();
     } finally {
       summaryGate.resolve();
     }

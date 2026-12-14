@@ -20,6 +20,7 @@ interface PanelActionOptions {
 	workspace: Pick<ReturnType<typeof getWorkspaceCoordinator>, 'composerAnchorSurfaceId'>;
 	appShell: Pick<ReturnType<typeof getAppShell>, 'requestComposerFocus'>;
 	allowsConversationalActions(chatId: string): boolean;
+	selectDelegate: ConversationPanelActions['selectDelegate'];
 	editQueuedInput(chatId: string, entry: QueueEntry): void;
 	openCommitForPanel(surfaceId: ChatViewSurfaceId, chatId: string): void;
 	onChooseProjectFolder(chatId: string): void;
@@ -30,15 +31,22 @@ export function createConversationPanelActions(options: PanelActionOptions): Con
 		branches, quickGitBranches, workspace, appShell, allowsConversationalActions,
 		editQueuedInput, openCommitForPanel, onChooseProjectFolder } = options;
 
-	function assertRenderedPanel(surfaceId: ChatViewSurfaceId, chatId: string) {
+	function renderedPanel(surfaceId: ChatViewSurfaceId, chatId: string) {
 		const panel = conversationPanels.panel(surfaceId);
-		if (panel?.chatId !== chatId || !panel.isPresentationVisible) {
-			throw new StaleConversationSurfaceError(surfaceId, chatId);
-		}
+		return panel?.chatId === chatId && panel.isPresentationVisible ? panel : null;
+	}
+
+	function assertRenderedPanel(surfaceId: ChatViewSurfaceId, chatId: string) {
+		const panel = renderedPanel(surfaceId, chatId);
+		if (!panel) throw new StaleConversationSurfaceError(surfaceId, chatId);
 		return panel;
 	}
 
 	return {
+		selectDelegate(surfaceId, sourceChatId, targetChatId) {
+			if (!renderedPanel(surfaceId, sourceChatId)) return;
+			options.selectDelegate(surfaceId, sourceChatId, targetChatId);
+		},
 		freshSessionAction: (chatId) => controller.recovery.menuAction(chatId),
 		reload(surfaceId, chatId) {
 			const panel = assertRenderedPanel(surfaceId, chatId);

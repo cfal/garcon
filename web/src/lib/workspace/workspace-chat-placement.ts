@@ -75,6 +75,18 @@ export function resolveWorkspaceChatSwap(
 	return { source, destination: { surfaceId, windowId }, displacedChatId: surface.chatId };
 }
 
+class StaleDelegatePlacement extends Error {}
+
+export interface DelegatePlacement {
+	sourceSurfaceId: ChatViewSurfaceId;
+	mobile: boolean;
+	targetChatId: string;
+	sourceChatId: string;
+	windowId: WorkspaceWindowId;
+	swap: boolean;
+	isCurrent(): boolean;
+}
+
 interface WorkspaceChatPlacementServiceDeps {
 	surfaceReservations: ReservationSet<string>;
 	windowReservations: ReservationSet<WorkspaceWindowId>;
@@ -154,11 +166,13 @@ export class WorkspaceChatPlacementService {
 		chatId: string,
 		intendedWindowId: WorkspaceWindowId,
 	): Promise<ChatViewSurfaceId> {
-		return this.#show(chatId, (latest) =>
-			windowNodeById(latest.desktopRoot, intendedWindowId)
-				? intendedWindowId
-				: this.deps.resolveWindowId(latest, this.deps.lastFocusedWindowId()),
-		);
+		return this.#show(chatId, (latest) => this.#currentWindow(latest, intendedWindowId));
+	}
+
+	#currentWindow(latest: WorkspaceLayoutSnapshot, intendedWindowId: WorkspaceWindowId) {
+		return windowNodeById(latest.desktopRoot, intendedWindowId)
+			? intendedWindowId
+			: this.deps.resolveWindowId(latest, this.deps.lastFocusedWindowId());
 	}
 
 	showInWindow(chatId: string, windowId: WorkspaceWindowId): Promise<ChatViewSurfaceId> {
@@ -167,16 +181,59 @@ export class WorkspaceChatPlacementService {
 		);
 	}
 
-	async swapIntoWindow(
+	swapIntoWindow(
 		chatId: string,
 		windowId: WorkspaceWindowId,
 		expectedChatId: string,
+	): Promise<ChatViewSurfaceId> {
+		return this.#placeInWindow(chatId, windowId, expectedChatId);
+	}
+
+	async openDelegate(request: DelegatePlacement): Promise<ChatViewSurfaceId | null> {
+		const { targetChatId, sourceChatId, windowId, mobile, swap } = request;
+		const validate = (latest: WorkspaceLayoutSnapshot) => {
+			const source = latest.surfaces[request.sourceSurfaceId];
+			const presented = mobile
+				? latest.mobileActiveSurfaceId === request.sourceSurfaceId
+				: windowNodeById(latest.desktopRoot, windowId)?.tabs.activeId === request.sourceSurfaceId &&
+					isDesktopWindowPresented(latest, windowId);
+			if (
+				this.deps.isMobile() !== mobile ||
+				!presented ||
+				source?.type !== 'chat' ||
+				source.chatId !== sourceChatId ||
+				!request.isCurrent()
+			) {
+				throw new StaleDelegatePlacement();
+			}
+		};
+		try {
+			if (mobile) {
+				return await this.#show(
+					targetChatId,
+					(latest) => this.#currentWindow(latest, windowId),
+					validate,
+				);
+			}
+			return await this.#placeInWindow(targetChatId, windowId, swap ? sourceChatId : null, validate);
+		} catch (error) {
+			if (error instanceof StaleDelegatePlacement) return null;
+			throw error;
+		}
+	}
+
+	async #placeInWindow(
+		chatId: string,
+		windowId: WorkspaceWindowId,
+		expectedChatId: string | null,
+		validate?: (latest: WorkspaceLayoutSnapshot) => void,
 	): Promise<ChatViewSurfaceId> {
 		let publications: WorkspacePublication[] = [];
 		const destination = await this.#commitPlacement(
 			(latest) => {
 				publications = [];
-				const swap = this.deps.isMobile()
+				validate?.(latest);
+				const swap = this.deps.isMobile() || expectedChatId === null
 					? null
 					: resolveWorkspaceChatSwap(latest, chatId, windowId);
 				if (
@@ -471,8 +528,10 @@ export class WorkspaceChatPlacementService {
 	async #show(
 		chatId: string,
 		resolveWindow: (snapshot: WorkspaceLayoutSnapshot) => WorkspaceWindowId | null,
+		validate?: (latest: WorkspaceLayoutSnapshot) => void,
 	): Promise<ChatViewSurfaceId> {
 		const destination = await this.#commitPlacement((latest) => {
+			validate?.(latest);
 			const existing = this.#existingPlacementPlan(latest, chatId);
 			if (existing) return existing;
 			const windowId = resolveWindow(latest);

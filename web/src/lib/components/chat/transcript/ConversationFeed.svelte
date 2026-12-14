@@ -71,7 +71,6 @@
 		onRetry?: () => void;
 		onLoadEarlier?: () => void;
 		onLoadLater?: () => void;
-		reserveComposerCapSpace?: boolean;
 		isPreparingInitialScroll?: boolean;
 		isProcessing?: boolean;
 		onForkChat?: (upToSeq?: number) => void;
@@ -103,7 +102,6 @@
 		onRetry,
 		onLoadEarlier = () => {},
 		onLoadLater = () => {},
-		reserveComposerCapSpace = false,
 		isPreparingInitialScroll = false,
 		isProcessing = false,
 		onForkChat,
@@ -198,8 +196,7 @@
 			CHAT_FEED_CONTENT_BASE_CLASS,
 			CHAT_MAX_WIDTH_FEED_CONTENT_CLASS[localSettings.chatMaxWidth],
 			chatState.displayMessageCount > 0 && 'min-h-full justify-end',
-			chatState.displayMessageCount === 0 && 'pt-3 sm:pt-4',
-			chatState.displayMessageCount === 0 && (reserveComposerCapSpace ? 'pb-14' : 'pb-3 sm:pb-4'),
+			chatState.displayMessageCount === 0 && 'py-3 sm:py-4',
 			isPreparingInitialScroll && 'invisible',
 		),
 	);
@@ -296,7 +293,6 @@
 		showRefreshError: chatState.loadStatus === 'error' && chatState.displayMessageCount > 0,
 		earlierBoundary: earlierBoundaryMode(),
 		showLaterBoundary: chatState.hasLaterMessages || chatState.pageStates.later.status !== 'idle',
-		reserveComposerCapSpace,
 		transcriptViewId: chatState.getCursor().transcriptViewId,
 		pendingPermissions:
 			projectedPendingPermissionRequests.length > 0 && onPermissionDecision
@@ -457,14 +453,7 @@
 </script>
 
 {#snippet feedContent()}
-	{#if chatState.isLoadingMessages && chatState.displayMessageCount === 0}
-		<div class="text-center text-muted-foreground mt-8">
-			<div class="flex items-center justify-center space-x-2">
-				<Loader2 class="h-4 w-4 animate-spin" />
-				<p>{m.chat_chat_loading_chat_messages()}</p>
-			</div>
-		</div>
-	{:else if chatState.loadStatus === 'error' && chatState.displayMessageCount === 0}
+	{#if chatState.loadStatus === 'error' && chatState.displayMessageCount === 0}
 		<div class="text-center text-muted-foreground mt-8">
 			<div class="flex items-center justify-center space-x-2">
 				<TriangleAlert class="h-4 w-4 text-destructive" />
@@ -555,16 +544,7 @@
 	class={feedScrollAreaClass}
 	data-chat-scrollbar-auto-hide={localSettings.autoHideChatScrollbar}
 >
-	{#if isPreparingInitialScroll}
-		<div
-			class="pointer-events-none absolute inset-x-0 top-8 z-10 flex items-center justify-center text-muted-foreground"
-		>
-			<div class="flex items-center gap-2 text-sm">
-				<Loader2 class="h-4 w-4 animate-spin" />
-				<span>{m.chat_chat_loading_chat_messages()}</span>
-			</div>
-		</div>
-	{:else if showEarlierLoadingStatus}
+	{#if showEarlierLoadingStatus}
 		<div
 			class="pointer-events-none absolute left-1/2 top-2 z-10 flex size-8 -translate-x-1/2 items-center justify-center rounded-full border border-border bg-background text-muted-foreground shadow-none"
 			role={announcementsEnabled ? 'status' : undefined}
@@ -593,7 +573,9 @@
 		{@attach virtualController.viewport}
 	>
 		<div class={feedContentClass} data-chat-feed-content>
-			{@render feedContent()}
+			{#if !chatState.isLoadingMessages || chatState.displayMessageCount > 0}
+				{@render feedContent()}
+			{/if}
 		</div>
 	</ScrollAreaPrimitive.Viewport>
 	<Scrollbar

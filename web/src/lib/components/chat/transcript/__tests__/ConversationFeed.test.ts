@@ -438,6 +438,15 @@ describe('ConversationFeed', () => {
 		expect(container.querySelector('[style*="zoom"]')).toBeNull();
 	});
 
+	it('keeps the viewport busy without showing a loading or empty message during initial load', () => {
+		const transcript = new ActiveTranscriptState();
+		transcript.beginSnapshotLoad();
+		const { container } = render(ConversationFeedTestHost, { transcript });
+		const viewport = container.querySelector('[data-chat-scroll-viewport]');
+		expect(viewport?.getAttribute('aria-busy')).toBe('true');
+		expect(viewport?.textContent?.trim()).toBe('');
+	});
+
 	it('keeps feed content and scrollbar invisible while preparing the initial position', async () => {
 		const { container, rerender } = render(ConversationFeedTestHost, {
 			transcriptScenario: 'row-ids',

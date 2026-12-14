@@ -51,7 +51,6 @@
 		UserMessageNavigatorCommand,
 		UserMessageNavigatorRegistration,
 	} from '$lib/chat/transcript/user-message-navigator-controller.svelte.js';
-	import { SubagentToolbarState } from '$lib/chat/transcript/subagent-toolbar-state.svelte.js';
 	import { ChatTranscriptCache } from '$lib/chat/transcript/chat-transcript-cache.svelte.js';
 	import { INITIAL_VISIBLE_MESSAGES } from '$lib/chat/transcript/active-transcript-state.svelte.js';
 	import { ConversationUiState } from '$lib/chat/conversation/conversation-ui-state.svelte.js';
@@ -117,7 +116,6 @@
 	const gitQuickSummary = getGitQuickSummary();
 	const executors = getExecutors();
 	const processingReconciler = getChatProcessingReconciler();
-	const subagentToolbar = new SubagentToolbarState();
 	const chatTranscriptCache = new ChatTranscriptCache({ limit: INITIAL_VISIBLE_MESSAGES });
 	const pullRequestReviews = getPullRequestReviews();
 	const conversationUi: ConversationUiState = new ConversationUiState((chatId, control) => {
@@ -620,7 +618,6 @@
 				panelActions={conversationPanelActions}
 				{composerInsetPx}
 				composerNotice={composerBound ? composerNotice : null}
-				{subagentToolbar}
 				{titlebarMetrics}
 				{surfaceMenuItems}
 				frameBridge={(surfaceId) => rootState.frameBridge(surfaceId)}
@@ -702,7 +699,6 @@
 			onRegisterPanelActions={(actions) => (conversationPanelActions = actions)}
 			onComposerHeightChange={(height) => (composerInsetPx = height)}
 			onComposerNoticeChange={(notice) => (composerNotice = notice)}
-			{subagentToolbar}
 			{chatActions}
 			transcriptCache={chatTranscriptCache}
 		/>

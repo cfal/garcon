@@ -40,11 +40,16 @@ export interface SidebarScrollTarget {
 export function sidebarScrollTargetForChat(
 	rows: readonly SidebarVirtualRow[],
 	chatId: string,
+	branchFallback: 'collapsed' | 'nearest' = 'collapsed',
 ): SidebarScrollTarget | null {
 	const chatIndex = rows.findIndex((row) => row.type === 'chat' && row.chat.id === chatId);
 	if (chatIndex >= 0) return { index: chatIndex, chatId };
-	const branchIndex = rows.findIndex(
-		(row) => row.type === 'chat' && row.branch?.isCollapsed && row.branch.containsChat(chatId),
+	const branchIndex = rows.findLastIndex(
+		(row) =>
+			row.type === 'chat' &&
+			row.branch &&
+			(branchFallback === 'nearest' || row.branch.isCollapsed) &&
+			row.branch.containsChat(chatId),
 	);
 	const branchRow = rows[branchIndex];
 	if (branchRow?.type === 'chat') return { index: branchIndex, chatId: branchRow.chat.id };

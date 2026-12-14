@@ -350,7 +350,7 @@ describe('ConversationWorkspace Escape abort handling', () => {
 		});
 		try {
 			quickSummary.setVisibleProjects([{ executorId: 'local', projectPath: '/workspace/project', isProcessing: true }]);
-			render(ConversationWorkspaceEscapeHost, { composerStatusBarGitProjects: true, quickSummary });
+			render(ConversationWorkspaceEscapeHost, { gitControls: true, quickSummary });
 			const button = await screen.findByRole('button', { name: /^Commit/ });
 			const focusTarget = interaction === 'keyboard' ? button : screen.getByRole('button', { name: 'Abort' });
 			focusTarget.focus();

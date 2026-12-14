@@ -31,6 +31,7 @@
 		index: number;
 		instanceId: symbol;
 		selectedChatId: string | null;
+		isActiveChat: boolean;
 		currentTime: Date;
 		isMobile: boolean;
 		isMultiSelectMode?: boolean;
@@ -54,6 +55,7 @@
 		index,
 		instanceId,
 		selectedChatId,
+		isActiveChat,
 		currentTime,
 		isMobile,
 		isMultiSelectMode = false,
@@ -79,13 +81,6 @@
 	const moveDown = () => onMoveAdjacent(row, 1);
 	const moveToTop = () => onMoveToBoundary(row, 'start');
 	const moveToBottom = () => onMoveToBoundary(row, 'end');
-	let isActiveChat = $derived(
-		!isMultiSelectMode &&
-			(selectedChatId === row.chat.id ||
-				Boolean(
-					selectedChatId && row.branch?.isCollapsed && row.branch.containsChat(selectedChatId),
-				)),
-	);
 
 	$effect(() => {
 		if (!rowEl) return;

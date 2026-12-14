@@ -170,9 +170,9 @@ function emptyChatHistory(request: ChatMessagesRequest) {
 }
 
 function installContext({
-	composerStatusBarGitProjects = false,
+	gitControls = false,
 	supportsUpdateProjectPath = false,
-}: { composerStatusBarGitProjects?: boolean; supportsUpdateProjectPath?: boolean } = {}) {
+}: { gitControls?: boolean; supportsUpdateProjectPath?: boolean } = {}) {
 	const initial = reduceWorkspaceLayout(canonicalWorkspaceSnapshot(), [
 		{ type: 'set-window-chat', windowId: 'window-main', chatId: 'chat-a' },
 	]);
@@ -473,7 +473,8 @@ function installContext({
 		rename: vi.fn(async (_terminalId: string, _title: string | null) => undefined),
 	};
 	const localSettings = new LocalSettingsStore();
-	localSettings.composerStatusBarGitProjects = composerStatusBarGitProjects;
+	localSettings.composerStatusBarCommit = gitControls;
+	localSettings.composerStatusBarGitBranch = gitControls;
 	const fetchProjectResolution = vi.fn(async (target: ProjectTarget) => ({
 		target,
 		resolution: { kind: 'available' as const, effectiveProjectKey: target.projectPath },
@@ -851,7 +852,7 @@ describe('WorkspaceRoot', () => {
 
 	it('keeps visible project resolution stable across chat record updates', async () => {
 		const { layout, fetchProjectResolution } = installContext({
-			composerStatusBarGitProjects: true,
+			gitControls: true,
 		});
 		renderRoot();
 		await waitFor(() => expect(fetchProjectResolution).toHaveBeenCalledOnce());

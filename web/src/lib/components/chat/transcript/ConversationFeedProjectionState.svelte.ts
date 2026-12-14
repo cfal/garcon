@@ -39,7 +39,6 @@ export interface ConversationFeedProjectionInput {
 	showRefreshError: boolean;
 	earlierBoundary: ConversationEarlierBoundaryMode;
 	showLaterBoundary: boolean;
-	reserveComposerCapSpace: boolean;
 	transcriptViewId: string;
 	pendingPermissions: PendingPermissionRequest[];
 	scriptApprovalId?: string;
@@ -128,7 +127,6 @@ function sameInput(
 		left.showRefreshError === right.showRefreshError &&
 		left.earlierBoundary === right.earlierBoundary &&
 		left.showLaterBoundary === right.showLaterBoundary &&
-		left.reserveComposerCapSpace === right.reserveComposerCapSpace &&
 		left.scriptApprovalId === right.scriptApprovalId &&
 		left.pendingPermissions === right.pendingPermissions,
 	);
@@ -152,7 +150,6 @@ function sameProjectionConfiguration(
 		left.showRefreshError === right.showRefreshError &&
 		left.earlierBoundary === right.earlierBoundary &&
 		left.showLaterBoundary === right.showLaterBoundary &&
-		left.reserveComposerCapSpace === right.reserveComposerCapSpace &&
 		left.scriptApprovalId === right.scriptApprovalId &&
 		left.pendingPermissions.length === right.pendingPermissions.length &&
 		left.pendingPermissions.every(
@@ -185,7 +182,6 @@ export class ConversationFeedProjectionState {
 			showRefreshError: input.showRefreshError,
 			earlierBoundary: input.earlierBoundary,
 			showLaterBoundary: input.showLaterBoundary,
-			reserveComposerCapSpace: input.reserveComposerCapSpace,
 			transcriptItems: visibleTranscriptItems,
 			transcriptViewId: input.transcriptViewId,
 			pendingPermissions: input.pendingPermissions,

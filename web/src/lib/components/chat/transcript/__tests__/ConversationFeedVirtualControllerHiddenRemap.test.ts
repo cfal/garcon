@@ -108,7 +108,6 @@ function fallbackProjection(
 		showRefreshError: false,
 		earlierBoundary: 'hidden',
 		showLaterBoundary: false,
-		reserveComposerCapSpace: false,
 		pendingPermissions: [],
 		combineToolUseMessages,
 		expandedToolMemberIds: new Set(),

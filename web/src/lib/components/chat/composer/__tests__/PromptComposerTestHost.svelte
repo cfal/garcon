@@ -5,7 +5,9 @@
 	import ComposerAvailabilityNotice from '../ComposerAvailabilityNotice.svelte';
 	import type { ComposerAvailabilityNoticePresentation } from '$lib/chat/composer/composer-availability.js';
 	import { chatDockFrameClass } from '$lib/chat/conversation/chat-max-width.js';
-	import ConversationPanelStatusDock from '../../ConversationPanelStatusDock.svelte';
+	import AgentsButton from '../../AgentsButton.svelte';
+	import type { SubagentManagementEntry } from '$lib/chat/transcript/subagent-management.js';
+	import ComposerStatusBar from '../ComposerStatusBar.svelte';
 	import { onDestroy, untrack } from 'svelte';
 	import {
 		setAgentState,
@@ -96,7 +98,8 @@
 		snippetTemplate?: string;
 		snippetDefaultArguments?: string;
 		preambleSnapshot?: PreamblesSnapshot;
-		statusBarVisible?: boolean;
+		showProjectTargets?: boolean;
+		subagents?: readonly SubagentManagementEntry[];
 		gitRefreshing?: boolean;
 		gitSummary?: GitQuickSummaryReady | null;
 		directAdmissionPending?: boolean;
@@ -139,7 +142,8 @@
 		snippetTemplate = 'Review {{arguments}} in {{project_path}}',
 		snippetDefaultArguments = '',
 		preambleSnapshot = { revision: 0, preambles: [] },
-		statusBarVisible = false,
+		showProjectTargets = false,
+		subagents = [],
 		gitRefreshing = false,
 		gitSummary = null,
 		directAdmissionPending = false,
@@ -362,6 +366,7 @@
 		},
 	} as never);
 	setChatSessions({
+		childrenByParent: new Map(),
 		get selectedChatId() {
 			return selectedChatId;
 		},
@@ -537,22 +542,38 @@
 		<ComposerAvailabilityNotice {...composerNotice} />
 	</div>
 {/if}
-<ConversationPanelStatusDock
+<ComposerStatusBar
 	{chatMaxWidth}
 	{projectPath}
-	isProcessing={selectedIsProcessing}
-	status={lifecycle.loadingStatus}
-	spinnerSelectionKey={selectedChatId}
-	statusBar={{ projectPath: true, gitBranch: true, commit: true, visible: statusBarVisible }}
-	{gitSummary}
-	{gitRefreshing}
-	gitError={null}
-	branchSelector={null}
-	isMobile={false}
+	processing={selectedIsProcessing
+		? {
+				isVisible: true,
+				status: lifecycle.loadingStatus,
+				spinnerSelectionKey: selectedChatId,
+				onAbort,
+			}
+		: undefined}
+	items={{
+		projectPath: showProjectTargets,
+		gitBranch: showProjectTargets,
+		commit: Boolean(gitSummary),
+		discoverGit: false,
+	}}
+	summary={gitSummary}
+	isRefreshing={gitRefreshing}
 	{reduceMotion}
-	{onAbort}
 	{onCommit}
-/>
+>
+	{#snippet agents()}
+		<AgentsButton
+			parentChatId={selectedChatId}
+			isMobile={false}
+			{subagents}
+			onSelect={() => {}}
+			onJumpToTool={() => {}}
+		/>
+	{/snippet}
+</ComposerStatusBar>
 <PromptComposer
 	{recallPrompts}
 	recallIdentity={`${selectedChatId}:synthetic-view`}

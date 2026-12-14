@@ -1268,7 +1268,7 @@ describe('PromptComposer focus', () => {
 		const { rerender } = render(PromptComposerTestHost, {
 			selectedChatId: 'chat-1',
 			selectedStatus: 'running',
-			statusBarVisible: true,
+			showProjectTargets: true,
 			gitSummary: quickSummary(),
 			gitRefreshing: false,
 		});
@@ -1281,7 +1281,7 @@ describe('PromptComposer focus', () => {
 		await rerender({
 			selectedChatId: 'chat-1',
 			selectedStatus: 'running',
-			statusBarVisible: true,
+			showProjectTargets: true,
 			gitSummary: quickSummary({ branch: 'refreshing' }),
 			gitRefreshing: true,
 		});
@@ -1291,12 +1291,44 @@ describe('PromptComposer focus', () => {
 		expect(textarea.value).toBe('first second');
 	});
 
+	it('keeps the Agents picker and search mounted before Commit and Stop across turns', async () => {
+		const subagents = [
+			{ id: 'review', name: 'Reviewer', status: 'completed', statusLabel: 'Completed' },
+		] as const;
+		const { rerender } = render(PromptComposerTestHost, { subagents });
+		const tray = screen.getByRole('status');
+		const buttons = () => within(tray).getAllByRole('button');
+		const agents = within(tray).getByRole('button', { name: 'Agents' });
+		expect(buttons()).toEqual([agents]);
+		expect(agents.parentElement?.classList.contains('ml-auto')).toBe(true);
+		await fireEvent.click(agents);
+		const search = await screen.findByRole<HTMLInputElement>('combobox', { name: 'Search agents' });
+		await fireEvent.input(search, { target: { value: 'review' } });
+
+		await rerender({ selectedIsProcessing: true });
+		const stop = within(tray).getByRole('button', { name: 'Stop' });
+		expect(buttons()).toEqual([agents, stop]);
+		await rerender({ gitSummary: quickSummary() });
+		const commit = within(tray).getByRole('button', { name: /^Commit/ });
+		expect(buttons()).toEqual([agents, commit, stop]);
+		await rerender({ selectedIsProcessing: false, showProjectTargets: true });
+		const folder = within(tray).getByRole('button', { name: /Change project path/ });
+		expect(buttons()).toEqual([folder, agents, commit]);
+		expect(screen.getByRole('combobox', { name: 'Search agents' })).toBe(search);
+		expect(search.value).toBe('review');
+
+		const group = agents.parentElement;
+		await rerender({ subagents: [], gitSummary: null });
+		expect(buttons()).toEqual([folder]);
+		expect(group?.matches(':empty')).toBe(true);
+		expect(group?.classList.contains('empty:hidden')).toBe(true);
+	});
+
 	it('keeps the composer rounded while status bars underlap it', async () => {
 		const { container, rerender } = render(PromptComposerTestHost, {
 			selectedChatId: 'chat-1',
 			selectedStatus: 'running',
 			selectedIsProcessing: true,
-			statusBarVisible: false,
 		});
 		const composer = container.querySelector('[data-composer]');
 		const composerShell = container.querySelector('[data-composer-shell]');
@@ -1308,32 +1340,31 @@ describe('PromptComposer focus', () => {
 		expect(composer?.className).toContain('rounded-2xl');
 		expect(composer?.className).toContain('z-20');
 		expect(composer?.className).not.toContain('rounded-t-none');
-		expect(processingBar.parentElement?.className).toContain('bottom-full');
-		expect(processingBar.parentElement?.className).toContain('translate-y-3');
+		expect(processingBar.parentElement?.className).toContain('-mb-[12px]');
 		expect(processingBar.parentElement?.className).toContain('z-10');
-		expect(processingBar.className).toContain('min-h-14');
+		expect(processingBar.className).toContain('min-h-[56px]');
 		expect(processingBar.className).toContain('border-b-0');
-		expect(processingBar.className).toContain('pb-5');
+		expect(processingBar.className).toContain('pb-[20px]');
 		expect(statusAnchor?.className).toContain('composer-thinking-active');
 
 		await rerender({
 			selectedChatId: 'chat-1',
 			selectedStatus: 'running',
 			selectedIsProcessing: false,
-			statusBarVisible: true,
+			showProjectTargets: true,
 			gitSummary: quickSummary(),
 		});
 		const idleBar = screen.getByRole('status');
+		expect(idleBar).toBe(processingBar);
 		expect(idleBar.getAttribute('data-slot')).toBe('chat-git-status');
 
 		expect(composer?.className).toContain('rounded-2xl');
 		expect(composer?.className).not.toContain('rounded-t-none');
-		expect(idleBar.parentElement?.className).toContain('bottom-full');
-		expect(idleBar.parentElement?.className).toContain('translate-y-3');
+		expect(idleBar.parentElement?.className).toContain('-mb-[12px]');
 		expect(idleBar.parentElement?.className).toContain('z-10');
-		expect(idleBar.className).toContain('min-h-14');
+		expect(idleBar.className).toContain('min-h-[56px]');
 		expect(idleBar.className).toContain('border-b-0');
-		expect(idleBar.className).toContain('pb-5');
+		expect(idleBar.className).toContain('pb-[20px]');
 		expect(statusAnchor?.className).not.toContain('composer-thinking-active');
 	});
 
@@ -1382,7 +1413,6 @@ describe('PromptComposer focus', () => {
 			selectedChatId: 'chat-1',
 			selectedStatus: 'running',
 			selectedIsProcessing: true,
-			statusBarVisible: false,
 			gitSummary: quickSummary({ diffStats: { additions: 3, deletions: 1 } }),
 			onAbort,
 			onCommit,
@@ -1412,7 +1442,6 @@ describe('PromptComposer focus', () => {
 			selectedChatId: 'chat-1',
 			selectedStatus: 'running',
 			selectedIsProcessing: true,
-			statusBarVisible: false,
 			gitSummary: quickSummary({
 				hasChanges: false,
 				hasUntracked: false,

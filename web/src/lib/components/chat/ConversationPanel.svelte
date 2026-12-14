@@ -1,10 +1,13 @@
 <script lang="ts">
-	import { untrack } from 'svelte';
+	import { tick, untrack } from 'svelte';
 	import { usesScriptPolicy } from '$lib/chat/conversation/script-policy-session.svelte.js';
 	import { getAsyncQuestionController, setAsyncQuestionPanel } from '$lib/chat/conversation/async-question-context.js';
+	import { panelSubagents, revealPanelSubagentTool } from '$lib/chat/transcript/panel-subagents.js';
+	import type { SubagentManagementEntry } from '$lib/chat/transcript/subagent-management.js';
+	import AgentsButton from './AgentsButton.svelte';
 	import ConversationFeed from './transcript/ConversationFeed.svelte';
 	import ConversationPanelScrollControls from './ConversationPanelScrollControls.svelte';
-	import ConversationPanelStatusDock from './ConversationPanelStatusDock.svelte';
+	import ComposerStatusBar from './composer/ComposerStatusBar.svelte';
 	import ComposerAvailabilityNotice from './composer/ComposerAvailabilityNotice.svelte';
 	import type { ComposerAvailabilityNoticePresentation } from '$lib/chat/composer/composer-availability.js';
 	import MessageRenderFallback from './transcript/MessageRenderFallback.svelte';
@@ -34,10 +37,6 @@
 		CHAT_MAX_WIDTH_DOCK_SHELL_CLASS,
 		chatDockFrameClass,
 	} from '$lib/chat/conversation/chat-max-width.js';
-	import {
-		composerCapReservation,
-		shouldReserveComposerCapSlot,
-	} from '$lib/chat/composer/composer-cap-layout.js';
 	import type { ComposerStatusBarBranchControls } from './composer/composer-status-bar-types.js';
 	import { composerStatusBarPresentation } from '$lib/chat/composer/composer-status-bar.js';
 	import { cn } from '$lib/utils/cn';
@@ -135,6 +134,33 @@
 			: undefined,
 	);
 	const isProcessing = $derived(sessions.isChatProcessing(chatId));
+	const currentPanel = $derived(
+		isVisible && panel.surfaceId === surfaceId && panel.chatId === chatId &&
+			panel.transcript.activeChatId === chatId ? panel : null,
+	);
+	const nativeEntries = $derived(currentPanel ? panelSubagents(currentPanel.transcript, isProcessing) : []);
+	const subagents: SubagentManagementEntry[] = $derived(
+		nativeEntries.length > 0 && localSettings.hiddenToolTypes.includes('codex-subagent-tool-use')
+			? nativeEntries.map(({ anchorId: _anchorId, ...entry }) => entry)
+			: nativeEntries,
+	);
+	const onJumpToTool = $derived.by(() => {
+		const source = panel;
+		const viewId = source.transcript.transcriptViewId;
+		function canJump(anchorId: string) {
+			return source === currentPanel && source.isPresentationVisible &&
+				Boolean(viewId) && source.transcript.transcriptViewId === viewId &&
+				subagents.some((entry) => entry.anchorId === anchorId);
+		}
+		return async (anchorId: string) => {
+			if (!canJump(anchorId)) return;
+			if (revealPanelSubagentTool(source.transcript, anchorId)) {
+				await tick();
+				if (!canJump(anchorId)) return;
+			}
+			void source.scroll.jumpToDomAnchor(anchorId);
+		};
+	});
 	const canInterrupt = $derived(
 		isProcessing && panel.lifecycle.loadingStatus?.can_interrupt !== false,
 	);
@@ -164,26 +190,15 @@
 			executors.isReady(executorId) &&
 			(chat.status === 'draft' || modelCatalog.supportsUpdateProjectPath(chat.agentId)),
 	);
-	const statusBarVisible = $derived(isProcessing || statusBar.visible);
-	const reserveStatusCap = $derived(
-		shouldReserveComposerCapSlot({
-			hasProjectPath: Boolean(projectPath),
-			isProcessing,
-		}),
-	);
-	const queueVisible = $derived((queue?.entries.length ?? 0) > 0);
-	const capSpace = $derived(
-		composerCapReservation(reserveStatusCap, queueVisible, availabilityNotice !== null),
-	);
 	const dockShellClass = $derived(
 		cn(CHAT_DOCK_SHELL_BASE_CLASS, CHAT_MAX_WIDTH_DOCK_SHELL_CLASS[localSettings.chatMaxWidth]),
 	);
 	const queueShellClass = $derived.by(() => {
-		if (!queueVisible) return '';
+		if (!queue?.entries.length) return '';
 		return cn(
 			'flex min-h-0 flex-col',
 			CHAT_MAX_WIDTH_DOCK_SHELL_CLASS[localSettings.chatMaxWidth],
-			capSpace.queue ? 'pb-14' : 'pb-2',
+			'pb-2',
 		);
 	});
 	const dockFrameClass = $derived(chatDockFrameClass(localSettings.chatMaxWidth));
@@ -216,6 +231,7 @@
 	let scrollContainer = $state<HTMLDivElement | null>(null);
 	let conversationViewport = $state<ConversationViewportPort | null>(null);
 	let queueControlsContainer = $state<HTMLDivElement>();
+	let agentsButton = $state<{ close(): void }>();
 	let queuePresentation = $state<{ prepareForHide(): void }>();
 	let feedPresentation = $state<ConversationFeedPresentationPort | null>(null);
 	let detachedRestoreTarget: ConversationPanelRestoreTarget | null = null;
@@ -239,8 +255,12 @@
 				getQueueContainer: () => queueControlsContainer,
 				captureRestoreTarget: () =>
 					feedPresentation?.captureRestoreTarget() ?? detachedRestoreTarget,
-				closeTransients: () => feedPresentation?.closeTransients(),
+				closeTransients: () => {
+					agentsButton?.close();
+					feedPresentation?.closeTransients();
+				},
 				prepareForHide: () => {
+					agentsButton?.close();
 					feedPresentation?.prepareForHide();
 					queuePresentation?.prepareForHide();
 				},
@@ -366,7 +386,6 @@
 					: undefined}
 				onGenerateTitleFromMessage={(message, ordinal) =>
 					actions?.generateTitle(surfaceId, chatId, message, ordinal) ?? Promise.resolve()}
-				reserveComposerCapSpace={capSpace.feed}
 				{isPreparingInitialScroll}
 				{isVisible}
 				{announcementsEnabled}
@@ -414,7 +433,7 @@
 
 	{#if availabilityNotice}
 		<div
-			class={cn(dockShellClass, capSpace.notice && statusBarVisible && 'pb-11')}
+			class={dockShellClass}
 			data-conversation-panel-notice
 		>
 			<div class={dockFrameClass}>
@@ -423,27 +442,44 @@
 		</div>
 	{/if}
 
-	<ConversationPanelStatusDock
+	<ComposerStatusBar
 		chatMaxWidth={localSettings.chatMaxWidth}
-		{isVisible}
-		{isProcessing}
-		status={panel.lifecycle.loadingStatus}
-		spinnerSelectionKey={`${surfaceId}:${chatId}`}
-		{statusBar}
+		processing={isProcessing
+			? {
+					isVisible,
+					status: panel.lifecycle.loadingStatus,
+					spinnerSelectionKey: `${surfaceId}:${chatId}`,
+					onAbort: () => void actions?.stop(surfaceId, chatId),
+				}
+			: undefined}
+		{ownsComposer}
+		loadingMessages={isPreparingInitialScroll ||
+			(panel.transcript.isLoadingMessages && panel.transcript.displayMessageCount === 0)}
+		items={statusBar}
 		projectPath={chat.projectPath}
 		onProjectPath={canUpdateProjectPath && actions
 			? () => actions?.chooseProjectFolder(surfaceId, chatId)
 			: undefined}
-		gitSummary={quickGitSummary}
-		gitRefreshing={quickGitRefreshing}
-		gitError={quickGitError}
+		summary={quickGitSummary}
+		isRefreshing={quickGitRefreshing}
+		lastError={quickGitError}
 		{branchSelector}
 		isMobile={appShell.isMobile}
 		reduceMotion={localSettings.reduceMotion}
 		{announcementsEnabled}
-		onAbort={() => void actions?.stop(surfaceId, chatId)}
 		onCommit={() => actions?.openCommit(surfaceId, chatId)}
-	/>
+	>
+		{#snippet agents()}
+			<AgentsButton
+				bind:this={agentsButton}
+				{subagents}
+				{onJumpToTool}
+				parentChatId={chatId}
+				isMobile={appShell.isMobile}
+				onSelect={(targetChatId) => actions?.selectDelegate(surfaceId, chatId, targetChatId)}
+			/>
+		{/snippet}
+	</ComposerStatusBar>
 	<div
 		class="shrink-0"
 		aria-hidden="true"

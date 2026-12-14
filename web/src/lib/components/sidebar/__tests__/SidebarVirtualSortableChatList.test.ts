@@ -693,6 +693,11 @@ describe('SidebarVirtualSortableChatList', () => {
 			'[data-sidebar-virtual-list-selected-background]',
 		);
 		expect(selected?.dataset.sidebarVirtualListSelectedBackground).toBe('normal:chat-1');
+		expect(
+			view.container.querySelector<HTMLElement>(
+				'[data-sidebar-virtual-row].bg-sidebar-chat-item-selected-bg',
+			)?.dataset.sidebarVirtualRow,
+		).toBe('chat-1');
 		expect(selected?.style.top).toBe(`${rowHeight - CHAT_ROW_SEPARATOR_SLOT_HEIGHT}px`);
 		expect(selected?.style.height).toBe(`${rowHeight + CHAT_ROW_SEPARATOR_SLOT_HEIGHT}px`);
 		expect(
@@ -3215,4 +3220,146 @@ describe('SidebarVirtualSortableChatList', () => {
 		expect(document.querySelector('[data-sidebar-virtual-list]')).toBeTruthy();
 		expect(screen.getByText('Chat 0')).toBeTruthy();
 	});
+});
+
+describe('sidebar selection in multi-select mode', () => {
+	it('keeps the selected chat read and uses checkbox semantics without an active background', () => {
+		const { rows } = buildSidebarRowModel(
+			projectionInput([chat('selected', { isUnread: true }), chat('other', { isUnread: true })], {
+				groupingFields: [],
+			}),
+		);
+		const view = render(SidebarVirtualSortableChatListHost, {
+			rows,
+			selectedChatId: 'selected',
+			isMultiSelectMode: true,
+		});
+		const selected = screen.getByRole('checkbox', { name: 'Select selected' });
+		const other = screen.getByRole('checkbox', { name: 'Select other' });
+		const unread = '[data-slot="sidebar-chat-unread-status"]';
+		expect(other.querySelector(unread)).toBeTruthy();
+		expect(selected.querySelector(unread)).toBeNull();
+		expect(selected.querySelector('[data-slot="chat-summary-header"]')?.classList).toContain(
+			'text-sidebar-chat-item-selected-foreground',
+		);
+		expect(selected.getAttribute('aria-checked')).toBe('false');
+		expect(selected.hasAttribute('aria-current')).toBe(false);
+		expect(view.container.querySelector('.bg-sidebar-chat-item-selected-bg')).toBeNull();
+		expect(
+			view.container.querySelector('[data-sidebar-virtual-list-selected-background]'),
+		).toBeNull();
+	});
+
+	it('keeps context rows navigable and only marks an exact current chat', async () => {
+		const { rows } = buildSidebarRowModel(
+			projectionInput(
+				[chat('parent'), delegated('match', 'parent'), delegated('hidden', 'parent')],
+				{
+					groupingFields: [],
+					matchingChatIds: new Set(['match']),
+				},
+			),
+		);
+		const view = render(SidebarVirtualSortableChatListHost, {
+			rows,
+			selectedChatId: 'parent',
+			isFiltered: true,
+			isMultiSelectMode: true,
+		});
+		const parent = screen.getByText('parent').closest('button')!;
+		expect(parent.getAttribute('aria-current')).toBe('page');
+		expect(parent.closest('[data-sidebar-virtual-row]')?.classList).toContain(
+			'bg-sidebar-chat-item-selected-bg',
+		);
+		expect(screen.getAllByRole('checkbox')).toHaveLength(1);
+		await view.rerender({ selectedChatId: 'hidden' });
+		expect(parent.hasAttribute('aria-current')).toBe(false);
+		expect(view.container.querySelector('.bg-sidebar-chat-item-selected-bg')).toBeNull();
+	});
+});
+
+describe('hidden delegate selection', () => {
+	it('prefers a listed parent over a collapsed subgroup and suppresses both in multi-select', async () => {
+		const input = projectionInput(
+			[chat('parent'), delegated('child', 'parent', { executorId: 'other' })],
+			{ groupingFields: [{ field: 'executor', enabled: true }] },
+		);
+		const { rows } = buildSidebarRowModel({
+			...input,
+			collapsedProjectKeys: new Set([sidebarGroupCollapseKey('parent', [['executor', 'other']])]),
+		});
+		const onChatSelect = vi.fn();
+		const view = render(SidebarVirtualSortableChatListHost, {
+			rows,
+			selectedChatId: 'child',
+			onChatSelect,
+		});
+		const selectedHeader = '[data-sidebar-group-header].bg-sidebar-chat-item-selected-bg';
+		const selectedParent = '[data-sidebar-virtual-row="parent"].bg-sidebar-chat-item-selected-bg';
+		expect(view.container.querySelector(selectedHeader)).toBeNull();
+		expect(view.container.querySelector(selectedParent)).toBeTruthy();
+		expect(view.container.querySelector('[aria-current]')).toBeNull();
+		expect(onChatSelect).not.toHaveBeenCalled();
+		await fireEvent.click(screen.getByText('parent'));
+		expect(onChatSelect).toHaveBeenCalledWith('parent');
+		await view.rerender({ isMultiSelectMode: true });
+		expect(view.container.querySelector(selectedParent)).toBeNull();
+		expect(
+			view.container.querySelector('[data-sidebar-virtual-list-selected-background]'),
+		).toBeNull();
+		expect(view.container.querySelector(selectedHeader)).toBeNull();
+		const collapsed = buildSidebarRowModel({
+			...input,
+			collapsedProjectKeys: new Set([rows[0].key]),
+		});
+		await view.rerender({ rows: collapsed.rows, isMultiSelectMode: false });
+		expect(view.container.querySelectorAll(selectedHeader)).toHaveLength(1);
+		await view.rerender({ isMultiSelectMode: true });
+		expect(view.container.querySelector(selectedHeader)).toBeNull();
+	});
+
+	it.each([false, true])(
+		'recenters on the nearest listed chat, child listed=%s',
+		async (listed) => {
+			const chats = [
+				chat('root'),
+				...Array.from({ length: 120 }, (_, i) => delegated(`peer-${i}`, 'root')),
+				delegated('parent', 'root'),
+				delegated('child', 'parent'),
+			];
+			const { rows } = buildSidebarRowModel(
+				projectionInput(chats, {
+					groupingFields: [],
+					matchingChatIds: new Set(
+						chats.filter((chat) => listed || chat.id !== 'child').map((chat) => chat.id),
+					),
+				}),
+			);
+			const callbacks: Array<() => void> = [];
+			const scroll = vi.spyOn(SidebarVirtualChatListController.prototype, 'scrollToIndex');
+			const view = render(SidebarVirtualSortableChatListHost, {
+				rows,
+				selectedChatId: 'child',
+				isFiltered: true,
+				rowHeight,
+				onRegisterRecenter: (callback: () => void) => callbacks.push(callback),
+			});
+			await tick();
+			expect(view.container.querySelector('[data-sidebar-virtual-row="root"]')).toBeTruthy();
+			expect(
+				view.container.querySelector('[data-sidebar-virtual-list-selected-background]'),
+			).toBeNull();
+			for (const callback of callbacks) callback();
+			await tick();
+			expect(scroll).toHaveBeenCalledWith(rows.length - 1);
+			const target = listed ? 'child' : 'parent';
+			await waitFor(() =>
+				expect(
+					view.container.querySelector(
+						`[data-sidebar-virtual-list-selected-background="chat:${target}"]`,
+					),
+				).toBeTruthy(),
+			);
+		},
+	);
 });

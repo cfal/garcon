@@ -47,8 +47,6 @@ export function settingsSearchEntries(): SettingsSearchEntry[] {
 			m.settings_overlay_backdrop_effects(),
 			m.settings_chat_reduce_motion(),
 			m.settings_composer_status_bar(),
-			m.settings_composer_status_bar_git_projects(),
-			m.settings_composer_status_bar_non_git_projects(),
 			m.settings_composer_status_bar_project_path(),
 			m.settings_composer_status_bar_git_branch(),
 			m.settings_composer_status_bar_commit(),
