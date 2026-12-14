@@ -5,7 +5,7 @@ import { rustBundleBinaries, shippedRustProfile, staticExecutorName } from './ru
 
 async function stageRustDistInputs(bundle, staticExecutor) {
   await bundleFiles(bundle);
-  const staticFiles = await staticExecutorFiles(staticExecutor);
+  const staticFiles = await staticExecutorFiles(staticExecutor, 'musl');
 
   const hostDir = join('target', shippedRustProfile);
   const executorDir = join('dist', 'rust-static-executor');
@@ -19,7 +19,7 @@ async function stageRustDistInputs(bundle, staticExecutor) {
   for (const name of staticFiles) {
     const destination = join(executorDir, name);
     await copyFile(join(staticExecutor, name), destination);
-    if (name === staticExecutorName) await chmod(destination, 0o755);
+    if (name === staticExecutorName('musl')) await chmod(destination, 0o755);
   }
   console.log('Verified the downloaded Linux bundle and static executor and staged their binaries.');
 }

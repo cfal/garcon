@@ -10,7 +10,7 @@ import {
 
 const environment = productionWebBuildEnvironment();
 const inputHash = await computeWebBuildHash(undefined, environment);
-const build = Bun.spawn(['bun', 'run', '--cwd', 'web', 'build'], {
+const build = Bun.spawn(['bun', 'run', '--bun', '--cwd', 'web', 'build'], {
   cwd: repoRoot,
   env: environment,
   stdin: 'inherit',

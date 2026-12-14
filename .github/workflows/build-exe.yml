@@ -4,17 +4,17 @@ on:
   push:
     branches:
       - main
+      - rust-server
     tags:
       - 'v*'
   pull_request:
   schedule:
-    # Off the hour: scheduled runs starting at :00 are the most likely to be delayed or dropped.
     - cron: '17 6 * * *'
   workflow_dispatch:
     inputs:
       canary:
         description: >-
-          none validates a release; dry-run builds and verifies the Linux musl canary archives and prints the
+          none validates a release; dry-run builds and verifies the Linux glibc and musl canary archives and prints the
           publication plan; publish also publishes them unless the canary already has this commit (main only)
         type: choice
         options:
@@ -27,8 +27,7 @@ permissions:
   contents: read
 
 concurrency:
-  # Publishing runs queue apart from pushes, which would otherwise replace a pending scheduled run.
-  group: build-exe-${{ github.ref }}${{ (github.event_name == 'schedule' || inputs.canary == 'publish') && '-canary' || '' }}
+  group: build-exe-${{ github.ref }}-${{ (github.event_name == 'schedule' || inputs.canary == 'publish') && 'canary' || github.event_name }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
@@ -37,10 +36,10 @@ jobs:
     outputs:
       version: ${{ steps.version.outputs.version }}
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
         with:
           bun-version: 1.4.3
       - name: Validate release versions
@@ -53,7 +52,7 @@ jobs:
           echo "version=${version}" >> "$GITHUB_OUTPUT"
 
   canary-gate:
-    name: Decide the canary build
+    name: Select rolling builds
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -61,11 +60,12 @@ jobs:
     outputs:
       build: ${{ steps.decide.outputs.build }}
       canary: ${{ steps.decide.outputs.canary }}
+      main-build: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == 'cfal/garcon' && 'true' || 'false' }}
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
         with:
           bun-version: 1.4.3
       - name: Skip a publication the canary already has
@@ -75,30 +75,23 @@ jobs:
           CANARY_MODE: ${{ inputs.canary }}
         run: bun scripts/release-canary.js gate
 
-  build-exe:
+  web:
     needs: [version, canary-gate]
     if: needs.canary-gate.outputs.build == 'true'
     runs-on: ubuntu-latest
-    env:
-      PACKAGE_VERSION: ${{ needs.version.outputs.version }}
     permissions:
       contents: read
 
     steps:
       - name: Check out repository
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
 
       - name: Set up Bun
-        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
         with:
           bun-version: 1.4.3
-
-      - name: Set up Node
-        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
-        with:
-          node-version: 24
 
       - name: Verify source setup skips integration fixtures
         run: |
@@ -106,13 +99,21 @@ jobs:
           test ! -e integration-tests/node_modules
 
       - name: Verify integration setup installs the pinned CLIs
+        if: github.event_name == 'pull_request' || startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
         run: |
           bun run setup:integration
           for cli in claude codex opencode pi; do
             test -x "integration-tests/node_modules/.bin/${cli}"
           done
 
-      - name: Compile Paraglide messages
+      - name: Set up Node for release validation with Vitest
+        if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 24
+
+      - name: Compile Paraglide messages for release validation
+        if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
         working-directory: web
         run: bun run i18n:compile
 
@@ -131,55 +132,80 @@ jobs:
       - name: Build web app
         run: bun run build
 
-      - name: Install the Rust toolchain and the x86-64 musl target
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: web-build
+          path: web/build/
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 1
+
+  build-exe:
+    needs: [version, web]
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        libc: [glibc, musl]
+    env:
+      PACKAGE_VERSION: ${{ needs.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Install the musl toolchain
+        if: matrix.libc == 'musl'
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends musl-tools
-          rustup toolchain install 1.99.1 --profile minimal --target x86_64-unknown-linux-musl
+          rustup target add x86_64-unknown-linux-musl
 
-      # Release tags build cold, so published bytes never come from a restored cache.
       - name: Cache Rust builds
         if: ${{ !startsWith(github.ref, 'refs/tags/') }}
-        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+        with:
+          key: dist-${{ matrix.libc }}
 
-      - name: Package the Linux x64 Rust bundle
-        run: bun run build-exe:compile
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: web-build
+          path: web/build/
+      - name: Build and verify the Linux binaries
+        run: bash scripts/build-linux.sh "${{ matrix.libc }}"
 
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
+        with:
+          bun-version: 1.4.3
       - name: Smoke-test the bundle without Bun on PATH
         run: bun run build-exe:smoke
 
-      - name: Package the static Linux executor
-        run: bun scripts/build-exe.js --static-executor
-
-      - name: Verify the static Linux executor
-        working-directory: dist/rust-static-executor
-        run: |
-          set -euo pipefail
-          sha256sum --check --strict garcon-executor-linux-x86_64-musl.sha256
-          headers=$(readelf -lW -dW garcon-executor-linux-x86_64-musl)
-          if grep -Eq '^[[:space:]]*INTERP[[:space:]]|\(NEEDED\)' <<< "$headers"; then
-            echo "Static executor has an ELF interpreter or a shared library dependency" >&2
-            exit 1
-          fi
-
       - name: Upload the Linux x64 Rust bundle
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: garcon-v${{ env.PACKAGE_VERSION }}-linux-x64
+          name: garcon-v${{ env.PACKAGE_VERSION }}-linux-x86_64-${{ matrix.libc }}
           path: dist/rust/
           include-hidden-files: true
           if-no-files-found: error
 
       - name: Upload the static Linux executor
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: garcon-executor-v${{ env.PACKAGE_VERSION }}-linux-x86_64-musl
+          name: garcon-executor-v${{ env.PACKAGE_VERSION }}-linux-x86_64-${{ matrix.libc }}
           path: dist/rust-static-executor/
           if-no-files-found: error
 
+  linux-check:
+    name: build-exe
+    needs: build-exe
+    if: ${{ always() && github.event_name == 'pull_request' }}
+    runs-on: ubuntu-latest
+    steps:
+      - env:
+          RESULT: ${{ needs.build-exe.result }}
+        run: test "$RESULT" = success
+
   rust-dist:
     needs: [version, build-exe]
-    if: github.event_name == 'pull_request'
+    if: github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref_type == 'branch') || github.event_name == 'workflow_dispatch'
     permissions:
       contents: read
     uses: ./.github/workflows/rust-dist.yml
@@ -199,14 +225,14 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Check out repository
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
         with:
           bun-version: 1.4.3
       - name: Download same-run payloads
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
           pattern: garcon-*
           path: artifacts
@@ -217,7 +243,7 @@ jobs:
         working-directory: release
         run: sha256sum --check --strict SHA256SUMS
       - name: Upload release candidate
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: release-candidate
           path: release/*
@@ -233,13 +259,13 @@ jobs:
       id-token: write
       attestations: write
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
         with:
           bun-version: 1.4.3
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
           name: release-candidate
           path: release
@@ -250,7 +276,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: bun scripts/release-github.js draft-guard
       - name: Attest final release bytes
-        uses: actions/attest-build-provenance@977bb373ede98d70efdf65b84cb5f73e068dcc2a # v3
+        uses: actions/attest-build-provenance@977bb373ede98d70efdf65b84cb5f73e068dcc2a
         with:
           subject-path: release/*
       - name: Refuse moved tags and existing releases
@@ -265,76 +291,41 @@ jobs:
             --repo "$GITHUB_REPOSITORY" --verify-tag --draft \
             --title "$GITHUB_REF_NAME" --generate-notes --notes-file docs/release-notes.md
 
-  canary-musl:
-    name: Build canary musl binaries
-    needs: canary-gate
-    if: needs.canary-gate.outputs.canary != 'none'
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    permissions:
-      contents: read
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - name: Install the Rust toolchain and the x86-64 musl target
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends musl-tools
-          rustup toolchain install 1.99.1 --profile minimal --target x86_64-unknown-linux-musl
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-      - name: Build the three static binaries
-        env:
-          CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_LINKER: musl-gcc
-          CC_x86_64_unknown_linux_musl: musl-gcc
-        run: >-
-          cargo +1.99.1 build --locked --profile dist --target x86_64-unknown-linux-musl
-          --bin garcon-controller --bin garcon-executor --bin garcon-cli
-      - name: Upload canary binaries
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        with:
-          name: canary-musl-binaries
-          path: |
-            target/x86_64-unknown-linux-musl/dist/garcon-controller
-            target/x86_64-unknown-linux-musl/dist/garcon-executor
-            target/x86_64-unknown-linux-musl/dist/garcon-cli
-          if-no-files-found: error
-
   canary-verify:
-    name: Verify canary archives
-    needs: [version, build-exe, canary-gate, canary-musl]
-    if: needs.canary-gate.outputs.canary != 'none'
+    name: Verify rolling archives
+    needs: [version, build-exe, canary-gate]
+    if: needs.canary-gate.outputs.canary != 'none' || needs.canary-gate.outputs.main-build == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
       contents: read
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
         with:
           bun-version: 1.4.3
       - name: Install smoke harness dependencies
         run: bun install --frozen-lockfile
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
-          name: garcon-v${{ needs.version.outputs.version }}-linux-x64
-          path: canary-input/bundle
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+          name: garcon-v${{ needs.version.outputs.version }}-linux-x86_64-glibc
+          path: canary-input/glibc
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
-          name: canary-musl-binaries
+          name: garcon-v${{ needs.version.outputs.version }}-linux-x86_64-musl
           path: canary-input/musl
-      - name: Package and smoke-test canary archives
-        run: bun scripts/prepare-canary.ts canary-input/bundle canary-input/musl canary-assets
+      - name: Package and smoke-test rolling archives
+        run: bun scripts/prepare-canary.ts canary-input canary-assets
       - name: Print the publication plan
         if: github.event_name == 'workflow_dispatch' && inputs.canary == 'dry-run'
         env:
           GH_TOKEN: ${{ github.token }}
         run: bun scripts/release-canary.js dry-run canary-assets
-      - name: Upload verified canary archives
-        if: needs.canary-gate.outputs.canary == 'publish'
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+      - name: Upload verified rolling archives
+        if: needs.canary-gate.outputs.canary == 'publish' || needs.canary-gate.outputs.main-build == 'true'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: canary-verified-assets
           path: canary-assets/
@@ -344,7 +335,6 @@ jobs:
   canary:
     name: Publish canary
     needs: [canary-gate, canary-verify]
-    # The event predicate repeats the gate's decision so that the gate output alone cannot grant this job.
     if: >-
       needs.canary-gate.outputs.canary == 'publish'
       && (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.canary == 'publish'))
@@ -356,18 +346,37 @@ jobs:
     concurrency:
       group: garcon-canary-publish
       cancel-in-progress: false
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+    env:
+      PUBLISH_MODE: publish
+    steps: &publish-rolling
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
         with:
           bun-version: 1.4.3
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
           name: canary-verified-assets
           path: canary-assets
-      - name: Verify checksums and publish canary assets
+      - name: Verify checksums and publish rolling assets
         env:
           GH_TOKEN: ${{ github.token }}
-        run: bun scripts/release-canary.js publish canary-assets
+        run: bun scripts/release-canary.js "$PUBLISH_MODE" canary-assets
+
+  main-build:
+    name: Publish the tested main build
+    needs: [canary-gate, canary-verify, rust-dist]
+    if: >-
+      needs.canary-gate.outputs.main-build == 'true'
+      && github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == 'cfal/garcon'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    concurrency:
+      group: garcon-main-build-publish
+      cancel-in-progress: false
+    env:
+      PUBLISH_MODE: publish-main
+    steps: *publish-rolling

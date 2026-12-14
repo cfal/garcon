@@ -13,7 +13,8 @@ const workflow = name => Bun.YAML.parse(readFileSync(resolve(import.meta.dir, `.
 test('release assembly depends on same-run server and native gates, with distinct concurrency', () => {
   const build = workflow('build-exe');
   const native = workflow('native-app');
-  expect(build.jobs['build-exe'].needs).toEqual(['version', 'canary-gate']);
+  expect(build.jobs.web.needs).toEqual(['version', 'canary-gate']);
+  expect(build.jobs['build-exe'].needs).toEqual(['version', 'web']);
   expect(build.jobs.native.uses).toBe('./.github/workflows/native-app.yml');
   expect(build.jobs.native.secrets).toBeUndefined();
   expect(build.jobs.assemble.needs).toEqual(['version', 'build-exe', 'native']);
@@ -33,39 +34,60 @@ test('release assembly depends on same-run server and native gates, with distinc
   expect(download.with['run-id']).toBeUndefined();
 });
 
+test('Node 24 is pinned only for the release checks that run Vitest', () => {
+  const { web } = workflow('build-exe').jobs;
+  const setup = web.steps.find(step => step.uses?.startsWith('actions/setup-node@'));
+  const vitest = web.steps.find(step => step.run === 'bun run --cwd web test');
+  expect(setup.with['node-version']).toBe(24);
+  expect(setup.if).toBe("startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'");
+  expect(vitest.if).toBe(setup.if);
+  expect(web.steps.indexOf(setup)).toBeLessThan(web.steps.indexOf(vitest));
+  expect(web.steps.find(step => step.run === 'bun run build').if).toBeUndefined();
+});
+
+test('the required build-exe check fails unless the entire Linux matrix succeeds', () => {
+  const check = Object.values(workflow('build-exe').jobs).find(job => job.name === 'build-exe');
+  expect(check.needs).toBe('build-exe');
+  expect(check.if).toBe("${{ always() && github.event_name == 'pull_request' }}");
+  const [step] = check.steps;
+  expect(step.env.RESULT).toBe('${{ needs.build-exe.result }}');
+  for (const result of ['success', 'failure', 'cancelled', 'skipped']) {
+    const run = Bun.spawnSync(['bash', '-ec', step.run], { env: { RESULT: result } });
+    expect(run.exitCode === 0).toBe(result === 'success');
+  }
+});
+
 test('the release job smokes and uploads exactly the Linux Rust release inputs', () => {
-  const steps = workflow('build-exe').jobs['build-exe'].steps;
-  const uploads = steps.filter(step => step.uses?.startsWith('actions/upload-artifact@'))
-    .map(step => step.with.name.replace('${{ env.PACKAGE_VERSION }}', '0.4.0'));
+  const { web, 'build-exe': build } = workflow('build-exe').jobs;
+  expect(web.steps.filter(step => step.run === 'bun run build')).toHaveLength(1);
+  expect(web.steps.at(-1).with).toMatchObject({ name: 'web-build', path: 'web/build/', 'include-hidden-files': true });
+  expect(build.strategy.matrix.libc).toEqual(['glibc', 'musl']);
+  const steps = build.steps;
+  const uploads = build.strategy.matrix.libc.flatMap(libc => steps.filter(step => step.uses?.startsWith('actions/upload-artifact@'))
+    .map(step => step.with.name.replace('${{ env.PACKAGE_VERSION }}', '0.4.0').replace('${{ matrix.libc }}', libc)));
   expect(uploads).toEqual(releaseInputs('0.4.0').filter(entry => !entry.target).map(entry => entry.artifact));
-  const commands = steps.map(step => step.run ?? '');
-  expect(commands.join('\n')).not.toMatch(/--original|smoke-exe|windows/i);
-  const index = command => commands.indexOf(command);
-  const verify = steps.find(step => step.name === 'Verify the static Linux executor');
-  expect(verify['working-directory']).toBe('dist/rust-static-executor');
-  expect(verify.run).toContain('sha256sum --check --strict garcon-executor-linux-x86_64-musl.sha256');
-  expect(verify.run).toContain('readelf -lW -dW garcon-executor-linux-x86_64-musl');
-  const order = [index('bun run build-exe:compile'), index('bun run build-exe:smoke'),
-    index('bun scripts/build-exe.js --static-executor'), steps.indexOf(verify)];
-  expect(order.every(value => value >= 0)).toBe(true);
-  expect([...order].sort((a, b) => a - b)).toEqual(order);
-  const firstUpload = steps.findIndex(step => step.uses?.startsWith('actions/upload-artifact@'));
-  expect(Math.max(...order)).toBeLessThan(firstUpload);
+  const compile = steps.findIndex(step => step.run === 'bash scripts/build-linux.sh "${{ matrix.libc }}"');
+  const smoke = steps.findIndex(step => step.run === 'bun run build-exe:smoke');
+  const download = steps.findIndex(step => step.with?.name === 'web-build' && step.with.path === 'web/build/');
+  expect(download).toBeGreaterThanOrEqual(0);
+  expect(compile).toBeGreaterThan(download);
+  expect(smoke).toBeGreaterThan(compile);
+  expect(steps.findIndex(step => step.uses?.startsWith('actions/upload-artifact@'))).toBeGreaterThan(smoke);
   const bundleUpload = steps.find(step => step.with?.path === 'dist/rust/');
   expect(bundleUpload.with['include-hidden-files']).toBe(true);
   expect(bundleUpload.with['if-no-files-found']).toBe('error');
   const cache = steps.find(step => step.uses?.startsWith('Swatinem/rust-cache@'));
   expect(cache.if).toBe("${{ !startsWith(github.ref, 'refs/tags/') }}");
   expect(cache.with?.workspaces).toBeUndefined();
-  expect(steps.indexOf(cache)).toBeGreaterThan(steps.findIndex(step => step.run?.includes('rustup toolchain install')));
-  expect(steps.indexOf(cache)).toBeLessThan(steps.findIndex(step => step.run === 'bun run build-exe:compile'));
+  expect(cache.with.key).toBe('dist-${{ matrix.libc }}');
+  expect(steps.indexOf(cache)).toBeLessThan(compile);
 });
 
 test('only the publishers can mutate releases, and only the stable publisher can attest', () => {
   const build = workflow('build-exe');
   expect(build.jobs.release.permissions).toEqual({ contents: 'write', 'id-token': 'write', attestations: 'write' });
   for (const [name, job] of Object.entries(build.jobs)) {
-    if (!['release', 'canary'].includes(name)) expect(job.permissions ?? build.permissions).toEqual({ contents: 'read' });
+    if (!['release', 'canary', 'main-build'].includes(name)) expect(job.permissions ?? build.permissions).toEqual({ contents: 'read' });
   }
   const steps = build.jobs.release.steps;
   expect(steps.at(-2).run).toBe('bun scripts/release-github.js draft-guard');
@@ -121,52 +143,48 @@ test.each([
 test('canary publication runs only on the schedule or a publish dispatch, behind a read-only gate', () => {
   const build = workflow('build-exe');
   const gate = build.jobs['canary-gate'];
-  const musl = build.jobs['canary-musl'];
   const verify = build.jobs['canary-verify'];
   const publish = build.jobs.canary;
   expect(Object.keys(build.on).sort()).toEqual(['pull_request', 'push', 'schedule', 'workflow_dispatch']);
-  expect(build.on.push).toEqual({ branches: ['main'], tags: ['v*'] });
+  expect(build.on.push).toEqual({ branches: ['main', 'rust-server'], tags: ['v*'] });
   expect(build.on.schedule).toEqual([{ cron: '17 6 * * *' }]);
   expect(Object.keys(build.on.workflow_dispatch.inputs)).toEqual(['canary']);
   expect(build.on.workflow_dispatch.inputs.canary).toMatchObject({
     type: 'choice', options: ['none', 'dry-run', 'publish'], default: 'none',
   });
   expect(build.concurrency).toEqual({
-    group: "build-exe-${{ github.ref }}${{ (github.event_name == 'schedule' || inputs.canary == 'publish') && '-canary' || '' }}",
+    group: "build-exe-${{ github.ref }}-${{ (github.event_name == 'schedule' || inputs.canary == 'publish') && 'canary' || github.event_name }}",
     'cancel-in-progress': '${{ github.event_name == \'pull_request\' }}',
   });
   expect(gate.needs).toBeUndefined();
   expect(gate.if).toBeUndefined();
   expect(gate.permissions).toEqual({ contents: 'read' });
-  expect(gate.outputs).toEqual({ build: '${{ steps.decide.outputs.build }}', canary: '${{ steps.decide.outputs.canary }}' });
+  expect(gate.outputs).toMatchObject({ build: '${{ steps.decide.outputs.build }}', canary: '${{ steps.decide.outputs.canary }}' });
   expect(gate.steps.map(step => step.run ?? step.uses.split('@')[0])).toEqual([
     'actions/checkout', 'oven-sh/setup-bun', 'bun scripts/release-canary.js gate',
   ]);
   expect(gate.steps.at(-1)).toMatchObject({ id: 'decide', env: { GH_TOKEN: '${{ github.token }}', CANARY_MODE: '${{ inputs.canary }}' } });
   expect(build.jobs.version.needs).toBeUndefined();
-  expect(build.jobs['build-exe'].needs).toEqual(['version', 'canary-gate']);
-  expect(build.jobs['build-exe'].if).toBe("needs.canary-gate.outputs.build == 'true'");
+  expect(build.jobs.web.needs).toEqual(['version', 'canary-gate']);
+  expect(build.jobs['build-exe'].needs).toEqual(['version', 'web']);
+  expect(build.jobs.web.if).toBe("needs.canary-gate.outputs.build == 'true'");
   expect(build.jobs.native.if).toBe("(github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')) || (github.event_name == 'workflow_dispatch' && inputs.canary == 'none')");
   expect(build.jobs.assemble.needs).toEqual(['version', 'build-exe', 'native']);
-  expect(musl.needs).toBe('canary-gate');
-  expect(musl.if).toBe("needs.canary-gate.outputs.canary != 'none'");
-  expect(verify.needs).toEqual(['version', 'build-exe', 'canary-gate', 'canary-musl']);
-  expect(verify.if).toBe(musl.if);
+  expect(verify.needs).toEqual(['version', 'build-exe', 'canary-gate']);
+  expect(verify.if).toBe("needs.canary-gate.outputs.canary != 'none' || needs.canary-gate.outputs.main-build == 'true'");
   expect(publish.needs).toEqual(['canary-gate', 'canary-verify']);
   expectPublisherCondition(publish.if);
-  for (const job of Object.values(build.jobs)) expect(JSON.stringify(job)).not.toContain("github.event_name == 'push' && github.ref == 'refs/heads/main'");
+  expect(publish.env).toEqual({ PUBLISH_MODE: 'publish' });
   expect(publish.permissions).toEqual({ contents: 'write' });
-  expect(musl.permissions).toEqual({ contents: 'read' });
   expect(verify.permissions).toEqual({ contents: 'read' });
-  expect(musl.env).toBeUndefined();
   expect(verify.env).toBeUndefined();
   expect(publish.concurrency).toEqual({ group: 'garcon-canary-publish', 'cancel-in-progress': false });
   const plan = verify.steps.find(step => step.name === 'Print the publication plan');
   expect(plan.if).toBe("github.event_name == 'workflow_dispatch' && inputs.canary == 'dry-run'");
   expect(plan.env).toEqual({ GH_TOKEN: '${{ github.token }}' });
   const archiveUpload = verify.steps.at(-1);
-  expect(archiveUpload.if).toBe("needs.canary-gate.outputs.canary == 'publish'");
-  for (const job of [gate, musl, verify, publish]) {
+  expect(archiveUpload.if).toBe("needs.canary-gate.outputs.canary == 'publish' || needs.canary-gate.outputs.main-build == 'true'");
+  for (const job of [gate, verify, publish]) {
     expect(job['continue-on-error']).toBeUndefined();
     for (const step of job.steps) {
       if (step !== plan && step !== archiveUpload) expect(step.if).toBeUndefined();
@@ -178,18 +196,12 @@ test('canary publication runs only on the schedule or a publish dispatch, behind
   }
   const downloads = job => job.steps.filter(step => step.uses?.startsWith('actions/download-artifact@')).map(step => step.with);
   expect(downloads(verify)).toEqual([
-    { name: 'garcon-v${{ needs.version.outputs.version }}-linux-x64', path: 'canary-input/bundle' },
-    { name: 'canary-musl-binaries', path: 'canary-input/musl' },
+    { name: 'garcon-v${{ needs.version.outputs.version }}-linux-x86_64-glibc', path: 'canary-input/glibc' },
+    { name: 'garcon-v${{ needs.version.outputs.version }}-linux-x86_64-musl', path: 'canary-input/musl' },
   ]);
-  const muslBuild = musl.steps.find(step => step.name === 'Build the three static binaries');
-  expect(muslBuild.run).toBe('cargo +1.99.1 build --locked --profile dist --target x86_64-unknown-linux-musl --bin garcon-controller --bin garcon-executor --bin garcon-cli');
-  expect(musl.steps.some(step => step.uses?.startsWith('Swatinem/rust-cache@'))).toBe(true);
-  expect(musl.steps.at(-1).with.name).toBe('canary-musl-binaries');
-  expect(musl.steps.at(-1).with.path.trimEnd().split('\n')).toEqual(['controller', 'executor', 'cli']
-    .map(role => `target/x86_64-unknown-linux-musl/dist/garcon-${role}`));
   expect(verify.steps.filter(step => step.run).map(step => step.run)).toEqual([
     'bun install --frozen-lockfile',
-    'bun scripts/prepare-canary.ts canary-input/bundle canary-input/musl canary-assets',
+    'bun scripts/prepare-canary.ts canary-input canary-assets',
     'bun scripts/release-canary.js dry-run canary-assets',
   ]);
   expect(archiveUpload.uses).toMatch(/^actions\/upload-artifact@/);
@@ -197,15 +209,28 @@ test('canary publication runs only on the schedule or a publish dispatch, behind
   expect(archiveUpload.with).toMatchObject({ name: 'canary-verified-assets', path: 'canary-assets/' });
   expect(downloads(publish)).toEqual([{ name: 'canary-verified-assets', path: 'canary-assets' }]);
   expect(publish.steps.map(step => step.run ?? step.uses.split('@')[0])).toEqual([
-    'actions/checkout', 'oven-sh/setup-bun', 'actions/download-artifact', 'bun scripts/release-canary.js publish canary-assets',
+    'actions/checkout', 'oven-sh/setup-bun', 'actions/download-artifact', 'bun scripts/release-canary.js "$PUBLISH_MODE" canary-assets',
   ]);
 });
 
-test('canary inspects before any mutation and replaces the release in the pinned order', () => {
+test('only canonical main pushes publish main-build after archive and distribution checks', () => {
+  const jobs = workflow('build-exe').jobs;
+  const publish = jobs['main-build'];
+  const push = "github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == 'cfal/garcon'";
+  expect(jobs['canary-gate'].outputs['main-build']).toBe("${{ " + push + " && 'true' || 'false' }}");
+  expect(publish.if).toBe("needs.canary-gate.outputs.main-build == 'true' && " + push);
+  expect(publish.needs).toEqual(['canary-gate', 'canary-verify', 'rust-dist']);
+  expect(publish.permissions).toEqual({ contents: 'write' });
+  expect(publish.env).toEqual({ PUBLISH_MODE: 'publish-main' });
+  expect(publish.concurrency).toEqual({ group: 'garcon-main-build-publish', 'cancel-in-progress': false });
+  expect(publish.steps).toEqual(jobs.canary.steps);
+});
+
+test('the rolling publisher inspects before any mutation and replaces the release in the pinned order', () => {
   const script = readFileSync(resolve(import.meta.dir, '../release-canary.js'), 'utf8');
-  const start = script.indexOf('export async function publishCanary(');
+  const start = script.indexOf('export async function publishRolling(');
   const end = script.indexOf('async function main(');
-  const inspected = /const \{ published, previous, drafts, refusal \} = await inspectCanary\(github, commit\);\s*if \(refusal\) throw new Error\(refusal\);/.exec(script);
+  const inspected = /const \{ published, previous, drafts, refusal \} = await inspectRelease\(github, commit, tag\);\s*if \(refusal\) throw new Error\(refusal\);/.exec(script);
   expect(inspected.index).toBeGreaterThan(start);
   const mutations = [...script.matchAll(/request\(\s*([^,\n]+),\s*\{\s*method:\s*'(POST|PATCH|PUT|DELETE)'|\bgithub\.upload\(/g)];
   expect([...script.matchAll(/\bfetch\(/g)]).toHaveLength(2);
@@ -225,10 +250,9 @@ test('canary inspects before any mutation and replaces the release in the pinned
   const verified = script.indexOf('await verifyUploads(github, draft, directory, expected);');
   expect(verified).toBeGreaterThan(mutations[2].index);
   expect(verified).toBeLessThan(mutations[3].index);
-  expect(script.slice(mutations.at(-1).index)).toContain('...metadata, draft: false, body: releaseBody(commit, runId, now().toISOString()),');
+  expect(script.slice(mutations.at(-1).index)).toContain('...metadata, draft: false, body: releaseBody(commit, runId, now().toISOString(), tag),');
   expect(script.slice(start).indexOf('await verifyCanaryAssets(directory, archives);'))
-    .toBeLessThan(script.slice(start).indexOf('await inspectCanary('));
-  expect(script).toContain("const metadata = { tag_name: tag, name: 'Canary', prerelease: true, make_latest: 'false' };");
+    .toBeLessThan(script.slice(start).indexOf('await inspectRelease('));
 });
 
 function expectPublisherProcesses(source) {
@@ -292,7 +316,9 @@ test.each([
 test('canary names pin an eight-digit hash and each role has only its own files', () => {
   const archives = canaryArchives('0123456789abcdef0123456789abcdef01234567');
   expect(archives).toEqual([
-    'garcon-controller-linux_x86_64-01234567-musl.tar.gz',
+    'garcon-linux_x86_64-01234567-glibc.tar.gz',
+    'garcon-executor-linux_x86_64-01234567-glibc.tar.gz',
+    'garcon-linux_x86_64-01234567-musl.tar.gz',
     'garcon-executor-linux_x86_64-01234567-musl.tar.gz',
   ]);
   expect(() => canaryArchives('01234567')).toThrow('Expected a full canary commit SHA');
@@ -319,7 +345,7 @@ test('the publishing verifier rejects missing, extra, or changed assets without 
     await expect(verifyCanaryAssets(directory, archives)).rejects.toThrow('expected inventory');
     await rm(join(directory, 'stale.tar.gz'));
     await writeFile(join(directory, archives[0]), 'changed');
-    await expect(verifyCanaryAssets(directory, archives)).rejects.toThrow('does not match the 2 archives');
+    await expect(verifyCanaryAssets(directory, archives)).rejects.toThrow('does not match the 4 archives');
   } finally { await rm(directory, { recursive: true, force: true }); }
 });
 
@@ -328,19 +354,23 @@ test('canary staging and extraction enforce all role files and their metadata', 
   try {
     const commit = '0123456789abcdef0123456789abcdef01234567';
     const bundle = join(dir, 'bundle');
-    const musl = join(dir, 'musl');
+    const bin = join(bundle, 'bin');
     const inputs = ['web/build/index.html', 'web/build/app.js', 'web/build/other.css'];
     await mkdir(join(bundle, 'web/build'), { recursive: true });
-    await mkdir(musl);
+    await mkdir(bin);
     for (const file of inputs) await writeFile(join(bundle, file), file);
-    for (const role of ['controller', 'executor', 'cli']) await writeFile(join(musl, `garcon-${role}`), role);
+    for (const role of ['controller', 'executor', 'cli']) await writeFile(join(bin, `garcon-${role}`), role);
 
-    for (const role of ['controller', 'executor']) {
-      const archive = join(dir, `${role}.tar.gz`);
-      await packageCanaryRole({ role, commit, bundle, musl, inputs, archive, scratch: dir });
-      const list = Bun.spawnSync(['tar', '-tzf', archive], { stdout: 'pipe' });
-      expect(list.exitCode).toBe(0);
-      expect(list.stdout.toString().trim().split('\n')).toEqual(canaryRoleFiles(role, inputs));
+    for (const libc of ['glibc', 'musl']) {
+      for (const role of ['controller', 'executor']) {
+        const archive = join(dir, `${libc}-${role}.tar.gz`);
+        const extracted = await packageCanaryRole({ role, commit, bundle, libc, inputs, archive, scratch: dir });
+        const manifest = JSON.parse(await readFile(join(extracted, 'canary-manifest.json'), 'utf8'));
+        expect(manifest.target).toBe(libc === 'glibc' ? 'x86_64-unknown-linux-gnu' : 'x86_64-unknown-linux-musl');
+        const list = Bun.spawnSync(['tar', '-tzf', archive], { stdout: 'pipe' });
+        expect(list.exitCode).toBe(0);
+        expect(list.stdout.toString().trim().split('\n')).toEqual(canaryRoleFiles(role, inputs));
+      }
     }
 
     for (const [name, plant, error] of [
@@ -357,18 +387,18 @@ test('canary staging and extraction enforce all role files and their metadata', 
     ]) {
       const stage = join(dir, name);
       const archive = join(dir, `${name}.tar.gz`);
-      await cp(join(dir, 'controller-extracted'), stage, { recursive: true });
+      await cp(join(dir, 'glibc-controller-extracted'), stage, { recursive: true });
       await plant(stage);
       const tar = Bun.spawnSync(['tar', '-czf', archive, '-C', stage, '.']);
       expect(tar.exitCode).toBe(0);
-      await expect(extractCanaryRole(archive, join(dir, `${name}-extracted`), 'controller', inputs, commit)).rejects.toThrow(error);
+      await expect(extractCanaryRole(archive, join(dir, `${name}-extracted`), 'controller', inputs, commit, 'glibc')).rejects.toThrow(error);
     }
   } finally { await rm(dir, { recursive: true, force: true }); }
 });
 
 test('canary preparation refuses the wrong checkout before opening build inputs', () => {
   const result = Bun.spawnSync([process.execPath, resolve(import.meta.dir, '../prepare-canary.ts'),
-    'absent-input-bundle', 'absent-input-musl', 'unused-output'], {
+    'absent-input', 'unused-output'], {
     env: { ...process.env, GITHUB_SHA: '0123456789abcdef0123456789abcdef01234567' }, stderr: 'pipe',
   });
   expect(result.exitCode).not.toBe(0);

@@ -63,13 +63,13 @@ runs the `garcon-executor` beside it as Local. For a remote-only controller, add
 from the [pairing guide](../cli.md#executor-connections). Do not point two running
 controllers at the same workspace or two workers at the same executor state.
 
-`bun run build-exe` builds the host bundle in `dist/rust` (`bin/`, `web/build/`
-and a `SHA256SUMS` covering both) and smoke-tests it with Bun absent from PATH.
-Keep its `bin/` and `web/build/` together. The packaging scripts run on Bun;
-the packaged binaries do not need it.
-
-On x86-64 Linux, `bun scripts/build-exe.js --static-executor` packages
-only the musl-linked `garcon-executor` and its checksum, without a web build.
+On x86-64 Linux, `bun run build-exe` builds and smoke-tests the static glibc
+bundle in `dist/rust` (`bin/`, `web/build/` and `SHA256SUMS`). Keep the directories
+together. With an existing web build, run `bash scripts/build-linux.sh` or
+`bash scripts/build-linux.sh musl` to package the binaries using Cargo and
+standard Linux tools. Each build also stages its standalone executor with a
+checksum in `dist/rust-static-executor`. To build just the worker without web
+assets, run `bash scripts/build-linux.sh glibc --executor-only` or substitute `musl`.
 It still uses host programs such as Git, a shell and enabled provider CLIs.
 See [Static Linux Executor](../executor/static-linux.md) for toolchain
 setup and deployment in both dial directions.
