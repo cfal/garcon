@@ -342,8 +342,21 @@ mod grants_tests {
         let full = CliPermissions::from_legacy(true).resolve(&CliDefaults::default(), false);
         let start = "POST /api/v1/chats/start";
         let run = "POST /api/v1/chats/run";
+        for body in [
+            json!({"executorId":"local"}),
+            json!({"executorId":"local","origin":"interactive"}),
+        ] {
+            let error = assert_cli_grants(&request(start, body), &full).unwrap_err();
+            assert_eq!(
+                (error.status, error.code, error.message.as_str()),
+                (
+                    403,
+                    ErrorCode::CLI_ACCESS_DENIED,
+                    "Forwarded chat starts must have CLI origin"
+                )
+            );
+        }
         for (operation, body) in [
-            (start, json!({"executorId":"local","origin":"interactive"})),
             (
                 run,
                 json!({"permissionFallbackPolicy":"require-explicit-bypass","questionReply":{}}),
