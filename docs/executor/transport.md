@@ -579,19 +579,24 @@ or a disposed executor leaves parked calls with an unknown outcome.
 
 ## Web Preview Sockets
 
-This is a separate controller-to-web hop, not another Noise lane. Forward both
-base-prefixed `/ws` and `/ws/bulk` upgrades and offered subprotocols through
-reverse proxies without logging headers. Watch, unwatch, input, resize and
-results, errors and tab events stay on `/ws`. Only JPEG frames and their
-ACKs use `/ws/bulk`; no compression, topic subscriptions or primary fallback.
+The controller pairs each web client's primary `/ws` with at most one
+on-demand `/ws/browser-preview`. Forward both base-prefixed upgrades and
+offered subprotocols through reverse proxies without logging headers.
+Watch, unwatch, input, resize and results, errors and tab events stay on
+`/ws`. The preview socket carries only binary JPEG messages downstream and
+JSON frame acknowledgements upstream. It has no compression, topic
+subscriptions or primary fallback. File and image downloads use HTTP.
 Page-driven metadata on executor primary coalesces under pressure without
 retiring the session or displacing reliable control changes.
 
-The web app requests `bulk-ticket-request` on primary and matches `bulk-ticket`
-by request ID. Each primary owns one random single-use ticket valid for ten
-seconds. A new request invalidates the prior ticket, pending upgrade and child.
-Offer `garcon-v1`, the usual browser authentication and `garcon-bulk.<ticket>`;
-only `garcon-v1` is selected. Never put tickets in URLs, logs or storage.
+The web app sends `browser-preview-ticket-request` on primary and matches
+`browser-preview-ticket` by request ID and primary generation. Each primary
+owns one random single-use ticket valid for ten seconds. Issuing a ticket
+invalidates the prior ticket, pending upgrade and child. At eight requests
+in a second, `browser-preview-ticket-refused` returns `retryAfterMs` and
+preserves the current child. Offer `garcon-v1`, the usual browser
+authentication and `garcon-browser-preview.<ticket>`. Only `garcon-v1`
+is selected. Never put tickets in URLs, logs or storage.
 The controller authenticates independently, checks exact unexpired parent
 claims (both Local if auth is disabled), consumes the ticket and rechecks the
 parent generation after upgrade. A shared login does not identify a parent.
