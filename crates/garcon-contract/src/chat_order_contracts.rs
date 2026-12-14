@@ -1,8 +1,9 @@
-use garcon_js::trim;
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
 
-use crate::chat_order_sort::{ChatOrderSortKey, is_chat_order_sort_key};
+use crate::{
+    chat_order_sort::ChatOrderSortKey, command_request_validation::present,
+    trimmed_string::NonEmptyTrimmedString,
+};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -94,8 +95,8 @@ impl BoundaryChatOrderPlacement {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", try_from = "ReorderBody")]
 pub struct ReorderChatRequest {
     pub chat_id: String,
     pub placement: ChatOrderPlacement,
@@ -147,8 +148,8 @@ impl ReorderChatErrorResponse {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct SortChatOrderRequest {
     pub sort_key: ChatOrderSortKey,
 }
@@ -197,69 +198,60 @@ impl SetChatOrderStateResponse {
     }
 }
 
-fn has_only_keys(value: &Value, keys: &[&str]) -> bool {
-    value
-        .as_object()
-        .is_some_and(|raw| raw.keys().all(|key| keys.contains(&key.as_str())))
-}
-
-fn nonempty_string(value: &Value) -> Option<String> {
-    let string = trim(value.as_str()?);
-    (!string.is_empty()).then(|| string.to_owned())
-}
-
 fn deserialize_order_chat_id<'de, D: serde::Deserializer<'de>>(
     deserializer: D,
 ) -> Result<String, D::Error> {
-    crate::trimmed_string::NonEmptyTrimmedString::deserialize(deserializer)
-        .map(crate::trimmed_string::NonEmptyTrimmedString::into_string)
+    NonEmptyTrimmedString::deserialize(deserializer).map(NonEmptyTrimmedString::into_string)
 }
 
-pub fn parse_reorder_chat_request(value: &Value) -> Option<ReorderChatRequest> {
-    if !has_only_keys(value, &["chatId", "placement"]) {
-        return None;
-    }
-    let chat_id = nonempty_string(&value["chatId"])?;
-    let placement = &value["placement"];
-    let placement = match placement["kind"].as_str()? {
-        "boundary" => {
-            if !has_only_keys(placement, &["kind", "boundary"]) {
-                return None;
-            }
-            let boundary = match placement["boundary"].as_str()? {
-                "top" => ChatOrderBoundary::Top,
-                "bottom" => ChatOrderBoundary::Bottom,
-                _ => return None,
-            };
-            ChatOrderPlacement::Boundary(BoundaryChatOrderPlacement::new(boundary))
-        }
-        "relative" => {
-            if !has_only_keys(placement, &["kind", "referenceChatId", "position"]) {
-                return None;
-            }
-            let reference_chat_id = nonempty_string(&placement["referenceChatId"])?;
-            if reference_chat_id == chat_id {
-                return None;
-            }
-            let position = match placement["position"].as_str()? {
-                "before" => ChatRelativePosition::Before,
-                "after" => ChatRelativePosition::After,
-                _ => return None,
-            };
-            ChatOrderPlacement::Relative(RelativeChatOrderPlacement::new(
-                reference_chat_id,
-                position,
-            ))
-        }
-        _ => return None,
-    };
-    Some(ReorderChatRequest { chat_id, placement })
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct ReorderBody {
+    chat_id: NonEmptyTrimmedString,
+    placement: PlacementBody,
 }
 
-pub fn parse_sort_chat_order_request(value: &Value) -> Option<SortChatOrderRequest> {
-    if !has_only_keys(value, &["sortKey"]) {
-        return None;
+#[derive(Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum PlacementKind {
+    Boundary,
+    Relative,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct PlacementBody {
+    kind: PlacementKind,
+    #[serde(default, deserialize_with = "present")]
+    boundary: Option<ChatOrderBoundary>,
+    #[serde(default, deserialize_with = "present")]
+    reference_chat_id: Option<NonEmptyTrimmedString>,
+    #[serde(default, deserialize_with = "present")]
+    position: Option<ChatRelativePosition>,
+}
+
+impl TryFrom<ReorderBody> for ReorderChatRequest {
+    type Error = &'static str;
+
+    fn try_from(body: ReorderBody) -> Result<Self, Self::Error> {
+        let chat_id = body.chat_id.into_string();
+        let placement = match body.placement {
+            PlacementBody {
+                kind: PlacementKind::Boundary,
+                boundary: Some(boundary),
+                reference_chat_id: None,
+                position: None,
+            } => ChatOrderPlacement::Boundary(BoundaryChatOrderPlacement::new(boundary)),
+            PlacementBody {
+                kind: PlacementKind::Relative,
+                boundary: None,
+                reference_chat_id: Some(reference),
+                position: Some(position),
+            } if reference.as_str() != chat_id => ChatOrderPlacement::Relative(
+                RelativeChatOrderPlacement::new(reference.into_string(), position),
+            ),
+            _ => return Err("Invalid chat reorder request"),
+        };
+        Ok(Self { chat_id, placement })
     }
-    let sort_key = is_chat_order_sort_key(&value["sortKey"])?;
-    Some(SortChatOrderRequest { sort_key })
 }

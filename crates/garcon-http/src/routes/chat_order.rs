@@ -7,8 +7,8 @@ use garcon_chats::{
 };
 use garcon_contract::{
     chat_order_contracts::{
-        ChatOrderPlacement, ReorderChatErrorResponse, SetChatArchivedRequest, SetChatPinnedRequest,
-        SortChatOrderResponse, parse_reorder_chat_request, parse_sort_chat_order_request,
+        ChatOrderPlacement, ReorderChatErrorResponse, ReorderChatRequest, SetChatArchivedRequest,
+        SetChatPinnedRequest, SortChatOrderRequest, SortChatOrderResponse,
     },
     chat_order_sort::ChatOrderSortKey,
     error_codes::ErrorCode,
@@ -176,7 +176,7 @@ impl ChatOrderRoutes {
     }
 
     async fn reorder(&self, body: &Value) -> RouteResult {
-        let Some(request) = parse_reorder_chat_request(body) else {
+        let Ok(request) = strict_json::decode::<ReorderChatRequest>(body) else {
             return validation("Invalid chat reorder request").into_response();
         };
         if !self.registry.has_chat(&request.chat_id) {
@@ -199,7 +199,7 @@ impl ChatOrderRoutes {
     }
 
     async fn sort(self: Rc<Self>, body: &Value) -> RouteResult {
-        let Some(request) = parse_sort_chat_order_request(body) else {
+        let Ok(request) = strict_json::decode::<SortChatOrderRequest>(body) else {
             return validation("Invalid chat order sort request").into_response();
         };
         let metadata = self.metadata.list_all_chat_metadata();
