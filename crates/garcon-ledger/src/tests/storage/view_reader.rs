@@ -509,6 +509,8 @@ async fn the_probe_forward_presents_a_fenced_ledger_as_non_retryable_degraded_hi
             let Err(error) = reader.probe_existing_pinned(&key).await else {
                 panic!("a fenced ledger must not be pinned");
             };
+            assert_eq!(error.admission(), None);
+            let error: Box<dyn Error> = error.into();
             let error = error
                 .downcast::<TranscriptHistoryUnavailableError>()
                 .unwrap();
@@ -543,6 +545,8 @@ async fn the_probe_forward_passes_a_retired_ledger_through_without_degraded_hist
             let Err(error) = reader.probe_existing_pinned(&key).await else {
                 panic!("a retired ledger must not be pinned");
             };
+            assert_eq!(error.admission(), Some(LedgerAdmissionError::Retired));
+            let error: Box<dyn Error> = error.into();
             assert!(!error.is::<TranscriptHistoryUnavailableError>(), "{error}");
             assert_eq!(error.downcast_ref(), Some(&LedgerAdmissionError::Retired));
         })
