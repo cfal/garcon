@@ -166,7 +166,7 @@ async fn rejects_malformed_or_oversized_template_expansion_before_any_schedule_o
         Value::Null,
         json!({"chatId": "bad", "prompt": "text"}),
         json!({"chatId": "1000000000000001", "prompt": " "}),
-        json!({"chatId": "1000000000000001", "prompt": "{{chat_id}}".repeat(2500)}),
+        json!({"chatId": "1000000000000001", "prompt": "{{chat_id}}".repeat(16_001)}),
     ] {
         let (status, result) = call(
             &routes,
@@ -738,7 +738,7 @@ async fn oversized_template_expansion_keeps_its_reply_bytes_status_and_headers()
         &routes,
         Method::POST,
         "/api/v1/scheduled-prompts/render",
-        Some(&json!({"chatId": "1000000000000001", "prompt": "{{chat_id}}".repeat(2500)})),
+        Some(&json!({"chatId": "1000000000000001", "prompt": "{{chat_id}}".repeat(16_001)})),
     )
     .await;
     assert_eq!(response.status(), StatusCode::BAD_REQUEST);
@@ -752,6 +752,6 @@ async fn oversized_template_expansion_keeps_its_reply_bytes_status_and_headers()
     };
     assert_eq!(
         std::str::from_utf8(body).unwrap(),
-        r#"{"success":false,"error":"Expanded template exceeds 32000 characters","errorCode":"SCHEDULED_PROMPT_VALIDATION_FAILED","retryable":false}"#
+        r#"{"success":false,"error":"Expanded template exceeds 256000 characters","errorCode":"SCHEDULED_PROMPT_VALIDATION_FAILED","retryable":false}"#
     );
 }

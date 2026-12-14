@@ -1,7 +1,9 @@
 import { normalizeGarconCommandBody } from './garcon-command-text.js';
+import { SCHEDULED_PROMPT_MAX_LENGTH } from './scheduled-prompts.js';
 import { TICKET_ACTIONS, type TicketAction } from './ticket-commands.js';
 
 export const GARCON_COMMAND_ENVELOPE_MAX_BYTES = 64 * 1024;
+export const GARCON_SCHEDULE_NAME = 'garcon-schedule';
 export const GARCON_ELEMENT_PREFIX = '<garcon-';
 const encoder = new TextEncoder();
 const INVALID_TEXT_CONTROLS = /[\u0000-\u0008\u000b\u000c\u000e-\u001f]/u;
@@ -350,7 +352,11 @@ function parseGarconEnvelopeFrame(
 ): GarconCommandEnvelope | null {
   const prefix = `<${name}`;
   if (!content.startsWith(prefix)) return null;
-  if (!content.isWellFormed() || encoder.encode(content).byteLength > GARCON_COMMAND_ENVELOPE_MAX_BYTES) return null;
+  if (!content.isWellFormed()) return null;
+  const tooLong = name === GARCON_SCHEDULE_NAME
+    ? content.length > SCHEDULED_PROMPT_MAX_LENGTH
+    : encoder.encode(content).byteLength > GARCON_COMMAND_ENVELOPE_MAX_BYTES;
+  if (tooLong) return null;
   const openerEnd = garconEnvelopeOpenerEnd(content);
   if (openerEnd < 0) return null;
   const opener = content.slice(prefix.length, openerEnd - 1);

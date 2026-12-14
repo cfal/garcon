@@ -3,7 +3,7 @@ import {
   garconScheduleActionContent, parseGarconSchedule, parseGarconScheduleAction, parseGarconScheduleInstant,
   scheduledPromptLabel,
 } from '../garcon-schedule.ts';
-import { SCHEDULED_PROMPT_LABEL_MAX_LENGTH } from '../scheduled-prompts.ts';
+import { SCHEDULED_PROMPT_LABEL_MAX_LENGTH, SCHEDULED_PROMPT_MAX_LENGTH } from '../scheduled-prompts.ts';
 import { parseScheduleDuration, parseScheduleInterval } from '../schedule-duration.ts';
 
 describe('scheduled prompt label', () => {
@@ -77,13 +77,20 @@ describe('same-chat schedule grammar', () => {
       .toBe('<garcon-get-chat-id />');
   });
 
+  it('counts the complete schedule envelope in UTF-16 units', () => {
+    const command = body => `<garcon-schedule in="1m" busy="skip">${body}</garcon-schedule>`;
+    const exact = '界'.repeat(SCHEDULED_PROMPT_MAX_LENGTH - command('').length);
+    expect(parseGarconSchedule(command(exact))?.body).toBe(exact);
+    expect(parseGarconSchedule(command(exact + 'x'))).toBeNull();
+  });
+
   it('includes framing, escaping and template expansion in the saved prompt limit', () => {
     const overhead = garconScheduleActionContent('x').length - 1;
-    const exact = 'x'.repeat(32000 - overhead);
+    const exact = 'x'.repeat(SCHEDULED_PROMPT_MAX_LENGTH - overhead);
     expect(parseGarconSchedule(`<garcon-schedule in="1m">${exact}</garcon-schedule>`)).not.toBeNull();
     expect(parseGarconSchedule(`<garcon-schedule in="1m">${exact}x</garcon-schedule>`)).toBeNull();
-    const tokens = `${'x'.repeat(32000 - overhead - 11)}{{chat_id}}`;
+    const tokens = `${'x'.repeat(SCHEDULED_PROMPT_MAX_LENGTH - overhead - 11)}{{chat_id}}`;
     expect(parseGarconSchedule(`<garcon-schedule in="1m">${tokens}</garcon-schedule>`)).toBeNull();
-    expect(parseGarconSchedule(`<garcon-schedule in="1m">${'&lt;'.repeat(9000)}</garcon-schedule>`)).toBeNull();
+    expect(parseGarconSchedule(`<garcon-schedule in="1m">${'>'.repeat(SCHEDULED_PROMPT_MAX_LENGTH / 4)}</garcon-schedule>`)).toBeNull();
   });
 });
