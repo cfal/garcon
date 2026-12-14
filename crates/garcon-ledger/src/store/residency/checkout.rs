@@ -49,10 +49,14 @@ pub(in crate::store) enum CheckoutTakeFailure {
 }
 
 impl CheckoutTakeFailure {
-    pub(in crate::store) fn into_error(self) -> Box<dyn std::error::Error> {
+    pub(in crate::store) fn into_access(self) -> StoreAccessError<Infallible> {
         match self {
-            Self::Custody(error) | Self::Other(error) => error.into(),
+            Self::Custody(error) | Self::Other(error) => error,
         }
+    }
+
+    pub(in crate::store) fn into_error(self) -> Box<dyn std::error::Error> {
+        self.into_access().into()
     }
 }
 

@@ -731,10 +731,13 @@ fn validate_chat_directory_name(chat_id: &str) -> Result<(), LedgerCodecError> {
     Ok(())
 }
 
-pub(crate) fn validate_content_start_ordinal(value: u64, row_count: usize) -> LedgerResult<()> {
+pub(crate) fn validate_content_start_ordinal(
+    value: u64,
+    row_count: usize,
+) -> Result<(), LedgerCodecError> {
     if value < 1 || value > row_count as u64 + 1 {
-        return Err(type_error(
-            "Content-start ordinal must address the view or its append boundary",
+        return Err(LedgerCodecError::Type(
+            "Content-start ordinal must address the view or its append boundary".into(),
         ));
     }
     Ok(())

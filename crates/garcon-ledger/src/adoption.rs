@@ -158,6 +158,7 @@ impl TranscriptAdoptionService {
                             },
                         )
                         .await
+                        .map_err(Box::<dyn std::error::Error>::from)
                 },
                 None,
             )
