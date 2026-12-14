@@ -67,7 +67,7 @@ async fn returns_catalog_agents_with_capability_metadata() {
                 "acceptsApiProviderEndpoints":true,"supportedProtocols":[protocol]})));
         }
         let entries = garcon_js::json::from_str(&json!(expected).to_string()).unwrap();
-        let response = get_full_catalog(Rc::new(Catalog(entries)), &cache(), "local", "fixture", &HeaderMap::new()).await.unwrap();
+        let response = get_full_catalog(Rc::new(Catalog(entries)), &cache(), "local", "fixture", None).await.unwrap();
         assert_eq!(response.status(), StatusCode::OK);
         let body: Value = garcon_js::json::from_slice(response.body().as_deref().unwrap()).unwrap();
         assert_eq!(body, json!({"catalog":{"agents":expected,"apiProviders":[]}}));
