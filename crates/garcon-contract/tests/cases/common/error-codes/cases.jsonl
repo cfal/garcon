@@ -11,3 +11,4 @@
 {"id":"isErrorCode#10","fn":"isErrorCode","args":[],"result":false,"origin":"rust/garcon-contract/tests/inputs/common/error-codes.jsonl:11"}
 {"id":"isErrorCode#11","fn":"isErrorCode","args":["VALIDATION_FAILED "],"result":false,"origin":"rust/garcon-contract/tests/inputs/common/error-codes.jsonl:12"}
 {"id":"isErrorCode#12","fn":"isErrorCode","args":[" VALIDATION_FAILED"],"result":false,"origin":"rust/garcon-contract/tests/inputs/common/error-codes.jsonl:13"}
+{"id":"isErrorCode#13","fn":"isErrorCode","args":["ORDER_INVALID_INPUT"],"result":true,"origin":"test"}
