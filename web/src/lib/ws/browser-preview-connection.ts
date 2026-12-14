@@ -1,8 +1,13 @@
 import { createRandomId } from '$lib/utils/random-id';
-import { GARCON_WS_PROTOCOL } from '$shared/ws-auth';
 import {
+	AUTH_REVOKED_CLOSE_CODE,
+	AUTH_UNAVAILABLE_CLOSE_CODE,
+	GARCON_WS_PROTOCOL,
+} from '$shared/ws-auth';
+import {
+	isBrowserPreviewControlType,
+	parseBrowserPreviewReply,
 	parseBrowserPreviewServerMessage,
-	parsePrimaryWsServerMessage,
 	type BrowserPreviewClientMessage,
 	type BrowserPreviewServerMessage,
 } from '$shared/ws-protocol';
@@ -53,20 +58,16 @@ export class BrowserPreviewConnection {
 			document.addEventListener('visibilitychange', this.#visibility);
 		this.#receive = receive;
 		this.#unsubscribe = connection.addMessageConsumer((data) => {
-			if (typeof data.type !== 'string' || !data.type.startsWith('browser-preview-')) return false;
-			const message = parsePrimaryWsServerMessage(data);
-			if (
-				message?.type !== 'browser-preview-ticket' &&
-				message?.type !== 'browser-preview-retired' &&
-				message?.type !== 'browser-preview-ticket-refused'
-			)
-				return true;
-			if (this.#request !== message.requestId || !this.#parent?.isCurrent()) return true;
-			if (message.type === 'browser-preview-retired') this.#lost(this.#parent);
-			else if (!this.#socket) {
-				if (message.type === 'browser-preview-ticket-refused')
-					this.#lost(this.#parent, message.retryAfterMs);
-				else this.#attach(this.#parent, message.ticket);
+			if (!isBrowserPreviewControlType(data.type)) return false;
+			const message = parseBrowserPreviewReply(data);
+			const parent = this.#parent;
+			if (!message || this.#request !== message.requestId || !parent?.isCurrent()) return true;
+			if (message.type === 'browser-preview-retired') {
+				this.#lost(parent);
+			} else if (!this.#socket && message.type === 'browser-preview-ticket-refused') {
+				this.#lost(parent, message.retryAfterMs);
+			} else if (!this.#socket && message.type === 'browser-preview-ticket') {
+				this.#attach(parent, message.ticket);
 			}
 			return true;
 		});
@@ -185,7 +186,7 @@ export class BrowserPreviewConnection {
 		};
 		socket.onclose = ({ code }) => {
 			if (!current()) return;
-			if (code === 4001 || code === 4002) {
+			if (code === AUTH_REVOKED_CLOSE_CODE || code === AUTH_UNAVAILABLE_CLOSE_CODE) {
 				this.#blocked.add(parent);
 				this.stop();
 				if (this.#active) parent.probeHeartbeat();

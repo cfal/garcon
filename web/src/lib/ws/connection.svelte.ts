@@ -6,7 +6,7 @@ import {
 	AUTH_REVOKED_CLOSE_CODE,
 	AUTH_UNAVAILABLE_CLOSE_CODE,
 } from '$shared/ws-auth';
-import type { PrimaryWsClientMessage } from '$shared/ws-protocol';
+import { isBrowserPreviewControlType, type PrimaryWsClientMessage } from '$shared/ws-protocol';
 import { createRandomId } from '$lib/utils/random-id';
 import { reconnectDelayMs } from './reconnect-policy';
 import { WsRequestError } from './ws-request-error';
@@ -310,7 +310,7 @@ export class WsConnection {
 				this.#lastInboundAt = Date.now();
 				try {
 					const data = JSON.parse(event.data as string) as Record<string, unknown>;
-					if (typeof data.type === 'string' && data.type.startsWith('browser-preview-')) {
+					if (isBrowserPreviewControlType(data.type)) {
 						this.#consumeMessage(data, { connectionStartedAt });
 						return;
 					}

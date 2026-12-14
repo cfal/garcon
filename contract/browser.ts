@@ -233,13 +233,16 @@ export type BrowserStreamClientMessage =
       readonly viewport: BrowserViewport;
     };
 
-export interface BrowserFrameMessage {
-  readonly watchId: string;
-  readonly type: 'browser-frame';
+interface BrowserFrameIdentity {
   readonly executorId: string;
   readonly runtimeId: string;
   readonly tabId: string;
+  readonly watchId: string;
   readonly seq: number;
+}
+
+export interface BrowserFrameMessage extends BrowserFrameIdentity {
+  readonly type: 'browser-frame';
   readonly jpeg: Uint8Array<ArrayBuffer>;
   readonly width: number;
   readonly height: number;
@@ -248,7 +251,7 @@ export interface BrowserFrameMessage {
 }
 
 export type BrowserPreviewServerMessage = BrowserFrameMessage;
-export type BrowserPreviewClientMessage = Pick<BrowserFrameMessage, 'watchId' | 'executorId' | 'runtimeId' | 'tabId' | 'seq'> & {
+export type BrowserPreviewClientMessage = BrowserFrameIdentity & {
   readonly type: 'browser-frame-ack';
 };
 
@@ -665,68 +668,75 @@ export function parseBrowserStreamClientMessage(value: unknown): BrowserStreamCl
   }
 }
 
+const FRAME_ACK_KEYS = ['type', 'executorId', 'runtimeId', 'tabId', 'watchId', 'seq'];
+const FRAME_HEADER_KEYS = [...FRAME_ACK_KEYS, 'width', 'height', 'viewportWidth', 'viewportHeight'];
+const MAX_PREVIEW_HEADER_BYTES = 4096;
+const previewHeaderDecoder = new TextDecoder('utf-8', { fatal: true });
+
+function hasFrameIdentity(
+  value: Record<string, unknown>,
+): value is Record<string, unknown> & BrowserFrameIdentity {
+  return (
+    isExecutorId(value.executorId) &&
+    isValidBrowserId(value.runtimeId) &&
+    isValidBrowserId(value.tabId) &&
+    isValidBrowserId(value.watchId) &&
+    isSafeNonNegativeInteger(value.seq)
+  );
+}
+
 export function parseBrowserPreviewClientMessage(value: unknown): BrowserPreviewClientMessage | null {
-  if (!isRecord(value) || value.type !== 'browser-frame-ack' ||
-      !hasOnlyKeys(value, ['type', 'executorId', 'runtimeId', 'tabId', 'watchId', 'seq']) ||
-      !isExecutorId(value.executorId) || !isValidBrowserId(value.runtimeId) || !isValidBrowserId(value.tabId) ||
-      !isValidBrowserId(value.watchId) || !isSafeNonNegativeInteger(value.seq)) return null;
-  return { type: value.type, executorId: value.executorId, runtimeId: value.runtimeId,
-    tabId: value.tabId, watchId: value.watchId, seq: value.seq };
+  if (
+    !isRecord(value) ||
+    value.type !== 'browser-frame-ack' ||
+    !hasOnlyKeys(value, FRAME_ACK_KEYS) ||
+    !hasFrameIdentity(value)
+  ) return null;
+  const { executorId, runtimeId, tabId, watchId, seq } = value;
+  return { type: value.type, executorId, runtimeId, tabId, watchId, seq };
 }
 
 export function parseBrowserPreviewServerMessage(input: unknown): BrowserPreviewServerMessage | null {
   const bytes = input instanceof ArrayBuffer ? new Uint8Array(input) : input;
   if (!(bytes instanceof Uint8Array) || bytes.byteLength < 4) return null;
-  const length = new DataView(bytes.buffer, bytes.byteOffset, 4).getUint32(0);
-  const start = 4 + length;
-  const size = bytes.byteLength - start;
-  if (!length || length > 4096 || size < 1 || size > BROWSER_MAX_FRAME_JPEG_BYTES) return null;
-  let value: unknown;
+  const headerLength = new DataView(bytes.buffer, bytes.byteOffset, 4).getUint32(0);
+  if (!headerLength || headerLength > MAX_PREVIEW_HEADER_BYTES) return null;
+  const jpegStart = 4 + headerLength;
+  const jpegLength = bytes.byteLength - jpegStart;
+  if (jpegLength < 1 || jpegLength > BROWSER_MAX_FRAME_JPEG_BYTES) return null;
+
+  let header: unknown;
   try {
-    value = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes.subarray(4, start)));
+    header = JSON.parse(previewHeaderDecoder.decode(bytes.subarray(4, jpegStart)));
   } catch {
     return null;
   }
-  if (!isRecord(value) || value.type !== 'browser-frame' || !isValidBrowserId(value.watchId)) return null;
   if (
-    !hasOnlyKeys(value, [
-      'type',
-      'executorId',
-      'runtimeId',
-      'tabId',
-      'seq',
-      'watchId',
-      'width',
-      'height',
-      'viewportWidth',
-      'viewportHeight',
-    ])
-  )
-    return null;
-  if (!isExecutorId(value.executorId) || !isValidBrowserId(value.runtimeId) || !isValidBrowserId(value.tabId))
-    return null;
-  if (!isSafeNonNegativeInteger(value.seq)) return null;
-  if (
-    !isSafeNonNegativeInteger(value.width) ||
-    !isSafeNonNegativeInteger(value.height) ||
-    !isNonNegativeFinite(value.viewportWidth) ||
-    !isNonNegativeFinite(value.viewportHeight)
-  )
-    return null;
+    !isRecord(header) ||
+    header.type !== 'browser-frame' ||
+    !hasOnlyKeys(header, FRAME_HEADER_KEYS) ||
+    !hasFrameIdentity(header) ||
+    !isSafeNonNegativeInteger(header.width) ||
+    !isSafeNonNegativeInteger(header.height) ||
+    !isNonNegativeFinite(header.viewportWidth) ||
+    !isNonNegativeFinite(header.viewportHeight)
+  ) return null;
+
+  const jpeg = bytes.buffer instanceof ArrayBuffer
+    ? new Uint8Array(bytes.buffer, bytes.byteOffset + jpegStart, jpegLength)
+    : new Uint8Array(bytes.subarray(jpegStart));
   return {
     type: 'browser-frame',
-    watchId: value.watchId,
-    executorId: value.executorId,
-    runtimeId: value.runtimeId,
-    tabId: value.tabId,
-    seq: value.seq,
-    jpeg: bytes.buffer instanceof ArrayBuffer
-      ? new Uint8Array(bytes.buffer, bytes.byteOffset + start, size)
-      : new Uint8Array(bytes.subarray(start)),
-    width: value.width,
-    height: value.height,
-    viewportWidth: value.viewportWidth,
-    viewportHeight: value.viewportHeight,
+    watchId: header.watchId,
+    executorId: header.executorId,
+    runtimeId: header.runtimeId,
+    tabId: header.tabId,
+    seq: header.seq,
+    jpeg,
+    width: header.width,
+    height: header.height,
+    viewportWidth: header.viewportWidth,
+    viewportHeight: header.viewportHeight,
   };
 }
 

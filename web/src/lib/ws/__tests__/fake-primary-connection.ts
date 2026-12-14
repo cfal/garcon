@@ -1,7 +1,7 @@
 import type { BrowserFrameMessage } from '$shared/browser';
 import type { PrimaryWsClientMessage } from '$shared/ws-protocol';
 import type {
-	PrimaryWsConnectionPort,
+	PairedConnectionPort,
 	BrowserPreviewParent,
 	WsConnectionListener,
 	WsMessageConsumer,
@@ -32,7 +32,7 @@ class FakeBrowserPreviewSocket {
 	}
 }
 
-export class FakePrimaryConnection implements PrimaryWsConnectionPort {
+export class FakePrimaryConnection implements PairedConnectionPort {
 	browserPreviewParent: BrowserPreviewParent | null = null;
 	readonly probes: BrowserPreviewParent[] = [];
 	readonly children: FakeBrowserPreviewSocket[] = [];

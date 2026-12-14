@@ -6,6 +6,7 @@ import {
 	type BrowserStreamServerMessage,
 	type BrowserViewport,
 } from '$shared/browser';
+import { isBrowserPreviewControlType } from '$shared/ws-protocol';
 import { createRandomId } from '$lib/utils/random-id';
 import type { PairedConnectionPort } from './connection.svelte.js';
 import {
@@ -85,7 +86,7 @@ export class BrowserTransport {
 			if (
 				typeof data.type !== 'string' ||
 				!data.type.startsWith('browser-') ||
-				data.type.startsWith('browser-preview-')
+				isBrowserPreviewControlType(data.type)
 			)
 				return false;
 			if (this.#destroyed) return true;

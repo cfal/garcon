@@ -21,7 +21,12 @@ import {
   type ServerWsMessage,
 } from './ws-events.js';
 
-export { parseBrowserPreviewClientMessage, parseBrowserPreviewServerMessage, type BrowserPreviewClientMessage, type BrowserPreviewServerMessage } from './browser.js';
+export {
+  parseBrowserPreviewClientMessage,
+  parseBrowserPreviewServerMessage,
+  type BrowserPreviewClientMessage,
+  type BrowserPreviewServerMessage,
+} from './browser.js';
 
 export type BrowserPreviewRequest = { readonly type: 'browser-preview-ticket-request'; readonly requestId: string };
 export type BrowserPreviewReply =
@@ -69,29 +74,49 @@ export function isTerminalStreamClientMessageType(
 export function parsePrimaryWsClientMessage(
   data: Record<string, unknown>,
 ): PrimaryWsClientMessage | null {
-  if (data.type === 'browser-preview-ticket-request')
-    return Object.keys(data).length === 2 && isValidBrowserId(data.requestId)
-      ? { type: data.type, requestId: data.requestId } : null;
+  if (data.type === 'browser-preview-ticket-request') {
+    if (Object.keys(data).length !== 2 || !isValidBrowserId(data.requestId)) return null;
+    return { type: data.type, requestId: data.requestId };
+  }
   if (isTerminalStreamClientMessageType(data.type)) return parseTerminalStreamClientMessage(data);
   if (isBrowserStreamClientMessageType(data.type)) return parseBrowserStreamClientMessage(data);
   return parseClientWsMessage(data);
 }
 
+export function isBrowserPreviewControlType(type: unknown): boolean {
+  return typeof type === 'string' && type.startsWith('browser-preview-');
+}
+
+export function parseBrowserPreviewReply(data: Record<string, unknown>): BrowserPreviewReply | null {
+  const { type, requestId } = data;
+  if (!isValidBrowserId(requestId)) return null;
+  const keyCount = Object.keys(data).length;
+  switch (type) {
+    case 'browser-preview-retired':
+      return keyCount === 2 ? { type, requestId } : null;
+    case 'browser-preview-ticket':
+      if (keyCount !== 3 || !isValidBrowserId(data.ticket)) return null;
+      return { type, requestId, ticket: data.ticket };
+    case 'browser-preview-ticket-refused': {
+      const { retryAfterMs } = data;
+      if (
+        keyCount !== 3 ||
+        typeof retryAfterMs !== 'number' ||
+        !Number.isInteger(retryAfterMs) ||
+        retryAfterMs < 1 ||
+        retryAfterMs > 1000
+      ) return null;
+      return { type, requestId, retryAfterMs };
+    }
+    default:
+      return null;
+  }
+}
+
 export function parsePrimaryWsServerMessage(
   data: Record<string, unknown>,
 ): PrimaryWsServerMessage | null {
-  if (data.type === 'browser-preview-ticket-refused') {
-    const { requestId, retryAfterMs } = data;
-    return Object.keys(data).length === 3 && isValidBrowserId(requestId) &&
-      typeof retryAfterMs === 'number' && Number.isInteger(retryAfterMs) && retryAfterMs >= 1 && retryAfterMs <= 1000
-      ? { type: data.type, requestId, retryAfterMs } : null;
-  }
-  if (data.type === 'browser-preview-retired')
-    return Object.keys(data).length === 2 && isValidBrowserId(data.requestId)
-      ? { type: data.type, requestId: data.requestId } : null;
-  if (data.type === 'browser-preview-ticket')
-    return Object.keys(data).length === 3 && isValidBrowserId(data.requestId) && isValidBrowserId(data.ticket)
-      ? { type: data.type, requestId: data.requestId, ticket: data.ticket } : null;
+  if (isBrowserPreviewControlType(data.type)) return parseBrowserPreviewReply(data);
   const terminal = parseTerminalStreamServerMessage(data);
   if (terminal) return terminal;
   if (typeof data.type === 'string' && data.type.startsWith('browser-'))
