@@ -68,7 +68,6 @@ pub(super) struct Tab {
     pub prompt_default: RefCell<Option<String>>,
     pub inherited_origin: RefCell<Option<String>>,
     pub control_epoch: Cell<u64>,
-    pub holder_epoch: Cell<u64>,
     pub handoff: Cell<Option<PendingTake>>,
     pub metadata_dirty: Cell<bool>,
     pub metadata_armed: Cell<bool>,
@@ -152,7 +151,6 @@ impl Tab {
             prompt_default: RefCell::default(),
             inherited_origin: RefCell::default(),
             control_epoch: Cell::new(0),
-            holder_epoch: Cell::default(),
             handoff: Cell::default(),
             metadata_dirty: Cell::default(),
             metadata_armed: Cell::default(),
@@ -245,24 +243,23 @@ impl Tab {
         state.holder = holder;
         if changed {
             self.control_epoch.set(self.control_epoch.get() + 1);
-            self.holder_epoch.set(self.control_epoch.get());
         }
         changed
     }
 
     pub(super) fn agent_may_continue(&self, epoch: u64) -> Result<(), DomainError> {
         self.check_agent_holder(epoch)?;
-        if self.control_epoch.get() != epoch {
+        if self.handoff.get().is_some() {
             return Err(errors::user_in_control());
         }
         Ok(())
     }
 
-    pub(super) fn check_agent_holder(&self, since: u64) -> Result<(), DomainError> {
+    pub(super) fn check_agent_holder(&self, epoch: u64) -> Result<(), DomainError> {
         if self.closed.get() {
             return Err(errors::tab_not_found(&self.id));
         }
-        if self.holder_epoch.get() > since || self.holder() != BrowserHolder::Agent {
+        if self.control_epoch.get() != epoch || self.holder() != BrowserHolder::Agent {
             return Err(errors::user_in_control());
         }
         Ok(())

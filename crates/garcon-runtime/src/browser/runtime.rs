@@ -136,7 +136,7 @@ impl Drop for PendingOpen {
         }
         if let Some(target) = self.target.take() {
             if let Some((tab, epoch)) = self.registered.take() {
-                if tab.holder_epoch.get() == epoch {
+                if tab.control_epoch.get() == epoch {
                     if tab.handoff.get().is_some() {
                         tab.handoff.set(Some(PendingTake::DiscardFailedOpen));
                     } else {
@@ -1889,6 +1889,7 @@ pub(super) async fn wait_for_load(tab: &Tab, epoch: u64) {
     while tab.state.borrow().loading
         && !tab.closed.get()
         && tab.control_epoch.get() == epoch
+        && tab.handoff.get().is_none()
         && Instant::now() < deadline
     {
         tokio::time::sleep(Duration::from_millis(100)).await;
@@ -2116,8 +2117,7 @@ impl ExecutionBrowserService for BrowserRuntime {
                 runtime: self,
                 tab: &tab,
             });
-            let epoch = tab.control_epoch.get() + 1;
-            tab.control_epoch.set(epoch);
+            let epoch = tab.control_epoch.get();
             cancellable(&options, self.wait_for_user_control(&tab, &connection)).await?;
             if tab.closed.get() || connection.is_closed() || epoch != tab.control_epoch.get() {
                 return Err(errors::tab_not_found(&tab.id).into());
@@ -2334,7 +2334,7 @@ impl BrowserRuntime {
         tab.context_number.set(context.number);
         self.0.pending_opens.set(self.0.pending_opens.get() - 1);
         tab.claim(&request.actor, self.now_ms())?;
-        pending.registered = Some((tab.clone(), tab.holder_epoch.get()));
+        pending.registered = Some((tab.clone(), tab.control_epoch.get()));
         self.replay_unclaimed_pauses(&tab);
         browser.connection.notify(
             Some(&tab.session_id),

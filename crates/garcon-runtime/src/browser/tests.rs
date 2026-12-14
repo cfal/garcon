@@ -378,6 +378,52 @@ async fn evaluation_fences_main_commits_through_authorization_and_reply() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn an_abandoned_take_does_not_invalidate_an_outstanding_agent_evaluation() {
+    LocalSet::new().run_until(async {
+        for cancel in [true, false] {
+            let runtime = BrowserRuntime::new(BrowserRuntimeOptions::new("abandoned-take"));
+            let (connection, mut reader, mut writer) = testing::connected();
+            let tab = super::runtime::testing::install_browser(&runtime, connection, "target", "session");
+            tab.control(&BrowserActor::User, BrowserControlAction::Release, 0).unwrap();
+            tab.main_context.replace(Some("authorized".into()));
+            let action = runtime.automate(BrowserAutomationRequest {
+                target: target(&tab.snapshot()),
+                policy: Default::default(),
+                action: BrowserAutomationAction::Evaluate { expression: "123".into() },
+            }, None);
+            let peer = async {
+                for _ in 0..2 {
+                    let call = read_message(&mut reader).await;
+                    assert_eq!(call["method"], "Page.getFrameTree");
+                    reply(&mut writer, json!({"id":call["id"],"result":{"frameTree":{"frame":{"id":"target","url":"about:blank"}}}})).await;
+                }
+                let evaluation = read_message(&mut reader).await;
+                assert_eq!(evaluation["method"], "Runtime.evaluate");
+                let signal = tokio_util::sync::CancellationToken::new();
+                let options = garcon_interface::browser::BrowserCall::Executor(garcon_interface::resources::ExecutorCallOptions {
+                    signal: Some(signal.clone()), ..Default::default()
+                });
+                let take = runtime.control(BrowserControlRequest {
+                    target: target(&tab.snapshot()), actor: BrowserActor::User, action: BrowserControlAction::Take,
+                }, Some(options));
+                let interrupt = async {
+                    eventually(async || tab.handoff.get().is_some().then_some(())).await;
+                    if cancel { signal.cancel(); }
+                };
+                let (failed, ()) = tokio::join!(take, interrupt);
+                assert!(failed.is_err());
+                assert!(tab.handoff.get().is_none());
+                assert_eq!(tab.holder(), BrowserHolder::Agent);
+                reply(&mut writer, json!({"id":evaluation["id"],"result":{"result":{"value":"123"}}})).await;
+            };
+            let (response, ()) = tokio::join!(action, peer);
+            assert_eq!(response.unwrap().tab.holder, BrowserHolder::Agent);
+            runtime.shutdown();
+        }
+    }).await;
+}
+
+#[tokio::test(start_paused = true)]
 async fn take_waits_for_evaluate_after_timeout_or_cancellation() {
     LocalSet::new().run_until(async {
         for cancel in [false,true] {
