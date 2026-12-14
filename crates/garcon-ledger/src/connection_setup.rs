@@ -286,7 +286,8 @@ fn open_connection_timed(
                 memory.maintenance.tail_rows = layout.tail_rows;
                 memory.maintenance.tail_bytes = layout.tail_bytes;
                 Ok(layout.head + 1)
-            }),
+            })
+            .map_err(Into::into),
             LedgerFormat::Legacy => next_ordinal(database, view.view_id.as_str()),
         })?,
         None => 1,
@@ -350,7 +351,7 @@ pub(crate) fn restore_checked_out_writer(
 ) -> Result<(), crate::blocking_store::OpenFailure> {
     use crate::blocking_store::OpenFailure;
     match garcon_base::panic_containment::contain_sync("ledger.restore_warm_writer", || {
-        run_query(db, configure_warm_writer).map_err(OpenFailure::capture)
+        run_query(db, configure_warm_writer).map_err(|error| OpenFailure::capture(error.into()))
     }) {
         Ok(result) => result,
         Err(report) => {
@@ -402,6 +403,7 @@ pub fn create_legacy_schema(db: &Connection) -> LedgerResult<()> {
         db.execute_batch("PRAGMA user_version = 3")
             .map_err(as_error)
     })
+    .map_err(Into::into)
 }
 
 pub(crate) fn check_legacy_schema(db: &Connection) -> LedgerResult<i64> {
@@ -497,6 +499,7 @@ pub(crate) fn migrate_schema(db: &Connection, version: i64) -> LedgerResult<()> 
         db.execute_batch("PRAGMA user_version = 3")
             .map_err(as_error)
     })
+    .map_err(Into::into)
 }
 
 fn clean_staging_views(
@@ -580,6 +583,7 @@ pub fn load_views(db: &Connection) -> LedgerResult<Vec<ViewRecord>> {
             .query_map([], view_from_row)?
             .collect::<rusqlite::Result<_>>()
     })
+    .map_err(Into::into)
 }
 
 pub fn validated_current_view(views: &[ViewRecord]) -> LedgerResult<Option<TranscriptView>> {
@@ -642,6 +646,7 @@ pub fn view_record(
         .query_row(params![view_id.as_str(), status], view_from_row)
         .optional()
     })
+    .map_err(Into::into)
 }
 
 fn view_from_row(row: &Row<'_>) -> rusqlite::Result<ViewRecord> {

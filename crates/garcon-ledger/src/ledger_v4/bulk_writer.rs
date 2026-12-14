@@ -68,7 +68,7 @@ impl LedgerV4BulkWriter {
             TranscriptViewStatus::Current => "current",
             TranscriptViewStatus::Staging => "staging",
         };
-        run_transaction(&self.db, || {
+        run_transaction(&self.db, || -> LedgerResult<()> {
             self.db
                 .prepare_cached(
                     "INSERT INTO transcript_views(view_id, status, created_at, content_start_ordinal)
@@ -124,7 +124,7 @@ impl LedgerV4BulkWriter {
             }
             decoded.push(decode(row)?);
         }
-        run_transaction(db, || {
+        run_transaction(db, || -> LedgerResult<()> {
             let mut inserter = TailInserter::open(db, view.view_id.as_str())?;
             for (index, (row, decoded)) in rows.iter().zip(&decoded).enumerate() {
                 inserter.insert(
@@ -142,7 +142,7 @@ impl LedgerV4BulkWriter {
             seal_complete_blocks(db, view.seq, encoder, usize::MAX)?;
             Ok(())
         })
-        .map_err(target)?;
+        .map_err(|error| target(error.into()))?;
         view.next_ordinal += rows.len() as u64;
         Ok(())
     }

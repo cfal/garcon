@@ -85,4 +85,5 @@ pub(crate) fn read_provider_activity_watermark(
         )
         .optional()
     })
+    .map_err(Into::into)
 }

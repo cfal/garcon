@@ -48,6 +48,7 @@ pub fn next_ordinal(database: LedgerDatabase<'_>, view_id: &str) -> LedgerResult
         })
     })
     .map(|maximum| maximum.unwrap_or(0) + 1)
+    .map_err(Into::into)
 }
 
 pub(crate) fn non_negative_integer(value: i64, column: usize) -> rusqlite::Result<u64> {
@@ -71,25 +72,25 @@ pub fn read_stored_row(row: &Row<'_>) -> rusqlite::Result<StoredLedgerRow> {
     })
 }
 
-pub fn run_transaction<T>(
+pub fn run_transaction<T, E>(
     db: &Connection,
-    work: impl FnOnce() -> LedgerResult<T>,
-) -> LedgerResult<T> {
+    work: impl FnOnce() -> Result<T, E>,
+) -> Result<T, TransactionError<E>> {
     run_transaction_with_timings(db, work, None)
 }
 
-pub(crate) fn run_timed_transaction<T>(
+pub(crate) fn run_timed_transaction<T, E>(
     db: &Connection,
-    work: impl FnOnce() -> LedgerResult<T>,
+    work: impl FnOnce() -> Result<T, E>,
     timings: &mut LedgerWriteTimings<'_>,
-) -> LedgerResult<T> {
+) -> Result<T, TransactionError<E>> {
     run_transaction_with_timings(db, work, Some(timings))
 }
 
-pub(crate) fn with_warm_writer_io<T>(
+pub(crate) fn with_warm_writer_io<T, E>(
     entry: &crate::connection_entry::ConnectionEntry,
-    work: impl FnOnce() -> LedgerResult<T>,
-) -> LedgerResult<T> {
+    work: impl FnOnce() -> Result<T, E>,
+) -> Result<T, E> {
     #[cfg(not(feature = "test-support"))]
     let _ = entry;
     #[cfg(feature = "test-support")]
@@ -103,49 +104,82 @@ pub(crate) fn with_warm_writer_io<T>(
     work()
 }
 
-fn run_transaction_with_timings<T>(
+fn run_transaction_with_timings<T, E>(
     db: &Connection,
-    work: impl FnOnce() -> LedgerResult<T>,
+    work: impl FnOnce() -> Result<T, E>,
     mut timings: Option<&mut LedgerWriteTimings<'_>>,
-) -> LedgerResult<T> {
+) -> Result<T, TransactionError<E>> {
     let mut phase = |phase| {
         if let Some(timings) = &mut timings {
             timings.phase(phase);
         }
     };
-    let result: LedgerResult<T> = (|| {
+    let result: Result<T, TransactionStep<E>> = (|| {
         phase(WritePhase::Begin);
         #[cfg(feature = "test-support")]
         crate::storage_gate::sqlite_db_entry("beginTransaction", db);
-        db.execute_batch("BEGIN IMMEDIATE").map_err(as_error)?;
+        db.execute_batch("BEGIN IMMEDIATE")
+            .map_err(|error| TransactionStep::Begin(SqliteError::new(error)))?;
         phase(WritePhase::Statements);
-        let result = work().map_err(as_error)?;
+        let result = work().map_err(TransactionStep::Work)?;
         phase(WritePhase::Commit);
         #[cfg(all(unix, feature = "test-support"))]
         if let Some(path) = db.path() {
             garcon_base::process_test_gate::hold_at(path.as_ref(), "before-commit");
         }
-        db.execute_batch("COMMIT").map_err(as_error)?;
+        db.execute_batch("COMMIT")
+            .map_err(|error| TransactionStep::Commit(SqliteError::new(error)))?;
         #[cfg(feature = "test-support")]
         crate::storage_gate::committed(db);
         Ok(result)
     })();
-    let result: LedgerResult<T> = match result {
+    let result = match result {
         Err(cause) if !db.is_autocommit() => {
             phase(WritePhase::Rollback);
-            if let Err(failure) = db.execute_batch("ROLLBACK") {
-                Err(Box::new(TransactionFailure {
-                    cause,
-                    rollback_failure: as_error(failure),
-                }))
-            } else {
-                Err(cause)
-            }
+            Err(TransactionError {
+                cause,
+                rollback_failure: db.execute_batch("ROLLBACK").err().map(SqliteError::new),
+            })
         }
-        result => result,
+        Err(cause) => Err(TransactionError {
+            cause,
+            rollback_failure: None,
+        }),
+        Ok(result) => Ok(result),
     };
     phase(WritePhase::Complete);
     result
+}
+
+#[derive(Debug)]
+pub enum TransactionStep<E> {
+    Begin(SqliteError),
+    Work(E),
+    Commit(SqliteError),
+}
+
+#[derive(Debug)]
+pub struct TransactionError<E> {
+    pub cause: TransactionStep<E>,
+    pub rollback_failure: Option<SqliteError>,
+}
+
+impl<E: Into<Box<dyn Error>>> From<TransactionError<E>> for Box<dyn Error> {
+    fn from(error: TransactionError<E>) -> Self {
+        let cause = match error.cause {
+            TransactionStep::Begin(failure) | TransactionStep::Commit(failure) => {
+                Box::new(failure) as Box<dyn Error>
+            }
+            TransactionStep::Work(failure) => as_error(failure),
+        };
+        match error.rollback_failure {
+            Some(rollback_failure) => Box::new(TransactionFailure {
+                cause,
+                rollback_failure: Box::new(rollback_failure),
+            }),
+            None => cause,
+        }
+    }
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -168,13 +202,22 @@ pub fn get_transaction_rollback_failure<'a>(
 #[error("{0}")]
 pub struct QueryFailure(#[source] pub Box<dyn Error>);
 
-pub fn run_query<T, E: Into<Box<dyn Error>>>(
+#[derive(Debug)]
+pub struct QueryError<E>(pub E);
+
+impl<E: Into<Box<dyn Error>>> From<QueryError<E>> for Box<dyn Error> {
+    fn from(error: QueryError<E>) -> Self {
+        Box::new(QueryFailure(as_error(error.0)))
+    }
+}
+
+pub fn run_query<T, E>(
     db: &Connection,
     work: impl FnOnce(&Connection) -> Result<T, E>,
-) -> LedgerResult<T> {
+) -> Result<T, QueryError<E>> {
     #[cfg(feature = "test-support")]
     crate::storage_gate::sqlite_db_entry("query", db);
-    work(db).map_err(|error| Box::new(QueryFailure(as_error(error))) as Box<dyn Error>)
+    work(db).map_err(QueryError)
 }
 
 pub(crate) fn is_query_failure(error: &(dyn Error + 'static)) -> bool {
@@ -254,3 +297,6 @@ pub(crate) fn sqlite_error_metadata(error: &rusqlite::Error) -> ErrorMetadata<'s
         },
     }
 }
+
+#[cfg(test)]
+mod tests;

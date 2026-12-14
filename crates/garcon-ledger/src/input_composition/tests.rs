@@ -522,7 +522,7 @@ async fn measure_case(count: usize, literal: bool, stopped: bool) {
         store.read(CHAT, |entry| {
             let (mut compose, mut resend) = (Vec::new(), Vec::new());
             for sample in 0..=10 {
-                let (elapsed, (prompt, scanned)) = run_transaction(&entry.db, || {
+                let (elapsed, (prompt, scanned)) = run_transaction(&entry.db, || -> LedgerResult<_> {
                     let start = Instant::now();
                     let prompt = compose_input_prompt(entry, &view, &current, None)?;
                     Ok((start.elapsed(), prompt))
@@ -540,7 +540,7 @@ async fn measure_case(count: usize, literal: bool, stopped: bool) {
                 }
             }
             let replays = count + usize::from(stopped);
-            let original_compose = run_transaction(&entry.db, || {
+            let original_compose = run_transaction(&entry.db, || -> LedgerResult<_> {
                 let start = Instant::now();
                 let mut prompt = scan(entry.database(), &view, Some(current.ordinal - 1))?.rows;
                 prompt.push(current.clone());

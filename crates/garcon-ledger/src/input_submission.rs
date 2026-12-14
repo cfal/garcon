@@ -60,6 +60,7 @@ pub fn read_submission(
         }
         Ok(stored.as_ref().map(decode_stored_ledger_row).transpose()?)
     })
+    .map_err(Into::into)
 }
 
 pub fn matching_input_submission(

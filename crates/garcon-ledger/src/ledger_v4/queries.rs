@@ -133,4 +133,5 @@ fn optional_ordinal(
             .query_row(args, |row| non_negative_integer(row.get(0)?, 0))
             .optional()
     })
+    .map_err(Into::into)
 }

@@ -63,7 +63,7 @@ impl TranscriptLedgerStore {
                             db.busy_timeout(OFF_LOOP_BUSY_TIMEOUT)?;
                             read_head(&entry)
                         })
-                        .map_err(OpenFailure::capture)
+                        .map_err(|error| OpenFailure::capture(error.into()))
                     }) {
                         Ok(result) => result,
                         Err(report) => {

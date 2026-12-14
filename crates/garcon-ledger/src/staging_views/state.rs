@@ -108,7 +108,7 @@ impl StagingViews {
         created_at: &str,
     ) -> LedgerResult<()> {
         store.write(chat_id, |entry| {
-            run_transaction(&entry.db, || {
+            run_transaction(&entry.db, || -> LedgerResult<()> {
                 entry
                     .db
                     .prepare_cached(

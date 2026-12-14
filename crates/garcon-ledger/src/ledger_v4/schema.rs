@@ -30,6 +30,7 @@ pub fn create_schema(db: &Connection) -> LedgerResult<()> {
         db.execute_batch("PRAGMA user_version = 4")
             .map_err(as_error)
     })
+    .map_err(Into::into)
 }
 
 pub fn check_schema(db: &Connection) -> LedgerResult<()> {

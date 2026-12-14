@@ -125,6 +125,7 @@ pub(crate) fn validated_next_ordinal(db: &Connection, view_id: &str) -> LedgerRe
             None => Ok(1),
         }
     })
+    .map_err(Into::into)
 }
 
 pub(crate) fn maintenance_snapshot(

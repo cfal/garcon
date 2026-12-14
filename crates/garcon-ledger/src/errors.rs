@@ -388,8 +388,10 @@ mod tests {
         )
         .unwrap();
         let query_failure = || {
-            let error =
-                run_query(&db, |db| db.execute("INSERT INTO witness VALUES (1)", [])).unwrap_err();
+            let error: Box<dyn Error> =
+                run_query(&db, |db| db.execute("INSERT INTO witness VALUES (1)", []))
+                    .unwrap_err()
+                    .into();
             assert!(
                 error
                     .source()

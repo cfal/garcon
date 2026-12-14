@@ -699,10 +699,12 @@ fn a_failed_append_leaves_no_row_block_or_lookup_behind() {
         input(Some("taken"), None),
     ];
     let encoded = encode_drafts(&rows).unwrap();
-    let error = run_transaction(&db, || {
-        insert_encoded_rows(v4(&db, &decoder), &view_id(), &encoded, 3)
-    })
-    .unwrap_err();
+    let error = Box::<dyn std::error::Error>::from(
+        run_transaction(&db, || {
+            insert_encoded_rows(v4(&db, &decoder), &view_id(), &encoded, 3)
+        })
+        .unwrap_err(),
+    );
     assert!(error.to_string().contains("UNIQUE"), "{error}");
     assert_eq!((counts(&db), watermark(&db)), before);
 }
@@ -887,7 +889,7 @@ fn measure_corpus_size_and_full_page_decode() {
                         ],
                     )?;
                 }
-                Ok(())
+                Ok::<_, rusqlite::Error>(())
             })
             .unwrap();
         }

@@ -171,6 +171,7 @@ pub(crate) fn compose_input_prompt(
         prompt.push(current.clone());
         Ok((prompt, scanned))
     })
+    .map_err(Into::into)
 }
 
 fn candidates(

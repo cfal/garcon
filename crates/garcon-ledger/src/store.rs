@@ -739,12 +739,13 @@ fn append_notice(
 ) -> LedgerResult<LedgerRow> {
     let ordinal = entry.next_ordinal;
     let mut rows = materialize_rows(view_id, encoded, ordinal)?;
-    let append = || {
+    let append = || -> LedgerResult<()> {
         with_warm_writer_io(entry, || {
             run_transaction(&entry.db, || {
                 insert_encoded_rows(entry.database(), view_id, encoded, ordinal)
             })
         })
+        .map_err(Into::into)
     };
     #[cfg(feature = "test-support")]
     crate::storage_gate::around_append(&rows[0], append)?;

@@ -86,7 +86,7 @@ impl Batch {
             return Err(LedgerError::Schema("Transcript staging view was discarded".into()).into());
         }
         let mut encoder = BlockEncoder::new()?;
-        run_transaction(db, || {
+        run_transaction(db, || -> LedgerResult<()> {
             insert_rows(
                 database,
                 view,
@@ -124,7 +124,7 @@ pub(crate) fn delete_staging_batch(
     if view_record(db, view, "staging")?.is_none() {
         return Ok((true, None));
     }
-    run_transaction(db, || {
+    run_transaction(db, || -> LedgerResult<_> {
         if !delete_view_storage_batch(db, require_view_seq(db, view.as_str())?)? {
             return Ok((false, Some(0)));
         }
@@ -132,4 +132,5 @@ pub(crate) fn delete_staging_batch(
             .execute([view.as_str()])?;
         Ok((true, Some(0)))
     })
+    .map_err(Into::into)
 }

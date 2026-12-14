@@ -46,8 +46,9 @@ fn failed_transaction_rolls_back_and_remains_a_write_fence() {
                     "INSERT INTO transcript_views(view_id, status, created_at, content_start_ordinal)
                      VALUES ('two', 'current', 'synthetic-time', 1)",
                 )?;
-                Ok(())
+                Ok::<_, rusqlite::Error>(())
             })
+            .map_err(Into::into)
         },
         rehydrate_connection,
     );
@@ -116,6 +117,7 @@ fn a_failed_query_fences_only_the_originating_chat() {
                         row.get::<_, String>(0)
                     })
                 })
+                .map_err(Into::into)
             },
         )
         .unwrap_err();
@@ -190,6 +192,7 @@ fn query_failure_during_a_write_fences_reads_even_in_autocommit() {
         run_query(&entry.db, |db| {
             db.query_row("SELECT nonexistent FROM transcript_views", [], |_| Ok(()))
         })
+        .map_err(Into::into)
     });
 }
 
@@ -200,7 +203,8 @@ fn query_failure_during_rollback_fences_reads_after_the_connection_exits_its_tra
         let rollback_failure = run_query(&entry.db, |db| {
             db.query_row("SELECT nonexistent FROM transcript_views", [], |_| Ok(()))
         })
-        .unwrap_err();
+        .unwrap_err()
+        .into();
         Err(TransactionFailure {
             cause: as_error(cause),
             rollback_failure,
@@ -308,13 +312,14 @@ fn failed_rollback_preserves_the_sqlite_cause_and_fences_reads() {
             "test",
             || Ok(&mut entry),
             |entry| {
-                run_transaction(&entry.db, || {
+                run_transaction(&entry.db, || -> LedgerResult<()> {
                     Err(rusqlite::Error::SqliteFailure(
                         ffi::Error::new(ffi::SQLITE_CORRUPT),
                         Some("database disk image is malformed".into()),
                     )
                     .into())
                 })
+                .map_err(Into::into)
             },
             rehydrate_connection,
         )
@@ -339,8 +344,10 @@ fn a_busy_begin_does_not_roll_back_another_connections_transaction() {
     let two = Connection::open(path).unwrap();
     two.busy_timeout(std::time::Duration::ZERO).unwrap();
     one.execute_batch("BEGIN IMMEDIATE").unwrap();
-    let result: LedgerResult<()> =
-        run_transaction(&two, || panic!("busy write reached statements"));
+    let result: LedgerResult<()> = run_transaction(&two, || -> LedgerResult<()> {
+        panic!("busy write reached statements")
+    })
+    .map_err(Into::into);
     let error = result.unwrap_err();
     assert!(get_transaction_rollback_failure(error.as_ref()).is_none());
     assert_eq!(error.to_string(), "database is locked");
