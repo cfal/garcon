@@ -711,6 +711,29 @@ async fn a_writable_probe_finds_the_chat_gone_only_for_an_unknown_or_retired_adm
     .await;
 }
 
+#[test]
+fn a_key_capture_finds_the_chat_gone_only_for_an_unknown_or_retired_admission() {
+    let gone = [
+        LedgerKeyError::Admission(Admission::UnknownChat),
+        LedgerKeyError::Admission(Admission::Retired),
+    ];
+    let not_gone = [
+        LedgerKeyError::Admission(Admission::AlreadyRegistered),
+        LedgerKeyError::Admission(Admission::Sealed),
+        LedgerKeyError::Admission(Admission::Unprobed),
+        LedgerKeyError::Admission(Admission::NotInstalled),
+        LedgerKeyError::Admission(Admission::CheckoutBusy),
+        LedgerKeyError::InvalidDirectoryName(LedgerCodecError::Type("synthetic".into())),
+    ];
+    let misclassified: Vec<String> = gone
+        .iter()
+        .filter(|refusal| !refusal.chat_is_gone())
+        .chain(not_gone.iter().filter(|refusal| refusal.chat_is_gone()))
+        .map(|refusal| format!("{refusal:?}"))
+        .collect();
+    assert_eq!(misclassified, Vec::<String>::new());
+}
+
 #[tokio::test]
 async fn a_read_fence_outranks_an_open_fence_when_probing() {
     managed(async |_, store| {

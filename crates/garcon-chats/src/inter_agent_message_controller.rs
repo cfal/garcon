@@ -28,7 +28,7 @@ use tokio_util::{sync::CancellationToken, task::TaskTracker};
 
 use crate::agent_command_replies::{
     AgentCommandNotice, AgentCommandNotices, ServerControlInput, ServerControlReceipt,
-    original_chat, pin_captured_chat, retired,
+    original_chat, pin_captured_chat,
 };
 
 pub struct InterAgentMessageRequest {
@@ -136,6 +136,7 @@ impl InterAgentMessageController {
         let source_key = match self.options.notices.capture_chat_key(&input.source_chat_id) {
             Ok(key) => key,
             Err(error) => {
+                let error: Box<dyn Error> = error.into();
                 self.report(error.as_ref(), &input, None, "source-admission");
                 return;
             }
@@ -267,10 +268,10 @@ impl InterAgentMessageController {
         }
         let target_key = match self.options.notices.capture_chat_key(target.as_str()) {
             Ok(key) => key,
-            Err(error) if retired(error.as_ref()) => {
+            Err(error) if error.chat_is_gone() => {
                 return Ok(self.failed(input, target, Failure::TargetNotFound));
             }
-            Err(error) => return Err(error),
+            Err(error) => return Err(error.into()),
         };
         let target_key = target_key.as_ref();
         self.deliveries
