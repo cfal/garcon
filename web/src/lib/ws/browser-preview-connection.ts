@@ -188,6 +188,7 @@ export class BrowserPreviewConnection {
 			if (code === 4001 || code === 4002) {
 				this.#blocked.add(parent);
 				this.stop();
+				if (this.#active) parent.probeHeartbeat();
 			} else lost();
 		};
 	}

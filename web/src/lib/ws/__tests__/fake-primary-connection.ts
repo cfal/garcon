@@ -34,6 +34,7 @@ class FakeBrowserPreviewSocket {
 
 export class FakePrimaryConnection implements PrimaryWsConnectionPort {
 	browserPreviewParent: BrowserPreviewParent | null = null;
+	readonly probes: BrowserPreviewParent[] = [];
 	readonly children: FakeBrowserPreviewSocket[] = [];
 	attachBrowserPreview() {
 		const request = this.sent
@@ -68,6 +69,7 @@ export class FakePrimaryConnection implements PrimaryWsConnectionPort {
 	setConnected(connected: boolean): void {
 		const parent: BrowserPreviewParent = {
 			isCurrent: () => this.browserPreviewParent === parent,
+			probeHeartbeat: () => this.probes.push(parent),
 			open: () => {
 				const socket = new FakeBrowserPreviewSocket();
 				this.children.push(socket);

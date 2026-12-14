@@ -270,7 +270,10 @@ describe('BrowserTransport', () => {
 			const socket = connection.attachBrowserPreview();
 			expect(socket.binaryType).toBe('arraybuffer');
 			expect(transport.previewStatus).toBe('live');
+			const parent = connection.browserPreviewParent;
+			const lateClose = socket.onclose!;
 			socket.close(code);
+			expect(connection.probes).toEqual([parent]);
 			transport.unwatch(target.executorId, target.tabId);
 			transport.watch(target);
 			vi.advanceTimersByTime(60000);
@@ -280,8 +283,12 @@ describe('BrowserTransport', () => {
 			expect(transport.connected).toBe(true);
 			connection.setConnected(false);
 			connection.setConnected(true);
-			connection.attachBrowserPreview();
+			const replacement = connection.attachBrowserPreview();
+			lateClose({ code });
 			expect(transport.previewStatus).toBe('live');
+			transport.unwatch(target.executorId, target.tabId);
+			replacement.close(code);
+			expect(connection.probes).toEqual([parent]);
 			transport.destroy();
 		},
 	);

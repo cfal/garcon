@@ -98,6 +98,7 @@ export interface PrimaryWsConnectionPort {
 
 export interface BrowserPreviewParent {
 	isCurrent(): boolean;
+	probeHeartbeat(): void;
 	open(ticket: string): WebSocket;
 }
 
@@ -276,11 +277,15 @@ export class WsConnection {
 				this.#connectStartedAt = null;
 				this.#hasEverConnected = true;
 				this.#ws = websocket;
+				const isCurrent = () =>
+					this.#ws === websocket &&
+					websocket.readyState === WebSocket.OPEN &&
+					isBrowserDataCurrent();
 				this.#browserPreviewParent = {
-					isCurrent: () =>
-						this.#ws === websocket &&
-						websocket.readyState === WebSocket.OPEN &&
-						isBrowserDataCurrent(),
+					isCurrent,
+					probeHeartbeat: () => {
+						if (isCurrent()) void this.#sendHeartbeat();
+					},
 					open: (ticket) =>
 						new WebSocket(`${wsUrl.split('?')[0]}/browser-preview`, [
 							...webSocketProtocolsForAuth(token),
