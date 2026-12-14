@@ -22,16 +22,16 @@ use tokio_util::sync::CancellationToken;
 
 use crate::ChildEnvironment;
 
-use super::operation_context::{
+use super::super::operation_context::{
     check_git_cancelled, git_mutation_dispatched, git_output_truncated, is_git_cancellation,
     with_git_operation, with_git_operation_with_environment,
 };
-use super::run::{
+use super::super::run::{
     GitOutputLimitError, assert_git_repository, git_command_env, read_git_blob_prefix,
     read_only_git_options, resolve_path_within_project, run_git, run_git_traced,
     run_git_with_stdin, strip_diff_headers,
 };
-use super::types::{GitCommandOptions, GitProcessError};
+use super::super::types::{GitCommandOptions, GitProcessError};
 
 #[test]
 fn strips_diff_headers_with_astral_text_on_both_sides_of_the_hunk() {
@@ -126,7 +126,7 @@ async fn with_controlled_time<F: Future>(test: F) -> F::Output {
 }
 
 #[derive(Clone, Copy, PartialEq)]
-pub(super) enum RunnerEvent {
+pub(in crate::git) enum RunnerEvent {
     Retry,
     DeadlineDuringReap,
 }
@@ -137,13 +137,13 @@ thread_local! {
     };
 }
 
-pub(super) fn next_event(event: RunnerEvent) -> oneshot::Receiver<()> {
+pub(in crate::git) fn next_event(event: RunnerEvent) -> oneshot::Receiver<()> {
     let (sender, receiver) = oneshot::channel();
     assert!(EXPECTED_EVENT.replace(Some((event, sender))).is_none());
     receiver
 }
 
-pub(super) fn notify(event: RunnerEvent) {
+pub(in crate::git) fn notify(event: RunnerEvent) {
     let expected = EXPECTED_EVENT.with_borrow(|next| next.as_ref().map(|(event, _)| *event));
     if expected == Some(event)
         && let Some((_, sender)) = EXPECTED_EVENT.take()
@@ -565,7 +565,7 @@ async fn cancelled_native_dispatch_is_uncertain_while_cancelled_lock_acquisition
     locally(async {
         use garcon_base::keyed_lock::KeyedLock;
 
-        use super::service_errors::git_service_error;
+        use super::super::service_errors::git_service_error;
 
         let git = FakeGit::new("exit 0");
         let lock = KeyedLock::new();

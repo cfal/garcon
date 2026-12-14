@@ -377,7 +377,7 @@ async fn output_attempt(
                     () = sleep_until(deadline), if !timed_out => {
                         timed_out = true;
                         #[cfg(all(test, unix))]
-                        super::run_tests::notify(super::run_tests::RunnerEvent::DeadlineDuringReap);
+                        super::tests::run::notify(super::tests::run::RunnerEvent::DeadlineDuringReap);
                         capture.await
                     }
                 }
@@ -486,7 +486,7 @@ fn run_git_process(
                 && attempt < GIT_LOCK_MAX_RETRIES
             {
                 #[cfg(all(test, unix))]
-                super::run_tests::notify(super::run_tests::RunnerEvent::Retry);
+                super::tests::run::notify(super::tests::run::RunnerEvent::Retry);
                 sleep(GIT_LOCK_RETRY_DELAY.min(deadline.saturating_duration_since(Instant::now())))
                     .await;
                 let aborted = timed_out || signals_aborted(&options);

@@ -28,8 +28,8 @@ use crate::{
     git::{
         git_fixture::GitFixture,
         review_document_registry::{GitReviewDocumentRegistry, GitReviewDocumentRegistryOptions},
-        run_tests::{RunnerEvent, next_event},
         runtime::{GitRuntime, GitRuntimeOptions},
+        tests::run::{RunnerEvent, next_event},
     },
 };
 

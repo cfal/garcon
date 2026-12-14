@@ -40,11 +40,7 @@ pub mod worktree_porcelain;
 pub mod worktree_record;
 pub mod worktrees;
 
-#[cfg(test)]
-mod comparison_tests;
 #[cfg(any(test, feature = "test-support"))]
 pub mod git_fixture;
-#[cfg(all(test, unix))]
-mod run_tests;
 #[cfg(test)]
 mod tests;
