@@ -103,6 +103,7 @@ impl ErrorCode {
     pub const AGENT_STOP_NOT_DELEGATED: ErrorCode = ErrorCode("AGENT_STOP_NOT_DELEGATED");
     pub const CHAT_NOT_IDLE: ErrorCode = ErrorCode("CHAT_NOT_IDLE");
     pub const ORDER_CROSS_GROUP: ErrorCode = ErrorCode("ORDER_CROSS_GROUP");
+    pub const ORDER_INVALID_INPUT: ErrorCode = ErrorCode("ORDER_INVALID_INPUT");
     pub const PROJECT_PATH_UPDATE_UNSUPPORTED: ErrorCode =
         ErrorCode("PROJECT_PATH_UPDATE_UNSUPPORTED");
     pub const PROJECT_PATH_DESTINATION_REJECTED: ErrorCode =
@@ -366,6 +367,7 @@ pub const ERROR_CODES: &[ErrorCode] = &[
     ErrorCode::AGENT_STOP_NOT_DELEGATED,
     ErrorCode::CHAT_NOT_IDLE,
     ErrorCode::ORDER_CROSS_GROUP,
+    ErrorCode::ORDER_INVALID_INPUT,
     ErrorCode::PROJECT_PATH_UPDATE_UNSUPPORTED,
     ErrorCode::PROJECT_PATH_DESTINATION_REJECTED,
     ErrorCode::PROJECT_PATH_UPDATE_OUTCOME_UNKNOWN,
