@@ -7,6 +7,7 @@ use garcon_execution::{
 use garcon_interface::domain_error::DomainError;
 
 use super::*;
+use crate::COMMAND_CHAT;
 
 async fn finish(ledger: &CommandLedger, record: &CommandLedgerRecord) {
     ledger
@@ -23,6 +24,22 @@ async fn publish(ledger: &CommandLedger, turn: &str) -> CommandLedgerRecord {
         .unwrap()
 }
 
+fn scheduled_input(request: &str, turn: &str) -> LedgerAcceptInput {
+    LedgerAcceptInput {
+        chat_id: COMMAND_CHAT.into(),
+        ..input("agent-run", request, Some(turn))
+    }
+}
+
+async fn accept_for_scheduling(ledger: &CommandLedger, turn: &str) -> CommandLedgerRecord {
+    let LedgerAcceptResult::Accepted { record } =
+        ledger.accept(&scheduled_input(turn, turn)).await.unwrap()
+    else {
+        panic!("expected a fresh receipt");
+    };
+    record
+}
+
 async fn pre_schedule_failure(
     ledger: &Rc<CommandLedger>,
     record: &CommandLedgerRecord,
@@ -33,7 +50,7 @@ async fn pre_schedule_failure(
         .mark_pre_schedule_failure(
             &AcceptedExecutionCommand {
                 key: record.key.clone(),
-                chat_id: record.chat_id.clone(),
+                chat_id: garcon_contract::chat_id::ChatId::parse_str(&record.chat_id).unwrap(),
                 client_request_id: record.client_request_id.clone(),
                 turn_id: record.turn_id.clone(),
                 entry_id: None,
@@ -77,7 +94,7 @@ async fn accepts_deduplicates_and_rejects_conflicting_request_identities() {
 #[tokio::test]
 async fn reopens_failures_that_happened_before_scheduling() {
     let ledger = Rc::new(ledger(Default::default()));
-    let record = accept(&ledger, "turn").await;
+    let record = accept_for_scheduling(&ledger, "turn").await;
     pre_schedule_failure(
         &ledger,
         &record,
@@ -85,7 +102,7 @@ async fn reopens_failures_that_happened_before_scheduling() {
         true,
     )
     .await;
-    let retry = accept(&ledger, "turn").await;
+    let retry = accept_for_scheduling(&ledger, "turn").await;
     assert_eq!(retry.status, CommandLedgerStatus::Accepted);
     assert!(retry.error().is_none());
     assert!(retry.error_code().is_none());
@@ -229,7 +246,7 @@ async fn bounds_private_pre_schedule_failures_and_releases_their_request_payload
     }));
     let error = std::io::Error::other("busy");
     for turn in ["first", "second", "third"] {
-        let record = accept(&ledger, turn).await;
+        let record = accept_for_scheduling(&ledger, turn).await;
         let failed = pre_schedule_failure(&ledger, &record, &error, true).await;
         assert_eq!(failed.status, CommandLedgerStatus::Failed);
         assert_eq!(
@@ -238,10 +255,25 @@ async fn bounds_private_pre_schedule_failures_and_releases_their_request_payload
         );
         assert_eq!(failed.payload.as_value(), &json!({}));
     }
-    assert!(ledger.get_turn_record("chat", "first").await.is_none());
-    assert!(ledger.get_turn_record("chat", "second").await.is_none());
-    assert!(ledger.get_turn_record("chat", "third").await.is_some());
-    let retry = input("agent-run", "third", Some("retry"));
+    assert!(
+        ledger
+            .get_turn_record(COMMAND_CHAT, "first")
+            .await
+            .is_none()
+    );
+    assert!(
+        ledger
+            .get_turn_record(COMMAND_CHAT, "second")
+            .await
+            .is_none()
+    );
+    assert!(
+        ledger
+            .get_turn_record(COMMAND_CHAT, "third")
+            .await
+            .is_some()
+    );
+    let retry = scheduled_input("third", "retry");
     let mut changed = retry.clone();
     changed.payload = Opaque::from_value(json!({"text":"Changed prompt."}));
     assert!(matches!(
@@ -263,7 +295,7 @@ async fn retains_a_non_retryable_domain_code_for_deterministic_replay() {
         422,
         false,
     );
-    let record = accept(&ledger, "turn").await;
+    let record = accept_for_scheduling(&ledger, "turn").await;
     let failed = pre_schedule_failure(&ledger, &record, &error, false).await;
     assert_eq!(failed.status, CommandLedgerStatus::Failed);
     assert_eq!(
@@ -591,17 +623,14 @@ async fn expires_the_oldest_public_result_under_aggregate_pressure() {
 #[tokio::test]
 async fn moves_the_turn_index_when_a_pre_schedule_retry_receives_a_new_turn() {
     let ledger = Rc::new(ledger(Default::default()));
-    let old = accept(&ledger, "old").await;
+    let old = accept_for_scheduling(&ledger, "old").await;
     pre_schedule_failure(&ledger, &old, &std::io::Error::other("busy"), true).await;
     assert!(matches!(
-        ledger
-            .accept(&input("agent-run", "old", Some("new")))
-            .await
-            .unwrap(),
+        ledger.accept(&scheduled_input("old", "new")).await.unwrap(),
         LedgerAcceptResult::Accepted { .. }
     ));
-    assert!(ledger.get_turn_record("chat", "old").await.is_none());
-    assert!(ledger.get_turn_record("chat", "new").await.is_some());
+    assert!(ledger.get_turn_record(COMMAND_CHAT, "old").await.is_none());
+    assert!(ledger.get_turn_record(COMMAND_CHAT, "new").await.is_some());
 }
 
 #[tokio::test]
