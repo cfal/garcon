@@ -1,7 +1,6 @@
 use std::rc::Rc;
 
 use async_trait::async_trait;
-use garcon_base::http_body::fetch_header_value;
 use garcon_contract::{
     agent_auth::LOGIN_INSTANCE_QUERY,
     agents::{AgentCatalog, AgentCatalogEntry},
@@ -26,11 +25,10 @@ use garcon_interface::{
 };
 use garcon_js::{Clock, trim};
 use http::{
-    HeaderMap, HeaderValue, Method, Response, StatusCode,
-    header::{CACHE_CONTROL, ETAG, IF_NONE_MATCH},
+    HeaderValue, Method, Response, StatusCode,
+    header::{CACHE_CONTROL, ETAG},
 };
 use serde::Serialize;
-use url::Url;
 
 use super::{
     agents::{AgentCatalogRoutes, on_login_instance},
@@ -41,6 +39,7 @@ use crate::{
     http_route_types::{Route, RouteResponse, RouteResult},
     json_route::json_response,
     route_error::RouteError,
+    route_request::RouteRequest,
 };
 
 #[async_trait(?Send)]
@@ -127,7 +126,7 @@ fn model_routes(
     instance: impl Fn(&str) -> Result<String, DomainError> + 'static,
 ) -> RouteMap<Route> {
     let instance = Rc::new(instance);
-    let route = Route::new(Default::default(), move |request, url, _| {
+    let route = Route::shared(Default::default(), move |request, _| {
         let services = services.clone();
         let cache = cache.clone();
         let clock = clock.clone();
@@ -137,8 +136,7 @@ fn model_routes(
                 &services,
                 &cache,
                 clock.as_ref(),
-                request.headers(),
-                &url,
+                &request,
                 instance.as_ref(),
             )
             .await
@@ -159,22 +157,28 @@ async fn get_models(
     services: &Rc<impl SelectedAgentModels + 'static>,
     cache: &Rc<ModelCatalogResponseCache>,
     clock: &dyn Clock,
-    headers: &HeaderMap,
-    url: &Url,
+    request: &RouteRequest,
     instance: impl Fn(&str) -> Result<String, DomainError>,
 ) -> RouteResult {
-    let executor = requested_executor(url)?.unwrap_or_else(|| LOCAL_EXECUTOR_ID.into());
+    let if_none_match = request.if_none_match();
+    let executor = requested_executor(request)?.unwrap_or_else(|| LOCAL_EXECUTOR_ID.into());
     let instance_id = instance(&executor)?;
-    let login = query_value(url, LOGIN_INSTANCE_QUERY);
+    let login = query_value(request, LOGIN_INSTANCE_QUERY);
     let mut response = on_login_instance(|| instance(&executor), login.as_deref(), async {
-        if let Some(agent) = query_value(url, "agent").filter(|agent| !agent.is_empty()) {
+        if let Some(agent) = query_value(request, "agent").filter(|agent| !agent.is_empty()) {
             return agent_models(services.as_ref(), &agent, &executor).await;
         }
         if login.is_none() {
-            return get_full_catalog(services.clone(), cache, &executor, &instance_id, headers)
-                .await;
+            return get_full_catalog(
+                services.clone(),
+                cache,
+                &executor,
+                &instance_id,
+                if_none_match.as_deref(),
+            )
+            .await;
         }
-        let confirming: Vec<_> = url
+        let confirming: Vec<_> = request
             .query_pairs()
             .filter_map(|(key, value)| (key == LOGIN_AGENT_QUERY).then_some(value.into_owned()))
             .collect();
@@ -200,7 +204,7 @@ async fn get_models(
                     }
                     error
                 })?;
-        catalog_response(headers, &snapshot)
+        catalog_response(if_none_match.as_deref(), &snapshot)
     })
     .await?;
     if instance_id != instance(&executor)? {
@@ -226,12 +230,12 @@ async fn get_full_catalog(
     cache: &Rc<ModelCatalogResponseCache>,
     executor: &str,
     instance_id: &str,
-    headers: &HeaderMap,
+    if_none_match: Option<&str>,
 ) -> RouteResult {
     let snapshot = cache
         .get_snapshot(catalog, Some(executor), Some(instance_id))
         .await?;
-    catalog_response(headers, &snapshot)
+    catalog_response(if_none_match, &snapshot)
 }
 
 async fn agent_models(
@@ -340,8 +344,8 @@ fn discovery_unavailable(
     )?)
 }
 
-fn catalog_response(headers: &HeaderMap, snapshot: &ModelCatalogSnapshot) -> RouteResult {
-    let matched = fetch_header_value(headers, &IF_NONE_MATCH).is_some_and(|header| {
+fn catalog_response(if_none_match: Option<&str>, snapshot: &ModelCatalogSnapshot) -> RouteResult {
+    let matched = if_none_match.is_some_and(|header| {
         header
             .split(',')
             .map(trim)
@@ -424,12 +428,7 @@ mod tests {
             },
             created_at: 0,
         };
-        let mut headers = HeaderMap::new();
-        headers.insert(
-            IF_NONE_MATCH,
-            HeaderValue::from_static(r#""other", W/"test""#),
-        );
-        let response = catalog_response(&headers, &snapshot).unwrap();
+        let response = catalog_response(Some(r#""other", W/"test""#), &snapshot).unwrap();
         assert_eq!(response.status(), 304);
         assert_eq!(response.headers()[CACHE_CONTROL], "private, no-cache");
         assert_eq!(response.headers()[ETAG], snapshot.etag);
@@ -474,15 +473,9 @@ mod tests {
         cache: &Rc<ModelCatalogResponseCache>,
         reads: Rc<ModelReads>,
     ) -> RouteResponse {
-        get_full_catalog(
-            reads,
-            cache,
-            LOCAL_EXECUTOR_ID,
-            "synthetic-instance",
-            &HeaderMap::new(),
-        )
-        .await
-        .unwrap()
+        get_full_catalog(reads, cache, LOCAL_EXECUTOR_ID, "synthetic-instance", None)
+            .await
+            .unwrap()
     }
 
     #[tokio::test]
