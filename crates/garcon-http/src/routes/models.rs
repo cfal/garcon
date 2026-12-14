@@ -37,7 +37,8 @@ use super::{
 use crate::{
     compose_routes::RouteMap,
     http_route_types::{Route, RouteResponse, RouteResult},
-    json_route::{json_response, unknown_error_response},
+    json_route::json_response,
+    route_error::RouteError,
 };
 
 #[async_trait(?Send)]
@@ -141,12 +142,11 @@ fn model_routes(
             .await
             {
                 Ok(response) => Ok(response),
-                Err(error) => {
-                    let error = error
-                        .downcast_ref::<CatalogSnapshotError>()
-                        .map_or(error.as_ref(), CatalogSnapshotError::as_error);
-                    unknown_error_response(error)
+                Err(error) => match error.downcast::<CatalogSnapshotError>() {
+                    Ok(snapshot) => RouteError::reported_shared(snapshot.into_shared()),
+                    Err(error) => RouteError::reported(error),
                 }
+                .into_response(),
             }
         }
     });

@@ -344,7 +344,7 @@ impl Fixture {
         }
     }
 
-    async fn get(&self, query: &str) -> Reply {
+    async fn exchange(&self, query: &str) -> Response<RouteBody> {
         let url = Url::parse(&format!(
             "http://localhost{PATH}?executorId={WORKER}{query}"
         ))
@@ -355,14 +355,18 @@ impl Fixture {
                 Default::default(),
             ))
             .unwrap();
-        let response = invoke_raw_route(
+        invoke_raw_route(
             &self.routes[PATH][&Method::GET],
             request,
             url,
             HttpRouteContext::new(None, ([127, 0, 0, 1], 0).into()),
         )
         .await
-        .unwrap();
+        .unwrap()
+    }
+
+    async fn get(&self, query: &str) -> Reply {
+        let response = self.exchange(query).await;
         let RouteBody::Buffered(Some(body)) = response.body() else {
             panic!("expected JSON");
         };
@@ -557,6 +561,85 @@ async fn does_not_validate_or_cache_a_partial_catalog_after_code() {
             }
         })
         .await;
+}
+
+struct CatalogFailure {
+    read: Read,
+    status: StatusCode,
+    reply: &'static str,
+}
+
+fn catalog_failures() -> [CatalogFailure; 4] {
+    use AgentIntegrationErrorCode as Code;
+    [
+        CatalogFailure {
+            read: Read::Delivery(AgentDeliveryOutcome::NotDispatched, Code::UNAVAILABLE),
+            status: StatusCode::SERVICE_UNAVAILABLE,
+            reply: r#"{"success":false,"error":"Synthetic delivery failure","errorCode":"UNAVAILABLE","retryable":false}"#,
+        },
+        CatalogFailure {
+            read: Read::Delivery(AgentDeliveryOutcome::Unknown, Code::OUTCOME_UNKNOWN),
+            status: StatusCode::SERVICE_UNAVAILABLE,
+            reply: r#"{"success":false,"error":"Synthetic delivery failure","errorCode":"OUTCOME_UNKNOWN","retryable":false}"#,
+        },
+        CatalogFailure {
+            read: Read::Delivery(AgentDeliveryOutcome::NotDispatched, Code::EXECUTOR_BUSY),
+            status: StatusCode::TOO_MANY_REQUESTS,
+            reply: r#"{"success":false,"error":"Synthetic delivery failure","errorCode":"EXECUTOR_BUSY","retryable":true}"#,
+        },
+        CatalogFailure {
+            read: Read::DomainOffline,
+            status: StatusCode::SERVICE_UNAVAILABLE,
+            reply: r#"{"success":false,"error":"Synthetic executor offline","errorCode":"EXECUTOR_UNAVAILABLE","retryable":false}"#,
+        },
+    ]
+}
+
+async fn catalog_failure(read: Read) -> Response<RouteBody> {
+    let fixture = Fixture::new();
+    fixture.selected.queue([read]);
+    fixture.exchange("").await
+}
+
+#[tokio::test]
+async fn catalog_failures_keep_their_reply_bytes_status_and_headers() {
+    LocalSet::new()
+        .run_until(async {
+            for failure in catalog_failures() {
+                let response = catalog_failure(failure.read).await;
+                let RouteBody::Buffered(Some(body)) = response.body() else {
+                    panic!("expected JSON");
+                };
+                let body = std::str::from_utf8(body).unwrap();
+                assert_eq!(response.status(), failure.status, "{body}");
+                assert_eq!(response.headers().len(), 1, "{:?}", response.headers());
+                assert_eq!(
+                    response.headers()[http::header::CONTENT_TYPE],
+                    "application/json;charset=utf-8"
+                );
+                assert_eq!(body, failure.reply);
+            }
+        })
+        .await;
+}
+
+#[test]
+fn catalog_failures_are_never_reported_as_unhandled() {
+    if let Some(stderr) = crate::listener::panic_child::stderr_of(
+        "routes::models::tests::aggregate::catalog_failures_are_never_reported_as_unhandled",
+    ) {
+        assert_eq!(
+            stderr.matches("Unhandled route error").count(),
+            0,
+            "{stderr}"
+        );
+        return;
+    }
+    crate::listener::panic_child::run_local(async {
+        for failure in catalog_failures() {
+            catalog_failure(failure.read).await;
+        }
+    });
 }
 
 #[tokio::test]

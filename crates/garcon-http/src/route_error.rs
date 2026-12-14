@@ -1,4 +1,4 @@
-use std::{borrow::Cow, error::Error};
+use std::{borrow::Cow, error::Error, rc::Rc};
 
 use garcon_base::{
     domain_error::DomainError,
@@ -21,6 +21,7 @@ use crate::{
 pub(crate) enum RouteError {
     Envelope(Envelope),
     Reported(Box<dyn Error>, Option<StatusCode>),
+    ReportedShared(Rc<Box<dyn Error>>),
     Propagated(Box<dyn Error>),
 }
 
@@ -93,10 +94,15 @@ impl RouteError {
         Self::Reported(error, Some(status))
     }
 
+    pub(crate) fn reported_shared(error: Rc<Box<dyn Error>>) -> Self {
+        Self::ReportedShared(error)
+    }
+
     pub(crate) fn into_response(self) -> RouteResult {
         match self {
             Self::Envelope(envelope) => envelope.into_response(),
             Self::Reported(error, status) => reported_response(error, status),
+            Self::ReportedShared(error) => unknown_error_response(error.as_ref().as_ref()),
             Self::Propagated(error) => propagated_response(error),
         }
     }
