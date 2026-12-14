@@ -8,6 +8,7 @@ use garcon_base::{
 };
 use garcon_contract::{
     chat_command_contracts::{CommandErrorCode, SteerDeliveryOutcome},
+    chat_id::ChatId,
     error_codes::ErrorCode,
     queue_state::AutomaticQueuePauseKind,
     user_message_presentation::UserMessagePresentation,
@@ -69,7 +70,7 @@ pub trait AcceptedInputCoordinator {
     fn request_drain(&self, chat_id: &str, context: &str) -> ExecutionOperationResult<()>;
     fn reserve_direct(
         &self,
-        chat_id: &str,
+        chat_id: &ChatId,
         turn: &TurnIdentity,
     ) -> ExecutionOperationResult<DirectTurnReservation>;
     fn checkpoint(&self, reservation: &DirectTurnReservation) -> ExecutionOperationResult<()>;

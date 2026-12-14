@@ -100,7 +100,7 @@ const VIEW: &str = "view-1";
 const TIME: &str = "1970-01-01T00:01:00.123Z";
 
 fn coordinator_chat_id() -> garcon_contract::chat_id::ChatId {
-    garcon_contract::chat_id::ChatId::parse_str(CHAT).unwrap()
+    crate::fixture_chat_id(CHAT)
 }
 
 struct Ports {
@@ -672,7 +672,7 @@ async fn a_failed_policy_lookup_does_not_hold_a_direct_reservation() {
         .run_until(async {
             let (coordinator, _) = fixture("policy-failure");
             let reservation = coordinator
-                .reserve_direct_turn(CHAT, &identity("initial"))
+                .reserve_direct_turn(&coordinator_chat_id(), &identity("initial"))
                 .unwrap();
             let error = coordinator
                 .fail_direct_turn(&reservation)
@@ -683,7 +683,7 @@ async fn a_failed_policy_lookup_does_not_hold_a_direct_reservation() {
                 "executor disappeared during policy lookup"
             );
             let next = coordinator
-                .reserve_direct_turn(CHAT, &identity("replacement"))
+                .reserve_direct_turn(&coordinator_chat_id(), &identity("replacement"))
                 .unwrap();
             coordinator.complete_direct_turn(&next).await.unwrap();
         })
@@ -764,13 +764,14 @@ async fn trace(scenario: &str) -> ExecutionOperationResult<Value> {
             )));
         }
         "startup" => {
-            let reservation = execution.reserve_direct_turn(CHAT, &first)?;
+            let reservation = execution.reserve_direct_turn(&coordinator_chat_id(), &first)?;
             let signal = reservation.execution_admission.clone();
             let stop = async {
                 ports.launched.notified().await;
                 values.push(json!(execution.stop_active_turn(CHAT).await?.outcome));
                 values.push(json!(signal.signal().is_cancelled()));
-                let successor = execution.reserve_direct_turn(CHAT, &identity("successor"))?;
+                let successor = execution
+                    .reserve_direct_turn(&coordinator_chat_id(), &identity("successor"))?;
                 ports.released.notify_one();
                 Ok::<_, Box<dyn Error>>(successor)
             };
@@ -793,7 +794,11 @@ async fn trace(scenario: &str) -> ExecutionOperationResult<Value> {
             values.extend([json!(a), json!(b)]);
         }
         "terminal" => {
-            run(&execution, execution.reserve_direct_turn(CHAT, &first)?).await?;
+            run(
+                &execution,
+                execution.reserve_direct_turn(&coordinator_chat_id(), &first)?,
+            )
+            .await?;
             let terminals = CommittedTerminals::default();
             let unsubscribe = execution.subscribe_run_ended_committed(&terminals);
             terminals.0.snapshot().pop().expect("subscription")(CHAT, "first");
@@ -819,7 +824,7 @@ async fn trace(scenario: &str) -> ExecutionOperationResult<Value> {
             assert!(terminals.0.snapshot().is_empty());
         }
         "terminal-before-launch-return" => {
-            let reservation = execution.reserve_direct_turn(CHAT, &first)?;
+            let reservation = execution.reserve_direct_turn(&coordinator_chat_id(), &first)?;
             let _processing = execution.on_processing_invalidated({
                 let execution = Rc::downgrade(&execution);
                 let ports = ports.clone();
@@ -856,7 +861,9 @@ async fn trace(scenario: &str) -> ExecutionOperationResult<Value> {
         "snapshot" => {
             let snapshot = execution.reserve_transcript_snapshot(CHAT)?;
             values.push(result(
-                execution.reserve_direct_turn(CHAT, &first).map(|_| ()),
+                execution
+                    .reserve_direct_turn(&coordinator_chat_id(), &first)
+                    .map(|_| ()),
             ));
             execution
                 .create_chat_queue_entry(CHAT, "queued".into(), None)
@@ -870,7 +877,7 @@ async fn trace(scenario: &str) -> ExecutionOperationResult<Value> {
             values.push(result(
                 execution
                     .deliver_control_input(
-                        CHAT,
+                        coordinator_chat_id(),
                         "hidden",
                         VIEW,
                         None,
@@ -908,7 +915,7 @@ async fn trace(scenario: &str) -> ExecutionOperationResult<Value> {
             }
         }
         "fallback" | "ambiguous" => {
-            let reservation = execution.reserve_direct_turn(CHAT, &first)?;
+            let reservation = execution.reserve_direct_turn(&coordinator_chat_id(), &first)?;
             if scenario == "fallback" {
                 let offer = execution
                     .offer_server_control_input(CHAT, &input, signal, Some(123.0))
@@ -935,14 +942,14 @@ async fn trace(scenario: &str) -> ExecutionOperationResult<Value> {
             }
         }
         "plain-stop" => {
-            execution.reserve_direct_turn(CHAT, &first)?;
+            execution.reserve_direct_turn(&coordinator_chat_id(), &first)?;
             execution
                 .create_chat_queue_entry(CHAT, "queued".into(), None)
                 .await?;
             values.push(json!(execution.stop_active_turn(CHAT).await?.outcome));
         }
         "suppressed-drain" => {
-            let reservation = execution.reserve_direct_turn(CHAT, &first)?;
+            let reservation = execution.reserve_direct_turn(&coordinator_chat_id(), &first)?;
             let orchestrate = async {
                 ports.launched.notified().await;
                 let enqueue_while_aborting = async {
@@ -973,10 +980,12 @@ async fn trace(scenario: &str) -> ExecutionOperationResult<Value> {
             tokio::try_join!(run(&execution, reservation), orchestrate)?;
         }
         "shutdown" => {
-            execution.reserve_direct_turn(CHAT, &first)?;
+            execution.reserve_direct_turn(&coordinator_chat_id(), &first)?;
             values.push(json!(execution.begin_shutdown()));
             values.push(result(
-                execution.reserve_direct_turn("other", &first).map(|_| ()),
+                execution
+                    .reserve_direct_turn(&crate::fixture_chat_id("1700000000000002"), &first)
+                    .map(|_| ()),
             ));
             values.push(json!(execution.abort_for_shutdown(CHAT).await?));
         }
@@ -1036,6 +1045,36 @@ fn replays_coordinator_traces() {
 }
 
 #[tokio::test]
+async fn direct_reservations_preserve_identity_for_new_and_existing_chats() {
+    LocalSet::new()
+        .run_until(async {
+            for exists in [false, true] {
+                let (execution, ports) = fixture("terminal");
+                ports.exists.set(exists);
+                let chat = coordinator_chat_id();
+                let reservation = execution
+                    .reserve_direct_turn(&chat, &identity("first"))
+                    .unwrap();
+                assert_eq!(reservation.chat_id.as_str(), CHAT);
+                assert!(execution.owns_execution(CHAT));
+                assert!(
+                    execution
+                        .reserve_direct_turn(&chat, &identity("second"))
+                        .is_err()
+                );
+                execution.release_direct_turn(&reservation).await.unwrap();
+                assert!(!execution.owns_execution(CHAT));
+                assert!(
+                    execution
+                        .assert_direct_turn_reservation_active(&reservation)
+                        .is_err()
+                );
+            }
+        })
+        .await;
+}
+
+#[tokio::test]
 async fn query_facet_distinguishes_turn_reservations_from_other_execution_owners() {
     LocalSet::new()
         .run_until(async {
@@ -1052,7 +1091,7 @@ async fn query_facet_distinguishes_turn_reservations_from_other_execution_owners
                 .unwrap();
 
             let reservation = execution
-                .reserve_direct_turn(CHAT, &identity("first"))
+                .reserve_direct_turn(&coordinator_chat_id(), &identity("first"))
                 .unwrap();
             assert!(queries.is_chat_turn_reserved(CHAT));
             assert_eq!(queries.get_turn_reserved_chat_ids(), [CHAT]);
@@ -1142,7 +1181,7 @@ async fn dropping_stop_waiter_does_not_cancel_provider_interrupt_or_state_cleanu
             let (execution, ports) = fixture("coalesced");
             let queries: &dyn ChatExecutionQueries = execution.as_ref();
             let reservation = execution
-                .reserve_direct_turn(CHAT, &identity("first"))
+                .reserve_direct_turn(&coordinator_chat_id(), &identity("first"))
                 .unwrap();
             {
                 let stopping = execution.stop_active_turn(CHAT);
@@ -1165,7 +1204,7 @@ async fn dropping_stop_waiter_does_not_cancel_provider_interrupt_or_state_cleanu
             assert!(!queries.is_chat_stop_in_flight(CHAT));
             assert!(
                 execution
-                    .reserve_direct_turn(CHAT, &identity("successor"))
+                    .reserve_direct_turn(&coordinator_chat_id(), &identity("successor"))
                     .is_ok()
             );
         })
@@ -1428,7 +1467,7 @@ async fn queue_drain_cannot_take_a_direct_reservation_snapshot_or_settling_attem
                 } else {
                     direct = Some(
                         execution
-                            .reserve_direct_turn(CHAT, &identity("first"))
+                            .reserve_direct_turn(&coordinator_chat_id(), &identity("first"))
                             .unwrap(),
                     );
                     if owner == "attempt" {
@@ -1517,7 +1556,7 @@ async fn a_server_control_turn_reads_the_permission_mode_after_an_in_flight_sett
             ports.hold_project_check.set(true);
             let token = CancellationToken::new();
             let mut run = std::pin::pin!(execution.deliver_control_input(
-                CHAT,
+                coordinator_chat_id(),
                 "synthetic control",
                 VIEW,
                 None,
@@ -1686,7 +1725,7 @@ async fn shutdown_waits_after_a_ready_abort_before_retiring_the_attempt() {
         .run_until(async {
             let (execution, ports) = fixture("interrupt-successor");
             let reservation = execution
-                .reserve_direct_turn(CHAT, &identity("first"))
+                .reserve_direct_turn(&coordinator_chat_id(), &identity("first"))
                 .unwrap();
             let turn = tokio::task::spawn_local({
                 let execution = execution.clone();
@@ -1739,7 +1778,7 @@ async fn stops_reserved_and_dequeued_turns_before_the_provider_run_starts() {
                         execution.trigger_drain(CHAT).await.unwrap();
                     } else {
                         let reserved = execution
-                            .reserve_direct_turn(CHAT, &identity("first"))
+                            .reserve_direct_turn(&coordinator_chat_id(), &identity("first"))
                             .unwrap();
                         let admission = reserved.execution_admission.clone();
                         let rejected = run(&execution, reserved).await.unwrap_err();
@@ -1903,7 +1942,7 @@ async fn a_manually_steered_input_can_commit_before_rejection_and_later_leave_th
         .run_until(async {
             let (execution, ports) = fixture("manual-steer-refused");
             let reservation = execution
-                .reserve_direct_turn(CHAT, &identity("first"))
+                .reserve_direct_turn(&coordinator_chat_id(), &identity("first"))
                 .unwrap();
             queue_fixture_steer(&execution).await;
             assert!(
@@ -1995,7 +2034,7 @@ async fn steers_a_queued_steer_into_the_active_turn_once_it_can_take_it() {
         .run_until(async {
             let (execution, ports) = fixture("queued-steer-ready");
             let reservation = execution
-                .reserve_direct_turn(CHAT, &identity("first"))
+                .reserve_direct_turn(&coordinator_chat_id(), &identity("first"))
                 .unwrap();
             queue_fixture_steer(&execution).await;
             assert!(ports.effects.borrow().is_empty());
@@ -2045,7 +2084,7 @@ async fn a_queued_steer_stops_retrying_when_the_controller_shuts_down_or_the_cha
             for shutdown in [true, false] {
                 let (execution, ports) = fixture("queued-steer-ready");
                 let _reservation = execution
-                    .reserve_direct_turn(CHAT, &identity("first"))
+                    .reserve_direct_turn(&coordinator_chat_id(), &identity("first"))
                     .unwrap();
                 queue_fixture_steer(&execution).await;
                 if shutdown {
@@ -2070,14 +2109,14 @@ async fn shutdown_refuses_steering_to_a_still_current_control_turn() {
         .run_until(async {
             let (execution, ports) = fixture("queued-steer-ready");
             let _reservation = execution
-                .reserve_direct_turn(CHAT, &identity("first"))
+                .reserve_direct_turn(&coordinator_chat_id(), &identity("first"))
                 .unwrap();
             ports.steerable.set(true);
             execution.begin_shutdown();
             let token = CancellationToken::new();
             let error = execution
                 .deliver_control_input(
-                    CHAT,
+                    coordinator_chat_id(),
                     "Synthetic control",
                     VIEW,
                     Some("first"),
@@ -2109,7 +2148,7 @@ async fn releases_hidden_control_ownership_when_project_or_run_options_are_unava
                 let token = CancellationToken::new();
                 let error = execution
                     .deliver_control_input(
-                        CHAT,
+                        coordinator_chat_id(),
                         "Synthetic control message",
                         VIEW,
                         None,
@@ -2201,7 +2240,7 @@ async fn pauses_waiting_literal_work_after_a_direct_terminal_failure() {
                 tokio::time::timeout(Duration::from_secs(3), async {
                     let (execution, ports) = fixture(scenario);
                     let reserved = execution
-                        .reserve_direct_turn(CHAT, &identity("first"))
+                        .reserve_direct_turn(&coordinator_chat_id(), &identity("first"))
                         .unwrap();
                     ports.released.notify_one();
                     run(&execution, reserved).await.unwrap();
@@ -2252,7 +2291,7 @@ async fn pauses_literal_work_when_direct_admission_fails_before_a_terminal_exist
         .run_until(async {
             let (execution, ports) = fixture("literal-admission-failed");
             let reserved = execution
-                .reserve_direct_turn(CHAT, &identity("first"))
+                .reserve_direct_turn(&coordinator_chat_id(), &identity("first"))
                 .unwrap();
             let during_launch = async {
                 ports.launched.notified().await;
@@ -2299,7 +2338,7 @@ async fn hidden_control_run_uses_command_and_submission_identity_without_admitti
             let reserved = RefCell::new(None);
             execution
                 .deliver_control_input(
-                    CHAT,
+                    coordinator_chat_id(),
                     "hidden",
                     VIEW,
                     None,
@@ -2352,7 +2391,7 @@ async fn releases_direct_ownership_after_startup_compensation_removes_the_chat()
                 let _idle =
                     execution.on_chat_idle(|_| panic!("a deleted chat must not publish idle"));
                 let reserved = execution
-                    .reserve_direct_turn(CHAT, &identity("first"))
+                    .reserve_direct_turn(&coordinator_chat_id(), &identity("first"))
                     .unwrap();
                 let during_launch = async {
                     ports.launched.notified().await;
@@ -2386,7 +2425,7 @@ async fn holds_direct_ownership_until_the_matching_run_ended_signal() {
         .run_until(async {
             let (execution, ports) = fixture("matching-run-ended");
             let reserved = execution
-                .reserve_direct_turn(CHAT, &identity("first"))
+                .reserve_direct_turn(&coordinator_chat_id(), &identity("first"))
                 .unwrap();
             ports.released.notify_one();
             run(&execution, reserved).await.unwrap();
@@ -2420,7 +2459,7 @@ async fn direct_turn_settlement_uses_the_dispatched_identity() {
         .run_until(async {
             let (execution, ports) = fixture("matching-run-ended");
             let reserved = execution
-                .reserve_direct_turn(CHAT, &identity("before-dispatch"))
+                .reserve_direct_turn(&coordinator_chat_id(), &identity("before-dispatch"))
                 .unwrap();
             ports.released.notify_one();
             run(&execution, reserved).await.unwrap();
@@ -2459,7 +2498,7 @@ async fn follow_on_drain_failure_neither_masks_a_direct_failure_nor_holds_owners
                     .await
                     .unwrap();
                 let direct = execution
-                    .reserve_direct_turn(CHAT, &identity("first"))
+                    .reserve_direct_turn(&coordinator_chat_id(), &identity("first"))
                     .unwrap();
                 execution.trigger_drain(CHAT).await.unwrap();
                 assert!(ports.effects.borrow().is_empty());
@@ -2501,7 +2540,7 @@ async fn direct_failure_publishes_idle_when_the_waiting_queue_cannot_dispatch() 
                 .await
                 .unwrap();
             let reservation = execution
-                .reserve_direct_turn(CHAT, &identity("first"))
+                .reserve_direct_turn(&coordinator_chat_id(), &identity("first"))
                 .unwrap();
             let idles = Rc::new(Cell::new(0));
             let _idle = execution.on_chat_idle({
@@ -2545,7 +2584,7 @@ async fn retires_an_interrupted_run_and_starts_its_successor_before_the_old_repl
                     }
                 });
                 let reserved = execution
-                    .reserve_direct_turn(CHAT, &identity("first"))
+                    .reserve_direct_turn(&coordinator_chat_id(), &identity("first"))
                     .unwrap();
                 let admission = reserved.execution_admission.clone();
                 let during_launch = async {
@@ -2605,7 +2644,7 @@ async fn blocks_hidden_control_delivery_while_chat_deletion_is_suppressing_execu
             let token = CancellationToken::new();
             let error = execution
                 .deliver_control_input(
-                    CHAT,
+                    coordinator_chat_id(),
                     "Synthetic control",
                     VIEW,
                     None,
@@ -2768,7 +2807,7 @@ async fn direct_panic_releases_matching_reservation_and_preserves_committed_term
             {
                 let _fault = test_fault::arm_once("execution.direct.reserve");
                 let error = execution
-                    .reserve_direct_turn(CHAT, &identity("first"))
+                    .reserve_direct_turn(&coordinator_chat_id(), &identity("first"))
                     .unwrap_err();
                 assert_eq!(error.to_string(), "Internal server error");
             }
@@ -2776,7 +2815,7 @@ async fn direct_panic_releases_matching_reservation_and_preserves_committed_term
             {
                 let _fault = test_fault::arm_once("execution.direct.reserve.settle");
                 let reserved = garcon_base::panic_containment::contain_sync("test.caller", || {
-                    execution.reserve_direct_turn(CHAT, &identity("first"))
+                    execution.reserve_direct_turn(&coordinator_chat_id(), &identity("first"))
                 });
                 assert!(reserved.is_err());
             }
@@ -2786,7 +2825,7 @@ async fn direct_panic_releases_matching_reservation_and_preserves_committed_term
             );
 
             let reservation = execution
-                .reserve_direct_turn(CHAT, &identity("first"))
+                .reserve_direct_turn(&coordinator_chat_id(), &identity("first"))
                 .unwrap();
             {
                 let _fault = test_fault::arm_once("execution.direct.finish");
@@ -2799,7 +2838,7 @@ async fn direct_panic_releases_matching_reservation_and_preserves_committed_term
             );
 
             let reservation = execution
-                .reserve_direct_turn(CHAT, &identity("first"))
+                .reserve_direct_turn(&coordinator_chat_id(), &identity("first"))
                 .unwrap();
             let fault = test_fault::arm_once("test.provider.run");
             let panicked = async {
@@ -2819,7 +2858,7 @@ async fn direct_panic_releases_matching_reservation_and_preserves_committed_term
             assert_eq!(ports.discarded_inputs.get(), 1);
 
             let reservation = execution
-                .reserve_direct_turn(CHAT, &identity("first"))
+                .reserve_direct_turn(&coordinator_chat_id(), &identity("first"))
                 .unwrap();
             let committed = async {
                 ports.launched.notified().await;
@@ -2852,7 +2891,7 @@ async fn direct_panic_releases_matching_reservation_and_preserves_committed_term
             assert!(!execution.owns_execution(CHAT));
 
             let reservation = execution
-                .reserve_direct_turn(CHAT, &identity("first"))
+                .reserve_direct_turn(&coordinator_chat_id(), &identity("first"))
                 .unwrap();
             let (ran, settled) = within(async {
                 tokio::join!(
@@ -2931,7 +2970,7 @@ async fn snapshot_panic_releases_only_its_holder_and_rearms_pending_drain() {
             assert!(!commands.owns_execution(CHAT));
 
             let reservation = execution
-                .reserve_direct_turn(CHAT, &identity("first"))
+                .reserve_direct_turn(&coordinator_chat_id(), &identity("first"))
                 .unwrap();
             let repair = execution
                 .replace_turn_with_transcript_snapshot_reservation(CHAT, &identity("first"))
@@ -3023,7 +3062,7 @@ async fn stop_panics_settle_coalesced_waiters_and_allow_retry() {
             let (execution, ports) = fixture("coalesced");
             let queries: &dyn ChatExecutionQueries = execution.as_ref();
             let reservation = execution
-                .reserve_direct_turn(CHAT, &identity("first"))
+                .reserve_direct_turn(&coordinator_chat_id(), &identity("first"))
                 .unwrap();
             let fault = test_fault::arm_once("test.provider.abort");
             let release_abort = async {
@@ -3117,7 +3156,7 @@ async fn an_old_direct_attempt_panic_leaves_the_successor_reservation_untouched(
             let (execution, ports) = fixture("successor-panic");
             for site in ["test.provider.run", "execution.direct.run.settle"] {
                 let old = execution
-                    .reserve_direct_turn(CHAT, &identity("first"))
+                    .reserve_direct_turn(&coordinator_chat_id(), &identity("first"))
                     .unwrap();
                 let fault = test_fault::arm_once(site);
                 let successor = async {
@@ -3125,7 +3164,7 @@ async fn an_old_direct_attempt_panic_leaves_the_successor_reservation_untouched(
                     let stopped = execution.stop_active_turn(CHAT).await.unwrap();
                     assert_eq!(stopped.outcome, ChatStopOutcome::InterruptRequested);
                     let successor = execution
-                        .reserve_direct_turn(CHAT, &identity("successor"))
+                        .reserve_direct_turn(&coordinator_chat_id(), &identity("successor"))
                         .unwrap();
                     ports.released.notify_one();
                     successor
@@ -3302,7 +3341,7 @@ fn deliver_hidden_control<'a>(
     token: &'a CancellationToken,
 ) -> impl Future<Output = ExecutionOperationResult<()>> + 'a {
     execution.deliver_control_input(
-        CHAT,
+        coordinator_chat_id(),
         "Synthetic control message",
         VIEW,
         None,
@@ -3342,7 +3381,7 @@ async fn dropping_a_control_run_caller_before_scheduling_releases_its_reservatio
                 "dropping the caller releases the reservation"
             );
             let next = execution
-                .reserve_direct_turn(CHAT, &identity("next"))
+                .reserve_direct_turn(&coordinator_chat_id(), &identity("next"))
                 .unwrap();
             execution.release_direct_turn(&next).await.unwrap();
         })
@@ -3366,7 +3405,7 @@ async fn a_panicking_control_run_preparation_releases_its_reservation() {
             }
             assert!(!execution.owns_execution(CHAT));
             let next = execution
-                .reserve_direct_turn(CHAT, &identity("next"))
+                .reserve_direct_turn(&coordinator_chat_id(), &identity("next"))
                 .unwrap();
             execution.release_direct_turn(&next).await.unwrap();
         })
@@ -3428,8 +3467,10 @@ async fn an_idle_listener_may_query_and_reserve_the_chat_it_was_told_about() {
                     first_calls.set(first_calls.get() + 1);
                     let execution = weak.upgrade().unwrap();
                     assert!(!execution.owns_execution(chat));
-                    let reservation =
-                        execution.reserve_direct_turn(chat, &identity("reentrant"))?;
+                    let reservation = execution.reserve_direct_turn(
+                        &crate::fixture_chat_id(chat),
+                        &identity("reentrant"),
+                    )?;
                     reserved.replace(Some(reservation));
                     added.replace(Some(execution.on_chat_idle({
                         let added_calls = added_calls.clone();
@@ -3506,7 +3547,7 @@ async fn reports_the_certainty_of_a_reserved_turn_that_fails_before_any_terminal
                     }
                 });
                 let reserved = execution
-                    .reserve_direct_turn(CHAT, &identity("first"))
+                    .reserve_direct_turn(&coordinator_chat_id(), &identity("first"))
                     .unwrap();
                 let release = async {
                     ports.launched.notified().await;

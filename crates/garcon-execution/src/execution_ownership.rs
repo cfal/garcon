@@ -6,6 +6,7 @@ use std::{
 };
 
 use async_trait::async_trait;
+use garcon_contract::chat_id::ChatId;
 use garcon_interface::{execution::AgentExecutionAdmission, resources::ExecutorResult};
 use indexmap::IndexMap;
 use tokio::sync::watch;
@@ -337,17 +338,17 @@ impl ExecutionOwnership {
 
     pub fn reserve_direct(
         &self,
-        chat_id: &str,
+        chat_id: &ChatId,
         turn: &TurnIdentity,
     ) -> Result<DirectTurnReservation, ExecutionOwnershipError> {
         let mut chats = self.chats.borrow_mut();
-        let state = chats.entry(chat_id.to_owned()).or_default();
+        let state = chats.entry(chat_id.to_string()).or_default();
         if state.owns_execution() {
             return Err(ExecutionOwnershipError::DirectAlreadyOwned);
         }
         let admission = Rc::new(ExecutionAdmission::default());
         let reservation = DirectTurnReservation {
-            chat_id: chat_id.to_owned(),
+            chat_id: chat_id.clone(),
             reservation_id: (self.new_id)(),
             execution_admission: Rc::clone(&admission),
         };
@@ -373,13 +374,16 @@ impl ExecutionOwnership {
     }
 
     pub fn is_direct_current(&self, reservation: &DirectTurnReservation) -> bool {
-        self.chats.borrow().get(&reservation.chat_id).is_some_and(|state| {
+        self.chats.borrow().get(reservation.chat_id.as_str()).is_some_and(|state| {
             matches!(&state.owner, ChatOwner::Direct { reservation_id } if reservation_id == &reservation.reservation_id)
         })
     }
 
     pub fn release_direct(&self, reservation: &DirectTurnReservation) {
-        if let Some(state) = self.chats.borrow_mut().get_mut(&reservation.chat_id)
+        if let Some(state) = self
+            .chats
+            .borrow_mut()
+            .get_mut(reservation.chat_id.as_str())
             && matches!(state.owner, ChatOwner::Direct { .. })
         {
             state.owner = state.owner_after_reservation();
@@ -654,13 +658,14 @@ mod tests {
     #[test]
     fn discards_idle_state_after_the_last_reservation_or_suppression_ends() {
         let ownership = ExecutionOwnership::new(|| "reservation".into());
-        let chat = "synthetic-chat";
+        let id = ChatId::parse_str("1700000000000001").unwrap();
+        let chat = id.as_str();
         let turn = TurnIdentity {
             turn_id: Some("turn".into()),
             client_request_id: None,
         };
         ownership.enter_deletion_suppression(chat);
-        let reservation = ownership.reserve_direct(chat, &turn).unwrap();
+        let reservation = ownership.reserve_direct(&id, &turn).unwrap();
         let attempt = ownership.attempt(chat).unwrap();
         ownership.release_direct(&reservation);
         ownership.retire_attempt(chat, &attempt, None);

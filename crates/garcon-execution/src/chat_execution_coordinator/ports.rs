@@ -124,7 +124,7 @@ impl ControlInputDeliveryOptions for CoordinatorPorts {
 
     async fn schedule_run(
         &self,
-        chat: &str,
+        chat: &ChatId,
         content: &str,
         view: &str,
         on_reserved: ControlRunReserved<'_>,
@@ -143,7 +143,7 @@ impl AcceptedInputCoordinator for CoordinatorPorts {
 
     fn reserve_direct(
         &self,
-        chat: &str,
+        chat: &ChatId,
         turn: &TurnIdentity,
     ) -> ExecutionOperationResult<DirectTurnReservation> {
         self.owner()?.reserve_direct_turn(chat, turn)

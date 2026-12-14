@@ -71,7 +71,7 @@ async fn exercise_discovery() {
         at: super::TIME.into(),
     };
     let _emitter = execution
-        .reserve_direct_turn(CHAT, &identity(EMITTER))
+        .reserve_direct_turn(&crate::fixture_chat_id(CHAT), &identity(EMITTER))
         .unwrap();
     controller.request(request(Some(EMITTER)));
     ports.steer_entered.notified().await;
