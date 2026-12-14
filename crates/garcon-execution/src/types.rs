@@ -337,8 +337,7 @@ mod script_preamble_tests {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AcceptedExecutionCommand<EntryId = Option<String>> {
     pub key: String,
     pub chat_id: String,
