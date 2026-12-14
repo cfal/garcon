@@ -16,7 +16,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::rpc_lane::RpcLane;
 
-pub const EXECUTOR_PROTOCOL_REVISION: u32 = 85;
+pub const EXECUTOR_PROTOCOL_REVISION: u32 = 86;
 
 pub const NULLABLE_AGENT_FACETS: &[&str] = &[
     "readiness",
