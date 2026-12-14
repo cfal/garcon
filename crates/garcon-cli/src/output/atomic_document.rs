@@ -140,11 +140,9 @@ pub(crate) async fn reserve_document<'a>(
             random_uuid()
         ),
     ]);
-    let mut options = fs::OpenOptions::new();
-    options.write(true).create_new(true);
-    #[cfg(unix)]
-    options.mode(0o600);
-    let file = options
+    let file = garcon_base::private_file::async_file_options()
+        .write(true)
+        .create_new(true)
         .open(&temporary_path)
         .await
         .map_err(|error| write_failed(input, error))?;
@@ -240,6 +238,34 @@ fn unsupported_link(error: &io::Error) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn reserves_and_publishes_an_owner_only_document() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let directory = tempfile::tempdir().unwrap();
+        let output = directory.path().join("output.txt");
+        let input = DocumentOutput {
+            output_path: output.to_str().unwrap(),
+            phase: CliErrorPhase::Export,
+            noun: "document",
+            no_overwrite_hint: None,
+        };
+        let reserved = reserve_document(input, "test", Uuid::nil).await.unwrap();
+        let temporary = reserved.temporary_path.0.clone();
+        let mode = fs::metadata(&temporary).await.unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o600, "reserved file must be owner-only");
+
+        reserved.publish(b"example", false, None).await.unwrap();
+        let mode = fs::metadata(&output).await.unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o600);
+        assert_eq!(fs::read(&output).await.unwrap(), b"example");
+        assert_eq!(
+            fs::metadata(&temporary).await.unwrap_err().kind(),
+            io::ErrorKind::NotFound
+        );
+    }
 
     #[test]
     fn distinguishes_unsupported_links_from_overwrite_and_ordinary_io_errors() {
