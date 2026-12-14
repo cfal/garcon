@@ -1,3 +1,5 @@
+use std::time::Duration;
+
 use garcon_base::errors::{ErrorInput, NamedError};
 use garcon_base::log::{Logger, create_logger};
 use garcon_contract::gh::*;
@@ -31,8 +33,15 @@ const COMMENT_IDENTITY_QUERY: &str = "query($id:ID!){
   viewer{id login}
   node(id:$id){... on IssueComment{author{login ... on Node{id}} repository{nameWithOwner url}}}
 }";
-const STATUS_TIMEOUT_MS: f64 = 10_000.0;
-const DIFF_TIMEOUT_MS: f64 = 60_000.0;
+const STATUS_TIMEOUT: Duration = Duration::from_secs(10);
+const DIFF_TIMEOUT: Duration = Duration::from_secs(60);
+
+fn timed_options(signal: Option<&CancellationToken>, timeout: Duration) -> GhCommandOptions {
+    GhCommandOptions {
+        timeout_ms: Some(timeout.as_millis() as f64),
+        ..GhCommandOptions::for_signal(signal)
+    }
+}
 
 fn assert_pull_request_number(number: u64) -> Result<(), GhDomainError> {
     if number == 0 {
@@ -103,16 +112,12 @@ impl GhOperations {
         &self,
         signal: Option<&CancellationToken>,
     ) -> ExecutorResult<GhStatusResponse> {
-        let options = GhCommandOptions {
-            timeout_ms: Some(STATUS_TIMEOUT_MS),
-            ..GhCommandOptions::for_signal(signal)
-        };
         match run_gh_json(
             &self.status_directory,
             ["auth", "status", "--json", "hosts"]
                 .map(str::to_owned)
                 .into(),
-            options,
+            timed_options(signal, STATUS_TIMEOUT),
         )
         .await
         {
@@ -161,7 +166,7 @@ impl GhOperations {
             ], GhCommandOptions::for_signal(signal)),
             run_gh(project, vec![
                 "pr".into(), "diff".into(), request.number.to_string(), "--repo".into(), repo,
-            ], GhCommandOptions { timeout_ms: Some(DIFF_TIMEOUT_MS), ..GhCommandOptions::for_signal(signal) }),
+            ], timed_options(signal, DIFF_TIMEOUT)),
             load_review_threads(project, repository, request.number, signal),
         )?;
         build_detail(&raw, parse_multi_file_diff_patches(&diff.stdout), threads)
@@ -312,4 +317,18 @@ fn posted_comment(stdout: &str, actor: &GhActorIdentity) -> Option<PullRequestCo
         id: id.into(),
         url: url.into(),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn status_and_diff_timeouts_reach_command_options_in_milliseconds() {
+        assert_eq!(
+            timed_options(None, STATUS_TIMEOUT).timeout_ms,
+            Some(10_000.0)
+        );
+        assert_eq!(timed_options(None, DIFF_TIMEOUT).timeout_ms, Some(60_000.0));
+    }
 }
