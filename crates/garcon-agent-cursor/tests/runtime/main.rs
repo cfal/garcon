@@ -8,9 +8,8 @@ mod missing_binary;
 use std::{collections::BTreeMap, future::Future, path::PathBuf, rc::Rc, time::Duration};
 
 use garcon_agent_cursor::{
-    CursorAgentIntegration, config::CursorConfig,
-    cursor_acp_event_converter::CursorAcpEventConverter,
-    cursor_acp_policy::create_cursor_acp_policy,
+    CursorAgentIntegration, acp_event_converter::CursorAcpEventConverter,
+    acp_policy::create_cursor_acp_policy, config::CursorConfig,
 };
 use garcon_agents_acp::{
     agent_runtime::{AcpAgentRuntime, AcpAgentRuntimeOptions},
@@ -623,11 +622,11 @@ async fn cli_discovery_outputs_match_bun_against_the_same_real_process() {
             };
             let config = CursorConfig::new(peer.environment(None));
             let warnings = RecordingLogger::default();
-            let auth = garcon_agent_cursor::cursor_auth::get_cursor_auth_status(&config)
+            let auth = garcon_agent_cursor::auth::get_cursor_auth_status(&config)
                 .await
                 .unwrap();
             let models =
-                garcon_agent_cursor::cursor_models::get_cursor_models(&config, &warnings).await;
+                garcon_agent_cursor::models::get_cursor_models(&config, &warnings).await;
             let actual = json!({"auth":auth,"models":models,"warnings":warning_errors(&warnings)});
             assert_eq!(
                 serde_json::to_string(&actual).unwrap(),

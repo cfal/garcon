@@ -4,7 +4,7 @@ use garcon_test_doubles::RecordingLogger;
 use std::{ffi::OsStr, os::unix::fs::PermissionsExt, rc::Rc};
 
 use garcon_agent_cursor::{
-    config::CursorConfig, cursor_auth::get_cursor_auth_status, cursor_models::get_cursor_models,
+    auth::get_cursor_auth_status, config::CursorConfig, models::get_cursor_models,
 };
 use garcon_agents_common::test_support::assert_cli_probe_skipped;
 use serde_json::{Value, json};
