@@ -12,12 +12,11 @@ use garcon_contract::{
     ticket_source_navigation::TicketSourceResolution,
     tickets::TicketSource,
     transcript_anchor_page::{
-        TranscriptAnchorDirection, TranscriptAnchorPageStatus, parse_transcript_anchor_request,
+        TranscriptAnchorDirection, TranscriptAnchorPageStatus, TranscriptAnchorRequest,
     },
 };
 use garcon_js::{Number, is_safe_integer};
 use serde::Serialize;
-use serde_json::Value;
 
 use crate::{
     anchor_page::{AnchorScanInput, AnchorScanResult},
@@ -250,11 +249,9 @@ impl TranscriptViewReader {
 
     pub async fn anchor_page(
         &self,
-        request: &Value,
+        request: &TranscriptAnchorRequest,
         caller: Option<TranscriptReadSignal<'_>>,
     ) -> LedgerResult<TranscriptAnchorRead> {
-        let request = parse_transcript_anchor_request(request)
-            .map_err(|error| DomainError::new_validation(error.to_string()))?;
         let read = self.shutdown.begin(caller);
         let abort_reason = || read.reason(caller);
         let signal = TranscriptReadSignal::with_reason(read.token(), &abort_reason);
