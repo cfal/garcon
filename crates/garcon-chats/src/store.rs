@@ -419,8 +419,7 @@ fn provider_ids(snapshot: &ChatRegistrySnapshot) -> HashSet<String> {
     snapshot
         .sessions
         .values()
-        .filter_map(|stored| stored.entry.api_provider_id.as_ref())
-        .filter(|id| !id.is_empty())
-        .cloned()
+        .filter_map(|stored| stored.entry.api_provider_id.as_deref())
+        .map(str::to_owned)
         .collect()
 }

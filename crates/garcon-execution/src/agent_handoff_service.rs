@@ -689,8 +689,12 @@ fn stable_json(value: &Value, text: &mut String) {
 pub fn resolved_run_options(target: &ResolvedAgentHandoffTarget) -> RunAgentTurnOptions {
     RunAgentTurnOptions {
         model: Some(target.model.clone()),
-        api_provider_id: OptionalNullable::from(target.api_provider_id.clone()),
-        model_endpoint_id: OptionalNullable::from(target.model_endpoint_id.clone()),
+        api_provider_id: OptionalNullable::from(
+            target.api_provider_id.as_deref().map(str::to_owned),
+        ),
+        model_endpoint_id: OptionalNullable::from(
+            target.model_endpoint_id.as_deref().map(str::to_owned),
+        ),
         model_protocol: OptionalNullable::from(target.model_protocol),
         permission_mode: Some(target.permission_mode),
         thinking_mode: Some(target.thinking_mode),
