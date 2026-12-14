@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { FakePrimaryConnection } from '$lib/ws/__tests__/fake-primary-connection.js';
+import { BrowserViewerController } from '../../viewer/browser-viewer-controller.svelte.js';
 import { BrowserTabRegistry } from '../browser-tab-registry.svelte.js';
 import {
 	FakeBrowserExecutors,
@@ -249,6 +250,78 @@ describe('BrowserTabRegistry', () => {
 		api.list.mockClear();
 		connection.receive({ type: 'browser-runtime-changed', executorId: REMOTE_ID });
 		await vi.waitFor(() => expect(api.list).toHaveBeenCalledWith(REMOTE_ID));
+	});
+
+	it.each([false, true])('replays a static frame after shared decoder recovery with peer busy=%s', async (busy) => {
+		vi.useFakeTimers();
+		vi.stubGlobal('WebSocket', { OPEN: 1 });
+		const { connection, registry } = setup();
+		const peer = vi.fn();
+		const detachPeer = registry.attachViewer(localRef, peer);
+		const bitmap = { width: 10, height: 10, close: vi.fn() };
+		const retry = deferred<typeof bitmap>();
+		const decodeFrame = vi.fn()
+			.mockImplementationOnce(() => new Promise(() => {}))
+			.mockReturnValueOnce(retry.promise)
+			.mockResolvedValue(bitmap);
+		const viewer = new BrowserViewerController({
+			port: registry,
+			ref: localRef,
+			decodeFrame,
+			inputEnabled: false,
+			resizeAllowed: false,
+			tabViewport: null,
+		});
+		const draw = vi.fn();
+		viewer.attachRenderer({ draw });
+		try {
+			viewer.watch();
+			const watches = () => connection.sent.filter((message) => message.type === 'browser-watch');
+			expect(watches()).toHaveLength(1);
+			const socket = connection.attachBrowserPreview();
+			const still = {
+				...localRef,
+				type: 'browser-frame',
+				seq: 7,
+				jpeg: new Uint8Array([1]),
+				width: 10,
+				height: 10,
+				viewportWidth: 10,
+				viewportHeight: 10,
+			} as const;
+			const original = watches()[0].watchId;
+			socket.receive({ ...still, watchId: original });
+			if (!busy) peer.mock.calls[0][0].consume();
+			await vi.advanceTimersByTimeAsync(10000);
+			expect(viewer.decodePaused).toBe(true);
+			retry.resolve(bitmap);
+			await vi.advanceTimersByTimeAsync(0);
+			viewer.watch();
+			if (busy) {
+				expect(watches()).toHaveLength(1);
+				expect(peer.mock.calls[0][0].isCurrent()).toBe(true);
+				peer.mock.calls[0][0].consume();
+			}
+			expect(socket.sent).toHaveLength(1);
+			expect(watches()).toHaveLength(2);
+			const replacement = watches()[1].watchId;
+			expect(replacement).not.toBe(original);
+			expect(connection.children).toHaveLength(1);
+			expect(connection.sent.some((message) => message.type === 'browser-unwatch')).toBe(false);
+			socket.receive({ ...still, watchId: original });
+			socket.receive({ ...still, watchId: replacement });
+			await vi.advanceTimersByTimeAsync(0);
+			expect(draw).toHaveBeenCalledOnce();
+			expect(peer).toHaveBeenCalledTimes(2);
+			peer.mock.calls[1][0].consume();
+			expect(socket.sent).toHaveLength(2);
+			expect(socket.sent[1]).toMatchObject({ watchId: replacement, seq: 7 });
+		} finally {
+			viewer.destroy();
+			detachPeer();
+			vi.unstubAllGlobals();
+			vi.useRealTimers();
+		}
 	});
 
 	it('routes frames to attached viewers and watches each tab once', async () => {
