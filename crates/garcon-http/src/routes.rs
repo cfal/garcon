@@ -66,7 +66,8 @@ use garcon_contract::error_codes::ErrorCode;
 
 use super::compose_routes::{DuplicateRoute, RouteMap, compose_routes};
 use super::http_route_types::{Route, RouteResult};
-use super::json_route::{InvalidRequestBody, unknown_error_response};
+use super::json_route::InvalidRequestBody;
+use super::route_error::RouteError;
 
 fn browser_error_response(error: Box<dyn Error>) -> RouteResult {
     if error.is::<InvalidRequestBody>()
@@ -77,7 +78,7 @@ fn browser_error_response(error: Box<dyn Error>) -> RouteResult {
     {
         return Err(error);
     }
-    unknown_error_response(error.as_ref())
+    RouteError::reported(error).into_response()
 }
 
 pub fn create_edge_routes(

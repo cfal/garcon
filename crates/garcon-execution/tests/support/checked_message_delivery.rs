@@ -319,7 +319,7 @@ impl AgentCommandNotices for LedgerViews {
         &'a self,
         key: &'a LedgerKey,
     ) -> LocalBoxFuture<'a, LedgerResult<Option<LedgerPin>>> {
-        Box::pin(self.store.probe_existing_pinned(key))
+        Box::pin(async move { Ok(self.store.probe_existing_pinned(key).await?) })
     }
 
     fn existing_current_view(&self, chat: &str) -> LedgerResult<Option<TranscriptViewId>> {

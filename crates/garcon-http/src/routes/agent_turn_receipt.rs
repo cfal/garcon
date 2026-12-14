@@ -170,6 +170,7 @@ fn fit_forwarded_output(receipt: &mut CompletedAgentTurnReceipt) -> Result<(), s
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::http_route_types::ServerPrincipal;
     use garcon_contract::agent_turn_receipt::{AgentTurnOutputAvailable, AgentTurnReceiptBase};
     use garcon_execution::command_ledger::{
         CommandLedgerChange, CommandLedgerDetail, CommandLedgerOptions, CommandTerminalStatus,
