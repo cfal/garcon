@@ -104,17 +104,15 @@ describe('Docker contract', () => {
     const stages = dockerfile.split(/^FROM /m);
     const rustBuild = stages.find(stage => stage.startsWith('--platform=$BUILDPLATFORM ${RUST_IMAGE} AS rust-build\n')) ?? '';
     expect([...rustBuild.matchAll(/^COPY .+$/gm)].map(match => match[0])).toEqual([
-      'COPY --from=build-bun /usr/local/bin/bun /usr/local/bin/bun',
-      'COPY package.json ./',
       'COPY Cargo.toml Cargo.lock rust-toolchain.toml clippy.toml ./',
       'COPY crates/ crates/',
-      'COPY scripts/rust-packaging.js scripts/web-build-cache.js scripts/',
     ]);
-    expect(stages.some(stage => stage.startsWith('--platform=$BUILDPLATFORM ${BUN_IMAGE} AS build-bun'))).toBe(true);
+    expect(rustBuild).not.toMatch(/\bbun\b/);
     expect(rustBuild).toMatch(/^ARG CARGO_BUILD_JOBS$/m);
     expect(rustBuild).toContain('CARGO_BUILD_TARGET=aarch64-unknown-linux-gnu');
     expect(rustBuild).toContain('CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER=aarch64-linux-gnu-gcc');
-    expect(rustBuild).toContain('bun scripts/rust-packaging.js --binaries-only; \\\n    rm -rf target');
+    expect(rustBuild).toContain('cargo build --locked --profile dist --bin garcon-controller --bin garcon-executor --bin garcon-cli');
+    expect(rustBuild).toContain('install "$bin/garcon-cli" dist/rust/bin/garcon-cli-only/');
   });
 
   test('provides a standalone worker with independent persistent state and no public listener', () => {
@@ -278,7 +276,7 @@ describe('Docker contract', () => {
   test('publishes resolved main and release commits for both Linux architectures', () => {
     expect(dockerPublishWorkflow).toContain('branches:\n      - main');
     const workflow = Bun.YAML.parse(dockerPublishWorkflow);
-    expect(workflow.jobs.source.if).toBe("github.event_name == 'push' || github.event_name == 'release'");
+    expect(workflow.jobs.source.if).toBe("github.event_name == 'push' || (github.event_name == 'release' && startsWith(github.event.release.tag_name, 'v'))");
     expect(workflow.jobs.publish_sha.needs).toBe('source');
     expect(workflow.on.release.types).toEqual(['published']);
     expect(workflow.permissions).toEqual({ contents: 'read' });
@@ -291,7 +289,7 @@ describe('Docker contract', () => {
     const workflow = Bun.YAML.parse(dockerPublishWorkflow);
     const paths = workflow.on.pull_request.paths;
     for (const path of ['Dockerfile', 'contract/**', 'web/**', '**/package.json', 'bun.lock', 'Cargo.toml', 'Cargo.lock', 'rust-toolchain.toml', 'clippy.toml', 'crates/**',
-      'scripts/build-web.js', 'scripts/runtime-shell.ts', 'scripts/rust-packaging.js', 'scripts/web-build-cache.js']) {
+      'scripts/build-web.js', 'scripts/runtime-shell.ts', 'scripts/web-build-cache.js']) {
       expect(paths).toContain(path);
     }
     for (const path of ['docker/**', 'legacy/cli/**', 'legacy/server/**', 'legacy/server-agents/**']) expect(paths).not.toContain(path);
