@@ -10,6 +10,7 @@ use garcon_ledger::{
     store::InitializeViewInput,
     view_reader::TranscriptViewAdoption,
 };
+use garcon_stores::api_providers::endpoint_resolver::ModelSelectionErrorCode;
 use serde_json::json;
 use tokio::{sync::Notify, task::LocalSet, time::timeout};
 
@@ -209,6 +210,20 @@ async fn a_resume_preflight_refusal_does_not_adopt_the_child() {
             );
         })
         .await;
+}
+
+#[test]
+fn a_refused_model_selection_is_a_definitive_resume_refusal() {
+    let refusal: Box<dyn Error> = Box::new(ModelSelectionError::new(
+        "Model is not exposed by endpoint fixture_endpoint: unexposed-model",
+        ModelSelectionErrorCode::ModelNotFound,
+    ));
+    let failure = resume_failure(refusal);
+    assert!(matches!(
+        failure.kind,
+        AgentResumeFailureKind::DomainOrValidation(ErrorCode::MODEL_SELECTION_ERROR)
+    ));
+    assert!(failure.cause.is::<ModelSelectionError>());
 }
 
 #[tokio::test]

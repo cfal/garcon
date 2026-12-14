@@ -46,8 +46,8 @@ use garcon_stores::api_providers::{
     access::ApiProviderAccess,
     assignments::ApiProviderAssignmentStore,
     endpoint_resolver::{
-        ApiProviderEndpointResolver, ModelSelectionInput, PreviousModelSelectionInput,
-        ResolvedModelSelection,
+        ApiProviderEndpointResolver, ModelSelectionError, ModelSelectionErrorCode,
+        ModelSelectionInput, PreviousModelSelectionInput, ResolvedModelSelection,
     },
     store::ApiProviderStore,
 };
@@ -326,6 +326,24 @@ async fn persistent_requires_an_exact_model_after_resolving_the_selected_endpoin
             assert!(domain.message.contains("Persistent reasoning requires"));
         }
     }
+    let refusal = validate_selection_effort(
+        &resolver,
+        ModelSelectionInput {
+            executor_id: None,
+            agent_id: Some("codex"),
+            model: "unexposed-model",
+            api_provider_id: Some("profile"),
+            model_endpoint_id: Some("route"),
+        },
+        ThinkingMode::Persistent,
+    )
+    .unwrap_err();
+    let refusal = refusal.downcast_ref::<ModelSelectionError>().unwrap();
+    assert_eq!(refusal.code, ModelSelectionErrorCode::ModelNotFound);
+    assert_eq!(
+        refusal.message,
+        "Model is not exposed by endpoint route: unexposed-model"
+    );
 }
 
 fn native_route(model: &str) -> ResolvedModelSelection {

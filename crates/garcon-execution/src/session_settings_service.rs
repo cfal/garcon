@@ -32,8 +32,8 @@ use garcon_interface::{
     services::{AgentEndpoints, AgentSettings},
 };
 use garcon_stores::api_providers::endpoint_resolver::{
-    ApiProviderEndpointResolver, ModelSelectionError, ModelSelectionInput,
-    PreviousModelSelectionInput, ResolvedModelSelection, assert_same_api_provider_boundary,
+    ApiProviderEndpointResolver, ModelSelectionInput, PreviousModelSelectionInput,
+    ResolvedModelSelection, assert_same_api_provider_boundary,
 };
 use serde_json::Value;
 use tokio::sync::oneshot;
@@ -75,14 +75,7 @@ pub fn validate_selection_effort(
     let invalid = |message: String| -> Box<dyn Error> {
         DomainError::new(ErrorCode::VALIDATION_FAILED, message, 422, false).into()
     };
-    let selection = resolver.resolve_selection(input).map_err(|error| {
-        let error: Box<dyn Error> = error.into();
-        if error.is::<ModelSelectionError>() {
-            invalid(error.to_string())
-        } else {
-            error
-        }
-    })?;
+    let selection = resolver.resolve_selection(input)?;
     validate_model_effort(&selection.model, mode).map_err(|message| invalid(message.into()))
 }
 

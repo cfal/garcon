@@ -87,6 +87,40 @@ async fn generation_settings_reject_a_literal_routed_model_with_persistent_effor
         .await;
 }
 
+#[tokio::test]
+async fn generation_settings_answer_an_unexposed_model_with_the_selection_reply() {
+    use super::http_runs::request_response_at;
+
+    LocalSet::new()
+        .run_until(async {
+            let f = Fixture::open_using(false, persistent_provider()).await;
+            let file = f._root.path().join("workspace/project-settings.json");
+            let before = tokio::fs::read(&file).await.ok();
+            let patch = json!({"ui":{"chatTitle":{
+                "agentId":AGENT,"model":"unexposed-model","apiProviderId":PROFILE,
+                "modelEndpointId":ENDPOINT,"modelProtocol":"openai-compatible",
+                "thinkingMode":"persistent","enabled":false,
+            }}});
+            let (status, _, body) = request_response_at(
+                &f.controller,
+                "PUT",
+                "/fixture/api/v1/app/settings",
+                &patch.to_string(),
+            )
+            .await;
+            assert_eq!(
+                (status, body.as_str()),
+                (
+                    422,
+                    r#"{"success":false,"error":"Model is not exposed by endpoint fixture_endpoint: unexposed-model","errorCode":"MODEL_SELECTION_ERROR","retryable":false}"#
+                )
+            );
+            assert_eq!(tokio::fs::read(&file).await.ok(), before);
+            f.close().await;
+        })
+        .await;
+}
+
 async fn with_native_chat(check: impl AsyncFnOnce(&Fixture)) {
     LocalSet::new()
         .run_until(async {
