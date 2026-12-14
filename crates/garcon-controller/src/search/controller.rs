@@ -33,8 +33,8 @@ use garcon_ledger::{
     errors::{LedgerError, safe_fence_diagnostic},
     service::{TranscriptCommitEvent, TranscriptCommitWork, TranscriptLedgerService},
     store::{
-        LedgerAdmissionError, LedgerKey, ProbeFailure, TranscriptLedgerStore, TranscriptReadSignal,
-        TranscriptWatermark,
+        CurrentViewError, LedgerAdmissionError, LedgerKey, ProbeFailure, TranscriptLedgerStore,
+        TranscriptReadSignal, TranscriptWatermark,
     },
 };
 use garcon_search::{
