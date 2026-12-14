@@ -204,7 +204,7 @@ async fn post_share(
     let Some(session) = deps.registry.get_chat(chat) else {
         return RouteError::envelope(
             StatusCode::NOT_FOUND,
-            ErrorCode::VALIDATION_FAILED.as_str(),
+            ErrorCode::SESSION_NOT_FOUND.as_str(),
             "Session not found",
             false,
         )
@@ -411,7 +411,7 @@ fn required_chat_id() -> RouteError {
 fn share_not_found() -> RouteError {
     RouteError::envelope(
         StatusCode::NOT_FOUND,
-        ErrorCode::VALIDATION_FAILED.as_str(),
+        ErrorCode::SHARE_NOT_FOUND.as_str(),
         "Share not found",
         false,
     )
