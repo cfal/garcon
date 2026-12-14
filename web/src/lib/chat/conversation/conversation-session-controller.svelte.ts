@@ -637,9 +637,9 @@ export class ConversationSessionController {
 		if (
 			(isDraft || !isControllerSlashCommand(text, executionPolicy)) &&
 			(this.recovery.missing(chatId) ||
-				(!inheritsQueuedOwner() &&
-					(!deps.canSubmitToExecutor(executorId) ||
-						!isCustomProviderSelectionAvailable(deps.modelCatalogForExecutor(executorId), selection))))
+				((!deps.canSubmitToExecutor(executorId) ||
+					!isCustomProviderSelectionAvailable(deps.modelCatalogForExecutor(executorId), selection)) &&
+					!inheritsQueuedOwner()))
 		) {
 			return selected.status === 'draft' && source === 'automatic-start'
 				? rejectUnavailableDraftStart(deps, chatId)
