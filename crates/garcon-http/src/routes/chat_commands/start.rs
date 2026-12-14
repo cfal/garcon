@@ -2,7 +2,7 @@ use std::rc::Rc;
 
 use garcon_base::http_body::MalformedJsonError;
 use garcon_contract::chat_command_contracts::{
-    PartialChatRelationships, parse_start_chat_command_request,
+    PartialChatRelationships, StartChatBody, StartChatCommandRequest,
 };
 use garcon_execution::start_commands::{StartChatResponse, StartCommands};
 use garcon_stores::api_providers::endpoint_resolver::ModelSelectionError;
@@ -16,7 +16,9 @@ use crate::{
     route_error::RouteError,
 };
 
-use super::{attachments::validate_attachments, command_error, receipt_location, validation};
+use super::{
+    attachments::validate_attachments, command_error, receipt_location, typed, validation,
+};
 
 #[derive(Serialize)]
 struct StartResponse {
@@ -33,7 +35,13 @@ pub fn create_chat_start_routes(commands: Rc<StartCommands>) -> RouteMap<Route> 
             url.set_path(request.uri().path());
             let result: RouteResult = async {
                 let body = read_json_body(request).await?;
-                let mut input = parse_start_chat_command_request(&body).map_err(validation)?;
+                let decoded =
+                    match garcon_contract::command_request_validation::request_record(&body) {
+                        Ok(_) => typed::<StartChatBody>(&body),
+                        Err(error) => Err(validation(error).into()),
+                    };
+                garcon_js::json::drop_value(body);
+                let mut input = StartChatCommandRequest::try_from(decoded?).map_err(validation)?;
                 validate_attachments(&mut input.images)?;
                 context.assert_current()?;
                 let result = commands.submit_start(input.into()).await?;

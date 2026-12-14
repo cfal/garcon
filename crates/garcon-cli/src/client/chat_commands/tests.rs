@@ -1,6 +1,6 @@
 use garcon_contract::chat_command_contracts::{
     AgentRunCommandRequest, AgentStopCommandRequest, ForkChatCommandRequest, ForkRunCommandRequest,
-    PermissionDecisionCommandRequest, SteerCommandRequest, parse_start_chat_command_request,
+    PermissionDecisionCommandRequest, StartChatCommandRequest, SteerCommandRequest,
 };
 use http::Method;
 use serde_json::{Value, json};
@@ -306,7 +306,7 @@ async fn stops_a_chat_and_correlates_its_stop_receipt() {
 
 #[tokio::test]
 async fn starts_a_chat_through_the_start_route() {
-    let request = parse_start_chat_command_request(&json!({
+    let request = garcon_contract::strict_json::decode::<StartChatCommandRequest>(&json!({
         "origin": "cli",
         "clientRequestId": "request-1",
         "clientMessageId": "message-1",
