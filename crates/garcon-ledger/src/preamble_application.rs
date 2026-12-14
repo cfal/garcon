@@ -33,7 +33,7 @@ pub(crate) fn has_preamble_boundary_proof(
     let db = database.db;
     let key = preamble_boundary_key(boundary);
     if database.format == LedgerFormat::V4 {
-        let Some(row) = lookup_row(db, view_id.as_str(), |seq| {
+        let Some(row) = lookup_row(database, view_id.as_str(), |seq| {
             preamble_boundary_ordinal(db, seq, key)
         })?
         else {

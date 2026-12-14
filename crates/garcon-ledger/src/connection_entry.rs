@@ -4,12 +4,12 @@ use rusqlite::Connection;
 
 use crate::{
     blocking_store::LedgerKey,
-    blocks::{BLOCK_MAX_PAYLOAD_BYTES, BLOCK_MAX_ROWS},
+    blocks::{BLOCK_MAX_PAYLOAD_BYTES, BLOCK_MAX_ROWS, BlockDecoder},
     contracts::TranscriptView,
     directories::LedgerFormat,
     input_composition::ResendCache,
-    ledger_v4::{VACUUM_FREELIST_PAGES, freelist_pages, maintenance_snapshot},
-    sqlite_operations::SqliteError,
+    ledger_v4::{VACUUM_FREELIST_PAGES, ViewRows, freelist_pages, maintenance_snapshot},
+    sqlite_operations::{LedgerResult, SqliteError},
 };
 
 #[derive(Debug)]
@@ -46,14 +46,26 @@ pub struct ConnectionEntry {
 pub struct LedgerDatabase<'a> {
     pub db: &'a Connection,
     pub format: LedgerFormat,
+    decoder: &'a BlockDecoder,
+}
+
+impl<'a> LedgerDatabase<'a> {
+    pub fn new(db: &'a Connection, format: LedgerFormat, decoder: &'a BlockDecoder) -> Self {
+        Self {
+            db,
+            format,
+            decoder,
+        }
+    }
+
+    pub(crate) fn view_rows<'b>(&'b self, view_id: &'b str) -> LedgerResult<Option<ViewRows<'b>>> {
+        ViewRows::open(self.db, view_id, self.decoder)
+    }
 }
 
 impl ConnectionEntry {
     pub fn database(&self) -> LedgerDatabase<'_> {
-        LedgerDatabase {
-            db: &self.db,
-            format: self.format,
-        }
+        LedgerDatabase::new(&self.db, self.format, &self.memory.decoder)
     }
 
     pub fn database_path(&self) -> PathBuf {
@@ -87,6 +99,7 @@ impl ConnectionEntry {
 
 #[derive(Debug, Default)]
 pub(crate) struct ConnectionMemory {
+    pub decoder: BlockDecoder,
     pub resend: RefCell<ResendCache>,
     pub checkpoint_key: Option<LedgerKey>,
     pub commits_since_checkpoint: u32,

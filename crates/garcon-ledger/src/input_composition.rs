@@ -12,7 +12,6 @@ use crate::{
         LedgerRow, LedgerRowData, RunOutcome, TranscriptViewId, is_presentation_only_provider_row,
     },
     directories::LedgerFormat,
-    ledger_v4::ViewRows,
     sqlite_operations::{LedgerResult, as_error, bind_ordinal, read_stored_row, run_query},
 };
 
@@ -213,7 +212,7 @@ fn scan(
     match database.format {
         LedgerFormat::Legacy => scan_legacy(database.db, view, through, &mut window)?,
         LedgerFormat::V4 => {
-            if let Some(rows) = ViewRows::open(database.db, view.as_str())? {
+            if let Some(rows) = database.view_rows(view.as_str())? {
                 rows.descending(
                     through.map_or(u64::MAX, |ordinal| ordinal.saturating_add(1)),
                     &mut |row| window.visit(row),
