@@ -43,11 +43,11 @@ fn chat_row_routes(
     + 'static,
 ) -> RouteMap<Route> {
     let target = Rc::new(target);
-    let get = Route::new(Default::default(), move |request, url, _| {
+    let get = Route::shared(Default::default(), move |request, _| {
         let target = target.clone();
         async move {
             let result = async {
-                let raw_id = url
+                let raw_id = request
                     .query_pairs()
                     .find_map(|(key, value)| (key == "chatId").then_some(value))
                     .filter(|value| !value.is_empty())
@@ -56,7 +56,7 @@ fn chat_row_routes(
                     })?;
                 let chat_id = ChatId::parse_str(&raw_id)
                     .map_err(|error| DomainError::new_validation(error.to_string()))?;
-                let response = target(chat_id.as_str(), request.body().cancellation()).await?;
+                let response = target(chat_id.as_str(), request.cancellation()).await?;
                 Ok(json_response(StatusCode::OK, &response)?)
             }
             .await;

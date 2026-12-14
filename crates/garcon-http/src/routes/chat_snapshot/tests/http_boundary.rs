@@ -17,9 +17,10 @@ use http::Request;
 use serde_json::{Value, json};
 
 use crate::{
-    http_route::invoke_raw_route,
-    http_route_types::{HttpRouteContext, RouteBody},
+    http_route::{invoke_raw_route, invoke_shared_route},
+    http_route_types::{ForwardedDispatch, HttpRouteContext, RouteBody},
     listener::RequestBody,
+    route_request::ForwardedCall,
 };
 
 use super::*;
@@ -226,6 +227,29 @@ impl Fixture {
         };
         (reply.status(), garcon_js::json::from_slice(body).unwrap())
     }
+
+    async fn get_forwarded(&self, query: &str) -> (StatusCode, Value) {
+        let url = Url::parse(&format!("http://localhost{PATH}?{query}")).unwrap();
+        let call = ForwardedCall {
+            path: PATH.into(),
+            query: url
+                .query_pairs()
+                .map(|(key, value)| [key.into_owned(), value.into_owned()])
+                .collect(),
+            body: garcon_js::json::Opaque::from_value(Value::Null),
+            signal: CancellationToken::new(),
+        };
+        let ForwardedDispatch::Shared(reply) = self.routes[PATH][&Method::GET].handle_forwarded(
+            call,
+            HttpRouteContext::new(None, ([127, 0, 0, 1], 0).into()),
+        ) else {
+            panic!("the snapshot route must be a shared route");
+        };
+        let reply = invoke_shared_route(reply).await.unwrap();
+        assert_eq!(reply.headers()[CACHE_CONTROL], "no-store");
+        let body = reply.body().as_deref().expect("expected a JSON response");
+        (reply.status(), garcon_js::json::from_slice(body).unwrap())
+    }
 }
 
 fn page() -> TranscriptPage {
@@ -385,4 +409,24 @@ async fn uses_the_standard_error_envelope_for_unexpected_transcript_failures() {
         *f.errors.borrow(),
         [format!("snapshot failed for chat {CHAT}: private path")]
     );
+}
+
+#[tokio::test]
+async fn forwarded_snapshots_answer_like_http_snapshots() {
+    for (query, status) in [
+        (format!("chatId={CHAT}"), StatusCode::OK),
+        (format!("chatId={CHAT}&limit=0"), StatusCode::OK),
+        (format!("chatId={CHAT}&limit=3&limit=bad"), StatusCode::OK),
+        (format!("chatId={CHAT}&chatId=bad"), StatusCode::OK),
+        ("chatId=bad".to_owned(), StatusCode::BAD_REQUEST),
+        (format!("chatId={CHAT}&limit=-1"), StatusCode::BAD_REQUEST),
+    ] {
+        let http = Fixture::new(Some(Ok(page()))).await.get(&query).await;
+        assert_eq!(http.0, status, "{query} {}", http.1);
+        let forwarded = Fixture::new(Some(Ok(page())))
+            .await
+            .get_forwarded(&query)
+            .await;
+        assert_eq!(forwarded, http, "{query}");
+    }
 }
