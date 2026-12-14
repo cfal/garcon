@@ -51,7 +51,10 @@ impl TryFrom<QueueDestinationBody> for QueueDestination {
 pub(super) struct QueueEntryCreateBody {
     #[serde(default)]
     expected_queue_destination: Option<QueueDestinationBody>,
-    #[serde(default, deserialize_with = "crate::command_request_validation::present")]
+    #[serde(
+        default,
+        deserialize_with = "crate::command_request_validation::present"
+    )]
     handoff: Option<AgentHandoffRequest>,
     client_request_id: CommandCorrelationId,
     client_message_id: CommandCorrelationId,
