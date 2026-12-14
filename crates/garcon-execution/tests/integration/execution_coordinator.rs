@@ -95,7 +95,7 @@ mod queue_commands;
 mod session_commands;
 mod stop_commands;
 
-const CHAT: &str = "chat-1";
+const CHAT: &str = super::COMMAND_CHAT;
 const VIEW: &str = "view-1";
 const TIME: &str = "1970-01-01T00:01:00.123Z";
 
