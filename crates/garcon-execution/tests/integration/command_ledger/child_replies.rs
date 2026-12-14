@@ -40,6 +40,7 @@ use garcon_contract::{
 use garcon_ledger::{
     contracts::{TranscriptViewId, transcript_view_id},
     sqlite_operations::LedgerResult,
+    store::{LedgerKey, LedgerPin, WritablePinError},
 };
 use tokio::{
     sync::{Notify, oneshot},
@@ -73,6 +74,13 @@ struct Probe {
 }
 
 impl AgentCommandNotices for Probe {
+    fn probe_existing_pinned<'a>(
+        &'a self,
+        _: &'a LedgerKey,
+    ) -> LocalBoxFuture<'a, Result<Option<LedgerPin>, WritablePinError>> {
+        Box::pin(std::future::ready(Ok(None)))
+    }
+
     fn existing_current_view(&self, chat: &str) -> LedgerResult<Option<TranscriptViewId>> {
         assert_eq!(chat, PARENT);
         if self.fail_view.get() {
