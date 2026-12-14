@@ -12,7 +12,7 @@ import type { TerminalCreateResponse, TerminalListResponse, TerminalStreamServer
 import { remoteBackendsForTrace } from '../../support/execution-backend.js';
 import { initializeFixtureRepository } from '../../support/git-fixture.js';
 import { observePending, withBulkFixture } from '../../support/executor-bulk-fixture.js';
-import { cliConfigDir } from '../../support/cli-fixture.js';
+import { cliConfigDir, setExecutorCliPolicy } from '../../support/cli-fixture.js';
 import { inspectCliContext, invokeCliProbe } from '../../support/ipc-cli-probe.js';
 
 for (const backend of remoteBackendsForTrace()) {
@@ -51,7 +51,7 @@ for (const backend of remoteBackendsForTrace()) {
       await appendFile(details.transcriptSource.value, `${separator}${nativeRows.join('\n')}\n`);
       const seeded = await client.reloadChat(historyId);
       expect(seeded.lastOrdinal).toBeGreaterThanOrEqual(25);
-      await client.patch(`/api/v1/executors/${executorId}`, { allowControllerCli: true });
+      await setExecutorCliPolicy(client, executorId, { mode: 'full' });
       const role = 'executor';
       const configDir = cliConfigDir(fixture, role);
       const pinned = await inspectCliContext(fixture, role);

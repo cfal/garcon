@@ -1,22 +1,32 @@
-use std::{cell::RefCell, rc::Rc};
+use std::{
+    cell::{Cell, RefCell},
+    rc::Rc,
+};
 
 use garcon_base::log::Logger;
-use garcon_contract::executors::effective_executor_id;
-use garcon_interface::{
-    domain_error::DomainError,
-    errors::executor_disconnect::{
-        EXECUTOR_DISCONNECTED_BEFORE_START, EXECUTOR_DISCONNECTED_MID_TURN,
-    },
+use garcon_chats::script_invocations::ScriptReplyChain;
+use garcon_contract::{chat_id::ChatId, executors::effective_executor_id};
+use garcon_interface::domain_error::DomainError;
+use garcon_interface::errors::executor_disconnect::{
+    EXECUTOR_DISCONNECTED_BEFORE_START, EXECUTOR_DISCONNECTED_MID_TURN,
 };
 use garcon_interface::{
     execution_v5::AgentExecutionHandle,
     producer::{AgentLaunchOutcome, AgentRunFailureDetail},
+    resources::AgentResourceScope,
 };
-use garcon_ledger::producer_lease::ProducerLease;
+use garcon_ledger::{
+    contracts::{LedgerRowData, RunOrigin, RunOutcome, is_presentation_only_provider_row},
+    producer_lease::ProducerLease,
+    service::{ProviderRowsCommitEvent, TranscriptRunRef},
+    store::LedgerKey,
+};
 use indexmap::{IndexMap, IndexSet};
+use tokio_util::sync::CancellationToken;
 
 use crate::{
     execution_aborts::ExecutionAborts,
+    managed_operation::{ManagedCheckpoint, ManagedStopOutcome, ManagedTurnKey},
     producer_bindings::{LaunchSettledEvent, ProducerBindings, TranscriptProducerLease},
     runtime_router_errors::{dispatch_failure_detail, is_lost_launch_reply},
     session_types::require_chat_execution_config,
@@ -40,6 +50,64 @@ struct NativeExecution {
     handle: AgentExecutionHandle,
 }
 
+#[derive(Clone)]
+pub struct ScriptProducerOrigin {
+    pub ownership_epoch: String,
+    pub scope: AgentResourceScope,
+    pub lifetime: CancellationToken,
+    pub profile: garcon_contract::script_permissions::ScriptTurnProfile,
+    admitted: Rc<Cell<usize>>,
+    reply_chain: Rc<RefCell<Option<Rc<ScriptReplyChain>>>>,
+}
+
+impl ScriptProducerOrigin {
+    pub fn reserve_reply_chain(
+        &self,
+        acquire: impl FnOnce() -> Option<Rc<ScriptReplyChain>>,
+    ) -> Option<Rc<ScriptReplyChain>> {
+        let mut chain = self.reply_chain.borrow_mut();
+        if chain.is_none() {
+            *chain = acquire();
+        }
+        chain.clone()
+    }
+
+    pub fn admit(&self) -> bool {
+        const MAX_SCRIPTS_PER_TURN: usize = 8;
+        if self.lifetime.is_cancelled() || self.admitted.get() >= MAX_SCRIPTS_PER_TURN {
+            return false;
+        }
+        self.admitted.set(self.admitted.get() + 1);
+        true
+    }
+}
+
+struct RunPublication {
+    bindings: Rc<ProducerBindings>,
+    script: Option<ScriptProducerOrigin>,
+    point: Option<PendingNativePoint>,
+}
+
+pub(super) struct NativePointBinding {
+    pub ledger_key: LedgerKey,
+    pub view_id: String,
+}
+
+struct PendingNativePoint {
+    binding: NativePointBinding,
+    anchor: Option<u64>,
+}
+
+#[derive(Clone)]
+pub struct NativeCheckpointProof {
+    pub ledger_key: LedgerKey,
+    pub scope: AgentResourceScope,
+    pub agent_session_id: String,
+    pub checkpoint: ManagedCheckpoint,
+}
+
+const MAX_NATIVE_CHECKPOINTS: usize = 1024;
+
 pub struct RuntimeSessions {
     chats: Rc<dyn RuntimeRouterChats>,
     ledger: Rc<dyn RuntimeRouterLedger>,
@@ -49,7 +117,8 @@ pub struct RuntimeSessions {
     producers: RefCell<IndexMap<String, ExecutorProducer>>,
     executions: RefCell<IndexMap<String, NativeExecution>>,
     setting_up: RefCell<IndexMap<String, String>>,
-    publications: RefCell<IndexMap<RunKey, Rc<ProducerBindings>>>,
+    publications: RefCell<IndexMap<RunKey, RunPublication>>,
+    native_checkpoints: RefCell<IndexMap<String, NativeCheckpointProof>>,
     pending_aborts: RefCell<IndexSet<RunKey>>,
 }
 
@@ -71,6 +140,7 @@ impl RuntimeSessions {
             executions: RefCell::default(),
             setting_up: RefCell::default(),
             publications: RefCell::default(),
+            native_checkpoints: RefCell::default(),
             pending_aborts: RefCell::default(),
         }
     }
@@ -120,10 +190,16 @@ impl RuntimeSessions {
         on_started: impl FnOnce() -> Option<LocalExecutionFuture<'static>> + 'static,
     ) -> ExecutionOperationResult<String> {
         let run_id = self.ledger.begin_run(chat_id, turn_id)?;
+        self.native_checkpoints.borrow_mut().shift_remove(chat_id);
         bindings.on_started(run_id.clone(), on_started);
-        self.publications
-            .borrow_mut()
-            .insert(run_key(chat_id, &run_id), bindings);
+        self.publications.borrow_mut().insert(
+            run_key(chat_id, &run_id),
+            RunPublication {
+                bindings,
+                script: None,
+                point: None,
+            },
+        );
         self.setting_up
             .borrow_mut()
             .insert(chat_id.into(), run_id.clone());
@@ -134,6 +210,132 @@ impl RuntimeSessions {
         let mut setup = self.setting_up.borrow_mut();
         if setup.get(chat_id).is_some_and(|current| current == run_id) {
             setup.shift_remove(chat_id);
+        }
+    }
+
+    pub(super) fn bind_script_producer(
+        &self,
+        chat_id: &str,
+        run_id: &str,
+        scope: &AgentResourceScope,
+        ownership_epoch: &str,
+        options: &crate::session_types::RunAgentTurnOptions,
+        point: Option<NativePointBinding>,
+    ) -> ExecutionOperationResult<()> {
+        let mut publications = self.publications.borrow_mut();
+        let publication = publications
+            .get_mut(&run_key(chat_id, run_id))
+            .ok_or("The producer run was retired before launch")?;
+        publication.script = Some(ScriptProducerOrigin {
+            scope: scope.clone(),
+            ownership_epoch: ownership_epoch.into(),
+            lifetime: CancellationToken::new(),
+            profile: options.script_profile,
+            admitted: Rc::default(),
+            reply_chain: Rc::new(RefCell::new(
+                options
+                    .script_control_guard
+                    .as_ref()
+                    .and_then(|guard| guard.reply_chain()),
+            )),
+        });
+        publication.point = point.map(|binding| PendingNativePoint {
+            binding,
+            anchor: None,
+        });
+        Ok(())
+    }
+
+    pub(crate) fn observe_native_checkpoint_rows(&self, event: &ProviderRowsCommitEvent<'_>) {
+        let Some(run) = event.run_id else { return };
+        let mut publications = self.publications.borrow_mut();
+        let Some(point) = publications
+            .get_mut(&run_key(event.chat_id, run))
+            .and_then(|publication| publication.point.as_mut())
+            .filter(|point| point.binding.view_id == event.view_id.as_str())
+        else {
+            return;
+        };
+        for row in event.rows {
+            if matches!(row.data, LedgerRowData::ProviderRow { .. })
+                && !is_presentation_only_provider_row(row)
+            {
+                point.anchor = row.provider_meta.is_some().then_some(row.ordinal);
+            }
+        }
+    }
+
+    pub(crate) fn settle_native_checkpoint(&self, run: &TranscriptRunRef) {
+        let proof = (|| {
+            let terminal = run.terminal.as_ref().filter(|terminal| {
+                terminal.origin == RunOrigin::Provider && terminal.outcome == RunOutcome::Finished
+            })?;
+            let publications = self.publications.borrow();
+            let publication = publications.get(&run_key(&run.chat_id, &run.run_id))?;
+            let origin = publication
+                .script
+                .as_ref()
+                .filter(|origin| !origin.lifetime.is_cancelled())?;
+            let point = publication.point.as_ref()?;
+            let anchor_ordinal = point.anchor.filter(|ordinal| *ordinal < terminal.ordinal)?;
+            if point.binding.view_id != terminal.view_id.as_str() {
+                return None;
+            }
+            let chat_id = ChatId::parse_str(&run.chat_id).ok()?;
+            let agent_session_id = self
+                .chats
+                .get_chat(&run.chat_id)?
+                .agent_session_id
+                .filter(|id| !id.is_empty())?;
+            Some(NativeCheckpointProof {
+                ledger_key: point.binding.ledger_key.clone(),
+                scope: origin.scope.clone(),
+                agent_session_id,
+                checkpoint: ManagedCheckpoint {
+                    source: ManagedTurnKey {
+                        chat_id,
+                        turn_id: run.run_id.clone(),
+                    },
+                    transcript_view_id: terminal.view_id.to_string(),
+                    ordinal: terminal.ordinal,
+                    anchor_ordinal,
+                    agent_ownership_epoch: origin.ownership_epoch.clone(),
+                },
+            })
+        })();
+        let mut completed = self.native_checkpoints.borrow_mut();
+        completed.shift_remove(&run.chat_id);
+        if let Some(proof) = proof {
+            if completed.len() >= MAX_NATIVE_CHECKPOINTS {
+                completed.shift_remove_index(0);
+            }
+            completed.insert(run.chat_id.clone(), proof);
+        }
+    }
+
+    pub fn native_checkpoint(&self, chat: &str) -> Option<NativeCheckpointProof> {
+        self.native_checkpoints.borrow().get(chat).cloned()
+    }
+
+    pub(crate) fn forget_native_checkpoint(&self, chat: &str) {
+        self.native_checkpoints.borrow_mut().shift_remove(chat);
+    }
+
+    pub fn script_producer_origin(
+        &self,
+        chat_id: &str,
+        run_id: &str,
+    ) -> Option<ScriptProducerOrigin> {
+        self.publications
+            .borrow()
+            .get(&run_key(chat_id, run_id))?
+            .script
+            .clone()
+    }
+
+    pub fn fence_script_producer(&self, chat_id: &str, run_id: &str) {
+        if let Some(origin) = self.script_producer_origin(chat_id, run_id) {
+            origin.lifetime.cancel();
         }
     }
 
@@ -159,6 +361,7 @@ impl RuntimeSessions {
             .borrow_mut()
             .shift_remove(&run_key(chat, run));
         if !is_lost_launch_reply(error) {
+            self.fence_script_producer(chat, run);
             self.forget_publication(chat, run);
             self.ledger
                 .fail_run(chat, run, dispatch_failure_detail(error))?;
@@ -192,6 +395,7 @@ impl RuntimeSessions {
                 self.aborts.request(chat, agent, &handle, "lost launch");
             }
             AgentLaunchOutcome::Failed { error } if active => {
+                self.fence_script_producer(chat, &run_id);
                 self.forget_publication(chat, &run_id);
                 self.ledger.fail_run(chat, &run_id, error)?;
             }
@@ -228,10 +432,41 @@ impl RuntimeSessions {
         }
     }
 
+    pub async fn interrupt_managed_turn(
+        &self,
+        turn: &ManagedTurnKey,
+    ) -> ExecutionOperationResult<ManagedStopOutcome> {
+        let chat_id = turn.chat_id.as_str();
+        let run_id = turn.turn_id.as_str();
+        if self.ledger.active_run_id(chat_id).as_deref() != Some(run_id) {
+            return Ok(ManagedStopOutcome::NotCurrent);
+        }
+        let execution = self
+            .executions
+            .borrow()
+            .get(chat_id)
+            .filter(|execution| execution.run_id == run_id)
+            .cloned();
+        let Some(execution) = execution else {
+            return Ok(ManagedStopOutcome::Failed);
+        };
+        self.fence_script_producer(chat_id, run_id);
+        let acknowledged = self
+            .aborts
+            .interrupt_exact(&execution.agent_id, &execution.handle)
+            .await?;
+        Ok(if acknowledged {
+            ManagedStopOutcome::InterruptRequested
+        } else {
+            ManagedStopOutcome::Failed
+        })
+    }
+
     pub fn abort_session(&self, chat_id: &str) -> ExecutionOperationResult<bool> {
         let Some(run_id) = self.ledger.active_run_id(chat_id) else {
             return Ok(false);
         };
+        self.fence_script_producer(chat_id, &run_id);
         let active = self
             .executions
             .borrow()
@@ -256,6 +491,7 @@ impl RuntimeSessions {
     }
 
     pub fn abort_publication(&self, chat_id: &str, run_id: &str) {
+        self.fence_script_producer(chat_id, run_id);
         if let Some(active) = self.take_execution(chat_id, run_id) {
             self.aborts.request(
                 chat_id,
@@ -281,6 +517,9 @@ impl RuntimeSessions {
     }
 
     pub fn execution_session_lost(&self, executor_id: &str) {
+        self.native_checkpoints
+            .borrow_mut()
+            .retain(|_, proof| proof.scope.executor_id != executor_id);
         let runs: Vec<_> = self
             .ledger
             .active_chat_ids()
@@ -341,6 +580,7 @@ impl RuntimeSessions {
     }
 
     fn fail_lost_run(&self, chat_id: &str, run_id: &str) -> ExecutionOperationResult<()> {
+        self.fence_script_producer(chat_id, run_id);
         self.pending_aborts
             .borrow_mut()
             .shift_remove(&run_key(chat_id, run_id));
@@ -382,12 +622,12 @@ impl RuntimeSessions {
     }
 
     fn forget_publication(&self, chat_id: &str, run_id: &str) {
-        if let Some(bindings) = self
+        if let Some(publication) = self
             .publications
             .borrow_mut()
             .shift_remove(&run_key(chat_id, run_id))
         {
-            bindings.forget_run(run_id);
+            publication.bindings.forget_run(run_id);
         }
     }
 }

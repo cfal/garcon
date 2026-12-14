@@ -119,6 +119,7 @@ pub struct ExecutorServices {
     pub terminals: bool,
     pub directory_creation: bool,
     pub browser: bool,
+    pub script_evaluation: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

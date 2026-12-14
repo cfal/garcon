@@ -69,7 +69,7 @@ git clone https://github.com/cfal/garcon.git
 cd garcon
 bun run setup   # install dependencies (build time only)
 bun run build   # build the web app the server serves (build time only)
-cargo build --release -p garcon-controller -p garcon-executor
+cargo build --release -p garcon-controller -p garcon-executor -p garcon-monty-worker
 target/release/garcon-controller --project-base-dir ~/repos
 ```
 
@@ -91,7 +91,7 @@ The image bundles Claude Code, Codex, Cursor Agent, OpenCode, Amp, Factory Droid
 
 ### Release downloads
 
-[GitHub releases](https://github.com/cfal/garcon/releases) include the full Linux x64 bundle (`garcon-controller`, `garcon-executor`, `garcon-cli`, and the web app, with `SHA256SUMS`), a statically linked Linux x64 executor, source, checksums, provenance, and explicitly labeled native previews. Choose the `garcon-` bundle for your libc (glibc by default, musl on Alpine). Extract the bundle and run `bin/garcon-controller --project-base-dir ~/repos` from it; it runs the bundled `garcon-executor` as its Local executor, and no Bun or Node is needed. Windows server downloads return with the native Windows build. Native previews are not signed production distributions; Android connections remain disabled and iOS is simulator-only. Human publication starts Docker promotion to the exact version tag and, for the current stable release, `latest`. See [release verification and operations](docs/releases.md).
+[GitHub releases](https://github.com/cfal/garcon/releases) include the full Linux x64 bundle (`garcon-controller`, `garcon-executor`, `garcon-cli`, `garcon-monty-worker`, and the web app, with `SHA256SUMS`), a statically linked Linux x64 executor and evaluator pair, source, checksums, provenance, and explicitly labeled native previews. Choose the `garcon-` bundle for your libc (glibc by default, musl on Alpine). Extract the bundle and run `bin/garcon-controller --project-base-dir ~/repos` from it; it runs the bundled `garcon-executor` as its Local executor, and no Bun or Node is needed. Windows server downloads return with the native Windows build. Native previews are not signed production distributions; Android connections remain disabled and iOS is simulator-only. Human publication starts Docker promotion to the exact version tag and, for the current stable release, `latest`. See [release verification and operations](docs/releases.md).
 
 ## First Run
 
@@ -125,7 +125,7 @@ Run `garcon-controller --help` for every option, and see the [server configurati
 
 Each recipe starts Garcon at login, restarts it after a crash, writes a log, pins the config folder, and runs as your normal user. While the service runs, do not also start Garcon by hand on the same config folder.
 
-Use absolute paths. The recipes run a source build's `target/release/garcon-controller`; for a release bundle, use its `bin/garcon-controller` instead. Keep `garcon-executor` beside it; the controller runs it as the Local executor. Services do not load your shell profile, so set `PATH` to include the folders that hold your agent CLIs. Copy the value from `echo $PATH` in a working terminal.
+Use absolute paths. The recipes run a source build's `target/release/garcon-controller`; for a release bundle, use its `bin/garcon-controller` instead. Keep `garcon-executor` and the [Python evaluator](docs/cli.md#python-evaluator) beside it; the controller runs it as the Local executor. Services do not load your shell profile, so set `PATH` to include the folders that hold your agent CLIs. Copy the value from `echo $PATH` in a working terminal.
 
 ### Linux (systemd user service)
 
@@ -282,7 +282,7 @@ the executable and its config-root argument before stopping that process.
 Follow these rules when asked to install or host Garcon:
 
 - Use the [Keep it running](#keep-it-running) recipe for the user's OS. Do not write a custom service manager or edit files in the Garcon repository.
-- Confirm these with the user before writing anything: the repository path, the projects folder (`--project-base-dir`), and the config folder (`GARCON_CONFIG_DIR`). Resolve the `garcon-controller` binary, the `garcon-executor` beside it, and every path to an absolute path and check that each exists.
+- Confirm these with the user before writing anything: the repository path, the projects folder (`--project-base-dir`), and the config folder (`GARCON_CONFIG_DIR`). Resolve the `garcon-controller` binary, the `garcon-executor` and `garcon-monty-worker` beside it, and every path to an absolute path and check that each exists.
 - Before starting, check the service status and log, then probe the intended root with `garcon-cli --config-dir <directory> --runtime controller chats --limit 1 --json`. A failed probe is not proof the service is stopped. Check whether the configured web port is in use separately. Never start a second controller on the same config folder.
 - If more than one `.garcon` folder exists, show the user what each contains and ask which to keep. Do not merge or delete workspaces without explicit approval.
 - Run as the user's normal account, never as root or administrator.
@@ -300,7 +300,7 @@ switch to a different role to recover from a CLI connection failure.
 
 ### Developing Garcon
 
-Read [AGENTS.md](AGENTS.md) for the repository's engineering rules, then [docs/file-structure.md](docs/file-structure.md). Validate changes with `bun run check`, `bun run test`, and a timed `target/release/garcon-controller --port 0` after `cargo build --release -p garcon-controller -p garcon-executor`; never stop a server you did not start.
+Read [AGENTS.md](AGENTS.md) for the repository's engineering rules, then [docs/file-structure.md](docs/file-structure.md). Validate changes with `bun run check`, `bun run test`, and a timed `target/release/garcon-controller --port 0` after `cargo build --release -p garcon-controller -p garcon-executor -p garcon-monty-worker`; never stop a server you did not start.
 
 ## Why Garcon
 

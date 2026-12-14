@@ -10,7 +10,7 @@
 {"preparation":{"executorId":"fixture-executor","instanceId":"fixture-instance","integrationId":"codex","kind":"project-path-preparation","id":"fixture-project-path-preparation"},"nativeSession":{"ownerId":"codex","schemaVersion":1,"value":{"2":2,"10":10,"n":1,"big":9007199254740992,"exp21":1e+21,"zero":0}}}
 null
 {"kind":"provider-reference","value":"fixture-native-source"}
-{"selectionLabel":"Fixture format","inputFormatByModel":{"fixture-model":"plain"}}
+{"selectionLabel":"Fixture format","inputFormatByModel":{"fixture-model":"plain"},"commandModels":["fixture-model"]}
 {"fileMimeTypes":"any","inlineTextMaxBytes":4096}
 {"ready":false,"reason":"Synthetic unavailability"}
 {"strict":true,"requireNativeDiscovery":true}

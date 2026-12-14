@@ -293,7 +293,7 @@ const load: Sample[] = [];
 const processes: ProcessSample[] = [];
 const shutdownRechecks: ShutdownSample[] = [];
 const omissions: { name: string; configuration: string; clients: number; round: number; error: string }[] = [];
-const sizes = Object.fromEntries([controllerBinary, join(binaryDir, 'garcon-executor'), join(binaryDir, 'garcon-cli')]
+const sizes = Object.fromEntries([controllerBinary, join(binaryDir, 'garcon-executor'), join(binaryDir, 'garcon-cli'), join(binaryDir, 'garcon-monty-worker')]
   .filter(existsSync).map((path) => [path.split('/').at(-1)!, statSync(path).size]));
 const webBytes = Number(commandOutput(['du', '--apparent-size', '--block-size=1', '--summarize', webBuildDir]).split(/\s+/)[0]);
 const workloads: WorkloadData = { samples: [], omissions: [] };

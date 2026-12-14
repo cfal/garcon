@@ -6,18 +6,22 @@ use garcon_contract::api_providers::{
 };
 use garcon_contract::executor_path::ExecutorPath;
 use garcon_contract::project_resolution::ProjectResolution;
+use garcon_contract::script::{ScriptStepReply, ScriptStepRequest};
 use garcon_contract::tickets::TicketProjectDefault;
 use serde::{Deserialize, Serialize};
 
 use crate::{
     abort_signal::AbortSignal,
     browser::ExecutionBrowserService,
+    errors::{AgentCallError, AgentDeliveryOutcome, AgentIntegrationErrorCode},
     files::ExecutionFilesService,
     git::{ExecutionGhService, ExecutionGitService},
     integration::AgentIntegration,
     resources::{ExecutorCallOptions, ExecutorResult},
     terminals::ExecutionTerminalService,
 };
+
+pub const SCRIPT_STEP_TIMEOUT_MS: u64 = 10_000;
 
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -96,6 +100,7 @@ pub struct ExecutorServices {
     pub terminals: bool,
     pub directory_creation: bool,
     pub browser: bool,
+    pub script_evaluation: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -113,6 +118,19 @@ pub trait ExecutionRuntimeApi {
     fn id(&self) -> &str;
     fn availability(&self) -> ExecutorAvailability;
     async fn get_info(&self, options: Option<ExecutorCallOptions>) -> ExecutorResult<ExecutorInfo>;
+    async fn step_script(
+        &self,
+        _expected_instance_id: &str,
+        _request: ScriptStepRequest,
+        _options: Option<ExecutorCallOptions>,
+    ) -> ExecutorResult<ScriptStepReply> {
+        Err(AgentCallError::with_code(
+            AgentDeliveryOutcome::NotDispatched,
+            "Script evaluation is not supported by this runtime",
+            AgentIntegrationErrorCode::OPERATION_UNSUPPORTED,
+        )
+        .into())
+    }
     async fn get_agent_integration(
         &self,
         agent_id: &str,

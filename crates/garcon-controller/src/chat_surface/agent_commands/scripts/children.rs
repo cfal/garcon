@@ -1,0 +1,226 @@
+use std::{rc::Rc, sync::Arc, time::Duration};
+
+use garcon_base::keyed_lock::LockAborted;
+use garcon_chats::{
+    agent_child_turn_replies::{ChildTurnTerminals, terminal_outcome},
+    script_invocations::{ScriptDisclosureGuard, ScriptHostRequest, ScriptInvocationOrigin},
+};
+use garcon_contract::{
+    chat_id::ChatId,
+    script_result::{ScriptChildKind, ScriptChildResult, parse_script_child_result_notice},
+};
+use garcon_execution::{
+    chat_execution_coordinator::ChatExecutionCoordinator,
+    control_input_delivery::ControlInputSignal, control_state::ScriptControlCheck,
+    types::ServerControlInput,
+};
+use garcon_ledger::service::{TranscriptLedgerService, TranscriptNoticeInput};
+use tokio::sync::{OwnedSemaphorePermit, Semaphore};
+use tokio_util::{sync::CancellationToken, task::TaskTracker};
+
+use super::{Scope, ScriptFollowUpSuppression, ScriptUsage, ScriptUsageKind};
+
+pub(super) struct ChildReplies {
+    scope: Rc<Scope>,
+    ledger: Rc<TranscriptLedgerService>,
+    coordinator: Rc<ChatExecutionCoordinator>,
+    turns: Rc<dyn ChildTurnTerminals>,
+    admission: Arc<Semaphore>,
+    stop: CancellationToken,
+    tasks: TaskTracker,
+    usage: Rc<ScriptUsage>,
+}
+
+impl ChildReplies {
+    pub(super) fn new(
+        scope: Rc<Scope>,
+        ledger: Rc<TranscriptLedgerService>,
+        coordinator: Rc<ChatExecutionCoordinator>,
+        turns: Rc<dyn ChildTurnTerminals>,
+        usage: Rc<ScriptUsage>,
+    ) -> Self {
+        Self {
+            scope,
+            ledger,
+            coordinator,
+            turns,
+            admission: Arc::new(Semaphore::new(128)),
+            stop: CancellationToken::new(),
+            tasks: TaskTracker::new(),
+            usage,
+        }
+    }
+
+    pub(super) fn reserve(&self) -> Option<OwnedSemaphorePermit> {
+        self.admission.clone().try_acquire_owned().ok()
+    }
+
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "completion binds one child turn and one originating script call"
+    )]
+    pub(super) fn watch(
+        self: &Rc<Self>,
+        request: &ScriptHostRequest<'_>,
+        kind: ScriptChildKind,
+        child: &ChatId,
+        turn: &str,
+        reference: Option<String>,
+        disclosure: ScriptDisclosureGuard,
+        permit: OwnedSemaphorePermit,
+    ) -> Option<Box<dyn FnOnce()>> {
+        let origin = request.invocation.origin.clone();
+        let signal = origin.reply_chain.lifetime().child_token();
+        if signal.is_cancelled() {
+            return None;
+        }
+        let pending = self
+            .turns
+            .wait_for_turn_terminal(child, turn, signal.clone());
+        let owner = self.clone();
+        let at = request.invocation.at.clone();
+        let legacy = request.legacy_child.cloned();
+        let (child, turn, ordinal, index) = (
+            child.to_string(),
+            turn.to_owned(),
+            request.invocation.ordinal,
+            request.index,
+        );
+        Some(Box::new(move || {
+            let tasks = owner.tasks.clone();
+            tasks.spawn_local(async move {
+                let _permit = permit;
+                let _cancel = signal.clone().drop_guard();
+                let usage_kind = ScriptUsageKind::from_legacy(origin.legacy);
+                let receipt = tokio::select! {
+                    biased;
+                    () = owner.stop.cancelled() => { owner.usage.suppressed(usage_kind, ScriptFollowUpSuppression::Stale); return; },
+                    () = signal.cancelled() => { owner.usage.suppressed(usage_kind, ScriptFollowUpSuppression::Stale); return; },
+                    () = origin.lifetime.cancelled() => { owner.usage.suppressed(usage_kind, ScriptFollowUpSuppression::Stale); return; },
+                    result = tokio::time::timeout(Duration::from_secs(300), pending) => {
+                        result.ok().and_then(Result::ok).flatten()
+                    }
+                };
+                let result = ScriptChildResult {
+                    request_view_id: origin.view_id.to_string(),
+                    request_ordinal: ordinal,
+                    call_index: index,
+                    kind,
+                    turn_id: turn,
+                    reference,
+                    outcome: terminal_outcome(receipt, child),
+                };
+                owner
+                    .deliver(origin, result, at, signal, disclosure, legacy)
+                    .await;
+            });
+        }))
+    }
+
+    async fn deliver(
+        &self,
+        origin: ScriptInvocationOrigin,
+        result: ScriptChildResult,
+        at: String,
+        signal: CancellationToken,
+        disclosure: ScriptDisclosureGuard,
+        legacy: Option<garcon_contract::garcon_agent_request::GarconAgentRequestOptions>,
+    ) {
+        let chat = origin.ledger_key.chat_id();
+        let suppress = |reason| {
+            self.usage
+                .suppressed(ScriptUsageKind::from_legacy(origin.legacy), reason)
+        };
+        let current = || !signal.is_cancelled() && disclosure() && self.scope.is_current(&origin);
+        if !current() {
+            suppress(ScriptFollowUpSuppression::Stale);
+            return;
+        }
+        let output = match legacy {
+            Some(legacy) => super::legacy::child_terminal(&result, legacy),
+            None => result.to_control_input().and_then(|content| {
+                let (summary, detail) = parse_script_child_result_notice(&content)?;
+                Some(("Garcon Script child", summary, detail, content))
+            }),
+        };
+        let Some((title, summary, detail, content)) = output else {
+            suppress(ScriptFollowUpSuppression::Unavailable);
+            return;
+        };
+        let Ok(Some(pin)) = self
+            .scope
+            .store
+            .probe_existing_pinned(&origin.ledger_key)
+            .await
+        else {
+            suppress(ScriptFollowUpSuppression::Stale);
+            return;
+        };
+        if !current() {
+            suppress(ScriptFollowUpSuppression::Stale);
+            return;
+        }
+        if self
+            .ledger
+            .append_notice(
+                chat,
+                &origin.view_id,
+                TranscriptNoticeInput {
+                    title: Some(title),
+                    content: &summary,
+                    detail: Some(&detail),
+                    at: None,
+                },
+            )
+            .is_err()
+        {
+            suppress(ScriptFollowUpSuppression::Unavailable);
+            return;
+        }
+        drop(pin);
+        if !origin.reply_chain.reserve_follow_up() {
+            suppress(ScriptFollowUpSuppression::Limit);
+            return;
+        }
+        let guard = ScriptControlCheck::for_reply(
+            origin.profile,
+            origin.managed,
+            origin.reply_chain.clone(),
+            {
+                let scope = self.scope.clone();
+                let origin = origin.clone();
+                move || disclosure() && scope.is_current(&origin)
+            },
+        );
+        let delivered = self
+            .coordinator
+            .queue_script_control_input(
+                chat,
+                ServerControlInput {
+                    content,
+                    transcript_view_id: origin.view_id.to_string(),
+                    created_at: at,
+                    receipt: None,
+                },
+                guard,
+                ControlInputSignal {
+                    token: &signal,
+                    reason: &|| LockAborted.into(),
+                },
+            )
+            .await;
+        if delivered.is_err() {
+            suppress(ScriptFollowUpSuppression::Unavailable);
+        }
+    }
+
+    pub(super) fn shutdown(&self) {
+        self.stop.cancel();
+        self.admission.close();
+        self.tasks.close();
+    }
+
+    pub(super) async fn drain(&self) {
+        self.tasks.wait().await;
+    }
+}

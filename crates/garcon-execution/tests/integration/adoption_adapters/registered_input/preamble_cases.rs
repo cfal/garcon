@@ -4,6 +4,7 @@ use garcon_contract::{
     agent_execution::AgentAuthSource,
     error_codes::ErrorCode,
     preambles::{PREAMBLE_FILE_CONTEXT_SEPARATOR, PreamblesSnapshot},
+    script_permissions::ScriptTurnProfile,
 };
 use garcon_execution::{
     catalog_service::AgentCatalogService, generation_config_source::AgentGenerationSource,
@@ -129,7 +130,18 @@ impl Fixture {
     }
 
     async fn admit(&self, id: &str, content: &str, queued: bool) -> ExecutionOperationResult<bool> {
-        let (message, options) = input(id, content);
+        self.admit_with(id, content, queued, |_| {}).await
+    }
+
+    async fn admit_with(
+        &self,
+        id: &str,
+        content: &str,
+        queued: bool,
+        update: impl FnOnce(&mut UserInputAdmissionOptions),
+    ) -> ExecutionOperationResult<bool> {
+        let (message, mut options) = input(id, content);
+        update(&mut options);
         let identified = IdentifiedUserInput {
             client_request_id: id,
             options: &options,
@@ -180,6 +192,7 @@ fn input(id: &str, content: &str) -> (UserMessage, UserInputAdmissionOptions) {
             client_message_id: Some(id.into()),
             turn_id: Some(id.into()),
             command_type: Some(UserInputCommandType::AgentRun),
+            script_profile: ScriptTurnProfile::Interactive,
             ..Default::default()
         },
     )
@@ -219,6 +232,99 @@ async fn applies_the_saved_selection_order_skipping_missing_and_including_manual
                 ])
             );
             assert!(f.prefix("opening").contains("second body\n\nfirst body"));
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn explicit_script_selection_renders_only_for_enabled_interactive_input() {
+    use garcon_execution::preamble_selection::StoredPreambleSelection;
+    use garcon_js::ManualClock;
+    use garcon_stores::preambles::setup::{
+        initialize_preamble_store, install_opt_in_script_preamble,
+    };
+
+    LocalSet::new()
+        .run_until(async {
+            let mut f = Fixture::new().await;
+            let clock = ManualClock::new(0);
+            let store = initialize_preamble_store(f._root.path().to_str().unwrap(), &clock, None)
+                .await
+                .unwrap();
+            install_opt_in_script_preamble(&store, &clock, true, None)
+                .await
+                .unwrap();
+            let catalog = store.snapshot();
+            let marker = catalog.preambles.last().unwrap();
+            let allow = Rc::new(Cell::new(true));
+            f.adapter.preambles =
+                Rc::new(StoredPreambleSelection::new(store).with_script_guidance({
+                    let allow = allow.clone();
+                    move |chat_id, profile| {
+                        assert_eq!(chat_id, CHAT);
+                        assert_eq!(profile, ScriptTurnProfile::Interactive);
+                        allow.get().then(|| "return chat_id()".to_owned())
+                    }
+                }));
+            f.arm(boundary(), 1, &[&marker.id]);
+            assert!(f.admit("enabled", "Synthetic input", false).await.unwrap());
+            assert!(f.prefix("enabled").contains("return chat_id()"));
+            allow.set(false);
+            f.arm(selection(2), 2, &[&marker.id]);
+            assert!(f.admit("disabled", "Synthetic input", false).await.unwrap());
+            assert!(f.prefix("disabled").is_empty());
+
+            allow.set(true);
+            for (index, (name, profile)) in [
+                ("managed", ScriptTurnProfile::Interactive),
+                ("cli", ScriptTurnProfile::Interactive),
+                ("unattended", ScriptTurnProfile::Unattended),
+                ("emit-only", ScriptTurnProfile::EmitOnly),
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                let revision = 3 + index as u64;
+                f.arm(selection(revision), revision, &[&marker.id]);
+                assert!(
+                    f.admit_with(name, "Synthetic input", false, |options| {
+                        options.script_profile = profile;
+                        options.managed_script_origin = name == "managed";
+                        if name == "cli" {
+                            options.cli_authority =
+                                Some(garcon_execution::types::CliInputAuthority(Rc::new(|| {
+                                    Ok(())
+                                })));
+                        }
+                    })
+                    .await
+                    .unwrap()
+                );
+                assert!(f.prefix(name).is_empty(), "{name}");
+            }
+            f.arm(selection(7), 7, &[]);
+            assert!(
+                f.admit("not-selected", "Synthetic input", true)
+                    .await
+                    .unwrap()
+            );
+            assert!(f.prefix("not-selected").is_empty());
+            f.arm(selection(8), 8, &[&marker.id]);
+            assert!(
+                f.admit("selected-again", "Synthetic input", false)
+                    .await
+                    .unwrap()
+            );
+            assert!(f.prefix("selected-again").contains("return chat_id()"));
+            assert_eq!(
+                f.adapter
+                    .chats
+                    .get_chat(CHAT)
+                    .unwrap()
+                    .preamble_selection
+                    .ordered_preamble_ids,
+                std::slice::from_ref(&marker.id),
+            );
         })
         .await;
 }

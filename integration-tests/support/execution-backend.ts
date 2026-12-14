@@ -38,10 +38,10 @@ export function backendsForTrace<const T extends ExecutionBackend>(choices: read
   return choices.filter(backend => backend === selected);
 }
 
-export function executorLaunch(repoRoot: string) {
+export function executorLaunch(repoRoot: string, binary = process.env.GARCON_TEST_RUST_EXECUTOR_BINARY) {
   const worker = process.env.GARCON_TEST_WORKER ?? 'rust';
   if (worker !== 'rust') throw new Error(`Unknown worker: ${worker}`);
-  const command = [requireRustTestBinary(repoRoot, process.env.GARCON_TEST_RUST_EXECUTOR_BINARY, 'garcon-executor')];
+  const command = [requireRustTestBinary(repoRoot, binary, 'garcon-executor')];
   return { worker, command };
 }
 
@@ -109,11 +109,12 @@ export class ExecutorProcess {
 
   static async start(input: {
     readonly repoRoot: string;
+    readonly executorBinary?: string;
     readonly directories: IntegrationDirectories;
     readonly environment: Record<string, string>;
     readonly connection: { readonly kind: 'listen'; readonly port: number; readonly bindAddress?: string } | { readonly kind: 'dial'; readonly url: string };
   }): Promise<ExecutorProcess> {
-    const launch = executorLaunch(input.repoRoot);
+    const launch = executorLaunch(input.repoRoot, input.executorBinary);
     const env = isolatedEnvironment(input.directories.home, input.environment);
     await mkdir(env.TMPDIR, { recursive: true });
     const child = Bun.spawn({
@@ -201,6 +202,7 @@ export class ExecutionBackendFixture {
     readonly directories: IntegrationDirectories,
     readonly environment: Record<string, string>,
     private readonly interceptConnection?: (url: URL) => Promise<string>,
+    private readonly executorBinary?: string,
   ) {}
 
   get #logEntries(): readonly ProcessLogLine[] { return [...this.#completedLogs, ...(this.#worker?.logEntries ?? [])]; }
@@ -228,6 +230,7 @@ export class ExecutionBackendFixture {
     const launchWorker = async (connection: Parameters<typeof ExecutorProcess.start>[0]['connection']) => {
       this.#workerLaunch = {
         repoRoot: options.repoRoot, directories: this.directories, environment: this.environment,
+        executorBinary: this.executorBinary,
         connection,
       };
       this.#worker = await ExecutorProcess.start(this.#workerLaunch);
@@ -274,8 +277,11 @@ export class ExecutionBackendFixture {
           await this.#request(`/api/v1/executors/${this.#executorId}`, 'PATCH', {
             connection: { direction: 'executor-connects', connectionUrl, noTls: true },
           });
-          this.#workerLaunch = { repoRoot: options.repoRoot, directories: this.directories, environment: this.environment,
-            connection: { kind: 'dial', url: connectionUrl } };
+          this.#workerLaunch = {
+            repoRoot: options.repoRoot, directories: this.directories, environment: this.environment,
+            executorBinary: this.executorBinary,
+            connection: { kind: 'dial', url: connectionUrl },
+          };
         }
         if (!this.#worker) await launchWorker(this.#workerLaunch!.connection);
       }

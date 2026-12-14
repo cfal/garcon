@@ -42,6 +42,7 @@ export interface ConversationFeedProjectionInput {
 	reserveComposerCapSpace: boolean;
 	transcriptViewId: string;
 	pendingPermissions: PendingPermissionRequest[];
+	scriptApprovalId?: string;
 	combineToolUseMessages: boolean;
 	expandedToolMemberIds: ReadonlySet<string>;
 	protectedVirtualKeys: readonly string[];
@@ -128,6 +129,7 @@ function sameInput(
 		left.earlierBoundary === right.earlierBoundary &&
 		left.showLaterBoundary === right.showLaterBoundary &&
 		left.reserveComposerCapSpace === right.reserveComposerCapSpace &&
+		left.scriptApprovalId === right.scriptApprovalId &&
 		left.pendingPermissions === right.pendingPermissions,
 	);
 }
@@ -151,6 +153,7 @@ function sameProjectionConfiguration(
 		left.earlierBoundary === right.earlierBoundary &&
 		left.showLaterBoundary === right.showLaterBoundary &&
 		left.reserveComposerCapSpace === right.reserveComposerCapSpace &&
+		left.scriptApprovalId === right.scriptApprovalId &&
 		left.pendingPermissions.length === right.pendingPermissions.length &&
 		left.pendingPermissions.every(
 			(permission, index) => permission === right.pendingPermissions[index],
@@ -186,6 +189,7 @@ export class ConversationFeedProjectionState {
 			transcriptItems: visibleTranscriptItems,
 			transcriptViewId: input.transcriptViewId,
 			pendingPermissions: input.pendingPermissions,
+			scriptApprovalId: input.scriptApprovalId,
 			combineToolUseMessages: input.combineToolUseMessages,
 			expandedToolMemberIds: input.expandedToolMemberIds,
 			protectedVirtualKeys: input.protectedVirtualKeys,

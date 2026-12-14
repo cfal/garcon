@@ -39,6 +39,9 @@ impl Serialize for ProjectedChatListEntry {
         if !entry.executor_id.is_absent() {
             map.serialize_entry("executorId", &entry.executor_id)?;
         }
+        if let Some(permissions) = &entry.script_permissions {
+            map.serialize_entry("scriptPermissions", permissions)?;
+        }
         fields!(map, entry;
             "parentChatId": parent_chat_id, "lineage": lineage, "agentId": agent_id,
             "agentOwnershipEpoch": agent_ownership_epoch, "model": model,

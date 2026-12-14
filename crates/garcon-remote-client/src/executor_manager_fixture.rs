@@ -75,6 +75,7 @@ impl Runtime {
                     terminals: false,
                     directory_creation: id == "local",
                     browser: false,
+                    script_evaluation: id == "local",
                 },
             }),
             availability: Cell::new(availability),

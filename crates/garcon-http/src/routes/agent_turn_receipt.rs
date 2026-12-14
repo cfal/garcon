@@ -2,7 +2,8 @@ use std::rc::Rc;
 
 use garcon_contract::{
     agent_turn_receipt::{
-        AgentTurnOutput, AgentTurnOutputCompleteness, AgentTurnReceipt, CompletedAgentTurnReceipt,
+        AgentTurnOutput, AgentTurnOutputCompleteness, AgentTurnOutputUnavailable,
+        AgentTurnOutputUnavailableReason, AgentTurnReceipt, CompletedAgentTurnReceipt,
     },
     error_codes::ErrorCode,
 };
@@ -20,7 +21,7 @@ use serde::Serialize;
 
 use crate::{
     compose_routes::RouteMap,
-    http_route_types::{Route, RouteResult, ServerPrincipal},
+    http_route_types::{Route, RouteResult},
     json_route::json_response,
     route_error::RouteError,
 };
@@ -40,8 +41,14 @@ pub fn create_agent_turn_receipt_routes(ledger: Rc<CommandLedger>) -> RouteMap<R
             }
             let chat_id = trim(chat_id.as_deref().unwrap_or_default());
             let turn_id = trim(turn_id.as_deref().unwrap_or_default());
-            let forwarded = matches!(context.principal, Some(ServerPrincipal::Executor { .. }));
-            let mut reply = receipt(&ledger, chat_id, turn_id, forwarded).await?;
+            let mut reply = receipt(
+                &ledger,
+                chat_id,
+                turn_id,
+                context.is_forwarded_cli(),
+                context.chat_list_access().transcript_previews,
+            )
+            .await?;
             reply
                 .headers_mut()
                 .insert(CACHE_CONTROL, HeaderValue::from_static("no-store"));
@@ -59,6 +66,7 @@ async fn receipt(
     chat_id: &str,
     turn_id: &str,
     forwarded: bool,
+    include_output: bool,
 ) -> RouteResult {
     let error = |message: &'static str, status, code: ErrorCode| {
         RouteError::envelope(status, code.as_str(), message, false).into_response()
@@ -84,8 +92,20 @@ async fn receipt(
             ErrorCode::TURN_RESULT_EXPIRED,
         ),
         AgentTurnReceiptProjection::Found { mut receipt } => {
-            if forwarded && let AgentTurnReceipt::Completed(completed) = &mut receipt {
-                fit_forwarded_output(completed)?;
+            if forwarded {
+                match &mut receipt {
+                    AgentTurnReceipt::Completed(completed) if !include_output => {
+                        completed.output =
+                            AgentTurnOutput::Unavailable(AgentTurnOutputUnavailable::new(
+                                AgentTurnOutputUnavailableReason::NoFinalResponse,
+                            ));
+                    }
+                    AgentTurnReceipt::Completed(completed) => fit_forwarded_output(completed)?,
+                    AgentTurnReceipt::Failed(failed) if !include_output => {
+                        failed.error = "Agent turn failed".into();
+                    }
+                    _ => {}
+                }
             }
             Ok(json_response(StatusCode::OK, &receipt)?)
         }
@@ -150,6 +170,7 @@ fn fit_forwarded_output(receipt: &mut CompletedAgentTurnReceipt) -> Result<(), s
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::http_route_types::ServerPrincipal;
     use garcon_contract::agent_turn_receipt::{AgentTurnOutputAvailable, AgentTurnReceiptBase};
     use garcon_execution::command_ledger::{
         CommandLedgerChange, CommandLedgerDetail, CommandLedgerOptions, CommandTerminalStatus,
@@ -304,6 +325,15 @@ mod tests {
         assert_eq!(
             complete["output"],
             json!({"availability":"available","completeness":"complete","text":"done"})
+        );
+        let redacted = receipt(&ledger, "chat", "turn", true, false).await.unwrap();
+        let body = redacted.body().as_ref().unwrap();
+        let redacted: Value = garcon_js::json::from_slice(body).unwrap();
+        assert_eq!(redacted["state"], "completed");
+        assert_eq!(redacted["turnId"], "turn");
+        assert_eq!(
+            redacted["output"],
+            json!({"availability":"unavailable","reason":"no-final-response"})
         );
     }
 

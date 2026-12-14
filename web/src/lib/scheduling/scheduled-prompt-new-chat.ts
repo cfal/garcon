@@ -10,6 +10,7 @@ export function canOpenScheduledPromptInNewChat(
 	executionPolicy: 'conversation' | 'literal' | undefined,
 ): boolean {
 	if (prompt.target.type === 'new-chat') return true;
+	if (prompt.target.type === 'published-workflow') return false;
 	if (!chat || chat.status === 'draft' || !chat.model || !chat.projectPath.trim()) return false;
 	return prompt.target.expectedSelection
 		? scheduledPromptSelectionMatches(prompt.target.expectedSelection, chat)

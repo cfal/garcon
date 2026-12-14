@@ -21,6 +21,23 @@ const VALUES = { ...TEMPLATE_VALIDATION_VALUES, chat_id: CHAT_ID };
 const PREAMBLE_A = '00000000-0000-4000-8000-000000000001';
 const PREAMBLE_B = '00000000-0000-4000-8000-000000000002';
 
+it('accepts exhausted workflow targets only on disabled saved rows', () => {
+  const target = {
+    type: 'published-workflow', definitionId: 'synthetic-workflow', revision: 3,
+    target: { executorId: 'local', agentId: 'synthetic', projectPath: '/synthetic' },
+    inputs: {}, budget: { maxLaunches: 1 }, remainingFirings: 0,
+  };
+  const row = {
+    id: 'synthetic-schedule', prompt: 'Published workflow', target,
+    schedule: { type: 'once', nextRunAt: '2030-01-01T09:00:00.000Z' },
+    createdAt: '2029-01-01T00:00:00.000Z', updatedAt: '2029-01-01T00:00:00.000Z',
+  };
+  expect(normalizeScheduledPrompt({ ...row, enabled: false })).toEqual({ ...row, enabled: false });
+  expect(normalizeScheduledPrompt({ ...row, enabled: true })).toBeNull();
+  expect(normalizeScheduledPrompt(row)).toBeNull();
+  expect(normalizeScheduledPromptDefinitionInput({ ...definition('Synthetic'), target: { ...target, remainingFirings: 1 } })).toBeNull();
+});
+
 it('confirms a created record only when the same record is in its atomic snapshot', () => {
   const scheduledPrompt = normalizeScheduledPrompt({ ...definition('Synthetic input'),
     id: '11111111-1111-4111-8111-111111111111', enabled: true,

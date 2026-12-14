@@ -29,6 +29,12 @@ pub struct CreateRemoteExecutor {
 }
 
 pub trait ManagedRemoteExecutor: ExecutionRuntimeApi {
+    fn refresh_script_evaluation(&self) -> futures::future::LocalBoxFuture<'_, Option<bool>> {
+        Box::pin(async { None })
+    }
+    fn on_script_unavailable(&self, _listener: Rc<dyn Fn(&str)>) -> Subscription {
+        Subscription::new(|| ())
+    }
     fn inventory(&self) -> Option<RemoteExecutorInventory>;
     fn bulk_status(&self) -> ExecutorBulkStatus;
     fn on_bulk_changed(&self, listener: RemoteBulkListener) -> Subscription;

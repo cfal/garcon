@@ -14,6 +14,7 @@ const LOG_CAPACITY = 2_000;
 
 export interface GarconProcessOptions {
   repoRoot: string;
+  controllerBinary?: string;
   configDir: string;
   workspaceDir: string;
   workspaceName?: string;
@@ -168,12 +169,12 @@ async function verifyWindowsIpcTeardown(
   }
 }
 
-export function controllerLaunch(repoRoot: string) {
+export function controllerLaunch(repoRoot: string, binary = process.env.GARCON_TEST_RUST_CONTROLLER_BINARY) {
   const controller = process.env.GARCON_TEST_CONTROLLER ?? 'rust';
   if (controller !== 'rust') throw new Error(`Unknown controller: ${controller}`);
   return {
     controller,
-    command: [requireRustTestBinary(repoRoot, process.env.GARCON_TEST_RUST_CONTROLLER_BINARY, 'garcon-controller')],
+    command: [requireRustTestBinary(repoRoot, binary, 'garcon-controller')],
   };
 }
 
@@ -230,7 +231,7 @@ export class GarconProcess {
 
   static async start(options: GarconProcessOptions): Promise<GarconProcess> {
     const ready = new Deferred<{ baseUrl: string; startedAt: number }>();
-    const launch = controllerLaunch(options.repoRoot);
+    const launch = controllerLaunch(options.repoRoot, options.controllerBinary);
     const environment = isolatedEnvironment(options.homeDir, options.environment);
     await mkdir(environment.TMPDIR, { recursive: true });
     const credentials = options.authentication === 'existing' ? null : await prepareFixtureAuth(options.configDir);

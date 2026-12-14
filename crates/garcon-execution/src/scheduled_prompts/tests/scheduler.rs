@@ -23,6 +23,102 @@ const SECOND: &str = "2030-01-01T10:00:00.000Z";
 const REMOTE: &str = "a2b34567-0123-4567-8abc-0123456789ab";
 
 mod definitions;
+mod workflows;
+
+#[tokio::test]
+async fn checked_schedule_mutations_refuse_revoked_authority_before_persisting() {
+    let f = Fixture::new().await;
+    let definition = json!({
+        "schedule": {"type":"once","runAtUtc":FIRST},
+        "target": {"type":"existing-chat","chatId":"123","busyBehavior":"skip"},
+        "prompt": "Synthetic input",
+    });
+    let calls = Cell::new(0);
+    let revoke_before_write = || {
+        let count = calls.get() + 1;
+        calls.set(count);
+        if count >= 3 {
+            return Err(DomainError::new(
+                ErrorCode::CLI_ACCESS_DENIED,
+                "Synthetic revoked CLI grant",
+                403,
+                false,
+            )
+            .into());
+        }
+        Ok(())
+    };
+    assert_eq!(
+        f.scheduler
+            .create_checked(0, &definition, revoke_before_write)
+            .await
+            .unwrap_err()
+            .downcast_ref::<DomainError>()
+            .unwrap()
+            .code,
+        ErrorCode::CLI_ACCESS_DENIED
+    );
+    assert_eq!(f.store.revision(), 0);
+    let id = f
+        .scheduler
+        .create(0, &definition)
+        .await
+        .unwrap()
+        .scheduled_prompt
+        .id;
+    let previous = f.store.get(&id).unwrap();
+    let mut changed = definition.clone();
+    changed["prompt"] = json!("Changed input");
+    calls.set(0);
+    assert!(
+        f.scheduler
+            .update_checked(&id, 1, &changed, revoke_before_write)
+            .await
+            .is_err()
+    );
+    let revoke_after_lock = || {
+        calls.set(calls.get() + 1);
+        if calls.get() >= 2 {
+            return Err(DomainError::new(
+                ErrorCode::CLI_ACCESS_DENIED,
+                "Synthetic revoked CLI grant",
+                403,
+                false,
+            )
+            .into());
+        }
+        Ok(())
+    };
+    calls.set(0);
+    assert!(
+        f.scheduler
+            .set_enabled_checked(
+                SetScheduledPromptEnabledRequest {
+                    id: id.clone(),
+                    enabled: false,
+                    expected_revision: 1,
+                },
+                revoke_after_lock
+            )
+            .await
+            .is_err()
+    );
+    calls.set(0);
+    assert!(
+        f.scheduler
+            .remove_checked(
+                RemoveScheduledPromptRequest {
+                    id: id.clone(),
+                    expected_revision: 1,
+                },
+                revoke_after_lock
+            )
+            .await
+            .is_err()
+    );
+    assert_eq!(f.store.get(&id), Some(previous));
+    assert_eq!(f.store.revision(), 1);
+}
 
 #[derive(Default)]
 struct FakeCron {

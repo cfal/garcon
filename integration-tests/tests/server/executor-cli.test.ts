@@ -2,7 +2,7 @@ import { expect, test } from 'bun:test';
 import { chmod, mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, join, resolve } from 'node:path';
-import { cliCommand, spawnCli } from '../../support/cli-fixture.js';
+import { cliCommand, spawnCli, setExecutorCliPolicy } from '../../support/cli-fixture.js';
 import { holdOperation, inspectCliContext } from '../../support/ipc-cli-probe.js';
 import { shellQuote } from '../../support/shell-quote.js';
 import { parseTicketWriteResult } from '../../../contract/ticket-records.js';
@@ -198,7 +198,7 @@ for (const backend of backendsForTrace(['remote-controller-dials', 'remote-execu
       const denied = await runCli(fixture, ['list', 'agents', '--json']);
       expect(denied).toMatchObject({ exitCode: 3, stdout: '' });
       expect(denied.stderr).toContain('HTTP 403');
-      await client.patch(`/api/v1/executors/${executorId}`, { allowControllerCli: true });
+      await setExecutorCliPolicy(client, executorId, { mode: 'full' });
       const nativeProbe = await holdOperation(fixture, 'executor', 'read', '');
       expect(nativeProbe.snapshot).toMatchObject({ target: executorId, workspaceName: 'cli-executor-integration' });
       try {
@@ -305,9 +305,9 @@ for (const backend of backendsForTrace(['remote-controller-dials', 'remote-execu
         expect(parseTicketWriteResult(JSON.parse(retry.stdout))).toEqual(ticket);
         attachment = await attach(client, terminal.terminalId, await client.get<TerminalListResponse>(`/api/v1/terminals?executorId=${executorId}`));
         expect(await shellCommand(client, terminal.terminalId, attachment, command)).toContain(`"id": "${chatId}"`);
-        await client.patch(`/api/v1/executors/${executorId}`, { allowControllerCli: false });
+        await setExecutorCliPolicy(client, executorId, { mode: 'off' });
         expect(await shellCommand(client, terminal.terminalId, attachment, command)).toContain('HTTP 403');
-        await client.patch(`/api/v1/executors/${executorId}`, { allowControllerCli: true });
+        await setExecutorCliPolicy(client, executorId, { mode: 'full' });
         expect(await shellCommand(client, terminal.terminalId, attachment, command)).toContain(`"id": "${chatId}"`);
         await client.delete('/api/v1/terminals', { terminalId: terminal.terminalId, requestId: 'cli-shell-end' });
       } finally {
@@ -320,7 +320,7 @@ for (const backend of backendsForTrace(['remote-controller-dials', 'remote-execu
 
 test.each(backendsForTrace(['remote-controller-dials']).length ? [{ named: true }, { named: false }] : [])('shared-root roles require explicit selection while children and retry prefixes retain their origin: named=$named', async ({ named }) => {
   await withIntegrationFixture('cli-controller-child-context', async (fixture) => {
-    await fixture.client.patch(`/api/v1/executors/${fixture.client.executorId}`, { allowControllerCli: true });
+    await setExecutorCliPolicy(fixture.client, fixture.client.executorId, { mode: 'full' });
     const checkAmbiguous = async () => {
       const ambiguous = await runCli(fixture, ['list', 'agents', '--json']);
       expect(ambiguous).toMatchObject({ exitCode: 3, stdout: '' });
@@ -365,7 +365,7 @@ test.skipIf(!backendsForTrace(['remote-executor-dials']).length)('a real permiss
   try {
     await withIntegrationFixture('execution-cli-provider', async (fixture) => {
       const executorId = fixture.client.executorId;
-      await fixture.client.patch(`/api/v1/executors/${executorId}`, { allowControllerCli: true });
+      await setExecutorCliPolicy(fixture.client, executorId, { mode: 'full' });
       const output = join(fixture.executionDirs.project, 'synthetic-cli-output.json');
       const command = `${CLI} list agents --json > ${shellQuote(output)}`;
       environment.model.scriptTurn([claudeToolUse('synthetic_cli_tool', 'Bash', { command })]);

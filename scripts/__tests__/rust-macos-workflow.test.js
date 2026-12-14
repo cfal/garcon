@@ -61,7 +61,8 @@ test('macOS smoke requires the Unix endpoint cases, exact-count account check, a
   expect(launcher).toContain("grep -q '^test result: ok\\. 1 passed; 0 failed; 0 ignored;' \"$log\"");
 
   expect(stepNamed('Test the shared contract library').run).toBe('cargo test --locked -p garcon-contract --lib');
-  expect(stepNamed('Build the native CLI, controller, and executor').run).toBe('cargo build --locked -p garcon-cli -p garcon-controller -p garcon-executor');
+  expect(stepNamed('Build the native CLI, controller, and executor').run).toBe('cargo build --locked -p garcon-cli -p garcon-controller -p garcon-executor -p garcon-monty-worker');
+  expect(stepNamed('Exercise the installed worker with a remote executor').run).toBe('bun scripts/smoke-rust-processes.js target/debug');
   const client = stepNamed('Exercise the native CLI with controller and worker');
   const controller = stepNamed('Exercise controller IPC and public browser isolation');
   expect(client.run).toBe('bun crates/garcon-cli/tests/oracles/ipc-client.ts target/debug/garcon-cli');

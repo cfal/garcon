@@ -1,6 +1,10 @@
 use garcon_contract::api_providers::is_api_provider_id;
 use garcon_contract::error_codes::ErrorCode;
 use garcon_contract::executors::{is_executor_id, is_remote_executor_id};
+use garcon_contract::script_permissions::{
+    CliPermissionKey, CliTargetScope, EffectiveCliPermissions,
+};
+use garcon_contract::tags::normalize_tags;
 use garcon_interface::domain_error::DomainError;
 use garcon_js::json::{Opaque, as_number, is_truthy, stringify};
 use garcon_js::{sort_object_keys, utf16};
@@ -103,84 +107,466 @@ const BROWSER_ACTION: CliPolicy = CliPolicy {
     ..DOCUMENT
 };
 
-pub const CLI_OPERATIONS: &[(&str, CliPolicy)] = &[
-    ("GET /api/v1/scheduled-prompts", READ),
-    ("POST /api/v1/scheduled-prompts", WRITE),
-    ("PUT /api/v1/scheduled-prompts", WRITE),
-    ("DELETE /api/v1/scheduled-prompts", WRITE),
-    ("PUT /api/v1/scheduled-prompts/enabled", WRITE),
-    ("GET /api/v1/executors", READ),
-    ("POST /api/v1/executors", WRITE_MANAGEMENT),
-    ("PATCH /api/v1/executors/:executorId", WRITE_MANAGEMENT),
-    ("DELETE /api/v1/executors/:executorId", WRITE_MANAGEMENT),
-    (
-        "GET /api/v1/executors/:executorId/connection",
-        READ_MANAGEMENT,
-    ),
-    ("GET /api/v1/api-provider-assignments", READ_MANAGEMENT),
-    ("PUT /api/v1/api-provider-assignments", WRITE_MANAGEMENT),
-    ("DELETE /api/v1/api-provider-assignments", WRITE_MANAGEMENT),
-    ("GET /api/v1/models", READ),
-    ("GET /api/v1/app/settings", READ),
-    ("GET /api/v1/preambles", READ),
-    ("GET /api/v1/chats", READ),
-    ("GET /api/v1/chats/messages", READ),
-    ("GET /api/v1/chats/snapshot", READ),
-    ("GET /api/v1/chats/turn-receipt", READ_PRIMARY),
-    ("GET /api/v1/chats/export", DOCUMENT),
-    ("GET /api/v1/chats/handoff-artifact", DOCUMENT),
-    ("POST /api/v1/chats/lookup-native-session", READ),
-    ("POST /api/v1/chats/search", READ),
-    ("GET /api/v1/chats/search/status", READ),
-    ("POST /api/v1/chats/search/rebuild", MAINTENANCE),
-    ("PUT /api/v1/app/settings", MAINTENANCE),
-    ("POST /api/v1/chats/start", WRITE),
-    ("POST /api/v1/chats/run", WRITE),
-    ("POST /api/v1/chats/fork", MAINTENANCE),
-    ("POST /api/v1/chats/fork-run", MAINTENANCE),
-    ("POST /api/v1/chats/steer", WRITE),
-    ("POST /api/v1/chats/stop", WRITE_PRIMARY),
-    ("POST /api/v1/chats/permissions/decision", WRITE_PRIMARY),
-    ("GET /api/v1/chats/rows", READ),
-    ("POST /api/v1/chats/rows", WRITE),
-    ("PUT /api/v1/app/session-name", WRITE),
-    ("PUT /api/v1/chats/pin", WRITE),
-    ("PUT /api/v1/chats/archive", WRITE),
-    ("GET /api/v1/chats/tags", READ),
-    ("PUT /api/v1/chats/tags", WRITE),
-    ("PUT /api/v1/chats/parent", WRITE),
-    ("GET /api/v1/tickets/bootstrap", READ),
-    ("GET /api/v1/tickets", READ),
-    ("GET /api/v1/tickets/detail", READ),
-    ("GET /api/v1/tickets/history", READ),
-    ("POST /api/v1/tickets/project-default", READ),
-    ("POST /api/v1/tickets/mutate", WRITE),
-    ("GET /api/v1/browser/tabs", READ),
-    ("POST /api/v1/browser/tabs", BROWSER_ACTION),
-    ("DELETE /api/v1/browser/tabs", WRITE),
-    ("POST /api/v1/browser/tabs/navigate", BROWSER_ACTION),
-    ("POST /api/v1/browser/tabs/control", WRITE),
-    ("POST /api/v1/browser/tabs/dialog", WRITE),
-    ("POST /api/v1/browser/tabs/automate", BROWSER_ACTION),
-];
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CliTargetCheck {
+    ScopedPage,
+    Targeted,
+    Workspace,
+    Unscoped,
+}
+
+pub fn cli_target_check(operation: CliOperation) -> CliTargetCheck {
+    operation.target_check
+}
+
+pub fn assert_cli_grants(
+    request: &CliHttpRequest,
+    permissions: &EffectiveCliPermissions,
+) -> Result<(), DomainError> {
+    use CliPermissionKey::*;
+    let operation = request.operation.as_str();
+    let body = request.body.as_value();
+    if request.operation.policy().management {
+        return assert_cli_management(permissions);
+    }
+    if !request
+        .operation
+        .grants
+        .iter()
+        .all(|key| permissions.allows(*key))
+        || (matches!(
+            operation,
+            "POST /api/v1/chats/start" | "POST /api/v1/chats/run"
+        ) && body.get("handoff").is_some_and(is_truthy)
+            && !permissions.allows(Transcripts))
+    {
+        return Err(denied(
+            "The executor's CLI grants do not allow this operation",
+        ));
+    }
+    if operation == "POST /api/v1/chats/start" && body["origin"] != "cli" {
+        return Err(denied("Forwarded chat starts must have CLI origin"));
+    }
+    if operation == "POST /api/v1/chats/run"
+        && body["tagsToAdd"]
+            .as_array()
+            .is_some_and(|tags| !normalize_tags(tags).is_empty())
+        && !(permissions.allows(ChatMetadata) && permissions.allows(Maintenance))
+    {
+        return Err(denied(
+            "Changing chat tags requires chat metadata and maintenance grants",
+        ));
+    }
+    if matches!(
+        operation,
+        "POST /api/v1/chats/run" | "POST /api/v1/chats/steer"
+    ) && !body["questionReply"].is_null()
+    {
+        return Err(denied(
+            "Structured question replies are not available through forwarded CLI",
+        ));
+    }
+    if operation == "POST /api/v1/chats/steer" && body["whenTurnUnavailable"] == "queue" {
+        return Err(denied("Forwarded CLI steering cannot queue input"));
+    }
+    match cli_target_check(request.operation) {
+        CliTargetCheck::Workspace
+            if permissions.scope != CliTargetScope::AllExecutors
+                || !permissions.allows(WorkspaceRead) =>
+        {
+            Err(denied("This CLI operation requires workspace-wide access"))
+        }
+        _ => Ok(()),
+    }
+}
+
+pub fn assert_cli_management(permissions: &EffectiveCliPermissions) -> Result<(), DomainError> {
+    if permissions.allows_management {
+        return Ok(());
+    }
+    Err(denied(
+        "Executor management is not enabled for this executor",
+    ))
+}
+
+#[cfg(test)]
+mod grants_tests {
+    use garcon_contract::script_permissions::{CliDefaults, CliPermissions};
+    use serde_json::json;
+
+    use super::*;
+
+    fn request(operation: &str, body: Value) -> CliHttpRequest {
+        let mut http = json!({ "operation": operation, "body": body, "query": [] });
+        if operation.contains(":executorId") {
+            http["executorId"] = json!("11111111-1111-4111-8111-111111111111");
+        }
+        if matches!(operation, "GET /api/v1/models" | "GET /api/v1/browser/tabs") {
+            http["query"] = json!([["executorId", "local"]]);
+        }
+        if operation == "PUT /api/v1/api-provider-assignments"
+            || operation == "DELETE /api/v1/api-provider-assignments"
+        {
+            http["query"] = json!([
+                ["executorId", "local"],
+                ["apiProviderId", "aaaa1111-1111-4111-8111-111111111111"]
+            ]);
+        }
+        parse_controller_cli_request(
+            &json!({ "expectedServerInstanceId": "synthetic", "http": http }),
+        )
+        .unwrap()
+        .http
+    }
+
+    #[test]
+    fn full_classifies_every_registered_route_and_does_not_grant_management() {
+        let full = CliPermissions::from_legacy(true).resolve(&CliDefaults::default(), false);
+        let management = CliPermissions::from_legacy(true).resolve(&CliDefaults::default(), true);
+        for spec in CLI_OPERATIONS {
+            let operation = spec.as_str();
+            let body = match operation {
+                "PUT /api/v1/app/settings" => {
+                    json!({"features":{"transcriptSearch":{"enabled":true}}})
+                }
+                "POST /api/v1/chats/start" => json!({"executorId":"local","origin":"cli"}),
+                "POST /api/v1/chats/run" => {
+                    json!({"permissionFallbackPolicy":"require-explicit-bypass"})
+                }
+                "POST /api/v1/chats/lookup-native-session"
+                | "POST /api/v1/tickets/project-default" => json!({"executorId":"local"}),
+                operation if operation.starts_with("POST /api/v1/chats/") => json!({}),
+                "GET /api/v1/browser/tabs" => Value::Null,
+                operation if operation.contains(" /api/v1/browser/tabs") => {
+                    json!({"executorId":"local"})
+                }
+                _ => Value::Null,
+            };
+            let request = request(operation, body);
+            assert!(
+                assert_cli_grants(&request, &management).is_ok(),
+                "{operation}"
+            );
+            assert_eq!(
+                assert_cli_grants(&request, &full).is_err(),
+                spec.policy().management,
+                "{operation}"
+            );
+        }
+    }
+
+    #[test]
+    fn scoped_metadata_cannot_read_transcripts_or_use_legacy_unbounded_reads() {
+        let permissions: CliPermissions = serde_json::from_value(json!({
+            "mode":"custom", "rules":{"chat_metadata":"allow"}, "scope":"this-executor"
+        }))
+        .unwrap();
+        let effective = permissions.resolve(&CliDefaults::default(), false);
+        assert!(
+            assert_cli_grants(
+                &request("POST /api/v1/chats/catalog", json!({})),
+                &effective
+            )
+            .is_ok()
+        );
+        for operation in [
+            "GET /api/v1/chats",
+            "GET /api/v1/chats/snapshot",
+            "POST /api/v1/chats/search-page",
+            "POST /api/v1/chats/read-window",
+        ] {
+            let body = if operation.starts_with("POST ") {
+                json!({})
+            } else {
+                Value::Null
+            };
+            assert_eq!(
+                assert_cli_grants(&request(operation, body), &effective)
+                    .unwrap_err()
+                    .code,
+                ErrorCode::CLI_ACCESS_DENIED
+            );
+        }
+    }
+
+    #[test]
+    fn execution_does_not_imply_handoff_or_schedule_authority() {
+        let permissions: CliPermissions = serde_json::from_value(json!({
+            "mode":"custom", "rules":{"execution":"allow","write_schedules":"allow","read_schedules":"allow"}, "scope":"all-executors"
+        })).unwrap();
+        let effective = permissions.resolve(&CliDefaults::default(), false);
+        assert!(
+            assert_cli_grants(
+                &request(
+                    "POST /api/v1/chats/run",
+                    json!({
+                        "permissionFallbackPolicy":"require-explicit-bypass"
+                    })
+                ),
+                &effective
+            )
+            .is_ok()
+        );
+        assert!(
+            assert_cli_grants(
+                &request(
+                    "POST /api/v1/chats/run",
+                    json!({"handoff":{"target":{"executorId":"local"}},
+                        "permissionFallbackPolicy":"require-explicit-bypass"})
+                ),
+                &effective
+            )
+            .is_err()
+        );
+        assert!(
+            assert_cli_grants(
+                &request(
+                    "POST /api/v1/scheduled-prompts",
+                    json!({"scheduledPrompt":{"target":{"type":"new-chat","executorId":"local"}}})
+                ),
+                &effective
+            )
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn forwarded_chat_commands_enforce_nested_effects() {
+        let policy: CliPermissions = serde_json::from_value(json!({
+            "mode":"custom", "rules":{"execution":"allow", "control":"allow", "chat_metadata":"allow"}
+        })).unwrap();
+        let partial = policy.resolve(&CliDefaults::default(), false);
+        let full = CliPermissions::from_legacy(true).resolve(&CliDefaults::default(), false);
+        let start = "POST /api/v1/chats/start";
+        let run = "POST /api/v1/chats/run";
+        for (operation, body) in [
+            (start, json!({"executorId":"local","origin":"interactive"})),
+            (
+                run,
+                json!({"permissionFallbackPolicy":"require-explicit-bypass","questionReply":{}}),
+            ),
+            ("POST /api/v1/chats/steer", json!({"questionReply":{}})),
+        ] {
+            assert_eq!(
+                assert_cli_grants(&request(operation, body), &full)
+                    .unwrap_err()
+                    .code,
+                ErrorCode::CLI_ACCESS_DENIED,
+                "{operation}"
+            );
+        }
+        let tagged = request(
+            run,
+            json!({"permissionFallbackPolicy":"require-explicit-bypass","tagsToAdd":["Review"]}),
+        );
+        assert_eq!(
+            assert_cli_grants(&tagged, &partial).unwrap_err().code,
+            ErrorCode::CLI_ACCESS_DENIED
+        );
+        assert!(assert_cli_grants(&tagged, &full).is_ok());
+        assert!(
+            assert_cli_grants(
+                &request(
+                    run,
+                    json!({"permissionFallbackPolicy":"require-explicit-bypass","tagsToAdd":[""]})
+                ),
+                &partial
+            )
+            .is_ok()
+        );
+        assert!(
+            assert_cli_grants(
+                &request(start, json!({"executorId":"local","origin":"cli"})),
+                &partial
+            )
+            .is_ok()
+        );
+        assert_eq!(
+            assert_cli_grants(&request("GET /api/v1/preambles", Value::Null), &partial)
+                .unwrap_err()
+                .code,
+            ErrorCode::CLI_ACCESS_DENIED
+        );
+    }
+
+    #[test]
+    fn forwarded_steer_requires_control_and_never_allows_queue_fallback() {
+        let policy: CliPermissions = serde_json::from_value(json!({
+            "mode":"custom", "rules":{"control":"allow", "execution":"deny"}
+        }))
+        .unwrap();
+        let control = policy.resolve(&CliDefaults::default(), false);
+        let full = CliPermissions::from_legacy(true).resolve(&CliDefaults::default(), false);
+        let steer = "POST /api/v1/chats/steer";
+        for permissions in [&control, &full] {
+            for body in [json!({}), json!({"whenTurnUnavailable":"reject"})] {
+                assert!(assert_cli_grants(&request(steer, body), permissions).is_ok());
+            }
+            let error = assert_cli_grants(
+                &request(steer, json!({"whenTurnUnavailable":"queue"})),
+                permissions,
+            )
+            .unwrap_err();
+            assert_eq!(
+                (error.status, error.code),
+                (403, ErrorCode::CLI_ACCESS_DENIED)
+            );
+        }
+        let off = CliPermissions::from_legacy(false).resolve(&CliDefaults::default(), false);
+        assert_eq!(
+            assert_cli_grants(&request(steer, json!({})), &off)
+                .unwrap_err()
+                .code,
+            ErrorCode::CLI_ACCESS_DENIED
+        );
+    }
+
+    #[test]
+    fn metadata_reads_do_not_allow_writing_chat_metadata_or_parentage() {
+        let policy: CliPermissions = serde_json::from_value(json!({
+            "mode":"custom", "rules":{"chat_metadata":"allow","transcripts":"allow"},
+        }))
+        .unwrap();
+        let reads = policy.resolve(&CliDefaults::default(), false);
+        let editable = CliPermissions::from_legacy(true).resolve(&CliDefaults::default(), false);
+        for operation in [
+            "PUT /api/v1/app/session-name",
+            "PUT /api/v1/chats/pin",
+            "PUT /api/v1/chats/archive",
+            "GET /api/v1/chats/tags",
+            "PUT /api/v1/chats/tags",
+            "PUT /api/v1/chats/parent",
+        ] {
+            let body = if operation.starts_with("GET ") {
+                Value::Null
+            } else {
+                json!({"chatId":"1787000000000001"})
+            };
+            let request = request(operation, body);
+            assert_eq!(
+                cli_target_check(request.operation),
+                CliTargetCheck::Targeted
+            );
+            assert_eq!(
+                assert_cli_grants(&request, &reads).unwrap_err().code,
+                ErrorCode::CLI_ACCESS_DENIED,
+                "{operation}",
+            );
+            assert!(
+                assert_cli_grants(&request, &editable).is_ok(),
+                "{operation}"
+            );
+        }
+    }
+}
+
+#[rustfmt::skip]
+pub const CLI_OPERATIONS: &[CliOperation] = {
+    use CliPermissionKey::*;
+    use CliTargetCheck::*;
+
+    const METADATA_WRITE: &[CliPermissionKey] = &[ChatMetadata, Maintenance];
+    const SCHEDULE_WRITE: &[CliPermissionKey] = &[ReadSchedules, WriteSchedules, WorkspaceRead, Transcripts, Execution];
+
+    &[
+        route("GET /api/v1/scheduled-prompts", READ, Workspace, &[ReadSchedules, WorkspaceRead, Transcripts]),
+        route("POST /api/v1/scheduled-prompts", WRITE, Workspace, SCHEDULE_WRITE),
+        route("PUT /api/v1/scheduled-prompts", WRITE, Workspace, SCHEDULE_WRITE),
+        route("DELETE /api/v1/scheduled-prompts", WRITE, Workspace, SCHEDULE_WRITE),
+        route("PUT /api/v1/scheduled-prompts/enabled", WRITE, Workspace, SCHEDULE_WRITE),
+        route("GET /api/v1/executors", READ, Unscoped, &[ChatMetadata]),
+        route("POST /api/v1/executors", WRITE_MANAGEMENT, Unscoped, &[]),
+        route("PATCH /api/v1/executors/:executorId", WRITE_MANAGEMENT, Unscoped, &[]),
+        route("DELETE /api/v1/executors/:executorId", WRITE_MANAGEMENT, Unscoped, &[]),
+        route("GET /api/v1/executors/:executorId/connection", READ_MANAGEMENT, Unscoped, &[]),
+        route("GET /api/v1/api-provider-assignments", READ_MANAGEMENT, Unscoped, &[]),
+        route("PUT /api/v1/api-provider-assignments", WRITE_MANAGEMENT, Unscoped, &[]),
+        route("DELETE /api/v1/api-provider-assignments", WRITE_MANAGEMENT, Unscoped, &[]),
+        route("GET /api/v1/models", READ, Targeted, &[ChatMetadata]),
+        route("GET /api/v1/app/settings", READ, Unscoped, &[ChatMetadata]),
+        route("GET /api/v1/preambles", READ, Workspace, &[ChatMetadata, WorkspaceRead]),
+        route("GET /api/v1/chats", READ, Workspace, &[ChatMetadata, Transcripts, WorkspaceRead]),
+        route("POST /api/v1/chats/catalog", READ, ScopedPage, &[ChatMetadata]),
+        route("GET /api/v1/chats/messages", READ, Targeted, &[Transcripts]),
+        route("POST /api/v1/chats/read-window", READ, Targeted, &[Transcripts]),
+        route("GET /api/v1/chats/snapshot", READ, Targeted, &[ChatMetadata, Transcripts]),
+        route("GET /api/v1/chats/turn-receipt", READ_PRIMARY, Targeted, &[Control]),
+        route("GET /api/v1/chats/export", DOCUMENT, Targeted, &[Transcripts]),
+        route("GET /api/v1/chats/handoff-artifact", DOCUMENT, Targeted, &[Transcripts]),
+        route("POST /api/v1/chats/lookup-native-session", READ, Targeted, &[ChatMetadata]),
+        route("POST /api/v1/chats/search", READ, Workspace, &[Transcripts, WorkspaceRead]),
+        route("POST /api/v1/chats/search-page", READ, ScopedPage, &[ChatMetadata, Transcripts]),
+        route("GET /api/v1/chats/search/status", READ, Workspace, &[Transcripts, WorkspaceRead]),
+        route("POST /api/v1/chats/search/rebuild", MAINTENANCE, Unscoped, &[Maintenance]),
+        route("PUT /api/v1/app/settings", MAINTENANCE, Unscoped, &[Maintenance]),
+        route("POST /api/v1/chats/start", WRITE, Targeted, &[Execution]),
+        route("POST /api/v1/chats/run", WRITE, Targeted, &[Execution]),
+        route("POST /api/v1/chats/fork", MAINTENANCE, Targeted, &[Execution, Transcripts]),
+        route("POST /api/v1/chats/fork-run", MAINTENANCE, Targeted, &[Execution, Transcripts]),
+        route("POST /api/v1/chats/steer", WRITE, Targeted, &[Control]),
+        route("POST /api/v1/chats/stop", WRITE_PRIMARY, Targeted, &[Control]),
+        route("POST /api/v1/chats/permissions/decision", WRITE_PRIMARY, Targeted, &[ProviderPermissions]),
+        route("GET /api/v1/chats/rows", READ, Targeted, &[Transcripts]),
+        route("POST /api/v1/chats/rows", WRITE, Targeted, &[Control, Transcripts]),
+        route("PUT /api/v1/app/session-name", WRITE, Targeted, METADATA_WRITE),
+        route("PUT /api/v1/chats/pin", WRITE, Targeted, METADATA_WRITE),
+        route("PUT /api/v1/chats/archive", WRITE, Targeted, METADATA_WRITE),
+        route("GET /api/v1/chats/tags", READ, Targeted, METADATA_WRITE),
+        route("PUT /api/v1/chats/tags", WRITE, Targeted, METADATA_WRITE),
+        route("PUT /api/v1/chats/parent", WRITE, Targeted, METADATA_WRITE),
+        route("GET /api/v1/tickets/bootstrap", READ, Unscoped, &[ReadTickets]),
+        route("GET /api/v1/tickets", READ, Unscoped, &[ReadTickets]),
+        route("GET /api/v1/tickets/detail", READ, Unscoped, &[ReadTickets]),
+        route("GET /api/v1/tickets/history", READ, Unscoped, &[ReadTickets]),
+        route("POST /api/v1/tickets/project-default", READ, Targeted, &[ReadTickets]),
+        route("POST /api/v1/tickets/mutate", WRITE, Unscoped, &[ReadTickets, WriteTickets]),
+        route("GET /api/v1/browser/tabs", READ, Targeted, &[Execution]),
+        route("POST /api/v1/browser/tabs", BROWSER_ACTION, Targeted, &[Execution]),
+        route("DELETE /api/v1/browser/tabs", WRITE, Targeted, &[Execution]),
+        route("POST /api/v1/browser/tabs/navigate", BROWSER_ACTION, Targeted, &[Execution]),
+        route("POST /api/v1/browser/tabs/control", WRITE, Targeted, &[Execution]),
+        route("POST /api/v1/browser/tabs/dialog", WRITE, Targeted, &[Execution]),
+        route("POST /api/v1/browser/tabs/automate", BROWSER_ACTION, Targeted, &[Execution]),
+    ]
+};
 
 #[derive(Debug, Clone, Copy, Eq, PartialEq)]
-pub struct CliOperation(&'static str, CliPolicy);
+pub struct CliOperation {
+    name: &'static str,
+    policy: CliPolicy,
+    target_check: CliTargetCheck,
+    grants: &'static [CliPermissionKey],
+}
+
+const fn route(
+    name: &'static str,
+    policy: CliPolicy,
+    target_check: CliTargetCheck,
+    grants: &'static [CliPermissionKey],
+) -> CliOperation {
+    assert!(policy.management == grants.is_empty());
+    CliOperation {
+        name,
+        policy,
+        target_check,
+        grants,
+    }
+}
 
 impl CliOperation {
     pub fn parse(key: &str) -> Option<Self> {
         CLI_OPERATIONS
             .iter()
-            .find(|(name, _)| key == *name)
-            .map(|(name, policy)| Self(name, *policy))
+            .copied()
+            .find(|operation| operation.name == key)
     }
 
     pub fn as_str(self) -> &'static str {
-        self.0
+        self.name
     }
 
     pub fn policy(self) -> CliPolicy {
-        self.1
+        self.policy
     }
 }
 
@@ -444,6 +830,15 @@ fn validate_operation(
     query: &[[&str; 2]],
     body: &Value,
 ) -> Result<(), DomainError> {
+    if matches!(
+        method,
+        "POST /api/v1/chats/catalog"
+            | "POST /api/v1/chats/read-window"
+            | "POST /api/v1/chats/search-page"
+    ) && (!query.is_empty() || !body.is_object())
+    {
+        return Err(invalid());
+    }
     let query_param = |name| {
         let mut selected = query.iter().filter(|pair| pair[0] == name);
         let value = selected.next()?[1];
@@ -500,6 +895,22 @@ fn validate_operation(
         || method == "DELETE /api/v1/executors/:executorId" && !body.is_null()
     {
         return Err(invalid());
+    }
+    if matches!(
+        method,
+        "POST /api/v1/executors" | "PATCH /api/v1/executors/:executorId"
+    ) && [
+        "allowControllerCli",
+        "cliPermissions",
+        "scriptLimits",
+        "allowExecutorManagement",
+    ]
+    .into_iter()
+    .any(|key| body.get(key).is_some())
+    {
+        return Err(denied(
+            "Only the controller operator can change executor grants",
+        ));
     }
     if method.contains("/api/v1/api-provider-assignments")
         && (!body.is_null()
@@ -575,6 +986,56 @@ mod tests {
     use serde_json::json;
 
     #[test]
+    fn forwarded_executor_create_and_update_reject_each_grant_field() {
+        for (operation, executor_id, body) in [
+            (
+                "POST /api/v1/executors",
+                None,
+                json!({"label":"Synthetic worker","direction":"executor-connects"}),
+            ),
+            (
+                "PATCH /api/v1/executors/:executorId",
+                Some("bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"),
+                json!({"label":"Synthetic worker"}),
+            ),
+        ] {
+            let mut request = json!({
+                "expectedServerInstanceId":"synthetic-controller",
+                "http":{"operation":operation,"query":[],"body":body},
+            });
+            if let Some(id) = executor_id {
+                request["http"]["executorId"] = json!(id);
+            }
+            assert!(
+                parse_controller_cli_request(&request).is_ok(),
+                "{operation}"
+            );
+
+            for (key, value) in [
+                ("allowControllerCli", json!(true)),
+                ("allowControllerCli", json!(false)),
+                ("cliPermissions", json!({"mode":"full"})),
+                ("scriptLimits", json!({"allowWorkspaceReads":true})),
+                ("allowExecutorManagement", json!(true)),
+                ("allowExecutorManagement", json!(false)),
+            ] {
+                let mut denied = request.clone();
+                denied["http"]["body"][key] = value;
+                let error = parse_controller_cli_request(&denied).unwrap_err();
+                assert_eq!(
+                    (error.code, error.status, error.retryable),
+                    (ErrorCode::CLI_ACCESS_DENIED, 403, false),
+                    "{operation}: {key}"
+                );
+                assert_eq!(
+                    error.message,
+                    "Only the controller operator can change executor grants"
+                );
+            }
+        }
+    }
+
+    #[test]
     fn executor_and_provider_assignment_writes_require_management() {
         let executor = "/api/v1/executors/bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
         for (method, path) in [
@@ -635,6 +1096,8 @@ mod tests {
         ] {
             let route = cli_route(method, path).unwrap();
             let policy = cli_policy(route.operation, &Value::Null);
+            assert_eq!(route.operation.grants, &[CliPermissionKey::Execution]);
+            assert_eq!(cli_target_check(route.operation), CliTargetCheck::Targeted);
             assert_eq!(policy.timeout_ms, Some(timeout), "{method} {path}");
             assert_eq!(policy.pool, pool, "{method} {path}");
             assert_eq!(policy.mutation, mutation, "{method} {path}");

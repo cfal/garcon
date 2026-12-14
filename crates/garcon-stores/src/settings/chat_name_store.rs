@@ -6,6 +6,7 @@ use garcon_contract::{
         CHAT_TITLE_MAX_BYTES, fit_derived_chat_title, is_chat_title_within_limit,
     },
 };
+use garcon_interface::domain_error::AssertAuthority;
 use garcon_js::trim;
 use serde_json::Value;
 
@@ -35,8 +36,23 @@ impl SettingsStore {
         chat_id: &str,
         title: &str,
     ) -> StoreResult<SessionNameUpdate> {
-        self.mutate(|settings| name_mutation(settings, chat_id, title))
+        self.set_session_name_with_authority(chat_id, title, None)
             .await
+    }
+
+    pub async fn set_session_name_with_authority(
+        &self,
+        chat_id: &str,
+        title: &str,
+        authority: Option<AssertAuthority>,
+    ) -> StoreResult<SessionNameUpdate> {
+        self.mutate(|settings| {
+            if let Some(check) = authority {
+                check()?;
+            }
+            name_mutation(settings, chat_id, title)
+        })
+        .await
     }
 
     pub async fn set_session_name_detached(

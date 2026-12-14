@@ -125,6 +125,13 @@ impl HandoffPreparation {
         let target = &input.target;
         let check = || -> ExecutionOperationResult<()> {
             (context.assert_admission_active)()?;
+            if let Some(check) = input
+                .guard_decision
+                .as_ref()
+                .and_then(|guard| guard.cli_authority())
+            {
+                check()?;
+            }
             let integration = deps
                 .resolver
                 .integrations
@@ -220,26 +227,32 @@ impl HandoffPreparation {
                 })?;
             decision_attempted.set(true);
             deps.ownership
-                .decide_handoff(DecideHandoff {
-                    operation_id: self.operation_id.clone(),
-                    client_request_id: input.client_request_id.clone(),
-                    submitted_target_hash: self.submitted_target_hash.clone(),
-                    chat_id: chat.clone(),
-                    source: HandoffSource {
-                        executor_id: input.source.executor_id.clone(),
-                        agent_id: input.source.agent_id.clone(),
-                        agent_ownership_epoch: input.source.agent_ownership_epoch.clone(),
+                .decide_handoff_with_authority(
+                    DecideHandoff {
+                        operation_id: self.operation_id.clone(),
+                        client_request_id: input.client_request_id.clone(),
+                        submitted_target_hash: self.submitted_target_hash.clone(),
+                        chat_id: chat.clone(),
+                        source: HandoffSource {
+                            executor_id: input.source.executor_id.clone(),
+                            agent_id: input.source.agent_id.clone(),
+                            agent_ownership_epoch: input.source.agent_ownership_epoch.clone(),
+                        },
+                        target: target.clone(),
+                        target_agent_ownership_epoch: deps
+                            .new_ownership_epoch
+                            .as_ref()
+                            .map_or_else(|| Uuid::new_v4().to_string(), |new| new()),
+                        watermark: JournalWatermark {
+                            view_id: watermark.view_id.as_str().into(),
+                            ordinal: watermark.ordinal,
+                        },
                     },
-                    target: target.clone(),
-                    target_agent_ownership_epoch: deps
-                        .new_ownership_epoch
+                    input
+                        .guard_decision
                         .as_ref()
-                        .map_or_else(|| Uuid::new_v4().to_string(), |new| new()),
-                    watermark: JournalWatermark {
-                        view_id: watermark.view_id.as_str().into(),
-                        ordinal: watermark.ordinal,
-                    },
-                })
+                        .and_then(|guard| guard.cli_authority()),
+                )
                 .await
         };
         let intent = match &input.guard_decision {

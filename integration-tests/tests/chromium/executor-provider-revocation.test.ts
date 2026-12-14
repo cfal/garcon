@@ -23,7 +23,7 @@ test('remote provider revocation preserves composer text and attachments until e
     await composer.fill(content);
     await browserExpect(send).toBeEnabled();
     const image = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64');
-    const attachments = page.locator('input[type="file"]');
+    const attachments = page.locator('[data-composer] input[type="file"]');
     await browserExpect(attachments).toHaveAttribute('accept', /image\/\*/);
     await attachments.setInputFiles({ name: 'synthetic.png', mimeType: 'image/png', buffer: image });
     const attachment = page.getByRole('button', { name: 'Remove attachment synthetic.png', exact: true });

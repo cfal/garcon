@@ -212,6 +212,8 @@ async fn mounted_worker(controller_dials: bool) {
     }
     assert_eq!(before[0]["id"], "local");
     assert_eq!(before[0]["availability"], "offline");
+    assert_eq!(before[0]["executorServices"]["scriptEvaluation"], false);
+    assert_eq!(before[1]["executorServices"]["scriptEvaluation"], true);
     assert_eq!(before[1]["id"], remote.id);
     assert_eq!(before[1]["kind"], "remote");
     assert_eq!(before[1]["availability"], "ready");
@@ -231,6 +233,10 @@ async fn mounted_worker(controller_dials: bool) {
         json!({"type":"executors-changed", "executors":executor_snapshot(address).await})
     );
     assert_eq!(event["executors"][1]["id"], remote.id);
+    assert_eq!(
+        event["executors"][1]["executorServices"]["scriptEvaluation"],
+        true
+    );
     assert_eq!(event["executors"][1]["availability"], "ready");
     assert_eq!(
         event["executors"][1]["bulk"],

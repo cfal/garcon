@@ -15,6 +15,7 @@ const singletonMetadata = {
 	'chat-board': { project: false, transientMobile: false },
 	tickets: { project: false, transientMobile: false },
 	usage: { project: false, transientMobile: false },
+	workflows: { project: false, transientMobile: false },
 } as const;
 export const PORTABLE_SINGLETON_KINDS = Object.keys(
 	singletonMetadata,
@@ -65,7 +66,24 @@ export type SurfaceDescriptor =
 	| { id: string; type: 'terminal'; terminalId: string }
 	| { id: string; type: 'file'; fileSessionId: string }
 	| BrowserSurfaceDescriptor
+	| WorkflowEditorSurfaceDescriptor
+	| WorkflowRunSurfaceDescriptor
 	| { id: typeof TERMINAL_LAUNCHER_ID; type: 'terminal-launcher' };
+
+export interface WorkflowEditorSurfaceDescriptor {
+	readonly id: `workflow-editor:${string}`;
+	readonly type: 'workflow-editor';
+	readonly draftId: string;
+}
+
+export interface WorkflowRunSurfaceDescriptor {
+	readonly id: `workflow-run:${string}`;
+	readonly type: 'workflow-run';
+	readonly runId: string;
+}
+
+export type WorkflowSurfaceDescriptor =
+	WorkflowEditorSurfaceDescriptor | WorkflowRunSurfaceDescriptor;
 
 export interface BrowserSurfaceDescriptor {
 	readonly id: string;
@@ -76,7 +94,14 @@ export interface BrowserSurfaceDescriptor {
 }
 
 export type ActiveSurfaceKind =
-	PortableSingletonKind | 'chat' | 'terminal' | 'file' | 'browser' | 'terminal-launcher';
+	| PortableSingletonKind
+	| 'chat'
+	| 'terminal'
+	| 'file'
+	| 'workflow-editor'
+	| 'browser'
+	| 'workflow-run'
+	| 'terminal-launcher';
 
 export interface WorkspaceWindowTabState {
 	readonly order: readonly string[];
@@ -259,6 +284,29 @@ export function terminalSurfaceId(terminalId: string): string {
 
 export function fileSurfaceId(fileSessionId: string): string {
 	return `file:${fileSessionId}`;
+}
+
+export function workflowEditorSurface(draftId: string): WorkflowEditorSurfaceDescriptor {
+	return { id: `workflow-editor:${draftId}`, type: 'workflow-editor', draftId };
+}
+
+export function workflowRunSurface(runId: string): WorkflowRunSurfaceDescriptor {
+	return { id: `workflow-run:${runId}`, type: 'workflow-run', runId };
+}
+
+export function isWorkflowSurface(
+	surface: SurfaceDescriptor | null | undefined,
+): surface is WorkflowSurfaceDescriptor {
+	return surface?.type === 'workflow-editor' || surface?.type === 'workflow-run';
+}
+
+export function isMobileOnlyCapable(surface: SurfaceDescriptor): boolean {
+	return (
+		surface.type === 'file' ||
+		isPortableSingleton(surface) ||
+		isWorkflowSurface(surface) ||
+		surface.type === 'browser'
+	);
 }
 
 export function browserSurfaceId(tab: {

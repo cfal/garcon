@@ -1,16 +1,14 @@
 use std::{collections::HashMap, io::Write};
 
 use garcon_contract::{
-    chat_filter_query::is_empty_filter,
-    chat_list::ChatListResponse,
     chat_search::{
-        CHAT_SEARCH_MAX_CHAT_IDS, ChatSearchClauseV1, ChatSearchIndexStatus, ChatSearchPage,
-        ChatSearchQueryV1, ChatSearchRequest, ChatSearchResponse, ChatSearchResult,
-        ChatSearchResultMode, ChatSearchSnippet, ChatSearchSnippetRole, ChatSearchSort,
+        ChatSearchClauseV1, ChatSearchIndexStatus, ChatSearchPage, ChatSearchQueryV1,
+        ChatSearchResult, ChatSearchSnippet, ChatSearchSnippetRole, ChatSearchSort,
         ChatSearchTokenMatch, compile_chat_search_query,
     },
+    workspace_reads::{ChatCatalogItem, SearchTranscriptsPage, SearchTranscriptsRequest},
 };
-use garcon_js::{Number, json, trim};
+use garcon_js::{json, trim};
 use serde::Serialize;
 use tokio_util::sync::CancellationToken;
 
@@ -19,9 +17,6 @@ use crate::{
         CliConnectionOptions, connection_command_prefix, connection_option_entries,
     },
     client::{GarconClient, GarconClientError},
-    commands::chat_catalog::{
-        CliChatSummary, filter_and_sort_chats, parse_cli_chat_filter, project_cli_chat,
-    },
     errors::{CliError, CliErrorPhase, CliExitCode, argument_error},
     output::{CliOutput, shell_quote::shell_quote, terminal::terminal_line},
 };
@@ -42,10 +37,10 @@ pub struct SearchCliCommand {
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
-pub(crate) struct CliChatSearchHit<'a> {
+pub(crate) struct CliChatSearchHit {
     #[serde(flatten)]
     pub result: ChatSearchResult,
-    pub chat: Option<CliChatSummary<'a>>,
+    pub chat: Option<ChatCatalogItem>,
 }
 
 #[derive(Serialize)]
@@ -59,71 +54,33 @@ pub(crate) struct CliChatSearchResult<'a> {
     pub page: ChatSearchPage,
     pub index: ChatSearchIndexStatus,
     pub removed_stale_result_count: u64,
-    pub results: Vec<CliChatSearchHit<'a>>,
+    pub results: Vec<CliChatSearchHit>,
 }
 
-pub(crate) fn build_chat_search_request(
+fn build_chat_search_result(
     command: &SearchCliCommand,
-    chats: &ChatListResponse,
-) -> Result<(ChatSearchRequest, usize), CliError> {
-    let filter = parse_cli_chat_filter(&command.filter)?;
-    let (chat_ids, count) = if is_empty_filter(&filter) {
-        (None, chats.sessions.len())
-    } else {
-        let filtered = filter_and_sort_chats(&chats.sessions, &filter);
-        let count = filtered.len();
-        if count > CHAT_SEARCH_MAX_CHAT_IDS {
-            return Err(argument_error(format!(
-                "chat filter selected {count} chats; narrow it to {CHAT_SEARCH_MAX_CHAT_IDS} or fewer"
-            )));
-        }
-        (
-            Some(filtered.iter().map(|chat| chat.id.to_string()).collect()),
-            count,
-        )
-    };
-    Ok((
-        ChatSearchRequest {
-            query: command.query.clone(),
-            text_tokens: None,
-            chat_ids,
-            sort: Some(command.sort),
-            mode: Some(ChatSearchResultMode::Page),
-            offset: Some(Number(command.offset as f64)),
-            limit: Some(Number(command.limit as f64)),
-            snippet_limit: Some(Number(command.snippet_limit as f64)),
-        },
-        count,
-    ))
-}
-
-pub(crate) fn build_chat_search_result<'a>(
-    command: &'a SearchCliCommand,
-    chats: &'a ChatListResponse,
-    response: ChatSearchResponse,
-    candidate_chat_count: usize,
-) -> CliChatSearchResult<'a> {
-    let by_id: HashMap<_, _> = chats
-        .sessions
-        .iter()
-        .map(|chat| (chat.id.as_str(), chat))
+    response: SearchTranscriptsPage,
+) -> CliChatSearchResult<'_> {
+    let mut metadata: HashMap<_, _> = response
+        .metadata
+        .into_iter()
+        .map(|chat| (chat.chat_id.to_string(), chat))
         .collect();
+    let search = response.search;
     CliChatSearchResult {
-        query: response.query,
+        query: search.query,
         filter: &command.filter,
         sort: command.sort,
         interpreted_query: compile_chat_search_query(&command.query, None),
-        candidate_chat_count,
-        page: response.page,
-        index: response.index,
-        removed_stale_result_count: response.removed_stale_result_count,
-        results: response
+        candidate_chat_count: response.candidate_chat_count,
+        page: search.page,
+        index: search.index,
+        removed_stale_result_count: search.removed_stale_result_count,
+        results: search
             .results
             .into_iter()
             .map(|result| CliChatSearchHit {
-                chat: by_id
-                    .get(result.chat_id.as_str())
-                    .map(|chat| project_cli_chat(chat)),
+                chat: metadata.remove(&result.chat_id),
                 result,
             })
             .collect(),
@@ -158,15 +115,24 @@ pub(crate) fn format_chat_search_result(
                 "executor: {}",
                 chat.map_or(missing, |chat| chat.executor_id.as_str())
             ),
-            format!("title: {}", chat.map_or(missing, |chat| chat.title)),
+            format!(
+                "title: {}",
+                chat.map_or(missing, |chat| chat.title.as_str())
+            ),
             format!(
                 "project path: {}",
-                chat.map_or(missing, |chat| chat.project_path)
+                chat.map_or(missing, |chat| chat.project_path.as_str())
             ),
-            format!("agent: {}", chat.map_or(missing, |chat| chat.agent_id)),
+            format!(
+                "agent: {}",
+                chat.map_or(missing, |chat| chat.agent_id.as_str())
+            ),
             format!(
                 "chat activity: {}",
-                chat.and_then(|chat| chat.last_activity_at.or(chat.created_at))
+                chat.and_then(|chat| chat
+                    .last_activity_at
+                    .as_deref()
+                    .or(chat.created_at.as_deref()))
                     .unwrap_or("unknown")
             ),
             format!("matched rows (sampled): {}", row.matched_message_count),
@@ -290,9 +256,16 @@ pub(crate) async fn run_chat_search(
     output: &mut CliOutput<impl Write, impl Write>,
     signal: Option<&CancellationToken>,
 ) -> Result<(), GarconClientError> {
-    let chats = client.list_chats(signal).await?;
-    let (request, count) = build_chat_search_request(command, &chats)?;
-    let response = client.search_chats(&request, signal).await.map_err(|error| {
+    let request = SearchTranscriptsRequest {
+        query: command.query.clone(),
+        filter: Some(command.filter.clone()),
+        sort: command.sort,
+        offset: command.offset,
+        limit: u32::try_from(command.limit).map_err(|_| argument_error("invalid search limit"))?,
+        snippet_limit: u32::try_from(command.snippet_limit)
+            .map_err(|_| argument_error("invalid snippet limit"))?,
+    };
+    let response = client.search_transcripts(&request, signal).await.map_err(|error| {
         let GarconClientError::Http(http) = &error else { return error; };
         let (message, code) = match http.error_code.as_deref() {
             Some("TRANSCRIPT_SEARCH_DISABLED") => {
@@ -304,11 +277,14 @@ pub(crate) async fn run_chat_search(
                 "transcript search timed out before coverage could be reported; rerun the search, include nearby words in a quoted phrase, or change the metadata filter".into(),
                 CliExitCode::ConnectionFailure,
             ),
+            Some("VALIDATION_FAILED") if http.response_error.as_deref().is_some_and(|message| message.starts_with("invalid chat filter token:") || message.starts_with("chat filter selected ")) => {
+                return argument_error(http.response_error.clone().unwrap_or_else(|| http.diagnostic.message.clone())).with_cause(error).into();
+            }
             _ => return error,
         };
         CliError::new(CliErrorPhase::ChatSearch, message, code).with_cause(error).into()
     })?;
-    let result = build_chat_search_result(command, &chats, response, count);
+    let result = build_chat_search_result(command, response);
     let text = format_chat_search_result(&result, command.json, &command.connection)
         .map_err(output_error)?;
     output.result(&text).map_err(output_error)?;
@@ -413,4 +389,75 @@ fn output_error(error: impl std::error::Error + 'static) -> CliError {
         CliExitCode::ConnectionFailure,
     )
     .with_cause(error)
+}
+
+#[cfg(test)]
+mod single_request_tests {
+    use garcon_contract::cli_runtime_paths::RuntimeSelection;
+    use serde_json::{Value, json};
+
+    use crate::client::fake_runtime::{FakeRuntime, INSTANCE_ID, Reply};
+
+    use super::*;
+
+    #[tokio::test]
+    async fn requests_one_filtered_search_page_after_discovery() {
+        let mut runtime = FakeRuntime::start().await;
+        let client = runtime.client().await;
+        let command = SearchCliCommand {
+            connection: CliConnectionOptions {
+                config_dir: "/synthetic".into(),
+                runtime: RuntimeSelection::Controller,
+            },
+            query: "fixture".into(),
+            filter: "agent:shell".into(),
+            sort: ChatSearchSort::Created,
+            offset: 0,
+            limit: 2,
+            snippet_limit: 1,
+            json: true,
+        };
+        let mut stdout = Vec::new();
+        let mut stderr = Vec::new();
+        let mut output = CliOutput::new(&mut stdout, &mut stderr, false);
+        let (result, requests) = runtime
+            .serve(
+                [Reply::ok(json!({
+                    "candidateChatCount":1, "metadata":[],
+                    "search":{
+                        "query":"fixture", "mode":"page", "snippetLimit":1, "results":[],
+                        "page":{"offset":0,"limit":2,"total":0,"hasMore":false,"nextOffset":null},
+                        "index":{
+                            "indexedChatCount":0,"pendingChatCount":1,"failedChatCount":0,
+                            "unindexedChatCount":0,"unsupportedChatCount":0,"resultsTruncated":false,
+                            "failedChats":[], "failedChatsOmittedCount":0,
+                        },
+                        "removedStaleResultCount":0,
+                    }
+                }))],
+                run_chat_search(&command, &client, &mut output, None),
+            )
+            .await;
+        result.unwrap();
+        let [request] = requests.as_slice() else {
+            panic!("expected one filtered search request")
+        };
+        assert_eq!(request.target, "/api/v1/chats/search-page");
+        assert_eq!(request.method, http::Method::POST);
+        assert_eq!(request.instance.as_deref(), Some(INSTANCE_ID));
+        assert_eq!(
+            request.body,
+            json!({
+                "filter":"agent:shell","query":"fixture","sort":"created","offset":0,"limit":2,"snippetLimit":1,
+            })
+        );
+        let report: Value = garcon_js::json::from_slice(&stdout).unwrap();
+        assert_eq!(report["candidateChatCount"], 1);
+        assert_eq!(report["index"]["pendingChatCount"], 1);
+        assert!(
+            String::from_utf8(stderr)
+                .unwrap()
+                .contains("recent messages may be missing")
+        );
+    }
 }

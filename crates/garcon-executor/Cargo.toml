@@ -28,6 +28,7 @@ garcon-agent-opencode.workspace = true
 garcon-agent-pi.workspace = true
 garcon-agent-shell.workspace = true
 garcon-base.workspace = true
+garcon-eval-client.workspace = true
 garcon-contract.workspace = true
 garcon-interface.workspace = true
 garcon-ipc.workspace = true

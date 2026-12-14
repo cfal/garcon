@@ -26,6 +26,7 @@ use garcon_contract::{
     error_codes::ErrorCode,
     project_resolution::ProjectUnavailableReason,
     queue_state::{QueuePause, QueuePauseKind},
+    script_permissions::ScriptTurnProfile,
     transcript_notice_details::TranscriptNoticeDetail,
     ws_requests::AgentCommandImage,
 };
@@ -45,6 +46,7 @@ use garcon_execution::{
     command_ledger::{CommandLedger, LedgerAcceptInput, LedgerAcceptResult},
     control_input_delivery::ControlInputSignal,
     control_state::{StoredControlInputEntry, StoredControlReceipt, StoredQueueEntryStatus},
+    managed_operation::DirectDispatchCertainty,
     queue_steer_error::QueueEntrySteerError,
     session_types::{AgentSteerOptions, RunAgentTurnOptions},
     transcript_mutation::TranscriptMutationCoordinator,
@@ -66,7 +68,8 @@ use garcon_interface::{
     execution::AgentExecutionAdmission,
     resources::{AgentResourceRef, AgentResourceScope},
     services::{
-        AgentSteerRejectionReason, AgentSteerResult, AgentSteerTarget, AgentSteerTargetKind,
+        AgentSteerFailureOutcome, AgentSteerRejectionReason, AgentSteerResult, AgentSteerTarget,
+        AgentSteerTargetKind,
     },
 };
 use garcon_js::clock::ManualClock;
@@ -77,11 +80,16 @@ use tokio_util::sync::CancellationToken;
 
 mod admission_abort;
 mod chat_id_discovery;
+#[path = "../support/checked_message_delivery.rs"]
+mod checked_message_delivery;
+pub(super) use checked_message_delivery::queued_workflow_launch_check;
 mod coordinator_control_delivery;
 mod coordinator_control_queue;
 mod coordinator_control_terminal;
 mod cwd_write_failure;
 mod delete_command;
+#[path = "../support/managed_operations.rs"]
+mod managed_operations;
 mod permission_commands;
 mod queue_commands;
 mod session_commands;
@@ -118,6 +126,7 @@ struct Ports {
     selection_lock: Rc<KeyedLock>,
     saved_permission_mode: Cell<Option<PermissionMode>>,
     dispatched_permission_mode: Cell<Option<PermissionMode>>,
+    dispatched_script_profile: Cell<ScriptTurnProfile>,
     effects: RefCell<Vec<Value>>,
     launched: Notify,
     last_turn: RefCell<Option<String>>,
@@ -147,6 +156,7 @@ impl AgentTurnRunnerPort for Ports {
         options: RunAgentTurnOptions,
     ) -> ExecutionOperationResult<()> {
         self.dispatched_permission_mode.set(options.permission_mode);
+        self.dispatched_script_profile.set(options.script_profile);
         self.effect(json!([
             "run",
             content,
@@ -181,6 +191,12 @@ impl AgentTurnRunnerPort for Ports {
         if self.scenario == "literal-admission-failed" {
             return Err("Unavailable executable".into());
         }
+        if self.scenario == "lost-launch-reply" {
+            return Err(Box::new(garcon_interface::errors::AgentCallError::new(
+                garcon_interface::errors::AgentDeliveryOutcome::Unknown,
+                "Synthetic lost launch reply",
+            )));
+        }
         if self.scenario == "literal-start-compensation" {
             self.exists.set(false);
             return Err("Session limit reached".into());
@@ -203,6 +219,7 @@ impl AgentTurnRunnerPort for Ports {
             "held-control-capture" => self.capture_released.notified().await,
             "capture-failure" => return Err("Synthetic capture failure".into()),
             "capture-unavailable" => return Err(node_reconnecting().into()),
+            "checked-not-steerable" => return Ok(None),
             _ => {}
         }
         if matches!(
@@ -250,6 +267,19 @@ impl AgentTurnRunnerPort for Ports {
                 false,
             )
             .into());
+        }
+        if self.scenario == "checked-not-sent" {
+            return Ok(AgentSteerResult::Failed {
+                outcome: AgentSteerFailureOutcome::NotSent,
+                message: "Synthetic undelivered steer".into(),
+            });
+        }
+        if self.scenario == "checked-unknown" {
+            prepare().await?;
+            return Ok(AgentSteerResult::Failed {
+                outcome: AgentSteerFailureOutcome::Unknown,
+                message: "Synthetic lost steer acknowledgement".into(),
+            });
         }
         if matches!(
             self.scenario.as_str(),
@@ -517,6 +547,7 @@ fn fixture_with_settlement(
         selection_lock: Rc::new(KeyedLock::new()),
         saved_permission_mode: Cell::new(None),
         dispatched_permission_mode: Cell::new(None),
+        dispatched_script_profile: Cell::default(),
         effects: RefCell::default(),
         launched: Notify::new(),
         last_turn: RefCell::default(),
@@ -3436,6 +3467,63 @@ async fn an_idle_listener_may_query_and_reserve_the_chat_it_was_told_about() {
                 (first_calls.get(), sibling_calls.get(), added_calls.get()),
                 (1, 2, 1)
             );
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn reports_the_certainty_of_a_reserved_turn_that_fails_before_any_terminal() {
+    LocalSet::new()
+        .run_until(async {
+            for (scenario, certainty, message) in [
+                (
+                    "literal-admission-failed",
+                    DirectDispatchCertainty::Definite,
+                    "Unavailable executable",
+                ),
+                (
+                    "lost-launch-reply",
+                    DirectDispatchCertainty::Unknown,
+                    "Synthetic lost launch reply",
+                ),
+            ] {
+                let (execution, ports) = fixture(scenario);
+                let reported = Rc::new(RefCell::new(Vec::new()));
+                let _failed = execution.on_direct_dispatch_failed({
+                    let reported = reported.clone();
+                    move |chat, turn, certainty, failure| {
+                        reported.borrow_mut().push((
+                            chat.to_owned(),
+                            turn.turn_id.clone(),
+                            certainty,
+                            failure.message.clone(),
+                        ));
+                        Ok(())
+                    }
+                });
+                let reserved = execution
+                    .reserve_direct_turn(CHAT, &identity("first"))
+                    .unwrap();
+                let release = async {
+                    ports.launched.notified().await;
+                    ports.released.notify_one();
+                };
+                let (result, ()) = tokio::time::timeout(Duration::from_secs(3), async {
+                    tokio::join!(run(&execution, reserved), release)
+                })
+                .await
+                .unwrap();
+                assert!(result.is_err());
+                assert_eq!(
+                    *reported.borrow(),
+                    [(
+                        CHAT.to_owned(),
+                        Some("first".to_owned()),
+                        certainty,
+                        Some(message.to_owned()),
+                    )]
+                );
+            }
         })
         .await;
 }

@@ -57,7 +57,7 @@ test('inventory patterns match the executable discovery commands', () => {
     ['bombadil', 'test:bombadil'],
     ...['claude', 'codex', 'opencode'].map(agent => [`live:${agent}`, `test:live:${agent}`]),
   ]) {
-    expect(rootScripts[`test:${name}`]).toBe(`bun run --cwd integration-tests ${target}`);
+    expect(rootScripts[`test:${name}`]).toBe(`bun scripts/prepare-integration-binaries.js && bun run --cwd integration-tests ${target}`);
   }
   expect(integrationScripts).toMatchObject({
     test: 'bun run test:server',
@@ -118,7 +118,7 @@ test('native Linux and Windows CI require the three workspace-write shutdown top
   for (const [workflow, job, profile, cargoFlags, guards, executorBuild] of [
     ['rust-parity', 'rust-parity', 'release', ' --release', [], 'cargo build --locked --release --workspace'],
     ['rust-windows', 'windows-smoke', 'debug', '', ['if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }'],
-      'cargo build --locked -p garcon-controller -p garcon-executor -p garcon-cli'],
+      'cargo build --locked -p garcon-controller -p garcon-executor -p garcon-cli -p garcon-monty-worker'],
   ]) {
     const { jobs } = Bun.YAML.parse(readFileSync(resolve(root, `.github/workflows/${workflow}.yml`), 'utf8'));
     const commands = [
@@ -134,6 +134,25 @@ test('native Linux and Windows CI require the three workspace-write shutdown top
     expect(built, `${workflow}/${job} builds garcon-executor`).toBeGreaterThanOrEqual(0);
     expect(built, `${workflow}/${job} builds garcon-executor first`).toBeLessThan(jobs[job].steps.indexOf(steps[0]));
   }
+});
+
+test('Windows runs both managed Local cases with the worker beside the executor and test binary', () => {
+  const { jobs } = Bun.YAML.parse(readFileSync(resolve(root, '.github/workflows/rust-windows.yml'), 'utf8'));
+  const { steps } = jobs['windows-smoke'];
+  const stage = steps.findIndex(step => step.run === 'bun scripts/stage-rust-test-worker.js dev');
+  const managed = steps.findIndex(step => step.run?.includes('managed_local::'));
+  expect(stage).toBeGreaterThanOrEqual(0);
+  expect(managed).toBeGreaterThan(stage);
+  const step = steps[managed];
+  expect(step.if).toBeUndefined();
+  expect(step.shell).toBe('bash');
+  expect(step.run.trimEnd()).toBe(String.raw`set -euo pipefail
+test -x target/debug/garcon-monty-worker.exe
+test -x target/debug/deps/garcon-monty-worker.exe
+cargo test --locked -p garcon-executor --test integration -- --exact \
+  managed_local::managed_local_runs_the_same_bulk_script_step_without_a_provider \
+  managed_local::closing_stdin_stops_a_connected_worker_on_every_platform | tee "$RUNNER_TEMP/managed-local.log"
+grep -q '^test result: ok\. 2 passed; 0 failed; 0 ignored;' "$RUNNER_TEMP/managed-local.log"`);
 });
 
 test('native Windows CI runs all seven provider job witnesses', () => {

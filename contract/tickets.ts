@@ -31,7 +31,8 @@ export type TicketActor =
   | { readonly kind: 'executor'; readonly executorId: string; readonly declaredChatId: string | null }
   | { readonly kind: 'chat'; readonly chatId: string; readonly provenance: 'observed' }
   | { readonly kind: 'user'; readonly username: string;
-      readonly principalMode: 'authenticated' | 'local'; readonly declaredChatId: string | null };
+      readonly principalMode: 'authenticated' | 'local'; readonly declaredChatId: string | null;
+      readonly workflowRunId?: string };
 
 export interface TicketSource {
   readonly chatId: string;

@@ -229,7 +229,7 @@ impl PullRequestReviewStore {
         self.database.take();
     }
 
-    fn read<T>(&self, operation: impl FnOnce(&Connection) -> Result<T>) -> Result<T> {
+    pub(super) fn read<T>(&self, operation: impl FnOnce(&Connection) -> Result<T>) -> Result<T> {
         let outcome = {
             let database = self.database.borrow();
             let database = database.as_ref().ok_or_else(review_storage_unavailable)?;
@@ -245,7 +245,7 @@ impl PullRequestReviewStore {
         }
     }
 
-    fn write<T>(&self, operation: impl FnOnce(&Connection) -> Result<T>) -> Result<T> {
+    pub(super) fn write<T>(&self, operation: impl FnOnce(&Connection) -> Result<T>) -> Result<T> {
         self.read(|database| {
             let tx = Transaction::new_unchecked(database, TransactionBehavior::Immediate)?;
             let before = database.total_changes();
@@ -315,7 +315,7 @@ impl PullRequestReviewStore {
         pulls: &[PullRequestSummary],
     ) -> Result<()> {
         self.write(|db| {
-            let count = db.query_row("SELECT count(*) FROM review_repositories", [], |row| unsigned(row, 0))?;
+            let count = db.query_row("SELECT count(*) FROM (SELECT id FROM review_repositories UNION SELECT id FROM pr_connections)", [], |row| unsigned(row, 0))?;
             if count >= PULL_REQUEST_REVIEW_MAX_REPOSITORIES as u64 {
                 return Err(review_conflict(format!("At most {PULL_REQUEST_REVIEW_MAX_REPOSITORIES} repositories can be connected.")).into());
             }
@@ -328,6 +328,7 @@ impl PullRequestReviewStore {
     }
 
     pub fn update_repository(&self, repository: &StoredRepository) -> Result<bool> {
+        self.assert_legacy_repository_active(&repository.id)?;
         self.write(|db| {
             let executor = repository.executor_id();
             let identity = assert_identity(db, repository, &executor)?;
@@ -337,6 +338,7 @@ impl PullRequestReviewStore {
     }
 
     pub fn delete_repository(&self, id: &str) -> Result<bool> {
+        self.assert_legacy_repository_active(id)?;
         let deleted = self.write(|db| {
             Ok(db.execute("DELETE FROM review_repositories WHERE id = ?", [id])? > 0)
         })?;
@@ -352,6 +354,7 @@ impl PullRequestReviewStore {
         scan: &PullRequestReviewScan,
         pulls: Option<&[PullRequestSummary]>,
     ) -> Result<bool> {
+        self.assert_legacy_repository_active(id)?;
         self.write(|db| {
             let encoded = serde_json::to_string(scan)?;
             let Some(pulls) = pulls else {
@@ -735,7 +738,7 @@ pub fn take_review_json_bytes() -> usize {
     REVIEW_JSON_BYTES.with(|bytes| bytes.replace(0))
 }
 
-fn json_column<T: DeserializeOwned>(row: &Row<'_>, index: usize) -> rusqlite::Result<T> {
+pub(super) fn json_column<T: DeserializeOwned>(row: &Row<'_>, index: usize) -> rusqlite::Result<T> {
     let text: String = row.get(index)?;
     #[cfg(feature = "test-support")]
     REVIEW_JSON_BYTES.with(|bytes| bytes.set(bytes.get().saturating_add(text.len())));
@@ -787,7 +790,7 @@ fn run_from_row(row: &Row<'_>) -> rusqlite::Result<StoredRun> {
     })
 }
 
-fn rows<T>(
+pub(super) fn rows<T>(
     db: &Connection,
     sql: &str,
     parameters: impl Params,
@@ -815,7 +818,15 @@ fn assert_identity(
         .ok_or_else(|| review_conflict("The repository has an invalid GitHub identity."))?;
     if exists(
         db,
-        "SELECT id FROM review_repositories WHERE executor_id = ? AND repository_host = ? AND repository_name = ? AND id != ?",
+        "SELECT 1 FROM pr_connections WHERE id = ?",
+        [&repository.id],
+    )? {
+        return Err(review_conflict("The connection ID is already in use.").into());
+    }
+    if exists(
+        db,
+        "SELECT id FROM review_repositories WHERE executor_id = ?1 AND repository_host = ?2 AND repository_name = ?3 AND id != ?4
+         UNION ALL SELECT id FROM pr_connections WHERE executor_id = ?1 AND repository_host = ?2 AND repository_name = ?3",
         params![
             executor,
             identity.host,
@@ -827,6 +838,19 @@ fn assert_identity(
             "{} is already connected on this executor.",
             repository.name_with_owner
         ))
+        .into());
+    }
+    if exists(
+        db,
+        "SELECT 1 FROM pr_connections AS connected
+         WHERE connected.repository_host = ?1 AND connected.repository_name = ?2
+         AND (EXISTS(SELECT 1 FROM pr_workflow_triggers WHERE connection_id = connected.id)
+              OR EXISTS(SELECT 1 FROM review_repositories WHERE id = connected.id))",
+        params![identity.host, identity.name_with_owner],
+    )? {
+        return Err(review_conflict(
+            "A workflow trigger already owns pull request automation for this repository.",
+        )
         .into());
     }
     Ok(identity)

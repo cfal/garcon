@@ -2,7 +2,10 @@ use garcon_contract::chat_command_contracts::AgentRunCommandRequest;
 use garcon_js::{Number, json::Opaque};
 use serde_json::{Value, json};
 
-use crate::session_types::RunAgentTurnOptions;
+use crate::{
+    session_types::RunAgentTurnOptions,
+    workflow_control::{WorkflowControlIdentity, WorkflowControlTarget},
+};
 
 pub(crate) fn run_options_for_command(input: &AgentRunCommandRequest) -> RunAgentTurnOptions {
     RunAgentTurnOptions {
@@ -21,6 +24,14 @@ pub(crate) fn run_options_for_command(input: &AgentRunCommandRequest) -> RunAgen
 pub fn agent_run_command_payload(
     input: &AgentRunCommandRequest,
     client_message_id: &str,
+) -> Result<Opaque, serde_json::Error> {
+    attributed_run_payload(input, client_message_id, None)
+}
+
+pub(crate) fn attributed_run_payload(
+    input: &AgentRunCommandRequest,
+    client_message_id: &str,
+    workflow: Option<(&WorkflowControlIdentity, &WorkflowControlTarget)>,
 ) -> Result<Opaque, serde_json::Error> {
     let mut fields = serde_json::Map::new();
     fields.insert("chatId".into(), json!(input.chat_id));
@@ -82,6 +93,10 @@ pub fn agent_run_command_payload(
         None
     };
     fields.insert("questionReply".into(), serde_json::to_value(reply)?);
+    if let Some((identity, target)) = workflow {
+        fields.insert("workflow".into(), serde_json::to_value(identity)?);
+        fields.insert("workflowTarget".into(), serde_json::to_value(target)?);
+    }
     Ok(Opaque::from_value(Value::Object(fields)))
 }
 
