@@ -4886,21 +4886,31 @@ async fn uploads_say_why_a_path_cannot_be_used() {
                 .expect("release");
             let directory = tempfile::tempdir().expect("temp dir");
             let missing = directory.path().join("nope.txt");
+            let file = tempfile::NamedTempFile::new().expect("file");
+            let fruit = reference_for(&snapshot, "\"Fruit\"");
             let cases = [
                 (
+                    &input,
                     "relative.txt".to_owned(),
                     "relative.txt is not an absolute path.",
                 ),
                 (
+                    &input,
                     missing.to_string_lossy().into_owned(),
                     "does not exist on this executor.",
                 ),
                 (
+                    &input,
                     directory.path().to_string_lossy().into_owned(),
                     "is not a regular file on this executor.",
                 ),
+                (
+                    &fruit,
+                    file.path().display().to_string(),
+                    "is not a file input.",
+                ),
             ];
-            for (path, expected) in cases {
+            for (reference, path, expected) in cases {
                 let (code, message) = automate_message(
                     &fixture,
                     &tab,
@@ -4912,7 +4922,7 @@ async fn uploads_say_why_a_path_cannot_be_used() {
                         sites: Vec::new(),
                     },
                     BrowserAutomationAction::Upload {
-                        reference: input.clone(),
+                        reference: reference.clone(),
                         paths: vec![path.clone()],
                     },
                 )
@@ -4930,4 +4940,71 @@ async fn uploads_say_why_a_path_cannot_be_used() {
             fixture.runtime.shutdown();
         })
         .await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn uploads_distinguish_invalid_targets_from_uncertain_dispatch() {
+    LocalSet::new().run_until(async {
+        let file = tempfile::NamedTempFile::new().expect("file");
+        for (element, rejection, expected) in [
+            ("select", None, "BROWSER_ACTION_FAILED"),
+            ("input", Some("Node is not a file input element"), "BROWSER_ACTION_FAILED"),
+            ("input", Some("Execution context was destroyed"), "BROWSER_ACTION_PARTIAL"),
+            ("input", None, "BROWSER_TIMEOUT"),
+        ] {
+            let runtime = BrowserRuntime::new(BrowserRuntimeOptions::new("upload"));
+            let (connection, mut reader, mut writer) = testing::connected();
+            let tab = super::runtime::testing::install_browser(&runtime, connection, "target", "session");
+            tab.control(&BrowserActor::User, BrowserControlAction::Release, 0).unwrap();
+            tab.refs.borrow_mut().insert("e1".into(), super::tab::RefTarget {
+                backend_node_id: 7,
+                frame_id: None,
+                frame_url: "about:blank".into(),
+            });
+            let mut policy = BrowserAgentPolicy::default();
+            policy.defaults.uploads = BrowserPermission::Allow;
+            let action = runtime.automate(BrowserAutomationRequest {
+                target: target(&tab.snapshot()),
+                policy,
+                action: BrowserAutomationAction::Upload {
+                    reference: "e1".into(),
+                    paths: vec![file.path().display().to_string()],
+                },
+            }, None);
+            let peer = async {
+                loop {
+                    let call = read_message(&mut reader).await;
+                    let result = match call["method"].as_str().unwrap() {
+                        "Page.getFrameTree" => json!({"frameTree":{"frame":{"id":"target","url":"about:blank"}}}),
+                        "DOM.describeNode" => {
+                            assert_eq!(tab.holder(), BrowserHolder::None);
+                            assert_eq!(call["params"]["backendNodeId"], 7);
+                            json!({"node":{"localName":element,"attributes":["id","file","type","FILE"]}})
+                        }
+                        "DOM.setFileInputFiles" => {
+                            assert_eq!(element, "input");
+                            if let Some(message) = rejection {
+                                reply(&mut writer, json!({"id":call["id"],"error":{"code":-32000,"message":message}})).await;
+                            }
+                            break;
+                        }
+                        method => panic!("unexpected method {method}"),
+                    };
+                    reply(&mut writer, json!({"id":call["id"],"result":result})).await;
+                    if element == "select" && call["method"] == "DOM.describeNode" {
+                        break;
+                    }
+                }
+            };
+            let (result, ()) = tokio::join!(action, peer);
+            let error = result.unwrap_err();
+            let domain = as_domain_error(error.as_ref()).unwrap();
+            assert_eq!(domain.code.as_str(), expected);
+            assert_eq!(domain.message.contains("not a file input"), expected == "BROWSER_ACTION_FAILED");
+            if element == "select" {
+                assert_eq!(tab.holder(), BrowserHolder::None);
+            }
+            runtime.shutdown();
+        }
+    }).await;
 }

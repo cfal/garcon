@@ -751,7 +751,8 @@ pub(super) async fn preflight(
         }
         BrowserAutomationAction::Upload { reference, paths } => {
             authorize_upload(&page, reference).await?;
-            return validate_upload_paths(paths).await;
+            validate_upload_paths(paths).await?;
+            return validate_upload_target(&page, reference).await;
         }
         BrowserAutomationAction::Scroll {
             reference: None, ..
@@ -1095,6 +1096,43 @@ async fn validate_upload_paths(paths: &[String]) -> Result<(), DomainError> {
     Ok(())
 }
 
+fn not_file_input(reference: &str) -> DomainError {
+    errors::action_failed(format!("Element {reference} is not a file input."))
+}
+
+async fn validate_upload_target(page: &Page<'_>, reference: &str) -> Result<(), DomainError> {
+    let target = page.target(reference)?;
+    let description = page
+        .call(
+            "DOM.describeNode",
+            json!({
+                "backendNodeId": target.backend_node_id, "depth": 0
+            }),
+        )
+        .await?;
+    if page.target(reference)?.backend_node_id != target.backend_node_id {
+        return Err(errors::stale_ref(reference));
+    }
+    let node = &description["node"];
+    let name = node["localName"]
+        .as_str()
+        .ok_or_else(|| errors::stale_ref(reference))?;
+    if name == "input"
+        && node["attributes"].as_array().is_some_and(|attributes| {
+            attributes.chunks_exact(2).any(|pair| {
+                pair[0] == "type"
+                    && pair[1]
+                        .as_str()
+                        .is_some_and(|value| value.eq_ignore_ascii_case("file"))
+            })
+        })
+    {
+        Ok(())
+    } else {
+        Err(not_file_input(reference))
+    }
+}
+
 async fn upload(
     page: &Page<'_>,
     reference: &str,
@@ -1107,9 +1145,16 @@ async fn upload(
         json!({"files": paths, "backendNodeId": target.backend_node_id}),
     )
     .await
-    .map_err(|error| match error.code.as_str() {
-        "BROWSER_USER_IN_CONTROL" | "BROWSER_TAB_NOT_FOUND" => error,
-        _ => errors::action_failed(format!("Element {reference} is not a file input.")),
+    .map_err(|error| {
+        if error.code.as_str() == "BROWSER_ACTION_FAILED"
+            && error.message == "Node is not a file input element"
+        {
+            if let AutomationPhase::Dispatch(dispatched) = page.phase {
+                dispatched.set(false);
+            }
+            return not_file_input(reference);
+        }
+        error
     })?;
     Ok(BrowserAutomationResult::Done)
 }
