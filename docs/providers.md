@@ -39,6 +39,22 @@ Assignments in one workspace:
 
 Provider assignments are configuration, not an execution queue. Nothing is replayed from them at startup. Cross-executor repository movement, CLI bridging, and stronger per-chat worker isolation remain separate work.
 
+## Provider proxies
+
+Under **Providers**, expand a native provider to find **Configure proxy** below the sign-in controls. Under **Other Agents**, use **Configure proxy** on the agent card. These settings apply to that agent on the named executor.
+
+For a shared custom profile, choose **Edit** and open **Configure proxy** at the bottom of the dialog. **Apply** updates the draft. **Save** commits the change for all assigned executors. Selecting that profile through a CLI uses the profile's policy, even when it says Inherit. The executor owns the network and parent environment.
+
+- **Inherit** preserves the executor's proxy environment. This is the default for existing profiles and agents.
+- **Direct** clears both cases of HTTP_PROXY, HTTPS_PROXY, ALL_PROXY and NO_PROXY for the child and disables proxying for direct API requests.
+- **Custom** replaces those variables. Enter an HTTP proxy origin such as `http://proxy.example:3128` for HTTP destinations, HTTPS destinations or both. A blank address leaves that scheme direct. HTTPS uses CONNECT. Credentials, paths, SOCKS and TLS to the proxy are unsupported. The bypass list defaults to `localhost,127.0.0.1` and can be cleared.
+
+Direct generation and discovery take the policy per request. Existing agent processes keep their launch environment. OpenCode can share one busy server across chats and refreshes the policy on idle acquisition. CLI behavior depends on the provider. Child tools can inherit these variables. Login, updates and separate discovery probes keep their normal environment.
+
+A proxy can read HTTP traffic. Saving a profile change authorizes the new route for future requests with that profile's key. To test a different draft proxy, enter an explicit key or save the change first. Test and Fetch Models refuse to send a saved key through a mismatched draft.
+
+The controller persists non-default `proxy` settings with the profile revision in `api-providers.json`, and per-executor overrides in `executors.json` under `agentProxies`. Browser settings use GET and PUT on `/api/v1/agent-proxies?executorId=…`. PUT compares `expected` to the saved policy for one `agentId` before applying `proxy`. A conflict requires a refresh. The browser profile list includes the policy. Model lists and CLI assignment responses omit it.
+
 ## Runtime Flow And Ownership
 
 The controller admits custom-provider use against the selected executor before forwarding execution metadata. It releases credentials separately:

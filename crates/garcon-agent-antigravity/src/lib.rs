@@ -92,7 +92,8 @@ impl AgentIntegrationClass for AntigravityAgentIntegration {
     }
 
     fn create(&self, host: AgentHost) -> AgentIntegration {
-        let config = AntigravityConfig::new(host.environment);
+        let mut config = AntigravityConfig::new(host.environment);
+        config.proxy = host.proxy;
         let logger = create_scoped_agent_logger(host.logger.clone(), ANTIGRAVITY_AGENT_ID);
         let native_sessions = Rc::new(PathNativeSessionCodec::new(ANTIGRAVITY_AGENT_ID));
         let runtime = AcpAgentRuntime::new(

@@ -66,9 +66,15 @@ async fn assert_body_failure(
     expected: &str,
 ) {
     let (url, release, server) = serve_held_chunked_body(status, media, fragment, fault).await;
-    let response = provider_http::send(Method::GET, &url, header::HeaderMap::new(), None)
-        .await
-        .unwrap();
+    let response = provider_http::send_with_proxy(
+        &ProviderProxyPolicy::Direct,
+        Method::GET,
+        &url,
+        header::HeaderMap::new(),
+        None,
+    )
+    .await
+    .unwrap();
     let mut read = std::pin::pin!(decode_response(OpenCodeRequest::SessionMessages, response));
     assert!(futures::poll!(&mut read).is_pending());
     release.send(()).unwrap();

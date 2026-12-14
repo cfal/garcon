@@ -42,8 +42,11 @@ impl OpenCodeIdleLifecycleHost for OpenCodeRuntime {
         self.decisions.idle()
     }
 
-    fn has_pending_turn_waiters(&self) -> bool {
-        !self.state.borrow().turn_waiters.is_empty()
+    fn has_pending_work(&self) -> bool {
+        let state = self.state.borrow();
+        !state.turn_waiters.is_empty()
+            || !state.pending_session_aborts.is_empty()
+            || !state.pending_session_deletions.is_empty()
     }
 
     fn is_shutting_down(&self) -> bool {

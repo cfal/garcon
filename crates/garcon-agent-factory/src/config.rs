@@ -1,17 +1,28 @@
 use std::rc::Rc;
 
 use garcon_agents_common::environment::read_environment::read_environment;
-use garcon_interface::{host::AgentEnvironmentReader, resources::ExecutorResult};
+use garcon_interface::{
+    host::{AgentEnvironmentReader, AgentProxyReader, InheritProxy},
+    resources::ExecutorResult,
+};
 
 pub struct FactoryConfig {
+    pub(crate) proxy: Rc<dyn AgentProxyReader>,
     environment: Rc<dyn AgentEnvironmentReader>,
 }
 
 pub fn create_factory_config(environment: Rc<dyn AgentEnvironmentReader>) -> FactoryConfig {
-    FactoryConfig { environment }
+    FactoryConfig {
+        environment,
+        proxy: Rc::new(InheritProxy),
+    }
 }
 
 impl FactoryConfig {
+    pub fn with_proxy(mut self, proxy: Rc<dyn AgentProxyReader>) -> Self {
+        self.proxy = proxy;
+        self
+    }
     pub fn binary(&self) -> ExecutorResult<String> {
         Ok(
             read_environment(self.environment.as_ref(), "FACTORY_BINARY")?

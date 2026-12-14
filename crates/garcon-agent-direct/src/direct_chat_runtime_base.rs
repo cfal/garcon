@@ -9,6 +9,7 @@ use garcon_base::panic_containment::{contain_future, defer, test_fault};
 use garcon_contract::agent_execution::AgentAttachment;
 use garcon_contract::chat_modes::ThinkingMode;
 use garcon_contract::chat_types::{AssistantMessage, ChatMessage};
+use garcon_contract::provider_proxy::ProviderProxyPolicy;
 use garcon_interface::execution::AgentRunningSession;
 use garcon_interface::native_message_source::NativeSourced;
 use garcon_interface::producer::{AgentFinalResponse, AgentRunFailureDetail};
@@ -76,7 +77,7 @@ impl<T> DirectRuntimeSession<T> {
         }
     }
 
-    fn stream_view(&mut self) -> DirectStreamSession<T> {
+    fn stream_view(&mut self, proxy: ProviderProxyPolicy) -> DirectStreamSession<T> {
         let abort = CancellationToken::new();
         self.abort_controller = Some(abort.clone());
         let previous_checkpoint = self
@@ -88,6 +89,7 @@ impl<T> DirectRuntimeSession<T> {
                 DirectSessionRecordV1::User(_) => None,
             });
         DirectStreamSession {
+            proxy,
             model: self.model.clone(),
             thinking_mode: self.thinking_mode,
             messages: self.messages.clone(),
@@ -98,6 +100,7 @@ impl<T> DirectRuntimeSession<T> {
 }
 
 pub struct DirectStreamSession<T> {
+    pub proxy: ProviderProxyPolicy,
     pub model: String,
     pub thinking_mode: ThinkingMode,
     pub messages: Rc<[T]>,
@@ -552,7 +555,9 @@ impl<P: DirectChatProtocol + 'static> DirectChatRuntimeBase<P> {
     ) -> ExecutorResult<()> {
         mark_direct_execution_started(request).await?;
         self.assert_open()?;
-        let stream = session.borrow_mut().stream_view();
+        let stream = session
+            .borrow_mut()
+            .stream_view(request.endpoint.selection.proxy.clone());
         let completion = self.0.protocol.stream_session(stream).await;
         session.borrow_mut().abort_controller = None;
         let DirectTurnCompletion {

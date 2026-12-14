@@ -300,11 +300,13 @@ impl CodexAppServerRuntime {
             shutdown.await;
         }
 
+        let proxy = self.execution_proxy(&request.execution).await?;
         self.assert_thread_exited(&thread_id)?;
         let (client, events) = self.new_client(
             request.execution.env_overrides.as_ref(),
             request.execution.activation.codex_config.as_ref(),
             Some(&thread_id),
+            proxy,
         )?;
         *opening = Some((client.clone(), events));
         let initialize = client.connect().await?;

@@ -88,6 +88,13 @@ pub(crate) fn runtime_with_binary(binary: &str, logger: Rc<dyn AgentLogger>) -> 
 
 impl Harness {
     pub(crate) async fn new(idle_purge: Option<IdlePurgeTiming>) -> Self {
+        Self::with_proxy(idle_purge, Rc::new(garcon_interface::host::InheritProxy)).await
+    }
+
+    pub(crate) async fn with_proxy(
+        idle_purge: Option<IdlePurgeTiming>,
+        proxy: Rc<dyn garcon_interface::host::AgentProxyReader>,
+    ) -> Self {
         let directory = tempfile::tempdir().unwrap();
         let root = fs::canonicalize(directory.path()).await.unwrap();
         for part in ["project", "sessions", "agent"] {
@@ -103,11 +110,14 @@ impl Harness {
         let control = root.join("control.sock");
         let listener = UnixListener::bind(&control).unwrap();
         let text = |path: PathBuf| path.to_str().unwrap().to_owned();
-        let config = Rc::new(create_pi_config(Rc::new(Environment {
-            binary: text(executable),
-            agent_directory: Some(text(root.join("agent"))),
-            session_directory: Some(text(root.join("sessions"))),
-        })));
+        let config = Rc::new(
+            create_pi_config(Rc::new(Environment {
+                binary: text(executable),
+                agent_directory: Some(text(root.join("agent"))),
+                session_directory: Some(text(root.join("sessions"))),
+            }))
+            .with_proxy(proxy),
+        );
         let logger = Rc::new(RecordingLogger::default());
         let models = Rc::new(PiModelCatalogService::new(config.clone()));
         let runtime = match idle_purge {

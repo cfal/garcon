@@ -50,7 +50,7 @@ impl fmt::Debug for CodexProviderConfig {
 pub struct CodexExecutionRequest {
     pub activation: ThreadActivationSettings,
     pub thinking_mode: Option<ThinkingMode>,
-    pub model_endpoint_id: Option<String>,
+    pub endpoint: Option<garcon_contract::agent_execution::AgentEndpointSelection>,
     pub client_message_id: Option<String>,
     pub admission: Option<Rc<dyn AgentExecutionAdmission>>,
     pub command: String,

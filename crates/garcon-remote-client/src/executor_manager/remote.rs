@@ -395,21 +395,19 @@ fn bind_reverse_requests(rpc: &Rc<ExecutorRpc>, captured: &RemoteEntry) {
                     .borrow()
                     .link()
                     .and_then(|link| link.current());
-                if call.method != RpcMethod::CredentialsResolve
-                    || !rpc.is_some_and(|rpc| {
-                        primary.is_some_and(|primary| Rc::ptr_eq(&primary, &rpc.transport))
-                    })
-                {
+                if !rpc.is_some_and(|rpc| {
+                    primary.is_some_and(|primary| Rc::ptr_eq(&primary, &rpc.transport))
+                }) {
                     return Err(credential_denied());
                 }
                 let integrations = entry.integrations.borrow().clone();
-                resolve_credential_call(&manager, &entry.id, integrations, &call, signal).await
+                resolve_provider_call(&manager, &entry.id, integrations, &call, signal).await
             })
         },
     ));
 }
 
-pub(super) async fn resolve_credential_call(
+pub(super) async fn resolve_provider_call(
     manager: &ExecutorManager,
     executor_id: &str,
     integrations: Option<Integrations>,
@@ -419,20 +417,37 @@ pub(super) async fn resolve_credential_call(
     let integration = integrations
         .and_then(|integrations| integrations.get(&call.integration_id).cloned())
         .ok_or_else(credential_denied)?;
-    #[derive(Deserialize)]
-    struct CredentialRequest {
-        reference: AgentCredentialReference,
-    }
-    let CredentialRequest { reference } =
-        decode(Some(&call.request)).map_err(SessionError::from)?;
-    let resolved = (manager.resolve_credential)(
-        executor_id.to_owned(),
-        integration.descriptor.supported_endpoint_protocols.clone(),
-        AgentResolveCredentialRequest { reference, signal },
-    )
-    .await
-    .map_err(SessionError::from)?;
-    encode(resolved).map(Some).map_err(SessionError::from)
+    let reply = match call.method {
+        RpcMethod::AgentProxyResolve => {
+            #[derive(Deserialize)]
+            #[serde(deny_unknown_fields)]
+            struct ProxyRequest {}
+            let _: ProxyRequest = decode(Some(&call.request)).map_err(SessionError::from)?;
+            let policy = manager
+                .config
+                .agent_proxy(executor_id, &call.integration_id)
+                .map_err(|error| SessionError::from(Box::<dyn std::error::Error>::from(error)))?;
+            encode(policy)
+        }
+        RpcMethod::CredentialsResolve => {
+            #[derive(Deserialize)]
+            struct CredentialRequest {
+                reference: AgentCredentialReference,
+            }
+            let CredentialRequest { reference } =
+                decode(Some(&call.request)).map_err(SessionError::from)?;
+            let resolved = (manager.resolve_credential)(
+                executor_id.to_owned(),
+                integration.descriptor.supported_endpoint_protocols.clone(),
+                AgentResolveCredentialRequest { reference, signal },
+            )
+            .await
+            .map_err(SessionError::from)?;
+            encode(resolved)
+        }
+        _ => return Err(credential_denied()),
+    };
+    reply.map(Some).map_err(SessionError::from)
 }
 
 async fn dispatch_cli(

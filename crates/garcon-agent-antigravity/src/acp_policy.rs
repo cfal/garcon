@@ -355,6 +355,7 @@ impl AcpSteeringProtocol for AntigravitySteering {
 
 pub fn create_antigravity_acp_policy(config: AntigravityConfig) -> AcpAgentPolicy {
     let mut policy = AcpAgentPolicy::new(ANTIGRAVITY_AGENT_ID, "agy");
+    policy.proxy = config.proxy.clone();
     policy.command = Rc::new({
         let config = config.clone();
         move || {

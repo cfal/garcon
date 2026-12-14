@@ -403,6 +403,7 @@ async fn cold_compaction_initializes_ledger_and_legacy_authority() {
         workspace_dir: project.path().to_str().unwrap().into(),
         executor_id: None,
         instance_id: None,
+        resolve_proxy: Rc::new(|_, _| Box::pin(async { Ok(Default::default()) })),
         resolve_credential: Rc::new(|_| Box::pin(async { panic!("unexpected credential lookup") })),
         read_environment: None,
         logger_factory: None,

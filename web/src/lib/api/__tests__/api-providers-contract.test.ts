@@ -1,3 +1,4 @@
+import { getAgentProxies, updateAgentProxy } from '../agent-proxies';
 import { afterEach, expect, it, vi } from 'vitest';
 import { createApiProvider, deleteApiProvider, discoverApiProviderModels, getApiProviderManagement, testApiProvider, updateApiProvider } from '../api-providers';
 
@@ -10,15 +11,17 @@ it.each(['local', '22222222-2222-4222-8222-222222222222'])('qualifies endpoint t
 		protocol: 'openai-compatible' as const, baseUrl: 'http://localhost:11434/v1',
 		modelDiscovery: 'openai-models' as const,
 	};
-	await discoverApiProviderModels(request, executorId);
+	const proxy = { mode: 'direct' } as const;
+	await discoverApiProviderModels({ ...request, proxy }, executorId);
 	await testApiProvider({
-		templateId: 'custom', label: 'Synthetic endpoint',
+		proxy, templateId: 'custom', label: 'Synthetic endpoint',
 		endpoint: { ...request, defaultModel: 'synthetic-model', models: [], supportsImages: false },
 	}, executorId);
 	for (const [index, path] of ['models', 'test'].entries()) {
 		const [url, options] = fetchMock.mock.calls[index]!;
 		expect(url).toBe(`/api/v1/api-providers/${path}?executorId=${executorId}`);
 		expect(options?.method).toBe('POST');
+		expect(JSON.parse(String(options?.body)).proxy).toEqual(proxy);
 	}
 });
 
@@ -39,4 +42,17 @@ it('uses explicit executor grants and revisioned global edits with acknowledged 
 	]);
 	expect(JSON.parse(String(fetchMock.mock.calls[1]![1]?.body))).toEqual({ revision: 3, label: 'Updated profile', executorIds: [] });
 	expect(JSON.parse(String(fetchMock.mock.calls[3]![1]?.body)).executorIds).toEqual(['local', '22222222-2222-4222-8222-222222222222']);
+});
+
+it('sends one expected native policy and only the revision for a shared proxy edit', async () => {
+	const fetchMock = vi.fn<typeof fetch>(async () => Response.json({ byAgent: {} }));
+	vi.stubGlobal('fetch', fetchMock);
+	const expected = { mode: 'inherit' } as const;
+	const proxy = { mode: 'direct' } as const;
+	await getAgentProxies('local');
+	await updateAgentProxy('local', 'codex', expected, proxy);
+	await updateApiProvider('example', { revision: 7, proxy });
+	expect(fetchMock.mock.calls.slice(0, 2).map(([url]) => url)).toEqual(Array(2).fill('/api/v1/agent-proxies?executorId=local'));
+	expect(JSON.parse(String(fetchMock.mock.calls[1]![1]?.body))).toEqual({ agentId: 'codex', expected, proxy });
+	expect(JSON.parse(String(fetchMock.mock.calls[2]![1]?.body))).toEqual({ revision: 7, proxy });
 });

@@ -11,6 +11,7 @@ const credential: AgentCredentialReference = {
   kind: 'api-provider-endpoint', apiProviderId: 'fixture-provider', endpointId: 'fixture-endpoint', revision: 9007199254740991,
 };
 const local: AgentEndpointSelection = {
+  proxy: { mode: 'inherit' },
   apiProviderId: 'fixture-provider', endpointId: 'fixture-local', providerLabel: 'Fixture',
   protocol: 'anthropic-messages', baseUrl: 'http://127.0.0.1:7000', model: 'fixture-model',
   isLocal: true, capabilities: null, headers: {}, credential: null,

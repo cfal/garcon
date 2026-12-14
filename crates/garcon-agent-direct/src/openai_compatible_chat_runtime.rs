@@ -2,6 +2,7 @@ use std::time::Duration;
 
 use garcon_contract::agent_execution::AgentAttachment;
 use garcon_contract::chat_modes::ThinkingMode;
+use garcon_contract::provider_proxy::ProviderProxyPolicy;
 use garcon_interface::resources::ExecutorResult;
 use garcon_js::json;
 use garcon_outbound::provider_http::{
@@ -167,12 +168,14 @@ async fn read_open_ai_compatible_response(
 impl OpenAiCompatibleChatProtocol {
     async fn request(
         &self,
+        proxy: &ProviderProxyPolicy,
         model: &str,
         messages: &[OpenAiCompatibleMessage],
         thinking_mode: ThinkingMode,
     ) -> ExecutorResult<String> {
         let endpoint = &self.0;
         let response = post_json(
+            proxy,
             &format!("{}/chat/completions", endpoint.base_url),
             headers(endpoint.credential.as_deref())?,
             &CompletionRequest {
@@ -212,7 +215,7 @@ pub async fn run_open_ai_compatible_single_query(
     }];
     until_single_query_done(
         &options,
-        protocol.request(model, &messages, options.thinking_mode),
+        protocol.request(&options.proxy, model, &messages, options.thinking_mode),
     )
     .await
 }
@@ -241,7 +244,12 @@ impl DirectChatProtocol for OpenAiCompatibleChatProtocol {
         let content = until_done(
             &session.signal,
             STREAM_TIMEOUT,
-            self.request(&session.model, &session.messages, session.thinking_mode),
+            self.request(
+                &session.proxy,
+                &session.model,
+                &session.messages,
+                session.thinking_mode,
+            ),
         )
         .await?;
         Ok(DirectTurnCompletion {

@@ -22,6 +22,7 @@ use garcon_stores::{
 pub(crate) use garcon_stores::api_providers::store::ApiProviderStore as ProviderProfiles;
 
 pub(crate) struct ProviderConfiguration {
+    executors: Rc<ExecutorConfigStore>,
     access: Rc<ApiProviderAccess>,
     subscriptions: RefCell<Option<[Subscription; 2]>>,
 }
@@ -50,13 +51,14 @@ impl ProviderConfiguration {
                     .collect(),
             )
             .await?;
-        let executors = executors.clone();
+        let configured = executors.clone();
         let access = ApiProviderAccess::new(
             profiles,
             assignments,
-            Rc::new(move |id| id == "local" || executors.get(id).is_some()),
+            Rc::new(move |id| id == "local" || configured.get(id).is_some()),
         );
         Ok(Self {
+            executors: executors.clone(),
             access,
             subscriptions: RefCell::default(),
         })
@@ -98,12 +100,19 @@ impl ProviderConfiguration {
                 Ok(())
             }
         });
-        self.observe_changes(notify);
-        create_api_provider_routes(
+        self.observe_changes(notify.clone());
+        let mut routes = create_api_provider_routes(
             ApiProviderService::new(self.access.clone()),
             is_referenced,
             clear_catalog,
-        )
+        );
+        routes.extend(
+            garcon_http::routes::agent_proxies::create_agent_proxy_routes(
+                self.executors.clone(),
+                notify,
+            ),
+        );
+        routes
     }
 
     fn observe_changes(&self, notify: Rc<dyn Fn() -> ExecutorResult<()>>) {

@@ -156,11 +156,14 @@ fn create_integration(
     let native_sessions = Rc::new(PathNativeSessionCodec::new("codex"));
     let create_client = Rc::new({
         let config = config.clone();
-        move |env: Option<IndexMap<String, String>>, provider: Option<&CodexProviderConfig>| {
+        move |env: Option<IndexMap<String, String>>,
+              provider: Option<&CodexProviderConfig>,
+              proxy| {
             let mut options = CodexAppServerClientOptions::new(Rc::new(|env| {
                 let resolved = resolve_codex_cli(env.get("GARCON_CODEX_CLI").map(String::as_str));
                 async move { resolved }.boxed_local()
             }));
+            options.proxy = proxy;
             options.env = build_codex_host_environment(&config)?;
             options.env.extend(env.into_iter().flatten());
             options.config = provider.map(|provider| Value::Object(provider.config.clone()));
@@ -175,6 +178,7 @@ fn create_integration(
     });
     let new_id: Rc<dyn Fn() -> String> = Rc::new(|| uuid::Uuid::new_v4().to_string());
     let mut runtime_options = CodexAppServerRuntimeOptions::new(create_client, new_id.clone());
+    runtime_options.proxy = host.proxy.clone();
     runtime_options.logger = logger.clone();
     let runtime = CodexAppServerRuntime::new(runtime_options);
     let login = Rc::new(create_login(config.clone(), logger.clone()));
@@ -608,9 +612,17 @@ impl AgentSingleQuery for CodexSingleQuery {
                                     .await?
                             }
                         };
+                        let proxy = garcon_agents_common::execution::provider_proxy::launch_proxy(
+                            request.endpoint.as_ref().map(|endpoint| &endpoint.proxy),
+                            execution.host.proxy.as_ref(),
+                            signal.token(),
+                        )
+                        .await?;
+                        check_aborted(signal.token())?;
                         run_single_query(
                             request.prompt,
                             CodexSingleQueryOptions {
+                                proxy,
                                 cwd,
                                 project_path: Some(directory),
                                 model: Some(model),
@@ -714,6 +726,11 @@ async fn fork_codex_native_session(
                 model_provider,
             },
             Some(env),
+            request
+                .endpoint
+                .as_ref()
+                .map(|endpoint| endpoint.proxy.clone()),
+            request.signal,
         )
         .await
     {

@@ -19,6 +19,7 @@ use garcon_base::errors::SharedDiagnosticError as SharedError;
 #[cfg(unix)]
 use garcon_base::log::{Logger, create_logger};
 use garcon_base::panic_containment::{contain_future, test_fault};
+use garcon_contract::provider_proxy::ProviderProxyPolicy;
 use garcon_interface::abort_signal::AbortSignal;
 use garcon_interface::resources::ExecutorResult;
 use garcon_js::OptionalNullable;
@@ -209,17 +210,48 @@ fn process_platform() -> &'static str {
     }
 }
 
+fn server_command(
+    executable: &OsStr,
+    environment: &ServerEnvironment,
+    applied_proxy: &ProviderProxyPolicy,
+) -> Command {
+    let mut command = Command::new(executable);
+    command
+        .args(["serve", "--hostname=127.0.0.1", "--port=0"])
+        .env_clear()
+        .envs(
+            environment
+                .iter()
+                .filter_map(|(key, value)| value.as_deref().map(|value| (key, value))),
+        )
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .kill_on_drop(true);
+    garcon_agents_common::execution::provider_proxy::apply_proxy(&mut command, applied_proxy);
+    command
+}
+
 pub(super) async fn create_open_code_instance(
     signal: AbortSignal,
+    applied_proxy: ProviderProxyPolicy,
     processes: TaskTracker,
     plugin: SessionIdentityPlugin,
 ) -> ExecutorResult<Rc<OpenCodeInstance>> {
-    create_open_code_instance_at(OsStr::new("opencode"), signal, &processes, plugin).await
+    create_open_code_instance_at(
+        OsStr::new("opencode"),
+        signal,
+        applied_proxy,
+        &processes,
+        plugin,
+    )
+    .await
 }
 
 async fn create_open_code_instance_at(
     executable: &OsStr,
     signal: AbortSignal,
+    applied_proxy: ProviderProxyPolicy,
     processes: &TaskTracker,
     plugin: SessionIdentityPlugin,
 ) -> ExecutorResult<Rc<OpenCodeInstance>> {
@@ -234,19 +266,7 @@ async fn create_open_code_instance_at(
         return Err(error("Error", "OpenCode runtime is shutting down"));
     }
     let environment = build_open_code_server_env(None, &url?, None)?;
-    let mut command = Command::new(executable);
-    command
-        .args(["serve", "--hostname=127.0.0.1", "--port=0"])
-        .env_clear()
-        .envs(
-            environment
-                .iter()
-                .filter_map(|(key, value)| value.as_deref().map(|value| (key, value))),
-        )
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .kill_on_drop(true);
+    let command = server_command(executable, &environment, &applied_proxy);
     #[cfg(test)]
     if let Some(attempted) = &plugin.attempted_spawn {
         attempted.store(true, std::sync::atomic::Ordering::Relaxed);
@@ -254,7 +274,10 @@ async fn create_open_code_instance_at(
     #[cfg(unix)]
     let child = ServerChild::spawn(command).await;
     #[cfg(not(unix))]
-    let child = command.spawn();
+    let child = {
+        let mut command = command;
+        command.spawn()
+    };
     let mut child = match child {
         Ok(child) => child,
         Err(error) => {
@@ -322,6 +345,7 @@ async fn create_open_code_instance_at(
     .boxed_local()
     .shared();
     Ok(Rc::new(OpenCodeInstance {
+        applied_proxy,
         client: Rc::new(OpenCodeSdkClient::new(&url)),
         base_url: Some(url),
         server: Some(OpenCodeServer {

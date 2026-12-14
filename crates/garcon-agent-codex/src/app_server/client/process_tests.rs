@@ -23,7 +23,9 @@ use crate::{
             utility::CodexAppServerUtility,
         },
     },
-    runtime_types::{CodexExecutionRequest, CodexResumeRequest, CodexStartRequest},
+    runtime_types::{
+        CodexExecutionRequest, CodexProviderConfig, CodexResumeRequest, CodexStartRequest,
+    },
     slash_command_discovery::CodexSkillDiscovery,
 };
 
@@ -130,7 +132,7 @@ impl Fixture {
                     codex_config: None,
                 },
                 thinking_mode: None,
-                model_endpoint_id: None,
+                endpoint: None,
                 client_message_id: None,
                 admission: None,
                 command: "synthetic input".into(),
@@ -315,18 +317,27 @@ async fn managed_reap_loss_fails_the_run_and_remains_owned_for_shutdown() {
     LocalSet::new()
         .run_until(timeout(LIMIT, async {
             let fixture = Fixture::new();
-            tokio::fs::write(fixture.dir.path().join("native.jsonl"), b"{}\n").await.unwrap();
+            tokio::fs::write(fixture.dir.path().join("native.jsonl"), b"{}\n")
+                .await
+                .unwrap();
             let clients = RefCell::new(std::collections::VecDeque::from([
-                fixture.client("active"), fixture.client("active"), fixture.client("other"),
+                fixture.client("active"),
+                fixture.client("active"),
+                fixture.client("other"),
             ]));
             let created = Rc::new(Cell::new(0));
             let logger = Rc::new(RecordingLogger::default());
             let mut options = CodexAppServerRuntimeOptions::new(
                 Rc::new({
                     let created = created.clone();
-                    move |_: Option<IndexMap<String, String>>, _: Option<&crate::runtime_types::CodexProviderConfig>| {
+                    move |_: Option<IndexMap<String, String>>,
+                          _: Option<&CodexProviderConfig>,
+                          _| {
                         created.set(created.get() + 1);
-                        clients.borrow_mut().pop_front().ok_or_else(|| message("unexpected app-server creation"))
+                        clients
+                            .borrow_mut()
+                            .pop_front()
+                            .ok_or_else(|| message("unexpected app-server creation"))
                     }
                 }),
                 Rc::new(String::new),
@@ -347,7 +358,9 @@ async fn managed_reap_loss_fails_the_run_and_remains_owned_for_shutdown() {
                 move |event| {
                     if let AgentRuntimeEvent::RunEnded { outcome, .. } = event {
                         failed.borrow_mut().push(outcome);
-                        let Some(reentered) = reentered.take() else { return; };
+                        let Some(reentered) = reentered.take() else {
+                            return;
+                        };
                         let runtime = runtime.clone();
                         let source = ThreadForkSource {
                             agent_session_id: "synthetic-thread".into(),
@@ -359,7 +372,11 @@ async fn managed_reap_loss_fails_the_run_and_remains_owned_for_shutdown() {
                             last_turn_id: None,
                             model_provider: None,
                         };
-                        let attempt = spawn_started(async move { runtime.fork_session(source, None).await });
+                        let attempt = spawn_started(async move {
+                            runtime
+                                .fork_session(source, None, None, Default::default())
+                                .await
+                        });
                         let _ = reentered.send((created.get(), attempt));
                     }
                 }
@@ -381,15 +398,30 @@ async fn managed_reap_loss_fails_the_run_and_remains_owned_for_shutdown() {
             assert_disconnected(member).await;
             assert!(start.await.unwrap().is_err());
             assert!(!runtime.is_running(&session.agent_session_id));
-            assert!(matches!(failed.borrow().as_slice(), [ProviderRunOutcome::Failed { .. }]));
+            assert!(matches!(
+                failed.borrow().as_slice(),
+                [ProviderRunOutcome::Failed { .. }]
+            ));
             let (created_during_publish, reentered_fork) = reentry.await.unwrap();
             assert_eq!(created_during_publish, 1);
-            assert!(reentered_fork.await.unwrap().unwrap_err().is::<PreviousProcessNotExited>());
-            assert!(runtime.run_turn(CodexResumeRequest {
-                execution: fixture.request(|_| {}).execution,
-                agent_session_id: session.agent_session_id.clone(),
-                native_path: None,
-            }).await.unwrap_err().is::<PreviousProcessNotExited>());
+            assert!(
+                reentered_fork
+                    .await
+                    .unwrap()
+                    .unwrap_err()
+                    .is::<PreviousProcessNotExited>()
+            );
+            assert!(
+                runtime
+                    .run_turn(CodexResumeRequest {
+                        execution: fixture.request(|_| {}).execution,
+                        agent_session_id: session.agent_session_id.clone(),
+                        native_path: None,
+                    })
+                    .await
+                    .unwrap_err()
+                    .is::<PreviousProcessNotExited>()
+            );
             assert_eq!(created.get(), 1);
             let collision_activated = Rc::new(Cell::new(false));
             let mut collision = fixture.request(|_| {});
@@ -400,14 +432,26 @@ async fn managed_reap_loss_fails_the_run_and_remains_owned_for_shutdown() {
                     Ok(())
                 }
             }));
-            assert!(runtime.start_session(collision).await.unwrap_err().is::<PreviousProcessNotExited>());
+            assert!(
+                runtime
+                    .start_session(collision)
+                    .await
+                    .unwrap_err()
+                    .is::<PreviousProcessNotExited>()
+            );
             assert!(!collision_activated.get());
             assert_eq!(created.get(), 2);
-            let unrelated = runtime.start_session(fixture.request(|_| {})).await.unwrap();
+            let unrelated = runtime
+                .start_session(fixture.request(|_| {}))
+                .await
+                .unwrap();
             assert_eq!(unrelated.agent_session_id, "unrelated-thread");
             assert_eq!(created.get(), 3);
             for expected in 1..=2 {
-                assert_eq!(runtime.shutdown().await.unwrap_err().keys(), [session.agent_session_id.as_str()]);
+                assert_eq!(
+                    runtime.shutdown().await.unwrap_err().keys(),
+                    [session.agent_session_id.as_str()]
+                );
                 assert_eq!(shutdown_loss_count(&logger), expected);
             }
         }))
@@ -479,8 +523,7 @@ async fn closing_thread_waits_for_confirmation_and_cancels_waiting_resume() {
             let factory = {
                 let client = client.clone();
                 let created = created.clone();
-                move |_: Option<IndexMap<String, String>>,
-                      _: Option<&crate::runtime_types::CodexProviderConfig>| {
+                move |_: Option<IndexMap<String, String>>, _: Option<&CodexProviderConfig>, _| {
                     created.set(created.get() + 1);
                     if created.get() == 1 {
                         Ok(client.clone())
@@ -515,7 +558,8 @@ async fn closing_thread_waits_for_confirmation_and_cancels_waiting_resume() {
                 last_turn_id: None,
                 model_provider: None,
             };
-            let mut fork = std::pin::pin!(runtime.fork_session(source(), None));
+            let mut fork =
+                std::pin::pin!(runtime.fork_session(source(), None, None, Default::default()));
             assert!(futures::poll!(&mut fork).is_pending());
             assert_eq!(created.get(), 1);
 
@@ -758,11 +802,7 @@ async fn rejected_native_start_publishes_failure_before_waiting_for_shutdown() {
             let client = fixture.client("rejected");
             let factory = {
                 let client = client.clone();
-                Rc::new(
-                    move |_, _: Option<&crate::runtime_types::CodexProviderConfig>| {
-                        Ok(client.clone())
-                    },
-                )
+                Rc::new(move |_, _: Option<&CodexProviderConfig>, _| Ok(client.clone()))
             };
             let runtime = CodexAppServerRuntime::new(CodexAppServerRuntimeOptions::new(
                 factory,

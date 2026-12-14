@@ -18,6 +18,7 @@ DELETE /api/v1/snippets
 DELETE /api/v1/terminals
 GET /
 GET /_app/*
+GET /api/v1/agent-proxies
 GET /api/v1/agents
 GET /api/v1/agents/auth
 GET /api/v1/agents/auth/login
@@ -220,6 +221,7 @@ POST /api/v1/snippets/expand
 POST /api/v1/terminals
 POST /api/v1/tickets/mutate
 POST /api/v1/tickets/project-default
+PUT /api/v1/agent-proxies
 PUT /api/v1/api-provider-assignments
 PUT /api/v1/api-providers
 PUT /api/v1/app/folders

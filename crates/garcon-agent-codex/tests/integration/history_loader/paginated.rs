@@ -79,7 +79,10 @@ async fn pagination_and_rollout_evidence_match_bun_for_order_and_failures() {
                 })
             };
             let runtime = CodexAppServerRuntime::new(CodexAppServerRuntimeOptions::new(
-                Rc::new(move |_, _| create_client()),
+                Rc::new(move |_, _, proxy| {
+                    assert_eq!(proxy, garcon_contract::provider_proxy::ProviderProxyPolicy::Inherit);
+                    create_client()
+                }),
                 Rc::new(|| "synthetic-occurrence".into()),
             ));
             let source = PaginatedCodexHistorySource {

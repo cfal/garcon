@@ -1,3 +1,4 @@
+pub mod agent_proxies;
 pub mod agent_turn_receipt;
 pub mod agents;
 pub mod api_provider_discovery;

@@ -181,6 +181,7 @@ impl Harness {
         );
         let session_arg = format!("--session-id={session}");
         let process = spawn_claude_subprocess(ClaudeProcessOptions {
+            proxy: Default::default(),
             executable: executable.into_os_string(),
             arguments: [
                 "--print",

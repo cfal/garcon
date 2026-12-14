@@ -22,6 +22,7 @@ pub(crate) const ANTIGRAVITY_AUTH_METHODS: [&str; 4] = [
 #[derive(Clone)]
 pub struct AntigravityConfig {
     environment: Rc<dyn AgentEnvironmentReader>,
+    pub(crate) proxy: Rc<dyn garcon_interface::host::AgentProxyReader>,
     pub(crate) shutdown: Option<AcpShutdown>,
 }
 
@@ -29,6 +30,7 @@ impl AntigravityConfig {
     pub fn new(environment: Rc<dyn AgentEnvironmentReader>) -> Self {
         Self {
             environment,
+            proxy: Rc::new(garcon_interface::host::InheritProxy),
             shutdown: None,
         }
     }

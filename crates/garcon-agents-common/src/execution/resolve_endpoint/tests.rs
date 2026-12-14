@@ -30,7 +30,7 @@ where
 
 fn endpoint() -> AgentEndpointSelection {
     garcon_js::json::from_str(r#"{
-        "apiProviderId":"provider","endpointId":"endpoint","providerLabel":"Provider","protocol":"openai-compatible",
+        "proxy":{"mode":"inherit"},"apiProviderId":"provider","endpointId":"endpoint","providerLabel":"Provider","protocol":"openai-compatible",
         "baseUrl":"https://example.test","model":"model","isLocal":false,"capabilities":{"chatCompletions":false,"responses":true},
         "headers":{},"credential":{"kind":"api-provider-endpoint","revision":1,"apiProviderId":"provider","endpointId":"endpoint"}
     }"#).unwrap()

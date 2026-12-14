@@ -313,7 +313,7 @@ async fn a_start_whose_credential_read_the_controller_could_not_answer_fails_its
         async |fixture| {
             let turns = Turns::new(fixture).await;
             fixture.provider.launch_endpoint.replace(Some(garcon_js::json::from_str(r#"{
-                "apiProviderId":"provider","endpointId":"endpoint","providerLabel":"Provider",
+                "proxy":{"mode":"inherit"},"apiProviderId":"provider","endpointId":"endpoint","providerLabel":"Provider",
                 "protocol":"openai-compatible","baseUrl":"https://example.invalid","model":"fixture",
                 "isLocal":false,"capabilities":{"chatCompletions":true,"responses":false},
                 "headers":{},"credential":{"kind":"api-provider-endpoint","revision":1,

@@ -306,6 +306,7 @@ fn manifest_propagates_the_scope_failure_before_reading_settings() {
         workspace_dir: root.path().to_str().unwrap().into(),
         executor_id: Some("local".into()),
         instance_id: Some("instance".into()),
+        resolve_proxy: Rc::new(|_, _| Box::pin(async { Ok(Default::default()) })),
         resolve_credential: Rc::new(|_| {
             Box::pin(async { Err("Unexpected credential resolution".into()) })
         }),
