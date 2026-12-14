@@ -148,7 +148,10 @@ async fn a_toggle_reads_the_query_chat_id_only_when_the_body_has_none() {
             let f = Fixture::new().await;
             for (query, body) in [
                 (format!("?chatId=%20{B}%20"), json!({})),
-                (format!("?chatId={B}"), json!({"chatId":A})),
+                (
+                    format!("?chatId={B}"),
+                    json!({"chatId":format!(" {A} "),"extra":true}),
+                ),
                 (format!("?chatId={C}"), json!({"chatId":" "})),
             ] {
                 assert_eq!(
@@ -161,6 +164,17 @@ async fn a_toggle_reads_the_query_chat_id_only_when_the_body_has_none() {
             let mut pinned = f.settings.snapshot().pinned_chat_ids.clone();
             pinned.sort();
             assert_eq!(pinned, [A, B, C]);
+            for (body, pinned) in [
+                (json!({"chatId":false}), false),
+                (json!({"chatId":null}), true),
+                (json!([]), false),
+            ] {
+                assert_eq!(
+                    f.call(Method::POST, &format!("{PIN}?chatId={A}"), body)
+                        .await,
+                    (StatusCode::OK, json!({"success":true,"isPinned":pinned})),
+                );
+            }
             for query in ["", "?chatId=%20", "?chat=1000000000000002"] {
                 let (status, error) = f
                     .call(

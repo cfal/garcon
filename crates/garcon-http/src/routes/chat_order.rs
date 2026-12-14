@@ -13,12 +13,13 @@ use garcon_contract::{
     chat_order_sort::ChatOrderSortKey,
     error_codes::ErrorCode,
     strict_json,
+    trimmed_string::NonEmptyTrimmedString,
 };
 use garcon_execution::execution_errors::server_shutting_down_error;
 use garcon_interface::domain_error::AssertAuthority;
 use garcon_stores::settings::{ChatOrderStateMutationResult, FailedChatReorder, SettingsStore};
 use http::{Method, StatusCode};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use tokio_util::{sync::CancellationToken, task::TaskTracker};
 
@@ -106,11 +107,14 @@ impl ChatOrderRoutes {
         body: &Value,
         query_chat_id: Option<String>,
     ) -> RouteResult {
-        let chat_id = body["chatId"]
-            .as_str()
-            .map(garcon_js::trim)
-            .filter(|id| !id.is_empty())
-            .map(str::to_owned)
+        #[derive(Deserialize)]
+        #[serde(rename_all = "camelCase")]
+        struct ToggleRequest {
+            chat_id: NonEmptyTrimmedString,
+        }
+        let chat_id = strict_json::decode::<ToggleRequest>(body)
+            .ok()
+            .map(|input| input.chat_id.into_string())
             .or(query_chat_id);
         let Some(chat_id) = chat_id else {
             return validation("chatId is required").into_response();
