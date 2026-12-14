@@ -166,7 +166,7 @@ async fn treats_an_accepted_queued_steer_without_preparation_as_an_unknown_outco
                     steer: AcceptedSteerInput {
                         command: AcceptedExecutionCommand {
                             key: record.key.clone(),
-                            chat_id: CHAT.into(),
+                            chat_id: coordinator_chat_id(),
                             client_request_id: "queued-steer-request".into(),
                             turn_id: None,
                             entry_id: entry_id.clone(),

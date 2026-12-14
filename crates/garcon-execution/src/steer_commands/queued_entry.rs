@@ -187,7 +187,7 @@ impl SteerCommands {
         if observed.binding.is_none() {
             if let Some(record) = self.options.ledger.observe(&acceptance).await? {
                 return self
-                    .duplicate_queue_response(accepted_record(record)?.0)
+                    .duplicate_queue_response(accepted_record(record)?.0, input.request.chat_id)
                     .await;
             }
             return Err(queue_error(
@@ -220,13 +220,15 @@ impl SteerCommands {
         let (record, duplicate) = accepted_record(accepted)?;
         *outcome_turn = record.turn_id.clone();
         if duplicate {
-            return self.duplicate_queue_response(record).await;
+            return self
+                .duplicate_queue_response(record, input.request.chat_id)
+                .await;
         }
         *outcome_turn = observed
             .target
             .as_ref()
             .map(|target| target.turn_id.clone());
-        let command = queue_command(&record);
+        let command = queue_command(&record, &input.request.chat_id);
         let entry = match self
             .valid_observed_entry(chat, &input.entry_id, observed.entry)
             .await
@@ -373,17 +375,17 @@ impl SteerCommands {
     async fn duplicate_queue_response(
         &self,
         record: CommandLedgerRecord,
+        chat: ChatId,
     ) -> ExecutionOperationResult<QueueEntrySteerResponse> {
-        let chat_exists = self.options.support.chats.has_chat(&record.chat_id);
+        let chat_exists = self.options.support.chats.has_chat(&chat);
         let current = self
             .options
             .queue
-            .read_chat_execution_control(&record.chat_id)
+            .read_chat_execution_control(&chat)
             .await?;
         let control = chat_exists.then_some(&current);
         if record.status == CommandLedgerStatus::Finished {
             if let Some(turn) = record.turn_id.clone() {
-                let chat = ChatId::parse_str(&record.chat_id)?;
                 return Ok(delivered_response(
                     record,
                     chat,
@@ -394,7 +396,6 @@ impl SteerCommands {
                 ));
             }
             if let Some(entry) = record.entry_id.clone() {
-                let chat = ChatId::parse_str(&record.chat_id)?;
                 return Ok(queued_response(
                     record,
                     chat,
@@ -439,7 +440,7 @@ impl SteerCommands {
             match self
                 .options
                 .queue
-                .recover_queue_entry_steer(&record.chat_id, entry)
+                .recover_queue_entry_steer(&chat, entry)
                 .await
             {
                 Ok(updated) => recovered = Some(updated),
@@ -461,7 +462,7 @@ impl SteerCommands {
             cause,
         )?;
         self.settle_queue_failure(
-            &queue_command(&record),
+            &queue_command(&record, &chat),
             error.as_ref(),
             SteerDeliveryOutcome::Unknown,
         )
@@ -538,10 +539,10 @@ fn queued_acceptance(input: &QueueSteerInput) -> LedgerAcceptInput {
     }
 }
 
-fn queue_command(record: &CommandLedgerRecord) -> AcceptedExecutionCommand {
+fn queue_command(record: &CommandLedgerRecord, chat: &ChatId) -> AcceptedExecutionCommand {
     AcceptedExecutionCommand {
         entry_id: record.entry_id.clone(),
-        ..accepted_command(record)
+        ..accepted_command(record, chat)
     }
 }
 
