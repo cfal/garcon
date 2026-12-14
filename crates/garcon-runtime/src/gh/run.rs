@@ -27,7 +27,7 @@ use crate::git::types::GitCommandOptions;
 
 use super::gh_types::{GhCommandOptions, GhCommandResult, GhProcessError};
 
-const GH_DEFAULT_TIMEOUT_MS: f64 = 30_000.0;
+const GH_DEFAULT_TIMEOUT: Duration = Duration::from_secs(30);
 const GH_DEFAULT_MAX_STDOUT_BYTES: usize = 64 * 1024 * 1024;
 const GH_DEFAULT_MAX_STDERR_BYTES: usize = 2 * 1024 * 1024;
 
@@ -282,6 +282,10 @@ async fn read_and_wait(
     .into())
 }
 
+fn gh_command_timeout(timeout_ms: Option<f64>) -> Duration {
+    timeout_ms.map_or(GH_DEFAULT_TIMEOUT, |ms| Duration::from_millis(ms as u64))
+}
+
 fn start_gh(
     cwd: &str,
     args: Vec<String>,
@@ -304,8 +308,7 @@ fn start_gh(
         })?;
         check_cancelled(scoped.options.signal.as_ref())?;
         check_cancelled(scoped.context_signal.as_ref())?;
-        let timeout = scoped.options.timeout_ms.unwrap_or(GH_DEFAULT_TIMEOUT_MS);
-        let deadline = Instant::now() + Duration::from_millis(timeout as u64);
+        let deadline = Instant::now() + gh_command_timeout(scoped.options.timeout_ms);
         let environment = environment(&scoped.options);
         let mut command = Command::new("gh");
         command
@@ -420,6 +423,23 @@ pub(crate) async fn assert_accessible_directory(project: &str) -> ExecutorResult
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn command_timeout_preserves_default_truncation_and_saturation() {
+        for (timeout_ms, expected) in [
+            (None, Duration::from_secs(30)),
+            (Some(0.0), Duration::ZERO),
+            (Some(0.75), Duration::ZERO),
+            (Some(1.75), Duration::from_millis(1)),
+            (Some(-1.0), Duration::ZERO),
+            (Some(f64::NAN), Duration::ZERO),
+            (Some(f64::NEG_INFINITY), Duration::ZERO),
+            (Some(f64::INFINITY), Duration::from_millis(u64::MAX)),
+            (Some(f64::MAX), Duration::from_millis(u64::MAX)),
+        ] {
+            assert_eq!(gh_command_timeout(timeout_ms), expected, "{timeout_ms:?}");
+        }
+    }
 
     #[test]
     fn reads_the_http_rejection_from_any_ecmascript_line() {
