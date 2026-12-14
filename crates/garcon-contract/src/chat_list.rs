@@ -54,8 +54,6 @@ pub enum ChatOrderGroup {
     Orphan,
     Normal,
     Archived,
-    #[serde(untagged)]
-    CoercedArray([Box<ChatOrderGroup>; 1]),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -86,8 +84,6 @@ pub struct ChatListResponse {
 pub enum ChatListContractError {
     #[error("Invalid chat list response: {0}")]
     Field(String),
-    #[error("No default value")]
-    OrderGroupCoercion,
 }
 
 impl ChatListContractError {
@@ -96,10 +92,7 @@ impl ChatListContractError {
     }
 
     pub fn name(&self) -> &'static str {
-        match self {
-            Self::Field(_) => "ChatListContractError",
-            Self::OrderGroupCoercion => "TypeError",
-        }
+        "ChatListContractError"
     }
 }
 
@@ -181,8 +174,7 @@ fn parse_chat_list_entry(
         .ok_or_else(|| field("agentSettings"))?;
     let title = string(&value["title"]).ok_or_else(|| field("title"))?;
     let project_path = string(&value["projectPath"]).ok_or_else(|| field("projectPath"))?;
-    let order_group =
-        parse_order_group(&value["orderGroup"])?.ok_or_else(|| field("orderGroup"))?;
+    let order_group = parse_order_group(&value["orderGroup"]).ok_or_else(|| field("orderGroup"))?;
     let tags = value["tags"]
         .as_array()
         .and_then(|tags| tags.iter().map(string).collect::<Option<Vec<_>>>())
@@ -258,30 +250,14 @@ fn parse_chat_list_entry(
     })
 }
 
-fn parse_order_group(value: &Value) -> Result<Option<ChatOrderGroup>, ChatListContractError> {
-    if value
-        .as_object()
-        .is_some_and(|raw| raw.contains_key("toString"))
-    {
-        return Err(ChatListContractError::OrderGroupCoercion);
-    }
-    if let Some(items) = value.as_array() {
-        if let [item] = items.as_slice() {
-            return parse_order_group(item)
-                .map(|group| group.map(|group| ChatOrderGroup::CoercedArray([Box::new(group)])));
-        }
-        for item in items {
-            parse_order_group(item)?;
-        }
-        return Ok(None);
-    }
-    Ok(match value.as_str() {
-        Some("pinned") => Some(ChatOrderGroup::Pinned),
-        Some("orphan") => Some(ChatOrderGroup::Orphan),
-        Some("normal") => Some(ChatOrderGroup::Normal),
-        Some("archived") => Some(ChatOrderGroup::Archived),
+fn parse_order_group(value: &Value) -> Option<ChatOrderGroup> {
+    match value.as_str()? {
+        "pinned" => Some(ChatOrderGroup::Pinned),
+        "orphan" => Some(ChatOrderGroup::Orphan),
+        "normal" => Some(ChatOrderGroup::Normal),
+        "archived" => Some(ChatOrderGroup::Archived),
         _ => None,
-    })
+    }
 }
 
 fn parse_activity(
