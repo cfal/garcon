@@ -1,5 +1,6 @@
 use std::{cell::RefCell, rc::Rc};
 
+use garcon_base::subscription::Subscription;
 use garcon_contract::chat_modes::{PermissionMode, ThinkingMode};
 use garcon_interface::{
     execution_v5::{AgentExecutionContextV5, AgentResumeRequestV5, AgentStartRequestV5},
@@ -16,7 +17,7 @@ pub struct ProducerProbe {
     binding: AgentProducerBinding,
     run_ends: Rc<RefCell<Vec<Option<String>>>>,
     ended: Rc<Notify>,
-    unsubscribe: Box<dyn Fn()>,
+    _unsubscribe: Subscription,
 }
 
 impl ProducerProbe {
@@ -60,7 +61,7 @@ impl ProducerProbe {
             binding,
             run_ends,
             ended,
-            unsubscribe,
+            _unsubscribe: unsubscribe,
         })
     }
 
@@ -128,11 +129,5 @@ impl ProducerProbe {
             producer_binding: self.binding.clone(),
             submission: None,
         })
-    }
-}
-
-impl Drop for ProducerProbe {
-    fn drop(&mut self) {
-        (self.unsubscribe)();
     }
 }

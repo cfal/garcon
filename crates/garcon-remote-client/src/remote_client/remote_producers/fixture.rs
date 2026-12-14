@@ -1,4 +1,5 @@
 use garcon_base::listener_set::ListenerSet;
+use garcon_base::subscription::Subscription;
 
 use super::*;
 
@@ -13,12 +14,11 @@ impl ConsumerSlot {
     pub(super) fn subscribe_fixture(
         owner: &RemoteProducers,
         listener: Rc<ProducerListener>,
-    ) -> Box<dyn Fn()> {
+    ) -> Subscription {
         owner
             .fixture_observation()
             .listeners
             .subscribe_unique(listener)
-            .into_unsubscribe()
     }
 }
 

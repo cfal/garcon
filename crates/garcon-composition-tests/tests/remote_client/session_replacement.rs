@@ -56,10 +56,10 @@ fn watch(
     Subscription,
 ) {
     let (send, receive) = mpsc::unbounded_channel();
-    let subscription = Subscription::new(integration.producers.subscribe(Rc::new(move |note| {
+    let subscription = integration.producers.subscribe(Rc::new(move |note| {
         send.send(note).unwrap();
         Ok(())
-    })));
+    }));
     (receive, subscription)
 }
 

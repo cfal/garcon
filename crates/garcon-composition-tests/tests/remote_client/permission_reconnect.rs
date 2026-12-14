@@ -155,7 +155,7 @@ async fn a_lost_permission_reply_cannot_make_the_native_response_callable_twice(
         let (send, delivered) = oneshot::channel();
         let send = RefCell::new(Some(send));
         let _listener =
-            Subscription::new(integration.producers.subscribe(Rc::new(move |notice| {
+            integration.producers.subscribe(Rc::new(move |notice| {
                 if let AgentProducerNotificationEvent::Provider(AgentProducerEvent::Permission {
                     permission: AgentProducerPermission::Requested { decision, .. },
                     ..
@@ -165,7 +165,7 @@ async fn a_lost_permission_reply_cannot_make_the_native_response_callable_twice(
                     send.send(decision.response).unwrap();
                 }
                 Ok(())
-            })));
+            }));
         let decision = Rc::new(Decision::default());
         let request = serde_json::from_value::<AgentRequestedPermission>(json!({
             "kind":"requested", "permissionOccurrenceId":OCCURRENCE,
@@ -316,24 +316,22 @@ impl Permission {
         let ctx = context(&integration, &fixture.project, RUN).await;
         let binding = ctx.producer_binding.clone();
         let gaps = Rc::new(RefCell::new(Vec::new()));
-        subscriptions.push(Subscription::new(integration.producers.subscribe(Rc::new(
-            {
-                let gaps = gaps.clone();
-                move |notification| {
-                    assert_eq!(notification.binding, binding);
-                    match notification.event {
-                        AgentProducerNotificationEvent::Provider(event) => lease.publish(event),
-                        AgentProducerNotificationEvent::Control(
-                            gap @ AgentProducerControlEvent::PublicationGap,
-                        ) => {
-                            gaps.borrow_mut().push(gap);
-                            Ok(())
-                        }
-                        _ => Ok(()),
+        subscriptions.push(integration.producers.subscribe(Rc::new({
+            let gaps = gaps.clone();
+            move |notification| {
+                assert_eq!(notification.binding, binding);
+                match notification.event {
+                    AgentProducerNotificationEvent::Provider(event) => lease.publish(event),
+                    AgentProducerNotificationEvent::Control(
+                        gap @ AgentProducerControlEvent::PublicationGap,
+                    ) => {
+                        gaps.borrow_mut().push(gap);
+                        Ok(())
                     }
+                    _ => Ok(()),
                 }
-            },
-        ))));
+            }
+        })));
         integration.execution.start(start(ctx), None).await.unwrap();
         let requested = serde_json::from_value::<AgentRequestedPermission>(json!({
             "kind":"requested", "permissionOccurrenceId":OCCURRENCE,
@@ -731,7 +729,7 @@ async fn repeated_remote_retirement_releases_permissions_and_bindings_without_di
         let integration = fixture.integration().await;
         let (send_permissions, mut permissions) = mpsc::unbounded_channel();
         let (send_rows, mut row_batches) = mpsc::unbounded_channel();
-        let _observe = Subscription::new(integration.producers.subscribe(Rc::new(move |note| {
+        let _observe = integration.producers.subscribe(Rc::new(move |note| {
             match note.event {
                 AgentProducerNotificationEvent::Provider(AgentProducerEvent::Permission {
                     run_id, permission: AgentProducerPermission::Requested { decision, .. },
@@ -742,7 +740,7 @@ async fn repeated_remote_retirement_releases_permissions_and_bindings_without_di
                 _ => {}
             }
             Ok(())
-        })));
+        }));
         let request = serde_json::from_value::<AgentRequestedPermission>(json!({
             "kind":"requested", "permissionOccurrenceId":OCCURRENCE,
             "requestedTool":{"type":"bash-tool-use","timestamp":"2026-01-01T00:00:00.000Z",

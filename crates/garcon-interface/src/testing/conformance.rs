@@ -138,7 +138,7 @@ async fn assert_cancelled_admission_refused(
         )
         .await?;
     let published = Rc::new(Cell::new(false));
-    let unsubscribe = integration.producers.subscribe(Rc::new({
+    let subscription = integration.producers.subscribe(Rc::new({
         let published = published.clone();
         let binding = binding.clone();
         move |notification: AgentProducerNotification| {
@@ -189,7 +189,7 @@ async fn assert_cancelled_admission_refused(
         .start_with_admission(request, Some(options), Some(admission.clone()))
         .await;
     let closed = integration.producers.close(binding, None).await;
-    unsubscribe();
+    drop(subscription);
     closed?;
     let agent_id = &descriptor.id;
     let error = match started {

@@ -1,7 +1,9 @@
 use std::{cell::RefCell, rc::Rc};
 
 use async_trait::async_trait;
-use garcon_base::{detached_failures::DetachedFailures, log::create_logger};
+use garcon_base::{
+    detached_failures::DetachedFailures, log::create_logger, subscription::Subscription,
+};
 use garcon_cases::{CaseError, replay, text};
 use garcon_chats::{
     registry_entry_codec::normalize_chat_registry_entry,
@@ -196,7 +198,7 @@ impl AgentProducers for IdleFacets {
     fn subscribe(
         &self,
         _: Rc<dyn Fn(AgentProducerNotification) -> ExecutorResult<()>>,
-    ) -> Box<dyn Fn()> {
+    ) -> Subscription {
         panic!("fixture producer must not subscribe");
     }
 }

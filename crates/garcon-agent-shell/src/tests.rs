@@ -15,6 +15,7 @@ use crate::{
 use futures::{FutureExt, TryStreamExt};
 use garcon_base::errors::abort_error;
 use garcon_base::panic_containment::test_fault;
+use garcon_base::subscription::Subscription;
 use garcon_contract::{
     agent_execution::{AgentAttachment, AgentAttachmentKind},
     chat_message_coercion::{ChatContentMode, ChatMessageMetadata},
@@ -65,7 +66,7 @@ struct Fixture {
     events: Rc<RefCell<Vec<AgentProducerNotificationEvent>>>,
     request: AgentStartRequestV5,
     producer_binding: AgentProducerBinding,
-    _unsubscribe: Box<dyn Fn()>,
+    _unsubscribe: Subscription,
 }
 
 impl Fixture {

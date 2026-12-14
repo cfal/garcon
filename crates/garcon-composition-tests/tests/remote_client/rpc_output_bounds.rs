@@ -8,7 +8,6 @@ use std::{
 use async_trait::async_trait;
 use futures::{StreamExt, poll, stream};
 use garcon_agents_common::execution::runtime_events::AgentRuntimeEvent;
-use garcon_base::subscription::Subscription;
 use garcon_contract::chat_types::ChatMessage;
 use garcon_execution::producer_bindings::{
     LaunchSettledEvent, ProducerBindingEvents, ProducerBindingTarget, ProducerBindings,
@@ -497,12 +496,12 @@ async fn oversized_replies_and_publications_leave_other_execution_available() {
                 .unwrap();
             let (send, mut received) = mpsc::unbounded_channel();
             let _subscription =
-                Subscription::new(integration.producers.subscribe(Rc::new(move |note| {
+                integration.producers.subscribe(Rc::new(move |note| {
                     if note.binding == binding {
                         send.send(note.event).unwrap();
                     }
                     Ok(())
-                })));
+                }));
             let old = fixture.controller.current().unwrap();
             let error = integration
                 .single_query

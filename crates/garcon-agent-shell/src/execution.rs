@@ -12,6 +12,7 @@ use garcon_agents_common::execution::{
     resource_table::{AgentResourceTable, DEFAULT_AGENT_RESOURCE_LIMIT},
     runtime_events::panic_error,
 };
+use garcon_base::subscription::Subscription;
 use garcon_base::{
     listener_set::ListenerSet,
     log::AgentLogger,
@@ -899,8 +900,8 @@ impl AgentProducers for ShellExecution {
         }
     }
 
-    fn subscribe(&self, listener: Rc<Listener>) -> Box<dyn Fn()> {
-        self.0.listeners.subscribe(listener).into_unsubscribe()
+    fn subscribe(&self, listener: Rc<Listener>) -> Subscription {
+        self.0.listeners.subscribe(listener)
     }
 }
 

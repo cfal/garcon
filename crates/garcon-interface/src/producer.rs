@@ -1,6 +1,7 @@
 use std::{borrow::Cow, ops::RangeInclusive, rc::Rc};
 
 use async_trait::async_trait;
+use garcon_base::subscription::Subscription;
 use garcon_contract::{
     chat_command_contracts::PermissionDecisionPayload,
     chat_types::{ChatMessage, ToolUseChatMessage, parse_chat_message, parse_tool_use_message},
@@ -411,7 +412,7 @@ pub trait AgentProducers {
     fn install_remote_consumer(
         &self,
         _consumer: Rc<dyn RemoteProducerConsumer>,
-    ) -> Option<Box<dyn Fn()>> {
+    ) -> Option<Subscription> {
         None
     }
     fn fence_remote(&self, _binding: AgentProducerBinding) {}
@@ -420,7 +421,7 @@ pub trait AgentProducers {
     fn subscribe(
         &self,
         listener: Rc<dyn Fn(AgentProducerNotification) -> ExecutorResult<()>>,
-    ) -> Box<dyn Fn()>;
+    ) -> Subscription;
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

@@ -890,8 +890,8 @@ impl AgentProducers for Provider {
 
     fn detach(&self, _: AgentProducerBinding) {}
 
-    fn subscribe(&self, listener: Rc<Listener>) -> Box<dyn Fn()> {
-        self.listeners.subscribe(listener).into_unsubscribe()
+    fn subscribe(&self, listener: Rc<Listener>) -> Subscription {
+        self.listeners.subscribe(listener)
     }
 }
 

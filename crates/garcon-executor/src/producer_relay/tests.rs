@@ -1,6 +1,7 @@
 use std::pin::pin;
 
 use async_trait::async_trait;
+use garcon_base::subscription::Subscription;
 use garcon_contract::chat_types::parse_chat_message;
 use garcon_interface::errors::{AgentIntegrationError, AgentIntegrationErrorCode};
 use garcon_interface::execution::AgentRunningSession;
@@ -50,10 +51,10 @@ impl AgentProducers for Producers {
     fn detach(&self, binding: AgentProducerBinding) {
         self.detached.borrow_mut().push(binding);
     }
-    fn subscribe(&self, listener: Listener) -> Box<dyn Fn()> {
+    fn subscribe(&self, listener: Listener) -> Subscription {
         self.listeners.borrow_mut().push(listener.clone());
         let listeners = Rc::downgrade(&self.listeners);
-        Box::new(move || {
+        Subscription::new(move || {
             if let Some(listeners) = listeners.upgrade() {
                 listeners
                     .borrow_mut()

@@ -28,6 +28,7 @@ use crate::{
 };
 use async_trait::async_trait;
 use futures::{channel::oneshot, executor::block_on, poll};
+use garcon_base::subscription::Subscription;
 use garcon_contract::{
     agent_integration::{
         AgentDescriptor, AgentSettingDescriptor, AgentSettingKind, AgentSettingsEnvelope,
@@ -234,9 +235,9 @@ impl AgentProducers for TestAgent {
     fn subscribe(
         &self,
         listener: Rc<dyn Fn(AgentProducerNotification) -> ExecutorResult<()>>,
-    ) -> Box<dyn Fn()> {
+    ) -> Subscription {
         self.listener.replace(Some(listener));
-        Box::new(|| {})
+        Subscription::new(|| {})
     }
 }
 

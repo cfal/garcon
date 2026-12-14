@@ -1,5 +1,6 @@
 use async_trait::async_trait;
 use futures::{stream, stream::LocalBoxStream};
+use garcon_base::subscription::Subscription;
 use garcon_contract::chat_types::parse_chat_message;
 use garcon_interface::execution::AgentRunningSession;
 use garcon_interface::execution_v5::{
@@ -117,7 +118,7 @@ impl AgentProducers for ScopeProbe {
     fn subscribe(
         &self,
         _: Rc<dyn Fn(AgentProducerNotification) -> ExecutorResult<()>>,
-    ) -> Box<dyn Fn()> {
+    ) -> Subscription {
         unreachable!("scope reads do not subscribe to a producer");
     }
 }

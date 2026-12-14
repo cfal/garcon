@@ -8,6 +8,7 @@ use std::{
 
 use async_trait::async_trait;
 use futures::FutureExt;
+use garcon_base::subscription::Subscription;
 use garcon_base::{
     listener_set::ListenerSet,
     log::AgentLogger,
@@ -398,11 +399,8 @@ impl AgentProducers for AgentProducerAdapter {
         }
     }
 
-    fn subscribe(&self, listener: Rc<Listener>) -> Box<dyn Fn()> {
-        self.state
-            .listeners
-            .subscribe_unique(listener)
-            .into_unsubscribe()
+    fn subscribe(&self, listener: Rc<Listener>) -> Subscription {
+        self.state.listeners.subscribe_unique(listener)
     }
 }
 

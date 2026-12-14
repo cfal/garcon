@@ -4,6 +4,7 @@ use futures::future::LocalBoxFuture;
 use garcon_base::interactive_deadline::{
     INTERACTIVE_EXECUTOR_WAIT_MS, SENT_READ_GRACE_MS, interactive_deadline,
 };
+use garcon_base::subscription::Subscription;
 use garcon_chats::carryover::{
     context::CreateCarriedContextInput,
     outcome::{CarryOverNotice, CarryOverOutcome},
@@ -474,9 +475,9 @@ impl AgentProducers for Peer {
         Ok(())
     }
     fn detach(&self, _: AgentProducerBinding) {}
-    fn subscribe(&self, listener: Rc<NotificationListener>) -> Box<dyn Fn()> {
+    fn subscribe(&self, listener: Rc<NotificationListener>) -> Subscription {
         self.listener.replace(Some(listener));
-        Box::new(|| {})
+        Subscription::new(|| {})
     }
 }
 
