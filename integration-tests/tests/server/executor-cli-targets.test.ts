@@ -73,3 +73,37 @@ for (const executionBackend of remoteBackendsForTrace()) {
     }, { executionBackend, projectRoots: 'shared' });
   }, 60_000);
 }
+
+for (const executionBackend of remoteBackendsForTrace()) {
+  test(`browser commands reach the browser routes through the gateway without a browser (${executionBackend})`, async () => {
+    await withCliFixture(`executor-cli-browser-${executionBackend}`, async fixture => {
+      const executorId = fixture.client.executorId;
+      const tabId = 'synthetic-missing-tab';
+      const replies = new Map<string, Awaited<ReturnType<typeof runCli>>>();
+      for (const command of [
+        ['tabs'],
+        ['open', 'http://127.0.0.1:9/'],
+        ['close', tabId],
+        ['navigate', tabId, 'http://127.0.0.1:9/'],
+        ['release', tabId],
+        ['dialog', tabId, 'dismiss'],
+        ['snapshot', tabId],
+      ]) {
+        const args = ['browser', ...command, '--executor', executorId, '--json'];
+        const direct = await runCli(fixture, args, 'controller');
+        expect(await runCli(fixture, args, 'executor'), command[0]).toEqual(direct);
+        replies.set(command[0]!, direct);
+      }
+      expect(replies.get('tabs')).toMatchObject({ exitCode: 0, stderr: '' });
+      expect(JSON.parse(replies.get('tabs')!.stdout)).toMatchObject({ tabs: [] });
+      expect(replies.get('open')).toMatchObject({ exitCode: 3, stdout: '' });
+      expect(replies.get('open')!.stderr).toContain('GARCON_BROWSER_EXECUTABLE');
+      for (const command of ['navigate', 'release', 'dialog', 'snapshot']) {
+        expect(replies.get(command), command).toMatchObject({ exitCode: 3, stdout: '' });
+      }
+    }, {
+      executionBackend,
+      resolveServerEnvironment: directories => ({ GARCON_BROWSER_EXECUTABLE: join(directories.root, 'missing-browser') }),
+    });
+  }, 60_000);
+}
