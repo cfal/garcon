@@ -205,13 +205,13 @@ fn open_connection_timed(
     })?;
     let file = if file.format == LedgerFormat::V4 {
         timings.measure("permissions", || {
-            prepare_v4_file(std::path::Path::new(&file.path), !file.existed)?;
+            prepare_v4_file(&file.path, !file.existed)?;
             resolve_ledger_file(&directory)
         })?
     } else {
         file
     };
-    let database_path = Path::new(&file.path);
+    let database_path = &file.path;
     let flags = match file.format {
         LedgerFormat::Legacy => OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
         LedgerFormat::V4 => OpenFlags::default(),
