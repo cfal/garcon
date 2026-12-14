@@ -57,9 +57,7 @@ use driver::{
     ports::LaunchAdmission,
 };
 use evaluator::{MontyWorkflowEvaluator, WorkflowEvaluator};
-use launch::{
-    AdmissionGenerations, LaunchContext, WorkspaceLaunchAdmission, WorkspaceLaunchContext,
-};
+use launch::{AdmissionChanges, LaunchContext, WorkspaceLaunchAdmission, WorkspaceLaunchContext};
 use program::ProgramValidator;
 pub(crate) use runs::{TriggeredWorkflowPreview, TriggeredWorkflowStart, WorkflowRunService};
 
@@ -195,11 +193,7 @@ impl WorkflowFeatures {
             }),
             executors: chats.executors().clone(),
             directory: chats.agent_directory().clone(),
-            generations: AdmissionGenerations::attach(
-                &chats.settings,
-                &providers,
-                chats.executors(),
-            ),
+            changes: AdmissionChanges::attach(&chats.settings, &providers, chats.executors()),
         });
         let _ = journal
             .executor_references

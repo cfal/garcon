@@ -3,6 +3,7 @@ use crate::workflows::driver::{
     PassEnd,
     evaluation::{LiveJob, LiveReply, evaluate_live},
     pass::{MAX_PREPARED_PER_PASS, live_domain},
+    recovery::Retry,
 };
 use garcon_contract::workflows::WorkflowSeverity;
 use garcon_stores::workflows::records::ExtendBudgetRequest;
@@ -172,22 +173,22 @@ fn evaluator_unavailability_defers_without_dispatch_and_pauses_after_a_failed_pr
         let version = harness.run().await.summary.journal_version;
         let driver = &harness.driver;
         assert!(matches!(
-            driver.defer(RUN, version, false),
+            driver.defer(RUN, version, Retry::Evaluator),
             PassEnd::Deferred
         ));
         assert_eq!(
             driver.deferred_diagnostic(RUN, version).unwrap().code,
             "evaluator-unavailable"
         );
-        driver.deferred.borrow_mut().get_mut(RUN).unwrap().retry = super::super::Retry::Ready;
+        driver.deferred.borrow_mut().get_mut(RUN).unwrap().retry = Retry::Ready;
         assert!(matches!(
-            driver.defer(RUN, version, false),
+            driver.defer(RUN, version, Retry::Evaluator),
             PassEnd::Deferred
         ));
         assert!(matches!(driver.pass(RUN).await, PassEnd::Deferred));
         assert!(matches!(
             driver.deferred.borrow()[RUN].retry,
-            super::super::Retry::Paused
+            Retry::FailedAfterRecovery
         ));
         assert_eq!(harness.run().await.summary.journal_version, version);
         assert!(harness.operations().await.is_empty());
@@ -221,6 +222,32 @@ fn a_low_budget_bounds_preparation_and_marks_the_rest_budget_limited() {
         assert_eq!(harness.managed.count(), 2);
         assert_eq!(harness.admission.calls.get(), 4);
         assert_eq!(harness.attempts().await.len(), 2);
+        harness.close().await;
+    });
+}
+
+#[test]
+fn an_admission_change_discards_the_entire_batch_before_claiming() {
+    on_local(async {
+        let harness = Harness::open().await;
+        harness.start(&parallel_writers(2), 2).await;
+        let release = harness.admission.hold_call(2);
+        let (end, ()) = tokio::join!(harness.driver.pass(RUN), async {
+            until("second sibling in preparation", || {
+                harness.admission.calls.get() == 2
+            })
+            .await;
+            harness.admission.generation.set(AdmissionGeneration(1));
+            release.send(()).unwrap();
+        });
+        assert!(matches!(end, PassEnd::Again));
+        assert!(harness.attempts().await.is_empty());
+        assert_eq!(harness.run().await.summary.budget.launches_used, 0);
+        assert_eq!(harness.managed.count(), 0);
+
+        harness.driver.wake(RUN);
+        harness.until_dispatched(2).await;
+        assert_eq!(harness.run().await.summary.budget.launches_used, 2);
         harness.close().await;
     });
 }

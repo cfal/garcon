@@ -112,53 +112,86 @@ fn a_script_outage_withholds_the_preview_digest_until_recovery() {
     });
 }
 
+async fn start_with_admission(
+    context: Rc<dyn LaunchContext>,
+    source: &str,
+    launches: u32,
+) -> (Harness, String) {
+    let mut harness = Harness::open().await;
+    harness.driver.drain().await;
+    let deps = &harness.driver.deps;
+    harness.driver = WorkflowDriver::new(DriverDeps {
+        journal: deps.journal.clone(),
+        clock: deps.clock.clone(),
+        workspace: deps.workspace.clone(),
+        managed: deps.managed.clone(),
+        allocate_chat_id: deps.allocate_chat_id.clone(),
+        new_id: deps.new_id.clone(),
+        admission: Rc::new(WorkspaceLaunchAdmission {
+            launch: context.clone(),
+        }),
+    });
+    let mut request = harness.start_request(source, launches);
+    let snapshot = &mut request.snapshot;
+    let budget = WorkflowBudget {
+        max_launches: launches,
+    };
+    let plan = plan_launch(
+        context.as_ref(),
+        &LaunchRequest {
+            program: &snapshot.program,
+            semantics: WorkflowSemanticsVersion::Monty,
+            bundle_digest: &snapshot.bundle_digest,
+            inputs_digest: &snapshot.inputs_digest,
+            target: &snapshot.target,
+            inputs: &snapshot.inputs,
+            budget: &budget,
+        },
+    )
+    .await
+    .unwrap();
+    assert!(plan.is_launchable(), "{:?}", plan.preview.diagnostics);
+    snapshot.targets = plan.targets();
+    let digest = plan.preview_digest(&budget);
+    snapshot.consent.preview_digest = digest.clone();
+    harness.journal.start_run(request).await.unwrap();
+    (harness, digest)
+}
+
+#[test]
+fn siblings_share_one_preparation_plan_but_each_dispatch_rechecks_the_folder() {
+    on_local(async {
+        let context = Rc::new(FakeLaunchContext::new());
+        let (harness, _) =
+            start_with_admission(context.clone(), &bounds::parallel_writers(4), 4).await;
+        context.folder_lookups.borrow_mut().clear();
+        harness.driver.wake(RUN);
+        harness.until_dispatched(4).await;
+        assert_eq!(context.folder_lookups.borrow().len(), 1 + 4);
+        harness.close().await;
+    });
+}
+
 #[test]
 fn a_missing_producer_executor_defers_an_ordinary_sibling_until_the_whole_plan_can_be_verified() {
     on_local(async {
         for cached_offline in [true, false] {
-            let mut harness = Harness::open().await;
             let context = Rc::new(MixedContext {
                 local: FakeLaunchContext::new(),
                 script_down: Cell::new(false),
                 disconnected: Cell::new(false),
                 lookup_failed: Cell::new(false),
             });
-            harness.driver.drain().await;
-            let deps = &harness.driver.deps;
-            harness.driver = WorkflowDriver::new(DriverDeps {
-                journal: deps.journal.clone(),
-                clock: deps.clock.clone(),
-                workspace: deps.workspace.clone(),
-                managed: deps.managed.clone(),
-                allocate_chat_id: deps.allocate_chat_id.clone(),
-                new_id: deps.new_id.clone(),
-                admission: Rc::new(WorkspaceLaunchAdmission {
-                    launch: context.clone(),
-                }),
-            });
-            let mut request = harness.start_request(MIXED, 1);
-            let snapshot = &mut request.snapshot;
-            let budget = WorkflowBudget { max_launches: 1 };
-            let plan = plan_launch(
-                context.as_ref(),
-                &LaunchRequest {
-                    program: &snapshot.program,
-                    semantics: WorkflowSemanticsVersion::Monty,
-                    bundle_digest: &snapshot.bundle_digest,
-                    inputs_digest: &snapshot.inputs_digest,
-                    target: &snapshot.target,
-                    inputs: &snapshot.inputs,
-                    budget: &budget,
-                },
-            )
-            .await
-            .unwrap();
-            assert!(plan.is_launchable(), "{:?}", plan.preview.diagnostics);
-            snapshot.targets = plan.targets();
-            assert!(snapshot.targets.executors.contains(REMOTE));
-            let digest = plan.preview_digest(&budget);
-            snapshot.consent.preview_digest = digest.clone();
-            harness.journal.start_run(request).await.unwrap();
+            let (harness, digest) = start_with_admission(context.clone(), MIXED, 1).await;
+            assert!(
+                harness
+                    .run()
+                    .await
+                    .snapshot
+                    .targets
+                    .executors
+                    .contains(REMOTE)
+            );
             harness.driver.wake(RUN);
             let ops = harness
                 .until_operations("decision", |ops| pending_decisions(ops).len() == 1)

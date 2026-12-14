@@ -6,7 +6,6 @@ use std::{
 use garcon_base::{event_loop::EventLoopSteps, log::Logger};
 use garcon_contract::workflows::{
     WorkflowAction, WorkflowData, WorkflowDiagnostic, WorkflowOperationKind, WorkflowRunOrigin,
-    WorkflowSemanticsVersion,
 };
 use garcon_execution::managed_operation::ManagedForkPermissionPolicy;
 use garcon_stores::workflows::{
@@ -20,12 +19,13 @@ use garcon_workflows::Domain;
 use tokio::sync::SemaphorePermit;
 
 use super::{
-    super::launch::{MAX_PROJECT_LOOKUPS, script_target},
+    super::launch::{LaunchBatch, MAX_PROJECT_LOOKUPS, script_target},
     PassEnd, WorkflowDriver,
     attempt::Prepared,
     blocked, diagnostic,
     evaluation::{ClosableIntake, Frontier, LiveJob, LiveReply},
     ports::LaunchCheck,
+    recovery::Retry,
     snapshot::{Loaded, LoadedRun, load},
 };
 
@@ -146,7 +146,7 @@ impl WorkflowDriver {
             .deferred
             .borrow()
             .get(run_id)
-            .is_some_and(|d| d.version == version && d.retry != super::Retry::Ready)
+            .is_some_and(|d| d.version == version && d.retry != Retry::Ready)
         {
             return PassEnd::Deferred;
         }
@@ -195,8 +195,10 @@ impl WorkflowDriver {
             Ok(LiveReply::Blocked(diagnostic)) => {
                 return self.block(run_id, version, diagnostic).await;
             }
-            Ok(LiveReply::Interrupted) => return self.defer(run_id, version, true),
-            Ok(LiveReply::Unavailable) => return self.defer(run_id, version, false),
+            Ok(LiveReply::Interrupted) => {
+                return self.defer(run_id, version, Retry::DeadlineExceeded);
+            }
+            Ok(LiveReply::Unavailable) => return self.defer(run_id, version, Retry::Evaluator),
             Err(error) => {
                 if error
                     .downcast_ref::<garcon_interface::domain_error::DomainError>()
@@ -206,10 +208,14 @@ impl WorkflowDriver {
                 {
                     return PassEnd::Again;
                 }
-                let deadline = error.source().is_some_and(|cause| {
+                let retry = if error.source().is_some_and(|cause| {
                     cause.is::<super::super::evaluation_worker::DeadlineExceeded>()
-                });
-                return self.defer(run_id, version, deadline);
+                }) {
+                    Retry::DeadlineExceeded
+                } else {
+                    Retry::Evaluator
+                };
+                return self.defer(run_id, version, retry);
             }
         };
         self.clear_deferred(run_id);
@@ -248,9 +254,6 @@ impl WorkflowDriver {
             return PassEnd::Again;
         }
         if self.sealed.get() {
-            return PassEnd::Done;
-        }
-        if WorkflowSemanticsVersion::from_tag(&detail.snapshot.evaluator_version).is_none() {
             return PassEnd::Done;
         }
         let workspace = pending
@@ -387,6 +390,7 @@ impl WorkflowDriver {
             Err(reason) => return self.block(&run.run_id, run.version, reason).await,
         };
         let generation = self.deps.admission.generation();
+        let mut batch = LaunchBatch::new(&run.snapshot);
         let mut prepared = Vec::new();
         let mut plan_unavailable = false;
         let mut selection = EventLoopSteps::new("workflow admission selection");
@@ -394,16 +398,16 @@ impl WorkflowDriver {
             if prepared.len() == limit {
                 break;
             }
+            if selection.due() {
+                selection.next().await;
+            }
             if targets
                 .get(candidate.action_id.as_str())
                 .is_some_and(|id| waiting.contains(*id))
             {
-                if selection.due() {
-                    selection.next().await;
-                }
                 continue;
             }
-            let result = self.prepare(&run, candidate, signals).await;
+            let result = self.prepare(&run, &mut batch, candidate, signals).await;
             if self.deps.admission.generation() != generation {
                 return PassEnd::Again;
             }
@@ -446,12 +450,11 @@ impl WorkflowDriver {
             return PassEnd::Again;
         }
         if plan_unavailable {
-            self.defer_plan(
+            return self.defer(
                 &run.run_id,
                 run.version,
-                run.snapshot.targets.executors.clone(),
+                Retry::Plan(run.snapshot.targets.executors.clone()),
             );
-            return PassEnd::Deferred;
         }
         for ready in prepared {
             self.spawn_attempt(run.clone(), ready);
@@ -459,14 +462,14 @@ impl WorkflowDriver {
         if waiting.is_empty() {
             PassEnd::Done
         } else {
-            self.defer_executors(&run.run_id, run.version, waiting);
-            PassEnd::Deferred
+            self.defer(&run.run_id, run.version, Retry::Scripts(waiting))
         }
     }
 
     async fn prepare(
         &self,
         run: &RunContext,
+        batch: &mut LaunchBatch<'_>,
         candidate: Candidate,
         signals: &BTreeMap<String, String>,
     ) -> Result<Option<Prepared>, PrepareError> {
@@ -509,12 +512,14 @@ impl WorkflowDriver {
         let launch = self
             .deps
             .admission
-            .recheck(&LaunchCheck {
-                run_id: &run.run_id,
-                snapshot: &run.snapshot,
-                action,
-                fork_source: source.as_ref().map(|checkpoint| &checkpoint.capture),
-            })
+            .recheck(
+                batch,
+                &LaunchCheck {
+                    run_id: &run.run_id,
+                    action,
+                    fork_source: source.as_ref().map(|checkpoint| &checkpoint.capture),
+                },
+            )
             .await
             .map_err(|error| {
                 if error.code == garcon_contract::error_codes::ErrorCode::EXECUTOR_UNAVAILABLE {

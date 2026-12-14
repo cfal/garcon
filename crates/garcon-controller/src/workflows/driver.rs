@@ -7,7 +7,6 @@ mod pass;
 pub(crate) mod ports;
 mod pr_permissions;
 mod recovery;
-mod script_readiness;
 mod signal_scripts;
 mod snapshot;
 mod timers;
@@ -47,6 +46,7 @@ use super::evaluation_worker::{EvaluationBudget, EvaluationWorker};
 use attempt::LiveAttempt;
 use evaluation::{LiveJob, LiveReply, evaluate_live};
 use ports::{LaunchAdmission, ManagedExecution};
+use recovery::Deferred;
 
 pub(crate) const LIVE_EVALUATION_BUDGET: EvaluationBudget = EvaluationBudget {
     queue_wait: Duration::from_secs(17),
@@ -93,7 +93,7 @@ pub(crate) struct WorkflowDriver {
     worker: EvaluationWorker<LiveJob, LiveReply>,
     gate: Semaphore,
     deferred: RefCell<HashMap<String, Deferred>>,
-    probing: Cell<bool>,
+    probing_evaluator: Cell<bool>,
     probe_cancelled: Arc<AtomicBool>,
     probing_executors: Cell<bool>,
     evaluating: RefCell<HashMap<String, CancellationToken>>,
@@ -110,19 +110,6 @@ pub(crate) struct WorkflowDriver {
     logger: ScopedLogger,
 }
 
-struct Deferred {
-    version: u64,
-    diagnostic: WorkflowDiagnostic,
-    retry: Retry,
-}
-#[derive(PartialEq, Eq)]
-enum Retry {
-    Plan(std::collections::BTreeSet<String>),
-    Executors(std::collections::BTreeSet<String>),
-    Probe,
-    Ready,
-    Paused,
-}
 enum PassEnd {
     Deferred,
     Done,
@@ -146,7 +133,7 @@ impl WorkflowDriver {
             ),
             gate: Semaphore::new(budget.queued),
             deferred: RefCell::default(),
-            probing: Cell::new(false),
+            probing_evaluator: Cell::new(false),
             probe_cancelled: Arc::default(),
             probing_executors: Cell::new(false),
             evaluating: RefCell::default(),
@@ -162,127 +149,6 @@ impl WorkflowDriver {
             cancel: CancellationToken::new(),
             logger: create_logger("workflows:driver"),
         })
-    }
-
-    pub(super) fn deferred_diagnostic(&self, id: &str, version: u64) -> Option<WorkflowDiagnostic> {
-        self.deferred
-            .borrow()
-            .get(id)
-            .filter(|d| d.version == version)
-            .map(|d| d.diagnostic.clone())
-    }
-
-    pub(super) fn clear_deferred(&self, id: &str) {
-        self.deferred.borrow_mut().remove(id);
-    }
-
-    fn defer(&self, id: &str, version: u64, deadline: bool) -> PassEnd {
-        let repeated = self
-            .deferred
-            .borrow()
-            .get(id)
-            .is_some_and(|d| d.version == version && d.retry == Retry::Ready);
-        let (retry, reason) = if deadline {
-            (
-                Retry::Paused,
-                diagnostic(
-                    "workflow-evaluation-deadline",
-                    "Workflow evaluation exceeded its deadline. Automatic replay is paused.",
-                ),
-            )
-        } else if repeated {
-            (
-                Retry::Paused,
-                diagnostic(
-                    "evaluator-unavailable",
-                    "Workflow evaluation failed again after recovery. Automatic replay is paused.",
-                ),
-            )
-        } else {
-            (
-                Retry::Probe,
-                diagnostic(
-                    "evaluator-unavailable",
-                    "Workflow evaluation is unavailable. Waiting for recovery.",
-                ),
-            )
-        };
-        let needs_probe = retry == Retry::Probe;
-        self.deferred.borrow_mut().insert(
-            id.to_owned(),
-            Deferred {
-                version,
-                diagnostic: reason,
-                retry,
-            },
-        );
-        if needs_probe
-            && !self.probing.replace(true)
-            && let Some(driver) = self.this.upgrade()
-        {
-            self.tasks.spawn_local(async move {
-                driver.probe_until_ready().await;
-            });
-        }
-        PassEnd::Deferred
-    }
-
-    async fn probe_evaluator(
-        &self,
-        probe: impl FnOnce(Arc<AtomicBool>) -> bool + Send + 'static,
-    ) -> bool {
-        let cancelled = self.probe_cancelled.clone();
-        tokio::task::spawn_blocking(move || probe(cancelled))
-            .await
-            .unwrap_or(false)
-    }
-
-    async fn probe_until_ready(&self) {
-        while !self.sealed.get()
-            && self
-                .deferred
-                .borrow()
-                .values()
-                .any(|d| d.retry == Retry::Probe)
-        {
-            tokio::select! {
-                () = self.cancel.cancelled() => break,
-                () = tokio::time::sleep(Duration::from_secs(1)) => {}
-            }
-
-            if !self.worker.wait_available(&self.cancel).await {
-                break;
-            }
-            let pending: Vec<_> = self
-                .deferred
-                .borrow()
-                .iter()
-                .filter(|(_, d)| d.retry == Retry::Probe)
-                .map(|(id, d)| (id.clone(), d.version))
-                .collect();
-            if pending.is_empty() {
-                break;
-            }
-            if !self
-                .probe_evaluator(garcon_eval_client::probe_with_cancel)
-                .await
-            {
-                continue;
-            }
-            if !self.worker.wait_available(&self.cancel).await {
-                break;
-            }
-            for (id, version) in pending {
-                if let Some(d) = self.deferred.borrow_mut().get_mut(&id)
-                    && d.version == version
-                    && d.retry == Retry::Probe
-                {
-                    d.retry = Retry::Ready;
-                    self.wake(&id);
-                }
-            }
-        }
-        self.probing.set(false);
     }
 
     pub(super) fn retire_evaluation(&self, id: &str) {

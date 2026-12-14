@@ -409,25 +409,19 @@ async fn admission_closes_for_an_agent_inheriting_a_literal_integration() {
     let consented = plan(&context, &target(), &values, 4)
         .await
         .preview_digest(&WorkflowBudget { max_launches: 4 });
-    let admitted = admitted_target(
-        &context,
-        &snapshot(target(), consented.clone(), values.clone()),
-        "write",
-    )
-    .await
-    .unwrap();
+    let admitted = LaunchBatch::new(&snapshot(target(), consented.clone(), values.clone()))
+        .admitted_target(&context, "write")
+        .await
+        .unwrap();
     assert_eq!(admitted.agent.unwrap().agent_id, "agent-a");
     let literal_target = WorkflowTarget {
         agent_id: "literal-a".into(),
         ..target()
     };
-    let refused = admitted_target(
-        &context,
-        &snapshot(literal_target, consented, values),
-        "write",
-    )
-    .await
-    .unwrap_err();
+    let refused = LaunchBatch::new(&snapshot(literal_target, consented, values))
+        .admitted_target(&context, "write")
+        .await
+        .unwrap_err();
     assert_eq!(refused.code, ErrorCode::WORKFLOW_PREVIEW_CHANGED);
 }
 
@@ -459,14 +453,18 @@ async fn binds_canonical_folders_while_keeping_the_accepted_selector() {
         );
     }
     let accepted = snapshot(at_folder("/link/synthetic"), digest.clone(), values.clone());
-    let admitted = admitted_target(&context, &accepted, "write").await.unwrap();
+    let admitted = LaunchBatch::new(&accepted)
+        .admitted_target(&context, "write")
+        .await
+        .unwrap();
     assert_eq!(admitted.project_path, "/projects/synthetic");
     assert_eq!(admitted.requested_project_path, "/link/synthetic");
     context.folders.borrow_mut().insert(
         ("local".into(), "/link/synthetic".into()),
         Ok("/projects/replaced".into()),
     );
-    let refused = admitted_target(&context, &accepted, "write")
+    let refused = LaunchBatch::new(&accepted)
+        .admitted_target(&context, "write")
         .await
         .unwrap_err();
     assert_eq!(refused.code, ErrorCode::WORKFLOW_PREVIEW_CHANGED);

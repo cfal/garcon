@@ -20,6 +20,7 @@ use garcon_stores::workflows::{
 use tokio_util::sync::CancellationToken;
 
 use super::{
+    super::launch::LaunchBatch,
     DISPATCH_DRAIN_GRACE, PassEnd, WorkflowDriver,
     command::{Dispatch, ManagedRequest, Reservation, managed_request},
     observe::{Recorded, SignalIntake, Watched, failed, unknown},
@@ -285,7 +286,6 @@ impl WorkflowDriver {
         };
         let check = LaunchCheck {
             run_id: &run.run_id,
-            snapshot: &run.snapshot,
             action,
             fork_source: prepared.source.as_ref(),
         };
@@ -296,7 +296,11 @@ impl WorkflowDriver {
             if let Some(reason) = self.dispatch_barrier(watched) {
                 return self.refuse_dispatch(watched, reason).await;
             }
-            let launch = self.deps.admission.recheck(&check).await;
+            let launch = self
+                .deps
+                .admission
+                .recheck(&mut LaunchBatch::new(&run.snapshot), &check)
+                .await;
             if self.is_fenced(&run.run_id) {
                 continue;
             }

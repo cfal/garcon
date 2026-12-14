@@ -54,7 +54,7 @@ use tokio::{
 use tokio_util::sync::CancellationToken;
 
 use super::{
-    super::evaluation_worker::EvaluationBudget,
+    super::{evaluation_worker::EvaluationBudget, launch::LaunchBatch},
     DriverDeps, WorkflowDriver, WorkspaceWorkflowOperations,
     ports::{
         AdmissionGeneration, ApprovedLaunch, LaunchAdmission, LaunchCheck, ManagedExecution,
@@ -190,6 +190,7 @@ pub(super) struct Checked {
 
 #[derive(Default)]
 pub(super) struct FakeAdmission {
+    generation: Cell<AdmissionGeneration>,
     calls: Cell<usize>,
     confirmed: Cell<usize>,
     checks: RefCell<Vec<Checked>>,
@@ -238,7 +239,7 @@ impl LaunchAdmission for FakeAdmission {
     }
 
     fn generation(&self) -> AdmissionGeneration {
-        AdmissionGeneration::default()
+        self.generation.get()
     }
 
     async fn refresh_script_ready(&self, _: &str) -> bool {
@@ -246,7 +247,11 @@ impl LaunchAdmission for FakeAdmission {
         !self.script_down.get()
     }
 
-    async fn recheck(&self, check: &LaunchCheck<'_>) -> Result<ApprovedLaunch, DomainError> {
+    async fn recheck(
+        &self,
+        batch: &mut LaunchBatch<'_>,
+        check: &LaunchCheck<'_>,
+    ) -> Result<ApprovedLaunch, DomainError> {
         self.calls.set(self.calls.get() + 1);
         let gated = self
             .gate
@@ -264,7 +269,7 @@ impl LaunchAdmission for FakeAdmission {
         self.checks.borrow_mut().push(Checked {
             run_id: check.run_id.into(),
             action_id: check.action.id.clone(),
-            preview_digest: check.snapshot.consent.preview_digest.clone(),
+            preview_digest: batch.snapshot.consent.preview_digest.clone(),
             fork_chat: check.fork_source.map(|source| source.chat_id.clone()),
         });
         if self.refuse.get() {

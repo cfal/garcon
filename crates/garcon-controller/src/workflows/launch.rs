@@ -70,42 +70,35 @@ pub(crate) struct WorkspaceLaunchContext {
     pub(crate) selection: Rc<AgentStartSelectionService>,
     pub(crate) executors: Rc<ExecutorManager>,
     pub(crate) directory: Rc<AgentDirectory>,
-    pub(crate) generations: AdmissionGenerations,
+    pub(crate) changes: AdmissionChanges,
 }
 
-#[derive(Default)]
-struct Counters {
-    settings: Cell<u64>,
-    executor: Cell<u64>,
-    grants: Cell<u64>,
-    providers: Cell<u64>,
-}
-
-pub(crate) struct AdmissionGenerations {
-    counters: Rc<Counters>,
+pub(crate) struct AdmissionChanges {
+    revision: Rc<Cell<u64>>,
     _subscriptions: [Subscription; 5],
 }
 
-impl AdmissionGenerations {
+impl AdmissionChanges {
     pub(crate) fn attach(
         settings: &SettingsStore,
         providers: &ApiProviderAccess,
         executors: &ExecutorManager,
     ) -> Self {
-        let counters = Rc::new(Counters::default());
-        let bump = |select: fn(&Counters) -> &Cell<u64>| {
-            let counters = counters.clone();
-            move || {
-                let counter = select(&counters);
-                counter.set(counter.get().wrapping_add(1));
-            }
+        let revision = Rc::new(Cell::new(0_u64));
+        let bump = {
+            let revision = revision.clone();
+            move || revision.set(revision.get().wrapping_add(1))
         };
-        let settings_changed = bump(|counters| &counters.settings);
-        let providers_changed = bump(|counters| &counters.providers);
-        let grants_changed = bump(|counters| &counters.grants);
-        let executor_changed = bump(|counters| &counters.executor);
-        let availability_changed = bump(|counters| &counters.executor);
+        let settings_changed = bump.clone();
+        let providers_changed = {
+            let bump = bump.clone();
+            Rc::new(move || {
+                bump();
+                Ok(())
+            })
+        };
         Self {
+            revision,
             _subscriptions: [
                 settings.on_change(Rc::new(move |change| {
                     if matches!(change, SettingsChange::RemoteSettings) {
@@ -113,27 +106,11 @@ impl AdmissionGenerations {
                     }
                     Ok(())
                 })),
-                providers.store.on_changed(Rc::new(move || {
-                    providers_changed();
-                    Ok(())
-                })),
-                providers.assignments.on_changed(Rc::new(move || {
-                    grants_changed();
-                    Ok(())
-                })),
-                executors.on_changed(Rc::new(executor_changed)),
-                executors.on_availability_changed(Rc::new(move |_, _| availability_changed())),
+                providers.store.on_changed(providers_changed.clone()),
+                providers.assignments.on_changed(providers_changed),
+                executors.on_changed(Rc::new(bump.clone())),
+                executors.on_availability_changed(Rc::new(move |_, _| bump())),
             ],
-            counters,
-        }
-    }
-
-    fn current(&self) -> AdmissionGeneration {
-        AdmissionGeneration {
-            settings: self.counters.settings.get(),
-            executor: self.counters.executor.get(),
-            grants: self.counters.grants.get(),
-            providers: self.counters.providers.get(),
         }
     }
 }
@@ -156,7 +133,7 @@ impl LaunchContext for WorkspaceLaunchContext {
     }
 
     fn generation(&self) -> AdmissionGeneration {
-        self.generations.current()
+        AdmissionGeneration(self.changes.revision.get())
     }
 
     async fn project_key(
@@ -545,22 +522,41 @@ pub(crate) async fn verified_snapshot_plan(
     Ok(plan)
 }
 
-pub(crate) async fn admitted_target(
-    context: &dyn LaunchContext,
-    snapshot: &RunSnapshot,
-    action_id: &str,
-) -> Result<ResolvedTarget, DomainError> {
-    let plan = verified_snapshot_plan(context, snapshot).await?;
-    let action = plan
-        .action(action_id)
-        .ok_or_else(|| not_found("The workflow action is not declared by this run."))?;
-    if action.requires_bypass && !snapshot.consent.bypass_confirmed {
-        return Err(consent_required());
+pub(crate) struct LaunchBatch<'a> {
+    pub(crate) snapshot: &'a RunSnapshot,
+    plan: Option<LaunchPlan>,
+}
+
+impl<'a> LaunchBatch<'a> {
+    pub(crate) fn new(snapshot: &'a RunSnapshot) -> Self {
+        Self {
+            snapshot,
+            plan: None,
+        }
     }
-    if !context.executor_ready(&action.target.executor_id) {
-        return Err(executor_unavailable());
+
+    async fn admitted_target(
+        &mut self,
+        context: &dyn LaunchContext,
+        action_id: &str,
+    ) -> Result<ResolvedTarget, DomainError> {
+        let plan = match &self.plan {
+            Some(plan) => plan,
+            None => self
+                .plan
+                .insert(verified_snapshot_plan(context, self.snapshot).await?),
+        };
+        let action = plan
+            .action(action_id)
+            .ok_or_else(|| not_found("The workflow action is not declared by this run."))?;
+        if action.requires_bypass && !self.snapshot.consent.bypass_confirmed {
+            return Err(consent_required());
+        }
+        if !context.executor_ready(&action.target.executor_id) {
+            return Err(executor_unavailable());
+        }
+        Ok(action.target.clone())
     }
-    Ok(action.target.clone())
 }
 
 pub(super) fn script_target<'a>(
@@ -615,9 +611,15 @@ impl LaunchAdmission for WorkspaceLaunchAdmission {
         self.launch.refresh_script_ready(executor_id).await
     }
 
-    async fn recheck(&self, check: &LaunchCheck<'_>) -> Result<ApprovedLaunch, DomainError> {
-        let target = admitted_target(self.launch.as_ref(), check.snapshot, &check.action.id).await;
-        if let Some(executor) = script_target(check.action, &check.snapshot.target)
+    async fn recheck(
+        &self,
+        batch: &mut LaunchBatch<'_>,
+        check: &LaunchCheck<'_>,
+    ) -> Result<ApprovedLaunch, DomainError> {
+        let target = batch
+            .admitted_target(self.launch.as_ref(), &check.action.id)
+            .await;
+        if let Some(executor) = script_target(check.action, &batch.snapshot.target)
             && !self.launch.script_ready(executor)
         {
             return Err(DomainError::new(
