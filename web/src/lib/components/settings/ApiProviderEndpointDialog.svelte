@@ -313,7 +313,7 @@
 					</div>
 				{/if}
 
-				<div>
+				<div class="flex justify-end">
 					<ProviderProxyDialog target={{
 						label: [dialog.label, ...dialog.executorIds.map(id => executors.label(id))].join(' · '),
 						policy: dialog.proxy,

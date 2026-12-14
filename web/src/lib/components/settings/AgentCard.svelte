@@ -309,7 +309,7 @@
 				{@render authDetails()}
 			{/if}
 			{#if proxyPlacement === 'details' && proxy !== undefined}
-				<div class="border-t border-border px-4 py-3">
+				<div class="flex justify-end border-t border-border px-4 py-3">
 					<ProviderProxyDialog target={proxy} />
 				</div>
 			{/if}
