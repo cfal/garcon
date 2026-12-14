@@ -541,7 +541,7 @@ describe('BrowserViewerController', () => {
 		expect(port.inputs).toEqual([]);
 	});
 
-	it('does not trust cached A after losing B and returning to A before inventory arrives', () => {
+	function reconnectAtOriginalSize() {
 		vi.useFakeTimers();
 		const { port, controller, options } = setup();
 		const initial = options.tabViewport;
@@ -554,6 +554,11 @@ describe('BrowserViewerController', () => {
 		port.streamConnected = true;
 		port.resized?.(null);
 		expect(port.resizes[1]).toEqual(initial);
+		return { port, controller, options, initial };
+	}
+
+	it('does not trust cached A after losing B and returning to A before inventory arrives', () => {
+		const { port, controller, options, initial } = reconnectAtOriginalSize();
 		expect(port.result(port.ids[0], false)).toBe(false);
 		expect(port.result(port.ids[1])).toBe(true);
 		options.tabViewport = port.resizes[0];
@@ -565,18 +570,7 @@ describe('BrowserViewerController', () => {
 	});
 
 	it.each(['received', 'missing', 'offline measurement'])('ignores another viewer’s B through a second reconnect: %s', (scenario) => {
-		vi.useFakeTimers();
-		const { port, controller, options } = setup();
-		const initial = options.tabViewport;
-		controller.watch();
-		controller.observeSurfaceSize(900, 500);
-		vi.advanceTimersByTime(10);
-		port.streamConnected = false;
-		controller.observeSurfaceSize(initial.width, initial.height);
-		vi.advanceTimersByTime(10);
-		port.streamConnected = true;
-		port.resized?.(null);
-		expect(port.resizes[1]).toEqual(initial);
+		const { port, controller, options, initial } = reconnectAtOriginalSize();
 		expect(port.result(port.ids[1])).toBe(true);
 		if (scenario === 'received') {
 			options.tabViewport = { ...initial };

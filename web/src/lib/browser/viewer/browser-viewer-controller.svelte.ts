@@ -54,6 +54,8 @@ export interface BrowserViewerControllerOptions {
 }
 
 const DEFAULT_RESIZE_DELAY_MS = 150;
+const INITIAL_RESIZE_RETRY_MS = 250;
+const RESIZE_TIMEOUT_MS = 5000;
 const TAP_SLOP_PX = 8;
 
 const MAX_UNFINISHED_DECODES = 2;
@@ -113,7 +115,7 @@ export class BrowserViewerController {
 	#reconnectViewport: BrowserViewport | null = null;
 	#attempt: { id: string; viewport: BrowserViewport } | null = null;
 	#deadline: ReturnType<typeof setTimeout> | null = null;
-	#retryDelay = 250;
+	#retryDelay = INITIAL_RESIZE_RETRY_MS;
 	#resizeTimer: ReturnType<typeof setTimeout> | null = null;
 	#watching = false;
 	#destroyed = false;
@@ -155,7 +157,7 @@ export class BrowserViewerController {
 			this.stale = this.hasFrame;
 			detach();
 			this.#watching = false;
-			this.#clearAttempt();
+			this.#interruptResize();
 			this.#pendingFrame?.consume();
 			this.#pendingFrame = null;
 		};
@@ -185,15 +187,11 @@ export class BrowserViewerController {
 			!this.#options.port.streamConnected
 		) {
 			if (!resizeAllowed) this.#resizePending = true;
-			this.#clearAttempt();
+			this.#interruptResize();
 			return;
 		}
 		if (!this.#resizePending || this.#deadline) return;
-		const target = viewportForSurface(
-			size.width,
-			size.height,
-			this.#options.devicePixelRatio?.() ?? globalThis.devicePixelRatio ?? 1,
-		);
+		const target = this.#desiredViewport(size);
 		if (!target || (!this.#viewportUncertain && sameViewport(target, tabViewport))) {
 			this.#resizePending = false;
 			return;
@@ -202,30 +200,39 @@ export class BrowserViewerController {
 		this.#attempt = { id, viewport: target };
 		if (this.#options.port.resize(this.#options.ref, target, id)) {
 			this.#viewportUncertain = true;
-			this.#deadline = setTimeout(() => this.#retryResize(), 5000);
+			this.#deadline = setTimeout(() => this.#retryResize(), RESIZE_TIMEOUT_MS);
 		} else this.#retryResize();
 	}
 
-	#clearAttempt(): void {
+	#desiredViewport(size: PageSize): BrowserViewport | null {
+		const ratio = this.#options.devicePixelRatio?.() ?? globalThis.devicePixelRatio ?? 1;
+		return viewportForSurface(size.width, size.height, ratio);
+	}
+
+	#interruptResize(): void {
 		if (this.#attempt) this.#interrupted = this.#attempt.viewport;
+		this.#clearAttempt();
+	}
+
+	#clearAttempt(): void {
 		if (this.#deadline) clearTimeout(this.#deadline);
 		this.#deadline = null;
 		this.#attempt = null;
 	}
 
 	#retryResize(): void {
-		this.#clearAttempt();
+		this.#interruptResize();
 		this.#deadline = setTimeout(() => {
 			this.#deadline = null;
 			this.syncViewport();
 		}, this.#retryDelay);
-		this.#retryDelay = Math.min(5000, this.#retryDelay * 2);
+		this.#retryDelay = Math.min(RESIZE_TIMEOUT_MS, this.#retryDelay * 2);
 	}
 
 	#resizeResult(result: ResizeResult | null): boolean {
 		if (this.#destroyed || !this.#watching) return false;
 		if (!result) {
-			this.#clearAttempt();
+			this.#interruptResize();
 			this.#reconnectViewport = this.#interrupted;
 			this.#interrupted = null;
 			if (this.#resizePending) this.syncViewport();
@@ -241,26 +248,21 @@ export class BrowserViewerController {
 		)
 			return false;
 		const size = this.#surfaceSize;
-		const desired =
-			size &&
-			viewportForSurface(
-				size.width,
-				size.height,
-				this.#options.devicePixelRatio?.() ?? globalThis.devicePixelRatio ?? 1,
-			);
-		const superseded = desired && !sameViewport(this.#attempt.viewport, desired);
-		if (!result.ok || (this.#reconnectViewport && sameViewport(this.#reconnectViewport, this.#attempt.viewport)))
+		const desired = size && this.#desiredViewport(size);
+		const { viewport } = this.#attempt;
+		const superseded = desired !== null && !sameViewport(viewport, desired);
+		if (!result.ok || (this.#reconnectViewport && sameViewport(this.#reconnectViewport, viewport))) {
 			this.#reconnectViewport = null;
+		}
 		this.#interrupted = null;
-		this.#attempt = null;
 		this.#clearAttempt();
 		if (!result.ok && result.retryable) {
 			this.#retryResize();
 			return true;
 		}
-		this.#viewportUncertain = Boolean(superseded);
-		this.#retryDelay = 250;
-		this.#resizePending = Boolean(superseded);
+		this.#viewportUncertain = superseded;
+		this.#retryDelay = INITIAL_RESIZE_RETRY_MS;
+		this.#resizePending = superseded;
 		if (superseded) this.syncViewport();
 		return !superseded;
 	}
@@ -400,7 +402,7 @@ export class BrowserViewerController {
 	destroy(): void {
 		this.#destroyed = true;
 		this.#stop?.();
-		this.#clearAttempt();
+		this.#interruptResize();
 		this.#pendingFrame?.consume();
 		this.#cancelMoveFlush?.();
 		this.#cancelMoveFlush = null;
@@ -507,12 +509,11 @@ export class BrowserViewerController {
 			}
 			if (!image) return;
 			try {
-				if (!signal.aborted && this.#watching && frame.isCurrent() && this.#renderer) {
-					this.#renderer.draw(image);
-					this.page = { width: frame.viewportWidth, height: frame.viewportHeight };
-					this.hasFrame = true;
-					this.stale = false;
-				}
+				if (signal.aborted || !this.#watching || !frame.isCurrent() || !this.#renderer) return;
+				this.#renderer.draw(image);
+				this.page = { width: frame.viewportWidth, height: frame.viewportHeight };
+				this.hasFrame = true;
+				this.stale = false;
 			} finally {
 				image.close();
 			}
