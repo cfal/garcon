@@ -2,10 +2,7 @@ use garcon_contract::{
     ticket_commands::HttpTicketMutationRequest,
     ticket_query::ticket_search_params,
     ticket_records::parse_ticket_write_result,
-    ticket_responses::{
-        parse_ticket_bootstrap, parse_ticket_detail, parse_ticket_history_page, parse_ticket_page,
-        parse_ticket_project_default,
-    },
+    ticket_responses::{parse_ticket_detail, parse_ticket_history_page, parse_ticket_page},
     ticket_validation::{TicketValidationError, ticket_invalid},
     tickets::{
         TicketActivity, TicketBootstrap, TicketDetail, TicketHistoryQuery, TicketListQuery,
@@ -26,12 +23,13 @@ impl GarconClient {
         &self,
         signal: Option<&CancellationToken>,
     ) -> Result<TicketBootstrap, GarconClientError> {
-        self.ticket_response(
+        self.request_json(
+            invalid_ticket_response(),
             Method::GET,
-            "/bootstrap",
+            "/api/v1/tickets/bootstrap",
             None,
-            parse_ticket_bootstrap,
             signal,
+            Some(REQUEST_TIMEOUT),
         )
         .await
     }
@@ -44,12 +42,13 @@ impl GarconClient {
         let body = json::Opaque::from(serde_json::json!({
             "directory": directory, "executorId": self.default_executor_id
         }));
-        self.ticket_response(
+        self.request_json(
+            invalid_ticket_response(),
             Method::POST,
-            "/project-default",
+            "/api/v1/tickets/project-default",
             Some(&body),
-            parse_ticket_project_default,
             signal,
+            Some(REQUEST_TIMEOUT),
         )
         .await
     }
@@ -171,10 +170,13 @@ impl GarconClient {
 }
 
 fn ticket_response_error(error: impl std::error::Error + 'static) -> CliError {
+    invalid_ticket_response().with_cause(error)
+}
+
+fn invalid_ticket_response() -> CliError {
     CliError::new(
         CliErrorPhase::Tickets,
         "server returned an invalid ticket response",
         CliExitCode::ConnectionFailure,
     )
-    .with_cause(error)
 }

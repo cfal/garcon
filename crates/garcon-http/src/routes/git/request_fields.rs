@@ -6,6 +6,7 @@ use garcon_base::{
     http_body::MalformedJsonError,
 };
 use garcon_contract::{
+    error_codes::ErrorCode,
     executors::parse_executor_id,
     git::GitMethod,
     git_error::{GitServiceError, GitServiceErrorCode},
@@ -23,7 +24,7 @@ use url::Url;
 
 use crate::{
     http_route::malformed_json_response, http_route_types::RouteResult, json_route::read_json_body,
-    listener::HttpRequest,
+    listener::HttpRequest, route_error::RouteError,
 };
 
 pub(super) struct GitInput {
@@ -58,10 +59,13 @@ impl GitInputError {
             Self::Validation(message) => message.to_owned(),
             Self::Message(message) => message,
         };
-        Ok(
-            garcon_base::http_error::json_error(message, StatusCode::BAD_REQUEST, None, None, None)
-                .map(Some),
+        RouteError::envelope(
+            StatusCode::BAD_REQUEST,
+            ErrorCode::VALIDATION_FAILED.as_str(),
+            message,
+            false,
         )
+        .into_response()
     }
 }
 
@@ -203,29 +207,16 @@ pub(super) fn worktree_mutation(
             .filter(|value| !value.is_empty())
     };
     match method {
-        GitMethod::CreateWorktree | GitMethod::RemoveWorktree => {
+        GitMethod::CreateWorktree => {
             let path = text("worktreePath").ok_or(GitInputError::Validation(
                 "Missing required parameters: project and worktreePath.",
             ))?;
             put("worktreePath", json!(path));
-            if method == GitMethod::CreateWorktree {
-                for key in ["branch", "newBranch", "baseRef", "detach"] {
-                    if let Some(value) = fields.get(key) {
-                        put(key, value.clone());
-                    }
+            for key in ["branch", "newBranch", "baseRef", "detach"] {
+                if let Some(value) = fields.get(key) {
+                    put(key, value.clone());
                 }
-            } else {
-                put(
-                    "force",
-                    json!(fields.get("force").and_then(Value::as_bool) == Some(true)),
-                );
             }
-        }
-        GitMethod::CommitIndex => {
-            let message = text("message").ok_or(GitInputError::Validation(
-                "Missing required parameters: project and message.",
-            ))?;
-            put("message", json!(message));
         }
         GitMethod::StagePaths => {
             let mode = fields.get("mode").filter(|mode| is_truthy(mode));

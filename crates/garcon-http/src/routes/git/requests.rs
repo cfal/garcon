@@ -2,9 +2,10 @@ use garcon_base::domain_error::DomainError;
 use garcon_contract::{
     error_codes::ErrorCode,
     git::{
-        BranchOptions, CheckoutOptions, CommitOptions, ConflictAcceptOptions, FileOptions,
-        GitConflictSide, GitMethod, GitRefKind, GitRequests, ProjectOptions, PushOptions,
-        RevertCommitOptions, StashCreateOptions, StashRefOptions,
+        BranchOptions, CheckoutOptions, CommitIndexOptions, CommitOptions, ConflictAcceptOptions,
+        FileOptions, GitConflictSide, GitMethod, GitRefKind, GitRequests, ProjectOptions,
+        PushOptions, RemoveWorktreeOptions, RevertCommitOptions, StashCreateOptions,
+        StashRefOptions,
     },
     git_error::{GitServiceError, GitServiceErrorCode},
     git_execution::{ExecutionGitRequests, GIT_MAX_REQUEST_BYTES},
@@ -20,7 +21,7 @@ use serde_json::Value;
 use url::Url;
 
 use super::request_fields::{
-    GitInputError, allowed_fields, read_executor_id, validate_field_shapes,
+    GitInputError, allowed_fields, read_executor_id, validate_field_shapes, validate_fields,
 };
 use crate::{
     json_route::{InvalidRequestBody, deserialize_request, read_json_body},
@@ -49,6 +50,8 @@ pub(super) fn typed_reader(method: GitMethod) -> Option<TypedRead> {
             |body| read_as::<ProjectBody, _>(body, GitRequests::GetWorkingTreeFingerprint)
         }
         GetQuickSummary => |body| read_as::<ProjectBody, _>(body, GitRequests::GetQuickSummary),
+        RemoveWorktree => read_remove_worktree,
+        CommitIndex => read_commit_index,
         Commit => |body| read_as::<CommitBody, _>(body, GitRequests::Commit),
         Checkout => |body| read_as::<CheckoutBody, _>(body, GitRequests::Checkout),
         CreateBranch => |body| read_as::<CreateBranchBody, _>(body, GitRequests::CreateBranch),
@@ -94,14 +97,21 @@ fn typed_input(
     method: GitMethod,
     body: &Value,
 ) -> Result<(String, ExecutionGitRequests), GitInputError> {
-    if stringify(body).len() > GIT_MAX_REQUEST_BYTES {
-        return Err(
-            GitServiceError::new(GitServiceErrorCode::GIT_REQUEST_TOO_LARGE, TOO_LARGE).into(),
-        );
-    }
-    let fields = allowed_fields(method, body, &[])?;
-    let executor_id = read_executor_id(fields)?;
-    validate_field_shapes(fields)?;
+    let executor_id = if matches!(method, GitMethod::CommitIndex | GitMethod::RemoveWorktree) {
+        validate_fields(method, body, &[])?
+    } else {
+        if stringify(body).len() > GIT_MAX_REQUEST_BYTES {
+            return Err(GitServiceError::new(
+                GitServiceErrorCode::GIT_REQUEST_TOO_LARGE,
+                TOO_LARGE,
+            )
+            .into());
+        }
+        let fields = allowed_fields(method, body, &[])?;
+        let executor_id = read_executor_id(fields)?;
+        validate_field_shapes(fields)?;
+        executor_id
+    };
     let call = read(body)?;
     let payload =
         serde_json::to_value(&call).map_err(|error| GitInputError::Failure(error.into()))?;
@@ -228,6 +238,60 @@ impl TryFrom<ProjectBody> for ProjectOptions {
             project_path: body.project.0,
         })
     }
+}
+
+fn required_body<T: DeserializeOwned>(
+    body: &Value,
+    missing: &'static str,
+) -> Result<T, GitInputError> {
+    deserialize_request(body, ErrorCode::VALIDATION_FAILED.as_str()).map_err(|error| {
+        if error.is_unsupported_shape() {
+            GitInputError::Failure(error.into())
+        } else {
+            GitInputError::Validation(missing)
+        }
+    })
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct RemoveWorktreeBody {
+    project: RequiredText,
+    worktree_path: RequiredText,
+    #[serde(default)]
+    force: bool,
+    #[serde(default, rename = "executorId")]
+    _executor_id: Option<IgnoredAny>,
+}
+
+fn read_remove_worktree(body: &Value) -> Result<ExecutionGitRequests, GitInputError> {
+    let input: RemoveWorktreeBody = required_body(
+        body,
+        "Missing required parameters: project and worktreePath.",
+    )?;
+    Ok(GitRequests::RemoveWorktree(RemoveWorktreeOptions {
+        project_path: input.project.0,
+        worktree_path: input.worktree_path.0,
+        force: Some(input.force),
+    }))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CommitIndexBody {
+    project: RequiredText,
+    message: RequiredText,
+    #[serde(default, rename = "executorId")]
+    _executor_id: Option<IgnoredAny>,
+}
+
+fn read_commit_index(body: &Value) -> Result<ExecutionGitRequests, GitInputError> {
+    let input: CommitIndexBody =
+        required_body(body, "Missing required parameters: project and message.")?;
+    Ok(GitRequests::CommitIndex(CommitIndexOptions {
+        project_path: input.project.0,
+        message: input.message.0,
+    }))
 }
 
 #[derive(Deserialize)]

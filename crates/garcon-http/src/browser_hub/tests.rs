@@ -921,3 +921,184 @@ async fn an_unwatch_during_a_pending_watch_leaves_the_executor_unwatched() {
         })
         .await;
 }
+
+const ABSENT_REMOTE: &str = "33333333-3333-4333-8333-333333333333";
+const UNEXPECTED_CLOSE: &str = "[http:error] Unhandled route error: not used";
+const JSON_ONLY: [&str; 1] = ["content-type: application/json;charset=utf-8"];
+
+type BrowserReply = (u16, Vec<String>, String);
+
+async fn browser_reply(
+    routes: &crate::compose_routes::RouteMap<crate::http_route_types::Route>,
+    method: http::Method,
+    uri: &str,
+    body: &'static [u8],
+    context: crate::http_route_types::HttpRouteContext,
+) -> BrowserReply {
+    let url = url::Url::parse(&format!("http://controller.invalid{uri}")).expect("url");
+    let path = url.path().to_owned();
+    let request = http::Request::builder()
+        .method(method.clone())
+        .uri(url.as_str())
+        .header("content-type", "application/json")
+        .body(crate::listener::RequestBody::buffered(
+            bytes::Bytes::from_static(body),
+            Default::default(),
+        ))
+        .expect("request");
+    let response =
+        crate::http_route::invoke_raw_route(&routes[path.as_str()][&method], request, url, context)
+            .await
+            .expect("response");
+    let mut headers: Vec<String> = response
+        .headers()
+        .iter()
+        .map(|(name, value)| format!("{name}: {}", value.to_str().expect("header")))
+        .collect();
+    headers.sort();
+    let crate::http_route_types::RouteBody::Buffered(Some(bytes)) = response.body() else {
+        panic!("JSON")
+    };
+    (
+        response.status().as_u16(),
+        headers,
+        String::from_utf8(bytes.to_vec()).expect("utf-8"),
+    )
+}
+
+type BrowserRoutes = (
+    tempfile::TempDir,
+    crate::compose_routes::RouteMap<crate::http_route_types::Route>,
+);
+
+async fn browser_routes_over(root: tempfile::TempDir, hub: Rc<BrowserHub>) -> BrowserRoutes {
+    let policy = garcon_stores::browser_policy_store::BrowserPolicyStore::open(
+        root.path().to_str().expect("root"),
+    )
+    .await
+    .expect("policy");
+    let routes = crate::routes::browser::create_browser_routes(hub, Rc::new(policy));
+    (root, routes)
+}
+
+async fn subscribed_browser_routes() -> BrowserRoutes {
+    let (root, hub, _) = hub().await;
+    hub.service(LOCAL_EXECUTOR_ID).await.expect("local browser");
+    browser_routes_over(root, hub).await
+}
+
+async fn unsupported_browser_routes() -> BrowserRoutes {
+    let (root, hub, browser) = hub().await;
+    browser.unsupported.set(true);
+    browser_routes_over(root, hub).await
+}
+
+fn authenticated_contexts() -> [fn() -> crate::http_route_types::HttpRouteContext; 2] {
+    [
+        || crate::http_route_types::HttpRouteContext::private_cli(None),
+        || {
+            crate::http_route_types::HttpRouteContext::delegated(
+                "11111111-1111-4111-8111-111111111111".into(),
+                ([127, 0, 0, 1], 0).into(),
+                || Ok(()),
+            )
+        },
+    ]
+}
+
+async fn browser_failures(
+    context: fn() -> crate::http_route_types::HttpRouteContext,
+) -> Vec<BrowserReply> {
+    let (_root, routes) = subscribed_browser_routes().await;
+    let (_unsupported_root, unsupported) = unsupported_browser_routes().await;
+    let absent = format!("/api/v1/browser/tabs?executorId={ABSENT_REMOTE}");
+    let local = "/api/v1/browser/tabs?executorId=local";
+    let close = br#"{"executorId":"local","tabId":"t1"}"#;
+    vec![
+        browser_reply(&routes, http::Method::GET, &absent, b"", context()).await,
+        browser_reply(&unsupported, http::Method::GET, local, b"", context()).await,
+        browser_reply(
+            &routes,
+            http::Method::DELETE,
+            "/api/v1/browser/tabs",
+            close,
+            context(),
+        )
+        .await,
+    ]
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn browser_failures_keep_their_reply_bytes_status_headers_and_executor() {
+    LocalSet::new()
+        .run_until(async {
+            let expected = [
+                (
+                    503,
+                    r#"{"success":false,"error":"Executor is unavailable","errorCode":"EXECUTOR_UNAVAILABLE","retryable":true}"#,
+                ),
+                (
+                    501,
+                    r#"{"success":false,"error":"Executor browser service is unavailable","errorCode":"BROWSER_UNSUPPORTED","retryable":false}"#,
+                ),
+                (
+                    500,
+                    r#"{"success":false,"error":"Internal server error","errorCode":"INTERNAL_ERROR","retryable":true}"#,
+                ),
+            ];
+            for context in authenticated_contexts() {
+                let replies = browser_failures(context).await;
+                assert_eq!(replies.len(), expected.len());
+                for ((status, headers, body), (expected_status, expected_body)) in
+                    replies.into_iter().zip(expected)
+                {
+                    assert_eq!(status, expected_status, "{body}");
+                    assert_eq!(headers, JSON_ONLY, "{body}");
+                    assert_eq!(body, expected_body);
+                }
+            }
+        })
+        .await;
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn an_anonymous_browser_request_is_refused_before_its_executor_is_resolved() {
+    LocalSet::new()
+        .run_until(async {
+            let (_root, routes) = unsupported_browser_routes().await;
+            let anonymous = crate::http_route_types::HttpRouteContext::new(
+                None,
+                ([127, 0, 0, 1], 0).into(),
+            );
+            let local = "/api/v1/browser/tabs?executorId=local";
+            assert_eq!(
+                browser_reply(&routes, http::Method::GET, local, b"", anonymous).await,
+                (
+                    401,
+                    vec![JSON_ONLY[0].to_owned()],
+                    r#"{"success":false,"error":"Authentication required.","errorCode":"AUTH_SESSION_INVALID","retryable":false}"#.to_owned(),
+                )
+            );
+        })
+        .await;
+}
+
+#[test]
+fn browser_failures_report_only_the_unexpected_close() {
+    if let Some(stderr) = crate::listener::panic_child::stderr_of(
+        "browser_hub::tests::browser_failures_report_only_the_unexpected_close",
+    ) {
+        assert_eq!(stderr.matches(UNEXPECTED_CLOSE).count(), 2, "{stderr}");
+        assert_eq!(
+            stderr.matches("Unhandled route error").count(),
+            2,
+            "{stderr}"
+        );
+        return;
+    }
+    crate::listener::panic_child::run_local(async {
+        for context in authenticated_contexts() {
+            assert_eq!(browser_failures(context).await.len(), 3);
+        }
+    });
+}

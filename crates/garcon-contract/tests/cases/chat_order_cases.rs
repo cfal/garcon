@@ -1,5 +1,5 @@
 use garcon_cases::{CaseError, replay, unknown};
-use garcon_contract::{chat_order_contracts, chat_order_sort};
+use garcon_contract::{chat_order_contracts, chat_order_sort, strict_json};
 use serde::{Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
 
@@ -51,14 +51,45 @@ fn chat_order_contracts_cases_match() {
         Ok(match function {
             "parseReorderChatRequest" => result(parse_reorder_chat_request(&value)),
             "parseSortChatOrderRequest" => result(parse_sort_chat_order_request(&value)),
-            "parseSetChatPinnedRequest" => result(parse_set_chat_pinned_request(&value)),
-            "parseSetChatArchivedRequest" => result(parse_set_chat_archived_request(&value)),
+            "parseSetChatPinnedRequest" => {
+                result(strict_json::decode::<SetChatPinnedRequest>(value.as_ref()).ok())
+            }
+            "parseSetChatArchivedRequest" => {
+                result(strict_json::decode::<SetChatArchivedRequest>(value.as_ref()).ok())
+            }
             "parseSetChatOrderStateResponse" => result(
-                garcon_contract::strict_json::decode::<SetChatOrderStateResponse>(value.as_ref())
+                strict_json::decode::<SetChatOrderStateResponse>(value.as_ref())
                     .ok()
                     .filter(SetChatOrderStateResponse::is_confirmation),
             ),
             _ => return Err(CaseError::unhandled(function)),
         })
     });
+}
+
+#[test]
+fn desired_order_requests_round_trip_both_boolean_states() {
+    use chat_order_contracts::{SetChatArchivedRequest, SetChatPinnedRequest};
+
+    for desired in [false, true] {
+        let pinned = SetChatPinnedRequest {
+            chat_id: "1111111111111111".into(),
+            is_pinned: desired,
+        };
+        let archived = SetChatArchivedRequest {
+            chat_id: pinned.chat_id.clone(),
+            is_archived: desired,
+        };
+        assert_eq!(
+            strict_json::decode::<SetChatPinnedRequest>(&json!(pinned)).unwrap(),
+            pinned
+        );
+        assert_eq!(
+            strict_json::decode::<SetChatArchivedRequest>(&json!(archived)).unwrap(),
+            archived
+        );
+    }
+    let positional = json!(["1111111111111111", true]);
+    assert!(strict_json::decode::<SetChatPinnedRequest>(&positional).is_err());
+    assert!(strict_json::decode::<SetChatArchivedRequest>(&positional).is_err());
 }

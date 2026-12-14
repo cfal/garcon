@@ -173,7 +173,7 @@ impl TranscriptSearchController {
                 let Some(_pin) = self.deps.store.probe_existing_pinned(key).await? else {
                     return Ok(None);
                 };
-                self.deps.store.existing_current_view(chat_id)
+                Ok::<_, Box<dyn Error>>(self.deps.store.existing_current_view(chat_id)?)
             })
             .await?;
         if !self.key_is_current(chat_id, key) {

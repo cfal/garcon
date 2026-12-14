@@ -4,8 +4,8 @@ use garcon_base::{domain_error::TRANSCRIPT_TEMPORARILY_UNAVAILABLE_MESSAGE, erro
 use garcon_chats::chat_processing_activity::{RunningChatSource, TurnReservationSource};
 use garcon_interface::errors::{AgentIntegrationError, AgentIntegrationErrorCode};
 use garcon_js::Number;
-use garcon_ledger::view_reader::TranscriptHistoryUnavailableError;
-use http::Request;
+use garcon_ledger::{errors::LedgerError, view_reader::TranscriptHistoryUnavailableError};
+use http::{HeaderMap, Request, Response, header::CONTENT_TYPE};
 use serde_json::{Value, json};
 use tokio::{sync::Notify, time::timeout};
 
@@ -149,23 +149,27 @@ impl Fixture {
         self.get_with_signal(suffix, CancellationToken::new()).await
     }
 
-    async fn get_with_signal(
-        &self,
-        suffix: &str,
-        signal: CancellationToken,
-    ) -> (StatusCode, Value) {
+    async fn reply(&self, suffix: &str, signal: CancellationToken) -> Response<RouteBody> {
         let url = Url::parse(&format!("http://localhost{PATH}?chatId={CHAT}{suffix}")).unwrap();
         let request = Request::get(url.as_str())
             .body(RequestBody::buffered(Default::default(), signal))
             .unwrap();
-        let reply = invoke_raw_route(
+        invoke_raw_route(
             &self.routes[PATH][&Method::GET],
             request,
             url,
             HttpRouteContext::new(None, ([127, 0, 0, 1], 0).into()),
         )
         .await
-        .unwrap();
+        .unwrap()
+    }
+
+    async fn get_with_signal(
+        &self,
+        suffix: &str,
+        signal: CancellationToken,
+    ) -> (StatusCode, Value) {
+        let reply = self.reply(suffix, signal).await;
         let body = match reply.body() {
             RouteBody::Buffered(Some(bytes)) => garcon_js::json::from_slice(bytes).unwrap(),
             RouteBody::Buffered(None) => Value::Null,
@@ -329,6 +333,46 @@ async fn rejects_replaced_view(before: Option<u64>) {
     assert_eq!(status, 409);
     assert_eq!(body["errorCode"], "STALE_TRANSCRIPT_VIEW");
     assert!(body.get("messages").is_none());
+}
+
+async fn stale_view_reply(
+    read: impl AsyncFn(RawMessagesQuery, &CancellationToken) -> PageResult + 'static,
+) -> (StatusCode, HeaderMap, String) {
+    let fixture = Fixture::new(false, read).await;
+    let reply = fixture
+        .reply("&transcriptViewId=requested-view", CancellationToken::new())
+        .await;
+    let RouteBody::Buffered(Some(bytes)) = reply.body() else {
+        panic!("expected JSON");
+    };
+    (
+        reply.status(),
+        reply.headers().clone(),
+        String::from_utf8(bytes.to_vec()).unwrap(),
+    )
+}
+
+#[tokio::test]
+async fn stale_view_refusals_keep_their_reply_bytes_status_and_headers() {
+    let replaced = stale_view_reply(async |_, _| Ok(page())).await;
+    let reported = stale_view_reply(async |query, _| {
+        Err(LedgerError::StaleView {
+            chat_id: CHAT.into(),
+            requested_view_id: query.expected_view_id.unwrap(),
+            current_view_id: VIEW.into(),
+        }
+        .into())
+    })
+    .await;
+    for (status, headers, body) in [replaced, reported] {
+        assert_eq!(status, StatusCode::CONFLICT, "{body}");
+        assert_eq!(headers.len(), 1, "{headers:?}");
+        assert_eq!(headers[CONTENT_TYPE], "application/json;charset=utf-8");
+        assert_eq!(
+            body,
+            r#"{"success":false,"error":"Transcript view changed while paging","errorCode":"STALE_TRANSCRIPT_VIEW","retryable":false}"#
+        );
+    }
 }
 
 #[tokio::test]

@@ -23,8 +23,9 @@ use url::Url;
 use crate::{
     compose_routes::RouteMap,
     http_route_types::{HttpRouteContext, Route, RouteMetadata, RouteResult, ServerPrincipal},
-    json_route::{deserialize_request, json_response, read_json_body, unknown_error_response},
+    json_route::{deserialize_request, json_response, read_json_body},
     listener::HttpRequest,
+    route_error::RouteError,
 };
 
 pub fn create_executor_management_routes(
@@ -240,7 +241,7 @@ fn executor_id(url: &Url) -> &str {
 fn no_store(result: RouteResult) -> RouteResult {
     let mut reply = match result {
         Ok(reply) => reply,
-        Err(error) => unknown_error_response(error.as_ref())?,
+        Err(error) => RouteError::reported(error).into_response()?,
     };
     reply
         .headers_mut()

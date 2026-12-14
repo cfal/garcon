@@ -2,8 +2,8 @@ use std::{collections::BTreeMap, path::PathBuf, rc::Rc, time::Duration};
 
 use garcon_agent_antigravity::{
     AntigravityAgentIntegration,
-    antigravity_acp_event_converter::AntigravityAcpEventConverter,
-    antigravity_acp_policy::create_antigravity_acp_policy,
+    acp_event_converter::AntigravityAcpEventConverter,
+    acp_policy::create_antigravity_acp_policy,
     config::AntigravityConfig,
     run_single_query::{AntigravitySingleQueryOptions, run_antigravity_single_query},
 };

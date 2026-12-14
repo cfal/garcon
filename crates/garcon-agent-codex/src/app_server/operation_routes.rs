@@ -275,7 +275,7 @@ mod tests {
         assert_eq!(warnings[0].1["chatId"].as_str(), Some("other"));
         assert_eq!(warnings[0].1["runId"].as_str(), Some("old-run"));
         assert_eq!(warnings[1].1["eventType"].as_str(), Some("run-ended"));
-        assert!(warnings[1].1["runId"].is_null());
+        assert_eq!(warnings[1].1.get("runId"), Some(&serde_json::Value::Null));
     }
 
     #[test]
@@ -337,10 +337,10 @@ mod tests {
                 message,
                 "Dropped a Codex provider event with no owning operation"
             );
-            assert_eq!(fields.as_object().unwrap().len(), 3);
-            assert_eq!(fields["chatId"].as_str(), Some("target"));
-            assert_eq!(&fields["runId"], &json!(run));
-            assert_eq!(fields["eventType"].as_str(), Some(event));
+            assert_eq!(
+                fields,
+                &json!({ "chatId": "target", "runId": run, "eventType": event })
+            );
         }
     }
 

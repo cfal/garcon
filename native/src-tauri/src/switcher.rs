@@ -6,13 +6,13 @@ use crate::{
 use serde::Serialize;
 use std::collections::BTreeMap;
 
-pub const CHOOSER_REQUEST: &str = "garcon-host://switch-server/";
-pub const RELOAD_REQUEST: &str = "garcon-host://reload-server/";
-pub const READY_REQUEST: &str = "garcon-host://page-ready/";
+pub(crate) const CHOOSER_REQUEST: &str = "garcon-host://switch-server/";
+pub(crate) const RELOAD_REQUEST: &str = "garcon-host://reload-server/";
+pub(crate) const READY_REQUEST: &str = "garcon-host://page-ready/";
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
-pub struct ServerChoices {
+pub(crate) struct ServerChoices {
     pub generation: u64,
     pub recents: Vec<SavedServer>,
     pub last_url: Option<String>,
@@ -22,34 +22,34 @@ pub struct ServerChoices {
 }
 
 #[derive(Clone)]
-pub struct ServerWindow {
+pub(crate) struct ServerWindow {
     pub deployment: Deployment,
     pub name: Option<String>,
     pub titlebar_hidden: bool,
 }
 
 impl ServerWindow {
-    pub fn display_name(&self) -> &str {
+    pub(crate) fn display_name(&self) -> &str {
         self.name
             .as_deref()
             .unwrap_or_else(|| self.deployment.url().host_str().unwrap_or("Garcon"))
     }
 
-    pub fn title(&self) -> String {
+    pub(crate) fn title(&self) -> String {
         format!("{} \u{2014} Garcon", self.display_name())
     }
 }
 
-pub fn window_label(id: u64) -> String {
+pub(crate) fn window_label(id: u64) -> String {
     format!("server-{id}")
 }
 
 #[cfg(target_os = "linux")]
-pub fn window_id(label: &str) -> Option<u64> {
+pub(crate) fn window_id(label: &str) -> Option<u64> {
     label.strip_prefix("server-")?.parse().ok()
 }
 
-pub struct Switcher {
+pub(crate) struct Switcher {
     pub selection: Result<ServerSelection, String>,
     pub generation: u64,
     next_window_id: u64,
@@ -62,7 +62,7 @@ pub struct Switcher {
 }
 
 impl Switcher {
-    pub fn new(selection: Result<ServerSelection, String>) -> Self {
+    pub(crate) fn new(selection: Result<ServerSelection, String>) -> Self {
         Self {
             selection,
             generation: 0,
@@ -76,7 +76,7 @@ impl Switcher {
         }
     }
 
-    pub fn choices(&self) -> Result<ServerChoices, String> {
+    pub(crate) fn choices(&self) -> Result<ServerChoices, String> {
         let selection = self.selection.as_ref().map_err(Clone::clone)?;
         let current = self.chooser_source.and_then(|id| self.windows.get(&id));
         Ok(ServerChoices {
@@ -89,14 +89,14 @@ impl Switcher {
         })
     }
 
-    pub fn check_generation(&self, generation: u64) -> Result<(), String> {
+    pub(crate) fn check_generation(&self, generation: u64) -> Result<(), String> {
         if generation != self.generation || self.attempt.is_some() {
             return Err("The server selection changed. Reopen the chooser and try again.".into());
         }
         Ok(())
     }
 
-    pub fn begin(
+    pub(crate) fn begin(
         &mut self,
         generation: u64,
         deployment: Deployment,
@@ -120,7 +120,11 @@ impl Switcher {
         ))
     }
 
-    pub fn begin_reload(&mut self, source: u64, target: ConnectionTarget) -> Result<u64, String> {
+    pub(crate) fn begin_reload(
+        &mut self,
+        source: u64,
+        target: ConnectionTarget,
+    ) -> Result<u64, String> {
         if self.attempt.is_some() || self.chooser_open {
             return Err("Another server action is open.".into());
         }
@@ -145,18 +149,18 @@ impl Switcher {
         id
     }
 
-    pub fn attempt(&self, id: u64) -> Result<&ConnectionAttempt, String> {
+    pub(crate) fn attempt(&self, id: u64) -> Result<&ConnectionAttempt, String> {
         self.attempt
             .as_ref()
             .filter(|attempt| attempt.id == id)
             .ok_or_else(|| "The connection attempt changed.".into())
     }
 
-    pub fn attempt_mut(&mut self, id: u64) -> Option<&mut ConnectionAttempt> {
+    pub(crate) fn attempt_mut(&mut self, id: u64) -> Option<&mut ConnectionAttempt> {
         self.attempt.as_mut().filter(|attempt| attempt.id == id)
     }
 
-    pub fn cancel_attempt(&mut self, id: u64) -> Result<(), String> {
+    pub(crate) fn cancel_attempt(&mut self, id: u64) -> Result<(), String> {
         self.attempt(id)?;
         self.attempt = None;
         self.windows.remove(&id);
@@ -165,7 +169,7 @@ impl Switcher {
         Ok(())
     }
 
-    pub fn retry_attempt(&mut self, id: u64) -> Result<u64, String> {
+    pub(crate) fn retry_attempt(&mut self, id: u64) -> Result<u64, String> {
         let attempt = self.attempt(id)?;
         if !attempt.can_retry() {
             return Err("The native window is still opening.".into());
@@ -176,7 +180,7 @@ impl Switcher {
         Ok(self.start_attempt(target, source))
     }
 
-    pub fn complete_attempt(&mut self, id: u64) -> Result<Option<u64>, String> {
+    pub(crate) fn complete_attempt(&mut self, id: u64) -> Result<Option<u64>, String> {
         let source = self.attempt(id)?.source;
         self.attempt = None;
         self.chooser_open = false;
@@ -184,13 +188,13 @@ impl Switcher {
         Ok(source)
     }
 
-    pub fn allows_navigation(&self, id: u64, destination: &url::Url) -> bool {
+    pub(crate) fn allows_navigation(&self, id: u64, destination: &url::Url) -> bool {
         self.windows
             .get(&id)
             .is_some_and(|window| window.deployment.allows(destination))
     }
 
-    pub fn request_chooser(&mut self, source: Option<u64>) -> bool {
+    pub(crate) fn request_chooser(&mut self, source: Option<u64>) -> bool {
         if self.attempt.is_some()
             || self.chooser_open
             || source.is_some_and(|id| !self.windows.contains_key(&id))
@@ -203,7 +207,7 @@ impl Switcher {
         true
     }
 
-    pub fn cancel_chooser(&mut self, generation: u64) -> Result<u64, String> {
+    pub(crate) fn cancel_chooser(&mut self, generation: u64) -> Result<u64, String> {
         self.check_generation(generation)?;
         self.selection.as_ref().map_err(Clone::clone)?;
         let target = self.cancel_target().ok_or("No server page is open.")?;
@@ -212,7 +216,7 @@ impl Switcher {
         Ok(target)
     }
 
-    pub fn cancel_target(&self) -> Option<u64> {
+    pub(crate) fn cancel_target(&self) -> Option<u64> {
         [self.chooser_source, self.focused_window]
             .into_iter()
             .flatten()
@@ -226,7 +230,7 @@ impl Switcher {
             })
     }
 
-    pub fn retire(&mut self, id: u64) -> bool {
+    pub(crate) fn retire(&mut self, id: u64) -> bool {
         if self.windows.remove(&id).is_none() {
             return false;
         }

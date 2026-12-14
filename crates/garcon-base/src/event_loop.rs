@@ -14,8 +14,8 @@ use tokio::{
     time::{Sleep, sleep},
 };
 
-const STEP_BUDGET_MS: f64 = 10.0;
-const SLOW_STEP_MS: f64 = 50.0;
+const STEP_BUDGET: Duration = Duration::from_millis(10);
+const SLOW_STEP: Duration = Duration::from_millis(50);
 const TIMER_TURN: Duration = Duration::from_millis(1);
 
 pub type SlowStepReporter = dyn Fn(&str, f64);
@@ -91,7 +91,7 @@ impl EventLoopSteps {
             operation: operation.into(),
             now_ms: Box::new(now_ms),
             step_start,
-            step_end: step_start + STEP_BUDGET_MS,
+            step_end: step_start + STEP_BUDGET.as_secs_f64() * 1000.0,
             holding: holding_probe(),
         }
     }
@@ -105,7 +105,7 @@ impl EventLoopSteps {
             return;
         }
         let step_ms = (self.now_ms)() - self.step_start;
-        if step_ms >= SLOW_STEP_MS && !self.holding.is_elapsed() {
+        if step_ms >= SLOW_STEP.as_secs_f64() * 1000.0 && !self.holding.is_elapsed() {
             let reporter = SLOW_STEP_REPORTER.with(|current| current.borrow().clone());
             if let Some(reporter) = reporter {
                 reporter(&self.operation, step_ms);
@@ -115,7 +115,7 @@ impl EventLoopSteps {
         }
         yield_to_event_loop().await;
         self.step_start = (self.now_ms)();
-        self.step_end = self.step_start + STEP_BUDGET_MS;
+        self.step_end = self.step_start + STEP_BUDGET.as_secs_f64() * 1000.0;
         self.holding = holding_probe();
     }
 
@@ -449,12 +449,31 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
+    async fn step_budget_restarts_at_the_fractional_yield_time() {
+        let now = Rc::new(Cell::new(0.25));
+        let mut steps = steps("synthetic-pass", &now);
+        now.set(10.125);
+        assert!(!steps.due());
+        now.set(10.25);
+        assert!(steps.due());
+        now.set(11.5);
+        steps.next().await;
+        now.set(21.375);
+        assert!(!steps.due());
+        now.set(21.5);
+        assert!(steps.due());
+    }
+
+    #[tokio::test(start_paused = true)]
     async fn reports_a_step_that_held_the_event_loop_past_the_slow_step_limit_with_its_operation() {
         let (history, reporter) = record_steps();
         let stop = report_slow_steps(reporter);
         let now = Rc::new(Cell::new(0.0));
         let mut steps = steps("synthetic-slow-pass", &now);
-        now.set(50.0);
+        now.set(49.875);
+        steps.next().await;
+        assert!(history.borrow().is_empty());
+        now.set(99.875);
         steps.next().await;
         assert_eq!(*history.borrow(), [("synthetic-slow-pass".into(), 50.0)]);
         stop();

@@ -183,6 +183,16 @@ async fn post_route(
     payload: Value,
     signal: CancellationToken,
 ) -> (StatusCode, Value) {
+    let (status, _, body) = post_raw(route, path, payload, signal).await;
+    (status, garcon_js::json::from_slice(&body).unwrap())
+}
+
+async fn post_raw(
+    route: &Route,
+    path: &str,
+    payload: Value,
+    signal: CancellationToken,
+) -> (StatusCode, http::HeaderMap, Vec<u8>) {
     let url = Url::parse(&format!("http://localhost{path}")).unwrap();
     let request = Request::post(url.as_str())
         .header(http::header::CONTENT_TYPE, "application/json")
@@ -202,10 +212,7 @@ async fn post_route(
     let RouteBody::Buffered(Some(body)) = response.body() else {
         panic!("expected a JSON response");
     };
-    (
-        response.status(),
-        garcon_js::json::from_slice(body).unwrap(),
-    )
+    (response.status(), response.headers().clone(), body.to_vec())
 }
 
 #[tokio::test]

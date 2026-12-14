@@ -175,6 +175,34 @@ fn an_extended_envelope_renders_the_bytes_of_the_typed_body_it_replaces() {
 }
 
 #[test]
+fn an_envelope_with_details_renders_the_bytes_of_the_json_error_it_replaces() {
+    const REPLY: &str = r#"{"success":false,"error":"Synthetic refusal","errorCode":"SYNTHETIC_REFUSAL","retryable":false,"details":"synthetic cause"}"#;
+    let direct = json_error(
+        "Synthetic refusal",
+        StatusCode::BAD_REQUEST,
+        Some("SYNTHETIC_REFUSAL"),
+        Some(false),
+        Some("synthetic cause".into()),
+    );
+    let response = RouteError::envelope_with_details(
+        StatusCode::BAD_REQUEST,
+        "SYNTHETIC_REFUSAL",
+        "Synthetic refusal",
+        false,
+        "synthetic cause",
+    )
+    .into_response()
+    .unwrap();
+    assert_eq!(response.status(), direct.status());
+    assert_eq!(response.headers(), direct.headers());
+    assert_eq!(std::str::from_utf8(direct.body()).unwrap(), REPLY);
+    assert_eq!(
+        std::str::from_utf8(response.body().as_deref().unwrap()).unwrap(),
+        REPLY
+    );
+}
+
+#[test]
 fn reported_errors_answer_through_the_unknown_error_policy() {
     let domain = DomainError::new(ErrorCode::VALIDATION_FAILED, "Invalid branch", 400, false);
     let response = RouteError::reported(Box::new(domain))
@@ -204,6 +232,37 @@ fn reported_errors_answer_through_the_unknown_error_policy() {
             "retryable": true,
         })
     );
+}
+
+#[test]
+fn a_shared_report_answers_as_the_unknown_error_policy_does_for_the_error_it_shares() {
+    let shared: [Box<dyn Error>; 4] = [
+        Box::new(AgentCallError::with_code(
+            AgentDeliveryOutcome::NotDispatched,
+            "Synthetic busy executor",
+            AgentIntegrationErrorCode::EXECUTOR_BUSY,
+        )),
+        Box::new(AgentCallError::with_code(
+            AgentDeliveryOutcome::Unknown,
+            "Synthetic lost reply",
+            AgentIntegrationErrorCode::OUTCOME_UNKNOWN,
+        )),
+        Box::new(DomainError::new(
+            ErrorCode::EXECUTOR_UNAVAILABLE,
+            "Synthetic executor offline",
+            503,
+            false,
+        )),
+        Box::new(LoggedRouteFailure),
+    ];
+    for error in shared {
+        let error = Rc::new(error);
+        let direct = unknown_error_response(error.as_ref().as_ref()).unwrap();
+        let response = RouteError::reported_shared(error).into_response().unwrap();
+        assert_eq!(response.status(), direct.status());
+        assert_eq!(response.headers(), direct.headers());
+        assert_eq!(response.body(), direct.body());
+    }
 }
 
 #[test]

@@ -11,7 +11,6 @@ use super::*;
 use crate::store::LOGGER;
 
 #[cfg(test)]
-#[path = "checkout_delete_tests.rs"]
 mod delete_tests;
 #[cfg(test)]
 mod followup_tests;

@@ -343,6 +343,22 @@ fn executor_manager_matches_recorded_bun_traces() {
     );
 }
 
+#[cfg(unix)]
+#[tokio::test]
+async fn manager_fixture_keeps_executor_secrets_private() {
+    use std::os::unix::fs::PermissionsExt;
+
+    LocalSet::new()
+        .run_until(async {
+            let (root, _manager, _remote) = fixture().await;
+            let metadata = tokio::fs::metadata(root.path().join("executors.json"))
+                .await
+                .unwrap();
+            assert_eq!(metadata.permissions().mode() & 0o777, 0o600);
+        })
+        .await;
+}
+
 #[tokio::test]
 async fn manager_readiness_waits_for_replacement_metadata_publication() {
     LocalSet::new()

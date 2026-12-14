@@ -35,7 +35,7 @@ use serde_json::{Value, json};
 use tokio::sync::oneshot;
 
 use crate::{
-    claude_cli::ClaudeCli,
+    cli::ClaudeCli,
     config::ClaudeConfig,
     endpoint_runtime::{build_claude_endpoint_runtime, build_claude_host_environment},
     model_context::resolve_claude_model,

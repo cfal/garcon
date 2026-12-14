@@ -1,6 +1,14 @@
-use garcon_base::errors::abort_error;
+use std::cell::RefCell;
+
+use garcon_base::{domain_error::DomainError, errors::abort_error};
 use garcon_chats::store::{ChatRegistryPatch, NewChatRegistryEntry};
-use garcon_contract::{chat_id::ChatId, preambles::ChatPreambleSelection};
+use garcon_contract::{
+    chat_id::ChatId, error_codes::ErrorCode, preambles::ChatPreambleSelection,
+    project_resolution::ProjectUnavailableReason,
+};
+use garcon_interface::errors::{
+    AgentCallError, AgentDeliveryOutcome, executor_disconnect::ExecutorSessionLostError,
+};
 use http::Request;
 use tokio::task::LocalSet;
 use url::Url;
@@ -9,7 +17,7 @@ use super::*;
 use crate::{
     http_route::invoke_raw_route,
     http_route_types::{HttpRouteContext, RouteBody},
-    listener::RequestBody,
+    listener::{RequestBody, panic_child},
 };
 
 const PATH: &str = "/api/v1/commands";
@@ -161,6 +169,231 @@ async fn discovers_commands_for_the_selected_agent_on_the_fenced_chat_executor()
                 garcon_js::json::from_slice::<serde_json::Value>(body).unwrap(),
                 serde_json::json!({"commands": []})
             );
+            registry.drain().await;
+        })
+        .await;
+}
+
+const UNEXPECTED: &str = "synthetic command discovery failure";
+
+type Failure = fn() -> Box<dyn std::error::Error>;
+
+struct CommandFailure {
+    inspect: Option<Failure>,
+    discover: Option<Failure>,
+    status: StatusCode,
+    reply: &'static str,
+    executors: &'static [&'static str],
+}
+
+fn command_failures() -> [CommandFailure; 4] {
+    [
+        CommandFailure {
+            inspect: Some(|| {
+                ExecutorSessionLostError::new(
+                    AgentDeliveryOutcome::Unknown,
+                    "synthetic session lost during inspection",
+                )
+                .into()
+            }),
+            discover: None,
+            status: StatusCode::SERVICE_UNAVAILABLE,
+            reply: r#"{"success":false,"error":"synthetic session lost during inspection","errorCode":"OUTCOME_UNKNOWN","retryable":false}"#,
+            executors: &[REMOTE],
+        },
+        CommandFailure {
+            inspect: Some(|| {
+                AgentCallError::new(
+                    AgentDeliveryOutcome::NotDispatched,
+                    "synthetic executor offline",
+                )
+                .into()
+            }),
+            discover: None,
+            status: StatusCode::SERVICE_UNAVAILABLE,
+            reply: r#"{"success":false,"error":"synthetic executor offline","errorCode":"UNAVAILABLE","retryable":false}"#,
+            executors: &[REMOTE],
+        },
+        CommandFailure {
+            inspect: None,
+            discover: Some(|| {
+                DomainError::new(
+                    ErrorCode::VALIDATION_FAILED,
+                    "synthetic discovery refusal",
+                    422,
+                    false,
+                )
+                .into()
+            }),
+            status: StatusCode::UNPROCESSABLE_ENTITY,
+            reply: r#"{"success":false,"error":"synthetic discovery refusal","errorCode":"VALIDATION_FAILED","retryable":false}"#,
+            executors: &[REMOTE, REMOTE],
+        },
+        CommandFailure {
+            inspect: None,
+            discover: Some(|| std::io::Error::other(UNEXPECTED).into()),
+            status: StatusCode::INTERNAL_SERVER_ERROR,
+            reply: r#"{"success":false,"error":"Internal server error","errorCode":"INTERNAL_ERROR","retryable":true}"#,
+            executors: &[REMOTE, REMOTE],
+        },
+    ]
+}
+
+struct CommandReply {
+    status: StatusCode,
+    headers: http::HeaderMap,
+    body: String,
+    executors: Vec<String>,
+}
+
+async fn command_failure(registry: &Rc<ChatRegistry>, case: &CommandFailure) -> CommandReply {
+    let executors = Rc::new(RefCell::new(Vec::new()));
+    let (inspected, discovered) = (executors.clone(), executors.clone());
+    let (inspect_failure, discover_failure) = (case.inspect, case.discover);
+    let routes = commands_routes(
+        registry.clone(),
+        async move |_, executor, _| {
+            inspected.borrow_mut().push(executor.to_owned());
+            match inspect_failure {
+                Some(failure) => Err(failure()),
+                None => Ok(ProjectResolution::Available {
+                    effective_project_key: PROJECT.into(),
+                }),
+            }
+        },
+        async move |_, _, executor| {
+            discovered.borrow_mut().push(executor.to_owned());
+            match discover_failure {
+                Some(failure) => Err(failure()),
+                None => Ok(Vec::new()),
+            }
+        },
+    );
+    command_reply(&routes, &executors).await
+}
+
+async fn command_reply(routes: &RouteMap<Route>, executors: &RefCell<Vec<String>>) -> CommandReply {
+    let response = request(routes, &format!("chatId={CHAT}"), CancellationToken::new()).await;
+    let RouteBody::Buffered(Some(body)) = response.body() else {
+        panic!("expected JSON");
+    };
+    CommandReply {
+        status: response.status(),
+        headers: response.headers().clone(),
+        body: String::from_utf8(body.to_vec()).unwrap(),
+        executors: executors.take(),
+    }
+}
+
+#[tokio::test]
+async fn command_failures_keep_their_reply_bytes_status_headers_and_executor() {
+    LocalSet::new()
+        .run_until(async {
+            let workspace = tempfile::tempdir().unwrap();
+            let registry = registry(workspace.path(), Some(REMOTE)).await;
+            for case in command_failures() {
+                let reply = command_failure(&registry, &case).await;
+                let body = &reply.body;
+                assert_eq!(reply.status, case.status, "{body}");
+                assert_eq!(reply.headers.len(), 1, "{:?}", reply.headers);
+                assert_eq!(
+                    reply.headers[http::header::CONTENT_TYPE],
+                    "application/json;charset=utf-8"
+                );
+                assert_eq!(*body, case.reply);
+                assert_eq!(reply.executors, case.executors);
+            }
+            registry.drain().await;
+        })
+        .await;
+}
+
+#[test]
+fn command_failures_report_only_the_unexpected_one() {
+    if let Some(stderr) = panic_child::stderr_of(
+        "routes::commands::tests::command_failures_report_only_the_unexpected_one",
+    ) {
+        let unexpected = format!("[http:error] Unhandled route error: {UNEXPECTED}");
+        assert_eq!(stderr.matches(&unexpected).count(), 1, "{stderr}");
+        assert_eq!(
+            stderr.matches("Unhandled route error").count(),
+            1,
+            "{stderr}"
+        );
+        return;
+    }
+    panic_child::run_local(async {
+        let workspace = tempfile::tempdir().unwrap();
+        let registry = registry(workspace.path(), Some(REMOTE)).await;
+        for case in command_failures() {
+            command_failure(&registry, &case).await;
+        }
+        registry.drain().await;
+    });
+}
+
+struct UnavailableProjectCase {
+    reason: ProjectUnavailableReason,
+    status: StatusCode,
+    reply: &'static str,
+}
+
+fn unavailable_projects() -> [UnavailableProjectCase; 4] {
+    [
+        UnavailableProjectCase {
+            reason: ProjectUnavailableReason::NotFound,
+            status: StatusCode::NOT_FOUND,
+            reply: r#"{"success":false,"error":"Project path not found: /workspace/project","errorCode":"VALIDATION_FAILED","retryable":false}"#,
+        },
+        UnavailableProjectCase {
+            reason: ProjectUnavailableReason::OutsideBase,
+            status: StatusCode::FORBIDDEN,
+            reply: r#"{"success":false,"error":"Path is outside the allowed base directory","errorCode":"outside_project_base","retryable":false}"#,
+        },
+        UnavailableProjectCase {
+            reason: ProjectUnavailableReason::NotADirectory,
+            status: StatusCode::BAD_REQUEST,
+            reply: r#"{"success":false,"error":"Project path is not a directory: /workspace/project","errorCode":"PROJECT_PATH_NOT_DIRECTORY","retryable":false}"#,
+        },
+        UnavailableProjectCase {
+            reason: ProjectUnavailableReason::PermissionDenied,
+            status: StatusCode::FORBIDDEN,
+            reply: r#"{"success":false,"error":"Project folder cannot be accessed: /workspace/project","errorCode":"VALIDATION_FAILED","retryable":false}"#,
+        },
+    ]
+}
+
+#[tokio::test]
+async fn unavailable_projects_keep_their_reply_bytes_status_headers_and_executor() {
+    LocalSet::new()
+        .run_until(async {
+            let workspace = tempfile::tempdir().unwrap();
+            let registry = registry(workspace.path(), Some(REMOTE)).await;
+            for case in unavailable_projects() {
+                let executors = Rc::new(RefCell::new(Vec::new()));
+                let inspected = executors.clone();
+                let reason = case.reason;
+                let routes = commands_routes(
+                    registry.clone(),
+                    async move |_, executor, _| {
+                        inspected.borrow_mut().push(executor.to_owned());
+                        Ok(ProjectResolution::Unavailable { reason })
+                    },
+                    async |_, _, _| {
+                        panic!("command discovery must not run for an unavailable project")
+                    },
+                );
+                let reply = command_reply(&routes, &executors).await;
+                let body = &reply.body;
+                assert_eq!(reply.status, case.status, "{body}");
+                assert_eq!(reply.headers.len(), 1, "{:?}", reply.headers);
+                assert_eq!(
+                    reply.headers[http::header::CONTENT_TYPE],
+                    "application/json;charset=utf-8"
+                );
+                assert_eq!(*body, case.reply);
+                assert_eq!(reply.executors, [REMOTE]);
+            }
             registry.drain().await;
         })
         .await;

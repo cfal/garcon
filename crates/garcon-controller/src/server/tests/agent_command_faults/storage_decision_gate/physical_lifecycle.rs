@@ -2,6 +2,8 @@ pub(super) mod collector;
 mod idle_delete;
 
 use garcon_base::{
+    errors::ErrorInput,
+    http_error::json_error_from_unknown,
     panic_containment::test_fault,
     workspace_lease::{AcquireWorkspaceLeaseError, WorkspaceLeaseOptions, acquire_workspace_lease},
 };
@@ -453,9 +455,8 @@ async fn pin_close_failure_keeps_generic_and_row_error_responses_distinct() {
                 "SQLITE_BUSY"
             );
             let response =
-                garcon_http::json_route::unknown_error_response(erased.as_ref()).unwrap();
-            let body: Value =
-                garcon_js::json::from_slice(response.body().as_ref().unwrap()).unwrap();
+                json_error_from_unknown(ErrorInput::Error(erased.as_ref()), None, None, None);
+            let body: Value = garcon_js::json::from_slice(response.body()).unwrap();
             assert_eq!(response.status().as_u16(), 500);
             assert_eq!(body["errorCode"], "INTERNAL_ERROR");
             assert_eq!(body["error"], "Internal server error");

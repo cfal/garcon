@@ -1,21 +1,49 @@
 use std::rc::Rc;
 
 use garcon_base::domain_error::DomainError;
-use garcon_contract::executors::{LOCAL_EXECUTOR_ID, parse_executor_id};
+use garcon_contract::{
+    agent_cli_update::AgentCliUpdateRequest,
+    error_codes::ErrorCode,
+    executors::{LOCAL_EXECUTOR_ID, is_executor_id_text, parse_executor_id},
+};
 use garcon_execution::cli_update_service::AgentCliUpdateService;
-use garcon_js::trim;
+use garcon_js::json::drop_value;
 use http::{Method, Response, StatusCode};
+use serde_json::Value;
 
 use crate::{
     compose_routes::RouteMap,
     http_route_types::{Route, RouteResult},
-    json_route::{json_response, read_json_body, unknown_error_response},
+    json_route::{deserialize_request, json_response, read_json_body},
+    route_error::RouteError,
 };
 
 use super::{
     executor_target::{query_value, requested_executor},
     usage::no_store,
 };
+
+fn start_request(body: Value) -> Result<AgentCliUpdateRequest, DomainError> {
+    let result =
+        deserialize_request::<AgentCliUpdateRequest>(&body, ErrorCode::VALIDATION_FAILED.as_str())
+            .map_err(|_| {
+                if parse_executor_id(&body["executorId"]).is_none() {
+                    DomainError::new_validation("Invalid executor ID")
+                } else {
+                    DomainError::new_validation("agentId is required")
+                }
+            });
+    drop_value(body);
+    let request = result?;
+    if request
+        .executor_id
+        .as_deref()
+        .is_some_and(|id| !is_executor_id_text(id))
+    {
+        return Err(DomainError::new_validation("Invalid executor ID"));
+    }
+    Ok(request)
+}
 
 pub fn create_cli_update_routes(updates: Rc<AgentCliUpdateService>) -> RouteMap<Route> {
     let get = Route::new(Default::default(), {
@@ -60,16 +88,11 @@ pub fn create_cli_update_routes(updates: Rc<AgentCliUpdateService>) -> RouteMap<
             let body = read_json_body(request).await?;
             uncached(
                 async {
-                    let executor = parse_executor_id(&body["executorId"])
-                        .ok_or_else(|| DomainError::new_validation("Invalid executor ID"))?;
-                    let agent = body["agentId"]
-                        .as_str()
-                        .map(trim)
-                        .filter(|value| !value.is_empty())
-                        .ok_or_else(|| DomainError::new_validation("agentId is required"))?;
+                    let update = start_request(body)?;
+                    let executor = update.executor_id.as_deref().unwrap_or(LOCAL_EXECUTOR_ID);
                     Ok(json_response(
                         StatusCode::OK,
-                        &updates.start(&executor, agent).await?,
+                        &updates.start(executor, update.agent_id.as_str()).await?,
                     )?)
                 }
                 .await,
@@ -89,7 +112,7 @@ pub fn create_cli_update_routes(updates: Rc<AgentCliUpdateService>) -> RouteMap<
 fn uncached(result: RouteResult) -> RouteResult {
     let mut response = match result {
         Ok(response) => response,
-        Err(error) => unknown_error_response(error.as_ref())?,
+        Err(error) => RouteError::reported(error).into_response()?,
     };
     no_store(&mut response);
     Ok(response)

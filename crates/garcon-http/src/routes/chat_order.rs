@@ -7,12 +7,12 @@ use garcon_chats::{
 };
 use garcon_contract::{
     chat_order_contracts::{
-        ChatOrderPlacement, ReorderChatErrorResponse, SortChatOrderResponse,
-        parse_reorder_chat_request, parse_set_chat_archived_request, parse_set_chat_pinned_request,
-        parse_sort_chat_order_request,
+        ChatOrderPlacement, ReorderChatErrorResponse, SetChatArchivedRequest, SetChatPinnedRequest,
+        SortChatOrderResponse, parse_reorder_chat_request, parse_sort_chat_order_request,
     },
     chat_order_sort::ChatOrderSortKey,
     error_codes::ErrorCode,
+    strict_json,
 };
 use garcon_execution::execution_errors::server_shutting_down_error;
 use garcon_stores::settings::{ChatOrderStateMutationResult, FailedChatReorder, SettingsStore};
@@ -26,7 +26,8 @@ use crate::{
     compose_routes::RouteMap,
     http_route::route_error,
     http_route_types::{Route, RouteResult, own_detached_route},
-    json_route::{json_response, read_json_body, unknown_error_response},
+    json_route::{json_response, read_json_body},
+    route_error::RouteError,
 };
 
 use super::executor_target::query_value;
@@ -152,7 +153,7 @@ impl ChatOrderRoutes {
         let registry = self.registry.clone();
         let result = match group {
             OrderGroup::Pinned => {
-                let Some(input) = parse_set_chat_pinned_request(body) else {
+                let Ok(input) = strict_json::decode::<SetChatPinnedRequest>(body) else {
                     return Ok(validation("Invalid desired pinned state"));
                 };
                 self.settings
@@ -162,7 +163,7 @@ impl ChatOrderRoutes {
                     .await?
             }
             OrderGroup::Archived => {
-                let Some(input) = parse_set_chat_archived_request(body) else {
+                let Ok(input) = strict_json::decode::<SetChatArchivedRequest>(body) else {
                     return Ok(validation("Invalid desired archived state"));
                 };
                 self.settings
@@ -294,7 +295,7 @@ where
                 .workspace_write(async move {
                     match handler(routes, body, url).await {
                         Ok(reply) => Ok(reply),
-                        Err(error) => unknown_error_response(error.as_ref()),
+                        Err(error) => RouteError::reported(error).into_response(),
                     }
                 })
                 .await

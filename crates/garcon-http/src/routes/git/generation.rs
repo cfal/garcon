@@ -5,7 +5,6 @@ use std::{error::Error, rc::Rc};
 
 use garcon_base::{
     domain_error::DomainError,
-    http_error::json_error,
     log::{Logger, create_logger},
 };
 use garcon_chats::generation_limits::{
@@ -443,7 +442,17 @@ fn generation_failure(error: &(dyn Error + 'static)) -> (StatusCode, &'static st
 }
 
 fn commit_error(message: &'static str, status: StatusCode, code: &'static str) -> RouteResult {
-    Ok(json_error(message, status, Some(code), None, None).map(Some))
+    RouteError::envelope_defaulting_retryable(status, code, message).into_response()
+}
+
+fn name_refusal(status: StatusCode, message: &'static str) -> RouteResult {
+    RouteError::envelope(
+        status,
+        ErrorCode::VALIDATION_FAILED.as_str(),
+        message,
+        false,
+    )
+    .into_response()
 }
 
 async fn generate_name(
@@ -455,28 +464,20 @@ async fn generate_name(
     signal: &CancellationToken,
 ) -> RouteResult {
     if !is_generate_git_name_request(body) {
-        return Ok(json_error(
-            "Invalid Git name suggestion request.",
+        return name_refusal(
             StatusCode::BAD_REQUEST,
-            None,
-            None,
-            None,
-        )
-        .map(Some));
+            "Invalid Git name suggestion request.",
+        );
     }
     let ui = settings.ui_settings();
     let Some(query) =
         resolve_on_demand_title_model_query(discovery, &ui.as_value()["chatTitle"], Some(signal))
             .await?
     else {
-        return Ok(json_error(
-            "No title generation model is configured or ready.",
+        return name_refusal(
             StatusCode::CONFLICT,
-            None,
-            None,
-            None,
-        )
-        .map(Some));
+            "No title generation model is configured or ready.",
+        );
     };
     let selection = query.selection;
     if unrestricted(&selection.agent_id, &selection.executor_id) {
@@ -504,14 +505,10 @@ async fn generate_name(
     .await?;
     let Some(name) = suggested_name(&answer, body["previousName"].as_str().unwrap_or_default())
     else {
-        return Ok(json_error(
-            "The model did not return a usable new name.",
+        return name_refusal(
             StatusCode::UNPROCESSABLE_ENTITY,
-            None,
-            None,
-            None,
-        )
-        .map(Some));
+            "The model did not return a usable new name.",
+        );
     };
     Ok(json_response(
         StatusCode::OK,

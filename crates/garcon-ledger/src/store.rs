@@ -73,8 +73,8 @@ pub use legacy_upgrade::LegacyLedgerUpgrade;
 pub(crate) use legacy_upgrade::legacy_ledger_unavailable_for_chat;
 pub(crate) use migration_custody::MigrationCustodyEffect;
 pub use residency::{
-    LedgerAdmissionError, LedgerKey, LedgerKeyError, LedgerPin, PinAcquireError, PinInstalledError,
-    ProbeFailure, ProspectiveLedger,
+    CurrentViewError, LedgerAdmissionError, LedgerKey, LedgerKeyError, LedgerPin, PinAcquireError,
+    PinInstalledError, ProbeFailure, ProspectReservationError, ProspectiveLedger,
 };
 
 #[inline]
@@ -184,8 +184,11 @@ impl TranscriptLedgerStore {
         self.read(chat_id, |entry| Ok(entry.current.clone()))
     }
 
-    pub fn existing_current_view(&self, chat_id: &str) -> LedgerResult<Option<TranscriptView>> {
-        validate_chat_directory_name(chat_id)?;
+    pub fn existing_current_view(
+        &self,
+        chat_id: &str,
+    ) -> Result<Option<TranscriptView>, CurrentViewError> {
+        validate_chat_directory_name(chat_id).map_err(CurrentViewError::InvalidDirectoryName)?;
         let state = self.state.borrow();
         let cache = &state.connections;
         self.require_open()?;
@@ -193,12 +196,12 @@ impl TranscriptLedgerStore {
         let slot = cache.residency.live_chat(chat_id)?;
         if let Some(failure) = state
             .fences
-            .read_failure(chat_id)
-            .or_else(|| cache.open_failure(chat_id))
+            .read_fence(chat_id)
+            .or_else(|| cache.open_fence(chat_id))
         {
-            return Err(failure);
+            return Err(CurrentViewError::fenced(chat_id, failure));
         }
-        slot.existing_view()
+        slot.existing_view().map_err(CurrentViewError::Admission)
     }
 
     pub fn append(
@@ -614,9 +617,9 @@ impl TranscriptLedgerStore {
         result
     }
 
-    pub(crate) fn require_open(&self) -> LedgerResult<()> {
+    pub(crate) fn require_open(&self) -> Result<(), StoreClosed> {
         if self.shutdown.get() {
-            return Err("Transcript ledger store is closed".into());
+            return Err(StoreClosed);
         }
         Ok(())
     }
@@ -624,6 +627,21 @@ impl TranscriptLedgerStore {
     pub(crate) fn seal(&self) {
         self.shutdown.set(true);
         self.trash_removals.close();
+    }
+}
+
+#[derive(Debug)]
+pub(crate) struct StoreClosed;
+
+impl std::fmt::Display for StoreClosed {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str("Transcript ledger store is closed")
+    }
+}
+
+impl From<StoreClosed> for Box<dyn std::error::Error> {
+    fn from(closed: StoreClosed) -> Self {
+        closed.to_string().into()
     }
 }
 

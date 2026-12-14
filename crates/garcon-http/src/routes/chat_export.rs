@@ -19,7 +19,7 @@ use url::Url;
 
 use crate::{
     compose_routes::RouteMap, http_route::response, http_route_types::Route,
-    json_route::unknown_error_response,
+    route_error::RouteError,
 };
 
 pub const CHAT_EXPORT_PATH: &str = "/api/v1/chats/export";
@@ -55,7 +55,7 @@ fn export_route(
                     );
                     reply
                 }
-                Err(error) => unknown_error_response(error.as_ref())?,
+                Err(error) => RouteError::reported(error).into_response()?,
             };
             reply
                 .headers_mut()
@@ -117,16 +117,17 @@ mod tests {
     use crate::{
         http_route::invoke_raw_route,
         http_route_types::{HttpRouteContext, RouteBody},
-        listener::RequestBody,
+        listener::{RequestBody, panic_child},
     };
 
     const CHAT: &str = "1787505989127000";
+    const UNEXPECTED: &str = "synthetic export failure";
 
-    async fn get(
+    async fn get_raw(
         route: &Route,
         query: &str,
         signal: CancellationToken,
-    ) -> (StatusCode, http::HeaderMap, Value) {
+    ) -> (StatusCode, http::HeaderMap, Vec<u8>) {
         let url = Url::parse(&format!("http://localhost{CHAT_EXPORT_PATH}?{query}")).unwrap();
         let request = Request::builder()
             .uri(url.as_str())
@@ -143,10 +144,19 @@ mod tests {
         let RouteBody::Buffered(Some(bytes)) = reply.body() else {
             panic!("expected JSON");
         };
+        (reply.status(), reply.headers().clone(), bytes.to_vec())
+    }
+
+    async fn get(
+        route: &Route,
+        query: &str,
+        signal: CancellationToken,
+    ) -> (StatusCode, http::HeaderMap, Value) {
+        let (status, headers, bytes) = get_raw(route, query, signal).await;
         (
-            reply.status(),
-            reply.headers().clone(),
-            garcon_js::json::from_slice(bytes).unwrap(),
+            status,
+            headers,
+            garcon_js::json::from_slice(&bytes).unwrap(),
         )
     }
 
@@ -271,6 +281,64 @@ mod tests {
                 json!({"success":false,"errorCode":code.as_str(),"error":message,"retryable":retryable})
             );
         }
+    }
+
+    #[tokio::test]
+    async fn export_failures_keep_their_reply_bytes_status_and_headers() {
+        let cases = [
+            (
+                String::new(),
+                None,
+                StatusCode::BAD_REQUEST,
+                r#"{"success":false,"error":"chatId query parameter is required exactly once","errorCode":"VALIDATION_FAILED","retryable":false}"#,
+            ),
+            (
+                format!("chatId={CHAT}"),
+                Some(ErrorCode::SESSION_NOT_FOUND),
+                StatusCode::NOT_FOUND,
+                r#"{"success":false,"error":"Session not found","errorCode":"SESSION_NOT_FOUND","retryable":false}"#,
+            ),
+            (
+                format!("chatId={CHAT}"),
+                None,
+                StatusCode::INTERNAL_SERVER_ERROR,
+                r#"{"success":false,"error":"Internal server error","errorCode":"INTERNAL_ERROR","retryable":true}"#,
+            ),
+        ];
+        for (query, domain, status, body) in cases {
+            let route = export_route(async move |_, _| match domain {
+                Some(code) => Err(DomainError::new(code, "Session not found", 404, false).into()),
+                None => Err(UNEXPECTED.into()),
+            });
+            let (actual, headers, bytes) = get_raw(&route, &query, CancellationToken::new()).await;
+            assert_eq!(actual, status, "{query}");
+            assert_eq!(headers.len(), 2, "{headers:?}");
+            assert_eq!(headers[CONTENT_TYPE], "application/json;charset=utf-8");
+            assert_eq!(headers[CACHE_CONTROL], "no-store");
+            assert_eq!(String::from_utf8(bytes).unwrap(), body);
+        }
+    }
+
+    #[test]
+    fn export_reports_an_unexpected_failure_once() {
+        if let Some(stderr) = panic_child::stderr_of(
+            "routes::chat_export::tests::export_reports_an_unexpected_failure_once",
+        ) {
+            let expected = format!("[http:error] Unhandled route error: {UNEXPECTED}");
+            assert_eq!(stderr.matches(&expected).count(), 1, "{stderr}");
+            assert_eq!(
+                stderr.matches("Unhandled route error").count(),
+                1,
+                "{stderr}"
+            );
+            return;
+        }
+        panic_child::run_local(async {
+            let route = export_route(async |_, _| Err(UNEXPECTED.into()));
+            let (status, _, _) =
+                get_raw(&route, &format!("chatId={CHAT}"), CancellationToken::new()).await;
+            assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
+        });
     }
 
     fn query(query: &str) -> Result<TranscriptExportRequest, DomainError> {

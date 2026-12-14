@@ -19,7 +19,7 @@ use crate::{
 };
 
 use super::{
-    ConnectionCache, StoreState, TranscriptLedgerStore, retirement::ManagedShutdown,
+    ConnectionCache, StoreClosed, StoreState, TranscriptLedgerStore, retirement::ManagedShutdown,
     validate_chat_directory_name,
 };
 
@@ -164,10 +164,68 @@ impl From<PinAcquireError> for Box<dyn Error> {
     }
 }
 
+#[derive(Debug)]
+pub enum CurrentViewError {
+    InvalidDirectoryName(LedgerCodecError),
+    StoreClosed,
+    Admission(LedgerAdmissionError),
+    Fenced {
+        chat_id: String,
+        cause: Box<dyn Error>,
+    },
+}
+
+impl CurrentViewError {
+    pub(super) fn fenced(chat_id: &str, failure: &SharedLedgerFailure) -> Self {
+        Self::Fenced {
+            chat_id: chat_id.into(),
+            cause: failure.boxed_cause(),
+        }
+    }
+}
+
+impl fmt::Display for CurrentViewError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::InvalidDirectoryName(error) => fmt::Display::fmt(error, formatter),
+            Self::StoreClosed => fmt::Display::fmt(&StoreClosed, formatter),
+            Self::Admission(error) => fmt::Display::fmt(error, formatter),
+            Self::Fenced { chat_id, .. } => {
+                write!(formatter, "Transcript ledger is fenced for chat {chat_id}")
+            }
+        }
+    }
+}
+
+impl From<StoreClosed> for CurrentViewError {
+    fn from(_: StoreClosed) -> Self {
+        Self::StoreClosed
+    }
+}
+
+impl From<LedgerAdmissionError> for CurrentViewError {
+    fn from(error: LedgerAdmissionError) -> Self {
+        Self::Admission(error)
+    }
+}
+
+impl From<CurrentViewError> for Box<dyn Error> {
+    fn from(error: CurrentViewError) -> Self {
+        match error {
+            CurrentViewError::InvalidDirectoryName(error) => error.into(),
+            CurrentViewError::StoreClosed => StoreClosed.into(),
+            CurrentViewError::Admission(error) => error.into(),
+            CurrentViewError::Fenced { chat_id, cause } => {
+                crate::errors::LedgerError::Fenced { chat_id, cause }.into()
+            }
+        }
+    }
+}
+
 pub(super) mod checkout;
 pub(in crate::store) use checkout::{CheckoutReason, DrainMode};
 mod prospect;
-pub use prospect::ProspectiveLedger;
+pub use prospect::{ProspectReservationError, ProspectiveLedger};
 #[cfg(test)]
 mod tests;
 
@@ -403,9 +461,9 @@ impl Slot {
         }
     }
 
-    pub(super) fn existing_view(&self) -> LedgerResult<Option<TranscriptView>> {
+    pub(super) fn existing_view(&self) -> Result<Option<TranscriptView>, Admission> {
         match &self.mirror {
-            ViewMirror::Unprobed => Err(Admission::Unprobed.into()),
+            ViewMirror::Unprobed => Err(Admission::Unprobed),
             ViewMirror::Missing => Ok(None),
             ViewMirror::Present(view) => Ok(view.clone()),
         }
@@ -761,7 +819,7 @@ impl TranscriptLedgerStore {
         &self,
         key: &LedgerKey,
         pin: &LedgerPin,
-    ) -> LedgerResult<Option<TranscriptView>> {
+    ) -> Result<Option<TranscriptView>, CurrentViewError> {
         self.require_open()?;
         let state = self.state.borrow();
         let cache = &state.connections;
@@ -776,12 +834,12 @@ impl TranscriptLedgerStore {
         }
         if let Some(failure) = state
             .fences
-            .read_failure(&key.chat_id)
-            .or_else(|| cache.open_failure(&key.chat_id))
+            .read_fence(&key.chat_id)
+            .or_else(|| cache.open_fence(&key.chat_id))
         {
-            return Err(failure);
+            return Err(CurrentViewError::fenced(&key.chat_id, failure));
         }
-        slot.existing_view()
+        slot.existing_view().map_err(CurrentViewError::Admission)
     }
 }
 

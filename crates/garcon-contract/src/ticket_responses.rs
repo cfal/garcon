@@ -1,4 +1,3 @@
-use garcon_js::utf16;
 use serde_json::Value;
 
 use crate::{ticket_records::*, ticket_validation::*, tickets::*};
@@ -32,18 +31,6 @@ fn cursor(value: &Value, key: &str) -> Result<Option<u64>, TicketValidationError
     } else {
         ticket_integer(&value[key], "continuation", None, None).map(|v| Some(v as u64))
     }
-}
-
-pub fn parse_ticket_bootstrap(value: &Value) -> Result<TicketBootstrap, TicketValidationError> {
-    ticket_record(value, &["storeId", "collectionRevision", "viewerKey"])?;
-    let viewer_key = ticket_string(&value["viewerKey"], "viewerKey")?;
-    if viewer_key.is_empty() || utf16::len(viewer_key) > 2048 {
-        return ticket_invalid("Invalid viewer identity.");
-    }
-    Ok(TicketBootstrap {
-        version: version(value)?,
-        viewer_key: viewer_key.into(),
-    })
 }
 
 pub fn parse_ticket_summary(value: &Value) -> Result<TicketSummary, TicketValidationError> {
@@ -276,14 +263,5 @@ pub fn parse_ticket_detail(value: &Value) -> Result<TicketDetail, TicketValidati
 pub fn parse_ticket_project_default(
     value: &Value,
 ) -> Result<TicketProjectDefault, TicketValidationError> {
-    ticket_record(value, &["project", "kind"])?;
-    let kind = match value["kind"].as_str() {
-        Some("repository") => TicketProjectKind::Repository,
-        Some("folder") => TicketProjectKind::Folder,
-        _ => return ticket_invalid("Invalid project provenance."),
-    };
-    Ok(TicketProjectDefault {
-        project: ticket_project(&value["project"])?.into(),
-        kind,
-    })
+    crate::strict_json::decode(value).map_err(|error| TicketValidationError::new(error.to_string()))
 }

@@ -1,8 +1,8 @@
 use garcon_agent_antigravity::{
-    antigravity_acp_policy::{antigravity_mode_for_permission_mode, antigravity_prompt},
-    antigravity_auth::validate_antigravity_login_code,
-    antigravity_models::{AntigravityCliResult, antigravity_cli_failure, parse_antigravity_models},
+    acp_policy::{antigravity_mode_for_permission_mode, antigravity_prompt},
+    auth::validate_antigravity_login_code,
     config::resolve_auth_method,
+    models::{AntigravityCliResult, antigravity_cli_failure, parse_antigravity_models},
 };
 use garcon_cases::{CaseError, replay, text, unknown};
 use garcon_contract::chat_modes::PermissionMode;
@@ -152,7 +152,7 @@ mod environment {
     use std::{env, os::unix::fs::symlink, process::Command, rc::Rc};
 
     use garcon_agent_antigravity::{
-        antigravity_auth::antigravity_login_environment,
+        auth::antigravity_login_environment,
         config::{AntigravityConfig, child_environment},
     };
     use garcon_interface::{host::AgentEnvironmentReader, resources::ExecutorResult};

@@ -39,7 +39,7 @@ impl Fixture {
     async fn request(&self) -> (StatusCode, Value) {
         let response = agent_models(self, self.agent, self.executor)
             .await
-            .or_else(|error| unknown_error_response(error.as_ref()))
+            .or_else(|error| RouteError::reported(error).into_response())
             .unwrap();
         (
             response.status(),

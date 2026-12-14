@@ -21,12 +21,12 @@ use garcon_interface::{
 use tokio_util::sync::CancellationToken;
 
 use crate::{
-    antigravity_auth::{
+    auth::{
         AntigravityProbes, antigravity_login_command, antigravity_login_environment,
         get_antigravity_auth_status, validate_antigravity_login_code,
     },
-    antigravity_models::create_antigravity_catalog,
     config::{AntigravityConfig, classify_launch_error},
+    models::create_antigravity_catalog,
 };
 
 pub struct AntigravityAccount {

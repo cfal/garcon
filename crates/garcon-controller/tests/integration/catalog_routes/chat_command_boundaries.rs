@@ -174,3 +174,86 @@ async fn post_queue_entries_steer_identifies_control_free_errors_by_server_insta
     })
     .await;
 }
+
+fn header_names(header: &str) -> Vec<String> {
+    let mut names: Vec<String> = header
+        .lines()
+        .skip(1)
+        .map(|line| line.split_once(':').unwrap().0.to_ascii_lowercase())
+        .collect();
+    names.sort();
+    names
+}
+
+fn content_type(header: &str) -> Option<&str> {
+    header.lines().skip(1).find_map(|line| {
+        let (name, value) = line.split_once(':')?;
+        name.eq_ignore_ascii_case("content-type")
+            .then_some(value.trim())
+    })
+}
+
+#[tokio::test]
+async fn chat_command_refusals_keep_their_wire_bytes_status_and_headers() {
+    live(async |address, _| {
+        let queue_path = format!("/api/v1/chats/queue?chatId={CHAT}");
+        let (status, reference, _) =
+            exchange_http(address, "GET", &queue_path, Value::Null, "").await;
+        assert_eq!(status, 200, "{reference}");
+        let refusal = |message: &str, code: &str| {
+            format!(
+                r#"{{"success":false,"error":"{message}","errorCode":"{code}","retryable":false}}"#
+            )
+        };
+        let settings = "/api/v1/chats/execution-settings";
+        for (method, path, payload, status, body) in [
+            (
+                "GET",
+                "/api/v1/chats/queue".to_owned(),
+                Value::Null,
+                400,
+                refusal("chatId query parameter is required", "VALIDATION_FAILED"),
+            ),
+            (
+                "GET",
+                format!("/api/v1/chats/queue?chatId={UNKNOWN_CHAT}"),
+                Value::Null,
+                404,
+                refusal("Session not found", "SESSION_NOT_FOUND"),
+            ),
+            (
+                "DELETE",
+                "/api/v1/chats".to_owned(),
+                json!({}),
+                400,
+                refusal("chatId is required", "VALIDATION_FAILED"),
+            ),
+            (
+                "PATCH",
+                settings.to_owned(),
+                json!({"chatId": UNKNOWN_CHAT}),
+                404,
+                refusal("Session not found", "SESSION_NOT_FOUND"),
+            ),
+            (
+                "PATCH",
+                settings.to_owned(),
+                json!({"chatId": CHAT, "agentSettingsPatch": 5}),
+                400,
+                refusal("agentSettingsPatch must be an object", "VALIDATION_FAILED"),
+            ),
+        ] {
+            let (actual, header, reply) = exchange_http(address, method, &path, payload, "").await;
+            assert_eq!(actual, status, "{method} {path}: {reply}");
+            assert_eq!(
+                content_type(&header),
+                Some("application/json;charset=utf-8"),
+                "{header}"
+            );
+            assert_eq!(header_names(&header), header_names(&reference), "{header}");
+            assert_eq!(reply, body);
+        }
+        queue(address).await;
+    })
+    .await;
+}

@@ -3,7 +3,10 @@ use std::rc::Rc;
 
 use garcon_cases::{markers::expand_repeats, unknown};
 use garcon_contract::{executors::parse_executor_id, git::GIT_METHODS};
-use http::{Method, Request, StatusCode};
+use garcon_interface::errors::{
+    AgentDeliveryOutcome, executor_disconnect::ExecutorSessionLostError,
+};
+use http::{HeaderMap, Method, Request, StatusCode, header::CONTENT_TYPE};
 use serde_json::{Map, json};
 use tokio::task::LocalSet;
 use tokio_util::sync::CancellationToken;
@@ -12,7 +15,7 @@ use super::super::create_git_routes_with;
 use super::*;
 use crate::{
     http_route::invoke_raw_route,
-    http_route_types::{HttpRouteContext, RouteBody},
+    http_route_types::{HttpRouteContext, RouteBody, RouteResult},
     json_route::json_response,
     listener::RequestBody,
 };
@@ -67,6 +70,8 @@ fn base(method: GitMethod) -> Value {
     use GitMethod::*;
     let mut body = json!({ "project": "/repo", "executorId": "local" });
     let fields = match method {
+        RemoveWorktree => json!({"worktreePath":"../wt", "force":true}),
+        CommitIndex => json!({"message":"Synthetic commit"}),
         Commit => json!({ "message": "Synthetic commit", "files": ["a.txt"] }),
         Checkout => json!({ "ref": "main", "refKind": "local-branch" }),
         CreateBranch => json!({ "branch": "feature", "baseRef": "main" }),
@@ -184,7 +189,7 @@ fn generated(method: GitMethod) -> Vec<Value> {
 #[test]
 fn every_typed_method_reads_its_fully_populated_body() {
     let methods = typed_methods();
-    assert_eq!(methods.len(), 18);
+    assert_eq!(methods.len(), 20);
     for method in methods {
         let (executor, call) = typed(method, &base(method)).unwrap();
         assert_eq!(executor, "local");
@@ -471,6 +476,8 @@ fn recorded_expected_http_refusal(
         || match method {
             GitMethod::Checkout => !nonempty("ref") && !nonempty("branch"),
             GitMethod::CreateBranch => !nonempty("branch"),
+            GitMethod::RemoveWorktree => !nonempty("worktreePath"),
+            GitMethod::CommitIndex => !nonempty("message"),
             GitMethod::Commit => {
                 !nonempty("message")
                     || body["files"].as_array().is_none_or(|files| {
@@ -538,12 +545,15 @@ fn typed_git_bodies_match_the_recorded_worker_corpus_under_http_normalization() 
             }
         }
         let mut normalized = worker.clone();
-        if method == GitMethod::CreateStash
-            && let Some(fields) = normalized.as_object_mut()
-        {
-            fields
-                .entry("includeUntracked")
-                .or_insert(Value::Bool(false));
+        if let Some(fields) = normalized.as_object_mut() {
+            let flag = match method {
+                GitMethod::CreateStash => Some("includeUntracked"),
+                GitMethod::RemoveWorktree => Some("force"),
+                _ => None,
+            };
+            if let Some(key) = flag {
+                fields.entry(key).or_insert(Value::Bool(false));
+            }
         }
         let empty_base_ref = method == GitMethod::CreateBranch && worker["baseRef"] == "";
         if empty_base_ref {
@@ -565,10 +575,10 @@ fn typed_git_bodies_match_the_recorded_worker_corpus_under_http_normalization() 
     }
     assert_eq!(
         (worker_accepted, worker_refused, normalized_acceptance),
-        (97, 462, 1)
+        (109, 518, 1)
     );
     println!(
-        "559 Git corpus rows: {worker_accepted} worker accepts, {worker_refused} worker refusals; {normalized_acceptance} edge normalization acceptance, {edge_validation} HTTP validation refusals"
+        "627 Git corpus rows: {worker_accepted} worker accepts, {worker_refused} worker refusals; {normalized_acceptance} edge normalization acceptance, {edge_validation} HTTP validation refusals"
     );
 }
 
@@ -656,6 +666,77 @@ async fn send(
     let reply = garcon_js::json::from_slice(reply).unwrap();
     let calls = calls.borrow().clone();
     (response.status(), reply, calls)
+}
+
+#[tokio::test]
+async fn remove_worktree_dispatches_an_explicit_force_flag_only_for_valid_requests() {
+    let path = "worktrees/remove";
+    let base = json!({"project":"/repo", "worktreePath":"../wt", "executorId":REMOTE});
+    for (force, expected) in [(None, false), (Some(false), false), (Some(true), true)] {
+        let mut body = base.clone();
+        if let Some(force) = force {
+            body["force"] = json!(force);
+        }
+        let (status, _, calls) = send(path, "", body).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(
+            calls,
+            vec![(
+                REMOTE.to_owned(),
+                GitRequests::RemoveWorktree(RemoveWorktreeOptions {
+                    project_path: "/repo".to_owned(),
+                    worktree_path: "../wt".to_owned(),
+                    force: Some(expected),
+                })
+            )]
+        );
+    }
+    for force in [Value::Null, json!("true"), json!(1)] {
+        let mut body = base.clone();
+        body["force"] = force;
+        let (status, reply, calls) = send(path, "", body).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        assert_eq!(reply["errorCode"], "GIT_INVALID_INPUT");
+        assert_eq!(reply["error"], "Invalid force");
+        assert!(calls.is_empty());
+    }
+    let (status, reply, calls) = send(path, "", json!({"project":"/repo"})).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(reply["errorCode"], "VALIDATION_FAILED");
+    assert_eq!(
+        reply["error"],
+        "Missing required parameters: project and worktreePath."
+    );
+    assert!(calls.is_empty());
+}
+
+#[tokio::test]
+async fn commit_index_preserves_message_and_rejects_unknown_keys_before_size() {
+    let message = "  Synthetic subject\n\nBody\n";
+    let body = json!({"project":"/repo", "message":message, "executorId":REMOTE});
+    let (status, _, calls) = send("commit-index", "", body).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        calls,
+        vec![(
+            REMOTE.to_owned(),
+            GitRequests::CommitIndex(CommitIndexOptions {
+                project_path: "/repo".to_owned(),
+                message: message.to_owned(),
+            })
+        )]
+    );
+
+    let mut oversized = json!({"project":"/repo", "message":"x".repeat(GIT_MAX_REQUEST_BYTES)});
+    assert_eq!(
+        refused(GitMethod::CommitIndex, &oversized),
+        (413, json!("GIT_REQUEST_TOO_LARGE"))
+    );
+    oversized["unknown"] = json!(true);
+    assert_eq!(
+        refused(GitMethod::CommitIndex, &oversized),
+        (400, json!("GIT_INVALID_INPUT"))
+    );
 }
 
 #[tokio::test]
@@ -780,6 +861,118 @@ async fn git_body_routes_dispatch_typed_requests_and_refuse_through_the_family_e
                 assert_eq!(actual.as_u16(), status, "{path}: {reply}");
                 assert_eq!(reply["errorCode"], code, "{path}");
                 assert!(calls.is_empty(), "{path}");
+            }
+        })
+        .await;
+}
+
+const LOST_GIT_CALL: &str = "synthetic session lost during the Git call";
+
+fn lost_git_call() -> RouteResult {
+    Err(ExecutorSessionLostError::new(AgentDeliveryOutcome::Unknown, LOST_GIT_CALL).into())
+}
+
+struct GitRefusal {
+    method: Method,
+    path: &'static str,
+    query: String,
+    body: Value,
+    targets: &'static [&'static str],
+    status: StatusCode,
+    reply: &'static str,
+}
+
+async fn refusal_reply(case: &GitRefusal) -> (StatusCode, HeaderMap, String, Vec<String>) {
+    let targets = Rc::new(RefCell::new(Vec::new()));
+    let routes = create_git_routes_with({
+        let targets = targets.clone();
+        async move |executor: &str, _: &CancellationToken, _| {
+            targets.borrow_mut().push(executor.to_owned());
+            lost_git_call()
+        }
+    });
+    let url = url::Url::parse(&format!(
+        "http://localhost/api/v1/git/{}{}",
+        case.path, case.query
+    ))
+    .unwrap();
+    let response = invoke_raw_route(
+        &routes[url.path()][&case.method],
+        Request::builder()
+            .method(case.method.clone())
+            .uri(url.as_str())
+            .header(CONTENT_TYPE, "application/json")
+            .body(RequestBody::buffered(
+                serde_json::to_vec(&case.body).unwrap().into(),
+                CancellationToken::new(),
+            ))
+            .unwrap(),
+        url,
+        HttpRouteContext::new(None, ([127, 0, 0, 1], 0).into()),
+    )
+    .await
+    .unwrap();
+    let RouteBody::Buffered(Some(reply)) = response.body() else {
+        panic!("expected a JSON response");
+    };
+    let reply = String::from_utf8(reply.to_vec()).unwrap();
+    (
+        response.status(),
+        response.headers().clone(),
+        reply,
+        targets.take(),
+    )
+}
+
+#[tokio::test]
+async fn git_input_refusals_keep_their_reply_bytes_status_headers_and_executor() {
+    LocalSet::new()
+        .run_until(async {
+            let cases = [
+                GitRefusal {
+                    method: Method::GET,
+                    path: "status",
+                    query: format!("?executorId={REMOTE}"),
+                    body: Value::Null,
+                    targets: &[],
+                    status: StatusCode::BAD_REQUEST,
+                    reply: r#"{"success":false,"error":"Missing required parameter: project.","errorCode":"VALIDATION_FAILED","retryable":false}"#,
+                },
+                GitRefusal {
+                    method: Method::GET,
+                    path: "graph",
+                    query: format!("?executorId={REMOTE}&project=/repo&limit=0"),
+                    body: Value::Null,
+                    targets: &[],
+                    status: StatusCode::BAD_REQUEST,
+                    reply: r#"{"success":false,"error":"Invalid limit. Expected an integer between 1 and 500.","errorCode":"VALIDATION_FAILED","retryable":false}"#,
+                },
+                GitRefusal {
+                    method: Method::POST,
+                    path: "commit-index",
+                    query: String::new(),
+                    body: json!({"project": "/repo", "executorId": REMOTE}),
+                    targets: &[],
+                    status: StatusCode::BAD_REQUEST,
+                    reply: r#"{"success":false,"error":"Missing required parameters: project and message.","errorCode":"VALIDATION_FAILED","retryable":false}"#,
+                },
+                GitRefusal {
+                    method: Method::POST,
+                    path: "commit-index",
+                    query: String::new(),
+                    body: json!({"project": "/repo", "executorId": REMOTE, "message": "synthetic commit"}),
+                    targets: &[REMOTE],
+                    status: StatusCode::SERVICE_UNAVAILABLE,
+                    reply: r#"{"success":false,"error":"synthetic session lost during the Git call","errorCode":"OUTCOME_UNKNOWN","retryable":false}"#,
+                },
+            ];
+            for case in &cases {
+                let (status, headers, reply, targets) = refusal_reply(case).await;
+                assert_eq!(targets, case.targets, "{}: {reply}", case.path);
+                assert_eq!(status, case.status, "{}: {reply}", case.path);
+                assert_eq!(headers.len(), 1, "{headers:?}");
+                assert_eq!(headers[CONTENT_TYPE], "application/json;charset=utf-8");
+                assert_eq!(reply, case.reply);
             }
         })
         .await;
