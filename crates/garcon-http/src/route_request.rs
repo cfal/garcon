@@ -131,18 +131,7 @@ impl RouteRequest {
                 *read.headers_mut() = headers;
                 body_result(parse_json_body(read).await)?
             }
-            RouteSource::Forwarded(call) => {
-                microtask_hop().await;
-                let body = std::mem::take(&mut call.body).into_value();
-                if nests_deeper_than(&body, MAX_JSON_DEPTH) {
-                    drop_value(body);
-                    return Err(MalformedJsonError::Syntax.into());
-                }
-                match body {
-                    Value::Null => Value::Object(Default::default()),
-                    body => body,
-                }
-            }
+            RouteSource::Forwarded(call) => call.read_json_body().await?,
         };
         if let Some(writes) = &self.writes {
             writes.check()?;
@@ -158,6 +147,33 @@ impl RouteRequest {
         let request = deserialize_request(&body, code);
         drop_value(body);
         Ok(request?)
+    }
+
+    pub(crate) fn raw_body(&mut self) -> RawBody<'_> {
+        match &mut self.source {
+            RouteSource::Http { request, .. } => RawBody::Http(request),
+            RouteSource::Forwarded(call) => RawBody::Forwarded(call),
+        }
+    }
+}
+
+pub(crate) enum RawBody<'a> {
+    Http(&'a mut HttpRequest),
+    Forwarded(&'a mut ForwardedCall),
+}
+
+impl ForwardedCall {
+    pub(crate) async fn read_json_body(&mut self) -> ExecutorResult<Value> {
+        microtask_hop().await;
+        let body = std::mem::take(&mut self.body).into_value();
+        if nests_deeper_than(&body, MAX_JSON_DEPTH) {
+            drop_value(body);
+            return Err(MalformedJsonError::Syntax.into());
+        }
+        Ok(match body {
+            Value::Null => Value::Object(Default::default()),
+            body => body,
+        })
     }
 }
 
