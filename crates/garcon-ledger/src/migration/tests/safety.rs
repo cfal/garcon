@@ -192,7 +192,12 @@ async fn assert_damaged_facts_fenced(root: &Path, files: &ChatFiles, damage: &st
     assert_eq!(legacy_rows(&files.legacy()), legacy);
     assert_eq!(v4_rows(&files.v4()), rows);
     let key = store.capture_chat_key("dual").unwrap();
-    let error = store.ensure_open_pinned(&key).await.err().expect(damage);
+    let error: Box<dyn std::error::Error> = store
+        .ensure_open_pinned(&key)
+        .await
+        .err()
+        .expect(damage)
+        .into();
     assert!(
         matches!(error.downcast_ref(), Some(LedgerError::Fenced { .. })),
         "{error}"
