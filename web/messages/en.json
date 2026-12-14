@@ -4046,6 +4046,7 @@
 	"browser_preview_connecting": "Connecting to preview...",
 	"browser_preview_reconnecting": "Reconnecting to preview...",
 	"browser_preview_unavailable": "Preview unavailable. Check that your proxy forwards WebSocket upgrades for /ws/browser-preview.",
+	"browser_preview_paused": "Preview paused while the image decoder is stuck. It will resume automatically when possible. If it stays paused, reload Garcon.",
 	"browser_preview_stale": "Showing the last image. It may be out of date.",
 	"browser_waiting_for_page": "Waiting for the page...",
 	"browser_executor_reconnecting": "{executor} is unavailable. The tab stays open there and resumes when it reconnects.",

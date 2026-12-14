@@ -74,7 +74,7 @@
 		'mt-3 inline-flex items-center gap-1.5 rounded-md border border-border px-3 py-1.5 text-xs text-foreground hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring';
 
 	$effect(() => {
-		if (!visible || !open || visibilityState !== 'visible') return;
+		if (!visible || !open || visibilityState !== 'visible' || viewer.decodePaused) return;
 		return untrack(() => viewer.watch());
 	});
 
@@ -153,7 +153,7 @@
 			controller={viewer}
 			label={m.browser_viewer_label({ title: browserTabLabel(current) })}
 		>
-			{#if !viewer.hasFrame && preview === 'live'}
+			{#if !viewer.hasFrame && !viewer.decodePaused && preview === 'live'}
 				<div
 					class="pointer-events-none absolute inset-0 grid place-items-center text-sm text-muted-foreground"
 					role="status"
@@ -161,12 +161,14 @@
 					{m.browser_waiting_for_page()}
 				</div>
 			{/if}
-			{#if !surface.executorReady || preview !== 'live' || viewer.stale}
+			{#if !surface.executorReady || preview !== 'live' || viewer.stale || viewer.decodePaused}
 				<div
 					class="absolute inset-x-0 top-0 border-b border-status-warning-border bg-status-warning px-3 py-1.5 text-xs text-status-warning-foreground"
 					role="status"
 				>
-					{#if !surface.executorReady}
+					{#if viewer.decodePaused}
+						{m.browser_preview_paused()}
+					{:else if !surface.executorReady}
 						{m.browser_executor_reconnecting({ executor: surface.executorLabel })}
 					{:else if preview === 'unavailable' && browserTabs.streamConnected}
 						{m.browser_preview_unavailable()}

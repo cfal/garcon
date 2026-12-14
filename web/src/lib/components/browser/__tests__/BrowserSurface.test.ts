@@ -92,6 +92,46 @@ describe('BrowserSurface', () => {
 		}
 	});
 
+	it('shows decoder recovery and watches again only when a slot returns', async () => {
+		const attach = vi.spyOn(BrowserTabRegistry.prototype, 'attachViewer');
+		let resolve!: (image: Pick<ImageBitmap, 'close'>) => void;
+		const decode = vi.fn(() => new Promise<Pick<ImageBitmap, 'close'>>((done) => (resolve = done)));
+		vi.stubGlobal('createImageBitmap', decode);
+		try {
+			await mount(browserTab());
+			vi.useFakeTimers();
+			const consume = vi.fn();
+			attach.mock.calls[0][1]({
+				...ref,
+				type: 'browser-frame',
+				watchId: 'watch',
+				seq: 1,
+				jpeg: new Uint8Array([1]),
+				width: 10,
+				height: 10,
+				viewportWidth: 10,
+				viewportHeight: 10,
+				isCurrent: () => true,
+				consume,
+			});
+			await vi.advanceTimersByTimeAsync(10000);
+			expect(screen.getByText(/Preview paused/)).toBeTruthy();
+			expect(decode).toHaveBeenCalledTimes(2);
+			expect(consume).toHaveBeenCalledOnce();
+			expect(attach).toHaveBeenCalledOnce();
+			const close = vi.fn();
+			resolve({ close });
+			await vi.advanceTimersByTimeAsync(0);
+			expect(close).toHaveBeenCalledOnce();
+			expect(screen.queryByText(/Preview paused/)).toBeNull();
+			expect(attach).toHaveBeenCalledTimes(2);
+		} finally {
+			vi.useRealTimers();
+			vi.unstubAllGlobals();
+			attach.mockRestore();
+		}
+	});
+
 	it('releases demand while hidden and returns with a fresh watch', async () => {
 		const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden');
 		try {
