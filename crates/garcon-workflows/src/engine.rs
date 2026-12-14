@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
 use garcon_contract::garcon_workflow_signal::{WORKFLOW_SIGNAL_KEY_MAX_BYTES, is_item_key};
@@ -135,6 +135,7 @@ struct Branch {
     key: String,
     phase: Phase,
     sequence: u32,
+    occurrences: BTreeMap<String, u32>,
     cause: Rc<WorkflowCause>,
     tail: Vec<String>,
     parent_group: Option<usize>,
@@ -142,10 +143,25 @@ struct Branch {
     pending_delivery: Option<usize>,
 }
 
+impl Branch {
+    fn next_key(&mut self) -> OperationKey {
+        self.sequence += 1;
+        OperationKey {
+            branch_path: self.path.clone(),
+            sequence: self.sequence,
+        }
+    }
+
+    fn next_operation(&mut self, action_id: &str) -> (OperationKey, u32) {
+        let key = self.next_key();
+        let occurrence = self.occurrences.entry(action_id.to_owned()).or_default();
+        *occurrence += 1;
+        (key, *occurrence)
+    }
+}
+
 struct EachGroup {
     producer: usize,
-    signal: String,
-    subscribers: Vec<String>,
     key: String,
     wait: Option<u32>,
 }
@@ -153,7 +169,6 @@ struct EachGroup {
 struct Group {
     id: String,
     parent: usize,
-    sequence: u32,
     members: Vec<usize>,
     each: Option<EachGroup>,
     joined: bool,
@@ -193,7 +208,6 @@ pub(crate) struct Engine {
     groups: Vec<Group>,
     ops: Vec<Op>,
     op_index: BTreeMap<OperationKey, usize>,
-    occurrences: BTreeMap<(Vec<String>, String), u32>,
 
     admitted: u32,
     halted: Option<EvaluationStatus>,
@@ -368,7 +382,6 @@ impl Engine {
             groups: Vec::new(),
             ops: Vec::new(),
             op_index: BTreeMap::new(),
-            occurrences: BTreeMap::new(),
 
             admitted: 0,
             halted: None,
@@ -510,6 +523,7 @@ impl Engine {
             key: declarations::key(),
             phase: Phase::Ready,
             sequence: 0,
+            occurrences: BTreeMap::new(),
             cause,
             tail: Vec::new(),
             parent_group,
@@ -523,19 +537,16 @@ impl Engine {
         Some(index)
     }
 
-    fn next_sequence(&mut self, branch: usize) -> u32 {
-        let branch = &mut self.branches[branch];
-        branch.sequence += 1;
-        branch.sequence
-    }
-
-    fn next_occurrence(&mut self, path: &[String], action_id: &str) -> u32 {
-        let counter = self
-            .occurrences
-            .entry((path.to_vec(), action_id.to_owned()))
-            .or_insert(0);
-        *counter += 1;
-        *counter
+    fn open_group(&mut self, parent: usize, key: &OperationKey, each: Option<EachGroup>) -> usize {
+        let index = self.groups.len();
+        self.groups.push(Group {
+            id: self.domain.operation_id(key),
+            parent,
+            members: Vec::new(),
+            each,
+            joined: false,
+        });
+        index
     }
 
     fn handle(&mut self, branch: usize, request: Request) {
@@ -551,13 +562,7 @@ impl Engine {
                     return;
                 };
                 let action_id = declaration.id.clone();
-                let sequence = self.next_sequence(branch);
-                let path = self.branches[branch].path.clone();
-                let occurrence = self.next_occurrence(&path, &action_id);
-                let key = OperationKey {
-                    branch_path: path,
-                    sequence,
-                };
+                let (key, occurrence) = self.branches[branch].next_operation(&action_id);
                 let request = OperationRequest {
                     kind,
                     action_id,
@@ -569,25 +574,12 @@ impl Engine {
                 self.emit(branch, key, Some(action), request, source, None);
             }
             Request::Parallel { members } => {
-                let sequence = self.next_sequence(branch);
-                let path = self.branches[branch].path.clone();
-                let key = OperationKey {
-                    branch_path: path.clone(),
-                    sequence,
-                };
-                let group = self.groups.len();
-                self.groups.push(Group {
-                    id: self.domain.operation_id(&key),
-                    parent: branch,
-                    sequence,
-                    members: Vec::new(),
-                    each: None,
-                    joined: false,
-                });
+                let key = self.branches[branch].next_key();
+                let group = self.open_group(branch, &key, None);
                 let cause = self.branches[branch].cause.clone();
                 for name in members {
-                    let mut child_path = path.clone();
-                    child_path.push(parallel_segment(sequence, &name));
+                    let mut child_path = key.branch_path.clone();
+                    child_path.push(parallel_segment(key.sequence, &name));
                     if self
                         .spawn(child_path, Rc::clone(&cause), Some(group))
                         .is_none()
@@ -603,36 +595,17 @@ impl Engine {
                 consumers,
                 source,
             } => {
-                let action_id = {
-                    let declarations = &self.program;
-                    match declarations.actions.get(producer) {
-                        Some(declaration) => declaration.id.clone(),
-                        None => return,
-                    }
+                let Some(declaration) = self.program.actions.get(producer) else {
+                    return;
                 };
-                let sequence = self.next_sequence(branch);
-                let path = self.branches[branch].path.clone();
-                let occurrence = self.next_occurrence(&path, &action_id);
-                let key = OperationKey {
-                    branch_path: path,
-                    sequence,
+                let action_id = declaration.id.clone();
+                let (key, occurrence) = self.branches[branch].next_operation(&action_id);
+                let each = EachGroup {
+                    producer: self.ops.len(),
+                    key: declarations::key(),
+                    wait: None,
                 };
-                let group = self.groups.len();
-                let subscribers: Vec<String> = consumers.clone();
-                self.groups.push(Group {
-                    id: self.domain.operation_id(&key),
-                    parent: branch,
-                    sequence,
-                    members: Vec::new(),
-                    each: Some(EachGroup {
-                        producer: self.ops.len(),
-                        signal: signal.clone(),
-                        subscribers: consumers,
-                        key: declarations::key(),
-                        wait: None,
-                    }),
-                    joined: false,
-                });
+                let group = self.open_group(branch, &key, Some(each));
                 let request = OperationRequest {
                     kind: WorkflowOperationKind::Agent,
                     action_id,
@@ -641,7 +614,7 @@ impl Engine {
                     fork_source: None,
                     subscription: Some(Subscription {
                         signal_id: signal,
-                        subscribers,
+                        subscribers: consumers,
                     }),
                 };
                 self.emit(branch, key, Some(producer), request, source, Some(group));
@@ -690,9 +663,7 @@ impl Engine {
         data: WorkflowData,
         source: Option<WorkflowSourceRef>,
     ) {
-        let sequence = self.next_sequence(branch);
-        let branch_path = self.branches[branch].path.clone();
-        let occurrence = self.next_occurrence(&branch_path, action_id);
+        let (key, occurrence) = self.branches[branch].next_operation(action_id);
         let request = OperationRequest {
             kind,
             action_id: action_id.into(),
@@ -701,17 +672,7 @@ impl Engine {
             fork_source: None,
             subscription: None,
         };
-        self.emit(
-            branch,
-            OperationKey {
-                branch_path,
-                sequence,
-            },
-            None,
-            request,
-            source,
-            None,
-        );
+        self.emit(branch, key, None, request, source, None);
     }
 
     fn emit(
@@ -842,10 +803,11 @@ impl Engine {
             return;
         }
         current.joined = true;
-        let mut member_refs: Vec<String> = Vec::new();
+        let mut seen = BTreeSet::new();
+        let mut member_refs = Vec::new();
         for &member in &current.members {
             for reference in &self.branches[member].tail {
-                if !member_refs.contains(reference) {
+                if seen.insert(reference) {
                     member_refs.push(reference.clone());
                 }
             }
@@ -1176,10 +1138,11 @@ impl Engine {
                         "{id} has no intake to close."
                     )));
                 };
-                if self.groups[group]
-                    .each
+                if op
+                    .request
+                    .subscription
                     .as_ref()
-                    .is_none_or(|each| &each.signal != signal_id)
+                    .is_none_or(|subscription| &subscription.signal_id != signal_id)
                 {
                     return Err(Rejection::observation(format!(
                         "{id} has no subscription to signal {signal_id:?}."
@@ -1340,14 +1303,15 @@ impl Engine {
         let missing_subscription =
             || Rejection::observation(format!("{id} has no signal subscription."));
         let group = self.ops[index].group.ok_or_else(missing_subscription)?;
-        let subscription = self.groups[group]
-            .each
+        let subscription = self.ops[index]
+            .request
+            .subscription
             .as_ref()
             .ok_or_else(missing_subscription)?;
-        if subscription.signal != signal_id {
+        if subscription.signal_id != signal_id {
             return Err(Rejection::observation(format!(
                 "{id} is subscribed to {:?}, not {signal_id:?}.",
-                subscription.signal
+                subscription.signal_id
             )));
         }
         check_signal_item(
@@ -1404,9 +1368,6 @@ impl Engine {
             return Ok(());
         }
         self.ops[index].items.insert(key.to_owned(), data.clone());
-        let parent = self.groups[group].parent;
-        let sequence = self.groups[group].sequence;
-        let parent_path = self.branches[parent].path.clone();
         let cause = Rc::new(WorkflowCause::Signal {
             operation_id: id,
             occurrence_id: occurrence_id.clone(),
@@ -1416,15 +1377,16 @@ impl Engine {
 
         let mut keys = Vec::new();
         for subscriber in subscribers {
-            let mut path = parent_path.clone();
-            path.push(each_segment(sequence, &subscriber, key));
+            let producer = &self.ops[index].key;
+            let mut path = producer.branch_path.clone();
+            path.push(each_segment(producer.sequence, &subscriber, key));
             let delivery = self.deliveries.len();
             self.deliveries.push(Delivery {
-                producer: self.ops[index].key.clone(),
+                producer: producer.clone(),
                 signal_id: signal_id.to_owned(),
                 item_key: key.to_owned(),
                 occurrence_id: occurrence_id.clone(),
-                subscriber: subscriber.clone(),
+                subscriber,
                 branch_path: path.clone(),
                 settled: false,
             });
