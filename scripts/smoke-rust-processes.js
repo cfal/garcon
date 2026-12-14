@@ -124,12 +124,9 @@ async function readTicketFromPty(origin, terminal, inventory, executorId, projec
 
 let failed = false;
 try {
-  let workerName = `garcon-monty-worker${extension}`;
-  if (staticExecutor) {
-    const libc = linuxLibcs.find(libc => basename(executor) === staticExecutorName(libc));
-    assert.ok(libc, 'Unexpected standalone executor name');
-    workerName = staticWorkerName(libc);
-  }
+  const libc = linuxLibcs.find(libc => basename(executor) === staticExecutorName(libc));
+  if (staticExecutor) assert.ok(libc, 'Unexpected standalone executor name');
+  const workerName = libc ? staticWorkerName(libc) : `garcon-monty-worker${extension}`;
   const workerBinary = join(dirname(executor), workerName);
   await verifyWorkerLicenses(workerBinary, root);
   await smokePackagedWorker(executor, workerBinary, root);
@@ -141,11 +138,10 @@ try {
   const controllerConfig = join(root, 'controller');
   const shellName = 'garcon-smoke-shell';
   const shell = join(root, shellName);
-  const shellBody = 'exec /bin/sh\n';
   let workerEnv = cliIpc ? { ...process.env, GARCON_CONTROLLER_URL: '',
     GARCON_TERMINAL_SHELL: process.platform === 'win32' ? 'powershell.exe' : '/bin/sh' } : undefined;
   if (staticExecutor) {
-    await writeFile(shell, `#!/bin/sh\n${shellBody}`);
+    await writeFile(shell, '#!/bin/sh\nexec /bin/sh\n');
     await chmod(shell, 0o755);
     workerEnv = {
       ...process.env,
@@ -229,7 +225,7 @@ try {
   if (staticExecutor) {
     const git = Bun.which('git');
     assert.ok(git, 'The smoke needs git on PATH');
-    await writeFile(shell, shellBody);
+    await writeFile(shell, 'exit 42\n');
     const { terminal: naked } = await api('terminals', 'POST', {
       executorId: id, expectedTerminalRuntimeId: terminalRuntimeId, requestId: 'smoke-no-shebang',
       requestedInitialWorkingDirectory: executorPath,
@@ -242,8 +238,8 @@ try {
       assert.ok(performance.now() < exitDeadline, `The terminal kept running without a shebang: ${JSON.stringify(exited)}`);
       await Bun.sleep(50);
     }
-    assert.notEqual(exited.exitCode, 0, JSON.stringify(exited));
-    console.log(`Without its shebang the same executable exited at once: ${JSON.stringify({ exitCode: exited.exitCode })}`);
+    assert.equal(exited.exitCode, libc === 'glibc' ? 42 : 1, JSON.stringify(exited));
+    console.log(`Terminal script without a shebang exited with code ${exited.exitCode} on ${libc}.`);
     await api('terminals', 'DELETE', { terminalId: naked.terminalId, requestId: 'smoke-no-shebang-close' });
     assert.deepEqual((await api(terminalList)).terminals, []);
 

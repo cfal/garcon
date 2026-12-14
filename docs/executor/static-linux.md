@@ -14,9 +14,10 @@ The musl executor's own hostname lookup uses `/etc/hosts` and DNS configured thr
 `/etc/resolv.conf`, not glibc NSS plugins. Use names that resolve through those
 sources. If user accounts come from NSS plugins, set `HOME`, `--config-dir`, and
 `--project-base-dir` explicitly. Set `GARCON_TERMINAL_SHELL=/bin/sh` if the host has
-no Bash or other desired shell. Executable scripts launched directly by the worker
-need a shebang: without one, Git, GH and provider CLIs fail to start with an exec
-format error, and a terminal shell starts and exits at once with code 1. For an internal TLS CA, configure the normal trust inputs, such
+no Bash or other desired shell. Give executable scripts a shebang. Without one,
+Git, GH and provider CLI wrappers fail with an exec format error. For a terminal
+shell, musl exits with code 1 while glibc runs the script through `/bin/sh`.
+For an internal TLS CA, configure the normal trust inputs, such
 as `NODE_EXTRA_CA_CERTS`, rather than disabling verification.
 
 ## Build And Copy
@@ -172,8 +173,8 @@ Do not change the product or update goldens to make a check pass.
    worker-dials controller endpoint. Verify trust and rejection with/without
    `NODE_EXTRA_CA_CERTS` on the dialer. Compare child PATH resolution using a
    temporary first-on-PATH directory and a shebang-bearing `git` wrapper that
-   records an invocation and execs the actual Git; both workers must pick the
-   wrapper for Git status. Only the musl worker refuses shebang-less text.
+   records an invocation and execs the actual Git. Both workers must pick the
+   wrapper for Git status and refuse to run it after you remove the shebang.
 6. Copy only the static binary into a disposable `FROM scratch` image with
    `COPY garcon-executor-linux-x86_64-musl /garcon-executor` and
    `ENTRYPOINT ["/garcon-executor"]`. Run `docker run --rm <smoke-image> --help`.
