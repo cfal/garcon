@@ -73,8 +73,8 @@ pub use legacy_upgrade::LegacyLedgerUpgrade;
 pub(crate) use legacy_upgrade::legacy_ledger_unavailable_for_chat;
 pub(crate) use migration_custody::MigrationCustodyEffect;
 pub use residency::{
-    LedgerAdmissionError, LedgerKey, LedgerKeyError, LedgerPin, PinInstalledError, ProbeFailure,
-    ProspectiveLedger,
+    LedgerAdmissionError, LedgerKey, LedgerKeyError, LedgerPin, PinAcquireError, PinInstalledError,
+    ProbeFailure, ProspectiveLedger,
 };
 
 #[inline]

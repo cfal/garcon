@@ -12,7 +12,7 @@ use garcon_ledger::{
     fault_points,
     sqlite_operations::LedgerResult,
     storage_gate::{IoKind, LoopIoCounts, StorageIoHold},
-    store::{LedgerAdmissionError, LedgerKey, LedgerKeyError, PinInstalledError},
+    store::{LedgerAdmissionError, LedgerKey, LedgerKeyError, PinAcquireError, PinInstalledError},
 };
 use rusqlite::{Connection, OpenFlags};
 use std::{
@@ -619,7 +619,7 @@ async fn delete_keeps_same_id_fenced_through_reader_join_and_trash_rename() {
             assert_ne!(view, old_view);
             assert!(matches!(
                 gate.store.probe_existing_pinned(&old_key).await,
-                Err(error) if matches!(error.downcast_ref(), Some(LedgerAdmissionError::Retired))
+                Err(PinAcquireError::Admission(LedgerAdmissionError::Retired))
             ));
             let pin = gate.store.pin_installed(&successor).unwrap();
             assert_eq!(gate.store.high_watermark(CHAT).unwrap().ordinal, 1);

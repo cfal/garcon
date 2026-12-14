@@ -112,6 +112,58 @@ impl From<PinInstalledError> for Box<dyn Error> {
     }
 }
 
+#[derive(Debug)]
+pub enum PinAcquireError {
+    Admission(LedgerAdmissionError),
+    Fenced {
+        chat_id: String,
+        cause: Box<dyn Error>,
+    },
+    ProbeFailed(ProbeFailure),
+    InvalidChatId,
+}
+
+impl PinAcquireError {
+    fn fenced(chat_id: &str, failure: &SharedLedgerFailure) -> Self {
+        Self::Fenced {
+            chat_id: chat_id.into(),
+            cause: failure.boxed_cause(),
+        }
+    }
+}
+
+impl fmt::Display for PinAcquireError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Admission(error) => fmt::Display::fmt(error, formatter),
+            Self::Fenced { chat_id, .. } => {
+                write!(formatter, "Transcript ledger is fenced for chat {chat_id}")
+            }
+            Self::ProbeFailed(failure) => fmt::Display::fmt(failure, formatter),
+            Self::InvalidChatId => fmt::Display::fmt(&LedgerOpenerError::InvalidChatId, formatter),
+        }
+    }
+}
+
+impl From<LedgerAdmissionError> for PinAcquireError {
+    fn from(error: LedgerAdmissionError) -> Self {
+        Self::Admission(error)
+    }
+}
+
+impl From<PinAcquireError> for Box<dyn Error> {
+    fn from(error: PinAcquireError) -> Self {
+        match error {
+            PinAcquireError::Admission(error) => error.into(),
+            PinAcquireError::Fenced { chat_id, cause } => {
+                crate::errors::LedgerError::Fenced { chat_id, cause }.into()
+            }
+            PinAcquireError::ProbeFailed(failure) => failure.into(),
+            PinAcquireError::InvalidChatId => LedgerOpenerError::InvalidChatId.into(),
+        }
+    }
+}
+
 pub(super) mod checkout;
 pub(in crate::store) use checkout::{CheckoutReason, DrainMode};
 mod prospect;
@@ -554,7 +606,7 @@ impl TranscriptLedgerStore {
     pub async fn probe_existing_pinned(
         self: &Rc<Self>,
         key: &LedgerKey,
-    ) -> LedgerResult<Option<LedgerPin>> {
+    ) -> Result<Option<LedgerPin>, PinAcquireError> {
         self.acquire_pinned(key, OpenMode::ProbeExisting).await
     }
 
@@ -573,7 +625,7 @@ impl TranscriptLedgerStore {
         self: &Rc<Self>,
         key: &LedgerKey,
         mode: OpenMode,
-    ) -> LedgerResult<Option<LedgerPin>> {
+    ) -> Result<Option<LedgerPin>, PinAcquireError> {
         let mut pending = None;
         loop {
             let step = self.acquire_step(key, mode)?;
@@ -587,7 +639,7 @@ impl TranscriptLedgerStore {
                 Acquire::Opening(flight, reservation) => {
                     pending = Some(reservation);
                     match flight.settled().await {
-                        FlightResult::ProbeFailed(error) => {
+                        FlightResult::ProbeFailed(failure) => {
                             let state = self.state.borrow();
                             let residency = &state.connections.residency;
                             if residency.is_resetting() {
@@ -597,13 +649,14 @@ impl TranscriptLedgerStore {
                             let slot = residency.slot(key)?;
                             slot.require_live()?;
                             if slot.checkout.is_none() {
-                                return Err(error.into());
+                                return Err(PinAcquireError::ProbeFailed(failure));
                             }
                         }
                         FlightResult::StaleCloseFailed(failure) => {
-                            return Err(
-                                SharedLedgerFailure::new(failure.to_error()).fenced(&key.chat_id)
-                            );
+                            return Err(PinAcquireError::fenced(
+                                &key.chat_id,
+                                &SharedLedgerFailure::new(failure.to_error()),
+                            ));
                         }
                         FlightResult::Installed
                         | FlightResult::Missing
@@ -616,7 +669,11 @@ impl TranscriptLedgerStore {
         }
     }
 
-    fn acquire_step(self: &Rc<Self>, key: &LedgerKey, mode: OpenMode) -> LedgerResult<Acquire> {
+    fn acquire_step(
+        self: &Rc<Self>,
+        key: &LedgerKey,
+        mode: OpenMode,
+    ) -> Result<Acquire, PinAcquireError> {
         let StoreState {
             connections: cache,
             fences,
@@ -633,10 +690,10 @@ impl TranscriptLedgerStore {
             return Ok(Acquire::Wait(residency.changed.clone()));
         }
         if let Some(failure) = fences
-            .read_failure(chat_id)
-            .or_else(|| cache.open_failure(chat_id))
+            .read_fence(chat_id)
+            .or_else(|| cache.open_fence(chat_id))
         {
-            return Err(failure);
+            return Err(PinAcquireError::fenced(chat_id, failure));
         }
         if let Some(opening) = &slot.opening {
             return Ok(opening.join());
@@ -662,9 +719,12 @@ impl TranscriptLedgerStore {
         let flight = match started {
             Ok(flight) => flight,
             Err(LedgerOpenerError::Sealed) => return Err(Admission::Sealed.into()),
-            Err(error @ LedgerOpenerError::InvalidChatId) => return Err(error.into()),
+            Err(LedgerOpenerError::InvalidChatId) => return Err(PinAcquireError::InvalidChatId),
             Err(error @ LedgerOpenerError::HeldFailedClose) => {
-                return Err(SharedLedgerFailure::new(error.into()).fenced(chat_id));
+                return Err(PinAcquireError::fenced(
+                    chat_id,
+                    &SharedLedgerFailure::new(error.into()),
+                ));
             }
         };
         let opening = Opening { flight, pins };

@@ -209,7 +209,7 @@ pub(in super::super) async fn delete_and_recreate(
                     IoKind::ColdOpen => {
                         let key = key.clone();
                         Some(tokio::task::spawn_local(async move {
-                            store.probe_existing_pinned(&key).await.map(drop)
+                            store.probe_existing_pinned(&key).await.map(drop).map_err(Into::into)
                         }))
                     }
                     _ => None,
@@ -264,10 +264,10 @@ pub(in super::super) async fn delete_and_recreate(
                 let (successor, next_view) = seed_writer(gate, CHAT).await;
                 assert_ne!(successor, key);
                 assert_ne!(next_view, view);
-                assert!(
-                    matches!(gate.store.probe_existing_pinned(&key).await, Err(error)
-                if error.downcast_ref() == Some(&LedgerAdmissionError::Retired))
-                );
+                assert!(matches!(
+                    gate.store.probe_existing_pinned(&key).await,
+                    Err(PinAcquireError::Admission(LedgerAdmissionError::Retired))
+                ));
                 let pin = gate.store.pin_installed(&successor).unwrap();
                 assert_eq!(gate.store.high_watermark(CHAT).unwrap().ordinal, 1);
                 drop(pin);

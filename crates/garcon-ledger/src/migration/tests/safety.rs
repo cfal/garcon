@@ -292,7 +292,7 @@ async fn a_missing_receipted_view_fences_admission_before_staging_cleanup() {
             let key = store.capture_chat_key("dual").unwrap();
             let error = store.probe_existing_pinned(&key).await.err().unwrap();
             assert!(
-                matches!(error.downcast_ref(), Some(LedgerError::Fenced { .. })),
+                matches!(error, crate::store::PinAcquireError::Fenced { .. }),
                 "{error}"
             );
             assert!(store.ensure_open_pinned(&key).await.is_err());

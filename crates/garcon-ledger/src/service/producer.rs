@@ -29,8 +29,8 @@ use crate::{
     producer_lease::{ProducerLease, ProducerWrite, WriterReadiness},
     sqlite_operations::LedgerResult,
     store::{
-        LedgerAdmissionError, LedgerKey, LedgerKeyError, LedgerPin, PinInstalledError,
-        in_ledger_callback,
+        LedgerAdmissionError, LedgerKey, LedgerKeyError, LedgerPin, PinAcquireError,
+        PinInstalledError, in_ledger_callback,
     },
 };
 
@@ -183,7 +183,10 @@ impl TranscriptLedgerService {
         self.store.ensure_open_pinned(key).await
     }
 
-    pub async fn probe_existing_pinned(&self, key: &LedgerKey) -> LedgerResult<Option<LedgerPin>> {
+    pub async fn probe_existing_pinned(
+        &self,
+        key: &LedgerKey,
+    ) -> Result<Option<LedgerPin>, PinAcquireError> {
         self.store.probe_existing_pinned(key).await
     }
 
