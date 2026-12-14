@@ -4,7 +4,7 @@ use std::{collections::HashSet, rc::Rc};
 
 use garcon_contract::{
     agent_integration::AgentSettingsEnvelope,
-    chat_id::{ChatId, InvalidChatIdError, chat_id_created_at},
+    chat_id::ChatId,
     chat_list::{ChatListActivity, ChatListEntry, ChatListPreview, ChatOrderGroup},
     chat_snapshot::{ChatSnapshotActivity, ChatSnapshotChat},
     chat_types::ChatProcessingPhase,
@@ -62,8 +62,6 @@ pub struct ChatSummaryProjection {
 
 #[derive(Debug, thiserror::Error)]
 pub enum ChatListProjectionError {
-    #[error(transparent)]
-    ChatId(#[from] InvalidChatIdError),
     #[error(transparent)]
     Time(#[from] InvalidTimeValue),
 }
@@ -152,7 +150,7 @@ impl ChatListProjector {
     ) -> Result<ChatSummaryProjection, ChatListProjectionError> {
         let created_at = creation_timestamp(
             metadata.and_then(|entry| entry.created_at.as_deref()),
-            || Ok(to_iso_string(chat_id_created_at(chat_id)?)?),
+            || Ok(to_iso_string(chat_id.created_at_ms())?),
         )?;
         let override_title = self.0.settings.chat_name(chat_id);
         let title = resolve_chat_title(
