@@ -5,7 +5,6 @@ use garcon_contract::chat_command_contracts::{
     ClientChatStartOrigin, PartialChatRelationships, StartChatBody, StartChatCommandRequest,
 };
 use garcon_execution::start_commands::{StartChatResponse, StartCommands};
-use garcon_stores::api_providers::endpoint_resolver::ModelSelectionError;
 use http::{Method, StatusCode};
 use serde::Serialize;
 
@@ -13,7 +12,6 @@ use crate::{
     compose_routes::RouteMap,
     http_route_types::{Route, RouteResult},
     json_route::json_response,
-    route_error::RouteError,
 };
 
 use super::{
@@ -80,13 +78,6 @@ pub fn create_chat_start_routes(commands: Rc<StartCommands>) -> RouteMap<Route> 
             match result {
                 Ok(reply) => Ok(reply),
                 Err(error) if error.is::<MalformedJsonError>() => Err(error),
-                Err(error) if error.is::<ModelSelectionError>() => RouteError::envelope(
-                    StatusCode::UNPROCESSABLE_ENTITY,
-                    "VALIDATION_FAILED",
-                    error.to_string(),
-                    false,
-                )
-                .into_response(),
                 Err(error) => command_error(error),
             }
         }

@@ -33,7 +33,7 @@ use crate::{
     http_route_types::{Route, RouteResult},
     json_route::json_response,
     listener::HttpRequest,
-    route_error::RouteError,
+    route_error::{RouteError, is_model_selection_refusal},
 };
 
 pub use generation::{GitGenerationRoutes, create_git_generation_routes};
@@ -146,7 +146,10 @@ pub(super) fn route_failure(error: Box<dyn Error>) -> RouteError {
             false,
         );
     }
-    if as_agent_call_error(error.as_ref()).is_some() || as_domain_error(error.as_ref()).is_some() {
+    if as_agent_call_error(error.as_ref()).is_some()
+        || as_domain_error(error.as_ref()).is_some()
+        || is_model_selection_refusal(error.as_ref())
+    {
         return RouteError::reported(error);
     }
     RouteError::envelope(

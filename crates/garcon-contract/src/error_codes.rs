@@ -67,6 +67,7 @@ impl ErrorCode {
     pub const EXECUTOR_UNAVAILABLE: ErrorCode = ErrorCode("EXECUTOR_UNAVAILABLE");
     pub const LOGIN_INSTANCE_CHANGED: ErrorCode = ErrorCode("LOGIN_INSTANCE_CHANGED");
     pub const MODEL_DISCOVERY_UNAVAILABLE: ErrorCode = ErrorCode("MODEL_DISCOVERY_UNAVAILABLE");
+    pub const MODEL_SELECTION_ERROR: ErrorCode = ErrorCode("MODEL_SELECTION_ERROR");
     pub const EXECUTOR_IN_USE: ErrorCode = ErrorCode("EXECUTOR_IN_USE");
     pub const API_PROVIDER_UNAVAILABLE: ErrorCode = ErrorCode("API_PROVIDER_UNAVAILABLE");
     pub const API_PROVIDER_CONFIGURATION_CHANGED: ErrorCode =
@@ -358,6 +359,7 @@ pub const ERROR_CODES: &[ErrorCode] = &[
     ErrorCode::EXECUTOR_UNAVAILABLE,
     ErrorCode::LOGIN_INSTANCE_CHANGED,
     ErrorCode::MODEL_DISCOVERY_UNAVAILABLE,
+    ErrorCode::MODEL_SELECTION_ERROR,
     ErrorCode::EXECUTOR_IN_USE,
     ErrorCode::API_PROVIDER_UNAVAILABLE,
     ErrorCode::API_PROVIDER_CONFIGURATION_CHANGED,

@@ -261,6 +261,48 @@ async fn returns_500_for_unexpected_errors() {
 }
 
 #[tokio::test]
+async fn refuses_a_source_model_its_endpoint_does_not_expose_with_the_selection_reply() {
+    use super::http_runs::request_response;
+    use garcon_chats::store::ChatRegistryPatch;
+    use garcon_contract::trimmed_string::NonEmptyTrimmedString;
+
+    LocalSet::new()
+        .run_until(async {
+            let provider = http_settings::persistent_provider();
+            provider.forking_enabled.set(true);
+            let f = Fixture::open_using(true, provider).await;
+            f.controller
+                .chats()
+                .registry()
+                .update_chat(
+                    CHAT,
+                    ChatRegistryPatch {
+                        model: Some("unexposed-model".into()),
+                        api_provider_id: Some(NonEmptyTrimmedString::new(http_settings::PROFILE)),
+                        model_endpoint_id: Some(NonEmptyTrimmedString::new(
+                            http_settings::ENDPOINT,
+                        )),
+                        ..Default::default()
+                    },
+                )
+                .unwrap();
+            let (status, _, body) =
+                request_response(&f.controller, "POST", "fork", &fork_body().to_string()).await;
+            assert_eq!(
+                (status, body.as_str()),
+                (
+                    422,
+                    r#"{"success":false,"error":"Model is not exposed by endpoint fixture_endpoint: unexposed-model","errorCode":"MODEL_SELECTION_ERROR","retryable":false}"#
+                )
+            );
+            assert_not_created(&f);
+            assert!(f.provider.forks.borrow().is_empty());
+            f.close().await;
+        })
+        .await;
+}
+
+#[tokio::test]
 async fn tlv5_fork_05_removes_the_seeded_child_when_activation_fails() {
     use garcon_chats::store::RegistryEvent;
     use garcon_stores::settings::SettingsChange;

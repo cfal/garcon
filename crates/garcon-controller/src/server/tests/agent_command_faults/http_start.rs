@@ -1380,3 +1380,31 @@ async fn start_refusals_preserve_precedence_and_the_origin_envelope_before_admis
     })
     .await;
 }
+
+#[tokio::test]
+async fn refuses_a_model_its_endpoint_does_not_expose_with_the_selection_reply() {
+    use super::http_runs::request_response;
+
+    LocalSet::new()
+        .run_until(async {
+            let f = Fixture::open_using(true, http_settings::persistent_provider()).await;
+            let mut input = f.start_input();
+            input["model"] = json!("unexposed-model");
+            input["apiProviderId"] = json!(http_settings::PROFILE);
+            input["modelEndpointId"] = json!(http_settings::ENDPOINT);
+            input["modelProtocol"] = json!("openai-compatible");
+            let (status, _, body) =
+                request_response(&f.controller, "POST", "start", &input.to_string()).await;
+            assert_eq!(
+                (status, body.as_str()),
+                (
+                    422,
+                    r#"{"success":false,"error":"Model is not exposed by endpoint fixture_endpoint: unexposed-model","errorCode":"MODEL_SELECTION_ERROR","retryable":false}"#
+                )
+            );
+            f.assert_child_not_created(CHILD);
+            assert_eq!(f.provider.start_count.get(), 0);
+            f.close().await;
+        })
+        .await;
+}

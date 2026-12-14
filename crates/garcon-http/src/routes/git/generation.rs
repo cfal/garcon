@@ -49,7 +49,7 @@ use crate::{
     http_route_types::{Route, RouteResult},
     json_route::{json_response, read_json_body},
     listener::HttpRequest,
-    route_error::RouteError,
+    route_error::{RouteError, is_model_selection_refusal},
 };
 
 use super::{
@@ -369,6 +369,9 @@ async fn generate_commit(
         .await
     {
         Ok(message) => message,
+        Err(error) if is_model_selection_refusal(error.as_ref()) => {
+            return RouteError::reported(error).into_response();
+        }
         Err(error) => {
             let (status, code) = generation_failure(error.as_ref());
             create_logger("git:commit-message")

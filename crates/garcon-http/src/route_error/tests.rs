@@ -1,6 +1,7 @@
 use bytes::Bytes;
 use garcon_interface::errors::{AgentCallError, AgentDeliveryOutcome, AgentIntegrationErrorCode};
 use garcon_js::Number;
+use garcon_stores::api_providers::endpoint_resolver::ModelSelectionErrorCode;
 use http::{Request, StatusCode, header::CONTENT_TYPE};
 use serde::Serialize;
 use serde_json::{Value, json};
@@ -704,6 +705,47 @@ fn a_fenced_ledger_answers_the_sanitized_internal_error_and_is_reported_once() {
         assert!(
             stderr.contains("Transcript ledger is fenced for chat synthetic-fenced-chat"),
             "{stderr}"
+        );
+    }
+}
+
+#[test]
+fn a_model_selection_refusal_answers_one_reply_on_every_reported_and_propagated_path() {
+    const REFUSAL: &str = r#"{"success":false,"error":"Model is not exposed by endpoint synthetic_endpoint: synthetic-model","errorCode":"MODEL_SELECTION_ERROR","retryable":false}"#;
+    let refusal = || -> Box<dyn Error> {
+        Box::new(ModelSelectionError::new(
+            "Model is not exposed by endpoint synthetic_endpoint: synthetic-model",
+            ModelSelectionErrorCode::ModelNotFound,
+        ))
+    };
+    for (path, error) in [
+        ("reported", RouteError::reported(refusal())),
+        (
+            "reported with a status",
+            RouteError::reported_with_status(refusal(), StatusCode::BAD_REQUEST),
+        ),
+        (
+            "reported shared",
+            RouteError::reported_shared(Rc::new(refusal())),
+        ),
+        ("propagated", RouteError::from(refusal())),
+    ] {
+        let response = error.into_response().unwrap();
+        assert_eq!(
+            response.status(),
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "{path}"
+        );
+        assert_eq!(response.headers().len(), 1, "{path}");
+        assert_eq!(
+            response.headers()[CONTENT_TYPE],
+            "application/json;charset=utf-8",
+            "{path}"
+        );
+        assert_eq!(
+            std::str::from_utf8(response.body().as_deref().unwrap()).unwrap(),
+            REFUSAL,
+            "{path}"
         );
     }
 }

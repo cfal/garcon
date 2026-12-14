@@ -666,6 +666,42 @@ async fn post_agent_handoff_returns_the_durable_chat_without_a_turn_receipt() {
 }
 
 #[tokio::test]
+async fn agent_handoff_refuses_a_target_model_its_endpoint_does_not_expose() {
+    LocalSet::new()
+        .run_until(async {
+            let target = http_settings::persistent_provider();
+            let f = Fixture::open_fixture(
+                false,
+                http_settings::persistent_provider(),
+                Some((&target, "codex")),
+            )
+            .await;
+            let mut handoff = handoff_target();
+            handoff["target"]["model"] = json!("unexposed-model");
+            handoff["target"]["apiProviderId"] = json!(http_settings::PROFILE);
+            handoff["target"]["modelEndpointId"] = json!(http_settings::ENDPOINT);
+            let request = json!({
+                "chatId":CHAT,"clientRequestId":"refused-handoff","handoff":handoff,
+            });
+            let (status, _, body) =
+                request_response(&f.controller, "POST", "agent-handoff", &request.to_string())
+                    .await;
+            assert_eq!(
+                (status, body.as_str()),
+                (
+                    422,
+                    r#"{"success":false,"error":"Model is not exposed by endpoint fixture_endpoint: unexposed-model","errorCode":"MODEL_SELECTION_ERROR","retryable":false}"#
+                )
+            );
+            let chat = f.controller.chats().registry().get_chat(CHAT).unwrap();
+            assert_eq!(chat.agent_id, AGENT);
+            assert_eq!(target.start_count.get(), 0);
+            f.close().await;
+        })
+        .await;
+}
+
+#[tokio::test]
 async fn return_handoff_fences_a_closed_binding_reply_for_the_finished_turn() {
     use super::transcript_publication::Browser;
     use crate::test_support::with_watchdog;
