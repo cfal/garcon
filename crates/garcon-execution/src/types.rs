@@ -2,7 +2,7 @@ use garcon_base::{
     errors::{DiagnosticError, ErrorInput, ErrorMetadata},
     panic_containment::ScopeGuard,
 };
-use garcon_contract::{chat_stop::ChatStopOutcome, error_codes::ErrorCode};
+use garcon_contract::{chat_id::ChatId, chat_stop::ChatStopOutcome, error_codes::ErrorCode};
 pub(crate) use garcon_remote_client::operation_result::contained_panic_error;
 pub use garcon_remote_client::operation_result::{ExecutionOperationResult, contained_result};
 use std::{error::Error, fmt, future::Future, pin::Pin, rc::Rc};
@@ -272,7 +272,7 @@ impl UserInputAdmissionOptions {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AcceptedExecutionCommand<EntryId = Option<String>> {
     pub key: String,
-    pub chat_id: String,
+    pub chat_id: ChatId,
     pub client_request_id: String,
     pub turn_id: Option<String>,
     pub entry_id: EntryId,

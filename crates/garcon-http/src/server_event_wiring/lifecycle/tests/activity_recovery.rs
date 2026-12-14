@@ -178,7 +178,7 @@ async fn schedule_turn(
         .schedule_direct_input(AcceptedDirectInput {
             command: AcceptedExecutionCommand {
                 key: command_ledger_key("agent-run", CHAT, turn),
-                chat_id: CHAT.into(),
+                chat_id: garcon_contract::chat_id::ChatId::parse_str(CHAT).unwrap(),
                 client_request_id: turn.into(),
                 turn_id: Some(turn.into()),
                 entry_id: None,

@@ -19,7 +19,7 @@ use garcon_js::{clock::ManualClock, json::Opaque};
 use serde_json::{Value, json};
 use tokio::task::LocalSet;
 
-const CHAT: &str = "chat-1";
+const CHAT: &str = "1700000000000001";
 const TURN: &str = "turn-1";
 
 #[derive(Clone, Copy, Debug)]
@@ -38,8 +38,8 @@ async fn cancelled_receipt(operation: Operation, reason: &str, shutting_down: bo
         .unwrap(),
     );
     let command = AcceptedExecutionCommand {
-        key: "chat-start:chat-1:request".into(),
-        chat_id: CHAT.into(),
+        key: format!("chat-start:{CHAT}:request"),
+        chat_id: garcon_contract::chat_id::ChatId::parse_str(CHAT).unwrap(),
         client_request_id: "request".into(),
         turn_id: Some(TURN.into()),
         entry_id: None,
@@ -47,7 +47,7 @@ async fn cancelled_receipt(operation: Operation, reason: &str, shutting_down: bo
     ledger
         .accept(&LedgerAcceptInput {
             command_type: "chat-start".into(),
-            chat_id: command.chat_id.clone(),
+            chat_id: command.chat_id.to_string(),
             client_request_id: command.client_request_id.clone(),
             payload: Opaque::from_value(json!({})),
             turn_id: command.turn_id.clone(),

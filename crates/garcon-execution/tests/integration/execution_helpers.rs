@@ -264,7 +264,7 @@ async fn transcript_trace(steps: &Value, inserted: bool) -> Value {
 fn command(key: String) -> AcceptedExecutionCommand {
     AcceptedExecutionCommand {
         key,
-        chat_id: COMMAND_CHAT.into(),
+        chat_id: garcon_contract::chat_id::ChatId::parse_str(COMMAND_CHAT).unwrap(),
         turn_id: Some(TURN.into()),
         client_request_id: REQUEST.into(),
         entry_id: Some(ENTRY.into()),

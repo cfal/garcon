@@ -311,7 +311,7 @@ impl<'a> ProjectSteering<'a> {
             .enqueue_accepted_steer(AcceptedQueueSteerCreate {
                 command: AcceptedExecutionCommand {
                     key: record.key,
-                    chat_id: record.chat_id,
+                    chat_id: garcon_contract::chat_id::ChatId::parse_str(&record.chat_id).unwrap(),
                     client_request_id: record.client_request_id,
                     turn_id: None,
                     entry_id: "steer-entry".into(),
