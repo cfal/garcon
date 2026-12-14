@@ -4529,14 +4529,19 @@ async fn takeover_rechecks_late_dialogs_without_granting_input_early() {
         let take = runtime.control(BrowserControlRequest{target:target(&tab.snapshot()),actor:BrowserActor::User,action:BrowserControlAction::Take},None);
         let peer = async {
             eventually(async || tab.handoff.get().is_some().then_some(())).await;
-            for message in ["first","second"] {
+            for message in ["first","closed concurrently","second"] {
                 reply(&mut writer,json!({"sessionId":"session","method":"Page.javascriptDialogOpening","params":{"frameId":"target","type":"confirm","message":message}})).await;
                 let dismissal = read_message(&mut reader).await;
                 assert_eq!(dismissal["method"],"Page.handleJavaScriptDialog");
                 assert_eq!(dismissal["params"]["accept"],false);
                 assert_eq!(tab.snapshot().dialog.unwrap().message,message);
                 assert_eq!(tab.holder(),BrowserHolder::Agent);
-                reply(&mut writer,json!({"id":dismissal["id"],"result":{}})).await;
+                if message == "closed concurrently" {
+                    reply(&mut writer, json!({"sessionId":"session","method":"Page.javascriptDialogClosed","params":{}})).await;
+                    reply(&mut writer, json!({"id":dismissal["id"],"error":{"code":-32000,"message":"No dialog is showing"}})).await;
+                } else {
+                    reply(&mut writer,json!({"id":dismissal["id"],"result":{}})).await;
+                }
             }
             eventually(async || tab.snapshot().dialog.is_none().then_some(())).await;
             assert_eq!(tab.holder(),BrowserHolder::Agent);

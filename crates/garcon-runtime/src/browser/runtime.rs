@@ -1652,17 +1652,20 @@ impl BrowserRuntime {
                     && connection.blocks_execution(&tab.session_id, &dialog.dialog_id)
                     && !connection.answering(&dialog.dialog_id)
                 {
-                    connection
+                    let dismissal = connection
                         .answer_dialog(
                             &tab.session_id,
                             &dialog.dialog_id,
                             json!({"accept": false}),
                             true,
                         )
-                        .await
-                        .map_err(errors::from_cdp)?;
-                    if tab.snapshot().dialog.as_ref() == Some(&dialog) && tab.set_dialog(None) {
-                        self.emit_tab(tab);
+                        .await;
+                    let current = tab.snapshot().dialog.as_ref() == Some(&dialog);
+                    match dismissal {
+                        Ok(_) if current && tab.set_dialog(None) => self.emit_tab(tab),
+                        Ok(_) => {}
+                        Err(CdpError::Protocol { .. }) if !current => {}
+                        Err(error) => return Err(errors::from_cdp(error).into()),
                     }
                     continue;
                 }
