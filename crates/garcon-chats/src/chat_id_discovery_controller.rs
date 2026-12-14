@@ -97,6 +97,7 @@ impl ChatIdDiscoveryController {
         let key = match self.options.notices.capture_chat_key(&input.chat_id) {
             Ok(key) => key,
             Err(error) => {
+                let error: Box<dyn Error> = error.into();
                 self.report(error.as_ref(), &input.chat_id);
                 return;
             }

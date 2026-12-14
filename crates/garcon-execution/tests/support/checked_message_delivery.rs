@@ -26,7 +26,10 @@ use garcon_interface::domain_error::as_domain_error;
 use garcon_ledger::{
     contracts::{TranscriptViewId, transcript_view_id},
     sqlite_operations::LedgerResult,
-    store::{InitializeViewInput, LedgerKey, LedgerPin, TranscriptLedgerStore},
+    store::{
+        InitializeViewInput, LedgerKey, LedgerKeyError, LedgerPin, TranscriptLedgerStore,
+        WritablePinError,
+    },
 };
 use tokio::sync::Notify;
 
@@ -311,14 +314,14 @@ struct LedgerViews {
 }
 
 impl AgentCommandNotices for LedgerViews {
-    fn capture_chat_key(&self, chat: &str) -> LedgerResult<Option<LedgerKey>> {
-        Ok(Some(self.store.capture_chat_key(chat)?))
+    fn capture_chat_key(&self, chat: &str) -> Result<Option<LedgerKey>, LedgerKeyError> {
+        self.store.capture_chat_key(chat).map(Some)
     }
 
     fn probe_existing_pinned<'a>(
         &'a self,
         key: &'a LedgerKey,
-    ) -> LocalBoxFuture<'a, LedgerResult<Option<LedgerPin>>> {
+    ) -> LocalBoxFuture<'a, Result<Option<LedgerPin>, WritablePinError>> {
         Box::pin(async move { Ok(self.store.probe_existing_pinned(key).await?) })
     }
 

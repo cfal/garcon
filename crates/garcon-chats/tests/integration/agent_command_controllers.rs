@@ -71,14 +71,17 @@ use garcon_interface::{
 };
 use garcon_js::{ManualClock, OptionalNullable};
 use garcon_ledger::{
-    contracts::{TranscriptViewId, transcript_view_id},
+    contracts::{LedgerRowData, TranscriptViewId, transcript_view_id},
     garcon_command_publication::{AgentCommandSource as CommittedSource, GarconCommandDispatch},
     service::{
         TranscriptCommitEvent, TranscriptCommitWork, TranscriptLedgerService,
         TranscriptLedgerServiceOptions,
     },
     sqlite_operations::LedgerResult,
-    store::{InitializeViewInput, TranscriptLedgerStore, TranscriptLedgerStoreOptions},
+    store::{
+        InitializeViewInput, LedgerKey, LedgerPin, TranscriptLedgerStore,
+        TranscriptLedgerStoreOptions, WritablePinError,
+    },
 };
 use serde_json::{Value, json};
 use tokio::{
@@ -206,6 +209,13 @@ impl Fixture {
 }
 
 impl AgentCommandNotices for Fixture {
+    fn probe_existing_pinned<'a>(
+        &'a self,
+        _: &'a LedgerKey,
+    ) -> LocalBoxFuture<'a, Result<Option<LedgerPin>, WritablePinError>> {
+        Box::pin(std::future::ready(Ok(None)))
+    }
+
     fn existing_current_view(&self, _: &str) -> LedgerResult<Option<TranscriptViewId>> {
         Ok(Some(transcript_view_id(if self.next_view.get() {
             NEXT_VIEW
@@ -339,11 +349,17 @@ async fn next_message_offer(offers: &mut mpsc::UnboundedReceiver<String>) -> Str
         .expect("offer observer remains registered")
 }
 
-async fn ready_message_commit_ordinals(
+#[derive(Default)]
+struct MessageCommits {
+    ordinals: Vec<u64>,
+    outcomes: Vec<Value>,
+}
+
+async fn ready_message_commits(
     target: &str,
     adoption_fails: bool,
     discard: bool,
-) -> Vec<u64> {
+) -> MessageCommits {
     let root = tempfile::tempdir().unwrap();
     let store = Rc::new(
         TranscriptLedgerStore::new_managed(
@@ -411,15 +427,22 @@ async fn ready_message_commit_ordinals(
     }));
     assert!(controller.set(Rc::downgrade(&messages)).is_ok());
 
-    let ordinals = Rc::new(RefCell::new(Vec::new()));
-    let published = ordinals.clone();
+    let commits = Rc::new(RefCell::new(MessageCommits::default()));
+    let published = commits.clone();
     let _subscription = service.subscribe(Rc::new(move |event| {
         if let TranscriptCommitEvent::Rows { chat_id, rows, .. } = event.as_ref()
             && chat_id == SOURCE
         {
-            published
-                .borrow_mut()
-                .extend(rows.iter().map(|row| row.ordinal));
+            let mut published = published.borrow_mut();
+            for row in rows {
+                published.ordinals.push(row.ordinal);
+                if let LedgerRowData::Notice { detail, .. } = &row.data {
+                    let detail = serde_json::to_value(detail).unwrap();
+                    if detail["type"] == "inter-agent-message-outcome" {
+                        published.outcomes.push(detail["results"].clone());
+                    }
+                }
+            }
         }
         TranscriptCommitWork::Complete(Ok(()))
     }));
@@ -437,7 +460,7 @@ async fn ready_message_commit_ordinals(
     }).unwrap();
     fixture.settle_messages().await;
     service.drain_commit_notifications().await;
-    ordinals.take()
+    commits.take()
 }
 
 #[tokio::test]
@@ -451,9 +474,25 @@ async fn notifies_the_triggering_commit_before_immediately_settled_message_outco
                 (OTHER, false),
                 (TARGET, true),
             ] {
-                observed.push(ready_message_commit_ordinals(target, adoption_fails, false).await);
+                observed.push(
+                    ready_message_commits(target, adoption_fails, false)
+                        .await
+                        .ordinals,
+                );
             }
             assert_eq!(observed, [vec![1, 2], vec![1, 2], vec![1, 2], vec![1, 2]]);
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn reports_a_target_without_a_ledger_chat_as_not_found() {
+    LocalSet::new()
+        .run_until(async {
+            assert_eq!(
+                ready_message_commits(OTHER, false, false).await.outcomes,
+                [json!([{"chatId": OTHER, "status": "failed", "reason": "target-not-found"}])]
+            );
         })
         .await;
 }
@@ -463,7 +502,7 @@ async fn discarding_the_source_immediately_after_request_suppresses_the_message_
     LocalSet::new()
         .run_until(async {
             assert_eq!(
-                ready_message_commit_ordinals(SOURCE, false, true).await,
+                ready_message_commits(SOURCE, false, true).await.ordinals,
                 [1]
             );
         })
