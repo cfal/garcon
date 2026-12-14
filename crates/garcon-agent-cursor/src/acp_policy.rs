@@ -38,6 +38,7 @@ pub fn create_cursor_acp_policy(
     logger: Option<Rc<dyn AgentLogger>>,
 ) -> AcpAgentPolicy {
     let mut policy = AcpAgentPolicy::new(CURSOR_AGENT_ID, "cursor-agent");
+    policy.proxy = config.proxy.clone();
     policy.command = Rc::new({
         let config = config.clone();
         move || Box::pin(std::future::ready(config.binary()))

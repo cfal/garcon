@@ -72,6 +72,7 @@ async fn read_call(socket: &mut TcpStream) -> io::Result<Call> {
 async fn serve_case(selection: Selection, replies: Vec<Reply>) -> ExecutorResult<Value> {
     let listener = TcpListener::bind(("127.0.0.1", 0)).await?;
     let request = ApiProviderDiscoveryRequest {
+        proxy: Default::default(),
         protocol: selection.protocol,
         base_url: format!("http://{}{}", listener.local_addr()?, selection.path),
         api_key: selection.api_key,
@@ -113,6 +114,7 @@ async fn discover_at_zero_timeout(model_discovery: ModelDiscoveryKind) -> Execut
     let listener = TcpListener::bind(("127.0.0.1", 0)).await?;
     let result = discover_api_provider_models(
         ApiProviderDiscoveryRequest {
+            proxy: Default::default(),
             protocol: ApiProtocol::OpenAiCompatible,
             base_url: format!("http://{}", listener.local_addr()?),
             api_key: None,
@@ -199,6 +201,7 @@ async fn deadline_and_cancellation_interrupt_an_outstanding_response_body() {
         };
         let discover = discover_api_provider_models(
             ApiProviderDiscoveryRequest {
+                proxy: Default::default(),
                 protocol: ApiProtocol::OpenAiCompatible,
                 base_url: format!("http://{address}"),
                 api_key: None,
@@ -224,6 +227,7 @@ async fn deadline_and_cancellation_interrupt_an_outstanding_response_body() {
 #[tokio::test]
 async fn validates_the_timeout_before_starting_any_discovery() {
     let no_discovery = || ApiProviderDiscoveryRequest {
+        proxy: Default::default(),
         protocol: ApiProtocol::OpenAiCompatible,
         base_url: String::new(),
         api_key: None,

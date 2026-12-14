@@ -65,22 +65,7 @@ impl WorkerFixture {
                 terminal_runtime_id: Some(link.runtime_id.clone()),
                 user_shell: None,
                 child_environment: Some(environment),
-                integrations: Some(ExecutorIntegrationOptions {
-                    workspace_dir: project.into(),
-                    resolve_credential: Rc::new({
-                        let worker = Rc::downgrade(&worker);
-                        move |request| {
-                            let connection = worker.upgrade().and_then(|worker| {
-                                worker
-                                    .serving
-                                    .borrow()
-                                    .as_ref()
-                                    .map(|serving| serving.connection.clone())
-                            });
-                            Box::pin(resolve_credential(connection, request))
-                        }
-                    }),
-                }),
+                integrations: Some(worker.integration_options()),
             },
             &[&class],
         )?;

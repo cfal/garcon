@@ -47,6 +47,9 @@
                 ],
                 "id": "profile_one",
                 "label": "Fixture",
+                "proxy": {
+                  "mode": "inherit"
+                },
                 "revision": 3,
                 "updatedAt": "{{timestamp}}"
               }

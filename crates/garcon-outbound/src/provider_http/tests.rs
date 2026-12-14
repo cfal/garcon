@@ -247,3 +247,133 @@ async fn an_interrupted_body_reports_a_closed_connection_but_keeps_decode_failur
     assert!(error.is_decode(), "{error:?}");
     server.await.unwrap();
 }
+
+fn custom(origin: &str, bypass: &str) -> ProviderProxyPolicy {
+    ProviderProxyPolicy::Custom {
+        http_proxy: Some(origin.into()),
+        https_proxy: Some(origin.into()),
+        no_proxy: bypass.into(),
+    }
+}
+
+async fn routed_get(policy: &ProviderProxyPolicy, url: &str) -> ExecutorResult<Response> {
+    tokio::time::timeout(
+        LIMIT,
+        send_with_proxy(policy, Method::GET, url, HeaderMap::new(), None),
+    )
+    .await
+    .unwrap()
+}
+
+#[tokio::test]
+async fn alternates_pools_and_keeps_an_evicted_stream_alive() {
+    let (target, origin) = listen().await;
+    let (a, first) = listen().await;
+    let (b, second) = listen().await;
+    let url = format!("{origin}/models");
+    let absolute = format!("GET {url} HTTP/1.1");
+    let first_policy = custom(&first, "");
+    let second_policy = custom(&second, "");
+    let empty = "HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n";
+    let serve = async {
+        let (mut one, line) = accept_request(&a).await;
+        assert_eq!(line, absolute);
+        respond(&mut one, empty, b"").await;
+        let (mut two, line) = accept_request(&b).await;
+        assert_eq!(line, absolute);
+        respond(&mut two, empty, b"").await;
+        for _ in 0..2 {
+            let (mut direct, line) = accept_request(&target).await;
+            assert_eq!(line, "GET /models HTTP/1.1");
+            respond(
+                &mut direct,
+                "HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                b"",
+            )
+            .await;
+        }
+        assert_eq!(request_line(&mut one).await, absolute);
+        respond(
+            &mut one,
+            "HTTP/1.1 200 OK\r\nContent-Length: 4\r\n\r\n",
+            b"ab",
+        )
+        .await;
+        assert_eq!(request_line(&mut two).await, absolute);
+        respond(&mut two, empty, b"").await;
+        one
+    };
+    let requests = async {
+        let (one, two) = tokio::join!(
+            routed_get(&first_policy, &url),
+            routed_get(&second_policy, &url)
+        );
+        one.unwrap().bytes().await.unwrap();
+        two.unwrap().bytes().await.unwrap();
+        routed_get(&ProviderProxyPolicy::Direct, &url)
+            .await
+            .unwrap()
+            .bytes()
+            .await
+            .unwrap();
+        routed_get(&custom(&first, "127.0.0.1"), &url)
+            .await
+            .unwrap()
+            .bytes()
+            .await
+            .unwrap();
+        let stream = routed_get(&first_policy, &url).await.unwrap();
+        routed_get(&second_policy, &url)
+            .await
+            .unwrap()
+            .bytes()
+            .await
+            .unwrap();
+        stream
+    };
+    let (mut socket, stream) = tokio::time::timeout(LIMIT, async { tokio::join!(serve, requests) })
+        .await
+        .unwrap();
+    for index in 0..8 {
+        provider_client_for(&custom(&first, &format!("skip-{index}.invalid")))
+            .await
+            .unwrap();
+    }
+    assert!(
+        !CUSTOM_CLIENTS
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|(policy, _)| policy == &first_policy)
+    );
+    socket.write_all(b"cd").await.unwrap();
+    assert_eq!(stream.text().await.unwrap(), "abcd");
+}
+
+#[tokio::test]
+async fn rejected_custom_tunnel_never_falls_back_to_the_origin() {
+    let (target, origin) = listen().await;
+    let (proxy, address) = listen().await;
+    let server = async {
+        let (mut socket, line) = accept_request(&proxy).await;
+        assert_eq!(
+            line,
+            format!("CONNECT {} HTTP/1.1", target.local_addr().unwrap())
+        );
+        respond(
+            &mut socket,
+            "HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\n\r\n",
+            b"",
+        )
+        .await;
+    };
+    let url = origin.replace("http:", "https:");
+    let policy = custom(&address, "");
+    let ((), result) = tokio::join!(server, routed_get(&policy, &url));
+    assert!(result.is_err());
+    assert!(
+        tokio::time::timeout(Duration::from_millis(200), target.accept())
+            .await
+            .is_err()
+    );
+}

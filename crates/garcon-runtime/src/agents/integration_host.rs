@@ -9,10 +9,12 @@ use futures::future::LocalBoxFuture;
 use garcon_base::log::create_agent_logger;
 use garcon_base::path_boundary::realpath;
 use garcon_contract::agent_execution::AgentCredentialReference;
+use garcon_contract::provider_proxy::ProviderProxyPolicy;
 use garcon_interface::errors::{AgentIntegrationError, AgentIntegrationErrorCode};
 use garcon_interface::host::{
     AgentApiProviderReader, AgentEnvironmentReader, AgentHost, AgentLegacyDirectoryClaim,
-    AgentLogger, AgentResolveCredentialRequest, AgentResolvedCredential, AgentScopedStorage,
+    AgentLogger, AgentProxyReader, AgentResolveCredentialRequest, AgentResolvedCredential,
+    AgentScopedStorage,
 };
 use garcon_interface::resources::{AgentResourceScope, ExecutorResult};
 use garcon_js::path::native;
@@ -32,6 +34,11 @@ pub type ResolveIntegrationCredential =
     dyn Fn(
         ResolveIntegrationCredentialRequest,
     ) -> LocalBoxFuture<'static, ExecutorResult<Option<AgentResolvedCredential>>>;
+pub type ResolveIntegrationProxy =
+    dyn Fn(
+        String,
+        CancellationToken,
+    ) -> LocalBoxFuture<'static, ExecutorResult<ProviderProxyPolicy>>;
 pub type ReadIntegrationEnvironment = dyn Fn(&str) -> Option<String>;
 pub(crate) type IntegrationLoggerFactory = dyn Fn(&str) -> Rc<dyn AgentLogger>;
 
@@ -39,6 +46,7 @@ pub struct IntegrationHostFactoryOptions {
     pub workspace_dir: String,
     pub executor_id: Option<String>,
     pub instance_id: Option<String>,
+    pub resolve_proxy: Rc<ResolveIntegrationProxy>,
     pub resolve_credential: Rc<ResolveIntegrationCredential>,
     pub read_environment: Option<Rc<ReadIntegrationEnvironment>>,
     pub logger_factory: Option<Rc<IntegrationLoggerFactory>>,
@@ -73,6 +81,18 @@ impl AgentEnvironmentReader for BoundEnvironmentReader {
             )));
         }
         Ok((self.read)(name))
+    }
+}
+
+struct BoundProxy {
+    agent_id: String,
+    resolve: Rc<ResolveIntegrationProxy>,
+}
+
+#[async_trait(?Send)]
+impl AgentProxyReader for BoundProxy {
+    async fn resolve(&self, signal: CancellationToken) -> ExecutorResult<ProviderProxyPolicy> {
+        (self.resolve)(self.agent_id.clone(), signal).await
     }
 }
 
@@ -126,7 +146,7 @@ impl IntegrationHostFactory {
             return Err(format!("Invalid agent integration ID: {agent_id}").into());
         }
         if let Some(record) = self.hosts.borrow().get(agent_id) {
-            return Ok(clone_host(&record.host));
+            return Ok(record.host.clone());
         }
         let options = &self.options;
         let scope = AgentResourceScope {
@@ -152,6 +172,10 @@ impl IntegrationHostFactory {
                 || create_agent_logger(&format!("agent-integration:{agent_id}")),
                 |logger_factory| logger_factory(agent_id),
             ),
+            proxy: Rc::new(BoundProxy {
+                agent_id: agent_id.to_owned(),
+                resolve: options.resolve_proxy.clone(),
+            }),
             api_providers: Rc::new(BoundApiProviders {
                 scope: scope.clone(),
                 resolve: options.resolve_credential.clone(),
@@ -159,7 +183,7 @@ impl IntegrationHostFactory {
             scope,
             environment: environment.clone(),
         };
-        let result = clone_host(&host);
+        let result = host.clone();
         self.hosts
             .borrow_mut()
             .insert(agent_id.into(), Rc::new(HostRecord { host, environment }));
@@ -178,17 +202,6 @@ impl IntegrationHostFactory {
             .cloned()
             .ok_or_else(|| format!("Agent host has not been constructed: {agent_id}"))?;
         record.environment.bind(names)
-    }
-}
-
-fn clone_host(host: &AgentHost) -> AgentHost {
-    AgentHost {
-        agent_id: host.agent_id.clone(),
-        scope: host.scope.clone(),
-        logger: host.logger.clone(),
-        storage: host.storage.clone(),
-        environment: host.environment.clone(),
-        api_providers: host.api_providers.clone(),
     }
 }
 

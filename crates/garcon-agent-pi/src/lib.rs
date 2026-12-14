@@ -93,7 +93,7 @@ impl AgentIntegrationClass for PiAgentIntegration {
     }
 
     fn create(&self, host: AgentHost) -> AgentIntegration {
-        let config = Rc::new(create_pi_config(host.environment));
+        let config = Rc::new(create_pi_config(host.environment).with_proxy(host.proxy));
         let logger = create_scoped_agent_logger(host.logger.clone(), ID);
         let models = Rc::new(PiModelCatalogService::new(config.clone()));
         let native_sessions = Rc::new(PathNativeSessionCodec::new(ID));

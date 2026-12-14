@@ -7,6 +7,7 @@ use garcon_test_doubles::RecordingLogger;
 
 fn instance() -> Rc<OpenCodeInstance> {
     Rc::new(OpenCodeInstance {
+        applied_proxy: Default::default(),
         client: Rc::new(OpenCodeSdkClient::new("http://127.0.0.1:9911")),
         base_url: None,
         server: None,
@@ -27,7 +28,7 @@ fn coordinator(
 }
 
 fn immediately_ready(instance: Rc<OpenCodeInstance>) -> EnsureUnlocked {
-    Rc::new(move || {
+    Rc::new(move |_| {
         let instance = instance.clone();
         async { Ok(instance) }.boxed_local()
     })
@@ -64,9 +65,9 @@ async fn protected_fork_reserves_its_lease_before_a_later_transition() {
                 Rc::new({
                     let ready = immediately_ready(instance());
                     let order = order.clone();
-                    move || {
+                    move |acquisition| {
                         order.borrow_mut().push("fork lease");
-                        ready()
+                        ready(acquisition)
                     }
                 }),
                 Rc::default(),
@@ -162,7 +163,7 @@ async fn cancellation_while_a_client_is_being_acquired_does_not_leak_a_lease() {
                 .boxed_local(),
             ));
             let coordinator = coordinator(
-                Rc::new(move || startup.take().expect("one acquisition")),
+                Rc::new(move |_| startup.take().expect("one acquisition")),
                 Rc::default(),
             );
             let signal = AbortSignal::new();
@@ -202,7 +203,7 @@ async fn a_cancelled_fork_uses_the_original_client_to_remove_the_late_created_se
             let coordinator = coordinator(
                 Rc::new({
                     let current = current.clone();
-                    move || immediately_ready(current.borrow().clone())()
+                    move |acquisition| immediately_ready(current.borrow().clone())(acquisition)
                 }),
                 Rc::default(),
             );

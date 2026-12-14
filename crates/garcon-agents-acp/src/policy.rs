@@ -58,6 +58,7 @@ pub(crate) type ResolveNativePath = Rc<dyn Fn(&str) -> Option<String>>;
 pub(crate) type ResolveCommand = Rc<dyn Fn() -> LocalBoxFuture<'static, ExecutorResult<String>>>;
 
 pub struct AcpAgentPolicy {
+    pub proxy: Rc<dyn garcon_interface::host::AgentProxyReader>,
     pub agent_id: String,
     pub command: ResolveCommand,
     pub args: Option<Vec<String>>,
@@ -77,6 +78,7 @@ impl AcpAgentPolicy {
     pub fn new(agent_id: impl Into<String>, command: impl Into<String>) -> Self {
         let command = command.into();
         Self {
+            proxy: Rc::new(garcon_interface::host::InheritProxy),
             agent_id: agent_id.into(),
             command: Rc::new(move || Box::pin(std::future::ready(Ok(command.clone())))),
             args: None,

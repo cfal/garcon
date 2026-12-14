@@ -32,6 +32,7 @@ pub struct OpenCodeServer {
 }
 
 pub struct OpenCodeInstance {
+    pub applied_proxy: garcon_contract::provider_proxy::ProviderProxyPolicy,
     pub client: Rc<dyn OpenCodeClient>,
     pub base_url: Option<String>,
     pub server: Option<OpenCodeServer>,
@@ -144,6 +145,7 @@ mod tests {
 
     fn new_instance(closes: Rc<Cell<usize>>) -> Rc<OpenCodeInstance> {
         Rc::new(OpenCodeInstance {
+            applied_proxy: Default::default(),
             client: Rc::new(OpenCodeSdkClient::new("http://127.0.0.1:12345")),
             base_url: None,
             server: None,

@@ -1,5 +1,6 @@
 use std::net::IpAddr;
 
+use garcon_contract::provider_proxy::ProviderProxyPolicy;
 use ipnet::IpNet;
 use reqwest::Url;
 
@@ -69,6 +70,7 @@ impl Bypass {
     }
 }
 
+#[derive(Default)]
 pub(super) struct ProviderProxy {
     http: Option<String>,
     https: Option<String>,
@@ -78,6 +80,22 @@ pub(super) struct ProviderProxy {
 }
 
 impl ProviderProxy {
+    pub(super) fn from_policy(policy: &ProviderProxyPolicy) -> Self {
+        match policy {
+            ProviderProxyPolicy::Inherit => Self::from_lookup(|name| std::env::var(name).ok()),
+            ProviderProxyPolicy::Direct => Self::default(),
+            ProviderProxyPolicy::Custom {
+                http_proxy,
+                https_proxy,
+                no_proxy,
+            } => Self {
+                http: http_proxy.clone().filter(|value| !value.is_empty()),
+                https: https_proxy.clone().filter(|value| !value.is_empty()),
+                ..Self::with_bypass(no_proxy)
+            },
+        }
+    }
+
     pub(super) fn from_lookup(lookup: impl Fn(&str) -> Option<String>) -> Self {
         let read = |lower, upper| {
             lookup(lower)
@@ -85,13 +103,20 @@ impl ProviderProxy {
                 .or_else(|| lookup(upper).filter(|value| !value.is_empty()))
         };
         let no_proxy = read("no_proxy", "NO_PROXY").unwrap_or_default();
-        let entries = no_proxy.split(',');
         Self {
             http: read("http_proxy", "HTTP_PROXY"),
             https: read("https_proxy", "HTTPS_PROXY"),
             all: read("all_proxy", "ALL_PROXY"),
+            ..Self::with_bypass(&no_proxy)
+        }
+    }
+
+    fn with_bypass(no_proxy: &str) -> Self {
+        let entries = no_proxy.split(',');
+        Self {
             bypass_all: entries.clone().any(|entry| entry.trim() == "*"),
             bypass: entries.filter_map(Bypass::parse).collect(),
+            ..Self::default()
         }
     }
 

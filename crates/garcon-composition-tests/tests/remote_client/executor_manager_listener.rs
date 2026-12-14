@@ -288,7 +288,7 @@ impl RemoteExecutorFactory for CaptureReverseHandler {
 }
 
 remote_fault_test! {
-async fn reverse_credentials_require_the_current_primary_endpoint() {
+async fn reverse_provider_reads_require_the_current_primary_endpoint() {
     LocalSet::new().run_until(async {
         let (capture, mut endpoints) = mpsc::unbounded_channel();
         let calls = Rc::new(Cell::new(0));
@@ -317,6 +317,10 @@ async fn reverse_credentials_require_the_current_primary_endpoint() {
                 "kind":"api-provider-endpoint", "apiProviderId":"synthetic_provider", "endpointId":"synthetic_endpoint", "revision":1,
             }})),
         }), CancellationToken::new(), Rc::new(|_| {}), Rc::new(|_| {}));
+        let proxy = |handler: &RpcHandler| handler(Rc::new(ExecutorRpcRequest {
+            id: "proxy".into(), seq: 2, integration_id: AGENT.into(),
+            method: RpcMethod::AgentProxyResolve, request: Opaque::from_value(json!({})),
+        }), CancellationToken::new(), Rc::new(|_| {}), Rc::new(|_| {}));
         let assert_denied = |error: garcon_link::message_session::SessionError| {
             let error = error.downcast_ref::<AgentCallError>().unwrap();
             assert_eq!(error.outcome, AgentDeliveryOutcome::Rejected);
@@ -324,6 +328,8 @@ async fn reverse_credentials_require_the_current_primary_endpoint() {
         };
         assert_eq!(resolve(&primary_handler).await.unwrap().unwrap()["value"], "synthetic");
         assert_denied(resolve(&bulk_handler).await.unwrap_err());
+        assert_eq!(proxy(&primary_handler).await.unwrap().unwrap()["mode"], "inherit");
+        assert_denied(proxy(&bulk_handler).await.unwrap_err());
         assert_eq!(calls.get(), 1);
 
         let ready = Rc::new(Notify::new());
@@ -337,6 +343,8 @@ async fn reverse_credentials_require_the_current_primary_endpoint() {
         assert_ne!(replacement.transport.id, primary.transport.id);
         assert!(Rc::ptr_eq(&replacement.transport, &link.current().unwrap()));
         assert_denied(resolve(&primary_handler).await.unwrap_err());
+        assert_denied(proxy(&primary_handler).await.unwrap_err());
+        assert_eq!(proxy(&replacement_handler).await.unwrap().unwrap()["mode"], "inherit");
         assert_eq!(resolve(&replacement_handler).await.unwrap().unwrap()["value"], "synthetic");
         assert_eq!(calls.get(), 2);
         worker.dispose().await;
@@ -379,7 +387,7 @@ async fn reverse_credential_policy(controller_dials: bool) {
     use std::{collections::BTreeMap, path::Path};
 
     const KEY: &str = "synthetic-credential";
-    const OTHER: &str = "synthetic-anthropic";
+    const OTHER: &str = "claude";
     let root = TempDir::new().unwrap();
     let project = root.path().to_str().unwrap();
     let mut config = parse_server_config(
@@ -438,6 +446,7 @@ async fn reverse_credential_policy(controller_dials: bool) {
     let mut synthetic_start = wire.hold("error", "lifecycle.start");
     let mut credential_requests = wire.hold("request", "credentials.resolve");
     let mut reader = None;
+    let mut proxy_reader = None;
     let worker = WorkerFixture::start(
         link.clone(),
         &remote.id,
@@ -447,6 +456,7 @@ async fn reverse_credential_policy(controller_dials: bool) {
         WorkerFixtureRelayOptions::default(),
         |host| {
             reader = Some(host.api_providers.clone());
+            proxy_reader = Some(host.proxy.clone());
             let mut integration = Rc::new(Provider::new(host)).integration();
             integration.descriptor.supported_endpoint_protocols =
                 vec![ApiProtocol::OpenAiCompatible];
@@ -520,6 +530,25 @@ async fn reverse_credential_policy(controller_dials: bool) {
         }
         tokio::time::sleep(std::time::Duration::from_millis(10)).await;
     }
+    request(
+        "PUT",
+        &format!("/api/v1/agent-proxies?executorId={}", remote.id),
+        json!({"agentId":OTHER,"expected":{"mode":"inherit"},"proxy":{"mode":"direct"}}),
+        StatusCode::OK,
+    )
+    .await;
+    let mut proxies = wire.hold("request", "agentProxy.resolve");
+    let proxy_reader = proxy_reader.unwrap();
+    let (policy, ()) = tokio::join!(proxy_reader.resolve(CancellationToken::new()), async {
+        let frame = proxies.recv().await.unwrap();
+        assert_eq!(frame.session.lane, RpcLane::Primary);
+        frame.release_edited(|body| body["integrationId"] = json!(OTHER));
+    });
+    assert_eq!(
+        policy.unwrap(),
+        garcon_contract::provider_proxy::ProviderProxyPolicy::Direct
+    );
+
     let created = request(
         "POST",
         "/api/v1/api-providers",

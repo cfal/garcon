@@ -84,7 +84,7 @@ impl AgentIntegrationClass for AmpAgentIntegration {
     }
 
     fn create(&self, host: AgentHost) -> AgentIntegration {
-        let config = Rc::new(create_amp_config(host.environment));
+        let config = Rc::new(create_amp_config(host.environment).with_proxy(host.proxy));
         let logger = create_scoped_agent_logger(host.logger.clone(), ID);
         let sessions = Rc::new(PathNativeSessionCodec::new(ID));
         let clock: Rc<dyn Clock> = Rc::new(SystemClock);

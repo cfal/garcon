@@ -3,6 +3,7 @@ use std::error::Error;
 use async_trait::async_trait;
 use futures::{TryStreamExt, stream::LocalBoxStream};
 use garcon_base::errors::{ErrorInput, NamedError, error_message};
+use garcon_contract::provider_proxy::ProviderProxyPolicy;
 use garcon_interface::abort_signal::AbortSignal;
 use garcon_interface::resources::ExecutorResult;
 use garcon_js::json::to_js_string;
@@ -240,7 +241,7 @@ impl OpenCodeClient for OpenCodeSdkClient {
         let response = tokio::select! {
             biased;
             () = signal.token().cancelled() => Err(signal.abort_reason().into()),
-            response = provider_http::send(method, &url, headers, body) => response,
+            response = provider_http::send_with_proxy(&ProviderProxyPolicy::Direct, method, &url, headers, body) => response,
         };
         let response = match response {
             Ok(response) => response,
@@ -258,7 +259,7 @@ impl OpenCodeClient for OpenCodeSdkClient {
         let response = tokio::select! {
             biased;
             () = signal.token().cancelled() => return Err(signal.abort_reason().into()),
-            response = provider_http::send(Method::GET, &url, header::HeaderMap::new(), None) => response?,
+            response = provider_http::send_with_proxy(&ProviderProxyPolicy::Direct, Method::GET, &url, header::HeaderMap::new(), None) => response?,
         };
         let status = response.status();
         if !status.is_success() {

@@ -36,6 +36,7 @@ pub enum AgentCredentialReferenceKind {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AgentEndpointSelection {
+    pub proxy: crate::provider_proxy::ProviderProxyPolicy,
     pub api_provider_id: String,
     pub endpoint_id: String,
     pub provider_label: String,

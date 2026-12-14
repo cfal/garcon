@@ -21,11 +21,20 @@ const REMOTE: &str = "22222222-2222-4222-8222-222222222222";
 const MODELS: &str = "/api/v1/api-providers/models";
 
 async fn post(routes: &RouteMap<Route>, path: &str, executor: &str) -> (StatusCode, Value) {
+    post_body(routes, path, executor, &json!({"synthetic":true})).await
+}
+
+async fn post_body(
+    routes: &RouteMap<Route>,
+    path: &str,
+    executor: &str,
+    body: &Value,
+) -> (StatusCode, Value) {
     let url = Url::parse(&format!("http://localhost{path}?executorId={executor}")).unwrap();
     let request = Request::post(url.as_str())
         .header(http::header::CONTENT_TYPE, "application/json")
         .body(RequestBody::new(
-            http_body_util::Full::new(bytes::Bytes::from_static(br#"{"synthetic":true}"#)),
+            http_body_util::Full::new(serde_json::to_vec(body).unwrap().into()),
             Default::default(),
         ))
         .unwrap();
@@ -146,5 +155,148 @@ async fn qualifies_s_by_executor_and_preserves_typed_failures() {
         let (status, _) = post(&routes, path, "invalid").await;
         assert_eq!(status, StatusCode::BAD_REQUEST);
         assert_eq!(calls.get(), 3);
+    }
+}
+
+#[tokio::test]
+async fn test_and_fetch_gate_saved_keys_on_the_normalized_draft_proxy() {
+    tokio::task::LocalSet::new()
+        .run_until(check_discovery_routes())
+        .await;
+}
+
+async fn check_discovery_routes() {
+    use garcon_base::reference_retention::ReferenceLease;
+    use garcon_contract::provider_proxy::ProviderProxyPolicy;
+    use garcon_js::SystemClock;
+    use garcon_stores::api_providers::{
+        access::ApiProviderAccess,
+        assignments::ApiProviderAssignmentStore,
+        service::{ApiProviderService, PreparedDiscovery},
+        store::ApiProviderStore,
+    };
+
+    let root = tempfile::tempdir().unwrap();
+    let dir = root.path().to_str().unwrap();
+    ApiProviderAssignmentStore::initialize_fresh_workspace(root.path())
+        .await
+        .unwrap();
+    let assignments = ApiProviderAssignmentStore::open(dir).await.unwrap();
+    assignments
+        .bind_executor_retention(Rc::new(|_, _| Ok(ReferenceLease::new(|| {}))))
+        .unwrap();
+    let profiles = ApiProviderStore::open(dir, Rc::new(SystemClock))
+        .await
+        .unwrap();
+    let service = ApiProviderService::new(ApiProviderAccess::new(
+        profiles,
+        assignments,
+        Rc::new(|id| id == REMOTE),
+    ));
+    let proxy = json!({"mode":"custom","httpsProxy":"http://proxy.example"});
+    let mut endpoint = json!({
+        "protocol":"openai-compatible","baseUrl":"https://api.example/v1",
+        "defaultModel":"synthetic","apiKey":"saved-key"
+    });
+    let profile = service
+        .create(
+            json!({
+                "templateId":"custom","label":"Example","proxy":proxy,"endpoint":endpoint
+            }),
+            REMOTE,
+        )
+        .await
+        .unwrap()
+        .entry;
+    endpoint.as_object_mut().unwrap().remove("apiKey");
+    let captured = Rc::new(RefCell::new(Vec::new()));
+    let requests = captured.clone();
+    let routes = discovery_routes(async move |action, body, executor| {
+        assert_eq!(executor, REMOTE);
+        let prepared = match action {
+            DiscoveryAction::Test => service.prepare_test(body, executor)?,
+            DiscoveryAction::Models => service.prepare_discovery(body, executor)?,
+        };
+        match prepared {
+            PreparedDiscovery::Answer(answer) => Ok(answer),
+            PreparedDiscovery::Request(request) => {
+                requests.borrow_mut().push((request.proxy, request.api_key));
+                Ok(ApiProviderModelDiscoveryResponse {
+                    success: true,
+                    models: None,
+                    error: None,
+                })
+            }
+        }
+    });
+    let saved: ProviderProxyPolicy = serde_json::from_value(proxy).unwrap();
+    for path in ["/api/v1/api-providers/test", MODELS] {
+        let mut body = if path == MODELS {
+            endpoint.clone()
+        } else {
+            json!({"templateId":"custom","label":"Example","endpoint":endpoint})
+        };
+        body["apiProviderId"] = json!(profile.id);
+        body["endpointId"] = json!(profile.endpoints[0].id);
+        body["revision"] = json!(profile.revision);
+        let refusal = json!({"success":false,"error":"Save the proxy change first or enter a key to test it."});
+        assert_eq!(
+            post_body(&routes, path, REMOTE, &body).await,
+            (StatusCode::OK, refusal.clone())
+        );
+        body["proxy"] = json!({"mode":"direct"});
+        assert_eq!(
+            post_body(&routes, path, REMOTE, &body).await,
+            (StatusCode::OK, refusal)
+        );
+        for invalid in [
+            Value::Null,
+            json!({"mode":"custom","httpsProxy":"http://private@proxy.example"}),
+        ] {
+            body["proxy"] = invalid;
+            let (status, error) = post_body(&routes, path, REMOTE, &body).await;
+            assert_eq!(status, StatusCode::BAD_REQUEST);
+            assert_eq!(error["errorCode"], "VALIDATION_FAILED");
+            assert_eq!(error["error"], "Invalid proxy");
+            let message = error.to_string();
+            for private in ["private", "proxy.example", "saved-key"] {
+                assert!(!message.contains(private));
+            }
+        }
+        assert!(captured.borrow().is_empty());
+        body["proxy"] = json!({"mode":"custom","httpsProxy":"http://proxy.example/"});
+        let success = (StatusCode::OK, json!({"success":true}));
+        assert_eq!(post_body(&routes, path, REMOTE, &body).await, success);
+        body["proxy"] = json!({"mode":"direct"});
+        let mut explicit = body.clone();
+        let target = if path == MODELS {
+            &mut explicit
+        } else {
+            &mut explicit["endpoint"]
+        };
+        target["apiKey"] = json!("draft-key");
+        assert_eq!(post_body(&routes, path, REMOTE, &explicit).await, success);
+        let mut standalone = explicit.clone();
+        standalone["apiProviderId"] = json!("unrelated");
+        standalone.as_object_mut().unwrap().remove("endpointId");
+        standalone.as_object_mut().unwrap().remove("revision");
+        standalone.as_object_mut().unwrap().remove("proxy");
+        assert_eq!(post_body(&routes, path, REMOTE, &standalone).await, success);
+        let target = if path == MODELS {
+            &mut body
+        } else {
+            &mut body["endpoint"]
+        };
+        target["modelDiscovery"] = json!("ollama-tags");
+        assert_eq!(post_body(&routes, path, REMOTE, &body).await, success);
+        assert_eq!(
+            captured.take(),
+            vec![
+                (saved.clone(), Some("saved-key".to_owned())),
+                (ProviderProxyPolicy::Direct, Some("draft-key".to_owned())),
+                (ProviderProxyPolicy::Inherit, Some("draft-key".to_owned())),
+                (ProviderProxyPolicy::Direct, None),
+            ]
+        );
     }
 }

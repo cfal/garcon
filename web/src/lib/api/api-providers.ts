@@ -3,7 +3,7 @@ import type {
 	ApiProviderInput,
 	ApiProviderUpdateResult,
 	ApiProviderCreateResult,
-	ApiProviderManagement,
+	ProviderEditorSnapshot,
 	ApiProviderModelDiscoveryRequest,
 	ApiProviderModelDiscoveryResponse,
 } from '$shared/api-providers';
@@ -12,7 +12,7 @@ export async function createApiProvider(input: ApiProviderInput, executorId = 'l
 	return apiPost(`/api/v1/api-providers?executorId=${encodeURIComponent(executorId)}`, input);
 }
 
-export function getApiProviderManagement(): Promise<ApiProviderManagement> {
+export function getApiProviderManagement(): Promise<ProviderEditorSnapshot> {
 	return apiGet('/api/v1/api-providers');
 }
 

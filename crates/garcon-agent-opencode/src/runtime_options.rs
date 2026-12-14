@@ -21,11 +21,17 @@ const DEFAULT_MODEL_CACHE_TTL: Duration = Duration::from_secs(5 * 60);
 const DEFAULT_SHUTDOWN_STARTUP_GRACE: Duration = Duration::from_millis(100);
 const DEFAULT_SHUTDOWN_FORK_GRACE: Duration = Duration::from_secs(3);
 
+pub struct OpenCodeLaunch {
+    pub signal: AbortSignal,
+    pub proxy: garcon_contract::provider_proxy::ProviderProxyPolicy,
+}
+
 pub(crate) type OpenCodeInstanceFactory =
-    Rc<dyn Fn(AbortSignal) -> LocalBoxFuture<'static, ExecutorResult<Rc<OpenCodeInstance>>>>;
+    Rc<dyn Fn(OpenCodeLaunch) -> LocalBoxFuture<'static, ExecutorResult<Rc<OpenCodeInstance>>>>;
 
 #[derive(Default)]
 pub struct OpenCodeRuntimeOptions {
+    pub proxy: Option<Rc<dyn garcon_interface::host::AgentProxyReader>>,
     pub logger: Option<Rc<dyn AgentLogger>>,
     pub startup_timeout: Option<Duration>,
     pub model_discovery_timeout: Option<Duration>,
@@ -45,6 +51,7 @@ pub struct OpenCodeRuntimeOptions {
 }
 
 pub struct NormalizedOpenCodeRuntimeOptions {
+    pub proxy: Rc<dyn garcon_interface::host::AgentProxyReader>,
     pub startup_timeout: Duration,
     pub model_discovery_timeout: Duration,
     pub request_timeout: Duration,
@@ -66,6 +73,10 @@ pub(super) fn normalize_open_code_runtime_options(
     plugin: &SessionIdentityPlugin,
 ) -> NormalizedOpenCodeRuntimeOptions {
     NormalizedOpenCodeRuntimeOptions {
+        proxy: options
+            .proxy
+            .clone()
+            .unwrap_or_else(|| Rc::new(garcon_interface::host::InheritProxy)),
         startup_timeout: options.startup_timeout.unwrap_or(DEFAULT_STARTUP_TIMEOUT),
         model_discovery_timeout: options
             .model_discovery_timeout
@@ -93,8 +104,10 @@ pub(super) fn normalize_open_code_runtime_options(
         create_instance: options.create_instance.clone().unwrap_or_else(|| {
             let processes = processes.clone();
             let plugin = plugin.clone();
-            Rc::new(move |signal| {
-                create_open_code_instance(signal, processes.clone(), plugin.clone()).boxed_local()
+            Rc::new(move |launch| {
+                let OpenCodeLaunch { signal, proxy } = launch;
+                create_open_code_instance(signal, proxy, processes.clone(), plugin.clone())
+                    .boxed_local()
             })
         }),
         find_executable: options.find_executable.clone(),

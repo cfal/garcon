@@ -28,6 +28,7 @@ fn protocol(wire: &Wire) -> OpenAiCompatibleChatProtocol {
 
 fn options() -> DirectSingleQueryOptions {
     DirectSingleQueryOptions {
+        proxy: Default::default(),
         model: "reasoning-model".into(),
         thinking_mode: ThinkingMode::None,
         timeout_ms: None,

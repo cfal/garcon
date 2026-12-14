@@ -83,6 +83,9 @@ pub(crate) async fn run_single_query(
             run_acp_single_query_with_shutdown(AcpSingleQueryOptions {
                 spawn: AcpSpawnSpec {
                     command: config.binary()?,
+                    proxy: garcon_agents_acp::single_query::single_query_proxy(
+                        config.proxy.as_ref(), signal.token(), config.shutdown.as_ref(),
+                    ).await?,
                     args: vec!["acp".into()],
                     cwd,
                     env: cursor_child_env(config, overrides)?,

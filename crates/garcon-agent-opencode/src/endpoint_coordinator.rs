@@ -38,7 +38,14 @@ use crate::logging::log_fields;
 
 type Settled = Shared<LocalBoxFuture<'static, ()>>;
 type AssertAvailable = Rc<dyn Fn() -> LocalBoxFuture<'static, ExecutorResult<()>>>;
-type EnsureUnlocked = Rc<dyn Fn() -> LocalBoxFuture<'static, ExecutorResult<Rc<OpenCodeInstance>>>>;
+pub enum Acquisition {
+    Control,
+    Discovery,
+    Query(AbortSignal),
+    Turn(AbortSignal),
+}
+type EnsureUnlocked =
+    Rc<dyn Fn(Acquisition) -> LocalBoxFuture<'static, ExecutorResult<Rc<OpenCodeInstance>>>>;
 
 pub struct OpenCodeEndpointCoordinatorOptions {
     pub assert_available: AssertAvailable,
@@ -113,7 +120,13 @@ impl OpenCodeEndpointCoordinator {
     }
 
     pub fn idle(&self) -> bool {
-        self.request_leases.get() == 0 && self.turn_admissions.get() == 0
+        self.idle_except(0)
+    }
+
+    pub fn idle_except(&self, admissions: usize) -> bool {
+        self.request_leases.get() == 0
+            && self.turn_admissions.get() == admissions
+            && self.protected_native_work.borrow().pending.is_empty()
     }
 
     pub fn run_transition<T, F>(
@@ -152,6 +165,19 @@ impl OpenCodeEndpointCoordinator {
     where
         F: Future<Output = ExecutorResult<T>>,
     {
+        self.acquire_lease(operation, admission_signal, Acquisition::Control)
+            .await
+    }
+
+    pub async fn acquire_lease<T, F>(
+        self: &Rc<Self>,
+        operation: impl FnOnce(Rc<dyn OpenCodeClient>) -> F,
+        admission_signal: Option<AbortSignal>,
+        acquisition: Acquisition,
+    ) -> ExecutorResult<T>
+    where
+        F: Future<Output = ExecutorResult<T>>,
+    {
         let pending_lease = self.run_transition({
             let owner = self.clone();
             let admission_signal = admission_signal.clone();
@@ -159,7 +185,10 @@ impl OpenCodeEndpointCoordinator {
                 check_admission(admission_signal.as_ref())?;
                 (owner.options.assert_available)().await?;
                 check_admission(admission_signal.as_ref())?;
-                let client = (owner.options.ensure_unlocked)().await?.client.clone();
+                let client = (owner.options.ensure_unlocked)(acquisition)
+                    .await?
+                    .client
+                    .clone();
                 check_admission(admission_signal.as_ref())?;
                 owner.request_started();
                 Ok(OpenCodeClientLease { owner, client })

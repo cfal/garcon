@@ -2,6 +2,7 @@ use std::rc::Rc;
 
 use async_trait::async_trait;
 use garcon_contract::agent_execution::AgentCredentialReference;
+use garcon_contract::provider_proxy::ProviderProxyPolicy;
 use garcon_js::json::Opaque;
 use indexmap::IndexMap;
 use serde::{Deserialize, Serialize};
@@ -9,7 +10,9 @@ use tokio_util::sync::CancellationToken;
 
 use crate::resources::{AgentResourceScope, ExecutorResult};
 
+#[derive(Clone)]
 pub struct AgentHost {
+    pub proxy: Rc<dyn AgentProxyReader>,
     pub agent_id: String,
     pub scope: AgentResourceScope,
     pub logger: Rc<dyn AgentLogger>,
@@ -39,6 +42,20 @@ pub trait AgentLogger {
     fn info(&self, message: &str, fields: Option<&IndexMap<String, Opaque>>);
     fn warn(&self, message: &str, fields: Option<&IndexMap<String, Opaque>>);
     fn error(&self, message: &str, fields: Option<&IndexMap<String, Opaque>>);
+}
+
+#[async_trait(?Send)]
+pub trait AgentProxyReader {
+    async fn resolve(&self, signal: CancellationToken) -> ExecutorResult<ProviderProxyPolicy>;
+}
+
+pub struct InheritProxy;
+
+#[async_trait(?Send)]
+impl AgentProxyReader for InheritProxy {
+    async fn resolve(&self, _signal: CancellationToken) -> ExecutorResult<ProviderProxyPolicy> {
+        Ok(ProviderProxyPolicy::Inherit)
+    }
 }
 
 pub trait AgentEnvironmentReader {

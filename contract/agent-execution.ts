@@ -1,3 +1,4 @@
+import type { ProviderProxyPolicy } from './provider-proxy.js';
 import type { ApiProtocol, OpenAiEndpointCapabilities } from './api-providers.js';
 
 export interface AgentAttachment {
@@ -15,6 +16,7 @@ export interface AgentCredentialReference {
 }
 
 export interface AgentEndpointSelection {
+  readonly proxy: ProviderProxyPolicy;
   readonly apiProviderId: string;
   readonly endpointId: string;
   readonly providerLabel: string;

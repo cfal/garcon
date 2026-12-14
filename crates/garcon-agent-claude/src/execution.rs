@@ -4,6 +4,7 @@ use async_trait::async_trait;
 use garcon_agents_common::{
     execution::{
         admission::assert_execution_open,
+        provider_proxy::{launch_proxy, launch_proxy_for_admission},
         resolve_endpoint::resolve_agent_endpoint_with_admission,
         runtime_events::{
             AgentRuntimeEvent, AgentRuntimeExecution, AgentRuntimeExecutionContext,
@@ -15,16 +16,17 @@ use garcon_agents_common::{
 };
 use garcon_base::event_loop::spawn_started;
 use garcon_contract::{
-    chat_modes::ClaudeThinkingMode, transcript_seed::receipt_for_carried_context,
+    chat_modes::ClaudeThinkingMode, provider_proxy::ProviderProxyPolicy,
+    transcript_seed::receipt_for_carried_context,
 };
 use garcon_interface::{
     errors::{AgentIntegrationError, AgentIntegrationErrorCode},
     execution::{
-        AgentProjectPathUpdatePreparation, AgentProjectPathUpdateRequest, AgentRunningSession,
-        AgentSessionConfiguration, AgentSessionConfigurationUpdate,
+        AgentExecutionAdmission, AgentProjectPathUpdatePreparation, AgentProjectPathUpdateRequest,
+        AgentRunningSession, AgentSessionConfiguration, AgentSessionConfigurationUpdate,
         AgentSessionConfigurationUpdates,
     },
-    host::{AgentHost, AgentLogger},
+    host::{AgentHost, AgentLogger, AgentProxyReader},
     producer::AgentEstablishedSession,
     resources::{ExecutorCallOptions, ExecutorResult},
     transcript::AgentNativeSessionRef,
@@ -45,8 +47,40 @@ use crate::{
     },
     runtime_types::{
         ClaudeExecutionRequest, ClaudeProjectPathUpdate, ClaudeResumeRequest, ClaudeStartRequest,
+        assert_claude_execution_open,
     },
 };
+
+pub(crate) struct ClaudeLaunchProxy {
+    pub profile: Option<ProviderProxyPolicy>,
+    pub native: Rc<dyn AgentProxyReader>,
+}
+
+impl ClaudeLaunchProxy {
+    pub(crate) async fn resolve(
+        &self,
+        signal: &tokio_util::sync::CancellationToken,
+    ) -> ExecutorResult<ProviderProxyPolicy> {
+        launch_proxy(self.profile.as_ref(), self.native.as_ref(), signal).await
+    }
+
+    pub(crate) async fn resolve_for_admission(
+        &self,
+        admission: Option<&dyn AgentExecutionAdmission>,
+    ) -> ExecutorResult<ProviderProxyPolicy> {
+        assert_claude_execution_open(admission)?;
+        launch_proxy_for_admission(self.profile.as_ref(), self.native.as_ref(), admission).await
+    }
+}
+
+impl Default for ClaudeLaunchProxy {
+    fn default() -> Self {
+        Self {
+            profile: None,
+            native: Rc::new(garcon_interface::host::InheritProxy),
+        }
+    }
+}
 
 pub(crate) struct ClaudeExecution {
     pub host: Rc<AgentHost>,
@@ -111,6 +145,7 @@ impl AgentRuntimeExecution for ClaudeExecution {
         let (activated, activation) = oneshot::channel::<ExecutorResult<()>>();
         let activated = Rc::new(RefCell::new(Some(activated)));
         let execution = execution_fields(
+            self.host.proxy.clone(),
             context,
             command,
             attachments,
@@ -172,6 +207,7 @@ impl AgentRuntimeExecution for ClaudeExecution {
         self.runtime
             .run_claude_turn(ClaudeResumeRequest {
                 execution: execution_fields(
+                    self.host.proxy.clone(),
                     request.context,
                     request.prompt,
                     request.attachments,
@@ -308,6 +344,7 @@ impl AgentProjectPathUpdatePreparation for Relocation {
 }
 
 fn execution_fields(
+    native: Rc<dyn AgentProxyReader>,
     context: AgentRuntimeExecutionContext,
     command: String,
     images: Vec<garcon_contract::agent_execution::AgentAttachment>,
@@ -315,6 +352,10 @@ fn execution_fields(
     publish: AgentRuntimePublisher,
 ) -> ClaudeExecutionRequest {
     ClaudeExecutionRequest {
+        proxy: ClaudeLaunchProxy {
+            native,
+            profile: context.endpoint.map(|endpoint| endpoint.proxy),
+        },
         chat_id: context.chat_id,
         project_path: context.project_path,
         model: context.model,

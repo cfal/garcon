@@ -13,6 +13,7 @@ use indexmap::IndexMap;
 use crate::session_options::ClaudeSessionOptions;
 
 pub(crate) struct ClaudeExecutionRequest {
+    pub proxy: crate::execution::ClaudeLaunchProxy,
     pub chat_id: String,
     pub project_path: String,
     pub model: String,

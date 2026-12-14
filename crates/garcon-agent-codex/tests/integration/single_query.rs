@@ -145,3 +145,86 @@ async fn isolated_codex_exec_matches_bun_on_arguments_stdin_and_result() {
         })
         .await;
 }
+
+#[tokio::test]
+async fn exec_applies_proxy_after_environment_overrides() {
+    use garcon_contract::provider_proxy::ProviderProxyPolicy;
+
+    LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let binary = root.path().join("fake-codex");
+            let names = [
+                "HTTP_PROXY",
+                "http_proxy",
+                "HTTPS_PROXY",
+                "https_proxy",
+                "NO_PROXY",
+                "no_proxy",
+                "ALL_PROXY",
+                "all_proxy",
+                "SYNTHETIC_SENTINEL",
+            ];
+            let parent = names.map(std::env::var_os);
+            let values = names
+                .map(|name| format!("\"${{{name}-absent}}\""))
+                .join(" ");
+            write_executable(
+                &binary,
+                format!("#!/bin/sh\ncat >/dev/null\nprintf '%s\\n' {values}\n"),
+                0o755,
+            )
+            .unwrap();
+            let mut env = IndexMap::from(names.map(|name| (name.to_owned(), name.to_owned())));
+            env.insert("GARCON_CODEX_CLI".into(), binary.to_str().unwrap().into());
+            for (proxy, expected) in [
+                (ProviderProxyPolicy::Inherit, names),
+                (
+                    ProviderProxyPolicy::Direct,
+                    [
+                        "absent",
+                        "absent",
+                        "absent",
+                        "absent",
+                        "absent",
+                        "absent",
+                        "absent",
+                        "absent",
+                        "SYNTHETIC_SENTINEL",
+                    ],
+                ),
+                (
+                    ProviderProxyPolicy::Custom {
+                        http_proxy: None,
+                        https_proxy: Some("http://synthetic.invalid".into()),
+                        no_proxy: "localhost".into(),
+                    },
+                    [
+                        "absent",
+                        "absent",
+                        "http://synthetic.invalid",
+                        "http://synthetic.invalid",
+                        "localhost",
+                        "localhost",
+                        "absent",
+                        "absent",
+                        "SYNTHETIC_SENTINEL",
+                    ],
+                ),
+            ] {
+                let observed = run_single_query(
+                    "synthetic".into(),
+                    CodexSingleQueryOptions {
+                        proxy,
+                        env_overrides: Some(env.clone()),
+                        ..Default::default()
+                    },
+                )
+                .await
+                .unwrap();
+                assert_eq!(observed, expected.join("\n"));
+                assert!(names.map(std::env::var_os) == parent);
+            }
+        })
+        .await;
+}

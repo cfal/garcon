@@ -91,6 +91,9 @@
                 ],
                 "id": "seeded_openai",
                 "label": "Seeded OpenAI",
+                "proxy": {
+                  "mode": "inherit"
+                },
                 "revision": 3,
                 "templateId": "custom",
                 "updatedAt": "{{timestamp}}"

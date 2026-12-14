@@ -17,6 +17,7 @@ use garcon_agent_amp::{
     config::{AmpConfig, create_amp_config},
     history_loader::load_amp_chat_messages,
 };
+use garcon_agents_common::execution::provider_proxy::testing::{TestProxy, https_proxy_wrapper};
 use garcon_agents_common::{
     cli_turn::request::{CliExecutionRequest, CliResumeRequest, CliStartRequest},
     execution::runtime_events::{
@@ -53,14 +54,15 @@ mod process_exit;
 
 use garcon_test_doubles::TestEnvironment;
 
-fn config(root: &Path) -> Rc<AmpConfig> {
+fn install_fixture(root: &Path) -> TestEnvironment {
     let binary = root.join("amp.ts");
     garcon_cases::fixtures::write_executable(&binary, include_bytes!("../fixtures/amp.ts"), 0o700)
         .unwrap();
-    Rc::new(create_amp_config(Rc::new(TestEnvironment::new([(
-        "AMP_BINARY",
-        binary.to_str().unwrap().to_owned(),
-    )]))))
+    TestEnvironment::new([("AMP_BINARY", binary.to_str().unwrap().to_owned())])
+}
+
+fn config(root: &Path) -> Rc<AmpConfig> {
+    Rc::new(create_amp_config(Rc::new(install_fixture(root))))
 }
 
 fn request(
@@ -92,6 +94,13 @@ fn request(
             },
         },
     }
+}
+
+fn proxied_amp(root: &Path, proxy: Rc<TestProxy>) -> Rc<AmpConfig> {
+    if !root.join("amp.ts").exists() {
+        install_fixture(root);
+    }
+    Rc::new(scripted_amp(root, &https_proxy_wrapper("amp.ts")).with_proxy(proxy))
 }
 
 #[tokio::test]
@@ -414,8 +423,9 @@ async fn resolves_startsession_on_thread_init_before_the_turn_finishes() {
             timeout(Duration::from_secs(5), async {
                 let root = tempfile::tempdir().unwrap();
                 let host = conformance_host("amp", root.path()).unwrap();
+                let proxy = Rc::new(TestProxy::https_only());
                 let runtime = Rc::new(AmpCliRuntime::new(
-                    AmpProtocol::new(config(root.path())),
+                    AmpProtocol::new(proxied_amp(root.path(), proxy.clone())),
                     host.logger,
                     Rc::new(ManualClock::new(0)),
                     DEFAULT_TIMINGS,
@@ -432,6 +442,7 @@ async fn resolves_startsession_on_thread_init_before_the_turn_finishes() {
                     publish(event);
                 });
                 let session = runtime.start_session(start).await.unwrap();
+                assert_eq!(proxy.calls(), 1);
                 assert_eq!(session.agent_session_id, ID);
                 assert_eq!(
                     session.native_path.as_deref(),
@@ -505,6 +516,7 @@ async fn replays_the_export_and_preserves_one_shot_exit_diagnostics() {
         "Amp thread export is not valid JSON"
     );
 
+    let config = proxied_amp(root.path(), Rc::new(TestProxy::https_only()));
     let options = json!({ "cwd": cwd, "timeoutMs": 5000, "model": "low" });
     assert_eq!(
         run_single_query("synthetic", &options, None, &config, host.logger.as_ref())

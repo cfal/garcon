@@ -84,6 +84,20 @@ impl Drop for QueryConnection {
     }
 }
 
+pub async fn single_query_proxy(
+    reader: &dyn garcon_interface::host::AgentProxyReader,
+    signal: &CancellationToken,
+    shutdown: Option<&AcpShutdown>,
+) -> ExecutorResult<garcon_contract::provider_proxy::ProviderProxyPolicy> {
+    let lifetime = shutdown.map(AcpShutdown::signal).unwrap_or_default();
+    tokio::select! {
+        biased;
+        () = lifetime.cancelled() => Err("ACP integration is shutting down.".into()),
+        () = signal.cancelled() => Err("ACP query cancelled.".into()),
+        result = garcon_agents_common::execution::provider_proxy::launch_proxy(None, reader, signal) => result,
+    }
+}
+
 pub async fn run_acp_single_query(options: AcpSingleQueryOptions) -> ExecutorResult<String> {
     run_acp_single_query_with_shutdown(options, None).await
 }

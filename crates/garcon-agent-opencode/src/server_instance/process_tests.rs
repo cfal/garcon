@@ -48,6 +48,7 @@ impl Fixture {
             create_open_code_instance_at(
                 executable.as_os_str(),
                 AbortSignal::new(),
+                Default::default(),
                 &TaskTracker::new(),
                 SessionIdentityPlugin::default(),
             )

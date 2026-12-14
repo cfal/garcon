@@ -73,6 +73,7 @@ pub(super) async fn prepare(spec: &AcpSpawnSpec) -> ExecutorResult<PreparedProce
                     command.env(name, value);
                 }
             }
+            garcon_agents_common::execution::provider_proxy::apply_proxy(command, &spec.proxy);
         },
     )
     .await
@@ -440,6 +441,7 @@ mod tests {
         };
 
         let spec = AcpSpawnSpec {
+            proxy: Default::default(),
             command: "sh".into(),
             args: vec!["-c".into(), "printf '%s\\n' \"$$\"; exec sleep 60".into()],
             cwd: env!("CARGO_MANIFEST_DIR").into(),
@@ -527,6 +529,7 @@ mod tests {
         use tokio::io::AsyncReadExt;
 
         let spec = AcpSpawnSpec {
+            proxy: Default::default(),
             command: "sh".into(),
             args: vec![
                 "-c".into(),
@@ -582,6 +585,7 @@ mod tests {
 
         fn shell_spec(script: &str) -> AcpSpawnSpec {
             AcpSpawnSpec {
+                proxy: Default::default(),
                 command: "sh".into(),
                 args: vec!["-c".into(), script.into()],
                 cwd: env!("CARGO_MANIFEST_DIR").into(),

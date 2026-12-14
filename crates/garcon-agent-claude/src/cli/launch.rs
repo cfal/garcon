@@ -1,4 +1,12 @@
+use garcon_contract::provider_proxy::ProviderProxyPolicy;
+
 use super::*;
+
+struct RegisteredLaunch<'a> {
+    version: CliVersion,
+    proxy: ProviderProxyPolicy,
+    admission: Option<&'a dyn garcon_interface::execution::AgentExecutionAdmission>,
+}
 
 impl ClaudeCli {
     #[cfg(all(test, unix))]
@@ -18,7 +26,7 @@ impl ClaudeCli {
         session: &Rc<ClaudeRunningSession>,
         options: ClaudeSessionOptions,
         resume: bool,
-        version: Option<CliVersion>,
+        launch: Option<RegisteredLaunch<'_>>,
         on_message: Rc<ClaudeStreamHandler>,
     ) -> ExecutorResult<()> {
         let prior_retirement = session.retirement();
@@ -26,6 +34,9 @@ impl ClaudeCli {
             prior.as_ref().clone().await?;
         }
         self.retirements.wait(&session.id, &session.chat_id).await?;
+        if let Some(launch) = &launch {
+            assert_claude_execution_open(launch.admission)?;
+        }
         if self.shutting_down.get()
             || !self
                 .session(&session.id)
@@ -46,7 +57,7 @@ impl ClaudeCli {
             stream_json: true,
             ..Default::default()
         })?;
-        if let Some(version) = version {
+        if let Some(RegisteredLaunch { version, .. }) = &launch {
             let fields = cli_log_fields([
                 ("binary", json!(executable.to_string_lossy())),
                 ("chatId", json!(session.chat_id)),
@@ -70,6 +81,7 @@ impl ClaudeCli {
         )?;
         environment.insert("CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS".into(), "1".into());
         let process = spawn_claude_subprocess(ClaudeProcessOptions {
+            proxy: launch.map(|launch| launch.proxy).unwrap_or_default(),
             executable,
             arguments: args.into_iter().map(OsString::from).collect(),
             cwd: options.project_path.clone().into(),
@@ -190,13 +202,19 @@ impl ClaudeCli {
         options: ClaudeSessionOptions,
         resume: bool,
         version: CliVersion,
+        proxy: ProviderProxyPolicy,
+        admission: Option<&dyn garcon_interface::execution::AgentExecutionAdmission>,
     ) -> ExecutorResult<()> {
         let logger = self.logger.clone();
         self.spawn_cli_with_version(
             session,
             options,
             resume,
-            Some(version),
+            Some(RegisteredLaunch {
+                version,
+                proxy,
+                admission,
+            }),
             Rc::new(move |_, message| {
                 if message["type"] == "system" {
                     return;
@@ -236,6 +254,10 @@ impl ClaudeCli {
             return Err("agentSessionId is required when starting a Claude session".into());
         }
 
+        let proxy = execution.proxy.resolve_for_admission(admission).await?;
+        if self.shutting_down.get() {
+            return Err("Claude runtime is shutting down".into());
+        }
         let options = execution.session_options(&agent_session_id);
         let session = Rc::new(ClaudeRunningSession::new(options.clone()));
         session.begin_initialization();
@@ -277,7 +299,7 @@ impl ClaudeCli {
         let mut prepared = None;
         let mut result = async {
             assert_claude_execution_open(admission)?;
-            self.spawn_registered_cli(&session, options, false, version)
+            self.spawn_registered_cli(&session, options, false, version, proxy, admission)
                 .await?;
             assert_claude_execution_open(admission)?;
             let attachments = prepared.insert(
