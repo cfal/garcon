@@ -50,11 +50,10 @@ impl AgentScopedStorage for Host {
             .clone()
             .unwrap_or_else(|| PathBuf::from(&self.root))
             .join(namespace);
-        let mut builder = tokio::fs::DirBuilder::new();
-        builder.recursive(true);
-        #[cfg(unix)]
-        builder.mode(0o700);
-        builder.create(&path).await?;
+        garcon_base::private_file::async_directory_builder()
+            .recursive(true)
+            .create(&path)
+            .await?;
         path.into_os_string()
             .into_string()
             .map_err(|_| "Test storage path is not Unicode".into())
@@ -128,4 +127,20 @@ pub(crate) fn integration_error<'a>(
     error
         .downcast_ref::<AgentIntegrationError>()
         .expect("an agent integration error")
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn storage_fixture_creates_private_parent_and_namespace() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let root = tempfile::tempdir().unwrap();
+    let (_, storage) = host(root.path());
+    let parent = root.path().join("storage");
+    storage.storage_root.replace(Some(parent.clone()));
+    storage.directory("shell").await.unwrap();
+    for path in [parent.join("shell"), parent] {
+        let metadata = tokio::fs::metadata(path).await.unwrap();
+        assert_eq!(metadata.permissions().mode() & 0o777, 0o700);
+    }
 }
