@@ -155,26 +155,17 @@ mod environment {
         auth::antigravity_login_environment,
         config::{AntigravityConfig, child_environment},
     };
-    use garcon_interface::{host::AgentEnvironmentReader, resources::ExecutorResult};
+    use garcon_test_doubles::TestEnvironment;
 
-    struct Environment {
-        binary: Option<String>,
-        method: Option<&'static str>,
-    }
-
-    impl AgentEnvironmentReader for Environment {
-        fn get(&self, name: &str) -> ExecutorResult<Option<String>> {
-            Ok(match name {
-                "GARCON_ANTIGRAVITY_BINARY" => self.binary.clone(),
-                "GARCON_ANTIGRAVITY_AUTH_METHOD" => self.method.map(str::to_owned),
-                "GEMINI_API_KEY" => Some("configured-key".into()),
-                _ => None,
-            })
+    fn config(binary: Option<&str>, method: Option<&str>) -> AntigravityConfig {
+        let mut variables = vec![("GEMINI_API_KEY", "configured-key")];
+        if let Some(binary) = binary {
+            variables.push(("GARCON_ANTIGRAVITY_BINARY", binary));
         }
-    }
-
-    fn config(binary: Option<String>, method: Option<&'static str>) -> AntigravityConfig {
-        AntigravityConfig::new(Rc::new(Environment { binary, method }))
+        if let Some(method) = method {
+            variables.push(("GARCON_ANTIGRAVITY_AUTH_METHOD", method));
+        }
+        AntigravityConfig::new(Rc::new(TestEnvironment::new(variables)))
     }
 
     fn with_executor_env(test: &str) -> bool {
@@ -211,7 +202,7 @@ mod environment {
         ) {
             return;
         }
-        let configured = config(Some("./agy".into()), None);
+        let configured = config(Some("./agy"), None);
         assert!(
             configured
                 .binary()
