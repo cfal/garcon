@@ -141,6 +141,25 @@ describe('WsConnection', () => {
 		expect(parent.isCurrent()).toBe(false);
 	});
 
+	it('probes only the current preview parent and shares an in-flight heartbeat', () => {
+		const connection = new WsConnection();
+		connection.connect('token');
+		const first = mockSockets[0];
+		first.open();
+		const retired = connection.browserPreviewParent!;
+		connection.connect('token');
+		const current = mockSockets[1];
+		current.open();
+		retired.probeHeartbeat();
+		expect(current.send).not.toHaveBeenCalled();
+		connection.browserPreviewParent!.probeHeartbeat();
+		connection.browserPreviewParent!.probeHeartbeat();
+		expect(current.send).toHaveBeenCalledTimes(1);
+		expect(lastSentPayload(current)).toMatchObject({ type: 'ws-ping' });
+		expect(current.close).not.toHaveBeenCalled();
+		connection.disconnect();
+	});
+
 	it('bounds a stalled drain without dropping pushes or corrupting its next read', () => {
 		const warning = vi.spyOn(console, 'warn').mockImplementation(() => {});
 		const ws = new WsConnection();
