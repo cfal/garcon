@@ -43,6 +43,13 @@ impl AgentCommandScheduler for ActionProbe {
 }
 
 impl AgentCommandNotices for ActionProbe {
+    fn probe_existing_pinned<'a>(
+        &'a self,
+        _: &'a LedgerKey,
+    ) -> LocalBoxFuture<'a, Result<Option<LedgerPin>, WritablePinError>> {
+        Box::pin(std::future::ready(Ok(None)))
+    }
+
     fn existing_current_view(&self, chat: &str) -> LedgerResult<Option<TranscriptViewId>> {
         assert_eq!(chat, SOURCE);
         let view = if self.next_view.get() {
