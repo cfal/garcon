@@ -310,8 +310,8 @@ mod tests {
 
     use super::*;
     use crate::store::{
-        InitializeViewInput, LedgerAdmissionError, LedgerKeyError, LedgerPin,
-        close_tests::hold_statement,
+        InitializeViewInput, LedgerAdmissionError, LedgerKeyError, LedgerPin, PinAcquireError,
+        WritablePinError, close_tests::hold_statement,
     };
     use crate::{
         blocking_store::CloseOutcome, errors::LedgerCodecError, service::TranscriptLedgerService,
@@ -761,7 +761,9 @@ mod tests {
                 store.close_managed_chat(&failed).await.unwrap();
                 assert!(matches!(
                     store.ensure_open_pinned(&failed).await,
-                    Err(error) if matches!(error.downcast_ref(), Some(crate::store::LedgerAdmissionError::Retired))
+                    Err(WritablePinError::Acquire(PinAcquireError::Admission(
+                        LedgerAdmissionError::Retired
+                    )))
                 ));
                 let retry = store.capture_chat_key(failed.chat_id()).unwrap();
                 assert!(failed != retry);

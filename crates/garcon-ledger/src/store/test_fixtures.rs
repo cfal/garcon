@@ -133,7 +133,7 @@ impl TranscriptLedgerStore {
 
     pub async fn pin_chat_for_test(self: &Rc<Self>, chat_id: &str) -> LedgerResult<LedgerPin> {
         let key = self.register_chat_key(chat_id)?;
-        self.ensure_open_pinned(&key).await
+        Ok(self.ensure_open_pinned(&key).await?)
     }
 
     pub async fn pin_existing_for_test(self: &Rc<Self>, chat_id: &str) -> LedgerResult<LedgerPin> {

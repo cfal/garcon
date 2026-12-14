@@ -659,10 +659,15 @@ impl TranscriptLedgerStore {
         Ok(residency.live_chat(chat_id)?.key.clone())
     }
 
-    pub async fn ensure_open_pinned(self: &Rc<Self>, key: &LedgerKey) -> LedgerResult<LedgerPin> {
+    pub async fn ensure_open_pinned(
+        self: &Rc<Self>,
+        key: &LedgerKey,
+    ) -> Result<LedgerPin, WritablePinError> {
         self.acquire_writable_pinned(key, OpenMode::AcquireOrCreate)
             .await?
-            .ok_or_else(|| Admission::NotInstalled.into())
+            .ok_or(WritablePinError::Acquire(PinAcquireError::Admission(
+                Admission::NotInstalled,
+            )))
     }
 
     pub(super) async fn acquire_writable_pinned(
