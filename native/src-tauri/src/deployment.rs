@@ -1,10 +1,10 @@
 use url::Url;
 
 #[derive(Clone, Debug)]
-pub struct Deployment(Url);
+pub(crate) struct Deployment(Url);
 
 impl Deployment {
-    pub fn parse(input: &str) -> Result<Self, String> {
+    pub(crate) fn parse(input: &str) -> Result<Self, String> {
         let input = input.trim();
         if input.contains(['\\', '%'])
             || input.chars().any(char::is_control)
@@ -36,11 +36,11 @@ impl Deployment {
         Ok(Self(url))
     }
 
-    pub fn url(&self) -> &Url {
+    pub(crate) fn url(&self) -> &Url {
         &self.0
     }
 
-    pub fn allows(&self, url: &Url) -> bool {
+    pub(crate) fn allows(&self, url: &Url) -> bool {
         url.origin() == self.0.origin()
             && url.username().is_empty()
             && url.password().is_none()

@@ -108,7 +108,7 @@ impl LaunchGate {
 }
 
 #[cfg(target_os = "linux")]
-pub fn install(window: &tauri::WebviewWindow, window_id: u64) -> tauri::Result<()> {
+pub(crate) fn install(window: &tauri::WebviewWindow, window_id: u64) -> tauri::Result<()> {
     use gtk::prelude::*;
     use std::cell::RefCell;
     use tauri::Manager;
@@ -168,7 +168,7 @@ pub fn install(window: &tauri::WebviewWindow, window_id: u64) -> tauri::Result<(
 }
 
 #[cfg(not(target_os = "linux"))]
-pub fn install(_window: &tauri::WebviewWindow, _window_id: u64) -> tauri::Result<()> {
+pub(crate) fn install(_window: &tauri::WebviewWindow, _window_id: u64) -> tauri::Result<()> {
     Ok(())
 }
 

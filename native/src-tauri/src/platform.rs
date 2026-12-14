@@ -2,13 +2,13 @@ use crate::deployment::Deployment;
 use url::Url;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum ConnectionMode {
+pub(crate) enum ConnectionMode {
     Disabled,
     SingleWebview,
     Switcher,
 }
 
-pub fn connection_mode(target_os: &str) -> ConnectionMode {
+pub(crate) fn connection_mode(target_os: &str) -> ConnectionMode {
     match target_os {
         "ios" => ConnectionMode::SingleWebview,
         "linux" | "windows" | "macos" => ConnectionMode::Switcher,
@@ -16,7 +16,7 @@ pub fn connection_mode(target_os: &str) -> ConnectionMode {
     }
 }
 
-pub fn main_navigation_allowed(
+pub(crate) fn main_navigation_allowed(
     mode: ConnectionMode,
     active: Option<&Deployment>,
     url: &Url,
