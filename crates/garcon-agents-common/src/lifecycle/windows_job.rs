@@ -7,7 +7,7 @@ use std::{
 };
 use tokio::process::{Child, Command};
 use windows_sys::Win32::{
-    Foundation::{ERROR_NO_MORE_FILES, HANDLE, INVALID_HANDLE_VALUE},
+    Foundation::{ERROR_NO_MORE_FILES, INVALID_HANDLE_VALUE},
     System::{
         Diagnostics::ToolHelp::{
             CreateToolhelp32Snapshot, TH32CS_SNAPTHREAD, THREADENTRY32, Thread32First, Thread32Next,
@@ -188,7 +188,7 @@ fn assign(job: &OwnedHandle, child: &Child) -> Result<u32, JobLaunchError> {
     Ok(pid)
 }
 
-fn thread_id(snapshot: HANDLE, pid: u32) -> io::Result<u32> {
+fn thread_id(snapshot: &OwnedHandle, pid: u32) -> io::Result<u32> {
     let mut entry = THREADENTRY32::default();
     let mut first = true;
     let mut id = None;
@@ -197,9 +197,9 @@ fn thread_id(snapshot: HANDLE, pid: u32) -> io::Result<u32> {
         // SAFETY: The caller retains the snapshot and entry has its full writable size on every call.
         let read = unsafe {
             if first {
-                Thread32First(snapshot, &mut entry)
+                Thread32First(snapshot.as_raw_handle(), &mut entry)
             } else {
-                Thread32Next(snapshot, &mut entry)
+                Thread32Next(snapshot.as_raw_handle(), &mut entry)
             }
         };
         if read == 0 {
@@ -225,13 +225,12 @@ fn thread_id(snapshot: HANDLE, pid: u32) -> io::Result<u32> {
 fn find_thread(pid: u32) -> Result<OwnedHandle, JobLaunchError> {
     // SAFETY: TH32CS_SNAPTHREAD ignores the process ID and returns a caller-owned snapshot on success.
     let raw = unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0) };
-    if raw == INVALID_HANDLE_VALUE {
+    if raw == INVALID_HANDLE_VALUE || raw.is_null() {
         return Err(failure("thread snapshot", io::Error::last_os_error()));
     }
     // SAFETY: The snapshot is valid and has not been transferred or closed.
     let snapshot = unsafe { OwnedHandle::from_raw_handle(raw) };
-    let id = thread_id(snapshot.as_raw_handle(), pid)
-        .map_err(|error| failure("thread lookup", error))?;
+    let id = thread_id(&snapshot, pid).map_err(|error| failure("thread lookup", error))?;
     // SAFETY: OpenThread validates the snapshot ID and returns a new non-inheritable handle.
     let raw = unsafe {
         OpenThread(
