@@ -1052,7 +1052,7 @@ pub(super) async fn terminal_close_failure_evidence() -> ShutdownEvidence {
         &workspace,
         &db,
         WorkspaceLeaseOptions {
-            stale_ms: Some(2000),
+            stale_after: Some(Duration::from_secs(2)),
             ..Default::default()
         },
     )

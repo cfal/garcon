@@ -1,5 +1,5 @@
 use std::error::Error;
-use std::path::Path;
+use std::{path::Path, time::Duration};
 
 use garcon_base::{
     errors::{
@@ -300,8 +300,8 @@ fn assert_resolves(cases: &[Case]) {
 fn lease_options() -> WorkspaceLeaseOptions {
     WorkspaceLeaseOptions {
         retries: Some(0),
-        stale_ms: Some(2_000),
-        update_ms: Some(1_000),
+        stale_after: Some(Duration::from_secs(2)),
+        update_interval: Some(Duration::from_secs(1)),
         ..Default::default()
     }
 }

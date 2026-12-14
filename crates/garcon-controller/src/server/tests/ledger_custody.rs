@@ -269,7 +269,7 @@ async fn refused_close(name: &str) {
             let lease = acquire_workspace_lease(
                 &workspace,
                 WorkspaceLeaseOptions {
-                    stale_ms: Some(2_000),
+                    stale_after: Some(Duration::from_secs(2)),
                     ..Default::default()
                 },
             )
