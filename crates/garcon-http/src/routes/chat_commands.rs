@@ -30,7 +30,10 @@ use garcon_execution::{
 };
 use garcon_interface::{
     domain_error::DomainError,
-    errors::{AgentIntegrationError, AgentIntegrationErrorCode},
+    errors::{
+        AgentIntegrationErrorCode,
+        executor_disconnect::{AgentFailure, agent_failure},
+    },
 };
 use garcon_js::{OptionalNullable, json::drop_value};
 use garcon_ledger::clear::TranscriptClearService;
@@ -558,24 +561,29 @@ fn validation_reply(validation: &CommandValidationError) -> RouteResult {
 }
 
 fn agent_error(error: Box<dyn Error>) -> RouteResult {
-    if let Some(error) = error.downcast_ref::<AgentIntegrationError>() {
-        let status = match error.code {
-            AgentIntegrationErrorCode::SESSION_BUSY => Some(StatusCode::CONFLICT),
-            AgentIntegrationErrorCode::UNAVAILABLE => Some(StatusCode::SERVICE_UNAVAILABLE),
-            AgentIntegrationErrorCode::TIMEOUT => Some(StatusCode::GATEWAY_TIMEOUT),
-            _ => None,
-        };
-        if let Some(status) = status {
-            return RouteError::envelope(
+    let refusal = match agent_failure(error.as_ref()) {
+        Some(AgentFailure::Integration(agent)) => agent_status(agent.code).map(|status| {
+            RouteError::envelope(
                 status,
-                error.code.as_str(),
-                error.message.clone(),
-                error.retryable,
+                agent.code.as_str(),
+                agent.message.clone(),
+                agent.retryable,
             )
-            .into_response();
-        }
+        }),
+        Some(AgentFailure::Call(_)) | None => None,
+    };
+    refusal
+        .unwrap_or_else(|| RouteError::reported(error))
+        .into_response()
+}
+
+fn agent_status(code: AgentIntegrationErrorCode) -> Option<StatusCode> {
+    match code {
+        AgentIntegrationErrorCode::SESSION_BUSY => Some(StatusCode::CONFLICT),
+        AgentIntegrationErrorCode::UNAVAILABLE => Some(StatusCode::SERVICE_UNAVAILABLE),
+        AgentIntegrationErrorCode::TIMEOUT => Some(StatusCode::GATEWAY_TIMEOUT),
+        _ => None,
     }
-    RouteError::reported(error).into_response()
 }
 
 fn command_error_with_control(error: Box<dyn Error>) -> RouteResult {
