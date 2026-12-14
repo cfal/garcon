@@ -84,7 +84,7 @@ install_garcon() {
   for name in $commands garcon-cli-only/garcon-cli; do
     [ -f "$bundle/bin/$name" ] && [ -x "$bundle/bin/$name" ] || die "Missing executable bin/$name"
   done
-  [ -s "$bundle/web/build/index.html" ] || die 'Missing web app'
+  [ -f "$bundle/bin/garcon-web.tar" ] && [ -s "$bundle/bin/garcon-web.tar" ] && [ ! -e "$bundle/web" ] || die 'Missing web app'
   if [ "$bundle" != "$target" ]; then mv -T "$bundle" "$target"; fi
 
   for name in $commands; do

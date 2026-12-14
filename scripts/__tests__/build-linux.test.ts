@@ -1,8 +1,9 @@
 import { expect, test } from 'bun:test';
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { lstat, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { bundleFiles, staticExecutorFiles } from '../release-assets.js';
+import { smokeWebArchive } from '../smoke-web-archive.js';
 
 const script = join(import.meta.dir, '..', 'build-linux.sh');
 
@@ -42,12 +43,20 @@ if [ "$3" = "$DYNAMIC" ]; then echo " (NEEDED)"; fi
     const run = (args: string[], dynamic = '') => Bun.spawnSync(['bash', script, ...args], {
       cwd, env: { ...process.env, PATH: `${cwd}:${process.env.PATH}`, CARGO_TARGET_DIR: 'out', DYNAMIC: dynamic },
     });
+    const archive = join(cwd, 'garcon-web.tar');
+    expect(run([]).exitCode).not.toBe(0);
+    await writeFile(archive, '');
+    expect(run([]).exitCode).not.toBe(0);
+    await writeFile(archive, 'synthetic archive');
     for (const libc of ['glibc', 'musl']) {
       const result = run(libc === 'glibc' ? [] : [libc]);
       expect(result.stderr.toString()).toBe('');
       expect(result.exitCode).toBe(0);
-      const files = await bundleFiles(bundle);
-      expect(files).not.toContain('web/build/.garcon-build-input-hash');
+      const files: string[] = await bundleFiles(bundle);
+      expect(files.filter(file => file.endsWith('.tar'))).toEqual(['bin/garcon-web.tar']);
+      expect(await readdir(bundle)).not.toContain('web');
+      expect((await lstat(join(bundle, 'bin/garcon-web.tar'))).mode & 0o777).toBe(0o644);
+      expect(await readFile(join(bundle, 'bin/garcon-web.tar'))).toEqual(await readFile(archive));
       const [binary] = (await staticExecutorFiles(executor, libc)).sort();
       expect(await readFile(join(executor, binary))).toEqual(await readFile(join(bundle, 'bin/garcon-executor')));
     }
@@ -58,10 +67,31 @@ if [ "$3" = "$DYNAMIC" ]; then echo " (NEEDED)"; fi
     expect(bad.exitCode).not.toBe(0);
     expect(bad.stderr.toString()).toContain('garcon-cli has an ELF interpreter');
     await staticExecutorFiles(executor, 'musl');
+    await rm(archive);
     await rm(web, { recursive: true });
     expect(run(['glibc', '--executor-only']).exitCode).toBe(0);
     await staticExecutorFiles(executor, 'glibc');
     expect(run(['--original']).exitCode).not.toBe(0);
+  } finally {
+    await rm(cwd, { recursive: true, force: true });
+  }
+});
+
+test.skipIf(process.platform !== 'linux')('bundle smoke compares the shell reference with the archived bytes', async () => {
+  const cwd = await mkdtemp(join(tmpdir(), 'garcon-web-smoke-'));
+  try {
+    const asset = '_app/immutable/entry/start.hash.js';
+    await mkdir(join(cwd, '_app/immutable/entry'), { recursive: true });
+    await mkdir(join(cwd, 'bin'));
+    await writeFile(join(cwd, asset), 'original');
+    expect(Bun.spawnSync(['tar', '-cf', 'bin/garcon-web.tar', asset], { cwd }).exitCode).toBe(0);
+    const request = (body: string) => async (path: string) => {
+      if (path === '/') return new Response(`<script src="/${asset}"></script>`, { headers: { 'Content-Type': 'text/html' } });
+      expect(path).toBe(`/${asset}`);
+      return new Response(body);
+    };
+    expect(await smokeWebArchive(cwd, request('original'))).toBe(asset);
+    await expect(smokeWebArchive(cwd, request('modified'))).rejects.toThrow();
   } finally {
     await rm(cwd, { recursive: true, force: true });
   }

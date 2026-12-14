@@ -80,6 +80,9 @@ function relativeFiles(directory, files) {
   return files.map(path => relative(directory, path).split(sep).join('/'));
 }
 
+const webArchive = 'bin/garcon-web.tar';
+const bundleExecutables = [...rustBundleBinaries.map(name => `bin/${name}`), 'bin/garcon-cli-only/garcon-cli'];
+
 export async function bundleFiles(directory) {
   const files = relativeFiles(directory, await filesUnder(directory));
   const text = await readFile(join(directory, 'SHA256SUMS'), 'utf8').catch(() => '');
@@ -95,12 +98,11 @@ export async function bundleFiles(directory) {
   for (const [file, digest] of listed) {
     if (await sha256File(join(directory, file)) !== digest) throw new Error(`Rust bundle checksum mismatch: ${file}`);
   }
-  const binaries = rustBundleBinaries.map(name => `bin/${name}`);
-  binaries.push('bin/garcon-cli-only/garcon-cli');
-  if (!sameNames(files.filter(file => file.startsWith('bin/')), binaries) || !files.includes('web/build/index.html')) {
+  const payload = [...bundleExecutables, webArchive];
+  if (!sameNames(files, [...payload, 'SHA256SUMS'])) {
     throw new Error('Invalid Rust bundle layout');
   }
-  for (const binary of binaries) await regularFileInfo(join(directory, binary));
+  for (const file of payload) await regularFileInfo(join(directory, file));
   if (listed.get('bin/garcon-cli') !== listed.get('bin/garcon-cli-only/garcon-cli')) {
     throw new Error('Mismatched bundled CLI');
   }
@@ -201,7 +203,8 @@ export async function assembleRelease({ input, output, version, sourceCommit, re
           const destination = join(work, file);
           await mkdir(dirname(destination), { recursive: true });
           await copyFile(join(source, file), destination);
-          if (file.startsWith('bin/') || file === staticExecutorName(entry.libc)) await chmod(destination, 0o755);
+          if (bundleExecutables.includes(file) || file === staticExecutorName(entry.libc)) await chmod(destination, 0o755);
+          if (file === webArchive) await chmod(destination, 0o644);
         }
         await copyFile(join(directory, 'LICENSE'), join(work, 'LICENSE'));
         command(['tar', '--sort=name', '--owner=0', '--group=0', '--numeric-owner', '-czf', archive, entry.artifact], staging);

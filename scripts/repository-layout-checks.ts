@@ -321,7 +321,7 @@ export function rustPathSites(file: string, source: string, crate: string): Path
 }
 
 function isInstalledOrGenerated(root: string, path: string): boolean {
-  if (path === 'web/build') return existsSync(join(root, 'web/package.json'));
+  if (path === 'web/build' || path === 'garcon-web.tar') return existsSync(join(root, 'web/package.json'));
   if (/^integration-tests\/node_modules\/(?:\.bin\/(?:claude|codex)|@earendil-works\/pi-coding-agent)$/.test(path)) {
     return existsSync(join(root, 'integration-tests/package.json'));
   }

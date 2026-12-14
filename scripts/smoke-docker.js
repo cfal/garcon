@@ -91,7 +91,7 @@ async function verifyExecutorAccessAndRestart(id, container) {
 }
 
 async function verifyControllerStartup() {
-  await startContainer(controller);
+  await startContainer(controller, [], ['--workdir', '/projects']);
   await waitForCli(controller);
   const version = await cli(controller, ['--version']);
   const expectedVersion = process.env.EXPECTED_VERSION ?? (await Bun.file(path.resolve(import.meta.dir, '../package.json')).json()).version;
@@ -109,9 +109,20 @@ async function verifyControllerStartup() {
   assert.equal(local.availability, 'ready');
   assert.equal(local.projectBasePath, '/projects');
   await docker(['exec', controller, 'sh', '-euc', String.raw`
-    asset=$(curl -fsS http://127.0.0.1:8080/ | grep -oE '/_app/[^"'"'"'[:space:]>]+' | head -n 1)
+    test -s /usr/local/bin/garcon-web.tar
+    test ! -x /usr/local/bin/garcon-web.tar
+    test ! -e /app/web
+    test ! -e /usr/local/bin/web
+    test ! -e /usr/local/bin/garcon-cli-only/garcon-web.tar
+    scratch=$(mktemp -d)
+    trap 'rm -rf "$scratch"' EXIT
+    curl -fsS http://127.0.0.1:8080/ > "$scratch/shell"
+    asset=$(grep -oE '_app/immutable/[A-Za-z0-9./_-]+[.]js' "$scratch/shell" | head -n 1)
     test -n "$asset"
-    curl -fsS -o /dev/null "http://127.0.0.1:8080$asset"
+    tar -xOf /usr/local/bin/garcon-web.tar "$asset" > "$scratch/expected"
+    test -s "$scratch/expected"
+    curl -fsS "http://127.0.0.1:8080/$asset" > "$scratch/served"
+    cmp "$scratch/expected" "$scratch/served"
     test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8080/api/v1/preambles)" = 401
   `]);
   await docker(['exec', controller, 'sh', '-euc', String.raw`

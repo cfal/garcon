@@ -215,10 +215,11 @@ test('rejects planted parent counts without a web build or a Cargo compile', () 
     const oracle = 'server/crates/garcon-test/tests/oracles/config.ts';
     const tsSites = tsPathSites(oracle, [
       "const good = resolve(import.meta.dir, '../../../../../web/build');",
+      "const archive = resolve(import.meta.dir, '../../../../../garcon-web.tar');",
       "const mismatch = resolve(import.meta.dir, '../../../../web/build');",
       "import { parse } from '../../../../../common/json.js';",
     ].join('\n'));
-    expect(tsSites.map(site => site.path)).toEqual(['web/build', 'server/web/build', 'common/json.js']);
+    expect(tsSites.map(site => site.path)).toEqual(['web/build', 'garcon-web.tar', 'server/web/build', 'common/json.js']);
     expect(tsSites.filter(site => !inputExists(site)).map(site => site.path)).toEqual(['server/web/build']);
 
     const rustSites = rustPathSites('server/crates/garcon-test/tests/fixture.rs', [

@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
-import { chmod, cp, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { chmod, cp, lstat, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import ts from 'typescript';
@@ -60,7 +60,7 @@ test('the required build-exe check fails unless the entire Linux matrix succeeds
 test('the release job smokes and uploads exactly the Linux Rust release inputs', () => {
   const { web, 'build-exe': build } = workflow('build-exe').jobs;
   expect(web.steps.filter(step => step.run === 'bun run build')).toHaveLength(1);
-  expect(web.steps.at(-1).with).toMatchObject({ name: 'web-build', path: 'web/build/', 'include-hidden-files': true });
+  expect(web.steps.at(-1).with).toMatchObject({ name: 'web-build', path: 'garcon-web.tar' });
   expect(build.strategy.matrix.libc).toEqual(['glibc', 'musl']);
   const steps = build.steps;
   const uploads = build.strategy.matrix.libc.flatMap(libc => steps.filter(step => step.uses?.startsWith('actions/upload-artifact@'))
@@ -68,7 +68,7 @@ test('the release job smokes and uploads exactly the Linux Rust release inputs',
   expect(uploads).toEqual(releaseInputs('0.4.0').filter(entry => !entry.target).map(entry => entry.artifact));
   const compile = steps.findIndex(step => step.run === 'bash scripts/build-linux.sh "${{ matrix.libc }}"');
   const smoke = steps.findIndex(step => step.run === 'bun run build-exe:smoke');
-  const download = steps.findIndex(step => step.with?.name === 'web-build' && step.with.path === 'web/build/');
+  const download = steps.findIndex(step => step.with?.name === 'web-build' && step.with.path === '.');
   expect(download).toBeGreaterThanOrEqual(0);
   expect(compile).toBeGreaterThan(download);
   expect(smoke).toBeGreaterThan(compile);
@@ -322,13 +322,11 @@ test('canary names pin an eight-digit hash and each role has only its own files'
     'garcon-executor-linux_x86_64-01234567-musl.tar.gz',
   ]);
   expect(() => canaryArchives('01234567')).toThrow('Expected a full canary commit SHA');
-  const bundle = ['bin/garcon-controller', 'bin/garcon-executor', 'bin/garcon-cli', 'SHA256SUMS',
-    'web/build/index.html', 'web/build/_app/build.js', 'orphan'];
-  expect(() => canaryRoleFiles('server', bundle)).toThrow('Unknown canary role: server');
-  expect(canaryRoleFiles('controller', bundle)).toEqual(['LICENSE', 'bin/garcon-cli',
+  expect(() => canaryRoleFiles('server')).toThrow('Unknown canary role: server');
+  expect(canaryRoleFiles('controller')).toEqual(['LICENSE', 'bin/garcon-cli',
     'bin/garcon-cli-only/garcon-cli', 'bin/garcon-controller',
-    'bin/garcon-executor', 'canary-manifest.json', 'web/build/_app/build.js', 'web/build/index.html']);
-  expect(canaryRoleFiles('executor', bundle)).toEqual(['LICENSE', 'bin/garcon-cli',
+    'bin/garcon-executor', 'bin/garcon-web.tar', 'canary-manifest.json']);
+  expect(canaryRoleFiles('executor')).toEqual(['LICENSE', 'bin/garcon-cli',
     'bin/garcon-cli-only/garcon-cli', 'bin/garcon-executor',
     'canary-manifest.json', 'garcon-executor.sha256']);
 });
@@ -355,29 +353,32 @@ test('canary staging and extraction enforce all role files and their metadata', 
     const commit = '0123456789abcdef0123456789abcdef01234567';
     const bundle = join(dir, 'bundle');
     const bin = join(bundle, 'bin');
-    const inputs = ['web/build/index.html', 'web/build/app.js', 'web/build/other.css'];
-    await mkdir(join(bundle, 'web/build'), { recursive: true });
-    await mkdir(bin);
-    for (const file of inputs) await writeFile(join(bundle, file), file);
+    await mkdir(bin, { recursive: true });
+    await writeFile(join(bundle, 'bin/garcon-web.tar'), 'archive');
     for (const role of ['controller', 'executor', 'cli']) await writeFile(join(bin, `garcon-${role}`), role);
 
     for (const libc of ['glibc', 'musl']) {
       for (const role of ['controller', 'executor']) {
         const archive = join(dir, `${libc}-${role}.tar.gz`);
-        const extracted = await packageCanaryRole({ role, commit, bundle, libc, inputs, archive, scratch: dir });
+        const extracted = await packageCanaryRole({ role, commit, bundle, libc, archive, scratch: dir });
+        if (role === 'controller') {
+          const web = join(extracted, 'bin/garcon-web.tar');
+          expect(await readFile(web, 'utf8')).toBe('archive');
+          expect((await lstat(web)).mode & 0o111).toBe(0);
+        }
         const manifest = JSON.parse(await readFile(join(extracted, 'canary-manifest.json'), 'utf8'));
         expect(manifest.target).toBe(libc === 'glibc' ? 'x86_64-unknown-linux-gnu' : 'x86_64-unknown-linux-musl');
         const list = Bun.spawnSync(['tar', '-tzf', archive], { stdout: 'pipe' });
         expect(list.exitCode).toBe(0);
-        expect(list.stdout.toString().trim().split('\n')).toEqual(canaryRoleFiles(role, inputs));
+        expect(list.stdout.toString().trim().split('\n')).toEqual(canaryRoleFiles(role));
       }
     }
 
     for (const [name, plant, error] of [
       ['missing-license', stage => rm(join(stage, 'LICENSE')), 'inventory differs'],
-      ['missing-web-file', stage => rm(join(stage, 'web/build/other.css')), 'inventory differs'],
+      ['missing-web-file', stage => rm(join(stage, 'bin/garcon-web.tar')), 'inventory differs'],
       ['extra-role-binary', stage => writeFile(join(stage, 'bin/garcon-stray'), 'stray'), 'inventory differs'],
-      ['empty-web-file', stage => writeFile(join(stage, 'web/build/other.css'), ''), 'Invalid extracted controller entry'],
+      ['empty-web-file', stage => writeFile(join(stage, 'bin/garcon-web.tar'), ''), 'Invalid extracted controller entry'],
       ['wrong-license', stage => writeFile(join(stage, 'LICENSE'), 'wrong license'), 'Invalid controller LICENSE'],
       ['wrong-manifest', async stage => {
         const path = join(stage, 'canary-manifest.json');
@@ -391,7 +392,7 @@ test('canary staging and extraction enforce all role files and their metadata', 
       await plant(stage);
       const tar = Bun.spawnSync(['tar', '-czf', archive, '-C', stage, '.']);
       expect(tar.exitCode).toBe(0);
-      await expect(extractCanaryRole(archive, join(dir, `${name}-extracted`), 'controller', inputs, commit, 'glibc')).rejects.toThrow(error);
+      await expect(extractCanaryRole(archive, join(dir, `${name}-extracted`), 'controller', commit, 'glibc')).rejects.toThrow(error);
     }
   } finally { await rm(dir, { recursive: true, force: true }); }
 });

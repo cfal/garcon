@@ -43,8 +43,7 @@ COPY contract/ contract/
 COPY scripts/ scripts/
 COPY web/ web/
 
-# The image needs only the web app; the build's input-hash marker serves source checkouts.
-RUN bun run build && rm -f web/build/.garcon-build-input-hash
+RUN bun run build && test -s garcon-web.tar
 
 # Builds on the build platform; the arm64 image's binaries are cross-compiled, not emulated.
 FROM --platform=$BUILDPLATFORM ${RUST_IMAGE} AS rust-build
@@ -172,7 +171,7 @@ RUN codex --version && pi --version && \
 USER root
 WORKDIR /app
 
-COPY --from=build /app/web/build/ web/build/
+COPY --from=build --chmod=0644 /app/garcon-web.tar /usr/local/bin/garcon-web.tar
 COPY --from=rust-build /app/dist/rust/bin/ /usr/local/bin/
 
 RUN printf '%s\n' 'export PATH="$HOME/.local/bin:$PATH"' > /etc/profile.d/garcon-path.sh
@@ -181,7 +180,6 @@ ENV CODEX_HOME="${HOME}/.codex"
 ENV GARCON_CONFIG_DIR="${HOME}/.garcon"
 ENV GARCON_BIND_ADDRESS=0.0.0.0
 ENV GARCON_PORT=8080
-ENV GARCON_WEB_BUILD_DIR=/app/web/build
 ENV GARCON_PROJECT_BASE_DIR=/projects
 ENV GIT_CONFIG_GLOBAL="${HOME}/.config/git/config"
 ENV PI_CODING_AGENT_DIR="${HOME}/.pi/agent"

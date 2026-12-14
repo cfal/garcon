@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { chmod, copyFile, cp, lstat, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
+import { chmod, copyFile, lstat, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, join, relative, resolve } from 'node:path';
 import { canaryArchive, canaryArchives, canaryChecksums, canaryRoleBinaries, canaryRoleFiles, canaryRoles, checksumName, verifyCanaryAssets } from './canary-assets.js';
@@ -16,8 +16,8 @@ function roleManifest(role: string, commit: string, libc: string) {
   return { commit, role, target, linkage: 'static', binaries: canaryRoleBinaries(role) };
 }
 
-export async function extractCanaryRole(archive: string, extracted: string, role: string, inputs: string[], commit: string, libc: string) {
-  const expected = canaryRoleFiles(role, inputs);
+export async function extractCanaryRole(archive: string, extracted: string, role: string, commit: string, libc: string) {
+  const expected = canaryRoleFiles(role);
   await mkdir(extracted);
   runSmokeCommand(['tar', '-xzf', archive, '-C', extracted]);
   const actual: string[] = [];
@@ -35,8 +35,8 @@ export async function extractCanaryRole(archive: string, extracted: string, role
   assert.ok((await readFile(join(extracted, 'LICENSE'))).equals(await readFile(license)), `Invalid ${role} LICENSE`);
 }
 
-export async function packageCanaryRole({ role, commit, bundle, libc, inputs, archive, scratch }: {
-  role: string; commit: string; bundle: string; libc: string; inputs: string[]; archive: string; scratch: string;
+export async function packageCanaryRole({ role, commit, bundle, libc, archive, scratch }: {
+  role: string; commit: string; bundle: string; libc: string; archive: string; scratch: string;
 }) {
   const stage = join(scratch, `${libc}-${role}-stage`);
   const extracted = join(scratch, `${libc}-${role}-extracted`);
@@ -56,12 +56,13 @@ export async function packageCanaryRole({ role, commit, bundle, libc, inputs, ar
     const binary = 'bin/garcon-executor';
     await writeFile(join(stage, 'garcon-executor.sha256'), `${await sha256File(join(stage, binary))}  ${binary}\n`);
   } else {
-    await mkdir(join(stage, 'web'));
-    await cp(join(bundle, 'web/build'), join(stage, 'web/build'), { recursive: true });
+    const archivePath = 'bin/garcon-web.tar';
+    await copyFile(join(bundle, archivePath), join(stage, archivePath));
+    await chmod(join(stage, archivePath), 0o644);
   }
   runSmokeCommand(['tar', '--sort=name', '--owner=0', '--group=0', '--numeric-owner', '-czf', archive, '-C', stage,
-    ...canaryRoleFiles(role, inputs)]);
-  await extractCanaryRole(archive, extracted, role, inputs, commit, libc);
+    ...canaryRoleFiles(role)]);
+  await extractCanaryRole(archive, extracted, role, commit, libc);
   return extracted;
 }
 
@@ -77,10 +78,10 @@ async function prepareCanary(input: string, output: string, commit: string) {
   try {
     for (const libc of linuxLibcs) {
       const bundle = join(input, libc);
-      const inputs = await bundleFiles(bundle);
+      await bundleFiles(bundle);
       for (const role of canaryRoles) {
         const archive = join(output, canaryArchive(commit, role, libc));
-        const extracted = await packageCanaryRole({ role, commit, bundle, libc, inputs, archive, scratch });
+        const extracted = await packageCanaryRole({ role, commit, bundle, libc, archive, scratch });
         await smokeCanaryRole(role, extracted, scratch);
       }
     }

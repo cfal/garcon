@@ -15,10 +15,10 @@ export function canaryArchives(commit) {
   return linuxLibcs.flatMap(libc => canaryRoles.map(role => canaryArchive(commit, role, libc)));
 }
 
-export function canaryRoleFiles(role, bundle) {
+export function canaryRoleFiles(role) {
   if (!canaryRoles.includes(role)) throw new Error(`Unknown canary role: ${role}`);
   return [...canaryRoleBinaries(role), 'LICENSE', 'canary-manifest.json',
-    ...(role === 'executor' ? ['garcon-executor.sha256'] : bundle.filter(file => file.startsWith('web/build/')))].sort();
+    role === 'executor' ? 'garcon-executor.sha256' : 'bin/garcon-web.tar'].sort();
 }
 
 export function canaryRoleBinaries(role) {
