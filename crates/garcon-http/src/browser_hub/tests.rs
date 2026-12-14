@@ -517,44 +517,108 @@ fn resize(width: u32, tab: &str) -> BrowserStreamClientMessage {
 }
 
 #[tokio::test]
-async fn queued_resize_retires_on_matching_unwatch_or_watch_replacement() {
+async fn queued_resize_survives_watch_refresh_until_unwatch_or_tab_loss() {
     LocalSet::new()
         .run_until(async {
-            for replace in [false, true] {
+            for (unwatch_id, closed) in [("watch", false), ("replacement", false), ("watch", true)]
+            {
                 let (_root, hub, browser) = hub().await;
                 let (peer, wire) = testing::peer(1024 * 1024);
                 hub.message(&peer, Some(watch("t1"))).await;
+                let preview = testing::RecordingWire::default();
+                browser
+                    .frames
+                    .borrow()
+                    .as_ref()
+                    .unwrap()
+                    .offer_frame(&frame(1));
+                peer.browser_preview.drain(&preview).unwrap();
+                preview.buffered.set(0);
                 let (release, held) = oneshot::channel();
                 browser.hold_resize.replace(Some(held));
                 let active = hub.message(&peer, Some(resize(800, "t1")));
                 tokio::pin!(active);
                 assert!(futures::poll!(&mut active).is_pending());
                 hub.message(&peer, Some(resize(810, "t1"))).await;
-                let change = if replace {
-                    BrowserStreamClientMessage::BrowserWatch {
+                hub.message(&peer, Some(replacement_watch())).await;
+                peer.browser_preview.drain(&preview).unwrap();
+                assert_eq!(frame_seqs(&preview.deliveries.borrow()), [1, 1]);
+                let BrowserPreviewHeader::BrowserFrame { watch_id, .. } =
+                    BrowserPreviewHeader::decode(&preview.deliveries.borrow()[1])
+                        .unwrap()
+                        .0;
+                assert_eq!(watch_id, "replacement");
+                assert_eq!(browser.watches.borrow().len(), 1);
+                hub.message(
+                    &peer,
+                    Some(BrowserStreamClientMessage::BrowserUnwatch {
                         executor_id: LOCAL_EXECUTOR_ID.into(),
-                        runtime_id: Some("runtime".into()),
                         tab_id: "t1".into(),
-                        watch_id: "replacement".into(),
-                    }
-                } else {
-                    BrowserStreamClientMessage::BrowserUnwatch {
-                        executor_id: LOCAL_EXECUTOR_ID.into(),
-                        tab_id: "t1".into(),
-                        watch_id: "watch".into(),
-                    }
-                };
-                hub.message(&peer, Some(change)).await;
+                        watch_id: unwatch_id.into(),
+                    }),
+                )
+                .await;
+                if closed {
+                    hub.forget_tab(LOCAL_EXECUTOR_ID, "t1");
+                }
+                assert_eq!(*browser.widths.borrow(), [800]);
                 release.send(()).unwrap();
                 active.await;
-                assert_eq!(*browser.widths.borrow(), [800]);
+                let live = unwatch_id == "watch" && !closed;
+                let expected: &[u32] = if live { &[800, 810] } else { &[800] };
+                assert_eq!(browser.widths.borrow().as_slice(), expected);
                 let replies = wire.deliveries.borrow();
                 assert_eq!(replies.len(), 2);
-                let retired: Value = garcon_js::json::from_slice(&replies[1]).unwrap();
-                assert_eq!(retired["resizeId"], "810");
-                assert_eq!(retired["ok"], false);
-                assert_eq!(retired["retryable"], false);
+                for (payload, id) in replies.iter().zip(["800", "810"]) {
+                    let result: Value = garcon_js::json::from_slice(payload).unwrap();
+                    assert_eq!(result["resizeId"], id);
+                    assert_eq!(result["ok"], id == "800" || live);
+                    assert_eq!(result["retryable"], false);
+                }
             }
+        })
+        .await;
+}
+
+fn replacement_watch() -> BrowserStreamClientMessage {
+    BrowserStreamClientMessage::BrowserWatch {
+        executor_id: LOCAL_EXECUTOR_ID.into(),
+        runtime_id: Some("runtime".into()),
+        tab_id: "t1".into(),
+        watch_id: "replacement".into(),
+    }
+}
+
+#[tokio::test]
+async fn pending_watch_refresh_preserves_resize_but_cancels_old_registration() {
+    LocalSet::new()
+        .run_until(async {
+            let (_root, hub, browser) = hub().await;
+            let (peer, _wire) = testing::peer(4096);
+            let (release_resize, held) = oneshot::channel();
+            browser.hold_resize.replace(Some(held));
+            let active = hub.message(&peer, Some(resize(800, "t1")));
+            tokio::pin!(active);
+            assert!(futures::poll!(&mut active).is_pending());
+            let entry = hub.entry(LOCAL_EXECUTOR_ID);
+            entry.service.take();
+            let (release_subscription, held) = oneshot::channel();
+            browser.hold_subscription.replace(Some(held));
+            let original = hub.message(&peer, Some(watch("t1")));
+            tokio::pin!(original);
+            assert!(futures::poll!(&mut original).is_pending());
+            hub.message(&peer, Some(resize(810, "t1"))).await;
+            let replacement = hub.message(&peer, Some(replacement_watch()));
+            tokio::pin!(replacement);
+            assert!(futures::poll!(&mut replacement).is_pending());
+            release_subscription.send(()).unwrap();
+            original.await;
+            assert!(entry.watched.borrow().is_empty());
+            replacement.await;
+            assert_eq!(entry.watched.borrow()["t1"].viewers, 1);
+            release_resize.send(()).unwrap();
+            active.await;
+            assert_eq!(*browser.widths.borrow(), [800, 810]);
         })
         .await;
 }

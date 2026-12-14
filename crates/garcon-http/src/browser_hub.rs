@@ -174,7 +174,8 @@ impl ExecutorEntry {
 
 #[derive(Default)]
 struct ViewerTab {
-    generation: Rc<()>,
+    membership: Rc<()>,
+    registration: Rc<()>,
     counted: bool,
     watch_id: String,
     socket: Weak<PrimaryPeer>,
@@ -869,7 +870,7 @@ impl BrowserHub {
                     .tabs
                     .borrow()
                     .get(&(executor_id.clone(), tab_id.clone()))
-                    .map(|slot| Rc::downgrade(&slot.generation));
+                    .map(|slot| Rc::downgrade(&slot.membership));
                 let target = BrowserTabTarget { runtime_id, tab_id };
                 let resize = Resize {
                     executor_id,
@@ -1045,12 +1046,11 @@ impl BrowserHub {
             );
             return;
         }
-        if let Some(slot) = viewer.tabs.borrow_mut().get_mut(&key) {
+        let membership = if let Some(slot) = viewer.tabs.borrow_mut().get_mut(&key) {
             if slot.watch_id == watch_id {
                 return;
             }
             if slot.counted {
-                slot.generation = Rc::new(());
                 slot.watch_id.clone_from(&watch_id);
                 if let Some(demand) = self.entry(&executor_id).watched.borrow().get(&tab_id) {
                     socket
@@ -1059,17 +1059,21 @@ impl BrowserHub {
                 }
                 return;
             }
-        }
+            slot.membership.clone()
+        } else {
+            Rc::new(())
+        };
         let slot = ViewerTab {
             watch_id: watch_id.clone(),
             socket: Rc::downgrade(socket),
             key: key.clone(),
-            generation: Rc::new(()),
+            membership,
+            registration: Rc::new(()),
             counted: false,
         };
-        let generation = Rc::downgrade(&slot.generation);
+        let registration = Rc::downgrade(&slot.registration);
         viewer.tabs.borrow_mut().insert(key.clone(), slot);
-        let still_watching = || generation.strong_count() != 0;
+        let still_watching = || registration.strong_count() != 0;
         let mut delay = Duration::from_millis(100);
         let service = loop {
             match self.service(&executor_id).await {
