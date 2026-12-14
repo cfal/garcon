@@ -6,7 +6,6 @@
 	import {
 		canSteerQueuedEntry,
 		queuedOwnerSwitches,
-		type AgentOwnerLocation,
 	} from '$lib/chat/conversation/effective-agent-owner.js';
 	import { CHAT_DOCK_SURFACE_CLASS } from '$lib/chat/conversation/chat-max-width.js';
 	import { isQueuedInputDragData } from './queued-input-dnd.js';
@@ -43,8 +42,8 @@
 			reorderRevision: number,
 		) => Promise<void>;
 		announcementsEnabled?: boolean;
-		// The chat's current owner, against which entries pinned to other owners switch.
-		currentOwner?: AgentOwnerLocation | null;
+
+		currentOwner?: Parameters<typeof canSteerQueuedEntry>[1];
 		ownerLabel?: (owner: QueueEntryOwner) => string;
 	}
 
@@ -283,7 +282,7 @@
 							agentSwitchLabel={switchesTo ? ownerLabel(switchesTo) : null}
 							canSteer={canSteer &&
 								entry.kind !== 'steer' &&
-								(!currentOwner || canSteerQueuedEntry(entry, currentOwner)) &&
+								canSteerQueuedEntry(entry, currentOwner) &&
 								Boolean(onSteer)}
 							canInterrupt={index === 0 && canInterrupt && !queue.pause && Boolean(onInterrupt)}
 							onSteer={() => {

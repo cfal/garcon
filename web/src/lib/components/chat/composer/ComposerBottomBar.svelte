@@ -18,7 +18,7 @@
 		modelControlsLeft?: boolean;
 		side?: 'top' | 'bottom';
 		settingsDisabled?: boolean;
-		// Disables owner-specific settings while leaving the model and executor pickers usable.
+
 		executionSettingsLocked?: boolean;
 		promptTransformStatus?: string;
 	}

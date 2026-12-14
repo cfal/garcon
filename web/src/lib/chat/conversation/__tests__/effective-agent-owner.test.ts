@@ -9,7 +9,7 @@ import {
 } from '../effective-agent-owner.js';
 
 const remote = '22222222-2222-4222-8222-222222222222';
-const current = { agentId: 'claude', executorId: 'local' };
+const current = { agentId: 'claude', executorId: 'local', model: 'sonnet' };
 
 function entry(id: string, owner?: QueueEntry['owner']): QueueEntry {
 	return {
@@ -60,6 +60,12 @@ describe('effective agent owner', () => {
 		expect(canSteerQueuedEntry(entry('a'), current)).toBe(true);
 		expect(canSteerQueuedEntry(entry('b', claude), current)).toBe(true);
 		expect(canSteerQueuedEntry(entry('c', codex), current)).toBe(false);
+		const pinned = entry('d', { ...claude, permissionMode: 'default', modelProtocol: 'openai-compatible' });
+		const live = { ...current, permissionMode: 'default', modelProtocol: 'openai-compatible' } as const;
+		expect(canSteerQueuedEntry(pinned, live)).toBe(true);
+		expect(canSteerQueuedEntry(pinned, { ...live, permissionMode: 'manualBypass' })).toBe(false);
+		expect(canSteerQueuedEntry(pinned, { ...live, modelProtocol: null })).toBe(false);
+		expect(canSteerQueuedEntry(pinned, { ...live, model: 'different' })).toBe(false);
 	});
 
 	it('names the executor only when it differs from the chat', () => {

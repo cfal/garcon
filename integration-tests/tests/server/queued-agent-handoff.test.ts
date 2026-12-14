@@ -10,8 +10,8 @@ import { remoteLaneBackends } from '../../support/execution-backend.js';
 import { tcpLinkProxy } from '../../support/tcp-link-proxy.js';
 
 describe('native queued agent handoff', () => {
-  // Remote lanes start the chat on Local and queue the switch onto the worker executor.
-  test.skipIf(process.env.GARCON_TEST_CONTROLLER !== 'rust')('runs a queued agent handoff after the turn ahead of it and later entries on its target', async () => {
+
+  test('runs a queued agent handoff after the turn ahead of it and later entries on its target', async () => {
     await withIntegrationFixture('queued-agent-handoff', async (fixture) => {
       const chatId = fixture.newChatId();
       const source = fixture.directAgents.openAi;
@@ -91,7 +91,7 @@ describe('native queued agent handoff', () => {
     }, { projectRoots: 'separate' });
   });
 
-  test.skipIf(process.env.GARCON_TEST_CONTROLLER !== 'rust')('keeps a queued entry on its agent when the switching entry ahead of it is removed', async () => {
+  test('keeps a queued entry on its agent when the switching entry ahead of it is removed', async () => {
     await withIntegrationFixture('queued-agent-handoff-removal', async (fixture) => {
       const chatId = fixture.newChatId();
       const source = fixture.directAgents.openAi;
@@ -369,6 +369,51 @@ describe('native queued agent handoff', () => {
     });
   });
 
+  test.skipIf(process.platform === 'win32')('checks the pinned folder again for the follow-up on the new owner', async () => {
+    await withIntegrationFixture('queued-handoff-follow-up-drift', async (fixture) => {
+      const { client, directAgents, executionDirs, fakeProviders } = fixture;
+      const chatId = fixture.newChatId();
+      const pinned = join(executionDirs.project, 'pinned');
+      const relocated = join(executionDirs.project, 'relocated');
+      await mkdir(pinned);
+      const first = fakeProviders.openAi.holdNext({ lastUserText: 'before switch' });
+      const second = fakeProviders.anthropic.holdNext({ model: directAgents.anthropic.provider.model });
+      try {
+        await client.startDirectChat({
+          chatId, content: 'before switch', projectPath: executionDirs.project, agent: directAgents.openAi,
+        });
+        await first.received;
+        const source = (await client.getChatSnapshot(chatId)).chat;
+        await client.enqueue({
+          chatId, clientRequestId: crypto.randomUUID(), content: 'in pinned folder',
+          handoff: client.directHandoffRequest({
+            agent: directAgents.anthropic, projectPath: pinned,
+            expectedAgentOwnershipEpoch: source.agentOwnershipEpoch,
+          }),
+        });
+        const follow = await client.enqueueNew(chatId, 'never in the relocated folder');
+        first.releaseText('ready to switch');
+        await second.received;
+        expect((await client.getChatSnapshot(chatId)).chat.projectPath).toBe(pinned);
+        await rename(pinned, relocated);
+        await symlink(relocated, pinned, 'dir');
+        const cursor = client.markEvents();
+        second.releaseText('finished in the original folder');
+        await client.waitForEvent(
+          (event): event is AgentRunFailedMessage => event.type === 'agent-run-failed' && event.chatId === chatId,
+          'follow-up refused before dispatch', { afterIndex: cursor },
+        );
+        const { queue } = await client.getExecutionControl(chatId);
+        expect(queue.pause).toMatchObject({ kind: 'queued-turn-failed', entryId: follow.entryId });
+        expect(queue.entries[0]?.id).toBe(follow.entryId);
+        expect(fakeProviders.anthropic.requests()).toHaveLength(1);
+      } finally {
+        first.releaseText('fixture cleanup');
+        second.releaseText('fixture cleanup');
+      }
+    });
+  });
+
   test('deduplicates a handoff retry after the queue tail changes', async () => {
     await withIntegrationFixture('queued-agent-handoff-retry', async (fixture) => {
       const { client, directAgents, executionDirs, fakeProviders } = fixture;
@@ -445,8 +490,8 @@ describe('native queued agent handoff', () => {
 });
 
 for (const executionBackend of remoteLaneBackends()) {
-  for (const edit of ['delete', 'move'] as const) {
-    test(`dispatches a healthy replacement after ${edit} supersedes a waiting handoff (${executionBackend})`, async () => {
+  for (const edit of ['delete', 'move', 'disable'] as const) {
+    test(`reevaluates an offline queued handoff after ${edit} (${executionBackend})`, async () => {
       let proxy: Awaited<ReturnType<typeof tcpLinkProxy>> | undefined;
       try {
         await withIntegrationFixture(`queued-handoff-offline-${edit}`, async (fixture) => {
@@ -471,7 +516,7 @@ for (const executionBackend of remoteLaneBackends()) {
                 }),
               });
             const offline = await switchTo(directAgents.anthropic, executorId, executionDirs.project, 'must wait for the worker');
-            const healthy = await switchTo(source, 'local', dirs.project, 'healthy replacement');
+            const healthy = edit === 'disable' ? null : await switchTo(source, 'local', dirs.project, 'healthy replacement');
             const cursor = client.markEvents();
             if (!proxy) throw new Error('Expected a remote executor connection');
             const refused = proxy.refuseConnections();
@@ -486,6 +531,25 @@ for (const executionBackend of remoteLaneBackends()) {
             }
             expect(fixture.garcon.logs.some(line => line.includes(waitLog))).toBe(true);
             expect((await client.getExecutionControl(chatId)).queue.pause).toBeNull();
+            if (!healthy) {
+              const text = await client.enqueueNew(chatId, 'offline follow-up');
+              const image = await client.enqueue({
+                chatId, clientRequestId: crypto.randomUUID(), content: 'offline attachment',
+                images: [{ name: 'pixel.png', mimeType: 'image/png', data: 'data:image/png;base64,iVBORw0KGgo=' }],
+              });
+              expect(image.control.queue.entries.map(entry => entry.id)).toEqual([offline.entryId, text.entryId, image.entryId]);
+              expect(image.control.queue.entries.at(-1)?.attachments).toEqual([{ name: 'pixel.png', mimeType: 'image/png' }]);
+              await client.patch(`/api/v1/executors/${executorId}`, { enabled: false });
+              await client.waitForEvent(
+                (event): event is AgentRunFailedMessage => event.type === 'agent-run-failed' && event.chatId === chatId,
+                'disabled executor paused the waiting handoff', { afterIndex: cursor },
+              );
+              const { queue } = await client.getExecutionControl(chatId);
+              expect(queue.pause).toMatchObject({ kind: 'queued-turn-failed', entryId: offline.entryId });
+              expect(queue.entries).toHaveLength(3);
+              expect(fakeProviders.anthropic.requests()).toEqual([]);
+              return;
+            }
             if (edit === 'delete') {
               await client.deleteQueued({ chatId, clientRequestId: crypto.randomUUID(), entryId: offline.entryId });
             } else {

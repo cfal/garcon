@@ -291,7 +291,7 @@ export class ConversationUiState implements ConversationUiPort {
 
 	#installExecutionControl(chatId: string, control: ChatExecutionControlState): void {
 		this.executionControlByChatId = { ...this.executionControlByChatId, [chatId]: control };
-		// Consume reflected picks even for a background chat or a queue update the composer never renders.
+
 		this.pendingAgentHandoffs.observeQueue(chatId, control.queue);
 		this.onExecutionControlChanged?.(chatId, control);
 	}

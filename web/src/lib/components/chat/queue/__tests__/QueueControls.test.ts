@@ -411,6 +411,14 @@ describe('inline queue', () => {
 		expect(screen.getByText('synthetic.png')).toBeTruthy();
 	});
 
+	it('hides steering when a reorder leaves different permissions at the same destination', () => {
+		const queue = makeQueue(['q0']);
+		const currentOwner = { agentId: 'claude', executorId: 'local', model: 'sonnet', permissionMode: 'default' } as const;
+		queue.entries[0].owner = { ...currentOwner, permissionMode: 'manualBypass' };
+		renderControls(queue, { canSteer: true, onSteer: vi.fn(), currentOwner });
+		expect(row('q0').queryByRole('button', { name: m.chat_queue_steer() })).toBeNull();
+	});
+
 	it('labels entries pinned to another owner and offers them no steering', () => {
 		const queue = makeQueue(['q0', 'q1', 'q2']);
 		const codex = { agentId: 'codex', executorId: 'local', model: 'gpt-5.5' };
@@ -420,7 +428,7 @@ describe('inline queue', () => {
 		renderControls(queue, {
 			canSteer: true,
 			onSteer: vi.fn(),
-			currentOwner: { agentId: 'claude', executorId: 'local' },
+			currentOwner: { agentId: 'claude', executorId: 'local', model: 'sonnet' },
 			ownerLabel: (owner) => `Label for ${owner.agentId}`,
 		});
 		const label = m.chat_queue_switches_agent({ agent: 'Label for codex' });

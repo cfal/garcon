@@ -316,7 +316,7 @@ export interface QueueDestination {
   executorId: string;
   agentId: string;
   projectPath: string;
-  // Null when the composer follows the durable owner rather than a pinned entry.
+
   tailEntryId: string | null;
 }
 
@@ -332,7 +332,7 @@ export interface QueueEntryCreateCommandRequest {
   expectedModel?: string;
   expectedAgentId?: string;
   expectedAgentOwnershipEpoch?: string;
-  handoff?: AgentHandoffRequest; // Committed when the entry heads the queue; see QueueEntryAgentSwitch.
+  handoff?: AgentHandoffRequest;
 }
 
 export interface QueueEntryReplaceCommandRequest {

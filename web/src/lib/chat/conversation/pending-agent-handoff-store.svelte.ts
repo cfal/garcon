@@ -2,8 +2,7 @@ import type { AgentHandoffRequest } from '$shared/chat-command-contracts';
 import type { ConversationExecutionSelection } from './conversation-execution-selection.js';
 import type { ChatQueueState } from '$shared/queue-state';
 
-// A handoff picked while the chat could not hand off immediately. It rides on the next
-// composer submission; the selection is what the composer displays meanwhile.
+
 export interface PendingAgentHandoff {
 	readonly request: AgentHandoffRequest;
 	readonly selection: ConversationExecutionSelection;
@@ -22,12 +21,11 @@ export type PendingAgentHandoffPatch = Partial<
 	>
 >;
 
-// Holds pending handoffs per chat for the client session only. Entries are replaced rather
-// than mutated so a submission can clear exactly the request it carried.
+
 export class PendingAgentHandoffStore {
 	#byChatId = $state.raw<ReadonlyMap<string, PendingAgentHandoff>>(new Map());
-	// Counts submissions carrying each pick; a pick being sent cannot be edited, since the
-	// edit would miss the request and then be dropped once the queue runs the sent target.
+
+
 	#submissions = $state.raw<ReadonlyMap<PendingAgentHandoff, number>>(new Map());
 	#receipts = new WeakMap<PendingAgentHandoff, Set<string>>();
 
@@ -51,7 +49,6 @@ export class PendingAgentHandoffStore {
 		return true;
 	}
 
-	// Leaves a newer pick in place when `expected` is the request a settled submission carried.
 	discard(chatId: string, expected?: PendingAgentHandoff): void {
 		const current = this.#byChatId.get(chatId);
 		if (!current || (expected && current !== expected)) return;
@@ -89,7 +86,6 @@ export class PendingAgentHandoffStore {
 		return this.#submissions.has(pending);
 	}
 
-	// Returns an idempotent release for the submission.
 	beginSubmission(pending: PendingAgentHandoff): () => void {
 		this.#adjustSubmissions(pending, 1);
 		let released = false;

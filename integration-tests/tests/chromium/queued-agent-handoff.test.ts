@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { expect as browserExpect } from 'playwright/test';
 import { withChromiumFixture } from '../../support/chromium-fixture.js';
 
-test.skipIf(process.env.GARCON_TEST_CONTROLLER !== 'rust')('keeps a busy handoff with its chat and queues it from the composer', async () => {
+test('keeps a busy handoff with its chat and queues it from the composer', async () => {
   await withChromiumFixture('queued-agent-handoff', async ({ page, integration, assertNoBrowserErrors }) => {
     const { client, directAgents, fakeProviders, dirs } = integration;
     const chatId = integration.newChatId();

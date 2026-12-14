@@ -1,7 +1,6 @@
 import { effectiveExecutorId } from './executors.js';
 
-// The integration that owns a chat's execution. Owners on different executors differ even
-// for the same agent; a model change keeps the owner.
+
 export interface AgentOwnerIdentity {
   agentId: string;
   executorId?: string | null;

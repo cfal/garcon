@@ -56,9 +56,10 @@ describe('queue state', () => {
   it('parses the owner a queued turn runs on and rejects a malformed one', () => {
     const at = '2026-07-22T00:00:00.000Z';
     const entry = { id: 'entry-1', content: 'later', kind: 'turn', attachments: [], revision: 1, createdAt: at, updatedAt: at };
-    const owner = { agentId: 'codex', executorId: 'local', projectPath: '/synthetic', model: 'synthetic-model', permissionMode: 'default' };
+    const owner = { agentId: 'codex', executorId: 'local', projectPath: '/synthetic', model: 'synthetic-model', modelProtocol: 'openai-compatible', permissionMode: 'default' };
 
     expect(parseChatQueueState({ ...BASE_QUEUE, entries: [{ ...entry, owner }] })?.entries[0].owner).toEqual(owner);
+    expect(parseChatQueueState({ ...BASE_QUEUE, entries: [{ ...entry, owner: { ...owner, modelProtocol: 'invalid' } }] })).toBeNull();
     expect(parseChatQueueState({ ...BASE_QUEUE, entries: [{ ...entry, owner: { ...owner, executorId: '' } }] }))
       .toBeNull();
     expect(parseChatQueueState({ ...BASE_QUEUE, entries: [{ ...entry, owner: { ...owner, permissionMode: 'any' } }] }))

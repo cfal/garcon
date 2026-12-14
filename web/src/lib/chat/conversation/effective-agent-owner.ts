@@ -1,3 +1,5 @@
+import { stableJsonStringify } from '$shared/json';
+import type { ConversationExecutionProjection } from './conversation-execution-selection.js';
 import { isSameAgentOwner, type AgentOwnerIdentity } from '$shared/agent-owner';
 import type { ChatExecutionControlState } from '$shared/chat-execution-control';
 import { effectiveExecutorId } from '$shared/executors';
@@ -20,8 +22,7 @@ interface AgentOwnerLabelSources {
 
 type QueueControl = Pick<ChatExecutionControlState, 'queue'> | null | undefined;
 
-// Each queued turn is pinned to an owner at enqueue, so the last pinned entry decides the
-// owner a new message inherits; the server applies the same rule.
+
 export function queuedTailEntry(control: QueueControl): QueueEntry | undefined {
 	return control?.queue.entries.findLast((entry) => entry.owner);
 }
@@ -37,8 +38,7 @@ export function effectiveTailOwner(
 	return queuedTailOwner(control) ?? durable;
 }
 
-// Maps each entry that runs on a different owner than the pinned entry before it, or the
-// current owner for the first, to the owner it switches the chat to.
+
 export function queuedOwnerSwitches(
 	entries: readonly QueueEntry[],
 	current: AgentOwnerLocation,
@@ -53,13 +53,24 @@ export function queuedOwnerSwitches(
 	return switches;
 }
 
-// Steering reaches the current owner's turn, so only entries pinned to it may steer.
-export function canSteerQueuedEntry(entry: QueueEntry, current: AgentOwnerLocation): boolean {
-	return !entry.owner || isSameAgentDestination(entry.owner, current);
+export function canSteerQueuedEntry(
+	entry: QueueEntry,
+	current: (AgentOwnerLocation & Partial<ConversationExecutionProjection>) | null,
+): boolean {
+	const pinned = entry.owner;
+	if (!pinned) return true;
+	if (!current || !isSameAgentDestination(pinned, current)) return false;
+	return pinned.model === current.model &&
+		(pinned.projectPath === undefined || pinned.projectPath === current.projectPath) &&
+		(pinned.permissionMode === undefined || pinned.permissionMode === current.permissionMode) &&
+		(pinned.thinkingMode === undefined || pinned.thinkingMode === current.thinkingMode) &&
+		(pinned.apiProviderId === undefined || pinned.apiProviderId === (current.apiProviderId ?? null)) &&
+		(pinned.modelEndpointId === undefined || pinned.modelEndpointId === (current.modelEndpointId ?? null)) &&
+		(pinned.modelProtocol === undefined || pinned.modelProtocol === (current.modelProtocol ?? null)) &&
+		(!pinned.agentSettings || stableJsonStringify(pinned.agentSettings) === stableJsonStringify(current.agentSettings));
 }
 
-// Names the executor only when it differs from the chat's current one, so a same-executor
-// agent change reads as just the agent.
+
 export function agentOwnerLabel(
 	owner: AgentOwnerLocation,
 	current: AgentOwnerLocation | null | undefined,

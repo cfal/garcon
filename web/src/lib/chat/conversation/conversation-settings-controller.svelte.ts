@@ -18,8 +18,7 @@ import { errorDetail } from './conversation-submission-helpers.js';
 import type { PendingAgentHandoffPatch } from './pending-agent-handoff-store.svelte.js';
 import * as m from '$lib/paraglide/messages.js';
 
-// Settings for a started chat target a pending pick when one exists, and nothing while a
-// queued switch is displayed without one.
+
 export interface PendingAgentSelectionSettings {
 	patch(chatId: string, patch: PendingAgentHandoffPatch): boolean;
 	locksExecutionSettings(chatId: string): boolean;
@@ -72,8 +71,8 @@ export class ConversationSettingsController {
 		const pending = this.options.pendingAgentSelection;
 		if (pending.patch(chatId, patch)) return true;
 		if (!pending.locksExecutionSettings(chatId)) return false;
-		// The model picker stays usable for choosing another agent, so a same-agent change
-		// reaches here and is explained rather than dropped.
+
+
 		this.options.chatState.appendLocalNoticeForChat(
 			chatId,
 			'info',

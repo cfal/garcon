@@ -63,6 +63,7 @@ fn user_dequeue_uses_the_original_submission_profile_not_the_chat_default() {
         (None, ScriptTurnProfile::Unattended),
     ] {
         let entry = StoredQueueEntry {
+            owner: None,
             id: "synthetic-entry".into(),
             content: "Synthetic prompt".into(),
             kind: QueueEntryKind::Turn,
@@ -72,6 +73,8 @@ fn user_dequeue_uses_the_original_submission_profile_not_the_chat_default() {
             created_at: AT.into(),
             updated_at: AT.into(),
             submission: submission.map(|script_profile| StoredQueueSubmissionIdentity {
+                expected_queue_destination: None,
+                handoff: None,
                 client_message_id: "synthetic-message".into(),
                 transcript_view_id: VIEW.into(),
                 excluded_resend_ordinals: None,
@@ -489,8 +492,8 @@ impl AgentTurnRunnerPort for Harness {
 
 #[async_trait(?Send)]
 impl ProjectAdmissionPort for Harness {
-    async fn assert_available(&self, _: &str, _: Option<f64>) -> ExecutionOperationResult<()> {
-        Ok(())
+    async fn resolve_available(&self, _: &str, _: Option<f64>) -> ExecutionOperationResult<String> {
+        Ok("/workspace".into())
     }
 }
 

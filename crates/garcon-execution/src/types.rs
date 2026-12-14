@@ -645,11 +645,18 @@ pub struct AcceptedQueueEntrySteerMark {
 
 #[async_trait(?Send)]
 pub trait ProjectAdmissionPort {
+    async fn resolve_available(
+        &self,
+        chat_id: &str,
+        deadline: Option<f64>,
+    ) -> ExecutionOperationResult<String>;
     async fn assert_available(
         &self,
         chat_id: &str,
         deadline: Option<f64>,
-    ) -> ExecutionOperationResult<()>;
+    ) -> ExecutionOperationResult<()> {
+        self.resolve_available(chat_id, deadline).await.map(drop)
+    }
 }
 
 pub trait QueuedAttachmentAdmissionPort {

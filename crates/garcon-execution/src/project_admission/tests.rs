@@ -19,7 +19,7 @@ async fn trace(scenario: &str) -> Value {
     }));
     let calls = RefCell::new(Vec::new());
     let check = || {
-        assert_available(
+        resolve_available(
             || {
                 current.borrow().as_ref().map(|chat| ProjectBinding {
                     path: chat.path.clone(),
@@ -70,7 +70,10 @@ async fn trace(scenario: &str) -> Value {
         check().await.unwrap();
     }
     let error = match result {
-        Ok(()) => Value::Null,
+        Ok(path) => {
+            assert_eq!(path, "/real/project");
+            Value::Null
+        }
         Err(error) => {
             if let Some(domain) = as_domain_error(error.as_ref()) {
                 let mut fields = json!({"name": domain.kind.name(), "code": domain.code.as_str(),

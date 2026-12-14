@@ -451,8 +451,7 @@
 		untrack(() => controller.handleChatSwitchIfChanged(chatId));
 	});
 
-	// Queued switches and pending picks change the displayed owner without a record change. The
-	// selection keeps its identity while its inputs are unchanged, so other queue updates stop here.
+
 	const displayedSelection = $derived(controller.displayedSelection(sessions.selectedChatId));
 	$effect(() => {
 		void displayedSelection;

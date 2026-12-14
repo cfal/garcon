@@ -402,6 +402,12 @@ impl ExecutionFoundation {
             },
         ));
         let availability_tasks = tokio_util::task::TaskTracker::new();
+        let weak_coordinator = Rc::downgrade(&coordinator);
+        let executor_changes = self.manager.on_changed(Rc::new(move || {
+            if let Some(coordinator) = weak_coordinator.upgrade() {
+                coordinator.resume_queued_handoffs_for_retired_executors();
+            }
+        }));
         let availability = subscribe_availability(
             &self.manager,
             &registry,
@@ -430,6 +436,7 @@ impl ExecutionFoundation {
                 unsubscribe_session_cache,
                 unsubscribe_transcript,
                 availability,
+                executor_changes,
                 unsubscribe_title,
                 unsubscribe_turn_started,
                 unsubscribe_run_ended,

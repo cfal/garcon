@@ -6213,7 +6213,7 @@ describe('ConversationSessionController', () => {
 
 		function pickCodex(controller: ConversationSessionController): void {
 			controller.handleModelSelectionChange({ agentId: 'codex', modelValue: 'gpt-5.5' });
-			// Mirrors the workspace effect, which reruns when the displayed selection changes.
+
 			controller.reconcileDisplayedSelection();
 		}
 

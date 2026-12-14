@@ -1,3 +1,4 @@
+import { queuedTailOwner } from './effective-agent-owner.js';
 import { goto } from '$app/navigation';
 import { resolve } from '$app/paths';
 import {
@@ -46,19 +47,23 @@ export interface ConversationRouterDeps extends ConversationRouterStoreDeps {
 
 export function buildRouterStores(deps: ConversationRouterStoreDeps): EventRouterStores {
 	const transcriptCache = deps.panels.transcriptCache;
+	const showsActiveAgentSettings = (chatId: string) =>
+		deps.sessions.selectedChatId === chatId &&
+		!deps.conversationUi.pendingAgentHandoffs.get(chatId) &&
+		!queuedTailOwner(deps.conversationUi.getExecutionControl(chatId));
 	return {
 		agentSettings: {
 			permissionMode: (chatId) => {
 				const chat = deps.sessions.byId[chatId];
 				if (!chat) return null;
-				return deps.sessions.selectedChatId === chatId
+				return showsActiveAgentSettings(chatId)
 					? deps.agentState.permissionMode
 					: chat.permissionMode;
 			},
 			setPermissionMode: (chatId, mode) => {
 				if (!deps.sessions.byId[chatId]) return;
 				deps.sessions.patchChat(chatId, { permissionMode: mode });
-				if (deps.sessions.selectedChatId === chatId) deps.agentState.permissionMode = mode;
+				if (showsActiveAgentSettings(chatId)) deps.agentState.permissionMode = mode;
 			},
 		},
 		chatState: {

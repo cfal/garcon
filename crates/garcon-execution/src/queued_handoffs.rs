@@ -1,29 +1,27 @@
 use std::{cell::RefCell, collections::HashMap, rc::Rc};
 
-use garcon_base::{
-    domain_error::as_domain_error,
-    log::{Logger, ScopedLogger, create_logger},
-};
+use garcon_base::log::{Logger, ScopedLogger, create_logger};
 use garcon_chats::{
     agent_ownership_journal_format::ResolvedAgentHandoffTarget,
     registry_contracts::ChatRegistryEntry,
 };
 use garcon_contract::{
     chat_command_contracts::{
-        AgentHandoffCommandRequest, AgentHandoffRequest, AgentHandoffTarget, QueueDestination,
-        QueueEntryCreateCommandRequest,
+        AgentHandoffRequest, AgentHandoffTarget, QueueDestination, QueueEntryCreateCommandRequest,
     },
     chat_id::ChatId,
     error_codes::ErrorCode,
     executors::effective_executor_id,
+    trimmed_string::NonEmptyTrimmedString,
 };
+use garcon_interface::domain_error::as_domain_error;
 use garcon_js::OptionalNullable;
 use garcon_remote_client::{directory::AgentDirectory, executor_manager::ExecutorManager};
 use tokio_util::sync::CancellationToken;
 
 use crate::{
     agent_handoff_service::AgentHandoffService,
-    agent_handoff_target::ResolveHandoffTarget,
+    agent_handoff_target::{HandoffKind, ResolveHandoffTarget},
     attachment_admission::{
         AttachmentSupportInput, CatalogCapabilities, assert_attachments_supported,
     },
@@ -33,7 +31,9 @@ use crate::{
     control_state::{
         QueueOwnerPlan, StoredChatExecutionControlState, StoredQueueEntry, next_queued_turn,
     },
-    handoff_commands::{PromptlessHandoff, QueuedHandoffSuperseded, commit_promptless_handoff},
+    handoff_commands::{
+        PromptlessHandoff, QueuedHandoffSuperseded, SelectionRequest, commit_promptless_handoff,
+    },
     types::{ChatExecutionCommands, ExecutionOperationResult},
 };
 
@@ -102,7 +102,7 @@ impl QueuedHandoffs {
                 validation(ErrorCode::SESSION_NOT_FOUND, "Session not found", 404)
             })?;
         let entries = &control.entries;
-        // A retry checks the original submission, not the destination implied by today's tail.
+
         if let Some(entry) = entries.iter().find(|entry| {
             entry.submission.as_ref().is_some_and(|submission| {
                 submission.client_message_id == input.client_message_id
@@ -130,7 +130,12 @@ impl QueuedHandoffs {
                     .await?
             }
         };
-        if owner_differs_from_chat(&owner, &chat) {
+        if owner_differs_from_chat(&owner, &chat)
+            && (input.handoff.is_some()
+                || self
+                    .manager
+                    .is_ready(&effective_executor_id(owner.executor_id.as_deref())))
+        {
             assert_attachments_supported(
                 &self.capabilities,
                 AttachmentSupportInput {
@@ -185,10 +190,10 @@ impl QueuedHandoffs {
             )
             .into());
         }
-        request.target.executor_id = Some(executor.clone());
+        request.target.executor_id = Some(executor);
         let target = self
             .handoffs
-            .resolve_queued_selection(
+            .resolve_selection(
                 ResolveHandoffTarget {
                     chat,
                     handoff: &request,
@@ -196,7 +201,7 @@ impl QueuedHandoffs {
                     deadline,
                     signal: None,
                 },
-                executor,
+                HandoffKind::QueueSelection,
             )
             .await?;
         Ok(pinned_target(target))
@@ -211,7 +216,7 @@ impl QueuedHandoffs {
         let this = self.clone();
         self.support
             .with_chat_mutation_lock(chat.clone(), move |deadline| async move {
-                if coordinator.shutting_down() {
+                if coordinator.shutting_down() || this.awaiting_recovery(&chat) {
                     return Ok(false);
                 }
                 this.forget(&chat);
@@ -248,21 +253,18 @@ impl QueuedHandoffs {
                     ).into())
                 } else {
                     commit_promptless_handoff(PromptlessHandoff {
-                    support: &this.support,
-                    coordinator: &coordinator,
-                    service: &this.handoffs,
-                    input: AgentHandoffCommandRequest {
+                        support: &this.support,
+                        coordinator: &coordinator,
+                        service: &this.handoffs,
                         chat_id: chat.clone(),
                         client_request_id: uuid::Uuid::new_v4().to_string(),
-                        handoff: AgentHandoffRequest {
+                        request: SelectionRequest::Switch(Box::new(AgentHandoffRequest {
                             target: target.clone(),
                             expected_agent_ownership_epoch: source.agent_ownership_epoch.clone(),
-                        },
-                    },
-                    source,
-                    signal: CancellationToken::new(),
-                    deadline,
-                    queue_entry: Some(entry_id.clone()),
+                        })),
+                        signal: CancellationToken::new(),
+                        deadline,
+                        queue_entry: Some(entry_id.clone()),
                     })
                     .await
                 };
@@ -338,10 +340,32 @@ impl QueuedHandoffs {
         }
     }
 
+    pub(crate) fn awaiting_recovery(&self, chat: &str) -> bool {
+        matches!(self.waiting.borrow().get(chat), Some(WaitingOn::Recovery))
+    }
+
     pub(crate) fn take_executor_ready(&self, executor: &str) -> Vec<String> {
+        self.take_executor_waits(|target| target == executor)
+    }
+
+    pub(crate) fn take_retired_executor_waits(&self) -> Vec<String> {
+        if self.waiting.borrow().is_empty() {
+            return Vec::new();
+        }
+        let enabled: std::collections::HashSet<_> = self
+            .manager
+            .list()
+            .into_iter()
+            .filter(|item| item.enabled)
+            .map(|item| item.id)
+            .collect();
+        self.take_executor_waits(|target| !enabled.contains(target))
+    }
+
+    fn take_executor_waits(&self, matches_executor: impl Fn(&str) -> bool) -> Vec<String> {
         let mut ready = Vec::new();
         self.waiting.borrow_mut().retain(|chat, waiting| {
-            if matches!(waiting, WaitingOn::Executor { executor: target, .. } if target == executor)
+            if matches!(waiting, WaitingOn::Executor { executor: target, .. } if matches_executor(target))
             {
                 ready.push(chat.clone());
                 false
@@ -369,8 +393,14 @@ pub(crate) fn pinned_target(target: ResolvedAgentHandoffTarget) -> AgentHandoffT
         project_path: target.project_path,
         agent_id: target.agent_id,
         model: target.model,
-        api_provider_id: target.api_provider_id.into(),
-        model_endpoint_id: target.model_endpoint_id.into(),
+        api_provider_id: target
+            .api_provider_id
+            .map(NonEmptyTrimmedString::into_string)
+            .into(),
+        model_endpoint_id: target
+            .model_endpoint_id
+            .map(NonEmptyTrimmedString::into_string)
+            .into(),
         model_protocol: target.model_protocol.into(),
         permission_mode: Some(target.permission_mode),
         thinking_mode: Some(target.thinking_mode),
@@ -416,7 +446,7 @@ pub(crate) fn assert_queue_destination(
     let actual = tail
         .and_then(|entry| entry.owner.as_deref())
         .unwrap_or(durable);
-    // Appending another entry with identical settings need not invalidate the composer.
+
     let same_selection = expected.tail_entry_id.as_deref() == tail.map(|entry| entry.id.as_str())
         || match &expected.tail_entry_id {
             None => actual == durable,
@@ -488,8 +518,16 @@ fn current_owner(chat: &ChatRegistryEntry) -> AgentHandoffTarget {
         project_path: Some(chat.project_path.clone()),
         agent_id: chat.agent_id.clone(),
         model: chat.model.clone(),
-        api_provider_id: chat.api_provider_id.clone().into(),
-        model_endpoint_id: chat.model_endpoint_id.clone().into(),
+        api_provider_id: chat
+            .api_provider_id
+            .clone()
+            .map(NonEmptyTrimmedString::into_string)
+            .into(),
+        model_endpoint_id: chat
+            .model_endpoint_id
+            .clone()
+            .map(NonEmptyTrimmedString::into_string)
+            .into(),
         model_protocol: chat
             .model_protocol
             .map_or(OptionalNullable::NULL, OptionalNullable::some),

@@ -173,8 +173,8 @@ impl AcceptedInputTranscriptPort for SteerPorts {
 
 #[async_trait(?Send)]
 impl ProjectAdmissionPort for SteerPorts {
-    async fn assert_available(&self, _: &str, _: Option<f64>) -> ExecutionOperationResult<()> {
-        Ok(())
+    async fn resolve_available(&self, _: &str, _: Option<f64>) -> ExecutionOperationResult<String> {
+        Ok("/workspace".into())
     }
 }
 

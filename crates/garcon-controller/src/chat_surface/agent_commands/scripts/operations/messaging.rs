@@ -563,6 +563,7 @@ mod tests {
             Ok(RunOrSteerRoute::Steer)
         );
         control.entries.push(StoredQueueEntry {
+            owner: None,
             id: "waiting".into(),
             content: "Queued task".into(),
             kind: QueueEntryKind::Turn,

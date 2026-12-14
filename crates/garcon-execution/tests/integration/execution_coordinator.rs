@@ -394,7 +394,7 @@ impl ChatExecutionCoordinatorHost for Ports {
 
 #[async_trait(?Send)]
 impl ProjectAdmissionPort for Ports {
-    async fn assert_available(&self, _: &str, _: Option<f64>) -> ExecutionOperationResult<()> {
+    async fn resolve_available(&self, _: &str, _: Option<f64>) -> ExecutionOperationResult<String> {
         self.project_checks.set(self.project_checks.get() + 1);
         if self.hold_project_check.replace(false) {
             self.checking_project.notify_one();
@@ -408,7 +408,7 @@ impl ProjectAdmissionPort for Ports {
             )
             .into());
         }
-        Ok(())
+        Ok("/workspace".into())
     }
 }
 

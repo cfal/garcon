@@ -53,7 +53,7 @@
 		steering: boolean;
 		deleting: boolean;
 		announcementsEnabled: boolean;
-		// Names the owner this entry hands the chat off to before it runs.
+
 		agentSwitchLabel: string | null;
 		canSteer: boolean;
 		canInterrupt: boolean;

@@ -44,7 +44,7 @@ export interface SubmissionContext {
 	expectedAgentId?: string;
 	expectedAgentOwnershipEpoch?: string;
 	expectedQueueDestination?: QueueDestination;
-	// Hands the chat off before this message runs; same-agent overrides come from its target.
+
 	handoff?: AgentHandoffRequest;
 	images: ChatImage[];
 	previousText: string;
@@ -357,7 +357,6 @@ export async function submitRunRoute(
 	}
 }
 
-// Applies the new owner at once, unless a newer projection already moved past this handoff.
 function reconcileRunHandoff(
 	deps: RouteDeps,
 	handoff: AgentHandoffRequest,
@@ -374,7 +373,7 @@ function refreshUnavailableProject(
 	error: unknown,
 ): void {
 	if (!(error instanceof ApiError) || error.errorCode !== 'PROJECT_UNAVAILABLE') return;
-	// A carried handoff runs in its target's folder, which may sit on another executor.
+
 	const handoffTarget = context.handoff?.target;
 	const chatExecutorId = effectiveExecutorId(context.chat.executorId);
 	const executorId = effectiveExecutorId(handoffTarget?.executorId ?? chatExecutorId);

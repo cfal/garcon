@@ -1,3 +1,5 @@
+use super::{AgentHandoffRequest, QueueDestination};
+use crate::{command_request_validation::NonBlankString, executors::is_executor_id};
 use garcon_js::trim;
 use serde::Deserialize;
 
@@ -19,7 +21,38 @@ use crate::{
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
+struct QueueDestinationBody {
+    agent_id: NonEmptyTrimmedString,
+    executor_id: String,
+    project_path: NonBlankString,
+    #[serde(deserialize_with = "Option::deserialize")]
+    tail_entry_id: Option<QueueEntryId>,
+}
+
+impl TryFrom<QueueDestinationBody> for QueueDestination {
+    type Error = ValidationError;
+    fn try_from(body: QueueDestinationBody) -> Result<Self, ValidationError> {
+        if !is_executor_id(&serde_json::Value::String(body.executor_id.clone())) {
+            return Err(ValidationError::new(
+                "expectedQueueDestination.executorId is invalid",
+            ));
+        }
+        Ok(Self {
+            agent_id: body.agent_id.into_string(),
+            executor_id: body.executor_id,
+            project_path: body.project_path.into_string(),
+            tail_entry_id: body.tail_entry_id.map(QueueEntryId::into_string),
+        })
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub(super) struct QueueEntryCreateBody {
+    #[serde(default)]
+    expected_queue_destination: Option<QueueDestinationBody>,
+    #[serde(default, deserialize_with = "crate::command_request_validation::present")]
+    handoff: Option<AgentHandoffRequest>,
     client_request_id: CommandCorrelationId,
     client_message_id: CommandCorrelationId,
     chat_id: CommandChatId,
@@ -44,6 +77,8 @@ impl TryFrom<QueueEntryCreateBody> for QueueEntryCreateCommandRequest {
 
     fn try_from(body: QueueEntryCreateBody) -> Result<Self, ValidationError> {
         let QueueEntryCreateBody {
+            expected_queue_destination,
+            handoff,
             client_request_id,
             client_message_id,
             chat_id,
@@ -60,6 +95,10 @@ impl TryFrom<QueueEntryCreateBody> for QueueEntryCreateCommandRequest {
             return Err(ValidationError::new("content or images are required"));
         }
         Ok(Self {
+            expected_queue_destination: expected_queue_destination
+                .map(QueueDestination::try_from)
+                .transpose()?,
+            handoff,
             client_request_id: client_request_id.into_string(),
             client_message_id: client_message_id.into_string(),
             chat_id: chat_id.into_chat_id(),

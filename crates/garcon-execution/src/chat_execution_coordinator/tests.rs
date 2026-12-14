@@ -130,7 +130,7 @@ impl AcceptedInputTranscriptPort for DispatchPorts {
 
 #[async_trait(?Send)]
 impl ProjectAdmissionPort for DispatchPorts {
-    async fn assert_available(&self, _: &str, _: Option<f64>) -> ExecutionOperationResult<()> {
+    async fn resolve_available(&self, _: &str, _: Option<f64>) -> ExecutionOperationResult<String> {
         unreachable!()
     }
 }
