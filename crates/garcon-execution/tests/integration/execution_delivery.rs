@@ -424,7 +424,7 @@ async fn control_trace(spec: &Value) -> Value {
     let delivery = ControlInputDelivery::new(fake.clone());
     let token = CancellationToken::new();
     let request = delivery.deliver(
-        CHAT,
+        crate::COMMAND_CHAT,
         "control",
         VIEW,
         (spec["noEmitter"] != true).then_some(TURN),
@@ -618,7 +618,7 @@ async fn does_not_fall_back_after_ambiguous_delivery() {
 #[tokio::test]
 async fn waits_for_an_unsteerable_emitting_attempt_before_one_direct_fallback() {
     let trace = control_trace(&json!({"noProvider":true,"wait":"settle"})).await;
-    assert_eq!(trace["before"], json!([["capture", CHAT]]));
+    assert_eq!(trace["before"], json!([["capture", crate::COMMAND_CHAT]]));
     assert_eq!(effect_names(&trace), ["capture", "run", "reserved"]);
 }
 
