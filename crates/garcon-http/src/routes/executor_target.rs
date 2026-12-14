@@ -9,8 +9,28 @@ use garcon_contract::{
 use serde_json::Value;
 use url::Url;
 
-pub(super) fn requested_executor(url: &Url) -> Result<Option<ExecutorId>, DomainError> {
-    let mut values = url
+use crate::route_request::RouteRequest;
+
+pub(super) trait QuerySource {
+    fn query_pairs(&self) -> impl Iterator<Item = (Cow<'_, str>, Cow<'_, str>)>;
+}
+
+impl QuerySource for Url {
+    fn query_pairs(&self) -> impl Iterator<Item = (Cow<'_, str>, Cow<'_, str>)> {
+        Url::query_pairs(self)
+    }
+}
+
+impl QuerySource for RouteRequest {
+    fn query_pairs(&self) -> impl Iterator<Item = (Cow<'_, str>, Cow<'_, str>)> {
+        RouteRequest::query_pairs(self)
+    }
+}
+
+pub(super) fn requested_executor(
+    source: &impl QuerySource,
+) -> Result<Option<ExecutorId>, DomainError> {
+    let mut values = source
         .query_pairs()
         .filter_map(|(key, value)| (key == "executorId").then_some(value));
     let invalid = || DomainError::new_validation("Invalid executor ID");
@@ -25,8 +45,9 @@ pub(super) fn requested_executor(url: &Url) -> Result<Option<ExecutorId>, Domain
     ))
 }
 
-pub(super) fn query_value<'a>(url: &'a Url, key: &str) -> Option<Cow<'a, str>> {
-    url.query_pairs()
+pub(super) fn query_value<'a>(source: &'a impl QuerySource, key: &str) -> Option<Cow<'a, str>> {
+    source
+        .query_pairs()
         .find_map(|(name, value)| (name == key).then_some(value))
 }
 
@@ -41,11 +62,11 @@ pub(super) struct CapturedChatProject {
 }
 
 pub(super) fn capture_executor(
-    url: &Url,
+    source: &impl QuerySource,
     registry: &ChatRegistry,
 ) -> Result<CapturedExecutor, DomainError> {
-    let requested = requested_executor(url)?;
-    let chat = query_value(url, "chatId").filter(|id| !id.is_empty());
+    let requested = requested_executor(source)?;
+    let chat = query_value(source, "chatId").filter(|id| !id.is_empty());
     let Some(chat_id) = chat else {
         return Ok(CapturedExecutor {
             executor_id: effective_executor_id(requested.as_deref()),
@@ -76,4 +97,68 @@ pub(super) fn capture_executor(
             project_path: chat.project_path,
         }),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use garcon_js::json::Opaque;
+    use http::Request;
+    use tokio_util::sync::CancellationToken;
+
+    use super::*;
+    use crate::{listener::RequestBody, route_request::ForwardedCall};
+
+    const REMOTE: &str = "22222222-2222-4222-8222-222222222222";
+
+    type Selection = (
+        Result<Option<ExecutorId>, String>,
+        Option<String>,
+        Option<String>,
+    );
+
+    fn selection(source: &impl QuerySource) -> Selection {
+        (
+            requested_executor(source).map_err(|error| error.message),
+            query_value(source, "apiProviderId").map(Cow::into_owned),
+            query_value(source, "chatId").map(Cow::into_owned),
+        )
+    }
+
+    #[test]
+    fn forwarded_and_http_queries_select_the_same_executor_and_values() {
+        let cases: [&[[&str; 2]]; 6] = [
+            &[],
+            &[["executorId", "local"]],
+            &[["apiProviderId", "a b+c&d=e"], ["executorId", REMOTE]],
+            &[["executorId", "local"], ["executorId", "local"]],
+            &[["executorId", "not an executor"]],
+            &[
+                ["chatId", ""],
+                ["apiProviderId", "first"],
+                ["apiProviderId", "second"],
+            ],
+        ];
+        for pairs in cases {
+            let mut url = Url::parse("http://localhost/api/v1/api-provider-assignments").unwrap();
+            if !pairs.is_empty() {
+                url.query_pairs_mut()
+                    .extend_pairs(pairs.iter().map(|[name, value]| (name, value)));
+            }
+            let direct = RouteRequest::http(
+                Request::put(url.as_str())
+                    .body(RequestBody::new(String::new(), CancellationToken::new()))
+                    .unwrap(),
+                url.clone(),
+            );
+            let forwarded = RouteRequest::forwarded(ForwardedCall {
+                path: url.path().into(),
+                query: pairs.iter().map(|pair| pair.map(str::to_owned)).collect(),
+                body: Opaque::default(),
+                signal: CancellationToken::new(),
+            });
+            let expected = selection(&url);
+            assert_eq!(selection(&direct), expected, "{pairs:?}");
+            assert_eq!(selection(&forwarded), expected, "{pairs:?}");
+        }
+    }
 }

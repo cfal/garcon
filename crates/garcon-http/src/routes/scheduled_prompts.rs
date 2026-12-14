@@ -27,8 +27,8 @@ use crate::{
     compose_routes::RouteMap,
     http_route_types::{Route, RouteResult},
     json_route::{json_response, read_json_request},
-    listener::HttpRequest,
     route_error::RouteError,
+    route_request::RouteRequest,
 };
 
 fn route_failure(error: Box<dyn Error>) -> RouteError {
@@ -100,7 +100,7 @@ pub fn create_scheduled_prompt_routes(
 ) -> RouteMap<Route> {
     let get = {
         let scheduler = Rc::clone(scheduled_prompts);
-        Route::new(Default::default(), move |_, _, _| {
+        Route::shared(Default::default(), move |_, _| {
             let scheduler = Rc::clone(&scheduler);
             async move {
                 let reconciling = Rc::clone(&scheduler);
@@ -139,10 +139,10 @@ pub fn create_scheduled_prompt_routes(
         ),
     ] {
         let scheduler = Rc::clone(scheduled_prompts);
-        let route = Route::new(Default::default(), move |request, _, _| {
+        let route = Route::shared(Default::default(), move |mut request, _| {
             let scheduler = Rc::clone(&scheduler);
             async move {
-                let request = ScheduledPromptRequest::read(action, request).await?;
+                let request = ScheduledPromptRequest::read(action, &mut request).await?;
                 let writing = Rc::clone(&scheduler);
                 scheduler
                     .spawn_tracked(async move {
@@ -171,17 +171,17 @@ enum ScheduledPromptRequest {
 impl ScheduledPromptRequest {
     async fn read(
         action: ScheduledPromptRoute,
-        request: HttpRequest,
+        request: &mut RouteRequest,
     ) -> Result<Self, Box<dyn Error>> {
         let code = SCHEDULED_PROMPT_VALIDATION_FAILED;
         Ok(match action {
-            ScheduledPromptRoute::Create => Self::Create(read_json_request(request, code).await?),
-            ScheduledPromptRoute::Update => Self::Update(read_json_request(request, code).await?),
-            ScheduledPromptRoute::Delete => Self::Delete(read_json_request(request, code).await?),
-            ScheduledPromptRoute::Enable => Self::Enable(read_json_request(request, code).await?),
-            ScheduledPromptRoute::Reorder => Self::Reorder(read_json_request(request, code).await?),
+            ScheduledPromptRoute::Create => Self::Create(request.read_json_request(code).await?),
+            ScheduledPromptRoute::Update => Self::Update(request.read_json_request(code).await?),
+            ScheduledPromptRoute::Delete => Self::Delete(request.read_json_request(code).await?),
+            ScheduledPromptRoute::Enable => Self::Enable(request.read_json_request(code).await?),
+            ScheduledPromptRoute::Reorder => Self::Reorder(request.read_json_request(code).await?),
             ScheduledPromptRoute::ScheduleIn => {
-                Self::ScheduleIn(read_json_request(request, code).await?)
+                Self::ScheduleIn(request.read_json_request(code).await?)
             }
         })
     }

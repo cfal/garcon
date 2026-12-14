@@ -11,7 +11,6 @@ use garcon_stores::api_providers::{renamed_write, service::ApiProviderService};
 use http::{Method, StatusCode};
 use serde::Serialize;
 use serde_json::Value;
-use url::Url;
 
 use crate::{
     compose_routes::RouteMap,
@@ -20,7 +19,7 @@ use crate::{
     route_error::RouteError,
 };
 
-use super::executor_target::{query_value, requested_executor};
+use super::executor_target::{QuerySource, query_value, requested_executor};
 
 #[derive(Clone, Copy)]
 enum ProfileMutation {
@@ -67,17 +66,17 @@ pub fn create_api_provider_routes(
     };
     let assignment = |assign| {
         let service = service.clone();
-        Route::new(RouteMetadata::default(), move |_, url, context| {
+        Route::shared(RouteMetadata::default(), move |request, context| {
             let service = service.clone();
             async move {
                 let result = async {
-                    let Some(Value::String(id)) = query_value(&url, "apiProviderId")
+                    let Some(Value::String(id)) = query_value(&request, "apiProviderId")
                         .map(|id| Value::String(id.into_owned()))
                         .filter(is_api_provider_id)
                     else {
                         return Err(DomainError::new_validation("Invalid provider ID").into());
                     };
-                    let executor = target(&url)?;
+                    let executor = target(&request)?;
                     let assert_current: garcon_stores::api_providers::assignments::AssertAssignmentCurrent =
                         Box::new(move || Ok(context.assert_current()?));
                     if assign {
@@ -92,9 +91,9 @@ pub fn create_api_provider_routes(
         })
         .workspace_mutation()
     };
-    let management = Route::new(RouteMetadata::default(), {
+    let management = Route::shared(RouteMetadata::default(), {
         let service = service.clone();
-        move |_, _, _| {
+        move |_, _| {
             let service = service.clone();
             async move { respond(service.management(), StatusCode::OK) }
         }
@@ -125,8 +124,10 @@ pub fn create_api_provider_routes(
     ])
 }
 
-fn target(url: &Url) -> Result<String, DomainError> {
-    Ok(effective_executor_id(requested_executor(url)?.as_deref()))
+fn target(source: &impl QuerySource) -> Result<String, DomainError> {
+    Ok(effective_executor_id(
+        requested_executor(source)?.as_deref(),
+    ))
 }
 
 fn delete_profile(
